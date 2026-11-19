@@ -5345,7 +5345,9 @@ function settleNotify(node, quiet, rerun) {
 }
 
 /**
- * Pass 4 of settleNotify(): resumes each waiter left in the list.
+ * Pass 4 of settleNotify(): resumes each waiter left in the list. One
+ * whose resumption throws, such as a flush a reader fails, does not
+ * keep the rest from resuming: the first error is rethrown after.
  * @param {Array<AsyncReceiver | Function | null>} waiters
  * @param {number} count
  * @param {*} value
@@ -5353,15 +5355,27 @@ function settleNotify(node, quiet, rerun) {
  * @returns {void}
  */
 function resumeWaiters(waiters, count, value, isError) {
+	let error = null;
+	let thrown = false;
 	for (let i = 0; i < count; i += 3) {
 		if (waiters[i] !== null) {
-			deliver(
-				/** @type {AsyncReceiver} */(waiters[i]),
-				/** @type {Function} */(waiters[isError ? i + 2 : i + 1]),
-				value,
-				isError
-			);
+			try {
+				deliver(
+					/** @type {AsyncReceiver} */(waiters[i]),
+					/** @type {Function} */(waiters[isError ? i + 2 : i + 1]),
+					value,
+					isError
+				);
+			} catch (err) {
+				if (!thrown) {
+					error = err;
+					thrown = true;
+				}
+			}
 		}
+	}
+	if (thrown) {
+		throw error;
 	}
 }
 
