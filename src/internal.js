@@ -93,6 +93,9 @@ const FLAG_SINGLE = 1 << 22;
 const FLAG_EAGER = 1 << 23;
 /** An owner queued on PURGES to compact its _owned (purgeOwned). */
 const FLAG_PURGE = 1 << 24;
+/** On a compute: in a frozen subtree, so an eager one stays lazy (see
+ *  pauseNode). */
+const FLAG_FROZEN = FLAG_PURGE;
 /** Notifications mark the node but do not wake it: set by pause(), on a
  *  frozen subtree, and around a contextual write (guardedAssign). */
 const FLAG_PAUSED = 1 << 25;
@@ -3251,7 +3254,7 @@ function root(fn) {
 				this._value = value;
 				this._ctime = time;
 				if (this._flag & FLAG_WAITER) {
-					settleNotify(this, true);
+					settleNotify(this, true, true);
 				}
 				return;
 			}
@@ -3298,7 +3301,9 @@ function root(fn) {
 		} else if (flag & (FLAG_PAUSED | FLAG_DISPOSED)) {
 			return;
 		} else {
-			COMPUTES[COMPUTE_COUNT++] = this;
+			if ((flag & (FLAG_EAGER | FLAG_WAITER | FLAG_FROZEN)) !== (FLAG_EAGER | FLAG_FROZEN)) {
+				COMPUTES[COMPUTE_COUNT++] = this;
+			}
 			notify(this, FLAG_PENDING);
 		}
 	};
@@ -3734,7 +3739,7 @@ function root(fn) {
 		}
 		/** Frozen: see pauseNode(). */
 		if (flag & FLAG_EAGER && owner._flag & FLAG_PAUSED && isFrozen(owner)) {
-			node._flag &= ~FLAG_EAGER;
+			node._flag |= FLAG_FROZEN;
 		}
 		if (!(flag & FLAG_DEFER)) {
 			startCompute(node);
@@ -5286,8 +5291,11 @@ function resolveIterator(node, iterator, time) {
  * @param {AsyncSender} node
  * @param {boolean} quiet - Only resolve the waiters, without marking
  *     subscribers stale (the value did not change).
+ * @param {boolean=} rerun - The subscribers see the change through the
+ *     run's _ctime, and re-run: a waiter that is one of them is not
+ *     resumed, as its re-run takes over, unless it runs to the end.
  */
-function settleNotify(node, quiet) {
+function settleNotify(node, quiet, rerun) {
 	let chan = node._chan;
 	let waiters = /** @type {Array<AsyncReceiver | Function>} */(chan._waiters);
 	let waiterCount = waiters.length;
@@ -5315,6 +5323,13 @@ function settleNotify(node, quiet) {
 		let awaiter = /** @type {AsyncReceiver} */(waiters[i]);
 		if (awaiter._flag & FLAG_VISIT) {
 			awaiter._flag &= ~FLAG_VISIT;
+			if (
+				rerun &&
+				awaiter._flag & (FLAG_STALE | FLAG_PENDING) &&
+				!(awaiter._flag & (FLAG_SHIELD | FLAG_PAUSED))
+			) {
+				waiters[i] = null;
+			}
 		} else if (!(awaiter._flag & FLAG_BLOCKED)) {
 			subscribe(awaiter, node);
 		}
@@ -5336,12 +5351,14 @@ function settleNotify(node, quiet) {
 
 	/** Pass 4: resume the waiters. */
 	for (let i = 0; i < waiterCount; i += 3) {
-		deliver(
-			/** @type {AsyncReceiver} */(waiters[i]),
-			/** @type {Function} */(waiters[isError ? i + 2 : i + 1]),
-			value,
-			isError
-		);
+		if (waiters[i] !== null) {
+			deliver(
+				/** @type {AsyncReceiver} */(waiters[i]),
+				/** @type {Function} */(waiters[isError ? i + 2 : i + 1]),
+				value,
+				isError
+			);
+		}
 	}
 }
 
@@ -5579,7 +5596,7 @@ function settleHeld(node, i) {
 			settleDeps(node);
 		}
 		if (node._flag & FLAG_WAITER) {
-			settleNotify(node, true);
+			settleNotify(node, true, true);
 		}
 	}
 }
@@ -6009,7 +6026,9 @@ function clearRespond(awaiter, responder) {
  * is detached and every waiter's link back to the responder cleared
  * first, so nothing a reject does can reach the list. The rejections
  * are queued on REJECTS: every dispose runs inside a flush or a
- * teardown(), which delivers them once the disposal has finished.
+ * teardown(), which delivers them once the disposal has finished. Each
+ * carries the waiter's activation, so a waiter that re-ran before the
+ * delivery never sees it.
  * @param {AsyncSender} responder
  * @param {Resolver} responderCh
  * @param {Error} error
@@ -6025,6 +6044,7 @@ function rejectWaiters(responder, responderCh, error) {
 		REJECTS[REJECT_COUNT++] = waiters[i];
 		REJECTS[REJECT_COUNT++] = waiters[i + 2];
 		REJECTS[REJECT_COUNT++] = error;
+		REJECTS[REJECT_COUNT++] = waiters[i]._time;
 	}
 }
 
@@ -6038,13 +6058,16 @@ function deliverRejects() {
 	/** @type {*} */
 	let error = null;
 	let thrown = false;
-	for (let i = 0; i < REJECT_COUNT; i += 3) {
+	for (let i = 0; i < REJECT_COUNT; i += 4) {
 		let awaiter = /** @type {AsyncReceiver} */(REJECTS[i]);
 		let reject = /** @type {Function} */(REJECTS[i + 1]);
 		let value = REJECTS[i + 2];
-		REJECTS[i] = REJECTS[i + 1] = REJECTS[i + 2] = null;
+		let time = REJECTS[i + 3];
+		REJECTS[i] = REJECTS[i + 1] = REJECTS[i + 2] = REJECTS[i + 3] = null;
 		try {
-			deliver(awaiter, reject, value, true);
+			if (awaiter._time === time) {
+				deliver(awaiter, reject, value, true);
+			}
 		} catch (err) {
 			if (!thrown) {
 				error = err;
@@ -6082,7 +6105,7 @@ function pauseNode(node, freeze) {
 				/** A frozen subtree only ends in its disposal: its eager
 				 *  computes turn lazy for good, so a change does not run
 				 *  them, and a read still does. */
-				child._flag &= ~FLAG_EAGER;
+				child._flag |= FLAG_FROZEN;
 			}
 		}
 	}
