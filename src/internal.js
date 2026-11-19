@@ -6543,11 +6543,18 @@ function endRun(node, error) {
 		}
 		error = bubble(node._owner, error);
 	}
+	/** Its own shield ends first, so that its disposal does not wait for
+	 *  it, and the teardown's error is dropped here. */
+	let owner = node._owner;
+	let shielded = SHIELDS.indexOf(node) !== -1;
+	if (shielded) {
+		countOff(node);
+	}
 	try {
 		teardown(node);
 	} finally {
-		if (node._flag & FLAG_SHIELD) {
-			unshield(node);
+		if (shielded) {
+			replay(owner);
 		}
 	}
 	return error;
