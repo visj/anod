@@ -4208,11 +4208,17 @@ function clearOwned(owner) {
 	let owned = owner._owned;
 	let count = owned.length;
 	let error = null;
+	/** Detached while the children go: a node a teardown creates on the
+	 *  owner belongs to its next run, as one its own cleanup creates. */
+	owner._owned = null;
 	while (count-- > 0) {
 		let err = owned.pop()._dispose();
 		if (error === null) {
 			error = err;
 		}
+	}
+	if (owner._owned === null) {
+		owner._owned = owned;
 	}
 	return error;
 }
