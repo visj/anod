@@ -3541,7 +3541,13 @@ function root(fn) {
 		}
 		if (flag & FLAG_ERROR) {
 			this._flag &= ~FLAG_ERROR;
-			endRun(this, err);
+			/** What no handler takes is thrown by the flush the settle runs
+			 *  in, as a disposal's error is (raise), to whoever started it.
+			 *  At idle, after an await, nobody did. */
+			err = endRun(this, err);
+			if (err !== null && FLUSHING && PENDING === null) {
+				PENDING = err;
+			}
 			return;
 		}
 
