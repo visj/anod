@@ -6197,10 +6197,11 @@ function countOff(node) {
  * Replays what the released shields deferred, on the path from `node`
  * up. The nodes they freed are the bottom of the path, as an owner
  * stays locked while any shield below it is active. The topmost freed node whose disposal
- * waited is torn down, children first. The topmost freed node with a
- * deferred re-run above that is queued, unless an owner further up
- * still waits to be disposed: then its subtree stays frozen, the re-run
- * is dropped, and children created meanwhile are paused too.
+ * waited is torn down, children first. Every freed node above that with
+ * a deferred re-run or check is queued: an owner that turns out
+ * unchanged leaves its children's to run. Unless an owner further up
+ * still waits to be disposed: then its subtree stays frozen, the re-runs
+ * are dropped, and children created meanwhile are paused too.
  * @param {Owner | null} node
  * @returns {void}
  */
@@ -6209,8 +6210,8 @@ function replay(node) {
 	let top = null;
 	/** @type {Owner | null} */
 	let disposed = null;
-	/** @type {Owner | null} */
-	let rerun = null;
+	/** @type {Array<Owner> | null} */
+	let reruns = null;
 	let frozen = false;
 	for (let next = node; next !== null && next._flag & FLAG_OWNER; next = next._owner) {
 		let flag = next._flag;
@@ -6223,9 +6224,13 @@ function replay(node) {
 			top = next;
 			if (flag & FLAG_DISPOSED) {
 				disposed = next;
-				rerun = null;
+				reruns = null;
 			} else if (flag & (FLAG_STALE | FLAG_PENDING)) {
-				rerun = next;
+				if (reruns === null) {
+					reruns = [next];
+				} else {
+					reruns.push(next);
+				}
 			}
 		}
 	}
@@ -6239,8 +6244,10 @@ function replay(node) {
 		if (top !== null) {
 			pauseNode(top, true);
 		}
-	} else if (rerun !== null) {
-		/** @type {Effect} */(rerun)._receive();
+	} else if (reruns !== null) {
+		for (let i = 0; i < reruns.length; i++) {
+			/** @type {Effect} */(reruns[i])._receive();
+		}
 		flush();
 	}
 }
