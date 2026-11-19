@@ -2837,22 +2837,6 @@ function root(fn) {
 	}
 
 	/**
-	 * unguard() for an immediate contextual write. unguard() can pull
-	 * computes, and a fn must never run while idle.
-	 * @param {Receiver} receiver
-	 * @param {number} flag - the receiver's flags before the write
-	 * @returns {void}
-	 */
-	function release(receiver, flag) {
-		IDLE = false;
-		try {
-			unguard(receiver, flag);
-		} finally {
-			IDLE = true;
-		}
-	}
-
-	/**
 	 * Drain handler for a contextual set. Wraps assign() (for a
 	 * resource, asyncAssign() or writeResource()) with FLAG_PAUSED on the
 	 * receiver so that notifications propagating from this write are
@@ -2904,9 +2888,9 @@ function root(fn) {
 	 * Contextual set — writes to a sender while pausing this receiver
 	 * so it ignores any notifications that propagate from the write.
 	 * When IDLE (e.g. inside an async continuation after await), it
-	 * writes at once as sender.set() would, and the receiver stays
-	 * paused until the async write has started, as in guardedAssign().
-	 * A signal ignores asyncFn.
+	 * writes at once, as a transaction: the write is made in its drain,
+	 * as in a run, so the receiver is paused for the write alone, and a
+	 * save's fn runs before anything flushes. A signal ignores asyncFn.
 	 * @throws
 	 * @template T
 	 * @this {Receiver}
@@ -2916,27 +2900,10 @@ function root(fn) {
 	 * @returns {void}
 	 */
 	function contextSet(sender, value, asyncFn) {
-		if (!IDLE) {
+		if (IDLE) {
+			transact(scheduleGuarded, this, sender, value, asyncFn);
+		} else {
 			scheduleGuarded(this, sender, value, asyncFn);
-			return;
-		}
-		let flag = this._flag;
-		let changed;
-		this._flag = flag | FLAG_PAUSED;
-		try {
-			if (!(sender._flag & FLAG_ASYNC)) {
-				changed = writeValue(sender, value);
-			} else if (asyncFn === void 0) {
-				changed = writeResource(/** @type {AsyncSender<T>} */(sender), value);
-			} else {
-				changed = writeValue(sender, value);
-				runSave(/** @type {AsyncSender<T>} */(sender), asyncFn, sender._value);
-			}
-		} finally {
-			release(this, flag);
-		}
-		if (changed) {
-			flush();
 		}
 	}
 
