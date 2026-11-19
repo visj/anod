@@ -336,8 +336,9 @@ var TEARING = false;
 
 
 /**
- * The node whose cleanups run, for controller(): teardown aborted its
- * controller before them, so a cleanup sees it aborted.
+ * The node whose teardown runs its cleanups, or an interrupted run's
+ * finalizers, for controller(): teardown aborted its controller before
+ * them, so they see it aborted.
  * @type {Compute | Effect | Root | null}
  */
 var CLEANING = null;
@@ -1350,10 +1351,24 @@ function saveNow(node, value, fn) {
 function releaseWeak(node) {
 	if (
 		node._flag & FLAG_STALE &&
-		node._cleanup !== null &&
 		node._sub1 === null &&
 		(node._subs === null || node._subs.length === 0)
 	) {
+		releaseNow(node);
+	}
+}
+
+/**
+ * Releases a weak compute as a re-run would: its controller is aborted,
+ * then its cleanups run.
+ * @param {Compute} node
+ * @returns {void}
+ */
+function releaseNow(node) {
+	if (node._flag & FLAG_CHANNEL) {
+		resetChannel(node);
+	}
+	if (node._cleanup !== null) {
 		unwrap(clearCleanup(node));
 	}
 }
@@ -1603,9 +1618,9 @@ function root(fn) {
 		}
 		this._flag |= FLAG_STALE;
 		this._value = void 0;
-		if (this._cleanup !== null) {
+		if (this._cleanup !== null || this._flag & FLAG_CHANNEL) {
 			if (IDLE) {
-				unwrap(clearCleanup(this));
+				releaseNow(this);
 			} else {
 				schedule(this, null, releaseWeak);
 			}
@@ -4231,9 +4246,14 @@ function clearOwned(owner) {
  *     FATAL if a c.fatal() in it ended the owner's tree
  */
 function clearRun(owner) {
+	/** The run's controller is aborted: its finalizers see it, as its
+	 *  cleanups do. */
+	let prev = CLEANING;
+	CLEANING = owner;
 	let finalized = owner._finalize !== null ? clearFinalize(/** @type {Effect} */(owner)) : null;
 	let owned = owner._owned !== null ? clearOwned(owner) : null;
 	let cleaned = owner._cleanup !== null ? clearCleanup(owner) : null;
+	CLEANING = prev;
 	let error = finalized !== null && finalized !== FATAL ? finalized : owned !== null ? owned : cleaned;
 	if (isKilled(owner)) {
 		/** A c.fatal() in it paused the owner: the run it was about to
