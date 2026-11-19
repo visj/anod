@@ -6476,8 +6476,7 @@ function failStart(node, error) {
 
 /**
  * Aborts an effect's run that threw: drops a held delivery, clears the
- * run's flags and `mask`, runs its finalizers, and ends the run, unless
- * it threw FATAL: its tree is marked for disposal already.
+ * run's flags and `mask`, runs its finalizers, and ends the run.
  * @param {Effect | Action} node
  * @param {*} error
  * @param {number} mask
@@ -6491,7 +6490,7 @@ function abortRun(node, error, mask) {
 	if (node._finalize !== null) {
 		clearFinalize(node);
 	}
-	return error === FATAL ? null : endRun(node, failure(error));
+	return endRun(node, failure(error));
 }
 
 /**
@@ -6529,7 +6528,13 @@ function endRun(node, error) {
 		if (isKilled(node)) {
 			return null;
 		}
-		error = checkRecover(node, error);
+		/** Another tree's c.fatal() only cut the run short, synchronously
+		 *  or before its first await: it ends, and so does its shield. */
+		if (error.error === FATAL) {
+			error = null;
+		} else {
+			error = checkRecover(node, error);
+		}
 		if (error === null) {
 			if (node._flag & FLAG_SHIELD) {
 				unshield(node);
