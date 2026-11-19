@@ -113,7 +113,7 @@ describe("declarations", () => {
             const n = c.compute((cx) => cx.val(s), void 0, STABLE);
             c.compute((cx) => cx.val(s), void 0, WEAK);
             c.compute((cx) => cx.val(s), void 0, EAGER);
-            c.effect((cx) => { cx.is(STABLE); }, DEFER);
+            c.effect(s, (v, cx) => { cx.is(STABLE); }, DEFER);
             c.spawn(async (cx) => { cx.is(LOADING); }, STABLE);
             c.task(async (cx) => 1, void 0, EAGER);
             const a = c.action((cx) => { cx.set(s, cx.val(s) + 1); cx.pending(n); cx.rejected(n); cx.is(STABLE); }, STABLE);

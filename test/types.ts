@@ -209,6 +209,21 @@ root((r) => {
 	});
 });
 
+// An unbound effect, spawn or action takes STABLE, not DEFER: it has no
+// dep to wait on
+root((r) => {
+	r.effect((c) => {}, STABLE);
+	// @ts-expect-error
+	r.effect((c) => {}, DEFER);
+	// @ts-expect-error
+	r.spawn((c) => {}, DEFER);
+	// @ts-expect-error
+	r.action((c) => {}, DEFER);
+	const s = r.compute(() => 1);
+	r.effect(s, () => {}, DEFER);
+	r.action(s, () => {}, DEFER);
+});
+
 // A resource takes DEFER, and no other option
 resource(0, () => 1, DEFER);
 // @ts-expect-error

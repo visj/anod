@@ -64,6 +64,7 @@ export {};
 declare const OPTION: unique symbol;
 declare const EFFECT_OPTION: unique symbol;
 declare const RESOURCE_OPTION: unique symbol;
+declare const STABLE_OPTION: unique symbol;
 declare const STATE: unique symbol;
 declare const DEFECT_TYPE: unique symbol;
 
@@ -77,6 +78,12 @@ export type Option = number & { readonly [OPTION]: true };
 export type EffectOption = Option & { readonly [EFFECT_OPTION]: true };
 /** The option a resource takes too: DEFER. */
 export type ResourceOption = EffectOption & { readonly [RESOURCE_OPTION]: true };
+/**
+ * The option an unbound effect, spawn or action takes: STABLE. DEFER
+ * waits for a dep's first change, and an unbound node has none before
+ * its first run.
+ */
+export type StableOption = EffectOption & { readonly [STABLE_OPTION]: true };
 /** A node state, read with `is()`: DISPOSED, LOADING or ERROR. */
 export type State = number & { readonly [STATE]: true };
 /** The type of a Defect: REFUSE or PANIC. */
@@ -116,7 +123,7 @@ export declare const DEFER: ResourceOption;
  * Tracks dependencies on the first run only. Later runs read through
  * `c.val()` without subscribing. A bound node is always stable.
  */
-export declare const STABLE: EffectOption;
+export declare const STABLE: StableOption;
 /** A compute releases its value and runs its cleanups once it loses its last subscriber. */
 export declare const WEAK: Option;
 /** A compute re-runs as soon as a dependency changes, instead of when it is read. */
@@ -672,10 +679,10 @@ export interface Factory {
 	): Task<U>;
 
 	// Unbound effect
-	effect(fn: (c: EffectReader) => void, opts?: EffectOption): Effect;
+	effect(fn: (c: EffectReader) => void, opts?: StableOption): Effect;
 	effect<W>(
 		fn: (c: EffectReader, args: W) => void,
-		opts?: EffectOption,
+		opts?: StableOption,
 		args?: W
 	): Effect;
 	// Bound effect
@@ -688,11 +695,11 @@ export interface Factory {
 	// Unbound spawn
 	spawn(
 		fn: (c: SpawnReader) => Promise<void> | Step<unknown> | void,
-		opts?: EffectOption
+		opts?: StableOption
 	): Spawn;
 	spawn<W>(
 		fn: (c: SpawnReader, args: W) => Promise<void> | Step<unknown> | void,
-		opts?: EffectOption,
+		opts?: StableOption,
 		args?: W
 	): Spawn;
 	// Bound spawn
@@ -703,10 +710,10 @@ export interface Factory {
 	): Spawn;
 
 	// Unbound action
-	action(fn: (c: ActionReader) => void, opts?: EffectOption): Action;
+	action(fn: (c: ActionReader) => void, opts?: StableOption): Action;
 	action<W>(
 		fn: (c: ActionReader, args: W) => void,
-		opts?: EffectOption,
+		opts?: StableOption,
 		args?: W
 	): Action;
 	// Bound action

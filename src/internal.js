@@ -58,6 +58,9 @@ const FLAG_STABLE = 1 << 11;
 /** c.equal() in this run: the new value counts as unchanged. c.equal(false)
  *  sets FLAG_MUTABLE instead. */
 const FLAG_EQUAL = 1 << 12;
+/** On an owner, which has no c.equal(): paused by its own pause(), so the
+ *  resume() of an owner above it leaves it paused. */
+const FLAG_HALT = FLAG_EQUAL;
 /** A shielded owner's disposal waits for its shields (D10). */
 const FLAG_DISPOSING = 1 << 13;
 /** A task, spawn or resource: a promise or async iterable that its fn
@@ -840,6 +843,25 @@ function resolveValue(node, value) {
 }
 
 /**
+ * resolveValue() for a write that may reach a resource: after a failed
+ * load, the value is the Defect, and an updater gets the server's value
+ * instead (see startValue). A signal never fails, so for one it is
+ * resolveValue().
+ * @template T
+ * @param {Sender<T>} node
+ * @param {T | (function(T): T)} value
+ * @returns {T}
+ */
+function resolveStart(node, value) {
+	if (typeof value !== "function") {
+		return value;
+	}
+	let prev = startValue(node);
+	let next = value(prev);
+	return next === void 0 && node._flag & FLAG_MUTABLE ? prev : next;
+}
+
+/**
  * Immediate write of a value: a contextual set() to a signal, or the
  * optimistic value of r.set(value, fn), made at idle. Writes and
  * notifies if the value changed. A failed resource counts as changed,
@@ -850,7 +872,7 @@ function resolveValue(node, value) {
  * @returns {boolean} whether subscribers were notified
  */
 function writeValue(node, value) {
-	value = resolveValue(node, value);
+	value = resolveStart(node, value);
 	let changed =
 		node._flag & (FLAG_MUTABLE | FLAG_ERROR) ||
 		node._value !== value;
@@ -877,7 +899,7 @@ function writeValue(node, value) {
  * @returns {boolean} whether subscribers were notified
  */
 function writeResource(node, value) {
-	value = resolveValue(node, value);
+	value = resolveStart(node, value);
 	let flag = node._flag;
 	let changed = flag & (FLAG_LOADING | FLAG_ERROR | FLAG_REJECTED) || node._value !== value;
 	let time = ++node._time;
@@ -917,14 +939,19 @@ function abortLoad(node) {
 /**
  * Starts a new activation of a resource, a load or a save: it clears
  * the state the last one left, aborts a load in flight and takes the
- * next activation number.
+ * next activation number. After a failed load the value is the Defect:
+ * it becomes the value the activation starts from, the server's value
+ * (see startValue), so that no reader gets the Defect as a value while
+ * the activation is in flight.
  * @param {AsyncSender} node
+ * @param {*} prev - startValue(), or the optimistic value just written
  * @returns {number} the state before
  */
-function beginWrite(node) {
+function beginWrite(node, prev) {
 	let flag = node._flag;
 	node._flag = flag & ~(FLAG_ERROR | FLAG_SUSPEND | FLAG_LOADING | FLAG_REJECTED);
 	node._fault = null;
+	node._value = prev;
 	abortLoad(node);
 	node._time++;
 	return flag;
@@ -957,7 +984,7 @@ function load(node) {
  */
 function runLoad(node) {
 	let prev = startValue(node);
-	let flag = beginWrite(node);
+	let flag = beginWrite(node, prev);
 	let time = node._time;
 	let result;
 	try {
@@ -967,7 +994,10 @@ function runLoad(node) {
 			node._flag &= ~FLAG_CALLBACK;
 			unhold(node);
 		}
-		node._error(err);
+		/** A plain write made during the loader superseded the load. */
+		if (node._time === time) {
+			node._error(err);
+		}
 		return;
 	}
 	if (node._flag & FLAG_SUSPEND) {
@@ -993,6 +1023,16 @@ function runLoad(node) {
 					node._settle(held);
 				}
 			}
+		}
+		return;
+	}
+	/** A plain write made during the loader superseded the load: what
+	 *  it returns is dropped, as anything it produced later would be. A
+	 *  promise still gets its handlers, which drop it, so that a
+	 *  rejection isn't unhandled. */
+	if (node._time !== time) {
+		if (result !== null && typeof result === "object" && typeof result.then === "function") {
+			resolvePromise(node, result, time);
 		}
 		return;
 	}
@@ -1035,7 +1075,7 @@ function settleWrite(node, value, flag) {
  * @returns {void}
  */
 function runSave(node, fn, prev) {
-	let flag = beginWrite(node);
+	let flag = beginWrite(node, prev);
 	let save = new Save(node, node._time, prev);
 	let result;
 	try {
@@ -1262,7 +1302,11 @@ function assign(node, value) {
  * @param {{ _value: T, _fn: (function(AsyncSender<T>, T): (T | Promise<T>)) }} payload
  */
 function asyncAssign(node, payload) {
-	assign(node, payload._value);
+	let value = resolveStart(node, payload._value);
+	if (node._flag & (FLAG_MUTABLE | FLAG_ERROR) || node._value !== value) {
+		node._value = value;
+		poke(node);
+	}
 	runSave(node, payload._fn, node._value);
 }
 
@@ -1676,6 +1720,13 @@ function root(fn) {
 	 * @returns {void}
 	 */
 	function cleanup(fn) {
+		/** Too late to be torn down, as after an await without suspend():
+		 *  it runs now, as the teardown it missed would have run it. What
+		 *  it throws goes to the caller. */
+		if (this._flag & FLAG_DISPOSED) {
+			fn();
+			return;
+		}
 		this._cleanup = append(this._cleanup, fn);
 	}
 
@@ -1784,6 +1835,7 @@ function root(fn) {
 
 	/** @this {Owner} */
 	RootProto.pause = EffectProto.pause = function () {
+		this._flag |= FLAG_HALT;
 		pauseNode(this);
 	};
 
@@ -1808,8 +1860,10 @@ function root(fn) {
 			let count = owned.length;
 			for (let i = 0; i < count; i++) {
 				let child = owned[i];
+				/** One paused by itself stays paused, and so does a subtree
+				 *  waiting to be disposed (D10). */
 				if (
-					(child._flag & (FLAG_PAUSED | FLAG_DISPOSED)) === FLAG_PAUSED &&
+					(child._flag & (FLAG_PAUSED | FLAG_DISPOSED | FLAG_DISPOSING | FLAG_HALT)) === FLAG_PAUSED &&
 					(child._flag & FLAG_OWNER || child instanceof Action)
 				) {
 					resumeNode(/** @type {Owner} */(child));
@@ -1825,6 +1879,7 @@ function root(fn) {
 	 * @this {Owner}
 	 */
 	RootProto.resume = EffectProto.resume = function () {
+		this._flag &= ~FLAG_HALT;
 		/** A subtree waiting to be disposed stays frozen (D10). */
 		if (!(this._flag & FLAG_PAUSED) || (SHIELDS.length > 0 && isFrozen(this))) {
 			return;
@@ -1874,6 +1929,12 @@ function root(fn) {
 	 * @returns {T | Array<T> | Promise<T | Array<T>> | void}
 	 */
 	function suspend(promiseOrTask, onResolve, onReject) {
+		/** A disposed node never resumes, whatever it waits on: a
+		 *  continuation still running after its disposal stops at its
+		 *  next suspend. A locked one runs to its end (D10). */
+		if ((this._flag & (FLAG_DISPOSED | FLAG_SHIELD)) === FLAG_DISPOSED) {
+			return REGRET;
+		}
 		if (onResolve !== void 0) {
 			suspendTo(this, promiseOrTask, onResolve, onReject === void 0 ? null : onReject);
 			return;
@@ -2470,6 +2531,11 @@ function root(fn) {
 			hold(this, void 0, value);
 			return;
 		}
+		/** A load that gives nothing keeps the value it started from, as
+		 *  a sync loader and a save do: only r.set(void 0) writes it. */
+		if (value === void 0) {
+			value = this._value;
+		}
 		let flag = this._flag;
 		this._flag = flag & ~(FLAG_LOADING | FLAG_REJECTED);
 		this._fault = null;
@@ -2951,6 +3017,7 @@ function root(fn) {
 				FLAG_EQUAL |
 				FLAG_MUTABLE |
 				FLAG_SUSPEND |
+				FLAG_CALLBACK |
 				FLAG_REFUSE
 			);
 
@@ -3082,6 +3149,11 @@ function root(fn) {
 					startedLoading(this, flag, time);
 					return;
 				}
+				/** Settled in the fn: it ends loading, a change whatever the
+				 *  value, as in _settle. */
+				if (flag & FLAG_LOADING) {
+					this._ctime = time;
+				}
 				settleHeld(this, i);
 				return;
 			}
@@ -3098,6 +3170,17 @@ function root(fn) {
 				this._chan._defers !== null
 			) {
 				settleDeps(this);
+			}
+			/** A sync result that ends loading is a change whatever the
+			 *  value, as in _settle, and resumes the waiters: quietly, as
+			 *  the readers see the change through _ctime (see settleHeld). */
+			if (flag & FLAG_LOADING) {
+				this._value = value;
+				this._ctime = time;
+				if (this._flag & FLAG_WAITER) {
+					settleNotify(this, true);
+				}
+				return;
 			}
 		}
 
@@ -3143,10 +3226,7 @@ function root(fn) {
 			return;
 		} else {
 			COMPUTES[COMPUTE_COUNT++] = this;
-			/** An eager task notifies its subscribers when it settles. */
-			if (!(flag & FLAG_EAGER && flag & FLAG_ASYNC)) {
-				notify(this, FLAG_PENDING);
-			}
+			notify(this, FLAG_PENDING);
 		}
 	};
 
@@ -3348,6 +3428,10 @@ function root(fn) {
 		 *  error; a failed run keeps its own. */
 		if (this._finalize !== null) {
 			let error = clearFinalize(this);
+			/** A c.fatal() in it ended the tree: no handler is asked. */
+			if (error === FATAL) {
+				return;
+			}
 			if (error !== null && !(flag & FLAG_ERROR)) {
 				flag |= FLAG_ERROR;
 				err = error;
@@ -3590,7 +3674,9 @@ function root(fn) {
 		}
 		let flag, node;
 		if (typeof depOrFn === "function") {
-			flag = async | FLAG_SETUP | ((0 | fnOrOpts) & OPTIONS);
+			/** DEFER waits for a dep's first change: an unbound effect has
+			 *  none before its first run, so the option is masked. */
+			flag = async | FLAG_SETUP | ((0 | fnOrOpts) & OPTIONS & ~FLAG_DEFER);
 			node = new Effect(flag, depOrFn, null, owner, optsOrArgs);
 		} else {
 			flag = async | FLAG_STABLE | FLAG_BOUND | FLAG_SINGLE | ((0 | optsOrArgs) & OPTIONS);
@@ -3607,6 +3693,11 @@ function root(fn) {
 		node._level = level;
 		if (owner._flag & FLAG_OWNER) {
 			addOwned(owner, node);
+		}
+		/** A child made in a subtree waiting to be disposed runs once now
+		 *  and is frozen with it (D10). */
+		if (owner._flag & FLAG_PAUSED && SHIELDS.length > 0 && isFrozen(owner)) {
+			node._flag |= FLAG_PAUSED;
 		}
 		if ((flag & (FLAG_DEFER | FLAG_BOUND)) === (FLAG_DEFER | FLAG_BOUND)) {
 			deferEffect(node);
@@ -3656,7 +3747,7 @@ function root(fn) {
 		}
 		let flag, node;
 		if (typeof depOrFn === "function") {
-			flag = FLAG_SETUP | ((0 | fnOrOpts) & OPTIONS);
+			flag = FLAG_SETUP | ((0 | fnOrOpts) & OPTIONS & ~FLAG_DEFER);
 			node = new Action(flag, depOrFn, null, this, optsOrArgs);
 		} else {
 			flag =
@@ -3666,6 +3757,9 @@ function root(fn) {
 		}
 		if (this._flag & FLAG_OWNER) {
 			addOwned(this, node);
+		}
+		if (this._flag & FLAG_PAUSED && SHIELDS.length > 0 && isFrozen(this)) {
+			node._flag |= FLAG_PAUSED;
 		}
 		if ((flag & (FLAG_DEFER | FLAG_BOUND)) === (FLAG_DEFER | FLAG_BOUND)) {
 			deferEffect(node);
@@ -3956,7 +4050,7 @@ function callAll(fns, reverse) {
 		try {
 			fns();
 		} catch (err) {
-			error = failure(err);
+			error = err === FATAL ? FATAL : failure(err);
 		}
 	} else {
 		let step = reverse ? -1 : 1;
@@ -3966,8 +4060,8 @@ function callAll(fns, reverse) {
 			try {
 				fns[i]();
 			} catch (err) {
-				if (error === null) {
-					error = failure(err);
+				if (err === FATAL || error === null) {
+					error = err === FATAL ? FATAL : failure(err);
 				}
 			}
 		}
@@ -4093,6 +4187,11 @@ function boundError(dep) {
  * @returns {Defect}
  */
 function defect(error) {
+	if (error === FATAL) {
+		/** A c.fatal() in the fn ended the node's tree: it is read as the
+		 *  disposed node it is about to be. FATAL is never a value. */
+		return new Defect(new Error(ILLEGAL_READ), PANIC);
+	}
 	return error instanceof Defect ? error : new Defect(error, PANIC);
 }
 
@@ -5265,10 +5364,17 @@ function relay(node, fn, value, isError) {
 		node._error(value);
 		return;
 	}
+	let time = node._time;
 	let result;
 	try {
 		result = runStep(node, fn, isError ? defect(value) : value);
 	} catch (err) {
+		/** A step whose activation was replaced or disposed while it
+		 *  ran owns nothing: its error is dropped, as a stale await's.
+		 *  (A step that returns is checked by runStep.) */
+		if (!isLive(node, time)) {
+			return;
+		}
 		node._flag &= ~FLAG_CALLBACK;
 		dropStep(node);
 		node._error(err);
@@ -5381,6 +5487,7 @@ function settleHeldEffect(node, i) {
  * @returns {*} the result, or REGRET while the run waits
  */
 function runStep(node, fn, value) {
+	let time = node._time;
 	for (;;) {
 		node._flag &= ~(FLAG_SUSPEND | FLAG_RELAY);
 		if (fn === void 0) {
@@ -5396,6 +5503,12 @@ function runStep(node, fn, value) {
 			value = fn(value);
 		} finally {
 			STEP = prev;
+		}
+		/** Re-run or disposed while the callback ran: the steps after it
+		 *  are dropped, and what it held for the next one with them. */
+		if (!isLive(node, time)) {
+			unhold(node);
+			return REGRET;
 		}
 		if (!(node._flag & FLAG_SUSPEND)) {
 			if (
@@ -6109,7 +6222,11 @@ function startEffect(node) {
 			try {
 				node._update(TIME);
 			} catch (error) {
-				failStart(node, error);
+				try {
+					failStart(node, error);
+				} catch (err) {
+					commitThrow(err);
+				}
 			}
 			if (SENDER_COUNT > 0 || DISPOSER_COUNT > 0) {
 				flush();
@@ -6508,14 +6625,34 @@ function batch(fn) {
 		IDLE = false;
 		try {
 			fn();
-		} finally {
-			/** Commits the writes made before a throw, so no later flush picks them up. */
+		} catch (err) {
 			IDLE = true;
-			flush();
+			commitThrow(err);
 		}
+		IDLE = true;
+		flush();
 	} else {
 		fn();
 	}
+}
+
+/**
+ * Throws `err`, the error of a run or a batch fn, once the writes it
+ * made before it threw are committed, so no later flush picks them up.
+ * The error came first, so an error of that flush is dropped, unless it
+ * is a Fatal, which a flush always throws first.
+ * @param {*} err
+ * @returns {void}
+ */
+function commitThrow(err) {
+	try {
+		flush();
+	} catch (error) {
+		if (error instanceof Fatal) {
+			throw error;
+		}
+	}
+	throw err;
 }
 
 export {

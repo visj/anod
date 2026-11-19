@@ -22,6 +22,7 @@ export type {
 	Option,
 	EffectOption,
 	ResourceOption,
+	StableOption,
 	State,
 	DefectType,
 	Defect,
