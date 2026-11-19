@@ -421,6 +421,13 @@ const FATAL = {};
 var FATALS = [];
 
 /**
+ * The outermost owner of each tree a c.fatal() ended since the last
+ * flush ended, for isKilled().
+ * @type {Array<Owner>}
+ */
+var KILLED = [];
+
+/**
  * What the flush throws once it ends that no run returned to it: the
  * first error a disposal ended with that no handler took, or FATAL,
  * which replaces it, for a Fatal of FATALS. While it is FATAL, a
@@ -4202,7 +4209,7 @@ function clearRun(owner) {
 	let owned = owner._owned !== null ? clearOwned(owner) : null;
 	let cleaned = owner._cleanup !== null ? clearCleanup(owner) : null;
 	let error = finalized || owned || cleaned;
-	if (PENDING === FATAL) {
+	if (isKilled(owner)) {
 		/** A c.fatal() in it paused the owner: the run it was about to
 		 *  start is aborted. */
 		error = owner._flag & FLAG_PAUSED ? FATAL : null;
@@ -4301,10 +4308,16 @@ function checkRecover(owner, error) {
 				recover[i](error);
 				return null;
 			} catch (err) {
+				/** A c.fatal() of the handler's own tree ends the walk. One
+				 *  of another tree only cut this handler short: the error
+				 *  is not handled, and goes on as it was. */
 				if (err === FATAL) {
-					return null;
+					if (isKilled(owner)) {
+						return null;
+					}
+				} else {
+					error = failure(err);
 				}
-				error = failure(err);
 			}
 		}
 	}
@@ -4358,6 +4371,7 @@ function killTree(node, error) {
 	while (top._owner !== null && top._owner._flag & FLAG_OWNER) {
 		top = top._owner;
 	}
+	KILLED.push(top);
 	if (top._flag & FLAG_SHIELD) {
 		endShields(top);
 	}
@@ -4367,6 +4381,25 @@ function killTree(node, error) {
 	/** Queued even when disposed already, so that a flush runs and
 	 *  throws the Fatal. */
 	DISPOSES[DISPOSER_COUNT++] = top;
+}
+
+/**
+ * Whether a c.fatal() ended the tree `node` is in, during the flush
+ * that disposes it. The walk follows `_owner` alone: the tree may be
+ * disposed already, which clears FLAG_OWNER, and it stops at a root or
+ * at the global `c`.
+ * @param {Owner | Action} node
+ * @returns {boolean}
+ */
+function isKilled(node) {
+	if (PENDING === FATAL) {
+		for (let next = node; next !== null; next = next._owner) {
+			if (KILLED.indexOf(next) !== -1) {
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 /**
@@ -6397,6 +6430,11 @@ function endRun(node, error) {
 	) {
 		UNHANDLED = UNHANDLED_NODE = null;
 	} else {
+		/** Its tree is ended by a c.fatal(): no handler is asked, and the
+		 *  flush disposes it. */
+		if (isKilled(node)) {
+			return null;
+		}
 		error = checkRecover(node, error);
 		if (error === null) {
 			if (node._flag & FLAG_SHIELD) {
@@ -6676,6 +6714,7 @@ function flush() {
 			if (PENDING === FATAL) {
 				error = new Fatal(FATALS);
 				FATALS = [];
+				KILLED = [];
 			} else if (!thrown) {
 				error = PENDING;
 			}
