@@ -3206,6 +3206,9 @@ function root(fn) {
 				if (state & FLAG_CALLBACK) {
 					unhold(this);
 				}
+				/** Disposed in its run: what the run tracked after the
+				 *  disposal unlinked it was linked again. */
+				clearDeps(this);
 				return;
 			}
 			/** A stable task tracks the reads of its whole first activation,
@@ -3448,6 +3451,9 @@ function root(fn) {
 				if (flag & FLAG_CALLBACK) {
 					unhold(this);
 				}
+				/** Disposed in its run: what the run tracked after the
+				 *  disposal unlinked it was linked again. */
+				clearDeps(this);
 				return;
 			}
 			if (flag & FLAG_CALLBACK) {
