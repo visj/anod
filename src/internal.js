@@ -1116,10 +1116,9 @@ function runSave(node, fn, prev) {
 		return;
 	}
 	if (result !== null && typeof result === "object") {
+		/** Its handlers are attached before startLoading() flushes: a
+		 *  reader that throws there must not lose the save's answer. */
 		if (typeof result.then === "function") {
-			if (current) {
-				startLoading(node, flag);
-			}
 			save._flag |= FLAG_LOADING;
 			result.then(
 				function (val) {
@@ -1129,13 +1128,16 @@ function runSave(node, fn, prev) {
 					deliverSave(save, err, true);
 				}
 			);
-			return;
-		}
-		if (typeof result[Symbol.asyncIterator] === "function") {
 			if (current) {
 				startLoading(node, flag);
 			}
+			return;
+		}
+		if (typeof result[Symbol.asyncIterator] === "function") {
 			resolveIterator(node, result[Symbol.asyncIterator](), save._time);
+			if (current) {
+				startLoading(node, flag);
+			}
 			return;
 		}
 	}
