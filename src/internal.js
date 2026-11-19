@@ -1888,10 +1888,15 @@ function root(fn) {
 		node._flag = flag & ~FLAG_PAUSED;
 		if (flag & (FLAG_STALE | FLAG_PENDING)) {
 			if (flag & FLAG_STALE || needsUpdate(/** @type {Effect} */(node), TIME)) {
-				/** @type {Effect} */(node)._receive();
-				return;
+				/** A locked one re-runs once its shield releases (replay):
+				 *  until then its children keep updating. */
+				if (!(flag & FLAG_SHIELD)) {
+					/** @type {Effect} */(node)._receive();
+					return;
+				}
+			} else {
+				node._flag &= ~(FLAG_STALE | FLAG_PENDING);
 			}
-			node._flag &= ~(FLAG_STALE | FLAG_PENDING);
 		}
 		let owned = node._owned;
 		if (owned !== null) {
@@ -2458,7 +2463,8 @@ function root(fn) {
 		 *  channel of a disposed node is not reallocated. */
 		if (this._flag & FLAG_DISPOSED || CLEANING.indexOf(this) !== -1) {
 			let ctrl = this._chan !== null ? this._chan._controller : null;
-			if (ctrl === null) {
+			/** One an abort listener asked for meanwhile is the next run's. */
+			if (ctrl === null || !ctrl.signal.aborted) {
 				ctrl = new AbortController();
 				ctrl.abort();
 			}
@@ -2801,7 +2807,7 @@ function root(fn) {
 						FENCE = SEED;
 						this._update(TIME);
 					}
-					if (SENDER_COUNT > 0 || DISPOSER_COUNT > 0) {
+					if (queued()) {
 						flush();
 					}
 				} finally {
@@ -2830,6 +2836,12 @@ function root(fn) {
 	 */
 	function unguard(receiver, flag) {
 		let added = receiver._flag & ~flag;
+		let owner = receiver._owner;
+		/** A pause() made during the write, of the receiver or an owner,
+		 *  holds. */
+		if ((receiver._flag & (FLAG_OWNER | FLAG_HALT)) === (FLAG_OWNER | FLAG_HALT) || (owner && owner._flag & FLAG_PAUSED)) {
+			flag |= FLAG_PAUSED;
+		}
 		receiver._flag &= flag | ~(FLAG_PAUSED | FLAG_STALE | FLAG_PENDING);
 		if (added & FLAG_PENDING && !(flag & (FLAG_STALE | FLAG_PENDING))) {
 			let dep = receiver._dep1;
@@ -5031,7 +5043,7 @@ function checkStale(node) {
 	try {
 		FENCE = SEED;
 		let stale = needsUpdate(node, TIME);
-		if (SENDER_COUNT > 0 || DISPOSER_COUNT > 0) {
+		if (queued()) {
 			flush();
 		}
 		return stale;
@@ -5875,9 +5887,11 @@ function unmarkDeps(node) {
 function resetChannel(node) {
 	let chan = node._chan;
 	/** Kept, aborted, for the cleanups that run next: controller()
-	 *  replaces it in the next run. */
+	 *  replaces it in the next run. An abort listener sees it too. */
 	if (chan._controller !== null) {
+		CLEANING.push(node);
 		chan._controller.abort();
+		CLEANING.pop();
 	}
 	chan._defers = null;
 	clearChannel(chan, node);
@@ -6416,7 +6430,7 @@ function startCompute(node) {
 		try {
 			FENCE = SEED;
 			node._update(TIME);
-			if (SENDER_COUNT > 0 || DISPOSER_COUNT > 0) {
+			if (queued()) {
 				flush();
 			}
 		} finally {
@@ -6449,7 +6463,7 @@ function startEffect(node) {
 					commitThrow(err);
 				}
 			}
-			if (SENDER_COUNT > 0 || DISPOSER_COUNT > 0) {
+			if (queued()) {
 				flush();
 			}
 		} finally {
@@ -6616,7 +6630,7 @@ function deferEffect(node) {
 			try {
 				FENCE = SEED;
 				dep._refresh();
-				if (SENDER_COUNT > 0 || DISPOSER_COUNT > 0) {
+				if (queued()) {
 					flush();
 				}
 			} finally {
@@ -6905,7 +6919,18 @@ function transact(fn, a, b, c, d) {
 		commitThrow(err);
 	}
 	IDLE = true;
-	if (
+	if (queued()) {
+		flush();
+	}
+}
+
+/**
+ * Whether a transaction left work for the flush: writes, disposals,
+ * rejections, queued nodes, a resume()'s included, or an error to throw.
+ * @returns {boolean}
+ */
+function queued() {
+	return (
 		PENDING !== null ||
 		SENDER_COUNT > 0 ||
 		DISPOSER_COUNT > 0 ||
@@ -6913,9 +6938,7 @@ function transact(fn, a, b, c, d) {
 		COMPUTE_COUNT > 0 ||
 		SCOPE_COUNT > 0 ||
 		RECEIVER_COUNT > 0
-	) {
-		flush();
-	}
+	);
 }
 
 /**
