@@ -2905,7 +2905,8 @@ function root(fn) {
 		if (flag & FLAG_REFUSE) {
 			flag = (flag | FLAG_ERROR) & ~FLAG_REFUSE;
 		}
-		this._flag = flag & ~FLAG_LOADING;
+		/** The activation ends: a stable task's first one ends its setup. */
+		this._flag = flag & ~(FLAG_LOADING | FLAG_SETUP);
 
 		/** A disposed task never settles. */
 		if (flag & FLAG_DISPOSED) {
@@ -3071,6 +3072,9 @@ function root(fn) {
 			/** @type {number} */
 			let reused;
 			if (flag & FLAG_SETUP) {
+				if (this._dep1 !== null || this._deps !== null) {
+					restartSetup(this);
+				}
 				dbase = DBASE;
 				DBASE = DCOUNT;
 			} else {
@@ -3139,6 +3143,11 @@ function root(fn) {
 				}
 				return;
 			}
+			/** A stable task tracks the reads of its whole first activation,
+			 *  after an await too: it stays in setup until that settles. */
+			if ((flag & (FLAG_STABLE | FLAG_SETUP)) === (FLAG_STABLE | FLAG_SETUP)) {
+				state = this._flag |= FLAG_SETUP;
+			}
 			if (state & FLAG_CALLBACK) {
 				let i = findHeld(this);
 				/** Nothing delivered yet: loading from here on. Like the
@@ -3161,6 +3170,7 @@ function root(fn) {
 				startedLoading(this, flag, time);
 				return;
 			}
+			this._flag &= ~FLAG_SETUP;
 			if (this._flag & FLAG_REFUSE) {
 				this._flag = (this._flag | FLAG_ERROR) & ~FLAG_REFUSE;
 			}
@@ -3304,6 +3314,9 @@ function root(fn) {
 			/** @type {number} */
 			let reused;
 			if (flag & FLAG_SETUP) {
+				if (this._dep1 !== null || this._deps !== null) {
+					restartSetup(this);
+				}
 				dbase = DBASE;
 				DBASE = DCOUNT;
 			} else {
@@ -3332,6 +3345,12 @@ function root(fn) {
 						this._flag |= FLAG_SINGLE;
 					}
 					DBASE = dbase;
+					/** A stable spawn tracks the reads of its whole first
+					 *  activation, after an await too: it stays in setup until
+					 *  that settles, or the async tail sees a sync result. */
+					if ((flag & (FLAG_STABLE | FLAG_ASYNC)) !== (FLAG_STABLE | FLAG_ASYNC)) {
+						this._flag &= ~FLAG_SETUP;
+					}
 				} else {
 					let newLen = this._deps !== null ? this._deps.length : 0;
 					if (REUSED !== depCount || newLen !== depsLen) {
@@ -3349,7 +3368,7 @@ function root(fn) {
 					VCOUNT = saveStart;
 				}
 				STAMP = current;
-				flag = this._flag &= ~(FLAG_SETUP | FLAG_STALE | FLAG_PENDING);
+				flag = this._flag &= ~(FLAG_STALE | FLAG_PENDING);
 			}
 		}
 
@@ -3376,6 +3395,7 @@ function root(fn) {
 			if (flag & FLAG_ASYNC && startAsync(this, value, time)) {
 				return;
 			}
+			this._flag &= ~FLAG_SETUP;
 			/** Sync result: the activation settles here, deferred deps too. */
 			if (
 				this._flag & FLAG_CHANNEL &&
@@ -3416,7 +3436,8 @@ function root(fn) {
 			return;
 		}
 		let flag = this._flag;
-		this._flag &= ~(FLAG_LOADING | FLAG_SUSPEND);
+		/** The activation ends: a stable spawn's first one ends its setup. */
+		this._flag &= ~(FLAG_LOADING | FLAG_SUSPEND | FLAG_SETUP);
 
 		/** A disposed node never settles. One whose disposal waits for
 		 *  its shields is not marked yet, and settles as usual. */
@@ -4315,6 +4336,19 @@ function killTree(node, error) {
 	/** Queued even when disposed already, so that a flush runs and
 	 *  throws the Fatal. */
 	DISPOSES[DISPOSER_COUNT++] = top;
+}
+
+/**
+ * A setup run of a node that has deps: a stable task or spawn re-run
+ * before its first activation settled, which keeps it in setup. What
+ * the dropped activation tracked is dropped, and it tracks again from
+ * scratch, so setup never links a dep twice.
+ * @param {Compute | Effect} node
+ * @returns {void}
+ */
+function restartSetup(node) {
+	clearDeps(node);
+	node._flag &= ~FLAG_SINGLE;
 }
 
 /**
