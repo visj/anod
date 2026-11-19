@@ -40,7 +40,8 @@ const FLAG_WEAK = 1 << 6;
  * FLAG_VISIT goes on any node. */
 /** On a resource: its newest save failed, the value fell back to
  *  _svalue, and _fault holds the error. is(ERROR) and c.rejected()
- *  report it; reads don't throw. */
+ *  report it; reads don't throw. On a task that failed and loads again:
+ *  the error is the last run's, kept until the settle replaces it. */
 const FLAG_REJECTED = 1 << 7;
 /** In the first run of an unbound node: reads go to DSTACK, and are
  *  sliced into _deps when the fn returns. A bound node is created with
@@ -2594,7 +2595,7 @@ function root(fn) {
 			hold(this, null, err);
 			return;
 		}
-		this._flag |= FLAG_ERROR;
+		this._flag = (this._flag & ~FLAG_REJECTED) | FLAG_ERROR;
 		this._settle(this._wrap(err));
 	};
 
@@ -2927,6 +2928,10 @@ function root(fn) {
 			return;
 		}
 		let flag = this._flag;
+		/** The error kept from the last run while loading (startedLoading). */
+		if (flag & FLAG_REJECTED) {
+			flag &= ~(FLAG_ERROR | FLAG_REJECTED);
+		}
 		if (flag & FLAG_REFUSE) {
 			flag = (flag | FLAG_ERROR) & ~FLAG_REFUSE;
 		}
@@ -3044,7 +3049,8 @@ function root(fn) {
 				FLAG_MUTABLE |
 				FLAG_SUSPEND |
 				FLAG_CALLBACK |
-				FLAG_REFUSE
+				FLAG_REFUSE |
+				FLAG_REJECTED
 			);
 
 		/** Reset channel state from previous activation. Handles both
@@ -4904,13 +4910,19 @@ function startAsync(node, value, time) {
  * c.pending() must run again to see it. The reader checking it, and
  * the others it marked pending, see the change time. Already loading,
  * its readers know. On a first run no reader has run before it, so the
- * stamp is no news to anyone.
+ * stamp is no news to anyone. A task that failed keeps its failure while
+ * it loads again, as it keeps an old value: c.val() throws the same
+ * Defect and c.rejected() returns it. FLAG_REJECTED marks the error as
+ * the last run's, which the settle replaces.
  * @param {Compute} node
  * @param {number} flag the state before the run
  * @param {number} time
  * @returns {void}
  */
 function startedLoading(node, flag, time) {
+	if (flag & FLAG_ERROR) {
+		node._flag |= FLAG_ERROR | FLAG_REJECTED;
+	}
 	if (!(flag & FLAG_LOADING)) {
 		node._ctime = time;
 	}
@@ -5148,7 +5160,8 @@ function resolveIterator(node, iterator, time) {
 			if (result.value !== void 0) {
 				settleIdle(node, result.value, time, false);
 			} else if (node._flag & FLAG_LOADING) {
-				settleIdle(node, node._value, time, false);
+				/** A task reloading after a failure has no value to keep. */
+				settleIdle(node, node._flag & FLAG_REJECTED ? void 0 : node._value, time, false);
 			}
 			return;
 		}
