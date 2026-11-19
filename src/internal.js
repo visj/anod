@@ -106,6 +106,8 @@ const FLAG_CALLBACK = 1 << 27;
  *  when the activation settles, so readers never see the error flag next
  *  to the previous value. */
 const FLAG_REFUSE = 1 << 28;
+/** On an effect, which has no c.refuse(): its fn runs now, for shield(). */
+const FLAG_RUNNING = FLAG_REFUSE;
 /** A scratch mark, set and cleared within one call that runs no user
  *  code: checkCycle and awaits() mark the nodes they walk, and the
  *  settle passes (settleNotify, settleDeps) mark the nodes
@@ -2372,6 +2374,11 @@ function root(fn) {
 		if ((flag & (FLAG_DISPOSED | FLAG_SHIELD)) === FLAG_DISPOSED) {
 			return;
 		}
+		/** Outside an activation, from a context kept after its sync run
+		 *  ended, there is nothing to shield. */
+		if (!(flag & (FLAG_RUNNING | FLAG_LOADING))) {
+			return;
+		}
 		if (flag & FLAG_SHIELD && SHIELDS.indexOf(this) !== -1) {
 			return;
 		}
@@ -3333,6 +3340,7 @@ function root(fn) {
 		} else {
 			this._recover = null;
 		}
+		this._flag |= FLAG_RUNNING;
 
 		/** @type {*} */
 		let value;
@@ -3354,7 +3362,7 @@ function root(fn) {
 				}
 			} finally {
 				/** Kept in flag for the tail, which needs the bits the fn set. */
-				flag = this._flag &= ~(FLAG_STALE | FLAG_PENDING);
+				flag = this._flag &= ~(FLAG_STALE | FLAG_PENDING | FLAG_RUNNING);
 			}
 		} else {
 			/** Setup or dynamic, so unbound: bump STAMP for dep tracking */
@@ -3423,7 +3431,7 @@ function root(fn) {
 					VCOUNT = saveStart;
 				}
 				STAMP = current;
-				flag = this._flag &= ~(FLAG_STALE | FLAG_PENDING);
+				flag = this._flag &= ~(FLAG_STALE | FLAG_PENDING | FLAG_RUNNING);
 			}
 		}
 
