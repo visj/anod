@@ -5574,6 +5574,9 @@ function settleHeld(node, i) {
 		node._flag &= ~FLAG_CALLBACK;
 		return;
 	}
+	/** The steps ran in this run, which never started loading: runStep
+	 *  marked it loading only for them, so c.equal() decides. */
+	node._flag &= ~FLAG_LOADING;
 	if (failed) {
 		node._error(held);
 	} else {
