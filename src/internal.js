@@ -2290,7 +2290,9 @@ function root(fn) {
 	/**
 	 * Subscribes an array awaiter to every live member, so that it
 	 * re-runs when any of them changes, whether the await resolved
-	 * or failed.
+	 * or failed. A member that waits on it closed a cycle, which the
+	 * single-task form does not subscribe to either: the two would
+	 * re-run each other for good.
 	 * @param {AsyncReceiver} node
 	 * @param {Array<Compute>} tasks
 	 * @param {boolean} sync - inside node's sync run: track like val()
@@ -2299,7 +2301,11 @@ function root(fn) {
 		let count = tasks.length;
 		for (let i = 0; i < count; i++) {
 			let task = tasks[i];
-			if (!(task._flag & FLAG_DISPOSED) && task !== node) {
+			if (
+				!(task._flag & FLAG_DISPOSED) &&
+				task !== node &&
+				!(task._flag & FLAG_LOADING && awaits(task, node))
+			) {
 				if (sync) {
 					track(node, task);
 				} else {
