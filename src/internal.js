@@ -5373,8 +5373,9 @@ function resumeWaiters(waiters, count, value, isError) {
 /**
  * Pass 3 of settleNotify() for one sub: unmarks it, and unless quiet,
  * marks it stale and wakes it. An unmarked sub is a waiter, which pass
- * 4 resumes instead. An array-awaiting sub (FLAG_BLOCKED) is marked
- * but not woken: its re-scan reads the value.
+ * 4 resumes instead: an array-awaiting sub (FLAG_BLOCKED) whose re-scan
+ * reads the value among them. One still marked does not wait on the
+ * node, so it is woken, blocked or not.
  * @param {Receiver} sub
  * @param {boolean} quiet
  * @returns {void}
@@ -5385,7 +5386,7 @@ function notifyMarked(sub, quiet) {
 		sub._flag = flags & ~FLAG_VISIT;
 		if (!quiet) {
 			sub._flag |= FLAG_STALE;
-			if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_BLOCKED | FLAG_DISPOSED | FLAG_PAUSED))) {
+			if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_PAUSED))) {
 				sub._receive();
 			}
 		}
