@@ -339,6 +339,13 @@ var TEARING = false;
 var NESTED = false;
 
 /**
+ * The node whose cleanups run, for controller(): teardown aborted its
+ * controller before them, so a cleanup sees it aborted.
+ * @type {Compute | Effect | Root | null}
+ */
+var CLEANING = null;
+
+/**
  * The write queue: three parallel arrays that share SENDER_COUNT. The
  * drain calls UPDATES[i](SENDERS[i], PAYLOADS[i], time) for each entry,
  * then clears them back to null. Entries are signal and resource writes
@@ -2401,6 +2408,16 @@ function root(fn) {
 	 * @returns {AbortController}
 	 */
 	function controller() {
+		/** In its own cleanup, after teardown aborted it, or disposed. The
+		 *  channel of a disposed node is not reallocated. */
+		if (this === CLEANING || this._flag & FLAG_DISPOSED) {
+			let ctrl = this._chan !== null ? this._chan._controller : null;
+			if (ctrl === null) {
+				ctrl = new AbortController();
+				ctrl.abort();
+			}
+			return ctrl;
+		}
 		let channel = this._channel();
 		let ctrl = channel._controller;
 		if (ctrl === null || ctrl.signal.aborted) {
@@ -4078,8 +4095,12 @@ function clearSubs(sender) {
  */
 function clearCleanup(node) {
 	let cleanup = node._cleanup;
+	let prev = CLEANING;
 	node._cleanup = null;
-	return callAll(cleanup, true);
+	CLEANING = node;
+	let error = callAll(cleanup, true);
+	CLEANING = prev;
+	return error;
 }
 
 /**
@@ -5788,9 +5809,10 @@ function unmarkDeps(node) {
  */
 function resetChannel(node) {
 	let chan = node._chan;
+	/** Kept, aborted, for the cleanups that run next: controller()
+	 *  replaces it in the next run. */
 	if (chan._controller !== null) {
 		chan._controller.abort();
-		chan._controller = null;
 	}
 	chan._defers = null;
 	clearChannel(chan, node);
