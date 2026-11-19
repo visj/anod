@@ -336,12 +336,13 @@ var TEARING = false;
 
 
 /**
- * The node whose teardown runs its cleanups, or an interrupted run's
- * finalizers, for controller(): teardown aborted its controller before
- * them, so they see it aborted.
- * @type {Compute | Effect | Root | null}
+ * The nodes whose teardown runs, innermost last, for controller():
+ * teardown aborted their controllers before their cleanups and an
+ * interrupted run's finalizers, so these see them aborted, and so does
+ * a child's cleanup that asks its owner for its controller.
+ * @type {Array<Compute | Effect | Root>}
  */
-var CLEANING = null;
+var CLEANING = [];
 
 /**
  * The write queue: three parallel arrays that share SENDER_COUNT. The
@@ -2444,7 +2445,7 @@ function root(fn) {
 	function controller() {
 		/** In its own cleanup, after teardown aborted it, or disposed. The
 		 *  channel of a disposed node is not reallocated. */
-		if (this === CLEANING || this._flag & FLAG_DISPOSED) {
+		if (this._flag & FLAG_DISPOSED || CLEANING.indexOf(this) !== -1) {
 			let ctrl = this._chan !== null ? this._chan._controller : null;
 			if (ctrl === null) {
 				ctrl = new AbortController();
@@ -4101,11 +4102,10 @@ function clearSubs(sender) {
  */
 function clearCleanup(node) {
 	let cleanup = node._cleanup;
-	let prev = CLEANING;
 	node._cleanup = null;
-	CLEANING = node;
+	CLEANING.push(node);
 	let error = callAll(cleanup, true);
-	CLEANING = prev;
+	CLEANING.pop();
 	return error;
 }
 
@@ -4237,12 +4237,11 @@ function clearOwned(owner) {
 function clearRun(owner) {
 	/** The run's controller is aborted: its finalizers see it, as its
 	 *  cleanups do. */
-	let prev = CLEANING;
-	CLEANING = owner;
+	CLEANING.push(owner);
 	let finalized = owner._finalize !== null ? clearFinalize(/** @type {Effect} */(owner)) : null;
 	let owned = owner._owned !== null ? clearOwned(owner) : null;
 	let cleaned = owner._cleanup !== null ? clearCleanup(owner) : null;
-	CLEANING = prev;
+	CLEANING.pop();
 	let error = finalized || owned || cleaned;
 	if (isKilled(owner)) {
 		/** A c.fatal() in it paused the owner: the run it was about to
