@@ -3217,7 +3217,7 @@ function root(fn) {
 				if (flag & FLAG_LOADING) {
 					this._ctime = time;
 				}
-				settleHeld(this, i);
+				settleHeld(this, i, flag, time);
 				return;
 			}
 			if (startAsync(this, value, time)) {
@@ -5561,9 +5561,11 @@ function relay(node, fn, value, isError) {
  * that waits leaves the task loading, to settle through relay().
  * @param {Compute} node
  * @param {number} i
+ * @param {number} flag - the state before the run
+ * @param {number} time - the run's
  * @returns {void}
  */
-function settleHeld(node, i) {
+function settleHeld(node, i, flag, time) {
 	let fn = HELD[i + 1];
 	let held = HELD[i + 2];
 	let failed = false;
@@ -5575,8 +5577,11 @@ function settleHeld(node, i) {
 		held = err;
 		failed = true;
 	}
+	/** A step waits: the run is loading from here on, as when no
+	 *  delivery was held. */
 	if (held === REGRET && !failed) {
 		node._flag &= ~FLAG_CALLBACK;
+		startedLoading(node, flag, time);
 		return;
 	}
 	/** The steps ran in this run, which never started loading: runStep
