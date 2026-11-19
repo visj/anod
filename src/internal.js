@@ -5133,13 +5133,27 @@ function settleOrQueue(node, value, time, failed) {
  * @returns {void}
  */
 function settleIdle(node, value, time, failed) {
+	/** A transaction, as batch() opens: a callback continues the run,
+	 *  so what it writes, refreshes or disposes is queued as in the fn,
+	 *  and drains once it has returned. */
 	NESTED = true;
+	IDLE = false;
+	FENCE = SEED;
 	try {
 		settleIf(node, value, time, failed);
 	} finally {
 		NESTED = false;
+		IDLE = true;
 	}
-	if (PENDING !== null) {
+	if (
+		PENDING !== null ||
+		SENDER_COUNT > 0 ||
+		DISPOSER_COUNT > 0 ||
+		REJECT_COUNT > 0 ||
+		COMPUTE_COUNT > 0 ||
+		SCOPE_COUNT > 0 ||
+		RECEIVER_COUNT > 0
+	) {
 		flush();
 	}
 }

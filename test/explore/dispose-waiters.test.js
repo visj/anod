@@ -518,25 +518,34 @@ describe("a waiter disposed while a settle delivers to it", () => {
      *       task settles; its waiter list is detached:
      *         [ waiter1, waiter2 ]
      *       pass 4, waiter 1 (FLAG_RELAY) → relay → onResolve:
-     *         other().dispose()   ← anod is idle, so this runs now
-     *           waiter 2 is disposed. Disposal resets its flags to
-     *           FLAG_DISPOSED alone, so FLAG_RELAY is gone.
-     *       pass 4, waiter 2: disposed → skipped
-     *     → seen = []
+     *         other().dispose()   ← queued: a settle delivers as a
+     *           transaction, as batch() does (2026-11-19), so a
+     *           callback's writes and disposals drain once it returns
+     *       pass 4, waiter 2: not disposed yet → onResolve(1)
+     *       the drain disposes waiter 2
+     *     → seen = [1], and waiter 2 is disposed
+     *
+     * Before 2026-11-19 the callback ran at idle, so the dispose ran at
+     * once and waiter 2 was skipped (seen = []).
      *
      * Before, the loop did not check: with FLAG_RELAY gone, waiter 2
      * looked like a plain function waiter, and its onResolve(1) was
      * called on a disposed spawn (seen = [1]).
      */
-    test("a callback waiter disposed by an earlier waiter's callback never runs", async () => {
+    test("a callback waiter disposed by an earlier waiter's callback is disposed once the settle has delivered", async () => {
         const seen = [];
+        let second;
         const { r, resolve } = twoWaiters(
-            (cx, task, other) => cx.suspend(task, () => other().dispose()),
+            (cx, task, other) => cx.suspend(task, () => {
+                second = other();
+                second.dispose();
+            }),
             (cx, task) => cx.suspend(task, (v) => seen.push(v))
         );
         resolve(1);
         await wait();
-        expect(seen).toEqual([]);
+        expect(seen).toEqual([1]);
+        expect(second.is(DISPOSED)).toBe(true);
         r.dispose();
     });
 
