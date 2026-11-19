@@ -966,13 +966,15 @@ function beginWrite(node, prev) {
 
 /**
  * Runs a resource's loader now, or queues it while the engine is busy,
- * as an async write is queued.
+ * as an async write is queued. At idle the loader runs as a transaction,
+ * as a task's fn runs in the flush: what it writes, or what an older
+ * save delivers meanwhile, waits until the load has started.
  * @param {AsyncSender} node
  * @returns {void}
  */
 function load(node) {
 	if (IDLE) {
-		runLoad(node);
+		transact(runLoad, node);
 	} else {
 		schedule(node, null, runLoad);
 	}
@@ -1323,6 +1325,19 @@ function asyncAssign(node, payload) {
  */
 function asyncRun(node, fn) {
 	runSave(node, fn, startValue(node));
+}
+
+/**
+ * r.set(value, fn) at idle: writes the optimistic value, then starts
+ * the save before the flush, so that subscribers see it as loading.
+ * @template T
+ * @param {AsyncSender<T>} node
+ * @param {T | (function(T): T)} value
+ * @param {function(AsyncSender<T>, T): (T | Promise<T>)} fn
+ */
+function saveNow(node, value, fn) {
+	writeValue(node, value);
+	runSave(node, fn, node._value);
 }
 
 /**
@@ -2710,18 +2725,13 @@ function root(fn) {
 			scheduleResource(this, value, asyncFn);
 			return true;
 		}
+		/** A save runs as a transaction, as load() does. */
 		if (asyncFn !== void 0) {
-			let changed = writeValue(this, value);
-			/** Starts the activation before flushing, so that subscribers
-			 *  see the optimistic value as loading. */
-			runSave(this, asyncFn, this._value);
-			if (changed) {
-				flush();
-			}
+			transact(saveNow, this, value, asyncFn);
 			return true;
 		}
 		if (typeof value === "function") {
-			runSave(this, value, startValue(this));
+			transact(asyncRun, this, value);
 			return true;
 		}
 		if (writeResource(this, value)) {
