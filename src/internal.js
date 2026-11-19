@@ -3107,9 +3107,9 @@ function root(fn) {
 				}
 			} catch (error) {
 				value = defect(error);
-				/** A throw wins over a callback that already settled. */
+				/** A throw wins over a callback, settled or not. */
 				if (this._flag & FLAG_CALLBACK) {
-					unhold(this);
+					dropStep(this);
 				}
 				this._flag = (this._flag | FLAG_ERROR) & ~FLAG_CALLBACK;
 			}
@@ -3142,9 +3142,9 @@ function root(fn) {
 				value = this._fn(this, this._value, args);
 			} catch (error) {
 				value = defect(error);
-				/** A throw wins over a callback that already settled. */
+				/** A throw wins over a callback, settled or not. */
 				if (this._flag & FLAG_CALLBACK) {
-					unhold(this);
+					dropStep(this);
 				}
 				this._flag = (this._flag | FLAG_ERROR) & ~FLAG_CALLBACK;
 			}
@@ -5157,22 +5157,25 @@ function errorLater(node, payload) {
  * @returns {void}
  */
 function resolvePromise(node, source, time) {
+	/** The callback form counts only while the node waits on it: a run
+	 *  that threw after it no longer does (dropStep). */
 	let done = false;
+	let setup = typeof source === "function";
 	/** @param {T} val */
 	let resolve = function (val) {
-		if (!done) {
+		if (!done && (!setup || node._flag & FLAG_SUSPEND)) {
 			done = true;
 			settleOrQueue(node, val, time, false);
 		}
 	};
 	/** @param {*} err */
 	let reject = function (err) {
-		if (!done) {
+		if (!done && (!setup || node._flag & FLAG_SUSPEND)) {
 			done = true;
 			settleOrQueue(node, err, time, true);
 		}
 	};
-	if (typeof source === "function") {
+	if (setup) {
 		source(resolve, reject);
 	} else {
 		source.then(resolve, reject);
@@ -6481,7 +6484,7 @@ function failStart(node, error) {
  */
 function abortRun(node, error, mask) {
 	if (node._flag & FLAG_CALLBACK) {
-		unhold(node);
+		dropStep(node);
 	}
 	node._flag &= ~(mask | FLAG_SUSPEND | FLAG_CALLBACK);
 	if (node._finalize !== null) {
