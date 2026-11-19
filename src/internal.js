@@ -1851,7 +1851,7 @@ function root(fn) {
 	/** @this {Owner} */
 	RootProto.pause = EffectProto.pause = function () {
 		this._flag |= FLAG_HALT;
-		pauseNode(this);
+		pauseNode(this, false);
 	};
 
 	/**
@@ -3725,6 +3725,10 @@ function root(fn) {
 		if (owner._flag & FLAG_OWNER) {
 			addOwned(owner, node);
 		}
+		/** Frozen: see pauseNode(). */
+		if (flag & FLAG_EAGER && owner._flag & FLAG_PAUSED && isFrozen(owner)) {
+			node._flag &= ~FLAG_EAGER;
+		}
 		if (!(flag & FLAG_DEFER)) {
 			startCompute(node);
 		}
@@ -4397,7 +4401,7 @@ function killTree(node, error) {
 		endShields(top);
 	}
 	if (!(top._flag & FLAG_DISPOSED)) {
-		pauseNode(top);
+		pauseNode(top, true);
 	}
 	/** Queued even when disposed already, so that a flush runs and
 	 *  throws the Fatal. */
@@ -6040,8 +6044,9 @@ function deliverRejects() {
  * _receive() returns early. Computes are not paused because
  * they are pull-based and inherently lazy.
  * @param {Owner} node
+ * @param {boolean} freeze - for a subtree that only ends in its disposal
  */
-function pauseNode(node) {
+function pauseNode(node, freeze) {
 	node._flag |= FLAG_PAUSED;
 	let owned = node._owned;
 	if (owned !== null) {
@@ -6049,9 +6054,14 @@ function pauseNode(node) {
 		for (let i = 0; i < count; i++) {
 			let child = owned[i];
 			if (child._flag & FLAG_OWNER) {
-				pauseNode(/** @type {Owner} */(child));
+				pauseNode(/** @type {Owner} */(child), freeze);
 			} else if (child instanceof Action) {
 				child._flag |= FLAG_PAUSED;
+			} else if (freeze) {
+				/** A frozen subtree only ends in its disposal: its eager
+				 *  computes turn lazy for good, so a change does not run
+				 *  them, and a read still does. */
+				child._flag &= ~FLAG_EAGER;
 			}
 		}
 	}
@@ -6069,7 +6079,7 @@ function pauseNode(node) {
 function deferDispose(node) {
 	if (!(node._flag & FLAG_DISPOSING)) {
 		node._flag |= FLAG_DISPOSING;
-		pauseNode(node);
+		pauseNode(node, true);
 	}
 }
 
@@ -6182,7 +6192,7 @@ function replay(node) {
 	}
 	if (frozen) {
 		if (top !== null) {
-			pauseNode(top);
+			pauseNode(top, true);
 		}
 	} else if (rerun !== null) {
 		/** @type {Effect} */(rerun)._receive();
