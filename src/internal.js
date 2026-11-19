@@ -1917,8 +1917,9 @@ function root(fn) {
 	 */
 	RootProto.resume = EffectProto.resume = function () {
 		this._flag &= ~FLAG_HALT;
-		/** A subtree waiting to be disposed stays frozen (D10). */
-		if (!(this._flag & FLAG_PAUSED) || (SHIELDS.length > 0 && isFrozen(this))) {
+		/** A subtree waiting to be disposed stays frozen (D10), and a
+		 *  tree a c.fatal() ended runs nothing again. */
+		if (!(this._flag & FLAG_PAUSED) || (SHIELDS.length > 0 && isFrozen(this)) || isKilled(this)) {
 			return;
 		}
 		if (IDLE) {
