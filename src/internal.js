@@ -2236,10 +2236,20 @@ function root(fn) {
 		 *  when it settles or is disposed, and calls onSettle or onFail. */
 		let bound = new Array(count);
 		let done = false;
+		/** Leaves only its own waits: the node may wait on other things,
+		 *  an await started before this one, or another array. */
 		let end = function (fn, value, isError) {
 			done = true;
 			node._flag &= ~FLAG_BLOCKED;
-			clearChannel(node._chan, node);
+			for (let i = 0; i < count; i++) {
+				if (bound[i]) {
+					let task = tasks[i];
+					if (task._flag & FLAG_WAITER) {
+						removeWaiter(task, node, onSettle);
+					}
+					clearRespond(node, task);
+				}
+			}
 			subscribeArray(node, tasks, false);
 			deliver(node, fn, value, isError);
 		};
@@ -5954,14 +5964,15 @@ function awaits(task, node) {
  * Clears FLAG_WAITER on the responder when the last waiter is removed.
  * @param {AsyncSender} responder
  * @param {AsyncReceiver} awaiter
+ * @param {Function=} resolve - only the entry with this resolve
  * @returns {void}
  */
-function removeWaiter(responder, awaiter) {
+function removeWaiter(responder, awaiter, resolve) {
 	let responderCh = responder._chan;
 	let waiters = responderCh._waiters;
 	let count = waiters.length;
 	for (let i = 0; i < count; i += 3) {
-		if (waiters[i] !== awaiter) {
+		if (waiters[i] !== awaiter || (resolve !== void 0 && waiters[i + 1] !== resolve)) {
 			continue;
 		}
 		let lastReject = waiters.pop();
