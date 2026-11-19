@@ -451,6 +451,9 @@ var PENDING = null;
 var UNHANDLED = null;
 /** @type {Effect | null} */
 var UNHANDLED_NODE = null;
+/** How many handlers that effect's owner had when it declined: one it
+ *  registers after is asked when the error escapes into its run. */
+var UNHANDLED_COUNT = 0;
 
 /**
  * Minimal factory-only context with no ownership. Nodes created
@@ -4350,15 +4353,16 @@ function purgeOwned(owner) {
  * dead already.
  * @param {Owner} owner
  * @param {Defect} error
+ * @param {number=} start - the first handler to ask
  * @returns {Defect | null} null if a handler took it, or the error to pass on
  */
-function checkRecover(owner, error) {
+function checkRecover(owner, error, start) {
 	let recover = owner._recover;
 	if (recover !== null) {
 		if (typeof recover === "function") {
 			recover = [recover];
 		}
-		for (let i = 0; i < recover.length; i++) {
+		for (let i = start | 0; i < recover.length; i++) {
 			try {
 				recover[i](error);
 				return null;
@@ -6464,10 +6468,13 @@ function requeue(queue, count, total) {
  * @returns {void}
  */
 function failStart(node, error) {
+	/** Read first: the teardown clears node._owner. */
+	let recover = node._owner !== null ? node._owner._recover : null;
 	let err = abortRun(node, error, 0);
 	if (err !== null) {
 		UNHANDLED = err;
 		UNHANDLED_NODE = node;
+		UNHANDLED_COUNT = recover === null ? 0 : typeof recover === "function" ? 1 : recover.length;
 		throw err;
 	}
 }
@@ -6501,7 +6508,7 @@ function abortRun(node, error, mask) {
  *
  * An error that failStart rethrew from one of node's own children has
  * been declined by node and its owners already, so they are not asked
- * again.
+ * again: only a handler node registered since then is.
  * @param {Effect | Action} node
  * @param {Defect} error
  * @returns {Defect | null} the error, if no handler took it
@@ -6513,6 +6520,14 @@ function endRun(node, error) {
 		/** @type {Effect} */(node)._owned.lastIndexOf(UNHANDLED_NODE) !== -1
 	) {
 		UNHANDLED = UNHANDLED_NODE = null;
+		let err = checkRecover(node, error, UNHANDLED_COUNT);
+		if (err === null) {
+			if (node._flag & FLAG_SHIELD) {
+				unshield(node);
+			}
+			return null;
+		}
+		error = err !== error ? bubble(node._owner, err) : err;
 	} else {
 		/** Its tree is ended by a c.fatal(): no handler is asked, and the
 		 *  flush disposes it. */
