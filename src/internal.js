@@ -6858,6 +6858,8 @@ function batch(fn) {
 function transact(fn, a, b, c, d) {
 	IDLE = false;
 	FENCE = SEED;
+	/** A new time: a node it pulls changes after its readers last ran. */
+	TIME++;
 	try {
 		fn(a, b, c, d);
 	} catch (err) {
