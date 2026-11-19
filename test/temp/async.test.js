@@ -1724,7 +1724,9 @@ describe("re-entry (nested pulls)", () => {
 			resolveOther(5);
 		});
 		await settle();
-		expect(runs).toEqual([0, 1, "cb loading"]);
+		/** The batch made the run stale before other settled: its step is
+		 *  dropped, as an await's continuation would be (relay). */
+		expect(runs).toEqual([0, 1]);
 		expect(t.is(LOADING)).toBe(true);
 		expect(t.get()).toBe("seed");
 	});

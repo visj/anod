@@ -494,7 +494,9 @@ describe("defer", () => {
 		expect(log).toEqual(["start a", "end a", "start b"]);
 	});
 
-	test("a deferred dep of a spawn that failed is not subscribed", async () => {
+	/** A spawn its own handler recovers survives, and subscribes its
+	 *  deferred deps at settle, as a failed task does. */
+	test("a deferred dep of a spawn that failed and recovered is subscribed", async () => {
 		const tok = signal("a");
 		let runs = 0;
 		c.spawn(async (c) => {
@@ -508,7 +510,7 @@ describe("defer", () => {
 		expect(runs).toBe(1);
 		tok.set("b");
 		await settle();
-		expect(runs).toBe(1);
+		expect(runs).toBe(2);
 	});
 });
 

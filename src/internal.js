@@ -343,6 +343,12 @@ var TEARING = false;
  * @type {Array<Compute | Effect | Root>}
  */
 var CLEANING = [];
+/**
+ * The waiter lists settleNotify() resumes, detached from their
+ * responders: an array await that ends drops its waits from them too.
+ * @type {Array<Array<AsyncReceiver | Function | null>>}
+ */
+var RESUMING = [];
 
 /**
  * The write queue: three parallel arrays that share SENDER_COUNT. The
@@ -2068,7 +2074,10 @@ function root(fn) {
 		 *  and let settleDeps deduplicate. */
 		if (!(taskNode._flag & FLAG_LOADING)) {
 			if (node._flag & FLAG_LOADING) {
-				subscribe(node, taskNode);
+				/** A stable node tracks nothing new after its setup. */
+				if ((node._flag & (FLAG_STABLE | FLAG_SETUP)) !== FLAG_STABLE) {
+					subscribe(node, taskNode);
+				}
 			} else {
 				track(node, taskNode);
 			}
@@ -2253,6 +2262,14 @@ function root(fn) {
 						removeWaiter(task, node, onSettle);
 					}
 					clearRespond(node, task);
+				}
+			}
+			for (let i = 0; i < RESUMING.length; i++) {
+				let list = RESUMING[i];
+				for (let j = 0; j < list.length; j += 3) {
+					if (list[j] === node && list[j + 1] === onSettle) {
+						list[j] = null;
+					}
 				}
 			}
 			subscribeArray(node, tasks, false);
@@ -3238,11 +3255,6 @@ function root(fn) {
 					startedLoading(this, flag, time);
 					return;
 				}
-				/** Settled in the fn: it ends loading, a change whatever the
-				 *  value, as in _settle. */
-				if (flag & FLAG_LOADING) {
-					this._ctime = time;
-				}
 				settleHeld(this, i, flag, time);
 				return;
 			}
@@ -3541,6 +3553,16 @@ function root(fn) {
 				err = error;
 			}
 		}
+		/** The activation ends, failed or not: the duplicate deps that
+		 *  reads across awaits left are dropped, and the deferred deps
+		 *  subscribed, as a task's settle does. */
+		let stale = false;
+		if (
+			this._deps !== null ||
+			(this._flag & FLAG_CHANNEL && this._chan._defers !== null)
+		) {
+			stale = settleDeps(this);
+		}
 		if (flag & FLAG_ERROR) {
 			this._flag &= ~FLAG_ERROR;
 			/** What no handler takes is thrown by the flush the settle runs
@@ -3550,15 +3572,14 @@ function root(fn) {
 			if (err !== null && FLUSHING && PENDING === null) {
 				PENDING = err;
 			}
+			/** Its own handler took it: a deferred dep that changed during
+			 *  the run re-runs it. */
+			if (stale && !(this._flag & FLAG_DISPOSED)) {
+				this._flag |= FLAG_STALE;
+				this._receive();
+				flush();
+			}
 			return;
-		}
-
-		let stale = false;
-		if (
-			this._flag & FLAG_CHANNEL &&
-			this._chan._defers !== null
-		) {
-			stale = settleDeps(this);
 		}
 		if (stale) {
 			this._flag |= FLAG_STALE;
@@ -4274,12 +4295,13 @@ function clearRun(owner) {
 	let cleaned = owner._cleanup !== null ? clearCleanup(owner) : null;
 	CLEANING.pop();
 	let error = finalized || owned || cleaned;
-	if (isKilled(owner)) {
-		/** A c.fatal() in it paused the owner: the run it was about to
-		 *  start is aborted. */
-		error = owner._flag & FLAG_PAUSED ? FATAL : null;
-	} else if (error !== null) {
+	if (error !== null && !isKilled(owner)) {
 		error = checkRecover(owner, error);
+	}
+	/** A c.fatal() in it, or in a handler, paused the owner: the run it
+	 *  was about to start is aborted. */
+	if (isKilled(owner)) {
+		error = owner._flag & FLAG_PAUSED ? FATAL : null;
 	}
 	owner._recover = null;
 	return error;
@@ -5366,6 +5388,7 @@ function settleNotify(node, quiet, rerun) {
 function resumeWaiters(waiters, count, value, isError) {
 	let error = null;
 	let thrown = false;
+	RESUMING.push(waiters);
 	for (let i = 0; i < count; i += 3) {
 		if (waiters[i] !== null) {
 			try {
@@ -5383,6 +5406,7 @@ function resumeWaiters(waiters, count, value, isError) {
 			}
 		}
 	}
+	RESUMING.pop();
 	if (thrown) {
 		throw error;
 	}
@@ -5560,6 +5584,12 @@ function relay(node, fn, value, isError) {
 		return;
 	}
 	let time = node._time;
+	/** A dep that changed in this settle made the run stale, as for a
+	 *  promise (settleIf): its re-run takes over, and the step never
+	 *  pairs an older read with the new value. */
+	if (!isCurrent(node, time)) {
+		return;
+	}
 	let result;
 	try {
 		result = runStep(node, fn, isError ? defect(value) : value);
@@ -5576,7 +5606,9 @@ function relay(node, fn, value, isError) {
 		return;
 	}
 	node._flag &= ~FLAG_CALLBACK;
-	if (result !== REGRET) {
+	/** A dep that changed meanwhile made the run stale, as for a
+	 *  promise (settleIf): its re-run takes over. */
+	if (result !== REGRET && isCurrent(node, time)) {
 		node._settle(result);
 	}
 }
@@ -5615,8 +5647,13 @@ function settleHeld(node, i, flag, time) {
 		return;
 	}
 	/** The steps ran in this run, which never started loading: runStep
-	 *  marked it loading only for them, so c.equal() decides. */
+	 *  marked it loading only for them, so c.equal() decides. Settled in
+	 *  the fn, a loading task ends loading: a change whatever the value,
+	 *  as in _settle. */
 	node._flag &= ~FLAG_LOADING;
+	if (flag & FLAG_LOADING) {
+		node._ctime = time;
+	}
 	if (failed) {
 		node._error(held);
 	} else {
@@ -6555,6 +6592,14 @@ function abortRun(node, error, mask) {
  * @returns {Defect | null} the error, if no handler took it
  */
 function endRun(node, error) {
+	/** Its tree is ended by a c.fatal(): no handler is asked, and the
+	 *  flush disposes it. */
+	if (isKilled(node)) {
+		if (error === UNHANDLED) {
+			UNHANDLED = UNHANDLED_NODE = null;
+		}
+		return null;
+	}
 	if (
 		error === UNHANDLED &&
 		/** @type {Effect} */(node)._owned !== null &&
@@ -6570,11 +6615,6 @@ function endRun(node, error) {
 		}
 		error = err !== error ? bubble(node._owner, err) : err;
 	} else {
-		/** Its tree is ended by a c.fatal(): no handler is asked, and the
-		 *  flush disposes it. */
-		if (isKilled(node)) {
-			return null;
-		}
 		/** Another tree's c.fatal() only cut the run short, synchronously
 		 *  or before its first await: it ends, and so does its shield. */
 		if (error.error === FATAL) {
