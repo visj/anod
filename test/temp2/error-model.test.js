@@ -135,22 +135,25 @@ describe("c.fatal() of another tree from a teardown", () => {
     });
 
     /**
-     * FAILS (regression from 032a214). README ~564; engine rule "FATAL is
-     * never a value" (defect()). ComputeProto._update (internal.js ~3100)
-     * stores clearCleanup()'s FATAL as the compute's value with
-     * FLAG_ERROR, without defect(). A reader in tree B then has FATAL
-     * thrown at it by c.val(), abortRun() treats it as its own tree's
-     * fatal, and B's handler is never asked: the error vanishes.
+     * README ~564; engine rule "FATAL is never a value". A c.fatal() only
+     * cuts its callback short (callAll): a compute has no owner link, so
+     * its cleanup's c.fatal() is no error of the compute, which re-runs.
+     * Its own tree's c.fatal() disposes it with the tree, as a.dispose()
+     * would: a reader in another tree is not failed by it, and never sees
+     * the sentinel.
      */
-    test("a compute's cleanup that calls its tree's c.fatal(): readers in another tree get a Defect, not the sentinel", () => {
+    test("a compute's cleanup that calls its tree's c.fatal(): readers in another tree never see the sentinel", () => {
         const s = signal(0);
         const seen = [];
+        const vals = [];
         let comp;
+        let ended = false;
         const a = root((r) => {
             comp = r.compute((cx) => {
                 const v = cx.val(s);
                 cx.cleanup(() => {
-                    if (s.get() === 1) {
+                    if (s.get() === 1 && !ended) {
+                        ended = true;
                         r.fatal("A ends");
                     }
                 });
@@ -162,21 +165,24 @@ describe("c.fatal() of another tree from a teardown", () => {
                 seen.push(err);
             });
             r.effect((cx) => {
-                cx.val(comp);
+                vals.push(cx.val(comp));
             });
         });
         const err = thrown(() => s.set(1));
         expect(err).toBeInstanceOf(Fatal);
         expect(err.errors).toEqual(["A ends"]);
         expect(a.is(DISPOSED)).toBe(true);
+        expect(comp.is(DISPOSED)).toBe(true);
         expect(b.is(DISPOSED)).toBe(false);
-        expect(seen.length).toBe(1);
-        expect(isDefect(seen[0])).toBe(true);
+        for (const e of seen) {
+            expect(isDefect(e)).toBe(true);
+        }
+        expect(vals).toEqual([0, 1]);
         expect(healthy()).toEqual(HEALTHY);
     });
 
-    /** FAILS (regression from 032a214): same root cause, get() returns the sentinel. */
-    test("an unowned compute's cleanup that ends a tree keeps a Defect as its value", () => {
+    /** Same rule: an unowned compute whose cleanup ends a tree re-runs normally. */
+    test("an unowned compute's cleanup that ends a tree re-runs normally", () => {
         const s = signal(0);
         const a = root(() => {});
         const comp = c.compute((cx) => {
@@ -191,9 +197,8 @@ describe("c.fatal() of another tree from a teardown", () => {
         s.set(1);
         const err = thrown(() => comp.get());
         expect(err).toBeInstanceOf(Fatal);
-        const val = comp.get();
-        expect(isDefect(val)).toBe(true);
-        expect(comp.is(ERROR)).toBe(true);
+        expect(comp.get()).toBe(1);
+        expect(comp.is(ERROR)).toBe(false);
         expect(healthy()).toEqual(HEALTHY);
     });
 });

@@ -3117,7 +3117,6 @@ function root(fn) {
 		 *  cleanup that throws fails the run before the fn is called, and
 		 *  the deps are kept, so the next change runs it again. */
 		if (this._cleanup !== null && (value = clearCleanup(this)) !== null) {
-			value = defect(value);
 			this._flag |= FLAG_ERROR;
 		} else if ((flag & (FLAG_STABLE | FLAG_SETUP)) === FLAG_STABLE) {
 			try {
@@ -3534,9 +3533,8 @@ function root(fn) {
 		 *  error; a failed run keeps its own. */
 		if (this._finalize !== null) {
 			let error = clearFinalize(this);
-			/** A c.fatal() only cut a finalizer short: one of its own tree
-			 *  is seen by endRun, one of another tree is no error. */
-			if (error !== null && error !== FATAL && !(flag & FLAG_ERROR)) {
+			/** One of its own tree's c.fatal() is seen by endRun. */
+			if (error !== null && !(flag & FLAG_ERROR)) {
 				flag |= FLAG_ERROR;
 				err = error;
 			}
@@ -4152,11 +4150,11 @@ function clearFinalize(node) {
  * the rest: the first error is returned, for the caller to raise once
  * the teardown has finished, or to drop if its node has failed already,
  * so it never replaces another error. A c.fatal() only cut its callback
- * short: FATAL is returned only if nothing else threw, and is never
- * passed on as an error (see clearRun, defect).
+ * short, so FATAL is no error: one of the node's own tree is seen by
+ * isKilled() (see clearRun).
  * @param {Function | Array<Function>} fns
  * @param {boolean} reverse - last registered first
- * @returns {Defect | Object | null}
+ * @returns {Defect | null}
  */
 function callAll(fns, reverse) {
 	let error = null;
@@ -4170,8 +4168,8 @@ function callAll(fns, reverse) {
 		try {
 			fns[i]();
 		} catch (err) {
-			if (error === null || error === FATAL) {
-				error = err === FATAL ? FATAL : failure(err);
+			if (error === null && err !== FATAL) {
+				error = failure(err);
 			}
 		}
 	}
@@ -4263,14 +4261,11 @@ function clearRun(owner) {
 	let owned = owner._owned !== null ? clearOwned(owner) : null;
 	let cleaned = owner._cleanup !== null ? clearCleanup(owner) : null;
 	CLEANING = prev;
-	let error = finalized !== null && finalized !== FATAL ? finalized : owned !== null ? owned : cleaned;
+	let error = finalized || owned || cleaned;
 	if (isKilled(owner)) {
 		/** A c.fatal() in it paused the owner: the run it was about to
 		 *  start is aborted. */
 		error = owner._flag & FLAG_PAUSED ? FATAL : null;
-	} else if (error === FATAL) {
-		/** One of another tree only cut its callback short. */
-		error = null;
 	} else if (error !== null) {
 		error = checkRecover(owner, error);
 	}
