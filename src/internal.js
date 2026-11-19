@@ -334,14 +334,6 @@ var SHIELDS = [];
  */
 var TEARING = false;
 
-/**
- * Set while anod runs user code at idle on its own: an async settle,
- * with its finalizers, recover handlers and callbacks, and dispose(true).
- * A c.fatal() there does not flush in the middle of it: the caller
- * flushes once it is done.
- * @type {boolean}
- */
-var NESTED = false;
 
 /**
  * The node whose cleanups run, for controller(): teardown aborted its
@@ -730,15 +722,10 @@ function Save(node, time, value) {
  */
 function dispose(force) {
 	if (force === true && this._flag & FLAG_SHIELD) {
-		let nested = NESTED;
-		NESTED = true;
-		try {
+		if (IDLE) {
+			transact(forceDispose, this);
+		} else {
 			forceDispose(this);
-		} finally {
-			NESTED = nested;
-		}
-		if (PENDING !== null && IDLE && !nested) {
-			flush();
 		}
 	} else if (!(this._flag & FLAG_DISPOSED)) {
 		DISPOSES[DISPOSER_COUNT++] = this;
@@ -1057,7 +1044,10 @@ function runLoad(node) {
 		return;
 	}
 	if (startAsync(node, result, time)) {
-		startLoading(node, flag);
+		/** A thenable that answered synchronously has settled it. */
+		if (node._flag & FLAG_LOADING) {
+			startLoading(node, flag);
+		}
 		return;
 	}
 	settleWrite(node, result === void 0 ? prev : result, flag);
@@ -1152,7 +1142,7 @@ function runSave(node, fn, prev) {
 /**
  * What a save's promise or callback delivered, once. Nothing keeps the
  * value it wrote. While the fn runs the delivery waits for it to return;
- * after, it settles now at idle, as settleIdle() does, or in the drain.
+ * after, it settles now at idle, as a transaction, or in the drain.
  * @param {Save} save
  * @param {*} value
  * @param {boolean} failed
@@ -1172,15 +1162,7 @@ function deliverSave(save, value, failed) {
 	}
 	let node = save._node;
 	if (IDLE) {
-		NESTED = true;
-		try {
-			settleSave(node, save, 0);
-		} finally {
-			NESTED = false;
-		}
-		if (PENDING !== null) {
-			flush();
-		}
+		transact(settleSave, node, save, 0);
 	} else {
 		postSettle(node, save, saveLater);
 	}
@@ -1824,7 +1806,7 @@ function root(fn) {
 	 * in it runs again. The flush disposes it and throws a Fatal once it
 	 * ends: at idle, outside anod, that is now, so the caller gets the
 	 * Fatal. Otherwise FATAL is thrown, to stop the code that runs, and the
-	 * running flush, or the caller that set NESTED, flushes once it is
+	 * running flush, or the transaction it runs in, flushes once it is
 	 * done. Given a Defect, it
 	 * escalates its error.
 	 * @this {Owner}
@@ -1833,7 +1815,7 @@ function root(fn) {
 	 */
 	EffectProto.fatal = RootProto.fatal = function (val) {
 		killTree(this, val instanceof Defect ? val.error : val);
-		if (IDLE && !NESTED) {
+		if (IDLE) {
 			flush();
 		}
 		throw FATAL;
@@ -5117,48 +5099,11 @@ function settleIf(node, value, time, failed) {
  */
 function settleOrQueue(node, value, time, failed) {
 	if (IDLE) {
-		settleIdle(node, value, time, failed);
+		transact(settleIf, node, value, time, failed);
 	} else if (node._flag & FLAG_CALLBACK) {
 		settleIf(node, value, time, failed);
 	} else {
 		postSettle(node, { _value: value, _time: time }, failed ? errorLater : settleLater);
-	}
-}
-
-/**
- * settleIf() at idle. What the settle runs, finalizers, recover handlers
- * and callbacks, runs inside anod (NESTED), so a c.fatal() there waits
- * for it to finish. What the flush has to throw then, a Fatal or a
- * teardown's error a shield released, it throws now: nothing else would.
- * @param {Resource | Compute | Effect} node
- * @param {*} value
- * @param {number} time
- * @param {boolean} failed
- * @returns {void}
- */
-function settleIdle(node, value, time, failed) {
-	/** A transaction, as batch() opens: a callback continues the run,
-	 *  so what it writes, refreshes or disposes is queued as in the fn,
-	 *  and drains once it has returned. */
-	NESTED = true;
-	IDLE = false;
-	FENCE = SEED;
-	try {
-		settleIf(node, value, time, failed);
-	} finally {
-		NESTED = false;
-		IDLE = true;
-	}
-	if (
-		PENDING !== null ||
-		SENDER_COUNT > 0 ||
-		DISPOSER_COUNT > 0 ||
-		REJECT_COUNT > 0 ||
-		COMPUTE_COUNT > 0 ||
-		SCOPE_COUNT > 0 ||
-		RECEIVER_COUNT > 0
-	) {
-		flush();
 	}
 }
 
@@ -5242,10 +5187,10 @@ function resolveIterator(node, iterator, time) {
 		 *  yielded, it settles to its current value (the seed or previous). */
 		if (result.done) {
 			if (result.value !== void 0) {
-				settleIdle(node, result.value, time, false);
+				transact(settleIf, node, result.value, time, false);
 			} else if (node._flag & FLAG_LOADING) {
 				/** A task reloading after a failure has no value to keep. */
-				settleIdle(node, node._flag & FLAG_REJECTED ? void 0 : node._value, time, false);
+				transact(settleIf, node, node._flag & FLAG_REJECTED ? void 0 : node._value, time, false);
 			}
 			return;
 		}
@@ -5254,12 +5199,12 @@ function resolveIterator(node, iterator, time) {
 		 *  throwing reader does not stop the iteration. */
 		iterator.next().then(onNext, onError);
 
-		settleIdle(node, result.value, time, false);
+		transact(settleIf, node, result.value, time, false);
 	};
 
 	/** @param {*} err */
 	let onError = (err) => {
-		settleIdle(node, err, time, true);
+		transact(settleIf, node, err, time, true);
 	};
 
 	iterator.next().then(onNext, onError);
@@ -5349,8 +5294,25 @@ function settleNotify(node, quiet, rerun) {
 		}
 	}
 
-	/** Pass 4: resume the waiters. */
-	for (let i = 0; i < waiterCount; i += 3) {
+	/** Pass 4: resume the waiters. At idle, a callback continues its
+	 *  run as in the drain: what it writes is queued until it returns. */
+	if (IDLE) {
+		transact(resumeWaiters, waiters, waiterCount, value, isError);
+	} else {
+		resumeWaiters(waiters, waiterCount, value, isError);
+	}
+}
+
+/**
+ * Pass 4 of settleNotify(): resumes each waiter left in the list.
+ * @param {Array<AsyncReceiver | Function | null>} waiters
+ * @param {number} count
+ * @param {*} value
+ * @param {boolean} isError
+ * @returns {void}
+ */
+function resumeWaiters(waiters, count, value, isError) {
+	for (let i = 0; i < count; i += 3) {
 		if (waiters[i] !== null) {
 			deliver(
 				/** @type {AsyncReceiver} */(waiters[i]),
@@ -6809,17 +6771,47 @@ function flush() {
  */
 function batch(fn) {
 	if (IDLE) {
-		IDLE = false;
-		try {
-			fn();
-		} catch (err) {
-			IDLE = true;
-			commitThrow(err);
-		}
-		IDLE = true;
-		flush();
+		transact(fn);
 	} else {
 		fn();
+	}
+}
+
+/**
+ * Runs fn(a, b, c, d) at idle as a transaction: what it writes,
+ * refreshes or disposes is queued, and drains once it has returned. So
+ * does anod when it runs user code at idle on its own, such as a settle
+ * with its finalizers, recover handlers and callbacks, or dispose(true):
+ * a callback continues its run, and a c.fatal() in it waits for it to
+ * finish. What the flush has to throw then, a Fatal or a teardown's
+ * error, it throws now: nothing else would.
+ * @param {Function} fn
+ * @param {*=} a
+ * @param {*=} b
+ * @param {*=} c
+ * @param {*=} d
+ * @returns {void}
+ */
+function transact(fn, a, b, c, d) {
+	IDLE = false;
+	FENCE = SEED;
+	try {
+		fn(a, b, c, d);
+	} catch (err) {
+		IDLE = true;
+		commitThrow(err);
+	}
+	IDLE = true;
+	if (
+		PENDING !== null ||
+		SENDER_COUNT > 0 ||
+		DISPOSER_COUNT > 0 ||
+		REJECT_COUNT > 0 ||
+		COMPUTE_COUNT > 0 ||
+		SCOPE_COUNT > 0 ||
+		RECEIVER_COUNT > 0
+	) {
+		flush();
 	}
 }
 
