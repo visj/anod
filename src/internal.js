@@ -73,7 +73,7 @@ const FLAG_BOUND = 1 << 15;
 const FLAG_WAITER = 1 << 16;
 /** _chan holds a Channel (see _channel). */
 const FLAG_CHANNEL = 1 << 17;
-/** Walking an array await (stepArray): settleNotify neither subscribes
+/** Walking an array await (waitArray): settleNotify neither subscribes
  *  nor wakes it, and deliver() calls the re-scan directly. */
 const FLAG_BLOCKED = 1 << 18;
 /** Held by a shield, its own or one below it (D10): its re-run and its
@@ -2086,8 +2086,9 @@ function root(fn) {
 	/**
 	 * Awaits an array of tasks, promises and plain values, allocating
 	 * one Promise at most. Settled members are collected synchronously.
-	 * At the first loading one, waitArray binds a waiter to it, and
-	 * each wake-up rescans the whole array from the start.
+	 * From the first loading one on, waitArray binds a waiter to each
+	 * loading member, and a settle of the one it is blocked on rescans
+	 * the whole array from the start.
 	 *
 	 * FLAG_BLOCKED keeps settleNotify from subscribing or waking the
 	 * awaiter during the walk, and makes deliver() call the re-scan
@@ -2172,42 +2173,16 @@ function root(fn) {
 	}
 
 	/**
-	 * Rescans an array await when a member it waited on settles. Only a
-	 * full scan that finds nothing loading resolves it, so the values
-	 * are a consistent snapshot, as c.pending() would see them; a member
-	 * that rejected, or was disposed, fails it. Either way the awaiter
-	 * subscribes to every member first.
-	 * @param {AsyncReceiver} node
-	 * @param {Array<AsyncSender>} tasks
-	 * @param {Array} results
-	 * @param {function(Array): void} resolve
-	 * @param {function(*): void} reject
-	 * @returns {void}
-	 */
-	function stepArray(node, tasks, results, resolve, reject) {
-		let blocked;
-		try {
-			blocked = scanArray(node, tasks, results);
-		} catch (error) {
-			node._flag &= ~FLAG_BLOCKED;
-			subscribeArray(node, tasks, false);
-			deliver(node, reject, error, true);
-			return;
-		}
-		if (blocked === -1) {
-			node._flag &= ~FLAG_BLOCKED;
-			subscribeArray(node, tasks, false);
-			deliver(node, resolve, results, false);
-			return;
-		}
-		waitArray(node, tasks, results, blocked, resolve, reject);
-	}
-
-	/**
-	 * Waits on the first loading member of an array await. The members
-	 * after it are refreshed, so they are current, and the waiter
-	 * rescans from the start when the member settles, rejects or is
-	 * disposed: a member that had settled may be loading again.
+	 * Waits on the loading members of an array await. It is a waiter of
+	 * each of them, so that the disposal of any one rejects it with the
+	 * disposal's PANIC, as it rejects every waiter. A settle of the one
+	 * it is blocked on rescans from the start: a member that had settled
+	 * may be loading again. Only a full scan that finds nothing loading
+	 * resolves it, so the values are a consistent snapshot, as
+	 * c.pending() would see them; a member that rejected fails it. A
+	 * settle of a later member is picked up by that scan. Either way the
+	 * awaiter leaves the members it still waits on, and subscribes to
+	 * every member.
 	 * @param {AsyncReceiver} node
 	 * @param {Array<AsyncSender>} tasks
 	 * @param {Array} results
@@ -2218,16 +2193,66 @@ function root(fn) {
 	 */
 	function waitArray(node, tasks, results, blocked, resolve, reject) {
 		let count = tasks.length;
-		for (let i = blocked + 1; i < count; i++) {
-			let task = tasks[i];
-			if (task._flag & (FLAG_STALE | FLAG_PENDING)) {
-				task._refresh();
-			}
-		}
-		let step = function () {
-			stepArray(node, tasks, results, resolve, reject);
+		/** bound[i]: a waiter of member i. A member drops its waiters
+		 *  when it settles or is disposed, and calls onSettle or onFail. */
+		let bound = new Array(count);
+		let done = false;
+		let end = function (fn, value, isError) {
+			done = true;
+			node._flag &= ~FLAG_BLOCKED;
+			clearChannel(node._chan, node);
+			subscribeArray(node, tasks, false);
+			deliver(node, fn, value, isError);
 		};
-		send(node, tasks[blocked], step, step);
+		let bind = function () {
+			for (let i = blocked; i < count; i++) {
+				let task = tasks[i];
+				if (i > blocked && task._flag & (FLAG_STALE | FLAG_PENDING)) {
+					task._refresh();
+				}
+				if (!bound[i] && task._flag & FLAG_LOADING) {
+					bound[i] = true;
+					send(node, task, onSettle, onFail);
+				}
+			}
+		};
+		let onSettle = function () {
+			if (done) {
+				return;
+			}
+			for (let i = 0; i < count; i++) {
+				if (bound[i] && !(tasks[i]._flag & FLAG_LOADING)) {
+					bound[i] = false;
+				}
+			}
+			if (bound[blocked]) {
+				return;
+			}
+			try {
+				blocked = scanArray(node, tasks, results);
+			} catch (error) {
+				end(reject, error, true);
+				return;
+			}
+			if (blocked === -1) {
+				end(resolve, results, false);
+				return;
+			}
+			bind();
+		};
+		let onFail = function (error) {
+			if (done) {
+				return;
+			}
+			for (let i = 0; i < count; i++) {
+				if (bound[i] && tasks[i]._flag & FLAG_DISPOSED) {
+					end(reject, error, true);
+					return;
+				}
+			}
+			onSettle();
+		};
+		bind();
 	}
 
 	/**
