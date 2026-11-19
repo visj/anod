@@ -3013,10 +3013,12 @@ function root(fn) {
 		}
 
 		/** A changed deferred dep re-runs the node. It is queued and
-		 *  flushed, as a fn must never run while idle. */
+		 *  flushed, as a fn must never run while idle, and its readers
+		 *  are told, as by _receive: they see it start loading again. */
 		if (stale) {
 			this._flag |= FLAG_STALE;
 			COMPUTES[COMPUTE_COUNT++] = this;
+			notify(this, FLAG_PENDING);
 			flush();
 		}
 
