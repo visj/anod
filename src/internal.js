@@ -2352,11 +2352,12 @@ function root(fn) {
 	function suspendTo(node, input, onResolve, onReject) {
 		/** Throws after another callback suspend in this run or step,
 		 *  after an await, or once the run is over: only the fn and a
-		 *  step's callback may suspend with callbacks. */
+		 *  step's callback may suspend with callbacks. A promise suspend
+		 *  still waiting in the fn was its first suspend too. */
 		let flag = node._flag;
 		if (
 			flag & FLAG_SUSPEND
-				? flag & (FLAG_LOADING | FLAG_CALLBACK)
+				? flag & (FLAG_LOADING | FLAG_CALLBACK) || (flag & FLAG_CHANNEL && isWaiting(node._chan))
 				: flag & FLAG_LOADING && STEP !== node
 		) {
 			throw new Error(SUSPEND_TWICE);
@@ -5977,6 +5978,15 @@ function removeWaiter(responder, awaiter) {
 		responderCh._waiters = null;
 		responder._flag &= ~FLAG_WAITER;
 	}
+}
+
+/**
+ * Whether an awaiter waits on any responder.
+ * @param {IChannel} channel
+ * @returns {boolean}
+ */
+function isWaiting(channel) {
+	return channel._res1 !== null || channel._responds !== null;
 }
 
 /**
