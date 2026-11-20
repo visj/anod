@@ -87,6 +87,31 @@ describe("deps a spawn reads across an await", () => {
 		expect(subCount(x, sp)).toBe(1);
 	});
 
+	test("a spawn re-run after its continuation read, before its run settled, does not pile up links", async () => {
+		const x = signal(0);
+		let sp;
+		const r = root((r) => {
+			sp = r.spawn(async (c) => {
+				const v = c.val(x);
+				await c.suspend(Promise.resolve(v));
+				c.val(x);
+			});
+		});
+		/** Each write lands after the continuation's read, before the
+		 *  run's promise settles, which would drop the duplicates. */
+		for (let i = 1; i <= 50; i++) {
+			x.set(i);
+			await Promise.resolve();
+			await Promise.resolve();
+		}
+		/** At most the duplicate of the run in flight. */
+		expect(subCount(x, sp)).toBeLessThanOrEqual(2);
+		await settle();
+		expect(depsOf(sp).length).toBe(1);
+		expect(subCount(x, sp)).toBe(1);
+		r.dispose();
+	});
+
 	/**
 	 * FAILS. Same culprit (EffectProto._settle, l.3545, skips settleDeps()
 	 * without defers), through a step callback: it runs loading (runStep,

@@ -3380,6 +3380,11 @@ function root(fn) {
 		this._time = time;
 		if (flag & FLAG_LOADING) {
 			this._flag &= ~(FLAG_LOADING | FLAG_SUSPEND);
+			/** The run it replaces never settled, so the duplicate links
+			 *  its reads across awaits left are dropped here: the sweep
+			 *  below stamps senders, and keeps every link to one read
+			 *  again. */
+			settleDeps(this);
 		}
 		/** The new run ends the previous one: its finalizers run if it was
 		 *  still in flight, after the abort, then its children and
