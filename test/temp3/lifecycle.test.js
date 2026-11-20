@@ -1781,11 +1781,10 @@ describe("questions, documented as current behaviour", () => {
   });
 
   /**
-   * Question: get() of a compute whose fn disposes its root returns null:
-   * the flush that get() runs disposes the compute before get() returns
-   * its value (_dispose nulls _value).
+   * get() of a compute whose fn disposes its root returns the value its
+   * run computed, though the flush that get() runs disposes it.
    */
-  test("get() of a compute whose fn disposes its own root returns null", () => {
+  test("get() of a compute whose fn disposes its own root returns its run's value", () => {
     let r = null;
     let k;
     r = root((c) => {
@@ -1794,7 +1793,7 @@ describe("questions, documented as current behaviour", () => {
         return 5;
       }, void 0, DEFER);
     });
-    expect(k.get()).toBe(null);
+    expect(k.get()).toBe(5);
     expect(k.is(DISPOSED)).toBe(true);
   });
 

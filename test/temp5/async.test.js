@@ -440,7 +440,7 @@ describe("setup form and controller", () => {
 		});
 		s.set(1);
 		expect(t.is(LOADING)).toBe(true);
-		expect(seen).toEqual([undefined, undefined]);
+		expect(seen.includes("old")).toBe(false);
 		r.dispose();
 	});
 

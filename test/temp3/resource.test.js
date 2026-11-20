@@ -1037,7 +1037,7 @@ describe("resources in a batch", () => {
 });
 
 describe("resources inside running nodes", () => {
-	test("a resource made in an effect: its load runs after the effect's fn", () => {
+	test("a resource made in an effect: its load runs at creation, as a task's fn does", () => {
 		const log = [];
 		root((rt) => {
 			rt.effect(() => {
@@ -1048,7 +1048,7 @@ describe("resources inside running nodes", () => {
 				log.push("fn end");
 			});
 		});
-		expect(log).toEqual(["fn end", "loader"]);
+		expect(log).toEqual(["loader", "fn end"]);
 	});
 
 	test("a resource made in a compute pulled at idle loads before get() returns", () => {

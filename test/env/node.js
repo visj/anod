@@ -45,7 +45,8 @@ export async function expectCollected(refs) {
 /**
  * Lightweight expect() shim that covers the assertion surface used by our tests.
  * Supports: toBe, toEqual, toBeInstanceOf, toBeNull, toBeUndefined,
- * toBeGreaterThan, toMatch, toContain, toThrow,
+ * toBeTruthy, toBeGreaterThan, toBeLessThanOrEqual, toMatch, toContain,
+ * toContainEqual, toThrow,
  * and the .not modifier for each.
  * @param {*} actual
  */
@@ -109,6 +110,21 @@ function makeAssertions(actual, negated) {
                 assert.ok(actual > expected, `Expected ${actual} to be greater than ${expected}`);
             }
         },
+        toBeTruthy() {
+            if (negated) {
+                assert.ok(!actual, `Expected ${actual} to be falsy`);
+            } else {
+                assert.ok(actual, `Expected ${actual} to be truthy`);
+            }
+        },
+        /** @param {number} expected */
+        toBeLessThanOrEqual(expected) {
+            if (negated) {
+                assert.ok(!(actual <= expected), `Expected ${actual} not to be at most ${expected}`);
+            } else {
+                assert.ok(actual <= expected, `Expected ${actual} to be at most ${expected}`);
+            }
+        },
         /** @param {string|RegExp} expected */
         toMatch(expected) {
             const matched = typeof expected === 'string' ? actual.includes(expected) : expected.test(actual);
@@ -124,6 +140,22 @@ function makeAssertions(actual, negated) {
                 assert.ok(!actual.includes(expected), `Expected ${actual} not to contain ${expected}`);
             } else {
                 assert.ok(actual.includes(expected), `Expected ${actual} to contain ${expected}`);
+            }
+        },
+        /** @param {*} expected - deep-equal to an item */
+        toContainEqual(expected) {
+            const found = actual.some((item) => {
+                try {
+                    assert.deepStrictEqual(item, expected);
+                    return true;
+                } catch {
+                    return false;
+                }
+            });
+            if (negated) {
+                assert.ok(!found, `Expected ${JSON.stringify(actual)} not to contain ${JSON.stringify(expected)}`);
+            } else {
+                assert.ok(found, `Expected ${JSON.stringify(actual)} to contain ${JSON.stringify(expected)}`);
             }
         },
         /** @param {string|RegExp|Function} [expected] */

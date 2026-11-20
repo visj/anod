@@ -33,7 +33,7 @@ const FLAG_MUTABLE = 1 << 5;
 
 /* Bits 7 and up. Most belong to receivers (Compute, Effect, Action).
  * A resource carries the async bits it shares with a task (LOADING,
- * ASYNC, WAITER, CHANNEL, SUSPEND, CALLBACK) and REJECTED, the owners
+ * ASYNC, WAITER, CHANNEL, SUSPEND, CALLBACK), REJECTED and RUNNING, the owners
  * (Root, Effect) carry OWNER, PURGE, SHIELD and DISPOSING, and
  * FLAG_VISIT goes on any node. */
 /** On a resource: its newest save failed, the value fell back to
@@ -104,7 +104,8 @@ const FLAG_CALLBACK = 1 << 27;
  *  when the activation settles, so readers never see the error flag next
  *  to the previous value. */
 const FLAG_REFUSE = 1 << 28;
-/** On an effect, which has no c.refuse(): its fn runs now, for shield(). */
+/** On an effect, which has no c.refuse(): its fn runs now, for shield().
+ *  On a resource: its loader runs now, for a callback suspend. */
 const FLAG_RUNNING = FLAG_REFUSE;
 /** A scratch mark, set and cleared within one call that runs no user
  *  code: checkCycle and awaits() mark the nodes they walk, and the
@@ -142,9 +143,18 @@ const PUBLIC = DEFER | EAGER | TRACKING | DISPOSED | LOADING | ERROR;
  * node is disposed or re-run mid-flight, `await c.suspend(promise)`
  * resolves to REGRET — the awaiter calls `.then()` on it, which does
  * nothing, so the continuation never resumes and the closure is GC'd.
+ * Chaining on it (then, catch, finally) gives REGRET back, so a chained
+ * await stops too.
  * @const
  */
-var REGRET = { then: function () { } };
+var REGRET = { then: regret, catch: regret, finally: regret };
+
+/**
+ * @returns {!Object}
+ */
+function regret() {
+	return REGRET;
+}
 
 /**
  * @const
@@ -1030,9 +1040,11 @@ function runLoad(node) {
 	let flag = beginWrite(node, prev);
 	let time = node._time;
 	let result;
+	node._flag |= FLAG_RUNNING;
 	try {
 		result = node._loader(node, prev);
 	} catch (err) {
+		node._flag &= ~FLAG_RUNNING;
 		/** A callback it suspended on before the throw never settles it. */
 		if (node._flag & FLAG_CALLBACK) {
 			node._flag &= ~(FLAG_CALLBACK | FLAG_SUSPEND);
@@ -1044,6 +1056,7 @@ function runLoad(node) {
 		}
 		return;
 	}
+	node._flag &= ~FLAG_RUNNING;
 	if (node._flag & FLAG_SUSPEND) {
 		/** Callbacks and a promise give the load two ends: it fails, as a
 		 *  throw in the loader does. The callback no longer counts, and the
@@ -1521,7 +1534,7 @@ function _read(sender, stamp) {
  */
 function _readAsync(sender, safe) {
 	if (sender._flag & (FLAG_STALE | FLAG_PENDING)) {
-		sender._refresh();
+		pull(sender);
 	}
 	if (this._flag & (FLAG_TRACKING | FLAG_SETUP)) {
 		subscribe(this, sender);
@@ -1571,7 +1584,13 @@ function resource(value, loader, opts) {
 		typeof loader === "function" ? loader : null
 	);
 	if (node._loader !== null && !(node._flag & FLAG_DEFER)) {
-		load(node);
+		/** Created in a run, it loads at once, as a task's fn runs: the
+		 *  run that made it reads it loading. */
+		if (IDLE) {
+			transact(runLoad, node);
+		} else {
+			runLoad(node);
+		}
 	}
 	return node;
 }
@@ -1922,6 +1941,10 @@ function root(fn) {
 			return;
 		}
 		if (typeof promiseOrTask === "function") {
+			/** After an await, the run already ends with the fn's promise. */
+			if (this._flag & FLAG_LOADING && STEP !== this) {
+				throw new Error(SUSPEND_ASYNC);
+			}
 			suspendWith(this, promiseOrTask);
 			return;
 		}
@@ -1997,7 +2020,7 @@ function root(fn) {
 			throw new Error(ILLEGAL_READ);
 		}
 		if (taskNode._flag & (FLAG_STALE | FLAG_PENDING)) {
-			taskNode._refresh();
+			pull(taskNode);
 		}
 
 		/** Fast-path: task is settled — track as dep and return value.
@@ -2141,7 +2164,7 @@ function root(fn) {
 				throw new Error(ILLEGAL_READ);
 			}
 			if (task._flag & (FLAG_STALE | FLAG_PENDING)) {
-				task._refresh();
+				pull(task);
 			}
 			if (task._flag & FLAG_LOADING) {
 				if (awaits(task, node)) {
@@ -2211,7 +2234,7 @@ function root(fn) {
 			for (let i = blocked; i < count; i++) {
 				let task = tasks[i];
 				if (i > blocked && task._flag & (FLAG_STALE | FLAG_PENDING)) {
-					task._refresh();
+					pull(task);
 				}
 				if (!bound[i] && task._flag & FLAG_LOADING) {
 					bound[i] = true;
@@ -2449,7 +2472,7 @@ function root(fn) {
 			return this.val(sender);
 		}
 		if (sender._flag & (FLAG_STALE | FLAG_PENDING)) {
-			sender._refresh();
+			pull(sender);
 		}
 		let value = sender._value;
 		/** A node that tracks nothing reads without the deferred dep. */
@@ -2522,7 +2545,7 @@ function root(fn) {
 			this._readAsync(sender, true);
 		} else {
 			if (sender._flag & (FLAG_STALE | FLAG_PENDING)) {
-				sender._refresh();
+				pull(sender);
 			}
 			track(this, sender);
 		}
@@ -2564,9 +2587,9 @@ function root(fn) {
 	 */
 	ResourceProto.suspend = function (promiseOrFn) {
 		if (typeof promiseOrFn === "function") {
-			/** Loading, the loader has returned its promise: an async
-			 *  loader after an await may not suspend with callbacks. */
-			if (this._flag & FLAG_LOADING) {
+			/** Only the loader itself, before it returns: after an await
+			 *  or a yield, the load already ends with what it returned. */
+			if (!(this._flag & FLAG_RUNNING)) {
 				throw new Error(SUSPEND_ASYNC);
 			}
 			suspendWith(this, promiseOrFn);
@@ -2763,7 +2786,13 @@ function root(fn) {
 						this._update(TIME);
 					}
 					if (queued()) {
+						/** The flush may dispose it, which drops its value: the
+						 *  read still gets what its own run computed. */
+						let value = this._value;
 						flush();
+						if (this._flag & FLAG_DISPOSED) {
+							return value;
+						}
 					}
 				} finally {
 					IDLE = true;
@@ -3003,12 +3032,7 @@ function root(fn) {
 		let flag = this._flag;
 		this._flag = FLAG_DISPOSED;
 		clearSubs(this);
-		/** Swept: it holds no links, but a bound one its dep. */
-		if (flag & FLAG_DISPOSING) {
-			this._dep1 = null;
-		} else {
-			clearDeps(this);
-		}
+		dropDeps(this, flag);
 		if (flag & FLAG_CHANNEL) {
 			resetChannel(this);
 			/** Reject any nodes awaiting this task. */
@@ -3218,16 +3242,18 @@ function root(fn) {
 			}
 		}
 
-		flag = this._flag;
-		if (flag & FLAG_ERROR) {
+		/** flag keeps the state before the run: leaving the error state is
+		 *  a change, whatever c.equal() says, as entering it is. */
+		state = this._flag;
+		if (state & FLAG_ERROR) {
 			this._value = value;
 			this._ctime = time;
 		} else if (value !== this._value) {
 			this._value = value;
-			if (!(flag & FLAG_EQUAL)) {
+			if (!(state & FLAG_EQUAL) || flag & FLAG_ERROR) {
 				this._ctime = time;
 			}
-		} else if (flag & FLAG_MUTABLE) {
+		} else if (state & FLAG_MUTABLE) {
 			this._ctime = time;
 		}
 	};
@@ -3539,12 +3565,7 @@ function root(fn) {
 		}
 		let flag = this._flag;
 		this._flag = FLAG_DISPOSED;
-		/** Swept: it holds no links, but a bound one its dep. */
-		if (flag & FLAG_DISPOSING) {
-			this._dep1 = null;
-		} else {
-			clearDeps(this);
-		}
+		dropDeps(this, flag);
 		/** As on a re-run: abort, then the finalizers of a run still in
 		 *  flight, then the children, then the cleanups. */
 		if (flag & FLAG_CHANNEL) {
@@ -3685,12 +3706,7 @@ function root(fn) {
 	ActionProto._dispose = function () {
 		let flag = this._flag;
 		this._flag = FLAG_DISPOSED;
-		/** Swept: it holds no links, but a bound one its dep. */
-		if (flag & FLAG_DISPOSING) {
-			this._dep1 = null;
-		} else {
-			clearDeps(this);
-		}
+		dropDeps(this, flag);
 		this._fn = this._args = this._owner = null;
 		return null;
 	};
@@ -3733,7 +3749,7 @@ function root(fn) {
 			node._flag = (node._flag | FLAG_DISPOSING) & ~(FLAG_TRACKING | FLAG_SETUP);
 		}
 		if (!(flag & FLAG_DEFER)) {
-			startCompute(node);
+			startCompute(node, owner);
 		}
 		return node;
 	}
@@ -4077,6 +4093,49 @@ function clearDeps(receiver) {
 			);
 		}
 		receiver._deps = null;
+	}
+}
+
+/**
+ * Unlinks a receiver being disposed from its deps. A swept bound one
+ * only holds its dep, unlinked. A swept unbound one holds none, unless
+ * its run threw after the sweep, past the tail that unlinks what it
+ * linked since (a setup run's deps).
+ * @param {Receiver} node
+ * @param {number} flag - its flags before the disposal
+ * @returns {void}
+ */
+function dropDeps(node, flag) {
+	if ((flag & (FLAG_DISPOSING | FLAG_BOUND)) === (FLAG_DISPOSING | FLAG_BOUND)) {
+		node._dep1 = null;
+	} else {
+		clearDeps(node);
+	}
+}
+
+/**
+ * Unlinks a receiver swept during its own run too: the deps that run
+ * read first are pushed as [sender, 0], to be linked when it ends (see
+ * _read), and are only dropped. _dep1 is always linked.
+ * @param {Receiver} node
+ * @returns {void}
+ */
+function clearLinked(node) {
+	if (node._dep1 !== null) {
+		clearReceiver(node._dep1, node._dep1slot);
+		node._dep1 = null;
+	}
+	let deps = node._deps;
+	if (deps !== null) {
+		node._deps = null;
+		for (let i = 0; i < deps.length; i += 2) {
+			let sender = /** @type {Sender} */ (deps[i]);
+			let slot = /** @type {number} */ (deps[i + 1]);
+			let subs = sender._subs;
+			if (slot === -1 || (subs !== null && subs[slot] === node && subs[slot + 1] === i)) {
+				clearReceiver(sender, slot);
+			}
+		}
 	}
 }
 
@@ -5546,15 +5605,15 @@ function deliver(awaiter, fn, value, isError) {
  */
 function relay(node, fn, value, isError) {
 	node._flag &= ~FLAG_RELAY;
-	if (fn === null) {
-		node._error(value);
-		return;
-	}
 	let time = node._time;
 	/** A dep that changed in this settle made the run stale, as for a
 	 *  promise (settleIf): its re-run takes over, and the step never
-	 *  pairs an older read with the new value. */
+	 *  pairs an older read with the new value, nor reports its error. */
 	if (!isCurrent(node, time)) {
+		return;
+	}
+	if (fn === null) {
+		node._error(value);
 		return;
 	}
 	let result;
@@ -6110,31 +6169,34 @@ function rejectWaiters(responder, responderCh, error) {
 /**
  * Delivers the rejections held in REJECTS. A rejection that causes a
  * further disposal appends to the queue, and is delivered in the same
- * walk once that disposal has finished.
+ * walk once that disposal has finished. Each round takes the queue off
+ * first: a delivery outside a flush may start one (a settle at idle),
+ * which delivers what was appended since, not the round in progress.
  * @returns {void}
  */
 function deliverRejects() {
 	/** @type {*} */
 	let error = null;
 	let thrown = false;
-	for (let i = 0; i < REJECT_COUNT; i += 4) {
-		let awaiter = /** @type {AsyncReceiver} */(REJECTS[i]);
-		let reject = /** @type {Function} */(REJECTS[i + 1]);
-		let value = REJECTS[i + 2];
-		let time = REJECTS[i + 3];
-		REJECTS[i] = REJECTS[i + 1] = REJECTS[i + 2] = REJECTS[i + 3] = null;
-		try {
-			if (awaiter._time === time) {
-				deliver(awaiter, reject, value, true);
-			}
-		} catch (err) {
-			if (!thrown) {
-				error = err;
-				thrown = true;
+	while (REJECT_COUNT > 0) {
+		let rejects = REJECTS;
+		let count = REJECT_COUNT;
+		REJECTS = [];
+		REJECT_COUNT = 0;
+		for (let i = 0; i < count; i += 4) {
+			let awaiter = /** @type {AsyncReceiver} */(rejects[i]);
+			try {
+				if (awaiter._time === rejects[i + 3]) {
+					deliver(awaiter, /** @type {Function} */(rejects[i + 1]), rejects[i + 2], true);
+				}
+			} catch (err) {
+				if (!thrown) {
+					error = err;
+					thrown = true;
+				}
 			}
 		}
 	}
-	REJECT_COUNT = 0;
 	if (thrown) {
 		throw error;
 	}
@@ -6194,7 +6256,7 @@ function sweep(node) {
 	if (flag & FLAG_BOUND) {
 		clearReceiver(node._dep1, node._dep1slot);
 	} else {
-		clearDeps(node);
+		clearLinked(node);
 	}
 	if (flag & FLAG_CHANNEL) {
 		node._chan._defers = null;
@@ -6344,10 +6406,18 @@ function disposeHeld(node) {
 			}
 		}
 	}
-	let i = FAILED.indexOf(node);
-	if (i !== -1) {
-		FAILED.splice(i, 1);
-	} else if (error !== null) {
+	let failed = false;
+	/** Failed nodes under it went with its teardown: none waits now. */
+	for (let i = FAILED.length - 1; i >= 0; i--) {
+		let next = FAILED[i];
+		if (next === node) {
+			failed = true;
+		}
+		if (next._flag & FLAG_DISPOSED) {
+			FAILED.splice(i, 1);
+		}
+	}
+	if (!failed && error !== null) {
 		raise(owner, error);
 	}
 }
@@ -6409,14 +6479,15 @@ function endShields(node) {
 
 /**
  * Disposes a node from outside the dispose queue: a deferred dispose
- * replayed when a shield releases, or a node its error disposes. Outside
- * a flush, the rejections the teardown collects are delivered once it
- * has finished; inside one, the flush delivers them.
+ * replayed when a shield releases, or a node its error disposes. At
+ * idle, the rejections the teardown collects are delivered once it has
+ * finished; inside a flush or a transaction, its flush delivers them,
+ * and what they throw is that flush's, after the error that started it.
  * @param {Disposer} node
  * @returns {Defect | null} the teardown's error, if no handler took it
  */
 function teardown(node) {
-	if (FLUSHING || TEARING) {
+	if (!IDLE || TEARING) {
 		return node._dispose();
 	}
 	TEARING = true;
@@ -6461,7 +6532,7 @@ function startRoot(root, fn) {
 				/** The setup error wins, unless the teardown ended a tree: a
 				 *  Fatal always comes first, as in commitThrow(). */
 				if (err instanceof Fatal) {
-					throw err;
+					throw joinFatal(error, err);
 				}
 			}
 			throw error;
@@ -6478,25 +6549,28 @@ function startRoot(root, fn) {
 }
 
 /**
- * Whether the flush after a run started at idle waits: a c.fatal() in it
- * tears its tree down once the root fn it runs in has unwound.
+ * Whether the flush after a run started at idle waits: a c.fatal() that
+ * ended the tree of the node it created, `owner`'s, tears it down once
+ * the root fn it runs in has unwound. One of another tree flushes now.
+ * @param {Owner | null} owner
  * @returns {boolean}
  */
-function waits() {
-	return PENDING === FATAL && ROOTING > 0;
+function waits(owner) {
+	return ROOTING > 0 && isKilled(owner);
 }
 
 /**
  * @param {ICompute} node
+ * @param {Owner} owner - what created it: a compute has no _owner
  * @returns {void}
  */
-function startCompute(node) {
+function startCompute(node, owner) {
 	if (IDLE) {
 		IDLE = false;
 		try {
 			FENCE = SEED;
 			node._update(TIME);
-			if (queued() && !waits()) {
+			if (queued() && !waits(owner)) {
 				flush();
 			}
 		} finally {
@@ -6517,6 +6591,8 @@ function startCompute(node) {
  */
 function startEffect(node) {
 	if (IDLE) {
+		/** Read first: a teardown clears it. */
+		let owner = node._owner;
 		IDLE = false;
 		try {
 			FENCE = SEED;
@@ -6530,10 +6606,13 @@ function startEffect(node) {
 					if (err === FATAL && ROOTING > 0) {
 						throw err;
 					}
+					/** Thrown to code outside any run: no creator's run ends
+					 *  with it, and a later failure is asked about anew. */
+					UNHANDLED = null;
 					commitThrow(err);
 				}
 			}
-			if (queued() && !waits()) {
+			if (queued() && !waits(owner)) {
 				flush();
 			}
 		} finally {
@@ -6921,6 +7000,8 @@ function flush() {
 		/** Only the outermost transaction goes back to idle. */
 		FLUSHING = false;
 		IDLE = idle;
+		/** A creation error the creator caught: no run of it is left. */
+		UNHANDLED = null;
 		/** Writes an aborted drain leaves behind are dropped with their marker. */
 		for (let i = 0; i < SENDER_COUNT; i++) {
 			SENDERS[i]._flag &= ~FLAG_SCHEDULED;
@@ -6997,6 +7078,29 @@ function transact(fn, a, b, c, d) {
 }
 
 /**
+ * Brings a stale or pending sender up to date. At idle, from an async
+ * continuation, its fn runs in a transaction, as get() runs it: what it
+ * writes is queued until it returns.
+ * @param {Sender} sender
+ * @returns {void}
+ */
+function pull(sender) {
+	if (IDLE) {
+		transact(refresh, sender);
+	} else {
+		sender._refresh();
+	}
+}
+
+/**
+ * @param {Sender} sender
+ * @returns {void}
+ */
+function refresh(sender) {
+	sender._refresh();
+}
+
+/**
  * Whether a transaction left work for the flush: writes, disposals,
  * rejections, queued nodes, a resume()'s included, or an error to throw.
  * @returns {boolean}
@@ -7017,7 +7121,7 @@ function queued() {
  * Throws `err`, the error of a run or a batch fn, once the writes it
  * made before it threw are committed, so no later flush picks them up.
  * The error came first, so an error of that flush is dropped, unless it
- * is a Fatal, which a flush always throws first.
+ * is a Fatal, which a flush always throws first. Two Fatals are one.
  * @param {*} err
  * @returns {void}
  */
@@ -7026,10 +7130,21 @@ function commitThrow(err) {
 		flush();
 	} catch (error) {
 		if (error instanceof Fatal) {
-			throw error;
+			throw joinFatal(err, error);
 		}
 	}
 	throw err;
+}
+
+/**
+ * The Fatal to throw when `fatal` comes after `err`: one that holds the
+ * errors of both, if `err` is a Fatal too.
+ * @param {*} err
+ * @param {Fatal} fatal
+ * @returns {Fatal}
+ */
+function joinFatal(err, fatal) {
+	return err instanceof Fatal ? new Fatal(err.errors.concat(fatal.errors)) : fatal;
 }
 
 export {
