@@ -344,6 +344,18 @@ var TEARING = false;
  */
 var CLEANING = [];
 /**
+ * Whether the transaction running is a settle delivered at idle, which
+ * nobody called (settleAsync).
+ * @type {boolean}
+ */
+var ORPHAN = false;
+/**
+ * Failed nodes whose disposal waits for a child's shield: their
+ * teardown's error is dropped then too, as endRun() drops it now.
+ * @type {Array<Owner>}
+ */
+var FAILED = [];
+/**
  * The waiter lists settleNotify() resumes, detached from their
  * responders: an array await that ends drops its waits from them too.
  * @type {Array<Array<AsyncReceiver | Function | null>>}
@@ -450,17 +462,15 @@ var PENDING = null;
 
 /**
  * The error failStart last rethrew to a creator after the new effect's
- * owner chain declined it, and that effect. An owner whose run it
- * escapes into has already declined it, so endRun does not ask the
- * same handlers again.
+ * owner chain declined it. Each owner has declined it already, so
+ * checkRecover() does not ask the same handlers again: only one it
+ * registered after.
  * @type {*}
  */
 var UNHANDLED = null;
-/** @type {Effect | null} */
-var UNHANDLED_NODE = null;
-/** How many handlers that effect's owner had when it declined: one it
- *  registers after is asked when the error escapes into its run. */
-var UNHANDLED_COUNT = 0;
+/** The owners that declined it, and how many handlers each had then.
+ *  @type {Array<Owner | number>} */
+var UNHANDLED_OWNERS = [];
 
 /**
  * Minimal factory-only context with no ownership. Nodes created
@@ -1190,7 +1200,7 @@ function deliverSave(save, value, failed) {
 	}
 	let node = save._node;
 	if (IDLE) {
-		transact(settleSave, node, save, 0);
+		settleAsync(settleSave, node, save, 0);
 	} else {
 		postSettle(node, save, saveLater);
 	}
@@ -3576,11 +3586,11 @@ function root(fn) {
 		}
 		if (flag & FLAG_ERROR) {
 			this._flag &= ~FLAG_ERROR;
-			/** What no handler takes is thrown by the flush the settle runs
-			 *  in, as a disposal's error is (raise), to whoever started it.
-			 *  At idle, after an await, nobody did. */
+			/** What no handler takes is thrown by the flush or transaction
+			 *  the settle runs in, as a disposal's error is (raise), to
+			 *  whoever started it. At idle, after an await, nobody did. */
 			err = endRun(this, err);
-			if (err !== null && FLUSHING && PENDING === null) {
+			if (err !== null && !IDLE && (FLUSHING || !ORPHAN) && PENDING === null) {
 				PENDING = err;
 			}
 			/** Its own handler took it: a deferred dep that changed during
@@ -4393,16 +4403,24 @@ function purgeOwned(owner) {
  * dead already.
  * @param {Owner} owner
  * @param {Defect} error
- * @param {number=} start - the first handler to ask
+ * @param {boolean=} rethrown - error is a creation error the owners
+ *  declined (UNHANDLED): only handlers registered since are asked
  * @returns {Defect | null} null if a handler took it, or the error to pass on
  */
-function checkRecover(owner, error, start) {
+function checkRecover(owner, error, rethrown) {
 	let recover = owner._recover;
 	if (recover !== null) {
 		if (typeof recover === "function") {
 			recover = [recover];
 		}
-		for (let i = start | 0; i < recover.length; i++) {
+		let i = 0;
+		if (rethrown || error === UNHANDLED) {
+			let j = UNHANDLED_OWNERS.indexOf(owner);
+			if (j !== -1) {
+				i = /** @type {number} */(UNHANDLED_OWNERS[j + 1]);
+			}
+		}
+		for (; i < recover.length; i++) {
 			try {
 				recover[i](error);
 				return null;
@@ -4427,11 +4445,14 @@ function checkRecover(owner, error, start) {
  * Asks the handlers of `owner` and of each owner above it in turn.
  * @param {Owner | null} owner
  * @param {Defect} error
+ * @param {boolean=} rethrown - see checkRecover(), until a handler
+ *  replaces the error
  * @returns {Defect | null} null if a handler took it, or the error to pass on
  */
-function bubble(owner, error) {
+function bubble(owner, error, rethrown) {
+	let declined = error;
 	while (owner !== null && error !== null) {
-		error = checkRecover(owner, error);
+		error = checkRecover(owner, error, rethrown && error === declined);
 		owner = owner._owner;
 	}
 	return error;
@@ -5179,7 +5200,7 @@ function settleIf(node, value, time, failed) {
  */
 function settleOrQueue(node, value, time, failed) {
 	if (IDLE) {
-		transact(settleIf, node, value, time, failed);
+		settleAsync(settleIf, node, value, time, failed);
 	} else if (node._flag & FLAG_CALLBACK) {
 		settleIf(node, value, time, failed);
 	} else {
@@ -5270,10 +5291,10 @@ function resolveIterator(node, iterator, time) {
 		 *  yielded, it settles to its current value (the seed or previous). */
 		if (result.done) {
 			if (result.value !== void 0) {
-				transact(settleIf, node, result.value, time, false);
+				settleAsync(settleIf, node, result.value, time, false);
 			} else if (node._flag & FLAG_LOADING) {
 				/** A task reloading after a failure has no value to keep. */
-				transact(settleIf, node, node._flag & FLAG_REJECTED ? void 0 : node._value, time, false);
+				settleAsync(settleIf, node, node._flag & FLAG_REJECTED ? void 0 : node._value, time, false);
 			}
 			return;
 		}
@@ -5282,12 +5303,12 @@ function resolveIterator(node, iterator, time) {
 		 *  throwing reader does not stop the iteration. */
 		iterator.next().then(onNext, onError);
 
-		transact(settleIf, node, result.value, time, false);
+		settleAsync(settleIf, node, result.value, time, false);
 	};
 
 	/** @param {*} err */
 	let onError = (err) => {
-		transact(settleIf, node, err, time, true);
+		settleAsync(settleIf, node, err, time, true);
 	};
 
 	iterator.next().then(onNext, onError);
@@ -5410,9 +5431,13 @@ function resumeWaiters(waiters, count, value, isError) {
 					isError
 				);
 			} catch (err) {
-				if (!thrown) {
+				/** A Fatal comes first, and holds every tree ended: each
+				 *  waiter's settle flushes, and throws its own. */
+				if (!thrown || (err instanceof Fatal && !(error instanceof Fatal))) {
 					error = err;
 					thrown = true;
+				} else if (err instanceof Fatal) {
+					error.errors = error.errors.concat(err.errors);
 				}
 			}
 		}
@@ -6367,7 +6392,10 @@ function disposeHeld(node) {
 			}
 		}
 	}
-	if (error !== null) {
+	let i = FAILED.indexOf(node);
+	if (i !== -1) {
+		FAILED.splice(i, 1);
+	} else if (error !== null) {
 		raise(owner, error);
 	}
 }
@@ -6462,7 +6490,11 @@ function startRoot(root, fn) {
 		try {
 			root.dispose();
 		} catch (err) {
-			/* swallow — the setup error wins */
+			/** The setup error wins, unless the teardown ended a tree: a
+			 *  Fatal always comes first, as in commitThrow(). */
+			if (err instanceof Fatal) {
+				throw err;
+			}
 		}
 		throw error;
 	}
@@ -6559,12 +6591,15 @@ function requeue(queue, count, total) {
  */
 function failStart(node, error) {
 	/** Read first: the teardown clears node._owner. */
-	let recover = node._owner !== null ? node._owner._recover : null;
+	let owners = [];
+	for (let owner = node._owner; owner !== null; owner = owner._owner) {
+		let recover = owner._recover;
+		owners.push(owner, recover === null ? 0 : typeof recover === "function" ? 1 : recover.length);
+	}
 	let err = abortRun(node, error, 0);
 	if (err !== null) {
 		UNHANDLED = err;
-		UNHANDLED_NODE = node;
-		UNHANDLED_COUNT = recover === null ? 0 : typeof recover === "function" ? 1 : recover.length;
+		UNHANDLED_OWNERS = owners;
 		throw err;
 	}
 }
@@ -6605,42 +6640,27 @@ function abortRun(node, error, mask) {
 function endRun(node, error) {
 	/** Its tree is ended by a c.fatal(): no handler is asked, and the
 	 *  flush disposes it. */
+	let rethrown = error === UNHANDLED;
+	if (rethrown) {
+		UNHANDLED = null;
+	}
 	if (isKilled(node)) {
-		if (error === UNHANDLED) {
-			UNHANDLED = UNHANDLED_NODE = null;
+		return null;
+	}
+	/** Another tree's c.fatal() only cut the run short, synchronously
+	 *  or before its first await: it ends, and so does its shield. */
+	if (error.error === FATAL) {
+		error = null;
+	} else {
+		error = checkRecover(node, error, rethrown);
+	}
+	if (error === null) {
+		if (node._flag & FLAG_SHIELD) {
+			unshield(node);
 		}
 		return null;
 	}
-	if (
-		error === UNHANDLED &&
-		/** @type {Effect} */(node)._owned !== null &&
-		/** @type {Effect} */(node)._owned.lastIndexOf(UNHANDLED_NODE) !== -1
-	) {
-		UNHANDLED = UNHANDLED_NODE = null;
-		let err = checkRecover(node, error, UNHANDLED_COUNT);
-		if (err === null) {
-			if (node._flag & FLAG_SHIELD) {
-				unshield(node);
-			}
-			return null;
-		}
-		error = err !== error ? bubble(node._owner, err) : err;
-	} else {
-		/** Another tree's c.fatal() only cut the run short, synchronously
-		 *  or before its first await: it ends, and so does its shield. */
-		if (error.error === FATAL) {
-			error = null;
-		} else {
-			error = checkRecover(node, error);
-		}
-		if (error === null) {
-			if (node._flag & FLAG_SHIELD) {
-				unshield(node);
-			}
-			return null;
-		}
-		error = bubble(node._owner, error);
-	}
+	error = bubble(node._owner, error, rethrown);
 	/** Its own shield ends first, so that its disposal does not wait for
 	 *  it, and the teardown's error is dropped here. */
 	let owner = node._owner;
@@ -6651,6 +6671,9 @@ function endRun(node, error) {
 	try {
 		teardown(node);
 	} finally {
+		if (node._flag & FLAG_DISPOSING) {
+			FAILED.push(/** @type {Owner} */(node));
+		}
 		if (shielded) {
 			replay(owner);
 		}
@@ -6975,6 +6998,26 @@ function transact(fn, a, b, c, d) {
 		flush();
 	}
 	return result;
+}
+
+/**
+ * A settle that a promise, callback or stream delivers at idle, as a
+ * transaction. Nobody called into anod, so a waiting effect's error that
+ * no handler takes has nobody to go to: only the flush throws it.
+ * @param {Function} fn
+ * @param {*=} a
+ * @param {*=} b
+ * @param {*=} c
+ * @param {*=} d
+ * @returns {void}
+ */
+function settleAsync(fn, a, b, c, d) {
+	ORPHAN = true;
+	try {
+		transact(fn, a, b, c, d);
+	} finally {
+		ORPHAN = false;
+	}
 }
 
 /**
