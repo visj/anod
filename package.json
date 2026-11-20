@@ -49,6 +49,8 @@
     "@reactively/core": "^0.0.8",
     "@solidjs/signals": "^2.0.0-beta.8",
     "@tanstack/react-query": "^5.107.1",
+    "@volynets/reflex": "3.0.3",
+    "@volynets/reflex-runtime": "1.2.2",
     "@zeix/cause-effect": "^1.2.1",
     "alien-signals": "^3.1.2",
     "jotai": "^3.0.2",
