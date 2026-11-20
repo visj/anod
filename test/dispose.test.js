@@ -237,14 +237,17 @@ describe("dispose", () => {
 
         test("disposed task: awaiting spawn cleanup runs", async () => {
             /**
-             * Even without recover(), the spawn's cleanup must run so
-             * resources allocated before the await are released.
+             * Even without its own recover(), the spawn's cleanup must run
+             * so resources allocated before the await are released. The
+             * root's handler takes the failure.
              */
+            const errors = [];
             let resolve;
             const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolve = r; })));
 
             let cleanups = 0;
             const r = root((r) => {
+                r.recover((err) => { errors.push(err.error.message); });
                 r.spawn(async (cx) => {
                     cx.cleanup(() => { cleanups++; });
                     await cx.suspend(taskB);
@@ -258,6 +261,7 @@ describe("dispose", () => {
             await settle();
 
             expect(cleanups).toBe(1);
+            expect(errors).toEqual(["Awaited task was disposed"]);
             r.dispose();
         });
 

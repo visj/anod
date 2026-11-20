@@ -334,9 +334,13 @@ describe("a shielded node that fails unhandled by itself", () => {
 });
 
 describe("unhandled async errors", () => {
-    test("a spawn that fails after an await with no handler anywhere: it is disposed", async () => {
+    test("a spawn that fails after an await with only the root's handler: it is disposed, the root lives on", async () => {
+        const seen = [];
         let sp;
         const r = root((r) => {
+            r.recover((err) => {
+                seen.push(err.error);
+            });
             sp = r.spawn(async (cx) => {
                 await cx.suspend(tick());
                 throw "lost";
@@ -345,10 +349,11 @@ describe("unhandled async errors", () => {
         await settle();
         expect(sp.is(DISPOSED)).toBe(true);
         expect(r.is(DISPOSED)).toBe(false);
+        expect(seen).toEqual(["lost"]);
         expect(healthy()).toEqual(HEALTHY);
     });
 
-    test("a spawn that fails after an await with no handler: where does the error go?", () => {
+    test("a spawn that fails after an await with no handler: its error is an unhandled rejection", () => {
         const res = runIsolated(`
             let rejected = null;
             process.on("unhandledRejection", (r) => { rejected = r && r.error !== undefined ? r.error : String(r); });
@@ -364,8 +369,7 @@ describe("unhandled async errors", () => {
             }, 20);
         `);
         expect(res.disposed).toBe(true);
-        /** Documents current behaviour: see the report's questions. */
-        expect(res.rejected).toBe(null);
+        expect(res.rejected).toBe("lost");
     });
 
     test("a spawn's own handler that rethrows after an await: the root's handler takes it", async () => {

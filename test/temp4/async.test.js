@@ -1062,6 +1062,7 @@ describe("cycles", () => {
 			return await c.suspend(d.promise);
 		});
 		sp = c.spawn(async (c) => {
+			c.recover(() => {});
 			await c.suspend(t);
 		});
 		s.set(1);

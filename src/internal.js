@@ -348,12 +348,6 @@ var TEARING = false;
  */
 var CLEANING = [];
 /**
- * Whether the transaction running is a settle delivered at idle, which
- * nobody called (settleAsync).
- * @type {boolean}
- */
-var ORPHAN = false;
-/**
  * How many root fns run at idle, outside any transaction. A c.fatal()
  * in a node they create waits for them to unwind (startRoot): the flush
  * that tears the tree down runs then.
@@ -1241,7 +1235,7 @@ function deliverSave(save, value, failed) {
 	}
 	let node = save._node;
 	if (IDLE) {
-		settleAsync(settleSave, node, save, 0);
+		transact(saveLater, node, save);
 	} else {
 		postSettle(node, save, saveLater);
 	}
@@ -3505,9 +3499,11 @@ function root(fn) {
 			this._flag &= ~FLAG_ERROR;
 			/** What no handler takes is thrown by the flush or transaction
 			 *  the settle runs in, as a disposal's error is (raise), to
-			 *  whoever started it. At idle, after an await, nobody did. */
+			 *  whoever started it. At idle, a settle is a transaction of its
+			 *  own: it goes to whoever called resolve(), or into the promise
+			 *  chain. */
 			err = endRun(this, err);
-			if (err !== null && !IDLE && (FLUSHING || !ORPHAN) && PENDING === null) {
+			if (err !== null && !IDLE && PENDING === null) {
 				PENDING = err;
 			}
 			/** Its own handler took it: a deferred dep that changed during
@@ -5130,12 +5126,16 @@ function settleIf(node, value, time, failed) {
  * @returns {void}
  */
 function settleOrQueue(node, value, time, failed) {
-	if (IDLE) {
-		settleAsync(settleIf, node, value, time, failed);
-	} else if (node._flag & FLAG_CALLBACK) {
+	if (!IDLE && node._flag & FLAG_CALLBACK) {
 		settleIf(node, value, time, failed);
+		return;
+	}
+	let payload = { _value: value, _time: time };
+	let fn = failed ? errorLater : settleLater;
+	if (IDLE) {
+		transact(fn, node, payload);
 	} else {
-		postSettle(node, { _value: value, _time: time }, failed ? errorLater : settleLater);
+		postSettle(node, payload, fn);
 	}
 }
 
@@ -5222,10 +5222,10 @@ function resolveIterator(node, iterator, time) {
 		 *  yielded, it settles to its current value (the seed or previous). */
 		if (result.done) {
 			if (result.value !== void 0) {
-				settleAsync(settleIf, node, result.value, time, false);
+				settleOrQueue(node, result.value, time, false);
 			} else if (node._flag & FLAG_LOADING) {
 				/** A task reloading after a failure has no value to keep. */
-				settleAsync(settleIf, node, node._flag & FLAG_REJECTED ? void 0 : node._value, time, false);
+				settleOrQueue(node, node._flag & FLAG_REJECTED ? void 0 : node._value, time, false);
 			}
 			return;
 		}
@@ -5234,12 +5234,12 @@ function resolveIterator(node, iterator, time) {
 		 *  throwing reader does not stop the iteration. */
 		iterator.next().then(onNext, onError);
 
-		settleAsync(settleIf, node, result.value, time, false);
+		settleOrQueue(node, result.value, time, false);
 	};
 
 	/** @param {*} err */
 	let onError = (err) => {
-		settleAsync(settleIf, node, err, time, true);
+		settleOrQueue(node, err, time, true);
 	};
 
 	iterator.next().then(onNext, onError);
@@ -6994,26 +6994,6 @@ function transact(fn, a, b, c, d) {
 		flush();
 	}
 	return result;
-}
-
-/**
- * A settle that a promise, callback or stream delivers at idle, as a
- * transaction. Nobody called into anod, so a waiting effect's error that
- * no handler takes has nobody to go to: only the flush throws it.
- * @param {Function} fn
- * @param {*=} a
- * @param {*=} b
- * @param {*=} c
- * @param {*=} d
- * @returns {void}
- */
-function settleAsync(fn, a, b, c, d) {
-	ORPHAN = true;
-	try {
-		transact(fn, a, b, c, d);
-	} finally {
-		ORPHAN = false;
-	}
 }
 
 /**

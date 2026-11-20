@@ -1,5 +1,20 @@
 import { describe, test, expect } from "#test-runner";
 import { signal, resource, root, batch, flush, c, REFUSE, PANIC, Fatal, DISPOSED, ERROR, LOADING } from "#anod";
+import { spawnSync } from "child_process";
+
+/** Runs body in a fresh process, where an unhandled rejection can be
+ *  observed, and returns the JSON it logs. */
+function runIsolated(body) {
+    const src = new URL("../../src/index.js", import.meta.url).href;
+    const script = `import { root, signal } from ${JSON.stringify(src)};\n` + body;
+    const args = process.versions.bun !== void 0 ? ["-e", script] : ["--input-type=module", "-e", script];
+    const out = spawnSync(process.execPath, args, { encoding: "utf8" });
+    try {
+        return JSON.parse(out.stdout.trim());
+    } catch (e) {
+        throw new Error("isolated run failed: " + out.stdout + out.stderr);
+    }
+}
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick).then(tick);
@@ -1690,11 +1705,10 @@ describe("dispose(true) and errors, more shapes", () => {
 
 describe("documented current behaviour (see the questions)", () => {
     /**
-     * Question: a callback reject called at idle by user code drops the
-     * waiter's unhandled error, while the same call inside batch() throws
-     * it. The settled rule only keeps the error when FLUSHING.
+     * A callback reject called at idle by user code throws the waiter's
+     * unhandled error to that caller, as the same call inside batch() does.
      */
-    test("an effect's callback reject called at idle with no handler: the caller gets nothing, the effect is disposed", () => {
+    test("an effect's callback reject called at idle with no handler: the caller gets the error, the effect is disposed", () => {
         let rej;
         let eff;
         root((r) => {
@@ -1704,7 +1718,7 @@ describe("documented current behaviour (see the questions)", () => {
                 });
             });
         });
-        expect(thrown(() => rej("cb"))).toBe(null);
+        expect(thrown(() => rej("cb")).error).toBe("cb");
         expect(eff.is(DISPOSED)).toBe(true);
     });
 
@@ -1728,30 +1742,38 @@ describe("documented current behaviour (see the questions)", () => {
      * declined it, and are asked a second time. For a creation error the
      * engine avoids that (UNHANDLED).
      */
-    test("a spawn's write after an await fails its own child: its handlers and the root's are asked twice", async () => {
-        const s = signal(0);
-        const log = [];
-        root((r) => {
-            r.recover((err) => {
-                log.push("root:" + err.error);
-                throw err;
-            });
-            r.spawn(async (cx) => {
-                cx.recover((err) => {
-                    log.push("spawn:" + err.error);
+    test("a spawn's write after an await fails its own child: its handlers and the root's are asked twice", () => {
+        const res = runIsolated(`
+            let rejected = null;
+            process.on("unhandledRejection", (r) => { rejected = r && r.error !== undefined ? r.error : String(r); });
+            const s = signal(0);
+            const log = [];
+            root((r) => {
+                r.recover((err) => {
+                    log.push("root:" + err.error);
                     throw err;
                 });
-                cx.effect((cx2) => {
-                    if (cx2.val(s) === 1) {
-                        throw "child";
-                    }
+                r.spawn(async (cx) => {
+                    cx.recover((err) => {
+                        log.push("spawn:" + err.error);
+                        throw err;
+                    });
+                    cx.effect((cx2) => {
+                        if (cx2.val(s) === 1) {
+                            throw "child";
+                        }
+                    });
+                    await cx.suspend(Promise.resolve());
+                    cx.set(s, 1);
                 });
-                await cx.suspend(tick());
-                cx.set(s, 1);
             });
-        });
-        await settle();
-        expect(log).toEqual(["spawn:child", "root:child", "spawn:child", "root:child"]);
+            setTimeout(() => {
+                console.log(JSON.stringify({ log, rejected }));
+            }, 20);
+        `);
+        expect(res.log).toEqual(["spawn:child", "root:child", "spawn:child", "root:child"]);
+        /** Declined everywhere: the spawn's own failure has no caller. */
+        expect(res.rejected).toBe("child");
     });
 
     /**

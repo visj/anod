@@ -1523,33 +1523,6 @@ describe("a promise suspend and a callback suspend in one fn", () => {
 	});
 });
 
-describe("unhandled async failures", () => {
-	/**
-	 * Documents current behaviour. README "Recovery" (l.1037): "What no handler
-	 * takes is thrown to whoever started the flush". A spawn that fails after an
-	 * await at idle, with no handler anywhere, is disposed and its error goes
-	 * nowhere, not even an unhandled rejection. Decided in 491b906 ("At idle,
-	 * after an await, nobody did [start the flush]").
-	 */
-	test("a spawn failing after an await with no handler is disposed silently", async () => {
-		const unhandled = [];
-		const onUnhandled = (e) => unhandled.push(e);
-		process.on("unhandledRejection", onUnhandled);
-		let sp;
-		root((c) => {
-			sp = c.spawn(async (c) => {
-				await c.suspend(tick());
-				throw "async boom";
-			});
-		});
-		await settle();
-		await new Promise((r) => setTimeout(r, 5));
-		process.off("unhandledRejection", onUnhandled);
-		expect(sp.is(DISPOSED)).toBe(true);
-		expect(unhandled).toEqual([]);
-	});
-});
-
 describe("shielded continuations during a waiting disposal", () => {
 	test("a child created after an await in a disposing shielded spawn runs once, is frozen, and is torn down", async () => {
 		const s = signal(0);
