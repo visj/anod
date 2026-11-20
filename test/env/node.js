@@ -126,7 +126,7 @@ function makeAssertions(actual, negated) {
                 assert.ok(actual.includes(expected), `Expected ${actual} to contain ${expected}`);
             }
         },
-        /** @param {string|RegExp} [expected] */
+        /** @param {string|RegExp|Function} [expected] */
         toThrow(expected) {
             if (typeof actual !== 'function') {
                 throw new TypeError('expect(fn).toThrow() requires a function');
@@ -155,6 +155,9 @@ function makeAssertions(actual, negated) {
                         }
                         if (expected instanceof RegExp) {
                             return expected.test(msg);
+                        }
+                        if (typeof expected === 'function') {
+                            return e instanceof expected;
                         }
                         return false;
                     });

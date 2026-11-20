@@ -27,18 +27,23 @@ export async function collectAsync() {
 }
 
 /**
- * Anti-flake GC helper. Forces GC once, then polls up to 10 times
- * with 1ms sleeps waiting for all WeakRefs to clear. If a node is
- * truly leaked it won't be collected regardless of wait time.
+ * Anti-flake GC helper. Forces GC, then polls up to 50 times, a 10ms
+ * timer and a full GC each, until every WeakRef clears. JSC scans the
+ * native stack conservatively: a stale pointer left in a live stack slot
+ * or register keeps an object alive, most often one a settled async fn
+ * referenced, for a few GC cycles and now and then for hundreds of
+ * milliseconds. Plain JS shows it without anod; Node's precise GC never
+ * does. A node that is truly leaked is never collected, however long it
+ * waits, so the test still fails, only later.
  * @param {WeakRef[]} refs
  */
 export async function expectCollected(refs) {
     await collectAsync();
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 50; i++) {
         if (refs.every((ref) => ref.deref() === void 0)) {
             return;
         }
-        await new Promise((r) => setTimeout(r, 1));
+        await new Promise((r) => setTimeout(r, 10));
         forceGC();
     }
 }
