@@ -850,8 +850,13 @@ function set(value) {
 			this._value !== _value;
 		if (changed) {
 			this._value = _value;
-			notify(this, FLAG_STALE);
-			flush();
+			/** With no subscribers there is nothing to notify or flush.
+			 *  _subs keeps an empty array once its last pair is removed. */
+			let subs = this._subs;
+			if (this._sub1 !== null || (subs !== null && subs.length > 0)) {
+				notify(this, FLAG_STALE);
+				flush();
+			}
 			return true;
 		}
 		return false;
