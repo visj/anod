@@ -472,7 +472,8 @@ describe("dispose() vs dispose(true)", () => {
       });
     });
     r.dispose();
-    expect(log).toEqual(["clean:s", "sr", "r"]);
+    /** Scheduled: the cleanup that asked finishes first. */
+    expect(log).toEqual(["r", "clean:s", "sr"]);
     expect(shieldedRoot.is(DISPOSED)).toBe(true);
     sanity();
   });
@@ -565,7 +566,8 @@ describe("disposed in the middle of its own run", () => {
       c.effect((c) => log.push("E" + c.val(k)));
     });
     s.set(1);
-    expect(log).toEqual(["E0"]);
+    /** Scheduled: the compute's run ends, its reader runs in the same pass. */
+    expect(log).toEqual(["E0", "E1"]);
     expect(a._sub1 === null && (a._subs === null || a._subs.length === 0)).toBe(true);
   });
 
@@ -591,7 +593,7 @@ describe("disposed in the middle of its own run", () => {
     expect(a._sub1 === null && (a._subs === null || a._subs.length === 0)).toBe(true);
   });
 
-  test("an effect disposed by dispose(true) mid-run: its own cleanup runs at once, later cleanups run when registered", () => {
+  test("an effect that calls dispose(true) of its root mid-run finishes the run, then its cleanups run", () => {
     const s = signal(0);
     const log = [];
     let r;
@@ -611,7 +613,7 @@ describe("disposed in the middle of its own run", () => {
       });
     });
     s.set(1);
-    expect(log).toEqual(["clean0", "clean1", "after", "late"]);
+    expect(log).toEqual(["clean0", "after", "late", "clean1"]);
     sanity();
   });
 });

@@ -1651,7 +1651,8 @@ describe("re-entry", () => {
 		});
 		d.resolve(1);
 		await settle();
-		expect(log).toEqual(["step1"]);
+		/** Scheduled: the run finishes its settled steps first, then goes. */
+		expect(log).toEqual(["step1", "step2"]);
 	});
 
 	/**

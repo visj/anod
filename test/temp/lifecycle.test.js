@@ -1688,10 +1688,11 @@ describe("round 4: force dispose and refresh in odd places", () => {
       }
     });
     trig.set(1);
-    expect(log).toEqual(["spawn", "root", "killed"]);
+    /** Scheduled: the effect that asked finishes its run first. */
+    expect(log).toEqual(["killed", "spawn", "root"]);
     d.resolve();
     await settle();
-    expect(log).toEqual(["spawn", "root", "killed"]);
+    expect(log).toEqual(["killed", "spawn", "root"]);
     killer.dispose();
     sanity();
   });
@@ -1714,7 +1715,8 @@ describe("round 4: force dispose and refresh in odd places", () => {
       });
     });
     other.dispose();
-    expect(log).toEqual(["r-spawn", "r-root", "other"]);
+    /** Scheduled: the cleanup that asked finishes first. */
+    expect(log).toEqual(["other", "r-spawn", "r-root"]);
     d.resolve();
     await settle();
     sanity();

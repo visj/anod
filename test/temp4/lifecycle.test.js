@@ -516,7 +516,7 @@ describe("dispose() vs dispose(true), round 4", () => {
     expect(log).toEqual(["B", "end:s", "clean:s", "root"]);
   });
 
-  test("dispose() inside a batch is not applied until the batch ends; dispose(true) of a held node is", async () => {
+  test("dispose() and dispose(true) inside a batch are both applied when the batch ends", async () => {
     const d = deferred();
     let A, S;
     const r = root((c) => {
@@ -527,9 +527,10 @@ describe("dispose() vs dispose(true), round 4", () => {
       A.dispose();
       S.dispose(true);
       expect(A.is(DISPOSED)).toBe(false);
-      expect(S.is(DISPOSED)).toBe(true);
+      expect(S.is(DISPOSED)).toBe(false);
     });
     expect(A.is(DISPOSED)).toBe(true);
+    expect(S.is(DISPOSED)).toBe(true);
     r.dispose();
     d.resolve();
     await settle();
@@ -1338,18 +1339,9 @@ describe("questions, round 4 (documented as current behaviour)", () => {
 });
 
 describe("questions, round 4, continued", () => {
-  /**
-   * Question: inside a flush, a dispose(true) that frees a held owner
-   * queues the owner's deferred re-run after the running node (replay's
-   * flush() returns at once). In a run started at idle (an effect's first
-   * run, an idle get()), FLUSHING is false, so replay's flush() drains the
-   * whole graph in the middle of that run: here effect A runs while the
-   * compute's fn is still on the stack. README 727 says work asked for
-   * while the engine is busy runs "once the current work is done". (The
-   * same nesting also links the outer run's sender twice, which its next
-   * run cleans up.)
-   */
-  test("dispose(true) inside a compute run by get() at idle replays the freed owner in the middle of that run", () => {
+  /** A dispose(true) made while busy is scheduled: the freed owner's
+   *  deferred re-run runs once the compute's run is done. */
+  test("dispose(true) inside a compute run by get() at idle replays the freed owner after that run", () => {
     const z = signal(0);
     const log = [];
     let S;
@@ -1372,7 +1364,7 @@ describe("questions, round 4, continued", () => {
       return 1;
     }, void 0, DEFER);
     k.get();
-    expect(log).toEqual(["A0", "k-start", "A1", "k-end"]);
+    expect(log).toEqual(["A0", "k-start", "k-end", "A1"]);
     other.dispose();
   });
 

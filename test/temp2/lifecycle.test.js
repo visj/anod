@@ -1040,7 +1040,7 @@ describe("more targeted, round 2", () => {
     sanity();
   });
 
-  test("dispose(true) of a shielded root inside a batch ends at once, the batch's writes skip it", async () => {
+  test("dispose(true) of a shielded root inside a batch ends with the batch, whose writes skip it", async () => {
     const s = signal(0);
     const log = [];
     const r = root((c) => {
@@ -1054,8 +1054,9 @@ describe("more targeted, round 2", () => {
     batch(() => {
       s.set(1);
       r.dispose(true);
-      expect(r.is(DISPOSED)).toBe(true);
+      expect(r.is(DISPOSED)).toBe(false);
     });
+    expect(r.is(DISPOSED)).toBe(true);
     expect(log).toEqual(["e0", "clean"]);
     sanity();
   });

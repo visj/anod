@@ -351,6 +351,12 @@ var ORPHAN = false;
  */
 var ROOTING = 0;
 /**
+ * The receiver of the contextual write in progress, paused for the
+ * write alone (guardedAssign), not frozen.
+ * @type {Receiver | null}
+ */
+var GUARDED = null;
+/**
  * Failed nodes whose disposal waits for a child's shield: their
  * teardown's error is dropped then too, as endRun() drops it now.
  * @type {Array<Owner>}
@@ -744,10 +750,13 @@ function Save(node, time, value) {
  */
 function dispose(force) {
 	if (force === true && this._flag & FLAG_SHIELD) {
+		/** Inside a run or a transaction, it is scheduled as any disposal
+		 *  is: the node that asked may be in the subtree, and finishes its
+		 *  run first. */
 		if (IDLE) {
 			transact(forceDispose, this);
 		} else {
-			forceDispose(this);
+			postSettle(this, null, forceLater);
 		}
 	} else if (!(this._flag & FLAG_DISPOSED)) {
 		DISPOSES[DISPOSER_COUNT++] = this;
@@ -2840,7 +2849,9 @@ function root(fn) {
 		let receiver = payload._recv;
 		let flag = receiver._flag;
 		let scheduled = node._flag & FLAG_SCHEDULED;
+		let guarded = GUARDED;
 		receiver._flag = flag | FLAG_PAUSED;
+		GUARDED = receiver;
 		try {
 			if (payload._fn !== void 0) {
 				asyncAssign(/** @type {AsyncSender<T>} */(node), payload);
@@ -2850,6 +2861,7 @@ function root(fn) {
 				assign(node, payload._value);
 			}
 		} finally {
+			GUARDED = guarded;
 			unguard(receiver, flag);
 			node._flag |= scheduled;
 		}
@@ -3172,22 +3184,13 @@ function root(fn) {
 		/** flag keeps the state before the run, for the async branch. */
 		let state = (this._flag &= ~(FLAG_STALE | FLAG_PENDING | FLAG_SETUP));
 
-		/** Async, a callback suspend made in the fn, or disposed or frozen
-		 *  by it. The masks fold to one constant: a sync compute pays a
-		 *  single test. */
-		if (state & (FLAG_ASYNC | FLAG_CALLBACK | FLAG_DISPOSED | FLAG_PAUSED)) {
+		/** Async, a callback suspend made in the fn, or frozen by it. A
+		 *  disposal waits for the run to end (dispose). The masks fold to
+		 *  one constant: a sync compute pays a single test. */
+		if (state & (FLAG_ASYNC | FLAG_CALLBACK | FLAG_PAUSED)) {
 			/** Frozen in its run: what it linked since is unlinked again. */
 			if (state & FLAG_PAUSED) {
 				clearDeps(this);
-			}
-			if (state & FLAG_DISPOSED) {
-				if (state & FLAG_CALLBACK) {
-					unhold(this);
-				}
-				/** Disposed in its run: what the run tracked after the
-				 *  disposal unlinked it was linked again. */
-				clearDeps(this);
-				return;
 			}
 			/** A stable task tracks the reads of its whole first activation,
 			 *  after an await too: it stays in setup until that settles. */
@@ -3414,22 +3417,13 @@ function root(fn) {
 			}
 		}
 
-		/** Async, a callback suspend made in the fn, disposed or frozen by
-		 *  it, or shielded. The masks fold to one constant: a sync effect
-		 *  pays a single test. */
-		if (flag & (FLAG_ASYNC | FLAG_CALLBACK | FLAG_DISPOSED | FLAG_SHIELD | FLAG_PAUSED)) {
+		/** Async, a callback suspend made in the fn, frozen by it, or
+		 *  shielded. A disposal waits for the run to end (dispose). The
+		 *  masks fold to one constant: a sync effect pays a single test. */
+		if (flag & (FLAG_ASYNC | FLAG_CALLBACK | FLAG_SHIELD | FLAG_PAUSED)) {
 			/** Frozen in its run: what it linked since is unlinked again. */
 			if (flag & FLAG_PAUSED) {
 				clearDeps(this);
-			}
-			if ((flag & (FLAG_DISPOSED | FLAG_SHIELD)) === FLAG_DISPOSED) {
-				if (flag & FLAG_CALLBACK) {
-					unhold(this);
-				}
-				/** Disposed in its run: what the run tracked after the
-				 *  disposal unlinked it was linked again. */
-				clearDeps(this);
-				return;
 			}
 			if (flag & FLAG_CALLBACK) {
 				/** Loading from here on, until the callback delivers. */
@@ -3940,6 +3934,14 @@ function track(node, sender) {
  * @param {Sender} sender
  */
 function subscribe(receiver, sender) {
+	/** A disposed or frozen node links nothing again: it never runs
+	 *  again, though code of it may still run, such as a continuation
+	 *  that disposed its own tree. The receiver of a contextual write is
+	 *  paused for the write alone. */
+	let flag = receiver._flag;
+	if (flag & FLAG_DISPOSED || (flag & FLAG_PAUSED && receiver !== GUARDED)) {
+		return;
+	}
 	if (receiver._dep1 === null) {
 		receiver._dep1 = sender;
 		receiver._dep1slot = connect(sender, receiver, -1);
@@ -6331,6 +6333,20 @@ function forceDispose(node) {
 	disposeHeld(node);
 	if (owner !== null) {
 		replay(owner);
+	}
+}
+
+/**
+ * Drain handler for a dispose(true) made while busy. The shields may
+ * have ended meanwhile: then it is a plain disposal, if one is left.
+ * @param {Owner} node
+ * @returns {void}
+ */
+function forceLater(node) {
+	if (node._flag & FLAG_SHIELD) {
+		forceDispose(node);
+	} else if (!(node._flag & FLAG_DISPOSED)) {
+		DISPOSES[DISPOSER_COUNT++] = node;
 	}
 }
 
