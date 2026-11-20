@@ -271,8 +271,6 @@ export interface Root {
 	 * `force` ends the shields and disposes now.
 	 */
 	dispose(force?: boolean): void;
-	pause(): void;
-	resume(): void;
 }
 
 export interface RootConstructor {

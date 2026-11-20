@@ -1194,19 +1194,6 @@ describe("waiters and subscribers", () => {
 		expect(t._chan._waiters).toBe(null);
 	});
 
-	test("a paused spawn still resumes its own run when the task it awaits settles", async () => {
-		const d = deferred();
-		const t = c.task((c) => c.suspend(d.promise));
-		const seen = [];
-		const sp = c.spawn(async (c) => {
-			seen.push(await c.suspend(t));
-		});
-		sp.pause();
-		d.resolve(1);
-		await settle();
-		expect(seen).toEqual([1]);
-	});
-
 	test("a task waited on by a promise await and a callback await of one spawn settles both", async () => {
 		const d1 = deferred();
 		const d2 = deferred();

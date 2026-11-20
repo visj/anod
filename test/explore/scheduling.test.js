@@ -655,64 +655,6 @@ describe("contextual writes (c.set)", () => {
     });
 
     /**
-     * Expected: a paused spawn does not re-run when a dep changes.
-     * Actual: the spawn's own c.set (after an await) clears FLAG_PAUSED
-     * when it releases the guard (src/internal.js:2016).
-     * That silently resumes the spawn, and it re-runs on name.set("b").
-     */
-    test("a paused spawn stays paused after its own contextual set", async () => {
-        const name = signal("a");
-        const saved = signal(0);
-        const seen = [];
-        let release;
-        let node;
-        const r = root((r) => {
-            node = r.spawn(async (cx) => {
-                seen.push(cx.val(name));
-                await cx.suspend(new Promise((res) => { release = res; }));
-                cx.set(saved, 1);
-            });
-        });
-        node.pause();
-        release();
-        await settle();
-        expect(saved.get()).toBe(1);
-        name.set("b");
-        expect(seen).toEqual(["a"]);
-        r.dispose();
-    });
-
-    /**
-     * Expected: an effect that went stale while paused re-runs on resume()
-     * (README pause/resume).
-     * Actual: the guarded write cleared FLAG_PAUSED and FLAG_STALE
-     * (src/internal.js:2016), so resume() is a no-op and the "b" update
-     * is lost.
-     */
-    test("resume() re-runs an effect that went stale while paused, even if its c.set drained meanwhile", () => {
-        const name = signal("a");
-        const saved = signal(0);
-        const seen = [];
-        let ctx;
-        let node;
-        const r = root((r) => {
-            node = r.effect((cx) => {
-                ctx = cx;
-                seen.push(cx.val(name));
-            });
-        });
-        node.pause();
-        batch(() => {
-            ctx.set(saved, 1);
-            name.set("b");
-        });
-        expect(saved.get()).toBe(1);
-        node.resume();
-        expect(seen).toEqual(["a", "b"]);
-        r.dispose();
-    });
-
-    /**
      * Expected: c.set on a signal(v, false) with a void updater keeps the
      * mutated object, like set() and the queued c.set path do.
      * Actual: the value becomes undefined.

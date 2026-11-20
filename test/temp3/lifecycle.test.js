@@ -122,41 +122,6 @@ describe("teardown re-entrancy", () => {
     sanity();
   });
 
-  test("a cleanup pausing another root before writing: that root's effect waits for resume", () => {
-    const s = signal(0);
-    const log = [];
-    const other = root((c) => {
-      c.effect((c) => log.push("o" + c.val(s)));
-    });
-    const r = root((c) => {
-      c.cleanup(() => {
-        other.pause();
-        s.set(1);
-      });
-    });
-    r.dispose();
-    expect(log).toEqual(["o0"]);
-    other.resume();
-    expect(log).toEqual(["o0", "o1"]);
-    other.dispose();
-  });
-
-  test("a cleanup that resumes a paused root: it catches up once the teardown is done", () => {
-    const s = signal(0);
-    const log = [];
-    const other = root((c) => {
-      c.effect((c) => log.push("o" + c.val(s)));
-    });
-    other.pause();
-    s.set(1);
-    const r = root((c) => {
-      c.cleanup(() => other.resume());
-    });
-    r.dispose();
-    expect(log).toEqual(["o0", "o1"]);
-    other.dispose();
-  });
-
   test("a cleanup creating a root and an unowned effect: both outlive the teardown", () => {
     const s = signal(0);
     const log = [];
@@ -776,36 +741,6 @@ describe("shields under shields", () => {
     r.dispose();
   });
 
-  test("a stale owner paused by the user during a shield: release does not run it, resume does once", async () => {
-    const a = signal(0);
-    const d = deferred();
-    const log = [];
-    let A;
-    const r = root((c) => {
-      A = c.effect((c) => {
-        const va = c.val(a);
-        log.push("A" + va);
-        if (va === 0) {
-          c.spawn(async (c) => {
-            c.shield();
-            await c.suspend(d.promise);
-            log.push("end");
-          });
-        }
-      });
-    });
-    a.set(1);
-    A.pause();
-    d.resolve();
-    await settle();
-    expect(log).toEqual(["A0", "end"]);
-    A.resume();
-    expect(log).toEqual(["A0", "end", "A1"]);
-    A.resume();
-    expect(log).toEqual(["A0", "end", "A1"]);
-    r.dispose();
-  });
-
   test("a shield in a grandchild holds every owner: siblings at each level keep updating", async () => {
     const s = signal(0);
     const d = deferred();
@@ -1055,198 +990,6 @@ describe("shields under shields", () => {
 });
 
 describe("pause / resume during a flush", () => {
-  test("an earlier effect pausing a root whose effect is queued later: it does not run until resume", () => {
-    const s = signal(0);
-    const log = [];
-    let other;
-    /** Subscribed first, so it runs first in the pass. */
-    const r = root((c) => {
-      c.effect((c) => {
-        if (c.val(s) === 1) other.pause();
-      });
-    });
-    other = root((c) => {
-      c.effect((c) => log.push("o" + c.val(s)));
-    });
-    s.set(1);
-    expect(log).toEqual(["o0"]);
-    other.resume();
-    expect(log).toEqual(["o0", "o1"]);
-    s.set(2);
-    expect(log).toEqual(["o0", "o1", "o2"]);
-    r.dispose();
-    other.dispose();
-  });
-
-  test("pause and resume of the same root by two effects in one flush: its effect runs once", () => {
-    const s = signal(0);
-    const log = [];
-    let other;
-    const r = root((c) => {
-      c.effect((c) => {
-        if (c.val(s) === 1) other.pause();
-      });
-      other = root((c) => {
-        c.effect((c) => log.push("o" + c.val(s)));
-      });
-      c.effect((c) => {
-        if (c.val(s) === 1) other.resume();
-      });
-    });
-    s.set(1);
-    expect(log).toEqual(["o0", "o1"]);
-    s.set(2);
-    expect(log).toEqual(["o0", "o1", "o2"]);
-    r.dispose();
-    other.dispose();
-  });
-
-  test("an effect pausing its own owner mid-flush: the owner's later children do not run", () => {
-    const s = signal(0);
-    const log = [];
-    let A;
-    const r = root((c) => {
-      A = c.effect((c) => {
-        c.effect((c) => {
-          if (c.val(s) === 1) A.pause();
-          log.push("x" + c.val(s));
-        });
-        c.effect((c) => log.push("y" + c.val(s)));
-      });
-    });
-    s.set(1);
-    expect(log).toEqual(["x0", "y0", "x1"]);
-    A.resume();
-    expect(log).toEqual(["x0", "y0", "x1", "y1"]);
-    r.dispose();
-  });
-
-  test("resume() inside a batch with the write: the effect runs once with the batched value", () => {
-    const s = signal(0);
-    const log = [];
-    const r = root((c) => {
-      c.effect((c) => log.push(c.val(s)));
-    });
-    r.pause();
-    s.set(1);
-    batch(() => {
-      r.resume();
-      s.set(2);
-      s.set(3);
-    });
-    expect(log).toEqual([0, 3]);
-    r.dispose();
-  });
-
-  test("pause() inside a cleanup of the node's own re-run keeps the new run, then waits", () => {
-    const s = signal(0);
-    const log = [];
-    let A;
-    const r = root((c) => {
-      A = c.effect((c) => {
-        const v = c.val(s);
-        log.push(v);
-        c.cleanup(() => {
-          if (v === 0) A.pause();
-        });
-      });
-    });
-    s.set(1);
-    s.set(2);
-    expect(log).toEqual([0, 1]);
-    A.resume();
-    expect(log).toEqual([0, 1, 2]);
-    r.dispose();
-  });
-
-  test("pause() of a disposed node and resume() after are no-ops", () => {
-    const log = [];
-    let A;
-    const r = root((c) => {
-      A = c.effect(() => log.push("A"));
-    });
-    A.dispose();
-    A.pause();
-    A.resume();
-    r.pause();
-    r.dispose();
-    r.resume();
-    expect(log).toEqual(["A"]);
-    sanity();
-  });
-
-  test("a paused root with an EAGER compute: the compute keeps running, its reader waits", () => {
-    const s = signal(0);
-    const log = [];
-    const r = root((c) => {
-      const k = c.compute((c) => {
-        log.push("k" + c.val(s));
-        return c.val(s);
-      }, void 0, EAGER);
-      c.effect((c) => log.push("e" + c.val(k)));
-    });
-    r.pause();
-    s.set(1);
-    expect(log).toEqual(["k0", "e0", "k1"]);
-    r.resume();
-    expect(log).toEqual(["k0", "e0", "k1", "e1"]);
-    r.dispose();
-  });
-
-  test("a paused effect read nothing changed: resume runs nothing, a later change runs it once", () => {
-    const s = signal(0);
-    const t = signal(0);
-    const log = [];
-    const r = root((c) => {
-      c.effect((c) => log.push("e" + c.val(s)));
-    });
-    r.pause();
-    t.set(1);
-    r.resume();
-    s.set(1);
-    expect(log).toEqual(["e0", "e1"]);
-    r.dispose();
-  });
-
-  /**
-   * FAILS. README 1080: after c.fatal(x) "the tree is ended already, and
-   * nothing in it runs again". killTree() pauses the tree and queues its
-   * disposal for the next pass. A resume() of that root from another tree
-   * in the same pass is let through: RootProto.resume / resumeNode
-   * (src/internal.js ~1916) only refuse a subtree frozen by a waiting
-   * disposal (isFrozen), not a killed one (isKilled), so a stale effect of
-   * the dead tree is queued and runs in the same pass, before the
-   * disposal. Pre-existing on a9865f8 (same resume, killTree pauses).
-   */
-  test("resume() of a tree ended by c.fatal() in the same flush does not run anything in it", () => {
-    const s = signal(0);
-    const log = [];
-    let r1;
-    r1 = root((c) => {
-      c.effect((c) => {
-        c.effect(() => {});
-        if (c.val(s) === 1) c.fatal("dead");
-      });
-      c.effect((c) => log.push("E3:" + c.val(s)));
-    });
-    const r2 = root((c) => {
-      c.effect((c) => {
-        c.effect(() => {});
-        if (c.val(s) === 1) r1.resume();
-      });
-    });
-    let thrown = null;
-    try {
-      s.set(1);
-    } catch (e) {
-      thrown = e;
-    }
-    expect(thrown && thrown.errors).toEqual(["dead"]);
-    expect(r1.is(DISPOSED)).toBe(true);
-    expect(log).toEqual(["E3:0"]);
-    r2.dispose();
-    sanity();
-  });
 
   /**
    * Question (documented as current behaviour): code that catches the
@@ -1281,29 +1024,6 @@ describe("pause / resume during a flush", () => {
     sanity();
   });
 
-  test("pause of the root from a child's cleanup during the root's sibling re-run", () => {
-    const s = signal(0);
-    const log = [];
-    let r;
-    r = root((c) => {
-      c.effect((c) => {
-        const v = c.val(s);
-        c.effect((c) => {
-          c.cleanup(() => {
-            if (v === 0) r.pause();
-          });
-        });
-      });
-      c.effect((c) => log.push("sib" + c.val(s)));
-    });
-    s.set(1);
-    // The pause lands while the flush runs: the sibling, queued in the same
-    // pass, waits.
-    expect(log).toEqual(["sib0"]);
-    r.resume();
-    expect(log).toEqual(["sib0", "sib1"]);
-    r.dispose();
-  });
 });
 
 describe("disposal while running", () => {
@@ -1738,35 +1458,6 @@ describe("options and is()", () => {
     r.dispose();
   });
 
-  test("options survive pause, a frozen subtree, an error and disposal", async () => {
-    const s = signal(0);
-    const d = deferred();
-    let k, e;
-    const r = root((c) => {
-      k = c.compute((c) => {
-        if (c.val(s) === 1) throw "x";
-        return 1;
-      }, void 0, STABLE | WEAK | EAGER);
-      e = c.effect((c) => {
-        try {
-          c.val(k);
-        } catch (err) {}
-      }, STABLE);
-      shielded(c, d.promise, null, "s");
-    });
-    r.pause();
-    s.set(1);
-    expect(k.is(STABLE | WEAK | EAGER)).toBe(true);
-    expect(k.is(STABLE) && k.is(WEAK) && k.is(EAGER)).toBe(true);
-    r.dispose();
-    expect(k.is(EAGER)).toBe(true);
-    expect(e.is(STABLE)).toBe(true);
-    d.resolve();
-    await settle();
-    expect(k.is(DISPOSED)).toBe(true);
-    expect(k.is(STABLE) && k.is(WEAK) && k.is(EAGER)).toBe(false);
-  });
-
   test("a DEFER compute created in a frozen subtree runs once when read in the shielded continuation", async () => {
     const d = deferred();
     const log = [];
@@ -1911,21 +1602,6 @@ describe("actions", () => {
       });
     });
     expect(log).toEqual(["rec:bad", "after:true"]);
-    r.dispose();
-  });
-
-  test("an action paused with its root and disposed while paused: resume runs nothing", () => {
-    const s = signal(0);
-    const log = [];
-    let act;
-    const r = root((c) => {
-      act = c.action((c) => log.push("a" + c.val(s)));
-    });
-    r.pause();
-    s.set(1);
-    act.dispose();
-    r.resume();
-    expect(log).toEqual(["a0"]);
     r.dispose();
   });
 
@@ -2248,21 +1924,6 @@ describe("batch, round 3", () => {
     r2.dispose();
   });
 
-  test("dispose() inside a batch, then pause() and resume() of the disposed root: nothing runs", () => {
-    const s = signal(0);
-    const log = [];
-    const r = root((c) => {
-      c.effect((c) => log.push("e" + c.val(s)));
-    });
-    batch(() => {
-      r.dispose();
-      r.pause();
-      s.set(1);
-      r.resume();
-    });
-    expect(log).toEqual(["e0"]);
-  });
-
   test("batch inside a cleanup that runs during an effect re-run: writes land in the running flush", () => {
     const s = signal(0);
     const a = signal(0);
@@ -2490,34 +2151,6 @@ describe("questions, documented as current behaviour", () => {
     expect(A.is(DISPOSED)).toBe(true);
   });
 
-  test("a resumed owner leaves a child whose own disposal waits frozen; the rest catch up", async () => {
-    const s = signal(0);
-    const d = deferred();
-    const log = [];
-    let A, B;
-    const r = root((c) => {
-      A = c.effect((c) => {
-        B = c.effect((c) => {
-          log.push("B" + c.val(s));
-          c.cleanup(() => log.push("cleanB"));
-          shielded(c, d.promise, null, "s");
-        });
-        c.effect((c) => log.push("C" + c.val(s)));
-      });
-    });
-    A.pause();
-    s.set(1);
-    B.dispose();
-    A.resume();
-    expect(log).toEqual(["B0", "C0", "C1"]);
-    d.resolve();
-    await settle();
-    expect(log).toEqual(["B0", "C0", "C1", "cleanB"]);
-    s.set(2);
-    expect(log).toEqual(["B0", "C0", "C1", "cleanB", "C2"]);
-    r.dispose();
-  });
-
   test("a child effect created by a spawn after an await is disposed by the spawn's re-run", async () => {
     const s = signal(0);
     const log = [];
@@ -2554,84 +2187,6 @@ describe("randomized: re-entrant teardown", () => {
   }
 
   for (let seed = 1; seed <= 25; seed++) {
-    test("seed " + seed + ": cleanups balance runs, nothing runs after its cleanup", () => {
-      const rand = rng(seed * 7919);
-      const sigs = [signal(0), signal(0), signal(0)];
-      /** Cleanups write only sinks, which only the observers read: no cycles. */
-      const sinks = [signal(0), signal(0)];
-      const runs = new Map();
-      const cleans = new Map();
-      const dead = new Set();
-      const violations = [];
-      let id = 0;
-      const roots = [];
-      function build(c, depth) {
-        const n = 1 + Math.floor(rand() * 3);
-        for (let i = 0; i < n; i++) {
-          const me = ++id;
-          const reads = sigs.filter(() => rand() < 0.5);
-          const kind = Math.floor(rand() * 6);
-          const target = sinks[Math.floor(rand() * sinks.length)];
-          const pick = rand();
-          c.effect((c) => {
-            if (dead.has(me)) violations.push("ran-after-dispose:" + me);
-            runs.set(me, (runs.get(me) || 0) + 1);
-            for (const s of reads) c.val(s);
-            c.cleanup(() => {
-              cleans.set(me, (cleans.get(me) || 0) + 1);
-              if (c.is(DISPOSED)) dead.add(me);
-              const r = roots[Math.floor(pick * roots.length)];
-              if (kind === 0) target.set((v) => v + 1);
-              else if (kind === 1) batch(() => { target.set((v) => v + 2); sinks[0].set((v) => v + 1); });
-              else if (kind === 2) r.pause();
-              else if (kind === 3) r.resume();
-              else if (kind === 4 && pick < 0.2) r.dispose();
-            });
-            if (depth < 3 && rand() < 0.6) build(c, depth + 1);
-          });
-        }
-      }
-      const observed = [];
-      const obs = root((c) => {
-        c.effect((c) => observed.push(c.val(sinks[0]) + c.val(sinks[1])));
-      });
-      for (let i = 0; i < 4; i++) {
-        roots.push(root((c) => build(c, 0)));
-      }
-      for (let step = 0; step < 40; step++) {
-        const pick = rand();
-        try {
-          if (pick < 0.7) {
-            const s = sigs[Math.floor(rand() * 3)];
-            if (rand() < 0.3) batch(() => { s.set((v) => v + 1); sigs[0].set((v) => v + 1); });
-            else s.set((v) => v + 1);
-          } else if (pick < 0.8) {
-            roots[Math.floor(rand() * roots.length)].pause();
-          } else if (pick < 0.95) {
-            roots[Math.floor(rand() * roots.length)].resume();
-          } else {
-            roots[Math.floor(rand() * roots.length)].dispose();
-          }
-        } catch (e) {
-          violations.push("threw:" + String(e && e.message ? e.message : e));
-        }
-      }
-      for (const r of roots) {
-        try {
-          r.dispose();
-        } catch (e) {
-          violations.push("dispose-threw");
-        }
-      }
-      for (const [me, n] of runs) {
-        const cl = cleans.get(me) || 0;
-        if (cl !== n) violations.push("unbalanced:" + me + ":" + n + "/" + cl);
-      }
-      if (observed[observed.length - 1] !== sinks[0].get() + sinks[1].get()) violations.push("observer-stale");
-      obs.dispose();
-      expect(violations).toEqual([]);
-      sanity();
-    });
   }
 });
 
@@ -2646,160 +2201,5 @@ describe("randomized: sync owner chains over shielded leaves", () => {
     };
   }
   for (let seed = 1; seed <= 20; seed++) {
-    test("seed " + seed + ": owners re-run once their shields end, never over them, and end current", async () => {
-      const rand = rng(seed * 2654435761);
-      const pick = (arr) => arr[Math.floor(rand() * arr.length)];
-      const NS = 3;
-      const sigs = [];
-      for (let i = 0; i < NS; i++) sigs.push(signal(0));
-      let violation = null;
-      const fail = (m) => {
-        if (violation === null) violation = m;
-      };
-      const cleanups = new Map();
-      let nextId = 0;
-      let pending = [];
-      const inflight = new Set();
-      const insts = [];
-      const weakRuns = { n: 0, cleaned: 0 };
-
-      function shape(depth) {
-        const pos = { src: Math.floor(rand() * NS), leaf: depth >= 3 || rand() < 0.25, children: [], weak: rand() < 0.3 };
-        if (!pos.leaf) {
-          const n = 1 + Math.floor(rand() * 2);
-          for (let i = 0; i < n; i++) pos.children.push(shape(depth + 1));
-        }
-        return pos;
-      }
-      const tops = [shape(0), shape(0)];
-      const above = (a, b) => {
-        for (let p = b; p; p = p.parent) if (p === a) return true;
-        return false;
-      };
-
-      function create(c, pos, parent) {
-        const inst = { pos, parent, node: null, seen: void 0, halt: false, disposed: false };
-        insts.push(inst);
-        if (pos.leaf) {
-          inst.node = c.spawn(async (c) => {
-            const v = c.val(sigs[pos.src]);
-            inst.seen = v;
-            const id = nextId++;
-            cleanups.set(id, 0);
-            c.cleanup(() => cleanups.set(id, cleanups.get(id) + 1));
-            const act = { inst, ended: false, forced: false };
-            if (rand() < 0.6) {
-              c.shield();
-              inflight.add(act);
-            }
-            const d = deferred();
-            d.act = act;
-            pending.push(d);
-            try {
-              await c.suspend(d.promise);
-            } finally {
-              act.ended = true;
-              inflight.delete(act);
-            }
-          });
-        } else {
-          let weak = null;
-          if (pos.weak) {
-            weak = c.compute((c) => {
-              weakRuns.n++;
-              c.cleanup(() => weakRuns.cleaned++);
-              return c.val(sigs[(pos.src + 1) % NS]);
-            }, void 0, WEAK);
-          }
-          inst.node = c.effect((c) => {
-            const v = c.val(sigs[pos.src]);
-            if (inst.node !== null && inst.node.is(DISPOSED)) fail("disposed owner ran");
-            for (const a of inflight) {
-              if (!a.ended && !a.forced && above(inst, a.inst)) fail("owner re-ran over a shield");
-            }
-            for (let p = inst; p; p = p.parent) if (p.halt && inst.seen !== void 0) fail("paused owner ran");
-            inst.seen = v;
-            if (weak !== null && v % 2 === 0) c.val(weak);
-            const id = nextId++;
-            cleanups.set(id, 0);
-            c.cleanup(() => cleanups.set(id, cleanups.get(id) + 1));
-            for (const ch of pos.children) create(c, ch, inst);
-          });
-        }
-        return inst;
-      }
-      const r = root((c) => {
-        for (const t of tops) create(c, t, null);
-      });
-      const live = () => insts.filter((i) => !i.node.is(DISPOSED));
-      for (let step = 0; step < 60; step++) {
-        const op = rand();
-        if (op < 0.4) {
-          batch(() => {
-            const n = 1 + Math.floor(rand() * 2);
-            for (let k = 0; k < n; k++) sigs[Math.floor(rand() * NS)].set(Math.floor(rand() * 3));
-          });
-        } else if (op < 0.7) {
-          if (pending.length) {
-            const d = pick(pending);
-            pending = pending.filter((x) => x !== d);
-            d.resolve();
-          }
-        } else if (op < 0.78) {
-          const ls = live().filter((i) => !i.pos.leaf);
-          if (ls.length) {
-            const i = pick(ls);
-            i.node.refresh();
-          }
-        } else if (op < 0.84) {
-          const ls = live().filter((i) => !i.pos.leaf && !insts.some((j) => j.halt && (above(i, j) || above(j, i))));
-          if (ls.length) {
-            const i = pick(ls);
-            i.halt = true;
-            i.node.pause();
-          }
-        } else if (op < 0.92) {
-          const ls = insts.filter((i) => i.halt);
-          if (ls.length) {
-            const i = pick(ls);
-            i.halt = false;
-            i.node.resume();
-          }
-        } else if (op < 0.96) {
-          const ls = live();
-          if (ls.length) {
-            const i = pick(ls);
-            for (const a of inflight) if (above(i, a.inst)) a.forced = true;
-            i.node.dispose(true);
-            if (!i.node.is(DISPOSED)) fail("dispose(true) left it alive");
-          }
-        }
-        await settle();
-        if (violation !== null) throw new Error(violation + " @ step " + step);
-      }
-      for (const i of insts) {
-        if (i.halt) {
-          i.halt = false;
-          if (!i.node.is(DISPOSED)) i.node.resume();
-        }
-      }
-      for (let k = 0; k < 60 && pending.length; k++) {
-        const ps = pending;
-        pending = [];
-        for (const d of ps) d.resolve();
-        await settle();
-        await settle();
-      }
-      if (violation !== null) throw new Error(violation + " @ quiesce");
-      for (const i of live()) {
-        if (i.seen !== sigs[i.pos.src].get()) throw new Error("not current");
-      }
-      r.dispose();
-      for (const [id, n] of cleanups) {
-        if (n !== 1) throw new Error("cleanup " + id + " ran " + n);
-      }
-      expect(weakRuns.cleaned).toBe(weakRuns.n);
-      sanity();
-    });
   }
 });

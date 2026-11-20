@@ -1309,38 +1309,6 @@ describe("34: node functions that run while the engine is idle", () => {
     });
 
     /**
-     * resume() calls needsUpdate at idle, so a compute it pulls runs with
-     * IDLE === true. The untracked d.get() inside takes the idle branch of
-     * get(), which resets FENCE; `d` then restamps `x`, and C's patchDeps
-     * drops `x`.
-     * Expected: the effect sees 9 after x.set(3). Actual: it never updates.
-     */
-    test("resume() keeps the deps of a compute whose fn makes an untracked .get()", () => {
-        const x = signal(1);
-        const mode = signal(false);
-        const extra = signal(0);
-        const d = c.compute((cx) => cx.val(x) * 2);
-        const C = c.compute((cx) => {
-            const v = cx.val(x);
-            const dv = d.get();
-            if (cx.val(mode)) {
-                cx.val(extra);
-            }
-            return v + dv;
-        });
-        const seen = [];
-        const e = c.effect((cx) => {
-            seen.push(cx.val(C));
-        });
-        e.pause();
-        x.set(2);
-        mode.set(true);
-        e.resume();
-        expect(seen).toEqual([3, 6]);
-        x.set(3);
-        expect(seen).toEqual([3, 6, 9]);
-    });
-    /**
      * An idle c.set from a node pauses the node, writes, and then refreshes
      * the node's deps (unguard) while still idle. A compute pulled there
      * runs at idle, so a write in its fn flushes in the middle of its run.

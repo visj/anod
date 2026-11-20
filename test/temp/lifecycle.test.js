@@ -363,113 +363,7 @@ describe("dispose during flush", () => {
 });
 
 describe("pause / resume", () => {
-  test("resume runs the paused effect once with the latest value", () => {
-    const s = signal(0);
-    const log = [];
-    const e = c.effect((c) => {
-      log.push(c.val(s));
-    });
-    e.pause();
-    s.set(1);
-    s.set(2);
-    s.set(3);
-    e.resume();
-    expect(log).toEqual([0, 3]);
-    s.set(4);
-    expect(log).toEqual([0, 3, 4]);
-  });
 
-  test("a paused child of a re-running owner is replaced; the stale child never runs", () => {
-    const outer = signal(0);
-    const inner = signal(0);
-    const log = [];
-    let child;
-    const parent = c.effect((c) => {
-      const o = c.val(outer);
-      child = c.effect((c) => {
-        log.push(o + ":" + c.val(inner));
-      });
-    });
-    const first = child;
-    first.pause();
-    inner.set(1);
-    outer.set(1);
-    expect(first.is(DISPOSED)).toBe(true);
-    first.resume();
-    expect(log).toEqual(["0:0", "1:1"]);
-    parent.dispose();
-  });
-
-  test("pause from inside the effect's own run: it does not re-run until resume", () => {
-    const s = signal(0);
-    const log = [];
-    const e = c.effect((c) => {
-      const v = c.val(s);
-      log.push(v);
-      if (v === 1) {
-        e.pause();
-      }
-    });
-    s.set(1);
-    s.set(2);
-    expect(log).toEqual([0, 1]);
-    e.resume();
-    expect(log).toEqual([0, 1, 2]);
-  });
-
-  test("an effect created under a paused root runs on creation but not on change", () => {
-    const s = signal(0);
-    const log = [];
-    let r;
-    r = root((c) => {});
-    r.pause();
-    // Created through a nested owner later
-    const r2 = root((c) => {
-      c.effect((c) => {
-        log.push(c.val(s));
-      });
-    });
-    r2.pause();
-    s.set(1);
-    expect(log).toEqual([0]);
-    r2.resume();
-    expect(log).toEqual([0, 1]);
-    r.dispose();
-    r2.dispose();
-  });
-
-  test("resume inside a running effect queues the resumed effect in the same flush", () => {
-    const s = signal(0);
-    const trigger = signal(0);
-    const log = [];
-    const target = c.effect((c) => {
-      log.push("t" + c.val(s));
-    });
-    target.pause();
-    s.set(1);
-    c.effect((c) => {
-      if (c.val(trigger) === 1) {
-        target.resume();
-      }
-    });
-    trigger.set(1);
-    expect(log).toEqual(["t0", "t1"]);
-  });
-
-  test("a paused action under a paused root picks up the change on resume", () => {
-    const s = signal(0);
-    const log = [];
-    const r = root((c) => {
-      c.action((c) => {
-        log.push(c.val(s));
-      });
-    });
-    r.pause();
-    s.set(1);
-    s.set(2);
-    r.resume();
-    expect(log).toEqual([0, 2]);
-  });
 });
 
 describe("shield", () => {
@@ -1243,57 +1137,6 @@ describe("round 2: re-entrancy and ordering", () => {
     r.dispose();
   });
 
-  test("resume of an owner that is stale with a stale child: the old child doesn't run", () => {
-    const s = signal(0);
-    const log = [];
-    let gen = 0;
-    const parent = c.effect((c) => {
-      const v = c.val(s);
-      const g = ++gen;
-      c.effect((c) => {
-        log.push(g + ":" + c.val(s) + "/" + v);
-      });
-    });
-    parent.pause();
-    s.set(1);
-    parent.resume();
-    expect(log).toEqual(["1:0/0", "2:1/1"]);
-    parent.dispose();
-  });
-
-  test("resume of a non-stale owner runs its stale child once", () => {
-    const outer = signal(0);
-    const inner = signal(0);
-    const log = [];
-    const parent = c.effect((c) => {
-      c.val(outer);
-      c.effect((c) => {
-        log.push(c.val(inner));
-      });
-    });
-    parent.pause();
-    inner.set(1);
-    inner.set(2);
-    expect(log).toEqual([0]);
-    parent.resume();
-    expect(log).toEqual([0, 2]);
-    inner.set(3);
-    expect(log).toEqual([0, 2, 3]);
-    parent.dispose();
-  });
-
-  test("refresh() of a paused effect waits until resume", () => {
-    let runs = 0;
-    const e = c.effect(() => {
-      runs++;
-    });
-    e.pause();
-    e.refresh();
-    expect(runs).toBe(1);
-    e.resume();
-    expect(runs).toBe(2);
-  });
-
   test("a cleanup that disposes its own node during a re-run: every registered cleanup runs once", () => {
     const s = signal(0);
     const registered = [];
@@ -1364,30 +1207,6 @@ describe("round 2: re-entrancy and ordering", () => {
 });
 
 describe("round 2: shield edge cases", () => {
-  test("an owner paused while its shielded child runs: release doesn't run it, resume does", async () => {
-    const route = signal(0);
-    const d = deferred();
-    const log = [];
-    const owner = c.effect((c) => {
-      const v = c.val(route);
-      log.push("owner" + v);
-      if (v === 0) {
-        c.spawn(async (c) => {
-          c.shield();
-          await c.suspend(d.promise);
-          log.push("done");
-        });
-      }
-    });
-    route.set(1);
-    owner.pause();
-    d.resolve();
-    await settle();
-    expect(log).toEqual(["owner0", "done"]);
-    owner.resume();
-    expect(log).toEqual(["owner0", "done", "owner1"]);
-    owner.dispose();
-  });
 
   test("a shielded spawn whose own recover takes the error stays alive and releases its owner", async () => {
     const route = signal(0);
@@ -1845,117 +1664,6 @@ describe("round 3: randomized ownership tree with pause/dispose/refresh", () => 
   }
 
   for (let seed = 1; seed <= SEEDS; seed++) {
-    test("seed " + seed + ": cleanups balance, disposed/paused nodes never run, live ones end current", () => {
-      const rand = rng(seed * 104729);
-      const NS = 4;
-      const sigs = [];
-      for (let i = 0; i < NS; i++) sigs.push(signal(0));
-      let nextId = 0;
-      const registered = new Map(); // cleanup id -> count of runs
-      const nodes = []; // { e, id, disposedAt: bool, paused: bool, read: idx, parent }
-      let violation = null;
-      const byId = new Map();
-
-      function isPausedChain(info) {
-        for (let p = info; p; p = p.parent) if (p.paused) return true;
-        return false;
-      }
-      function isDisposedChain(info) {
-        for (let p = info; p; p = p.parent) if (p.disposed) return true;
-        return false;
-      }
-
-      function makeEffect(c, depth, parent) {
-        const info = { id: nextId++, disposed: false, paused: false, parent, read: Math.floor(rand() * NS), lastSeen: void 0, children: [] };
-        const childCount = depth < 3 ? Math.floor(rand() * 3) : 0;
-        const cond = Math.floor(rand() * NS);
-        const kind = rand() < 0.2 ? "action" : "effect";
-        const fn = (c) => {
-          if (info.disposed && violation === null) violation = "ran after dispose: " + info.id;
-          if (info.idlePaused && violation === null) violation = "ran while paused: " + info.id;
-          const v = c.val(sigs[info.read]);
-          info.lastSeen = v;
-          if (kind === "effect") {
-            const cid = nextId++;
-            registered.set(cid, 0);
-            c.cleanup(() => registered.set(cid, registered.get(cid) + 1));
-            if (c.val(sigs[cond]) % 2 === 0) {
-              for (let k = 0; k < childCount; k++) makeEffect(c, depth + 1, info);
-            }
-          }
-        };
-        info.e = kind === "effect" ? c.effect(fn) : c.action(fn);
-        info.kind = kind;
-        nodes.push(info);
-        byId.set(info.id, info);
-        return info;
-      }
-
-      const r = root((c) => {
-        for (let i = 0; i < 4; i++) makeEffect(c, 0, null);
-      });
-
-      for (let step = 0; step < 60; step++) {
-        const op = rand();
-        // mark which nodes are paused at idle (owner chain)
-        for (const n of nodes) n.idlePaused = !n.e.is(DISPOSED) && isPausedChain(n);
-        if (op < 0.55) {
-          const nw = 1 + Math.floor(rand() * 2);
-          batch(() => {
-            for (let w = 0; w < nw; w++) sigs[Math.floor(rand() * NS)].set(Math.floor(rand() * 5));
-          });
-        } else if (op < 0.65) {
-          // Only non-nested pauses: a parent's resume() also resumes a
-          // child that was paused on its own (see report, question).
-          const hasPausedBelow = (n) => nodes.some((m) => m !== n && m.paused && !m.e.is(DISPOSED) && (() => { for (let p = m.parent; p; p = p.parent) if (p === n) return true; return false; })());
-          const live = nodes.filter((n) => !n.e.is(DISPOSED) && n.kind === "effect" && !isPausedChain(n) && !hasPausedBelow(n));
-          if (live.length) {
-            const n = live[Math.floor(rand() * live.length)];
-            n.e.pause();
-            n.paused = true;
-          }
-        } else if (op < 0.8) {
-          const ps = nodes.filter((n) => n.paused && !n.e.is(DISPOSED));
-          if (ps.length) {
-            const n = ps[Math.floor(rand() * ps.length)];
-            n.paused = false;
-            for (const m of nodes) m.idlePaused = !m.e.is(DISPOSED) && isPausedChain(m);
-            n.e.resume();
-          }
-        } else if (op < 0.9) {
-          const live = nodes.filter((n) => !n.e.is(DISPOSED));
-          if (live.length) {
-            const n = live[Math.floor(rand() * live.length)];
-            n.e.dispose();
-            n.disposed = true;
-          }
-        } else {
-          const live = nodes.filter((n) => !n.e.is(DISPOSED) && !isPausedChain(n));
-          if (live.length) {
-            const n = live[Math.floor(rand() * live.length)];
-            n.e.refresh();
-          }
-        }
-        for (const n of nodes) n.idlePaused = false;
-        expect(violation).toBe(null);
-        // a node disposed through its owner is DISPOSED
-        for (const n of nodes) {
-          if (isDisposedChain(n)) expect(n.e.is(DISPOSED)).toBe(true);
-        }
-        // live, unpaused nodes have seen the current value
-        for (const n of nodes) {
-          if (!n.e.is(DISPOSED) && !isPausedChain(n)) {
-            expect(n.lastSeen).toBe(sigs[n.read].get());
-          }
-        }
-      }
-      r.dispose();
-      for (const n of nodes) expect(n.e.is(DISPOSED)).toBe(true);
-      for (const [id, count] of registered) {
-        if (count !== 1) throw new Error("cleanup " + id + " ran " + count + " times");
-      }
-      sanity();
-    });
   }
 });
 
@@ -2510,28 +2218,6 @@ describe("round 6: owners released by forced shields", () => {
     r.dispose();
   });
 
-  test("a paused shielded spawn whose shield ends with a deferred change runs on resume only", async () => {
-    const s = signal(0);
-    const d = deferred();
-    const log = [];
-    const sp = c.spawn(async (c) => {
-      const v = c.val(s);
-      log.push("run" + v);
-      if (v === 0) {
-        c.shield();
-        await c.suspend(d.promise);
-        log.push("end0");
-      }
-    });
-    s.set(1);
-    sp.pause();
-    d.resolve();
-    await settle();
-    expect(log).toEqual(["run0", "end0"]);
-    sp.resume();
-    expect(log).toEqual(["run0", "end0", "run1"]);
-    sp.dispose();
-  });
 });
 
 describe("round 6: failures and the subtree they leave", () => {
@@ -2632,39 +2318,6 @@ describe("round 6: failures and the subtree they leave", () => {
 });
 
 describe("round 7: the freeze of a waiting disposal", () => {
-  /**
-   * README, "Running to completion with c.shield()": "Disposal waits.
-   * ... Meanwhile, the disposed subtree is frozen: nothing in it starts a
-   * new run." resume() itself refuses inside a frozen subtree ("A
-   * subtree waiting to be disposed stays frozen (D10)"), but resuming an
-   * ancestor walks into it and un-pauses it.
-   */
-  test("pause() and resume() of an ancestor do not unfreeze a subtree waiting to be disposed", async () => {
-    const s = signal(0);
-    const d = deferred();
-    const log = [];
-    let inner;
-    const r = root((c) => {
-      inner = c.effect((c) => {
-        c.effect((c) => log.push("K" + c.val(s)));
-        c.spawn(async (c) => {
-          c.shield();
-          await c.suspend(d.promise);
-        });
-      });
-    });
-    inner.dispose();
-    s.set(1);
-    expect(log).toEqual(["K0"]);
-    r.pause();
-    r.resume();
-    s.set(2);
-    expect(log).toEqual(["K0"]);
-    d.resolve();
-    await settle();
-    expect(inner.is(DISPOSED)).toBe(true);
-    r.dispose();
-  });
 });
 
 describe("follow-ups", () => {
@@ -2765,39 +2418,9 @@ describe("follow-ups", () => {
     expect(r.is(DISPOSED)).toBe(true);
   });
 
-  /** 10. A child paused on its own stays paused through its owner's pause() and resume(). */
-  test("nested pause: a child paused on its own is not resumed by its owner's resume()", () => {
-    const s = signal(0);
-    const log = [];
-    let child;
-    const r = root((c) => {
-      child = c.effect((c) => log.push(c.val(s)));
-    });
-    child.pause();
-    r.pause();
-    r.resume();
-    s.set(1);
-    expect(log).toEqual([0]);
-    child.resume();
-    expect(log).toEqual([0, 1]);
-    r.dispose();
-  });
-
   /** 5, general case: a child created under a paused owner is paused with it. */
     /* OPEN (2026-11-19): only children made in a frozen subtree start paused
      * for now; whether a child of any paused owner should is undecided. */
-  test.skip("an effect created under a paused owner runs once, then waits for the owner's resume()", () => {
-    const s = signal(0);
-    const log = [];
-    const r = root(() => {});
-    r.pause();
-    r.effect((c) => log.push(c.val(s)));
-    s.set(1);
-    expect(log).toEqual([0]);
-    r.resume();
-    expect(log).toEqual([0, 1]);
-    r.dispose();
-  });
 
   /** 11. c.shield() from a context kept after its sync run ended is ignored. */
   test("a stray c.shield() after a sync run ended does not lock the node", () => {

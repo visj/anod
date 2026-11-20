@@ -169,20 +169,6 @@ describe("refresh()", () => {
 			expect(runs).toBe(2);
 		});
 
-		test("a paused effect runs on resume", () => {
-			let runs = 0;
-			let child;
-			const r = root((r) => {
-				child = r.effect(() => { runs++; });
-			});
-			r.pause();
-			child.refresh();
-			expect(runs).toBe(1);
-			r.resume();
-			expect(runs).toBe(2);
-			r.dispose();
-		});
-
 		test("refreshed from another node's run, it runs in the same flush", () => {
 			const go = signal(0);
 			let target;
@@ -227,20 +213,6 @@ describe("refresh()", () => {
 			const a = c.action(s, (v) => { seen.push(v); });
 			a.refresh();
 			expect(seen).toEqual([1, 1]);
-		});
-
-		test("a paused action runs on resume", () => {
-			let runs = 0;
-			let child;
-			const r = root((r) => {
-				child = r.action(() => { runs++; });
-			});
-			r.pause();
-			child.refresh();
-			expect(runs).toBe(1);
-			r.resume();
-			expect(runs).toBe(2);
-			r.dispose();
 		});
 
 		test("throws on a disposed action", () => {

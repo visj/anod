@@ -989,23 +989,6 @@ describe("c.fatal() reached through other contexts", () => {
         expect(a.is(DISPOSED)).toBe(true);
     });
 
-    test("in a paused effect's resume() at idle: resume() throws the Fatal", () => {
-        const s = signal(0);
-        let eff;
-        const a = root((r) => {
-            eff = r.effect((cx) => {
-                if (cx.val(s) === 1) {
-                    cx.fatal("on resume");
-                }
-            });
-        });
-        eff.pause();
-        s.set(1);
-        const err = thrown(() => eff.resume());
-        expect(err).toBeInstanceOf(Fatal);
-        expect(a.is(DISPOSED)).toBe(true);
-    });
-
     test("in a recover handler of an effect on the global c at creation: the creator gets the Fatal, the effect is disposed", () => {
         let eff;
         const log = [];
@@ -1044,31 +1027,6 @@ describe("c.fatal() reached through other contexts", () => {
         expect(log).toEqual(["act0", "act1", "act2"]);
     });
 
-    test("resume() of a paused effect of a tree ended earlier in the flush runs nothing", () => {
-        const s = signal(0);
-        const log = [];
-        let paused;
-        const a = root((r) => {
-            paused = r.effect((cx) => {
-                log.push("a" + cx.val(s));
-            });
-        });
-        paused.pause();
-        root((r) => {
-            r.effect((cx) => {
-                if (cx.val(s) === 1) {
-                    try {
-                        a.fatal("a ends");
-                    } catch (e) {}
-                    paused.resume();
-                }
-            });
-        });
-        const err = thrown(() => s.set(1));
-        expect(err.errors).toEqual(["a ends"]);
-        expect(log).toEqual(["a0"]);
-        expect(a.is(DISPOSED)).toBe(true);
-    });
 });
 
 describe("fatal and shields", () => {
@@ -1327,30 +1285,6 @@ describe("recover handlers", () => {
         expect(err).toBeInstanceOf(Fatal);
         expect(other.is(DISPOSED)).toBe(true);
         expect(log).toEqual(["second:cleanup"]);
-    });
-
-    test("a handler that pauses its own node: it survives paused, and resume() runs it with the latest value", () => {
-        const s = signal(0);
-        const log = [];
-        let eff;
-        root((r) => {
-            eff = r.effect((cx) => {
-                const v = cx.val(s);
-                log.push("run" + v);
-                cx.recover(() => {
-                    eff.pause();
-                });
-                if (v === 1) {
-                    throw "pause me";
-                }
-            });
-        });
-        s.set(1);
-        s.set(2);
-        s.set(3);
-        expect(log).toEqual(["run0", "run1"]);
-        eff.resume();
-        expect(log).toEqual(["run0", "run1", "run3"]);
     });
 
     test("a handler that registers a cleanup on its failing node, declined to the root: the cleanup runs at the teardown", () => {
@@ -1660,23 +1594,6 @@ describe("errors thrown to idle callers", () => {
         s.get().n = 1;
         const err = thrown(() => s.notify());
         expect(err.error).toBe("mutated");
-    });
-
-    test("resume() at idle of a paused effect whose re-run fails unhandled: resume() throws, the effect is disposed", () => {
-        const s = signal(0);
-        let eff;
-        root((r) => {
-            eff = r.effect((cx) => {
-                if (cx.val(s) === 1) {
-                    throw "on resume";
-                }
-            });
-        });
-        eff.pause();
-        s.set(1);
-        const err = thrown(() => eff.resume());
-        expect(err.error).toBe("on resume");
-        expect(eff.is(DISPOSED)).toBe(true);
     });
 
     test("a contextual write at idle after an await whose reader fails unhandled: the spawn's own handler sees it", async () => {

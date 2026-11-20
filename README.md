@@ -126,7 +126,6 @@ root((c) => {
 		- [`WEAK`](#weak)
 		- [`EAGER`](#eager)
 		- [`is()`](#is)
-		- [`pause()` / `resume()`](#pause--resume)
 	- [Error recovery in depth](#error-recovery-in-depth)
 		- [Recovery](#recovery)
 		- [Fatal errors](#fatal-errors)
@@ -346,7 +345,7 @@ root((c) => {
 });
 ```
 
-An action owns nothing, and has no `c.cleanup()`, `c.recover()`, `c.finalize()`, async variant or child nodes. That makes it about half the size of an effect: 8 fields instead of 14. It still tracks dynamic dependencies, as an effect does, and takes `STABLE` and `DEFER`. The root or effect that creates it disposes it, pauses it with `pause()`, and recovers its errors: an error in an action, or in a compute it reads, goes to its owner's `c.recover()` handlers, and the action is disposed, as an effect would be. It can fail its run with `c.panic()`, but has no `c.fatal()`: it is not an owner, so it has no tree to tear down.
+An action owns nothing, and has no `c.cleanup()`, `c.recover()`, `c.finalize()`, async variant or child nodes. That makes it about half the size of an effect: 8 fields instead of 14. It still tracks dynamic dependencies, as an effect does, and takes `STABLE` and `DEFER`. The root or effect that creates it disposes it and recovers its errors: an error in an action, or in a compute it reads, goes to its owner's `c.recover()` handlers, and the action is disposed, as an effect would be. It can fail its run with `c.panic()`, but has no `c.fatal()`: it is not an owner, so it has no tree to tear down.
 
 Use an effect for anything that needs cleanups, children of its own or async work.
 
@@ -936,60 +935,6 @@ root((c) => {
 ```
 
 Any flag that is not an option or a state reads as `false`. In TypeScript, each group of constants has its own type, so `is(REFUSE)`, or comparing `defect.type === ERROR`, is a compile error.
-
-#### `pause()` / `resume()`
-
-Temporarily suspends an effect or root from reacting to dependency changes. While paused, the node still tracks that it has gone stale, but defers all re-evaluation until `resume()` is called. `pause()` recursively pauses all owned child effects. Computes are not pausable — they are pull-based and inherently lazy, so pausing an owning effect already prevents them from being read.
-
-```ts
-import { root, signal, batch } from "anod";
-root((c) => {
-	const name = signal("Vilhelm");
-	const age = signal(30);
-	const logger = c.effect((c) => {
-		console.log(c.val(name), c.val(age));
-	});
-
-	/**
-	 * Pause the effect. While paused, signal writes
-	 * still mark it stale, but it won't re-run.
-	 */
-	logger.pause();
-
-	name.set("Leif");
-	age.set(25);
-	// Nothing prints — the effect is paused.
-
-	/**
-	 * Resume brings it back up to date. If the effect
-	 * is stale, it re-runs. If it has owned children
-	 * that are stale, they re-run too.
-	 */
-	logger.resume(); // Prints "Leif 25"
-});
-```
-
-When you have multiple independent roots, you can resume them inside a `batch()` to coalesce everything into a single flush.
-
-```ts
-import { root, signal, batch } from "anod";
-const counter = signal(0);
-const r1 = root((c) => {
-	c.effect(counter, (val) => console.log("r1:", val));
-});
-const r2 = root((c) => {
-	c.effect(counter, (val) => console.log("r2:", val));
-});
-
-r1.pause();
-r2.pause();
-counter.set(42);
-
-batch(() => {
-	r1.resume();
-	r2.resume();
-}); // Both effects flush together
-```
 
 ### Error recovery in depth
 

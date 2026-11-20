@@ -6,7 +6,7 @@ import {
 
 /**
  * Spike, design C: the keyed list of keyed-list.test.js, with its items
- * kept in the list's _owned. Then pause() reaches them, and the list is
+ * kept in the list's _owned. Then a freeze reaches them, and the list is
  * queued ahead of their effects, as an owner with children is. A re-run
  * would dispose them, so the list decides what its re-run tears down,
  * through a hook anod does not have yet. Skipped until it does. The hook,
@@ -272,22 +272,6 @@ describe.skip("keyed list spike, design C (hook)", () => {
             boom.set(true);
         }).toThrow(Fatal);
         expect(r.is(DISPOSED)).toBe(true);
-    });
-
-    test("pausing the outer root pauses the items too", () => {
-        const value = signal(0);
-        const seen = [];
-        const r = root((r) => {
-            For(r, signal([1]), (x) => x, (rc) => {
-                rc.effect(value, (v) => { seen.push(v); });
-            });
-        });
-        r.pause();
-        value.set(1);
-        expect(seen).toEqual([0]);
-        r.resume();
-        expect(seen).toEqual([0, 1]);
-        r.dispose();
     });
 
     test("a shielded item holds the list's re-run until it ends", async () => {

@@ -294,26 +294,6 @@ describe("keyed list spike (Solid's <For> on an Effect subclass)", () => {
         expect(r.is(DISPOSED)).toBe(true);
     });
 
-    /**
-     * Gap: pause() and resume() walk _owned, and the items are not in it.
-     * Passes with design C (keyed-list-hook.test.js).
-     */
-    test.skip("pausing the outer root pauses the items too", () => {
-        const value = signal(0);
-        const seen = [];
-        const r = root((r) => {
-            For(r, signal([1]), (x) => x, (rc) => {
-                rc.effect(value, (v) => { seen.push(v); });
-            });
-        });
-        r.pause();
-        value.set(1);
-        expect(seen).toEqual([0]);
-        r.resume();
-        expect(seen).toEqual([0, 1]);
-        r.dispose();
-    });
-
     test("a shielded item holds the list's re-run until it ends", async () => {
         const items = signal([1]);
         let release;

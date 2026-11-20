@@ -160,32 +160,6 @@ describe("action ownership", () => {
     expect(seen).toEqual([[0, "x"], [1, "x"], [1, "y"]]);
   });
 
-  test("pausing the root pauses its actions, and resume runs the missed change", () => {
-    const s = signal(1);
-    const seen = [];
-    const r = root((cx) => { cx.action(s, (v) => { seen.push(v); }); });
-    r.pause();
-    s.set(2);
-    s.set(3);
-    expect(seen).toEqual([1]);
-    r.resume();
-    expect(seen).toEqual([1, 3]);
-  });
-
-  test("pausing an effect pauses the actions under it", () => {
-    const s = signal(1);
-    const seen = [];
-    let e;
-    root((cx) => {
-      e = cx.effect((cx) => { cx.action(s, (v) => { seen.push(v); }); });
-    });
-    e.pause();
-    s.set(2);
-    expect(seen).toEqual([1]);
-    e.resume();
-    expect(seen).toEqual([1, 2]);
-  });
-
   test("a disposal waiting on a shield freezes the actions under it", () => {
     const s = signal(1);
     const seen = [];

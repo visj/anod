@@ -59,9 +59,6 @@ const FLAG_STABLE = 1 << 11;
 /** c.equal() in this run: the new value counts as unchanged. c.equal(false)
  *  sets FLAG_MUTABLE instead. */
 const FLAG_EQUAL = 1 << 12;
-/** On an owner, which has no c.equal(): paused by its own pause(), so the
- *  resume() of an owner above it leaves it paused. */
-const FLAG_HALT = FLAG_EQUAL;
 /** A shielded owner's disposal waits for its shields (D10). */
 const FLAG_DISPOSING = 1 << 13;
 /** A task, spawn or resource: a promise or async iterable that its fn
@@ -93,11 +90,12 @@ const FLAG_SINGLE = 1 << 22;
 const FLAG_EAGER = 1 << 23;
 /** An owner queued on PURGES to compact its _owned (purgeOwned). */
 const FLAG_PURGE = 1 << 24;
-/** On a compute: in a frozen subtree, so an eager one stays lazy (see
- *  pauseNode). */
+/** On a compute in a frozen subtree: an eager one turns lazy for good
+ *  (freeze). */
 const FLAG_FROZEN = FLAG_PURGE;
-/** Notifications mark the node but do not wake it: set by pause(), on a
- *  frozen subtree, and around a contextual write (guardedAssign). */
+/** Notifications do not wake the node: on an effect or action in a
+ *  frozen subtree, for good (freeze), and around a contextual write
+ *  (guardedAssign). */
 const FLAG_PAUSED = 1 << 25;
 /** Keeps an _owned list: a Root or an Effect, not the global `c` or an
  *  Action. */
@@ -1410,7 +1408,7 @@ function releaseNow(node) {
 
 /**
  * Marks a node stale, as notify() marks a subscriber, and wakes it if
- * nothing had yet. Disposed, paused and locked nodes are marked but
+ * nothing had yet. Disposed, frozen and locked nodes are marked but
  * not woken, as there. The drain handler for a queued refresh().
  * @param {Compute | Effect} node
  * @returns {void}
@@ -1899,77 +1897,6 @@ function root(fn) {
 		LEVELS[level] = count + 1;
 		SCOPE_COUNT++;
 	}
-
-	/** @this {Owner} */
-	RootProto.pause = EffectProto.pause = function () {
-		this._flag |= FLAG_HALT;
-		pauseNode(this, false);
-	};
-
-	/**
-	 * Resumes a paused owner. One that missed a change while paused is
-	 * queued, and its re-run rebuilds its owned subtree. Otherwise its
-	 * paused child effects are resumed in turn.
-	 * @param {Owner} node
-	 */
-	function resumeNode(node) {
-		let flag = node._flag;
-		node._flag = flag & ~FLAG_PAUSED;
-		if (flag & (FLAG_STALE | FLAG_PENDING)) {
-			if (flag & FLAG_STALE || needsUpdate(/** @type {Effect} */(node), TIME)) {
-				/** A locked one re-runs once its shield releases (replay):
-				 *  until then its children keep updating. */
-				if (!(flag & FLAG_SHIELD)) {
-					/** @type {Effect} */(node)._receive();
-					return;
-				}
-			} else {
-				node._flag &= ~(FLAG_STALE | FLAG_PENDING);
-			}
-		}
-		let owned = node._owned;
-		if (owned !== null) {
-			let count = owned.length;
-			for (let i = 0; i < count; i++) {
-				let child = owned[i];
-				/** One paused by itself stays paused, and so does a subtree
-				 *  waiting to be disposed (D10). */
-				if (
-					(child._flag & (FLAG_PAUSED | FLAG_DISPOSED | FLAG_DISPOSING | FLAG_HALT)) === FLAG_PAUSED &&
-					(child._flag & FLAG_OWNER || child instanceof Action)
-				) {
-					resumeNode(/** @type {Owner} */(child));
-				}
-			}
-		}
-	}
-
-	/**
-	 * Resumes a paused effect or root. At idle, the resume runs in a
-	 * transaction: checking whether an effect missed a change pulls its
-	 * computes, and a fn must never run while idle.
-	 * @this {Owner}
-	 */
-	RootProto.resume = EffectProto.resume = function () {
-		this._flag &= ~FLAG_HALT;
-		/** A subtree waiting to be disposed stays frozen (D10), and a
-		 *  tree a c.fatal() ended runs nothing again. */
-		if (!(this._flag & FLAG_PAUSED) || (SHIELDS.length > 0 && isFrozen(this)) || isKilled(this)) {
-			return;
-		}
-		if (IDLE) {
-			IDLE = false;
-			try {
-				FENCE = SEED;
-				resumeNode(this);
-				flush();
-			} finally {
-				IDLE = true;
-			}
-		} else {
-			resumeNode(this);
-		}
-	};
 
 	/**
 	 * Awaits a promise, a task, an array of them, or a callback source.
@@ -2863,8 +2790,8 @@ function root(fn) {
 	/**
 	 * Lifts the guard of a contextual write. Clears the pause and the
 	 * stale/pending bits that the write's own notification left on the
-	 * receiver, but keeps the ones it held before the write, so a user
-	 * pause() or a change from another dep survives. When the write
+	 * receiver, but keeps the ones it held before the write, so a freeze
+	 * or a change from another dep survives. When the write
 	 * reached a clean receiver through a compute, that compute is left
 	 * stale with the receiver unmarked, and later changes would stop at
 	 * it. Its deps are brought up to date so they reach it again.
@@ -2874,12 +2801,6 @@ function root(fn) {
 	 */
 	function unguard(receiver, flag) {
 		let added = receiver._flag & ~flag;
-		let owner = receiver._owner;
-		/** A pause() made during the write, of the receiver or an owner,
-		 *  holds. */
-		if ((receiver._flag & (FLAG_OWNER | FLAG_HALT)) === (FLAG_OWNER | FLAG_HALT) || (owner && owner._flag & FLAG_PAUSED)) {
-			flag |= FLAG_PAUSED;
-		}
 		receiver._flag &= flag | ~(FLAG_PAUSED | FLAG_STALE | FLAG_PENDING);
 		if (added & FLAG_PENDING && !(flag & (FLAG_STALE | FLAG_PENDING))) {
 			let dep = receiver._dep1;
@@ -3801,8 +3722,8 @@ function root(fn) {
 		if (owner._flag & FLAG_OWNER) {
 			addOwned(owner, node);
 		}
-		/** Frozen: see pauseNode(). */
-		if (flag & FLAG_EAGER && owner._flag & FLAG_PAUSED && isFrozen(owner)) {
+		/** Made in a frozen subtree: frozen with it (freeze). */
+		if (flag & FLAG_EAGER && owner._flag & FLAG_PAUSED) {
 			node._flag |= FLAG_FROZEN;
 		}
 		if (!(flag & FLAG_DEFER)) {
@@ -3850,9 +3771,9 @@ function root(fn) {
 		if (owner._flag & FLAG_OWNER) {
 			addOwned(owner, node);
 		}
-		/** A child made in a subtree waiting to be disposed runs once now
-		 *  and is frozen with it (D10). */
-		if (owner._flag & FLAG_PAUSED && SHIELDS.length > 0 && isFrozen(owner)) {
+		/** A child made in a frozen subtree runs once now and is frozen
+		 *  with it (freeze). */
+		if (owner._flag & FLAG_PAUSED) {
 			node._flag |= FLAG_PAUSED;
 		}
 		if ((flag & (FLAG_DEFER | FLAG_BOUND)) === (FLAG_DEFER | FLAG_BOUND)) {
@@ -3914,7 +3835,7 @@ function root(fn) {
 		if (this._flag & FLAG_OWNER) {
 			addOwned(this, node);
 		}
-		if (this._flag & FLAG_PAUSED && SHIELDS.length > 0 && isFrozen(this)) {
+		if (this._flag & FLAG_PAUSED) {
 			node._flag |= FLAG_PAUSED;
 		}
 		if ((flag & (FLAG_DEFER | FLAG_BOUND)) === (FLAG_DEFER | FLAG_BOUND)) {
@@ -4319,7 +4240,7 @@ function clearRun(owner) {
 	if (error !== null && !isKilled(owner)) {
 		error = checkRecover(owner, error);
 	}
-	/** A c.fatal() in it, or in a handler, paused the owner: the run it
+	/** A c.fatal() in it, or in a handler, froze the owner: the run it
 	 *  was about to start is aborted. */
 	if (isKilled(owner)) {
 		error = owner._flag & FLAG_PAUSED ? FATAL : null;
@@ -4476,7 +4397,7 @@ function raise(owner, error) {
 /**
  * Marks the tree `node` is in for disposal, for c.fatal(). Its
  * outermost owner, a root or an effect made on the global `c`, is
- * paused, so nothing in it runs again, and queued: code of the tree may
+ * frozen, so nothing in it runs again, and queued: code of the tree may
  * still be on the stack, so the flush disposes it once that has
  * unwound. Its shields are ended now, so the disposal doesn't wait for
  * them, as dispose(true) does. Every other tree is left alone.
@@ -4496,7 +4417,7 @@ function killTree(node, error) {
 		endShields(top);
 	}
 	if (!(top._flag & FLAG_DISPOSED)) {
-		pauseNode(top, true);
+		freeze(top);
 	}
 	/** Queued even when disposed already, so that a flush runs and
 	 *  throws the Fatal. */
@@ -4717,7 +4638,7 @@ function sweepDeps(stamp, dep1, deps) {
 /**
  * Marks every subscriber of `node` with `flag`, and wakes (_receive)
  * the ones that were neither pending nor stale already. Disposed,
- * paused and locked subscribers are marked but not woken; _receive
+ * frozen and locked subscribers are marked but not woken; _receive
  * tests these too.
  * @param {Sender} node
  * @param {number} flag
@@ -6202,15 +6123,17 @@ function deliverRejects() {
 }
 
 /**
- * Pauses an owner node (Effect or Root) and recursively pauses
- * all owned child effects and actions. While paused, notifications are
- * suppressed — the node accumulates stale/pending bits but
- * _receive() returns early. Computes are not paused because
- * they are pull-based and inherently lazy.
+ * Freezes the subtree of an owner that only ends in its disposal: a
+ * c.fatal() ended its tree, or its disposal waits for its shields. It is
+ * disposed in part: a change no longer wakes its effects and actions,
+ * so they start no new run, while activations in flight go on. Its eager
+ * computes turn lazy: a read still runs them. Its teardown later does
+ * the rest. Nodes in it may be on the stack, and a run that ends
+ * reconciles its deps, so they stay linked until then.
  * @param {Owner} node
- * @param {boolean} freeze - for a subtree that only ends in its disposal
+ * @returns {void}
  */
-function pauseNode(node, freeze) {
+function freeze(node) {
 	node._flag |= FLAG_PAUSED;
 	let owned = node._owned;
 	if (owned !== null) {
@@ -6218,13 +6141,10 @@ function pauseNode(node, freeze) {
 		for (let i = 0; i < count; i++) {
 			let child = owned[i];
 			if (child._flag & FLAG_OWNER) {
-				pauseNode(/** @type {Owner} */(child), freeze);
+				freeze(/** @type {Owner} */(child));
 			} else if (child instanceof Action) {
 				child._flag |= FLAG_PAUSED;
-			} else if (freeze) {
-				/** A frozen subtree only ends in its disposal: its eager
-				 *  computes turn lazy for good, so a change does not run
-				 *  them, and a read still does. */
+			} else {
 				child._flag |= FLAG_FROZEN;
 			}
 		}
@@ -6234,32 +6154,16 @@ function pauseNode(node, freeze) {
 /**
  * Records the disposal of a locked owner, which waits until the shields
  * under it release (D10). It is not marked disposed until then, so it
- * still reads and creates children. Its subtree is frozen meanwhile:
- * paused, so nothing in it starts a new run, while activations in flight
- * go on.
+ * still reads and creates children. Its subtree is frozen meanwhile
+ * (freeze).
  * @param {Owner} node
  * @returns {void}
  */
 function deferDispose(node) {
 	if (!(node._flag & FLAG_DISPOSING)) {
 		node._flag |= FLAG_DISPOSING;
-		pauseNode(node, true);
+		freeze(node);
 	}
-}
-
-/**
- * Whether `node` or an owner above it waits to be disposed, so that its
- * subtree is frozen.
- * @param {Owner} node
- * @returns {boolean}
- */
-function isFrozen(node) {
-	for (let next = node; next !== null && next._flag & FLAG_OWNER; next = next._owner) {
-		if (next._flag & FLAG_DISPOSING) {
-			return true;
-		}
-	}
-	return false;
 }
 
 /**
@@ -6319,8 +6223,8 @@ function countOff(node) {
  * waited is torn down, children first. Every freed node above that with
  * a deferred re-run or check is queued: an owner that turns out
  * unchanged leaves its children's to run. Unless an owner further up
- * still waits to be disposed: then its subtree stays frozen, the re-runs
- * are dropped, and children created meanwhile are paused too.
+ * still waits to be disposed: then its subtree stays frozen, and the
+ * re-runs are dropped.
  * @param {Owner | null} node
  * @returns {void}
  */
@@ -6359,11 +6263,9 @@ function replay(node) {
 			return;
 		}
 	}
-	if (frozen) {
-		if (top !== null) {
-			pauseNode(top, true);
-		}
-	} else if (reruns !== null) {
+	/** Under an owner that still waits to be disposed, the subtree is
+	 *  frozen, children made meanwhile too: the re-runs are dropped. */
+	if (!frozen && reruns !== null) {
 		for (let i = 0; i < reruns.length; i++) {
 			/** @type {Effect} */(reruns[i])._receive();
 		}
@@ -6733,7 +6635,7 @@ function flushEffects(queue, count, time) {
 		/** The pre-run check is inside the try: a throw from it, such as
 		 *  a cycle, is the node's error too, and the queue drains on. */
 		try {
-			/** A node paused after it was queued keeps its flags for resume(). */
+			/** A node frozen after it was queued does not run. */
 			if (
 				(node._flag & (FLAG_STALE | FLAG_PAUSED)) === FLAG_STALE ||
 				((node._flag & (FLAG_PENDING | FLAG_PAUSED)) === FLAG_PENDING &&
