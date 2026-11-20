@@ -7,7 +7,6 @@ import {
   DISPOSED,
   LOADING,
   STABLE,
-  WEAK,
   EAGER,
   DEFER,
   ERROR,
@@ -603,27 +602,6 @@ describe("dispose from inside, round 2", () => {
     sanity();
   });
 
-  test("a weak compute's release cleanup disposes the root", () => {
-    const s = signal(0);
-    const log = [];
-    let r;
-    let reader;
-    r = root((c) => {
-      c.cleanup(() => log.push("root-clean"));
-      const w = c.compute((c) => {
-        c.cleanup(() => {
-          log.push("w-clean");
-          r.dispose();
-        });
-        return c.val(s);
-      }, void 0, WEAK);
-      reader = c.effect((c) => log.push("e" + c.val(w)));
-    });
-    reader.dispose();
-    expect(log).toEqual(["e0", "w-clean", "root-clean"]);
-    expect(r.is(DISPOSED)).toBe(true);
-    sanity();
-  });
 });
 
 describe("graph core, round 2", () => {
@@ -845,7 +823,7 @@ function rng(seed) {
 
 /**
  * Nested pause/resume with FLAG_HALT, refresh of paused nodes, dispose,
- * computes (lazy, EAGER, WEAK, bound, chained) between the signals and the
+ * computes (lazy, EAGER, bound, chained) between the signals and the
  * effects, and pause/resume mixed into batches. resume() is only called
  * on a node with no paused owner above it, where the README is unambiguous.
  *
@@ -854,7 +832,7 @@ function rng(seed) {
  *    current value and has no refresh pending;
  *  - a node paused before and after the op did not run;
  *  - no node instance runs more than once per op, nor a lazy/eager
- *    non-weak compute;
+ *    compute;
  *  - every cleanup runs once by the end.
  */
 describe("randomized: nested pause tree over computes", () => {
@@ -1137,7 +1115,7 @@ describe("randomized: effects run exactly when what they read changed", () => {
           const j = ri(pool);
           return j < NS ? { t: "s", i: j } : { t: "c", i: j - NS };
         };
-        const kind = pick(["dyn", "dyn", "eager", "weak", "stable", "bound"]);
+        const kind = pick(["dyn", "dyn", "eager", "stable", "bound"]);
         cspecs.push({ kind, sel: src(), a: [src(), src()], b: [src()] });
       }
       const model = {};
@@ -1164,17 +1142,15 @@ describe("randomized: effects run exactly when what they read changed", () => {
         for (let k = 0; k < NC; k++) {
           const sp = cspecs[k];
           const count = () => {
-            if (sp.kind !== "weak") {
-              const n = (crun.get(k) || 0) + 1;
-              crun.set(k, n);
-              if (n > 1) fail("compute " + k + " ran twice");
-            }
+            const n = (crun.get(k) || 0) + 1;
+            crun.set(k, n);
+            if (n > 1) fail("compute " + k + " ran twice");
           };
           let n;
           if (sp.kind === "bound") {
             n = c.compute(node(sp.sel), (v) => (count(), (v * 3 + 1) % 7));
           } else {
-            const opt = sp.kind === "eager" ? EAGER : sp.kind === "weak" ? WEAK : sp.kind === "stable" ? STABLE : 0;
+            const opt = sp.kind === "eager" ? EAGER : sp.kind === "stable" ? STABLE : 0;
             n = c.compute((c) => {
               count();
               let sum = c.val(node(sp.sel));
@@ -1381,31 +1357,6 @@ describe("bugs, round 2", () => {
     r.dispose();
   });
 
-  /**
-   * README 687: "A cleanup always sees c.controller().signal.aborted as
-   * true." README 880: a WEAK compute "releases its cached value and runs
-   * its cleanups when it loses all subscribers". ComputeProto._drop runs
-   * the cleanups without aborting the controller (no resetChannel), so the
-   * cleanup, and any request using the controller, sees a live one.
-   */
-  test("a weak compute's release aborts its controller before its cleanups", () => {
-    const s = signal(0);
-    const log = [];
-    let ctrl;
-    let reader;
-    const r = root((c) => {
-      const w = c.compute((c) => {
-        ctrl = c.controller();
-        c.cleanup(() => log.push(c.controller().signal.aborted));
-        return c.val(s);
-      }, void 0, WEAK);
-      reader = c.effect((c) => c.val(w));
-    });
-    reader.dispose();
-    expect(log).toEqual([true]);
-    expect(ctrl.signal.aborted).toBe(true);
-    r.dispose();
-  });
 
   /**
    * README 163: a root "owns the nodes created inside it and disposes

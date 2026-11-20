@@ -10,7 +10,6 @@ import {
     PANIC,
     DEFER,
     STABLE,
-    WEAK,
     EAGER,
     LOADING,
     ERROR,

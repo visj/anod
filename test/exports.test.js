@@ -107,11 +107,10 @@ describe("declarations", () => {
 
     test("options, states and Defect types type-check where they belong", () => {
         const { diagnostics } = compile(`
-            import { c, signal, root, STABLE, WEAK, EAGER, DEFER, DISPOSED, LOADING, ERROR, TRACKING, REFUSE, PANIC, Fatal } from "./index.js";
+            import { c, signal, root, STABLE, EAGER, DEFER, DISPOSED, LOADING, ERROR, TRACKING, REFUSE, PANIC, Fatal } from "./index.js";
             import type { Defect } from "./index.js";
             const s = signal(1);
             const n = c.compute((cx) => cx.val(s), void 0, STABLE);
-            c.compute((cx) => cx.val(s), void 0, WEAK);
             c.compute((cx) => cx.val(s), void 0, EAGER);
             c.effect(s, (v, cx) => { cx.is(TRACKING); }, DEFER);
             c.spawn(async (cx) => { cx.is(LOADING); }, STABLE);
@@ -123,7 +122,6 @@ describe("declarations", () => {
             a.is(DISPOSED);
             a.dispose();
             n.is(TRACKING);
-            n.is(WEAK);
             n.is(DEFER);
             n.is(LOADING);
             s.is(ERROR);
@@ -155,9 +153,9 @@ describe("declarations", () => {
         const cases = [
             "c.compute(() => 1, void 0, ERROR);",
             "c.effect(() => {}, LOADING);",
-            "c.effect(() => {}, WEAK);",
+            "c.effect(() => {}, EAGER);",
             "c.spawn(async () => {}, EAGER);",
-            "c.compute(() => 1, void 0, STABLE | WEAK);",
+            "c.compute(() => 1, void 0, STABLE | EAGER);",
             "c.compute(() => 1, void 0, 2048);",
             "n.is(REFUSE);",
             "n.is(STABLE);",
@@ -179,7 +177,7 @@ describe("declarations", () => {
             "n.disposed;",
             "n.loading;",
             "n.error;",
-            "c.action(() => {}, WEAK);",
+            "c.action(() => {}, EAGER);",
             "c.action(() => {}, LOADING);",
             "c.action((cx) => { cx.cleanup(() => {}); });",
             "c.action((cx) => { cx.recover(() => true); });",
@@ -190,7 +188,7 @@ describe("declarations", () => {
             "c.action(() => {}).cleanup(() => {});"
         ];
         const header = [
-            `import { c, STABLE, WEAK, EAGER, LOADING, ERROR, TRACKING, REFUSE, PANIC, Defect, Fatal } from "./index.js";`,
+            `import { c, STABLE, EAGER, LOADING, ERROR, TRACKING, REFUSE, PANIC, Defect, Fatal } from "./index.js";`,
             "const n = c.compute(() => 1);",
             `declare const d: import("./index.js").Defect;`
         ];

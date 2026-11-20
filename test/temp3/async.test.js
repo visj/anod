@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, batch, c, EAGER, WEAK, STABLE, DEFER, LOADING, ERROR, DISPOSED, PANIC, REFUSE } from "#anod";
+import { signal, resource, root, batch, c, EAGER, STABLE, DEFER, LOADING, ERROR, DISPOSED, PANIC, REFUSE } from "#anod";
 
 /**
  * Round 3 exploratory suite: async. Line numbers in the FAILS comments are
@@ -1300,28 +1300,6 @@ describe("equal and sync settles", () => {
 		expect(seen).toEqual([true, false]);
 	});
 
-	test("a WEAK task kept only by a callback waiter releases its value when the waiter is disposed", async () => {
-		const d = deferred();
-		const log = [];
-		const t = c.task(
-			(c) => {
-				c.cleanup(() => log.push("released"));
-				return c.suspend(d.promise);
-			},
-			void 0,
-			WEAK
-		);
-		const r = root((c) => {
-			c.spawn((c) => {
-				c.suspend(t, (v) => log.push("got " + v));
-			});
-		});
-		d.resolve(1);
-		await settle();
-		expect(log).toEqual(["got 1"]);
-		r.dispose();
-		expect(log).toEqual(["got 1", "released"]);
-	});
 });
 
 describe("awaiting resources", () => {

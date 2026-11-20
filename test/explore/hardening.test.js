@@ -7,7 +7,6 @@ import {
     c,
     REFUSE,
     PANIC,
-    WEAK,
     DEFER,
     EAGER,
     STABLE,
@@ -641,135 +640,8 @@ describe("27: a callback that settles synchronously ends a spawn's activation mi
 });
 
 describe("28: a weak compute's throwing cleanup corrupts its reader", () => {
-    /**
-     * Releasing a weak compute runs its cleanups inside clearReceiver,
-     * in the middle of the reader's patchDeps. A throw there escapes the
-     * reconciliation half done: the new deps (y, z) are never connected
-     * and the dropped dep (x) is never unlinked.
-     * Expected: `e` runs on y and z, not on x. Actual: the opposite.
-     */
-    test("a reader that drops a weak compute whose cleanup throws keeps tracking its new deps", () => {
-        const src = signal(1);
-        const mode = signal(true);
-        const x = signal(0);
-        const y = signal(0);
-        const z = signal(0);
-        const w = c.compute(
-            (cx) => {
-                cx.cleanup(() => {
-                    throw new Error("cleanup");
-                });
-                return cx.val(src);
-            },
-            void 0,
-            WEAK
-        );
-        const log = [];
-        c.effect((cx) => {
-            cx.recover(() => true);
-            if (cx.val(mode)) {
-                cx.val(w);
-                cx.val(x);
-            } else {
-                cx.val(y);
-                cx.val(z);
-            }
-            log.push("e");
-        });
-        try {
-            mode.set(false);
-        } catch (err) {
-            /* the cleanup error may surface; it must not corrupt `e` */
-        }
-        log.length = 0;
-        y.set(1);
-        z.set(1);
-        expect(log).toEqual(["e", "e"]);
-        log.length = 0;
-        x.set(1);
-        expect(log).toEqual([]);
-    });
 
-    /**
-     * Fix 06: a throwing cleanup "counts as an error of its node".
-     * Expected: the reader is not disposed for the weak compute's error.
-     * Actual: the reader is disposed with it.
-     */
-    test("the reader is not disposed for the weak compute's cleanup error", () => {
-        const src = signal(1);
-        const mode = signal(true);
-        const y = signal(0);
-        const w = c.compute(
-            (cx) => {
-                cx.cleanup(() => {
-                    throw new Error("cleanup");
-                });
-                return cx.val(src);
-            },
-            void 0,
-            WEAK
-        );
-        let runs = 0;
-        const e = c.effect((cx) => {
-            if (cx.val(mode)) {
-                cx.val(w);
-            }
-            cx.val(y);
-            runs++;
-        });
-        try {
-            mode.set(false);
-        } catch (err) {
-            /* may surface to the writer */
-        }
-        expect(e.is(DISPOSED)).toBe(false);
-        const before = runs;
-        y.set(1);
-        expect(runs).toBe(before + 1);
-    });
 
-    /**
-     * A compute reader calls patchDeps outside its fn's try, so the
-     * error escapes its _update with the reconciliation half done.
-     * Expected: the compute follows y, and no longer x.
-     */
-    test("a compute that drops a weak compute whose cleanup throws keeps tracking its new deps", () => {
-        const src = signal(1);
-        const mode = signal(true);
-        const x = signal(0);
-        const y = signal(0);
-        const w = c.compute(
-            (cx) => {
-                cx.cleanup(() => {
-                    throw new Error("cleanup");
-                });
-                return cx.val(src);
-            },
-            void 0,
-            WEAK
-        );
-        let runs = 0;
-        const r = c.compute((cx) => {
-            runs++;
-            return cx.val(mode) ? cx.val(w) + cx.val(x) : cx.val(y);
-        });
-        const log = [];
-        c.effect((cx) => {
-            log.push(cx.val(r));
-        });
-        try {
-            mode.set(false);
-        } catch (err) {
-            /* the cleanup error may surface to the writer */
-        }
-        expect(r.is(ERROR)).toBe(false);
-        log.length = 0;
-        y.set(5);
-        expect(log).toEqual([5]);
-        const before = runs;
-        x.set(1);
-        expect(runs).toBe(before);
-    });
 });
 
 describe("29: c.version() in a resource callback", () => {

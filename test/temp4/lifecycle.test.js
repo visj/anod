@@ -8,7 +8,6 @@ import {
   DISPOSED,
   LOADING,
   STABLE,
-  WEAK,
   EAGER,
   DEFER,
   ERROR,
@@ -215,27 +214,6 @@ describe("controller in teardown, round 4", () => {
     r.dispose();
   });
 
-  test("a weak compute's release cleanup sees its controller aborted, and the next run a fresh one", () => {
-    const flip = signal(true);
-    const log = [];
-    let w;
-    const r = root((c) => {
-      w = c.compute((c) => {
-        const ctrl = c.controller();
-        log.push("run:" + ctrl.signal.aborted);
-        c.cleanup(() => log.push("clean:" + c.controller().signal.aborted + ":" + ctrl.signal.aborted));
-        return 1;
-      }, void 0, WEAK);
-      c.effect((c) => {
-        if (c.val(flip)) c.val(w);
-      });
-    });
-    flip.set(false);
-    expect(log).toEqual(["run:false", "clean:true:true"]);
-    flip.set(true);
-    expect(log).toEqual(["run:false", "clean:true:true", "run:false"]);
-    r.dispose();
-  });
 
   test("a finalizer of a spawn interrupted by its owner's re-run sees the spawn's controller aborted", async () => {
     const s = signal(0);
@@ -356,30 +334,6 @@ describe("teardown order and nodes created in teardown, round 4", () => {
     expect(log).toEqual(["n0", "n1", "nclean0", "nclean1"]);
   });
 
-  test("a weak compute's release cleanup creating an effect on its root: the effect lives on", () => {
-    const flip = signal(true);
-    const s = signal(0);
-    const log = [];
-    let r;
-    r = root((c) => {
-      const w = c.compute((c) => {
-        c.cleanup(() => {
-          r.effect((c) => log.push("made" + c.val(s)));
-        });
-        return 1;
-      }, void 0, WEAK);
-      c.effect((c) => {
-        if (c.val(flip)) c.val(w);
-      });
-    });
-    flip.set(false);
-    expect(log).toEqual(["made0"]);
-    s.set(1);
-    expect(log).toEqual(["made0", "made1"]);
-    r.dispose();
-    s.set(2);
-    expect(log).toEqual(["made0", "made1"]);
-  });
 
   test("a finalizer of a spawn interrupted by dispose that creates a child: it throws, and dispose() throws it", async () => {
     const log = [];
@@ -793,91 +747,9 @@ describe("shields and replay, round 4", () => {
 });
 
 describe("weak and eager, round 4", () => {
-  test("a weak compute owned by its only reader: each run is balanced by one cleanup", () => {
-    const s = signal(0);
-    let runs = 0;
-    let cleans = 0;
-    let E;
-    const r = root((c) => {
-      E = c.effect((c) => {
-        const w = c.compute((c) => {
-          runs++;
-          c.cleanup(() => cleans++);
-          return c.val(s);
-        }, void 0, WEAK);
-        c.val(w);
-      });
-    });
-    s.set(1);
-    s.set(2);
-    E.dispose();
-    expect(cleans).toBe(runs);
-    r.dispose();
-    expect(cleans).toBe(runs);
-  });
 
-  test("a weak compute with two readers in two roots: released only once both are disposed", () => {
-    const log = [];
-    const w = c.compute((c) => {
-      log.push("run");
-      c.cleanup(() => log.push("clean"));
-      return 1;
-    }, void 0, WEAK);
-    const r1 = root((c) => c.effect((c) => c.val(w)));
-    const r2 = root((c) => c.effect((c) => c.val(w)));
-    r1.dispose();
-    expect(log).toEqual(["run"]);
-    r2.dispose();
-    expect(log).toEqual(["run", "clean"]);
-    expect(w.get()).toBe(1);
-    expect(log).toEqual(["run", "clean", "run"]);
-    w.dispose();
-    expect(log).toEqual(["run", "clean", "run", "clean"]);
-  });
 
-  test("a weak compute released by a dispose(true) at idle: its cleanup's write lands after the teardown", async () => {
-    const out = signal(0);
-    const d = deferred();
-    const log = [];
-    const w = c.compute((c) => {
-      c.cleanup(() => out.set((v) => v + 1));
-      return 1;
-    }, void 0, WEAK);
-    const obs = c.effect((c) => log.push("out" + c.val(out)));
-    const r = root((c) => {
-      c.effect((c) => c.val(w));
-      shielded(c, d.promise, null, "s");
-    });
-    r.dispose(true);
-    expect(log).toEqual(["out0", "out1"]);
-    obs.dispose();
-    w.dispose();
-  });
 
-  test("a weak task dropped while loading keeps its value until it settles, then releases", async () => {
-    const flip = signal(true);
-    const d = deferred();
-    const log = [];
-    let w;
-    const r = root((c) => {
-      w = c.task(async (c) => {
-        c.cleanup(() => log.push("clean"));
-        return await c.suspend(d.promise);
-      }, "seed", WEAK);
-      c.effect((c) => {
-        if (c.val(flip)) c.pending(w);
-      });
-    });
-    flip.set(false);
-    expect(log).toEqual([]);
-    expect(w.is(LOADING)).toBe(true);
-    d.resolve(5);
-    await settle();
-    expect(log).toEqual(["clean"]);
-    expect(w.is(LOADING)).toBe(false);
-    r.dispose();
-    expect(log).toEqual(["clean"]);
-  });
 
   test("an EAGER compute created by a cleanup during its owner's re-run belongs to the next run and runs eagerly", () => {
     const s = signal(0);
@@ -909,33 +781,6 @@ describe("weak and eager, round 4", () => {
     r.dispose();
   });
 
-  test("a WEAK | EAGER compute in a frozen subtree, dropped by an outside reader: released once, then lazy", async () => {
-    const s = signal(0);
-    const flip = signal(true);
-    const d = deferred();
-    const log = [];
-    let w;
-    const r = root((c) => {
-      w = c.compute((c) => {
-        log.push("w" + c.val(s));
-        c.cleanup(() => log.push("wclean"));
-        return c.val(s);
-      }, void 0, WEAK | EAGER);
-      shielded(c, d.promise, null, "s");
-    });
-    const out = c.effect((c) => {
-      if (c.val(flip)) c.val(w);
-    });
-    r.dispose();
-    flip.set(false);
-    expect(log).toEqual(["w0", "wclean"]);
-    s.set(1);
-    expect(log).toEqual(["w0", "wclean"]);
-    d.resolve();
-    await settle();
-    expect(log).toEqual(["w0", "wclean"]);
-    out.dispose();
-  });
 });
 
 describe("options and is(), round 4", () => {

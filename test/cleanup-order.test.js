@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, WEAK, DISPOSED, ERROR, PANIC } from "#anod-src";
+import { signal, root, batch, c, DISPOSED, ERROR, PANIC } from "#anod-src";
 
 describe("the controller is aborted before cleanups run", () => {
     test("compute re-run", () => {
@@ -257,26 +257,6 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
         expect(caught).toEqual(["boom"]);
     });
 
-    test("a weak compute's cleanup error reaches the writer", () => {
-        const s = signal(0);
-        const show = signal(true);
-        let ran = 0;
-        const weak = c.compute((cx) => {
-            cx.val(s);
-            cx.cleanup(() => {
-                ran++;
-                throw new Error("weak");
-            });
-            return 1;
-        }, void 0, WEAK);
-        c.effect((cx) => {
-            if (cx.val(show)) {
-                cx.val(weak);
-            }
-        });
-        expect(() => show.set(false)).toThrow();
-        expect(ran).toBe(1);
-    });
 
     test("a failed first run keeps its own error when teardown throws", () => {
         let caught = null;

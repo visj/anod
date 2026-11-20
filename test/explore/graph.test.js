@@ -10,7 +10,6 @@ import {
     PANIC,
     DEFER,
     STABLE,
-    WEAK,
     EAGER,
     DISPOSED,
     ERROR,
@@ -297,60 +296,7 @@ describe("dynamic dependencies", () => {
         expect(runs).toBe(r + 3);
     });
 
-    /**
-     * BUG. Expected: a weak compute that read nothing, was released, and
-     * is then re-evaluated reading `x`, tracks `x` and reports the new
-     * value after `x` changes. Actual: `w.get()` returns the stale 2.
-     * Root cause: patchDeps (src/internal.js:3286-3292) handles "no dep1
-     * yet" by connecting the first new dep and writing it to `deps[i]`
-     * without assigning `node._dep1` or advancing `tail`; with tail still
-     * 0 the dep1 promotion (src/internal.js:3303) is skipped and the
-     * `tail === 0` branch nulls `_deps`, so the node ends up with no deps
-     * while `x` still lists it as a subscriber. (A dep-less node only
-     * re-runs once released by WEAK, which marks it STALE.)
-     */
-    test("weak compute with no deps keeps the dep it picks up after release", () => {
-        let mode = false;
-        const a = signal(1);
-        const x = c.compute((cx) => cx.val(a) * 2);
-        const w = c.compute((cx) => (mode ? cx.val(x) : 0), void 0, WEAK);
-        const e = c.effect((cx) => {
-            cx.val(w);
-        });
-        e.dispose();
-        mode = true;
-        expect(w.get()).toBe(2);
-        a.set(2);
-        expect(w.get()).toBe(4);
-    });
 
-    /**
-     * BUG. Same setup, but the released weak compute is read by an
-     * effect. Expected: the effect sees [2, 4]. Actual: `a.set(2)` throws
-     * "null is not an object (evaluating 'dep._flag')". Root cause: the
-     * same patchDeps bug (src/internal.js:3286-3292) leaves `_dep1`
-     * null on a PENDING node, and checkRun dereferences it
-     * (src/internal.js:3483, 3490).
-     */
-    test("weak compute with no deps, re-read by an effect, does not crash checkRun", () => {
-        let mode = false;
-        const a = signal(1);
-        const x = c.compute((cx) => cx.val(a) * 2);
-        const w = c.compute((cx) => (mode ? cx.val(x) : 0), void 0, WEAK);
-        const e = c.effect((cx) => {
-            cx.val(w);
-        });
-        e.dispose();
-        mode = true;
-        const seen = [];
-        root((r) => {
-            r.effect((cx) => {
-                seen.push(cx.val(w));
-            });
-        });
-        expect(() => a.set(2)).not.toThrow();
-        expect(seen).toEqual([2, 4]);
-    });
 
     /**
      * BUG. Expected: a compute that stops reading its only dep `y` (a
@@ -902,104 +848,10 @@ describe("options", () => {
         expect(runs).toBe(2);
     });
 
-    test("WEAK: released compute re-subscribes and updates when observed again", () => {
-        const s = signal(1);
-        let runs = 0;
-        let cleanups = 0;
-        const w = c.compute((cx) => {
-            runs++;
-            cx.cleanup(() => {
-                cleanups++;
-            });
-            return cx.val(s) * 2;
-        }, void 0, WEAK);
-        const e1 = c.effect((cx) => {
-            cx.val(w);
-        });
-        e1.dispose();
-        expect(cleanups).toBe(1);
-        expect(w._value).toBeUndefined();
-        s.set(2);
-        expect(runs).toBe(1);
-        const seen = [];
-        const e2 = c.effect((cx) => {
-            seen.push(cx.val(w));
-        });
-        s.set(3);
-        expect(seen).toEqual([4, 6]);
-        expect(runs).toBe(3);
-        e2.dispose();
-        expect(cleanups).toBe(3);
-        expect(w.get()).toBe(6);
-    });
 
-    /**
-     * A released weak compute keeps nothing from its previous life, not
-     * even its seed: the seed is the first prev, and releasing drops
-     * prev. The recompute gets undefined as prev, so a default
-     * parameter reapplies on every fresh activation.
-     */
-    test("WEAK: recompute after release gets undefined as prev, not the seed", () => {
-        const s = signal(1);
-        const prevs = [];
-        const w = c.compute((cx, prev) => {
-            prevs.push(prev);
-            return cx.val(s);
-        }, 100, WEAK);
-        const e = c.effect((cx) => {
-            cx.val(w);
-        });
-        e.dispose();
-        expect(w._value).toBeUndefined();
-        w.get();
-        expect(prevs).toEqual([100, void 0]);
-    });
 
-    test("WEAK: a default parameter reapplies after release", () => {
-        const s = signal(1);
-        const w = c.compute((cx, prev = 100) => prev + cx.val(s), void 0, WEAK);
-        const e = c.effect((cx) => {
-            cx.val(w);
-        });
-        expect(w.get()).toBe(101);
-        e.dispose();
-        expect(w.get()).toBe(101);
-    });
 
-    test("WEAK: a seed mutated in place is not retained after release", () => {
-        const s = signal(1);
-        const seed = [];
-        const w = c.compute((cx, prev) => {
-            prev = prev || [];
-            prev.push(cx.val(s));
-            return prev;
-        }, seed, WEAK);
-        const e = c.effect((cx) => {
-            cx.val(w);
-        });
-        s.set(2);
-        expect(w.get()).toBe(seed);
-        e.dispose();
-        expect(w._value).toBeUndefined();
-        const next = w.get();
-        expect(next).not.toBe(seed);
-        expect(next).toEqual([2]);
-    });
 
-    test("WEAK: recompute after release gets undefined as prev", () => {
-        const s = signal(1);
-        const prevs = [];
-        const w = c.compute((cx, prev) => {
-            prevs.push(prev);
-            return cx.val(s);
-        }, 100, WEAK);
-        const e = c.effect((cx) => {
-            cx.val(w);
-        });
-        e.dispose();
-        w.get();
-        expect(prevs).toEqual([100, void 0]);
-    });
 
     /**
      * BUG. Expected: an eager compute that recomputes to the same value

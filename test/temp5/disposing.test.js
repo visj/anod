@@ -4,7 +4,6 @@ import {
     signal,
     root,
     STABLE,
-    WEAK,
     EAGER,
     FLAG_DISPOSING,
     FLAG_DISPOSED,
@@ -14,7 +13,7 @@ import {
     FLAG_CHANNEL,
     FLAG_STALE,
     FLAG_PENDING,
-    FLAG_WEAK,
+    DEFER,
     FLAG_ASYNC
 } from "../../src/internal.js";
 
@@ -43,7 +42,8 @@ const GONE = FLAG_DISPOSING | FLAG_DISPOSED;
  * - A swept or disposed receiver holds no links: no _deps, no _dep1 but
  *   the dep a swept bound node reads, no deferred deps, and it is not
  *   tracking.
- * - A swept node is not stale, but a released weak compute.
+ * - A swept effect or action is not stale: nothing would ever run it.
+   A swept compute may be stale, but never pending.
  * - Every link is two-way: a live receiver's dep lists it at the slot
  *   the receiver records, and a sender lists only live receivers that
  *   record it back.
@@ -66,9 +66,8 @@ function violations(nodes) {
                 if (f & (FLAG_TRACKING | FLAG_SETUP)) {
                     out.push(`${name(n)}: gone but tracking`);
                 }
-                /** A weak compute released by the sweep of its last reader
-                 *  is stale, so a read recomputes it, tracking nothing. */
-                if (f & FLAG_DISPOSING && f & (FLAG_STALE | FLAG_PENDING) && !(f & FLAG_WEAK)) {
+                /** A swept compute may be stale: a read runs it once. */
+                if (f & FLAG_DISPOSING && f & FLAG_PENDING || (f & FLAG_DISPOSING && f & FLAG_STALE && n._sub1 === void 0)) {
                     out.push(`${name(n)}: swept but stale`);
                 }
                 if (f & FLAG_DISPOSING && f & FLAG_CHANNEL && n._chan._defers !== null) {
@@ -169,7 +168,7 @@ async function scenario(seed) {
             const a = pick(senders());
             const b = pick(senders());
             if (kind === 0) {
-                computes.push(reg(cx.compute((c) => c.val(a) + c.val(b), void 0, opt() | (rand() < 0.2 ? WEAK : 0) | (rand() < 0.2 ? EAGER : 0)), "k"));
+                computes.push(reg(cx.compute((c) => c.val(a) + c.val(b), void 0, opt() | (rand() < 0.2 ? EAGER : 0)), "k"));
             } else if (kind === 1) {
                 computes.push(reg(cx.compute(a, (v) => v + 1), "kb"));
             } else if (kind === 2) {
@@ -369,5 +368,80 @@ describe("a swept node is unlinked exactly once", () => {
         expect(made.map((n) => n._flag & FLAG_DISPOSED ? "gone" : "live")).toEqual(["gone", "gone", "gone"]);
         expect(s._sub1).toBe(null);
         expect(s._subs === null || s._subs.length === 0).toBe(true);
+    });
+});
+
+describe("a swept compute with no valid value computes once when read, and keeps that value", () => {
+    async function heldRead(make) {
+        const s = signal(1);
+        let release;
+        let k;
+        let runs = 0;
+        const seen = [];
+        const r = root((c) => {
+            k = make(c, s, () => runs++);
+            c.spawn(async (c) => {
+                c.shield();
+                await c.suspend(new Promise((res) => (release = res)));
+                seen.push(c.val(k), c.val(k));
+            });
+        });
+        return { s, k, r, seen, runs: () => runs, release: () => release() };
+    }
+
+    test("a bound DEFER compute never read: the shielded continuation reads a valid value, computed once", async () => {
+        const h = await heldRead((c, s, count) => c.compute(s, (v) => {
+            count();
+            return v * 10;
+        }, void 0, DEFER));
+        h.r.dispose();
+        h.s.set(2);
+        h.release();
+        await settle();
+        /** It runs when read, on the values then, and keeps that value. */
+        expect(h.seen).toEqual([20, 20]);
+        expect(h.runs()).toBe(1);
+        expect(h.k._flag & FLAG_DISPOSED).toBeTruthy();
+    });
+
+    test("an unbound DEFER compute never read: the same", async () => {
+        const h = await heldRead((c, s, count) => c.compute((c) => {
+            count();
+            return c.val(s) + 1;
+        }, void 0, DEFER));
+        h.r.dispose();
+        h.release();
+        await settle();
+        expect(h.seen).toEqual([2, 2]);
+        expect(h.runs()).toBe(1);
+    });
+
+    test("a compute stale when swept computes once when read, on the values then", async () => {
+        const h = await heldRead((c, s, count) => c.compute((c) => {
+            count();
+            return c.val(s) * 100;
+        }));
+        h.k.get();
+        h.s.set(2);
+        h.r.dispose();
+        h.s.set(3);
+        h.release();
+        await settle();
+        expect(h.seen).toEqual([300, 300]);
+        expect(h.runs()).toBe(2);
+    });
+
+    test("a compute up to date when swept keeps its value", async () => {
+        const h = await heldRead((c, s, count) => c.compute((c) => {
+            count();
+            return c.val(s) * 100;
+        }));
+        h.k.get();
+        h.r.dispose();
+        h.s.set(3);
+        h.release();
+        await settle();
+        expect(h.seen).toEqual([100, 100]);
+        expect(h.runs()).toBe(1);
     });
 });

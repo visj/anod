@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, batch, c, EAGER, WEAK, STABLE, DEFER, LOADING, ERROR, DISPOSED, PANIC, REFUSE } from "#anod";
+import { signal, resource, root, batch, c, EAGER, STABLE, DEFER, LOADING, ERROR, DISPOSED, PANIC, REFUSE } from "#anod";
 
 /**
  * Round 4 exploratory suite: async. Line numbers in the FAILS comments are
@@ -343,42 +343,39 @@ describe("a loading task re-run whose first step settles at once", () => {
 	});
 });
 
-describe("an async fn that throws after a callback suspend", () => {
+describe("a callback suspend in an async fn", () => {
 	/**
-	 * FAILS. README "c.recover(), REFUSE, PANIC" (l.556): "anywhere: any
-	 * other throw is a PANIC", and "c.panic()" (l.1005): "It throws, failing
-	 * the current run". README l.1307 only forbids a callback suspend in an
-	 * async fn after an await; one before the first await is allowed. A throw
-	 * in an async fn rejects the promise it returns instead of throwing, and
-	 * with FLAG_CALLBACK set ComputeProto._update (l.3219) ignores what the fn
-	 * returned: settleHeld() runs the callback and the task settles with its
-	 * value, while the rejection goes unhandled. 62fbe2c made a sync throw win
-	 * over the callback; the async throw still loses. Pre-existing on a9865f8.
+	 * A run ends through its callbacks or through its promise, never both:
+	 * callbacks settle it in the same tick, a promise a microtask later. A
+	 * fn that suspends with callbacks and returns a promise fails with a
+	 * PANIC, and its callbacks never run.
 	 */
-	test("a task whose async fn throws after a callback suspend on a settled task fails", async () => {
+	const MIX = "Cannot suspend() with callbacks in an async fn";
+
+	test("a task whose async fn throws after a callback suspend on a settled task fails with the PANIC", async () => {
 		const a = c.task(() => "a");
+		let ran = false;
 		const t = c.task(async (c) => {
-			c.suspend(a, (v) => "cb:" + v);
+			c.suspend(a, (v) => {
+				ran = true;
+				return "cb:" + v;
+			});
 			throw new Error("boom");
 		});
 		await settle();
 		expect(t.is(ERROR)).toBe(true);
-		expect(c.compute((c) => c.rejected(t)).get().error.message).toBe("boom");
+		const d = c.compute((c) => c.rejected(t)).get();
+		expect([d.type, d.error.message]).toEqual([PANIC, MIX]);
+		expect(ran).toBe(false);
 	});
 
-	/**
-	 * FAILS. Same culprit for a spawn: EffectProto._update's callback branch
-	 * (l.3459) ignores the async fn's promise, so c.panic() after a callback
-	 * suspend never reaches the spawn's c.recover(); the run settles through
-	 * the callback instead. Pre-existing on a9865f8.
-	 */
-	test("a spawn whose async fn panics after a callback suspend gets the panic in its recover", async () => {
+	test("a spawn whose async fn suspends with callbacks gets the PANIC in its recover, and the callback never runs", async () => {
 		const d = deferred();
 		const a = c.task((c) => c.suspend(d.promise));
 		const seen = [];
 		c.spawn(async (c) => {
 			c.recover((e) => {
-				seen.push("recover " + e.error);
+				seen.push("recover " + e.error.message);
 			});
 			c.suspend(a, (v) => {
 				seen.push("cb " + v);
@@ -387,26 +384,78 @@ describe("an async fn that throws after a callback suspend", () => {
 		});
 		d.resolve("x");
 		await settle();
-		expect(seen).toEqual(["recover boom"]);
+		expect(seen).toEqual(["recover " + MIX]);
 	});
 
-	test("control: a sync fn that throws after a callback suspend fails the task", () => {
+	test("an async fn whose callback suspend is its only work fails too", async () => {
+		const d = deferred();
+		const a = c.task((c) => c.suspend(d.promise));
+		const t = c.task(async (c) => c.suspend(a, (v) => "cb:" + v));
+		expect(t.is(ERROR)).toBe(true);
+		d.resolve("x");
+		await settle();
+		expect(c.compute((c) => c.rejected(t)).get().error.message).toBe(MIX);
+	});
+
+	test("a sync fn that returns a promise after a callback suspend fails too", () => {
+		const a = c.task(() => "a");
+		const t = c.task((c) => {
+			c.suspend(a, (v) => "cb:" + v);
+			return Promise.resolve("p");
+		});
+		expect(t.is(ERROR)).toBe(true);
+	});
+
+	test("control: a sync fn that throws after a callback suspend fails the task with its own error", () => {
 		const a = c.task(() => "a");
 		const t = c.task((c) => {
 			c.suspend(a, (v) => "cb:" + v);
 			throw new Error("boom");
 		});
 		expect(t.is(ERROR)).toBe(true);
+		expect(c.compute((c) => c.rejected(t)).get().error.message).toBe("boom");
 	});
 
-	test("control: an async fn whose callback suspend is its only work settles with the callback's value", async () => {
-		const d = deferred();
-		const a = c.task((c) => c.suspend(d.promise));
-		const t = c.task(async (c) => c.suspend(a, (v) => "cb:" + v));
+	test("control: a callback that returns a promise is adopted: the run settles with it", async () => {
+		const a = c.task(() => "a");
+		const t = c.task((c) => c.suspend(a, (v) => Promise.resolve("p:" + v)));
 		expect(t.is(LOADING)).toBe(true);
-		d.resolve("x");
 		await settle();
-		expect(t.get()).toBe("cb:x");
+		expect(t.get()).toBe("p:a");
+	});
+
+	test("a raw promise suspend followed by a callback suspend in an async fn fails", async () => {
+		const d = deferred();
+		const t = c.task(async (c) => {
+			const p = c.suspend(d.promise);
+			c.suspend(5, (v) => v * 2);
+			return await p;
+		});
+		expect(t.is(ERROR)).toBe(true);
+		d.resolve(99);
+		await settle();
+		expect(t.is(ERROR)).toBe(true);
+	});
+
+	/**
+	 * The run has failed, but it is still the node's run, so its guarded
+	 * await resumes, as the fn's code after a plain await would: the PANIC
+	 * is the answer to the misuse, and what the fn returns is let go.
+	 */
+	test("an await after a callback suspend fails the run, which stays failed when the fn goes on", async () => {
+		const d = deferred();
+		const after = [];
+		const t = c.task(async (c) => {
+			c.suspend(5, (v) => v * 2);
+			const x = await c.suspend(d.promise);
+			after.push(x);
+			return x;
+		});
+		expect(t.is(ERROR)).toBe(true);
+		d.resolve(99);
+		await settle();
+		expect(after).toEqual([99]);
+		expect(t.is(ERROR)).toBe(true);
 	});
 });
 
@@ -1253,52 +1302,6 @@ describe("c.equal() on async results", () => {
 
 describe("questions: current behaviour", () => {
 	/**
-	 * Documents current behaviour (question). README l.1239/l.1307: one
-	 * suspend per step. 6dd6d91 makes a callback suspend throw after a promise
-	 * suspend that still waits in the same fn, but it checks only channel
-	 * waits (suspendTo, l.2370): a raw promise suspend binds none, so a
-	 * callback suspend after it is allowed, the task settles with the
-	 * callback's value, and what `await p` gives is dropped. Should this throw
-	 * too?
-	 */
-	test("a raw promise suspend followed by a callback suspend in one fn does not throw; the callback wins", async () => {
-		const d = deferred();
-		const t = c.task(async (c) => {
-			const p = c.suspend(d.promise);
-			c.suspend(5, (v) => v * 2);
-			return await p;
-		});
-		expect(t.is(ERROR)).toBe(false);
-		expect(t.get()).toBe(10);
-		d.resolve(99);
-		await settle();
-		expect(t.get()).toBe(10);
-	});
-
-	/**
-	 * Documents current behaviour (question). The reverse order: a promise
-	 * suspend after a callback suspend in an async fn (before any await) does
-	 * not throw (suspend()'s promise path has no FLAG_CALLBACK check, l.1987),
-	 * the run settles through the callback, and the fn's code after the await
-	 * still runs later, after its run has ended.
-	 */
-	test("a promise suspend after a callback suspend does not throw, and its continuation runs after the run settled", async () => {
-		const d = deferred();
-		const after = [];
-		const t = c.task(async (c) => {
-			c.suspend(5, (v) => v * 2);
-			const x = await c.suspend(d.promise);
-			after.push([x, t.is(LOADING)]);
-			return x;
-		});
-		expect(t.get()).toBe(10);
-		d.resolve(99);
-		await settle();
-		expect(after).toEqual([[99, false]]);
-		expect(t.get()).toBe(10);
-	});
-
-	/**
 	 * Documents current behaviour (question; sane input?). A fn returning a
 	 * thenable whose then() throws synchronously: startAsync() (l.4980) calls
 	 * then() directly, unlike suspend(), which adopts through
@@ -1528,21 +1531,6 @@ describe("seeded random async graphs", () => {
 });
 
 describe("more waits", () => {
-	test("a WEAK task kept loading by a waiter after its last reader left settles and resumes the waiter", async () => {
-		const d = deferred();
-		const w = c.task((c) => c.suspend(d.promise), void 0, WEAK);
-		const e = c.effect((c) => {
-			c.val(w);
-		});
-		const seen = [];
-		c.spawn(async (c) => {
-			seen.push(await c.suspend(w));
-		});
-		e.dispose();
-		d.resolve(7);
-		await settle();
-		expect(seen).toEqual([7]);
-	});
 
 	test("a task awaiting a loading resource settles with a plain write, and the late load is dropped", async () => {
 		let res;

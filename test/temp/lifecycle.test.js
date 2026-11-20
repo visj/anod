@@ -9,7 +9,6 @@ import {
   LOADING,
   STABLE,
   TRACKING,
-  WEAK,
   EAGER,
   DEFER,
   ERROR,
@@ -584,51 +583,7 @@ describe("shield", () => {
 });
 
 describe("weak", () => {
-  test("a weak compute dropped by a dynamic branch switch, then read again, recomputes from undefined", () => {
-    const which = signal(true);
-    const src = signal(1);
-    const prevs = [];
-    let cleanups = 0;
-    let weak;
-    const r = root((c) => {
-      weak = c.compute(
-        (c, prev) => {
-          prevs.push(prev);
-          c.cleanup(() => cleanups++);
-          return c.val(src) + 100;
-        },
-        "seed",
-        WEAK
-      );
-      c.effect((c) => {
-        if (c.val(which)) {
-          c.val(weak);
-        }
-      });
-    });
-    which.set(false);
-    expect(cleanups).toBe(1);
-    expect(weak.get()).toBe(101);
-    expect(prevs).toEqual(["seed", undefined]);
-    r.dispose();
-  });
 
-  test("a weak compute released in a batch still sees the batched value on next read", () => {
-    const src = signal(1);
-    let weak;
-    const r = root((c) => {
-      weak = c.compute((c) => c.val(src) * 10, void 0, WEAK);
-    });
-    const e = c.effect((c) => {
-      c.val(weak);
-    });
-    batch(() => {
-      src.set(2);
-      e.dispose();
-    });
-    expect(weak.get()).toBe(20);
-    r.dispose();
-  });
 });
 
 describe("dynamic dependency reconciliation", () => {
@@ -1477,10 +1432,10 @@ describe("round 2: errors and engine recovery", () => {
 describe("round 2: is(), set() return, bound/unbound parity", () => {
   test("is() masks: options and states", () => {
     const s = signal(0);
-    const comp = c.compute((c) => c.val(s), void 0, WEAK);
-    expect(comp.is(WEAK)).toBe(true);
+    const comp = c.compute((c) => c.val(s), void 0, EAGER);
+    expect(comp.is(EAGER)).toBe(true);
     expect(comp.is(TRACKING)).toBe(true);
-    expect(comp.is(WEAK | DISPOSED)).toBe(true);
+    expect(comp.is(EAGER | DISPOSED)).toBe(true);
     const e = c.effect(() => {}, STABLE);
     expect(e.is(TRACKING)).toBe(false);
     e.dispose();
@@ -1575,7 +1530,7 @@ describe("round 3: randomized dynamic graph vs a from-scratch model", () => {
           sel: pick(),
           a: [pick(), pick(), pick()],
           b: [pick(), pick()],
-          opt: [0, 0, 0, WEAK, EAGER][Math.floor(rand() * 5)],
+          opt: [0, 0, 0, 0, EAGER][Math.floor(rand() * 5)],
           bound: rand() < 0.2,
         });
       }
@@ -1818,85 +1773,8 @@ describe("round 4: force dispose and refresh in odd places", () => {
 });
 
 describe("round 4: weak computes under stress", () => {
-  test("two readers of a weak compute dropped in the same batch: cleanup once, released", () => {
-    const src = signal(1);
-    let cleanups = 0;
-    let runs = 0;
-    let weak;
-    const r = root((c) => {
-      weak = c.compute(
-        (c) => {
-          runs++;
-          c.cleanup(() => cleanups++);
-          return c.val(src);
-        },
-        void 0,
-        WEAK
-      );
-    });
-    const e1 = c.effect((c) => c.val(weak));
-    const e2 = c.effect((c) => c.val(weak));
-    batch(() => {
-      e1.dispose();
-      e2.dispose();
-    });
-    expect(cleanups).toBe(1);
-    expect(runs).toBe(1);
-    expect(weak.get()).toBe(1);
-    expect(runs).toBe(2);
-    r.dispose();
-    expect(cleanups).toBe(2);
-  });
 
-  test("a weak compute whose cleanup writes a signal: the write lands once the update settles", () => {
-    const src = signal(1);
-    const released = signal(0);
-    const log = [];
-    let weak;
-    const r = root((c) => {
-      weak = c.compute(
-        (c) => {
-          c.cleanup(() => released.set(released.get() + 1));
-          return c.val(src);
-        },
-        void 0,
-        WEAK
-      );
-    });
-    c.effect((c) => log.push(c.val(released)));
-    const reader = c.effect((c) => c.val(weak));
-    reader.dispose();
-    expect(log).toEqual([0, 1]);
-    r.dispose();
-  });
 
-  test("a weak compute dropped and re-read by the same effect across a branch flip", () => {
-    const flip = signal(0);
-    const src = signal(1);
-    const seen = [];
-    let runs = 0;
-    let weak;
-    const r = root((c) => {
-      weak = c.compute(
-        (c) => {
-          runs++;
-          return c.val(src) * 2;
-        },
-        void 0,
-        WEAK
-      );
-      c.effect((c) => {
-        if (c.val(flip) % 2 === 0) seen.push(c.val(weak));
-        else seen.push("off");
-      });
-    });
-    flip.set(1);
-    src.set(2);
-    flip.set(2);
-    src.set(3);
-    expect(seen).toEqual([2, "off", 4, 6]);
-    r.dispose();
-  });
 });
 
 describe("round 5: async teardown order with finalize and shields", () => {
@@ -2091,7 +1969,7 @@ describe("round 5: randomized tree with owned computes read by children", () => 
           read: Math.floor(rand() * NS),
           cond: Math.floor(rand() * NS),
           kids: depth < 3 ? 1 + Math.floor(rand() * 2) : 0,
-          copt: [0, 0, WEAK, EAGER][Math.floor(rand() * 4)],
+          copt: [0, 0, 0, EAGER][Math.floor(rand() * 4)],
           eopt: rand() < 0.3 ? STABLE : 0,
           last: null,
           parentRead,

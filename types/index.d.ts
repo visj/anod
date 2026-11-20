@@ -5,7 +5,6 @@ export {
 	DEFER,
 	STABLE,
 	TRACKING,
-	WEAK,
 	EAGER,
 	DISPOSED,
 	LOADING,

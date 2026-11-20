@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, batch, c, EAGER, WEAK, STABLE, DEFER, LOADING, ERROR, DISPOSED, PANIC } from "#anod";
+import { signal, resource, root, batch, c, EAGER, STABLE, DEFER, LOADING, ERROR, DISPOSED, PANIC } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = async (n = 10) => {
@@ -970,31 +970,6 @@ describe("options on tasks", () => {
 		expect(seen).toEqual([true]);
 	});
 
-	test("a WEAK task released after losing readers loads again from undefined on its next read", async () => {
-		const prevs = [];
-		const t = c.task(
-			async (c, prev) => {
-				prevs.push(prev);
-				await c.suspend(tick());
-				return (prev ?? 0) + 1;
-			},
-			100,
-			WEAK
-		);
-		const e = c.effect((c) => {
-			c.val(t);
-		});
-		await settle();
-		expect(t.get()).toBe(101);
-		e.dispose();
-		const e2 = c.effect((c) => {
-			c.val(t);
-		});
-		await settle();
-		expect(prevs).toEqual([100, undefined]);
-		expect(t.get()).toBe(1);
-		e2.dispose();
-	});
 
 	test("a STABLE task does not track a dep first read after an await on a later run", async () => {
 		const mode = signal(0);

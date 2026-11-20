@@ -31,7 +31,6 @@ export declare const FLAG_SCHEDULED: number;
 export declare const FLAG_DISPOSED: number;
 export declare const FLAG_ERROR: number;
 export declare const FLAG_MUTABLE: number;
-export declare const FLAG_WEAK: number;
 
 /* Receiver flags (bits 7+) — only valid on Compute/Effect nodes. */
 export declare const FLAG_SETUP: number;
@@ -70,12 +69,12 @@ declare const FLAG: unique symbol;
 declare const DEFECT_TYPE: unique symbol;
 
 /**
- * A creation option: STABLE, EAGER, WEAK or DEFER. Pass one in a
+ * A creation option: STABLE, EAGER or DEFER. Pass one in a
  * factory's `opts`; it is fixed once the node is created.
  */
 export type Option = number & { readonly [OPTION]: true };
 /**
- * What `is()` answers for: the options EAGER, WEAK and DEFER, and the
+ * What `is()` answers for: the options EAGER and DEFER, and the
  * states. STABLE is not one: read `is(TRACKING)`, its inverse.
  */
 export type Flag = number & { readonly [FLAG]: true };
@@ -130,8 +129,6 @@ export declare const DEFER: ResourceOption & Flag;
  * reads back as not `is(TRACKING)`.
  */
 export declare const STABLE: StableOption;
-/** A compute releases its value and runs its cleanups once it loses its last subscriber. */
-export declare const WEAK: Option & Flag;
 /** A compute re-runs as soon as a dependency changes, instead of when it is read. */
 export declare const EAGER: Option & Flag;
 

@@ -123,7 +123,6 @@ root((c) => {
 	- [Async state checks: `c.pending()` / `c.rejected()`](#async-state-checks-cpending--crejected)
 	- [Evaluation helpers](#evaluation-helpers)
 		- [`STABLE`](#stable)
-		- [`WEAK`](#weak)
 		- [`EAGER`](#eager)
 		- [`is()`](#is)
 	- [Error recovery in depth](#error-recovery-in-depth)
@@ -817,7 +816,7 @@ root((c) => {
 
 ### Evaluation helpers
 
-Options change how a node evaluates. They are passed in the `opts` argument of the factory that creates the node, and they are fixed from then on: a node cannot become stable, weak or eager later, or stop being one.
+Options change how a node evaluates. They are passed in the `opts` argument of the factory that creates the node, and they are fixed from then on: a node cannot become stable or eager later, or stop being one.
 
 ```ts
 c.compute(fn, seed, opts, args);
@@ -828,7 +827,7 @@ c.compute(dep, fn, seed, opts, args); // bound
 c.effect(dep, fn, opts); // bound
 ```
 
-The options are `STABLE`, `WEAK` and `EAGER` below, and `DEFER`, which skips a node's first run (see [Compute](#compute)), or a resource's first load (see [Resource](#resource)). `WEAK` and `EAGER` only apply to computes and tasks. In TypeScript, `opts` takes one option, and an effect or spawn only takes `STABLE` or `DEFER`. JavaScript can combine options with `|`.
+The options are `STABLE` and `EAGER` below, and `DEFER`, which skips a node's first run (see [Compute](#compute)), or a resource's first load (see [Resource](#resource)). `EAGER` only applies to computes and tasks. In TypeScript, `opts` takes one option, and an effect or spawn only takes `STABLE` or `DEFER`. JavaScript can combine options with `|`.
 
 #### `STABLE`
 
@@ -874,53 +873,13 @@ root((c) => {
 });
 ```
 
-#### `WEAK`
-
-A weak compute releases its cached value and runs its cleanups when it loses all subscribers. The next read triggers a fresh recompute. When the last reader drops it during an update, the cleanups run once that update has settled the readers' dependencies, before the write returns. This is useful for derived data that retains significant memory — parsed documents, decoded images, materialized query results — that can be safely dropped and recomputed on demand.
-
-```ts
-import { root, signal, WEAK } from "anod";
-root((c) => {
-	const path = signal("/data/large-dataset.csv");
-	const parsed = c.compute(
-		(c) => {
-			const raw = readFileSync(c.val(path));
-			const rows = parseCSV(raw); // large allocation
-			c.cleanup(() => {
-				console.log("released parsed data");
-			});
-			return rows;
-		},
-		void 0,
-		WEAK
-	);
-
-	const view = c.effect(parsed, (rows) => render(rows));
-	// parsed holds the full row array in memory
-
-	view.dispose();
-	// Since compute has no subscribers, it releases its value and calls
-	// the cleanup hook. It stays idle until someone reads it again
-
-	parsed.get(); // re-parses the file on demand
-});
-```
-
-Releasing keeps nothing from the compute's previous life, not even its seed. The seed is only the first `prev`, and a released compute has no `prev`, so the recompute receives `undefined`. A reducer that should restart from an initial value uses a default parameter, which applies on the first run and after every release:
-
-```ts
-const totals = c.compute((c, prev = []) => [...prev, c.val(entry)], void 0, WEAK);
-```
-
-State that must survive a release belongs in `args`, the last argument of `compute()`, which the compute keeps for its whole lifetime and passes to every run.
-
 #### `EAGER`
 
 Makes a compute push-based instead of pull-based. An eager compute re-evaluates immediately when notified, rather than waiting to be pulled. Use sparingly: this removes the laziness optimization but guarantees the value is always fresh.
 
 #### `is()`
 
-`node.is(flag)` tells whether a node has an option or a state set. The options it reads are `DEFER`, `WEAK` and `EAGER`. The states are `DISPOSED`, `LOADING`, `ERROR` and `TRACKING`. It works on every node, and on `c` inside a node's callback.
+`node.is(flag)` tells whether a node has an option or a state set. The options it reads are `DEFER` and `EAGER`. The states are `DISPOSED`, `LOADING`, `ERROR` and `TRACKING`. It works on every node, and on `c` inside a node's callback.
 
 `TRACKING` means the node registers the dependencies it reads. A node created with `STABLE` is not tracking, nor is a bound node, which only listens to its one dependency, nor a disposed one. `STABLE` is the creation option, `TRACKING` the state you read back: the two share a bit, so `is(STABLE)` is a compile error in TypeScript, and reads as `is(TRACKING)` in JavaScript.
 
@@ -1251,7 +1210,9 @@ In TypeScript, a callback-form `c.suspend()` returns a `Step<T>`, where `T` is w
 
 The node subscribes to the task, the same as with `await`. When the task settles again, the node re-runs and calls `c.suspend()` again.
 
-Use one suspend per step: the fn makes the first, and each callback may make the next. A second suspend in the same fn or callback throws, and so does a callback suspend in an async fn after an `await`. Wait on several things at once with an array.
+Use one suspend per step: the fn makes the first, and each callback may make the next. A second suspend in the same fn or callback throws. Wait on several things at once with an array.
+
+Use callbacks or `await` in a fn, not both. Callbacks settle the run in the same tick; a promise settles it a microtask later at the earliest, so a run that has both would have two ends. A fn that suspends with callbacks and returns a promise, as an async fn always does, fails its run with a `PANIC`, and its callbacks never run. The same holds for a resource's loader and for a save, and in each of them a callback suspend after an `await` throws. A callback may still return a promise: that is the run's next step, and it is adopted.
 
 ### Deferred dependencies with `c.defer()`
 
@@ -1313,7 +1274,7 @@ By default, when a spawn's dependencies change during async work, the spawn re-r
 
 - **Changes wait.** A change to a dependency still marks the node stale, but the re-run waits until the activation ends, then runs with the fresh values.
 - **Owners wait.** An owner above the shielded node that would re-run (a route change, say) re-runs once the activation ends, so the old and the new run never overlap. Everything else keeps updating as usual, siblings included.
-- **Disposal waits.** Disposing the node, or any owner above it, waits until the activation ends. Meanwhile, the disposed subtree is frozen: it is unlinked from what it read, so nothing in it starts a new run, and a compute in it keeps its last value. The shielded activation keeps going, though. It can read and create children, but nothing it reads subscribes it again, and its controller is not aborted. Then the subtree is torn down, children first, so a cleanup on the root is the "shutdown finished" hook.
+- **Disposal waits.** Disposing the node, or any owner above it, waits until the activation ends. Meanwhile, the disposed subtree is frozen: it is unlinked from what it read, so nothing in it starts a new run. A compute in it keeps its last value. One that has none, because it was stale or never ran (`DEFER`), computes once when it is read, on the values then, and keeps that value. Once the compute is disposed, reading it throws. The shielded activation keeps going, though. It can read and create children, but nothing it reads subscribes it again, and its controller is not aborted. Then the subtree is torn down, children first, so a cleanup on the root is the "shutdown finished" hook.
 
 Only effects and spawns can shield, because they perform the side effects that must finish. A task only produces data, and a disposed task simply stops.
 

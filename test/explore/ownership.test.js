@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, batch, flush, c, REFUSE, PANIC, Fatal, DEFER, STABLE, WEAK, EAGER, DISPOSED, ERROR } from "#anod-src";
+import { signal, resource, root, batch, flush, c, REFUSE, PANIC, Fatal, DEFER, STABLE, EAGER, DISPOSED, ERROR } from "#anod-src";
 import { Defect } from "../../src/internal.js";
 
 const refuse = (error) => new Defect(error, REFUSE);
@@ -834,7 +834,7 @@ describe("error propagation", () => {
         expect(states).toEqual(["ok:1", "err:too large:" + REFUSE, "ok:2"]);
     });
 
-    test("stable and weak computes recover once their dep stops throwing", () => {
+    test("stable and plain computes recover once their dep stops throwing", () => {
         const s = signal(-1);
         const make = (opts) => c.compute((cx) => {
             const v = cx.val(s);
@@ -844,21 +844,21 @@ describe("error propagation", () => {
             return v * 10;
         }, void 0, opts);
         const stable = make(STABLE);
-        const weak = make(WEAK);
+        const plain = make(0);
         expect(stable.is(ERROR)).toBe(true);
-        expect(weak.is(ERROR)).toBe(true);
+        expect(plain.is(ERROR)).toBe(true);
         s.set(2);
         expect(stable.get()).toBe(20);
         expect(stable.is(ERROR)).toBe(false);
-        expect(weak.get()).toBe(20);
+        expect(plain.get()).toBe(20);
         const seen = [];
-        const e = c.effect(weak, (v) => seen.push(v));
+        const e = c.effect(plain, (v) => seen.push(v));
         e.dispose();
-        /** Weak compute dropped its value; it must re-derive the error, then heal. */
+        /** Unobserved again, it re-derives the error on read, then heals. */
         s.set(-1);
-        expect(weak.get().error.message).toBe("neg");
+        expect(plain.get().error.message).toBe("neg");
         s.set(3);
-        expect(weak.get()).toBe(30);
+        expect(plain.get()).toBe(30);
         expect(seen).toEqual([20]);
     });
 

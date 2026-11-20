@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, flush, c, REFUSE, PANIC, Fatal, DISPOSED, ERROR, LOADING, WEAK as WEAK_FLAG } from "#anod";
+import { signal, root, batch, flush, c, REFUSE, PANIC, Fatal, DISPOSED, ERROR, LOADING } from "#anod";
 import { spawnSync } from "node:child_process";
 
 /**
@@ -1562,30 +1562,6 @@ describe("computes and errors", () => {
         expect(v.type).toBe(PANIC);
     });
 
-    test("a WEAK compute whose cleanup throws when its last reader is disposed: the dispose() throws the PANIC", () => {
-        const s = signal(0);
-        let eff;
-        root((r) => {
-            const w = r.compute(
-                (cx) => {
-                    cx.cleanup(() => {
-                        throw "weak cleanup";
-                    });
-                    return cx.val(s);
-                },
-                void 0,
-                WEAK_FLAG
-            );
-            eff = r.effect((cx) => {
-                if (cx.val(s) === 0) cx.val(w);
-            });
-        });
-        /** The effect stops reading w: w loses its last reader. */
-        const err = thrown(() => s.set(1));
-        expect(err).not.toBe(null);
-        expect(err.error).toBe("weak cleanup");
-        expect(healthy()).toEqual(HEALTHY);
-    });
 });
 
 describe("cleanups and kept contexts", () => {

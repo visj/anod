@@ -29,9 +29,7 @@ const FLAG_ERROR = 1 << 4;
  *  the creation option equal = false, so every write notifies; on a
  *  compute, c.equal(false) sets it for one run. */
 const FLAG_MUTABLE = 1 << 5;
-/** Creation option: a compute drops its value and its cleanups when its
- *  last subscriber leaves. */
-const FLAG_WEAK = 1 << 6;
+/* Bit 6 is free. */
 
 /* Bits 7 and up. Most belong to receivers (Compute, Effect, Action).
  * A resource carries the async bits it shares with a task (LOADING,
@@ -93,6 +91,7 @@ const FLAG_EAGER = 1 << 23;
 const FLAG_PURGE = 1 << 24;
 /** Swept, its teardown pending: the node holds no links and links
  *  nothing again (sweep). A bound node keeps _dep1 to read it, unlinked.
+ *  A swept compute runs at most once more, if it had no valid value.
  *  Its teardown leaves its deps alone. */
 const FLAG_DISPOSING = 1 << 25;
 /** Keeps an _owned list: a Root or an Effect, not the global `c` or an
@@ -125,10 +124,9 @@ const DEFER = FLAG_DEFER;
 /** Clears FLAG_TRACKING: a new node takes its options flipped onto the
  *  default (creation XORs them in), so the deps are fixed after setup. */
 const STABLE = FLAG_TRACKING;
-const WEAK = FLAG_WEAK;
 const EAGER = FLAG_EAGER;
 
-const OPTIONS = DEFER | STABLE | WEAK | EAGER;
+const OPTIONS = DEFER | STABLE | EAGER;
 
 /* States, read with is(). */
 const DISPOSED = FLAG_DISPOSED;
@@ -137,7 +135,7 @@ const ERROR = FLAG_ERROR;
 const TRACKING = FLAG_TRACKING;
 
 /** The bits is() answers for. Every other bit reads as unset. */
-const PUBLIC = DEFER | WEAK | EAGER | TRACKING | DISPOSED | LOADING | ERROR;
+const PUBLIC = DEFER | EAGER | TRACKING | DISPOSED | LOADING | ERROR;
 
 /**
  * A thenable that silently swallows .then() callbacks. When an async
@@ -173,6 +171,13 @@ var CYCLE = "Cycle detected";
  * @const
  */
 var SUSPEND_TWICE = "Cannot call suspend() with callbacks after a previous suspend()";
+
+/**
+ * Thrown when a fn that suspended with callbacks returns a promise: an
+ * async fn, or one returning a promise. The run would have two ends.
+ * @const
+ */
+var SUSPEND_ASYNC = "Cannot suspend() with callbacks in an async fn";
 
 /**
  * @type {Array<Sender | number>}
@@ -372,7 +377,7 @@ var RESUMING = [];
  * The write queue: three parallel arrays that share SENDER_COUNT. The
  * drain calls UPDATES[i](SENDERS[i], PAYLOADS[i], time) for each entry,
  * then clears them back to null. Entries are signal and resource writes
- * (schedule), weak-compute releases (releaseWeak) and settles queued by
+ * (schedule) and settles queued by
  * postSettle. Sized to the longest queued burst the session has seen.
  * @const @type {Array<Sender>}
  */
@@ -1041,6 +1046,18 @@ function runLoad(node) {
 		return;
 	}
 	if (node._flag & FLAG_SUSPEND) {
+		/** Callbacks and a promise give the load two ends: it fails, as a
+		 *  throw in the loader does. The callback no longer counts, and the
+		 *  promise is let go. */
+		if (isThenable(result)) {
+			result.then(NOOP, NOOP);
+			node._flag &= ~(FLAG_CALLBACK | FLAG_SUSPEND);
+			unhold(node);
+			if (node._time === time) {
+				node._error(new Error(SUSPEND_ASYNC));
+			}
+			return;
+		}
 		/** Callback suspend path — settlement handled by the callback.
 		 *  What it delivered during the loader settles now. A plain write
 		 *  made during the loader superseded the activation. */
@@ -1071,7 +1088,7 @@ function runLoad(node) {
 	 *  promise still gets its handlers, which drop it, so that a
 	 *  rejection isn't unhandled. */
 	if (node._time !== time) {
-		if (result !== null && typeof result === "object" && typeof result.then === "function") {
+		if (isThenable(result)) {
 			resolvePromise(node, result, time);
 		}
 		return;
@@ -1139,6 +1156,16 @@ function runSave(node, fn, prev) {
 	/** A plain write made during the fn superseded the save: it still
 	 *  runs to completion, but the resource isn't loading for it. */
 	let current = node._time === save._time;
+	/** Callbacks and a promise give the save two ends: it fails, as a
+	 *  throw in the fn does, and what the callback delivers later is
+	 *  ignored. The promise is let go. */
+	if (save._flag & FLAG_SUSPEND && isThenable(result)) {
+		result.then(NOOP, NOOP);
+		save._flag = FLAG_ERROR;
+		save._value = new Error(SUSPEND_ASYNC);
+		settleSave(node, save, flag);
+		return;
+	}
 	if (save._flag & FLAG_SUSPEND) {
 		if (!(save._flag & FLAG_LOADING)) {
 			settleSave(node, save, flag);
@@ -1386,38 +1413,6 @@ function saveNow(node, value, fn) {
 }
 
 /**
- * Drain handler for a weak compute that lost its last reader in a
- * transaction (see ComputeProto._drop): runs its cleanups, unless it was
- * read again in the meantime, which ran them already.
- * @param {Compute} node
- * @returns {void}
- */
-function releaseWeak(node) {
-	if (
-		node._flag & FLAG_STALE &&
-		node._sub1 === null &&
-		(node._subs === null || node._subs.length === 0)
-	) {
-		releaseNow(node);
-	}
-}
-
-/**
- * Releases a weak compute as a re-run would: its controller is aborted,
- * then its cleanups run.
- * @param {Compute} node
- * @returns {void}
- */
-function releaseNow(node) {
-	if (node._flag & FLAG_CHANNEL) {
-		resetChannel(node);
-	}
-	if (node._cleanup !== null) {
-		unwrap(clearCleanup(node));
-	}
-}
-
-/**
  * Marks a node stale, as notify() marks a subscriber, and wakes it if
  * nothing had yet. Disposed, swept and locked nodes are marked but
  * not woken, as there. The drain handler for a queued refresh().
@@ -1640,36 +1635,8 @@ function root(fn) {
 	 * never has. They stay because removing them measurably slows the
 	 * compute-heavy benchmarks (Kairo diamond and triangle, about 10%).
 	 */
-	SignalProto._drop =
-		SignalProto._refresh =
+	SignalProto._refresh =
 		SignalProto._update = NOOP;
-
-	/**
-	 * Compute._drop: releases cached value and marks STALE. Called
-	 * from clearReceiver when FLAG_WEAK is set and no subscribers
-	 * remain. The value is released to undefined, so the next run gets
-	 * undefined as prev: the seed applies to the first run only.
-	 * Loading nodes keep their value — active channel
-	 * waiters re-subscribe on settle.
-	 * The drop comes from inside a reader's dep reconciliation
-	 * (patchDeps, clearDeps), where no user code may run. In a
-	 * transaction, the cleanups are queued, and run once it is done.
-	 * @this {Compute}
-	 */
-	ComputeProto._drop = function () {
-		if (this._flag & FLAG_LOADING) {
-			return;
-		}
-		this._flag |= FLAG_STALE;
-		this._value = void 0;
-		if (this._cleanup !== null || this._flag & FLAG_CHANNEL) {
-			if (IDLE) {
-				releaseNow(this);
-			} else {
-				schedule(this, null, releaseWeak);
-			}
-		}
-	};
 
 	/**
 	 * Compacts _owned by removing FLAG_DISPOSED children. Keeps creation
@@ -1708,7 +1675,7 @@ function root(fn) {
 
 	/**
 	 * Whether the node has any of the bits in `flag` set: a creation option
-	 * (EAGER, WEAK, DEFER) or a state (DISPOSED, LOADING, ERROR,
+	 * (EAGER, DEFER) or a state (DISPOSED, LOADING, ERROR,
 	 * TRACKING). Any other bit reads as unset.
 	 * @this {Disposer}
 	 * @param {number} flag
@@ -1766,6 +1733,11 @@ function root(fn) {
 		}
 		if (this._flag & FLAG_SUSPEND) {
 			throw new Error(SUSPEND_TWICE);
+		}
+		/** The fn has returned its promise: an async fn after an await may
+		 *  not suspend with callbacks. */
+		if (!(this._flag & FLAG_CALLBACK)) {
+			throw new Error(SUSPEND_ASYNC);
 		}
 		this._flag |= FLAG_SUSPEND | FLAG_LOADING;
 		let save = this;
@@ -2593,6 +2565,11 @@ function root(fn) {
 	 */
 	ResourceProto.suspend = function (promiseOrFn) {
 		if (typeof promiseOrFn === "function") {
+			/** Loading, the loader has returned its promise: an async
+			 *  loader after an await may not suspend with callbacks. */
+			if (this._flag & FLAG_LOADING) {
+				throw new Error(SUSPEND_ASYNC);
+			}
 			suspendWith(this, promiseOrFn);
 			return;
 		}
@@ -3017,15 +2994,6 @@ function root(fn) {
 			notify(this, FLAG_PENDING);
 			flush();
 		}
-
-		/** Weak node with no subscribers after settle — release value. */
-		if (
-			this._flag & FLAG_WEAK &&
-			this._sub1 === null &&
-			(this._subs === null || this._subs.length === 0)
-		) {
-			this._drop();
-		}
 	};
 
 	/**
@@ -3201,6 +3169,14 @@ function root(fn) {
 			 *  after an await too: it stays in setup until that settles. */
 			if ((flag & (FLAG_TRACKING | FLAG_SETUP)) === FLAG_SETUP && !(state & FLAG_DISPOSING)) {
 				state = this._flag |= FLAG_SETUP;
+			}
+			/** Callbacks and a promise give the run two ends: it fails, as a
+			 *  throw in the fn does. The promise is let go, settled or not. */
+			if (state & FLAG_CALLBACK && isThenable(value)) {
+				value.then(NOOP, NOOP);
+				dropStep(this);
+				value = defect(new Error(SUSPEND_ASYNC));
+				state = this._flag = (this._flag | FLAG_ERROR) & ~FLAG_CALLBACK;
 			}
 			if (state & FLAG_CALLBACK) {
 				let i = findHeld(this);
@@ -3432,6 +3408,12 @@ function root(fn) {
 				clearDeps(this);
 			}
 			if (flag & FLAG_CALLBACK) {
+				/** Callbacks and a promise give the run two ends: it fails, as
+				 *  a throw in the fn does (abortRun). */
+				if (isThenable(value)) {
+					value.then(NOOP, NOOP);
+					throw new Error(SUSPEND_ASYNC);
+				}
 				/** Loading from here on, until the callback delivers. */
 				this._flag = (flag | FLAG_LOADING) & ~FLAG_CALLBACK;
 				let i = findHeld(this);
@@ -4034,13 +4016,6 @@ function clearReceiver(sender, subslot) {
 				lastNode._deps[lastSlot + 1] = subslot;
 			}
 		}
-	}
-	if (
-		sender._flag & FLAG_WEAK &&
-		sender._sub1 === null &&
-		(sender._subs === null || sender._subs.length === 0)
-	) {
-		sender._drop();
 	}
 }
 
@@ -5757,6 +5732,14 @@ function runStep(node, fn, value) {
 }
 
 /**
+ * @param {*} value
+ * @returns {boolean}
+ */
+function isThenable(value) {
+	return value !== null && typeof value === "object" && typeof value.then === "function";
+}
+
+/**
  * Drops what a step that threw had started: a delivery held for it, and
  * its waits on the senders of its next step.
  * @param {AsyncReceiver} node
@@ -5779,7 +5762,7 @@ function dropStep(node) {
  * @returns {Resource}
  */
 function toSender(value) {
-	if (value !== null && typeof value === "object" && typeof value.then === "function") {
+	if (isThenable(value)) {
 		let node = new Resource(void 0, FLAG_ASYNC | FLAG_LOADING, null);
 		resolvePromise(node, value, 0);
 		return node;
@@ -6189,16 +6172,20 @@ function sweepTree(node) {
 
 /**
  * Disposes a receiver in part: unlinks it from its deps and drops its
- * deferred deps, and clears its tracking, so nothing links it again,
- * and its stale bits, so a read gets its value and a queued run is
- * skipped. A bound node keeps _dep1 to read, unlinked. Its teardown
- * leaves its deps alone (FLAG_DISPOSING).
+ * deferred deps, and clears its tracking, so nothing links it again. An
+ * effect or action loses its stale bits, so a queued run is skipped. A
+ * compute is fixed at the graph as it is now: up to date, a read gets
+ * its value; stale, pending (its deps can no longer be checked) or never
+ * run (DEFER), it is stale, and runs once when read, linking nothing. A
+ * bound node keeps _dep1 to read, unlinked. Its teardown leaves its deps
+ * alone (FLAG_DISPOSING).
  * @param {Receiver} node
  * @returns {void}
  */
 function sweep(node) {
 	let flag = node._flag;
-	node._flag = (flag | FLAG_DISPOSING) & ~(FLAG_TRACKING | FLAG_SETUP | FLAG_STALE | FLAG_PENDING);
+	let stale = node._sub1 !== void 0 && flag & (FLAG_STALE | FLAG_PENDING) ? FLAG_STALE : 0;
+	node._flag = ((flag | FLAG_DISPOSING) & ~(FLAG_TRACKING | FLAG_SETUP | FLAG_STALE | FLAG_PENDING)) | stale;
 	if (flag & FLAG_BOUND) {
 		clearReceiver(node._dep1, node._dep1slot);
 	} else {
@@ -7067,7 +7054,6 @@ export {
 	FLAG_DISPOSED,
 	FLAG_ERROR,
 	FLAG_MUTABLE,
-	FLAG_WEAK,
 	FLAG_SETUP,
 	FLAG_LOADING,
 	FLAG_DEFER,
@@ -7096,7 +7082,6 @@ export {
 	DEFER,
 	STABLE,
 	TRACKING,
-	WEAK,
 	EAGER,
 	OPTIONS,
 	DISPOSED,

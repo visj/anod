@@ -6,7 +6,6 @@ import {
     c,
     STABLE,
     TRACKING,
-    WEAK,
     EAGER,
     DEFER,
     DISPOSED,
@@ -24,14 +23,12 @@ describe("is()", () => {
     test("reads back the creation options of a compute", () => {
         const s = signal(1);
         const plain = c.compute((cx) => cx.val(s));
-        const weak = c.compute((cx) => cx.val(s), void 0, WEAK);
         const eager = c.compute((cx) => cx.val(s), void 0, EAGER);
         const deferred = c.compute((cx) => cx.val(s), void 0, DEFER);
-        expect([plain.is(WEAK), plain.is(EAGER), plain.is(DEFER)]).toEqual([false, false, false]);
-        expect(weak.is(WEAK)).toBe(true);
+        expect([plain.is(EAGER), plain.is(DEFER)]).toEqual([false, false]);
         expect(eager.is(EAGER)).toBe(true);
         expect(deferred.is(DEFER)).toBe(true);
-        expect(weak.is(EAGER)).toBe(false);
+        expect(eager.is(DEFER)).toBe(false);
     });
 
     test("TRACKING: a node tracks its deps unless it is STABLE", () => {
@@ -44,8 +41,8 @@ describe("is()", () => {
 
     test("JavaScript can pass several options at creation", () => {
         const s = signal(1);
-        const n = c.compute((cx) => cx.val(s), void 0, STABLE | WEAK);
-        expect([n.is(TRACKING), n.is(WEAK), n.is(EAGER)]).toEqual([false, true, false]);
+        const n = c.compute((cx) => cx.val(s), void 0, STABLE | EAGER);
+        expect([n.is(TRACKING), n.is(EAGER), n.is(DEFER)]).toEqual([false, true, false]);
     });
 
     test("a bound node never tracks", () => {

@@ -1421,13 +1421,12 @@ describe("documents current behaviour: questions", () => {
 	});
 
 	/**
-	 * README 433: inside a save "the callback form works as elsewhere";
-	 * elsewhere (README 1307) a callback suspend in an async fn after an
-	 * await throws. In a save it doesn't throw: the async fn's own promise
-	 * resolves first (with undefined, confirming the optimistic value), and
-	 * the callback's later resolve is ignored.
+	 * A run ends through its callbacks or its promise, never both (as a
+	 * task's or a spawn's): a loader or a save that suspends with
+	 * callbacks and returns a promise fails, and the callback no longer
+	 * counts. One that suspends with callbacks after an await throws there.
 	 */
-	test("a save's callback suspend after an await: ignored, the async fn's promise settles the save", async () => {
+	test("a save's callback suspend after an await throws, and the save fails", async () => {
 		let res = null;
 		const r = resource(0);
 		r.set(1, async (c) => {
@@ -1435,30 +1434,46 @@ describe("documents current behaviour: questions", () => {
 			c.suspend((a) => { res = a; });
 		});
 		await settle();
-		expect(r.get()).toBe(1);
-		expect(r.is(LOADING)).toBe(false);
-		res(5);
-		await settle();
-		expect(r.get()).toBe(1);
+		expect(res).toBe(null);
+		expect(r.is(ERROR)).toBe(true);
+		expect(r.get()).toBe(0);
 	});
 
-	/**
-	 * The same in a loader: no throw, the async loader's promise settles
-	 * the load (keeping the value, as undefined does), and the callback's
-	 * later resolve settles the same activation a second time.
-	 */
-	test("a loader's callback suspend after an await: the load settles twice", async () => {
+	test("a save that suspends with callbacks and returns a promise fails, and the callback is ignored", async () => {
+		let res = null;
+		const r = resource(0);
+		r.set(1, async (c) => {
+			c.suspend((a) => { res = a; });
+			return 9;
+		});
+		expect(r.is(ERROR)).toBe(true);
+		expect(r.get()).toBe(0);
+		res(5);
+		await settle();
+		expect(r.get()).toBe(0);
+	});
+
+	test("a loader's callback suspend after an await throws, and the load fails once", async () => {
 		let res = null;
 		const r = resource(0, async (c) => {
 			await c.suspend(tick());
 			c.suspend((a) => { res = a; });
 		});
 		await settle();
-		expect(r.get()).toBe(0);
-		expect(r.is(LOADING)).toBe(false);
+		expect(res).toBe(null);
+		expect(r.is(ERROR)).toBe(true);
+	});
+
+	test("a loader that suspends with callbacks and returns a promise fails, and the callback is ignored", async () => {
+		let res = null;
+		const r = resource(0, async (c) => {
+			c.suspend((a) => { res = a; });
+			return 7;
+		});
+		expect(r.is(ERROR)).toBe(true);
 		res(5);
 		await settle();
-		expect(r.get()).toBe(5);
+		expect(r.is(ERROR)).toBe(true);
 	});
 
 	/**

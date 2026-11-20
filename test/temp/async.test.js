@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, batch, c, EAGER, WEAK, STABLE, DEFER, LOADING, ERROR, DISPOSED, PANIC } from "#anod";
+import { signal, resource, root, batch, c, EAGER, STABLE, DEFER, LOADING, ERROR, DISPOSED, PANIC } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = async (n = 10) => {
@@ -848,23 +848,6 @@ describe("lazy and options", () => {
 		expect(seen).toEqual(["v1"]);
 	});
 
-	test("a WEAK task that loses its readers while loading releases its value after settling", async () => {
-		const d = deferred();
-		let runs = 0;
-		const t = c.task((c) => {
-			runs++;
-			return c.suspend(runs === 1 ? d.promise : Promise.resolve("again"));
-		}, "seed", WEAK);
-		const e = c.effect((c) => {
-			c.val(t);
-		});
-		e.dispose();
-		d.resolve("first");
-		await settle();
-		expect(runs).toBe(1);
-		t.get();
-		expect(runs).toBe(2);
-	});
 
 	test("a DEFER task does not run until read, then loads", async () => {
 		let runs = 0;

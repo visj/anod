@@ -7,7 +7,6 @@ import {
   DISPOSED,
   LOADING,
   STABLE,
-  WEAK,
   EAGER,
   DEFER,
   ERROR,
@@ -1120,212 +1119,14 @@ describe("disposal while running", () => {
 });
 
 describe("weak computes", () => {
-  test("a weak compute that loses its reader and gains another in one batch: cleanups balance", () => {
-    const flip = signal(false);
-    const s = signal(1);
-    const log = [];
-    let runs = 0;
-    const r = root((c) => {
-      const w = c.compute((c) => {
-        runs++;
-        const v = c.val(s);
-        c.cleanup(() => log.push("clean" + v));
-        return v * 10;
-      }, void 0, WEAK);
-      c.effect((c) => {
-        if (!c.val(flip)) log.push("A" + c.val(w));
-      });
-      c.effect((c) => {
-        if (c.val(flip)) log.push("B" + c.val(w));
-      });
-    });
-    expect(log).toEqual(["A10"]);
-    flip.set(true);
-    // A drops w first (it runs first), B reads it again.
-    expect(log.filter((x) => x.startsWith("clean")).length).toBe(runs - 1);
-    expect(log[log.length - 1]).toBe("B10");
-    r.dispose();
-    expect(log.filter((x) => x.startsWith("clean")).length).toBe(runs);
-  });
 
-  test("a weak compute released and disposed in the same transaction runs its cleanups once", () => {
-    const s = signal(0);
-    const log = [];
-    let w;
-    let reader;
-    const r = root((c) => {
-      w = c.compute((c) => {
-        c.cleanup(() => log.push("clean"));
-        return c.val(s);
-      }, void 0, WEAK);
-      reader = c.effect((c) => c.val(w));
-    });
-    batch(() => {
-      reader.dispose();
-      w.dispose();
-    });
-    expect(log).toEqual(["clean"]);
-    r.dispose();
-    expect(log).toEqual(["clean"]);
-  });
 
-  test("a weak compute whose release cleanup disposes the reader's root", () => {
-    const flip = signal(true);
-    const log = [];
-    let r;
-    r = root((c) => {
-      c.cleanup(() => log.push("root"));
-      const w = c.compute((c) => {
-        c.cleanup(() => {
-          log.push("release");
-          r.dispose();
-        });
-        return 1;
-      }, void 0, WEAK);
-      c.effect((c) => {
-        if (c.val(flip)) c.val(w);
-        log.push("e");
-      });
-    });
-    flip.set(false);
-    expect(log).toEqual(["e", "e", "release", "root"]);
-    expect(r.is(DISPOSED)).toBe(true);
-    sanity();
-  });
 
-  /**
-   * Question (documented as current behaviour): a released weak compute
-   * keeps its own dep links (it is only marked stale), so a weak compute
-   * it reads keeps a subscriber and is not released. In a chain of weak
-   * computes only the top one releases its memory.
-   */
-  test("a weak compute read only by a weak compute that is released: the inner one keeps its value", () => {
-    const flip = signal(true);
-    const s = signal(1);
-    const log = [];
-    const r = root((c) => {
-      const w = c.compute((c) => {
-        const v = c.val(s);
-        c.cleanup(() => log.push("w" + v));
-        return v;
-      }, void 0, WEAK);
-      const mid = c.compute((c) => {
-        const v = c.val(w) + 1;
-        c.cleanup(() => log.push("mid" + v));
-        return v;
-      }, void 0, WEAK);
-      c.effect((c) => {
-        if (c.val(flip)) c.val(mid);
-      });
-    });
-    flip.set(false);
-    expect(log).toEqual(["mid2"]);
-    r.dispose();
-    expect(log).toEqual(["mid2", "w1"]);
-  });
 
-  test("a weak compute read only through get() is never released", () => {
-    const log = [];
-    const r = root((c) => {
-      const w = c.compute((c) => {
-        c.cleanup(() => log.push("clean"));
-        return 1;
-      }, void 0, WEAK);
-      expect(w.get()).toBe(1);
-    });
-    expect(log).toEqual([]);
-    r.dispose();
-    expect(log).toEqual(["clean"]);
-  });
 
-  test("a weak compute dropped while its owner waits on a shield releases at once", async () => {
-    const flip = signal(true);
-    const d = deferred();
-    const log = [];
-    const r = root((c) => {
-      c.cleanup(() => log.push("root"));
-      const w = c.compute((c) => {
-        c.cleanup(() => log.push("w"));
-        return 1;
-      }, void 0, WEAK);
-      c.spawn(async (c) => {
-        c.shield();
-        await c.suspend(d.promise);
-        flip.set(false);
-        log.push("end");
-      });
-      c.effect((c) => {
-        if (c.val(flip)) c.val(w);
-      });
-    });
-    r.dispose();
-    d.resolve();
-    await settle();
-    // The freeze unlinks the reader effect: w lost its last reader, and goes at once.
-    expect(log).toEqual(["w", "end", "root"]);
-  });
 
-  test("a weak compute with a controller and no cleanup: its controller is aborted on release", () => {
-    const flip = signal(true);
-    let ctrl;
-    const r = root((c) => {
-      const w = c.compute((c) => {
-        ctrl = c.controller();
-        return 1;
-      }, void 0, WEAK);
-      c.effect((c) => {
-        if (c.val(flip)) c.val(w);
-      });
-    });
-    expect(ctrl.signal.aborted).toBe(false);
-    flip.set(false);
-    expect(ctrl.signal.aborted).toBe(true);
-    r.dispose();
-  });
 
-  test("a weak compute re-read after release in the same flush by a later effect gets a fresh controller", () => {
-    const flip = signal(false);
-    const ctrls = [];
-    const r = root((c) => {
-      const w = c.compute((c) => {
-        ctrls.push(c.controller());
-        return ctrls.length;
-      }, void 0, WEAK);
-      c.effect((c) => {
-        if (!c.val(flip)) c.val(w);
-      });
-      c.effect((c) => {
-        if (c.val(flip)) c.val(w);
-      });
-    });
-    flip.set(true);
-    expect(ctrls.length).toBe(2);
-    expect(ctrls[0].signal.aborted).toBe(true);
-    expect(ctrls[1].signal.aborted).toBe(false);
-    r.dispose();
-    expect(ctrls[1].signal.aborted).toBe(true);
-  });
 
-  test("a weak EAGER compute released stays released until read: a change does not re-run it", () => {
-    const flip = signal(true);
-    const s = signal(0);
-    let runs = 0;
-    const r = root((c) => {
-      const w = c.compute((c) => {
-        runs++;
-        return c.val(s);
-      }, void 0, WEAK | EAGER);
-      c.effect((c) => {
-        if (c.val(flip)) c.val(w);
-      });
-    });
-    expect(runs).toBe(1);
-    flip.set(false);
-    s.set(1);
-    s.set(2);
-    expect(runs).toBe(1);
-    r.dispose();
-  });
 });
 
 describe("EAGER computes and lifecycle", () => {
@@ -1439,26 +1240,6 @@ describe("options and is()", () => {
     r.dispose();
   });
 
-  /**
-   * Question (documented as current behaviour): README 832 says "WEAK and
-   * EAGER only apply to computes and tasks", and the memory rule is to
-   * mask or ignore bad flags. An effect or action created with WEAK or
-   * EAGER ignores them in behaviour, but is() still reads them back.
-   */
-  test("WEAK and EAGER passed to an effect or action are ignored in behaviour but read back by is()", () => {
-    const s = signal(0);
-    let e, a;
-    const log = [];
-    const r = root((c) => {
-      e = c.effect((c) => log.push("e" + c.val(s)), WEAK | EAGER);
-      a = c.action((c) => log.push("a" + c.val(s)), WEAK | EAGER);
-    });
-    s.set(1);
-    expect(log).toEqual(["e0", "a0", "e1", "a1"]);
-    expect(e.is(WEAK)).toBe(true);
-    expect(a.is(EAGER)).toBe(true);
-    r.dispose();
-  });
 
   test("a DEFER compute created in a frozen subtree runs once when read in the shielded continuation", async () => {
     const d = deferred();
@@ -2053,65 +1834,7 @@ describe("questions, documented as current behaviour", () => {
     expect(sib.is(DISPOSED)).toBe(true);
   });
 
-  /**
-   * Question: README 880 says that when the last reader drops a weak
-   * compute during an update, "the cleanups run once that update has
-   * settled the readers' dependencies". The value, though, is dropped at
-   * once (ComputeProto._drop), so a reader that picks the compute up again
-   * in the same update (here the owner's re-run replaces the reader)
-   * recomputes it from undefined.
-   */
-  test("a weak compute dropped and picked up again within one update recomputes from undefined", () => {
-    const s = signal(0);
-    const log = [];
-    const r = root((c) => {
-      const w = c.compute((c, prev) => {
-        log.push("w:" + prev);
-        c.cleanup(() => log.push("wclean"));
-        return 1;
-      }, "seed", WEAK);
-      c.effect((c) => {
-        const v = c.val(s);
-        c.effect((c) => log.push("child" + v + ":" + c.val(w)));
-      });
-    });
-    s.set(1);
-    expect(log).toEqual(["w:seed", "child0:1", "wclean", "w:undefined", "child1:1"]);
-    r.dispose();
-  });
 
-  /**
-   * Question: a weak compute's release cleanup that throws is thrown from
-   * the write that dropped it; the owner's recover handlers are not asked
-   * (a compute keeps no reference to its owner). A disposal's error goes
-   * to the owners (README 692).
-   */
-  test("a throwing release cleanup of a weak compute is thrown from the write, not given to the root's handler", () => {
-    const flip = signal(true);
-    const log = [];
-    const r = root((c) => {
-      c.recover((e) => log.push("rec:" + e.error));
-      const w = c.compute((c) => {
-        c.cleanup(() => {
-          throw "rel";
-        });
-        return 1;
-      }, void 0, WEAK);
-      c.effect((c) => {
-        if (c.val(flip)) c.val(w);
-      });
-    });
-    let thrown = null;
-    try {
-      flip.set(false);
-    } catch (e) {
-      thrown = e;
-    }
-    expect(log).toEqual([]);
-    expect(thrown && thrown.error).toBe("rel");
-    r.dispose();
-    sanity();
-  });
 
   test("an EAGER | DEFER compute does not run until read, and is eager from then on", () => {
     const s = signal(0);
