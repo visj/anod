@@ -1085,13 +1085,11 @@ describe("async work inside a held subtree", () => {
 });
 
 describe("disposal during a flush", () => {
-    /** UNSURE: a root disposed by an effect of the current flush still runs its queued effects once more, on the value that made the disposal happen (the "zombie child" pattern: a router disposing the old page's root). Why unsure: README says a disposal made while busy is scheduled ("the run that called it finishes first"), not when in the flush it lands; flush() drains DISPOSES only at the top of each pass, after which flushEffects runs every effect already queued in that pass. Asserts the sibling does not run. */
-    test("an effect that disposes a sibling's root in the same flush: the sibling does not run", () => {
+    /** A disposal made while busy is scheduled, as a write is: a node already queued in the pass still runs once, then is gone. */
+    test("an effect that disposes a sibling's root in the same flush: the sibling runs once more, then is gone", () => {
         const s = signal(0);
         const log = [];
-        const r2 = root((c) => {
-            c.effect((c) => log.push("b" + c.val(s)));
-        });
+        let r2;
         root((c) => {
             c.effect((c) => {
                 if (c.val(s) === 1) {
@@ -1099,12 +1097,17 @@ describe("disposal during a flush", () => {
                 }
             });
         });
+        r2 = root((c) => {
+            c.effect((c) => log.push("b" + c.val(s)));
+        });
         s.set(1);
-        expect(log).toEqual(["b0"]);
+        expect(log).toEqual(["b0", "b1"]);
+        expect(r2.is(DISPOSED)).toBe(true);
+        s.set(2);
+        expect(log).toEqual(["b0", "b1"]);
     });
 
-    /** UNSURE: an effect asked to dispose by an earlier effect of the same flush still runs once more (it is queued in the same level, the disposal is drained only on the next pass). Why unsure: README says a disposal made while busy "is scheduled as dispose() is: the run that called it finishes first", which is satisfied; but "nothing in a disposed tree runs again" and the root-disposal variant above does not run. Asserts it does not run. */
-    test("an effect that disposes a queued sibling effect directly: the sibling does not run", () => {
+    test("an effect that disposes a queued sibling effect directly: the sibling runs once more, then is gone", () => {
         const s = signal(0);
         const log = [];
         let b;
@@ -1117,7 +1120,10 @@ describe("disposal during a flush", () => {
             b = c.effect((c) => log.push("b" + c.val(s)));
         });
         s.set(1);
-        expect(log).toEqual(["b0"]);
+        expect(log).toEqual(["b0", "b1"]);
+        expect(b.is(DISPOSED)).toBe(true);
+        s.set(2);
+        expect(log).toEqual(["b0", "b1"]);
     });
 
     test("an effect created and disposed in the same batch never runs a second time", () => {

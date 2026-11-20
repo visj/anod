@@ -2950,9 +2950,10 @@ function root(fn) {
 	 * writes at once, as a transaction: the write is made in its drain,
 	 * as in a run, so the receiver is guarded for the write alone, and a
 	 * save's fn runs before anything flushes. A signal ignores asyncFn.
-	 * Outside its activation, as from an event handler, the context has
-	 * no run to guard: it writes as set() does, and the node runs again
-	 * if it reads what it wrote.
+	 * Idle outside its activation, as from an event handler, the context
+	 * has no run to guard: it writes as set() does, and the node runs
+	 * again if it reads what it wrote. A cleanup is guarded: the node is
+	 * about to run again, or to be disposed.
 	 * @throws
 	 * @template T
 	 * @this {Receiver}
@@ -2962,12 +2963,12 @@ function root(fn) {
 	 * @returns {void}
 	 */
 	function contextSet(sender, value, asyncFn) {
-		if (!isActive(this)) {
-			sender.set(value, asyncFn);
-		} else if (IDLE) {
+		if (!IDLE) {
+			scheduleGuarded(this, sender, value, asyncFn);
+		} else if (isActive(this)) {
 			transact(scheduleGuarded, this, sender, value, asyncFn);
 		} else {
-			scheduleGuarded(this, sender, value, asyncFn);
+			sender.set(value, asyncFn);
 		}
 	}
 
@@ -6870,6 +6871,10 @@ function endRun(node, error) {
 	let shielded = SHIELDS.indexOf(node) !== -1;
 	if (shielded) {
 		countOff(node);
+	}
+	/** Its handlers declined the run's error: not asked about it again. */
+	if (node._type & TYPE_OWNER) {
+		node._recover = null;
 	}
 	try {
 		teardown(node);
