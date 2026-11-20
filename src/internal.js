@@ -1010,8 +1010,9 @@ function runLoad(node) {
 	try {
 		result = node._loader(node, prev);
 	} catch (err) {
+		/** A callback it suspended on before the throw never settles it. */
 		if (node._flag & FLAG_CALLBACK) {
-			node._flag &= ~FLAG_CALLBACK;
+			node._flag &= ~(FLAG_CALLBACK | FLAG_SUSPEND);
 			unhold(node);
 		}
 		/** A plain write made during the loader superseded the load. */
@@ -1056,7 +1057,12 @@ function runLoad(node) {
 		}
 		return;
 	}
-	if (startAsync(node, result, time)) {
+	/** A thenable that answers inside then() settles it there, in a
+	 *  drain too, as a sync value would (settleOrQueue). */
+	node._flag |= FLAG_CALLBACK;
+	let async = startAsync(node, result, time);
+	node._flag &= ~FLAG_CALLBACK;
+	if (async) {
 		/** A thenable that answered synchronously has settled it. */
 		if (node._flag & FLAG_LOADING) {
 			startLoading(node, flag);
@@ -1126,7 +1132,9 @@ function runSave(node, fn, prev) {
 		/** Its handlers are attached before startLoading() flushes: a
 		 *  reader that throws there must not lose the save's answer. */
 		if (typeof result.then === "function") {
-			save._flag |= FLAG_LOADING;
+			/** One that answers inside then() settles now, as a sync
+			 *  value would: deliverSave() waits for it under FLAG_CALLBACK. */
+			save._flag |= FLAG_LOADING | FLAG_CALLBACK;
 			result.then(
 				function (val) {
 					deliverSave(save, val, false);
@@ -1135,6 +1143,11 @@ function runSave(node, fn, prev) {
 					deliverSave(save, err, true);
 				}
 			);
+			save._flag &= ~FLAG_CALLBACK;
+			if (!(save._flag & FLAG_LOADING)) {
+				settleSave(node, save, flag);
+				return;
+			}
 			if (current) {
 				startLoading(node, flag);
 			}
@@ -2796,11 +2809,9 @@ function root(fn) {
 			transact(asyncRun, this, value);
 			return true;
 		}
-		if (writeResource(this, value)) {
-			flush();
-			return true;
-		}
-		return false;
+		/** A transaction too: the load's abort listeners write as part of
+		 *  it, after it. */
+		return transact(writeResource, this, value);
 	};
 
 	/**
@@ -6945,15 +6956,16 @@ function batch(fn) {
  * @param {*=} b
  * @param {*=} c
  * @param {*=} d
- * @returns {void}
+ * @returns {*} what fn returned
  */
 function transact(fn, a, b, c, d) {
 	IDLE = false;
 	FENCE = SEED;
 	/** A new time: a node it pulls changes after its readers last ran. */
 	TIME++;
+	let result;
 	try {
-		fn(a, b, c, d);
+		result = fn(a, b, c, d);
 	} catch (err) {
 		IDLE = true;
 		commitThrow(err);
@@ -6962,6 +6974,7 @@ function transact(fn, a, b, c, d) {
 	if (queued()) {
 		flush();
 	}
+	return result;
 }
 
 /**
