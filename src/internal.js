@@ -2813,7 +2813,10 @@ function root(fn) {
 	 * from another dep survives. When the write reached a clean receiver
 	 * through a compute, that compute is left stale with the receiver
 	 * unmarked, and later changes would stop at it. Its deps are brought
-	 * up to date so they reach it again.
+	 * up to date so they reach it again. The receiver has seen what they
+	 * changed to, as the guard says, so it counts as having run now, and
+	 * the time moves on: a later change, in this pass too, comes after
+	 * it. An async activation in flight keeps its _time, which names it.
 	 * @param {Receiver} receiver
 	 * @param {number} flag - the receiver's flags before the write
 	 * @returns {void}
@@ -2821,10 +2824,12 @@ function root(fn) {
 	function unguard(receiver, flag) {
 		receiver._flag &= flag | ~(FLAG_STALE | FLAG_PENDING);
 		if (!(flag & (FLAG_STALE | FLAG_PENDING))) {
+			let refreshed = false;
 			let dep = receiver._dep1;
 			if (dep !== null && dep._flag & (FLAG_STALE | FLAG_PENDING)) {
 				FENCE = SEED;
 				dep._refresh();
+				refreshed = true;
 			}
 			let deps = receiver._deps;
 			if (deps !== null) {
@@ -2834,8 +2839,12 @@ function root(fn) {
 					if (dep._flag & (FLAG_STALE | FLAG_PENDING)) {
 						FENCE = SEED;
 						dep._refresh();
+						refreshed = true;
 					}
 				}
+			}
+			if (refreshed && !(receiver._flag & FLAG_LOADING)) {
+				receiver._time = TIME++;
 			}
 		}
 	}
@@ -6844,8 +6853,6 @@ function flush() {
 		return;
 	}
 	/** @type {number} */
-	let time = 0;
-	/** @type {number} */
 	let cycle = 0;
 	/** @type {*} */
 	let error = null;
@@ -6857,7 +6864,7 @@ function flush() {
 	IDLE = false;
 	try {
 		do {
-			time = ++TIME;
+			++TIME;
 			if (DISPOSER_COUNT > 0) {
 				let count = 0;
 				let i = 0;
@@ -6904,7 +6911,7 @@ function flush() {
 						/** A sender disposed after its write was queued takes no writes. */
 						if (!(node._flag & FLAG_DISPOSED)) {
 							try {
-								UPDATES[i](node, PAYLOADS[i], time);
+								UPDATES[i](node, PAYLOADS[i], TIME);
 							} catch (err) {
 								/** A failing updater only loses its own write. */
 								if (!thrown) {
@@ -6932,9 +6939,9 @@ function flush() {
 					try {
 						if (
 							node._flag & FLAG_STALE ||
-							(node._flag & FLAG_PENDING && needsUpdate(node, time))
+							(node._flag & FLAG_PENDING && needsUpdate(node, TIME))
 						) {
-							node._update(time);
+							node._update(TIME);
 						} else {
 							node._flag &= ~(FLAG_STALE | FLAG_PENDING);
 						}
@@ -6958,7 +6965,7 @@ function flush() {
 				let levels = LEVELS.length;
 				for (let i = 0; i < levels; i++) {
 					let count = LEVELS[i];
-					let err = flushEffects(SCOPES[i], count, time);
+					let err = flushEffects(SCOPES[i], count, TIME);
 					if (err !== null && !thrown) {
 						error = err;
 						thrown = true;
@@ -6968,7 +6975,7 @@ function flush() {
 			}
 			if (RECEIVER_COUNT > 0) {
 				let count = RECEIVER_COUNT;
-				let err = flushEffects(RECEIVERS, count, time);
+				let err = flushEffects(RECEIVERS, count, TIME);
 				if (err !== null && !thrown) {
 					error = err;
 					thrown = true;
