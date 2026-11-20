@@ -1839,11 +1839,7 @@ describe("documented current behaviour (see the questions)", () => {
         expect(log).toEqual(["outer after", "inner cleanup"]);
     });
 
-    /**
-     * Question: c.cleanup() on a disposed node runs at once, but
-     * c.finalize() on one is stored and never runs.
-     */
-    test("a finalizer registered on a disposed effect's kept context never runs", () => {
+    test("a finalizer registered on a disposed effect's kept context throws, and never runs", () => {
         let kept;
         const r = root((r) => {
             r.effect((cx) => {
@@ -1852,7 +1848,7 @@ describe("documented current behaviour (see the questions)", () => {
         });
         r.dispose();
         const log = [];
-        kept.finalize(() => log.push("fin"));
+        expect(() => kept.finalize(() => log.push("fin"))).toThrow("Cannot use a context outside its run");
         expect(log).toEqual([]);
     });
 

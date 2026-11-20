@@ -1372,6 +1372,8 @@ c.spawn(async (c) => {
 
 This is useful when you need the stale continuation to run (for cleanup, logging, or cancellation) rather than being silently dropped.
 
+Check before you use `c` again. After a plain `await`, anod can't tell a stale continuation from the current run when the node has run again since: `c` is the node, so a read links into the new run. When the node has been disposed, the continuation is dead code, and `c` refuses it: `c.cleanup()`, `c.finalize()` and creating a child throw, as do reads, so the body stops there.
+
 ## Limitations
 
 I went back and forth between a global listener and a context object, and settled on the context: a global can't follow a run across an `await`, and the async graph needs exactly that. The cost is that `c` has to be passed along, and reading through the wrong one, such as an outer `c` inside an inner callback, subscribes the wrong node. Naming the parameter `c` in every callback, as the examples here do, shadows the outer one. A lint rule, or a stronger compile-time check, could catch the rest.

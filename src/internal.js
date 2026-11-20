@@ -75,8 +75,9 @@ const FLAG_ASYNC = 1 << 14;
 const FLAG_BOUND = 1 << 15;
 /** Others wait on it: its channel's _waiters resolve when it settles. */
 const FLAG_WAITER = 1 << 16;
-/** _chan holds a Channel (see _channel). */
-const FLAG_CHANNEL = 1 << 17;
+/** Its cleanups, or the abort before them, run now: controller() gives
+ *  the aborted controller. */
+const FLAG_CLEANING = 1 << 17;
 /** Walking an array await (waitArray): settleNotify neither subscribes
  *  nor wakes it, and deliver() calls the re-scan directly. */
 const FLAG_BLOCKED = 1 << 18;
@@ -191,10 +192,12 @@ var CYCLE = "Cycle detected";
 /**
  * Thrown when a node's context reads, waits or suspends outside its
  * activation: kept after its run ended, or before it started (a cleanup).
- * It may still write and create nodes.
+ * It may still write and create nodes. Thrown too by a cleanup or a
+ * finalizer registered on a disposed node, as after a plain await: the
+ * body goes on as dead code, and stops there.
  * @const
  */
-var INACTIVE = "Cannot read or suspend outside the run";
+var INACTIVE = "Cannot use a context outside its run";
 
 /**
  * Thrown when the callback form of suspend() follows another suspend()
@@ -371,14 +374,6 @@ var TEARING = false;
 
 
 /**
- * The nodes whose teardown runs, innermost last, for controller():
- * teardown aborted their controllers before their cleanups and an
- * interrupted run's finalizers, so these see them aborted, and so does
- * a child's cleanup that asks its owner for its controller.
- * @type {Array<Compute | Effect | Root>}
- */
-var CLEANING = [];
-/**
  * How many root fns run at idle, outside any transaction. A c.fatal()
  * in a node they create waits for them to unwind (startRoot): the flush
  * that tears the tree down runs then.
@@ -519,6 +514,7 @@ function Clock() { }
 Clock.prototype._flag = 0;
 Clock.prototype._type = 0;
 Clock.prototype._level = -1;
+Clock.prototype._chan = null;
 /** @type {Owner | null} */
 Clock.prototype._owner = null;
 /**
@@ -1010,8 +1006,8 @@ function writeResource(node, value) {
  * @returns {void}
  */
 function abortLoad(node) {
-	if (node._flag & FLAG_CHANNEL) {
-		let chan = node._chan;
+	let chan = node._chan;
+	if (chan !== null) {
 		if (chan._controller !== null) {
 			chan._controller.abort();
 			chan._controller = null;
@@ -1657,6 +1653,9 @@ function root(fn) {
 	EffectProto._type = TYPE_OWNER | TYPE_RECEIVER;
 	ActionProto._type = TYPE_RECEIVER;
 
+	/** Every node answers _chan: these never have a channel. */
+	SignalProto._chan = RootProto._chan = ActionProto._chan = null;
+
 	RootProto._owner = null;
 	RootProto._level = -1;
 	/** A root has no run to finalize: read by clearRun(). */
@@ -1824,10 +1823,14 @@ function root(fn) {
 	 * @returns {void}
 	 */
 	function cleanup(fn) {
-		/** Too late to be torn down, as after an await without suspend():
-		 *  it runs now, as the teardown it missed would have run it. What
-		 *  it throws goes to the caller. */
-		if (this._flag & FLAG_DISPOSED) {
+		let flag = this._flag;
+		if (flag & FLAG_DISPOSED) {
+			/** After the teardown, as after a plain await, the body is dead
+			 *  code. A cleanup of the teardown itself adds one that runs
+			 *  now, with the rest; what it throws goes to the caller. */
+			if (!(flag & FLAG_CLEANING)) {
+				throw new Error(INACTIVE);
+			}
 			fn();
 			return;
 		}
@@ -1869,6 +1872,9 @@ function root(fn) {
 	 * @param {function(): void} fn
 	 */
 	EffectProto.finalize = function (fn) {
+		if (this._flag & FLAG_DISPOSED) {
+			throw new Error(INACTIVE);
+		}
 		this._finalize = append(this._finalize, fn);
 	};
 
@@ -2388,7 +2394,7 @@ function root(fn) {
 		let flag = node._flag;
 		if (
 			flag & FLAG_SUSPEND
-				? flag & (FLAG_LOADING | FLAG_CALLBACK) || (flag & FLAG_CHANNEL && isWaiting(node._chan))
+				? flag & (FLAG_LOADING | FLAG_CALLBACK) || (node._chan !== null && isWaiting(node._chan))
 				: flag & FLAG_LOADING && STEP !== node
 		) {
 			throw new Error(SUSPEND_TWICE);
@@ -2447,19 +2453,16 @@ function root(fn) {
 	};
 
 	/**
-	 * Returns this node's Channel, allocating it into _chan and setting
-	 * FLAG_CHANNEL on first use. Nodes that never use an async utility
-	 * keep _chan null.
+	 * Returns this node's Channel, allocating it into _chan on first use.
+	 * Nodes that never use an async utility keep _chan null.
 	 * @this {AsyncReceiver}
 	 * @returns {IChannel}
 	 */
 	function _channel() {
-		if (this._flag & FLAG_CHANNEL) {
-			return this._chan;
+		let channel = this._chan;
+		if (channel === null) {
+			channel = this._chan = new Channel();
 		}
-		let channel = new Channel();
-		this._chan = channel;
-		this._flag |= FLAG_CHANNEL;
 		return channel;
 	}
 
@@ -2477,7 +2480,7 @@ function root(fn) {
 	function controller() {
 		/** In its own cleanup, after teardown aborted it, or disposed. The
 		 *  channel of a disposed node is not reallocated. */
-		if (this._flag & FLAG_DISPOSED || CLEANING.indexOf(this) !== -1) {
+		if (this._flag & (FLAG_DISPOSED | FLAG_CLEANING)) {
 			let ctrl = this._chan !== null ? this._chan._controller : null;
 			/** One an abort listener asked for meanwhile is the next run's. */
 			if (ctrl === null || !ctrl.signal.aborted) {
@@ -3059,7 +3062,7 @@ function root(fn) {
 		let stale = false;
 		if (this._flag & FLAG_ASYNC) {
 			let hasDefers =
-				this._flag & FLAG_CHANNEL &&
+				this._chan !== null &&
 				this._chan._defers !== null;
 			if (this._deps !== null || hasDefers) {
 				stale = settleDeps(this);
@@ -3095,7 +3098,7 @@ function root(fn) {
 		this._flag = FLAG_DISPOSED;
 		clearSubs(this);
 		dropDeps(this, flag);
-		if (flag & FLAG_CHANNEL) {
+		if (this._chan !== null) {
 			resetChannel(this);
 			/** Reject any nodes awaiting this task. */
 			let chan = this._chan;
@@ -3134,7 +3137,7 @@ function root(fn) {
 		/** Reset channel state from previous activation. Handles both
 		 *  async nodes and sync nodes using controller/callback suspend.
 		 *  The controller is aborted before the cleanups run. */
-		if (flag & FLAG_CHANNEL) {
+		if (this._chan !== null) {
 			resetChannel(this);
 		}
 
@@ -3287,7 +3290,7 @@ function root(fn) {
 			}
 			/** Sync result: the activation settles here, deferred deps too. */
 			if (
-				this._flag & FLAG_CHANNEL &&
+				this._chan !== null &&
 				this._chan._defers !== null
 			) {
 				settleDeps(this);
@@ -3368,12 +3371,12 @@ function root(fn) {
 		 *  as a compute's is. Done here rather than in _receive, so a
 		 *  pending notice that resolves to no change leaves its waiters
 		 *  and controller alone. */
-		if (flag & (FLAG_SHIELD | FLAG_CHANNEL)) {
-			/** A locked node does not re-run: its flags stay, and the
-			 *  shield replays the change when it releases. */
-			if (flag & FLAG_SHIELD) {
-				return;
-			}
+		/** A locked node does not re-run: its flags stay, and the shield
+		 *  replays the change when it releases. */
+		if (flag & FLAG_SHIELD) {
+			return;
+		}
+		if (this._chan !== null) {
 			resetChannel(this);
 		}
 
@@ -3522,7 +3525,7 @@ function root(fn) {
 			this._flag &= ~FLAG_SETUP;
 			/** Sync result: the activation settles here, deferred deps too. */
 			if (
-				this._flag & FLAG_CHANNEL &&
+				this._chan !== null &&
 				this._chan._defers !== null
 			) {
 				settleDeps(this);
@@ -3585,7 +3588,7 @@ function root(fn) {
 		let stale = false;
 		if (
 			this._deps !== null ||
-			(this._flag & FLAG_CHANNEL && this._chan._defers !== null)
+			(this._chan !== null && this._chan._defers !== null)
 		) {
 			stale = settleDeps(this);
 		}
@@ -3636,7 +3639,7 @@ function root(fn) {
 		dropDeps(this, flag);
 		/** As on a re-run: abort, then the finalizers of a run still in
 		 *  flight, then the children, then the cleanups. */
-		if (flag & FLAG_CHANNEL) {
+		if (this._chan !== null) {
 			resetChannel(this);
 		}
 		let error = clearRun(this);
@@ -4236,10 +4239,12 @@ function clearSubs(sender) {
  */
 function clearCleanup(node) {
 	let cleanup = node._cleanup;
+	let flag = node._flag;
 	node._cleanup = null;
-	CLEANING.push(node);
+	node._flag = flag | FLAG_CLEANING;
 	let error = callAll(cleanup, true);
-	CLEANING.pop();
+	/** Left set if a caller set it: clearRun() and resetChannel(). */
+	node._flag &= flag | ~FLAG_CLEANING;
 	return error;
 }
 
@@ -4280,23 +4285,35 @@ function clearFinalize(node) {
  * @returns {Defect | null}
  */
 function callAll(fns, reverse) {
-	let error = null;
+	/** One callback, the common case: no list to walk. */
 	if (typeof fns === "function") {
-		fns = [fns];
+		return callOne(fns);
 	}
-	let step = reverse ? -1 : 1;
-	let i = reverse ? fns.length - 1 : 0;
-	let end = i + step * fns.length;
-	for (; i !== end; i += step) {
-		try {
-			fns[i]();
-		} catch (err) {
-			if (error === null && err !== FATAL) {
-				error = failure(err);
-			}
+	let error = null;
+	let count = fns.length;
+	for (let i = 0; i < count; i++) {
+		let err = callOne(fns[reverse ? count - 1 - i : i]);
+		if (error === null) {
+			error = err;
 		}
 	}
 	return error;
+}
+
+/**
+ * Calls one cleanup or finalizer, see callAll().
+ * @param {Function} fn
+ * @returns {Defect | null} what it threw, unless it was FATAL
+ */
+function callOne(fn) {
+	try {
+		fn();
+	} catch (err) {
+		if (err !== FATAL) {
+			return failure(err);
+		}
+	}
+	return null;
 }
 
 /**
@@ -4384,11 +4401,12 @@ function clearOwned(owner) {
 function clearRun(owner) {
 	/** The run's controller is aborted: its finalizers see it, as its
 	 *  cleanups do. */
-	CLEANING.push(owner);
+	let flag = owner._flag;
+	owner._flag = flag | FLAG_CLEANING;
 	let finalized = owner._finalize !== null ? clearFinalize(/** @type {Effect} */(owner)) : null;
 	let owned = owner._owned !== null ? clearOwned(owner) : null;
 	let cleaned = owner._cleanup !== null ? clearCleanup(owner) : null;
-	CLEANING.pop();
+	owner._flag &= flag | ~FLAG_CLEANING;
 	let error = finalized || owned || cleaned;
 	if (error !== null && !isKilled(owner)) {
 		error = checkRecover(owner, error);
@@ -5431,7 +5449,7 @@ function endStream(node, time) {
 function isActive(node) {
 	let flag = node._flag;
 	return (flag & (FLAG_RUNNING | FLAG_LOADING)) !== 0 ||
-		((flag & FLAG_CHANNEL) !== 0 && node._chan._stream === node._time);
+		(node._chan !== null && node._chan._stream === node._time);
 }
 
 /**
@@ -5819,7 +5837,7 @@ function settleHeld(node, i, flag, time) {
 	/** _settle under FLAG_CALLBACK only wrote the value. Finish the
 	 *  settle: the deferred deps, then the waiters, quietly, as the
 	 *  readers see the change through the run's _ctime. */
-	if (node._flag & FLAG_CHANNEL) {
+	if (node._chan !== null) {
 		if (node._chan._defers !== null) {
 			settleDeps(node);
 		}
@@ -5941,7 +5959,7 @@ function isThenable(value) {
  */
 function dropStep(node) {
 	unhold(node);
-	if (node._flag & FLAG_CHANNEL) {
+	if (node._chan !== null) {
 		clearChannel(node._chan, node);
 	}
 	node._flag &= ~(FLAG_SUSPEND | FLAG_RELAY | FLAG_BLOCKED);
@@ -6009,7 +6027,7 @@ function settleDeps(node) {
 
 	/** Grab defers before clearing. */
 	let defers = null;
-	if (node._flag & FLAG_CHANNEL) {
+	if (node._chan !== null) {
 		defers = node._chan._defers;
 		node._chan._defers = null;
 	}
@@ -6090,9 +6108,10 @@ function resetChannel(node) {
 	/** Kept, aborted, for the cleanups that run next: controller()
 	 *  replaces it in the next run. An abort listener sees it too. */
 	if (chan._controller !== null) {
-		CLEANING.push(node);
+		let flag = node._flag;
+		node._flag = flag | FLAG_CLEANING;
 		chan._controller.abort();
-		CLEANING.pop();
+		node._flag &= flag | ~FLAG_CLEANING;
 	}
 	chan._defers = null;
 	chan._stream = -1;
@@ -6139,11 +6158,8 @@ function send(awaiter, task, resolve, reject) {
  * @returns {boolean}
  */
 function awaits(task, node) {
-	if (!(task._flag & FLAG_CHANNEL)) {
-		return false;
-	}
 	let chan = task._chan;
-	if (chan._res1 === null && chan._responds === null) {
+	if (chan === null || (chan._res1 === null && chan._responds === null)) {
 		return false;
 	}
 	let found = false;
@@ -6157,7 +6173,7 @@ function awaits(task, node) {
 			found = true;
 			break;
 		}
-		if (next._flag & FLAG_VISIT || !(next._flag & FLAG_CHANNEL)) {
+		if (next._flag & FLAG_VISIT || next._chan === null) {
 			continue;
 		}
 		next._flag |= FLAG_VISIT;
@@ -6400,7 +6416,7 @@ function sweep(node) {
 	} else {
 		clearLinked(node);
 	}
-	if (flag & FLAG_CHANNEL) {
+	if (node._chan !== null) {
 		node._chan._defers = null;
 	}
 }
@@ -7306,7 +7322,7 @@ export {
 	FLAG_ASYNC,
 	FLAG_BOUND,
 	FLAG_WAITER,
-	FLAG_CHANNEL,
+	FLAG_CLEANING,
 	FLAG_BLOCKED,
 	FLAG_SHIELD,
 	FLAG_SUSPEND,

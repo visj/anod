@@ -1764,20 +1764,24 @@ describe("questions, documented as current behaviour", () => {
    * run registers after its node was disposed (here after a plain await)
    * is never called.
    */
-  test("a finalizer registered after the node was disposed never runs (a cleanup runs at once)", async () => {
+  test("a finalizer registered after the node was disposed throws, and never runs, as a cleanup does", async () => {
     const log = [];
     let resolve;
     const r = root((c) => {
       c.spawn(async (c) => {
         await new Promise((res) => (resolve = res));
-        c.finalize(() => log.push("fin"));
+        try {
+          c.finalize(() => log.push("fin"));
+        } catch (e) {
+          log.push("threw");
+        }
         c.cleanup(() => log.push("clean"));
       });
     });
     r.dispose();
     resolve();
     await settle();
-    expect(log).toEqual(["clean"]);
+    expect(log).toEqual(["threw"]);
   });
 
   /**

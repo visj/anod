@@ -1045,42 +1045,49 @@ describe("async work inside a held subtree", () => {
         expect(t.is(DISPOSED)).toBe(true);
     });
 
-    test("a plain-await continuation after disposal: a late cleanup runs at once, children can't be made", async () => {
+    test("a plain-await continuation after disposal: a late cleanup or child throws", async () => {
         const d = deferred();
         const log = [];
-        let err = null;
+        const errs = [];
         const r = root((c) => {
             c.spawn(async (c) => {
                 await d.promise;
-                c.cleanup(() => log.push("late-cleanup"));
+                try {
+                    c.cleanup(() => log.push("late-cleanup"));
+                } catch (e) {
+                    errs.push("cleanup");
+                }
                 try {
                     c.effect(() => log.push("zombie"));
                 } catch (e) {
-                    err = e;
+                    errs.push("effect");
                 }
             });
         });
         r.dispose();
         d.resolve();
         await settle();
-        expect(log).toEqual(["late-cleanup"]);
-        expect(err).not.toBe(null);
+        expect(log).toEqual([]);
+        expect(errs).toEqual(["cleanup", "effect"]);
     });
 
-    /** UNSURE: a finalizer registered after the run was disposed (plain await) never runs, while a late cleanup runs at once. Why unsure: README only says cleanup "runs ... finally when it disposes"; finalize "at the end of the current activation". The late-cleanup rule (cleanup() on a disposed node runs fn at once, "as the teardown it missed would have run it") has no counterpart in EffectProto.finalize, which appends to a disposed node's _finalize. Asserts what I think is right (it runs). */
-    test("a plain-await continuation after disposal: a late finalizer runs, as a late cleanup does", async () => {
+    test("a plain-await continuation after disposal: a late finalizer throws, and never runs", async () => {
         const d = deferred();
         const log = [];
         const r = root((c) => {
             c.spawn(async (c) => {
                 await d.promise;
-                c.finalize(() => log.push("late-finalize"));
+                try {
+                    c.finalize(() => log.push("late-finalize"));
+                } catch (e) {
+                    log.push("threw");
+                }
             });
         });
         r.dispose();
         d.resolve();
         await settle();
-        expect(log).toEqual(["late-finalize"]);
+        expect(log).toEqual(["threw"]);
     });
 });
 

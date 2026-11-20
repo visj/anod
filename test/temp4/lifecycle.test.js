@@ -535,7 +535,7 @@ describe("dispose() vs dispose(true), round 4", () => {
     expect(log).toEqual(["clean:s", "root"]);
   });
 
-  test("a spawn's continuation after dispose(true) of its owner: c.cleanup() runs at once, c.effect() throws", async () => {
+  test("a spawn's continuation after dispose(true) of its owner: c.cleanup() and c.effect() throw", async () => {
     const d = deferred();
     const log = [];
     let r;
@@ -544,17 +544,21 @@ describe("dispose() vs dispose(true), round 4", () => {
         c.shield();
         await c.suspend(d.promise);
         r.dispose(true);
-        c.cleanup(() => log.push("late"));
+        try {
+          c.cleanup(() => log.push("late"));
+        } catch (e) {
+          log.push("cleanup threw");
+        }
         try {
           c.effect(() => log.push("never"));
         } catch (e) {
-          log.push("threw");
+          log.push("effect threw");
         }
       });
     });
     d.resolve();
     await settle();
-    expect(log).toEqual(["late", "threw"]);
+    expect(log).toEqual(["cleanup threw", "effect threw"]);
   });
 });
 

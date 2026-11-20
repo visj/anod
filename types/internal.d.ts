@@ -41,7 +41,7 @@ export declare const FLAG_EQUAL: number;
 export declare const FLAG_ASYNC: number;
 export declare const FLAG_BOUND: number;
 export declare const FLAG_WAITER: number;
-export declare const FLAG_CHANNEL: number;
+export declare const FLAG_CLEANING: number;
 export declare const FLAG_BLOCKED: number;
 export declare const FLAG_SHIELD: number;
 export declare const FLAG_SUSPEND: number;

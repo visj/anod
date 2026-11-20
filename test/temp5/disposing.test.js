@@ -10,7 +10,6 @@ import {
     FLAG_BOUND,
     FLAG_TRACKING,
     FLAG_SETUP,
-    FLAG_CHANNEL,
     FLAG_STALE,
     FLAG_PENDING,
     DEFER,
@@ -70,7 +69,7 @@ function violations(nodes) {
                 if (f & FLAG_DISPOSING && f & FLAG_PENDING || (f & FLAG_DISPOSING && f & FLAG_STALE && n._sub1 === void 0)) {
                     out.push(`${name(n)}: swept but stale`);
                 }
-                if (f & FLAG_DISPOSING && f & FLAG_CHANNEL && n._chan._defers !== null) {
+                if (f & FLAG_DISPOSING && n._chan && n._chan._defers !== null) {
                     out.push(`${name(n)}: swept but has deferred deps`);
                 }
             } else {
