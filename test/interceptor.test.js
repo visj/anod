@@ -166,6 +166,67 @@ describe("contextual set (interceptor pattern)", () => {
     });
 });
 
+describe("a context outside its run", () => {
+    test("a write from an event handler is not guarded: the node runs again", () => {
+        const count = signal(0);
+        const seen = [];
+        let onclick;
+        const r = root((c) => {
+            c.effect((c) => {
+                seen.push(c.val(count));
+                onclick = () => c.set(count, (n) => n + 1);
+            });
+        });
+        onclick();
+        onclick();
+        expect(count.get()).toBe(2);
+        expect(seen).toEqual([0, 1, 2]);
+        r.dispose();
+    });
+
+    test("a read through it throws, and leaves the node's deps alone", () => {
+        const a = signal(0);
+        const b = signal(0);
+        const seen = [];
+        let kept;
+        const r = root((c) => {
+            c.effect((c) => {
+                c.val(a);
+                kept = c;
+            });
+            c.effect((c) => {
+                /** A helper that closes over the other context. */
+                expect(() => kept.val(b)).toThrow();
+                seen.push(c.val(b));
+            });
+        });
+        b.set(1);
+        b.set(2);
+        expect(seen).toEqual([0, 1, 2]);
+        r.dispose();
+    });
+
+    test("a read in a cleanup throws: the cleanup runs outside the run", () => {
+        const s = signal(0);
+        const errors = [];
+        const r = root((c) => {
+            c.effect((c) => {
+                c.val(s);
+                c.cleanup(() => {
+                    try {
+                        c.val(s);
+                    } catch (err) {
+                        errors.push(err.message);
+                    }
+                });
+            });
+        });
+        s.set(1);
+        expect(errors.length).toBe(1);
+        r.dispose();
+    });
+});
+
 describe("optimistic update interceptor (async)", () => {
     test("server agrees — value persists", async () => {
         await new Promise((done) => {

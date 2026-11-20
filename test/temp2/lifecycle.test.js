@@ -41,9 +41,8 @@ function sanity() {
   expect(log).toEqual([2, 4, 6]);
 }
 
-/** The reused internal bits: FLAG_EQUAL/FLAG_HALT and FLAG_REFUSE/FLAG_RUNNING. */
-const BIT_HALT = 1 << 12;
-const BIT_RUNNING = 1 << 28;
+/** The internal running bit, FLAG_RUNNING. */
+const BIT_RUNNING = 1 << 6;
 
 describe("options stay fixed (is())", () => {
   /**

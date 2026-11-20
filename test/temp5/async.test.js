@@ -526,7 +526,8 @@ describe("kept contexts", () => {
 			});
 		});
 		await settle();
-		ctx.val(s);
+		/** A context outside its activation cannot read. */
+		expect(() => ctx.val(s)).toThrow("Cannot read or suspend outside the run");
 		expect(() => s2.set(2)).not.toThrow();
 		r.dispose();
 	});

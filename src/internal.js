@@ -13,7 +13,7 @@ import {
 	AsyncDisposer
 } from "./types.js";
 
-/* Sender flags (bits 0-6) — readable on any Sender (Signal or Compute).
+/* Sender flags (bits 0-5) — readable on any Sender (Signal or Compute).
  * The write paths also read FLAG_LOADING and FLAG_ASYNC on a signal,
  * since a resource is a signal. */
 /** A dep changed: the node must run again. */
@@ -32,11 +32,13 @@ const FLAG_ERROR = 1 << 4;
  *  the creation option equal = false, so every write notifies; on a
  *  compute, c.equal(false) sets it for one run. */
 const FLAG_MUTABLE = 1 << 5;
-/* Bit 6 is free. */
+/** On a receiver: its fn runs now. A sender read while it runs is read
+ *  by its own run, through others: a cycle. See isActive(). */
+const FLAG_RUNNING = 1 << 6;
 
 /* Bits 7 and up. Most belong to receivers (Compute, Effect, Action).
  * A resource carries the async bits it shares with a task (LOADING,
- * ASYNC, WAITER, CHANNEL, SUSPEND, CALLBACK), REJECTED and RUNNING, the owners
+ * ASYNC, WAITER, CHANNEL, SUSPEND, CALLBACK), REJECTED and LOADER, the owners
  * (Root, Effect) carry PURGE, HELD, SHIELD and DISPOSING, and FLAG_VISIT
  * goes on any node. A bit that only one kind of node carries is shared
  * with one only another kind carries. */
@@ -106,9 +108,9 @@ const FLAG_CALLBACK = 1 << 27;
  *  when the activation settles, so readers never see the error flag next
  *  to the previous value. */
 const FLAG_REFUSE = 1 << 28;
-/** On an effect, which has no c.refuse(): its fn runs now, for shield().
- *  On a resource: its loader runs now, for a callback suspend. */
-const FLAG_RUNNING = FLAG_REFUSE;
+/** On a resource, which has no c.refuse(): its loader runs now, for a
+ *  callback suspend. */
+const FLAG_LOADER = FLAG_REFUSE;
 /* What a node is, fixed by its class: `_type` on the prototype. */
 /** Keeps an _owned list: a Root or an Effect, not the global `c` or an
  *  Action. See isOwner(). */
@@ -185,6 +187,14 @@ var ILLEGAL_READ = "Cannot read a disposed node or yourself";
  * @const
  */
 var CYCLE = "Cycle detected";
+
+/**
+ * Thrown when a node's context reads, waits or suspends outside its
+ * activation: kept after its run ended, or before it started (a cleanup).
+ * It may still write and create nodes.
+ * @const
+ */
+var INACTIVE = "Cannot read or suspend outside the run";
 
 /**
  * Thrown when the callback form of suspend() follows another suspend()
@@ -731,6 +741,8 @@ function Channel() {
 	this._controller = null;
 	/** @type {Array<Sender | *> | null} Paired [sender, value at defer() time] entries. */
 	this._defers = null;
+	/** @type {number} The activation whose returned async iterable is still open, or -1. */
+	this._stream = -1;
 }
 
 /**
@@ -798,11 +810,17 @@ function dispose(force) {
 function val(sender) {
 	let flag = this._flag;
 	let state = sender._flag;
-	if (state & FLAG_DISPOSED || sender === /** @type {Sender} */(this)) {
-		throw new Error(ILLEGAL_READ);
+	/** A sender that runs is read by its own run, through others. */
+	if (state & (FLAG_DISPOSED | FLAG_RUNNING) || sender === /** @type {Sender} */(this)) {
+		throw new Error(state & FLAG_DISPOSED || sender === /** @type {Sender} */(this) ? ILLEGAL_READ : CYCLE);
 	}
-	if ((flag & (FLAG_LOADING | FLAG_TRACKING)) !== FLAG_TRACKING) {
-		if (flag & FLAG_LOADING) {
+	if ((flag & (FLAG_RUNNING | FLAG_LOADING | FLAG_TRACKING)) !== (FLAG_RUNNING | FLAG_TRACKING)) {
+		if (!(flag & FLAG_RUNNING)) {
+			/** After the run: in an async continuation or a stream, as an
+			 *  await reads. Outside the activation, there is none. */
+			if (!isActive(this)) {
+				throw new Error(INACTIVE);
+			}
 			return this._readAsync(sender, false);
 		}
 		/** Stable after setup: nothing to track, and a stable run never
@@ -1052,11 +1070,11 @@ function runLoad(node) {
 	let flag = beginWrite(node, prev);
 	let time = node._time;
 	let result;
-	node._flag |= FLAG_RUNNING;
+	node._flag |= FLAG_LOADER;
 	try {
 		result = node._loader(node, prev);
 	} catch (err) {
-		node._flag &= ~FLAG_RUNNING;
+		node._flag &= ~FLAG_LOADER;
 		/** A callback it suspended on before the throw never settles it. */
 		if (node._flag & FLAG_CALLBACK) {
 			node._flag &= ~(FLAG_CALLBACK | FLAG_SUSPEND);
@@ -1068,7 +1086,7 @@ function runLoad(node) {
 		}
 		return;
 	}
-	node._flag &= ~FLAG_RUNNING;
+	node._flag &= ~FLAG_LOADER;
 	if (node._flag & FLAG_SUSPEND) {
 		/** Callbacks and a promise give the load two ends: it fails, as a
 		 *  throw in the loader does. The callback no longer counts, and the
@@ -1954,6 +1972,9 @@ function root(fn) {
 		if ((this._flag & (FLAG_DISPOSED | FLAG_SHIELD)) === FLAG_DISPOSED) {
 			return REGRET;
 		}
+		if (!isActive(this)) {
+			throw new Error(INACTIVE);
+		}
 		if (onResolve !== void 0) {
 			suspendTo(this, promiseOrTask, onResolve, onReject === void 0 ? null : onReject);
 			return;
@@ -2304,7 +2325,9 @@ function root(fn) {
 	 * re-runs when any of them changes, whether the await resolved
 	 * or failed. A member that waits on it closed a cycle, which the
 	 * single-task form does not subscribe to either: the two would
-	 * re-run each other for good.
+	 * re-run each other for good. So did a member left pending: its
+	 * check walked into the node's run. A scan stops at the first
+	 * failing member, so no other member it read is still pending.
 	 * @param {AsyncReceiver} node
 	 * @param {Array<Compute>} tasks
 	 * @param {boolean} sync - inside node's sync run: track like val()
@@ -2313,10 +2336,11 @@ function root(fn) {
 		let count = tasks.length;
 		for (let i = 0; i < count; i++) {
 			let task = tasks[i];
+			let flag = task._flag;
 			if (
-				!(task._flag & FLAG_DISPOSED) &&
+				!(flag & (FLAG_DISPOSED | FLAG_STALE | FLAG_PENDING)) &&
 				task !== node &&
-				!(task._flag & FLAG_LOADING && awaits(task, node))
+				!(flag & FLAG_LOADING && awaits(task, node))
 			) {
 				if (sync) {
 					track(node, task);
@@ -2485,7 +2509,8 @@ function root(fn) {
 		if (
 			!(this._flag & FLAG_ASYNC) ||
 			sender._flag & FLAG_DISPOSED ||
-			sender === /** @type {Sender} */(this)
+			sender === /** @type {Sender} */(this) ||
+			!isActive(this)
 		) {
 			return this.val(sender);
 		}
@@ -2558,8 +2583,10 @@ function root(fn) {
 		if ((sender._flag & FLAG_DISPOSED) || sender === /** @type {Sender} */(this)) {
 			throw new Error(ILLEGAL_READ);
 		}
-		let flag = this._flag;
-		if (flag & FLAG_LOADING) {
+		if (!(this._flag & FLAG_RUNNING)) {
+			if (!isActive(this)) {
+				throw new Error(INACTIVE);
+			}
 			this._readAsync(sender, true);
 		} else {
 			if (sender._flag & (FLAG_STALE | FLAG_PENDING)) {
@@ -2607,7 +2634,7 @@ function root(fn) {
 		if (typeof promiseOrFn === "function") {
 			/** Only the loader itself, before it returns: after an await
 			 *  or a yield, the load already ends with what it returned. */
-			if (!(this._flag & FLAG_RUNNING)) {
+			if (!(this._flag & FLAG_LOADER)) {
 				throw new Error(SUSPEND_ASYNC);
 			}
 			suspendWith(this, promiseOrFn);
@@ -2923,6 +2950,9 @@ function root(fn) {
 	 * writes at once, as a transaction: the write is made in its drain,
 	 * as in a run, so the receiver is guarded for the write alone, and a
 	 * save's fn runs before anything flushes. A signal ignores asyncFn.
+	 * Outside its activation, as from an event handler, the context has
+	 * no run to guard: it writes as set() does, and the node runs again
+	 * if it reads what it wrote.
 	 * @throws
 	 * @template T
 	 * @this {Receiver}
@@ -2932,7 +2962,9 @@ function root(fn) {
 	 * @returns {void}
 	 */
 	function contextSet(sender, value, asyncFn) {
-		if (IDLE) {
+		if (!isActive(this)) {
+			sender.set(value, asyncFn);
+		} else if (IDLE) {
 			transact(scheduleGuarded, this, sender, value, asyncFn);
 		} else {
 			scheduleGuarded(this, sender, value, asyncFn);
@@ -3082,18 +3114,19 @@ function root(fn) {
 		let flag = this._flag;
 		this._time = time;
 		this._flag =
-			flag &
-			~(
-				FLAG_STALE |
-				FLAG_LOADING |
-				FLAG_ERROR |
-				FLAG_EQUAL |
-				FLAG_MUTABLE |
-				FLAG_SUSPEND |
-				FLAG_CALLBACK |
-				FLAG_REFUSE |
-				FLAG_REJECTED
-			);
+			(flag &
+				~(
+					FLAG_STALE |
+					FLAG_LOADING |
+					FLAG_ERROR |
+					FLAG_EQUAL |
+					FLAG_MUTABLE |
+					FLAG_SUSPEND |
+					FLAG_CALLBACK |
+					FLAG_REFUSE |
+					FLAG_REJECTED
+				)) |
+			FLAG_RUNNING;
 
 		/** Reset channel state from previous activation. Handles both
 		 *  async nodes and sync nodes using controller/callback suspend.
@@ -3108,7 +3141,7 @@ function root(fn) {
 		/** A new node has no cleanups, so its first run skips them too. A
 		 *  cleanup that throws fails the run before the fn is called, and
 		 *  the deps are kept, so the next change runs it again. */
-		if (this._cleanup !== null && (value = clearCleanup(this)) !== null) {
+		if (this._cleanup !== null && (value = cleanupRun(this)) !== null) {
 			this._flag |= FLAG_ERROR;
 		} else if (!(flag & (FLAG_TRACKING | FLAG_SETUP))) {
 			try {
@@ -3204,7 +3237,7 @@ function root(fn) {
 		}
 
 		/** flag keeps the state before the run, for the async branch. */
-		let state = (this._flag &= ~(FLAG_STALE | FLAG_PENDING | FLAG_SETUP));
+		let state = (this._flag &= ~(FLAG_STALE | FLAG_PENDING | FLAG_SETUP | FLAG_RUNNING));
 
 		/** Async, a callback suspend made in the fn, or swept in it. A
 		 *  disposal waits for the run to end (dispose). The masks fold to
@@ -3635,6 +3668,7 @@ function root(fn) {
 		let flag = this._flag;
 		let args = this._args;
 		this._time = time;
+		this._flag = flag | FLAG_RUNNING;
 
 		if (!(flag & (FLAG_TRACKING | FLAG_SETUP))) {
 			try {
@@ -3651,7 +3685,7 @@ function root(fn) {
 					this._fn(this, args);
 				}
 			} finally {
-				this._flag &= ~(FLAG_STALE | FLAG_PENDING);
+				this._flag &= ~(FLAG_STALE | FLAG_PENDING | FLAG_RUNNING);
 			}
 		} else {
 			/** Setup or dynamic, so unbound: bump STAMP for dep tracking */
@@ -3711,7 +3745,7 @@ function root(fn) {
 					VCOUNT = saveStart;
 				}
 				STAMP = current;
-				this._flag &= ~(FLAG_SETUP | FLAG_STALE | FLAG_PENDING);
+				this._flag &= ~(FLAG_SETUP | FLAG_STALE | FLAG_PENDING | FLAG_RUNNING);
 			}
 		}
 	};
@@ -4192,6 +4226,19 @@ function clearCleanup(node) {
 	CLEANING.push(node);
 	let error = callAll(cleanup, true);
 	CLEANING.pop();
+	return error;
+}
+
+/**
+ * Runs a compute's cleanups before its run, which it marks running
+ * already: a cleanup is outside the run, as an effect's is.
+ * @param {Compute} node
+ * @returns {Defect | null} the first error, see callAll()
+ */
+function cleanupRun(node) {
+	node._flag &= ~FLAG_RUNNING;
+	let error = clearCleanup(node);
+	node._flag |= FLAG_RUNNING;
 	return error;
 }
 
@@ -4782,6 +4829,8 @@ function needsUpdate(node, time) {
 			} else {
 				checkRun(/** @type {Receiver} */(dep), time);
 			}
+		} else if (flag & FLAG_RUNNING) {
+			throw new Error(CYCLE);
 		}
 		if (dep._ctime > lastRun) {
 			return true;
@@ -4803,6 +4852,8 @@ function needsUpdate(node, time) {
 				} else {
 					checkRun(/** @type {Receiver} */(dep), time);
 				}
+			} else if (flag & FLAG_RUNNING) {
+				throw new Error(CYCLE);
 			}
 			if (dep._ctime > lastRun) {
 				return true;
@@ -4832,7 +4883,9 @@ function checkSingle(node, time) {
 			checkSingle(/** @type {Receiver} */(dep), time);
 		} else {
 			checkRun(/** @type {Receiver} */(dep), time);
-		}
+		}} else if (flag & FLAG_RUNNING) {
+		/** A dep that runs is checked by its own run, through others. */
+		throw new Error(CYCLE);
 	}
 	if (dep._ctime > node._time) {
 		node._update(time);
@@ -4902,6 +4955,8 @@ function checkRun(node, time) {
 						}
 						node = dep;
 						continue outer;
+					} else if (flag & FLAG_RUNNING) {
+						throw new Error(CYCLE);
 					}
 					if (dep._ctime > lastRun) {
 						node._update(time);
@@ -4943,6 +4998,8 @@ function checkRun(node, time) {
 						node = dep;
 						resumeFrom = -2;
 						continue outer;
+					} else if (flag & FLAG_RUNNING) {
+						throw new Error(CYCLE);
 					}
 					if (dep._ctime > lastRun) {
 						node._update(time);
@@ -5063,6 +5120,8 @@ function startAsync(node, value, time) {
 		}
 		if (typeof value[Symbol.asyncIterator] === "function") {
 			node._flag |= FLAG_LOADING;
+			/** Its body goes on after the first yield ends loading. */
+			node._channel()._stream = time;
 			resolveIterator(node, value[Symbol.asyncIterator](), time);
 			return true;
 		}
@@ -5297,6 +5356,7 @@ function resolveIterator(node, iterator, time) {
 	/** @param {IteratorResult<T>} result */
 	let onNext = (result) => {
 		if (!isCurrent(node, time)) {
+			endStream(node, time);
 			if (typeof iterator.return === "function") {
 				iterator.return();
 			}
@@ -5307,6 +5367,7 @@ function resolveIterator(node, iterator, time) {
 		 *  nothing, the last yield already settled the node; if it never
 		 *  yielded, it settles to its current value (the seed or previous). */
 		if (result.done) {
+			endStream(node, time);
 			if (result.value !== void 0) {
 				settleOrQueue(node, result.value, time, false);
 			} else if (node._flag & FLAG_LOADING) {
@@ -5325,10 +5386,38 @@ function resolveIterator(node, iterator, time) {
 
 	/** @param {*} err */
 	let onError = (err) => {
+		endStream(node, time);
 		settleOrQueue(node, err, time, true);
 	};
 
 	iterator.next().then(onNext, onError);
+}
+
+/**
+ * The stream of the activation started at `time` has ended: its body
+ * no longer runs (see isActive).
+ * @param {AsyncDisposer} node
+ * @param {number} time
+ * @returns {void}
+ */
+function endStream(node, time) {
+	let chan = node._chan;
+	if (chan !== null && chan._stream === time) {
+		chan._stream = -1;
+	}
+}
+
+/**
+ * Whether `node`'s body runs: its fn now, an async continuation while it
+ * is loading, or the async iterable its fn returned, which goes on after
+ * the first yield. Its context may read and suspend only then.
+ * @param {Receiver} node
+ * @returns {boolean}
+ */
+function isActive(node) {
+	let flag = node._flag;
+	return (flag & (FLAG_RUNNING | FLAG_LOADING)) !== 0 ||
+		((flag & FLAG_CHANNEL) !== 0 && node._chan._stream === node._time);
 }
 
 /**
@@ -5992,6 +6081,7 @@ function resetChannel(node) {
 		CLEANING.pop();
 	}
 	chan._defers = null;
+	chan._stream = -1;
 	clearChannel(chan, node);
 	node._flag &= ~(FLAG_BLOCKED | FLAG_RELAY);
 }
