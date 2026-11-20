@@ -1174,16 +1174,17 @@ describe("randomized: every activation ends exactly once", () => {
 });
 
 describe("the guard's microtask window", () => {
-	/** UNSURE: a re-run that happens in a microtask queued between the guard's check and the await's continuation lets the stale continuation run ("continued run 0 ... current s=1"); both Bun and Node. README: "c.suspend() guards the await boundary: if the node has been re-run or disposed since the suspend was issued, the continuation silently stops." Why unsure: suspend() returns Promise.resolve(p).then(guard), and `await` resumes one job after the guard's handler returns, so any job queued in the same wave (another promise's handler that writes a signal, e.g. a second fetch finishing in the same tick) runs in between. With a check-then-resolve design some window is inherent to promises; it can be narrowed (guardAwait adds a second job for task awaits) but not closed, so this may be a README overclaim rather than a fixable bug. The callback forms have no window. Asserts the README guarantee. */
-	test("a re-run in the microtask between a promise guard's check and its continuation drops the continuation", async () => {
+	test("a re-run in the microtask between a promise guard's check and its continuation waits for the continuation's step", async () => {
 		const s = signal(0);
 		const ds = [deferred(), deferred()];
 		const log = [];
 		const r = root((r) => {
 			r.spawn(async (cx) => {
 				const n = cx.val(s);
+				log.push("start " + n);
+				cx.cleanup(() => log.push("clean " + n));
 				await cx.suspend(ds[n].promise);
-				log.push("run " + n + " at s=" + s.get());
+				log.push("run " + n + " at s=" + cx.val(s));
 			});
 		});
 		ds[0].resolve("a");
@@ -1191,26 +1192,121 @@ describe("the guard's microtask window", () => {
 		await settle();
 		ds[1].resolve("b");
 		await settle();
-		/** Observed: ["run 0 at s=1", "run 1 at s=1"]. */
-		expect(log).toEqual(["run 1 at s=1"]);
+		expect(log).toEqual(["start 0", "run 0 at s=1", "clean 0", "start 1", "run 1 at s=1"]);
 		r.dispose();
 	});
 
-	/** UNSURE: disposal variant of the previous test: a spawn disposed in the microtask between the guard's check and its continuation still continues. README: "a node that has been disposed never resumes, whatever it waits on." Why unsure: as above, inherent to a promise-based guard. */
-	test("a disposal in the microtask between a promise guard's check and its continuation drops the continuation", async () => {
+	test("a disposal in the microtask between a promise guard's check and its continuation waits for the continuation's step", async () => {
 		const g = deferred();
 		const log = [];
+		let sp;
 		const r = root((r) => {
-			r.spawn(async (cx) => {
+			sp = r.spawn(async (cx) => {
+				cx.cleanup(() => log.push("clean"));
 				const v = await cx.suspend(g.promise);
 				log.push("continued " + v);
+				await cx.suspend(tick());
+				log.push("never");
 			});
 		});
 		g.resolve("a");
 		Promise.resolve().then(() => r.dispose());
 		await settle();
-		/** Observed: ["continued a"]. */
-		expect(log).toEqual([]);
+		expect(log).toEqual(["continued a", "clean"]);
+		expect(sp.is(DISPOSED)).toBe(true);
+	});
+
+	test("a re-run in the microtask between a task await's guard and its continuation waits for the continuation's step", async () => {
+		for (let delay = 0; delay < 7; delay++) {
+			const s = signal(0);
+			const g = deferred();
+			const log = [];
+			const r = root((r) => {
+				const t = r.task(async (cx) => await cx.suspend(g.promise));
+				r.spawn(async (cx) => {
+					const n = cx.val(s);
+					log.push("start " + n);
+					await cx.suspend(t);
+					log.push("run " + n);
+				});
+			});
+			g.resolve("a");
+			let p = Promise.resolve();
+			for (let i = 0; i < delay; i++) {
+				p = p.then(() => {});
+			}
+			p.then(() => s.set(1));
+			await settle();
+			const ran = log.indexOf("run 0");
+			expect(ran === -1 || ran < log.indexOf("start 1")).toBe(true);
+			expect(log.slice(-1)).toEqual(["run 1"]);
+			r.dispose();
+		}
+	});
+
+	test("a shield made in a held step takes the hold over: the run goes on past its next await", async () => {
+		const s = signal(0);
+		const ds = [deferred(), deferred()];
+		const log = [];
+		const r = root((r) => {
+			r.spawn(async (cx) => {
+				const n = cx.val(s);
+				await cx.suspend(ds[n].promise);
+				cx.shield();
+				await cx.suspend(tick());
+				log.push("finished " + n);
+			});
+		});
+		ds[0].resolve("a");
+		Promise.resolve().then(() => s.set(1));
+		await settle();
+		ds[1].resolve("b");
+		await settle();
+		expect(log).toEqual(["finished 0", "finished 1"]);
+		r.dispose();
+	});
+
+	test("a held step's own write that re-runs it ends the step at its next suspend, a settled one too", async () => {
+		const s = signal(0);
+		const g = deferred();
+		const log = [];
+		const r = root((r) => {
+			const settled = r.task(() => 1);
+			r.spawn(async (cx) => {
+				const n = cx.val(s);
+				log.push("start " + n);
+				if (n === 0) {
+					await cx.suspend(g.promise);
+					s.set(1);
+					log.push("wrote");
+					await cx.suspend(settled);
+					log.push("never");
+				}
+			});
+		});
+		g.resolve();
+		await settle();
+		expect(log).toEqual(["start 0", "wrote", "start 1"]);
+		r.dispose();
+	});
+
+	test("unsupported: a reaction chained after the guard moves the continuation behind the step's release", async () => {
+		const s = signal(0);
+		const ds = [deferred(), deferred()];
+		const log = [];
+		const r = root((r) => {
+			r.spawn(async (cx) => {
+				const n = cx.val(s);
+				log.push("start " + n);
+				await cx.suspend(ds[n].promise).then((x) => x);
+				log.push("run " + n);
+			});
+		});
+		ds[0].resolve("a");
+		Promise.resolve().then(() => s.set(1));
+		await settle();
+		expect(log).toEqual(["start 0", "start 1", "run 0"]);
+		r.dispose();
 	});
 
 	test("control: a callback waiter has no window: whatever the microtask order, only a current run's callback runs", async () => {

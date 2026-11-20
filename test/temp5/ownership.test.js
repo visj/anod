@@ -2040,7 +2040,7 @@ describe("more held-tree combinations", () => {
         watcher.dispose();
     });
 
-    test("an unshielded continuation that disposes its own root at idle is dropped at its next suspend", async () => {
+    test("an unshielded continuation that disposes its own root at idle is dropped at its next suspend, and torn down after its step", async () => {
         const d = deferred();
         const log = [];
         let r;
@@ -2056,7 +2056,7 @@ describe("more held-tree combinations", () => {
         });
         d.resolve();
         await settle();
-        expect(log).toEqual(["clean", "after-dispose"]);
+        expect(log).toEqual(["after-dispose", "clean"]);
     });
 
     test("a spawn born swept that shields too: the tree waits for both", async () => {

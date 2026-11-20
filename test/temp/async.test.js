@@ -1249,13 +1249,14 @@ describe("controls", () => {
 			c.spawn(async (c) => {
 				await c.suspend(tick());
 				show.set(false);
+				/** Held: the step's own disposal waits until the step ends. */
 				log.push(["disposed", c.is(DISPOSED)]);
 				await c.suspend(settled);
 				log.push("resumed");
 			});
 		});
 		await settle();
-		expect(log).toEqual([["disposed", true]]);
+		expect(log).toEqual([["disposed", false]]);
 	});
 
 	test("two tasks resolved in one batch run their common reader once with both values", () => {
@@ -1639,20 +1640,12 @@ describe("re-entry", () => {
 	});
 
 	/**
-	 * KNOWN LIMITATION (FAILS). README "Stale activation safety" (l.1416):
-	 * "Every call to c.suspend() captures the current activation timestamp ...
-	 * stale async results never pollute the current activation". An async
-	 * continuation is not engine code: anod cannot bracket it, so a write made
-	 * after an await flushes at once, and here re-runs the spawn synchronously,
-	 * under the continuation. The continuation then calls c.suspend(), which
-	 * captures the NEW activation's time (it is the same node object, with no
-	 * per-activation token), so the stale continuation resumes and keeps going.
-	 * Its return value is still dropped (settleIf checks the time captured at
-	 * startAsync); only its intermediate awaits are not.
+	 * README "Stale activation safety": "stale async results never pollute
+	 * the current activation". The continuation is held for its step after
+	 * the guard let it through, so its own write's re-run waits until the
+	 * step ends, and its next c.suspend() stops it.
 	 */
-	/* HELD (2026-11-19): needs writes from a node to go through c.set() so
-	 * the engine knows the writer; on hold while signal.set() stays. */
-	test.skip("a stale async continuation that re-ran its own spawn does not resume from its next await", async () => {
+	test("a stale async continuation that re-ran its own spawn does not resume from its next await", async () => {
 		const s = signal(0);
 		const log = [];
 		c.spawn(async (c) => {

@@ -366,6 +366,14 @@ var STEP = null;
 var SHIELDS = [];
 
 /**
+ * The effects held for one step: a guarded await let their continuation
+ * through, and it has not run yet. A hold is a shield that the step's
+ * end releases (holdStep), unless shield() took it over meanwhile.
+ * @const @type {Array<Effect>}
+ */
+var HOLDS = [];
+
+/**
  * True while teardown() disposes a node outside a flush, or delivers
  * the rejections it collected: a disposal nested inside defers to it.
  * @type {boolean}
@@ -1980,6 +1988,11 @@ function root(fn) {
 		if ((this._flag & (FLAG_DISPOSED | FLAG_SHIELD)) === FLAG_DISPOSED) {
 			return REGRET;
 		}
+		/** A held step's own re-run or disposal waits until the step ends,
+		 *  and the step ends here. */
+		if (this._flag & FLAG_SHIELD && HOLDS.length !== 0 && heldChange(this)) {
+			return REGRET;
+		}
 		if (!isActive(this)) {
 			throw new Error(INACTIVE);
 		}
@@ -2013,10 +2026,11 @@ function root(fn) {
 			 *  conservative stack scanning, but unproven). */
 			let node = this;
 			let time = this._time;
-			return Promise.resolve(promiseOrTask).then(
+			let promise = Promise.resolve(promiseOrTask).then(
 				/** @param {*} val */
 				function (val) {
 					if (isLive(node, time)) {
+						holdStep(node, promise);
 						return val;
 					}
 					return REGRET;
@@ -2024,11 +2038,13 @@ function root(fn) {
 				/** @param {*} error */
 				function (error) {
 					if (isLive(node, time)) {
+						holdStep(node, promise);
 						throw error;
 					}
 					return REGRET;
 				}
 			);
+			return promise;
 		}
 		/** Branch: array of tasks → concurrent await. */
 		if (Array.isArray(promiseOrTask)) {
@@ -2120,10 +2136,11 @@ function root(fn) {
 	 */
 	function guardAwait(node, promise) {
 		let time = node._time;
-		return promise.then(
+		let guarded = promise.then(
 			/** @param {T} val */
 			function (val) {
 				if (isLive(node, time)) {
+					holdStep(node, guarded);
 					return val;
 				}
 				return REGRET;
@@ -2131,11 +2148,13 @@ function root(fn) {
 			/** @param {*} error */
 			function (error) {
 				if (isLive(node, time)) {
+					holdStep(node, guarded);
 					throw error;
 				}
 				return REGRET;
 			}
 		);
+		return guarded;
 	}
 
 	/**
@@ -2446,6 +2465,8 @@ function root(fn) {
 			return;
 		}
 		if (flag & FLAG_SHIELD && SHIELDS.indexOf(this) !== -1) {
+			/** Held for a step: the shield takes the hold over. */
+			unlist(HOLDS, this);
 			return;
 		}
 		SHIELDS.push(this);
@@ -6437,6 +6458,90 @@ function deferDispose(node) {
 }
 
 /**
+ * Holds an effect whose guarded await just let its continuation
+ * through, until that continuation's synchronous code has run. The
+ * guard resolves `promise`, and the await's resume is the reaction
+ * registered on it first, so a release registered now runs right after
+ * it. A re-run or disposal that arrives in between, from a job already
+ * queued, waits as it would for a shield, and the continuation runs as
+ * current. A reaction chained after the guard, such as
+ * c.suspend(p).then(f), moves the resume behind the release.
+ * @param {AsyncReceiver} node
+ * @param {Promise} promise
+ * @returns {void}
+ */
+function holdStep(node, promise) {
+	/** A node locked by a shield, its own or one below it, waits anyway. */
+	if (!(node._type & TYPE_OWNER) || node._flag & FLAG_SHIELD) {
+		return;
+	}
+	let effect = /** @type {Effect} */(node);
+	HOLDS.push(effect);
+	SHIELDS.push(effect);
+	lockPath(effect);
+	let release = function () {
+		releaseHold(effect);
+	};
+	promise.then(release, release);
+}
+
+/**
+ * Ends the hold of `node`, unless shield() took it over or its run
+ * ended meanwhile.
+ * @param {Effect} node
+ * @returns {void}
+ */
+function releaseHold(node) {
+	if (unlist(HOLDS, node)) {
+		unshield(node);
+	}
+}
+
+/**
+ * Removes `item` from an unordered list without allocating: the last
+ * item takes its place.
+ * @template T
+ * @param {Array<T>} list
+ * @param {T} item
+ * @returns {boolean} Whether it was in the list.
+ */
+function unlist(list, item) {
+	let i = list.indexOf(item);
+	if (i === -1) {
+		return false;
+	}
+	let last = list.pop();
+	if (i !== list.length) {
+		list[i] = last;
+	}
+	return true;
+}
+
+/**
+ * Whether `node` is held for a step (holdStep) and a re-run or disposal
+ * waits for that step to end: its own, or an owner's, which disposes it.
+ * A disposal sweeps the node; a re-run leaves it, or an owner, stale or
+ * pending.
+ * @param {Effect} node
+ * @returns {boolean}
+ */
+function heldChange(node) {
+	if (HOLDS.indexOf(node) === -1) {
+		return false;
+	}
+	if (node._flag & FLAG_DISPOSING) {
+		return true;
+	}
+	for (let next = /** @type {Owner | null} */(node); next !== null && isOwner(next); next = next._owner) {
+		let flag = next._flag;
+		if (flag & FLAG_STALE || (flag & FLAG_PENDING && checkStale(/** @type {Receiver} */(next)))) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
  * Ends the shield of `node`'s activation, which has completed (D10),
  * and replays what it deferred. Does nothing if the node is not
  * shielded itself.
@@ -6471,7 +6576,7 @@ function lockPath(node) {
  * @returns {void}
  */
 function countOff(node) {
-	SHIELDS.splice(SHIELDS.indexOf(node), 1);
+	unlist(SHIELDS, node);
 	let next = /** @type {Owner | null} */(node);
 	for (; next !== null && isOwner(next); next = next._owner) {
 		next._flag &= ~FLAG_SHIELD;
