@@ -1259,8 +1259,8 @@ describe("weak computes", () => {
     r.dispose();
     d.resolve();
     await settle();
-    // The reader effect is frozen: it does not run for flip, so w keeps it.
-    expect(log).toEqual(["end", "w", "root"]);
+    // The freeze unlinks the reader effect: w lost its last reader, and goes at once.
+    expect(log).toEqual(["w", "end", "root"]);
   });
 
   test("a weak compute with a controller and no cleanup: its controller is aborted on release", () => {
@@ -1388,7 +1388,7 @@ describe("EAGER computes and lifecycle", () => {
     expect(log).toEqual(["k0", "end:s", "clean:s", "cleanK"]);
   });
 
-  test("an EAGER compute in a nested owner frozen by replay stays lazy and is(EAGER)", async () => {
+  test("an EAGER compute in a nested owner frozen by replay keeps its last value and is(EAGER)", async () => {
     const s = signal(0);
     const d1 = deferred();
     const d2 = deferred();
@@ -1413,7 +1413,7 @@ describe("EAGER computes and lifecycle", () => {
     s.set(1);
     expect(log).toEqual(["k0"]);
     expect(k.is(EAGER)).toBe(true);
-    expect(k.get()).toBe(1);
+    expect(k.get()).toBe(0);
     d2.resolve();
     await settle();
     expect(r.is(DISPOSED)).toBe(true);

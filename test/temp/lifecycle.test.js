@@ -2371,7 +2371,8 @@ describe("follow-ups", () => {
     expect(r.is(DISPOSED)).toBe(true);
   });
 
-  test("an EAGER compute in a frozen subtree still gives a reader outside it the current value", async () => {
+  /** The freeze unlinks it: until its teardown, a reader outside gets its last value. */
+  test("an EAGER compute in a frozen subtree gives a reader outside it its last value", async () => {
     const s = signal(0);
     const d = deferred();
     const log = [];
@@ -2386,7 +2387,8 @@ describe("follow-ups", () => {
     const e = c.effect((c) => log.push(c.val(comp)));
     r.dispose();
     s.set(1);
-    expect(log).toEqual([0, 10]);
+    expect(log).toEqual([0]);
+    expect(comp.get()).toBe(0);
     d.resolve();
     await settle();
     e.dispose();

@@ -90,12 +90,8 @@ const FLAG_SINGLE = 1 << 22;
 const FLAG_EAGER = 1 << 23;
 /** An owner queued on PURGES to compact its _owned (purgeOwned). */
 const FLAG_PURGE = 1 << 24;
-/** On a compute in a frozen subtree: an eager one turns lazy for good
- *  (freeze). */
-const FLAG_FROZEN = FLAG_PURGE;
-/** Notifications do not wake the node: on an effect or action in a
- *  frozen subtree, for good (freeze), and around a contextual write
- *  (guardedAssign). */
+/** Notifications do not wake the node: in a frozen subtree, for good
+ *  (freeze), and around a contextual write (guardedAssign). */
 const FLAG_PAUSED = 1 << 25;
 /** Keeps an _owned list: a Root or an Effect, not the global `c` or an
  *  Action. */
@@ -347,6 +343,13 @@ var CLEANING = [];
  * @type {boolean}
  */
 var ORPHAN = false;
+/**
+ * How many root fns run at idle, outside any transaction. A c.fatal()
+ * in a node they create waits for them to unwind (startRoot): the flush
+ * that tears the tree down runs then.
+ * @type {number}
+ */
+var ROOTING = 0;
 /**
  * Failed nodes whose disposal waits for a child's shield: their
  * teardown's error is dropped then too, as endRun() drops it now.
@@ -3169,10 +3172,14 @@ function root(fn) {
 		/** flag keeps the state before the run, for the async branch. */
 		let state = (this._flag &= ~(FLAG_STALE | FLAG_PENDING | FLAG_SETUP));
 
-		/** Async, a callback suspend made in the fn, or disposed by it.
-		 *  The masks fold to one constant: a sync compute pays a single
-		 *  test. */
-		if (state & (FLAG_ASYNC | FLAG_CALLBACK | FLAG_DISPOSED)) {
+		/** Async, a callback suspend made in the fn, or disposed or frozen
+		 *  by it. The masks fold to one constant: a sync compute pays a
+		 *  single test. */
+		if (state & (FLAG_ASYNC | FLAG_CALLBACK | FLAG_DISPOSED | FLAG_PAUSED)) {
+			/** Frozen in its run: what it linked since is unlinked again. */
+			if (state & FLAG_PAUSED) {
+				clearDeps(this);
+			}
 			if (state & FLAG_DISPOSED) {
 				if (state & FLAG_CALLBACK) {
 					unhold(this);
@@ -3269,9 +3276,7 @@ function root(fn) {
 		} else if (flag & (FLAG_PAUSED | FLAG_DISPOSED)) {
 			return;
 		} else {
-			if ((flag & (FLAG_EAGER | FLAG_WAITER | FLAG_FROZEN)) !== (FLAG_EAGER | FLAG_FROZEN)) {
-				COMPUTES[COMPUTE_COUNT++] = this;
-			}
+			COMPUTES[COMPUTE_COUNT++] = this;
 			notify(this, FLAG_PENDING);
 		}
 	};
@@ -3409,10 +3414,14 @@ function root(fn) {
 			}
 		}
 
-		/** Async, a callback suspend made in the fn, disposed by it, or
-		 *  shielded. The masks fold to one constant: a sync effect pays a
-		 *  single test. */
-		if (flag & (FLAG_ASYNC | FLAG_CALLBACK | FLAG_DISPOSED | FLAG_SHIELD)) {
+		/** Async, a callback suspend made in the fn, disposed or frozen by
+		 *  it, or shielded. The masks fold to one constant: a sync effect
+		 *  pays a single test. */
+		if (flag & (FLAG_ASYNC | FLAG_CALLBACK | FLAG_DISPOSED | FLAG_SHIELD | FLAG_PAUSED)) {
+			/** Frozen in its run: what it linked since is unlinked again. */
+			if (flag & FLAG_PAUSED) {
+				clearDeps(this);
+			}
 			if ((flag & (FLAG_DISPOSED | FLAG_SHIELD)) === FLAG_DISPOSED) {
 				if (flag & FLAG_CALLBACK) {
 					unhold(this);
@@ -3723,8 +3732,8 @@ function root(fn) {
 			addOwned(owner, node);
 		}
 		/** Made in a frozen subtree: frozen with it (freeze). */
-		if (flag & FLAG_EAGER && owner._flag & FLAG_PAUSED) {
-			node._flag |= FLAG_FROZEN;
+		if (owner._flag & FLAG_PAUSED) {
+			node._flag |= FLAG_PAUSED;
 		}
 		if (!(flag & FLAG_DEFER)) {
 			startCompute(node);
@@ -6125,16 +6134,20 @@ function deliverRejects() {
 /**
  * Freezes the subtree of an owner that only ends in its disposal: a
  * c.fatal() ended its tree, or its disposal waits for its shields. It is
- * disposed in part: a change no longer wakes its effects and actions,
- * so they start no new run, while activations in flight go on. Its eager
- * computes turn lazy: a read still runs them. Its teardown later does
- * the rest. Nodes in it may be on the stack, and a run that ends
- * reconciles its deps, so they stay linked until then.
+ * disposed in part: every node in it leaves its deps, so no change
+ * reaches it again, and a compute keeps its last value. Its teardown
+ * later does the rest. Activations in flight go on, and what they read
+ * links again: FLAG_PAUSED keeps that from waking them, and a run in
+ * progress unlinks it when it ends, as a run disposed in progress does.
  * @param {Owner} node
  * @returns {void}
  */
 function freeze(node) {
 	node._flag |= FLAG_PAUSED;
+	/** A root tracks nothing. */
+	if (node._dep1 !== void 0) {
+		clearDeps(node);
+	}
 	let owned = node._owned;
 	if (owned !== null) {
 		let count = owned.length;
@@ -6142,10 +6155,11 @@ function freeze(node) {
 			let child = owned[i];
 			if (child._flag & FLAG_OWNER) {
 				freeze(/** @type {Owner} */(child));
-			} else if (child instanceof Action) {
-				child._flag |= FLAG_PAUSED;
-			} else {
-				child._flag |= FLAG_FROZEN;
+			} else if (!(child._flag & FLAG_DISPOSED)) {
+				/** Not stale either: a read gets its value, and a bound
+				 *  one never runs without its dep. */
+				child._flag = (child._flag | FLAG_PAUSED) & ~(FLAG_STALE | FLAG_PENDING);
+				clearDeps(child);
 			}
 		}
 	}
@@ -6381,25 +6395,45 @@ function teardown(node) {
  * @returns {void}
  */
 function startRoot(root, fn) {
+	let idle = IDLE;
+	if (idle) {
+		ROOTING++;
+	}
 	try {
 		fn(root);
 	} catch (error) {
 		/** Its tree is marked for disposal, which the running flush
 		 *  takes, and the creator goes on. */
-		if (error === FATAL) {
-			return;
-		}
-		try {
-			root.dispose();
-		} catch (err) {
-			/** The setup error wins, unless the teardown ended a tree: a
-			 *  Fatal always comes first, as in commitThrow(). */
-			if (err instanceof Fatal) {
-				throw err;
+		if (error !== FATAL) {
+			try {
+				root.dispose();
+			} catch (err) {
+				/** The setup error wins, unless the teardown ended a tree: a
+				 *  Fatal always comes first, as in commitThrow(). */
+				if (err instanceof Fatal) {
+					throw err;
+				}
 			}
+			throw error;
 		}
-		throw error;
+	} finally {
+		if (idle) {
+			ROOTING--;
+		}
 	}
+	/** At idle, a c.fatal() waited for the fn to unwind. */
+	if (idle && PENDING === FATAL) {
+		flush();
+	}
+}
+
+/**
+ * Whether the flush after a run started at idle waits: a c.fatal() in it
+ * tears its tree down once the root fn it runs in has unwound.
+ * @returns {boolean}
+ */
+function waits() {
+	return PENDING === FATAL && ROOTING > 0;
 }
 
 /**
@@ -6412,7 +6446,7 @@ function startCompute(node) {
 		try {
 			FENCE = SEED;
 			node._update(TIME);
-			if (queued()) {
+			if (queued() && !waits()) {
 				flush();
 			}
 		} finally {
@@ -6442,10 +6476,14 @@ function startEffect(node) {
 				try {
 					failStart(node, error);
 				} catch (err) {
+					/** The root fn it runs in unwinds first. */
+					if (err === FATAL && ROOTING > 0) {
+						throw err;
+					}
 					commitThrow(err);
 				}
 			}
-			if (queued()) {
+			if (queued() && !waits()) {
 				flush();
 			}
 		} finally {
@@ -6485,14 +6523,16 @@ function requeue(queue, count, total) {
  * handlers and owner chain see it once. If none handles it, the effect
  * is disposed and the error is rethrown to the creator, recorded in
  * UNHANDLED so the creator's own endRun does not ask them again.
- * FATAL is not rethrown: its tree, which the creator may not be in, is
- * marked for disposal, and the flush throws a Fatal.
+ * FATAL is rethrown when it ended the effect's own tree: the code that
+ * created it is the tree's too, and unwinds; the flush throws a Fatal.
+ * One of another tree only ended the effect's run.
  * @param {Effect} node
  * @param {*} error
  * @returns {void}
  */
 function failStart(node, error) {
 	/** Read first: the teardown clears node._owner. */
+	let creator = node._owner;
 	let owners = [];
 	for (let owner = node._owner; owner !== null; owner = owner._owner) {
 		let recover = owner._recover;
@@ -6503,6 +6543,10 @@ function failStart(node, error) {
 		UNHANDLED = err;
 		UNHANDLED_OWNERS = owners;
 		throw err;
+	}
+	/** Its own tree ended: the code that created it unwinds too. */
+	if (error === FATAL && creator !== null && isKilled(creator)) {
+		throw FATAL;
 	}
 }
 

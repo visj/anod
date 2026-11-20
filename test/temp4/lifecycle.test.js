@@ -1306,12 +1306,10 @@ describe("questions, round 4 (documented as current behaviour)", () => {
   });
 
   /**
-   * Question: README 1369 says a frozen subtree "starts no new run", but
-   * a task in it that an outside spawn awaits still re-runs on its dep's
-   * change (a FLAG_WAITER compute is queued by ComputeProto._receive
-   * whether frozen or not), as a pull from outside would run it.
+   * README 1369: a frozen subtree "starts no new run". The freeze unlinks
+   * the task, so its dep's change never reaches it, waiter or not.
    */
-  test("a task in a frozen subtree awaited from outside re-runs on its dep's change", async () => {
+  test("a task in a frozen subtree awaited from outside does not re-run on its dep's change", async () => {
     const s = signal(0);
     const d = deferred();
     const log = [];
@@ -1332,7 +1330,7 @@ describe("questions, round 4 (documented as current behaviour)", () => {
     r.dispose();
     s.set(1);
     await settle();
-    expect(log).toEqual(["k0", "got0", "k1", "got1"]);
+    expect(log).toEqual(["k0", "got0"]);
     d.resolve();
     await settle();
     out.dispose();
