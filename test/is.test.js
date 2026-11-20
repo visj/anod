@@ -14,7 +14,7 @@ import {
     REFUSE,
     PANIC
 } from "#anod";
-import { FLAG_STALE, FLAG_OWNER, FLAG_MUTABLE } from "#anod-internal";
+import { FLAG_STALE, FLAG_SHIELD, FLAG_MUTABLE } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -149,7 +149,7 @@ describe("is()", () => {
         expect(n.is(REFUSE)).toBe(false);
         expect(n.is(PANIC)).toBe(false);
         const r = root(() => {});
-        expect(r.is(FLAG_OWNER)).toBe(false);
+        expect(r.is(FLAG_SHIELD)).toBe(false);
         expect(signal(1, false).is(FLAG_MUTABLE)).toBe(false);
     });
 

@@ -1,7 +1,7 @@
 import { describe, test, expect } from "#test-runner";
 import {
     Effect, Root, Fatal, signal, root, batch, connect, addOwned, startRoot, startEffect,
-    FLAG_BOUND, FLAG_SINGLE, FLAG_OWNER, FLAG_DISPOSED, DISPOSED
+    FLAG_BOUND, FLAG_SINGLE, TYPE_OWNER, FLAG_DISPOSED, DISPOSED
 } from "../../src/internal.js";
 
 /**
@@ -90,7 +90,7 @@ function For(owner, list, key, render) {
     node._dep1slot = connect(list, node, -1);
     node._level = owner._level + 1;
     node._owned = [];
-    if (owner._flag & FLAG_OWNER) {
+    if (owner._type & TYPE_OWNER) {
         addOwned(owner, node);
     }
     startEffect(node);

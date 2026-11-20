@@ -12,7 +12,7 @@ import {
     startEffect,
     FLAG_BOUND,
     FLAG_SINGLE,
-    FLAG_OWNER,
+    TYPE_OWNER,
     FLAG_SHIELD,
     DISPOSED
 } from "../../src/internal.js";
@@ -103,7 +103,7 @@ function For(owner, list, key, render) {
     let node = new ListEffect(owner, list, key, render);
     node._dep1slot = connect(list, node, -1);
     node._level = owner._level + 1;
-    if (owner._flag & FLAG_OWNER) {
+    if (owner._type & TYPE_OWNER) {
         addOwned(owner, node);
     }
     startEffect(node);

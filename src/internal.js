@@ -22,6 +22,9 @@ const FLAG_STALE = 1 << 0;
 const FLAG_PENDING = 1 << 1;
 /** The sender has writes in the queue (schedule). */
 const FLAG_SCHEDULED = 1 << 2;
+/** On an owner, which is never written to: it is queued on PURGES to
+ *  compact its _owned (purgeOwned). */
+const FLAG_PURGE = FLAG_SCHEDULED;
 const FLAG_DISPOSED = 1 << 3;
 /** The value is a Defect: reading it throws. */
 const FLAG_ERROR = 1 << 4;
@@ -34,8 +37,9 @@ const FLAG_MUTABLE = 1 << 5;
 /* Bits 7 and up. Most belong to receivers (Compute, Effect, Action).
  * A resource carries the async bits it shares with a task (LOADING,
  * ASYNC, WAITER, CHANNEL, SUSPEND, CALLBACK), REJECTED and RUNNING, the owners
- * (Root, Effect) carry OWNER, PURGE, SHIELD and DISPOSING, and
- * FLAG_VISIT goes on any node. */
+ * (Root, Effect) carry PURGE, HELD, SHIELD and DISPOSING, and FLAG_VISIT
+ * goes on any node. A bit that only one kind of node carries is shared
+ * with one only another kind carries. */
 /** On a resource: its newest save failed, the value fell back to
  *  _svalue, and _fault holds the error. is(ERROR) and c.rejected()
  *  report it; reads don't throw. On a task that failed and loads again:
@@ -55,11 +59,12 @@ const FLAG_DEFER = 1 << 10;
  *  STABLE or bound: those register deps in setup alone (FLAG_SETUP). A
  *  disposing node is not tracking. */
 const FLAG_TRACKING = 1 << 11;
-/** c.equal() in this run: the new value counts as unchanged. c.equal(false)
- *  sets FLAG_MUTABLE instead. */
-const FLAG_EQUAL = 1 << 12;
+/* Bit 12 is free. */
 /** A shielded owner's disposal is held until its shields end (D10). */
 const FLAG_HELD = 1 << 13;
+/** On a compute, which has no shields: c.equal() in this run, the new
+ *  value counts as unchanged. c.equal(false) sets FLAG_MUTABLE instead. */
+const FLAG_EQUAL = FLAG_HELD;
 /** A task, spawn or resource: a promise or async iterable that its fn
  *  (or an async write) returns is awaited, and settles it. */
 const FLAG_ASYNC = 1 << 14;
@@ -87,16 +92,13 @@ const FLAG_SINGLE = 1 << 22;
 /** Creation option: a compute re-runs in the flush when notified,
  *  instead of waiting for a read. */
 const FLAG_EAGER = 1 << 23;
-/** An owner queued on PURGES to compact its _owned (purgeOwned). */
-const FLAG_PURGE = 1 << 24;
+/* Bit 24 is free. */
 /** Swept, its teardown pending: the node holds no links and links
  *  nothing again (sweep). A bound node keeps _dep1 to read it, unlinked.
  *  A swept compute runs at most once more, if it had no valid value.
  *  Its teardown leaves its deps alone. */
 const FLAG_DISPOSING = 1 << 25;
-/** Keeps an _owned list: a Root or an Effect, not the global `c` or an
- *  Action. */
-const FLAG_OWNER = 1 << 26;
+/* Bit 26 is free. */
 /** A callback suspend was made while the fn, or a step's callback, still
  *  runs: a delivery is held in HELD until it returns. */
 const FLAG_CALLBACK = 1 << 27;
@@ -107,6 +109,15 @@ const FLAG_REFUSE = 1 << 28;
 /** On an effect, which has no c.refuse(): its fn runs now, for shield().
  *  On a resource: its loader runs now, for a callback suspend. */
 const FLAG_RUNNING = FLAG_REFUSE;
+/* What a node is, fixed by its class: `_type` on the prototype. */
+/** Keeps an _owned list: a Root or an Effect, not the global `c` or an
+ *  Action. See isOwner(). */
+const TYPE_OWNER = 1;
+/** Has subscribers: a Signal, a Resource or a Compute. */
+const TYPE_SENDER = 2;
+/** Reads deps: a Compute, an Effect or an Action. */
+const TYPE_RECEIVER = 4;
+
 /** A scratch mark, set and cleared within one call that runs no user
  *  code: checkCycle and awaits() mark the nodes they walk, and the
  *  settle passes (settleNotify, settleDeps) mark the nodes
@@ -496,6 +507,7 @@ var UNHANDLED_OWNERS = [];
  */
 function Clock() { }
 Clock.prototype._flag = 0;
+Clock.prototype._type = 0;
 Clock.prototype._level = -1;
 /** @type {Owner | null} */
 Clock.prototype._owner = null;
@@ -512,7 +524,7 @@ Clock.prototype._recover = null;
  */
 function Root() {
 	/** @type {number} */
-	this._flag = FLAG_OWNER;
+	this._flag = 0;
 	/** @type {(function(): void) | Array<(function(): void)> | null} */
 	this._cleanup = null;
 	/** @type {Array<Receiver> | null} */
@@ -638,7 +650,7 @@ function Compute(fn, flag, dep1, seed, args) {
  */
 function Effect(flag, fn, dep1, owner, args) {
 	/** @type {number} */
-	this._flag = FLAG_OWNER | flag;
+	this._flag = flag;
 	/** @type {(function(U,W): void) | (function(W): void) | null} */
 	this._fn = fn;
 	/** @type {Sender<U> | null} */
@@ -1618,6 +1630,12 @@ function root(fn) {
 	let EffectProto = Effect.prototype;
 	/** @const */
 	let ActionProto = Action.prototype;
+
+	RootProto._type = TYPE_OWNER;
+	SignalProto._type = TYPE_SENDER;
+	ComputeProto._type = TYPE_SENDER | TYPE_RECEIVER;
+	EffectProto._type = TYPE_OWNER | TYPE_RECEIVER;
+	ActionProto._type = TYPE_RECEIVER;
 
 	RootProto._owner = null;
 	RootProto._level = -1;
@@ -3750,7 +3768,7 @@ function root(fn) {
 				node._dep1slot = connect(depOrFn, node, -1);
 			}
 		}
-		if (owner._flag & FLAG_OWNER) {
+		if (owner._type & TYPE_OWNER) {
 			addOwned(owner, node);
 		}
 		/** Made in a swept subtree: born swept, it links nothing (sweep). */
@@ -3802,7 +3820,7 @@ function root(fn) {
 			SCOPES.push([]);
 		}
 		node._level = level;
-		if (owner._flag & FLAG_OWNER) {
+		if (owner._type & TYPE_OWNER) {
 			addOwned(owner, node);
 		}
 		/** Made in a swept subtree: born swept, it runs once now if it
@@ -3869,7 +3887,7 @@ function root(fn) {
 				node._dep1slot = connect(depOrFn, node, -1);
 			}
 		}
-		if (this._flag & FLAG_OWNER) {
+		if (this._type & TYPE_OWNER) {
 			addOwned(this, node);
 		}
 		/** Made in a swept subtree: born swept, it links nothing (sweep). */
@@ -4383,7 +4401,7 @@ function failure(error) {
  * @returns {void}
  */
 function purgeOwned(owner) {
-	if ((owner._flag & (FLAG_OWNER | FLAG_DISPOSED | FLAG_PURGE)) === FLAG_OWNER) {
+	if (owner._type & TYPE_OWNER && !(owner._flag & (FLAG_DISPOSED | FLAG_PURGE))) {
 		owner._flag |= FLAG_PURGE;
 		PURGES[PURGE_COUNT++] = owner;
 	}
@@ -4483,7 +4501,7 @@ function killTree(node, error) {
 	FATALS.push(error);
 	PENDING = FATAL;
 	let top = node;
-	while (top._owner !== null && top._owner._flag & FLAG_OWNER) {
+	while (top._owner !== null && isOwner(top._owner)) {
 		top = top._owner;
 	}
 	KILLED.push(top);
@@ -4501,7 +4519,7 @@ function killTree(node, error) {
 /**
  * Whether a c.fatal() ended the tree `node` is in, during the flush
  * that disposes it. The walk follows `_owner` alone: the tree may be
- * disposed already, which clears FLAG_OWNER, and it stops at a root or
+ * disposed already, which ends isOwner(), and it stops at a root or
  * at the global `c`.
  * @param {Owner | Action} node
  * @returns {boolean}
@@ -6212,6 +6230,17 @@ function deliverRejects() {
 }
 
 /**
+ * Whether a walk up the owners goes on through `node`: an owner that
+ * is not torn down. One whose held disposal countOff() marked is swept,
+ * so it still counts until replay() tears it down.
+ * @param {Owner | Clock} node
+ * @returns {boolean}
+ */
+function isOwner(node) {
+	return (node._type & TYPE_OWNER) !== 0 && (node._flag & (FLAG_DISPOSED | FLAG_DISPOSING)) !== FLAG_DISPOSED;
+}
+
+/**
  * Sweeps the subtree of an owner that only ends in its disposal: a
  * c.fatal() ended its tree, or its disposal is held for its shields. It
  * is disposed in part, once: every node in it leaves its deps and its
@@ -6227,7 +6256,7 @@ function sweepTree(node) {
 		return;
 	}
 	/** A root tracks nothing. */
-	if (node._dep1 === void 0) {
+	if (!(node._type & TYPE_RECEIVER)) {
 		node._flag |= FLAG_DISPOSING;
 	} else {
 		sweep(/** @type {Receiver} */(node));
@@ -6237,7 +6266,7 @@ function sweepTree(node) {
 		let count = owned.length;
 		for (let i = 0; i < count; i++) {
 			let child = owned[i];
-			if (child._flag & FLAG_OWNER) {
+			if (isOwner(child)) {
 				sweepTree(/** @type {Owner} */(child));
 			} else if (!(child._flag & (FLAG_DISPOSED | FLAG_DISPOSING))) {
 				sweep(/** @type {Receiver} */(child));
@@ -6260,7 +6289,7 @@ function sweepTree(node) {
  */
 function sweep(node) {
 	let flag = node._flag;
-	let stale = node._sub1 !== void 0 && flag & (FLAG_STALE | FLAG_PENDING) ? FLAG_STALE : 0;
+	let stale = node._type & TYPE_SENDER && flag & (FLAG_STALE | FLAG_PENDING) ? FLAG_STALE : 0;
 	node._flag = ((flag | FLAG_DISPOSING) & ~(FLAG_TRACKING | FLAG_SETUP | FLAG_STALE | FLAG_PENDING)) | stale;
 	if (flag & FLAG_BOUND) {
 		clearReceiver(node._dep1, node._dep1slot);
@@ -6303,12 +6332,12 @@ function unshield(node) {
 
 /**
  * Locks `node` and every owner above it. The walk stops at a root,
- * which has no owner, or at the global `c`, which has no FLAG_OWNER.
+ * which has no owner, or at the global `c`, which is no owner.
  * @param {Owner} node
  * @returns {void}
  */
 function lockPath(node) {
-	for (let next = node; next !== null && next._flag & FLAG_OWNER; next = next._owner) {
+	for (let next = node; next !== null && isOwner(next); next = next._owner) {
 		next._flag |= FLAG_SHIELD;
 	}
 }
@@ -6324,13 +6353,13 @@ function lockPath(node) {
 function countOff(node) {
 	SHIELDS.splice(SHIELDS.indexOf(node), 1);
 	let next = /** @type {Owner | null} */(node);
-	for (; next !== null && next._flag & FLAG_OWNER; next = next._owner) {
+	for (; next !== null && isOwner(next); next = next._owner) {
 		next._flag &= ~FLAG_SHIELD;
 	}
 	for (let i = 0; i < SHIELDS.length; i++) {
 		lockPath(SHIELDS[i]);
 	}
-	for (next = node; next !== null && next._flag & FLAG_OWNER; next = next._owner) {
+	for (next = node; next !== null && isOwner(next); next = next._owner) {
 		if ((next._flag & (FLAG_SHIELD | FLAG_HELD)) === FLAG_HELD) {
 			next._flag = (next._flag & ~FLAG_HELD) | FLAG_DISPOSED;
 		}
@@ -6357,7 +6386,7 @@ function replay(node) {
 	/** @type {Array<Owner> | null} */
 	let reruns = null;
 	let swept = false;
-	for (let next = node; next !== null && next._flag & FLAG_OWNER; next = next._owner) {
+	for (let next = node; next !== null && isOwner(next); next = next._owner) {
 		let flag = next._flag;
 		if (flag & FLAG_SHIELD) {
 			if (flag & FLAG_HELD) {
@@ -6408,7 +6437,7 @@ function disposeHeld(node) {
 	try {
 		error = teardown(node);
 	} finally {
-		if (owner !== null && owner._flag & FLAG_OWNER && owner._owned !== null) {
+		if (owner !== null && isOwner(owner) && owner._owned !== null) {
 			let i = owner._owned.lastIndexOf(node);
 			if (i !== -1) {
 				owner._owned.splice(i, 1);
@@ -7178,7 +7207,9 @@ export {
 	FLAG_EAGER,
 	FLAG_PURGE,
 	FLAG_DISPOSING,
-	FLAG_OWNER,
+	TYPE_OWNER,
+	TYPE_SENDER,
+	TYPE_RECEIVER,
 	FLAG_CALLBACK,
 	FLAG_VISIT,
 	FLAG_REFUSE,

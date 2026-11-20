@@ -50,7 +50,9 @@ export declare const FLAG_SINGLE: number;
 export declare const FLAG_EAGER: number;
 export declare const FLAG_PURGE: number;
 export declare const FLAG_DISPOSING: number;
-export declare const FLAG_OWNER: number;
+export declare const TYPE_OWNER: number;
+export declare const TYPE_SENDER: number;
+export declare const TYPE_RECEIVER: number;
 export declare const FLAG_CALLBACK: number;
 /** A scratch mark on any node, set and cleared within one engine call:
  *  cycle checks and the dedupe passes of an async settle. */
