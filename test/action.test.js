@@ -83,27 +83,27 @@ describe("action", () => {
     expect(runs).toBe(2);
   });
 
-  test("has 8 fields, about half an Effect's", () => {
+  test("has 9 fields, about half an Effect's", () => {
     const s = signal(1);
     const a = c.action(s, () => { });
     const e = c.effect(s, () => { });
     expect(a instanceof Action).toBe(true);
-    expect(Object.keys(a).length).toBe(8);
+    expect(Object.keys(a).length).toBe(9);
     expect(Object.keys(e).length).toBe(14);
   });
 
-  test("has no ownership, cleanup or async methods, and panics only", () => {
+  test("has no ownership or async methods, and panics only", () => {
     let ctx;
     const a = c.action((cx) => { ctx = cx; });
     expect(ctx).toBe(a);
     for (const name of [
-      "cleanup", "recover", "finalize", "refuse", "fatal", "pause", "resume", "shield",
+      "recover", "finalize", "refuse", "fatal", "pause", "resume", "shield",
       "suspend", "controller", "defer", "version", "post",
       "compute", "task", "effect", "spawn", "action"
     ]) {
       expect(typeof a[name]).toBe("undefined");
     }
-    for (const name of ["val", "pending", "rejected", "set", "is", "dispose", "panic"]) {
+    for (const name of ["val", "pending", "rejected", "set", "cleanup", "is", "dispose", "panic"]) {
       expect(typeof a[name]).toBe("function");
     }
   });
@@ -333,7 +333,7 @@ describe("action reads and writes", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(waited).toBe(5);
     expect(seen).toEqual([0, 5]);
-    expect(Object.keys(a).length).toBe(8);
+    expect(Object.keys(a).length).toBe(9);
   });
 
   test("set() inside it is guarded: its own write does not re-run it", () => {
@@ -373,5 +373,92 @@ describe("action reads and writes", () => {
     /** Created on c, not cx: nothing owns it. */
     expect(a.is(DISPOSED)).toBe(false);
     expect(a instanceof Effect).toBe(false);
+  });
+});
+
+describe("action cleanups", () => {
+  test("a cleanup runs before the next run, last registered first", () => {
+    const s = signal(0);
+    const log = [];
+    const r = root((cx) => {
+      cx.action((cx) => {
+        const v = cx.val(s);
+        log.push("run" + v);
+        cx.cleanup(() => log.push("a" + v));
+        cx.cleanup(() => log.push("b" + v));
+      });
+    });
+    s.set(1);
+    expect(log).toEqual(["run0", "b0", "a0", "run1"]);
+    r.dispose();
+  });
+
+  test("a bound action's cleanup runs before its next run", () => {
+    const s = signal(0);
+    const log = [];
+    const r = root((cx) => {
+      cx.action(s, (v, cx) => {
+        log.push("run" + v);
+        cx.cleanup(() => log.push("clean" + v));
+      });
+    });
+    s.set(1);
+    expect(log).toEqual(["run0", "clean0", "run1"]);
+    r.dispose();
+  });
+
+  test("a cleanup runs when the action or its owner is disposed", () => {
+    const log = [];
+    let a;
+    const r = root((cx) => {
+      a = cx.action((cx) => cx.cleanup(() => log.push("a")));
+      cx.action((cx) => cx.cleanup(() => log.push("b")));
+    });
+    a.dispose();
+    expect(log).toEqual(["a"]);
+    r.dispose();
+    expect(log).toEqual(["a", "b"]);
+  });
+
+  test("a cleanup that throws fails the next run: the owner recovers it, and the action is disposed", () => {
+    const s = signal(0);
+    const log = [];
+    let a;
+    const r = root((cx) => {
+      cx.recover((err) => {
+        log.push("caught " + err.error);
+        return true;
+      });
+      a = cx.action((cx) => {
+        log.push("run" + cx.val(s));
+        cx.cleanup(() => {
+          throw "clean";
+        });
+      });
+    });
+    s.set(1);
+    expect(log).toEqual(["run0", "caught clean"]);
+    expect(a.is(DISPOSED)).toBe(true);
+    r.dispose();
+  });
+
+  test("a cleanup cannot read through the action's context", () => {
+    const s = signal(0);
+    let error = null;
+    const r = root((cx) => {
+      cx.action((cx) => {
+        cx.val(s);
+        cx.cleanup(() => {
+          try {
+            cx.val(s);
+          } catch (err) {
+            error = err;
+          }
+        });
+      });
+    });
+    s.set(1);
+    expect(error).not.toBe(null);
+    r.dispose();
   });
 });

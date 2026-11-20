@@ -337,8 +337,8 @@ export interface Spawn extends Effect {}
 
 /**
  * A slim sync effect: it runs its fn when its deps change, and nothing
- * else. It owns nothing and takes no cleanup, recover or finalize; the
- * root or effect that creates it disposes it and recovers its errors.
+ * else. It owns nothing and takes no recover or finalize; the root or
+ * effect that creates it disposes it and recovers its errors.
  */
 export interface Action {
 	/** Whether the node has `flag` set: a creation option or a state. */
@@ -454,8 +454,9 @@ export type Owner = Root | Effect;
 export type Disposer = Sender | Receiver | Root;
 
 /**
- * Bound action callback context: contextual set, pending/rejected
- * checks and is(). The base of every other receiver context.
+ * Bound action callback context: contextual set, cleanups,
+ * pending/rejected checks and is(). The base of every other receiver
+ * context.
  */
 export interface ActionContext {
 	set<T>(sender: Writable<T>, value: T | ((prev: T) => T)): void;
@@ -469,6 +470,8 @@ export interface ActionContext {
 	/** Whether a sender, or any of several, is loading. Subscribes to them. */
 	pending(senders: ReadonlySignal | ReadonlySignal[]): boolean;
 	rejected(sender: ReadonlySignal): Defect | null;
+	/** Runs before the next run, and on disposal. */
+	cleanup(fn: () => void): void;
 	/** Fails the run with a PANIC. A REFUSE becomes a PANIC with its error. */
 	panic(val: unknown): never;
 	/** Whether this node has `flag` set: a creation option or a state. */
@@ -483,10 +486,9 @@ export interface ActionContext {
 
 /**
  * Base context available on compute, task, effect and spawn callbacks.
- * Adds cleanups, the activation's version, controller and defer.
+ * Adds the activation's version, controller and defer.
  */
 export interface Context extends ActionContext {
-	cleanup(fn: () => void): void;
 	version(): number;
 	controller(): AbortController;
 	defer<R>(sender: ReadonlySignal<R>): R;

@@ -364,9 +364,9 @@ class IEffect extends Owner {
 
 /**
  * Action interface — a sync Receiver that owns nothing. It keeps its
- * owner for disposal and recovery, but has no cleanup, recover,
- * finalize or channel, and creates no children, so
- * its context carries only val, pending, rejected, set, post, is and
+ * owner for disposal and recovery, and its cleanups, but has no
+ * recover, finalize or channel, and creates no children, so its
+ * context carries only val, pending, rejected, set, cleanup, is and
  * dispose.
  * @interface
  * @extends {Receiver}
@@ -384,6 +384,8 @@ class IAction extends Receiver {
 		this._time = 0;
 		/** @type {Function | null} */
 		this._fn = null;
+		/** @type {Function | Array<Function> | null} */
+		this._cleanup = null;
 		/** @type {*} */
 		this._args = void 0;
 	}

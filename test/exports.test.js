@@ -179,7 +179,6 @@ describe("declarations", () => {
             "n.error;",
             "c.action(() => {}, EAGER);",
             "c.action(() => {}, LOADING);",
-            "c.action((cx) => { cx.cleanup(() => {}); });",
             "c.action((cx) => { cx.recover(() => true); });",
             "c.action(n, (v, cx) => { cx.finalize(() => {}); });",
             "c.action((cx) => { cx.effect(() => {}); });",

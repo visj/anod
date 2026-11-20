@@ -344,7 +344,7 @@ root((c) => {
 });
 ```
 
-An action owns nothing, and has no `c.cleanup()`, `c.recover()`, `c.finalize()`, async variant or child nodes. That makes it about half the size of an effect: 8 fields instead of 14. It still tracks dynamic dependencies, as an effect does, and takes `STABLE` and `DEFER`. The root or effect that creates it disposes it and recovers its errors: an error in an action, or in a compute it reads, goes to its owner's `c.recover()` handlers, and the action is disposed, as an effect would be. It can fail its run with `c.panic()`, but has no `c.fatal()`: it is not an owner, so it has no tree to tear down.
+An action owns nothing, and has no `c.recover()`, `c.finalize()`, async variant or child nodes. That makes it about half the size of an effect: 9 fields instead of 14. It takes `c.cleanup()`, which runs before its next run and when it is disposed, as an effect's does: add a listener, remove it in the cleanup. A cleanup that throws fails the action's next run, and its error goes to the owner. It still tracks dynamic dependencies, as an effect does, and takes `STABLE` and `DEFER`. The root or effect that creates it disposes it and recovers its errors: an error in an action, or in a compute it reads, goes to its owner's `c.recover()` handlers, and the action is disposed, as an effect would be. It can fail its run with `c.panic()`, but has no `c.fatal()`: it is not an owner, so it has no tree to tear down.
 
 Use an effect for anything that needs cleanups, children of its own or async work.
 

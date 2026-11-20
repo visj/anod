@@ -691,9 +691,9 @@ function Effect(flag, fn, dep1, owner, args) {
 
 /**
  * A slim sync effect: it runs its fn when its deps change, and nothing
- * else. It owns nothing and has no cleanup, recover, finalize or
- * channel, so it is about half the size of an Effect. It keeps its
- * owner, which disposes it and recovers its errors.
+ * else. It owns nothing and has no recover, finalize or channel, so
+ * it is about half the size of an Effect. It keeps its owner, which
+ * disposes it and recovers its errors.
  * @constructor
  * @template U, W
  * @param {number} flag - the setup or bound flags, and the options
@@ -718,6 +718,8 @@ function Action(flag, fn, dep1, owner, args) {
 	this._time = 0;
 	/** @type {Owner | null} */
 	this._owner = owner;
+	/** @type {(function(): void) | Array<(function(): void)> | null} */
+	this._cleanup = null;
 	/** @type {W | undefined} */
 	this._args = args;
 }
@@ -1856,8 +1858,8 @@ function root(fn) {
 			(eq === false ? FLAG_MUTABLE : FLAG_EQUAL);
 	}
 
-	/** cleanup on Root, Effect and Compute; recover on Root and Effect. */
-	RootProto.cleanup = EffectProto.cleanup = ComputeProto.cleanup = cleanup;
+	/** cleanup on Root, Effect, Compute and Action; recover on Root and Effect. */
+	RootProto.cleanup = EffectProto.cleanup = ComputeProto.cleanup = ActionProto.cleanup = cleanup;
 	RootProto.recover = EffectProto.recover = recover;
 
 	/**
@@ -3669,6 +3671,11 @@ function root(fn) {
 		let flag = this._flag;
 		let args = this._args;
 		this._time = time;
+		/** The previous run's cleanups, outside this run: what they throw
+		 *  fails it before the fn is called. */
+		if (this._cleanup !== null) {
+			unwrap(clearCleanup(this));
+		}
 		this._flag = flag | FLAG_RUNNING;
 
 		if (!(flag & (FLAG_TRACKING | FLAG_SETUP))) {
@@ -3769,8 +3776,9 @@ function root(fn) {
 		let flag = this._flag;
 		this._flag = FLAG_DISPOSED;
 		dropDeps(this, flag);
+		let error = this._cleanup !== null ? clearCleanup(this) : null;
 		this._fn = this._args = this._owner = null;
-		return null;
+		return error;
 	};
 
 	/**
