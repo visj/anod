@@ -516,7 +516,7 @@ describe("contextual writes (c.set)", () => {
      * Actual: comp.get() returns 0, a stale value, and never recomputes.
      * Root cause: in the same drain, assign(a) marks comp STALE, then
      * comp's own guarded write to `b` runs guardedAssign, whose finally
-     * does `receiver._flag &= ~(FLAG_PAUSED | FLAG_STALE | FLAG_PENDING)`
+     * does `receiver._flag &= ~(FLAG_STALE | FLAG_PENDING)`
      * (src/internal.js:2016). That wipes staleness that came from another
      * dependency.
      */

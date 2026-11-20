@@ -8,6 +8,7 @@ import {
   DISPOSED,
   LOADING,
   STABLE,
+  TRACKING,
   WEAK,
   EAGER,
   DEFER,
@@ -1478,13 +1479,13 @@ describe("round 2: is(), set() return, bound/unbound parity", () => {
     const s = signal(0);
     const comp = c.compute((c) => c.val(s), void 0, WEAK);
     expect(comp.is(WEAK)).toBe(true);
-    expect(comp.is(STABLE)).toBe(false);
+    expect(comp.is(TRACKING)).toBe(true);
     expect(comp.is(WEAK | DISPOSED)).toBe(true);
     const e = c.effect(() => {}, STABLE);
-    expect(e.is(STABLE)).toBe(true);
+    expect(e.is(TRACKING)).toBe(false);
     e.dispose();
     expect(e.is(DISPOSED)).toBe(true);
-    expect(e.is(STABLE)).toBe(false);
+    expect(e.is(TRACKING)).toBe(false);
     comp.dispose();
     expect(comp.is(DISPOSED)).toBe(true);
   });

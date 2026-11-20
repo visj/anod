@@ -53,14 +53,15 @@ const FLAG_LOADING = 1 << 9;
 /** Creation option: a compute waits for its first read before it runs,
  *  and a bound effect or action for its dep's first change. */
 const FLAG_DEFER = 1 << 10;
-/** The deps are fixed after the first run: later runs track nothing.
- *  A bound node is always stable. */
-const FLAG_STABLE = 1 << 11;
+/** The node registers the deps it reads. Set on a new node unless it is
+ *  STABLE or bound: those register deps in setup alone (FLAG_SETUP). A
+ *  disposing node is not tracking. */
+const FLAG_TRACKING = 1 << 11;
 /** c.equal() in this run: the new value counts as unchanged. c.equal(false)
  *  sets FLAG_MUTABLE instead. */
 const FLAG_EQUAL = 1 << 12;
-/** A shielded owner's disposal waits for its shields (D10). */
-const FLAG_DISPOSING = 1 << 13;
+/** A shielded owner's disposal is held until its shields end (D10). */
+const FLAG_HELD = 1 << 13;
 /** A task, spawn or resource: a promise or async iterable that its fn
  *  (or an async write) returns is awaited, and settles it. */
 const FLAG_ASYNC = 1 << 14;
@@ -90,9 +91,10 @@ const FLAG_SINGLE = 1 << 22;
 const FLAG_EAGER = 1 << 23;
 /** An owner queued on PURGES to compact its _owned (purgeOwned). */
 const FLAG_PURGE = 1 << 24;
-/** Notifications do not wake the node: in a frozen subtree, for good
- *  (freeze), and around a contextual write (guardedAssign). */
-const FLAG_PAUSED = 1 << 25;
+/** Swept, its teardown pending: the node holds no links and links
+ *  nothing again (sweep). A bound node keeps _dep1 to read it, unlinked.
+ *  Its teardown leaves its deps alone. */
+const FLAG_DISPOSING = 1 << 25;
 /** Keeps an _owned list: a Root or an Effect, not the global `c` or an
  *  Action. */
 const FLAG_OWNER = 1 << 26;
@@ -120,7 +122,9 @@ const PANIC = 2;
 /* Creation options, passed in a factory's opts. A node's options are
  * fixed once it is created. */
 const DEFER = FLAG_DEFER;
-const STABLE = FLAG_STABLE;
+/** Clears FLAG_TRACKING: a new node takes its options flipped onto the
+ *  default (creation XORs them in), so the deps are fixed after setup. */
+const STABLE = FLAG_TRACKING;
 const WEAK = FLAG_WEAK;
 const EAGER = FLAG_EAGER;
 
@@ -130,9 +134,10 @@ const OPTIONS = DEFER | STABLE | WEAK | EAGER;
 const DISPOSED = FLAG_DISPOSED;
 const LOADING = FLAG_LOADING;
 const ERROR = FLAG_ERROR;
+const TRACKING = FLAG_TRACKING;
 
 /** The bits is() answers for. Every other bit reads as unset. */
-const PUBLIC = OPTIONS | DISPOSED | LOADING | ERROR;
+const PUBLIC = DEFER | WEAK | EAGER | TRACKING | DISPOSED | LOADING | ERROR;
 
 /**
  * A thenable that silently swallows .then() callbacks. When an async
@@ -350,12 +355,6 @@ var ORPHAN = false;
  * @type {number}
  */
 var ROOTING = 0;
-/**
- * The receiver of the contextual write in progress, paused for the
- * write alone (guardedAssign), not frozen.
- * @type {Receiver | null}
- */
-var GUARDED = null;
 /**
  * Failed nodes whose disposal waits for a child's shield: their
  * teardown's error is dropped then too, as endRun() drops it now.
@@ -781,7 +780,7 @@ function val(sender) {
 	if (state & FLAG_DISPOSED || sender === /** @type {Sender} */(this)) {
 		throw new Error(ILLEGAL_READ);
 	}
-	if (flag & (FLAG_LOADING | FLAG_STABLE)) {
+	if ((flag & (FLAG_LOADING | FLAG_TRACKING)) !== FLAG_TRACKING) {
 		if (flag & FLAG_LOADING) {
 			return this._readAsync(sender, false);
 		}
@@ -1420,7 +1419,7 @@ function releaseNow(node) {
 
 /**
  * Marks a node stale, as notify() marks a subscriber, and wakes it if
- * nothing had yet. Disposed, frozen and locked nodes are marked but
+ * nothing had yet. Disposed, swept and locked nodes are marked but
  * not woken, as there. The drain handler for a queued refresh().
  * @param {Compute | Effect} node
  * @returns {void}
@@ -1428,7 +1427,7 @@ function releaseNow(node) {
 function markStale(node) {
 	let flag = node._flag;
 	node._flag = flag | FLAG_STALE;
-	if (!(flag & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_SHIELD | FLAG_PAUSED))) {
+	if (!(flag & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_SHIELD | FLAG_DISPOSING))) {
 		node._receive();
 	}
 }
@@ -1530,7 +1529,7 @@ function _readAsync(sender, safe) {
 	if (sender._flag & (FLAG_STALE | FLAG_PENDING)) {
 		sender._refresh();
 	}
-	if ((this._flag & (FLAG_STABLE | FLAG_SETUP)) !== FLAG_STABLE) {
+	if (this._flag & (FLAG_TRACKING | FLAG_SETUP)) {
 		subscribe(this, sender);
 	}
 	if (!safe && sender._flag & FLAG_ERROR) {
@@ -1709,8 +1708,8 @@ function root(fn) {
 
 	/**
 	 * Whether the node has any of the bits in `flag` set: a creation option
-	 * (STABLE, EAGER, WEAK, DEFER) or a state (DISPOSED, LOADING,
-	 * ERROR). Any other bit reads as unset.
+	 * (EAGER, WEAK, DEFER) or a state (DISPOSED, LOADING, ERROR,
+	 * TRACKING). Any other bit reads as unset.
 	 * @this {Disposer}
 	 * @param {number} flag
 	 * @returns {boolean}
@@ -2037,7 +2036,7 @@ function root(fn) {
 		if (!(taskNode._flag & FLAG_LOADING)) {
 			if (node._flag & FLAG_LOADING) {
 				/** A stable node tracks nothing new after its setup. */
-				if ((node._flag & (FLAG_STABLE | FLAG_SETUP)) !== FLAG_STABLE) {
+				if (node._flag & (FLAG_TRACKING | FLAG_SETUP)) {
 					subscribe(node, taskNode);
 				}
 			} else {
@@ -2309,7 +2308,7 @@ function root(fn) {
 			) {
 				if (sync) {
 					track(node, task);
-				} else {
+				} else if (node._flag & (FLAG_TRACKING | FLAG_SETUP)) {
 					subscribe(node, task);
 				}
 			}
@@ -2482,11 +2481,14 @@ function root(fn) {
 			sender._refresh();
 		}
 		let value = sender._value;
-		let channel = this._channel();
-		if (channel._defers === null) {
-			channel._defers = [sender, value];
-		} else {
-			channel._defers.push(sender, value);
+		/** A node that tracks nothing reads without the deferred dep. */
+		if (this._flag & (FLAG_TRACKING | FLAG_SETUP)) {
+			let channel = this._channel();
+			if (channel._defers === null) {
+				channel._defers = [sender, value];
+			} else {
+				channel._defers.push(sender, value);
+			}
 		}
 		if (sender._flag & FLAG_ERROR) {
 			throw value;
@@ -2800,21 +2802,20 @@ function root(fn) {
 	ComputeProto.val = val;
 
 	/**
-	 * Lifts the guard of a contextual write. Clears the pause and the
-	 * stale/pending bits that the write's own notification left on the
-	 * receiver, but keeps the ones it held before the write, so a freeze
-	 * or a change from another dep survives. When the write
-	 * reached a clean receiver through a compute, that compute is left
-	 * stale with the receiver unmarked, and later changes would stop at
-	 * it. Its deps are brought up to date so they reach it again.
+	 * Lifts the guard of a contextual write. Clears the stale/pending
+	 * bits that the guard and the write's own notification left on the
+	 * receiver, but keeps the ones it held before the write, so a change
+	 * from another dep survives. When the write reached a clean receiver
+	 * through a compute, that compute is left stale with the receiver
+	 * unmarked, and later changes would stop at it. Its deps are brought
+	 * up to date so they reach it again.
 	 * @param {Receiver} receiver
 	 * @param {number} flag - the receiver's flags before the write
 	 * @returns {void}
 	 */
 	function unguard(receiver, flag) {
-		let added = receiver._flag & ~flag;
-		receiver._flag &= flag | ~(FLAG_PAUSED | FLAG_STALE | FLAG_PENDING);
-		if (added & FLAG_PENDING && !(flag & (FLAG_STALE | FLAG_PENDING))) {
+		receiver._flag &= flag | ~(FLAG_STALE | FLAG_PENDING);
+		if (!(flag & (FLAG_STALE | FLAG_PENDING))) {
 			let dep = receiver._dep1;
 			if (dep !== null && dep._flag & (FLAG_STALE | FLAG_PENDING)) {
 				FENCE = SEED;
@@ -2836,9 +2837,10 @@ function root(fn) {
 
 	/**
 	 * Drain handler for a contextual set. Wraps assign() (for a
-	 * resource, asyncAssign() or writeResource()) with FLAG_PAUSED on the
+	 * resource, asyncAssign() or writeResource()) with FLAG_PENDING on the
 	 * receiver so that notifications propagating from this write are
-	 * ignored by the receiver that initiated the write. The write skips
+	 * ignored by the receiver that initiated the write: a pending node is
+	 * never woken again. The write skips
 	 * the receiver, so FLAG_SCHEDULED stays armed for the sender: a later
 	 * write to it in the same drain still notifies the receiver.
 	 * @template T
@@ -2849,9 +2851,7 @@ function root(fn) {
 		let receiver = payload._recv;
 		let flag = receiver._flag;
 		let scheduled = node._flag & FLAG_SCHEDULED;
-		let guarded = GUARDED;
-		receiver._flag = flag | FLAG_PAUSED;
-		GUARDED = receiver;
+		receiver._flag = flag | FLAG_PENDING;
 		try {
 			if (payload._fn !== void 0) {
 				asyncAssign(/** @type {AsyncSender<T>} */(node), payload);
@@ -2861,7 +2861,6 @@ function root(fn) {
 				assign(node, payload._value);
 			}
 		} finally {
-			GUARDED = guarded;
 			unguard(receiver, flag);
 			node._flag |= scheduled;
 		}
@@ -2890,7 +2889,7 @@ function root(fn) {
 	 * so it ignores any notifications that propagate from the write.
 	 * When IDLE (e.g. inside an async continuation after await), it
 	 * writes at once, as a transaction: the write is made in its drain,
-	 * as in a run, so the receiver is paused for the write alone, and a
+	 * as in a run, so the receiver is guarded for the write alone, and a
 	 * save's fn runs before anything flushes. A signal ignores asyncFn.
 	 * @throws
 	 * @template T
@@ -3037,7 +3036,12 @@ function root(fn) {
 		let flag = this._flag;
 		this._flag = FLAG_DISPOSED;
 		clearSubs(this);
-		clearDeps(this);
+		/** Swept: it holds no links, but a bound one its dep. */
+		if (flag & FLAG_DISPOSING) {
+			this._dep1 = null;
+		} else {
+			clearDeps(this);
+		}
 		if (flag & FLAG_CHANNEL) {
 			resetChannel(this);
 			/** Reject any nodes awaiting this task. */
@@ -3088,7 +3092,7 @@ function root(fn) {
 		 *  the deps are kept, so the next change runs it again. */
 		if (this._cleanup !== null && (value = clearCleanup(this)) !== null) {
 			this._flag |= FLAG_ERROR;
-		} else if ((flag & (FLAG_STABLE | FLAG_SETUP)) === FLAG_STABLE) {
+		} else if (!(flag & (FLAG_TRACKING | FLAG_SETUP))) {
 			try {
 				if (flag & FLAG_BOUND) {
 					let dep = this._dep1;
@@ -3184,17 +3188,18 @@ function root(fn) {
 		/** flag keeps the state before the run, for the async branch. */
 		let state = (this._flag &= ~(FLAG_STALE | FLAG_PENDING | FLAG_SETUP));
 
-		/** Async, a callback suspend made in the fn, or frozen by it. A
+		/** Async, a callback suspend made in the fn, or swept in it. A
 		 *  disposal waits for the run to end (dispose). The masks fold to
 		 *  one constant: a sync compute pays a single test. */
-		if (state & (FLAG_ASYNC | FLAG_CALLBACK | FLAG_PAUSED)) {
-			/** Frozen in its run: what it linked since is unlinked again. */
-			if (state & FLAG_PAUSED) {
+		if (state & (FLAG_ASYNC | FLAG_CALLBACK | FLAG_DISPOSING)) {
+			/** Swept in its run: what the run linked after the sweep is
+			 *  unlinked again. A bound run links nothing. */
+			if ((state & (FLAG_DISPOSING | FLAG_BOUND)) === FLAG_DISPOSING) {
 				clearDeps(this);
 			}
 			/** A stable task tracks the reads of its whole first activation,
 			 *  after an await too: it stays in setup until that settles. */
-			if ((flag & (FLAG_STABLE | FLAG_SETUP)) === (FLAG_STABLE | FLAG_SETUP)) {
+			if ((flag & (FLAG_TRACKING | FLAG_SETUP)) === FLAG_SETUP && !(state & FLAG_DISPOSING)) {
 				state = this._flag |= FLAG_SETUP;
 			}
 			if (state & FLAG_CALLBACK) {
@@ -3271,12 +3276,12 @@ function root(fn) {
 				flag &
 				(FLAG_EAGER |
 					FLAG_WAITER |
-					FLAG_PAUSED |
+					FLAG_DISPOSING |
 					FLAG_DISPOSED)
 			)
 		) {
 			notify(this, FLAG_PENDING);
-		} else if (flag & (FLAG_PAUSED | FLAG_DISPOSED)) {
+		} else if (flag & (FLAG_DISPOSING | FLAG_DISPOSED)) {
 			return;
 		} else {
 			COMPUTES[COMPUTE_COUNT++] = this;
@@ -3328,7 +3333,7 @@ function root(fn) {
 		let value;
 		let args = this._args;
 
-		if ((flag & (FLAG_STABLE | FLAG_SETUP)) === FLAG_STABLE) {
+		if (!(flag & (FLAG_TRACKING | FLAG_SETUP))) {
 			try {
 				if (flag & FLAG_BOUND) {
 					let dep = this._dep1;
@@ -3393,7 +3398,7 @@ function root(fn) {
 					/** A stable spawn tracks the reads of its whole first
 					 *  activation, after an await too: it stays in setup until
 					 *  that settles, or the async tail sees a sync result. */
-					if ((flag & (FLAG_STABLE | FLAG_ASYNC)) !== (FLAG_STABLE | FLAG_ASYNC)) {
+					if ((flag & (FLAG_TRACKING | FLAG_ASYNC)) !== FLAG_ASYNC) {
 						this._flag &= ~FLAG_SETUP;
 					}
 				} else {
@@ -3417,12 +3422,13 @@ function root(fn) {
 			}
 		}
 
-		/** Async, a callback suspend made in the fn, frozen by it, or
+		/** Async, a callback suspend made in the fn, swept in it, or
 		 *  shielded. A disposal waits for the run to end (dispose). The
 		 *  masks fold to one constant: a sync effect pays a single test. */
-		if (flag & (FLAG_ASYNC | FLAG_CALLBACK | FLAG_SHIELD | FLAG_PAUSED)) {
-			/** Frozen in its run: what it linked since is unlinked again. */
-			if (flag & FLAG_PAUSED) {
+		if (flag & (FLAG_ASYNC | FLAG_CALLBACK | FLAG_SHIELD | FLAG_DISPOSING)) {
+			/** Swept in its run: what the run linked after the sweep is
+			 *  unlinked again. A bound run links nothing. */
+			if ((flag & (FLAG_DISPOSING | FLAG_BOUND)) === FLAG_DISPOSING) {
 				clearDeps(this);
 			}
 			if (flag & FLAG_CALLBACK) {
@@ -3550,7 +3556,12 @@ function root(fn) {
 		}
 		let flag = this._flag;
 		this._flag = FLAG_DISPOSED;
-		clearDeps(this);
+		/** Swept: it holds no links, but a bound one its dep. */
+		if (flag & FLAG_DISPOSING) {
+			this._dep1 = null;
+		} else {
+			clearDeps(this);
+		}
 		/** As on a re-run: abort, then the finalizers of a run still in
 		 *  flight, then the children, then the cleanups. */
 		if (flag & FLAG_CHANNEL) {
@@ -3572,7 +3583,7 @@ function root(fn) {
 	 */
 	EffectProto._receive = function () {
 		let flag = this._flag;
-		if (flag & (FLAG_SHIELD | FLAG_PAUSED | FLAG_DISPOSED)) {
+		if (flag & (FLAG_SHIELD | FLAG_DISPOSING | FLAG_DISPOSED)) {
 			return;
 		}
 		if (this._owned === null) {
@@ -3594,7 +3605,7 @@ function root(fn) {
 		let args = this._args;
 		this._time = time;
 
-		if ((flag & (FLAG_STABLE | FLAG_SETUP)) === FLAG_STABLE) {
+		if (!(flag & (FLAG_TRACKING | FLAG_SETUP))) {
 			try {
 				if (flag & FLAG_BOUND) {
 					let dep = this._dep1;
@@ -3679,7 +3690,7 @@ function root(fn) {
 	 * @returns {void}
 	 */
 	ActionProto._receive = function () {
-		if (!(this._flag & (FLAG_PAUSED | FLAG_DISPOSED))) {
+		if (!(this._flag & (FLAG_DISPOSING | FLAG_DISPOSED))) {
 			RECEIVERS[RECEIVER_COUNT++] = this;
 		}
 	};
@@ -3689,8 +3700,14 @@ function root(fn) {
 	 * @returns {null} an action has no teardown to fail
 	 */
 	ActionProto._dispose = function () {
+		let flag = this._flag;
 		this._flag = FLAG_DISPOSED;
-		clearDeps(this);
+		/** Swept: it holds no links, but a bound one its dep. */
+		if (flag & FLAG_DISPOSING) {
+			this._dep1 = null;
+		} else {
+			clearDeps(this);
+		}
 		this._fn = this._args = this._owner = null;
 		return null;
 	};
@@ -3715,19 +3732,22 @@ function root(fn) {
 		}
 		let flag, node;
 		if (typeof depOrFn === "function") {
-			flag = async | FLAG_SETUP | ((0 | optsOrSeed) & OPTIONS);
+			flag = (async | FLAG_SETUP | FLAG_TRACKING) ^ ((0 | optsOrSeed) & OPTIONS);
 			node = new Compute(depOrFn, flag, null, fnOrSeed, argsOrOpts);
 		} else {
-			flag = async | FLAG_STABLE | FLAG_BOUND | FLAG_SINGLE | ((0 | argsOrOpts) & OPTIONS);
+			flag = async | FLAG_BOUND | FLAG_SINGLE | ((0 | argsOrOpts) & OPTIONS & ~STABLE);
 			node = new Compute(/** @type {!Function} */(fnOrSeed), flag, depOrFn, optsOrSeed, args);
-			node._dep1slot = connect(depOrFn, node, -1);
+			/** Made in a swept subtree: its dep is a reference, not a link. */
+			if (!(owner._flag & FLAG_DISPOSING)) {
+				node._dep1slot = connect(depOrFn, node, -1);
+			}
 		}
 		if (owner._flag & FLAG_OWNER) {
 			addOwned(owner, node);
 		}
-		/** Made in a frozen subtree: frozen with it (freeze). */
-		if (owner._flag & FLAG_PAUSED) {
-			node._flag |= FLAG_PAUSED;
+		/** Made in a swept subtree: born swept, it links nothing (sweep). */
+		if (owner._flag & FLAG_DISPOSING) {
+			node._flag = (node._flag | FLAG_DISPOSING) & ~(FLAG_TRACKING | FLAG_SETUP);
 		}
 		if (!(flag & FLAG_DEFER)) {
 			startCompute(node);
@@ -3756,12 +3776,15 @@ function root(fn) {
 		if (typeof depOrFn === "function") {
 			/** DEFER waits for a dep's first change: an unbound effect has
 			 *  none before its first run, so the option is masked. */
-			flag = async | FLAG_SETUP | ((0 | fnOrOpts) & OPTIONS & ~FLAG_DEFER);
+			flag = (async | FLAG_SETUP | FLAG_TRACKING) ^ ((0 | fnOrOpts) & OPTIONS & ~FLAG_DEFER);
 			node = new Effect(flag, depOrFn, null, owner, optsOrArgs);
 		} else {
-			flag = async | FLAG_STABLE | FLAG_BOUND | FLAG_SINGLE | ((0 | optsOrArgs) & OPTIONS);
+			flag = async | FLAG_BOUND | FLAG_SINGLE | ((0 | optsOrArgs) & OPTIONS & ~STABLE);
 			node = new Effect(flag, /** @type {!Function} */(fnOrOpts), depOrFn, owner, args);
-			node._dep1slot = connect(depOrFn, node, -1);
+			/** Made in a swept subtree: its dep is a reference, not a link. */
+			if (!(owner._flag & FLAG_DISPOSING)) {
+				node._dep1slot = connect(depOrFn, node, -1);
+			}
 		}
 		let level = owner._level + 1;
 		/** LEVELS and SCOPES start with levels 0 to 3, so only an owner
@@ -3774,10 +3797,10 @@ function root(fn) {
 		if (owner._flag & FLAG_OWNER) {
 			addOwned(owner, node);
 		}
-		/** A child made in a frozen subtree runs once now and is frozen
-		 *  with it (freeze). */
-		if (owner._flag & FLAG_PAUSED) {
-			node._flag |= FLAG_PAUSED;
+		/** Made in a swept subtree: born swept, it runs once now if it
+		 *  is due, and links nothing (sweep). */
+		if (owner._flag & FLAG_DISPOSING) {
+			node._flag = (node._flag | FLAG_DISPOSING) & ~(FLAG_TRACKING | FLAG_SETUP);
 		}
 		if ((flag & (FLAG_DEFER | FLAG_BOUND)) === (FLAG_DEFER | FLAG_BOUND)) {
 			deferEffect(node);
@@ -3827,19 +3850,23 @@ function root(fn) {
 		}
 		let flag, node;
 		if (typeof depOrFn === "function") {
-			flag = FLAG_SETUP | ((0 | fnOrOpts) & OPTIONS & ~FLAG_DEFER);
+			flag = (FLAG_SETUP | FLAG_TRACKING) ^ ((0 | fnOrOpts) & OPTIONS & ~FLAG_DEFER);
 			node = new Action(flag, depOrFn, null, this, optsOrArgs);
 		} else {
 			flag =
-				FLAG_STABLE | FLAG_BOUND | FLAG_SINGLE | ((0 | optsOrArgs) & OPTIONS);
+				FLAG_BOUND | FLAG_SINGLE | ((0 | optsOrArgs) & OPTIONS & ~STABLE);
 			node = new Action(flag, /** @type {!Function} */(fnOrOpts), depOrFn, this, args);
-			node._dep1slot = connect(depOrFn, node, -1);
+			/** Made in a swept subtree: its dep is a reference, not a link. */
+			if (!(this._flag & FLAG_DISPOSING)) {
+				node._dep1slot = connect(depOrFn, node, -1);
+			}
 		}
 		if (this._flag & FLAG_OWNER) {
 			addOwned(this, node);
 		}
-		if (this._flag & FLAG_PAUSED) {
-			node._flag |= FLAG_PAUSED;
+		/** Made in a swept subtree: born swept, it links nothing (sweep). */
+		if (this._flag & FLAG_DISPOSING) {
+			node._flag = (node._flag | FLAG_DISPOSING) & ~(FLAG_TRACKING | FLAG_SETUP);
 		}
 		if ((flag & (FLAG_DEFER | FLAG_BOUND)) === (FLAG_DEFER | FLAG_BOUND)) {
 			deferEffect(node);
@@ -3874,7 +3901,7 @@ function depsLoading(node) {
 	let dep = node._dep1;
 	let deps = node._deps;
 	let version = -1;
-	if (!(flag & FLAG_LOADING) && (flag & (FLAG_STABLE | FLAG_SETUP)) !== FLAG_STABLE) {
+	if (!(flag & FLAG_LOADING) && flag & (FLAG_TRACKING | FLAG_SETUP)) {
 		if (flag & FLAG_SETUP) {
 			if (dep !== null && dep._flag & FLAG_LOADING) {
 				return true;
@@ -3910,7 +3937,7 @@ function depsLoading(node) {
  * @param {Sender} sender
  */
 function track(node, sender) {
-	if ((node._flag & (FLAG_STABLE | FLAG_SETUP)) === FLAG_STABLE) {
+	if (!(node._flag & (FLAG_TRACKING | FLAG_SETUP))) {
 		return;
 	}
 	let version = STAMP;
@@ -3934,14 +3961,6 @@ function track(node, sender) {
  * @param {Sender} sender
  */
 function subscribe(receiver, sender) {
-	/** A disposed or frozen node links nothing again: it never runs
-	 *  again, though code of it may still run, such as a continuation
-	 *  that disposed its own tree. The receiver of a contextual write is
-	 *  paused for the write alone. */
-	let flag = receiver._flag;
-	if (flag & FLAG_DISPOSED || (flag & FLAG_PAUSED && receiver !== GUARDED)) {
-		return;
-	}
 	if (receiver._dep1 === null) {
 		receiver._dep1 = sender;
 		receiver._dep1slot = connect(sender, receiver, -1);
@@ -4254,7 +4273,7 @@ function clearRun(owner) {
 	/** A c.fatal() in it, or in a handler, froze the owner: the run it
 	 *  was about to start is aborted. */
 	if (isKilled(owner)) {
-		error = owner._flag & FLAG_PAUSED ? FATAL : null;
+		error = owner._flag & FLAG_DISPOSING ? FATAL : null;
 	}
 	owner._recover = null;
 	return error;
@@ -4408,7 +4427,7 @@ function raise(owner, error) {
 /**
  * Marks the tree `node` is in for disposal, for c.fatal(). Its
  * outermost owner, a root or an effect made on the global `c`, is
- * frozen, so nothing in it runs again, and queued: code of the tree may
+ * swept, so nothing in it runs again, and queued: code of the tree may
  * still be on the stack, so the flush disposes it once that has
  * unwound. Its shields are ended now, so the disposal doesn't wait for
  * them, as dispose(true) does. Every other tree is left alone.
@@ -4428,7 +4447,7 @@ function killTree(node, error) {
 		endShields(top);
 	}
 	if (!(top._flag & FLAG_DISPOSED)) {
-		freeze(top);
+		sweepTree(top);
 	}
 	/** Queued even when disposed already, so that a flush runs and
 	 *  throws the Fatal. */
@@ -4649,7 +4668,7 @@ function sweepDeps(stamp, dep1, deps) {
 /**
  * Marks every subscriber of `node` with `flag`, and wakes (_receive)
  * the ones that were neither pending nor stale already. Disposed,
- * frozen and locked subscribers are marked but not woken; _receive
+ * swept and locked subscribers are marked but not woken; _receive
  * tests these too.
  * @param {Sender} node
  * @param {number} flag
@@ -4659,7 +4678,7 @@ function notify(node, flag) {
 	if (sub !== null) {
 		let flags = sub._flag;
 		sub._flag |= flag;
-		if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_SHIELD | FLAG_PAUSED))) {
+		if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_SHIELD | FLAG_DISPOSING))) {
 			sub._receive();
 		}
 	}
@@ -4671,7 +4690,7 @@ function notify(node, flag) {
 			let flags = sub._flag;
 			sub._flag |= flag;
 			if (
-				!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_SHIELD | FLAG_PAUSED))
+				!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_SHIELD | FLAG_DISPOSING))
 			) {
 				sub._receive();
 			}
@@ -5307,11 +5326,11 @@ function settleNotify(node, quiet, rerun) {
 			if (
 				rerun &&
 				awaiter._flag & (FLAG_STALE | FLAG_PENDING) &&
-				!(awaiter._flag & (FLAG_SHIELD | FLAG_PAUSED))
+				!(awaiter._flag & (FLAG_SHIELD | FLAG_DISPOSING))
 			) {
 				waiters[i] = null;
 			}
-		} else if (!(awaiter._flag & FLAG_BLOCKED)) {
+		} else if (awaiter._flag & (FLAG_TRACKING | FLAG_SETUP) && !(awaiter._flag & FLAG_BLOCKED)) {
 			subscribe(awaiter, node);
 		}
 		clearRespond(awaiter, node);
@@ -5396,7 +5415,7 @@ function notifyMarked(sub, quiet) {
 		sub._flag = flags & ~FLAG_VISIT;
 		if (!quiet) {
 			sub._flag |= FLAG_STALE;
-			if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_PAUSED))) {
+			if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_DISPOSING))) {
 				sub._receive();
 			}
 		}
@@ -6134,21 +6153,25 @@ function deliverRejects() {
 }
 
 /**
- * Freezes the subtree of an owner that only ends in its disposal: a
- * c.fatal() ended its tree, or its disposal waits for its shields. It is
- * disposed in part: every node in it leaves its deps, so no change
- * reaches it again, and a compute keeps its last value. Its teardown
- * later does the rest. Activations in flight go on, and what they read
- * links again: FLAG_PAUSED keeps that from waking them, and a run in
- * progress unlinks it when it ends, as a run disposed in progress does.
+ * Sweeps the subtree of an owner that only ends in its disposal: a
+ * c.fatal() ended its tree, or its disposal is held for its shields. It
+ * is disposed in part, once: every node in it leaves its deps and its
+ * deferred deps, and is no longer tracking, so no change reaches it
+ * again and nothing links it again. A compute keeps its last value.
+ * Its teardown later does the rest. Activations in flight go on, and a
+ * run in progress unlinks what it linked after the sweep when it ends.
  * @param {Owner} node
  * @returns {void}
  */
-function freeze(node) {
-	node._flag |= FLAG_PAUSED;
+function sweepTree(node) {
+	if (node._flag & FLAG_DISPOSING) {
+		return;
+	}
 	/** A root tracks nothing. */
-	if (node._dep1 !== void 0) {
-		clearDeps(node);
+	if (node._dep1 === void 0) {
+		node._flag |= FLAG_DISPOSING;
+	} else {
+		sweep(/** @type {Receiver} */(node));
 	}
 	let owned = node._owned;
 	if (owned !== null) {
@@ -6156,29 +6179,48 @@ function freeze(node) {
 		for (let i = 0; i < count; i++) {
 			let child = owned[i];
 			if (child._flag & FLAG_OWNER) {
-				freeze(/** @type {Owner} */(child));
-			} else if (!(child._flag & FLAG_DISPOSED)) {
-				/** Not stale either: a read gets its value, and a bound
-				 *  one never runs without its dep. */
-				child._flag = (child._flag | FLAG_PAUSED) & ~(FLAG_STALE | FLAG_PENDING);
-				clearDeps(child);
+				sweepTree(/** @type {Owner} */(child));
+			} else if (!(child._flag & (FLAG_DISPOSED | FLAG_DISPOSING))) {
+				sweep(/** @type {Receiver} */(child));
 			}
 		}
 	}
 }
 
 /**
+ * Disposes a receiver in part: unlinks it from its deps and drops its
+ * deferred deps, and clears its tracking, so nothing links it again,
+ * and its stale bits, so a read gets its value and a queued run is
+ * skipped. A bound node keeps _dep1 to read, unlinked. Its teardown
+ * leaves its deps alone (FLAG_DISPOSING).
+ * @param {Receiver} node
+ * @returns {void}
+ */
+function sweep(node) {
+	let flag = node._flag;
+	node._flag = (flag | FLAG_DISPOSING) & ~(FLAG_TRACKING | FLAG_SETUP | FLAG_STALE | FLAG_PENDING);
+	if (flag & FLAG_BOUND) {
+		clearReceiver(node._dep1, node._dep1slot);
+	} else {
+		clearDeps(node);
+	}
+	if (flag & FLAG_CHANNEL) {
+		node._chan._defers = null;
+	}
+}
+
+/**
  * Records the disposal of a locked owner, which waits until the shields
  * under it release (D10). It is not marked disposed until then, so it
- * still reads and creates children. Its subtree is frozen meanwhile
- * (freeze).
+ * still reads and creates children. Its subtree is swept meanwhile
+ * (sweepTree).
  * @param {Owner} node
  * @returns {void}
  */
 function deferDispose(node) {
-	if (!(node._flag & FLAG_DISPOSING)) {
-		node._flag |= FLAG_DISPOSING;
-		freeze(node);
+	if (!(node._flag & FLAG_HELD)) {
+		node._flag |= FLAG_HELD;
+		sweepTree(node);
 	}
 }
 
@@ -6226,8 +6268,8 @@ function countOff(node) {
 		lockPath(SHIELDS[i]);
 	}
 	for (next = node; next !== null && next._flag & FLAG_OWNER; next = next._owner) {
-		if ((next._flag & (FLAG_SHIELD | FLAG_DISPOSING)) === FLAG_DISPOSING) {
-			next._flag = (next._flag & ~FLAG_DISPOSING) | FLAG_DISPOSED;
+		if ((next._flag & (FLAG_SHIELD | FLAG_HELD)) === FLAG_HELD) {
+			next._flag = (next._flag & ~FLAG_HELD) | FLAG_DISPOSED;
 		}
 	}
 }
@@ -6239,7 +6281,7 @@ function countOff(node) {
  * waited is torn down, children first. Every freed node above that with
  * a deferred re-run or check is queued: an owner that turns out
  * unchanged leaves its children's to run. Unless an owner further up
- * still waits to be disposed: then its subtree stays frozen, and the
+ * still waits to be disposed: then its subtree stays swept, and the
  * re-runs are dropped.
  * @param {Owner | null} node
  * @returns {void}
@@ -6251,12 +6293,12 @@ function replay(node) {
 	let disposed = null;
 	/** @type {Array<Owner> | null} */
 	let reruns = null;
-	let frozen = false;
+	let swept = false;
 	for (let next = node; next !== null && next._flag & FLAG_OWNER; next = next._owner) {
 		let flag = next._flag;
 		if (flag & FLAG_SHIELD) {
-			if (flag & FLAG_DISPOSING) {
-				frozen = true;
+			if (flag & FLAG_HELD) {
+				swept = true;
 				break;
 			}
 		} else {
@@ -6280,8 +6322,8 @@ function replay(node) {
 		}
 	}
 	/** Under an owner that still waits to be disposed, the subtree is
-	 *  frozen, children made meanwhile too: the re-runs are dropped. */
-	if (!frozen && reruns !== null) {
+	 *  swept, children made meanwhile too: the re-runs are dropped. */
+	if (!swept && reruns !== null) {
 		for (let i = 0; i < reruns.length; i++) {
 			/** @type {Effect} */(reruns[i])._receive();
 		}
@@ -6633,7 +6675,7 @@ function endRun(node, error) {
 	try {
 		teardown(node);
 	} finally {
-		if (node._flag & FLAG_DISPOSING) {
+		if (node._flag & FLAG_HELD) {
 			FAILED.push(/** @type {Owner} */(node));
 		}
 		if (shielded) {
@@ -6695,15 +6737,15 @@ function flushEffects(queue, count, time) {
 		/** The pre-run check is inside the try: a throw from it, such as
 		 *  a cycle, is the node's error too, and the queue drains on. */
 		try {
-			/** A node frozen after it was queued does not run. */
+			/** A node swept after it was queued does not run. */
 			if (
-				(node._flag & (FLAG_STALE | FLAG_PAUSED)) === FLAG_STALE ||
-				((node._flag & (FLAG_PENDING | FLAG_PAUSED)) === FLAG_PENDING &&
+				(node._flag & (FLAG_STALE | FLAG_DISPOSING)) === FLAG_STALE ||
+				((node._flag & (FLAG_PENDING | FLAG_DISPOSING)) === FLAG_PENDING &&
 					needsUpdate(node, time))
 			) {
 				FENCE = SEED;
 				node._update(time);
-			} else if (!(node._flag & FLAG_PAUSED)) {
+			} else if (!(node._flag & FLAG_DISPOSING)) {
 				node._flag &= ~(FLAG_STALE | FLAG_PENDING);
 			}
 		} catch (error) {
@@ -7029,7 +7071,7 @@ export {
 	FLAG_SETUP,
 	FLAG_LOADING,
 	FLAG_DEFER,
-	FLAG_STABLE,
+	FLAG_TRACKING,
 	FLAG_EQUAL,
 	FLAG_ASYNC,
 	FLAG_BOUND,
@@ -7042,7 +7084,7 @@ export {
 	FLAG_SINGLE,
 	FLAG_EAGER,
 	FLAG_PURGE,
-	FLAG_PAUSED,
+	FLAG_DISPOSING,
 	FLAG_OWNER,
 	FLAG_CALLBACK,
 	FLAG_VISIT,
@@ -7053,6 +7095,7 @@ export {
 	Fatal,
 	DEFER,
 	STABLE,
+	TRACKING,
 	WEAK,
 	EAGER,
 	OPTIONS,

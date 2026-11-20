@@ -746,8 +746,9 @@ describe("c.defer()", () => {
 		const tok = signal("a");
 		const d = deferred();
 		let runs = 0;
-		const t = c.task(s, (v, c) => {
+		const t = c.task((c) => {
 			runs++;
+			const v = c.val(s);
 			const k = c.defer(tok);
 			return v === 0 ? c.suspend(d.promise) : k + v;
 		});

@@ -4,6 +4,7 @@ export {
     Fatal,
     DEFER,
     STABLE,
+    TRACKING,
     WEAK,
     EAGER,
     DISPOSED,

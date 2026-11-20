@@ -832,7 +832,7 @@ The options are `STABLE`, `WEAK` and `EAGER` below, and `DEFER`, which skips a n
 
 #### `STABLE`
 
-A stable node tracks its dependencies on its first run, and freezes them in place. Later runs read through `c.val()` without subscribing, so they skip the reconcile machinery that handles dynamic dependencies. This is useful for a compute or effect that reads a long array of signals that never changes. A bound node (`c.compute(dep, fn)`) is always stable.
+A stable node tracks its dependencies on its first run, and freezes them in place. Later runs read through `c.val()` without subscribing, so they skip the reconcile machinery that handles dynamic dependencies. For an async node, the first run is its whole first activation: what it reads, awaits or defers until that settles. After it, nothing links it again, not an `await` of a task, nor `c.defer()`. This is useful for a compute or effect that reads a long array of signals that never changes. A bound node (`c.compute(dep, fn)`) is always stable.
 
 ```ts
 import { root, signal, STABLE } from "anod";
@@ -920,13 +920,15 @@ Makes a compute push-based instead of pull-based. An eager compute re-evaluates 
 
 #### `is()`
 
-`node.is(flag)` tells whether a node has an option or a state set. The states are `DISPOSED`, `LOADING` and `ERROR`. It works on every node, and on `c` inside a node's callback.
+`node.is(flag)` tells whether a node has an option or a state set. The options it reads are `DEFER`, `WEAK` and `EAGER`. The states are `DISPOSED`, `LOADING`, `ERROR` and `TRACKING`. It works on every node, and on `c` inside a node's callback.
+
+`TRACKING` means the node registers the dependencies it reads. A node created with `STABLE` is not tracking, nor is a bound node, which only listens to its one dependency, nor a disposed one. `STABLE` is the creation option, `TRACKING` the state you read back: the two share a bit, so `is(STABLE)` is a compile error in TypeScript, and reads as `is(TRACKING)` in JavaScript.
 
 ```ts
-import { root, signal, LOADING, ERROR, DISPOSED, STABLE } from "anod";
+import { root, signal, LOADING, ERROR, DISPOSED, STABLE, TRACKING } from "anod";
 root((c) => {
 	const user = c.task(async (c) => fetchUser(), void 0, STABLE);
-	user.is(STABLE); // true
+	user.is(TRACKING); // false
 	user.is(LOADING); // true while the fetch is in flight
 	user.is(ERROR); // true if the fetch failed
 	user.dispose();
@@ -1253,7 +1255,7 @@ Use one suspend per step: the fn makes the first, and each callback may make the
 
 ### Deferred dependencies with `c.defer()`
 
-`c.defer()` reads a signal's value without subscribing during the sync body. Instead, the dependency is registered at settle time after the async work completes. This is useful when you need a value for async work but don't want changes to that value to cancel your in-flight operation.
+`c.defer()` reads a signal's value without subscribing during the sync body. Instead, the dependency is registered at settle time after the async work completes. A node that is not tracking, such as a bound node or a stable one after its first activation, registers nothing: `c.defer()` reads as `c.val()` does. This is useful when you need a value for async work but don't want changes to that value to cancel your in-flight operation.
 
 ```ts
 import { root, signal } from "anod";

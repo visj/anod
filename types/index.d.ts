@@ -4,6 +4,7 @@ export {
 	Fatal,
 	DEFER,
 	STABLE,
+	TRACKING,
 	WEAK,
 	EAGER,
 	DISPOSED,
@@ -20,6 +21,7 @@ export {
 export type {
 	Resolve,
 	Option,
+	Flag,
 	EffectOption,
 	ResourceOption,
 	StableOption,

@@ -10,7 +10,6 @@ import {
     addOwned,
     startRoot,
     startEffect,
-    FLAG_STABLE,
     FLAG_BOUND,
     FLAG_SINGLE,
     FLAG_OWNER,
@@ -33,7 +32,7 @@ import {
  * Imports the source, since the dist build renames every _ property.
  */
 function ListEffect(owner, list, key, render) {
-    Effect.call(this, FLAG_STABLE | FLAG_BOUND | FLAG_SINGLE, reconcile, list, owner, void 0);
+    Effect.call(this, FLAG_BOUND | FLAG_SINGLE, reconcile, list, owner, void 0);
     this._key = key;
     this._render = render;
     this._items = new Map();

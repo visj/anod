@@ -5,6 +5,7 @@ import {
     root,
     c,
     STABLE,
+    TRACKING,
     WEAK,
     EAGER,
     DEFER,
@@ -23,42 +24,55 @@ describe("is()", () => {
     test("reads back the creation options of a compute", () => {
         const s = signal(1);
         const plain = c.compute((cx) => cx.val(s));
-        const stable = c.compute((cx) => cx.val(s), void 0, STABLE);
         const weak = c.compute((cx) => cx.val(s), void 0, WEAK);
         const eager = c.compute((cx) => cx.val(s), void 0, EAGER);
         const deferred = c.compute((cx) => cx.val(s), void 0, DEFER);
-        expect([plain.is(STABLE), plain.is(WEAK), plain.is(EAGER), plain.is(DEFER)]).toEqual([false, false, false, false]);
-        expect(stable.is(STABLE)).toBe(true);
+        expect([plain.is(WEAK), plain.is(EAGER), plain.is(DEFER)]).toEqual([false, false, false]);
         expect(weak.is(WEAK)).toBe(true);
         expect(eager.is(EAGER)).toBe(true);
         expect(deferred.is(DEFER)).toBe(true);
-        expect(stable.is(WEAK)).toBe(false);
+        expect(weak.is(EAGER)).toBe(false);
+    });
+
+    test("TRACKING: a node tracks its deps unless it is STABLE", () => {
+        const s = signal(1);
+        const plain = c.compute((cx) => cx.val(s));
+        const stable = c.compute((cx) => cx.val(s), void 0, STABLE);
+        expect(plain.is(TRACKING)).toBe(true);
+        expect(stable.is(TRACKING)).toBe(false);
     });
 
     test("JavaScript can pass several options at creation", () => {
         const s = signal(1);
         const n = c.compute((cx) => cx.val(s), void 0, STABLE | WEAK);
-        expect([n.is(STABLE), n.is(WEAK), n.is(EAGER)]).toEqual([true, true, false]);
+        expect([n.is(TRACKING), n.is(WEAK), n.is(EAGER)]).toEqual([false, true, false]);
     });
 
-    test("a bound node is always stable", () => {
+    test("a bound node never tracks", () => {
         const s = signal(1);
         const n = c.compute(s, (v) => v + 1);
         let inside;
         c.effect(s, (v, cx) => {
-            inside = cx.is(STABLE);
+            inside = cx.is(TRACKING);
         });
-        expect(n.is(STABLE)).toBe(true);
-        expect(inside).toBe(true);
+        expect(n.is(TRACKING)).toBe(false);
+        expect(inside).toBe(false);
+    });
+
+    test("a disposed node is not tracking", () => {
+        const s = signal(1);
+        const n = c.compute((cx) => cx.val(s));
+        n.dispose();
+        expect(n.is(TRACKING)).toBe(false);
     });
 
     test("works on c inside the node's own callback", () => {
         const s = signal(1);
         let seen;
         const n = c.compute((cx) => {
-            seen = [cx.is(STABLE), cx.is(DISPOSED)];
+            seen = [cx.is(TRACKING), cx.is(DISPOSED)];
             return cx.val(s);
-        }, void 0, STABLE);
+        });
         n.get();
         expect(seen).toEqual([true, false]);
     });

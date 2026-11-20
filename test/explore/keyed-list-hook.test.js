@@ -1,7 +1,7 @@
 import { describe, test, expect } from "#test-runner";
 import {
     Effect, Root, Fatal, signal, root, batch, connect, addOwned, startRoot, startEffect,
-    FLAG_STABLE, FLAG_BOUND, FLAG_SINGLE, FLAG_OWNER, FLAG_DISPOSED, DISPOSED
+    FLAG_BOUND, FLAG_SINGLE, FLAG_OWNER, FLAG_DISPOSED, DISPOSED
 } from "../../src/internal.js";
 
 /**
@@ -23,7 +23,7 @@ import {
  * which _dispose() sets before it tears down.
  */
 function ListEffect(owner, list, key, render) {
-    Effect.call(this, FLAG_STABLE | FLAG_BOUND | FLAG_SINGLE, reconcile, list, owner, void 0);
+    Effect.call(this, FLAG_BOUND | FLAG_SINGLE, reconcile, list, owner, void 0);
     this._key = key;
     this._render = render;
     this._items = new Map();

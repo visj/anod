@@ -37,7 +37,7 @@ export declare const FLAG_WEAK: number;
 export declare const FLAG_SETUP: number;
 export declare const FLAG_LOADING: number;
 export declare const FLAG_DEFER: number;
-export declare const FLAG_STABLE: number;
+export declare const FLAG_TRACKING: number;
 export declare const FLAG_EQUAL: number;
 export declare const FLAG_ASYNC: number;
 export declare const FLAG_BOUND: number;
@@ -50,7 +50,7 @@ export declare const FLAG_RELAY: number;
 export declare const FLAG_SINGLE: number;
 export declare const FLAG_EAGER: number;
 export declare const FLAG_PURGE: number;
-export declare const FLAG_PAUSED: number;
+export declare const FLAG_DISPOSING: number;
 export declare const FLAG_OWNER: number;
 export declare const FLAG_CALLBACK: number;
 /** A scratch mark on any node, set and cleared within one engine call:
@@ -66,14 +66,19 @@ declare const EFFECT_OPTION: unique symbol;
 declare const RESOURCE_OPTION: unique symbol;
 declare const STABLE_OPTION: unique symbol;
 declare const STATE: unique symbol;
+declare const FLAG: unique symbol;
 declare const DEFECT_TYPE: unique symbol;
 
 /**
  * A creation option: STABLE, EAGER, WEAK or DEFER. Pass one in a
- * factory's `opts`; it is fixed once the node is created, and `is()`
- * reads it back.
+ * factory's `opts`; it is fixed once the node is created.
  */
 export type Option = number & { readonly [OPTION]: true };
+/**
+ * What `is()` answers for: the options EAGER, WEAK and DEFER, and the
+ * states. STABLE is not one: read `is(TRACKING)`, its inverse.
+ */
+export type Flag = number & { readonly [FLAG]: true };
 /** The options an effect or spawn takes too: STABLE and DEFER. */
 export type EffectOption = Option & { readonly [EFFECT_OPTION]: true };
 /** The option a resource takes too: DEFER. */
@@ -84,8 +89,8 @@ export type ResourceOption = EffectOption & { readonly [RESOURCE_OPTION]: true }
  * its first run.
  */
 export type StableOption = EffectOption & { readonly [STABLE_OPTION]: true };
-/** A node state, read with `is()`: DISPOSED, LOADING or ERROR. */
-export type State = number & { readonly [STATE]: true };
+/** A node state, read with `is()`: DISPOSED, LOADING, ERROR or TRACKING. */
+export type State = Flag & { readonly [STATE]: true };
 /** The type of a Defect: REFUSE or PANIC. */
 export type DefectType = number & { readonly [DEFECT_TYPE]: true };
 
@@ -118,16 +123,17 @@ export declare class Fatal {
  * bound effect when its dep first changes, and a resource's loader on
  * its first refresh().
  */
-export declare const DEFER: ResourceOption;
+export declare const DEFER: ResourceOption & Flag;
 /**
  * Tracks dependencies on the first run only. Later runs read through
- * `c.val()` without subscribing. A bound node is always stable.
+ * `c.val()` without subscribing. A bound node is always stable. The node
+ * reads back as not `is(TRACKING)`.
  */
 export declare const STABLE: StableOption;
 /** A compute releases its value and runs its cleanups once it loses its last subscriber. */
-export declare const WEAK: Option;
+export declare const WEAK: Option & Flag;
 /** A compute re-runs as soon as a dependency changes, instead of when it is read. */
-export declare const EAGER: Option;
+export declare const EAGER: Option & Flag;
 
 /** Every option flag, for masking the opts a caller passes in. */
 export declare const OPTIONS: number;
@@ -138,6 +144,11 @@ export declare const DISPOSED: State;
 export declare const LOADING: State;
 /** The node's value is a Defect. */
 export declare const ERROR: State;
+/**
+ * The node registers the deps it reads: not a STABLE or bound node, nor
+ * a disposed one.
+ */
+export declare const TRACKING: State;
 
 /** Every bit `is()` answers for; the rest are internal. */
 export declare const PUBLIC: number;
@@ -151,7 +162,7 @@ export interface ReadonlySignal<T = any> {
 	get(): T;
 	notify(): void;
 	/** Whether the node has `flag` set: a creation option or a state. */
-	is(flag: Option | State): boolean;
+	is(flag: Flag): boolean;
 }
 
 export interface Signal<T = any> extends ReadonlySignal<T> {
@@ -258,7 +269,7 @@ export interface Task<T = any> extends Compute<T> {}
 
 export interface Root {
 	/** Whether the node has `flag` set: a creation option or a state. */
-	is(flag: Option | State): boolean;
+	is(flag: Flag): boolean;
 	/**
 	 * A handler that returns has handled the error. One that throws passes
 	 * what it throws on, to the next handler and up the owners.
@@ -332,7 +343,7 @@ export interface Spawn extends Effect {}
  */
 export interface Action {
 	/** Whether the node has `flag` set: a creation option or a state. */
-	is(flag: Option | State): boolean;
+	is(flag: Flag): boolean;
 	/** Runs the action again, as if a dependency had changed. */
 	refresh(): void;
 	dispose(): void;
@@ -462,7 +473,7 @@ export interface ActionContext {
 	/** Fails the run with a PANIC. A REFUSE becomes a PANIC with its error. */
 	panic(val: unknown): never;
 	/** Whether this node has `flag` set: a creation option or a state. */
-	is(flag: Option | State): boolean;
+	is(flag: Flag): boolean;
 	/**
 	 * Runs this node again, as if a dependency had changed: for a value
 	 * derived from outside the graph. Called during the run, it runs
@@ -520,7 +531,7 @@ export interface RootContext extends Factory {
 	 */
 	fatal(val: unknown): never;
 	/** Whether this node has `flag` set: a creation option or a state. */
-	is(flag: Option | State): boolean;
+	is(flag: Flag): boolean;
 }
 
 /** Bound effect callback context. */

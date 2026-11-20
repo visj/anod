@@ -107,22 +107,24 @@ describe("declarations", () => {
 
     test("options, states and Defect types type-check where they belong", () => {
         const { diagnostics } = compile(`
-            import { c, signal, root, STABLE, WEAK, EAGER, DEFER, DISPOSED, LOADING, ERROR, REFUSE, PANIC, Fatal } from "./index.js";
+            import { c, signal, root, STABLE, WEAK, EAGER, DEFER, DISPOSED, LOADING, ERROR, TRACKING, REFUSE, PANIC, Fatal } from "./index.js";
             import type { Defect } from "./index.js";
             const s = signal(1);
             const n = c.compute((cx) => cx.val(s), void 0, STABLE);
             c.compute((cx) => cx.val(s), void 0, WEAK);
             c.compute((cx) => cx.val(s), void 0, EAGER);
-            c.effect(s, (v, cx) => { cx.is(STABLE); }, DEFER);
+            c.effect(s, (v, cx) => { cx.is(TRACKING); }, DEFER);
             c.spawn(async (cx) => { cx.is(LOADING); }, STABLE);
             c.task(async (cx) => 1, void 0, EAGER);
-            const a = c.action((cx) => { cx.set(s, cx.val(s) + 1); cx.pending(n); cx.rejected(n); cx.is(STABLE); }, STABLE);
+            const a = c.action((cx) => { cx.set(s, cx.val(s) + 1); cx.pending(n); cx.rejected(n); cx.is(TRACKING); }, STABLE);
             c.action(s, (v: number, cx) => { cx.set(s, v); }, DEFER);
             c.action(s, (v, cx, args: string) => {}, DEFER, "x");
             root((cx) => cx.action((cx) => {}));
             a.is(DISPOSED);
             a.dispose();
-            n.is(STABLE);
+            n.is(TRACKING);
+            n.is(WEAK);
+            n.is(DEFER);
             n.is(LOADING);
             s.is(ERROR);
             root((cx) => cx.is(DISPOSED));
@@ -158,6 +160,8 @@ describe("declarations", () => {
             "c.compute(() => 1, void 0, STABLE | WEAK);",
             "c.compute(() => 1, void 0, 2048);",
             "n.is(REFUSE);",
+            "n.is(STABLE);",
+            "c.compute(() => 1, void 0, TRACKING);",
             "n.is(LOADING | ERROR);",
             "if (d.type === ERROR) {}",
             "new Defect('x', PANIC);",
@@ -186,7 +190,7 @@ describe("declarations", () => {
             "c.action(() => {}).cleanup(() => {});"
         ];
         const header = [
-            `import { c, STABLE, WEAK, EAGER, LOADING, ERROR, REFUSE, PANIC, Defect, Fatal } from "./index.js";`,
+            `import { c, STABLE, WEAK, EAGER, LOADING, ERROR, TRACKING, REFUSE, PANIC, Defect, Fatal } from "./index.js";`,
             "const n = c.compute(() => 1);",
             `declare const d: import("./index.js").Defect;`
         ];
