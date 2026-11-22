@@ -725,6 +725,8 @@ function Channel() {
 	this._stream = -1;
 	/** @type {number} Array awaits in flight: FLAG_BLOCKED is set while there are any. */
 	this._blocked = 0;
+	/** @type {Promise | null} The step an effect's hold covers (holdStep): only its release ends it. */
+	this._step = null;
 }
 
 /**
@@ -6116,24 +6118,49 @@ function holdStep(node, time, promise) {
 	if (!(node._type & TYPE_OWNER)) {
 		return true;
 	}
+	let effect = /** @type {Effect} */(node);
 	/** A node with a shield of its own waits anyway, but a step after
 	 *  a held one whose re-run or disposal waits never runs. One locked
 	 *  only from below is held too: the lock below can end first. */
-	if (node._flag & FLAG_SHIELD && SHIELDS.indexOf(node) !== -1) {
-		return !heldChange(/** @type {Effect} */(node));
+	if (effect._flag & FLAG_SHIELD && SHIELDS.indexOf(effect) !== -1) {
+		if (heldChange(effect)) {
+			return false;
+		}
+		/** Held for the step before, whose release lands before this
+		 *  step's continuation: the hold now covers this step, and only
+		 *  this step's release ends it. */
+		if (effect._flag & FLAG_HOLD) {
+			armRelease(effect, promise);
+		}
+		return true;
 	}
-	let effect = /** @type {Effect} */(node);
 	effect._flag |= FLAG_HOLD;
 	SHIELDS.push(effect);
 	lockPath(effect);
-	let release = function () {
-		releaseHold(effect);
-	};
-	/** One tick later: a step that ended the run settles or fails it
-	 *  through the fn's promise, whose reaction is queued after this
-	 *  one, and it lands first, as current. */
-	promise.then(NOOP).then(release, release);
+	armRelease(effect, promise);
 	return true;
+}
+
+/**
+ * Makes the hold of `node` cover the step `promise` lets through, and
+ * schedules its release one tick after the continuation: a step that
+ * ended the run settles or fails it through the fn's promise, whose
+ * reaction is queued after the continuation, and it lands first, as
+ * current. A release for an earlier step does nothing.
+ * @param {Effect} node
+ * @param {Promise} promise
+ * @returns {void}
+ */
+function armRelease(node, promise) {
+	let chan = node._channel();
+	chan._step = promise;
+	let release = function () {
+		if (chan._step === promise) {
+			chan._step = null;
+			releaseHold(node);
+		}
+	};
+	promise.then(NOOP).then(release, release);
 }
 
 /**

@@ -76,6 +76,7 @@ Branch `fix/settle-stamps` fixes bugs 39 and 40. An async settle no longer overw
 | [39](39-settle-stamps/README.md) | A settle inside another node's run overwrites its dependency stamps | 5 | 24, 40 | fixed on `fix/settle-stamps` |
 | [40](40-settle-in-run/README.md) | A settle inside another node's run is lost on its readers | 5 | 16, 39 | fixed on `fix/settle-stamps` |
 | [41](41-suspend-steps/README.md) | Callback suspends can't chain, adopt, or wait on promises, and an async write hides its loading | 39 | 24, D9 | fixed on `feat/suspend-all` |
+| [43](43-async-runtime/README.md) | The async runtime review: error walks, leaks, a wrapper per promise, a shared block bit and a stale step | 17 | 41 | fixed on `fix/round5` |
 
 Suggested grouping for fix branches, by the code they touch:
 

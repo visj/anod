@@ -357,7 +357,8 @@
       "$transact": "Ee",
       "$pull": "be",
       "$refreshSender": "ke",
-      "$queued": "me"
+      "$queued": "me",
+      "$armRelease": "_e"
     }
   },
   "props": {
@@ -417,7 +418,9 @@
       "$_save": "dt",
       "$_failed": "vt",
       "$_type": "Et",
-      "$_stream": "bt"
+      "$_stream": "bt",
+      "$_blocked": "kt",
+      "$_step": "_t"
     }
   }
 }

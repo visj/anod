@@ -1,6 +1,6 @@
 import { spawnSync } from "child_process";
 import { describe, test, expect, describeSrc } from "#test-runner";
-import { signal, root } from "#anod";
+import { signal, root, resource, batch } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = async (n = 10) => {
@@ -9,11 +9,11 @@ const settle = async (n = 10) => {
 	}
 };
 
-/** Regression tests for the bugs docs/async-review.md Part A fixed. */
+/** Bug 43, parts 1-6: the bugs docs/async-review.md Part A found and fixed. */
 describe("endRun and checkRecover", () => {
 	/** E1: a handler takes the run's error, and the replay of the shield it released throws. */
 	test("a replay that throws after a handler took the run's error reaches the platform as its own error", () => {
-		const src = new URL("../src/index.js", import.meta.url).href;
+		const src = new URL("../../src/index.js", import.meta.url).href;
 		const script = `
 			import { root, signal } from ${JSON.stringify(src)};
 			let seen = null;
@@ -146,6 +146,21 @@ describe("endRun and checkRecover", () => {
 			const expected = several ? ["first", "second", "threw:run"] : ["second", "threw:run"];
 			expect(log).toEqual(expected);
 		}
+	});
+});
+
+describe("resource writes", () => {
+	/** R5: set() at idle resolved the updater, and asyncAssign resolved its result again. */
+	test("an optimistic save at idle writes what the updater returns, a function included, as a queued one does", () => {
+		const f = () => "called";
+		const idle = resource(0);
+		idle.set(() => f, async () => {});
+		const queued = resource(0);
+		batch(() => {
+			queued.set(() => f, async () => {});
+		});
+		expect(queued.get()).toBe(f);
+		expect(idle.get()).toBe(f);
 	});
 });
 
