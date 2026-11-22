@@ -362,17 +362,6 @@ var DISPOSES = [];
 var DISPOSER_COUNT = 0;
 
 /**
- * Rejections of the waiters of disposed tasks and resources, held
- * until the teardown that disposed them has finished, as quadruples
- * [awaiter, reject, error, the awaiter's _time, ...]. A waiter that the
- * same teardown disposed, or that ran again since, is skipped then,
- * whatever order the nodes went in. deliverRejects() swaps in a new
- * array for each round.
- * @type {Array<AsyncReceiver | Function | Defect | number>}
- */
-var REJECTS = [];
-
-/**
  * The write queue: three parallel arrays that share SENDER_COUNT. The
  * drain calls UPDATES[i](SENDERS[i], PAYLOADS[i]) for each entry,
  * then clears them back to null. Entries are signal and resource writes
@@ -5613,7 +5602,7 @@ function clearRespond(awaiter, responder) {
  * Rejects every waiter of a responder that is being disposed. The list
  * is detached and every waiter's link back to the responder cleared
  * first, so nothing a reject does can reach the list. The rejections
- * are queued on REJECTS: every dispose runs inside a flush or a
+ * are queued on the write queue: every dispose runs inside a flush or a
  * transaction, whose flush delivers them once the disposal has
  * finished. Each
  * carries the waiter's activation, so a waiter that re-ran before the
@@ -5630,32 +5619,21 @@ function rejectWaiters(responder, responderCh, error) {
 	responder._flag &= ~FLAG_WAITER;
 	for (let i = 0; i < count; i += 3) {
 		clearRespond(/** @type {AsyncReceiver} */(waiters[i]), responder);
-		REJECTS.push(waiters[i], waiters[i + 2], error, waiters[i]._time);
+		postSettle(waiters[i], { _value: error, _fn: waiters[i + 2], _time: waiters[i]._time }, rejectLater);
 	}
 }
 
 /**
- * Delivers the rejections held in REJECTS. A rejection that causes a
- * further disposal appends to the queue, and is delivered in the same
- * walk once that disposal has finished. Each round takes the queue off
- * first: a delivery outside a flush may start one (a settle at idle),
- * which delivers what was appended since, not the round in progress.
+ * Delivers one rejection queued by rejectWaiters(), once the teardown
+ * that queued it has finished: the drain skips a waiter that it
+ * disposed, and one that ran again since never sees it.
+ * @param {AsyncReceiver} awaiter
+ * @param {{ _value: Defect, _fn: Function, _time: number }} payload
  * @returns {void}
  */
-function deliverRejects() {
-	while (REJECTS.length !== 0) {
-		let rejects = REJECTS;
-		REJECTS = [];
-		for (let i = 0; i < rejects.length; i += 4) {
-			let awaiter = /** @type {AsyncReceiver} */(rejects[i]);
-			try {
-				if (awaiter._time === rejects[i + 3]) {
-					deliver(awaiter, /** @type {Function} */(rejects[i + 1]), rejects[i + 2], true);
-				}
-			} catch (err) {
-				collect(err);
-			}
-		}
+function rejectLater(awaiter, payload) {
+	if (awaiter._time === payload._time) {
+		deliver(awaiter, payload._fn, payload._value, true);
 	}
 }
 
@@ -7045,13 +7023,6 @@ function flush() {
 				 *  come after it. */
 				TIME++;
 			}
-			/** The rejections a disposal collected, now that it has finished:
-			 *  the waiters it disposed too are skipped. Rejections collected
-			 *  later in the pass come back here on the next one. */
-			if (REJECTS.length !== 0) {
-				deliverRejects();
-				TIME++;
-			}
 			if (SENDER_COUNT > 0) {
 				let count = 0;
 				let i = 0;
@@ -7128,7 +7099,6 @@ function flush() {
 		} while (
 			SENDER_COUNT > 0 ||
 			DISPOSER_COUNT > 0 ||
-			REJECTS.length !== 0 ||
 			COMPUTE_COUNT > 0 ||
 			SCOPE_COUNT > 0 ||
 			RECEIVER_COUNT > 0
@@ -7141,7 +7111,6 @@ function flush() {
 		if (
 			SENDER_COUNT > 0 ||
 			DISPOSER_COUNT > 0 ||
-			REJECTS.length !== 0 ||
 			COMPUTE_COUNT > 0 ||
 			SCOPE_COUNT > 0 ||
 			RECEIVER_COUNT > 0
@@ -7174,7 +7143,6 @@ function dropQueues() {
 	for (let i = 0; i < LEVELS.length; i++) {
 		LEVELS[i] = 0;
 	}
-	REJECTS = [];
 }
 
 /**
@@ -7256,7 +7224,6 @@ function queued() {
 		SUPPRESSED.length !== 0 ||
 		SENDER_COUNT > 0 ||
 		DISPOSER_COUNT > 0 ||
-		REJECTS.length !== 0 ||
 		COMPUTE_COUNT > 0 ||
 		SCOPE_COUNT > 0 ||
 		RECEIVER_COUNT > 0
