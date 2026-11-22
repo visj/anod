@@ -534,7 +534,7 @@ describe("dispose() vs dispose(true), round 4", () => {
     expect(log).toEqual(["clean:s", "root"]);
   });
 
-  test("a spawn's continuation after dispose(true) of its owner: c.cleanup() and c.effect() throw", async () => {
+  test("a spawn's continuation after dispose(true) of its owner: c.cleanup() runs at once, and c.effect() throws", async () => {
     const d = deferred();
     const log = [];
     let r;
@@ -557,7 +557,7 @@ describe("dispose() vs dispose(true), round 4", () => {
     });
     d.resolve();
     await settle();
-    expect(log).toEqual(["cleanup threw", "effect threw"]);
+    expect(log).toEqual(["late", "effect threw"]);
   });
 });
 
@@ -869,7 +869,6 @@ describeSrc("options and is(), round 4", () => {
         return 1;
       }, void 0, DEFER);
     });
-    expect(k.is(DEFER)).toBe(true);
     r.dispose();
     expect(log).toEqual([]);
     expect(k.is(DISPOSED)).toBe(true);

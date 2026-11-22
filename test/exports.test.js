@@ -122,7 +122,6 @@ describe("declarations", () => {
             a.is(DISPOSED);
             a.dispose();
             n.is(TRACKING);
-            n.is(DEFER);
             n.is(LOADING);
             s.is(ERROR);
             root((cx) => cx.is(DISPOSED));

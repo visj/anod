@@ -2346,7 +2346,7 @@ describe("follow-ups", () => {
    * 12. A cleanup registered after the node was disposed (a raw await with
    * no suspend) runs at once: the teardown it missed would have run it.
    */
-  test("a cleanup registered after disposal throws: the dead body stops there", async () => {
+  test("a cleanup registered after disposal runs at once", async () => {
     const log = [];
     const sp = c.spawn(async (c) => {
       await tick();
@@ -2355,6 +2355,6 @@ describe("follow-ups", () => {
     });
     sp.dispose();
     await settle();
-    expect(log).toEqual([]);
+    expect(log).toEqual(["late", "after"]);
   });
 });

@@ -345,7 +345,7 @@ root((c) => {
 });
 ```
 
-An action owns nothing, and has no `c.recover()`, `c.finalize()`, async variant or child nodes. That makes it about half the size of an effect: 9 fields instead of 14. It takes `c.cleanup()`, which runs before its next run and when it is disposed, as an effect's does: add a listener, remove it in the cleanup. A cleanup that throws fails the action's next run, and its error goes to the owner. It still tracks dynamic dependencies, as an effect does, and takes `STABLE` and `DEFER`. The root or effect that creates it disposes it and recovers its errors: an error in an action, or in a compute it reads, goes to its owner's `c.recover()` handlers, and the action is disposed, as an effect would be. It can fail its run with `c.panic()`, but has no `c.fatal()`: it is not an owner, so it has no tree to tear down.
+An action owns nothing, and has no `c.recover()`, `c.finalize()`, async variant or child nodes. That makes it about half the size of an effect: 9 fields instead of 13. It takes `c.cleanup()`, which runs before its next run and when it is disposed, as an effect's does: add a listener, remove it in the cleanup. A cleanup that throws fails the action's next run, and its error goes to the owner. It still tracks dynamic dependencies, as an effect does, and takes `STABLE` and `DEFER`. The root or effect that creates it disposes it and recovers its errors: an error in an action, or in a compute it reads, goes to its owner's `c.recover()` handlers, and the action is disposed, as an effect would be. It can fail its run with `c.panic()`, but has no `c.fatal()`: it is not an owner, so it has no tree to tear down.
 
 Use an effect for anything that needs cleanups, children of its own or async work.
 
@@ -593,7 +593,7 @@ root((c) => {
 
 #### c.finalize()
 
-Effects and spawns support `c.finalize()` for guaranteed cleanup at the end of the current activation, regardless of whether it succeeded or threw. `cleanup` runs at the start of the _next_ run. `recover` handles errors, and `finalize` runs at the end of _this_ run. Together, `recover` and `finalize` behave just like a `try/catch/finally` clause.
+Effects, spawns, computes and tasks support `c.finalize()` for guaranteed cleanup at the end of the current activation, regardless of whether it succeeded or threw. `cleanup` runs at the start of the _next_ run. `recover` handles errors, and `finalize` runs at the end of _this_ run. Together, `recover` and `finalize` behave just like a `try/catch/finally` clause.
 
 The primary use case is async effects that acquire resources mid-activation and need guaranteed release. Without `finalize` , you'd have to duplicate cleanup logic in both the normal path and `recover` .
 
@@ -628,6 +628,7 @@ A few things to note:
 * A finalizer that throws fails the run with a `PANIC`, as a cleanup does (see [`c.cleanup()`](#ccleanup)), but it never replaces the run's own error, unlike a throw inside a JS `finally`: it reaches the caller after it (see [What the caller gets](#what-the-caller-gets))
 * `finalize` does not bubble to parent effects, it's scoped to the activation it was registered in
 * When a re-run or dispose interrupts an activation still in flight, its finalizers run right after its controller is aborted, before its children are disposed and its cleanups run. A run that completes has run them already, so they always come before the teardown of the same activation
+* A task's finalizers run when its run settles, before its readers see the value; one that throws fails the task with a `PANIC`. On a sync compute, they run when the fn returns
 * This differs from `cleanup`, which runs in reverse order (stack unwinding). Finalize is sequential post-completion work, not resource teardown
 
 ## Bundling
@@ -687,7 +688,7 @@ Runs a cleanup method every time the node updates, and finally when it disposes.
 
 The nodes an effect or root created are disposed before its own cleanups run, both on re-run and on dispose. A child was created after the parent acquired what it uses, so it lets go of it first. A cleanup that needs the value of a compute the node created keeps that value in a plain variable: by the time the cleanup runs, the compute is disposed, and reading it throws.
 
-Teardown always runs in the same order, on re-run and on dispose: the node's controller is aborted, the finalizers of a run still in flight run, the children are disposed, and then the node's own cleanups run. A cleanup always sees `c.controller().signal.aborted` as `true`. A compute has no finalizers or children, so it aborts and then runs its cleanups.
+Teardown always runs in the same order, on re-run and on dispose: the node's controller is aborted, the finalizers of a run still in flight run, the children are disposed, and then the node's own cleanups run. A cleanup always sees `c.controller().signal.aborted` as `true`. A compute has no children, so it aborts, runs the finalizers of a task's run still in flight, and then its cleanups.
 
 A cleanup that throws doesn't stop the rest: every other cleanup still runs, and every child is still disposed. Once the teardown has finished, the first error is a `PANIC`, handled like any other, and the caller gets the others after it (see [What the caller gets](#what-the-caller-gets)):
 
@@ -884,7 +885,7 @@ Makes a compute push-based instead of pull-based. An eager compute re-evaluates 
 
 #### `is()`
 
-`node.is(flag)` tells whether a node has an option or a state set. The options it reads are `DEFER` and `EAGER`. The states are `DISPOSED`, `LOADING`, `ERROR` and `TRACKING`. It works on every node, and on `c` inside a node's callback.
+`node.is(flag)` tells whether a node has an option or a state set. The option it reads is `EAGER`. The states are `DISPOSED`, `LOADING`, `ERROR` and `TRACKING`. It works on every node, and on `c` inside a node's callback. `DEFER` only applies when the node is created, so `is()` doesn't read it back.
 
 `TRACKING` means the node registers the dependencies it reads. A node created with `STABLE` is not tracking, nor is a bound node, which only listens to its one dependency, nor a disposed one. `STABLE` is the creation option, `TRACKING` the state you read back: the two share a bit, so `is(STABLE)` is a compile error in TypeScript, and reads as `is(TRACKING)` in JavaScript.
 
@@ -1402,7 +1403,7 @@ c.spawn(async (c) => {
 
 This is useful when you need the stale continuation to run (for cleanup, logging, or cancellation) rather than being silently dropped.
 
-Check before you use `c` again. After a plain `await`, anod can't tell a stale continuation from the current run when the node has run again since: `c` is the node, so a read links into the new run. When the node has been disposed, the continuation is dead code, and `c` refuses it: `c.cleanup()`, `c.finalize()` and creating a child throw, as do reads, so the body stops there.
+Check before you use `c` again. After a plain `await`, anod can't tell a stale continuation from the current run when the node has run again since: `c` is the node, so a read links into the new run. When the node has been disposed, the continuation is dead code, and `c` refuses it: reads and creating a child throw, so the body stops there. `c.cleanup()` and `c.finalize()` run their fn at once instead, since the teardown that would have run it is over: a socket the dead body opened is closed, not leaked. `c.recover()` does nothing, as there is nothing left to recover.
 
 ## Limitations
 

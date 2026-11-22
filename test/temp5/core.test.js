@@ -564,7 +564,6 @@ describe("computes", () => {
     let prevs = [];
     const d = c.compute((c, prev) => { prevs.push(prev); return c.val(s) + prev; }, 100, DEFER);
     expect(prevs).toEqual([]);
-    expect(d.is(DEFER)).toBe(true);
     expect(d.get()).toBe(101);
     s.set(2);
     expect(d.get()).toBe(103);
@@ -1716,12 +1715,12 @@ describe("refresh, notify, equal, EAGER, TRACKING", () => {
     expect(s.is(TRACKING)).toBe(false);
   });
 
-  test("is() reads EAGER and DEFER as options, any other bit as false", () => {
+  test("is() reads EAGER as an option, DEFER and any other bit as false", () => {
     const d = c.compute(() => 1, void 0, EAGER);
     const e = c.compute(() => 1, void 0, DEFER);
     expect(d.is(EAGER)).toBe(true);
     expect(d.is(DEFER)).toBe(false);
-    expect(e.is(DEFER)).toBe(true);
+    expect(e.is(DEFER)).toBe(false);
     expect(d.is(1 << 2)).toBe(false);
     expect(d.is(1 << 0)).toBe(false);
   });

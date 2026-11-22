@@ -89,7 +89,7 @@ describe("action", () => {
     const e = c.effect(s, () => { });
     expect(a instanceof Action).toBe(true);
     expect(Object.keys(a).length).toBe(9);
-    expect(Object.keys(e).length).toBe(14);
+    expect(Object.keys(e).length).toBe(13);
   });
 
   test("has no ownership or async methods, and panics only", () => {

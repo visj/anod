@@ -1354,7 +1354,7 @@ describe("computes and errors", () => {
 });
 
 describe("cleanups and kept contexts", () => {
-    test("a cleanup registered on a disposed effect throws, and never runs", () => {
+    test("a cleanup registered on a disposed effect runs at once", () => {
         let kept;
         const r = root((r) => {
             r.effect((cx) => {
@@ -1363,9 +1363,8 @@ describe("cleanups and kept contexts", () => {
         });
         r.dispose();
         const log = [];
-        const err = thrown(() => kept.cleanup(() => log.push("ran")));
-        expect(log).toEqual([]);
-        expect(err.message).toBe("Cannot use a context outside its run");
+        kept.cleanup(() => log.push("ran"));
+        expect(log).toEqual(["ran"]);
     });
 
     test("a recover handler registered on a kept context after dispose is never asked", () => {

@@ -1029,7 +1029,7 @@ describe("async work inside a held subtree", () => {
         expect(t.is(DISPOSED)).toBe(true);
     });
 
-    test("a plain-await continuation after disposal: a late cleanup or child throws", async () => {
+    test("a plain-await continuation after disposal: a late cleanup runs at once, a late child throws", async () => {
         const d = deferred();
         const log = [];
         const errs = [];
@@ -1051,11 +1051,11 @@ describe("async work inside a held subtree", () => {
         r.dispose();
         d.resolve();
         await settle();
-        expect(log).toEqual([]);
-        expect(errs).toEqual(["cleanup", "effect"]);
+        expect(log).toEqual(["late-cleanup"]);
+        expect(errs).toEqual(["effect"]);
     });
 
-    test("a plain-await continuation after disposal: a late finalizer throws, and never runs", async () => {
+    test("a plain-await continuation after disposal: a late finalizer runs at once", async () => {
         const d = deferred();
         const log = [];
         const r = root((c) => {
@@ -1071,7 +1071,7 @@ describe("async work inside a held subtree", () => {
         r.dispose();
         d.resolve();
         await settle();
-        expect(log).toEqual(["threw"]);
+        expect(log).toEqual(["late-finalize"]);
     });
 });
 

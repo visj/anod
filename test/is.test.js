@@ -20,14 +20,14 @@ const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
 
 describe("is()", () => {
-    test("reads back the creation options of a compute", () => {
+    test("reads back EAGER; DEFER only applies at creation, and reads as false", () => {
         const s = signal(1);
         const plain = c.compute((cx) => cx.val(s));
         const eager = c.compute((cx) => cx.val(s), void 0, EAGER);
         const deferred = c.compute((cx) => cx.val(s), void 0, DEFER);
         expect([plain.is(EAGER), plain.is(DEFER)]).toEqual([false, false]);
         expect(eager.is(EAGER)).toBe(true);
-        expect(deferred.is(DEFER)).toBe(true);
+        expect(deferred.is(DEFER)).toBe(false);
         expect(eager.is(DEFER)).toBe(false);
     });
 

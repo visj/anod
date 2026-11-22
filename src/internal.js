@@ -57,17 +57,12 @@ const FLAG_SETUP = 1 << 8;
 /** Waiting on async work: the value is the previous one until the node
  *  settles. */
 const FLAG_LOADING = 1 << 9;
-/** Creation option: a compute waits for its first read before it runs,
- *  and a bound effect or action for its dep's first change. */
-const FLAG_DEFER = 1 << 10;
+/* Bit 10 is free: DEFER is read at creation, and not kept. */
 /** The node registers the deps it reads. Set on a new node unless it is
  *  STABLE or bound: those register deps in setup alone (FLAG_SETUP). A
  *  disposing node is not tracking. */
 const FLAG_TRACKING = 1 << 11;
-/** On an owner whose run failed and whose disposal waits for a
- *  child's shield: no handler is asked about its teardown's error
- *  then either, as endRun() asks none now. */
-const FLAG_FAILED = 1 << 12;
+/* Bit 12 is free. */
 /** A shielded owner's disposal is held until its shields end. */
 const FLAG_HELD = 1 << 13;
 /** On a compute, which has no shields: c.equal() in this run, the new
@@ -81,8 +76,8 @@ const FLAG_ASYNC = 1 << 14;
 const FLAG_BOUND = 1 << 15;
 /** Others wait on it: its channel's _waiters resolve when it settles. */
 const FLAG_WAITER = 1 << 16;
-/** Its cleanups, or the abort before them, run now: controller() gives
- *  the aborted controller. */
+/** Its cleanups, finalizers, or the abort before them, run now:
+ *  controller() gives the aborted controller. */
 const FLAG_CLEANING = 1 << 17;
 /** Walking an array await (waitArray): settleNotify neither subscribes
  *  it as a waiter nor wakes it as one: its walk rescans instead. */
@@ -102,16 +97,16 @@ const FLAG_SINGLE = 1 << 22;
 /** Creation option: a compute re-runs in the flush when notified,
  *  instead of waiting for a read. */
 const FLAG_EAGER = 1 << 23;
-/** A Member: a promise or a plain value given to c.suspend(). Only the
- *  await reaches it, and once settled it never changes, so an awaiter
- *  does not subscribe to it. */
-const FLAG_ANON = 1 << 24;
+/* Bit 24 is free. */
 /** Swept, its teardown pending: the node holds no links and links
  *  nothing again (sweep). A bound node keeps _dep1 to read it, unlinked.
  *  A swept compute runs at most once more, if it had no valid value.
  *  Its teardown leaves its deps alone. */
 const FLAG_DISPOSING = 1 << 25;
-/* Bit 26 is free. */
+/** On a node whose _cleanup holds a finalizer: a single fn is one, and
+ *  the run's end runs them (clearFinalize). Without it, _cleanup holds
+ *  cleanups alone. */
+const FLAG_FINALIZE = 1 << 26;
 /** A callback suspend was made while the fn, or a step's callback, still
  *  runs: a delivery is held in HELD until it returns. */
 const FLAG_CALLBACK = 1 << 27;
@@ -122,6 +117,10 @@ const FLAG_REFUSE = 1 << 28;
 /** On a resource, which has no c.refuse(): its loader runs now, for a
  *  callback suspend. */
 const FLAG_LOADER = FLAG_REFUSE;
+/** On an owner, which has no c.refuse(): its run failed and its
+ *  disposal waits for a child's shield. No handler is asked about its
+ *  teardown's error then either, as endRun() asks none now. */
+const FLAG_FAILED = FLAG_REFUSE;
 /* What a node is, fixed by its class: `_type` on the prototype. */
 /** Keeps an _owned list: a Root or an Effect, not the global `c` or an
  *  Action. See isOwner(). */
@@ -147,7 +146,11 @@ const FATAL = 4;
 
 /* Creation options, passed in a factory's opts. A node's options are
  * fixed once it is created. */
-const DEFER = FLAG_DEFER;
+/** A compute waits for its first read before it runs, a resource for
+ *  its first refresh() before it loads, and a bound effect or action
+ *  for its dep's first change. Read at creation alone: its bit means
+ *  nothing in a node's flags. */
+const DEFER = 1 << 10;
 /** Clears FLAG_TRACKING: a new node takes its options flipped onto the
  *  default (creation XORs them in), so the deps are fixed after setup. */
 const STABLE = FLAG_TRACKING;
@@ -162,7 +165,7 @@ const ERROR = FLAG_ERROR;
 const TRACKING = FLAG_TRACKING;
 
 /** The bits is() answers for. Every other bit reads as unset. */
-const PUBLIC = DEFER | EAGER | TRACKING | DISPOSED | LOADING | ERROR;
+const PUBLIC = EAGER | TRACKING | DISPOSED | LOADING | ERROR;
 
 /**
  * A thenable that silently swallows .then() callbacks. When an async
@@ -506,13 +509,22 @@ Clock.prototype._recover = null;
 var c = new Clock();
 
 /**
+ * A node's cleanups and finalizers, in its _cleanup field: null, a
+ * single fn, or [fn, final] pairs from the second on, in the order they
+ * were registered. A single fn is a finalizer if the node is
+ * FLAG_FINALIZE, and a cleanup if not.
+ * @typedef {Function | Array<Function | boolean> | null}
+ */
+var Hooks;
+
+/**
  * @constructor
  * @implements {Owner}
  */
 function Root() {
 	/** @type {number} */
 	this._flag = 0;
-	/** @type {(function(): void) | Array<(function(): void)> | null} */
+	/** @type {Hooks} */
 	this._cleanup = null;
 	/** @type {Array<Receiver> | null} */
 	this._owned = null;
@@ -619,7 +631,7 @@ function Compute(fn, flag, dep1, seed, args) {
 	this._time = 0;
 	/** @type {number} */
 	this._ctime = 0;
-	/** @type {Function | Array<Function> | null} */
+	/** @type {Hooks} */
 	this._cleanup = null;
 	/** @type {IChannel | null} */
 	this._chan = null;
@@ -650,7 +662,7 @@ function Effect(flag, fn, dep1, owner, args) {
 	this._deps = null;
 	/** @type {number} */
 	this._time = 0;
-	/** @type {(function(): void) | Array<(function(): void)> | null} */
+	/** @type {Hooks} */
 	this._cleanup = null;
 	/** @type {Array<Receiver> | null} */
 	this._owned = null;
@@ -660,8 +672,6 @@ function Effect(flag, fn, dep1, owner, args) {
 	this._owner = owner;
 	/** @type {(function(Defect): void) | Array<(function(Defect): void)> | null} */
 	this._recover = null;
-	/** @type {(function(): void) | Array<(function(): void)> | null} */
-	this._finalize = null;
 	/** @type {IChannel | null} */
 	this._chan = null;
 	/** @type {W | undefined} */
@@ -697,7 +707,7 @@ function Action(flag, fn, dep1, owner, args) {
 	this._time = 0;
 	/** @type {Owner | null} */
 	this._owner = owner;
-	/** @type {(function(): void) | Array<(function(): void)> | null} */
+	/** @type {Hooks} */
 	this._cleanup = null;
 	/** @type {W | undefined} */
 	this._args = args;
@@ -774,9 +784,6 @@ ActionProto._type = TYPE_RECEIVER;
 /** Every node answers _chan: these never have a channel. */
 SignalProto._chan = ActionProto._chan = null;
 
-/** A root has no run to finalize: read by clearRun(). */
-RootProto._finalize = null;
-
 SignalProto._ctime = 0;
 
 /**
@@ -790,10 +797,7 @@ ComputeProto._owner = ComputeProto._owned = null;
  * The Effect fields an Action does not have, for the shared paths
  * that read them: a failed run and recovery.
  */
-ActionProto._owned =
-	ActionProto._recover =
-	ActionProto._finalize =
-	null;
+ActionProto._owned = ActionProto._recover = null;
 
 /**
  * Classifies what an async run rejected with, for _error(): a value
@@ -858,12 +862,8 @@ function signal(value, mutable) {
  * @returns {Resource<T>}
  */
 function resource(value, loader, opts) {
-	let node = new Resource(
-		value,
-		FLAG_ASYNC | ((0 | opts) & FLAG_DEFER),
-		typeof loader === "function" ? loader : null
-	);
-	if (node._loader !== null && !(node._flag & FLAG_DEFER)) {
+	let node = new Resource(value, FLAG_ASYNC, typeof loader === "function" ? loader : null);
+	if (node._loader !== null && !((0 | opts) & DEFER)) {
 		/** Created in a run, it loads at once, as a task's fn runs: the
 		 *  run that made it reads it loading. */
 		transact(runLoad, node);
@@ -896,16 +896,16 @@ function root(fn) {
  * @returns {Compute<T, U, W>}
  */
 function makeCompute(owner, async, depOrFn, fnOrSeed, optsOrSeed, argsOrOpts, args) {
-	let flag, node;
+	let opts, node;
 	if (typeof depOrFn === "function") {
-		flag = (async | FLAG_SETUP | FLAG_TRACKING) ^ ((0 | optsOrSeed) & OPTIONS);
-		node = new Compute(depOrFn, flag, null, fnOrSeed, argsOrOpts);
+		opts = 0 | optsOrSeed;
+		node = new Compute(depOrFn, (async | FLAG_SETUP | FLAG_TRACKING) ^ (opts & (STABLE | EAGER)), null, fnOrSeed, argsOrOpts);
 	} else {
-		flag = async | FLAG_BOUND | FLAG_SINGLE | ((0 | argsOrOpts) & OPTIONS & ~STABLE);
-		node = new Compute(/** @type {!Function} */(fnOrSeed), flag, depOrFn, optsOrSeed, args);
+		opts = 0 | argsOrOpts;
+		node = new Compute(/** @type {!Function} */(fnOrSeed), async | FLAG_BOUND | FLAG_SINGLE | (opts & EAGER), depOrFn, optsOrSeed, args);
 	}
 	own(owner, node);
-	if (!(flag & FLAG_DEFER)) {
+	if (!(opts & DEFER)) {
 		startCompute(node, owner);
 	}
 	return node;
@@ -925,15 +925,15 @@ function makeCompute(owner, async, depOrFn, fnOrSeed, optsOrSeed, argsOrOpts, ar
  * @returns {Effect<U, W>}
  */
 function makeEffect(owner, async, depOrFn, fnOrOpts, optsOrArgs, args) {
-	let flag, node;
+	/** An effect is eager, and only a bound one defers: DEFER waits for
+	 *  a dep's first change, and an unbound effect has none before its
+	 *  first run. A bound node is stable, so it takes no options. */
+	let defer = false, node;
 	if (typeof depOrFn === "function") {
-		/** DEFER waits for a dep's first change: an unbound effect has
-		 *  none before its first run, so the option is masked. */
-		flag = (async | FLAG_SETUP | FLAG_TRACKING) ^ ((0 | fnOrOpts) & OPTIONS & ~FLAG_DEFER);
-		node = new Effect(flag, depOrFn, null, owner, optsOrArgs);
+		node = new Effect((async | FLAG_SETUP | FLAG_TRACKING) ^ ((0 | fnOrOpts) & STABLE), depOrFn, null, owner, optsOrArgs);
 	} else {
-		flag = async | FLAG_BOUND | FLAG_SINGLE | ((0 | optsOrArgs) & OPTIONS & ~STABLE);
-		node = new Effect(flag, /** @type {!Function} */(fnOrOpts), depOrFn, owner, args);
+		defer = ((0 | optsOrArgs) & DEFER) !== 0;
+		node = new Effect(async | FLAG_BOUND | FLAG_SINGLE, /** @type {!Function} */(fnOrOpts), depOrFn, owner, args);
 	}
 	own(owner, node);
 	let level = owner._level + 1;
@@ -944,7 +944,7 @@ function makeEffect(owner, async, depOrFn, fnOrOpts, optsOrArgs, args) {
 		SCOPES.push([]);
 	}
 	node._level = level;
-	if ((flag & (FLAG_DEFER | FLAG_BOUND)) === (FLAG_DEFER | FLAG_BOUND)) {
+	if (defer) {
 		deferEffect(node);
 	} else {
 		startEffect(node);
@@ -987,16 +987,16 @@ function spawn(depOrFn, fnOrOpts, optsOrArgs, args) {
  * @returns {Action<U, W>}
  */
 function action(depOrFn, fnOrOpts, optsOrArgs, args) {
-	let flag, node;
+	/** As an effect's options (makeEffect). */
+	let defer = false, node;
 	if (typeof depOrFn === "function") {
-		flag = (FLAG_SETUP | FLAG_TRACKING) ^ ((0 | fnOrOpts) & OPTIONS & ~FLAG_DEFER);
-		node = new Action(flag, depOrFn, null, this, optsOrArgs);
+		node = new Action((FLAG_SETUP | FLAG_TRACKING) ^ ((0 | fnOrOpts) & STABLE), depOrFn, null, this, optsOrArgs);
 	} else {
-		flag = FLAG_BOUND | FLAG_SINGLE | ((0 | optsOrArgs) & OPTIONS & ~STABLE);
-		node = new Action(flag, /** @type {!Function} */(fnOrOpts), depOrFn, this, args);
+		defer = ((0 | optsOrArgs) & DEFER) !== 0;
+		node = new Action(FLAG_BOUND | FLAG_SINGLE, /** @type {!Function} */(fnOrOpts), depOrFn, this, args);
 	}
 	own(this, node);
-	if ((flag & (FLAG_DEFER | FLAG_BOUND)) === (FLAG_DEFER | FLAG_BOUND)) {
+	if (defer) {
 		deferEffect(node);
 	} else {
 		startEffect(node);
@@ -2523,10 +2523,10 @@ ComputeProto._update = function () {
 	/** flag keeps the state before the run, for the async branch. */
 	let state = (this._flag &= ~(FLAG_STALE | FLAG_PENDING | FLAG_SETUP | FLAG_RUNNING));
 
-	/** Async, a callback suspend made in the fn, or swept in it. A
-	 *  disposal waits for the run to end (dispose). The masks fold to
-	 *  one constant: a sync compute pays a single test. */
-	if (state & (FLAG_ASYNC | FLAG_CALLBACK | FLAG_DISPOSING)) {
+	/** Async, a callback suspend made in the fn, swept in it, or with
+	 *  finalizers to run. A disposal waits for the run to end (dispose).
+	 *  The masks fold to one constant: a sync compute pays a single test. */
+	if (state & (FLAG_ASYNC | FLAG_CALLBACK | FLAG_DISPOSING | FLAG_FINALIZE)) {
 		/** Swept in its run: what the run linked after the sweep is
 		 *  unlinked again. A bound run links nothing. */
 		if ((state & (FLAG_DISPOSING | FLAG_BOUND)) === FLAG_DISPOSING) {
@@ -2567,7 +2567,7 @@ ComputeProto._update = function () {
 			/** The run never started loading: runStep marked it loading
 			 *  only for the steps, so it ends as a sync run does. */
 			this._flag &= ~(FLAG_LOADING | FLAG_CALLBACK);
-		} else if (startAsync(this, value, time)) {
+		} else if (state & FLAG_ASYNC && startAsync(this, value, time)) {
 			startedLoading(this, flag, time);
 			return;
 		}
@@ -2581,6 +2581,9 @@ ComputeProto._update = function () {
 			this._chan._defers !== null
 		) {
 			settleDeps(this);
+		}
+		if (this._flag & FLAG_FINALIZE) {
+			value = endFinalize(this, value);
 		}
 		/** A sync result that ends loading is a change whatever the
 		 *  value, as in _settle, and resumes the waiters: quietly, as
@@ -2640,6 +2643,11 @@ ComputeProto._settle = function (value) {
 	/** A disposed task never settles. */
 	if (flag & FLAG_DISPOSED) {
 		return;
+	}
+
+	if (flag & FLAG_FINALIZE) {
+		value = endFinalize(this, value);
+		flag |= this._flag & FLAG_ERROR;
 	}
 
 	/** A new value is stored even when c.equal(true) says it is no
@@ -2740,7 +2748,9 @@ ComputeProto._receive = function () {
  */
 ComputeProto._dispose = function () {
 	let flag = this._flag;
-	this._flag = FLAG_DISPOSED;
+	/** The finalizers of a task's run still in flight are kept, for
+	 *  cleanupRun. */
+	this._flag = FLAG_DISPOSED | (flag & FLAG_FINALIZE);
 	clearSubs(this);
 	dropDeps(this, flag);
 	if (this._chan !== null) {
@@ -2751,7 +2761,7 @@ ComputeProto._dispose = function () {
 			rejectWaiters(this, chan, new Defect(new Error("Awaited task was disposed"), PANIC));
 		}
 	}
-	let error = this._cleanup !== null ? clearCleanup(this) : null;
+	let error = this._cleanup !== null ? clearHooks(this) : null;
 	this._fn = this._value = this._args = this._chan = null;
 	return error;
 };
@@ -2824,7 +2834,7 @@ EffectProto._update = function () {
 	 *  cleanups. Its recover handlers are dropped last, so they catch
 	 *  what the teardown throws; what they don't fails this run before
 	 *  the fn is called. A first run has nothing to tear down. */
-	if (this._finalize !== null || this._owned !== null || this._cleanup !== null) {
+	if (this._owned !== null || this._cleanup !== null) {
 		unwrap(clearRun(this));
 	} else {
 		this._recover = null;
@@ -2927,7 +2937,7 @@ EffectProto._update = function () {
 	/** Async, a callback suspend made in the fn, swept in it, or
 	 *  shielded. A disposal waits for the run to end (dispose). The
 	 *  masks fold to one constant: a sync effect pays a single test. */
-	if (flag & (FLAG_ASYNC | FLAG_CALLBACK | FLAG_SHIELD | FLAG_DISPOSING)) {
+	if (flag & (FLAG_ASYNC | FLAG_CALLBACK | FLAG_SHIELD | FLAG_DISPOSING | FLAG_FINALIZE)) {
 		/** Swept in its run: what the run linked after the sweep is
 		 *  unlinked again. A bound run links nothing. */
 		if ((flag & (FLAG_DISPOSING | FLAG_BOUND)) === FLAG_DISPOSING) {
@@ -2957,19 +2967,14 @@ EffectProto._update = function () {
 		) {
 			settleDeps(this);
 		}
+		if (this._flag & FLAG_FINALIZE) {
+			unwrap(clearFinalize(this));
+		}
 		/** It ends here, and so does its shield. A node locked only
 		 *  by a shield below it keeps the lock. */
 		if (flag & FLAG_SHIELD) {
-			if (this._finalize !== null) {
-				unwrap(clearFinalize(this));
-			}
 			unshield(this);
-			return;
 		}
-	}
-
-	if (this._finalize !== null) {
-		unwrap(clearFinalize(this));
 	}
 };
 
@@ -2996,7 +3001,7 @@ EffectProto._settle = function (err) {
 
 	/** A finalizer that throws fails a run that settled without an
 	 *  error; a failed run keeps its own. */
-	if (this._finalize !== null) {
+	if (flag & FLAG_FINALIZE) {
 		let error = clearFinalize(this);
 		/** One of its own tree's c.fatal() is seen by endRun. */
 		if (error !== null) {
@@ -3079,7 +3084,8 @@ EffectProto._dispose = function () {
 		return null;
 	}
 	let flag = this._flag;
-	this._flag = FLAG_DISPOSED;
+	/** The finalizers of a run still in flight are kept, for clearRun. */
+	this._flag = FLAG_DISPOSED | (flag & FLAG_FINALIZE);
 	dropDeps(this, flag);
 	/** As on a re-run: abort, then the finalizers of a run still in
 	 *  flight, then the children, then the cleanups. */
@@ -3254,18 +3260,14 @@ function isActive(node) {
  * @returns {void}
  */
 function cleanup(fn) {
-	let flag = this._flag;
-	if (flag & FLAG_DISPOSED) {
-		/** After the teardown, as after a plain await, the body is dead
-		 *  code. A cleanup of the teardown itself adds one that runs
-		 *  now, with the rest; what it throws goes to the caller. */
-		if (!(flag & FLAG_CLEANING)) {
-			throw new Error(INACTIVE);
-		}
+	/** Disposed, its cleanups have run or run now: one added after them,
+	 *  in a cleanup of the teardown or in dead code after a plain await,
+	 *  runs at once, and what it throws goes to the caller. */
+	if (this._flag & FLAG_DISPOSED) {
 		fn();
 		return;
 	}
-	this._cleanup = append(this._cleanup, fn);
+	hook(this, fn, false);
 }
 
 /**
@@ -3276,7 +3278,10 @@ function cleanup(fn) {
  * @returns {void}
  */
 function recover(fn) {
-	this._recover = append(this._recover, fn);
+	/** A disposed node has nothing left to recover. */
+	if (!(this._flag & FLAG_DISPOSED)) {
+		this._recover = append(this._recover, fn);
+	}
 }
 
 /** cleanup on Root, Effect, Compute and Action; recover on Root and Effect. */
@@ -3289,12 +3294,19 @@ RootProto.recover = EffectProto.recover = recover;
  * @this {Effect}
  * @param {function(): void} fn
  */
-EffectProto.finalize = function (fn) {
+function finalize(fn) {
+	/** Disposed, its finalizers have run or run now: one added after
+	 *  them, in a finalizer of the teardown or in dead code after a
+	 *  plain await, runs at once, and what it throws goes to the caller. */
 	if (this._flag & FLAG_DISPOSED) {
-		throw new Error(INACTIVE);
+		fn();
+		return;
 	}
-	this._finalize = append(this._finalize, fn);
-};
+	hook(this, fn, true);
+}
+
+/** finalize on Effect and Compute: a task's run ends as a spawn's does. */
+EffectProto.finalize = ComputeProto.finalize = finalize;
 
 /**
  * Fails the run with a PANIC, which every catch passes on unchanged,
@@ -4406,7 +4418,7 @@ function waitArray(node, tasks, results, blocked, resolve, reject) {
 				let task = tasks[i];
 				if (task._flag & FLAG_WAITER) {
 					removeWaiter(task, node, onSettle);
-				} else if (task._flag & FLAG_ANON) {
+				} else if (!(task._type & TYPE_SENDER)) {
 					task._fn = null;
 				}
 				clearRespond(node, task);
@@ -4423,7 +4435,7 @@ function waitArray(node, tasks, results, blocked, resolve, reject) {
 			}
 			if (!bound[i] && task._flag & FLAG_LOADING) {
 				bound[i] = true;
-				if (task._flag & FLAG_ANON) {
+				if (!(task._type & TYPE_SENDER)) {
 					waitMember(node, task, onSettle);
 				} else {
 					send(node, task, onSettle, onSettle);
@@ -4469,7 +4481,7 @@ function waitArray(node, tasks, results, blocked, resolve, reject) {
 /**
  * Subscribes an array awaiter to every live member, so that it
  * re-runs when any of them changes, whether the await resolved
- * or failed. A promise or a plain value never changes (FLAG_ANON).
+ * or failed. A promise or a plain value never changes (a Member).
  * A member that waits on it closed a cycle, which the
  * single-task form does not subscribe to either: the two would
  * re-run each other for good. So did a member left pending: its
@@ -4488,7 +4500,8 @@ function subscribeArray(node, tasks, sync, failed) {
 		let task = tasks[i];
 		let flag = task._flag;
 		if (
-			!(flag & (FLAG_DISPOSED | FLAG_STALE | FLAG_PENDING | FLAG_ANON) || (failed && flag & FLAG_LOADING)) &&
+			task._type & TYPE_SENDER &&
+			!(flag & (FLAG_DISPOSED | FLAG_STALE | FLAG_PENDING) || (failed && flag & FLAG_LOADING)) &&
 			task !== node &&
 			!(flag & FLAG_LOADING && awaits(task, node))
 		) {
@@ -4613,7 +4626,7 @@ function callbackFlags(node) {
  */
 function Member(value) {
 	/** @type {number} */
-	this._flag = FLAG_ANON;
+	this._flag = 0;
 	/** @type {*} */
 	this._value = value;
 	/** @type {null} */
@@ -4622,7 +4635,7 @@ function Member(value) {
 	this._fn = null;
 	if (isThenable(value)) {
 		let member = this;
-		this._flag = FLAG_ANON | FLAG_LOADING;
+		this._flag = FLAG_LOADING;
 		this._value = void 0;
 		value.then(
 			function (val) {
@@ -4635,6 +4648,10 @@ function Member(value) {
 	}
 }
 
+/** Neither a sender nor a receiver: an awaiter does not subscribe to a
+ *  member, as once settled it never changes. */
+Member.prototype._type = 0;
+
 /**
  * Settles a member with what its promise gave, and hands it to the
  * await that waits on it, if any. Promise reactions run at idle, so it
@@ -4645,7 +4662,7 @@ function Member(value) {
  * @returns {void}
  */
 function settleMember(member, value, failed) {
-	member._flag = failed ? FLAG_ANON | FLAG_ERROR : FLAG_ANON;
+	member._flag = failed ? FLAG_ERROR : 0;
 	member._value = failed ? defect(value) : value;
 	let fn = member._fn;
 	if (fn !== null) {
@@ -5621,7 +5638,7 @@ function awaits(task, node) {
  */
 function removeWaiter(responder, awaiter, resolve) {
 	/** A member has one waiter, and no channel. */
-	if (responder._flag & FLAG_ANON) {
+	if (!(responder._type & TYPE_SENDER)) {
 		responder._fn = null;
 		return;
 	}
@@ -5850,7 +5867,7 @@ function clearRun(owner) {
 	 *  cleanups do. */
 	let flag = owner._flag;
 	owner._flag = flag | FLAG_CLEANING;
-	let error = owner._finalize !== null ? clearFinalize(/** @type {Effect} */(owner)) : null;
+	let error = flag & FLAG_FINALIZE ? clearFinalize(owner) : null;
 	let mark = SUPPRESSED.length;
 	if (owner._owned !== null) {
 		error = firstAt(error, clearOwned(owner), mark);
@@ -5875,78 +5892,170 @@ function clearRun(owner) {
 }
 
 /**
- * Runs a node's cleanups, last registered first. The list is taken off
- * the node before any of them runs, so each runs exactly once.
+ * Runs a node's cleanups, last registered first. They are taken off the
+ * node before any of them runs, so each runs exactly once. The
+ * finalizers of a run in flight stay, for its end (clearFinalize).
  * @param {Owner | Receiver} node
- * @returns {Defect | null} the first error, see callAll()
+ * @returns {Defect | null} the first error, see callHooks()
  */
 function clearCleanup(node) {
-	let cleanup = node._cleanup;
+	let list = node._cleanup;
 	let flag = node._flag;
-	node._cleanup = null;
+	if (!(flag & FLAG_FINALIZE)) {
+		node._cleanup = null;
+	} else if (typeof list === "function") {
+		return null;
+	} else {
+		node._cleanup = keepHooks(list, true);
+	}
 	node._flag = flag | FLAG_CLEANING;
-	let error = callAll(cleanup, true);
+	let error = callHooks(list, false, true);
 	/** Left set if a caller set it: clearRun() and resetChannel(). */
 	node._flag &= flag | ~FLAG_CLEANING;
 	return error;
 }
 
 /**
- * Runs a compute's cleanups before its run, which it marks running
- * already: a cleanup is outside the run, as an effect's is.
+ * Runs a compute's teardown: the finalizers of a task's run still in
+ * flight, then its cleanups.
  * @param {Compute} node
- * @returns {Defect | null} the first error, see callAll()
+ * @returns {Defect | null} the first error, see callHooks()
  */
-function cleanupRun(node) {
-	node._flag &= ~FLAG_RUNNING;
-	let error = clearCleanup(node);
-	node._flag |= FLAG_RUNNING;
+function clearHooks(node) {
+	let error = node._flag & FLAG_FINALIZE ? clearFinalize(node) : null;
+	let mark = SUPPRESSED.length;
+	if (node._cleanup !== null) {
+		error = firstAt(error, clearCleanup(node), mark);
+	}
 	return error;
 }
 
 /**
- * Runs an effect's finalizers, first registered first, and clears the
- * field.
- * @param {Effect} node
- * @returns {Defect | null} the first error, see callAll()
+ * Runs a compute's teardown before its run, which it marks running
+ * already: the teardown is outside the run, as an effect's is, and
+ * after the abort: its finalizers see the aborted controller too.
+ * @param {Compute} node
+ * @returns {Defect | null} the first error, see callHooks()
  */
-function clearFinalize(node) {
-	let finalize = node._finalize;
-	node._finalize = null;
-	return callAll(finalize, false);
+function cleanupRun(node) {
+	node._flag = (node._flag & ~FLAG_RUNNING) | FLAG_CLEANING;
+	let error = clearHooks(node);
+	node._flag = (node._flag & ~FLAG_CLEANING) | FLAG_RUNNING;
+	return error;
 }
 
 /**
- * Calls a list of cleanups or finalizers. One that throws does not stop
- * the rest: the first error is returned, for the caller to raise once
- * the teardown has finished, and the others are suppressed. A c.fatal()
- * only cut its callback short, so UNWIND is no error: one of the node's
- * own tree is seen by isKilled() (see clearRun).
- * @param {Function | Array<Function>} fns
+ * Runs a node's finalizers, first registered first. They are taken off
+ * the node before any of them runs, and its cleanups stay.
+ * @param {Effect | Compute} node
+ * @returns {Defect | null} the first error, see callHooks()
+ */
+function clearFinalize(node) {
+	let list = node._cleanup;
+	node._flag &= ~FLAG_FINALIZE;
+	node._cleanup = typeof list === "function" ? null : keepHooks(list, false);
+	return callHooks(list, true, false);
+}
+
+/**
+ * Runs a task's finalizers at the end of its run. One that throws fails
+ * a run that ended without an error; a failed run keeps its own.
+ * @param {Compute} node
+ * @param {*} value - what the run ends with
+ * @returns {*} that value, or the finalizer's Defect
+ */
+function endFinalize(node, value) {
+	let error = clearFinalize(node);
+	if (error !== null) {
+		if (node._flag & FLAG_ERROR) {
+			suppress(error);
+		} else {
+			node._flag |= FLAG_ERROR;
+			return error;
+		}
+	}
+	return value;
+}
+
+/**
+ * Adds a cleanup, or a finalizer if `final`, to the node's hooks.
+ * @param {Owner | Receiver} node
+ * @param {Function} fn
+ * @param {boolean} final
+ * @returns {void}
+ */
+function hook(node, fn, final) {
+	let list = node._cleanup;
+	let flag = node._flag;
+	if (list === null) {
+		node._cleanup = fn;
+	} else {
+		if (typeof list === "function") {
+			list = node._cleanup = [list, (flag & FLAG_FINALIZE) !== 0];
+		}
+		list.push(fn, final);
+	}
+	if (final) {
+		node._flag = flag | FLAG_FINALIZE;
+	}
+}
+
+/**
+ * The hooks of one kind in a list of pairs, as pairs, or null if none.
+ * @param {Array<Function | boolean>} list
+ * @param {boolean} final
+ * @returns {Array<Function | boolean> | null}
+ */
+function keepHooks(list, final) {
+	let kept = null;
+	for (let i = 0; i < list.length; i += 2) {
+		if (list[i + 1] === final) {
+			if (kept === null) {
+				kept = [];
+			}
+			kept.push(list[i], final);
+		}
+	}
+	return kept;
+}
+
+/**
+ * Calls the cleanups or the finalizers in a node's hooks: a single fn,
+ * which its caller knows is of that kind, or the pairs of that kind.
+ * One that throws does not stop the rest: the first error is returned,
+ * for the caller to raise once the teardown has finished, and the
+ * others are suppressed. A c.fatal() only cut its callback short, so
+ * UNWIND is no error: one of the node's own tree is seen by isKilled()
+ * (see clearRun).
+ * @param {Function | Array<Function | boolean>} list
+ * @param {boolean} final - the finalizers, or the cleanups
  * @param {boolean} reverse - last registered first
  * @returns {Defect | null}
  */
-function callAll(fns, reverse) {
+function callHooks(list, final, reverse) {
 	/** One callback, the common case: no list to walk. */
-	if (typeof fns === "function") {
-		return callOne(fns);
+	if (typeof list === "function") {
+		return callOne(list);
 	}
 	let error = null;
-	let count = fns.length;
-	for (let i = 0; i < count; i++) {
-		/** What a call suppressed came first: its own error goes after. */
-		let err = callOne(fns[reverse ? count - 1 - i : i]);
-		if (error === null) {
-			error = err;
-		} else {
-			suppress(err);
+	let count = list.length;
+	for (let i = 0; i < count; i += 2) {
+		let j = reverse ? count - 2 - i : i;
+		if (list[j + 1] === final) {
+			/** What a call suppressed came first: its own error goes after. */
+			let err = callOne(/** @type {Function} */(list[j]));
+			if (error === null) {
+				error = err;
+			} else {
+				suppress(err);
+			}
 		}
 	}
 	return error;
 }
 
 /**
- * Calls one cleanup or finalizer, see callAll().
+ * Calls one cleanup or finalizer, see callHooks().
  * @param {Function} fn
  * @returns {Defect | null} what it threw, unless it was UNWIND
  */
@@ -6732,7 +6841,7 @@ function abortRun(node, error, mask) {
 		dropStep(node);
 	}
 	node._flag &= ~(mask | FLAG_SUSPEND | FLAG_CALLBACK);
-	if (node._finalize !== null) {
+	if (node._flag & FLAG_FINALIZE) {
 		suppress(clearFinalize(node));
 	}
 	return endRun(node, failure(error));
@@ -7338,7 +7447,6 @@ export {
 	FLAG_MUTABLE,
 	FLAG_SETUP,
 	FLAG_LOADING,
-	FLAG_DEFER,
 	FLAG_TRACKING,
 	FLAG_EQUAL,
 	FLAG_ASYNC,

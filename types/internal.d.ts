@@ -35,7 +35,6 @@ export declare const FLAG_MUTABLE: number;
 /* Receiver flags (bits 7+) — only valid on Compute/Effect nodes. */
 export declare const FLAG_SETUP: number;
 export declare const FLAG_LOADING: number;
-export declare const FLAG_DEFER: number;
 export declare const FLAG_TRACKING: number;
 export declare const FLAG_EQUAL: number;
 export declare const FLAG_ASYNC: number;
@@ -75,8 +74,9 @@ declare const DEFECT_TYPE: unique symbol;
  */
 export type Option = number & { readonly [OPTION]: true };
 /**
- * What `is()` answers for: the options EAGER and DEFER, and the
- * states. STABLE is not one: read `is(TRACKING)`, its inverse.
+ * What `is()` answers for: the option EAGER, and the states. STABLE is
+ * not one: read `is(TRACKING)`, its inverse. Nor is DEFER, which only
+ * applies when the node is created.
  */
 export type Flag = number & { readonly [FLAG]: true };
 /** The options an effect or spawn takes too: STABLE and DEFER. */
@@ -121,7 +121,7 @@ export declare class Defect<T = unknown> {
  * bound effect when its dep first changes, and a resource's loader on
  * its first refresh().
  */
-export declare const DEFER: ResourceOption & Flag;
+export declare const DEFER: ResourceOption;
 /**
  * Tracks dependencies on the first run only. Later runs read through
  * `c.val()` without subscribing. A bound node is always stable. The node
@@ -504,6 +504,8 @@ export interface ComputeContext extends Context {
 	 * returns. Given a Defect, it keeps it.
 	 */
 	refuse<E>(val: E): Defect<E>;
+	/** Runs fn at the end of this run, as an effect's finalize does. */
+	finalize(fn: () => void): void;
 	suspend(
 		fn: (resolve: (value?: any) => void, reject: (error?: any) => void) => void
 	): void;

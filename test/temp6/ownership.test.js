@@ -272,16 +272,16 @@ describe("actions own cleanups", () => {
         expect(a.is(DISPOSED)).toBe(true);
     });
 
-    /** docs/1.0-api.md section 2: on a disposed node, c.cleanup() throws. */
-    test("c.cleanup() on a disposed action's kept context throws, and the fn never runs", () => {
+    /** README: on a disposed node, c.cleanup() runs the fn at once. */
+    test("c.cleanup() on a disposed action's kept context runs the fn at once", () => {
         let keep;
         let ran = false;
         const a = c.action((c) => {
             keep = c;
         });
         a.dispose();
-        expect(() => keep.cleanup(() => (ran = true))).toThrow();
-        expect(ran).toBe(false);
+        keep.cleanup(() => (ran = true));
+        expect(ran).toBe(true);
     });
 
     /** Scheduling rule: a queued sibling disposed in the same pass runs

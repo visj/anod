@@ -1754,7 +1754,7 @@ describe("documented current behaviour (see the questions)", () => {
         expect(log).toEqual(["outer after", "inner cleanup"]);
     });
 
-    test("a finalizer registered on a disposed effect's kept context throws, and never runs", () => {
+    test("a finalizer registered on a disposed effect's kept context runs at once", () => {
         let kept;
         const r = root((r) => {
             r.effect((cx) => {
@@ -1763,8 +1763,8 @@ describe("documented current behaviour (see the questions)", () => {
         });
         r.dispose();
         const log = [];
-        expect(() => kept.finalize(() => log.push("fin"))).toThrow("Cannot use a context outside its run");
-        expect(log).toEqual([]);
+        kept.finalize(() => log.push("fin"));
+        expect(log).toEqual(["fin"]);
     });
 
     /**

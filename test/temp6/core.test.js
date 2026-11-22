@@ -995,7 +995,6 @@ describe("computes", () => {
         let runs = 0;
         const d = c.compute((c) => { runs++; return c.val(s); }, void 0, EAGER | DEFER);
         expect(d.is(EAGER)).toBe(true);
-        expect(d.is(DEFER)).toBe(true);
         s.set(2);
         expect(runs).toBe(0);
         expect(d.get()).toBe(2);
@@ -1189,16 +1188,16 @@ describe("effects and actions", () => {
         expect(e.is(DEFER)).toBe(false);
     });
 
-    /** README is(): the bound DEFER option reads back. */
-    test("a bound DEFER action reads as DEFER, and still after it has run", () => {
+    /** README is(): DEFER only applies at creation, so is() doesn't read it back. */
+    test("a bound DEFER action doesn't read back as DEFER, before or after it has run", () => {
         const s = signal(1);
         let runs = 0;
         const a = c.action(s, () => { runs++; }, DEFER);
-        expect(a.is(DEFER)).toBe(true);
+        expect(a.is(DEFER)).toBe(false);
         expect(runs).toBe(0);
         s.set(2);
         expect(runs).toBe(1);
-        expect(a.is(DEFER)).toBe(true);
+        expect(a.is(DEFER)).toBe(false);
     });
 
     /** README Effect: a bound effect runs on a change of its one dep; an equal write is no change. */

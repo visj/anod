@@ -841,13 +841,13 @@ describe("options and is()", () => {
         expect(seen).toEqual({ dyn: true, stable: false, bound: false, eff: false });
     });
 
-    /** README Evaluation helpers: options are fixed; is(DEFER) on a compute stays true after its first run. */
-    test("a DEFER compute reads as DEFER before and after its first run", () => {
+    /** README is(): DEFER only applies at creation, so is() doesn't read it back. */
+    test("a DEFER compute doesn't read back as DEFER, before or after its first run", () => {
         const s = signal(1);
         const k = c.compute((c) => c.val(s), void 0, DEFER);
-        expect(k.is(DEFER)).toBe(true);
+        expect(k.is(DEFER)).toBe(false);
         expect(k.get()).toBe(1);
-        expect(k.is(DEFER)).toBe(true);
+        expect(k.is(DEFER)).toBe(false);
         expect(k.is(EAGER)).toBe(false);
     });
 
@@ -1375,7 +1375,7 @@ describe("more tracking, options and contextual writes", () => {
         const a = signal(1), b = signal(10), pick = signal(true);
         let runs = 0;
         const k = c.compute((c) => { runs++; return c.val(pick) ? c.val(a) : c.val(b); }, void 0, EAGER | DEFER | STABLE);
-        expect([runs, k.is(EAGER), k.is(DEFER), k.is(TRACKING)]).toEqual([0, true, true, false]);
+        expect([runs, k.is(EAGER), k.is(TRACKING)]).toEqual([0, true, false]);
         a.set(2);
         expect(runs).toBe(0);
         expect(k.get()).toBe(2);

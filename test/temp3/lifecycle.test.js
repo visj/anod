@@ -1185,10 +1185,8 @@ describe("options and is()", () => {
       a1 = c.action(() => {}, DEFER);
       a2 = c.action(s, () => {}, DEFER);
     });
-    expect(e1.is(DEFER)).toBe(false);
-    expect(e2.is(DEFER)).toBe(true);
-    expect(a1.is(DEFER)).toBe(false);
-    expect(a2.is(DEFER)).toBe(true);
+    /** DEFER only applies at creation: is() never reads it back. */
+    expect([e1, e2, a1, a2].map((n) => n.is(DEFER))).toEqual([false, false, false, false]);
     r.dispose();
   });
 
@@ -1715,7 +1713,7 @@ describe("questions, documented as current behaviour", () => {
    * run registers after its node was disposed (here after a plain await)
    * is never called.
    */
-  test("a finalizer registered after the node was disposed throws, and never runs, as a cleanup does", async () => {
+  test("a finalizer registered after the node was disposed runs at once, as a cleanup does", async () => {
     const log = [];
     let resolve;
     const r = root((c) => {
@@ -1732,7 +1730,7 @@ describe("questions, documented as current behaviour", () => {
     r.dispose();
     resolve();
     await settle();
-    expect(log).toEqual(["threw"]);
+    expect(log).toEqual(["fin", "clean"]);
   });
 
   /**

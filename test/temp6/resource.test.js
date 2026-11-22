@@ -83,14 +83,14 @@ function runIsolated(body) {
 }
 
 describe("creation and options", () => {
-    /** README (Resource): "With DEFER ...", types: is() answers "a creation option or a state". */
-    test("is(DEFER) is true on a deferred resource, before and after its first refresh", () => {
+    /** README is(): DEFER only applies at creation, so is() doesn't read it back. */
+    test("a deferred resource doesn't read back as DEFER, before or after its first refresh", () => {
         const r = resource(1, () => 2, DEFER);
-        expect(r.is(DEFER)).toBe(true);
+        expect(r.is(DEFER)).toBe(false);
         expect(r.is(LOADING)).toBe(false);
         r.refresh();
         expect(r.get()).toBe(2);
-        expect(r.is(DEFER)).toBe(true);
+        expect(r.is(DEFER)).toBe(false);
     });
 
     /** src resource(): "any option but DEFER is ignored". */
