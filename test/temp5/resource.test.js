@@ -1504,7 +1504,7 @@ describe("more orderings", () => {
 		expect(got).toEqual([8]);
 	});
 
-	/** UNSURE: a stream yielding a value equal (===) to the current one re-runs the readers. Why unsure: README says a signal write notifies only when not ===, and a task's readers run "when it settles, even to an equal value"; a stream past its first yield is not loading, so it is unclear which rule applies. Asserts the signal rule (no re-run). */
+	/** Decided 2026-11-22, was UNSURE: a stream yielding a value equal (===) to the current one re-runs the readers. Why unsure: README says a signal write notifies only when not ===, and a task's readers run "when it settles, even to an equal value"; a stream past its first yield is not loading, so it is unclear which rule applies. Asserts the signal rule (no re-run). */
 	test("a stream yielding an equal value after its first yield runs no readers", async () => {
 		const s = manualStream();
 		const r = resource(0, () => s);

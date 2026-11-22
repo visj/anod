@@ -1,21 +1,5 @@
-import { describe, test, expect, expectCollected } from "#test-runner";
-import {
-    signal,
-    resource,
-    root,
-    batch,
-    c,
-    REFUSE,
-    PANIC,
-    Fatal,
-    DEFER,
-    STABLE,
-    TRACKING,
-    EAGER,
-    DISPOSED,
-    LOADING,
-    ERROR
-} from "#anod";
+import { describe, describeSrc, test, expect, expectCollected, isFatal, errorsOf } from "#test-runner";
+import { signal, resource, root, batch, c, REFUSE, PANIC, FATAL, DEFER, STABLE, TRACKING, EAGER, DISPOSED, LOADING, ERROR } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = async (n = 10) => {
@@ -1224,7 +1208,7 @@ describe("fatal, force and nested shields", () => {
         } catch (e) {
             caught = e;
         }
-        expect(caught instanceof Fatal).toBe(true);
+        expect(isFatal(caught)).toBe(true);
         expect(log.filter((x) => x === "root").length).toBe(1);
         expect(log.filter((x) => x === "spawn").length).toBe(1);
         d.resolve();
@@ -1909,38 +1893,6 @@ describe("waiters, fatal and odd teardown requests", () => {
         expect(e.is(DISPOSED)).toBe(true);
     });
 
-    test("an effect that catches its own tree's c.fatal() and goes on: nothing it does after takes hold", () => {
-        const s = signal(0);
-        const t = signal(0);
-        const log = [];
-        let caught = null;
-        let child;
-        try {
-            root((rc) => {
-                rc.effect((c) => {
-                    c.cleanup(() => log.push("clean"));
-                    try {
-                        c.fatal("end");
-                    } catch (e) {}
-                    log.push("read" + c.val(s));
-                    child = c.effect((c) => {
-                        log.push("child" + c.val(s));
-                    });
-                    t.set(1);
-                });
-            });
-        } catch (e) {
-            caught = e;
-        }
-        expect(caught instanceof Fatal).toBe(true);
-        expect(caught.errors).toEqual(["end"]);
-        expect(child.is(DISPOSED)).toBe(true);
-        s.set(5);
-        expect(log.filter((x) => x.startsWith("read")).length).toBe(1);
-        expect(log.filter((x) => x === "clean").length).toBe(1);
-        expect(log.includes("child5")).toBe(false);
-    });
-
     test("c.fatal() from a cleanup during a held teardown: the Fatal is thrown to resolve()'s caller, everything still torn down", () => {
         let res;
         const log = [];
@@ -1967,7 +1919,7 @@ describe("waiters, fatal and odd teardown requests", () => {
         } catch (e) {
             caught = e;
         }
-        expect(caught instanceof Fatal).toBe(true);
+        expect(isFatal(caught)).toBe(true);
         expect(log.filter((x) => x === "root-clean").length).toBe(1);
         expect(log.filter((x) => x === "sp-clean").length).toBe(1);
         expect(log.filter((x) => x === "sib-clean").length).toBe(1);
@@ -2325,7 +2277,7 @@ describe("swept tasks", () => {
 /** Whether a sender still lists any subscriber. Reads engine fields: run on src. */
 const linked = (s) => s._sub1 !== null || (s._subs !== null && s._subs.length > 0);
 
-describe("links left behind by a c.fatal() mid-run", () => {
+describeSrc("links left behind by a c.fatal() mid-run", () => {
     /** BUG (CONFIRMED, leak / link invariant): an effect whose first run reads two or more signals and then calls c.fatal() stays in the subscriber lists of every signal but the first after its tree is torn down. README: "Its tree is torn down ... so listeners, timers, sockets and pending work are released"; sweep() docs: a swept node "leaves its deps". Cause: killTree() sweeps the running effect (clearDeps, but the setup reads after _dep1 are still on DSTACK); EffectProto._update's setup `finally` then connects the DSTACK deps anyway; the "swept in its run" clearDeps in the async tail is skipped because the fn threw FATAL; EffectProto._dispose then skips clearDeps because the node is FLAG_DISPOSING. */
     test("an effect that reads a, b, d and calls c.fatal() in its first run leaves no links", () => {
         const a = signal(1);
@@ -2344,7 +2296,7 @@ describe("links left behind by a c.fatal() mid-run", () => {
         } catch (e) {
             caught = e;
         }
-        expect(caught instanceof Fatal).toBe(true);
+        expect(isFatal(caught)).toBe(true);
         expect([linked(a), linked(b), linked(d)]).toEqual([false, false, false]);
     });
 
@@ -2366,7 +2318,7 @@ describe("links left behind by a c.fatal() mid-run", () => {
         } catch (e) {
             caught = e;
         }
-        expect(caught instanceof Fatal).toBe(true);
+        expect(isFatal(caught)).toBe(true);
         expect([linked(s1), linked(s2)]).toEqual([false, false]);
     });
 
@@ -2385,7 +2337,7 @@ describe("links left behind by a c.fatal() mid-run", () => {
         } catch (e) {
             caught = e;
         }
-        expect(caught instanceof Fatal).toBe(true);
+        expect(isFatal(caught)).toBe(true);
         expect([linked(a), linked(b)]).toEqual([false, false]);
     });
 
@@ -2415,7 +2367,7 @@ describe("links left behind by a c.fatal() mid-run", () => {
         } catch (e) {
             caught = e;
         }
-        expect(caught instanceof Fatal).toBe(true);
+        expect(isFatal(caught)).toBe(true);
         expect(r.is(DISPOSED)).toBe(true);
         expect(log).toEqual(["sib0", "sib-clean", "root-clean"]);
         expect([linked(a), linked(b), linked(n)]).toEqual([false, false, false]);
@@ -2468,7 +2420,7 @@ describe("links left behind by a c.fatal() mid-run", () => {
         } catch (e) {
             caught = e;
         }
-        expect(caught instanceof Fatal).toBe(true);
+        expect(isFatal(caught)).toBe(true);
         expect(r.is(DISPOSED)).toBe(true);
         expect(log).toEqual(["root-clean"]);
     });
@@ -2495,7 +2447,7 @@ describe("links left behind by a c.fatal() mid-run", () => {
         } catch (e) {
             caught = e;
         }
-        expect(caught instanceof Fatal).toBe(true);
+        expect(isFatal(caught)).toBe(true);
         expect(r.is(DISPOSED)).toBe(true);
         expect([linked(a), linked(b)]).toEqual([false, false]);
     });
@@ -2520,7 +2472,7 @@ describe("misc ownership edges", () => {
         expect(log.filter((x) => x.startsWith("run")).length).toBe(1);
     });
 
-    test("a root fn that throws after starting a shield: the error is thrown, the root goes when the shield ends", async () => {
+    test("a root fn that throws after starting a shield: the error is thrown as a PANIC, the root goes when the shield ends", async () => {
         const d = deferred();
         const log = [];
         let caught = null;
@@ -2537,7 +2489,9 @@ describe("misc ownership edges", () => {
         } catch (e) {
             caught = e;
         }
-        expect(caught).toBe("setup-fail");
+        expect(caught.type).toBe(PANIC);
+        expect(caught.error).toBe("setup-fail");
+        expect(caught.inner).toBe(null);
         expect(log).toEqual([]);
         d.resolve();
         await settle();

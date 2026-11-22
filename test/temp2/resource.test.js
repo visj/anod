@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, describeSrc, test, expect } from "#test-runner";
 import { signal, resource, root, batch, c, LOADING, ERROR, DEFER, DISPOSED, STABLE } from "#anod";
 
 const tick = () => Promise.resolve();
@@ -1200,7 +1200,7 @@ describe("contextual saves from async nodes", () => {
 	});
 });
 
-describe("waiter leaks", () => {
+describeSrc("waiter leaks", () => {
 	const waiters = (r) => (r._chan === null || r._chan._waiters === null ? 0 : r._chan._waiters.length);
 
 	test("a spawn re-run 50 times while waiting on a save through callbacks keeps one waiter entry", async () => {

@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, describeSrc, test, expect } from "#test-runner";
 import { signal, resource, root, batch, c, LOADING, ERROR, DEFER } from "#anod";
 
 const tick = () => Promise.resolve();
@@ -905,7 +905,7 @@ describe("DEFER", () => {
 	});
 });
 
-describe("disposal and waiter leaks", () => {
+describeSrc("disposal and waiter leaks", () => {
 	test("a disposed spawn waiting on a loading resource is not resumed, and is unlisted", async () => {
 		const d = deferred();
 		const r = resource(0, () => d.promise);
@@ -1248,7 +1248,7 @@ describe("writes from readers during a settle", () => {
 	});
 });
 
-describe("more ordering and notification", () => {
+describeSrc("more ordering and notification", () => {
 	test("save A, plain write, save B; A answers late, B fails: falls back to the write", async () => {
 		const r = resource(0);
 		const a = deferred();

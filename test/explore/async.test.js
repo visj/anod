@@ -1090,7 +1090,3 @@ describe("errors across await", () => {
         expect(errors.length).toBe(0);
     });
 });
-
-/** Kept last: these blow the stack inside flush(). */
-describe("resource sync asyncFn inside a drain", () => {
-});

@@ -1,5 +1,5 @@
-import { describe, test, expect } from "#test-runner";
-import { signal, root, c } from "#anod-src";
+import { describe, describeSrc, test, expect } from "#test-runner";
+import { signal, root, c } from "#anod";
 
 /**
  * Tests for dynamic dep reconciliation (patchDeps) in compute() and
@@ -129,7 +129,7 @@ function harness(kind, pattern, n = 10) {
 }
 
 for (const kind of ['compute', 'effect']) {
-    describe(`patchDeps via ${kind}()`, () => {
+    describeSrc(`patchDeps via ${kind}()`, () => {
         test("no-op re-run: same deps, same order", () => {
             const h = harness(kind, (m, s) => [0, 1, 2]);
             verifyDepSet(h.node, [h.signals[0], h.signals[1], h.signals[2]]);

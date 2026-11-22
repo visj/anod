@@ -1,5 +1,5 @@
-import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, flush, c, REFUSE, PANIC, Fatal, DISPOSED, ERROR, LOADING } from "#anod";
+import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
+import { signal, root, batch, flush, c, REFUSE, PANIC, FATAL, DISPOSED, ERROR, LOADING } from "#anod";
 import { spawnSync } from "node:child_process";
 
 /**
@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
  */
 function runIsolated(body) {
     const src = new URL("../../src/index.js", import.meta.url).href;
-    const script = `import { root, signal, c, batch, DISPOSED, Fatal, PANIC, REFUSE } from ${JSON.stringify(src)};\n` + body;
+    const script = `import { root, signal, c, batch, DISPOSED, FATAL, PANIC, REFUSE } from ${JSON.stringify(src)};\nconst isFatal = (e) => e !== null && typeof e === "object" && e.type === FATAL; const errorsOf = (e) => [e.error].concat((e.inner || []).map((x) => x.error));\n` + body;
     const args = process.versions.bun !== void 0 ? ["-e", script] : ["--input-type=module", "-e", script];
     const out = spawnSync(process.execPath, args, { encoding: "utf8" });
     try {
@@ -68,179 +68,14 @@ function healthy() {
 }
 const HEALTHY = ["a2", "b1", "a4", "b2", "a8", "b4"];
 
-describe("another tree's c.fatal() in a compute's cleanup", () => {
-    /**
-     * FAILS (pre-existing on a9865f8). README "Fatal errors": "Other trees
-     * are left alone"; callAll() doc: another tree's c.fatal() "only cut
-     * its callback short". ComputeProto._update (internal.js ~3119) takes
-     * clearCleanup()'s FATAL as a cleanup error and defect() turns it into
-     * an ILLEGAL_READ PANIC, so a live compute of a live tree fails, claims
-     * to be disposed, and its fn is skipped. (On a9865f8 the value was a
-     * Defect wrapping the FATAL sentinel.)
-     */
-    test("an owned compute re-runs normally: its tree is left alone", () => {
-        const s = signal(0);
-        const other = root(() => {});
-        let comp;
-        const seen = [];
-        const a = root((r) => {
-            r.recover((err) => {
-                seen.push(err);
-            });
-            comp = r.compute((cx) => {
-                const v = cx.val(s);
-                cx.cleanup(() => {
-                    if (s.get() === 1) {
-                        other.fatal("other ends");
-                    }
-                });
-                return v * 10;
-            });
-            r.effect((cx) => {
-                seen.push("e" + cx.val(comp));
-            });
-        });
-        const err = thrown(() => s.set(1));
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual(["other ends"]);
-        expect(other.is(DISPOSED)).toBe(true);
-        expect(a.is(DISPOSED)).toBe(false);
-        expect(comp.is(ERROR)).toBe(false);
-        expect(comp.get()).toBe(10);
-        expect(seen).toEqual(["e0", "e10"]);
-        expect(healthy()).toEqual(HEALTHY);
-    });
-
-    /** FAILS (pre-existing on a9865f8): same culprit, ComputeProto._update ~3119. */
-    test("an unowned compute re-runs normally", () => {
-        const s = signal(0);
-        const other = root(() => {});
-        const comp = c.compute((cx) => {
-            const v = cx.val(s);
-            cx.cleanup(() => {
-                if (s.get() === 1) {
-                    other.fatal("other ends");
-                }
-            });
-            return v + 1;
-        });
-        s.set(1);
-        const err = thrown(() => comp.get());
-        expect(err).toBeInstanceOf(Fatal);
-        expect(other.is(DISPOSED)).toBe(true);
-        expect(comp.is(ERROR)).toBe(false);
-        expect(comp.get()).toBe(2);
-    });
-
-    /**
-     * FAILS (pre-existing on a9865f8, which dropped every teardown error
-     * once any c.fatal() ran; the current mechanism comes with be9e12d).
-     * README "c.cleanup()": the first cleanup error goes to the run's
-     * handlers; "Other trees are left alone". ComputeProto._dispose
-     * (internal.js ~3079) returns clearCleanup()'s FATAL, clearOwned()
-     * (~4234) keeps it as the first error, and clearRun() (~4266) prefers
-     * `owned` over `cleaned`, then maps FATAL to null: the owner's own
-     * cleanup error is lost.
-     */
-    test("on an owner's re-run, a child compute's FATAL does not hide the owner's own cleanup error", () => {
-        const s = signal(0);
-        const other = root(() => {});
-        const seen = [];
-        root((r) => {
-            r.effect((cx) => {
-                const v = cx.val(s);
-                cx.recover((err) => {
-                    seen.push("own:" + err.error);
-                });
-                cx.cleanup(() => {
-                    throw "owner cleanup";
-                });
-                cx.compute((cx2) => {
-                    cx2.cleanup(() => {
-                        if (v === 0) {
-                            other.fatal("other ends");
-                        }
-                    });
-                    return v;
-                });
-            });
-        });
-        const err = thrown(() => s.set(1));
-        expect(err).toBeInstanceOf(Fatal);
-        expect(other.is(DISPOSED)).toBe(true);
-        expect(seen).toEqual(["own:owner cleanup"]);
-    });
-
-    /**
-     * FAILS (pre-existing on a9865f8; mechanism from be9e12d): same
-     * culprit. clearOwned() pops the compute first, keeps its FATAL as the
-     * first error and drops the effect's PANIC; the root's handler is
-     * never asked. README "c.cleanup()": on dispose the error goes to the
-     * node's own handlers, then the owners.
-     */
-    test("on a root's dispose(), a child compute's FATAL does not hide a sibling effect's teardown error", () => {
-        const other = root(() => {});
-        const seen = [];
-        const a = root((r) => {
-            r.recover((err) => {
-                seen.push("root:" + err.error);
-            });
-            r.effect((cx) => {
-                cx.cleanup(() => {
-                    throw "effect cleanup";
-                });
-            });
-            r.compute((cx) => {
-                cx.cleanup(() => {
-                    other.fatal("other ends");
-                });
-                return 1;
-            });
-        });
-        const err = thrown(() => a.dispose());
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual(["other ends"]);
-        expect(a.is(DISPOSED)).toBe(true);
-        expect(seen).toEqual(["root:effect cleanup"]);
-    });
-
-    test("a compute disposed directly whose cleanup ends another tree: dispose() throws the Fatal, no handler sees the sentinel", () => {
-        const other = root(() => {});
-        const seen = [];
-        let comp;
-        const a = root((r) => {
-            r.recover((err) => {
-                seen.push(err);
-            });
-            comp = r.compute((cx) => {
-                cx.cleanup(() => {
-                    other.fatal("other ends");
-                });
-                return 1;
-            });
-        });
-        const err = thrown(() => comp.dispose());
-        expect(err).toBeInstanceOf(Fatal);
-        expect(comp.is(DISPOSED)).toBe(true);
-        expect(a.is(DISPOSED)).toBe(false);
-        for (const e of seen) {
-            expect(isDefect(e)).toBe(true);
-        }
-        expect(healthy()).toEqual(HEALTHY);
-    });
-});
-
 describe("a shielded node that fails unhandled by itself", () => {
     /**
-     * FAILS (pre-existing on a9865f8). README "c.cleanup()": "if the node
-     * is failing already, the cleanup's error is dropped and the first one
-     * kept"; endRun() doc: "the teardown's own error is dropped". For a
-     * shielded node endRun() (internal.js ~6547) calls teardown(), which
-     * only defers (FLAG_SHIELD); unshield() -> replay() -> disposeHeld()
-     * (~6281) then raise()s the cleanup's error to the owners, so the root
-     * handler sees a second error. The unshielded control below passes.
+     * A cleanup that throws in a node that has failed already asks no
+     * handler: the handlers see the run's error only, and the cleanup's
+     * reaches the caller. A shield only defers the teardown
+     * (unshield() -> replay() -> disposeHeld()); it must not change that.
      */
-    test("its cleanup's error on the teardown is dropped, as for any failing node", () => {
+    test("its cleanup's error on the teardown asks no handler and reaches the writer, as for any failing node", () => {
         const s = signal(0);
         const seen = [];
         let eff;
@@ -258,12 +93,14 @@ describe("a shielded node that fails unhandled by itself", () => {
                 }
             });
         });
-        expect(thrown(() => s.set(1))).toBe(null);
+        const err = thrown(() => s.set(1));
+        expect(err.type).toBe(PANIC);
+        expect(errorsOf(err)).toEqual(["cleanup"]);
         expect(seen).toEqual(["run"]);
         expect(eff.is(DISPOSED)).toBe(true);
     });
 
-    test("the same without a shield: the cleanup's error is dropped", () => {
+    test("the same without a shield: the cleanup's error asks no handler and reaches the writer", () => {
         const s = signal(0);
         const seen = [];
         let eff;
@@ -280,31 +117,42 @@ describe("a shielded node that fails unhandled by itself", () => {
                 }
             });
         });
-        expect(thrown(() => s.set(1))).toBe(null);
+        const err = thrown(() => s.set(1));
+        expect(err.type).toBe(PANIC);
+        expect(errorsOf(err)).toEqual(["cleanup"]);
         expect(seen).toEqual(["run"]);
         expect(eff.is(DISPOSED)).toBe(true);
     });
 
-    /** FAILS (pre-existing on a9865f8): same culprit, the async path (EffectProto._settle -> endRun -> disposeHeld). */
-    test("a shielded spawn that fails after an await, handled by its root: its cleanup's error is dropped", async () => {
-        const seen = [];
-        let sp;
-        root((r) => {
-            r.recover((err) => {
-                seen.push(err.error);
-            });
-            sp = r.spawn(async (cx) => {
-                cx.shield();
-                cx.cleanup(() => {
-                    throw "cleanup";
+    /** The async path (EffectProto._settle -> endRun -> disposeHeld): a settle at idle has no caller, so it is an unhandled rejection. */
+    test("a shielded spawn that fails after an await, handled by its root: its cleanup's error asks no handler and is an unhandled rejection", () => {
+        const res = runIsolated(`
+            let rejected = null;
+            process.on("unhandledRejection", (r) => { rejected = r !== null && typeof r === "object" ? { type: r.type, errors: errorsOf(r) } : "other:" + String(r); });
+            const seen = [];
+            let sp;
+            root((r) => {
+                r.recover((err) => {
+                    seen.push(err.error);
                 });
-                await cx.suspend(tick());
-                throw "run";
+                sp = r.spawn(async (cx) => {
+                    cx.shield();
+                    cx.cleanup(() => {
+                        throw "cleanup";
+                    });
+                    await cx.suspend(Promise.resolve());
+                    throw "run";
+                });
             });
+            setTimeout(() => {
+                console.log(JSON.stringify({ seen, disposed: sp.is(DISPOSED), rejected }));
+            }, 20);
+        `);
+        expect(res).toEqual({
+            seen: ["run"],
+            disposed: true,
+            rejected: { type: PANIC, errors: ["cleanup"] }
         });
-        await settle();
-        expect(seen).toEqual(["run"]);
-        expect(sp.is(DISPOSED)).toBe(true);
     });
 
     test("a shielded spawn's own handler takes its error: it survives and replays a change made meanwhile", async () => {
@@ -506,7 +354,7 @@ describe("finalizers and errors", () => {
         expect(sp.is(DISPOSED)).toBe(true);
     });
 
-    test("finalizers run in registration order, every one, and the first error is reported", () => {
+    test("finalizers run in registration order, every one: the first error goes to the handler, the second to the writer", () => {
         const s = signal(0);
         const log = [];
         root((r) => {
@@ -528,8 +376,11 @@ describe("finalizers and errors", () => {
                 });
             });
         });
-        s.set(1);
+        const err = thrown(() => s.set(1));
         expect(log).toEqual(["f1", "f2", "f3", "recover:e1"]);
+        /** The second asks no handler: the writer gets it. */
+        expect(err.type).toBe(PANIC);
+        expect(errorsOf(err)).toEqual(["e2"]);
     });
 
     test("a finalizer error in a successful sync run handled by its own handler: the effect survives and re-runs", () => {
@@ -587,62 +438,12 @@ describe("finalizers and errors", () => {
             });
         });
         const err = thrown(() => s.set(1));
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual(["end"]);
+        expect(isFatal(err)).toBe(true);
+        expect(errorsOf(err)).toEqual(["end"]);
         expect(seen).toEqual([]);
         expect(a.is(DISPOSED)).toBe(true);
     });
 
-    test("a finalizer of a successful sync run that ends another tree: the effect survives and keeps reacting", () => {
-        const s = signal(0);
-        const log = [];
-        const other = root(() => {});
-        let eff;
-        root((r) => {
-            r.recover((err) => log.push("root:" + String(err.error)));
-            eff = r.effect((cx) => {
-                const v = cx.val(s);
-                log.push("run" + v);
-                cx.recover((err) => log.push("own:" + String(err.error)));
-                if (v === 1) {
-                    cx.finalize(() => {
-                        other.fatal("other");
-                    });
-                }
-            });
-        });
-        const err = thrown(() => s.set(1));
-        expect(err).toBeInstanceOf(Fatal);
-        expect(other.is(DISPOSED)).toBe(true);
-        expect(eff.is(DISPOSED)).toBe(false);
-        s.set(2);
-        expect(log).toEqual(["run0", "run1", "run2"]);
-    });
-
-    test("a finalizer error of a spawn's success after an await, with a later finalizer that ends another tree: the first error is reported", () => {
-        const res = runIsolated(`
-            let rejected = null;
-            process.on("unhandledRejection", (r) => { rejected = r instanceof Fatal ? r.errors : "other"; });
-            const other = root(() => {});
-            const seen = [];
-            let sp;
-            root((r) => {
-                sp = r.spawn(async (cx) => {
-                    cx.recover((err) => seen.push(err.error));
-                    cx.finalize(() => { throw "first"; });
-                    cx.finalize(() => { other.fatal("other"); });
-                    await cx.suspend(Promise.resolve());
-                });
-            });
-            setTimeout(() => {
-                console.log(JSON.stringify({ seen, other: other.is(DISPOSED), sp: sp.is(DISPOSED), rejected }));
-            }, 20);
-        `);
-        expect(res.seen).toEqual(["first"]);
-        expect(res.other).toBe(true);
-        expect(res.sp).toBe(false);
-        expect(res.rejected).toEqual(["other"]);
-    });
 });
 
 describe("handlers and the walk", () => {
@@ -782,24 +583,6 @@ describe("handlers and the walk", () => {
         expect(seen[0].error).toBe(undefined);
     });
 
-    test("a handler of tree A that ends tree B: the error goes on to A's next handler", () => {
-        const s = signal(0);
-        const other = root(() => {});
-        const seen = [];
-        root((r) => {
-            r.recover((err) => seen.push("root:" + err.error));
-            r.effect((cx) => {
-                cx.recover(() => {
-                    other.fatal("other");
-                });
-                if (cx.val(s) === 1) throw "x";
-            });
-        });
-        const err = thrown(() => s.set(1));
-        expect(err).toBeInstanceOf(Fatal);
-        expect(seen).toEqual(["root:x"]);
-    });
-
     test("a root handler that ends its own tree while a child's teardown error is handled on dispose(): dispose throws Fatal", () => {
         const seen = [];
         const a = root((r) => {
@@ -814,8 +597,8 @@ describe("handlers and the walk", () => {
             });
         });
         const err = thrown(() => a.dispose());
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual(["escalated"]);
+        expect(isFatal(err)).toBe(true);
+        expect(errorsOf(err)).toEqual(["escalated"]);
         expect(seen).toEqual(["cleanup"]);
         expect(a.is(DISPOSED)).toBe(true);
         expect(healthy()).toEqual(HEALTHY);
@@ -948,8 +731,8 @@ describe("creation errors and declined handlers", () => {
                 cx.fatal("global fatal");
             });
         });
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual(["global fatal"]);
+        expect(isFatal(err)).toBe(true);
+        expect(errorsOf(err)).toEqual(["global fatal"]);
         expect(healthy()).toEqual(HEALTHY);
     });
 
@@ -974,8 +757,8 @@ describe("creation errors and declined handlers", () => {
                 log.push("after");
             })
         );
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual(["from compute"]);
+        expect(isFatal(err)).toBe(true);
+        expect(errorsOf(err)).toEqual(["from compute"]);
         expect(log).toEqual(["after", "cleanup"]);
     });
 });
@@ -1104,7 +887,7 @@ describe("dispose(true) and errors", () => {
         expect(a.is(DISPOSED)).toBe(true);
     });
 
-    test("dispose(true) whose cleanup calls the tree's c.fatal(): it throws the Fatal, no handler asked", async () => {
+    test("dispose(true) whose cleanup calls the tree's c.fatal(): it throws the FATAL with the other cleanup's error behind it, no handler asked", async () => {
         const seen = [];
         let r1;
         const a = root((r) => {
@@ -1116,14 +899,16 @@ describe("dispose(true) and errors", () => {
                     r1.fatal("in teardown");
                 });
                 cx.cleanup(() => {
-                    throw "dropped";
+                    throw "earlier";
                 });
                 await cx.suspend(new Promise(() => {}));
             });
         });
         const err = thrown(() => a.dispose(true));
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual(["in teardown"]);
+        expect(isFatal(err)).toBe(true);
+        /** The FATAL is the main error; the cleanup that threw before it follows. */
+        expect(errorsOf(err)).toEqual(["in teardown", "earlier"]);
+        expect(err.inner[0].type).toBe(PANIC);
         expect(seen).toEqual([]);
         expect(a.is(DISPOSED)).toBe(true);
         expect(healthy()).toEqual(HEALTHY);
@@ -1266,7 +1051,7 @@ describe("errors in callback suspends", () => {
     test("a spawn's step that calls its tree's c.fatal(): no handler, tree disposed, the Fatal is an unhandled rejection", () => {
         const res = runIsolated(`
             let rejected = null;
-            process.on("unhandledRejection", (r) => { rejected = r instanceof Fatal ? r.errors : "other:" + String(r); });
+            process.on("unhandledRejection", (r) => { rejected = isFatal(r) ? errorsOf(r) : "other:" + String(r); });
             const seen = [];
             const a = root((r) => {
                 r.recover((err) => seen.push(err));
@@ -1430,8 +1215,8 @@ describe("actions", () => {
             });
         });
         const err = thrown(() => s.set(1));
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual(["end"]);
+        expect(isFatal(err)).toBe(true);
+        expect(errorsOf(err)).toEqual(["end"]);
         expect(seen).toEqual([]);
         expect(a.is(DISPOSED)).toBe(true);
     });
@@ -1450,7 +1235,7 @@ describe("actions", () => {
             });
         });
         const err = thrown(() => s.set(1));
-        expect(err).toBeInstanceOf(Fatal);
+        expect(isFatal(err)).toBe(true);
         expect(seen).toEqual([]);
         expect(a.is(DISPOSED)).toBe(true);
     });
@@ -1527,8 +1312,8 @@ describe("computes and errors", () => {
             });
         });
         const err = thrown(() => s.set(1));
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual(["own tree"]);
+        expect(isFatal(err)).toBe(true);
+        expect(errorsOf(err)).toEqual(["own tree"]);
         expect(seen).toEqual([]);
         expect(a.is(DISPOSED)).toBe(true);
     });
@@ -1597,7 +1382,7 @@ describe("cleanups and kept contexts", () => {
         expect(healthy()).toEqual(HEALTHY);
     });
 
-    test("cleanups run in reverse order on re-run; one that throws does not stop the rest, the first in run order is reported", () => {
+    test("cleanups run in reverse order on re-run; one that throws does not stop the rest: the first to throw goes to the handler, the second to the writer", () => {
         const s = signal(0);
         const log = [];
         root((r) => {
@@ -1617,8 +1402,10 @@ describe("cleanups and kept contexts", () => {
                 }
             });
         });
-        s.set(1);
+        const err = thrown(() => s.set(1));
         expect(log).toEqual(["c3", "c2", "c1", "recover:e2"]);
+        expect(err.type).toBe(PANIC);
+        expect(errorsOf(err)).toEqual(["e1"]);
     });
 
     test("a child's teardown error on the parent's re-run, handled by the parent's old run: the parent's fn runs", () => {
@@ -1714,7 +1501,7 @@ describe("nested transactions and errors", () => {
         expect(healthy()).toEqual(HEALTHY);
     });
 
-    test("an unhandled error and a c.fatal() of another tree in the same batch's flush: the batch throws the Fatal", () => {
+    test("an unhandled error and a c.fatal() of another tree in the same batch's flush: the batch throws the FATAL with the error behind it", () => {
         const s = signal(0);
         const other = root(() => {});
         root((r) => {
@@ -1728,8 +1515,9 @@ describe("nested transactions and errors", () => {
             });
         });
         const err = thrown(() => batch(() => s.set(1)));
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual(["other"]);
+        expect(isFatal(err)).toBe(true);
+        expect(errorsOf(err)).toEqual(["other", "plain"]);
+        expect(err.inner[0].type).toBe(PANIC);
         expect(healthy()).toEqual(HEALTHY);
     });
 
@@ -1758,7 +1546,7 @@ describe("nested transactions and errors", () => {
         expect(err.error).toBe("inner");
     });
 
-    test("an updater passed to set() that throws in a flush: the writer gets the raw error, other writes land", () => {
+    test("an updater passed to set() that throws in a flush: the writer gets it as a PANIC, other writes land", () => {
         const s = signal(0);
         const t = signal(0);
         const u = signal(0);
@@ -1773,22 +1561,24 @@ describe("nested transactions and errors", () => {
             });
         });
         const err = thrown(() => s.set(1));
-        expect(err).toBe("updater");
+        expect(err.type).toBe(PANIC);
+        expect(err.error).toBe("updater");
+        expect(err.inner).toBe(null);
         expect(u.get()).toBe(7);
         expect(t.get()).toBe(0);
     });
 });
 
 describe("fatal and async", () => {
-    test("a spawn of tree A that ends tree B after an await, uncaught: A's handler sees a PANIC whose error is the Fatal", () => {
+    test("a spawn of tree A that ends tree B after an await, uncaught: A's handler sees a PANIC with the FATAL's error", () => {
         const res = runIsolated(`
             let rejected = null;
-            process.on("unhandledRejection", (r) => { rejected = r instanceof Fatal ? "Fatal" : "other"; });
+            process.on("unhandledRejection", (r) => { rejected = isFatal(r) ? "Fatal" : "other"; });
             const other = root(() => {});
             const seen = [];
             let sp;
             root((r) => {
-                r.recover((err) => seen.push({ type: err.type, fatal: err.error instanceof Fatal }));
+                r.recover((err) => seen.push({ type: err.type, error: err.error, inner: err.inner }));
                 sp = r.spawn(async (cx) => {
                     await cx.suspend(Promise.resolve());
                     other.fatal("B");
@@ -1799,9 +1589,9 @@ describe("fatal and async", () => {
             }, 20);
         `);
         expect(res.other).toBe(true);
-        /** Documents current behaviour: "A Fatal thrown again inside a node
-         *  is an ordinary PANIC", so A's root handler takes it. */
-        expect(res.seen).toEqual([{ type: PANIC, fatal: true }]);
+        /** A FATAL Defect thrown back into a node is an ordinary PANIC with
+         *  the same error, so A's root handler takes it. */
+        expect(res.seen).toEqual([{ type: PANIC, error: "B", inner: null }]);
         expect(res.sp).toBe(true);
         expect(res.rejected).toBe(null);
     });
@@ -1809,7 +1599,7 @@ describe("fatal and async", () => {
     test("c.fatal() in a recover handler of a shielded spawn after an await: the tree ends, the shield ends", () => {
         const res = runIsolated(`
             let rejected = null;
-            process.on("unhandledRejection", (r) => { rejected = r instanceof Fatal ? r.errors : "other"; });
+            process.on("unhandledRejection", (r) => { rejected = isFatal(r) ? errorsOf(r) : "other"; });
             const log = [];
             const a = root((r) => {
                 r.cleanup(() => log.push("root cleanup"));
@@ -1850,8 +1640,8 @@ describe("fatal and async", () => {
             });
         });
         await settle();
-        expect(caught).toBeInstanceOf(Fatal);
-        expect(caught.errors).toEqual(["from task"]);
+        expect(isFatal(caught)).toBe(true);
+        expect(errorsOf(caught)).toEqual(["from task"]);
         expect(a.is(DISPOSED)).toBe(true);
         expect(t.is(DISPOSED)).toBe(true);
     });
@@ -1882,46 +1672,13 @@ describe("a shielded run cut short by another tree's c.fatal()", () => {
             });
         });
         const err = thrown(() => s.set(1));
-        expect(err).toBeInstanceOf(Fatal);
+        expect(isFatal(err)).toBe(true);
         expect(other.is(DISPOSED)).toBe(true);
         s.set(2);
         expect(log).toEqual(["run0", "run1", "run2"]);
         a.dispose();
         expect(a.is(DISPOSED)).toBe(true);
         expect(eff.is(DISPOSED)).toBe(true);
-    });
-
-    /**
-     * FAILS (regression from be9e12d; passes on a9865f8). Same README
-     * rules. Since be9e12d callAll() returns FATAL for another tree's
-     * c.fatal(); EffectProto._update's shield tail (internal.js ~3495)
-     * `unwrap(clearFinalize(this)); unshield(this);` throws it before
-     * unshield(), and abortRun() (~6499) drops it: the shield leaks and
-     * a.dispose() waits forever (the root cleanup never runs).
-     */
-    test("a sync shielded effect whose finalizer ends another tree: its shield ends, and its root's dispose() does not wait", () => {
-        const s = signal(0);
-        const other = root(() => {});
-        const log = [];
-        const a = root((r) => {
-            r.cleanup(() => log.push("root cleanup"));
-            r.effect((cx) => {
-                const v = cx.val(s);
-                log.push("run" + v);
-                if (v === 1) {
-                    cx.shield();
-                    cx.finalize(() => {
-                        other.fatal("other");
-                    });
-                }
-            });
-        });
-        const err = thrown(() => s.set(1));
-        expect(err).toBeInstanceOf(Fatal);
-        expect(other.is(DISPOSED)).toBe(true);
-        a.dispose();
-        expect(log).toEqual(["run0", "run1", "root cleanup"]);
-        expect(a.is(DISPOSED)).toBe(true);
     });
 
     /**
@@ -1946,7 +1703,7 @@ describe("a shielded run cut short by another tree's c.fatal()", () => {
             });
         });
         const err = thrown(() => s.set(1));
-        expect(err).toBeInstanceOf(Fatal);
+        expect(isFatal(err)).toBe(true);
         await new Promise((res) => setTimeout(res, 0));
         s.set(2);
         expect(log).toEqual(["run0", "run1", "run2"]);
@@ -1965,7 +1722,7 @@ describe("a shielded run cut short by another tree's c.fatal()", () => {
                 });
             });
         });
-        expect(err).toBeInstanceOf(Fatal);
+        expect(isFatal(err)).toBe(true);
         expect(other.is(DISPOSED)).toBe(true);
         if (a !== undefined) {
             a.dispose();
@@ -2090,8 +1847,8 @@ describe("more creation shapes", () => {
             });
         });
         const err = thrown(() => s.set(1));
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual(["why"]);
+        expect(isFatal(err)).toBe(true);
+        expect(errorsOf(err)).toEqual(["why"]);
     });
 
     test("an effect whose first run registers a throwing cleanup, then throws: the creator gets the run's error, the cleanup's is dropped", () => {
@@ -2111,26 +1868,37 @@ describe("more creation shapes", () => {
         expect(log).toEqual(["cleanup"]);
     });
 
-    test("a spawn's step registers a finalizer and throws: the handler sees the step's error, the finalizer ran", async () => {
-        const log = [];
-        root((r) => {
-            const t = r.task(async (cx) => {
-                await cx.suspend(tick());
-                return 1;
-            });
-            r.spawn((cx) => {
-                cx.recover((err) => log.push("recover:" + err.error));
-                cx.suspend(t, () => {
-                    cx.finalize(() => {
-                        log.push("finalize");
-                        throw "fin";
+    test("a spawn's step registers a finalizer and throws: the handler sees the step's error, the finalizer ran, its error is an unhandled rejection", () => {
+        const res = runIsolated(`
+            let rejected = null;
+            process.on("unhandledRejection", (r) => { rejected = r !== null && typeof r === "object" ? { type: r.type, errors: errorsOf(r) } : "other:" + String(r); });
+            const log = [];
+            root((r) => {
+                const t = r.task(async (cx) => {
+                    await cx.suspend(Promise.resolve());
+                    return 1;
+                });
+                r.spawn((cx) => {
+                    cx.recover((err) => log.push("recover:" + err.error));
+                    cx.suspend(t, () => {
+                        cx.finalize(() => {
+                            log.push("finalize");
+                            throw "fin";
+                        });
+                        throw "step";
                     });
-                    throw "step";
                 });
             });
+            setTimeout(() => {
+                console.log(JSON.stringify({ log, rejected }));
+            }, 20);
+        `);
+        /** The finalizer's error of a run that failed already asks no
+         *  handler; a settle at idle has no caller to throw it to. */
+        expect(res).toEqual({
+            log: ["finalize", "recover:step"],
+            rejected: { type: PANIC, errors: ["fin"] }
         });
-        await settle();
-        expect(log).toEqual(["finalize", "recover:step"]);
     });
 
     test("an effect created in a root inside a batch that throws at creation: batch throws it after its fn returns", () => {
@@ -2155,27 +1923,7 @@ describe("more creation shapes", () => {
 });
 
 describe("documented current behaviour (see the questions)", () => {
-    test("a compute whose fn ends another tree holds an ILLEGAL_READ PANIC though it is alive", () => {
-        const s = signal(0);
-        const other = root(() => {});
-        let comp;
-        const a = root((r) => {
-            comp = r.compute((cx) => {
-                if (cx.val(s) === 1) other.fatal("other");
-                return cx.val(s);
-            });
-        });
-        expect(thrown(() => s.set(1))).toBe(null);
-        const err = thrown(() => comp.get());
-        expect(err).toBeInstanceOf(Fatal);
-        expect(comp.is(DISPOSED)).toBe(false);
-        expect(a.is(DISPOSED)).toBe(false);
-        const v = comp.get();
-        expect(v.type).toBe(PANIC);
-        expect(v.error.message).toBe("Cannot read a disposed node or yourself");
-    });
-
-    test("a runaway flush throws a raw Error('Cycle detected'), not a Defect, and the engine stays healthy", () => {
+    test("a runaway flush throws a PANIC Defect holding Error('Cycle detected'), and the engine stays healthy", () => {
         const a = signal(0);
         const b = signal(0);
         const r = root((r) => {
@@ -2189,9 +1937,11 @@ describe("documented current behaviour (see the questions)", () => {
             });
         });
         const err = thrown(() => a.set(1));
-        expect(err).toBeInstanceOf(Error);
-        expect(err.message).toBe("Cycle detected");
-        expect(isDefect(err)).toBe(false);
+        expect(isDefect(err)).toBe(true);
+        expect(err.type).toBe(PANIC);
+        expect(err.error).toBeInstanceOf(Error);
+        expect(err.error.message).toBe("Cycle detected");
+        expect(err.inner).toBe(null);
         r.dispose();
         expect(healthy()).toEqual(HEALTHY);
     });

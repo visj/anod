@@ -960,6 +960,3 @@ describe("the error a disposed task hands its waiters", () => {
         r.dispose();
     });
 });
-
-describe("a disposed resource and its waiters", () => {
-});

@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, describeSrc, test, expect } from "#test-runner";
 import { signal, resource, root, batch, c, EAGER, STABLE, DEFER, LOADING, ERROR, DISPOSED, PANIC } from "#anod";
 
 const tick = () => Promise.resolve();
@@ -1168,7 +1168,7 @@ describe("steps that outlive their activation", () => {
 	});
 });
 
-describe("leaks", () => {
+describeSrc("leaks", () => {
 	test("a spawn re-running while waiting on a loading task leaves one waiter entry per form", () => {
 		const s = signal(0);
 		const t = c.task((c) => c.suspend(new Promise(() => {})), 0);

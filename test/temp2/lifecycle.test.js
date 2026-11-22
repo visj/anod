@@ -10,6 +10,7 @@ import {
   EAGER,
   DEFER,
   ERROR,
+  PANIC,
 } from "#anod";
 
 const tick = () => Promise.resolve();
@@ -501,10 +502,6 @@ describe("controller in teardown", () => {
   });
 });
 
-describe("pause / resume, round 2", () => {
-
-});
-
 describe("dispose from inside, round 2", () => {
   test("a compute's cleanup disposes the root during the compute's re-run", () => {
     const s = signal(0);
@@ -776,13 +773,19 @@ describe("engine health, round 2", () => {
     const s = signal(0);
     const log = [];
     const e = c.effect((c) => log.push(c.val(s)));
-    expect(() =>
+    let thrown = null;
+    try {
       batch(() => {
         e.dispose();
         s.set(1);
         throw new Error("x");
-      })
-    ).toThrow("x");
+      });
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown.type).toBe(PANIC);
+    expect(thrown.error.message).toBe("x");
+    expect(thrown.inner).toBe(null);
     expect(e.is(DISPOSED)).toBe(true);
     expect(log).toEqual([0]);
     sanity();
@@ -819,50 +822,6 @@ function rng(seed) {
     return x / 4294967296;
   };
 }
-
-/**
- * Nested pause/resume with FLAG_HALT, refresh of paused nodes, dispose,
- * computes (lazy, EAGER, bound, chained) between the signals and the
- * effects, and pause/resume mixed into batches. resume() is only called
- * on a node with no paused owner above it, where the README is unambiguous.
- *
- * Invariants after each op:
- *  - a live node with no paused owner (itself included) has seen the
- *    current value and has no refresh pending;
- *  - a node paused before and after the op did not run;
- *  - no node instance runs more than once per op, nor a lazy/eager
- *    compute;
- *  - every cleanup runs once by the end.
- */
-describe("randomized: nested pause tree over computes", () => {
-  for (let seed = 1; seed <= SEEDS; seed++) {
-  }
-});
-
-/**
- * Trees of spawns, some shielded, each awaiting a deferred per activation.
- * Random writes, resolves, rejects (handled by the spawn's own recover),
- * plain and forced disposals, and refreshes, with the microtasks drained
- * after each op.
- *
- * Invariants (README "Running to completion with c.shield()" and "Stale
- * activation safety"):
- *  - the old and the new run never overlap: no activation of a node, or
- *    of an owner above it, starts while a shielded activation of it is in
- *    flight, unless a dispose(true) ended that shield;
- *  - nothing in a subtree waiting to be disposed starts a new run;
- *  - a disposed node never starts a run, and a continuation resumes only
- *    in its node's current activation; a shielded one also after a plain
- *    dispose(), never after dispose(true);
- *  - once everything has settled: every live node has seen the current
- *    value, every requested disposal has happened, and every cleanup ran
- *    exactly once by the end.
- */
-describe("randomized: shielded spawn trees", () => {
-  const ASEEDS = Math.max(10, Math.floor(SEEDS / 2));
-  for (let seed = 1; seed <= ASEEDS; seed++) {
-  }
-});
 
 describe("more targeted, round 2", () => {
   test("c.set() of a signal the writer reads only through a compute does not re-run the writer", () => {
@@ -1066,16 +1025,22 @@ describe("more targeted, round 2", () => {
     e.dispose();
   });
 
-  test("root fn throwing after creating children: their cleanups run once, error rethrown", () => {
+  test("root fn throwing after creating children: their cleanups run once, error rethrown as a PANIC", () => {
     const log = [];
     let e;
-    expect(() =>
+    let thrown = null;
+    try {
       root((c) => {
         e = c.effect((c) => c.cleanup(() => log.push("e")));
         c.cleanup(() => log.push("root"));
         throw new Error("setup");
-      })
-    ).toThrow("setup");
+      });
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown.type).toBe(PANIC);
+    expect(thrown.error.message).toBe("setup");
+    expect(thrown.inner).toBe(null);
     expect(log).toEqual(["e", "root"]);
     expect(e.is(DISPOSED)).toBe(true);
     sanity();

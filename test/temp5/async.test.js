@@ -1,21 +1,5 @@
-import { describe, test, expect } from "#test-runner";
-import {
-	signal,
-	resource,
-	root,
-	batch,
-	c,
-	REFUSE,
-	PANIC,
-	Fatal,
-	DEFER,
-	STABLE,
-	TRACKING,
-	EAGER,
-	DISPOSED,
-	LOADING,
-	ERROR
-} from "#anod";
+import { describe, describeSrc, test, expect } from "#test-runner";
+import { signal, resource, root, batch, c, REFUSE, PANIC, FATAL, DEFER, STABLE, TRACKING, EAGER, DISPOSED, LOADING, ERROR } from "#anod";
 
 /**
  * Round 5 break-it suite: async receivers (tasks and spawns), every form
@@ -101,7 +85,7 @@ describe("callback rule", () => {
 		r.dispose();
 	});
 
-	/** UNSURE: an async step callback that makes a callback suspend (the next step) and then returns its promise has two ends, but the promise is silently ignored: the step chain settles (11) while the async callback keeps running after its await (and a throw there would be an unhandled rejection no node sees). Why unsure: the fn-level rule (PANIC) is decided, and runStep's comment says "It suspended again: the new suspend is the run's next step, and the callback's return value is ignored", so ignoring the return may be deliberate; but README's reason for the PANIC ("a run that has both would have two ends") applies equally to a step. Asserts the PANIC I think is right. */
+	/** DECIDED (fixed): an async step callback that makes a callback suspend (the next step) and returns its promise has two ends, like an async fn that suspends with callbacks. It fails the run with SUSPEND_ASYNC (runStep). */
 	test("an async step callback that makes a callback suspend before its first await fails, as an async fn does", async () => {
 		let after = 0;
 		let t;
@@ -120,12 +104,11 @@ describe("callback rule", () => {
 			});
 		});
 		await settle();
-		/** Observed: t settles to 11, after === 1. */
 		expect(t.is(ERROR)).toBe(true);
 		r.dispose();
 	});
 
-	/** UNSURE: a sync fn that makes a promise suspend and then a callback suspend is let through, while the same fn with a task await in place of the promise throws "Cannot call suspend() with callbacks after a previous suspend()". The promise's `.then` continuation still runs after the run settled through the callback: two ends. Why unsure: suspendTo()'s own comment says "A promise suspend still waiting in the fn was its first suspend too", so throwing looks intended, but a promise suspend in a sync fn is only a guard and anod can't tell whether the fn uses it; asserts the throw (consistency with the task form). */
+	/** DECIDED (fixed): a callback suspend after a promise suspend in the same fn is a second suspend, and throws SUSPEND_TWICE, as it does after a task await (suspendTo). */
 	test("a promise suspend followed by a callback suspend in a sync task fn throws, as a task await does", async () => {
 		const g = deferred();
 		let t;
@@ -138,7 +121,6 @@ describe("callback rule", () => {
 		});
 		g.resolve(1);
 		await settle();
-		/** Observed: settles to 8. */
 		expect(t.is(ERROR)).toBe(true);
 		r.dispose();
 	});
@@ -371,12 +353,12 @@ describe("generators and async iterables", () => {
 		r.dispose();
 	});
 
-	/** UNSURE: a task whose fn returns an async iterable that breaks the protocol (its [Symbol.asyncIterator]() throws, or next() throws or returns a non-promise) is left LOADING for good: the error escapes raw from the write that re-ran it (or from root() on a first run), the task never settles or fails, and its reader is never told. Why unsure: it is the async-iterable twin of the open question "a thenable whose then() throws synchronously"; such iterables are broken. Cause: ComputeProto._update calls startAsync() -> resolveIterator() with no try, after FLAG_LOADING is set. Asserts the failure I think is right. */
+	/** DECIDED (fixed): an async iterable that breaks the protocol fails the task, as a rejected next() would (resolveIterator). The write that re-ran it does not throw; a read of the task does. */
 	test("a task whose returned async iterable throws from [Symbol.asyncIterator]() fails instead of staying loading", async () => {
 		const s = signal(0);
+		const seen = [];
 		let t;
 		const r = root((r) => {
-			r.recover(() => {});
 			t = r.task((cx) => {
 				if (cx.val(s) === 1) {
 					return {
@@ -388,15 +370,19 @@ describe("generators and async iterables", () => {
 				return 5;
 			});
 			r.effect((cx) => {
-				cx.rejected(t) || cx.val(t);
+				try {
+					seen.push(cx.val(t));
+				} catch (e) {
+					seen.push(e.error.message);
+				}
 			});
 		});
-		try {
-			s.set(1);
-		} catch {}
+		s.set(1);
 		await settle();
 		expect(t.is(LOADING)).toBe(false);
 		expect(t.is(ERROR)).toBe(true);
+		/** The reader runs on the first value, when the task starts loading (keeping 5), and when it fails. */
+		expect(seen).toEqual([5, 5, "boom"]);
 		r.dispose();
 	});
 
@@ -840,7 +826,7 @@ describe("waiters", () => {
 		r.dispose();
 	});
 
-	/** UNSURE: an array await reads the caller's array lazily: mutating the array after c.suspend(arr) (here arr.pop()) makes the re-scan on settle crash with "undefined is not an object (evaluating 'tasks[i]._flag')" inside waitArray's onSettle, thrown into the promise chain, and the spawn hangs loading forever. Why unsure: Promise.all snapshots its input and README says the array await "Returns when all of them have settled, with the values in the same order", but anod may simply require the array not to change (copying costs an allocation on a path that avoids them); toSenders() already copies when it must, "so the caller's array is left as it was". Asserts the snapshot semantics. */
+	/** DECIDED (fixed): an array await keeps its own copy of the array (toSenders), so the caller may change its array afterwards. */
 	test("an array await is not affected by the caller mutating its array afterwards", async () => {
 		const ga = deferred();
 		const gb = deferred();
@@ -872,7 +858,7 @@ describe("waiters", () => {
 		r.dispose();
 	});
 
-	/** UNSURE: zero-arg c.pending() does not count a sender read through c.defer() in the same run, even though it is loading. README: "c.pending() with no argument asks 'am I pending?': whether anything the node has read so far in this run is loading." A deferred read is a read. Why unsure: c.defer() deliberately does not subscribe until settle, and depsLoading() only walks the links; one could argue "read" means "tracked". Asserts true. */
+	/** DECIDED (fixed): a read through c.defer() is a read; it only subscribes later. Zero-arg c.pending() counts it (depsLoading). */
 	test("zero-arg c.pending() counts a loading task read through c.defer() in this run", async () => {
 		const g = deferred();
 		const seen = [];
@@ -1290,7 +1276,10 @@ describe("the guard's microtask window", () => {
 		r.dispose();
 	});
 
-	test("unsupported: a reaction chained after the guard moves the continuation behind the step's release", async () => {
+	/** Changed 2026-11-22 (round 7, 2.2): the release is a tick behind
+	 *  the resume, so one chained reaction still runs inside the step,
+	 *  and two move it behind the release. */
+	test("unsupported: two reactions chained after the guard move the continuation behind the step's release", async () => {
 		const s = signal(0);
 		const ds = [deferred(), deferred()];
 		const log = [];
@@ -1298,7 +1287,7 @@ describe("the guard's microtask window", () => {
 			r.spawn(async (cx) => {
 				const n = cx.val(s);
 				log.push("start " + n);
-				await cx.suspend(ds[n].promise).then((x) => x);
+				await cx.suspend(ds[n].promise).then((x) => x).then((x) => x);
 				log.push("run " + n);
 			});
 		});
@@ -1334,7 +1323,7 @@ describe("the guard's microtask window", () => {
 	});
 });
 
-describe("assorted", () => {
+describeSrc("assorted", () => {
 	test("refresh() on a task waiting on another task removes it from that task's waiters, and the new run waits again", async () => {
 		const g = deferred();
 		let runs = 0;

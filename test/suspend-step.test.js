@@ -504,6 +504,80 @@ describe("steps: a promise a callback returns is adopted", () => {
 	});
 });
 
+describe("callbacks and a promise in one run fail it", () => {
+	test("an async fn that suspends with callbacks and then awaits fails, and its callback never runs", async () => {
+		let t;
+		const log = [];
+		const r = root((r) => {
+			const a = done(r, 1);
+			t = r.task(async (cx) => {
+				cx.suspend(a, (v) => {
+					log.push("callback");
+					return v;
+				});
+				await tick();
+				log.push("after await");
+			});
+		});
+		await settle();
+		expect(t.is(ERROR)).toBe(true);
+		expect(t.get().type).toBe(PANIC);
+		expect(log).toEqual(["after await"]);
+		r.dispose();
+	});
+
+	test("an async callback that suspends with callbacks fails the run, as an async fn does", async () => {
+		let t;
+		const log = [];
+		const r = root((r) => {
+			const a = done(r, 1);
+			t = r.task((cx) =>
+				cx.suspend(a, async () => {
+					cx.suspend(a, (v) => {
+						log.push("next step");
+						return v + 10;
+					});
+					await tick();
+					log.push("after await");
+				})
+			);
+		});
+		await settle();
+		expect(t.is(ERROR)).toBe(true);
+		expect(t.get().type).toBe(PANIC);
+		expect(log).toEqual(["after await"]);
+		r.dispose();
+	});
+
+	test("a spawn's async callback that suspends with callbacks fails it, and its context is closed after", async () => {
+		const log = [];
+		const r = root((r) => {
+			const a = done(r, 1);
+			r.spawn((cx) => {
+				cx.recover((e) => {
+					log.push(e.error.message);
+					return true;
+				});
+				return cx.suspend(a, async () => {
+					cx.suspend(a, () => {});
+					await tick();
+					try {
+						cx.val(a);
+					} catch (e) {
+						log.push(e.message);
+					}
+				});
+			});
+		});
+		await settle();
+		expect(log).toEqual([
+			"Cannot suspend() with callbacks in an async fn",
+			"Cannot use a context outside its run",
+		]);
+		r.dispose();
+	});
+});
+
 describe("promises and plain values in suspend", () => {
 	test("the callback form takes a single promise", async () => {
 		let t;

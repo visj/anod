@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, batch, flush, c, ERROR } from "#anod";
+import { signal, resource, root, batch, flush, c, ERROR, PANIC } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick).then(tick);
@@ -195,13 +195,15 @@ describe("throw mid-drain: engine state afterwards", () => {
         const r = root((r) => {
             r.effect(s, (v) => { if (v > 0) s.set(v + 1); });
         });
-        let message = null;
+        let caught = null;
         try {
             s.set(1);
         } catch (e) {
-            message = e.message;
+            caught = e;
         }
-        expect(message).toBe("Cycle detected");
+        expect(caught.type).toBe(PANIC);
+        expect(caught.error.message).toBe("Cycle detected");
+        expect(caught.inner).toBe(null);
         r.dispose();
 
         const r2 = root((r) => {
@@ -752,7 +754,4 @@ describe("ordering and glitch-freedom", () => {
         expect(seen).toEqual([0, 2]);
         r.dispose();
     });
-});
-
-describe("dispose interplay", () => {
 });

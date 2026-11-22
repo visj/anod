@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, describeSrc, test, expect, errorsOf } from "#test-runner";
 import {
   signal,
   root,
@@ -478,7 +478,7 @@ describe("dispose() vs dispose(true)", () => {
   });
 });
 
-describe("disposed in the middle of its own run", () => {
+describeSrc("disposed in the middle of its own run", () => {
   /**
    * FAILS. README 163 (a root disposes what it owns) and the garbage
    * contract (test/garbage.test.js: "Disposing c1 unlinks it from s1,
@@ -990,43 +990,6 @@ describe("shields under shields", () => {
   });
 });
 
-describe("pause / resume during a flush", () => {
-
-  /**
-   * Question (documented as current behaviour): code that catches the
-   * FATAL of its own c.fatal() and creates nodes on the dead tree gets
-   * them created and run once (they are torn down with the tree). README
-   * 1080: "catching that changes nothing: the tree is ended already, and
-   * nothing in it runs again". A subtree waiting to be disposed freezes
-   * such children (makeEffect's isFrozen check); a killed one does not.
-   */
-  test("a node created on a tree after catching its c.fatal() runs its first run", () => {
-    const s = signal(0);
-    const log = [];
-    const r = root((c) => {
-      c.effect((c) => {
-        if (c.val(s) === 1) {
-          try {
-            c.fatal("dead");
-          } catch (e) {}
-          c.effect((c) => log.push("new:" + c.val(s)));
-        }
-      });
-    });
-    let thrown = null;
-    try {
-      s.set(1);
-    } catch (e) {
-      thrown = e;
-    }
-    expect(thrown && thrown.errors).toEqual(["dead"]);
-    expect(log).toEqual(["new:1"]);
-    expect(r.is(DISPOSED)).toBe(true);
-    sanity();
-  });
-
-});
-
 describe("disposal while running", () => {
   test("an owner disposed by its child's run: the child finishes, nothing in the tree runs after", () => {
     const s = signal(0);
@@ -1116,17 +1079,6 @@ describe("disposal while running", () => {
     r.dispose();
     expect(log).toEqual(["clean", "rec:boom", "clean"]);
   });
-});
-
-describe("weak computes", () => {
-
-
-
-
-
-
-
-
 });
 
 describe("EAGER computes and lifecycle", () => {
@@ -1239,7 +1191,6 @@ describe("options and is()", () => {
     expect(a2.is(DEFER)).toBe(true);
     r.dispose();
   });
-
 
   test("a DEFER compute created in a frozen subtree runs once when read in the shielded continuation", async () => {
     const d = deferred();
@@ -1492,7 +1443,7 @@ describe("flush ordering by level", () => {
   });
 });
 
-describe("purging disposed children", () => {
+describeSrc("purging disposed children", () => {
   test("children disposed one by one do not pile up in the owner's list", () => {
     const kids = [];
     let r = root((c) => {
@@ -1837,8 +1788,6 @@ describe("questions, documented as current behaviour", () => {
     expect(sib.is(DISPOSED)).toBe(true);
   });
 
-
-
   test("an EAGER | DEFER compute does not run until read, and is eager from then on", () => {
     const s = signal(0);
     const log = [];
@@ -1900,34 +1849,4 @@ describe("questions, documented as current behaviour", () => {
     r.dispose();
     expect(log).toEqual(["child0", "clean0", "child1", "clean1"]);
   });
-});
-
-describe("randomized: re-entrant teardown", () => {
-  /** A small seeded PRNG. */
-  function rng(seed) {
-    let x = seed >>> 0 || 1;
-    return () => {
-      x ^= x << 13;
-      x ^= x >>> 17;
-      x ^= x << 5;
-      return (x >>> 0) / 4294967296;
-    };
-  }
-
-  for (let seed = 1; seed <= 25; seed++) {
-  }
-});
-
-describe("randomized: sync owner chains over shielded leaves", () => {
-  function rng(seed) {
-    let x = seed >>> 0 || 1;
-    return () => {
-      x ^= x << 13;
-      x ^= x >>> 17;
-      x ^= x << 5;
-      return (x >>> 0) / 4294967296;
-    };
-  }
-  for (let seed = 1; seed <= 20; seed++) {
-  }
 });

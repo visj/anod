@@ -10,7 +10,18 @@ import {
   EAGER,
   DISPOSED,
   ERROR,
+  PANIC,
 } from "#anod";
+
+/** Runs fn, and returns what it threw, or null. */
+function thrown(fn) {
+  try {
+    fn();
+  } catch (err) {
+    return err;
+  }
+  return null;
+}
 
 /* ------------------------------------------------------------------ */
 /* Seeded random graphs compared against an eager reference model.     */
@@ -966,7 +977,9 @@ describe("effects and actions", () => {
     } catch (e) {
       err = e;
     }
-    expect(err.message).toBe("Cycle detected");
+    expect(err.type).toBe(PANIC);
+    expect(err.error.message).toBe("Cycle detected");
+    expect(err.inner).toBe(null);
     const t = signal(0);
     const log = [];
     c.effect((c) => log.push(c.val(t)));
@@ -982,7 +995,10 @@ describe("effects and actions", () => {
       c.effect((c) => { const v = c.val(y); if (v > 0) c.set(x, v + 1); });
       c.effect((c) => log.push(c.val(z)));
     });
-    expect(() => x.set(1)).toThrow("Cycle detected");
+    const err = thrown(() => x.set(1));
+    expect(err.type).toBe(PANIC);
+    expect(err.error.message).toBe("Cycle detected");
+    expect(err.inner).toBe(null);
     z.set(1);
     z.set(2);
     expect(log).toEqual([0, 1, 2]);
@@ -1117,11 +1133,14 @@ describe("batch", () => {
     expect(log).toEqual([0, 3]);
   });
 
-  test("a throw inside a batch commits the writes before it and rethrows", () => {
+  test("a throw inside a batch commits the writes before it and rethrows it as a PANIC", () => {
     const s = signal(0), t = signal(0);
     const log = [];
     c.effect((c) => log.push([c.val(s), c.val(t)]));
-    expect(() => batch(() => { s.set(1); throw new Error("x"); })).toThrow("x");
+    const err = thrown(() => batch(() => { s.set(1); throw new Error("x"); }));
+    expect(err.type).toBe(PANIC);
+    expect(err.error.message).toBe("x");
+    expect(err.inner).toBe(null);
     expect(log).toEqual([[0, 0], [1, 0]]);
     t.set(1);
     expect(log).toEqual([[0, 0], [1, 0], [1, 1]]);
@@ -1143,10 +1162,13 @@ describe("batch", () => {
     const s = signal(0), t = signal(0);
     const log = [];
     c.effect((c) => log.push([c.val(s), c.val(t)]));
-    expect(() => batch(() => {
+    const err = thrown(() => batch(() => {
       s.set(() => { throw new Error("u"); });
       t.set(1);
-    })).toThrow("u");
+    }));
+    expect(err.type).toBe(PANIC);
+    expect(err.error.message).toBe("u");
+    expect(err.inner).toBe(null);
     expect(log).toEqual([[0, 0], [0, 1]]);
     expect(s.get()).toBe(0);
   });

@@ -1,8 +1,5 @@
-import { describe, test, expect } from "#test-runner";
-import {
-    Effect, Root, Fatal, signal, root, batch, connect, addOwned, startRoot, startEffect,
-    FLAG_BOUND, FLAG_SINGLE, TYPE_OWNER, FLAG_DISPOSED, DISPOSED
-} from "../../src/internal.js";
+import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
+import { Effect, Root, signal, root, batch, connect, addOwned, startRoot, startEffect, FLAG_BOUND, FLAG_SINGLE, TYPE_OWNER, FLAG_DISPOSED, DISPOSED } from "#anod-internal";
 
 /**
  * Spike, design C: the keyed list of keyed-list.test.js, with its items
@@ -259,7 +256,8 @@ describe.skip("keyed list spike, design C (hook)", () => {
     test("c.fatal() inside an item ends the whole tree", () => {
         const boom = signal(false);
         let r;
-        expect(() => {
+        let caught = null;
+        try {
             r = root((r) => {
                 For(r, signal([1]), (x) => x, (rc) => {
                     rc.effect(boom, (b, c) => {
@@ -270,7 +268,11 @@ describe.skip("keyed list spike, design C (hook)", () => {
                 });
             });
             boom.set(true);
-        }).toThrow(Fatal);
+        } catch (err) {
+            caught = err;
+        }
+        expect(isFatal(caught)).toBe(true);
+        expect(errorsOf(caught)).toEqual(["item"]);
         expect(r.is(DISPOSED)).toBe(true);
     });
 

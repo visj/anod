@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, describeSrc, test, expect } from "#test-runner";
 import {
     signal,
     resource,
@@ -13,7 +13,7 @@ import {
     EAGER,
     DISPOSED,
     ERROR,
-} from "#anod-src";
+} from "#anod";
 import { spawnSync } from "node:child_process";
 
 /**
@@ -64,7 +64,7 @@ function expectIntegrity(node) {
     }
 }
 
-describe("dynamic dependencies", () => {
+describeSrc("dynamic dependencies", () => {
     test("switching branches stops reacting to the inactive branch", () => {
         const cond = signal(true);
         const a = signal("a");
@@ -395,7 +395,7 @@ describe("dynamic dependencies", () => {
     });
 });
 
-describe("version stamping across nesting", () => {
+describeSrc("version stamping across nesting", () => {
     test("outer effect reads A, pulls a stale inner compute that reads A, reads A again", () => {
         const a = signal(1);
         const gate = signal(false);
@@ -777,7 +777,7 @@ describe("cycles", () => {
     });
 });
 
-describe("options", () => {
+describeSrc("options", () => {
     test("STABLE: deps come from the first run only", () => {
         const flag = signal(false);
         const a = signal(1);
@@ -1087,7 +1087,7 @@ describe("nested creation and disposed deps", () => {
     });
 });
 
-describe("subscriber bookkeeping", () => {
+describeSrc("subscriber bookkeeping", () => {
     test("disposing 40 of 50 subscribers: only the live ones run, subs compacted", () => {
         const s = signal(0);
         const runs = new Array(50).fill(0);

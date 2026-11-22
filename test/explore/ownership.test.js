@@ -1,6 +1,6 @@
-import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, batch, flush, c, REFUSE, PANIC, Fatal, DEFER, STABLE, EAGER, DISPOSED, ERROR } from "#anod-src";
-import { Defect } from "../../src/internal.js";
+import { describe, describeSrc, test, expect } from "#test-runner";
+import { signal, resource, root, batch, flush, c, REFUSE, PANIC, FATAL, DEFER, STABLE, EAGER, DISPOSED, ERROR } from "#anod";
+import { Defect } from "#anod-internal";
 
 const refuse = (error) => new Defect(error, REFUSE);
 const panic = (error) => new Defect(error, PANIC);
@@ -12,7 +12,7 @@ const panic = (error) => new Defect(error, PANIC);
  * the root cause.
  */
 
-describe("ownership", () => {
+describeSrc("ownership", () => {
     test("owned child effects and computes are disposed when the parent re-runs", () => {
         const s = signal(0);
         const inner = signal(0);

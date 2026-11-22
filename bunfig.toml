@@ -1,0 +1,3 @@
+[test]
+# Only test/: other folders may hold test files that are not ours.
+root = "test"

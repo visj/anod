@@ -92,31 +92,29 @@ export type ResourceOption = EffectOption & { readonly [RESOURCE_OPTION]: true }
 export type StableOption = EffectOption & { readonly [STABLE_OPTION]: true };
 /** A node state, read with `is()`: DISPOSED, LOADING, ERROR or TRACKING. */
 export type State = Flag & { readonly [STATE]: true };
-/** The type of a Defect: REFUSE or PANIC. */
+/** The type of a Defect, in order of severity: REFUSE, PANIC or FATAL. */
 export type DefectType = number & { readonly [DEFECT_TYPE]: true };
 
 export declare const REFUSE: DefectType;
 export declare const PANIC: DefectType;
+export declare const FATAL: DefectType;
 
 /**
- * An error in the signal graph, tagged REFUSE or PANIC. It holds
+ * An error in the signal graph, tagged REFUSE, PANIC or FATAL. It holds
  * any value: pass an `Error` when you want a stack. The public package
  * exports it as a type only; fail a node through `c.refuse()`,
  * `c.panic()` and `c.fatal()`.
+ *
+ * A node's Defect is single: `inner` is null. Where errors leave anod,
+ * from a write, `dispose()`, `root()`, `batch()` or a flush, several are
+ * joined into one Defect for the main error, the first of the highest
+ * type, and `inner` holds the others, in order.
  */
 export declare class Defect<T = unknown> {
 	constructor(error: T, type: DefectType);
 	type: DefectType;
 	error: T;
-}
-
-/**
- * What a flush throws once it ends after one or more `c.fatal()` calls,
- * whose trees it has torn down: `errors` holds what each was given.
- */
-export declare class Fatal {
-	private constructor();
-	readonly errors: unknown[];
+	inner: Defect[] | null;
 }
 
 /**
@@ -527,7 +525,7 @@ export interface RootContext extends Factory {
 	panic(val: unknown): never;
 	/**
 	 * Ends this owner's tree at once: no handler is asked, nothing in it
-	 * runs again, and the flush disposes it and throws a `Fatal`. Given
+	 * runs again, and the flush disposes it and throws a `Defect` of type FATAL. Given
 	 * a Defect, it escalates its error.
 	 */
 	fatal(val: unknown): never;
@@ -558,7 +556,7 @@ export interface ActionReader extends ActionContext, Reader {}
 /** Bound task callback context. */
 export interface TaskContext extends ComputeContext {
 	suspend<T>(promise: PromiseLike<T>): Promise<T>;
-	suspend<T>(sender: AsyncSender<T>): T | Promise<T>;
+	suspend<T>(sender: AsyncSender<T>): Promise<T>;
 	/**
 	 * Waits through callbacks. A suspend made in a callback is the run's
 	 * next step, and a promise a callback returns is adopted. Return the
@@ -588,7 +586,7 @@ export interface TaskReader extends TaskContext, Reader {}
 /** Bound spawn callback context. */
 export interface SpawnContext extends EffectContext {
 	suspend<T>(promise: PromiseLike<T>): Promise<T>;
-	suspend<T>(sender: AsyncSender<T>): T | Promise<T>;
+	suspend<T>(sender: AsyncSender<T>): Promise<T>;
 	/**
 	 * Waits through callbacks. A suspend made in a callback is the run's
 	 * next step, and a promise a callback returns is adopted. Return the

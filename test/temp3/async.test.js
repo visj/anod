@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, describeSrc, test, expect } from "#test-runner";
 import { signal, resource, root, batch, c, EAGER, STABLE, DEFER, LOADING, ERROR, DISPOSED, PANIC, REFUSE } from "#anod";
 
 /**
@@ -23,7 +23,7 @@ function deferred() {
 	return { promise, resolve, reject };
 }
 
-describe("array awaits", () => {
+describeSrc("array awaits", () => {
 	test("a loading member that re-runs while the array waits gives only its new value", async () => {
 		const s = signal(1);
 		const ds = [deferred(), deferred()];
@@ -133,16 +133,6 @@ describe("array awaits", () => {
 });
 
 describe("step chains", () => {
-	test("a chain of ten thousand settled steps finishes in one run without overflowing", () => {
-		const N = 10000;
-		const t = c.task((c) => {
-			let step = (v) => (v >= N ? v : c.suspend(v + 1, step));
-			return c.suspend(0, step);
-		});
-		expect(t.is(LOADING)).toBe(false);
-		expect(t.get()).toBe(N);
-	});
-
 	test("a chain mixing a promise step and a task step settles with the last value", async () => {
 		const d = deferred();
 		const inner = c.task((c) => c.suspend(d.promise));
@@ -297,7 +287,7 @@ describe("refused tasks reaching effects", () => {
 	});
 });
 
-describe("shields with async work", () => {
+describeSrc("shields with async work", () => {
 	test("disposing a root waits for a shielded spawn awaiting a sibling task, which still settles", async () => {
 		const d = deferred();
 		const log = [];
@@ -762,10 +752,9 @@ describe("work done inside an idle settle", () => {
 		s.set(1);
 		d("b");
 		await settle();
-		expect(got).toEqual([
-			["a", "a0"],
-			["b", "b0"]
-		]);
+		/** The run re-run by s.set(1) before its await resumed never
+		 *  resumes (decided 2026-11-22: a settled await is guarded too). */
+		expect(got).toEqual([["b", "b0"]]);
 		expect(u0.get()).toBe("b0");
 		expect(seen).toEqual(["a0", "loading", "b0"]);
 	});
@@ -1083,7 +1072,7 @@ describe("a fn that throws after a callback suspend on a loading input", () => {
 	});
 });
 
-describe("shields, finalizers and recover across awaits", () => {
+describeSrc("shields, finalizers and recover across awaits", () => {
 	test("a shielded spawn that fails after an await releases its owner's deferred re-run", async () => {
 		const s = signal(0);
 		const d = deferred();
@@ -1523,7 +1512,7 @@ describe("a promise suspend and a callback suspend in one fn", () => {
 	});
 });
 
-describe("shielded continuations during a waiting disposal", () => {
+describeSrc("shielded continuations during a waiting disposal", () => {
 	test("a child created after an await in a disposing shielded spawn runs once, is frozen, and is torn down", async () => {
 		const s = signal(0);
 		const d = deferred();

@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, describeSrc, test, expect } from "#test-runner";
 import {
     signal,
     resource,
@@ -13,8 +13,8 @@ import {
     DISPOSED,
     LOADING,
     ERROR,
-} from "#anod-src";
-import { Defect } from "../../src/internal.js";
+} from "#anod";
+import { Defect } from "#anod-internal";
 
 /**
  * Second hardening round, on master after fix/all was merged. Every
@@ -129,7 +129,7 @@ describe("23: a plain write leaves a resource errored", () => {
     });
 });
 
-describe("24: reads after a loading callback suspend corrupt dependency links", () => {
+describeSrc("24: reads after a loading callback suspend corrupt dependency links", () => {
     /**
      * `e` reads two deps, calls c.suspend(task, onResolve) on a loading
      * task, then reads `b`. The read of `b` goes through subscribe()
@@ -533,7 +533,7 @@ describe("26: resource last-write-wins gaps", () => {
     });
 });
 
-describe("27: a callback that settles synchronously ends a spawn's activation mid-body", () => {
+describeSrc("27: a callback that settles synchronously ends a spawn's activation mid-body", () => {
     /**
      * README: finalize "runs at the end of _this_ run".
      * Expected: the body finishes first. Actual: EffectProto._settle runs
@@ -637,11 +637,6 @@ describe("27: a callback that settles synchronously ends a spawn's activation mi
         s.set(1);
         expect(order).toEqual(["body 0", "finalize 0", "body 1", "finalize 1"]);
     });
-});
-
-describe("28: a weak compute's throwing cleanup corrupts its reader", () => {
-
-
 });
 
 describe("29: c.version() in a resource callback", () => {
@@ -759,7 +754,7 @@ describe("31: c.refuse() in an async task exposes the previous value as its erro
     });
 });
 
-describe("32: disposed senders are accepted by c.defer() and the bound factories", () => {
+describeSrc("32: disposed senders are accepted by c.defer() and the bound factories", () => {
     /**
      * Signals are not disposable (D8), so a compute owned by another root
      * plays the disposed sender. Expected: throws ILLEGAL_READ like
@@ -831,7 +826,7 @@ describe("32: disposed senders are accepted by c.defer() and the bound factories
     });
 });
 
-describe("D4: a bound node whose dep was disposed", () => {
+describeSrc("D4: a bound node whose dep was disposed", () => {
     /**
      * The bound check in _update skips the fn and fails the run, as a
      * c.val() of the disposed dep would.
@@ -1099,7 +1094,7 @@ describe("33: an error escaping a flush's pre-run check deafens queued effects",
     });
 });
 
-describe("34: node functions that run while the engine is idle", () => {
+describeSrc("34: node functions that run while the engine is idle", () => {
     /**
      * ComputeProto._settle replayed a change that arrived during a lock by
      * calling _update at idle. The write in the body then flushed at once,
@@ -1262,7 +1257,7 @@ describe("35: a throwing cleanup on re-run leaves the previous run's children al
     });
 });
 
-describe("36: c.suspend(task) in a stable task drops the task", () => {
+describeSrc("36: c.suspend(task) in a stable task drops the task", () => {
     /**
      * The original bug: c.stable() called mid-run set FLAG_FREEZE, and
      * track(), which c.suspend(task) uses, ignored it, so patchDeps
@@ -1341,7 +1336,7 @@ describe("D1: an effect's controller is aborted on every re-run", () => {
     });
 });
 
-describe("D9: a callback suspend waits for the fn to return", () => {
+describeSrc("D9: a callback suspend waits for the fn to return", () => {
     /**
      * The reject is held, so the rest of the body runs, and then the run
      * fails as a throw in the body would.
@@ -1552,7 +1547,7 @@ describe("D10: an await that closes a wait cycle is rejected", () => {
     });
 });
 
-describe("D10: shield bookkeeping", () => {
+describeSrc("D10: shield bookkeeping", () => {
     /** A spawn disposed on its own, once its shield releases, leaves its
      *  owner's children, so the owner's teardown can't dispose it again. */
     test("a shielded spawn disposed on its own leaves its owner's children", async () => {
@@ -1575,7 +1570,7 @@ describe("D10: shield bookkeeping", () => {
     });
 });
 
-describe("39: a settle inside another node's run overwrites its dependency stamps", () => {
+describeSrc("39: a settle inside another node's run overwrites its dependency stamps", () => {
     /**
      * A callback suspend's resolve() runs later, here from inside
      * another node's fn. The task settles there: settleDeps stamps its

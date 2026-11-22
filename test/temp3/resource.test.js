@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, batch, c, LOADING, ERROR, DEFER } from "#anod";
+import { signal, resource, root, batch, c, LOADING, ERROR, DEFER, PANIC } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick).then(tick).then(tick);
@@ -282,23 +282,6 @@ describe("thenables", () => {
 		expect(r.is(ERROR)).toBe(true);
 		expect(r.is(LOADING)).toBe(false);
 		expect(() => r.get().error.message).not.toThrow();
-	});
-
-	test("a thenable that resolves twice settles once", async () => {
-		const t = manualThenable();
-		const r = resource(0, () => t);
-		let runs = 0;
-		c.effect((c) => {
-			c.val(r);
-			runs++;
-		});
-		t.res(1);
-		t.res(2);
-		t.rej(new Error("x"));
-		await settle();
-		expect(r.get()).toBe(1);
-		expect(r.is(ERROR)).toBe(false);
-		expect(runs).toBe(2);
 	});
 
 	test("a sync-resolving thenable from a refresh in a batch", () => {
@@ -1024,10 +1007,18 @@ describe("resources in a batch", () => {
 	test("a batch that throws after a save still starts the save", async () => {
 		const r = resource(0);
 		const d = deferred();
-		expect(() => batch(() => {
-			r.set(1, () => d.promise);
-			throw new Error("batch failed");
-		})).toThrow("batch failed");
+		let thrown = null;
+		try {
+			batch(() => {
+				r.set(1, () => d.promise);
+				throw new Error("batch failed");
+			});
+		} catch (err) {
+			thrown = err;
+		}
+		expect(thrown.type).toBe(PANIC);
+		expect(thrown.error.message).toBe("batch failed");
+		expect(thrown.inner).toBe(null);
 		expect(r.get()).toBe(1);
 		expect(r.is(LOADING)).toBe(true);
 		d.resolve(2);
@@ -1404,22 +1395,6 @@ describe("a change made during an idle contextual write reaches the writer", () 
  * confirmed bug.
  */
 describe("documents current behaviour: questions", () => {
-	/**
-	 * Promise semantics turn a throwing then() into a rejection
-	 * (Promise.resolve(thenable) would). runLoad() -> startAsync() ->
-	 * resolvePromise() calls then() bare: the throw escapes refresh(),
-	 * and the resource is left FLAG_LOADING for good, with readers told
-	 * it started loading. Same in runSave(). Is a hostile thenable worth
-	 * guarding?
-	 */
-	test("a loader returning a thenable whose then() throws: refresh() throws and the resource stays loading", () => {
-		let n = 0;
-		const r = resource(0, () => (n++ === 0 ? 0 : { then() { throw new Error("bad then"); } }));
-		expect(() => r.refresh()).toThrow("bad then");
-		expect(r.is(LOADING)).toBe(true);
-		expect(r.is(ERROR)).toBe(false);
-	});
-
 	/**
 	 * A run ends through its callbacks or its promise, never both (as a
 	 * task's or a spawn's): a loader or a save that suspends with

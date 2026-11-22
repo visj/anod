@@ -1,21 +1,5 @@
-import { describe, test, expect } from "#test-runner";
-import {
-    Effect,
-    Root,
-    Fatal,
-    signal,
-    root,
-    batch,
-    connect,
-    addOwned,
-    startRoot,
-    startEffect,
-    FLAG_BOUND,
-    FLAG_SINGLE,
-    TYPE_OWNER,
-    FLAG_SHIELD,
-    DISPOSED
-} from "../../src/internal.js";
+import { describe, describeSrc, test, expect, isFatal, errorsOf } from "#test-runner";
+import { Effect, Root, signal, root, batch, connect, addOwned, startRoot, startEffect, FLAG_BOUND, FLAG_SINGLE, TYPE_OWNER, FLAG_SHIELD, DISPOSED } from "#anod-internal";
 
 /**
  * Spike: a keyed list in the style of Solid's <For>, built the way
@@ -113,7 +97,7 @@ function For(owner, list, key, render) {
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
 
-describe("keyed list spike (Solid's <For> on an Effect subclass)", () => {
+describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
     test("items survive the list's re-runs: only added and removed keys create and dispose", () => {
         const todos = signal([{ id: 1 }, { id: 2 }]);
         const log = [];
@@ -278,7 +262,8 @@ describe("keyed list spike (Solid's <For> on an Effect subclass)", () => {
     test("c.fatal() inside an item ends the whole tree", () => {
         const boom = signal(false);
         let r;
-        expect(() => {
+        let caught = null;
+        try {
             r = root((r) => {
                 For(r, signal([1]), (x) => x, (rc) => {
                     rc.effect(boom, (b, c) => {
@@ -289,7 +274,11 @@ describe("keyed list spike (Solid's <For> on an Effect subclass)", () => {
                 });
             });
             boom.set(true);
-        }).toThrow(Fatal);
+        } catch (err) {
+            caught = err;
+        }
+        expect(isFatal(caught)).toBe(true);
+        expect(errorsOf(caught)).toEqual(["item"]);
         expect(r.is(DISPOSED)).toBe(true);
     });
 

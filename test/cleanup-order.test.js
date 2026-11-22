@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, DISPOSED, ERROR, PANIC } from "#anod-src";
+import { signal, root, batch, c, DISPOSED, ERROR, PANIC } from "#anod";
 
 describe("the controller is aborted before cleanups run", () => {
     test("compute re-run", () => {
@@ -155,7 +155,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
         expect(runs).toBe(2);
     });
 
-    test("an effect's own recover handler catches it, and the effect re-runs", () => {
+    test("an effect's own recover handler catches the first, the writer gets the second, and the effect re-runs", () => {
         const s = signal(0);
         const caught = [];
         let runs = 0;
@@ -174,10 +174,19 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
                 });
             });
         });
-        s.set(1);
+        let thrown = null;
+        try {
+            s.set(1);
+        } catch (err) {
+            thrown = err;
+        }
         expect(runs).toBe(2);
         expect(caught).toEqual(["0: child 0"]);
         expect(e.is(DISPOSED)).toBe(false);
+        /** The second error of the teardown asks no handler: the writer gets it. */
+        expect(thrown.type).toBe(PANIC);
+        expect(thrown.error.message).toBe("own 0");
+        expect(thrown.inner).toBe(null);
     });
 
     test("an owner's handler gets what the effect's own handlers pass on, and the effect is disposed", () => {
@@ -279,7 +288,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
         expect(caught.error.message).toBe("run");
     });
 
-    test("a failed re-run keeps its own error when its teardown throws", () => {
+    test("a failed re-run keeps its own error when its teardown throws, and the writer gets the teardown's", () => {
         const s = signal(0);
         const caught = [];
         root((r) => {
@@ -298,8 +307,17 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
                 }
             });
         });
-        s.set(1);
+        let thrown = null;
+        try {
+            s.set(1);
+        } catch (err) {
+            thrown = err;
+        }
         expect(caught).toEqual(["run"]);
+        /** The cleanup of a node that failed already asks no handler: the writer gets it. */
+        expect(thrown.type).toBe(PANIC);
+        expect(thrown.error.message).toBe("cleanup");
+        expect(thrown.inner).toBe(null);
     });
 
     test("a finalizer that throws fails the run it ends", () => {

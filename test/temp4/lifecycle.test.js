@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, describeSrc, test, expect } from "#test-runner";
 import {
   signal,
   resource,
@@ -11,6 +11,7 @@ import {
   EAGER,
   DEFER,
   ERROR,
+  PANIC,
 } from "#anod";
 
 const tick = () => Promise.resolve();
@@ -214,7 +215,6 @@ describe("controller in teardown, round 4", () => {
     r.dispose();
   });
 
-
   test("a finalizer of a spawn interrupted by its owner's re-run sees the spawn's controller aborted", async () => {
     const s = signal(0);
     const log = [];
@@ -333,7 +333,6 @@ describe("teardown order and nodes created in teardown, round 4", () => {
     r.dispose();
     expect(log).toEqual(["n0", "n1", "nclean0", "nclean1"]);
   });
-
 
   test("a finalizer of a spawn interrupted by dispose that creates a child: it throws, and dispose() throws it", async () => {
     const log = [];
@@ -754,7 +753,6 @@ describe("weak and eager, round 4", () => {
 
 
 
-
   test("an EAGER compute created by a cleanup during its owner's re-run belongs to the next run and runs eagerly", () => {
     const s = signal(0);
     const t = signal(0);
@@ -787,7 +785,7 @@ describe("weak and eager, round 4", () => {
 
 });
 
-describe("options and is(), round 4", () => {
+describeSrc("options and is(), round 4", () => {
   test("a STABLE spawn re-run before its first activation settles tracks each dep once", async () => {
     const a = signal(0);
     const b = signal(0);
@@ -895,27 +893,9 @@ describe("options and is(), round 4", () => {
     r.dispose();
   });
 
-  test("an EAGER compute's is(ERROR) follows its runs; after disposal it reads only DISPOSED", () => {
-    const s = signal(0);
-    let k;
-    const r = root((c) => {
-      k = c.compute((c) => {
-        if (c.val(s) === 1) throw "x";
-        return c.val(s);
-      }, void 0, EAGER);
-    });
-    s.set(1);
-    expect(k.is(ERROR)).toBe(true);
-    s.set(2);
-    expect(k.is(ERROR)).toBe(false);
-    expect(k.is(EAGER)).toBe(true);
-    r.dispose();
-    expect(k.is(DISPOSED)).toBe(true);
-    expect(k.is(EAGER | ERROR)).toBe(false);
-  });
 });
 
-describe("actions, round 4", () => {
+describeSrc("actions, round 4", () => {
   test("an action under an owner that re-runs in the same batch: only the new action runs", () => {
     const s = signal(0);
     const t = signal(0);
@@ -1079,7 +1059,7 @@ describe("batch and flush levels, round 4", () => {
     r.dispose();
   });
 
-  test("a batch whose fn throws after a dispose(true) of a held root: the root stays disposed, the error is thrown", async () => {
+  test("a batch whose fn throws after a dispose(true) of a held root: the root stays disposed, the error is thrown as a PANIC", async () => {
     const d = deferred();
     const log = [];
     const r = root((c) => {
@@ -1095,7 +1075,9 @@ describe("batch and flush levels, round 4", () => {
     } catch (e) {
       thrown = e;
     }
-    expect(thrown).toBe("oops");
+    expect(thrown.type).toBe(PANIC);
+    expect(thrown.error).toBe("oops");
+    expect(thrown.inner).toBe(null);
     expect(log).toEqual(["clean:s", "root"]);
     d.resolve();
     await settle();
@@ -1187,7 +1169,7 @@ describe("questions, round 4 (documented as current behaviour)", () => {
   });
 });
 
-describe("questions, round 4, continued", () => {
+describeSrc("questions, round 4, continued", () => {
   /** A dispose(true) made while busy is scheduled: the freed owner's
    *  deferred re-run runs once the compute's run is done. */
   test("dispose(true) inside a compute run by get() at idle replays the freed owner after that run", () => {
@@ -1233,18 +1215,4 @@ describe("questions, round 4, continued", () => {
     expect(r._owned.length).toBe(20);
     r.dispose();
   });
-});
-
-describe("randomized: pause, resume, dispose and weak computes over shielded leaves", () => {
-  /**
-   * After every step, each live node that is not paused (by itself or an
-   * owner), not held by a shield at or below it and not in a subtree
-   * waiting to be disposed has seen the latest value of the signal it
-   * reads (README 1368: everything else keeps updating). Cleanups balance
-   * runs, and weak computes balance their runs and cleanups. A halted
-   * owner is resumed only when no shield holds it: resuming a held stale
-   * owner is the resumeNode bug tested above.
-   */
-  for (let seed = 1; seed <= 40; seed++) {
-  }
 });

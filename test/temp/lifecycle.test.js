@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, errorsOf } from "#test-runner";
 import {
   signal,
   root,
@@ -12,6 +12,7 @@ import {
   EAGER,
   DEFER,
   ERROR,
+  PANIC,
 } from "#anod";
 
 /** More seeds for the randomized tests: LIFECYCLE_SEEDS=500 bun test ... */
@@ -19,6 +20,16 @@ const SEEDS = Number((typeof process !== "undefined" && process.env.LIFECYCLE_SE
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
+
+/** Runs fn, and returns what it threw, or null. */
+function thrown(fn) {
+  try {
+    fn();
+  } catch (err) {
+    return err;
+  }
+  return null;
+}
 
 function deferred() {
   let resolve, reject;
@@ -362,10 +373,6 @@ describe("dispose during flush", () => {
   });
 });
 
-describe("pause / resume", () => {
-
-});
-
 describe("shield", () => {
   test("two shields under one owner: the owner re-runs once both end", async () => {
     const route = signal(0);
@@ -582,10 +589,6 @@ describe("shield", () => {
   });
 });
 
-describe("weak", () => {
-
-});
-
 describe("dynamic dependency reconciliation", () => {
   test("conditional reads: a dropped branch stops waking, a regained one wakes again", () => {
     const cond = signal(true);
@@ -788,12 +791,15 @@ describe("batch", () => {
     const s = signal(0);
     const log = [];
     c.effect((c) => log.push(c.val(s)));
-    expect(() =>
+    const err = thrown(() =>
       batch(() => {
         s.set(1);
         throw new Error("x");
       })
-    ).toThrow("x");
+    );
+    expect(err.type).toBe(PANIC);
+    expect(err.error.message).toBe("x");
+    expect(err.inner).toBe(null);
     expect(log).toEqual([0, 1]);
     s.set(2);
     expect(log).toEqual([0, 1, 2]);
@@ -868,13 +874,16 @@ describe("writes inside effects", () => {
   test("an infinite write loop is stopped with a cycle error and the engine recovers", () => {
     const s = signal(0);
     let r;
-    expect(() => {
+    const err = thrown(() => {
       r = root((c) => {
         c.effect((c) => {
           s.set(c.val(s) + 1);
         });
       });
-    }).toThrow("Cycle detected");
+    });
+    expect(err.type).toBe(PANIC);
+    expect(err.error.message).toBe("Cycle detected");
+    expect(err.inner).toBe(null);
     sanity();
   });
 
@@ -1013,12 +1022,15 @@ describe("action", () => {
 
 describe("engine state after exceptions", () => {
   test("a throw in root fn leaves the engine usable", () => {
-    expect(() =>
+    const err = thrown(() =>
       root((c) => {
         c.effect(() => {});
         throw new Error("x");
       })
-    ).toThrow("x");
+    );
+    expect(err.type).toBe(PANIC);
+    expect(err.error.message).toBe("x");
+    expect(err.inner).toBe(null);
     sanity();
   });
 
@@ -1034,14 +1046,17 @@ describe("engine state after exceptions", () => {
   test("an updater that throws inside batch loses only its own write", () => {
     const a = signal(0);
     const b = signal(0);
-    expect(() =>
+    const err = thrown(() =>
       batch(() => {
         a.set(() => {
           throw new Error("u");
         });
         b.set(1);
       })
-    ).toThrow("u");
+    );
+    expect(err.type).toBe(PANIC);
+    expect(err.error.message).toBe("u");
+    expect(err.inner).toBe(null);
     expect(b.get()).toBe(1);
     expect(a.get()).toBe(0);
     sanity();
@@ -1355,8 +1370,8 @@ describe("round 2: errors and engine recovery", () => {
     } catch (e) {
       e2 = e;
     }
-    expect(e1.errors).toEqual(["one"]);
-    expect(e2.errors).toEqual(["two"]);
+    expect(errorsOf(e1)).toEqual(["one"]);
+    expect(errorsOf(e2)).toEqual(["two"]);
     sanity();
   });
 
@@ -1606,23 +1621,6 @@ describe("round 3: randomized dynamic graph vs a from-scratch model", () => {
   }
 });
 
-describe("round 3: randomized ownership tree with pause/dispose/refresh", () => {
-  function rng(seed) {
-    let x = seed >>> 0 || 1;
-    return () => {
-      x ^= x << 13;
-      x >>>= 0;
-      x ^= x >>> 17;
-      x ^= x << 5;
-      x >>>= 0;
-      return x / 4294967296;
-    };
-  }
-
-  for (let seed = 1; seed <= SEEDS; seed++) {
-  }
-});
-
 describe("round 4: force dispose and refresh in odd places", () => {
   test("dispose(true) of a shielded root from inside another effect's run", async () => {
     const trig = signal(0);
@@ -1770,11 +1768,6 @@ describe("round 4: force dispose and refresh in odd places", () => {
     expect(s.get()).toBe(6);
     expect(seen[seen.length - 1]).toBe(6);
   });
-});
-
-describe("round 4: weak computes under stress", () => {
-
-
 });
 
 describe("round 5: async teardown order with finalize and shields", () => {
@@ -2196,9 +2189,6 @@ describe("round 6: failures and the subtree they leave", () => {
     outer.dispose();
     sanity();
   });
-});
-
-describe("round 7: the freeze of a waiting disposal", () => {
 });
 
 describe("follow-ups", () => {

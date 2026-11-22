@@ -1,5 +1,5 @@
-import { describe, test, expect } from "#test-runner";
-import { signal, root, c, FLAG_VISIT } from "../src/internal.js";
+import { describe, describeSrc, test, expect } from "#test-runner";
+import { signal, root, c, FLAG_VISIT } from "#anod-internal";
 
 /**
  * FLAG_VISIT is a scratch mark: every pass that sets it clears it again
@@ -23,7 +23,7 @@ function marked(nodes) {
   return nodes.filter((node) => (node._flag & FLAG_VISIT) !== 0);
 }
 
-describe("FLAG_VISIT", () => {
+describeSrc("FLAG_VISIT", () => {
   test("a task settling to subscribers and waiters leaves no mark", async () => {
     const gate = later();
     const s = signal(1);

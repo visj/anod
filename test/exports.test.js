@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
 import * as anod from "#anod";
 import * as internal from "#anod-internal";
 import { signal, c, REFUSE } from "#anod";
@@ -107,7 +107,7 @@ describe("declarations", () => {
 
     test("options, states and Defect types type-check where they belong", () => {
         const { diagnostics } = compile(`
-            import { c, signal, root, STABLE, EAGER, DEFER, DISPOSED, LOADING, ERROR, TRACKING, REFUSE, PANIC, Fatal } from "./index.js";
+            import { c, signal, root, STABLE, EAGER, DEFER, DISPOSED, LOADING, ERROR, TRACKING, REFUSE, PANIC, FATAL } from "./index.js";
             import type { Defect } from "./index.js";
             const s = signal(1);
             const n = c.compute((cx) => cx.val(s), void 0, STABLE);
@@ -143,7 +143,7 @@ describe("declarations", () => {
                 cx.spawn(async (cx) => { cx.fatal("x"); });
                 cx.panic("x");
             });
-            try { s.set(2); } catch (e) { if (e instanceof Fatal) { const errors: unknown[] = e.errors; } }
+            try { s.set(2); } catch (e) { const d = e as Defect; if (d.type >= PANIC && d.type !== FATAL) {} const inner: Defect[] | null = d.inner; }
             if (REFUSE === PANIC) {}
         `);
         expect(diagnostics).toEqual([]);
@@ -163,7 +163,7 @@ describe("declarations", () => {
             "n.is(LOADING | ERROR);",
             "if (d.type === ERROR) {}",
             "new Defect('x', PANIC);",
-            "new Fatal();",
+            "n.is(FATAL);",
             "c.panic('x');",
             "c.recover(() => {});",
             "c.compute((cx) => { cx.fatal('x'); });",
@@ -187,7 +187,7 @@ describe("declarations", () => {
             "c.action(() => {}).cleanup(() => {});"
         ];
         const header = [
-            `import { c, STABLE, EAGER, LOADING, ERROR, TRACKING, REFUSE, PANIC, Defect, Fatal } from "./index.js";`,
+            `import { c, STABLE, EAGER, LOADING, ERROR, TRACKING, REFUSE, PANIC, FATAL, Defect } from "./index.js";`,
             "const n = c.compute(() => 1);",
             `declare const d: import("./index.js").Defect;`
         ];

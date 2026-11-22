@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root } from "#anod";
+import { signal, root, PANIC } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -102,16 +102,24 @@ describe("finalize", () => {
         expect(log).toEqual([]);
     });
 
-    test("crashing finalizer does not mask original error", () => {
+    test("crashing finalizer does not mask original error: the handler sees the run's, root() throws the finalizer's", () => {
         const log = [];
-        root((r) => {
-            r.effect((cx) => {
-                cx.finalize(() => { throw new Error("finalizer-boom"); });
-                cx.recover((e) => { log.push(e.error.message); return true; });
-                throw new Error("original");
+        let thrown = null;
+        try {
+            root((r) => {
+                r.effect((cx) => {
+                    cx.finalize(() => { throw new Error("finalizer-boom"); });
+                    cx.recover((e) => { log.push(e.error.message); return true; });
+                    throw new Error("original");
+                });
             });
-        });
-        expect(log[0]).toBe("original");
+        } catch (err) {
+            thrown = err;
+        }
+        expect(log).toEqual(["original"]);
+        expect(thrown.type).toBe(PANIC);
+        expect(thrown.error.message).toBe("finalizer-boom");
+        expect(thrown.inner).toBe(null);
     });
 
     test("does not bubble to parent effect", () => {

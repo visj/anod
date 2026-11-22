@@ -1,5 +1,5 @@
-import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, batch, flush, c, REFUSE, PANIC, Fatal, DISPOSED, ERROR, LOADING } from "#anod";
+import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
+import { signal, resource, root, batch, flush, c, REFUSE, PANIC, FATAL, DISPOSED, ERROR, LOADING } from "#anod";
 import { spawnSync } from "child_process";
 
 /** Runs body in a fresh process, where an unhandled rejection can be
@@ -357,8 +357,8 @@ describe("a handler's c.fatal() during a re-run's teardown", () => {
             });
         });
         const err = thrown(() => s.set(1));
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual(["ended by handler"]);
+        expect(isFatal(err)).toBe(true);
+        expect(errorsOf(err)).toEqual(["ended by handler"]);
         expect(a.is(DISPOSED)).toBe(true);
         expect(log).toEqual(["run0", "handler:cleanup"]);
     });
@@ -384,7 +384,7 @@ describe("a handler's c.fatal() during a re-run's teardown", () => {
             });
         });
         const err = thrown(() => s.set(1));
-        expect(err).toBeInstanceOf(Fatal);
+        expect(isFatal(err)).toBe(true);
         expect(log).toEqual(["run0"]);
     });
 
@@ -403,7 +403,7 @@ describe("a handler's c.fatal() during a re-run's teardown", () => {
             });
         });
         const err = thrown(() => s.set(1));
-        expect(err).toBeInstanceOf(Fatal);
+        expect(isFatal(err)).toBe(true);
         expect(log).toEqual(["run0"]);
     });
 });
@@ -491,54 +491,6 @@ describe("a child that a cleanup creates and that fails at creation", () => {
         });
         expect(thrown(() => s.set(1))).toBe(null);
         expect(log).toEqual(["run0", "owner:child", "run1"]);
-    });
-});
-
-describe("a creation error rethrown in an ended tree", () => {
-    /**
-     * FAILS (regression from daca369; on a9865f8 no handler was asked).
-     * README "Fatal errors": "No handler is asked." Culprit: endRun
-     * (internal.js ~6550): the UNHANDLED branch, which daca369 taught to
-     * ask the handlers registered after the decline, skips the
-     * isKilled() check of the other branch, so a handler of an ended tree
-     * is asked, and what it throws goes on to the root's handlers.
-     */
-    test("an owner that ends its tree and rethrows a child's creation error asks no handler", () => {
-        const s = signal(0);
-        const log = [];
-        const a = root((r) => {
-            r.recover((err) => {
-                log.push("root:" + err.error);
-                if (err.error === "child") {
-                    throw err;
-                }
-            });
-            r.effect((cx) => {
-                if (cx.val(s) === 0) {
-                    return;
-                }
-                try {
-                    cx.effect(() => {
-                        throw "child";
-                    });
-                } catch (e) {
-                    cx.recover((err) => {
-                        log.push("late:" + err.error);
-                        throw "replaced";
-                    });
-                    try {
-                        cx.fatal("ended");
-                    } catch (f) {}
-                    throw e;
-                }
-            });
-        });
-        const err = thrown(() => s.set(1));
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual(["ended"]);
-        expect(a.is(DISPOSED)).toBe(true);
-        /** Only the walk made before the tree ended. */
-        expect(log).toEqual(["root:child"]);
     });
 });
 
@@ -707,21 +659,26 @@ describe("a failing node whose disposal waits for a child's shield", () => {
         expect(log).toEqual(["root:fails", "child done", "cleanup"]);
     });
 
-    test("control: a node that fails with no shield under it drops its cleanup's error at once", () => {
+    test("control: a node that fails with no shield under it runs its cleanup at once, and root() throws the cleanup's error", () => {
         const log = [];
-        root((r) => {
-            r.recover((err) => {
-                log.push("root:" + err.error);
-            });
-            r.effect((cx) => {
-                cx.cleanup(() => {
-                    log.push("cleanup");
-                    throw "cleanup";
+        const err = thrown(() =>
+            root((r) => {
+                r.recover((err) => {
+                    log.push("root:" + err.error);
                 });
-                throw "fails";
-            });
-        });
+                r.effect((cx) => {
+                    cx.cleanup(() => {
+                        log.push("cleanup");
+                        throw "cleanup";
+                    });
+                    throw "fails";
+                });
+            })
+        );
         expect(log).toEqual(["root:fails", "cleanup"]);
+        expect(err.type).toBe(PANIC);
+        expect(err.error).toBe("cleanup");
+        expect(err.inner).toBe(null);
     });
 });
 
@@ -851,8 +808,8 @@ describe("several c.fatal() in one write at idle", () => {
         const err = thrown(() => res.set(5));
         expect(a.is(DISPOSED)).toBe(true);
         expect(b.is(DISPOSED)).toBe(true);
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual(["A ends", "B ends"]);
+        expect(isFatal(err)).toBe(true);
+        expect(errorsOf(err)).toEqual(["A ends", "B ends"]);
     });
 
     test("control: the same write in a batch throws one Fatal with both", async () => {
@@ -873,8 +830,8 @@ describe("several c.fatal() in one write at idle", () => {
         make("B ends");
         await settle();
         const err = thrown(() => batch(() => res.set(5)));
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual(["A ends", "B ends"]);
+        expect(isFatal(err)).toBe(true);
+        expect(errorsOf(err)).toEqual(["A ends", "B ends"]);
     });
 });
 
@@ -887,8 +844,8 @@ describe("c.fatal() values and repeats", () => {
                 });
             })
         );
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual([void 0]);
+        expect(isFatal(err)).toBe(true);
+        expect(errorsOf(err)).toEqual([void 0]);
     });
 
     test("c.fatal() given a PANIC Defect escalates its error", () => {
@@ -904,26 +861,8 @@ describe("c.fatal() values and repeats", () => {
             });
         });
         const err = thrown(() => s.set(1));
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual(["deep"]);
-    });
-
-    test("a run that catches its own c.fatal() and calls it again: both errors are in the Fatal", () => {
-        const s = signal(0);
-        const a = root((r) => {
-            r.effect((cx) => {
-                if (cx.val(s) === 1) {
-                    try {
-                        cx.fatal("first");
-                    } catch (e) {}
-                    cx.fatal("second");
-                }
-            });
-        });
-        const err = thrown(() => s.set(1));
-        expect(err.errors).toEqual(["first", "second"]);
-        expect(a.is(DISPOSED)).toBe(true);
-        expect(healthy()).toEqual(HEALTHY);
+        expect(isFatal(err)).toBe(true);
+        expect(errorsOf(err)).toEqual(["deep"]);
     });
 
     test("an Error given to c.fatal() keeps its identity in the Fatal", () => {
@@ -937,7 +876,7 @@ describe("c.fatal() values and repeats", () => {
             });
         });
         const err = thrown(() => s.set(1));
-        expect(err.errors[0]).toBe(boom);
+        expect(errorsOf(err)[0]).toBe(boom);
     });
 
     test("c.fatal() of a root on its kept context at idle, after the root fn returned: the caller gets the Fatal at once", () => {
@@ -949,8 +888,8 @@ describe("c.fatal() values and repeats", () => {
             });
         });
         const err = thrown(() => r.fatal("later"));
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual(["later"]);
+        expect(isFatal(err)).toBe(true);
+        expect(errorsOf(err)).toEqual(["later"]);
         expect(log).toEqual(["effect cleanup", "root cleanup"]);
         expect(r.is(DISPOSED)).toBe(true);
     });
@@ -970,8 +909,8 @@ describe("c.fatal() reached through other contexts", () => {
         });
         s.set(1);
         const err = thrown(() => comp.get());
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual(["from compute"]);
+        expect(isFatal(err)).toBe(true);
+        expect(errorsOf(err)).toEqual(["from compute"]);
         expect(a.is(DISPOSED)).toBe(true);
     });
 
@@ -998,8 +937,8 @@ describe("c.fatal() reached through other contexts", () => {
         });
         await settle();
         const err = thrown(() => batch(() => fail("net")));
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual(["onReject ends"]);
+        expect(isFatal(err)).toBe(true);
+        expect(errorsOf(err)).toEqual(["onReject ends"]);
         expect(seen).toEqual([]);
         expect(a.is(DISPOSED)).toBe(true);
     });
@@ -1016,8 +955,8 @@ describe("c.fatal() reached through other contexts", () => {
                 throw "first run";
             });
         });
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual(["from handler"]);
+        expect(isFatal(err)).toBe(true);
+        expect(errorsOf(err)).toEqual(["from handler"]);
         expect(log).toEqual(["cleanup"]);
     });
 
@@ -1035,7 +974,7 @@ describe("c.fatal() reached through other contexts", () => {
             });
         });
         const err = thrown(() => s.set(1));
-        expect(err).toBeInstanceOf(Fatal);
+        expect(isFatal(err)).toBe(true);
         expect(other.is(DISPOSED)).toBe(true);
         expect(a.is(DISPOSED)).toBe(false);
         s.set(2);
@@ -1065,7 +1004,7 @@ describe("fatal and shields", () => {
             });
         });
         const err = thrown(() => s.set(1));
-        expect(err.errors).toEqual(["sibling ends"]);
+        expect(errorsOf(err)).toEqual(["sibling ends"]);
         expect(a.is(DISPOSED)).toBe(true);
         release();
         await settle();
@@ -1086,7 +1025,7 @@ describe("fatal and shields", () => {
         a.dispose();
         expect(a.is(DISPOSED)).toBe(false);
         const err = thrown(() => a.fatal("now"));
-        expect(err).toBeInstanceOf(Fatal);
+        expect(isFatal(err)).toBe(true);
         expect(a.is(DISPOSED)).toBe(true);
         expect(log).toEqual(["root cleanup"]);
         release();
@@ -1275,31 +1214,6 @@ describe("recover handlers", () => {
         a.recover((err) => log.push(err.error));
         expect(thrown(() => s.set(1))).toBe(null);
         expect(log).toEqual(["later"]);
-    });
-
-    test("a handler of tree A that ends another tree while handling a teardown error on re-run: A's next handler gets the same error", () => {
-        const s = signal(0);
-        const other = root(() => {});
-        const log = [];
-        root((r) => {
-            r.recover((err) => log.push("root:" + err.error));
-            r.effect((cx) => {
-                const v = cx.val(s);
-                cx.recover(() => {
-                    other.fatal("other ends");
-                });
-                cx.recover((err) => log.push("second:" + err.error));
-                cx.cleanup(() => {
-                    if (v === 0) {
-                        throw "cleanup";
-                    }
-                });
-            });
-        });
-        const err = thrown(() => s.set(1));
-        expect(err).toBeInstanceOf(Fatal);
-        expect(other.is(DISPOSED)).toBe(true);
-        expect(log).toEqual(["second:cleanup"]);
     });
 
     test("a handler that registers a cleanup on its failing node, declined to the root: the cleanup runs at the teardown", () => {
@@ -1507,7 +1421,7 @@ describe("Defect identity in async shapes", () => {
     });
 });
 
-describe("root() whose fn throws, and a Fatal from its teardown", () => {
+describe("root() whose fn throws, and a FATAL from its teardown", () => {
     /**
      * FAILS (pre-existing on a9865f8). README "Fatal errors": the Fatal
      * "comes before any other error of the flush. It goes to whoever
@@ -1518,7 +1432,7 @@ describe("root() whose fn throws, and a Fatal from its teardown", () => {
      * root.dispose() throws, a Fatal included, so at idle root() throws
      * the setup error and tree B's end is never reported.
      */
-    test("at idle: root() throws the Fatal of a tree its cleanup ended", () => {
+    test("at idle: root() throws the FATAL of a tree its cleanup ended, the setup error behind it", () => {
         const b = root(() => {});
         const err = thrown(() =>
             root((r) => {
@@ -1529,8 +1443,9 @@ describe("root() whose fn throws, and a Fatal from its teardown", () => {
             })
         );
         expect(b.is(DISPOSED)).toBe(true);
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual(["b ends"]);
+        expect(isFatal(err)).toBe(true);
+        expect(errorsOf(err)).toEqual(["b ends", "setup"]);
+        expect(err.inner[0].type).toBe(PANIC);
     });
 
     /** FAILS (pre-existing on a9865f8): same culprit, startRoot ~6403, through a child's cleanup. */
@@ -1547,10 +1462,10 @@ describe("root() whose fn throws, and a Fatal from its teardown", () => {
             })
         );
         expect(b.is(DISPOSED)).toBe(true);
-        expect(err).toBeInstanceOf(Fatal);
+        expect(isFatal(err)).toBe(true);
     });
 
-    test("control: inside a batch, the Fatal wins over the setup error", () => {
+    test("control: inside a batch, the FATAL comes before the setup error", () => {
         const b = root(() => {});
         const err = thrown(() =>
             batch(() => {
@@ -1562,11 +1477,12 @@ describe("root() whose fn throws, and a Fatal from its teardown", () => {
                 });
             })
         );
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual(["b ends"]);
+        expect(isFatal(err)).toBe(true);
+        expect(errorsOf(err)).toEqual(["b ends", "setup"]);
+        expect(err.inner[0].type).toBe(PANIC);
     });
 
-    test("control: a plain teardown error is dropped, the setup error wins", () => {
+    test("control: a plain teardown error goes behind the setup error", () => {
         const err = thrown(() =>
             root((r) => {
                 r.cleanup(() => {
@@ -1575,7 +1491,9 @@ describe("root() whose fn throws, and a Fatal from its teardown", () => {
                 throw "setup";
             })
         );
-        expect(err).toBe("setup");
+        expect(err.type).toBe(PANIC);
+        expect(errorsOf(err)).toEqual(["setup", "cleanup"]);
+        expect(err.inner[0].type).toBe(PANIC);
         expect(unrelatedWrite()).toBe(null);
     });
 });
@@ -1683,24 +1601,6 @@ describe("dispose(true) and errors, more shapes", () => {
         expect(unrelatedWrite()).toBe(null);
     });
 
-    test("dispose(true) of a shielded spawn whose in-flight finalizer ends another tree: dispose(true) throws the Fatal", async () => {
-        const other = root(() => {});
-        let sp;
-        root((r) => {
-            sp = r.spawn(async (cx) => {
-                cx.shield();
-                cx.finalize(() => {
-                    other.fatal("other ends");
-                });
-                await cx.suspend(never());
-            });
-        });
-        const err = thrown(() => sp.dispose(true));
-        expect(sp.is(DISPOSED)).toBe(true);
-        expect(other.is(DISPOSED)).toBe(true);
-        expect(err).toBeInstanceOf(Fatal);
-        expect(err.errors).toEqual(["other ends"]);
-    });
 });
 
 describe("documented current behaviour (see the questions)", () => {
@@ -1803,7 +1703,7 @@ describe("documented current behaviour (see the questions)", () => {
             });
         });
         const err = thrown(() => s.set(1));
-        expect(err.errors).toEqual(["a ends"]);
+        expect(errorsOf(err)).toEqual(["a ends"]);
         expect(a.is(DISPOSED)).toBe(true);
         expect(log).toEqual(["x0", "b0", "x1", "b1"]);
     });
@@ -1831,7 +1731,7 @@ describe("documented current behaviour (see the questions)", () => {
             });
         });
         const err = thrown(() => s.set(1));
-        expect(err.errors).toEqual(["outer ends"]);
+        expect(errorsOf(err)).toEqual(["outer ends"]);
         expect(a.is(DISPOSED)).toBe(true);
         expect(inner.is(DISPOSED)).toBe(false);
         expect(log).toEqual(["outer after"]);

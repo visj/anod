@@ -127,6 +127,7 @@ root((c) => {
 		- [`is()`](#is)
 	- [Error recovery in depth](#error-recovery-in-depth)
 		- [Recovery](#recovery)
+		- [What the caller gets](#what-the-caller-gets)
 		- [Fatal errors](#fatal-errors)
 - [Async reactivity in depth](#async-reactivity-in-depth)
 	- [The four delivery paths](#the-four-delivery-paths)
@@ -539,7 +540,7 @@ root((c) => {
 // suspend: data from /b
 ```
 
-A continuation that the guard lets through runs as current. Between the guard's check and the continuation, other jobs already in the microtask queue run, such as a second fetch finishing in the same tick. A re-run or disposal they cause waits until the continuation's synchronous code has run, up to its next `await` or its end, and follows at once. The same goes for the continuation's own writes and disposals: they land when the step ends, and its next `c.suspend()` stops it.
+A continuation that the guard lets through runs as current. Between the guard's check and the continuation, other jobs already in the microtask queue run, such as a second fetch finishing in the same tick. A re-run or disposal they cause waits until the continuation's synchronous code has run, up to its next `await` or its end, and follows at once. A step that ends the run, by returning or throwing, ends it first: its value settles, or its error reaches the run's handlers, before the re-run starts. The same goes for the continuation's own writes and disposals: they land when the step ends, and its next `c.suspend()` stops it.
 
 This holds for `await c.suspend(x)`. Chaining after the guard, as `await c.suspend(p).then(f)` or `await Promise.all([c.suspend(a), c.suspend(b)])`, is not supported: the step ends before the continuation resumes. Chain inside it instead: `c.suspend(p.then(f))`, `c.suspend([a, b])`.
 
@@ -547,7 +548,7 @@ This holds for `await c.suspend(x)`. Chaining after the guard, as `await c.suspe
 
 #### c.recover(), REFUSE, PANIC, c.fatal()
 
-A node that can't produce a value, or can't finish its run, fails with a `Defect`: an object with an `error` field (the value, anything you like) and a `type` field, `REFUSE` or `PANIC`. An owner can also end its whole tree with `c.fatal(x)`. What a node can do depends on its context, as everything else it does goes through `c`:
+A node that can't produce a value, or can't finish its run, fails with a `Defect`: an object with an `error` field (the value, anything you like) and a `type` field, `REFUSE` or `PANIC`, and `FATAL` for a tree that ended. An owner can also end its whole tree with `c.fatal(x)`. What a node can do depends on its context, as everything else it does goes through `c`:
 
 | Context | Can do |
 | --- | --- |
@@ -559,7 +560,7 @@ A node that can't produce a value, or can't finish its run, fails with a `Defect
 
 * **`c.refuse(x)`**: a compute can't produce a value. It doesn't throw, so `return c.refuse(x)` costs no `try`/`catch`.
 * **`c.panic(x)`**: the run fails. A thrown error, an engine error and a rejected promise are panics too.
-* **`c.fatal(x)`**: the tree can't go on. It ends the tree at once: no handler is asked, the tree is torn down, and the flush throws a `Fatal`.
+* **`c.fatal(x)`**: the tree can't go on. It ends the tree at once: no handler is asked, the tree is torn down, and the flush throws a `Defect` with type `FATAL`.
 
 Expected errors that are part of your data are better as plain values, such as `{ ok: true, value } | { ok: false, error }`: anod never looks inside a returned value.
 
@@ -624,7 +625,7 @@ root((c) => {
 A few things to note:
 
 * Multiple `finalize` calls accumulate and run forward in registration order
-* A finalizer that throws fails the run with a `PANIC`, as a cleanup does (see [`c.cleanup()`](#ccleanup)), but it never replaces the run's own error, unlike a throw inside a JS `finally`
+* A finalizer that throws fails the run with a `PANIC`, as a cleanup does (see [`c.cleanup()`](#ccleanup)), but it never replaces the run's own error, unlike a throw inside a JS `finally`: it reaches the caller after it (see [What the caller gets](#what-the-caller-gets))
 * `finalize` does not bubble to parent effects, it's scoped to the activation it was registered in
 * When a re-run or dispose interrupts an activation still in flight, its finalizers run right after its controller is aborted, before its children are disposed and its cleanups run. A run that completes has run them already, so they always come before the teardown of the same activation
 * This differs from `cleanup`, which runs in reverse order (stack unwinding). Finalize is sequential post-completion work, not resource teardown
@@ -688,13 +689,13 @@ The nodes an effect or root created are disposed before its own cleanups run, bo
 
 Teardown always runs in the same order, on re-run and on dispose: the node's controller is aborted, the finalizers of a run still in flight run, the children are disposed, and then the node's own cleanups run. A cleanup always sees `c.controller().signal.aborted` as `true`. A compute has no finalizers or children, so it aborts and then runs its cleanups.
 
-A cleanup that throws doesn't stop the rest: every other cleanup still runs, and every child is still disposed. Once the teardown has finished, the first error is a `PANIC`, handled like any other:
+A cleanup that throws doesn't stop the rest: every other cleanup still runs, and every child is still disposed. Once the teardown has finished, the first error is a `PANIC`, handled like any other, and the caller gets the others after it (see [What the caller gets](#what-the-caller-gets)):
 
 * On a re-run, it goes to the `recover` handlers of the run the cleanup belonged to, which are dropped only after the cleanups. Handled there, the node re-runs. Otherwise it goes up the owners, and the node is disposed, as for any unhandled panic.
 * On dispose, it goes to the node's own handlers, then to the owners above it. Unhandled, `dispose()` or the write that caused it throws it, once the disposal has finished.
-* A compute has no handlers: its re-run fails with the error before its fn is called, and keeps its dependencies, so the next change runs it again.
+* A compute has no handlers: its re-run fails with the error before its fn is called, and keeps its dependencies, so the next change runs it again. Disposed with its owner, the error goes to the owner's handlers, as a child's would. A compute doesn't know its owner, so disposed on its own, `dispose()` throws the error.
 
-It never replaces an error: if the node is failing already, the cleanup's error is dropped and the first one kept, so a bug in a cleanup can't hide the failure that caused the teardown. A `c.fatal()` in a cleanup ends the tree, as it does anywhere else.
+It never replaces an error: if the node is failing already, the first error is the one handled, and no handler is asked about the cleanup's, which the caller gets after it. A bug in a cleanup can't hide the failure that caused the teardown, and isn't lost either. A `c.fatal()` in a cleanup ends the tree, as it does anywhere else.
 
 ```ts
 import { root, signal } from "anod";
@@ -790,7 +791,7 @@ root((c) => {
 
 `c.pending(sender)` subscribes to a sender and returns `true` if it is loading. It works with tasks, resources, or any sender, and accepts an array of senders, returning `true` if any of them is loading.
 
-`c.pending()` with no argument asks "am I pending?": whether anything the node has read so far in this run is loading. It doesn't subscribe to anything new. Read first, then ask:
+`c.pending()` with no argument asks "am I pending?": whether anything the node has read so far in this run is loading, a read through `c.defer()` included. It doesn't subscribe to anything new. Read first, then ask:
 
 ```ts
 c.effect((c) => {
@@ -909,6 +910,9 @@ anod's error model is Go's, adapted to a graph. Errors that are data are plain v
 | -------- | ----- | ------- | ---------------- |
 | `REFUSE` | 1 | A compute can't produce a value | `return c.refuse(x)` |
 | `PANIC` | 2 | The run failed, a handler can stop it | `c.panic(x)`, or any other `throw` |
+| `FATAL` | 4 | A tree ended, nothing can stop it | `c.fatal(x)` |
+
+The values are in order of severity, so `err.type >= PANIC` reads "a panic or worse".
 
 **`c.refuse(x)`** is available on computes and tasks. It sets the compute into an error state without throwing, and returns the `Defect` for the fn to return. A task keeps its previous value until the activation settles. Given a `Defect`, it keeps it rather than wrapping it again, so a compute can pass a failure it checked on: `return c.refuse(c.rejected(input))`.
 
@@ -942,7 +946,7 @@ const age = c.compute((c) => {
 
 `c.recover()` intercepts errors before they dispose the node. A handler that returns has handled the error, whatever it returns. If you register several, they run in registration order. A handler that throws passes what it throws on, to the next handler and then to the owner above: `throw err` the same error, `c.panic(x)` a new one, as a panic in a Go deferred call replaces the one being recovered. Handled by the node's own handler, the node survives; by an owner's, it is disposed and the error swallowed. A root's `recover()` is the last line of defense. What no handler takes is thrown to whoever started the flush: the write, the creation or the `dispose()`. After an `await`, the settle that ends the run started it: the error goes to whoever called the callback's `resolve` or `reject`, or otherwise into the promise chain, as an unhandled rejection, as a plain async function's would.
 
-This lets you build layered error handling: effects handle the errors they expect, and the root reports the rest.
+This lets you build layered error handling: effects handle the errors they expect, and the root reports the rest. What the root doesn't take either reaches the caller, as below.
 
 ```ts
 import { root, signal } from "anod";
@@ -983,19 +987,41 @@ root((c) => {
 });
 ```
 
+#### What the caller gets
+
+Whoever started the flush, the write, `root()`, `batch()`, `dispose()` or the creation of a node, gets one `Defect`, however many errors the flush had. You catch it and check `type` and `error`, as for a single error. When there were several, `inner` holds the others:
+
+* **The main error is the first of the highest type.** A `FATAL` comes before any `PANIC`, and among errors of one type, the first one comes first.
+* **`inner` holds every other error, in order**, each a `Defect` of its own with `inner` set to `null`. It is `null` when there was only one error, and then the thrown `Defect` is that error itself, the same object a node failed with.
+* **Nothing is dropped.** Errors that happened while another was being handled reach the caller too, without asking a handler: a teardown's errors after its first, a cleanup or finalizer that throws in a node that has failed already, and the teardown errors of a tree a `c.fatal()` ended.
+* **Everything is a `Defect`.** A `batch()` or `root()` fn that throws, a `set()` updater that throws inside a batch or a flush, and `"Cycle detected"` reach the caller as a `PANIC` holding the value thrown, and a `REFUSE` thrown there becomes a `PANIC` with the same error, as in an effect. An updater that throws at idle, before anything is written, throws its own value. A `batch()` inside another batch, or a `root()` inside a run, is not where errors leave anod: what its fn throws passes to the code around it as it is.
+
+A `Defect` anod gives a node or a handler has `inner` set to `null`: the errors are joined only where they leave anod. A joined `Defect` you caught and throw back in, from a node, a handler or a loader, keeps its `inner`, and when it leaves anod again its errors are flattened into the one the caller gets. One `Defect` that failed several nodes, such as a compute's error read by two effects, is still one error there.
+
+```ts
+try {
+	url.set("/next");
+} catch (err) {
+	report(err.error);
+	if (err.inner !== null) {
+		err.inner.forEach((e) => report(e.error));
+	}
+}
+```
+
 #### Fatal errors
 
 `c.fatal(x)` means the tree can't go on. It's on roots, effects and spawns: only an owner has a tree to tear down. It is not an error the run fails with: it ends the tree the moment it's called, wherever it's called from, a compute that closed over an owner's `c` included.
 
 * **No handler is asked.** Nothing can handle it or stop it. It throws to stop the code that's running, but catching that changes nothing: the tree is ended already, and nothing in it runs again.
-* **Its tree is torn down**, once the code running in it has unwound: the outermost `root()` above it, or the effect made directly on the global `c`. As with `dispose(true)`, shields under it are ended rather than waited for, and the teardown runs in full, so listeners, timers, sockets and pending work are released. Errors the teardown throws are dropped.
+* **Its tree is torn down**, once the code running in it has unwound: the outermost `root()` above it, or the effect made directly on the global `c`. As with `dispose(true)`, shields under it are ended rather than waited for, and the teardown runs in full, so listeners, timers, sockets and pending work are released. No handler is asked about errors the teardown throws: the caller gets them after the `FATAL`.
 * **Other trees are left alone.** An app that wants all of it to go puts itself in one `root()`.
-* **The flush throws a `Fatal`** once it ends: an object whose `errors` holds what each `c.fatal(x)` of the flush was given, one or several, so you never branch on the count. It comes before any other error of the flush. It goes to whoever started the flush: the write, `root()`, the creation of the node, `dispose()`, or the caller of `c.fatal()` itself when nothing was running. After an `await`, it is thrown into the async function, and if that doesn't catch it, it is an unhandled rejection. A `Fatal` thrown again inside a node is an ordinary `PANIC`.
+* **The flush throws a `Defect` with type `FATAL`** once it ends, whose `error` is what `c.fatal(x)` was given. It comes before any other error of the flush, which are in its `inner`, a second `c.fatal()` of the same flush included (see [What the caller gets](#what-the-caller-gets)). It goes to whoever started the flush: the write, `root()`, the creation of the node, `dispose()`, or the caller of `c.fatal()` itself when nothing was running. After an `await`, it is thrown into the async function, and if that doesn't catch it, it is an unhandled rejection. A `FATAL` thrown again inside a node is a `PANIC` with the same `error` and `inner`.
 
 anod has no policy for what happens next. Catch it where your app starts its work, or listen for the unhandled rejection, and decide: show an error page, reload, report.
 
 ```ts
-import { root, Fatal } from "anod";
+import { root, FATAL } from "anod";
 try {
 	root((c) => {
 		c.effect((c) => {
@@ -1005,8 +1031,8 @@ try {
 		});
 	});
 } catch (err) {
-	if (err instanceof Fatal) {
-		showErrorPage(err.errors);
+	if (err.type === FATAL) {
+		showErrorPage(err.error);
 	}
 }
 ```
@@ -1063,7 +1089,7 @@ root((c) => {
 });
 ```
 
-**Task**: if the task is already settled, returns the value synchronously. If the task is loading, creates a two-way channel binding: the spawn suspends until the task settles, then resumes with the value. To skip the promise and the microtask, pass callbacks instead (see [task callbacks](#4-task-callbacks-with-csuspendtask-onresolve-onreject)).
+**Task**: returns a promise of the task's value. If the task is loading, it creates a two-way channel binding: the spawn suspends until the task settles, then resumes with the value. If the task has settled already, the promise has its value at once, and the await resumes a microtask later. Either way, a run that re-runs or is disposed before the await resumes never resumes. Without callbacks, `c.suspend()` always returns a promise, never sometimes the value: to read a settled task synchronously, use `c.val()`. To skip the promise and the microtask, pass callbacks instead (see [task callbacks](#4-task-callbacks-with-csuspendtask-onresolve-onreject)).
 
 ```ts
 import { root, signal } from "anod";
@@ -1084,7 +1110,7 @@ root((c) => {
 
 A task that awaits a task which, directly or through other tasks, awaits it back would never settle. The await that closes such a cycle throws `"Cycle detected"` instead, so the tasks fail rather than stay loading. The same goes for an array await, and with callbacks, `onReject` receives the error.
 
-**Array**: awaits multiple tasks, resources and promises concurrently. Returns when all of them have settled, with the values in the same order. A plain value in the array is returned as it is. A promise is waited on like a task, so a rejection reaches you as a `Defect`, and an array with a promise in it always takes at least a microtask, since a promise can't be read synchronously.
+**Array**: awaits multiple tasks, resources and promises concurrently. Returns when all of them have settled, with the values in the same order. A plain value in the array is returned as it is. A promise is waited on like a task, so a rejection reaches you as a `Defect`. With callbacks, an array with a promise in it still takes at least a microtask, since a promise can't be read synchronously.
 
 ```ts
 import { root } from "anod";
@@ -1216,7 +1242,7 @@ The node subscribes to the task, the same as with `await`. When the task settles
 
 Use one suspend per step: the fn makes the first, and each callback may make the next. A second suspend in the same fn or callback throws. Wait on several things at once with an array.
 
-Use callbacks or `await` in a fn, not both. Callbacks settle the run in the same tick; a promise settles it a microtask later at the earliest, so a run that has both would have two ends. A fn that suspends with callbacks and returns a promise, as an async fn always does, fails its run with a `PANIC`, and its callbacks never run. The same holds for a resource's loader and for a save, and in each of them a callback suspend after an `await` throws. A callback may still return a promise: that is the run's next step, and it is adopted.
+Use callbacks or `await` in a fn, not both. Callbacks settle the run in the same tick; a promise settles it a microtask later at the earliest, so a run that has both would have two ends. A fn that suspends with callbacks and returns a promise, as an async fn always does, fails its run with a `PANIC`, and its callbacks never run. The same holds for a resource's loader and for a save, and in each of them a callback suspend after an `await` throws. A callback may still return a promise: that is the run's next step, and it is adopted. The rule holds inside a callback too: one that suspends with callbacks and returns a promise fails the run.
 
 ### Deferred dependencies with `c.defer()`
 

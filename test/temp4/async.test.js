@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, describeSrc, test, expect } from "#test-runner";
 import { signal, resource, root, batch, c, EAGER, STABLE, DEFER, LOADING, ERROR, DISPOSED, PANIC, REFUSE } from "#anod";
 
 /**
@@ -53,7 +53,7 @@ function subCount(sender, receiver) {
 	return n;
 }
 
-describe("deps a spawn reads across an await", () => {
+describeSrc("deps a spawn reads across an await", () => {
 	/**
 	 * FAILS. README "Dependency tracking" (l.650): "On re-run, anod reconciles
 	 * the dependency list: new deps are added, stale deps are removed, reused
@@ -175,7 +175,7 @@ describe("deps a spawn reads across an await", () => {
 	});
 });
 
-describe("STABLE nodes awaiting on a later run", () => {
+describeSrc("STABLE nodes awaiting on a later run", () => {
 	/**
 	 * FAILS. README "STABLE" (l.836): "A stable node tracks its dependencies
 	 * on its first run, and freezes them in place. Later runs read through
@@ -195,7 +195,7 @@ describe("STABLE nodes awaiting on a later run", () => {
 				runs++;
 				const v = c.val(s);
 				await c.suspend(tick());
-				return v > 0 ? v + c.suspend(t2) : v;
+				return v > 0 ? v + (await c.suspend(t2)) : v;
 			},
 			void 0,
 			STABLE
@@ -449,6 +449,7 @@ describe("a callback suspend in an async fn", () => {
 		expect(t.get()).toBe("p:a");
 	});
 
+	/** The second suspend throws, which rejects the async fn's promise: the run fails a microtask later. */
 	test("a raw promise suspend followed by a callback suspend in an async fn fails", async () => {
 		const d = deferred();
 		const t = c.task(async (c) => {
@@ -456,7 +457,9 @@ describe("a callback suspend in an async fn", () => {
 			c.suspend(5, (v) => v * 2);
 			return await p;
 		});
+		await settle();
 		expect(t.is(ERROR)).toBe(true);
+		expect(t.get().error.message).toBe("Cannot call suspend() with callbacks after a previous suspend()");
 		d.resolve(99);
 		await settle();
 		expect(t.is(ERROR)).toBe(true);
@@ -685,7 +688,7 @@ describe("a step that settles a task whose dep changed", () => {
 	});
 });
 
-describe("c.pending() and c.rejected()", () => {
+describeSrc("c.pending() and c.rejected()", () => {
 	test("c.pending() of an empty array is false and subscribes to nothing", () => {
 		let sp;
 		c.effect((c) => {
@@ -1237,7 +1240,7 @@ describe("stale continuations", () => {
 	});
 });
 
-describe("waiters and subscribers", () => {
+describeSrc("waiters and subscribers", () => {
 	test("a waiter is subscribed when the task settles, so a later settle re-runs it", async () => {
 		const s = signal(1);
 		const t = c.task(s, async (v, c) => {
@@ -1323,25 +1326,6 @@ describe("c.equal() on async results", () => {
 		});
 		s.set(1);
 		expect(runs).toBe(2);
-	});
-});
-
-describe("questions: current behaviour", () => {
-	/**
-	 * Documents current behaviour (question; sane input?). A fn returning a
-	 * thenable whose then() throws synchronously: startAsync() (l.4980) calls
-	 * then() directly, unlike suspend(), which adopts through
-	 * Promise.resolve(), so the throw escapes the task's creation instead of
-	 * failing the task as `await` would.
-	 */
-	test("a task fn returning a thenable whose then() throws makes the task's creation throw", () => {
-		expect(() =>
-			c.task(() => ({
-				then() {
-					throw new Error("x");
-				}
-			}))
-		).toThrow("x");
 	});
 });
 
@@ -1556,7 +1540,7 @@ describe("seeded random async graphs", () => {
 	}, 30000);
 });
 
-describe("more waits", () => {
+describeSrc("more waits", () => {
 
 	test("a task awaiting a loading resource settles with a plain write, and the late load is dropped", async () => {
 		let res;

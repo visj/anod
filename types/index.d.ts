@@ -1,7 +1,7 @@
 export {
 	REFUSE,
 	PANIC,
-	Fatal,
+	FATAL,
 	DEFER,
 	STABLE,
 	TRACKING,

@@ -1,7 +1,28 @@
 import { describe, test } from 'node:test';
+import { FATAL } from '#anod';
 import { strict as assert } from 'node:assert';
 
 export { describe, test };
+
+/**
+ * Whether "#anod" resolved to the source files, not the minified build.
+ * The build renames the engine's fields, so tests that read them only
+ * run against src.
+ */
+export const SRC = import.meta.resolve('#anod').endsWith('/src/index.js');
+
+/** A describe whose tests read engine fields: skipped against dist. */
+export const describeSrc = SRC ? describe : describe.skip;
+
+/** Whether `err` is a Defect of type FATAL, what a c.fatal() throws. */
+export function isFatal(err) {
+    return err !== null && typeof err === 'object' && err.type === FATAL;
+}
+
+/** What each error a Defect holds was given: its own, then its inner ones. */
+export function errorsOf(err) {
+    return [err.error].concat((err.inner || []).map((e) => e.error));
+}
 
 /** Forces a full stop-the-world GC via Node's --expose-gc global. */
 export function forceGC() {

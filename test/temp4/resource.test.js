@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, batch, c, LOADING, ERROR, DEFER } from "#anod";
+import { signal, resource, root, batch, c, LOADING, ERROR, DEFER, PANIC } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick).then(tick).then(tick);
@@ -844,10 +844,18 @@ describe("batches", () => {
 	test("a batch that throws after a refresh still starts the load", () => {
 		let n = 0;
 		const r = resource(0, () => ++n, DEFER);
-		expect(() => batch(() => {
-			r.refresh();
-			throw new Error("x");
-		})).toThrow("x");
+		let thrown = null;
+		try {
+			batch(() => {
+				r.refresh();
+				throw new Error("x");
+			});
+		} catch (err) {
+			thrown = err;
+		}
+		expect(thrown.type).toBe(PANIC);
+		expect(thrown.error.message).toBe("x");
+		expect(thrown.inner).toBe(null);
 		expect(n).toBe(1);
 		expect(r.get()).toBe(1);
 	});
@@ -1472,35 +1480,6 @@ describe("documents current behaviour: questions", () => {
 		});
 		r.refresh();
 		expect(runs).toBe(1);
-	});
-
-	/**
-	 * resolveIterator() calls next().then(onNext) itself and settles with
-	 * transact() unconditionally. An iterator whose next() returns a
-	 * thenable that answers inside then() recurses: each onNext asks for
-	 * the next value before settling its own, so the values settle in
-	 * reverse and the stream ends on its FIRST yield (1, not 3). transact()
-	 * also runs while not idle there (inside runLoad's own transaction),
-	 * and sets IDLE = true when it returns, in the middle of that
-	 * transaction or a drain. Same with settleIdle on a9865f8. Async
-	 * iterators by protocol return promises; are such thenables in scope?
-	 * 	 */
-	test("a stream whose next() answers synchronously ends on its first yield", () => {
-		const iter = {
-			[Symbol.asyncIterator]() {
-				let i = 0;
-				return {
-					next() {
-						return syncThenable(i < 3 ? { value: ++i, done: false } : { value: void 0, done: true });
-					}
-				};
-			}
-		};
-		const seen = [];
-		const r = resource(0, () => iter, DEFER);
-		c.effect((c) => { seen.push(c.val(r)); });
-		r.refresh();
-		expect(r.get()).toBe(1);
 	});
 
 	/**

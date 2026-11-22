@@ -302,6 +302,37 @@ describe("async", () => {
     });
   });
 
+  /**
+   * An iterable whose [Symbol.asyncIterator]() throws, as a locked
+   * ReadableStream's does, fails the task, as a rejected next() would:
+   * the run that returned it does not throw, and a read of the task does.
+   */
+  describe("an iterable whose [Symbol.asyncIterator]() throws", () => {
+    test("fails the task", async () => {
+      const s = signal(0);
+      const seen = [];
+      const t = c.task((cx) => (cx.val(s) === 0 ? 1 : {
+        [Symbol.asyncIterator]() {
+          throw new Error("boom");
+        }
+      }));
+      c.effect((cx) => {
+        try {
+          seen.push(cx.val(t));
+        } catch (e) {
+          seen.push(e.error.message);
+        }
+      });
+      s.set(1);
+      await settle();
+      await settle();
+      expect(t.is(LOADING)).toBe(false);
+      expect(t.is(ERROR)).toBe(true);
+      /** The reader also runs when the task starts loading, keeping 1. */
+      expect(seen).toEqual([1, 1, "boom"]);
+    });
+  });
+
   describe("context", () => {
     test("reads a signal before and after await", async () => {
       const s1 = signal(1);
@@ -1465,6 +1496,25 @@ describe("async", () => {
       resolve(1);
       await settle();
       expect(seen[seen.length - 1]).toEqual([false, false]);
+    });
+
+    test("c.pending() counts a read through c.defer(), before and after an await", async () => {
+      let resolve;
+      const t = c.task((c) => c.suspend(new Promise((r) => { resolve = r; })));
+      const seen = [];
+      c.spawn(async (c) => {
+        const before = c.pending();
+        c.defer(t);
+        seen.push(before, c.pending());
+        await c.suspend(tick());
+        seen.push(c.pending());
+      });
+      await settle();
+      expect(seen).toEqual([false, true, true]);
+      resolve(1);
+      await settle();
+      /** The deferred read subscribed when the run settled: t's settle re-runs it. */
+      expect(seen).toEqual([false, true, true, false, false, false]);
     });
 
     test("c.pending() in a first run sees a loading dep that isn't the first read", async () => {

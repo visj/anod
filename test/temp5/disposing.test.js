@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, describeSrc, test, expect } from "#test-runner";
 /** Reads engine fields, which the dist build mangles: always the source. */
 import {
     signal,
@@ -14,7 +14,7 @@ import {
     FLAG_PENDING,
     DEFER,
     FLAG_ASYNC
-} from "../../src/internal.js";
+} from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = async (n = 8) => {
@@ -301,7 +301,7 @@ async function scenario(seed) {
     return log;
 }
 
-describe("randomized: sweeps leave no links behind", () => {
+describeSrc("randomized: sweeps leave no links behind", () => {
     test("swept and disposed nodes hold no links, and every link is two-way (seeds 1-500)", async () => {
         const failures = [];
         for (let seed = 1; seed <= 500 && failures.length < 3; seed++) {
@@ -311,7 +311,7 @@ describe("randomized: sweeps leave no links behind", () => {
     });
 });
 
-describe("a swept node is unlinked exactly once", () => {
+describeSrc("a swept node is unlinked exactly once", () => {
     test("a swept bound compute's teardown leaves the reader that took its slot linked", async () => {
         const s = signal(0);
         let release;
@@ -370,7 +370,7 @@ describe("a swept node is unlinked exactly once", () => {
     });
 });
 
-describe("a swept compute with no valid value computes once when read, and keeps that value", () => {
+describeSrc("a swept compute with no valid value computes once when read, and keeps that value", () => {
     async function heldRead(make) {
         const s = signal(1);
         let release;
