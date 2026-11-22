@@ -723,6 +723,8 @@ function Channel() {
 	this._defers = null;
 	/** @type {number} The activation whose returned async iterable is still open, or -1. */
 	this._stream = -1;
+	/** @type {number} Array awaits in flight: FLAG_BLOCKED is set while there are any. */
+	this._blocked = 0;
 }
 
 /**
@@ -4304,6 +4306,7 @@ function suspendArray(node, tasks, resolve, reject) {
 		return resolve === void 0 ? settled(node, results, false) : results;
 	}
 	node._flag |= FLAG_BLOCKED;
+	node._channel()._blocked++;
 	if (resolve !== void 0) {
 		resolve = stepOf(node, resolve, reject);
 		waitArray(node, tasks, results, blocked, resolve, resolve);
@@ -4392,7 +4395,10 @@ function waitArray(node, tasks, results, blocked, resolve, reject) {
 	 *  an await started before this one, or another array. */
 	let end = function (fn, value, isError) {
 		done = true;
-		node._flag &= ~FLAG_BLOCKED;
+		/** Another array await in flight keeps it blocked. */
+		if (--node._chan._blocked === 0) {
+			node._flag &= ~FLAG_BLOCKED;
+		}
 		for (let i = 0; i < count; i++) {
 			if (bound[i]) {
 				let task = tasks[i];
@@ -5479,6 +5485,7 @@ function dropStep(node) {
 	unhold(node);
 	if (node._chan !== null) {
 		clearChannel(node._chan, node);
+		node._chan._blocked = 0;
 	}
 	node._flag &= ~(FLAG_SUSPEND | FLAG_BLOCKED);
 }
@@ -5506,6 +5513,7 @@ function resetChannel(node) {
 	chan._defers = null;
 	chan._stream = -1;
 	clearChannel(chan, node);
+	chan._blocked = 0;
 	node._flag &= ~FLAG_BLOCKED;
 }
 
