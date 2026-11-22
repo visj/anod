@@ -64,7 +64,10 @@ const FLAG_DEFER = 1 << 10;
  *  STABLE or bound: those register deps in setup alone (FLAG_SETUP). A
  *  disposing node is not tracking. */
 const FLAG_TRACKING = 1 << 11;
-/* Bit 12 is free. */
+/** On an owner whose run failed and whose disposal waits for a
+ *  child's shield: no handler is asked about its teardown's error
+ *  then either, as endRun() asks none now. */
+const FLAG_FAILED = 1 << 12;
 /** A shielded owner's disposal is held until its shields end. */
 const FLAG_HELD = 1 << 13;
 /** On a compute, which has no shields: c.equal() in this run, the new
@@ -90,6 +93,9 @@ const FLAG_SHIELD = 1 << 19;
 /** c.suspend() was called in this activation. With the callback form,
  *  the callback settles it. */
 const FLAG_SUSPEND = 1 << 20;
+/** On an effect: its shield is a hold for one step (holdStep), which
+ *  the step's end releases, unless shield() takes it over. */
+const FLAG_HOLD = 1 << 21;
 /** Has _dep1 and no _deps, so a pull checks it with checkSingle. */
 const FLAG_SINGLE = 1 << 22;
 /** Creation option: a compute re-runs in the flush when notified,
@@ -245,14 +251,6 @@ var IDLE = true;
 
 /** Whether flush() is draining the queues. A nested flush() leaves the work to it. */
 var FLUSHING = false;
-
-/**
- * How many root fns run at idle, outside any transaction. A c.fatal()
- * in a node they create waits for them to unwind (startRoot): the flush
- * that tears the tree down runs then.
- * @type {number}
- */
-var ROOTING = 0;
 
 /**
  * The clock. Each pass of flush() raises it, and so does a write or a
@@ -420,13 +418,6 @@ var RECEIVER_COUNT = 0;
  */
 var HELD = [];
 
-/**
- * The node whose suspend callback is running, or null. A suspend made
- * inside the callback is the run's next step, and is held like one made
- * in the fn (see runStep).
- * @type {AsyncReceiver | null}
- */
-var STEP = null;
 
 /**
  * The effects whose activation is shielded. An owner is
@@ -437,20 +428,6 @@ var STEP = null;
  */
 var SHIELDS = [];
 
-/**
- * The effects held for one step: a guarded await let their continuation
- * through, and it has not run yet. A hold is a shield that the step's
- * end releases (holdStep), unless shield() took it over meanwhile.
- * @const @type {Array<Effect>}
- */
-var HOLDS = [];
-/**
- * Failed nodes whose disposal waits for a child's shield: no handler
- * is asked about their teardown's error then either, as endRun() asks
- * none now.
- * @type {Array<Owner>}
- */
-var FAILED = [];
 
 /* Engine state: errors on their way out of anod. */
 
@@ -3374,7 +3351,7 @@ EffectProto.shield = function () {
 	}
 	if (flag & FLAG_SHIELD && SHIELDS.indexOf(this) !== -1) {
 		/** Held for a step: the shield takes the hold over. */
-		unlist(HOLDS, this);
+		this._flag &= ~FLAG_HOLD;
 		return;
 	}
 	SHIELDS.push(this);
@@ -4136,7 +4113,7 @@ function suspend(promiseOrTask, onResolve, onReject) {
 	}
 	if (typeof promiseOrTask === "function") {
 		/** After an await, the run already ends with the fn's promise. */
-		if (this._flag & FLAG_LOADING && STEP !== this) {
+		if ((this._flag & (FLAG_LOADING | FLAG_CALLBACK)) === FLAG_LOADING) {
 			throw new Error(SUSPEND_ASYNC);
 		}
 		suspendWith(this, promiseOrTask);
@@ -4144,7 +4121,7 @@ function suspend(promiseOrTask, onResolve, onReject) {
 	}
 	/** In a step's callback, an await is the callback's own: the
 	 *  promise it returns is adopted, so it isn't the step's suspend. */
-	if (STEP !== this) {
+	if ((this._flag & (FLAG_LOADING | FLAG_CALLBACK)) !== (FLAG_LOADING | FLAG_CALLBACK)) {
 		this._flag |= FLAG_SUSPEND;
 	}
 	/** A thenable is adopted first, since its then() need not return
@@ -4557,7 +4534,7 @@ function suspendTo(node, input, onResolve, onReject) {
 	 *  after an await, or once the run is over: only the fn and a
 	 *  step's callback may suspend with callbacks, once. */
 	let flag = node._flag;
-	if (flag & FLAG_SUSPEND || (flag & FLAG_LOADING && STEP !== node)) {
+	if (flag & FLAG_SUSPEND || (flag & (FLAG_LOADING | FLAG_CALLBACK)) === FLAG_LOADING) {
 		throw new Error(SUSPEND_TWICE);
 	}
 	let value;
@@ -5373,7 +5350,7 @@ function settleHeldEffect(node) {
 /**
  * Runs the node's held delivery: a callback suspend's callback, and the
  * steps it continues with, until the run settles or waits. The callback
- * runs as STEP, loading, with FLAG_CALLBACK set, so that a suspend made
+ * runs loading, with FLAG_CALLBACK set, so that a suspend made
  * in it is held like one made in the fn. Then:
  *
  * - It suspended again: the new suspend is the run's next step, and the
@@ -5410,13 +5387,7 @@ function runStep(node) {
 			throw value;
 		}
 		node._flag |= FLAG_LOADING | FLAG_CALLBACK;
-		let prev = STEP;
-		STEP = node;
-		try {
-			value = fn(value);
-		} finally {
-			STEP = prev;
-		}
+		value = fn(value);
 		/** Re-run or disposed while the callback ran: the steps after it
 		 *  are dropped, and what it held for the next one with them. */
 		if (!isLive(node, time)) {
@@ -6089,7 +6060,7 @@ function holdStep(node, time, promise) {
 		return !heldChange(/** @type {Effect} */(node));
 	}
 	let effect = /** @type {Effect} */(node);
-	HOLDS.push(effect);
+	effect._flag |= FLAG_HOLD;
 	SHIELDS.push(effect);
 	lockPath(effect);
 	let release = function () {
@@ -6110,7 +6081,7 @@ function holdStep(node, time, promise) {
  * @returns {void}
  */
 function releaseHold(node) {
-	if (unlist(HOLDS, node)) {
+	if (node._flag & FLAG_HOLD) {
 		transact(unshield, node);
 	}
 }
@@ -6144,7 +6115,7 @@ function unlist(list, item) {
  * @returns {boolean}
  */
 function heldChange(node) {
-	if (HOLDS.indexOf(node) === -1) {
+	if (!(node._flag & FLAG_HOLD)) {
 		return false;
 	}
 	if (node._flag & FLAG_DISPOSING) {
@@ -6197,6 +6168,7 @@ function countOff(node) {
 	if (!unlist(SHIELDS, node)) {
 		return false;
 	}
+	node._flag &= ~FLAG_HOLD;
 	/** The path is marked FLAG_VISIT while it is locked again: no user
 	 *  code runs meanwhile. */
 	let next = /** @type {Owner | null} */(node);
@@ -6282,23 +6254,14 @@ function replay(node) {
  */
 function disposeHeld(node) {
 	let owner = node._owner;
+	/** Read first: the teardown clears the flags. */
+	let failed = (node._flag & FLAG_FAILED) !== 0;
 	let error;
 	try {
 		error = node._dispose();
 	} finally {
 		if (owner !== null && isOwner(owner)) {
 			purge(owner);
-		}
-	}
-	let failed = false;
-	/** Failed nodes under it went with its teardown: none waits now. */
-	for (let i = FAILED.length - 1; i >= 0; i--) {
-		let next = FAILED[i];
-		if (next === node) {
-			failed = true;
-		}
-		if (next._flag & FLAG_DISPOSED) {
-			FAILED.splice(i, 1);
 		}
 	}
 	/** A failed node's handlers were asked about its run's error: its
@@ -6751,7 +6714,7 @@ function endRun(node, error) {
 		suppress(node._dispose());
 	} finally {
 		if (node._flag & FLAG_HELD) {
-			FAILED.push(/** @type {Owner} */(node));
+			node._flag |= FLAG_FAILED;
 		}
 		/** Its flush may throw what it collected: the run's error, which
 		 *  came first, goes in front, unless an owner took it. A flush
@@ -6789,9 +6752,6 @@ function endRun(node, error) {
  */
 function startRoot(root, fn) {
 	let idle = IDLE;
-	if (idle) {
-		ROOTING++;
-	}
 	/** Marks the fn's run, for a c.fatal() of its tree to wait for. */
 	root._flag |= FLAG_RUNNING;
 	try {
@@ -6813,9 +6773,6 @@ function startRoot(root, fn) {
 		}
 	} finally {
 		root._flag &= ~FLAG_RUNNING;
-		if (idle) {
-			ROOTING--;
-		}
 	}
 	/** At idle, a c.fatal() waited for the fn to unwind. */
 	if (idle && KILLED.length !== 0) {
@@ -6831,7 +6788,14 @@ function startRoot(root, fn) {
  * @returns {boolean}
  */
 function waits(owner) {
-	return ROOTING > 0 && isKilled(owner);
+	if (KILLED.length !== 0) {
+		for (let next = owner; next !== null; next = next._owner) {
+			if (KILLED.indexOf(next) !== -1) {
+				return (next._flag & FLAG_RUNNING) !== 0;
+			}
+		}
+	}
+	return false;
 }
 
 /**
@@ -6880,7 +6844,7 @@ function startEffect(node) {
 				runStart(node);
 			} catch (err) {
 				/** The root fn it runs in unwinds first. */
-				if (err === UNWIND && ROOTING > 0) {
+				if (err === UNWIND && waits(owner)) {
 					throw err;
 				}
 				collect(err);
