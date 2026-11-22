@@ -101,9 +101,9 @@ const FLAG_SINGLE = 1 << 22;
 /** Creation option: a compute re-runs in the flush when notified,
  *  instead of waiting for a read. */
 const FLAG_EAGER = 1 << 23;
-/** A resource that toSender made for a promise or a plain value given to
- *  c.suspend(). Only the await reaches it, and once settled it never
- *  changes, so an awaiter does not subscribe to it. */
+/** A Member: a promise or a plain value given to c.suspend(). Only the
+ *  await reaches it, and once settled it never changes, so an awaiter
+ *  does not subscribe to it. */
 const FLAG_ANON = 1 << 24;
 /** Swept, its teardown pending: the node holds no links and links
  *  nothing again (sweep). A bound node keeps _dep1 to read it, unlinked.
@@ -4282,8 +4282,8 @@ function suspendArray(node, tasks, resolve, reject) {
 		return resolve === void 0 ? settled(node, [], false) : [];
 	}
 	let results = new Array(count);
-	/** Promises and plain values are waited on as resources. */
-	tasks = toSenders(tasks);
+	/** Promises and plain values are read as members (see Member). */
+	tasks = toMembers(tasks);
 	/** Fast path: collect everything synchronously. A failing member
 	 *  throws, after subscribing like a single task. */
 	let sync = !(node._flag & FLAG_LOADING);
@@ -4398,6 +4398,8 @@ function waitArray(node, tasks, results, blocked, resolve, reject) {
 				let task = tasks[i];
 				if (task._flag & FLAG_WAITER) {
 					removeWaiter(task, node, onSettle);
+				} else if (task._flag & FLAG_ANON) {
+					task._fn = null;
 				}
 				clearRespond(node, task);
 			}
@@ -4413,7 +4415,11 @@ function waitArray(node, tasks, results, blocked, resolve, reject) {
 			}
 			if (!bound[i] && task._flag & FLAG_LOADING) {
 				bound[i] = true;
-				send(node, task, onSettle, onSettle);
+				if (task._flag & FLAG_ANON) {
+					waitMember(node, task, onSettle);
+				} else {
+					send(node, task, onSettle, onSettle);
+				}
 			}
 		}
 	};
@@ -4510,7 +4516,7 @@ function subscribeArray(node, tasks, sync, failed) {
  *
  * A callback continues the run (see runStep): a suspend made inside
  * it is the next step, and a promise it returns is adopted. A promise
- * is waited on as a resource (see toSender), and a plain value is
+ * is waited on as a member (see waitMember), and a plain value is
  * settled already.
  * @param {AsyncReceiver} node
  * @param {*} input
@@ -4534,7 +4540,8 @@ function suspendTo(node, input, onResolve, onReject) {
 		} else if (isNode(input)) {
 			value = suspendTask(node, /** @type {AsyncSender} */(input), onResolve, onReject);
 		} else if (isThenable(input)) {
-			value = suspendTask(node, toSender(input), onResolve, onReject);
+			waitMember(node, new Member(input), stepOf(node, onResolve, onReject));
+			value = REGRET;
 		} else {
 			value = input;
 		}
@@ -4588,37 +4595,91 @@ function callbackFlags(node) {
 }
 
 /**
- * The sender that a suspend waits on for a promise or a plain value: a
- * resource that no one owns, loading until the promise settles, or
- * holding the value. It is only reachable through the waiter's deps,
- * so it goes away with them.
+ * A promise or a plain value given to c.suspend(), as the await reads
+ * it: loading until the promise settles, then holding its value or its
+ * Defect, or holding the plain value. It has the fields an array scan
+ * reads (pullTask, scanArray), and no channel: an await waits on it
+ * through _fn (waitMember), and nothing else reaches it.
+ * @constructor
  * @param {*} value
- * @returns {Resource}
  */
-function toSender(value) {
+function Member(value) {
+	/** @type {number} */
+	this._flag = FLAG_ANON;
+	/** @type {*} */
+	this._value = value;
+	/** @type {null} */
+	this._chan = null;
+	/** @type {(function(*, boolean): void) | null} */
+	this._fn = null;
 	if (isThenable(value)) {
-		let node = new Resource(void 0, FLAG_ASYNC | FLAG_LOADING | FLAG_ANON, null);
-		resolvePromise(node, value, 0);
-		return node;
+		let member = this;
+		this._flag = FLAG_ANON | FLAG_LOADING;
+		this._value = void 0;
+		value.then(
+			function (val) {
+				settleMember(member, val, false);
+			},
+			function (err) {
+				settleMember(member, err, true);
+			}
+		);
 	}
-	return new Resource(value, FLAG_ASYNC | FLAG_ANON, null);
+}
+
+/**
+ * Settles a member with what its promise gave, and hands it to the
+ * await that waits on it, if any. Promise reactions run at idle, so it
+ * runs in a transaction, as a settle does.
+ * @param {Member} member
+ * @param {*} value
+ * @param {boolean} failed
+ * @returns {void}
+ */
+function settleMember(member, value, failed) {
+	member._flag = failed ? FLAG_ANON | FLAG_ERROR : FLAG_ANON;
+	member._value = failed ? defect(value) : value;
+	let fn = member._fn;
+	if (fn !== null) {
+		member._fn = null;
+		transact(fn, member._value, failed);
+	}
+}
+
+/**
+ * Waits on a loading member from `node`: `fn` gets its value or its
+ * Defect when it settles. The member goes on the node's responds, as a
+ * task it waits on does, so that whatever drops the node's waits (a
+ * re-run, a disposal, a step that threw) drops this one too, through
+ * removeWaiter.
+ * @param {AsyncReceiver} node
+ * @param {Member} member
+ * @param {function(*, boolean): void} fn
+ * @returns {void}
+ */
+function waitMember(node, member, fn) {
+	member._fn = function (value, isError) {
+		clearRespond(node, member);
+		fn(value, isError);
+	};
+	respond(node._channel(), member);
 }
 
 /**
  * A suspend array's own copy, with each promise or plain value made a
- * sender (see toSender). The await keeps it until it ends, so a caller
- * that changes its array meanwhile changes nothing it waits on.
+ * member. The await keeps it until it ends, so a caller that changes
+ * its array meanwhile changes nothing it waits on.
  * @param {Array<*>} tasks
- * @returns {Array<AsyncSender>}
+ * @returns {Array<AsyncSender | Member>}
  */
-function toSenders(tasks) {
+function toMembers(tasks) {
 	let count = tasks.length;
-	let senders = new Array(count);
+	let members = new Array(count);
 	for (let i = 0; i < count; i++) {
 		let task = tasks[i];
-		senders[i] = isNode(task) ? task : toSender(task);
+		members[i] = isNode(task) ? task : new Member(task);
 	}
-	return senders;
+	return members;
 }
 
 /**
@@ -5467,6 +5528,17 @@ function send(awaiter, task, resolve, reject) {
 		responderCh._waiters.push(awaiter, resolve, reject);
 	}
 	task._flag |= FLAG_WAITER;
+	respond(awaiterCh, task);
+}
+
+/**
+ * Records on an awaiter's channel what it waits on, for clearChannel
+ * to drop the wait: a task, or a member (waitMember).
+ * @param {IChannel} awaiterCh
+ * @param {AsyncSender | Member} task
+ * @returns {void}
+ */
+function respond(awaiterCh, task) {
 	if (awaiterCh._res1 === null) {
 		awaiterCh._res1 = task;
 	} else if (awaiterCh._responds === null) {
@@ -5537,6 +5609,11 @@ function awaits(task, node) {
  * @returns {void}
  */
 function removeWaiter(responder, awaiter, resolve) {
+	/** A member has one waiter, and no channel. */
+	if (responder._flag & FLAG_ANON) {
+		responder._fn = null;
+		return;
+	}
 	let responderCh = responder._chan;
 	let waiters = responderCh._waiters;
 	let count = waiters.length;

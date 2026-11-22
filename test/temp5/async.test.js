@@ -826,7 +826,7 @@ describe("waiters", () => {
 		r.dispose();
 	});
 
-	/** DECIDED (fixed): an array await keeps its own copy of the array (toSenders), so the caller may change its array afterwards. */
+	/** DECIDED (fixed): an array await keeps its own copy of the array (toMembers), so the caller may change its array afterwards. */
 	test("an array await is not affected by the caller mutating its array afterwards", async () => {
 		const ga = deferred();
 		const gb = deferred();
