@@ -12,6 +12,7 @@
         "@solidjs/signals": "^2.0.0-beta.8",
         "@tanstack/react-query": "^5.107.1",
         "@volynets/reflex": "3.0.3",
+        "@volynets/reflex-async": "0.2.3",
         "@volynets/reflex-runtime": "1.2.2",
         "@zeix/cause-effect": "^1.2.1",
         "alien-signals": "^3.1.2",
@@ -110,6 +111,8 @@
     "@types/ws": ["@types/ws@8.18.2", "", { "dependencies": { "@types/node": "*" } }, "sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w=="],
 
     "@volynets/reflex": ["@volynets/reflex@3.0.3", "", { "peerDependencies": { "@volynets/reflex-runtime": "^1.2.2" } }, "sha512-no2BIUzcs9o//daaL/rY79qQ7fvw/2d6E/rZra9M/noAgcVB793HjbA/TJz86RSaNqSArA1PGq8uy3vJA26Klg=="],
+
+    "@volynets/reflex-async": ["@volynets/reflex-async@0.2.3", "", { "peerDependencies": { "@volynets/reflex-runtime": "^1.2.2" } }, "sha512-WsunSwFizMttgzvU/VSKE9HP23lcBoWDwHB845rM0KjAbBBgAGg+0PQe1H+mvH/3dQ55qJcCnK3kMtDBOiuCnQ=="],
 
     "@volynets/reflex-runtime": ["@volynets/reflex-runtime@1.2.2", "", {}, "sha512-GC+jUTJiM/XMTnbaSbHafVlAcQoD9GjeEgtxu18jD71721WJXuFY4Wjhu2C3mjH1GSjFKUYC+kuPt/U7/qZfIQ=="],
 

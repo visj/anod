@@ -22,7 +22,8 @@ import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import os from 'os';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+/** Another suite's runner (bench/async/run.js) points this at its own folder. */
+const __dirname = process.env.BENCH_SUITE_DIR || dirname(fileURLToPath(import.meta.url));
 
 let rounds = 3;
 let filter = null;
@@ -38,7 +39,7 @@ for (let i = 0; i < argv.length; i++) {
     }
 }
 if (specs.length === 0) {
-    specs.push('anod-ref', 'alien-signals', 'reflex');
+    specs.push(...(process.env.BENCH_DEFAULT_LIBS || 'anod-ref,alien-signals,reflex').split(','));
 }
 
 /** @type {{ label: string, file: string, env: Object<string, string> }[]} */

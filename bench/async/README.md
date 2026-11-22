@@ -1,0 +1,77 @@
+# Async benchmarks
+
+The async counterpart of `bench/reactivity`: the same scenarios written for each library that has an async runtime.
+
+| Suite | What it is |
+|---|---|
+| `anod-ref.js` | anod with promises. Every async step is `await c.suspend(...)` in an async fn, and every consumer is a spawn that awaits. This is the style most users write, and the one the other libraries' APIs match. |
+| `anod.js` | anod with callbacks. Continuations are `c.suspend(x, onResolve, onReject)`, a sequence of requests is a chain of steps, and a load with nothing to do after its request returns the promise for the task to adopt. |
+| `solid.js` | Solid 2.0 (`@solidjs/signals`). Async memos return promises, a read of a pending memo throws `NotReadyError` and suspends the reader, and `flush()` follows each write. |
+| `reflex.js` | Reflex with `@volynets/reflex-async`. `asyncDerived` sources capture their inputs before the first `await`, and effects read their committed values. Reflex has no async effect, so a side effect after an await is an `asyncDerived` plus an `effect`. |
+
+## Running
+
+```sh
+bun run make                                   # the anod suites import ../../dist/index.js
+node bench/async/run.js                        # all four, 3 rounds
+node bench/async/run.js --rounds 2 --filter Chain anod solid
+VALIDATE=1 node bench/async/anod.js            # correctness checks only
+node bench/async/anod.js                       # one suite, mitata's table
+```
+
+`run.js` uses `bench/reactivity/run.js`: one fresh process per benchmark and library, libraries shuffled per round, and the median of each process's p50. Results are saved in `bench/async/runs/` (gitignored).
+
+**To measure a change to anod**, build it somewhere else and point a second label at that build:
+
+```sh
+node bench/async/run.js anod-ref anod-ref-new=anod-ref.js?ANOD_DIST=/path/to/copy/dist/index.js \
+                        anod anod-new=anod.js?ANOD_DIST=/path/to/copy/dist/index.js
+```
+
+The ratio columns compare each library against the first one.
+
+## How an iteration works
+
+**I/O.** Every load awaits `io(value)`, an already-resolved promise. All libraries await the same thing, so the numbers measure each framework's overhead around an await, not the I/O.
+
+**Completion.** A `Gate` decides when an iteration is over. The iteration arms it with the value the final consumer must see, makes its writes, and waits until the consumers have reported that value (`gate.hit`) as many times as there are consumers. A library that delivers an intermediate or stale value doesn't finish the iteration early. The gate is armed before the write, since a library that settles synchronously reports during the write itself.
+
+**Validation.** Before timing, each benchmark runs three iterations. Each must finish within a second, which catches a wrong value or a hang. A consumer that reports the target again after its iteration ended is logged (it did the work twice), except under `run.js`.
+
+## The benchmarks
+
+**Raw overhead**
+
+| Benchmark | What it measures |
+|---|---|
+| Task: update | A write, a task that loads from it, and one consumer. |
+| Task: await a settled task | A consumer that re-runs on a signal and reads a task that has already settled: no load in the iteration. |
+| Spawn: update | An async side effect: a write, one load, a report. |
+| Spawn: 100 awaits in a row | One activation awaiting 100 times: the cost of each await. |
+
+**Composition**
+
+| Benchmark | What it measures |
+|---|---|
+| Chain: 10 dependent tasks | Each task waits for the one before, then loads from its value. |
+| Waterfall: 5 requests in one task | Sequential requests inside one task, each from the last result. |
+| Fan-in: await 10 tasks | Ten parallel loads and one consumer waiting for all of them. |
+| Fan-out: 1 task, 50 readers | One load feeding fifty consumers. |
+| Diamond: 2 async branches | A loads; B and C load from A; D combines them. |
+
+**Application patterns**
+
+| Benchmark | What it measures |
+|---|---|
+| Typeahead: 10 keystrokes, last wins | Ten writes in a row: only the last query's result may land. |
+| Dashboard: 20 widgets reload | Twenty independent loads on a shared filter, each with its own consumer. |
+| Mount: 100 rows load, then unmount | Create 100 rows that each load their data, wait for all, dispose. |
+| Errors: every other load fails | A failing load and a consumer that shows a fallback. |
+
+## Notes on the libraries
+
+- **Solid** wraps a memo's error in a `StatusError`, with the original as its `cause`. Its effects only see settled values.
+- **Reflex**:
+  - `execution.read()` stops at the first pending source, so a fan-in over pending sources discovers them one at a time and re-runs as each settles. That is its documented semantics, not a shortcut.
+  - Effects can report an intermediate committed value. The gate ignores it.
+- **anod:** in `anod.js`, a continuation over a settled task runs in the same tick, so "Task: await a settled task" finishes during the write.

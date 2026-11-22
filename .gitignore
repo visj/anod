@@ -5,3 +5,4 @@ node_modules/
 dist/
 bench/browser/*
 bench/reactivity/runs/*
+bench/async/runs/*
