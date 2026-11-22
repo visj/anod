@@ -95,7 +95,10 @@ const FLAG_SINGLE = 1 << 22;
 /** Creation option: a compute re-runs in the flush when notified,
  *  instead of waiting for a read. */
 const FLAG_EAGER = 1 << 23;
-/* Bit 24 is free. */
+/** A resource that toSender made for a promise or a plain value given to
+ *  c.suspend(). Only the await reaches it, and once settled it never
+ *  changes, so an awaiter does not subscribe to it. */
+const FLAG_ANON = 1 << 24;
 /** Swept, its teardown pending: the node holds no links and links
  *  nothing again (sweep). A bound node keeps _dep1 to read it, unlinked.
  *  A swept compute runs at most once more, if it had no valid value.
@@ -122,11 +125,11 @@ const TYPE_SENDER = 2;
 const TYPE_RECEIVER = 4;
 
 /** A scratch mark, set and cleared within one call that runs no user
- *  code: checkCycle and awaits() mark the nodes they walk, and the
- *  settle passes (settleNotify, settleDeps) mark the nodes
- *  they dedupe. Any node can carry it, a plain signal too.
- *  It is the last bit: 1 << 30 is outside V8's 31-bit Smi range under
- *  pointer compression. */
+ *  code: checkCycle and awaits() mark the nodes they walk, countOff()
+ *  the path it unlocks, and the settle passes (settleNotify,
+ *  settleDeps) mark the nodes they dedupe. Any node can carry it, a
+ *  plain signal too. It is the last bit: 1 << 30 is outside V8's
+ *  31-bit Smi range under pointer compression. */
 const FLAG_VISIT = 1 << 29;
 
 /** A Defect's type, in order of severity: `type >= PANIC` is a panic or
@@ -164,6 +167,13 @@ const PUBLIC = DEFER | EAGER | TRACKING | DISPOSED | LOADING | ERROR;
  * @const
  */
 var REGRET = { then: regret, catch: regret, finally: regret };
+
+/**
+ * An already resolved promise: settled() chains its guard to it, so
+ * the await of a settled value allocates no promise of its own.
+ * @const
+ */
+var RESOLVED = Promise.resolve();
 
 /**
  * @returns {!Object}
@@ -737,7 +747,7 @@ function Action(flag, fn, dep1, owner, args) {
 function Channel() {
 	/** @type {AsyncSender | null} The first responder the node waits on. */
 	this._res1 = null;
-	/** @type {Array<AsyncSender | null> | null} Additional responders. */
+	/** @type {Array<AsyncSender> | null} Additional responders. */
 	this._responds = null;
 	/** @type {Array<AsyncReceiver | (function(*): void)> | null} 3-stride: [awaiter, resolve, reject]. */
 	this._waiters = null;
@@ -3355,14 +3365,11 @@ EffectProto.fatal = RootProto.fatal = function (val) {
  */
 EffectProto.shield = function () {
 	let flag = this._flag;
-	/** A tree a c.fatal() ended is not locked again: its shields
-	 *  were ended, and it is torn down at once. */
-	if ((flag & (FLAG_DISPOSED | FLAG_SHIELD)) === FLAG_DISPOSED || isKilled(this)) {
-		return;
-	}
 	/** Outside an activation, from a context kept after its sync run
-	 *  ended, there is nothing to shield. */
-	if (!(flag & (FLAG_RUNNING | FLAG_LOADING))) {
+	 *  ended or after its disposal, there is nothing to shield. A tree
+	 *  a c.fatal() ended is not locked again: its shields were ended,
+	 *  and it is torn down at once. */
+	if (!(flag & (FLAG_RUNNING | FLAG_LOADING)) || isKilled(this)) {
 		return;
 	}
 	if (flag & FLAG_SHIELD && SHIELDS.indexOf(this) !== -1) {
@@ -3388,7 +3395,8 @@ function _channel() {
 	return channel;
 }
 
-/** A resource only uses the channel's _waiters: it is awaited, and never awaits. */
+/** A resource only uses the channel's _waiters and its load's
+ *  _controller: it is awaited, and never awaits. */
 ResourceProto._channel = ComputeProto._channel = EffectProto._channel = _channel;
 
 /**
@@ -3544,11 +3552,11 @@ ComputeProto.rejected = EffectProto.rejected = ActionProto.rejected = rejected;
  * each re-run (it is the time of the flush that started the run), or
  * with each write to a resource. Useful for attaching to requests for
  * server-side ordering, or for manual staleness detection across
- * async boundaries.
- * @this {Receiver | Resource}
+ * async boundaries. A save's context gives the save's own.
+ * @this {Receiver | Resource | Save}
  * @returns {number}
  */
-ResourceProto.version = ComputeProto.version = EffectProto.version = function () {
+ResourceProto.version = ComputeProto.version = EffectProto.version = SaveProto.version = function () {
 	return this._time;
 };
 
@@ -3584,23 +3592,27 @@ ResourceProto.is = function (flag) {
  * @returns {boolean}
  */
 ResourceProto.set = function (value, asyncFn) {
-	if (!IDLE) {
-		scheduleResource(this, value, asyncFn);
-		return true;
-	}
-	/** A save runs as a transaction, as load() does. Its updater runs
-	 *  first, as signal.set() runs one at idle: one that throws, before
-	 *  anything is written, throws its own value. */
 	if (asyncFn !== void 0) {
-		transact(asyncAssign, this, { _value: resolveStart(this, value), _fn: asyncFn });
+		if (!IDLE) {
+			postSettle(this, { _value: value, _fn: asyncFn }, asyncAssign);
+		} else {
+			/** Its updater runs first, as signal.set() runs one at idle:
+			 *  one that throws, before anything is written, throws its
+			 *  own value. */
+			transact(optimistic, this, resolveStart(this, value), asyncFn);
+		}
 		return true;
 	}
 	if (typeof value === "function") {
-		transact(asyncRun, this, value);
+		runOrPost(this, value, asyncRun);
 		return true;
 	}
-	/** A transaction too: the load's abort listeners write as part of
-	 *  it, after it. */
+	if (!IDLE) {
+		postSettle(this, value, writeResource);
+		return true;
+	}
+	/** A transaction, as a save and a load are: the load's abort
+	 *  listeners write as part of it, after it. */
 	return transact(writeResource, this, value);
 };
 
@@ -3613,7 +3625,7 @@ ResourceProto.set = function (value, asyncFn) {
  */
 ResourceProto.refresh = function () {
 	if (this._loader !== null) {
-		load(this);
+		runOrPost(this, null, runLoad);
 	}
 };
 
@@ -3693,22 +3705,6 @@ function beginWrite(node, prev) {
 	}
 	node._time++;
 	return flag;
-}
-
-/**
- * Runs a resource's loader now, or queues it while the engine is busy,
- * as an async write is queued. At idle the loader runs as a transaction,
- * as a task's fn runs in the flush: what it writes, or what an older
- * save delivers meanwhile, waits until the load has started.
- * @param {AsyncSender} node
- * @returns {void}
- */
-function load(node) {
-	if (IDLE) {
-		transact(runLoad, node);
-	} else {
-		schedule(node, null, runLoad);
-	}
 }
 
 /**
@@ -3860,8 +3856,10 @@ function runSave(node, fn, prev) {
 	save._flag &= ~FLAG_CALLBACK;
 	if (save._flag & FLAG_LOADING) {
 		startLoading(node, flag);
+	} else if (save._flag & FLAG_ERROR) {
+		settleSave(node, save);
 	} else {
-		settleSave(node, save, flag);
+		settleWrite(node, save._value, flag);
 	}
 }
 
@@ -3886,17 +3884,7 @@ function deliverSave(save, value, failed) {
 	if (flag & FLAG_CALLBACK) {
 		return;
 	}
-	runOrPost(save._node, save, saveLater);
-}
-
-/**
- * Drain handler for a queued save delivery.
- * @param {AsyncSender} node
- * @param {Save} save
- * @returns {void}
- */
-function saveLater(node, save) {
-	settleSave(node, save, 0);
+	runOrPost(save._node, save, settleSave);
 }
 
 /**
@@ -3906,14 +3894,12 @@ function saveLater(node, save) {
  * value. An older one moves the value only when nothing newer is in
  * flight, which means the newer write failed. The newest save that
  * fails falls back to the server's value; an older one that fails
- * changes nothing.
+ * changes nothing. Also the drain handler for a queued delivery.
  * @param {AsyncSender} node
  * @param {Save} save
- * @param {number} flag - the resource's state before a sync save; 0
- *  once it went async, as the resource is loading for it then
  * @returns {void}
  */
-function settleSave(node, save, flag) {
+function settleSave(node, save) {
 	let time = save._time;
 	let value = save._value;
 	if (save._flag & FLAG_ERROR) {
@@ -3925,7 +3911,9 @@ function settleSave(node, save, flag) {
 			store(node, (node._flag & ~FLAG_LOADING) | FLAG_REJECTED, node._svalue);
 		}
 	} else if (node._time === time) {
-		settleWrite(node, value, node._flag | flag);
+		/** The newest save that went async: the resource is loading for
+		 *  it, so it settles, changed or not. */
+		node._settle(value);
 	} else if (time > node._stime) {
 		node._svalue = value;
 		node._stime = time;
@@ -3967,28 +3955,39 @@ function startValue(node) {
 }
 
 /**
+ * Drain handler for r.set(value, fn) or c.set(r, value, fn): resolves
+ * an updater against the value at drain time (see optimistic).
+ * @template T
+ * @param {AsyncSender<T>} node
+ * @param {{ _value: T, _fn: (function(AsyncSender<T>, T): (T | Promise<T>)) }} payload
+ */
+function asyncAssign(node, payload) {
+	optimistic(node, resolveStart(node, payload._value), payload._fn);
+}
+
+/**
  * r.set(value, fn), made now or drained: writes the optimistic value,
  * then starts the save before the flush, so that subscribers see it as
  * loading. A failed resource counts as changed, so the write always
  * replaces the Defect.
  * @template T
  * @param {AsyncSender<T>} node
- * @param {{ _value: T, _fn: (function(AsyncSender<T>, T): (T | Promise<T>)) }} payload
+ * @param {T} value - resolved already
+ * @param {function(AsyncSender<T>, T): (T | Promise<T>)} fn
+ * @returns {void}
  */
-function asyncAssign(node, payload) {
-	let value = resolveStart(node, payload._value);
+function optimistic(node, value, fn) {
 	if (node._flag & FLAG_ERROR || node._value !== value) {
 		node._value = value;
 		notify(node, FLAG_STALE);
 	}
-	runSave(node, payload._fn, value);
+	runSave(node, fn, value);
 }
 
 /**
- * Batch-drain handler for the single-argument resource form,
- * set(asyncFn). Writes no value of its own: runs
- * the callback against the value at drain time, so it sees every
- * write queued before it.
+ * r.set(fn), made now or drained. Writes no value of its own: runs fn
+ * against the value at that time, so in the drain it sees every write
+ * queued before it.
  * @template T
  * @param {AsyncSender<T>} node
  * @param {function(AsyncSender<T>, T): (T | Promise<T>)} fn
@@ -3996,24 +3995,6 @@ function asyncAssign(node, payload) {
 function asyncRun(node, fn) {
 	runSave(node, fn, startValue(node));
 }
-
-/**
- * Queues a write to a resource: an async write with an optimistic
- * value, an async fn alone, or a plain value.
- * @template T
- * @param {AsyncSender<T>} node
- * @param {T | (function(AsyncSender<T>, T): (T | Promise<T>))} value
- * @param {(function(AsyncSender<T>, T): (T | Promise<T>))=} asyncFn
- * @returns {void}
- */
-function scheduleResource(node, value, asyncFn) {
-	if (asyncFn !== void 0) {
-		schedule(node, { _value: value, _fn: asyncFn }, asyncAssign);
-	} else {
-		schedule(node, value, typeof value === "function" ? asyncRun : writeResource);
-	}
-}
-
 
 /**
  * suspend() in a save. A promise is returned as it is: a save runs to
@@ -4046,15 +4027,6 @@ SaveProto.suspend = function (promiseOrFn) {
 			deliverSave(save, err, true);
 		}
 	);
-};
-
-/**
- * The save's activation number, as version() gives a load's.
- * @this {Save}
- * @returns {number}
- */
-SaveProto.version = function () {
-	return this._time;
 };
 
 /**
@@ -4133,17 +4105,9 @@ ResourceProto._error = ComputeProto._error = EffectProto._error = function (err)
  * - A node: a task await (suspendTask).
  * - Anything else: returned as it is, as `await value` would.
  *
- * Intercepts a promise so the async continuation is silently dropped
- * when the owning node has been disposed or re-run since this call.
- * Uses an activation timestamp to detect staleness.
- *
- * If the node is still current, resolves/rejects normally.
- * If stale or disposed, resolves to REGRET — a thenable whose
- * `.then()` is a no-op, so `await` never resumes and the closure
- * becomes eligible for GC.
- *
- * With onResolve, a task or an array of tasks is waited on through
- * callbacks instead (see suspendTo).
+ * Without onResolve, the result is always a guarded promise
+ * (guardAwait): a run disposed or re-run before the await resumes
+ * never resumes.
  * @template T
  * @this {AsyncReceiver}
  * @param {IThenable<T> | AsyncSender<T> | Array<AsyncSender> | (function(Function, Function))} promiseOrTask
@@ -4189,7 +4153,8 @@ function suspend(promiseOrTask, onResolve, onReject) {
 		return guardAwait(this, Promise.resolve(promiseOrTask));
 	}
 	/** A plain value is its own result, as `await value` is. */
-	if (!isNode(promiseOrTask) && !Array.isArray(promiseOrTask)) {
+	let array = Array.isArray(promiseOrTask);
+	if (!array && !isNode(promiseOrTask)) {
 		return settled(this, promiseOrTask, false);
 	}
 	/** After a callback suspend in this fn or step, a task or array
@@ -4198,7 +4163,7 @@ function suspend(promiseOrTask, onResolve, onReject) {
 	if (isHolding(this)) {
 		throw new Error(SUSPEND_TWICE);
 	}
-	if (Array.isArray(promiseOrTask)) {
+	if (array) {
 		return suspendArray(this, promiseOrTask);
 	}
 	return suspendTask(this, /** @type {AsyncSender<T>} */(promiseOrTask));
@@ -4275,7 +4240,24 @@ function suspendTask(node, taskNode, resolve, reject) {
  * @returns {Promise}
  */
 function settled(node, value, failed) {
-	return guardAwait(node, failed ? Promise.reject(value) : Promise.resolve(value));
+	/** A thenable is adopted first, and guarded once it settles. */
+	if (!failed && isThenable(value)) {
+		return guardAwait(node, Promise.resolve(value));
+	}
+	/** Otherwise the guard needs no promise of the value: it runs one
+	 *  microtask from now, as a reaction to RESOLVED, and returns or
+	 *  throws the value itself. */
+	let time = node._time;
+	let guarded = RESOLVED.then(function () {
+		if (!holdStep(node, time, guarded)) {
+			return REGRET;
+		}
+		if (failed) {
+			throw value;
+		}
+		return value;
+	});
+	return guarded;
 }
 
 /**
@@ -4312,16 +4294,13 @@ function guardAwait(node, promise) {
 }
 
 /**
- * Awaits an array of tasks, promises and plain values, allocating
- * one Promise at most. Settled members are collected synchronously.
- * From the first loading one on, waitArray binds a waiter to each
- * loading member, and a settle of the one it is blocked on rescans
- * the whole array from the start.
- *
- * FLAG_BLOCKED keeps settleNotify from subscribing or waking the
- * awaiter during the walk. Once every member has settled, or one fails, the
- * awaiter subscribes to every member in one pass, and the await
- * resolves or rejects.
+ * Awaits an array of tasks, promises and plain values. Settled
+ * members are collected synchronously. From the first loading one on,
+ * the await waits (waitArray), and FLAG_BLOCKED keeps settleNotify
+ * from subscribing the awaiter as a waiter meanwhile. Once every
+ * member has settled, or one fails, the awaiter subscribes to the
+ * members in one pass (subscribeArray), and the await resolves or
+ * rejects.
  *
  * With callbacks, they receive the snapshot and no Promise is made.
  *
@@ -4364,7 +4343,6 @@ function suspendArray(node, tasks, resolve, reject) {
 		waitArray(node, tasks, results, blocked, resolve, resolve);
 		return REGRET;
 	}
-	/** At least one is loading: allocate one Promise. */
 	return guardAwait(node, new Promise(function (resolve, reject) {
 		waitArray(node, tasks, results, blocked, resolve, reject);
 	}));
@@ -4511,7 +4489,8 @@ function waitArray(node, tasks, results, blocked, resolve, reject) {
 /**
  * Subscribes an array awaiter to every live member, so that it
  * re-runs when any of them changes, whether the await resolved
- * or failed. A member that waits on it closed a cycle, which the
+ * or failed. A promise or a plain value never changes (FLAG_ANON).
+ * A member that waits on it closed a cycle, which the
  * single-task form does not subscribe to either: the two would
  * re-run each other for good. So did a member left pending: its
  * check walked into the node's run. A failed await is read as val()
@@ -4529,7 +4508,7 @@ function subscribeArray(node, tasks, sync, failed) {
 		let task = tasks[i];
 		let flag = task._flag;
 		if (
-			!(flag & (FLAG_DISPOSED | FLAG_STALE | FLAG_PENDING) || (failed && flag & FLAG_LOADING)) &&
+			!(flag & (FLAG_DISPOSED | FLAG_STALE | FLAG_PENDING | FLAG_ANON) || (failed && flag & FLAG_LOADING)) &&
 			task !== node &&
 			!(flag & FLAG_LOADING && awaits(task, node))
 		) {
@@ -4565,7 +4544,8 @@ function subscribeArray(node, tasks, sync, failed) {
  *
  * A callback continues the run (see runStep): a suspend made inside
  * it is the next step, and a promise it returns is adopted. A promise
- * or a plain value is waited on as a resource (see toSender).
+ * is waited on as a resource (see toSender), and a plain value is
+ * settled already.
  * @param {AsyncReceiver} node
  * @param {*} input
  * @param {function(*): *} onResolve
@@ -4585,8 +4565,12 @@ function suspendTo(node, input, onResolve, onReject) {
 	try {
 		if (Array.isArray(input)) {
 			value = suspendArray(node, input, onResolve, onReject);
+		} else if (isNode(input)) {
+			value = suspendTask(node, /** @type {AsyncSender} */(input), onResolve, onReject);
+		} else if (isThenable(input)) {
+			value = suspendTask(node, toSender(input), onResolve, onReject);
 		} else {
-			value = suspendTask(node, /** @type {AsyncSender} */(isNode(input) ? input : toSender(input)), onResolve, onReject);
+			value = input;
 		}
 	} catch (err) {
 		if (onReject === null) {
@@ -4647,11 +4631,11 @@ function callbackFlags(node) {
  */
 function toSender(value) {
 	if (isThenable(value)) {
-		let node = new Resource(void 0, FLAG_ASYNC | FLAG_LOADING, null);
+		let node = new Resource(void 0, FLAG_ASYNC | FLAG_LOADING | FLAG_ANON, null);
 		resolvePromise(node, value, 0);
 		return node;
 	}
-	return new Resource(value, FLAG_ASYNC, null);
+	return new Resource(value, FLAG_ASYNC | FLAG_ANON, null);
 }
 
 /**
@@ -4892,7 +4876,7 @@ function resolveIterator(node, iterable, time) {
 	let iterator;
 
 	/** @param {IteratorResult<T>} result */
-	let onNext = (result) => {
+	let onNext = function (result) {
 		if (!isCurrent(node, time)) {
 			endStream(node, time);
 			if (typeof iterator.return === "function") {
@@ -4927,12 +4911,12 @@ function resolveIterator(node, iterable, time) {
 	};
 
 	/** @param {*} err */
-	let onError = (err) => {
+	let onError = function (err) {
 		endStream(node, time);
 		settleOrQueue(node, err, time, true);
 	};
 
-	let next = () => {
+	let next = function () {
 		iterator.next().then(onNext, onError);
 	};
 
@@ -5110,7 +5094,7 @@ function notifyMarked(sub, quiet) {
 		sub._flag = flags & ~FLAG_VISIT;
 		if (!quiet) {
 			sub._flag |= FLAG_STALE;
-			if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_DISPOSING))) {
+			if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_SHIELD | FLAG_DISPOSING))) {
 				sub._receive();
 			}
 		}
@@ -5250,12 +5234,20 @@ function findHeld(node) {
 }
 
 /**
- * Removes the entry at index i, keeping the order of the others.
+ * Removes the entry at index i, keeping the order of the others. It is
+ * nearly always the top one. Moved down by hand and popped, as splice()
+ * would allocate an array of what it removed.
  * @param {number} i
  * @returns {void}
  */
 function dropHeld(i) {
-	HELD.splice(i, 3);
+	let count = HELD.length - 3;
+	for (; i < count; i++) {
+		HELD[i] = HELD[i + 3];
+	}
+	HELD.pop();
+	HELD.pop();
+	HELD.pop();
 }
 
 /**
@@ -5527,25 +5519,29 @@ function send(awaiter, task, resolve, reject) {
 /**
  * Whether `task` waits on `node`, directly or through the tasks it
  * waits on. Awaiting `task` from `node` would then close a cycle that
- * never settles. Every wait is checked here before it is bound, so the
- * waits form no cycle of their own and the walk ends; FLAG_VISIT skips
- * a task reached twice. A task that waits on nothing costs one check.
+ * never settles. Only a node that others wait on (FLAG_WAITER) can be
+ * reached, so any other, a spawn always, costs one check. Every wait
+ * is checked here before it is bound, so the waits form no cycle of
+ * their own and the walk ends; FLAG_VISIT skips a task reached twice.
+ * The list is the walk's queue, and then what it unmarks.
  * @param {AsyncSender} task
  * @param {AsyncReceiver} node
  * @returns {boolean}
  */
 function awaits(task, node) {
 	let chan = task._chan;
-	if (chan === null || (chan._res1 === null && chan._responds === null)) {
+	if (
+		!(node._flag & FLAG_WAITER) ||
+		chan === null ||
+		(chan._res1 === null && chan._responds === null)
+	) {
 		return false;
 	}
 	let found = false;
 	/** @type {Array<AsyncSender>} */
-	let stack = [task];
-	/** @type {Array<AsyncSender>} */
-	let seen = [];
-	while (stack.length > 0) {
-		let next = stack.pop();
+	let list = [task];
+	for (let i = 0; i < list.length; i++) {
+		let next = list[i];
 		if (next === node) {
 			found = true;
 			break;
@@ -5554,22 +5550,19 @@ function awaits(task, node) {
 			continue;
 		}
 		next._flag |= FLAG_VISIT;
-		seen.push(next);
 		let res = next._chan._res1;
 		if (res !== null) {
-			stack.push(res);
+			list.push(res);
 		}
 		let responds = next._chan._responds;
 		if (responds !== null) {
-			for (let i = 0; i < responds.length; i++) {
-				if (responds[i] !== null) {
-					stack.push(responds[i]);
-				}
+			for (let j = 0; j < responds.length; j++) {
+				list.push(responds[j]);
 			}
 		}
 	}
-	for (let i = 0; i < seen.length; i++) {
-		seen[i]._flag &= ~FLAG_VISIT;
+	for (let i = 0; i < list.length; i++) {
+		list[i]._flag &= ~FLAG_VISIT;
 	}
 	return found;
 }
@@ -5623,17 +5616,16 @@ function clearChannel(channel, awaiter) {
 	if (responds !== null) {
 		channel._responds = null;
 		for (let i = 0; i < responds.length; i++) {
-			let responder = responds[i];
-			if (responder !== null) {
-				removeWaiter(responder, awaiter);
-			}
+			removeWaiter(responds[i], awaiter);
 		}
 	}
 }
 
 /**
- * Clears an awaiter's back-reference to a responder.
- * Scans _res1 and _responds for identity match.
+ * Clears an awaiter's back-reference to a responder: _res1, or its
+ * entry in _responds, which the last entry takes the place of. Nothing
+ * depends on their order, and a run that awaits again and again in one
+ * activation leaves no holes behind.
  * @param {AsyncReceiver} awaiter
  * @param {AsyncSender} responder
  */
@@ -5641,16 +5633,8 @@ function clearRespond(awaiter, responder) {
 	let awaiterCh = awaiter._chan;
 	if (awaiterCh._res1 === responder) {
 		awaiterCh._res1 = null;
-		return;
-	}
-	let responds = awaiterCh._responds;
-	if (responds !== null) {
-		for (let i = 0; i < responds.length; i++) {
-			if (responds[i] === responder) {
-				responds[i] = null;
-				return;
-			}
-		}
+	} else if (awaiterCh._responds !== null) {
+		unlist(awaiterCh._responds, responder);
 	}
 }
 
@@ -5913,8 +5897,13 @@ function callAll(fns, reverse) {
 	let error = null;
 	let count = fns.length;
 	for (let i = 0; i < count; i++) {
-		/** The mark is read after the call: what it suppressed came first. */
-		error = firstAt(error, callOne(fns[reverse ? count - 1 - i : i]), SUPPRESSED.length);
+		/** What a call suppressed came first: its own error goes after. */
+		let err = callOne(fns[reverse ? count - 1 - i : i]);
+		if (error === null) {
+			error = err;
+		} else {
+			suppress(err);
+		}
 	}
 	return error;
 }
@@ -6208,12 +6197,28 @@ function countOff(node) {
 	if (!unlist(SHIELDS, node)) {
 		return false;
 	}
+	/** The path is marked FLAG_VISIT while it is locked again: no user
+	 *  code runs meanwhile. */
 	let next = /** @type {Owner | null} */(node);
 	for (; next !== null && isOwner(next); next = next._owner) {
-		next._flag &= ~FLAG_SHIELD;
+		next._flag = (next._flag & ~FLAG_SHIELD) | FLAG_VISIT;
 	}
+	/** Off the path, a shield's owners are locked still. On it, they are
+	 *  locked up to one that is locked again already: a walk before this
+	 *  one locked it, and everything above it. */
 	for (let i = 0; i < SHIELDS.length; i++) {
-		lockPath(SHIELDS[i]);
+		for (next = SHIELDS[i]; next !== null && isOwner(next); next = next._owner) {
+			let flag = next._flag;
+			if (flag & FLAG_VISIT) {
+				if (flag & FLAG_SHIELD) {
+					break;
+				}
+				next._flag = flag | FLAG_SHIELD;
+			}
+		}
+	}
+	for (next = node; next !== null && isOwner(next); next = next._owner) {
+		next._flag &= ~FLAG_VISIT;
 	}
 	return true;
 }
@@ -6221,57 +6226,49 @@ function countOff(node) {
 /**
  * Replays what the released shields deferred, on the path from `node`
  * up. The nodes they freed are the bottom of the path, as an owner
- * stays locked while any shield below it is active. The topmost freed node whose disposal
- * waited is torn down, children first. Every freed node above that with
- * a deferred re-run or check is queued: an owner that turns out
- * unchanged leaves its children's to run. Unless an owner further up
- * still waits to be disposed: then its subtree stays swept, and the
- * re-runs are dropped.
+ * stays locked while any shield below it is active. The topmost freed
+ * node whose disposal waited is torn down, children first. Every freed
+ * node above that with a deferred re-run or check is queued: an owner
+ * that turns out unchanged leaves its children's to run. Unless an
+ * owner further up still waits to be disposed: then its subtree stays
+ * swept, and the re-runs are dropped.
  * @param {Owner | null} node
  * @returns {void}
  */
 function replay(node) {
 	/** @type {Owner | null} */
-	let top = null;
-	/** @type {Owner | null} */
-	let disposed = null;
-	/** @type {Array<Owner> | null} */
-	let reruns = null;
-	let swept = false;
-	for (let next = node; next !== null && isOwner(next); next = next._owner) {
-		let flag = next._flag;
-		if (flag & FLAG_SHIELD) {
-			if (flag & FLAG_HELD) {
-				swept = true;
-				break;
-			}
-		} else {
-			top = next;
-			if (flag & FLAG_HELD) {
-				disposed = next;
-				reruns = null;
-			} else if (flag & (FLAG_STALE | FLAG_PENDING)) {
-				if (reruns === null) {
-					reruns = [next];
-				} else {
-					reruns.push(next);
-				}
-			}
-		}
-	}
-	if (disposed !== null) {
-		disposeHeld(disposed);
-		if (disposed === top) {
-			return;
+	let held = null;
+	let next = node;
+	for (; next !== null && isOwner(next) && !(next._flag & FLAG_SHIELD); next = next._owner) {
+		if (next._flag & FLAG_HELD) {
+			held = next;
 		}
 	}
 	/** Under an owner that still waits to be disposed, the subtree is
 	 *  swept, children made meanwhile too: the re-runs are dropped. */
-	if (!swept && reruns !== null) {
-		for (let i = 0; i < reruns.length; i++) {
-			/** @type {Effect} */(reruns[i])._receive();
+	let swept = false;
+	for (; next !== null && isOwner(next); next = next._owner) {
+		if (next._flag & FLAG_HELD) {
+			swept = true;
+			break;
 		}
-		flush();
+	}
+	next = node;
+	if (held !== null) {
+		next = held._owner;
+		disposeHeld(held);
+	}
+	if (!swept) {
+		let queued = false;
+		for (; next !== null && isOwner(next) && !(next._flag & FLAG_SHIELD); next = next._owner) {
+			if (next._flag & (FLAG_STALE | FLAG_PENDING)) {
+				/** @type {Effect} */(next)._receive();
+				queued = true;
+			}
+		}
+		if (queued) {
+			flush();
+		}
 	}
 }
 
@@ -6496,7 +6493,9 @@ function firstAt(error, err, mark) {
 	if (err !== null && err !== UNWIND) {
 		let tail = SUPPRESSED.splice(mark);
 		addError(SUPPRESSED, /** @type {Defect} */(err));
-		SUPPRESSED = SUPPRESSED.concat(tail);
+		for (let i = 0; i < tail.length; i++) {
+			SUPPRESSED.push(tail[i]);
+		}
 	}
 	return error;
 }
@@ -6531,9 +6530,15 @@ function joinAll(list) {
  */
 function throwCollected() {
 	if (ERRORS.length !== 0 || SUPPRESSED.length !== 0) {
-		let list = ERRORS.concat(SUPPRESSED);
+		/** The list is taken over: suppressed errors go after it. */
+		let list = ERRORS;
 		ERRORS = [];
-		SUPPRESSED = [];
+		if (SUPPRESSED.length !== 0) {
+			for (let i = 0; i < SUPPRESSED.length; i++) {
+				list.push(SUPPRESSED[i]);
+			}
+			SUPPRESSED = [];
+		}
 		throw joinAll(list);
 	}
 }
@@ -6554,9 +6559,11 @@ function throwCollected() {
 function checkRecover(owner, error, rethrown) {
 	let recover = owner._recover;
 	if (recover !== null) {
-		if (typeof recover === "function") {
-			recover = [recover];
-		}
+		/** One handler, the common case, is not a list. A handler
+		 *  registered during the walk is not asked in it, whether the
+		 *  list grew in place or not: it is new since (see runStart). */
+		let single = typeof recover === "function";
+		let count = single ? 1 : recover.length;
 		let i = 0;
 		if (rethrown) {
 			let j = UNHANDLED.indexOf(owner);
@@ -6564,9 +6571,9 @@ function checkRecover(owner, error, rethrown) {
 				i = /** @type {number} */(UNHANDLED[j + 1]);
 			}
 		}
-		for (; i < recover.length; i++) {
+		for (; i < count; i++) {
 			try {
-				recover[i](error);
+				(single ? recover : recover[i])(error);
 				return null;
 			} catch (err) {
 				/** A c.fatal() of the handler's tree ends the walk. */
@@ -6723,14 +6730,15 @@ function endRun(node, error) {
 	}
 	/** Another tree's c.fatal() only cut the run short, synchronously
 	 *  or before its first await: it ends, and so does its shield. */
-	error = unwind ? null : checkRecover(node, error, rethrown);
-	if (error === null) {
+	let err = unwind ? null : checkRecover(node, error, rethrown);
+	if (err === null) {
 		if (node._flag & FLAG_SHIELD) {
 			unshield(node);
 		}
 		return null;
 	}
-	error = bubble(node._owner, error, rethrown);
+	/** One its own handler threw instead is new to its owners. */
+	error = bubble(node._owner, err, rethrown && err === error);
 	/** Its own shield ends first, so that its disposal does not wait for
 	 *  it, and the teardown's error is suppressed here. */
 	let owner = node._owner;
@@ -6746,15 +6754,20 @@ function endRun(node, error) {
 			FAILED.push(/** @type {Owner} */(node));
 		}
 		/** Its flush may throw what it collected: the run's error, which
-		 *  came first, goes in front. A flush only throws a Defect. */
+		 *  came first, goes in front, unless an owner took it. A flush
+		 *  only throws a Defect. */
 		if (shielded) {
 			try {
 				replay(owner);
-			} catch (err) {
-				let list = [];
-				addError(list, error);
-				addError(list, err);
-				error = joinAll(list);
+			} catch (thrown) {
+				if (error === null) {
+					error = thrown;
+				} else {
+					let list = [];
+					addError(list, error);
+					addError(list, thrown);
+					error = joinAll(list);
+				}
 			}
 		}
 	}
