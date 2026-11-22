@@ -1785,18 +1785,10 @@ describe("held teardowns batch their cleanups' writes", () => {
         expect(log).toEqual(["sp-write", "root-write", "root-last", "outside1"]);
     });
 
-    /** FIXED 2026-11-21, was BUG: a teardown released by the end of a guarded step runs at idle
-     *  outside any transaction, so each cleanup's write flushes at once,
-     *  mid-teardown: the outside reader runs once per write, before the
-     *  later cleanups. docs/1.0-api.md section 2: the guard holds its effect
-     *  for one step "as a shield"; with c.shield() the writes wait (test
-     *  above). Root cause: src/internal.js:6639, holdStep's release reaction
-     *  calls releaseHold(effect) at idle without transact(), and
-     *  unshield → replay → disposeHeld → teardown runs node._dispose() with
-     *  IDLE true. Wrapping the release in transact() at idle fixes it (checked
-     *  on a scratch copy). Same root cause as test/temp6/errors.test.js:1107
-     *  (the teardown's error is collected with no flush to throw it). */
-    test("an unshielded spawn's step that disposes its root: the cleanups' writes reach an outside reader once, after the teardown", async () => {
+    /** Changed 2026-11-22 (bug 43.9): a hold is the node's alone. The root
+     *  tears down at once, inside dispose(), and the spawn's own teardown
+     *  follows its step, as a disposal of its own. */
+    test("an unshielded spawn's step that disposes its root: the root tears down at once, and the spawn after its step", async () => {
         const w = signal(0);
         const log = [];
         let r;
@@ -1825,7 +1817,7 @@ describe("held teardowns batch their cleanups' writes", () => {
             });
         });
         await settle();
-        expect(log).toEqual(["step false", "sp-write", "root-write", "root-last", "outside1"]);
+        expect(log).toEqual(["root-write", "root-last", "outside1", "step true", "sp-write", "outside2"]);
     });
 });
 

@@ -1076,7 +1076,6 @@ describe("unhandled rejections", () => {
                     cx.cleanup(() => { log.push("cleanup"); throw "cleanup-err"; });
                     await cx.suspend(p);
                     log.push("continued");
-                    await new Promise(() => {});
                 });
             });
             p.then(() => sp.dispose());
@@ -1092,6 +1091,33 @@ describe("unhandled rejections", () => {
         expect(out).toEqual({ log: ["continued", "cleanup"], caught: [] });
     });
 
+    /** Decided 2026-11-22 (bug 43.9): a hold ends at the step's next
+     *  suspend or its settle, which anod sees. A raw await after a guarded
+     *  one is not a step end, so a disposal of the node waits for it, for
+     *  good if it never settles. dispose(true) waits for nothing. */
+    test("a disposal held by a guarded await, then a raw await that never settles: it waits, and dispose(true) ends it", async () => {
+        let resolveP;
+        const p = new Promise((r) => (resolveP = r));
+        const log = [];
+        let sp;
+        root((r) => {
+            sp = r.spawn(async (cx) => {
+                cx.cleanup(() => log.push("cleanup"));
+                await cx.suspend(p);
+                log.push("continued");
+                await new Promise(() => {});
+            });
+        });
+        p.then(() => sp.dispose());
+        resolveP(1);
+        await new Promise((r) => setTimeout(r, 10));
+        expect(log).toEqual(["continued"]);
+        expect(sp.is(DISPOSED)).toBe(false);
+        sp.dispose(true);
+        expect(log).toEqual(["continued", "cleanup"]);
+        expect(sp.is(DISPOSED)).toBe(true);
+    });
+
     /** Decided with the fix above: an unhandled rejection from the release,
      *  as a shield's settle gives. The dispose() caller has returned already. */
     test("a disposal held by a guarded await whose cleanup throws: its error is an unhandled rejection", () => {
@@ -1105,7 +1131,6 @@ describe("unhandled rejections", () => {
                 sp = r.spawn(async (cx) => {
                     cx.cleanup(() => { throw "cleanup-err"; });
                     await cx.suspend(p);
-                    await new Promise(() => {});
                 });
             });
             p.then(() => sp.dispose());

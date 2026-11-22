@@ -540,7 +540,7 @@ root((c) => {
 // suspend: data from /b
 ```
 
-A continuation that the guard lets through runs as current. Between the guard's check and the continuation, other jobs already in the microtask queue run, such as a second fetch finishing in the same tick. A re-run or disposal they cause waits until the continuation's synchronous code has run, up to its next `await` or its end, and follows at once. A step that ends the run, by returning or throwing, ends it first: its value settles, or its error reaches the run's handlers, before the re-run starts. The same goes for the continuation's own writes and disposals: they land when the step ends, and its next `c.suspend()` stops it.
+A continuation that the guard lets through runs as current. Between the guard's check and the continuation, other jobs already in the microtask queue run, such as a second fetch finishing in the same tick. A re-run or disposal of that node they cause waits until the step ends, at the continuation's next `c.suspend()` or the run's end, and follows then. Only the node waits: its owners re-run or tear down at once. A raw `await` of an unguarded promise is no step end, so the node stays held across it. A step that ends the run, by returning or throwing, ends it first: its value settles, or its error reaches the run's handlers, before the re-run starts. The same goes for the continuation's own writes and disposals: they land when the step ends, and its next `c.suspend()` stops it.
 
 This holds for `await c.suspend(x)`. Chaining after the guard, as `await c.suspend(p).then(f)` or `await Promise.all([c.suspend(a), c.suspend(b)])`, is not supported: the step ends before the continuation resumes. Chain inside it instead: `c.suspend(p.then(f))`, `c.suspend([a, b])`.
 

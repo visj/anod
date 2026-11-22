@@ -93,8 +93,9 @@ const FLAG_SHIELD = 1 << 19;
 /** c.suspend() was called in this activation. With the callback form,
  *  the callback settles it. */
 const FLAG_SUSPEND = 1 << 20;
-/** On an effect: its shield is a hold for one step (holdStep), which
- *  the step's end releases, unless shield() takes it over. */
+/** On an effect whose guarded await let its continuation through: its
+ *  re-run and its disposal wait until that step ends, at its next
+ *  suspend or its settle (holdStep). Nothing above it is held. */
 const FLAG_HOLD = 1 << 21;
 /** Has _dep1 and no _deps, so a pull checks it with checkSingle. */
 const FLAG_SINGLE = 1 << 22;
@@ -725,8 +726,6 @@ function Channel() {
 	this._stream = -1;
 	/** @type {number} Array awaits in flight: FLAG_BLOCKED is set while there are any. */
 	this._blocked = 0;
-	/** @type {Promise | null} The step an effect's hold covers (holdStep): only its release ends it. */
-	this._step = null;
 }
 
 /**
@@ -2797,9 +2796,9 @@ ComputeProto.refuse = function (val) {
 EffectProto._update = function () {
 	let time = TIME;
 	let flag = this._flag;
-	/** A locked node does not re-run: its flags stay, and the shield
-	 *  replays the change when it releases. */
-	if (flag & FLAG_SHIELD) {
+	/** A locked or held node does not re-run: its flags stay, and the
+	 *  shield's release or the step's end replays the change. */
+	if (flag & (FLAG_SHIELD | FLAG_HOLD)) {
 		return;
 	}
 	/** Tear down the previous activation's channel: its controller is
@@ -2985,8 +2984,9 @@ EffectProto._update = function () {
  */
 EffectProto._settle = function (err) {
 	let flag = this._flag;
-	/** The activation ends: a stable spawn's first one ends its setup. */
-	this._flag &= ~(FLAG_LOADING | FLAG_SUSPEND | FLAG_SETUP);
+	/** The activation ends: a stable spawn's first one ends its setup,
+	 *  and a held step ends with it. */
+	this._flag &= ~(FLAG_LOADING | FLAG_SUSPEND | FLAG_SETUP | FLAG_HOLD);
 
 	/** A disposed node never settles. One whose disposal waits for
 	 *  its shields is not marked yet, and settles as usual. */
@@ -3030,10 +3030,12 @@ EffectProto._settle = function (err) {
 			collect(err);
 		}
 		/** Its own handler took it: a deferred dep that changed during
-		 *  the run re-runs it. */
-		if (stale && !(this._flag & FLAG_DISPOSED)) {
-			this._flag |= FLAG_STALE;
-			this._receive();
+		 *  the run re-runs it, and so does what waited for its step. */
+		if ((stale || flag & FLAG_HOLD) && !(this._flag & FLAG_DISPOSED)) {
+			if (stale) {
+				this._flag |= FLAG_STALE;
+			}
+			replayHold(this);
 			flush();
 		}
 		return;
@@ -3042,11 +3044,11 @@ EffectProto._settle = function (err) {
 		this._flag |= FLAG_STALE;
 	}
 	/** A change that arrived while shielded is replayed when the
-	 *  shield releases. */
+	 *  shield releases, and one that waited for the step now. */
 	if (flag & FLAG_SHIELD) {
 		unshield(this);
-	} else if (stale) {
-		this._receive();
+	} else if (stale || flag & FLAG_HOLD) {
+		replayHold(this);
 		flush();
 	}
 };
@@ -3057,7 +3059,7 @@ EffectProto._settle = function (err) {
  */
 EffectProto._receive = function () {
 	let flag = this._flag;
-	if (flag & (FLAG_SHIELD | FLAG_DISPOSING | FLAG_DISPOSED)) {
+	if (flag & (FLAG_SHIELD | FLAG_HOLD | FLAG_DISPOSING | FLAG_DISPOSED)) {
 		return;
 	}
 	if (this._owned === null) {
@@ -3072,7 +3074,7 @@ EffectProto._receive = function () {
  * @returns {Defect | null} the teardown's error, if no handler took it
  */
 EffectProto._dispose = function () {
-	if (this._flag & FLAG_SHIELD) {
+	if (this._flag & (FLAG_SHIELD | FLAG_HOLD)) {
 		deferDispose(this);
 		return null;
 	}
@@ -3343,10 +3345,10 @@ EffectProto.shield = function () {
 		return;
 	}
 	if (flag & FLAG_SHIELD && SHIELDS.indexOf(this) !== -1) {
-		/** Held for a step: the shield takes the hold over. */
-		this._flag &= ~FLAG_HOLD;
 		return;
 	}
+	/** Held for a step: the shield takes the hold over. */
+	this._flag &= ~FLAG_HOLD;
 	SHIELDS.push(this);
 	lockPath(this);
 };
@@ -4092,9 +4094,9 @@ function suspend(promiseOrTask, onResolve, onReject) {
 	if ((this._flag & (FLAG_DISPOSED | FLAG_SHIELD)) === FLAG_DISPOSED) {
 		return REGRET;
 	}
-	/** A held step's own re-run or disposal waits until the step ends,
-	 *  and the step ends here. */
-	if (this._flag & FLAG_SHIELD && heldChange(this)) {
+	/** The step a guarded await let through ends here. If a re-run or
+	 *  a disposal waited for it, the stale run takes no further step. */
+	if (this._flag & FLAG_HOLD && endStep(this)) {
 		return REGRET;
 	}
 	if (!isActive(this)) {
@@ -4218,8 +4220,8 @@ function settled(node, value, failed) {
 	 *  microtask from now, as a reaction to RESOLVED, and returns or
 	 *  throws the value itself. */
 	let time = node._time;
-	let guarded = RESOLVED.then(function () {
-		if (!holdStep(node, time, guarded)) {
+	return RESOLVED.then(function () {
+		if (!holdStep(node, time)) {
 			return REGRET;
 		}
 		if (failed) {
@@ -4227,7 +4229,6 @@ function settled(node, value, failed) {
 		}
 		return value;
 	});
-	return guarded;
 }
 
 /**
@@ -4235,7 +4236,7 @@ function settled(node, value, failed) {
  * array or a settled value. A node can be disposed or re-run after
  * what it waits on settled and before the await resumes, one microtask
  * later. The guard runs at that point, and resolves to REGRET instead,
- * so the await never resumes. One it lets through holds the node for
+ * so the await never resumes. One it lets through holds an effect for
  * the step (holdStep).
  * @template T
  * @param {AsyncReceiver} node
@@ -4244,23 +4245,22 @@ function settled(node, value, failed) {
  */
 function guardAwait(node, promise) {
 	let time = node._time;
-	let guarded = promise.then(
+	return promise.then(
 		/** @param {T} val */
 		function (val) {
-			if (holdStep(node, time, guarded)) {
+			if (holdStep(node, time)) {
 				return val;
 			}
 			return REGRET;
 		},
 		/** @param {*} error */
 		function (error) {
-			if (holdStep(node, time, guarded)) {
+			if (holdStep(node, time)) {
 				throw error;
 			}
 			return REGRET;
 		}
 	);
-	return guarded;
 }
 
 /**
@@ -4789,7 +4789,8 @@ function isCurrent(node, time) {
 		return false;
 	}
 	let flag = node._flag;
-	if (flag & (FLAG_SHIELD | FLAG_CALLBACK)) {
+	/** Locked, held for its step, or settled by a callback in the fn. */
+	if (flag & (FLAG_SHIELD | FLAG_HOLD | FLAG_CALLBACK)) {
 		return true;
 	}
 	/** A swept node is stale only for a read to run it again, which
@@ -5739,7 +5740,7 @@ function rejectLater(awaiter, payload) {
  * @returns {void}
  */
 function dispose(force) {
-	if (force === true && this._flag & FLAG_SHIELD) {
+	if (force === true && this._flag & (FLAG_SHIELD | FLAG_HOLD)) {
 		/** Inside a run or a transaction, it is scheduled as any disposal
 		 *  is: the node that asked may be in the subtree, and finishes its
 		 *  run first. */
@@ -6097,82 +6098,91 @@ function deferDispose(node) {
 
 /**
  * Holds an effect whose guarded await just let its continuation
- * through, until that continuation's synchronous code has run. The
- * guard resolves `promise`, and the await's resume is the reaction
- * registered on it first, so a release a tick behind it runs after the
- * continuation, and after the fn's settle if that step ended the run.
- * A re-run or disposal that arrives in between, from a job already
- * queued, waits as it would for a shield, and the continuation runs as
- * current. A reaction chained twice after the guard, such as
- * c.suspend(p).then(f).then(g), moves the resume behind the release.
- * A run re-run or disposed since `time` never resumes.
+ * through, until that step ends: at the continuation's next suspend
+ * (endStep), or at the run's settle. Between the guard and the
+ * continuation, jobs already queued run, and a re-run or a disposal of
+ * the node one of them causes would let the old run's continuation
+ * resume stale. Held, the node is marked instead, and what waited runs
+ * when the step ends. Only the node is held: an owner re-runs or tears
+ * down at once, and the node's own teardown follows its step. A task is
+ * not held, and neither is a run that has ended, or one with a shield
+ * of its own, which waits anyway. A run re-run or disposed since `time`
+ * never resumes.
  * @param {AsyncReceiver} node
  * @param {number} time - the activation that awaited
- * @param {Promise} promise
  * @returns {boolean} Whether the step runs.
  */
-function holdStep(node, time, promise) {
+function holdStep(node, time) {
 	if (!isLive(node, time)) {
 		return false;
 	}
-	if (!(node._type & TYPE_OWNER)) {
-		return true;
+	let flag = node._flag;
+	if (
+		node._type & TYPE_OWNER &&
+		flag & FLAG_LOADING &&
+		!(flag & FLAG_SHIELD && SHIELDS.indexOf(/** @type {Effect} */(node)) !== -1)
+	) {
+		node._flag = flag | FLAG_HOLD;
 	}
-	let effect = /** @type {Effect} */(node);
-	/** A node with a shield of its own waits anyway, but a step after
-	 *  a held one whose re-run or disposal waits never runs. One locked
-	 *  only from below is held too: the lock below can end first. */
-	if (effect._flag & FLAG_SHIELD && SHIELDS.indexOf(effect) !== -1) {
-		if (heldChange(effect)) {
-			return false;
-		}
-		/** Held for the step before, whose release lands before this
-		 *  step's continuation: the hold now covers this step, and only
-		 *  this step's release ends it. */
-		if (effect._flag & FLAG_HOLD) {
-			armRelease(effect, promise);
-		}
-		return true;
-	}
-	effect._flag |= FLAG_HOLD;
-	SHIELDS.push(effect);
-	lockPath(effect);
-	armRelease(effect, promise);
 	return true;
 }
 
 /**
- * Makes the hold of `node` cover the step `promise` lets through, and
- * schedules its release one tick after the continuation: a step that
- * ended the run settles or fails it through the fn's promise, whose
- * reaction is queued after the continuation, and it lands first, as
- * current. A release for an earlier step does nothing.
+ * Ends the step `node` was held for, at its next suspend. Whether a
+ * re-run or a disposal waited for it: then the suspend gives REGRET,
+ * so the stale run takes no further step, and what waited is scheduled
+ * after the job, so that the old run's code before its await finishes
+ * first. A node swept by an owner's disposal that waits for a shield
+ * goes no further either.
  * @param {Effect} node
- * @param {Promise} promise
- * @returns {void}
+ * @returns {boolean} Whether the run is stale.
  */
-function armRelease(node, promise) {
-	let chan = node._channel();
-	chan._step = promise;
-	let release = function () {
-		if (chan._step === promise) {
-			chan._step = null;
-			releaseHold(node);
+function endStep(node) {
+	let flag = (node._flag &= ~FLAG_HOLD);
+	if (!(flag & (FLAG_STALE | FLAG_HELD | FLAG_DISPOSING))) {
+		if (!(flag & FLAG_PENDING && transact(needsUpdate, node))) {
+			return false;
 		}
-	};
-	promise.then(NOOP).then(release, release);
+		node._flag |= FLAG_STALE;
+	}
+	RESOLVED.then(function () {
+		transact(replayHold, node);
+	});
+	return true;
 }
 
 /**
- * Ends the hold of `node`, unless shield() took it over or its run
- * ended meanwhile. A promise reaction calls it at idle: the disposal or
- * re-run it lets through runs as a transaction, as a settle does.
+ * Runs what waited for a held step: the node's disposal, or its re-run.
+ * A shield of its own, or one below it, replays what it defers itself.
  * @param {Effect} node
  * @returns {void}
  */
-function releaseHold(node) {
-	if (node._flag & FLAG_HOLD) {
-		transact(unshield, node);
+function replayHold(node) {
+	let flag = node._flag;
+	if (flag & (FLAG_DISPOSED | FLAG_SHIELD)) {
+		return;
+	}
+	if (flag & FLAG_HELD) {
+		disposeHeld(node);
+	} else if (flag & (FLAG_STALE | FLAG_PENDING)) {
+		node._receive();
+	}
+}
+
+/**
+ * Ends every hold in the subtree of `node`, for a disposal that waits
+ * for nothing: dispose(true), or a c.fatal() that ends the tree.
+ * @param {Owner} node
+ * @returns {void}
+ */
+function endHolds(node) {
+	node._flag &= ~FLAG_HOLD;
+	let owned = node._owned;
+	if (owned !== null) {
+		let count = owned.length;
+		for (let i = 0; i < count; i++) {
+			endHolds(owned[i]);
+		}
 	}
 }
 
@@ -6194,30 +6204,6 @@ function unlist(list, item) {
 		list[i] = last;
 	}
 	return true;
-}
-
-/**
- * Whether `node` is held for a step (holdStep) and a re-run or disposal
- * waits for that step to end: its own, or an owner's, which disposes it.
- * A disposal sweeps the node; a re-run leaves it, or an owner, stale or
- * pending.
- * @param {Effect} node
- * @returns {boolean}
- */
-function heldChange(node) {
-	if (!(node._flag & FLAG_HOLD)) {
-		return false;
-	}
-	if (node._flag & FLAG_DISPOSING) {
-		return true;
-	}
-	for (let next = /** @type {Owner | null} */(node); next !== null && isOwner(next); next = next._owner) {
-		let flag = next._flag;
-		if (flag & FLAG_STALE || (flag & FLAG_PENDING && transact(needsUpdate, next))) {
-			return true;
-		}
-	}
-	return false;
 }
 
 /**
@@ -6258,7 +6244,6 @@ function countOff(node) {
 	if (!unlist(SHIELDS, node)) {
 		return false;
 	}
-	node._flag &= ~FLAG_HOLD;
 	/** The path is marked FLAG_VISIT while it is locked again: no user
 	 *  code runs meanwhile. */
 	let next = /** @type {Owner | null} */(node);
@@ -6375,6 +6360,7 @@ function disposeHeld(node) {
  * @returns {void}
  */
 function forceDispose(node) {
+	endHolds(node);
 	if (node._flag & FLAG_SHIELD) {
 		let owner = node._owner;
 		endShields(node);
@@ -6695,6 +6681,7 @@ function killTree(node, error) {
 	if (top._flag & FLAG_SHIELD) {
 		endShields(top);
 	}
+	endHolds(top);
 	sweepTree(top);
 	/** Queued even when disposed already, so that a flush runs and
 	 *  throws the FATAL. */

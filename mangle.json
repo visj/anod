@@ -338,9 +338,7 @@
       "$sweepTree": "$u",
       "$sweep": "te",
       "$holdStep": "ne",
-      "$releaseHold": "ie",
       "$unlist": "le",
-      "$heldChange": "ue",
       "$classify": "ee",
       "$addError": "re",
       "$collect": "fe",
@@ -358,7 +356,9 @@
       "$pull": "be",
       "$refreshSender": "ke",
       "$queued": "me",
-      "$armRelease": "_e"
+      "$endStep": "Ae",
+      "$replayHold": "Ce",
+      "$endHolds": "Pe"
     }
   },
   "props": {
@@ -419,8 +419,7 @@
       "$_failed": "vt",
       "$_type": "Et",
       "$_stream": "bt",
-      "$_blocked": "kt",
-      "$_step": "_t"
+      "$_blocked": "kt"
     }
   }
 }

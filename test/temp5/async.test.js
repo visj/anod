@@ -1276,10 +1276,10 @@ describe("the guard's microtask window", () => {
 		r.dispose();
 	});
 
-	/** Changed 2026-11-22 (round 7, 2.2): the release is a tick behind
-	 *  the resume, so one chained reaction still runs inside the step,
-	 *  and two move it behind the release. */
-	test("unsupported: two reactions chained after the guard move the continuation behind the step's release", async () => {
+	/** Changed 2026-11-22 (bug 43.9): the hold ends where the step ends,
+	 *  at the next suspend or the settle, not a tick behind the resume,
+	 *  so reactions chained after the guard run inside the step too. */
+	test("two reactions chained after the guard: the continuation still runs inside the step, before the re-run", async () => {
 		const s = signal(0);
 		const ds = [deferred(), deferred()];
 		const log = [];
@@ -1294,7 +1294,7 @@ describe("the guard's microtask window", () => {
 		ds[0].resolve("a");
 		Promise.resolve().then(() => s.set(1));
 		await settle();
-		expect(log).toEqual(["start 0", "start 1", "run 0"]);
+		expect(log).toEqual(["start 0", "run 0", "start 1"]);
 		r.dispose();
 	});
 

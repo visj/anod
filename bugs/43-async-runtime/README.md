@@ -12,7 +12,7 @@ Found on `fix/round5`, 2026-11-22: parts 1–6 by the async runtime review (`doc
 | 6 | A looping array await of promises gains a dep per member per round | fixed in `2920548` |
 | 7 | A callback suspend on a promise makes a resource per step, and gains a dep per step | fixed in `5f1487b` |
 | 8 | Two array awaits in flight share `FLAG_BLOCKED` | fixed in `61a98c0` |
-| 9 | A step's continuation resumes after its run was replaced | fixed in the commit after `61a98c0`; the hold's cost is open, see [docs/hold-spec.md](../../docs/hold-spec.md) |
+| 9 | A step's continuation resumes after its run was replaced | fixed: the hold is a bit on the node, cleared where the step ends |
 
 ## 1. A replay that throws after a handler took the error
 
@@ -113,9 +113,21 @@ The README's promise, "if the node is disposed or re-run before it resolves, the
 
 **The intended behaviour:** a step the guard let through runs as current, and a change that arrives meanwhile waits for it. So run 0's step 2 runs before run 1, or not at all.
 
-**Fix:** the channel records the step the hold covers (`_step`). A guard that finds its node already held moves the hold to its own step and arms that step's release (`armRelease`); a release for an earlier step does nothing.
+**Why a hold at all:** native `await` resumes in a microtask of its own, after the guard's reaction. Jobs already queued run in between, and one of them can re-run or dispose the node after the guard approved. The continuation then resumes stale, and no extra tick closes that window: `c` is the node, shared by every run.
 
-**Cost:** +69 B gzip, and about +8% on `Spawn: 100 awaits`, since every step now arms a release where every other step used to skip it. The hold itself is still the largest async cost: see [docs/hold-spec.md](../../docs/hold-spec.md).
+**Fix:** the hold is `FLAG_HOLD` on the node, and nothing else. The first try (`_step`, `armRelease`) kept the old hold, built on the shield machinery: it pushed the node on `SHIELDS`, locked its owners up to the root and released it two ticks later through a promise per step. That cost more than any other part of the async runtime, and locked owners anod must never lock on its own.
+- **Set:** by the guard, when it lets a continuation through, on a spawn's run still loading. A task isn't held, and neither is a node with a shield of its own.
+- **Effect:** `_update`, `_receive` and `_dispose` treat it as a shield on that node alone: a re-run or a disposal marks the node and waits. Owners re-run and tear down at once.
+- **Cleared where the step ends:**
+  - **The continuation's next `c.suspend()`:** if a re-run or disposal waited, it gives REGRET and schedules what waited after the current job, so the old run's code before its `await` finishes first.
+  - **The run's settle,** returned or thrown: what waited runs now.
+  - **`dispose(true)`, or a `c.fatal()` that ends the tree:** waits for nothing.
+- **Not covered:** a raw `await` after a guarded one isn't a step end. A disposal of the node waits for it, for good if it never settles. Code between `c.suspend()` and its `await` belongs to a run that may already be stale.
+
+**Changed tests:**
+- Two reactions chained after the guard now run inside the step.
+- An owner disposed from a held step tears down at once, inside `dispose()`. The held spawn's own teardown follows its step.
+- A held disposal whose run never awaits again waits, and `dispose(true)` ends it.
 
 ## Tests
 
