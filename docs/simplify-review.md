@@ -2,6 +2,19 @@
 
 Status on `fix/round5`, 2026-11-22. Base: 7796 lines, 13407 B gzip, 11 known failures (3.8 and ten tier-3 questions).
 
+**Update, same day:** Parts A–C and E 1–7 are merged on top of the baseline commit `106733b`.
+- **Size:** 7352 lines (−444) and 12407 B gzip (−1000, −7.5%).
+- **Tests:** the four-way suite fails the same 11 in every run.
+- **Deep-chain flake:** "1500-deep chain" still flakes on Node now and then. It flaked on the baseline too, and the merged build handles deeper chains standalone (≈1735 against ≈1525 at Node's default stack).
+- **Left out:** the `DISPOSER_COUNT` rename, because renaming a top-level var costs +7 B through the name cache.
+- **Part D:**
+  - **H1, one clock, applied.** It fixes A4, takes the unused TIME argument off the drain handlers, and removes `checkStale`: −18 B, and the benchmark is within noise (geomean 1.01×, 3-round recheck).
+  - **H2, plain read functions, measured and left out.** Kairo unstable and Object in-place came out 4% slower, with all rounds agreeing, for 31 B.
+  - H3, H4 and endSetup were skipped, as decided.
+- **Size after H1:** 7356 lines and 12400 B gzip.
+- **Perf fix found while merging:** a queue reset added to `flush()`'s `finally` ran on every `set()` and cost about 10% on the smallest rows. It now sits behind a "queues non-empty" check in `dropQueues()`.
+- **Merged vs baseline:** geomean 1.01×.
+
 Six agents each read one part of the file in depth:
 - errors;
 - async waiting;

@@ -1,6 +1,7 @@
 import { describe, test, expect } from "#test-runner";
 import {
     signal,
+    resource,
     root,
     batch,
     c,
@@ -751,6 +752,40 @@ describe("computes pulled during a drain", () => {
         expect(log.get()).toEqual([14]);
         expect(dbl.get()).toBe(10);
         expect(seen[seen.length - 1]).toBe(10);
+    });
+
+    /** As above, for notify(): each notify() reaches the readers, also after an updater pulled a compute over the signal. */
+    test("a compute pulled between two notify() calls of one signal in a batch catches the second", () => {
+        const s = signal({ n: 0 }), log = signal([]), other = signal(0);
+        const dbl = c.compute((c) => c.val(s).n * 2);
+        batch(() => {
+            s.notify();
+            log.set((l) => l.concat([dbl.get()]));
+            other.set(() => { s.get().n = 5; return 1; });
+            s.notify();
+        });
+        expect(log.get()).toEqual([0]);
+        expect(dbl.get()).toBe(10);
+    });
+
+    /**
+     * README: a node's readers run only if its value changes. A loader that runs inside an effect (a resource made in the run)
+     * moves the time on; an effect later in the same pass that pulls a compute in its run must still count as having seen it.
+     */
+    test("an effect that pulls a compute after another effect's loader ran in the pass does not re-run for an unchanged compute", () => {
+        const s = signal(0), u = signal(0);
+        let runs = 0;
+        const r = root((r) => {
+            r.effect((c) => { c.val(s); resource(0, () => 1); });
+            const x = r.compute((c) => c.val(s) * 2);
+            const y = r.compute((c) => c.val(u) > 100);
+            r.effect((c) => { runs++; c.val(s); c.val(x); c.val(y); });
+        });
+        s.set(1);
+        expect(runs).toBe(2);
+        u.set(1);
+        expect(runs).toBe(2);
+        r.dispose();
     });
 
     /** README Batching: an updater sees the writes queued before it, through a compute too. Control for the test above. */
@@ -1945,5 +1980,96 @@ describe("fuzz: writer graphs against their fixed point", () => {
      */
     test("400 graphs whose batches run updaters that pull computes between writes", () => {
         expect(fuzzMany(400, 40, { rewrite: true, mul: 104729 })).toEqual([]);
+    });
+});
+
+describe("the time a node counts as having run", () => {
+    test("a deferred bound effect on a stale compute: a recompute to the same value does not run it", () => {
+        const s = signal(1);
+        const parity = c.compute((cx) => cx.val(s) % 2);
+        parity.get();
+        s.set(3);
+        let runs = 0;
+        root((r) => {
+            r.effect(parity, () => { runs++; }, DEFER);
+        });
+        expect(runs).toBe(0);
+        s.set(5);
+        expect(runs).toBe(0);
+        s.set(6);
+        expect(runs).toBe(1);
+    });
+
+    test("the same, with the effect created inside a batch", () => {
+        const s = signal(1);
+        const parity = c.compute((cx) => cx.val(s) % 2);
+        parity.get();
+        let runs = 0;
+        batch(() => {
+            s.set(3);
+            root((r) => { r.effect(parity, () => { runs++; }, DEFER); });
+        });
+        expect(runs).toBe(0);
+        s.set(5);
+        expect(runs).toBe(0);
+        s.set(6);
+        expect(runs).toBe(1);
+    });
+
+    test("a deferred bound effect whose dep is stale at creation runs on the dep's next change only", () => {
+        const s = signal(1);
+        const dbl = c.compute((cx) => cx.val(s) * 2);
+        dbl.get();
+        s.set(2);
+        const seen = [];
+        root((r) => { r.effect(dbl, (v) => { seen.push(v); }, DEFER); });
+        expect(seen).toEqual([]);
+        s.set(3);
+        expect(seen).toEqual([6]);
+    });
+
+    /** The pull at creation changes the dep: the effect counts as having
+     *  run after it, so that change is not one it missed. */
+    test("a deferred bound effect: the change its creation's pull made, then a recompute to the same value, does not run it", () => {
+        const a = signal(1);
+        const tens = c.compute((cx) => Math.floor(cx.val(a) / 10));
+        tens.get();
+        a.set(15);
+        let runs = 0;
+        root((r) => { r.effect(tens, () => { runs++; }, DEFER); });
+        a.set(16);
+        expect(runs).toBe(0);
+        a.set(25);
+        expect(runs).toBe(1);
+    });
+
+    /** A stream's next value checks its pending task at idle. Every node
+     *  the check runs, a compute a dep's fn pulls for the first time
+     *  included, runs at one time: one stamped a time earlier would see
+     *  that pull as a change after its run. */
+    test("the idle check of a stream's task runs a dep that pulls a new compute; a later recompute of that compute to the same value does not run the dep", async () => {
+        const s = signal(0);
+        const other = signal(10);
+        const F = c.compute((cx) => Math.floor(cx.val(other) / 100), void 0, DEFER);
+        let druns = 0;
+        const D = c.compute((cx) => {
+            druns++;
+            const v = cx.val(s);
+            return v > 0 ? v + cx.val(F) : v;
+        });
+        let resolve;
+        const p = new Promise((r) => { resolve = r; });
+        c.task((cx) => {
+            cx.val(D);
+            return (async function* () { await p; yield 1; })();
+        });
+        await Promise.resolve();
+        s.set(1);
+        resolve(1);
+        await new Promise((r) => setTimeout(r, 0));
+        expect(druns).toBe(2);
+        other.set(20);
+        D.get();
+        expect(druns).toBe(2);
     });
 });

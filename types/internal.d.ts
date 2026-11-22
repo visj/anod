@@ -45,7 +45,6 @@ export declare const FLAG_CLEANING: number;
 export declare const FLAG_BLOCKED: number;
 export declare const FLAG_SHIELD: number;
 export declare const FLAG_SUSPEND: number;
-export declare const FLAG_RELAY: number;
 export declare const FLAG_SINGLE: number;
 export declare const FLAG_EAGER: number;
 export declare const FLAG_PURGE: number;

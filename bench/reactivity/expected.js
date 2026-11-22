@@ -91,7 +91,8 @@ export const OVERRIDES_USIGNAL = {
  * Solid 2.0 eagerly evaluates all dirty memos during flush(), even when
  * no downstream subscriber reads them. This inflates counters on sparse-read
  * dynamic graphs (dynUpdate*). Also has an extra evaluation on unstable and
- * molWire due to dynamic dep handling differences.
+ * molWire due to dynamic dep handling differences. Keys missing here use
+ * the shared EXPECTED value.
  */
 export const EXPECTED_SOLID = {
     deep: 51,
@@ -114,4 +115,6 @@ export const EXPECTED_SOLID = {
     dynUpdateWideDense: 244,
     dynUpdateDeep: 2493,
     dynUpdateVeryDynamic: 539,
+    // flush() recomputes the whole dirty cone (50 memos, as when every leaf is read), not just the 12% of leaves read
+    dynUpdateDashboard: 50,
 };

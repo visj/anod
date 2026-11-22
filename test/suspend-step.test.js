@@ -843,3 +843,52 @@ describe("an async write tells readers the resource is loading", () => {
 		r.dispose();
 	});
 });
+
+describe("a step that awaits a task as a promise before its callback suspend", () => {
+	/** The promise waiter is the callback's own: it is not relayed as the
+	 *  step's callback, so the run ends with its real next step. */
+	test("the run ends with the callback's next step, not the promise await", async () => {
+		const log = [];
+		const da = deferred();
+		const db = deferred();
+		root((r) => {
+			const settled = r.task(() => 1);
+			const t1 = r.task((cx) => cx.suspend(da.promise));
+			const t2 = r.task((cx) => cx.suspend(db.promise));
+			r.spawn((cx) => {
+				cx.finalize(() => log.push("end"));
+				cx.suspend(settled, () => {
+					cx.suspend(t1).then((v) => log.push("await " + v));
+					return cx.suspend(t2, (v) => log.push("step " + v));
+				});
+			});
+		});
+		da.resolve("a");
+		await settle();
+		db.resolve("b");
+		await settle();
+		expect(log).toEqual(["await a", "step b", "end"]);
+	});
+
+	/** In a task, the step settles it with the callback's value, not
+	 *  with what the promise waiter's resolve returns. */
+	test("a task's step settles with the callback's value", async () => {
+		const da = deferred();
+		const db = deferred();
+		let t;
+		root((r) => {
+			const settled = r.task(() => 1);
+			const t1 = r.task((cx) => cx.suspend(da.promise));
+			const t2 = r.task((cx) => cx.suspend(db.promise));
+			t = r.task((cx) => cx.suspend(settled, () => {
+				cx.suspend(t1).then(() => { });
+				return cx.suspend(t2, (v) => "got " + v);
+			}));
+		});
+		da.resolve("a");
+		await settle();
+		db.resolve("b");
+		await settle();
+		expect(t.get()).toBe("got b");
+	});
+});

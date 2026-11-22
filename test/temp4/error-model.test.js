@@ -590,73 +590,88 @@ describe("a handler an owner further up registers after declining a creation err
 
 describe("a failing node whose disposal waits for a child's shield", () => {
     /**
-     * FAILS (pre-existing on a9865f8; e869cdd only covers a node that is
-     * shielded itself). README "c.cleanup()": "It never replaces an
-     * error: if the node is failing already, the cleanup's error is
-     * dropped and the first one kept". Culprit: endRun (internal.js
-     * ~6590): teardown() of a node locked by a child's shield only defers
-     * the disposal; when the shield releases, disposeHeld (~6309)
-     * raise()s the cleanup's error to the owners, so the handler that
-     * took the failure is asked again with the cleanup's error.
+     * Changed 2026-11-22: README "Nothing is dropped": the cleanup error
+     * of a node that has failed already reaches the caller, without
+     * asking a handler. Its disposal waited for the child's shield, so
+     * the caller is the shield's release, a microtask: the error
+     * surfaces as an unhandled rejection, and the handler that took the
+     * failure is not asked again.
      */
-    test("an effect that fails at creation, handled by the root: its cleanup's error is dropped once the child's shield ends", async () => {
-        const log = [];
-        let release;
-        let eff;
-        root((r) => {
-            r.recover((err) => {
-                log.push("root:" + err.error);
-            });
-            eff = r.effect((cx) => {
-                cx.cleanup(() => {
-                    log.push("cleanup");
-                    throw "cleanup";
+    test("an effect that fails at creation, handled by the root: its cleanup's error reaches the platform once the child's shield ends", () => {
+        const res = runIsolated(`
+            let rejected = null;
+            process.on("unhandledRejection", (r) => { rejected = r && r.error !== undefined ? r.error : String(r); });
+            const log = [];
+            let release;
+            let eff;
+            root((r) => {
+                r.recover((err) => {
+                    log.push("root:" + err.error);
                 });
-                cx.spawn(async (cx2) => {
-                    cx2.shield();
-                    await cx2.suspend(new Promise((r) => (release = r)));
-                    log.push("child done");
+                eff = r.effect((cx) => {
+                    cx.cleanup(() => {
+                        log.push("cleanup");
+                        throw "cleanup";
+                    });
+                    cx.spawn(async (cx2) => {
+                        cx2.shield();
+                        await cx2.suspend(new Promise((r) => (release = r)));
+                        log.push("child done");
+                    });
+                    throw "fails";
                 });
-                throw "fails";
             });
-        });
-        expect(eff.is(DISPOSED)).toBe(false);
-        release();
-        await settle();
-        expect(eff.is(DISPOSED)).toBe(true);
-        expect(log).toEqual(["root:fails", "child done", "cleanup"]);
+            const held = eff.is(8);
+            release();
+            setTimeout(() => {
+                console.log(JSON.stringify({ log, rejected, held, disposed: eff.is(8) }));
+            }, 20);
+        `);
+        expect(res.held).toBe(false);
+        expect(res.disposed).toBe(true);
+        expect(res.log).toEqual(["root:fails", "child done", "cleanup"]);
+        expect(res.rejected).toBe("cleanup");
     });
 
-    /** FAILS (pre-existing on a9865f8): same culprit, endRun ~6590 / disposeHeld ~6309, for a spawn failing after an await. */
-    test("a spawn that fails after an await while its child shields: its cleanup's error is dropped", async () => {
-        const log = [];
-        let release;
-        let fail;
-        let sp;
-        root((r) => {
-            r.recover((err) => {
-                log.push("root:" + err.error);
-            });
-            sp = r.spawn(async (cx) => {
-                cx.cleanup(() => {
-                    log.push("cleanup");
-                    throw "cleanup";
+    /** Changed 2026-11-22: the same, for a spawn failing after an await. */
+    test("a spawn that fails after an await while its child shields: its cleanup's error reaches the platform", () => {
+        const res = runIsolated(`
+            let rejected = null;
+            process.on("unhandledRejection", (r) => { rejected = r && r.error !== undefined ? r.error : String(r); });
+            const log = [];
+            let release;
+            let fail;
+            let sp;
+            root((r) => {
+                r.recover((err) => {
+                    log.push("root:" + err.error);
                 });
-                cx.spawn(async (cx2) => {
-                    cx2.shield();
-                    await cx2.suspend(new Promise((r) => (release = r)));
-                    log.push("child done");
+                sp = r.spawn(async (cx) => {
+                    cx.cleanup(() => {
+                        log.push("cleanup");
+                        throw "cleanup";
+                    });
+                    cx.spawn(async (cx2) => {
+                        cx2.shield();
+                        await cx2.suspend(new Promise((r) => (release = r)));
+                        log.push("child done");
+                    });
+                    await cx.suspend(new Promise((_, j) => (fail = j)));
                 });
-                await cx.suspend(new Promise((_, j) => (fail = j)));
             });
-        });
-        fail("fails");
-        await settle();
-        expect(sp.is(DISPOSED)).toBe(false);
-        release();
-        await settle();
-        expect(sp.is(DISPOSED)).toBe(true);
-        expect(log).toEqual(["root:fails", "child done", "cleanup"]);
+            fail("fails");
+            setTimeout(() => {
+                const held = sp.is(8);
+                release();
+                setTimeout(() => {
+                    console.log(JSON.stringify({ log, rejected, held, disposed: sp.is(8) }));
+                }, 20);
+            }, 0);
+        `);
+        expect(res.held).toBe(false);
+        expect(res.disposed).toBe(true);
+        expect(res.log).toEqual(["root:fails", "child done", "cleanup"]);
+        expect(res.rejected).toBe("cleanup");
     });
 
     test("control: a node that fails with no shield under it runs its cleanup at once, and root() throws the cleanup's error", () => {
