@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch } from "#anod";
+import { signal, root, batch, c } from "#anod";
 
 describe("recover", () => {
     describe("root recovery", () => {
@@ -126,7 +126,7 @@ describe("recover", () => {
             });
 
             expect(recovered).toBeNull();
-            s1.set(1);
+            c.set(s1, 1);
             expect(recovered.type).toBe(2);
             expect(recovered.error).toBeInstanceOf(Error);
             expect(recovered.error.message).toBe("compute error");
@@ -207,10 +207,10 @@ describe("recover", () => {
             });
 
             expect(runs).toBe(1);
-            s1.set(1);
+            c.set(s1, 1);
             expect(runs).toBe(2); // "Effect ran once more before dying"
 
-            s1.set(2);
+            c.set(s1, 2);
             expect(runs).toBe(2); // "Effect should not run after disposal"
             r1.dispose();
         });
@@ -241,8 +241,8 @@ describe("recover", () => {
             });
 
             batch(() => {
-                s1.set(true);
-                s2.set(42);
+                c.set(s1, true);
+                c.set(s2, 42);
             });
 
             expect(recovered.type).toBe(2);
@@ -272,7 +272,7 @@ describe("recover", () => {
             });
 
             expect(recovered).toBeNull();
-            s1.set(true);
+            c.set(s1, true);
             expect(recovered.type).toBe(2);
             expect(recovered.error).toBeInstanceOf(Error);
             expect(recovered.error.message).toBe("triggered");
@@ -304,10 +304,10 @@ describe("recover", () => {
                 });
             });
 
-            s1.set(1);
+            c.set(s1, 1);
             expect(handlerVersion).toBe(1);
 
-            s1.set(2);
+            c.set(s1, 2);
             expect(recoveredVersion).toBe(2); // "Should use the fresh handler, not the stale one"
             r1.dispose();
         });
@@ -362,8 +362,8 @@ describe("recover", () => {
                     log.push("run" + v);
                 });
             });
-            s.set(1);
-            s.set(2);
+            c.set(s, 1);
+            c.set(s, 2);
             expect(log).toEqual(["run0", "rec0:c0", "run1", "clean1", "run2"]);
         });
 
@@ -384,8 +384,8 @@ describe("recover", () => {
                     log.push("run" + v);
                 });
             });
-            s.set(1);
-            s.set(2);
+            c.set(s, 1);
+            c.set(s, 2);
             expect(log).toEqual([
                 "run0", "fin0",
                 "clean0", "run1", "fin1",
@@ -402,8 +402,8 @@ describe("recover", () => {
                     c.recover(() => { calls++; });
                 });
             });
-            s.set(1);
-            s.set(2);
+            c.set(s, 1);
+            c.set(s, 2);
             expect(calls).toBe(0);
         });
 

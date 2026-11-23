@@ -120,7 +120,7 @@ function harness(kind, pattern, n = 10) {
             if (trigger === null) {
                 throw new Error("harness: no dep to bump; add a signal that stays read across modes");
             }
-            trigger.set(trigger._value + 1);
+            c.set(trigger, trigger._value + 1);
             if (kind === 'compute') {
                 node.get();
             }
@@ -473,9 +473,9 @@ describe("patchDeps -- post-drop notify (checkRun must tolerate state)", () => {
         });
 
         mode = 'B';
-        sX.set(99); // Drops sX (was dep1). Leaves test2 in the buggy state.
+        c.set(sX, 99); // Drops sX (was dep1). Leaves test2 in the buggy state.
 
-        expect(() => sY.set(123)).not.toThrow();
+        expect(() => c.set(sY, 123)).not.toThrow();
         r.dispose();
     });
 
@@ -497,8 +497,8 @@ describe("patchDeps -- post-drop notify (checkRun must tolerate state)", () => {
         });
 
         mode = 'B';
-        sX.set(99);
-        expect(() => sY.set(123)).not.toThrow();
+        c.set(sX, 99);
+        expect(() => c.set(sY, 123)).not.toThrow();
         r.dispose();
     });
 });

@@ -1,5 +1,5 @@
 import { describe, test, expect, collectAsync, expectCollected } from "#test-runner";
-import { signal, root } from "#anod";
+import { signal, root, c } from "#anod";
 import { inspect } from "node:util";
 
 /**
@@ -124,7 +124,7 @@ describe("stack retention after disposal", () => {
 				c3 = r.compute((c) => c.val(s2));
 				c4 = r.compute((c) => c.val(c2) + c.val(c3));
 				r.effect((c) => c.val(c4));
-				s1.set(2); // effect re-runs in transaction, drives checkRun
+				c.set(s1, 2); // effect re-runs in transaction, drives checkRun
 			});
 			r.dispose();
 			return [s1, s2, c1, c2, c3, c4, r];
@@ -161,7 +161,7 @@ describe("stack retention after disposal", () => {
 				r.compute((c2) => c2.val(sShared)).get();
 
 				outer.get();
-				sGate.set(false); // outer re-runs dynamically; sShared dropped
+				c.set(sGate, false); // outer re-runs dynamically; sShared dropped
 				outer.get();
 			});
 			r.dispose();

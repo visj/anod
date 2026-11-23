@@ -1,6 +1,6 @@
 import { spawnSync } from "child_process";
 import { describe, test, expect, describeSrc } from "#test-runner";
-import { signal, root, resource, batch } from "#anod";
+import { signal, root, resource, batch, c } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = async (n = 10) => {
@@ -15,7 +15,7 @@ describe("endRun and checkRecover", () => {
 	test("a replay that throws after a handler took the run's error reaches the platform as its own error", () => {
 		const src = new URL("../../src/index.js", import.meta.url).href;
 		const script = `
-			import { root, signal } from ${JSON.stringify(src)};
+			import { root, signal, c } from ${JSON.stringify(src)};
 			let seen = null;
 			process.on("unhandledRejection", (reason) => {
 				seen = reason instanceof TypeError ? "TypeError" : reason && reason.error;
@@ -40,7 +40,7 @@ describe("endRun and checkRecover", () => {
 					});
 				});
 			});
-			s.set(1);
+			c.set(s, 1);
 			release();
 			setTimeout(() => console.log(JSON.stringify({ seen })), 20);
 		`;
@@ -139,7 +139,7 @@ describe("endRun and checkRecover", () => {
 						}
 					});
 				});
-				s.set(1);
+				c.set(s, 1);
 			} catch (err) {
 				log.push("threw:" + err.error);
 			}

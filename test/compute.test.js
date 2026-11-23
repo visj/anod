@@ -26,7 +26,7 @@ describe("compute", () => {
                 return c.val(s1);
             });
 
-            s1.set(2);
+            c.set(s1, 2);
             expect(c1.get()).toBe(2);
             expect(count).toBe(2);
         });
@@ -59,27 +59,27 @@ describe("compute", () => {
         count = 0;
 
         test("updates on active dependencies", () => {
-            s2.set(5);
+            c.set(s2, 5);
             expect(c1.get()).toBe(5);
             expect(count).toBe(1);
             count = 0;
         });
 
         test("does not update on inactive dependencies", () => {
-            s3.set(5);
+            c.set(s3, 5);
             expect(count).toBe(0);
             expect(c1.get()).toBe(5);
         });
 
         test("deactivates obsolete dependencies", () => {
-            s1.set(false);
+            c.set(s1, false);
             count = 0;
-            s2.set(6);
+            c.set(s2, 6);
             expect(count).toBe(0);
         });
 
         test("activates new dependencies", () => {
-            s3.set(7);
+            c.set(s3, 7);
             expect(c1.get()).toBe(7);
             expect(count).toBe(1);
         });
@@ -96,7 +96,7 @@ describe("compute", () => {
 
         c1.get();
         count = 0;
-        s1.set(2);
+        c.set(s1, 2);
 
         c1.get();
         expect(count).toBe(0);
@@ -128,7 +128,7 @@ describe("compute", () => {
         });
 
         test("occurs when computation updates", () => {
-            s1.set(2);
+            c.set(s1, 2);
             expect(c2.get()).toBe(2);
             expect(countOne).toBe(2);
             expect(countTwo).toBe(2);
@@ -145,7 +145,7 @@ describe("compute", () => {
             const c3 = c.compute(c => { c.val(c1); c.val(c2); order += "c3"; });
 
             order = "";
-            s1.set(1);
+            c.set(s1, 1);
             c3.get();
             expect(order).toBe("c1c2c3"); // "Should execute strictly left-to-right topological order"
         });
@@ -165,7 +165,7 @@ describe("compute", () => {
             });
 
             count = 0;
-            s1.set(1);
+            c.set(s1, 1);
             c6.get();
             expect(count).toBe(1); // "Converging nodes should only trigger the sink once"
         });

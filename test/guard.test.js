@@ -6,9 +6,10 @@ describe("signal equality", () => {
         const s = signal(5);
         let runs = 0;
         c.effect(s, () => { runs++; });
-        expect(s.set(5)).toBe(false);
+        /** Changed 2026-11-23 (snapshot): c.set() returns nothing; the runs show the change. */
+        c.set(s, 5);
         expect(runs).toBe(1);
-        expect(s.set(6)).toBe(true);
+        c.set(s, 6);
         expect(runs).toBe(2);
     });
 
@@ -16,7 +17,7 @@ describe("signal equality", () => {
         const s = signal({ id: 1 }, (prev, next) => prev.id === next.id);
         let runs = 0;
         c.effect(s, () => { runs++; });
-        s.set({ id: 1 });
+        c.set(s, { id: 1 });
         expect(runs).toBe(2);
         const r = resource({ id: 1 }, (prev, next) => prev.id === next.id);
         let reads = 0;
@@ -30,8 +31,8 @@ describe("signal equality", () => {
         const name = c.compute(user, (u) => u.name);
         const seen = [];
         c.effect(name, (n) => { seen.push(n); });
-        user.set({ id: 2, name: "a" });
-        user.set({ id: 2, name: "b" });
+        c.set(user, { id: 2, name: "a" });
+        c.set(user, { id: 2, name: "b" });
         expect(seen).toEqual(["a", "b"]);
     });
 });

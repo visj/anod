@@ -39,7 +39,7 @@ describe("shield", () => {
       expect(saved).toEqual([1, 2, 3]);
 
       saved = [];
-      s1.set([4, 5]);
+      c.set(s1, [4, 5]);
       await settle();
       expect(runs).toBe(2);
       expect(saved).toEqual([4, 5]);
@@ -60,7 +60,7 @@ describe("shield", () => {
       await settle();
       expect(steps).toEqual(["start:1"]);
 
-      s1.set(2);
+      c.set(s1, 2);
       await settle();
       expect(steps).toEqual(["start:1"]);
 
@@ -89,7 +89,7 @@ describe("shield", () => {
       await settle();
       expect(runs).toBe(1);
 
-      s1.set(2);
+      c.set(s1, 2);
       await settle();
       expect(runs).toBe(1);
 
@@ -117,7 +117,7 @@ describe("shield", () => {
       });
       await settle();
 
-      s1.set(2);
+      c.set(s1, 2);
       await settle();
       resolve(void 0);
       await settle();
@@ -141,11 +141,11 @@ describe("shield", () => {
           await cx.suspend(d.promise);
         }
       });
-      s.set(1);
+      c.set(s, 1);
       d.resolve();
       await settle();
       expect(runs).toBe(2);
-      s.set(2);
+      c.set(s, 2);
       await settle();
       expect(runs).toBe(3);
     });
@@ -169,7 +169,7 @@ describe("shield", () => {
         cx.shield();
         runs++;
       });
-      s.set(1);
+      c.set(s, 1);
       expect(runs).toBe(2);
     });
 
@@ -183,7 +183,7 @@ describe("shield", () => {
         cx.shield();
         cx.suspend((resolve) => { done = resolve; });
       });
-      s.set(1);
+      c.set(s, 1);
       expect(runs).toBe(1);
       done();
       await settle();
@@ -209,7 +209,7 @@ describe("shield", () => {
           });
         });
       });
-      route.set("b");
+      c.set(route, "b");
       expect(log).toEqual(["page:a"]);
       saves[0].resolve();
       await settle();
@@ -229,8 +229,8 @@ describe("shield", () => {
           seen.push(cx.val(s));
         });
       });
-      s.set(1);
-      s.set(2);
+      c.set(s, 1);
+      c.set(s, 2);
       expect(seen).toEqual([0, 1, 2]);
       d.resolve();
       await settle();
@@ -253,8 +253,8 @@ describe("shield", () => {
           log.push("free:" + cx.val(b));
         });
       });
-      a.set(1);
-      b.set(1);
+      c.set(a, 1);
+      c.set(b, 1);
       expect(log).toEqual(["held:0", "free:0", "free:1"]);
       d.resolve();
       await settle();
@@ -387,7 +387,7 @@ describe("shield", () => {
         });
       });
       r1.dispose();
-      s.set(1);
+      c.set(s, 1);
       expect(seen).toEqual([0]);
       expect(cleaned).toBe(false);
       d.resolve();
@@ -413,7 +413,7 @@ describe("shield", () => {
           await sc.suspend(b.promise);
         });
       });
-      s.set(1);
+      c.set(s, 1);
       r1.dispose();
       a.resolve();
       await settle();
@@ -514,7 +514,7 @@ describe("shield", () => {
       a.resolve();
       await settle();
       expect(runs).toBe(1);
-      s.set(1);
+      c.set(s, 1);
       b.resolve();
       await settle();
       expect(runs).toBe(1);
@@ -537,7 +537,7 @@ describe("shield", () => {
           }
         });
       });
-      s.set(1);
+      c.set(s, 1);
       /** One for the re-run's teardown of run 1, one for the disposal. */
       expect(cleaned).toBe(2);
     });
@@ -654,7 +654,7 @@ describe("shield", () => {
       root((r) => r.effect((cx) => { seen.push(cx.val(s)); }));
       r1.dispose();
       r1.dispose(true);
-      s.set(1);
+      c.set(s, 1);
       expect(seen).toEqual([0, 1]);
     });
   });
@@ -679,7 +679,7 @@ describe("shield", () => {
       /** Change s1 while task is loading. Task gets FLAG_PENDING.
        *  The old promise resolves — should be discarded (stale).
        *  After discarding, FLAG_STALE is set so the next pull re-runs. */
-      s1.set(2);
+      c.set(s1, 2);
       resolve(void 0);
       await settle();
 
@@ -723,7 +723,7 @@ describe("shield", () => {
       expect(runs).toBe(1);
 
       /** Change dep while loading. Effect ensures task re-runs. */
-      s1.set(2);
+      c.set(s1, 2);
       resolve(void 0);
       await settle();
       resolve(void 0);

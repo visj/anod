@@ -1,5 +1,5 @@
 import { describe, test, expect, describeSrc } from "#test-runner";
-import { signal, root, ERROR } from "#anod";
+import { signal, root, ERROR, c } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = async (n = 10) => {
@@ -109,7 +109,7 @@ describe("a callback suspend on a promise is dropped with the run", () => {
 				});
 			});
 		});
-		s.set(1);
+		c.set(s, 1);
 		first.resolve("first");
 		await settle();
 		expect(seen).toEqual(["1:second"]);
@@ -127,7 +127,7 @@ describe("a callback suspend on a promise is dropped with the run", () => {
 				});
 			});
 		});
-		s.set(1);
+		c.set(s, 1);
 		first.resolve("first");
 		await settle();
 		expect(seen).toEqual(["1:second,5"]);
@@ -182,7 +182,7 @@ describe("two array awaits in flight", () => {
 			});
 		});
 		await settle(5);
-		sb.set(2);
+		c.set(sb, 2);
 		await settle(5);
 		slow.resolve("c");
 		await settle();
@@ -210,7 +210,7 @@ describe("a guarded await's continuation", () => {
 				const p = c.suspend(Promise.resolve(2));
 				if (run === 0) {
 					Promise.resolve().then(() => {
-						s.set(1);
+						c.set(s, 1);
 					});
 				}
 				await p;
@@ -231,7 +231,7 @@ describe("a guarded await's continuation", () => {
 					const p = c.suspend(Promise.resolve(k));
 					if (run === 0 && k === 2) {
 						Promise.resolve().then(() => {
-							s.set(1);
+							c.set(s, 1);
 						});
 					}
 					await p;
@@ -291,7 +291,7 @@ describe("array awaits of promises and plain values", () => {
 				});
 			});
 		});
-		s.set(1);
+		c.set(s, 1);
 		first.resolve("a");
 		await settle();
 		expect(seen).toEqual(["1:b"]);

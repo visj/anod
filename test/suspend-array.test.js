@@ -45,7 +45,7 @@ describe("suspend([tasks]) consistency", () => {
     expect(observed).toBeNull();
 
     /** Now trigger causes taskA to re-run (goes back to loading). */
-    trigger.set(1);
+    c.set(trigger, 1);
     await settle();
     expect(observed).toBeNull();
 
@@ -101,7 +101,7 @@ describe("suspend([tasks]) consistency", () => {
     expect(observed).toBeNull();
 
     /** Invalidate taskA — goes back to loading. */
-    s.set(1);
+    c.set(s, 1);
     await settle();
     expect(observed).toBeNull();
 
@@ -183,7 +183,7 @@ describe("suspend([tasks]) keeps its own copy of the array", () => {
     });
     arr.push(a, b);
     a.get();
-    s.set(2);
+    c.set(s, 2);
     let got;
     c.spawn(async (cx) => {
       got = await cx.suspend(arr);
@@ -232,7 +232,7 @@ describe("suspend([tasks]) cycles", () => {
       });
     }, 0);
     t2 = c.task(async (c) => c.suspend(t1), 0);
-    phase.set(1);
+    c.set(phase, 1);
     t1.get();
     await settle();
     expect(rejected).not.toBe(null);

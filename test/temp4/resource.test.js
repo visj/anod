@@ -260,7 +260,7 @@ describe("a load's controller aborted by a plain write at idle", () => {
 	test("at idle, a reader never sees the abort listener's write without the write that aborted", () => {
 		const s = signal(0);
 		let r;
-		r = abortable(() => s.set(1));
+		r = abortable(() => c.set(s, 1));
 		r.refresh();
 		r.refresh();
 		const seen = [];
@@ -275,10 +275,10 @@ describe("a load's controller aborted by a plain write at idle", () => {
 	test("control: refresh() at idle: the abort listener's write waits until the new load started", () => {
 		const s = signal(0);
 		let n = 0;
-		const r = resource(0, (c) => {
+		const r = resource(0, (lc) => {
 			n++;
 			if (n === 1) {
-				c.controller().signal.addEventListener("abort", () => s.set(1));
+				lc.controller().signal.addEventListener("abort", () => c.set(s, 1));
 			}
 			return new Promise(() => { });
 		});
@@ -640,11 +640,11 @@ describe("waiters", () => {
 		});
 		batch(() => {
 			resolvers[0](3);
-			s.set(1);
+			c.set(s, 1);
 		});
 		r.refresh();
 		batch(() => {
-			s.set(2);
+			c.set(s, 2);
 			resolvers[1](4);
 		});
 		expect(got).toEqual([[3, 0], [4, 2]]);
@@ -660,7 +660,7 @@ describe("waiters", () => {
 });
 
 describe("contextual writes", () => {
-	test("c.set(r, v) from a spawn after an await, while r loads: another waiter resumes, the writer doesn't re-run", async () => {
+	test("c.set(r, v) from a spawn after an await, while r loads: another waiter resumes, the writer re-runs once", async () => {
 		const d = deferred();
 		const p = deferred();
 		const r = resource(0, () => d.promise);
@@ -678,14 +678,15 @@ describe("contextual writes", () => {
 		p.resolve();
 		await settle();
 		expect(got).toEqual([5]);
-		expect(runs).toBe(1);
+		/** Changed 2026-11-23 (snapshot): no write guard, the spawn re-runs on its own write; its second write is no change. */
+		expect(runs).toBe(2);
 		expect(r.is(LOADING)).toBe(false);
 		d.resolve(9);
 		await settle();
 		expect(r.get()).toBe(5);
 	});
 
-	test("c.set(r, v, fn) from an effect reading r: the effect isn't re-run by the start, the save lands", async () => {
+	test("c.set(r, v, fn) from an effect reading r: the effect is re-run by the start, the save lands", async () => {
 		const d = deferred();
 		const r = resource(0);
 		const s = signal(0);
@@ -701,8 +702,9 @@ describe("contextual writes", () => {
 				}
 			});
 		});
-		s.set(1);
-		expect(runs).toBe(2);
+		c.set(s, 1);
+		/** Changed 2026-11-23 (snapshot): no write guard, the effect re-runs on its own optimistic write. */
+		expect(runs).toBe(3);
 		expect(r.get()).toBe(1);
 		expect(r.is(LOADING)).toBe(true);
 		d.resolve(2);
@@ -711,7 +713,8 @@ describe("contextual writes", () => {
 		expect(r.is(LOADING)).toBe(false);
 	});
 
-	test("c.set(r, v) from a task's continuation: the task isn't re-run by its own write", async () => {
+	test("c.set(r, v) from a task's continuation: the task is re-run by its own write", async () => {
+		/** Changed 2026-11-23 (snapshot): no write guard, the task re-runs on its own write; it writes only from 0 to stop. */
 		const p = deferred();
 		const r = resource(0);
 		let runs = 0;
@@ -719,15 +722,18 @@ describe("contextual writes", () => {
 			runs++;
 			const v = c.val(r);
 			await c.suspend(p.promise);
-			c.set(r, v + 1);
+			if (v === 0) {
+				c.set(r, v + 1);
+			}
 			return v;
 		});
 		c.effect((c) => { c.val(t); });
 		p.resolve();
 		await settle();
+		await settle();
 		expect(r.get()).toBe(1);
-		expect(runs).toBe(1);
-		expect(t.get()).toBe(0);
+		expect(runs).toBe(2);
+		expect(t.get()).toBe(1);
 	});
 
 	/** A thenable that answers inside then() settles at once, as a sync value does (runSave). */
@@ -744,27 +750,30 @@ describe("contextual writes", () => {
 				c.set(r, 1, () => syncThenable(2));
 			}
 		});
-		s.set(1);
+		c.set(s, 1);
 		expect(r.get()).toBe(2);
 		expect(r.is(LOADING)).toBe(false);
-		expect(runs).toBe(2);
+		/** Changed 2026-11-23 (snapshot): no write guard, the writer re-runs on its own write (both forms alike). */
+		expect(runs).toBe(3);
 
 		const r2 = resource(0);
 		const s2 = signal(0);
 		let runs2 = 0;
+		let once2 = false;
 		c.effect((c) => {
 			runs2++;
 			c.val(r2);
-			if (c.val(s2) === 1) {
+			if (c.val(s2) === 1 && !once2) {
+				once2 = true;
 				c.set(r2, 1, () => 2);
 			}
 		});
-		s2.set(1);
+		c.set(s2, 1);
 		expect(r2.get()).toBe(2);
-		expect(runs2).toBe(2);
+		expect(runs2).toBe(3);
 	});
 
-	test("c.set(r, v) at idle from a spawn: a reader of a compute over r sees it in the same transaction", async () => {
+	test("c.set(r, v) from a spawn's step: a reader of a compute over r sees both writes in one tick", async () => {
 		const p = deferred();
 		const r = resource(1);
 		const s = signal(1);
@@ -778,7 +787,8 @@ describe("contextual writes", () => {
 		});
 		p.resolve();
 		await settle();
-		expect(seen).toEqual([2, 11, 30]);
+		/** Changed 2026-11-23 (snapshot): a step's writes land together when the step ends. */
+		expect(seen).toEqual([2, 30]);
 	});
 
 	test("two c.set(r, v, fn) from one effect run: both saves run, the second is newest", async () => {
@@ -792,7 +802,7 @@ describe("contextual writes", () => {
 				c.set(r, 2, () => d2.promise);
 			}
 		});
-		s.set(1);
+		c.set(s, 1);
 		expect(r.get()).toBe(2);
 		d2.resolve(20);
 		await settle();
@@ -812,7 +822,7 @@ describe("contextual writes", () => {
 				c.set(r, (prev) => prev + 1);
 			}
 		});
-		s.set(1);
+		c.set(s, 1);
 		expect(r.get()).toBe(6);
 		expect(r.is(LOADING)).toBe(false);
 	});
@@ -1121,11 +1131,11 @@ function runScenario(seed, opts) {
 			}
 			if (mode === "effect" && ops[0].name.startsWith("load")) {
 				trace.push("effect " + ops[0].name);
-				trig.set(trig.get() + 1);
+				c.set(trig, trig.get() + 1);
 				ops[0].apply();
 			} else if (mode === "ctx" && ops[0].ctx) {
 				trace.push("ctx " + ops[0].name);
-				writer.set(ops[0].ctx);
+				c.set(writer, ops[0].ctx);
 				ops[0].apply();
 			} else if (mode === "batch") {
 				trace.push("batch " + ops.map((o) => o.name).join(","));

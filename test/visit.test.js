@@ -64,7 +64,7 @@ describeSrc("FLAG_VISIT", () => {
     gate.resolve(5);
     await tick();
     gate = later();
-    s.set(2);
+    c.set(s, 2);
     root((cx) => {
       nodes.push(cx.spawn(async (cx) => { await cx.suspend(t); }));
     });
@@ -119,7 +119,7 @@ describeSrc("FLAG_VISIT", () => {
         }
       }));
     });
-    k.set(1);
+    c.set(k, 1);
     expect(t.get()).toBe(3);
     expect(marked(nodes)).toEqual([]);
   });
@@ -145,7 +145,7 @@ describeSrc("FLAG_VISIT", () => {
     expect(t.get()).toBe("2a1b");
     expect(marked(nodes)).toEqual([]);
     /** The deferred deps were subscribed, and still notify. */
-    d1.set("z");
+    c.set(d1, "z");
     expect(marked(nodes)).toEqual([]);
   });
 
@@ -157,7 +157,7 @@ describeSrc("FLAG_VISIT", () => {
     root((cx) => { nodes.push(cx.effect(t, () => { })); });
     expect(t.get()).toBe(4);
     expect(marked(nodes)).toEqual([]);
-    d.set(3);
+    c.set(d, 3);
     expect(t.get()).toBe(5);
     expect(marked(nodes)).toEqual([]);
   });

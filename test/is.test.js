@@ -95,10 +95,10 @@ describe("is()", () => {
             return cx.val(s);
         });
         expect(n.is(ERROR)).toBe(false);
-        s.set(2);
+        c.set(s, 2);
         n.get();
         expect(n.is(ERROR)).toBe(true);
-        s.set(1);
+        c.set(s, 1);
         n.get();
         expect(n.is(ERROR)).toBe(false);
     });
@@ -142,7 +142,7 @@ describe("is()", () => {
         const s = signal(1);
         const n = c.compute((cx) => cx.val(s));
         n.get();
-        s.set(2);
+        c.set(s, 2);
         /** n is stale now, but FLAG_STALE is internal. */
         expect(n.is(FLAG_STALE)).toBe(false);
         /** REFUSE and PANIC are Defect types (1 and 2), not flags. */

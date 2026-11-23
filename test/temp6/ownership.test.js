@@ -58,7 +58,7 @@ describe("child effects own cleanups", () => {
                 });
             });
         });
-        t.set(1);
+        c.set(t, 1);
         expect(log).toEqual(["effect", "action", "owner"]);
     });
 
@@ -79,7 +79,7 @@ describe("child effects own cleanups", () => {
                 log.push("run" + v);
             });
         });
-        t.set(1);
+        c.set(t, 1);
         expect(log).toEqual(["run0", "handled boom0", "run1"]);
     });
 
@@ -104,11 +104,11 @@ describe("child effects own cleanups", () => {
                 c.cleanup(() => log.push("second" + v));
             });
         });
-        t.set(1);
+        c.set(t, 1);
         expect(log).toEqual(["run0", "second0", "first0"]);
         expect(errs).toEqual(["x"]);
         expect(a.is(DISPOSED)).toBe(true);
-        t.set(2);
+        c.set(t, 2);
         expect(log.length).toBe(3);
     });
 
@@ -162,7 +162,7 @@ describe("child effects own cleanups", () => {
                 });
             });
         });
-        t.set(1);
+        c.set(t, 1);
         expect(log).toEqual(["c0"]);
         a.dispose();
         expect(log).toEqual(["c0", "c1", "inner1", "inner0"]);
@@ -179,7 +179,7 @@ describe("child effects own cleanups", () => {
                 c.cleanup(() => log.push(c.is(DISPOSED)));
             });
         });
-        t.set(1);
+        c.set(t, 1);
         a.dispose();
         expect(log).toEqual([false, true]);
     });
@@ -203,10 +203,10 @@ describe("child effects own cleanups", () => {
                 });
             });
         });
-        t.set(1);
+        c.set(t, 1);
         expect(log).toEqual(["run0", "clean0", "run1", "clean1"]);
         expect(a.is(DISPOSED)).toBe(true);
-        t.set(2);
+        c.set(t, 2);
         expect(log.length).toBe(4);
     });
 
@@ -226,7 +226,7 @@ describe("child effects own cleanups", () => {
                 });
             });
         });
-        t.set(1);
+        c.set(t, 1);
         expect(log).toEqual(["run0", "run1", "run1"]);
     });
 
@@ -267,8 +267,8 @@ describe("child effects own cleanups", () => {
                 c.cleanup(() => log.push("post" + v));
             });
         });
-        s.set(1);
-        s.set(2);
+        c.set(s, 1);
+        c.set(s, 2);
         expect(log).toEqual(["post0", "pre", "pre"]);
         expect(errs).toEqual(["kx"]);
         expect(a.is(DISPOSED)).toBe(true);
@@ -305,8 +305,8 @@ describe("child effects own cleanups", () => {
                 c.cleanup(() => log.push("clean" + v));
             });
         });
-        s.set(1);
-        s.set(2);
+        c.set(s, 1);
+        c.set(s, 2);
         expect(log).toEqual(["run0", "clean0", "run1", "clean1"]);
     });
 
@@ -330,7 +330,7 @@ describe("child effects own cleanups", () => {
             });
         });
         r.dispose();
-        s.set(1);
+        c.set(s, 1);
         log.push("|");
         d.resolve();
         await settle();
@@ -353,13 +353,13 @@ describe("child effects own cleanups", () => {
                     c.cleanup(() => log.push("actc"));
                 });
             });
-            s.set(1);
+            c.set(s, 1);
         } catch (e) {
             err = e;
         }
         expect(isFatal(err)).toBe(true);
         expect(log).toEqual(["actc"]);
-        s.set(2);
+        c.set(s, 2);
         expect(log).toEqual(["actc"]);
     });
 
@@ -373,11 +373,11 @@ describe("child effects own cleanups", () => {
                 throw "ax";
             }
         });
-        const err = catchOf(() => s.set(1));
+        const err = catchOf(() => c.set(s, 1));
         expect(said(err)).toBe("ax");
         expect(log).toEqual(["c0", "c1"]);
         expect(a.is(DISPOSED)).toBe(true);
-        s.set(2);
+        c.set(s, 2);
         expect(log).toEqual(["c0", "c1"]);
     });
 });
@@ -404,7 +404,7 @@ describe("scheduling: a dispose made while busy waits", () => {
                 }
             });
         });
-        t.set(1);
+        c.set(t, 1);
         expect(during).toEqual([false, false, false, false, 1]);
         expect([k.is(DISPOSED), e2.is(DISPOSED), a.is(DISPOSED), r2.is(DISPOSED)]).toEqual([true, true, true, true]);
     });
@@ -460,7 +460,7 @@ describe("scheduling: a dispose made while busy waits", () => {
             k.dispose();
         });
         expect(n).toBe(1);
-        s.set(1);
+        c.set(s, 1);
         expect(n).toBe(1);
     });
 
@@ -484,32 +484,33 @@ describe("scheduling: a dispose made while busy waits", () => {
                 log.push("cont" + v);
             });
         });
-        s.set(1);
+        c.set(s, 1);
         await settle();
         expect(log).toEqual(["start0", "abort0", "start1", "abort1"]);
         expect(sp.is(DISPOSED)).toBe(true);
     });
 
-    /** README, Root example: a root fn at idle is not a run; a write there
-     *  flushes at once, and so does a dispose. */
-    test("dispose() of a child in a root fn at idle applies at once", () => {
+    test("dispose() of a child in a root fn lands when the fn returns", () => {
+        /** Changed 2026-11-23 (snapshot): a root fn is a run: its disposals land when it returns. */
         let seen;
         root((c) => {
             const e = c.effect(() => {});
             e.dispose();
             seen = e.is(DISPOSED);
         });
-        expect(seen).toBe(true);
+        expect(seen).toBe(false);
     });
 
     /** docs/1.0-api.md section 2: creating a child on a disposed node
      *  throws; README, What the caller gets: a root() fn that throws
      *  reaches the caller as a PANIC holding the value thrown. */
-    test("a root fn that disposes its own root, then creates a child: root() throws a PANIC, its cleanup ran once", () => {
+    test("a root fn that disposes its own root, then creates a child: the teardown lands when the fn returns, its cleanup runs once", () => {
+        /** Changed 2026-11-23 (snapshot): a root fn is a run: the root is torn down when it returns, so it is live, and can create, until then. */
         const log = [];
         let err = null;
+        let r;
         try {
-            root((c) => {
+            r = root((c) => {
                 c.cleanup(() => log.push("rc"));
                 c.dispose();
                 log.push(c.is(DISPOSED));
@@ -518,9 +519,9 @@ describe("scheduling: a dispose made while busy waits", () => {
         } catch (e) {
             err = e;
         }
-        expect(log).toEqual(["rc", true]);
-        expect(err.type).toBe(PANIC);
-        expect(said(err)).toBe(ILLEGAL);
+        expect(log).toEqual([false, "child", "rc"]);
+        expect(err).toBe(null);
+        expect(r.is(DISPOSED)).toBe(true);
     });
 
     test("an effect that disposes itself from its own handler in its first run, inside a root fn: disposed after that run", () => {
@@ -537,7 +538,8 @@ describe("scheduling: a dispose made while busy waits", () => {
             });
             log.push("after " + e1.is(DISPOSED));
         });
-        expect(log).toEqual(["own", "clean", "after true"]);
+        /** Changed 2026-11-23 (snapshot): a root fn is a run: the disposal lands when it returns. */
+        expect(log).toEqual(["own", "after false", "clean"]);
     });
 });
 
@@ -590,7 +592,7 @@ describe("disposals asked in odd places", () => {
                 }));
             });
         });
-        expect(catchOf(() => s.set(1))).toBe(null);
+        expect(catchOf(() => c.set(s, 1))).toBe(null);
         expect(log).toEqual(["run0", "clean0", "h:ch", "run1", "clean1"]);
         expect(o.is(DISPOSED)).toBe(true);
     });
@@ -614,7 +616,7 @@ describe("disposals asked in odd places", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["run0", "aclean0", "oclean0", "run1", "aclean1", "oclean1"]);
         expect(o.is(DISPOSED)).toBe(true);
     });
@@ -660,8 +662,8 @@ describe("disposals asked in odd places", () => {
                 }
             });
         });
-        s.set(1);
-        s.set(2);
+        c.set(s, 1);
+        c.set(s, 2);
         expect(log.filter((x) => x === "a1").length).toBe(1);
         expect(log.filter((x) => x === "b1").length).toBe(1);
         expect(log.filter((x) => x === "ac1").length).toBe(1);
@@ -690,8 +692,8 @@ describe("disposals asked in odd places", () => {
                 });
             });
         });
-        s.set(1);
-        s.set(2);
+        c.set(s, 1);
+        c.set(s, 2);
         expect(log).toEqual(["o", "ch0", "chc0", "ch1", "chc1", "oc"]);
     });
 
@@ -713,7 +715,7 @@ describe("disposals asked in odd places", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["o", "oc"]);
         expect(o.is(DISPOSED)).toBe(true);
     });
@@ -739,11 +741,11 @@ describe("disposals asked in odd places", () => {
                 }));
             }
         });
-        s.set(1);
+        c.set(s, 1);
         expect(runs).toBe(2000);
         expect(cleans).toBe(2000);
         expect(list.every((n) => n.is(DISPOSED))).toBe(true);
-        s.set(2);
+        c.set(s, 2);
         expect(runs).toBe(2000);
     });
 
@@ -800,7 +802,7 @@ describe("disposals asked in odd places", () => {
             log.push("late-child");
             c.cleanup(() => log.push("late-child-clean"));
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["run0", "late-child", "late-child-clean", "late-clean", "run1"]);
     });
 
@@ -840,7 +842,7 @@ describe("disposals asked in odd places", () => {
             });
             c.effect((c) => c.val(kk));
         });
-        t.set(1);
+        c.set(t, 1);
         expect(out.slice().sort()).toEqual(["a.val:throws", "e.pending0:ok", "e.rejected:throws", "e.val:throws", "k.val:throws"]);
     });
 });
@@ -902,7 +904,7 @@ describe("is(DISPOSED) and reads at each stage", () => {
                 await c.suspend(new Promise(() => {}));
             });
         });
-        s.set(1);
+        c.set(s, 1);
         r.dispose();
         expect(log).toEqual(["0:false", "1:true"]);
     });
@@ -941,7 +943,7 @@ describe("is(DISPOSED) and reads at each stage", () => {
             });
         });
         k.dispose();
-        t.set(1);
+        c.set(t, 1);
         expect(out).toEqual([ILLEGAL, ILLEGAL, ILLEGAL, ILLEGAL]);
     });
 
@@ -1055,8 +1057,8 @@ describe("creating nodes in teardowns and handlers", () => {
                 }
             });
         });
-        s.set(1);
-        s.set(2);
+        c.set(s, 1);
+        c.set(s, 2);
         expect(log).toEqual(["run0", "run1", "hchild1", "hclean1", "run2"]);
     });
 
@@ -1074,7 +1076,7 @@ describe("creating nodes in teardowns and handlers", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["fchild0", "fclean0", "fchild1"]);
     });
 
@@ -1114,9 +1116,9 @@ describe("creating nodes in teardowns and handlers", () => {
                 }
             });
         });
-        s.set(1);
+        c.set(s, 1);
         outer.dispose();
-        s.set(2);
+        c.set(s, 2);
         expect(log).toEqual(["g0", "g1", "g2"]);
         expect(inner.is(DISPOSED)).toBe(false);
         inner.dispose();
@@ -1138,8 +1140,8 @@ describe("creating nodes in teardowns and handlers", () => {
                 }
             });
         });
-        s.set(1);
-        s.set(2);
+        c.set(s, 1);
+        c.set(s, 2);
         expect(log).toEqual(["made1", "made-clean", "made2"]);
         r.dispose();
         expect(log).toEqual(["made1", "made-clean", "made2", "made-clean"]);
@@ -1164,7 +1166,7 @@ describe("creating nodes in teardowns and handlers", () => {
                 log.push("b" + c.val(s));
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["b0", "child", "child-clean", "b1"]);
     });
 });
@@ -1184,7 +1186,7 @@ describe("registrations a teardown makes", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["run0", "run1", "fin-from-clean0"]);
     });
 
@@ -1198,7 +1200,7 @@ describe("registrations a teardown makes", () => {
                 log.push("run" + v);
             });
         });
-        s.set(1);
+        c.set(s, 1);
         r.dispose();
         expect(log).toEqual(["run0", "clean0", "run1", "clean1"]);
     });
@@ -1228,7 +1230,7 @@ describe("teardown errors leave anod as one Defect", () => {
                 });
             });
         });
-        const err = catchOf(() => s.set(1));
+        const err = catchOf(() => c.set(s, 1));
         expect(log).toEqual(["run0", "own:child", "run1"]);
         expect(err.error).toBe("own");
         expect(err.inner).toBe(null);
@@ -1302,7 +1304,7 @@ describe("teardown errors leave anod as one Defect", () => {
         root((c) => {
             c.effect((c) => log.push(c.val(s)));
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual([0, 1]);
     });
 });
@@ -1334,7 +1336,7 @@ describe("c.fatal() and the trees it ends", () => {
                 }
             });
         });
-        err = catchOf(() => s.set(1));
+        err = catchOf(() => c.set(s, 1));
         expect(err.type).toBe(FATAL);
         expect(errorsOf(err)).toEqual(["F", "ec", "rc"]);
         expect(err.inner.map((e) => e.type)).toEqual([PANIC, PANIC]);
@@ -1360,7 +1362,7 @@ describe("c.fatal() and the trees it ends", () => {
                 }
             });
         });
-        const err = catchOf(() => s.set(1));
+        const err = catchOf(() => c.set(s, 1));
         expect(err.type).toBe(FATAL);
         expect(errorsOf(err)).toEqual(["F1", "F2"]);
         expect(err.inner[0].type).toBe(FATAL);
@@ -1389,11 +1391,11 @@ describe("c.fatal() and the trees it ends", () => {
                 }
             });
         });
-        const err = catchOf(() => s.set(1));
+        const err = catchOf(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(inner.is(DISPOSED)).toBe(true);
         expect(outer.is(DISPOSED)).toBe(false);
-        s.set(2);
+        c.set(s, 2);
         expect(log).toEqual(["outer0", "outer1", "outer2"]);
     });
 
@@ -1413,7 +1415,7 @@ describe("c.fatal() and the trees it ends", () => {
         const e2 = c.effect((c) => {
             log.push("e2:" + c.val(s));
         });
-        const err = catchOf(() => s.set(1));
+        const err = catchOf(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(e1.is(DISPOSED)).toBe(true);
         expect(e2.is(DISPOSED)).toBe(false);
@@ -1438,7 +1440,7 @@ describe("c.fatal() and the trees it ends", () => {
                 }
             });
         });
-        const err = catchOf(() => s.set(1));
+        const err = catchOf(() => c.set(s, 1));
         expect(err.type).toBe(FATAL);
         expect(err.error).toBe("esc:boom");
         expect(log).toEqual(["own"]);
@@ -1460,7 +1462,7 @@ describe("c.fatal() and the trees it ends", () => {
                 });
             });
         });
-        const err = catchOf(() => s.set(1));
+        const err = catchOf(() => c.set(s, 1));
         expect(err.type).toBe(FATAL);
         expect(log).toEqual(["fin0", "fin1", "rc"]);
         expect(r.is(DISPOSED)).toBe(true);
@@ -1483,7 +1485,7 @@ describe("c.fatal() and the trees it ends", () => {
         expect(err.type).toBe(FATAL);
         expect(err.error).toBe("late");
         expect(err.inner).toBe(null);
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["e0", "ec", "rc"]);
         expect(r.is(DISPOSED)).toBe(true);
     });
@@ -1503,13 +1505,13 @@ describe("c.fatal() and the trees it ends", () => {
                 } catch (x) {
                     log.push("caught");
                 }
-                s.set(1);
+                c.set(s, 1);
             })
         );
         expect(err.type).toBe(FATAL);
         expect(log).toEqual(["e0", "caught"]);
         expect(r.is(DISPOSED)).toBe(true);
-        s.set(2);
+        c.set(s, 2);
         expect(log).toEqual(["e0", "caught"]);
     });
 
@@ -1544,7 +1546,7 @@ describe("c.fatal() and the trees it ends", () => {
                 });
             });
         });
-        const err = catchOf(() => s.set(1));
+        const err = catchOf(() => c.set(s, 1));
         expect(err.type).toBe(FATAL);
         expect(err.error).toBe("CF");
         expect(log).toEqual(["run0", "clean0", "rc"]);
@@ -1622,8 +1624,8 @@ describe("shields, nested and forced", () => {
                 });
             });
         });
-        s.set(1);
-        t.set(1);
+        c.set(s, 1);
+        c.set(t, 1);
         expect(log).toEqual(["owner0", "child0", "child1", "owner1", "child1"]);
     });
 
@@ -1683,7 +1685,7 @@ describe("shields, nested and forced", () => {
                 }
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["asked false", "child-clean", "mid-clean"]);
         expect(mid.is(DISPOSED)).toBe(true);
         await settle();
@@ -1774,13 +1776,13 @@ describe("held teardowns batch their cleanups' writes", () => {
         r = root((c) => {
             c.cleanup(() => log.push("root-last"));
             c.cleanup(() => {
-                w.set(1);
+                c.set(w, 1);
                 log.push("root-write");
             });
             c.spawn(async (c) => {
                 c.shield();
                 c.cleanup(() => {
-                    w.set(2);
+                    c.set(w, 2);
                     log.push("sp-write");
                 });
                 await c.suspend(tick());
@@ -1809,12 +1811,12 @@ describe("held teardowns batch their cleanups' writes", () => {
         r = root((c) => {
             c.cleanup(() => log.push("root-last"));
             c.cleanup(() => {
-                w.set(1);
+                c.set(w, 1);
                 log.push("root-write");
             });
             c.spawn(async (c) => {
                 c.cleanup(() => {
-                    w.set(2);
+                    c.set(w, 2);
                     log.push("sp-write");
                 });
                 await c.suspend(tick());
@@ -1842,7 +1844,7 @@ describe("async children", () => {
             });
         });
         await settle();
-        s.set(1);
+        c.set(s, 1);
         await settle();
         expect(log).toEqual(["act0", "actc0", "act1"]);
     });
@@ -1881,7 +1883,7 @@ describe("async children", () => {
                 return r;
             }, void 0, EAGER);
         });
-        s.set(1);
+        c.set(s, 1);
         expect(t.is(DISPOSED)).toBe(true);
         d.resolve(1);
         await settle();
@@ -1944,7 +1946,7 @@ describe("async children", () => {
                 await c.suspend(new Promise(() => {}));
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["child-abort0", "child-clean0", "parent-clean0"]);
     });
 });
@@ -1976,7 +1978,7 @@ describe("engine health with many nodes", () => {
             }
         });
         expect(runs).toBe(10000);
-        s.set(1);
+        c.set(s, 1);
         expect(runs).toBe(10000 + 6667);
         /** The effects' cleanups: an action has none. */
         expect(cleans).toBe(3334);
@@ -1999,7 +2001,7 @@ describe("engine health with many nodes", () => {
             });
         };
         const r = root((c) => build(c, 1));
-        s.set(1);
+        c.set(s, 1);
         expect(runs).toBe(2000);
         r.dispose();
         expect(cleans).toBe(2000);
@@ -2041,7 +2043,7 @@ describeSrc("subscriptions and owner lists after disposal", () => {
             });
         });
         for (let i = 1; i <= 1000; i++) {
-            t.set(i);
+            c.set(t, i);
         }
         expect(subs(s)).toBe(3);
         expect(s._subs === null || s._subs.length <= 4).toBe(true);
@@ -2073,7 +2075,7 @@ describeSrc("subscriptions and owner lists after disposal", () => {
                 }
             });
         });
-        u.set(1);
+        c.set(u, 1);
         expect(subs(u)).toBe(0);
     });
 
@@ -2125,12 +2127,12 @@ describe("collection after disposal", () => {
             });
         });
         for (let i = 1; i <= 5; i++) {
-            t.set(i);
+            c.set(t, i);
         }
         const old = refs.slice(0, refs.length - 3);
         await expectCollected(old);
         expect(old.every((r) => r.deref() === void 0)).toBe(true);
-        s.set(1);
+        c.set(s, 1);
     });
 
     test("a root disposed while a shielded spawn waits, released afterwards, is collected with its subtree", async () => {
@@ -2154,7 +2156,7 @@ describe("collection after disposal", () => {
         await settle();
         await expectCollected(refs);
         expect(refs.every((r) => r.deref() === void 0)).toBe(true);
-        s.set(1);
+        c.set(s, 1);
     });
 
     test("an action that failed and was disposed is collected while its signal lives", async () => {
@@ -2168,7 +2170,7 @@ describe("collection after disposal", () => {
                 }
             }));
         });
-        s.set(1);
+        c.set(s, 1);
         await expectCollected([ref]);
         expect(ref.deref()).toBe(void 0);
     });

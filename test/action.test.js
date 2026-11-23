@@ -8,7 +8,7 @@ describe("action", () => {
     const seen = [];
     const args = { tag: "a" };
     c.on(s, (v, a) => { seen.push([v, a]); }, args);
-    s.set(2);
+    c.set(s, 2);
     expect(seen).toEqual([[1, args], [2, args]]);
   });
 
@@ -25,7 +25,7 @@ describe("action", () => {
     function title(val, el) { el.title = val; }
     c.on(s, title, els[0]);
     c.on(s, title, els[1]);
-    s.set("y");
+    c.set(s, "y");
     expect(els).toEqual([{ title: "y" }, { title: "y" }]);
   });
 
@@ -34,9 +34,9 @@ describe("action", () => {
     const parity = c.compute((cx) => cx.val(s) % 2);
     let runs = 0;
     c.on(parity, () => { runs++; });
-    s.set(3);
+    c.set(s, 3);
     expect(runs).toBe(1);
-    s.set(4);
+    c.set(s, 4);
     expect(runs).toBe(2);
   });
 
@@ -45,8 +45,8 @@ describe("action", () => {
     const seen = [];
     c.on(s, (v) => { seen.push(v); });
     batch(() => {
-      s.set(10);
-      s.set(20);
+      c.set(s, 10);
+      c.set(s, 20);
     });
     expect(seen).toEqual([1, 20]);
   });
@@ -56,9 +56,9 @@ describe("action", () => {
     const other = signal("a");
     const seen = [];
     c.on(s, (v) => { seen.push(v + other.get()); });
-    other.set("b");
+    c.set(other, "b");
     expect(seen).toEqual(["1a"]);
-    s.set(2);
+    c.set(s, 2);
     expect(seen).toEqual(["1a", "2b"]);
   });
 
@@ -100,7 +100,7 @@ describe("action", () => {
     const a = c.on(s, () => { runs++; });
     a.dispose();
     expect(a.is(DISPOSED)).toBe(true);
-    s.set(2);
+    c.set(s, 2);
     expect(runs).toBe(1);
   });
 
@@ -113,8 +113,8 @@ describe("action", () => {
         a.dispose();
       }
     });
-    s.set(2);
-    s.set(3);
+    c.set(s, 2);
+    c.set(s, 3);
     expect(seen).toEqual([1, 2]);
   });
 
@@ -132,10 +132,10 @@ describe("action", () => {
     const log = [];
     c.on(out, (v) => { log.push("out" + v); });
     c.on(s, (v) => {
-      out.set(v * 10);
+      c.set(out, v * 10);
       log.push("s" + v);
     });
-    s.set(2);
+    c.set(s, 2);
     expect(log).toEqual(["out0", "s1", "out10", "s2", "out20"]);
   });
 });
@@ -146,7 +146,7 @@ describe("action order", () => {
     const log = [];
     c.on(s, (v) => { log.push("action" + v); });
     c.effect(s, (v) => { log.push("effect" + v); });
-    s.set(2);
+    c.set(s, 2);
     expect(log).toEqual(["action1", "effect1", "effect2", "action2"]);
   });
 
@@ -157,8 +157,8 @@ describe("action order", () => {
     c.on(b, (v) => { log.push("b" + v); });
     c.on(a, (v) => { log.push("a" + v); });
     batch(() => {
-      a.set(2);
-      b.set(2);
+      c.set(a, 2);
+      c.set(b, 2);
     });
     expect(log).toEqual(["b1", "a1", "a2", "b2"]);
   });
@@ -172,7 +172,7 @@ describe("action ownership", () => {
     const r = root((cx) => { a = cx.on(s, () => { runs++; }); });
     r.dispose();
     expect(a.is(DISPOSED)).toBe(true);
-    s.set(2);
+    c.set(s, 2);
     expect(runs).toBe(1);
   });
 
@@ -184,10 +184,10 @@ describe("action ownership", () => {
     c.effect(outer, (o, cx) => {
       actions.push(cx.on(inner, (v, o) => { seen.push([o, v]); }, o));
     });
-    outer.set(1);
+    c.set(outer, 1);
     expect(actions[0].is(DISPOSED)).toBe(true);
     expect(actions[1].is(DISPOSED)).toBe(false);
-    inner.set("y");
+    c.set(inner, "y");
     expect(seen).toEqual([[0, "x"], [1, "x"], [1, "y"]]);
   });
 
@@ -203,7 +203,7 @@ describe("action ownership", () => {
       cx.on(s, (v) => { seen.push(v); });
     });
     r.dispose();
-    s.set(2);
+    c.set(s, 2);
     expect(seen).toEqual([1]);
     release();
   });
@@ -217,7 +217,7 @@ describe("action ownership", () => {
         a = c.on(s, () => { });
       }
     });
-    outer.set(1);
+    c.set(outer, 1);
     expect(a.is(DISPOSED)).toBe(false);
     expect(a instanceof Effect).toBe(false);
   });
@@ -275,7 +275,7 @@ describe("action errors", () => {
         }
       });
     });
-    s.set(2);
+    c.set(s, 2);
     expect(caught.error.message).toBe("boom");
     expect(a.is(DISPOSED)).toBe(true);
   });
@@ -299,7 +299,7 @@ describe("action errors", () => {
         });
       });
     });
-    s.set(2);
+    c.set(s, 2);
     expect(calls).toEqual(["effect", "root"]);
   });
 
@@ -312,7 +312,7 @@ describe("action errors", () => {
     });
     let thrown = null;
     try {
-      s.set(2);
+      c.set(s, 2);
     } catch (err) {
       thrown = err;
     }
@@ -337,7 +337,7 @@ describe("action errors", () => {
       });
       a = cx.on(k, (v) => { seen.push(v); });
     });
-    s.set(2);
+    c.set(s, 2);
     expect(caught.error.message).toBe("bad");
     expect(a.is(DISPOSED)).toBe(true);
     expect(seen).toEqual([1]);
@@ -355,7 +355,7 @@ describe("action errors", () => {
       });
       cx.on(s, (v) => { seen.push(v); });
     });
-    s.set(2);
+    c.set(s, 2);
     expect(seen).toEqual([1, 2]);
   });
 });

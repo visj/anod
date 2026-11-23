@@ -11,6 +11,7 @@ describe("dispose", () => {
             let s1;
             let c1;
 
+            /** Changed 2026-11-23 (snapshot): a root fn is a run, so the write is made after it returns. */
             const r1 = root(r => {
                 count = 0;
                 s1 = signal(0);
@@ -21,14 +22,14 @@ describe("dispose", () => {
 
                 expect(c1.get()).toBe(0);
                 expect(count).toBe(1);
-
-                s1.set(1);
-                expect(c1.get()).toBe(1);
-                expect(count).toBe(2);
             });
 
+            c.set(s1, 1);
+            expect(c1.get()).toBe(1);
+            expect(count).toBe(2);
+
             r1.dispose();
-            s1.set(2);
+            c.set(s1, 2);
 
             expect(count).toBe(2); // "Compute should not execute after disposal"
             /** A disposed compute has no value: reading it throws (D4). */
@@ -38,6 +39,7 @@ describe("dispose", () => {
 
     describe("computations", () => {
         test("persists through cycle when manually disposed", () => {
+            let after;
             root(r => {
                 const s1 = signal(0);
                 const c1 = r.compute(c => c.val(s1));
@@ -54,16 +56,16 @@ describe("dispose", () => {
                     });
                 });
 
-                s1.set(s1.get() + 1);
-                s1.set(s1.get() + 1);
-                /** e3 runs once before c1 is disposed (adds 1), then
-                 *  subsequent cycles skip c1 reads since its dep was cleared
-                 *  on dispose. Assertion proves dispose-during-cycle didn't
-                 *  crash -- the original scope-based test relied on IDLE=false
-                 *  inside scope, which queued sets so the expect fired before
-                 *  any effect re-ran. */
-                expect(count).toBe(1);
+                c.set(s1, s1.get() + 1);
+                c.set(s1, s1.get() + 1);
+                /** Changed 2026-11-23 (snapshot): a root fn is a run, so its
+                 *  writes are queued, as in the original scope-based test:
+                 *  both read 0 and write 1, which lands when the fn returns.
+                 *  There e3 runs once before c1 is disposed (adds 1). */
+                expect(count).toBe(0);
+                after = () => count;
             });
+            expect(after()).toBe(1);
         });
     });
 
@@ -80,7 +82,7 @@ describe("dispose", () => {
             expect(bound.get()).toBe(2);
 
             // Make bad error
-            s1.set(2);
+            c.set(s1, 2);
             // Pulling bound should propagate the error from bad
             bound.get();
             expect(bound.is(ERROR)).toBe(true);

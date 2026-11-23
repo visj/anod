@@ -92,7 +92,7 @@ describe("pull-flow: c.pending() with tasks", () => {
 		expect(observed).toBe(10);
 		expect(effectRuns).toBe(2); // first: pending, second: settled
 
-		s1.set(2);
+		c.set(s1, 2);
 		await settle();
 		expect(observed).toBe(20);
 		expect(taskRuns).toBe(2);
@@ -176,7 +176,7 @@ describe("pull-flow: c.pending() with tasks", () => {
 
 		// Changing s1 triggers task re-run, but loading suppresses downstream.
 		// The effect should NOT re-run while the task is loading.
-		s1.set(2);
+		c.set(s1, 2);
 		await settle();
 		expect(effectRuns).toBe(1);
 
@@ -209,10 +209,10 @@ describe("suspend(promise): memory safety", () => {
 
 		await settle();
 		// Trigger multiple re-runs to create abandoned promises
-		s1.set(2); await settle();
-		s1.set(3); await settle();
-		s1.set(4); await settle();
-		s1.set(5); await settle();
+		c.set(s1, 2); await settle();
+		c.set(s1, 3); await settle();
+		c.set(s1, 4); await settle();
+		c.set(s1, 5); await settle();
 
 		r.dispose();
 		await collectAsync();
@@ -242,7 +242,7 @@ describe("suspend(promise): memory safety", () => {
 
 		// Fire off many re-runs rapidly
 		for (let i = 1; i <= 10; i++) {
-			s1.set(i);
+			c.set(s1, i);
 			await tick();
 		}
 		await settle();
@@ -274,7 +274,7 @@ describe("suspend(promise): memory safety", () => {
 		expect(resolvers.length).toBe(1);
 
 		// Re-run the task by changing dep (task is eager due to awaiter)
-		s1.set(2);
+		c.set(s1, 2);
 		await settle();
 		expect(resolvers.length).toBe(2);
 
@@ -333,7 +333,7 @@ describe("suspend(promise): memory safety", () => {
 		expect(aborted).toBe(false);
 		expect(controllers.length).toBe(1);
 
-		s1.set(2); // re-run spawn
+		c.set(s1, 2); // re-run spawn
 		await settle();
 		expect(aborted).toBe(true); // old controller aborted
 		expect(controllers.length).toBe(2);
@@ -438,7 +438,7 @@ describe("suspend(task): two-way binding lifecycle", () => {
 		expect(runs).toBe(1);
 
 		// Update task dep — spawn should re-run
-		s1.set(2);
+		c.set(s1, 2);
 		await settle();
 		expect(observed).toBe(20);
 		expect(runs).toBe(2);
@@ -492,9 +492,9 @@ describe("suspend(task): two-way binding lifecycle", () => {
 		expect(runs).toBe(1);
 
 		// Force multiple re-runs while task is pending
-		s1.set(2); await settle();
-		s1.set(3); await settle();
-		s1.set(4); await settle();
+		c.set(s1, 2); await settle();
+		c.set(s1, 3); await settle();
+		c.set(s1, 4); await settle();
 		expect(runs).toBe(4);
 
 		// Resolve the task — stale awaiters should be gone
@@ -526,7 +526,7 @@ describe("suspend(task): two-way binding lifecycle", () => {
 
 		// Updating s1 causes taskA to re-resolve, which should trigger
 		// the spawn to re-run (since it subscribed to taskA via suspend)
-		s1.set(2);
+		c.set(s1, 2);
 		await settle();
 		expect(observed).toBe(200);
 
@@ -580,7 +580,7 @@ describe("ownership: async nodes and disposal", () => {
 		expect(innerRuns).toBe(1);
 
 		// Effect re-run disposes old spawn, creates new one
-		s1.set(2);
+		c.set(s1, 2);
 		await settle();
 		expect(innerRuns).toBe(2);
 
@@ -613,7 +613,7 @@ describe("ownership: async nodes and disposal", () => {
 		expect(outerRuns).toBe(1);
 		expect(innerRuns).toBe(1);
 
-		s1.set(2);
+		c.set(s1, 2);
 		await settle();
 		expect(outerRuns).toBe(2);
 		expect(innerRuns).toBe(1); // inner was disposed
@@ -844,7 +844,7 @@ describe("suspend(tasks[]): concurrent task await", () => {
 
 		// Changing s1 invalidates both tasks. Each settles independently,
 		// which may cause 1-2 extra spawn re-runs depending on timing.
-		s1.set(2);
+		c.set(s1, 2);
 		await settle();
 		expect(result).toEqual([20, 200]);
 		expect(runs >= 2).toBe(true);
@@ -875,7 +875,7 @@ describe("suspend(tasks[]): concurrent task await", () => {
 		resolveA(10); await settle();
 
 		// Change s1 — taskA re-runs on next refresh
-		s1.set(2); await settle();
+		c.set(s1, 2); await settle();
 		expect(runs).toBe(1); // no premature re-run
 
 		// Settle B — re-scan finds taskA stale, refreshes it,
@@ -989,7 +989,7 @@ describe("suspend(setupFn): callback constructor", () => {
 		expect(runs).toBe(1);
 
 		/** Re-run the spawn — old activation is stale. */
-		trigger.set(1);
+		c.set(trigger, 1);
 		expect(runs).toBe(2);
 
 		/** Call the old resolve — should be silently ignored. */
@@ -1045,7 +1045,7 @@ describe("suspend(setupFn): callback constructor", () => {
 		/** Change url — spawn re-runs, old ws is closed. */
 		opened = false;
 		closed = false;
-		url.set("ws://other");
+		c.set(url, "ws://other");
 		expect(closed).toBe(true);
 		expect(opened).toBe(false);
 

@@ -80,7 +80,7 @@ describeSrc("deps a spawn reads across an await", () => {
 		});
 		for (let i = 1; i <= 5; i++) {
 			await settle();
-			x.set(i);
+			c.set(x, i);
 		}
 		await settle();
 		expect(depsOf(sp).length).toBe(1);
@@ -100,7 +100,7 @@ describeSrc("deps a spawn reads across an await", () => {
 		/** Each write lands after the continuation's read, before the
 		 *  run's promise settles, which would drop the duplicates. */
 		for (let i = 1; i <= 50; i++) {
-			x.set(i);
+			c.set(x, i);
 			await Promise.resolve();
 			await Promise.resolve();
 		}
@@ -130,7 +130,7 @@ describeSrc("deps a spawn reads across an await", () => {
 			});
 		});
 		for (let i = 1; i <= 5; i++) {
-			x.set(i);
+			c.set(x, i);
 		}
 		expect(subCount(x, sp)).toBe(1);
 		expect(depsOf(sp).filter((d) => d === x).length).toBe(1);
@@ -148,7 +148,7 @@ describeSrc("deps a spawn reads across an await", () => {
 		});
 		for (let i = 1; i <= 5; i++) {
 			await settle();
-			x.set(i);
+			c.set(x, i);
 		}
 		await settle();
 		expect(t.get()).toBe(5);
@@ -167,7 +167,7 @@ describeSrc("deps a spawn reads across an await", () => {
 		});
 		for (let i = 1; i <= 3; i++) {
 			await settle();
-			x.set(i);
+			c.set(x, i);
 		}
 		await settle();
 		expect(seen).toEqual([0, 1, 2, 3]);
@@ -201,12 +201,12 @@ describeSrc("STABLE nodes awaiting on a later run", () => {
 			STABLE
 		);
 		await settle();
-		s.set(1);
+		c.set(s, 1);
 		t.get();
 		await settle();
 		expect(t.get()).toBe(11);
 		expect(runs).toBe(2);
-		other.set(20);
+		c.set(other, 20);
 		t.get();
 		await settle();
 		expect(runs).toBe(2);
@@ -239,7 +239,7 @@ describeSrc("STABLE nodes awaiting on a later run", () => {
 		);
 		for (let i = 1; i <= 4; i++) {
 			await settle();
-			s.set(i);
+			c.set(s, i);
 		}
 		await settle();
 		expect(runs).toBe(5);
@@ -261,11 +261,11 @@ describeSrc("STABLE nodes awaiting on a later run", () => {
 			STABLE
 		);
 		await settle();
-		s.set(1);
+		c.set(s, 1);
 		t.get();
 		await settle();
 		expect(t.get()).toBe(11);
-		other.set(20);
+		c.set(other, 20);
 		t.get();
 		await settle();
 		expect(runs).toBe(2);
@@ -299,7 +299,7 @@ describe("a loading task re-run whose first step settles at once", () => {
 			seen.push(c.pending(t));
 		});
 		expect(seen).toEqual([true]);
-		s.set(2);
+		c.set(s, 2);
 		expect(seen).toEqual([true]);
 		d.resolve("b");
 		await settle();
@@ -328,7 +328,7 @@ describe("a loading task re-run whose first step settles at once", () => {
 		c.effect((c) => {
 			seen.push(c.pending(t));
 		});
-		s.set(2);
+		c.set(s, 2);
 		expect(seen).toEqual([true]);
 		ds[1].resolve("!");
 		await settle();
@@ -347,7 +347,7 @@ describe("a loading task re-run whose first step settles at once", () => {
 		c.effect((c) => {
 			seen.push(c.pending(t));
 		});
-		s.set(2);
+		c.set(s, 2);
 		expect(seen).toEqual([true]);
 	});
 
@@ -362,7 +362,7 @@ describe("a loading task re-run whose first step settles at once", () => {
 		c.effect((c) => {
 			seen.push(c.pending(t));
 		});
-		s.set(2);
+		c.set(s, 2);
 		expect(seen).toEqual([true, false]);
 		expect(t.get()).toBe("aa");
 	});
@@ -708,7 +708,7 @@ describeSrc("c.pending() and c.rejected()", () => {
 		c.effect((c) => {
 			seen.push(c.pending(s));
 		});
-		s.set(2);
+		c.set(s, 2);
 		expect(seen).toEqual([false, false]);
 	});
 
@@ -721,7 +721,7 @@ describeSrc("c.pending() and c.rejected()", () => {
 			const err = c.rejected(t);
 			seen.push([c.pending(t), err === null ? null : err.error]);
 		});
-		s.set(1);
+		c.set(s, 1);
 		d.resolve("ok");
 		await settle();
 		expect(seen).toEqual([[false, "bad"], [true, "bad"], [false, null]]);
@@ -784,7 +784,7 @@ describe("c.defer()", () => {
 		});
 		d.resolve("x");
 		await settle(2);
-		tok.set("b");
+		c.set(tok, "b");
 		await settle();
 		expect(seen).toEqual(["x:a", "x:b"]);
 	});
@@ -833,10 +833,10 @@ describe("c.defer()", () => {
 			const k = c.defer(tok);
 			return v === 0 ? c.suspend(d.promise) : k + v;
 		});
-		s.set(1);
+		c.set(s, 1);
 		expect(t.get()).toBe("a1");
 		expect(runs).toBe(2);
-		tok.set("b");
+		c.set(tok, "b");
 		expect(t.get()).toBe("b1");
 		expect(runs).toBe(3);
 	});
@@ -857,7 +857,7 @@ describe("EAGER tasks", () => {
 			void 0,
 			EAGER
 		);
-		s.set(2);
+		c.set(s, 2);
 		expect(runs).toBe(2);
 		d.resolve(10);
 		await settle();
@@ -878,7 +878,7 @@ describe("EAGER tasks", () => {
 			return v;
 		}, void 0, EAGER);
 		await settle();
-		s.set(2);
+		c.set(s, 2);
 		await settle();
 		expect(seen).toEqual([1, 2]);
 		expect(e.get()).toBe(2);
@@ -913,7 +913,7 @@ describe("EAGER tasks", () => {
 			}
 		});
 		await settle();
-		s.set(5);
+		c.set(s, 5);
 		await settle();
 		expect(seen).toEqual([3, 11]);
 	});
@@ -934,7 +934,7 @@ describe("controllers", () => {
 		});
 		expect(ctrls[0]).toBe(ctrls[1]);
 		expect(ctrls[0].signal.aborted).toBe(false);
-		s.set(2);
+		c.set(s, 2);
 		t.get();
 		expect(ctrls[0].signal.aborted).toBe(true);
 		expect(ctrls[2].signal.aborted).toBe(false);
@@ -967,7 +967,7 @@ describe("controllers", () => {
 		});
 		await settle();
 		expect(t.get()).toBe(1);
-		s.set(2);
+		c.set(s, 2);
 		t.get();
 		await settle();
 		expect(ctrls[0].signal.aborted).toBe(true);
@@ -987,7 +987,7 @@ describe("controllers", () => {
 				ctrls.push(["new", c.controller()]);
 			}
 		});
-		s.set(2);
+		c.set(s, 2);
 		d.resolve();
 		await settle();
 		expect(ctrls.map((x) => x[0])).toEqual(["new", "stale"]);
@@ -1073,8 +1073,8 @@ describe("shields with async work", () => {
 			const [x] = await c.suspend([t]);
 			seen.push([v, x]);
 		});
-		s.set(2);
-		s.set(3);
+		c.set(s, 2);
+		c.set(s, 3);
 		expect(seen).toEqual([]);
 		d.resolve("x");
 		await settle();
@@ -1097,7 +1097,7 @@ describe("cycles", () => {
 			c.recover(() => {});
 			await c.suspend(t);
 		});
-		s.set(1);
+		c.set(s, 1);
 		t.get();
 		await settle();
 		expect(t.is(ERROR)).toBe(true);
@@ -1110,7 +1110,7 @@ describe("cycles", () => {
 		let b;
 		const a = c.task(s, (v, c) => (v === 0 ? c.suspend(d.promise) : c.suspend([b], () => "never", (e) => "rej:" + e.error.message)));
 		b = c.task(async (c) => await c.suspend(a));
-		s.set(1);
+		c.set(s, 1);
 		expect(a.get()).toBe("rej:Cycle detected");
 	});
 
@@ -1193,7 +1193,7 @@ describe("stale continuations", () => {
 				seen.push(v + x);
 			});
 		});
-		s.set(2);
+		c.set(s, 2);
 		ds[0].resolve("a");
 		ds[1].resolve("b");
 		await settle();
@@ -1204,7 +1204,7 @@ describe("stale continuations", () => {
 		const s = signal(1);
 		const d1 = deferred();
 		const t = c.task(s, (v, c) => (v === 1 ? c.suspend(d1.promise, (x) => "old" + x) : "new"));
-		s.set(2);
+		c.set(s, 2);
 		expect(t.get()).toBe("new");
 		d1.resolve("!");
 		await settle();
@@ -1233,7 +1233,7 @@ describe("stale continuations", () => {
 				res.push(r);
 			});
 		});
-		s.set(2);
+		c.set(s, 2);
 		t.get();
 		res[0]("old");
 		await settle();
@@ -1256,7 +1256,7 @@ describeSrc("waiters and subscribers", () => {
 			seen.push(await c.suspend(t));
 		});
 		await settle();
-		s.set(2);
+		c.set(s, 2);
 		await settle();
 		expect(seen).toEqual([1, 2]);
 	});
@@ -1332,7 +1332,7 @@ describe("c.equal() on async results", () => {
 			c.val(t);
 			runs++;
 		});
-		s.set(1);
+		c.set(s, 1);
 		expect(runs).toBe(2);
 	});
 });
@@ -1470,15 +1470,15 @@ async function fuzz(seed) {
 		const a = ri(10);
 		try {
 			if (a < 3) {
-				sigs[ri(NS)].set(ri(5));
+				c.set(sigs[ri(NS)], ri(5));
 			} else if (a < 4) {
 				const j = ri(NS);
 				const v = ri(5);
 				const k = ri(NS);
 				const w = ri(5);
 				batch(() => {
-					sigs[j].set(v);
-					sigs[k].set(w);
+					c.set(sigs[j], v);
+					c.set(sigs[k], w);
 				});
 			} else if (a < 5) {
 				specs[ri(NT)].node.refresh();

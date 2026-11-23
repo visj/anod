@@ -5,7 +5,7 @@ describe("batch", () => {
     test("batches changes until end", () => {
         const s1 = signal(1);
         batch(() => {
-            s1.set(2);
+            c.set(s1, 2);
             expect(s1.get()).toBe(1);
         });
         expect(s1.get()).toBe(2);
@@ -16,7 +16,7 @@ describe("batch", () => {
         const c1 = c.compute(c => c.val(s1));
 
         batch(() => {
-            s1.set(2);
+            c.set(s1, 2);
             expect(c1.get()).toBe(1);
         });
         expect(c1.get()).toBe(2);

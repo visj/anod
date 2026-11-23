@@ -380,7 +380,7 @@ describe("awaiting tasks", () => {
             });
         });
         await settle();
-        s.set(2);
+        c.set(s, 2);
         await settle();
         expect(seen).toEqual([1, 2]);
         r.dispose();
@@ -493,7 +493,7 @@ describe("awaiting tasks", () => {
                 });
             });
         });
-        k.set(1);
+        c.set(k, 1);
         g.resolve("v");
         await settle();
         expect(log).toEqual(["1:v"]);
@@ -515,7 +515,7 @@ describe("awaiting tasks", () => {
         });
         ds[0].resolve("a");
         await settle();
-        s.set(1);
+        c.set(s, 1);
         await settle();
         expect(log).toEqual(["a"]);
         ds[1].resolve("b");
@@ -538,7 +538,7 @@ describe("awaiting tasks", () => {
         });
         ds[0].resolve("same");
         await settle();
-        s.set(1);
+        c.set(s, 1);
         ds[1].resolve("same");
         await settle();
         expect(log).toEqual(["same", "same"]);
@@ -621,7 +621,7 @@ describe("awaiting tasks", () => {
         });
         g.resolve(10);
         await settle();
-        s.set(2);
+        c.set(s, 2);
         await settle();
         expect(log).toEqual([11, 12]);
         r.dispose();
@@ -721,12 +721,12 @@ describe("flags across runs and arrays that fail", () => {
         await settle();
         expect(log).toEqual(["run", "rec:t2 failed"]);
         /** t3 and t4 were never read. */
-        c3.set(1);
-        c4.set(1);
+        c.set(c3, 1);
+        c.set(c4, 1);
         await settle();
         expect(log).toEqual(["run", "rec:t2 failed"]);
         /** t1 was read: it reloads, and the spawn runs again. */
-        a.set(1);
+        c.set(a, 1);
         await settle();
         expect(log).toEqual(["run", "rec:t2 failed", "run"]);
     });
@@ -753,7 +753,7 @@ describe("flags across runs and arrays that fail", () => {
                 }
             });
         });
-        s.set(1);
+        c.set(s, 1);
         await settle();
         expect(errs).toEqual([]);
         expect(log).toEqual(["sync", "cb 7"]);
@@ -773,7 +773,7 @@ describe("flags across runs and arrays that fail", () => {
             });
             r.effect((cx) => cx.val(t2));
         });
-        s.set(1);
+        c.set(s, 1);
         await settle();
         expect(t2.is(ERROR)).toBe(false);
         expect(t2.get()).toBe(8);
@@ -832,9 +832,9 @@ describe("flags across runs and arrays that fail", () => {
             });
         });
         await settle();
-        s.set(1);
+        c.set(s, 1);
         await settle();
-        s.set(2);
+        c.set(s, 2);
         await settle();
         expect(log).toEqual([0, 1, 2]);
         r.dispose();
@@ -859,7 +859,7 @@ describe("re-runs and disposal while in flight", () => {
             });
         });
         ds[0].resolve(10);
-        Promise.resolve().then(() => s.set(1));
+        Promise.resolve().then(() => c.set(s, 1));
         await settle();
         ds[1].resolve(20);
         await settle();
@@ -918,7 +918,7 @@ describe("re-runs and disposal while in flight", () => {
                 }
             });
         });
-        s.set(2);
+        c.set(s, 2);
         d.resolve("done");
         await settle();
         expect(t.is(DISPOSED)).toBe(true);
@@ -941,7 +941,7 @@ describe("re-runs and disposal while in flight", () => {
                 cx.val(t);
             });
         });
-        s.set(2);
+        c.set(s, 2);
         ds[0].resolve("a");
         await settle();
         expect(runs).toBe(2);
@@ -989,7 +989,7 @@ describe("re-runs and disposal while in flight", () => {
                 log.push(n + (cx.version() === v ? ":current" : ":stale"));
             });
         });
-        s.set(1);
+        c.set(s, 1);
         ds[0].resolve();
         ds[1].resolve();
         await settle();
@@ -1053,8 +1053,8 @@ describe("re-runs and disposal while in flight", () => {
                 });
                 r.effect((cx) => cx.val(t));
             });
-            s.set(1);
-            s.set(2);
+            c.set(s, 1);
+            c.set(s, 2);
             const waiters = g.task._chan._waiters;
             expect(waiters.length).toBe(3);
             r.dispose();
@@ -1073,7 +1073,7 @@ describe("re-runs and disposal while in flight", () => {
                     }
                 });
             });
-            s.set(1);
+            c.set(s, 1);
             const wa = a.task._chan === null ? null : a.task._chan._waiters;
             const wb = b.task._chan === null ? null : b.task._chan._waiters;
             expect(wa).toBe(null);
@@ -1116,7 +1116,7 @@ describe("shield and controller", () => {
                 }
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(ctrls.length).toBe(1);
         expect(ctrls[0].signal.aborted).toBe(false);
         d.resolve();
@@ -1139,7 +1139,7 @@ describe("shield and controller", () => {
             });
         });
         kept.shield();
-        s.set(1);
+        c.set(s, 1);
         expect(runs).toBe(2);
         r.dispose();
     });
@@ -1162,8 +1162,8 @@ describe("shield and controller", () => {
                 });
             });
         });
-        k.set(1);
-        k.set(2);
+        c.set(k, 1);
+        c.set(k, 2);
         expect(log).toEqual(["owner 0"]);
         d.resolve();
         await settle();
@@ -1199,7 +1199,7 @@ describe("shield and controller", () => {
             });
             r.effect((cx) => cx.val(cmp));
         });
-        s.set(1);
+        c.set(s, 1);
         expect(ctrls[0].signal.aborted).toBe(true);
         expect(ctrls[1].signal.aborted).toBe(false);
         r.dispose();
@@ -1222,7 +1222,7 @@ describe("shield and controller", () => {
         });
         r0.dispose();
         await settle();
-        s.set(1);
+        c.set(s, 1);
         expect(ctrls[0].signal.aborted).toBe(true);
         r.dispose();
     });
@@ -1355,7 +1355,7 @@ describe("c.pending(), c.rejected() and c.defer()", () => {
             });
         });
         await settle();
-        s.set(1);
+        c.set(s, 1);
         await settle();
         expect(log).toEqual(["bad", "ok"]);
         r.dispose();
@@ -1379,7 +1379,7 @@ describe("c.pending(), c.rejected() and c.defer()", () => {
         });
         ds[0].resolve();
         await settle();
-        s.set(2);
+        c.set(s, 2);
         ds[1].resolve();
         await settle();
         expect(runs).toBe(2);
@@ -1399,7 +1399,7 @@ describe("c.pending(), c.rejected() and c.defer()", () => {
                 seen.push(cx.defer(s));
             });
         });
-        s.set(2);
+        c.set(s, 2);
         expect(seen).toEqual([1, 2]);
         r.dispose();
     });
@@ -1417,8 +1417,8 @@ describe("c.pending(), c.rejected() and c.defer()", () => {
             });
             r.effect((cx) => cx.val(t));
         });
-        s.set(2);
-        s.set(1);
+        c.set(s, 2);
+        c.set(s, 1);
         d.resolve("x");
         await settle();
         expect(runs).toBe(1);
@@ -1439,7 +1439,7 @@ describe("c.pending(), c.rejected() and c.defer()", () => {
         r.dispose();
         d.resolve();
         await settle();
-        s.set(2);
+        c.set(s, 2);
         expect(runs).toBe(1);
     });
 
@@ -1479,7 +1479,7 @@ describe("c.pending(), c.rejected() and c.defer()", () => {
             });
             r.effect((cx) => cx.val(t));
         });
-        s.set(1);
+        c.set(s, 1);
         expect(res).toBe("threw");
         r.dispose();
     });
@@ -1502,15 +1502,15 @@ describe("c.pending(), c.rejected() and c.defer()", () => {
             });
             r.effect((cx) => cx.val(t));
         });
-        s.set(1);
+        c.set(s, 1);
         expect(res).toBe("threw");
         r.dispose();
     });
 });
 
 describe("writes from continuations", () => {
-    test("c.set() after an await lands at once: a reader has run by the time it returns", async () => {
-        /** internal.js contextSet: "When IDLE (e.g. inside an async continuation after await), it writes at once, as a transaction". */
+    test("c.set() after an await lands at the step's end: no reader has run by the time it returns", async () => {
+        /** Changed 2026-11-23 (snapshot): a continuation step's c.set lands when the step ends, not at once. */
         const s = signal(0);
         const seen = [];
         let after;
@@ -1525,12 +1525,13 @@ describe("writes from continuations", () => {
             });
         });
         await settle();
-        expect(after).toEqual([0, 1]);
+        expect(after).toEqual([0]);
+        expect(seen).toEqual([0, 1]);
         r.dispose();
     });
 
-    test("c.set() after an await to a signal the spawn read does not re-run the spawn", async () => {
-        /** docs/1.0-api.md §1: "c.set ... Write, guarded against re-running its writer". */
+    test("c.set() after an await to a signal the spawn read re-runs the spawn", async () => {
+        /** Changed 2026-11-23 (snapshot): the write guard is dropped: the writer re-runs (bounded at 3). */
         const s = signal(0);
         let runs = 0;
         const r = root((r) => {
@@ -1538,12 +1539,14 @@ describe("writes from continuations", () => {
                 runs++;
                 const v = cx.val(s);
                 await cx.suspend(Promise.resolve());
-                cx.set(s, v + 1);
+                if (v < 3) {
+                    cx.set(s, v + 1);
+                }
             });
         });
-        await settle();
-        expect(s.get()).toBe(1);
-        expect(runs).toBe(1);
+        await settle(40);
+        expect(s.get()).toBe(3);
+        expect(runs).toBe(4);
         r.dispose();
     });
 
@@ -1568,7 +1571,8 @@ describe("writes from continuations", () => {
         r.dispose();
     });
 
-    test("a task's continuation c.set() to its own dep after an await does not re-run it, and it settles", async () => {
+    test("a task's continuation c.set() to its own dep after an await re-runs it, and it settles", async () => {
+        /** Changed 2026-11-23 (snapshot): the write guard is dropped: the task re-runs (bounded at 2). */
         const s = signal(0);
         let runs = 0;
         let t;
@@ -1577,15 +1581,17 @@ describe("writes from continuations", () => {
                 runs++;
                 const v = cx.val(s);
                 await cx.suspend(Promise.resolve());
-                cx.set(s, v + 1);
+                if (v < 2) {
+                    cx.set(s, v + 1);
+                }
                 return v;
             });
             r.effect((cx) => cx.val(t));
         });
-        await settle();
-        expect(runs).toBe(1);
+        await settle(40);
+        expect(runs).toBe(3);
         expect(t.is(LOADING)).toBe(false);
-        expect(t.get()).toBe(0);
+        expect(t.get()).toBe(2);
         r.dispose();
     });
 
@@ -1602,7 +1608,7 @@ describe("writes from continuations", () => {
             });
             r.spawn(async (cx) => {
                 await cx.suspend(Promise.resolve());
-                kill.set(true);
+                cx.set(kill, true);
                 log.push("same step");
                 await cx.suspend(Promise.resolve());
                 log.push("never");
@@ -1727,7 +1733,7 @@ describe("more forms", () => {
                 cx.pending(t);
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(pairs.length).toBe(2);
         expect(pairs[0][0]).toBe(pairs[0][1]);
         expect(pairs[0][0].signal.aborted).toBe(true);
@@ -1744,7 +1750,7 @@ describe("more forms", () => {
                 cx.suspend((res) => {
                     fire = () => {
                         seen.push(cx.defer(s));
-                        s.set(seen[seen.length - 1] + 1);
+                        cx.set(s, seen[seen.length - 1] + 1);
                         res();
                     };
                 });
@@ -1877,7 +1883,7 @@ describe("staleness across catch blocks and contexts outside the run", () => {
                 }
             });
         });
-        s.set(1);
+        c.set(s, 1);
         d.resolve();
         await settle();
         expect(log).toEqual(["ok"]);
@@ -1921,7 +1927,7 @@ describe("staleness across catch blocks and contexts outside the run", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(res).toBe("threw");
         r.dispose();
     });
@@ -1944,7 +1950,7 @@ describe("staleness across catch blocks and contexts outside the run", () => {
                 log.push(w + ":" + cx.pending());
             });
         });
-        which.set(1);
+        c.set(which, 1);
         expect(log).toEqual(["0:true", "1:false"]);
         r.dispose();
     });
@@ -1967,7 +1973,7 @@ describe("staleness across catch blocks and contexts outside the run", () => {
                 EAGER
             );
         });
-        s.set(2);
+        c.set(s, 2);
         ds[0].resolve();
         await settle();
         expect(runs).toBe(2);

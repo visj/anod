@@ -78,14 +78,14 @@ describeSrc("dynamic dependencies", () => {
         c.effect((cx) => {
             seen.push(cx.val(pick));
         });
-        b.set("b2");
+        c.set(b, "b2");
         expect(runs).toBe(1);
-        cond.set(false);
+        c.set(cond, false);
         expect(seen).toEqual(["a", "b2"]);
-        a.set("a2");
+        c.set(a, "a2");
         expect(runs).toBe(2);
-        b.set("b3");
-        cond.set(true);
+        c.set(b, "b3");
+        c.set(cond, true);
         expect(seen).toEqual(["a", "b2", "b3", "a2"]);
         expectIntegrity(pick);
     });
@@ -122,10 +122,10 @@ describeSrc("dynamic dependencies", () => {
                 cx.val(s);
             });
         }
-        mode.set(false);
+        c.set(mode, false);
         expect(runs).toBe(2);
-        s.set(1);
-        s.set(2);
+        c.set(s, 1);
+        c.set(s, 2);
         expect(runs).toBe(2);
     });
 
@@ -153,8 +153,8 @@ describeSrc("dynamic dependencies", () => {
             }
         });
         for (let i = 0; i < 20; i++) {
-            mode.set(false);
-            mode.set(true);
+            c.set(mode, false);
+            c.set(mode, true);
         }
         expect(subCount(s, e)).toBe(1);
     });
@@ -173,7 +173,7 @@ describeSrc("dynamic dependencies", () => {
         });
         expect(depsOf(e).length).toBe(2);
         expectIntegrity(e);
-        s.set(2);
+        c.set(s, 2);
         expect(runs).toBe(2);
         expectIntegrity(e);
         expect(subCount(s, x)).toBe(1);
@@ -190,20 +190,20 @@ describeSrc("dynamic dependencies", () => {
                 cx.val(sigs[i]);
             }
         });
-        const bump = (i) => sigs[i].set(sigs[i].get() + 1);
+        const bump = (i) => c.set(sigs[i], sigs[i].get() + 1);
         /** width 1: sigs[0] is read */
         bump(0);
         expect(runs).toBe(2);
         bump(1);
         expect(runs).toBe(2);
-        width.set(2);
+        c.set(width, 2);
         expect(runs).toBe(3);
         bump(1);
         expect(runs).toBe(4);
-        width.set(3);
+        c.set(width, 3);
         bump(2);
         expect(runs).toBe(6);
-        width.set(1);
+        c.set(width, 1);
         expect(runs).toBe(7);
         bump(1);
         bump(2);
@@ -244,19 +244,19 @@ describeSrc("dynamic dependencies", () => {
         });
         const full = (N * (N - 1)) / 2;
         expect(sum.get()).toBe(full);
-        mode.set("reverse");
+        c.set(mode, "reverse");
         expect(sum.get()).toBe(full);
         expectIntegrity(sum);
-        sigs[N - 1].set(N - 1 + 10);
+        c.set(sigs[N - 1], N - 1 + 10);
         expect(sum.get()).toBe(full + 10);
-        mode.set("even");
+        c.set(mode, "even");
         expectIntegrity(sum);
         expect(depsOf(sum).length).toBe(N / 2 + 1);
         const before = runs;
-        sigs[1].set(1000);
-        sigs[N - 1].set(-5);
+        c.set(sigs[1], 1000);
+        c.set(sigs[N - 1], -5);
         expect(runs).toBe(before);
-        sigs[2].set(2 + 7);
+        c.set(sigs[2], 2 + 7);
         expect(runs).toBe(before + 1);
         let even = 0;
         for (let i = 0; i < N; i += 2) {
@@ -285,14 +285,14 @@ describeSrc("dynamic dependencies", () => {
             }
         });
         for (let i = 1; i < orders.length; i++) {
-            order.set(i);
+            c.set(order, i);
             expectIntegrity(e);
             expect(new Set(depsOf(e))).toEqual(new Set([order, ...orders[i]]));
         }
         const r = runs;
-        a.set(10);
-        b.set(20);
-        d.set(30);
+        c.set(a, 10);
+        c.set(b, 20);
+        c.set(d, 30);
         expect(runs).toBe(r + 3);
     });
 
@@ -328,8 +328,8 @@ describeSrc("dynamic dependencies", () => {
             seen.push(cx.val(x));
         });
         use = false;
-        s.set(2);
-        expect(() => s.set(3)).not.toThrow();
+        c.set(s, 2);
+        expect(() => c.set(s, 3)).not.toThrow();
         expect(seen).toEqual([2, -1]);
     });
 
@@ -361,7 +361,7 @@ describeSrc("dynamic dependencies", () => {
         });
         await new Promise((r) => setTimeout(r, 10));
         expect(seen).toEqual(["loading", 101]);
-        s.set(2);
+        c.set(s, 2);
         await new Promise((r) => setTimeout(r, 10));
         expect(seen[seen.length - 1]).toBe(201);
         app.dispose();
@@ -381,15 +381,15 @@ describeSrc("dynamic dependencies", () => {
             }
             seen.push(v);
         });
-        b.set(11);
+        c.set(b, 11);
         expect(seen).toEqual([2]);
-        useB.set(true);
+        c.set(useB, true);
         expect(seen).toEqual([2, 35]);
-        a.set(2);
-        b.set(12);
+        c.set(a, 2);
+        c.set(b, 12);
         expect(seen).toEqual([2, 35, 37, 40]);
-        useB.set(false);
-        b.set(13);
+        c.set(useB, false);
+        c.set(b, 13);
         expect(seen).toEqual([2, 35, 37, 40, 4]);
         expectIntegrity(e);
     });
@@ -418,16 +418,16 @@ describeSrc("version stamping across nesting", () => {
         });
         /** Make both a and the dep set change in one run, forcing patchDeps. */
         batch(() => {
-            a.set(2);
-            gate.set(true);
+            c.set(a, 2);
+            c.set(gate, true);
         });
         expect(seen[seen.length - 1]).toEqual([2, 102, 2]);
         expectIntegrity(e);
         expectIntegrity(inner);
-        a.set(3);
+        c.set(a, 3);
         expect(seen[seen.length - 1]).toEqual([3, 103, 3]);
-        gate.set(false);
-        a.set(4);
+        c.set(gate, false);
+        c.set(a, 4);
         expect(seen[seen.length - 1]).toEqual([4, 104, 4]);
         expectIntegrity(e);
         expect(new Set(depsOf(e))).toEqual(new Set([a, gate, inner]));
@@ -446,14 +446,14 @@ describeSrc("version stamping across nesting", () => {
             const r = cx.val(right);
             seen.push([l, x, r, cx.val(b)]);
         });
-        flip.set(true);
+        c.set(flip, true);
         expect(seen[seen.length - 1]).toEqual([21, 1, -1, 2]);
         batch(() => {
-            a.set(5);
-            flip.set(false);
+            c.set(a, 5);
+            c.set(flip, false);
         });
         expect(seen[seen.length - 1]).toEqual([52, 5, -3, 2]);
-        b.set(7);
+        c.set(b, 7);
         expect(seen[seen.length - 1]).toEqual([57, 5, 2, 7]);
         expectIntegrity(e);
         expectIntegrity(left);
@@ -475,9 +475,9 @@ describeSrc("version stamping across nesting", () => {
             seen.push(x + cx.val(lazy));
         });
         expect(seen).toEqual([4]);
-        b.set(3);
+        c.set(b, 3);
         expect(seen).toEqual([4, 5]);
-        a.set(2);
+        c.set(a, 2);
         expect(seen).toEqual([4, 5, 7]);
         expectIntegrity(e);
         expectIntegrity(lazy);
@@ -496,8 +496,8 @@ describeSrc("version stamping across nesting", () => {
                 seen.push([x, cx.val(made), cx.val(a)]);
             });
         });
-        a.set(2);
-        b.set(5);
+        c.set(a, 2);
+        c.set(b, 5);
         expect(seen).toEqual([[1, 2, 1], [2, 3, 2], [2, 7, 2]]);
         expectIntegrity(made);
         r.dispose();
@@ -532,11 +532,11 @@ describeSrc("version stamping across nesting", () => {
             });
         });
         batch(() => {
-            gate.set(true);
-            a.set(2);
+            c.set(gate, true);
+            c.set(a, 2);
         });
         expect(runs).toBe(2);
-        a.set(3);
+        c.set(a, 3);
         expect(runs).toBe(3);
     });
 
@@ -567,8 +567,8 @@ describe("glitch freedom", () => {
         });
         /** Each layer multiplies by 3 (first by 1 since one upstream). */
         const expected = (v) => v * Math.pow(3, 5);
-        s.set(2);
-        s.set(3);
+        c.set(s, 2);
+        c.set(s, 3);
         expect(seen.length).toBe(3);
         for (let i = 0; i < 3; i++) {
             expect(seen[i]).toEqual([expected(i + 1), expected(i + 1), expected(i + 1)]);
@@ -583,8 +583,8 @@ describe("glitch freedom", () => {
         c.effect((cx) => {
             seen.push([cx.val(s), cx.val(total)]);
         });
-        s.set(2);
-        s.set(5);
+        c.set(s, 2);
+        c.set(s, 5);
         const sum = (v) => 100 * v + 4950;
         expect(seen).toEqual([[1, sum(1)], [2, sum(2)], [5, sum(5)]]);
     });
@@ -599,9 +599,9 @@ describe("glitch freedom", () => {
             runs++;
             seen.push([cx.val(parity), cx.val(half)]);
         });
-        s.set(3);
+        c.set(s, 3);
         expect(runs).toBe(2);
-        s.set(5);
+        c.set(s, 5);
         expect(seen).toEqual([[1, 0], [1, 1], [1, 2]]);
         let parityRuns = 0;
         const p2 = c.compute((cx) => {
@@ -611,7 +611,7 @@ describe("glitch freedom", () => {
         c.effect((cx) => {
             cx.val(p2);
         });
-        s.set(7);
+        c.set(s, 7);
         expect(parityRuns).toBe(1);
     });
 
@@ -628,13 +628,13 @@ describe("glitch freedom", () => {
         c.effect((cx) => {
             seen.push(cx.val(top));
         });
-        s.set(1);
+        c.set(s, 1);
         expect(topRuns).toBe(1);
-        s.set(6);
+        c.set(s, 6);
         expect(seen).toEqual(["00000", "00001"]);
-        s.set(250);
+        c.set(s, 250);
         expect(seen).toEqual(["00000", "00001", "11001"]);
-        s.set(260);
+        c.set(s, 260);
         expect(topRuns).toBe(3);
     });
 
@@ -655,9 +655,9 @@ describe("glitch freedom", () => {
         c.effect((cx) => {
             seen.push(cx.val(last));
         });
-        s.set(2);
+        c.set(s, 2);
         expect(seen).toEqual([2000]);
-        s.set(3);
+        c.set(s, 3);
         expect(seen).toEqual([2000, 2001]);
     });
 });
@@ -674,18 +674,18 @@ describe("lazy pull", () => {
         const e = c.effect((cx) => {
             seen.push(cx.val(x));
         });
-        s.set(2);
+        c.set(s, 2);
         expect(seen).toEqual([2, 3]);
         e.dispose();
         const r = runs;
-        s.set(3);
-        s.set(4);
+        c.set(s, 3);
+        c.set(s, 4);
         expect(runs).toBe(r);
         expect(x.get()).toBe(5);
         const e2 = c.effect((cx) => {
             seen.push(cx.val(x));
         });
-        s.set(5);
+        c.set(s, 5);
         expect(seen).toEqual([2, 3, 5, 6]);
         e2.dispose();
     });
@@ -699,11 +699,11 @@ describe("lazy pull", () => {
             return cx.val(isEven) ? "even" : "odd";
         });
         expect(label.get()).toBe("even");
-        s.set(4);
-        s.set(6);
+        c.set(s, 4);
+        c.set(s, 6);
         expect(label.get()).toBe("even");
         expect(runs).toBe(1);
-        s.set(7);
+        c.set(s, 7);
         expect(label.get()).toBe("odd");
         expect(runs).toBe(2);
     });
@@ -716,10 +716,10 @@ describe("lazy pull", () => {
         c.effect((cx) => {
             seen.push(cx.val(show) ? cx.val(x) : null);
         });
-        show.set(false);
-        s.set(2);
-        s.set(3);
-        show.set(true);
+        c.set(show, false);
+        c.set(s, 2);
+        c.set(s, 3);
+        c.set(show, true);
         expect(seen).toEqual([3, null, 9]);
     });
 });
@@ -735,7 +735,7 @@ describe("cycles", () => {
             return 1;
         });
         expect(self.get()).toBe(1);
-        s.set(1);
+        c.set(s, 1);
         const v = self.get();
         expect(self.is(ERROR)).toBe(true);
         expect(v.type).toBe(PANIC);
@@ -764,9 +764,9 @@ describe("cycles", () => {
             b = c.compute((cx) => cx.val(a) + 1);
             a.get(); b.get();
             mode = 1;
-            s.set(1);
+            c.set(s, 1);
             a.get(); b.get();
-            s2.set(1);
+            c.set(s2, 1);
             a.get();
             console.log("terminated");
         `;
@@ -790,13 +790,13 @@ describeSrc("options", () => {
         c.effect((cx) => {
             seen.push(cx.val(x));
         });
-        flag.set(true);
+        c.set(flag, true);
         expect(seen).toEqual([-1, 1]);
-        a.set(2);
+        c.set(a, 2);
         expect(seen).toEqual([-1, 1]);
         expect(runs).toBe(2);
-        flag.set(false);
-        flag.set(true);
+        c.set(flag, false);
+        c.set(flag, true);
         expect(seen).toEqual([-1, 1, -1, 2]);
     });
 
@@ -826,7 +826,7 @@ describeSrc("options", () => {
             seen.push(v);
         }, DEFER);
         expect(seen).toEqual([]);
-        s.set(2);
+        c.set(s, 2);
         expect(seen).toEqual([2]);
     });
 
@@ -837,13 +837,13 @@ describeSrc("options", () => {
             runs++;
             return v * 2;
         }, void 0, DEFER);
-        s.set(2);
+        c.set(s, 2);
         expect(runs).toBe(0);
         const seen = [];
         c.effect((cx) => {
             seen.push(cx.val(x));
         });
-        s.set(3);
+        c.set(s, 3);
         expect(seen).toEqual([4, 6]);
         expect(runs).toBe(2);
     });
@@ -870,7 +870,7 @@ describeSrc("options", () => {
             cx.val(parity);
             runs++;
         });
-        s.set(3);
+        c.set(s, 3);
         expect(runs).toBe(1);
     });
 
@@ -895,7 +895,7 @@ describeSrc("options", () => {
             cx.val(eg);
             runs++;
         });
-        s.set(3);
+        c.set(s, 3);
         expect(egRuns).toBe(1);
         expect(runs).toBe(1);
     });
@@ -907,8 +907,8 @@ describeSrc("options", () => {
             runs++;
             return cx.val(s);
         }, void 0, EAGER);
-        s.set(2);
-        s.set(3);
+        c.set(s, 2);
+        c.set(s, 3);
         expect(runs).toBe(3);
         const lazy = c.compute((cx) => cx.val(s), void 0, EAGER);
         let runs2 = 0;
@@ -916,7 +916,7 @@ describeSrc("options", () => {
             runs2++;
             return cx.val(lazy) * 2;
         }, void 0, EAGER);
-        s.set(4);
+        c.set(s, 4);
         expect(runs).toBe(4);
         expect(runs2).toBe(2);
         expect(eg2._value).toBe(8);
@@ -945,7 +945,7 @@ describeSrc("options", () => {
             cx.val(mid);
             viaMid++;
         });
-        s.set(2);
+        c.set(s, 2);
         expect(direct).toBe(2);
         expect(midRuns).toBe(2);
         expect(viaMid).toBe(1);
@@ -965,7 +965,7 @@ describe("nested creation and disposed deps", () => {
                 cx.val(x);
             });
         });
-        s.set(2);
+        c.set(s, 2);
         expect(computes.length).toBe(2);
         expect(computes[0].is(DISPOSED)).toBe(true);
         expect(computes[1].get()).toBe(21);
@@ -1004,7 +1004,7 @@ describe("nested creation and disposed deps", () => {
         });
         other.dispose();
         expect(runs).toBe(1);
-        b.set(2);
+        c.set(b, 2);
         expect(runs).toBe(2);
         expect(errors).toEqual(["Cannot read a disposed node or yourself"]);
         app.dispose();
@@ -1057,8 +1057,8 @@ describe("nested creation and disposed deps", () => {
                 seen.push(cx.val(x));
             });
         });
-        s.set(-1);
-        s.set(5);
+        c.set(s, -1);
+        c.set(s, 5);
         expect(seen).toEqual([1, 5]);
         /** The compute's PANIC reaches the effect re-wrapped as FATAL, see
          *  the REFUSE propagation test above for the root cause. */
@@ -1079,9 +1079,9 @@ describe("nested creation and disposed deps", () => {
                 });
             });
         });
-        local.set(101);
-        outer.set(2);
-        local.set(201);
+        c.set(local, 101);
+        c.set(outer, 2);
+        c.set(local, 201);
         expect(seen).toEqual([100, 101, 200, 201]);
         app.dispose();
     });
@@ -1103,7 +1103,7 @@ describeSrc("subscriber bookkeeping", () => {
                 effects[i].dispose();
             }
         }
-        s.set(1);
+        c.set(s, 1);
         for (let i = 0; i < 50; i++) {
             expect(runs[i]).toBe(i % 5 === 0 ? 2 : 1);
         }
@@ -1131,10 +1131,10 @@ describeSrc("subscriber bookkeeping", () => {
             cx.val(s);
             victimRuns++;
         });
-        s.set(1);
+        c.set(s, 1);
         const after = victimRuns;
         expect(victim.is(DISPOSED)).toBe(true);
-        s.set(2);
+        c.set(s, 2);
         expect(victimRuns).toBe(after);
     });
 
@@ -1148,8 +1148,8 @@ describeSrc("subscriber bookkeeping", () => {
                 self.dispose();
             }
         });
-        s.set(1);
-        s.set(2);
+        c.set(s, 1);
+        c.set(s, 2);
         expect(runs).toBe(2);
         expect(self.is(DISPOSED)).toBe(true);
     });
@@ -1167,12 +1167,12 @@ describeSrc("subscriber bookkeeping", () => {
         const other = c.effect((cx) => {
             cx.val(s);
         });
-        mode.set(false);
-        mode.set(true);
+        c.set(mode, false);
+        c.set(mode, true);
         expect(subCount(s, e)).toBe(1);
         expect(subCount(s, other)).toBe(1);
         const r = runs;
-        s.set(1);
+        c.set(s, 1);
         expect(runs).toBe(r + 1);
     });
 

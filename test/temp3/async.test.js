@@ -33,7 +33,7 @@ describeSrc("array awaits", () => {
 		c.spawn(async (c) => {
 			got.push(await c.suspend([ready, t, Promise.resolve("p")]));
 		});
-		s.set(2);
+		c.set(s, 2);
 		ds[0].resolve("old");
 		await settle();
 		expect(got).toEqual([]);
@@ -103,7 +103,7 @@ describeSrc("array awaits", () => {
 		});
 		await settle();
 		expect(got).toEqual([1]);
-		s.set(2);
+		c.set(s, 2);
 		await settle();
 		expect(got).toEqual([1, 2]);
 	});
@@ -164,7 +164,7 @@ describe("step chains", () => {
 		ds[0].resolve("a");
 		await settle();
 		expect(log).toEqual(["step1 run0"]);
-		s.set(1);
+		c.set(s, 1);
 		t.get();
 		step2.resolve();
 		await settle();
@@ -318,8 +318,8 @@ describeSrc("shields with async work", () => {
 			await c.suspend(ds[v].promise);
 			log.push("end " + v);
 		});
-		s.set(1);
-		s.set(2);
+		c.set(s, 1);
+		c.set(s, 2);
 		ds[0].resolve();
 		await settle();
 		expect(log).toEqual(["start 0", "end 0", "start 2"]);
@@ -356,7 +356,7 @@ describeSrc("shields with async work", () => {
 				});
 			});
 		});
-		s.set(1);
+		c.set(s, 1);
 		expect(log).toEqual(["owner 0"]);
 		res();
 		expect(log).toEqual(["owner 0", "owner 1"]);
@@ -409,7 +409,7 @@ describe("controllers", () => {
 		});
 		await settle();
 		expect(ctrls[0].signal.aborted).toBe(false);
-		s.set(1);
+		c.set(s, 1);
 		expect(ctrls[0].signal.aborted).toBe(true);
 		expect(ctrls[1].signal.aborted).toBe(false);
 	});
@@ -452,7 +452,7 @@ describe("controllers", () => {
 		});
 		await settle();
 		expect(t.get()).toBe(0);
-		s.set(1);
+		c.set(s, 1);
 		gates[0].resolve();
 		await settle();
 		expect(log).toEqual(["closed 0"]);
@@ -477,7 +477,7 @@ describe("defer", () => {
 			await c.suspend(d[k].promise);
 			log.push("end " + v);
 		});
-		tok.set("b");
+		c.set(tok, "b");
 		expect(log).toEqual(["start a"]);
 		d[0].resolve();
 		await settle();
@@ -498,7 +498,7 @@ describe("defer", () => {
 		});
 		await settle();
 		expect(runs).toBe(1);
-		tok.set("b");
+		c.set(tok, "b");
 		await settle();
 		expect(runs).toBe(2);
 	});
@@ -516,7 +516,7 @@ describe("tracking across awaits", () => {
 			log.push("done " + v);
 		});
 		await settle();
-		s.set(1);
+		c.set(s, 1);
 		await new Promise((r) => setTimeout(r, 20));
 		expect(log).toEqual(["read 0", "read 1", "done 1"]);
 	});
@@ -534,7 +534,7 @@ describe("tracking across awaits", () => {
 			seen.push([v, c.val(doubled)]);
 		});
 		await settle();
-		s.set(2);
+		c.set(s, 2);
 		await settle();
 		expect(seen).toEqual([
 			[1, 2],
@@ -558,7 +558,7 @@ describe("tracking across awaits", () => {
 			log.push("t2 " + a + b);
 		});
 		await settle();
-		s.set(2);
+		c.set(s, 2);
 		await settle();
 		d.resolve("x");
 		await settle();
@@ -574,7 +574,7 @@ describe("tracking across awaits", () => {
 			c.cleanup(() => log.push("cleanup " + v));
 		});
 		await settle();
-		s.set(1);
+		c.set(s, 1);
 		expect(log).toEqual(["cleanup 0"]);
 	});
 
@@ -603,7 +603,7 @@ describe("errors after awaits", () => {
 			throw "boom" + v;
 		});
 		await settle();
-		s.set(1);
+		c.set(s, 1);
 		await settle();
 		expect(log).toEqual(["recover boom0", "recover boom1"]);
 		expect(sp.is(DISPOSED)).toBe(false);
@@ -675,7 +675,7 @@ describe("setup form", () => {
 				resolvers.push(resolve);
 			})
 		);
-		s.set(1);
+		c.set(s, 1);
 		t.get();
 		resolvers[0]("old");
 		expect(t.is(LOADING)).toBe(true);
@@ -701,7 +701,7 @@ describe("disposed tasks", () => {
 				await c.suspend(holder[0]);
 			});
 		});
-		s.set(1);
+		c.set(s, 1);
 		await settle();
 		expect(errs).toEqual(["Awaited task was disposed"]);
 	});
@@ -749,7 +749,7 @@ describe("work done inside an idle settle", () => {
 		c.spawn(async (c) => {
 			got.push(await c.suspend([t1, u0]));
 		});
-		s.set(1);
+		c.set(s, 1);
 		d("b");
 		await settle();
 		/** The run re-run by s.set(1) before its await resumed never
@@ -800,7 +800,7 @@ describe("work done inside an idle settle", () => {
 				c.val(u0);
 			});
 		});
-		s.set(1);
+		c.set(s, 1);
 		d("b");
 		await settle();
 		expect(u3.is(LOADING)).toBe(false);
@@ -841,7 +841,7 @@ describe("work done inside an idle settle", () => {
 				c.val(u0);
 			});
 		});
-		s.set(1);
+		c.set(s, 1);
 		d("b");
 		await settle();
 		expect(sp.is(LOADING)).toBe(false);
@@ -884,7 +884,7 @@ describe("work done inside an idle settle", () => {
 		});
 		ds[0].resolve();
 		await settle();
-		s.set(1);
+		c.set(s, 1);
 		du("u1");
 		await settle();
 		expect(ds.length).toBe(3);
@@ -922,7 +922,7 @@ describe("deferred re-runs", () => {
 		c.effect((c) => {
 			seen.push([c.pending(t), c.val(t)]);
 		});
-		tok.set("b");
+		c.set(tok, "b");
 		ds[0].resolve();
 		await settle();
 		expect(t.is(LOADING)).toBe(true);
@@ -967,7 +967,7 @@ describe("deferred re-runs", () => {
 				log.push(c.val(pair));
 			}
 		});
-		tok.set(2);
+		c.set(tok, 2);
 		ds[0].resolve();
 		await settle();
 		ds[1].resolve();
@@ -1095,7 +1095,7 @@ describeSrc("shields, finalizers and recover across awaits", () => {
 				});
 			});
 		});
-		s.set(1);
+		c.set(s, 1);
 		expect(log).toEqual(["owner 0"]);
 		d.resolve();
 		await settle();
@@ -1117,8 +1117,8 @@ describeSrc("shields, finalizers and recover across awaits", () => {
 				log.push("sibling " + c.val(other));
 			});
 		});
-		s.set(1);
-		other.set(1);
+		c.set(s, 1);
+		c.set(other, 1);
 		expect(log).toEqual(["owner 0", "sibling 0", "sibling 1"]);
 		d.resolve();
 		await settle();
@@ -1156,7 +1156,7 @@ describeSrc("shields, finalizers and recover across awaits", () => {
 			c.finalize(() => log.push("finalize " + v));
 			await c.suspend(new Promise(() => {}));
 		});
-		s.set(1);
+		c.set(s, 1);
 		expect(log).toEqual(["abort 0", "finalize 0", "child 0", "cleanup 0"]);
 	});
 
@@ -1179,7 +1179,7 @@ describeSrc("shields, finalizers and recover across awaits", () => {
 			});
 		});
 		await settle();
-		s.set(1);
+		c.set(s, 1);
 		await settle();
 		expect(log).toEqual(["root sync1"]);
 	});
@@ -1220,7 +1220,7 @@ describe("cycles", () => {
 		expect(a.is(LOADING)).toBe(false);
 		expect(b.is(LOADING)).toBe(false);
 		expect(a.is(ERROR) && b.is(ERROR)).toBe(true);
-		link.set(false);
+		c.set(link, false);
 		await settle();
 		a.get();
 		await settle();
@@ -1252,7 +1252,7 @@ describe("cycles", () => {
 		a.refresh();
 		await settle();
 		expect(a.is(ERROR) && b.is(ERROR)).toBe(true);
-		link.set(false);
+		c.set(link, false);
 		await settle();
 		a.get();
 		await settle();
@@ -1285,7 +1285,7 @@ describe("equal and sync settles", () => {
 		c.effect((c) => {
 			seen.push(c.pending(t));
 		});
-		s.set(1);
+		c.set(s, 1);
 		expect(seen).toEqual([true, false]);
 	});
 
@@ -1411,7 +1411,7 @@ describe("a re-run whose settled first step continues with a loading step", () =
 		});
 		ds[0].resolve();
 		await settle();
-		s.set(2);
+		c.set(s, 2);
 		expect(t.is(LOADING)).toBe(true);
 		ds[1].resolve();
 		await settle();
@@ -1442,7 +1442,7 @@ describe("a re-run whose settled first step continues with a loading step", () =
 			}
 			return c.suspend(x, (v) => c.suspend(new Promise(() => {}), () => v));
 		});
-		m.set(1);
+		c.set(m, 1);
 		t.get();
 		expect(t.is(LOADING)).toBe(true);
 		const probe = c.compute((c) => {
@@ -1465,7 +1465,7 @@ describe("a re-run whose settled first step continues with a loading step", () =
 			}
 			return c.suspend(new Promise(() => {}), () => x);
 		});
-		m.set(1);
+		c.set(m, 1);
 		t.get();
 		expect(t.is(LOADING)).toBe(true);
 		const probe = c.compute((c) => {
@@ -1595,7 +1595,7 @@ describe("a spawn blocked on an array that also reads another task", () => {
 		d1.resolve("A");
 		await settle();
 		expect(log[log.length - 1]).toEqual(["A", "B", 0]);
-		x.set(1);
+		c.set(x, 1);
 		await settle();
 		expect(log[log.length - 1]).toEqual(["A", "B", 1]);
 	});
@@ -1648,7 +1648,7 @@ describe("more deliveries", () => {
 			c.suspend(t, (v) => log.push([v, c.val(dbl)]));
 		});
 		await settle();
-		s.set(2);
+		c.set(s, 2);
 		await settle();
 		expect(log).toEqual([
 			[1, 2],
@@ -1700,7 +1700,7 @@ describe("more deliveries", () => {
 			log.push(await c.suspend(child));
 		});
 		await settle();
-		s.set(1);
+		c.set(s, 1);
 		await settle();
 		expect(log).toEqual([0, 10]);
 	});

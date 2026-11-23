@@ -18,22 +18,22 @@ describe("c.equal()", () => {
       expect(c1.get()).toBe(5);
 
       /** 5 → 8: clamped changes → effect runs. */
-      s1.set(8);
+      c.set(s1, 8);
       expect(c1.get()).toBe(8);
       expect(runs).toBe(2);
 
       /** 8 → 15: clamped becomes 10, different from 8 → runs. */
-      s1.set(15);
+      c.set(s1, 15);
       expect(c1.get()).toBe(10);
       expect(runs).toBe(3);
 
       /** 15 → 20: clamped stays 10, equal(true) → suppressed. */
-      s1.set(20);
+      c.set(s1, 20);
       expect(c1.get()).toBe(10);
       expect(runs).toBe(3);
 
       /** 20 → 3: clamped becomes 3, different → runs. */
-      s1.set(3);
+      c.set(s1, 3);
       expect(c1.get()).toBe(3);
       expect(runs).toBe(4);
     });
@@ -50,12 +50,12 @@ describe("c.equal()", () => {
       c.effect(c1, () => { runs++; });
       expect(runs).toBe(1);
 
-      s1.set(2);
+      c.set(s1, 2);
       expect(c1.get()).toBe(2);
       /** Effect did NOT re-run: equal() suppressed notification. */
       expect(runs).toBe(1);
 
-      s1.set(3);
+      c.set(s1, 3);
       expect(c1.get()).toBe(3);
       expect(runs).toBe(1);
     });
@@ -74,12 +74,12 @@ describe("c.equal()", () => {
       expect(runs).toBe(1);
 
       /** Same shape, different reference → equal(true) suppresses. */
-      s1.set({ x: 1, y: 2 });
+      c.set(s1, { x: 1, y: 2 });
       c1.get();
       expect(runs).toBe(1);
 
       /** Different shape → equal(false) → effect runs. */
-      s1.set({ x: 1, y: 3 });
+      c.set(s1, { x: 1, y: 3 });
       c1.get();
       expect(runs).toBe(2);
     });
@@ -95,12 +95,12 @@ describe("c.equal()", () => {
       c.effect(c1, () => { runs++; });
       expect(runs).toBe(1);
 
-      s1.set(15);
+      c.set(s1, 15);
       expect(c1.get()).toBe(10);
       expect(runs).toBe(2);
 
       /** Stays clamped at 10 → suppressed. */
-      s1.set(20);
+      c.set(s1, 20);
       expect(c1.get()).toBe(10);
       expect(runs).toBe(2);
     });
@@ -120,11 +120,11 @@ describe("c.equal()", () => {
       expect(runs).toBe(1);
 
       /** Value stays 42 but equal(false) forces notification. */
-      s1.set(2);
+      c.set(s1, 2);
       expect(c1.get()).toBe(42);
       expect(runs).toBe(2);
 
-      s1.set(3);
+      c.set(s1, 3);
       expect(c1.get()).toBe(42);
       expect(runs).toBe(3);
     });
@@ -146,17 +146,17 @@ describe("c.equal()", () => {
       expect(runs).toBe(1);
 
       /** 1 → 2: even, equal() called → suppressed. */
-      s1.set(2);
+      c.set(s1, 2);
       expect(c1.get()).toBe(2);
       expect(runs).toBe(1);
 
       /** 2 → 3: odd, no equal() → notifies. */
-      s1.set(3);
+      c.set(s1, 3);
       expect(c1.get()).toBe(3);
       expect(runs).toBe(2);
 
       /** 3 → 4: even, equal() called → suppressed. */
-      s1.set(4);
+      c.set(s1, 4);
       expect(c1.get()).toBe(4);
       expect(runs).toBe(2);
     });
@@ -175,16 +175,16 @@ describe("c.equal()", () => {
       expect(runs).toBe(1);
 
       /** Even, no equal(false), 42 again → suppressed. */
-      s1.set(2);
+      c.set(s1, 2);
       expect(c1.get()).toBe(42);
       expect(runs).toBe(1);
 
       /** Odd: equal(false) forces it. */
-      s1.set(3);
+      c.set(s1, 3);
       expect(c1.get()).toBe(42);
       expect(runs).toBe(2);
 
-      s1.set(4);
+      c.set(s1, 4);
       expect(c1.get()).toBe(42);
       expect(runs).toBe(2);
     });
@@ -214,14 +214,14 @@ describe("c.equal()", () => {
       });
       expect(runs).toBe(1);
 
-      s1.set(3);
+      c.set(s1, 3);
       t.get();
       await settle();
       /** Told when it started loading, and when it settled. */
       expect(runs).toBe(3);
 
       /** Sync, and 42 again: equal(false) from the last run is gone. */
-      s1.set(4);
+      c.set(s1, 4);
       t.get();
       expect(runs).toBe(3);
     });

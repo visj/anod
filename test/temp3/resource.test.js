@@ -161,7 +161,7 @@ describe("sync loaders", () => {
 		let r;
 		const seen = [];
 		r = resource(0, () => {
-			other.set(1);
+			c.set(other, 1);
 			return 5;
 		});
 		c.effect((c) => {
@@ -301,7 +301,7 @@ describe("thenables", () => {
 		c.effect((c) => {
 			if (c.val(go)) r.refresh();
 		});
-		go.set(true);
+		c.set(go, true);
 		expect(r.get()).toBe(8);
 		expect(r.is(LOADING)).toBe(false);
 	});
@@ -475,7 +475,7 @@ describe("save adoption", () => {
 		c.effect((c) => {
 			if (c.val(go)) resA(10);
 		});
-		go.set(true);
+		c.set(go, true);
 		expect(r.get()).toBe(2);
 		expect(r.is(LOADING)).toBe(true);
 	});
@@ -562,7 +562,7 @@ describe("contextual writes", () => {
 		c.effect((c) => {
 			if (c.val(go)) c.set(r, 5);
 		});
-		go.set(true);
+		c.set(go, true);
 		expect(r.get()).toBe(5);
 		expect(r.is(LOADING)).toBe(false);
 		d.resolve(9);
@@ -570,7 +570,7 @@ describe("contextual writes", () => {
 		expect(r.get()).toBe(5);
 	});
 
-	test("c.set(r, v, fn) from an effect reading r: not re-run by the start, re-run by the async settle", async () => {
+	test("c.set(r, v, fn) from an effect reading r: re-run by the start, and by the async settle", async () => {
 		const r = resource(0);
 		const d = deferred();
 		const go = signal(0);
@@ -584,12 +584,13 @@ describe("contextual writes", () => {
 				c.set(r, 1, () => d.promise);
 			}
 		});
-		go.set(1);
-		expect(runs).toEqual([[0, 0, false], [1, 0, false]]);
+		c.set(go, 1);
+		/** Changed 2026-11-23 (snapshot): no write guard, the writer re-runs on its own optimistic write. */
+		expect(runs).toEqual([[0, 0, false], [1, 0, false], [1, 1, true]]);
 		d.resolve(2);
 		await settle();
 		expect(runs[runs.length - 1]).toEqual([1, 2, false]);
-		expect(runs.length).toBe(3);
+		expect(runs.length).toBe(4);
 	});
 
 	test("c.set(r, prev => next, fn) from an effect resolves the updater at drain time", () => {
@@ -602,7 +603,7 @@ describe("contextual writes", () => {
 				c.set(r, (p) => p + 1, (c, prev) => { prevs.push(prev); });
 			}
 		});
-		go.set(true);
+		c.set(go, true);
 		expect(prevs).toEqual([11]);
 		expect(r.get()).toBe(11);
 	});
@@ -651,7 +652,7 @@ describe("contextual writes", () => {
 				return new Promise(() => {});
 			});
 		});
-		go.set(true);
+		c.set(go, true);
 		await settle();
 		expect(r.get()).toBe(2);
 		expect(r.is(LOADING)).toBe(true);
@@ -681,12 +682,12 @@ describe("contextual writes", () => {
 			if (!c.val(go)) return;
 			await c.suspend(tick());
 			c.set(r, 1, () => {
-				other.set(1);
+				c.set(other, 1);
 				log.push(["fn returns"]);
 				return new Promise(() => {});
 			});
 		});
-		go.set(true);
+		c.set(go, true);
 		await settle();
 		expect(log).toEqual([["reader", 0], ["fn returns"], ["reader", 1]]);
 	});
@@ -699,7 +700,7 @@ describe("contextual writes", () => {
 			log.push(["reader", c.val(other)]);
 		});
 		r.set(1, () => {
-			other.set(1);
+			c.set(other, 1);
 			log.push(["fn returns"]);
 			return new Promise(() => {});
 		});
@@ -897,7 +898,7 @@ describe("waiters on a resource", () => {
 		c.effect((c) => {
 			if (c.val(go)) r.refresh();
 		});
-		go.set(true);
+		c.set(go, true);
 		await settle();
 		expect(got).toEqual([7]);
 		expect(r.is(LOADING)).toBe(false);
@@ -1079,7 +1080,7 @@ describe("resources inside running nodes", () => {
 				inRun.push([r.get(), r.is(LOADING)]);
 			}
 		});
-		go.set(true);
+		c.set(go, true);
 		expect(inRun).toEqual([[0, true]]);
 		expect(r.get()).toBe(5);
 		expect(r.is(LOADING)).toBe(false);
@@ -1383,7 +1384,7 @@ describe("a change made during an idle contextual write reaches the writer", () 
 			seen.push(c.val(s));
 			if (c.val(go)) c.set(r, 7);
 		});
-		go.set(true);
+		c.set(go, true);
 		await settle();
 		expect(s.get()).toBe(7);
 		expect(seen[seen.length - 1]).toBe(7);

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, batch, PANIC, LOADING, ERROR } from "#anod";
+import { signal, resource, root, batch, PANIC, LOADING, ERROR, c } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = async (n = 10) => {
@@ -178,7 +178,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 		});
 		g.resolve(1);
 		await settle();
-		s.set("b");
+		c.set(s, "b");
 		h.resolve(2);
 		await settle();
 		expect(got).toEqual(["b12"]);
@@ -307,7 +307,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 		g.resolve(1);
 		await settle();
 		expect(t.get()).toBe(12);
-		s.set(20);
+		c.set(s, 20);
 		await settle();
 		expect(t.get()).toBe(22);
 		r.dispose();
@@ -329,7 +329,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 		g.resolve(10);
 		await settle();
 		expect(t.get()).toBe(111);
-		s.set(2);
+		c.set(s, 2);
 		await settle();
 		expect(t.get()).toBe(112);
 		r.dispose();
@@ -463,7 +463,7 @@ describe("steps: a promise a callback returns is adopted", () => {
 			});
 			r.effect(t, () => {});
 		});
-		s.set(2);
+		c.set(s, 2);
 		await settle();
 		first.resolve("first");
 		await settle();
@@ -724,7 +724,7 @@ describe("promises and plain values in suspend", () => {
 				});
 			});
 		});
-		s.set(2);
+		c.set(s, 2);
 		await settle();
 		first.resolve("first");
 		await settle();

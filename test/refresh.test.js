@@ -181,7 +181,7 @@ describe("refresh()", () => {
 					}
 				});
 			});
-			go.set(1);
+			c.set(go, 1);
 			expect(seen).toEqual(["target", "target"]);
 		});
 	});
@@ -206,7 +206,7 @@ describe("refresh()", () => {
 					a.refresh();
 				}
 			});
-			s.set(2);
+			c.set(s, 2);
 			expect(runs).toBe(3);
 		});
 

@@ -8,10 +8,10 @@ describe("signal(value, false)", () => {
     c.effect(r, () => { runs++; });
     expect(runs).toBe(1);
 
-    r.set(1);
+    c.set(r, 1);
     expect(runs).toBe(2);
 
-    r.set(1);
+    c.set(r, 1);
     expect(runs).toBe(3);
   });
 
@@ -21,7 +21,7 @@ describe("signal(value, false)", () => {
     c.effect(s, () => { runs++; });
     expect(runs).toBe(1);
 
-    s.set(1);
+    c.set(s, 1);
     expect(runs).toBe(1);
   });
 
@@ -35,11 +35,11 @@ describe("signal(value, false)", () => {
 
     let arr = items.get();
     arr.push("a");
-    items.set(arr);
+    c.set(items, arr);
     expect(observed).toEqual([0, 1]);
 
     arr.push("b");
-    items.set(arr);
+    c.set(items, arr);
     expect(observed).toEqual([0, 1, 2]);
   });
 
@@ -49,7 +49,7 @@ describe("signal(value, false)", () => {
     c.effect(r, () => { runs++; });
     expect(runs).toBe(1);
 
-    r.set((prev) => prev);
+    c.set(r, (prev) => prev);
     expect(runs).toBe(2);
   });
 
@@ -65,7 +65,7 @@ describe("signal(value, false)", () => {
     expect(runs).toBe(1);
     expect(lastVal).toBe(obj);
 
-    m.set((o) => {
+    c.set(m, (o) => {
       o.x = 42;
     });
     expect(runs).toBe(2);
@@ -84,14 +84,14 @@ describe("signal(value, false)", () => {
     const s = signal(0);
     /** Effect creation runs the body once, triggering m.set → runs=2. */
     c.effect(s, () => {
-      m.set((o) => {
+      c.set(m, (o) => {
         o.a = 99;
       });
     });
     expect(runs).toBe(2);
 
     /** s.set triggers the effect again → m.set → runs=3. */
-    s.set(1);
+    c.set(s, 1);
     expect(runs).toBe(3);
     expect(m.get()).toBe(obj);
     expect(m.get().a).toBe(99);
@@ -99,7 +99,7 @@ describe("signal(value, false)", () => {
 
   test("regular signal updater returning undefined sets value to undefined", () => {
     const s = signal(1);
-    s.set(() => void 0);
+    c.set(s, () => void 0);
     expect(s.get()).toBe(void 0);
   });
 
@@ -111,10 +111,10 @@ describe("signal(value, false)", () => {
 
     const s = signal(0);
     c.effect(s, () => {
-      r.set(5);
+      c.set(r, 5);
     });
 
-    s.set(1);
+    c.set(s, 1);
     expect(observed.length).toBeGreaterThan(1);
     expect(observed[observed.length - 1]).toBe(5);
   });
@@ -124,7 +124,7 @@ describe("signal(value, false)", () => {
     const c1 = c.compute(r, (val) => val * 10);
     expect(c1.get()).toBe(10);
 
-    r.set(1);
+    c.set(r, 1);
     expect(c1.get()).toBe(10);
   });
 

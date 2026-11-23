@@ -40,8 +40,8 @@ describe("ptime guard: correct usage patterns", () => {
 
             /** Gate off + data change: effect drops comp as dep */
             batch(() => {
-                s_gate.set(false);
-                s_data.set(1);
+                c.set(s_gate, false);
+                c.set(s_data, 1);
             });
             expect(effectRuns).toBe(2);
             expect(lastVal).toBe(-1);
@@ -51,11 +51,11 @@ describe("ptime guard: correct usage patterns", () => {
              * Changing s_data does NOT trigger the effect -- correct
              * because the effect no longer depends on comp.
              */
-            s_data.set(2);
+            c.set(s_data, 2);
             expect(effectRuns).toBe(2);
 
             /** Gate back on: effect re-subscribes to comp, pulls it fresh */
-            s_gate.set(true);
+            c.set(s_gate, true);
             expect(effectRuns).toBe(3);
             expect(lastVal).toBe(3);
         });
@@ -73,11 +73,11 @@ describe("ptime guard: correct usage patterns", () => {
             expect(effectRuns).toBe(1);
             expect(lastVal).toBe(1);
 
-            s.set(1);
+            c.set(s, 1);
             expect(effectRuns).toBe(2);
             expect(lastVal).toBe(2);
 
-            s.set(2);
+            c.set(s, 2);
             expect(effectRuns).toBe(3);
             expect(lastVal).toBe(3);
         });
@@ -98,11 +98,11 @@ describe("ptime guard: correct usage patterns", () => {
             expect(effectRuns).toBe(1);
             expect(lastVal).toBe(1);
 
-            s.set(1);
+            c.set(s, 1);
             expect(effectRuns).toBe(2);
             expect(lastVal).toBe(2);
 
-            s.set(2);
+            c.set(s, 2);
             expect(effectRuns).toBe(3);
             expect(lastVal).toBe(3);
         });
@@ -122,11 +122,11 @@ describe("ptime guard: correct usage patterns", () => {
             expect(effectRuns).toBe(1);
             expect(lastVal).toBe(12);
 
-            s1.set(1);
+            c.set(s1, 1);
             expect(effectRuns).toBe(2);
             expect(lastVal).toBe(13);
 
-            s2.set(20);
+            c.set(s2, 20);
             expect(effectRuns).toBe(3);
             expect(lastVal).toBe(23);
         });
@@ -148,11 +148,11 @@ describe("ptime guard: correct usage patterns", () => {
             expect(effectRuns).toBe(1);
             expect(join.get()).toBe(1);
 
-            s.set(1);
+            c.set(s, 1);
             expect(effectRuns).toBe(2);
             expect(join.get()).toBe(12);
 
-            s.set(2);
+            c.set(s, 2);
             expect(effectRuns).toBe(3);
             expect(join.get()).toBe(23);
         });
@@ -171,11 +171,11 @@ describe("ptime guard: correct usage patterns", () => {
             expect(effectRuns).toBe(1);
             expect(d.get()).toBe(3);
 
-            s.set(1);
+            c.set(s, 1);
             expect(effectRuns).toBe(2);
             expect(d.get()).toBe(5);
 
-            s.set(2);
+            c.set(s, 2);
             expect(effectRuns).toBe(3);
             expect(d.get()).toBe(7);
         });
@@ -201,13 +201,13 @@ describe("ptime guard: correct usage patterns", () => {
                 effectRuns++;
                 lastVal = r.val(comp);
                 if (lastVal === 1 && s2.get() === 0) {
-                    s2.set(10);
+                    c.set(s2, 10);
                 }
             });
             expect(effectRuns).toBe(1);
             expect(lastVal).toBe(0);
 
-            s1.set(1);
+            c.set(s1, 1);
             /**
              * Round 1: C = 1+0 = 1, E runs (effectRuns=2), writes S2=10
              * Round 2: S2 processes -> C._setStale -> C=1+10=11, E runs (effectRuns=3)
@@ -222,7 +222,7 @@ describe("ptime guard: correct usage patterns", () => {
             const s_out = signal(-1);
 
             c.effect(r => {
-                s_out.set(r.val(comp));
+                c.set(s_out, r.val(comp));
             });
 
             let lastOut = 0;
@@ -231,10 +231,10 @@ describe("ptime guard: correct usage patterns", () => {
             });
             expect(lastOut).toBe(1);
 
-            s.set(1);
+            c.set(s, 1);
             expect(lastOut).toBe(2);
 
-            s.set(2);
+            c.set(s, 2);
             expect(lastOut).toBe(3);
         });
     });
@@ -265,13 +265,13 @@ describe("ptime guard: correct usage patterns", () => {
             c2Runs = 0;
             effectRuns = 0;
 
-            s.set(1);
+            c.set(s, 1);
             /** c1 re-runs (dep changed) but returns same value -> c2 skips */
             expect(c1Runs).toBe(1);
             expect(c2Runs).toBe(0);
             expect(effectRuns).toBe(0);
 
-            s.set(2);
+            c.set(s, 2);
             expect(c1Runs).toBe(2);
             expect(c2Runs).toBe(0);
             expect(effectRuns).toBe(0);
@@ -285,9 +285,9 @@ describe("ptime guard: correct usage patterns", () => {
             const comp = c.compute(r => r.val(s) + 1);
             expect(comp.get()).toBe(1);
 
-            s.set(1);
-            s.set(2);
-            s.set(3);
+            c.set(s, 1);
+            c.set(s, 2);
+            c.set(s, 3);
             /** val() pulls regardless of flag state */
             expect(comp.get()).toBe(4);
         });
@@ -298,8 +298,8 @@ describe("ptime guard: correct usage patterns", () => {
             expect(comp.get()).toBe(1);
 
             /** comp gets STALE, no subscriber to pull it */
-            s.set(1);
-            s.set(2);
+            c.set(s, 1);
+            c.set(s, 2);
 
             /** Now subscribe -- effect creation reads comp.get() -> clears flags */
             let lastVal = 0;
@@ -309,7 +309,7 @@ describe("ptime guard: correct usage patterns", () => {
             expect(lastVal).toBe(3);
 
             /** Subsequent changes work normally */
-            s.set(3);
+            c.set(s, 3);
             expect(lastVal).toBe(4);
         });
     });
@@ -329,8 +329,8 @@ describe("ptime guard: correct usage patterns", () => {
             effectRuns = 0;
 
             batch(() => {
-                s1.set(1);
-                s2.set(1);
+                c.set(s1, 1);
+                c.set(s2, 1);
             });
             /** Single run despite two signal changes */
             expect(effectRuns).toBe(1);
@@ -349,8 +349,8 @@ describe("ptime guard: correct usage patterns", () => {
             effectRuns = 0;
 
             batch(() => {
-                s.set(1);
-                s.set(2);
+                c.set(s, 1);
+                c.set(s, 2);
             });
             expect(effectRuns).toBe(1);
             expect(comp.get()).toBe(3);
@@ -374,11 +374,11 @@ describe("ptime guard: correct usage patterns", () => {
             });
             effectRuns = 0;
 
-            head.set(1);
+            c.set(head, 1);
             expect(effectRuns).toBe(1);
             expect(current.get()).toBe(21);
 
-            head.set(2);
+            c.set(head, 2);
             expect(effectRuns).toBe(2);
             expect(current.get()).toBe(22);
         });
@@ -403,7 +403,7 @@ describe("ptime guard: correct usage patterns", () => {
             c1Runs = 0;
             effectRuns = 0;
 
-            head.set(1);
+            c.set(head, 1);
             expect(c1Runs).toBe(1);
             expect(effectRuns).toBe(0);
         });

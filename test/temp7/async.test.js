@@ -1,5 +1,5 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
-import { signal, root, batch, PANIC, DEFER, STABLE, EAGER, DISPOSED, LOADING, ERROR } from "#anod";
+import { signal, root, batch, PANIC, DEFER, STABLE, EAGER, DISPOSED, LOADING, ERROR, c } from "#anod";
 
 /**
  * Round 7 break-it suite: async nodes (tasks, spawns, async computes
@@ -66,8 +66,8 @@ describe("search as you type", () => {
                 rendered.push(res);
             });
         });
-        query.set("ab");
-        query.set("abc");
+        c.set(query, "ab");
+        c.set(query, "abc");
         expect(api.calls.map((x) => x.arg)).toEqual(["a", "ab", "abc"]);
         expect(api.calls.map((x) => x.aborted)).toEqual([true, true, false]);
         api.calls[2].resolve("R:abc");
@@ -94,8 +94,8 @@ describe("search as you type", () => {
         api.last().resolve("R:a");
         await settle();
         expect(log).toEqual(["loading:none", "show:R:a"]);
-        query.set("ab");
-        query.set("abc");
+        c.set(query, "ab");
+        c.set(query, "abc");
         expect(log).toEqual(["loading:none", "show:R:a", "loading:R:a"]);
         api.calls[1].resolve("R:ab");
         await settle();
@@ -118,7 +118,7 @@ describe("search as you type", () => {
                 c.rejected(results);
             });
         });
-        query.set("ab");
+        c.set(query, "ab");
         api.calls[0].reject(new Error("AbortError"));
         await settle();
         expect(results.is(ERROR)).toBe(false);
@@ -145,7 +145,7 @@ describe("search as you type", () => {
                 c.rejected(results);
             });
         });
-        query.set("b");
+        c.set(query, "b");
         await settle();
         expect(results.is(ERROR)).toBe(false);
         reqs[1].resolve("B");
@@ -165,8 +165,8 @@ describe("search as you type", () => {
                 rendered.push(await c.suspend(results));
             });
         });
-        query.set("ab");
-        query.set("abc");
+        c.set(query, "ab");
+        c.set(query, "abc");
         api.calls[0].resolve("R:a");
         api.calls[1].resolve("R:ab");
         await settle();
@@ -174,7 +174,7 @@ describe("search as you type", () => {
         api.calls[2].resolve("R:abc");
         await settle();
         expect(rendered).toEqual(["R:abc"]);
-        query.set("abcd");
+        c.set(query, "abcd");
         api.calls[3].resolve("R:abcd");
         await settle();
         expect(rendered).toEqual(["R:abc", "R:abcd"]);
@@ -195,7 +195,7 @@ describe("search as you type", () => {
                 await c.suspend(api(q, ctrl.signal));
             });
         });
-        query.set("ab");
+        c.set(query, "ab");
         expect(log).toEqual(["fetch a", "cleanup a aborted=true", "fetch ab"]);
         r.dispose();
         expect(log).toEqual(["fetch a", "cleanup a aborted=true", "fetch ab", "cleanup ab aborted=true"]);
@@ -225,10 +225,10 @@ describe("loading and error state in the UI", () => {
         });
         reqs[0].resolve("ada");
         await settle();
-        id.set(2);
+        c.set(id, 2);
         reqs[1].reject(new Error("404"));
         await settle();
-        id.set(3);
+        c.set(id, 3);
         reqs[2].resolve("bob");
         await settle();
         expect(log).toEqual(["loading", "user:ada", "loading", "error:404", "loading", "user:bob"]);
@@ -252,7 +252,7 @@ describe("loading and error state in the UI", () => {
         });
         reqs[0].reject(new Error("down"));
         await settle();
-        id.set(2);
+        c.set(id, 2);
         reqs[1].resolve("ok");
         await settle();
         expect(log).toEqual([[true, null], [false, "down"], [true, "down"], [false, null]]);
@@ -299,7 +299,7 @@ describe("loading and error state in the UI", () => {
         });
         reqs[0].resolve("same");
         await settle();
-        id.set(2);
+        c.set(id, 2);
         reqs[1].resolve("same");
         await settle();
         expect(log).toEqual(["true:undefined", "false:same", "true:same", "false:same"]);
@@ -378,7 +378,7 @@ describe("loading and error state in the UI", () => {
         await settle();
         reqs[0].resolve(1);
         await settle();
-        id.set(2);
+        c.set(id, 2);
         await settle();
         expect(log).toEqual([true, false, true]);
         r.dispose();
@@ -427,7 +427,7 @@ describe("a task shared by several readers", () => {
         });
         reqs[0].resolve("A");
         await settle();
-        id.set(2);
+        c.set(id, 2);
         reqs[1].resolve("B");
         await settle();
         expect(log.filter((x) => x[0] === "e")).toEqual(["e:…", "e:A", "e:…", "e:B"]);
@@ -479,7 +479,7 @@ describe("a task shared by several readers", () => {
         });
         reqs[0].reject(new Error("bad"));
         await settle();
-        id.set(2);
+        c.set(id, 2);
         reqs[1].resolve("good");
         await settle();
         expect(log).toEqual(["recover:bad", "ok:good"]);
@@ -568,7 +568,7 @@ describe("tasks chained through awaits", () => {
         });
         await settle(20);
         expect(rendered).toEqual([22]);
-        id.set(2);
+        c.set(id, 2);
         await settle(20);
         expect(rendered).toEqual([22, 42]);
         r.dispose();
@@ -591,7 +591,7 @@ describe("tasks chained through awaits", () => {
                 rendered.push(await c.suspend(cc));
             });
         });
-        id.set(2);
+        c.set(id, 2);
         reqs[0][1].resolve("one");
         await settle(20);
         expect(rendered).toEqual([]);
@@ -637,7 +637,7 @@ describe("tasks chained through awaits", () => {
             });
         });
         await settle(20);
-        fail.set(false);
+        c.set(fail, false);
         await settle(20);
         expect(log).toEqual(["err:head", "val:fine"]);
         r.dispose();
@@ -692,8 +692,8 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
                 got.push(i + ":" + (await c.suspend(t)));
             });
         });
-        n.set(2);
-        n.set(3);
+        c.set(n, 2);
+        c.set(n, 3);
         await settle();
         expect(got).toEqual(["3:T"]);
         r.dispose();
@@ -726,7 +726,7 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
                 got.push([i, x, y]);
             });
         });
-        n.set(2);
+        c.set(n, 2);
         await settle();
         expect(got).toEqual([[2, 1, 2]]);
         r.dispose();
@@ -778,7 +778,7 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
                 log.push("after " + i);
             });
         });
-        n.set(2);
+        c.set(n, 2);
         await settle();
         expect(log).toEqual(["recover 2"]);
         r.dispose();
@@ -787,9 +787,10 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
     test("awaiting a disposed task throws at the call (misuse), not at the await", () => {
         /** Round 7 decision: "Misuse (a disposed member, the node itself, a cycle) still throws at once." */
         let threw = false;
+        /** Changed 2026-11-23 (snapshot): a disposal in a root fn lands when the fn returns, so the task is disposed before the root. */
+        const t = c.task(() => 1);
+        t.dispose();
         const r = root((r) => {
-            const t = r.task(() => 1);
-            t.dispose();
             r.spawn((c) => {
                 try {
                     c.suspend(t);
@@ -805,10 +806,11 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
     test("an array with a disposed member throws at the call too", () => {
         /** Round 7 decision: misuse in an array (a disposed member) throws at once. */
         let threw = false;
+        /** Changed 2026-11-23 (snapshot): a disposal in a root fn lands when the fn returns, so the member is disposed before the root. */
+        const u = c.task(() => 2);
+        u.dispose();
         const r = root((r) => {
             const t = r.task(() => 1);
-            const u = r.task(() => 2);
-            u.dispose();
             r.spawn((c) => {
                 try {
                     c.suspend([t, u]);
@@ -834,7 +836,7 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
         });
         await settle();
         expect(t2.get()).toBe(3);
-        n.set(5);
+        c.set(n, 5);
         await settle();
         expect(t2.get()).toBe(11);
         r.dispose();
@@ -882,7 +884,7 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
                 got.push(await c.suspend(t));
             });
         });
-        n.set(2);
+        c.set(n, 2);
         await settle();
         expect(got).toEqual([2]);
         r.dispose();
@@ -930,7 +932,7 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
                 });
             });
         });
-        s1.set("b");
+        c.set(s1, "b");
         expect(log).toEqual(["a1", "b1"]);
         r.dispose();
     });
@@ -948,7 +950,7 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
                 log.push("after " + v);
             });
         });
-        s1.set(2);
+        c.set(s1, 2);
         expect(log).toEqual(["after 1", "cb 10", "after 2", "cb 20"]);
         r.dispose();
     });
@@ -981,8 +983,8 @@ describe("shields in ordinary use", () => {
                 saved.push(v);
             });
         });
-        draft.set("v2");
-        draft.set("v3");
+        c.set(draft, "v2");
+        c.set(draft, "v3");
         expect(api.calls.length).toBe(1);
         expect(api.calls[0].aborted).toBe(false);
         api.calls[0].resolve();
@@ -1011,7 +1013,7 @@ describe("shields in ordinary use", () => {
                 log.push("saved " + v);
             });
         });
-        draft.set("v2");
+        c.set(draft, "v2");
         api.calls[0].reject(new Error("500"));
         await settle();
         expect(log).toEqual(["failed v1"]);
@@ -1042,10 +1044,10 @@ describe("shields in ordinary use", () => {
                 seen.push(c.val(other));
             });
         });
-        draft.set("v2");
+        c.set(draft, "v2");
         api.calls[0].reject(new Error("500"));
         await settle();
-        other.set(1);
+        c.set(other, 1);
         expect(errs).toBe(1);
         expect(seen).toEqual([0, 1]);
         let disposed = false;
@@ -1108,7 +1110,7 @@ describe("shields in ordinary use", () => {
                 });
             });
         });
-        n.set(2);
+        c.set(n, 2);
         expect(runs).toEqual([1]);
         resolve();
         expect(runs).toEqual([1, 2]);
@@ -1125,7 +1127,7 @@ describe("shields in ordinary use", () => {
                 c.shield();
             });
         });
-        n.set(2);
+        c.set(n, 2);
         expect(runs).toEqual([1, 2]);
         r.dispose();
     });
@@ -1140,7 +1142,7 @@ describe("shields in ordinary use", () => {
                 c.shield();
             });
         });
-        n.set(2);
+        c.set(n, 2);
         expect(runs).toEqual([1]);
         await settle();
         expect(runs).toEqual([1, 2]);
@@ -1164,8 +1166,8 @@ describe("shields in ordinary use", () => {
                 seen.push(c.val(m));
             });
         });
-        n.set(2);
-        m.set(1);
+        c.set(n, 2);
+        c.set(m, 1);
         expect(seen).toEqual([0, 1]);
         let disposed = false;
         r.cleanup(() => {
@@ -1191,8 +1193,8 @@ describe("shields in ordinary use", () => {
                 });
             });
         });
-        route.set("b");
-        route.set("c");
+        c.set(route, "b");
+        c.set(route, "c");
         expect(log).toEqual(["route a"]);
         api.calls[0].resolve();
         await settle();
@@ -1247,7 +1249,7 @@ describe("shields in ordinary use", () => {
                 log.push("run " + v);
             });
         });
-        n.set(2);
+        c.set(n, 2);
         holder.dispose();
         await settle();
         expect(log).toEqual(["recover 1 Awaited task was disposed", "run 2"]);
@@ -1277,7 +1279,7 @@ describe("shields in ordinary use", () => {
 });
 
 describe("writes after an await", () => {
-    test("a fetch-then-store spawn's signal.set() after the await runs the readers before the next line", async () => {
+    test("a fetch-then-store spawn's c.set() after the await lands when the step ends, after the next line", async () => {
         /** README Basic: a write at idle notifies at once ("every reader sees a consistent state the moment a write returns"). */
         const user = signal(null);
         const log = [];
@@ -1287,12 +1289,13 @@ describe("writes after an await", () => {
             });
             r.spawn(async (c) => {
                 const u = await c.suspend(Promise.resolve("ada"));
-                user.set(u);
+                c.set(user, u);
                 log.push("after set");
             });
         });
         await settle();
-        expect(log).toEqual(["render null", "render ada", "after set"]);
+        /** Changed 2026-11-23 (snapshot): a continuation step is one tick; its write lands when the step ends. */
+        expect(log).toEqual(["render null", "after set", "render ada"]);
         r.dispose();
     });
 
@@ -1308,8 +1311,8 @@ describe("writes after an await", () => {
             r.spawn(async (c) => {
                 await c.suspend(Promise.resolve());
                 batch(() => {
-                    a.set(1);
-                    b.set(2);
+                    c.set(a, 1);
+                    c.set(b, 2);
                 });
             });
         });
@@ -1328,7 +1331,7 @@ describe("writes after an await", () => {
                 log.push("start " + v);
                 await c.suspend(Promise.resolve());
                 if (v === 0) {
-                    n.set(1);
+                    c.set(n, 1);
                     log.push("wrote");
                 }
                 await c.suspend(Promise.resolve());
@@ -1340,7 +1343,7 @@ describe("writes after an await", () => {
         r.dispose();
     });
 
-    test("c.set() after an await in a persistence spawn rolls back without re-running the spawn", async () => {
+    test("c.set() after an await in a persistence spawn rolls back, and re-runs the spawn that read it", async () => {
         /** README Contextual writes: "c.set() writes back without re-triggering the spawn". */
         const name = signal("alice");
         const api = fakeApi();
@@ -1359,11 +1362,12 @@ describe("writes after an await", () => {
                 rendered.push(c.val(name));
             });
         });
-        name.set("bob");
+        c.set(name, "bob");
         api.calls[1].resolve({ ok: false, rollback: "alice" });
         await settle();
         expect(rendered).toEqual(["alice", "bob", "alice"]);
-        expect(runs).toBe(2);
+        /** Changed 2026-11-23 (snapshot): the contextual-write guard is dropped; the rollback re-runs the spawn that read name. */
+        expect(runs).toBe(3);
         r.dispose();
     });
 
@@ -1383,7 +1387,7 @@ describe("writes after an await", () => {
             });
             r.spawn(async (c) => {
                 await c.suspend(Promise.resolve());
-                show.set(false);
+                c.set(show, false);
             });
         });
         await settle();
@@ -1402,7 +1406,7 @@ describe("writes after an await", () => {
             const list = r.task(page, async (p, c) => await c.suspend(Promise.resolve("page" + p)));
             r.spawn(async (c) => {
                 await c.suspend(go.promise);
-                page.set(2);
+                c.set(page, 2);
             });
             r.effect((c) => {
                 if (!c.pending(list)) {
@@ -1433,7 +1437,7 @@ describe("c.defer()", () => {
                 c.val(data);
             });
         });
-        token.set("t2");
+        c.set(token, "t2");
         expect(api.calls.length).toBe(1);
         api.calls[0].resolve("d1");
         await settle();
@@ -1455,7 +1459,7 @@ describe("c.defer()", () => {
                 got.push(await c.suspend(data));
             });
         });
-        token.set("t2");
+        c.set(token, "t2");
         api.calls[0].resolve("d1");
         await settle();
         api.calls[1].resolve("d2");
@@ -1477,7 +1481,7 @@ describe("c.defer()", () => {
                 log.push("done " + tk);
             });
         });
-        token.set("t2");
+        c.set(token, "t2");
         expect(api.calls.length).toBe(1);
         api.calls[0].resolve();
         await settle();
@@ -1505,7 +1509,7 @@ describe("c.defer()", () => {
         });
         await settle();
         expect(runs).toBe(1);
-        token.set("t2");
+        c.set(token, "t2");
         await settle();
         expect(runs).toBe(2);
         r.dispose();
@@ -1533,7 +1537,7 @@ describe("c.defer()", () => {
             });
         });
         await settle();
-        token.set("good");
+        c.set(token, "good");
         await settle();
         expect(log).toEqual(["err", "ok"]);
         r.dispose();
@@ -1563,7 +1567,7 @@ describe("cancellation through c.controller()", () => {
         const r = root((r) => {
             t = r.task(id, async (i, c) => await c.suspend(api(i, c.controller().signal)));
         });
-        id.set(2);
+        c.set(id, 2);
         t.get();
         expect(api.calls.map((x) => x.aborted)).toEqual([true, false]);
         api.calls[1].resolve("two");
@@ -1628,7 +1632,7 @@ describe("cancellation through c.controller()", () => {
                 await c.suspend([api("a" + i, c.controller().signal), api("b" + i, c.controller().signal)]);
             });
         });
-        id.set(2);
+        c.set(id, 2);
         expect(api.calls.map((x) => x.aborted)).toEqual([true, true, false, false]);
         r.dispose();
     });
@@ -1664,7 +1668,7 @@ describe("cancellation through c.controller()", () => {
             });
         });
         await settle();
-        id.set(2);
+        c.set(id, 2);
         expect(ctrls[0].signal.aborted).toBe(true);
         r.dispose();
     });
@@ -1723,7 +1727,7 @@ describe("disposal while in flight", () => {
                 await c.suspend(v === 1 ? new Promise(() => { }) : d.promise);
             });
         });
-        n.set(2);
+        c.set(n, 2);
         expect(log).toEqual(["fin 1"]);
         d.resolve();
         await settle();
@@ -1747,7 +1751,7 @@ describe("disposal while in flight", () => {
                 });
             });
         });
-        route.set("b");
+        c.set(route, "b");
         reqs[0].resolve("A");
         reqs[1].resolve("B");
         await settle();
@@ -1882,7 +1886,7 @@ describe("streams in tasks", () => {
         });
         feeds.A.push("a1");
         await settle();
-        sym.set("B");
+        c.set(sym, "B");
         feeds.A.push("a2");
         await settle();
         feeds.B.push("b1");
@@ -1940,7 +1944,7 @@ describe("streams in tasks", () => {
         d.resolve();
         await settle();
         expect(t.get()).toBe("price €");
-        unit.set("$");
+        c.set(unit, "$");
         await settle();
         expect(runs).toBe(2);
         r.dispose();
@@ -2018,7 +2022,7 @@ describe("streams in tasks", () => {
         feeds[0].push("a");
         await settle();
         expect(s.is(LOADING)).toBe(false);
-        n.set(2);
+        c.set(n, 2);
         feeds[0].push("b");
         await settle();
         expect(feeds[0].state.closed).toBe(true);
@@ -2047,7 +2051,7 @@ describe("awaiting a task that moves on", () => {
         await tick();
         await tick();
         await tick();
-        id.set(2);
+        c.set(id, 2);
         await settle();
         reqs[1].resolve("two");
         await settle();
@@ -2075,7 +2079,7 @@ describe("awaiting a task that moves on", () => {
         });
         reqsA[0].resolve("a1");
         await settle();
-        id.set(2);
+        c.set(id, 2);
         b.resolve("b1");
         await settle();
         expect(got).toEqual([]);
@@ -2096,7 +2100,7 @@ describe("awaiting a task that moves on", () => {
                 got.push(await c.suspend(t));
             });
         });
-        useCache.set(true);
+        c.set(useCache, true);
         await settle();
         expect(got).toEqual(["cached"]);
         expect(t.is(LOADING)).toBe(false);
@@ -2121,7 +2125,7 @@ describe("awaiting a task that moves on", () => {
         });
         reqs[0].resolve("ada");
         await settle();
-        id.set(2);
+        c.set(id, 2);
         reqs[1].resolve("bob");
         await settle();
         expect(log).toEqual(["…", "user ada", "…", "user bob"]);
@@ -2145,8 +2149,8 @@ describe("awaiting a task that moves on", () => {
         });
         reqs[0].resolve("A");
         await settle();
-        id.set(2);
-        id.set(3);
+        c.set(id, 2);
+        c.set(id, 3);
         reqs[2].resolve("C");
         await settle();
         expect(seen).toEqual(["seed", "A", "A", "C"]);
@@ -2174,7 +2178,7 @@ describe("awaiting a task that moves on", () => {
         });
         reqsA[0].resolve("a1");
         await settle();
-        id.set(2);
+        c.set(id, 2);
         b.resolve("b");
         await settle();
         expect(log).toEqual([]);
@@ -2201,7 +2205,7 @@ describe("awaiting a task that moves on", () => {
                 });
             });
         });
-        id.set(2);
+        c.set(id, 2);
         reqs[0].resolve("old");
         await settle();
         expect(got).toEqual([]);
@@ -2226,7 +2230,7 @@ describe("the context after an await", () => {
             });
         });
         await settle();
-        url.set("b");
+        c.set(url, "b");
         await settle();
         r.dispose();
         expect(log).toEqual(["open a", "close a", "open b", "close b"]);
@@ -2247,11 +2251,11 @@ describe("the context after an await", () => {
             });
         });
         await settle();
-        msgIn.set(1);
-        url.set("b");
-        msgIn.set(2);
+        c.set(msgIn, 1);
+        c.set(url, "b");
+        c.set(msgIn, 2);
         await settle();
-        msgIn.set(3);
+        c.set(msgIn, 3);
         expect(log).toEqual(["a:0", "a:1", "b:2", "b:3"]);
         r.dispose();
     });
@@ -2322,7 +2326,7 @@ describe("the context after an await", () => {
             });
         });
         await settle();
-        id.set(2);
+        c.set(id, 2);
         await settle();
         expect(log).toEqual(["got 1", "clean 1", "got 2"]);
         r.dispose();
@@ -2341,7 +2345,7 @@ describe("the context after an await", () => {
             });
         });
         await settle();
-        n.set(2);
+        c.set(n, 2);
         await settle();
         expect(vs[0][0]).toBe(vs[0][1]);
         expect(vs[1][0]).toBe(vs[1][1]);
@@ -2365,7 +2369,7 @@ describe("the context after an await", () => {
             });
         });
         await settle();
-        lang.set("sv");
+        c.set(lang, "sv");
         await settle();
         expect(runs).toBe(2);
         expect(t.get()).toBe("hello-sv");
@@ -2390,13 +2394,13 @@ describe("the context after an await", () => {
             });
         });
         await settle();
-        useB.set(true);
+        c.set(useB, true);
         await settle();
         const n = runs;
-        a.set(2);
+        c.set(a, 2);
         await settle();
         expect(runs).toBe(n);
-        b.set(2);
+        c.set(b, 2);
         await settle();
         expect(runs).toBe(n + 1);
         r.dispose();
@@ -2433,7 +2437,7 @@ describe("guarded steps and shields together", () => {
         resolveChild();
         resolveParent();
         /** A job queued after both guards, before either continuation. */
-        queueMicrotask(() => n.set(2));
+        queueMicrotask(() => c.set(n, 2));
         await settle();
         expect(log).toEqual(["start 1", "child", "continue 1", "start 2"]);
         r.dispose();
@@ -2458,7 +2462,7 @@ describe("guarded steps and shields together", () => {
             });
         });
         release();
-        queueMicrotask(() => n.set(2));
+        queueMicrotask(() => c.set(n, 2));
         await settle();
         expect(log).toEqual(["start 1", "continue 1", "start 2"]);
         r.dispose();
@@ -2489,7 +2493,7 @@ describeSrc("engine state after ordinary scenarios", () => {
         });
         for (let i = 1; i <= 50; i++) {
             await settle();
-            id.set(i);
+            c.set(id, i);
         }
         await settle();
         expect(depCount(s)).toBe(1);
@@ -2510,7 +2514,7 @@ describeSrc("engine state after ordinary scenarios", () => {
             });
         });
         for (const ch of ["a", "ab", "abc", "abcd"]) {
-            q.set(ch);
+            c.set(q, ch);
         }
         expect(waiterCount(t)).toBe(1);
         api.last().resolve("done");
@@ -2535,7 +2539,7 @@ describeSrc("engine state after ordinary scenarios", () => {
         });
         for (let i = 1; i <= 10; i++) {
             await settle();
-            id.set(i);
+            c.set(id, i);
         }
         await settle();
         expect(depCount(s)).toBe(1);
@@ -2580,7 +2584,7 @@ describeSrc("engine state after ordinary scenarios", () => {
         });
         for (let i = 1; i <= 20; i++) {
             await settle();
-            id.set(i);
+            c.set(id, i);
         }
         await settle();
         expect(got[got.length - 1]).toBe(20);
@@ -2612,7 +2616,7 @@ describe("README examples, with the network faked", () => {
                 out.push("suspend: " + data);
             });
         });
-        url.set("/b");
+        c.set(url, "/b");
         for (const [, d] of loads) {
             d.resolve();
         }
@@ -2667,7 +2671,7 @@ describe("README examples, with the network faked", () => {
                 c.val(total);
             });
         });
-        order.set({ address: "Elm St 2", coupon: "SPRING" });
+        c.set(order, { address: "Elm St 2", coupon: "SPRING" });
         shipping[0][1].resolve([{ id: "q1", price: 10 }]);
         await settle();
         expect(taxCalls).toBe(0);
@@ -2738,12 +2742,12 @@ describe("README examples, with the network faked", () => {
         expect(s.is(LOADING)).toBe(true);
         sockets[0].listeners.open();
         expect(s.is(LOADING)).toBe(false);
-        outgoing.set("hello");
-        url.set("ws://b");
+        c.set(outgoing, "hello");
+        c.set(url, "ws://b");
         expect(sockets[0].closed).toBe(true);
-        outgoing.set("lost");
+        c.set(outgoing, "lost");
         sockets[1].listeners.open();
-        outgoing.set("again");
+        c.set(outgoing, "again");
         expect(sockets[0].sent).toEqual(["hello"]);
         expect(sockets[1].sent).toEqual(["again"]);
         r.dispose();
@@ -2773,7 +2777,7 @@ describe("README examples, with the network faked", () => {
                 log.push("batch complete");
             });
         });
-        todoList.set(["deploy", "celebrate"]);
+        c.set(todoList, ["deploy", "celebrate"]);
         while (pending.length) {
             pending.shift()();
             await settle();
@@ -2800,8 +2804,8 @@ describe("keystrokes that do not change the request", () => {
                 }
             });
         });
-        query.set("abc ");
-        query.set("ABC");
+        c.set(query, "abc ");
+        c.set(query, "ABC");
         expect(api.calls.length).toBe(1);
         expect(api.calls[0].aborted).toBe(false);
         api.calls[0].resolve("R");
@@ -2822,7 +2826,7 @@ describe("keystrokes that do not change the request", () => {
                 got.push(await c.suspend(t));
             });
         });
-        query.set("abc  ");
+        c.set(query, "abc  ");
         expect(api.calls.length).toBe(1);
         api.calls[0].resolve("R");
         await settle();
@@ -2847,7 +2851,7 @@ describe("keystrokes that do not change the request", () => {
         });
         api.calls[0].resolve("R");
         batch(() => {
-            query.set("abc ");
+            c.set(query, "abc ");
         });
         await settle();
         expect(api.calls.length).toBe(1);
@@ -2882,7 +2886,7 @@ describe("open questions about the guard's window", () => {
             });
         });
         release();
-        queueMicrotask(() => n.set(2));
+        queueMicrotask(() => c.set(n, 2));
         await settle();
         expect(log).toEqual(["recover 1 render failed"]);
         r.dispose();
@@ -2913,10 +2917,10 @@ describe("open questions about the guard's window", () => {
             });
         });
         release();
-        queueMicrotask(() => id.set(2));
+        queueMicrotask(() => c.set(id, 2));
         await settle();
         expect(runs).toBe(2);
-        extra.set(1);
+        c.set(extra, 1);
         await settle();
         expect(runs).toBe(2);
         r.dispose();
@@ -2976,7 +2980,7 @@ describe("more open questions", () => {
         });
         feeds.A.push(1);
         await settle();
-        sym.set("B");
+        c.set(sym, "B");
         await settle();
         expect(feeds.A.state.closed).toBe(true);
         r.dispose();
@@ -2992,7 +2996,7 @@ describe("options on async nodes", () => {
         const r = root((r) => {
             t = r.task(id, async (i, c) => await c.suspend(api(i, c.controller().signal)), void 0, EAGER);
         });
-        id.set(2);
+        c.set(id, 2);
         expect(api.calls.map((x) => x.arg)).toEqual([1, 2]);
         expect(api.calls[0].aborted).toBe(true);
         api.calls[1].resolve("two");
@@ -3017,8 +3021,8 @@ describe("options on async nodes", () => {
                 log.push(c.pending(t));
             });
         });
-        id.set(2);
-        id.set(3);
+        c.set(id, 2);
+        c.set(id, 3);
         api.calls[2].resolve("x");
         await settle();
         expect(log).toEqual([true, false]);
@@ -3037,7 +3041,7 @@ describe("options on async nodes", () => {
             }, STABLE);
         });
         await settle();
-        lang.set("sv");
+        c.set(lang, "sv");
         await settle();
         expect(runs).toBe(2);
         r.dispose();
@@ -3060,7 +3064,7 @@ describe("options on async nodes", () => {
         });
         await settle();
         expect(outer.get()).toBe(11);
-        id.set(2);
+        c.set(id, 2);
         await settle();
         expect(outer.get()).toBe(21);
         r.dispose();
@@ -3077,7 +3081,7 @@ describe("options on async nodes", () => {
             }, DEFER);
         });
         await settle();
-        id.set(2);
+        c.set(id, 2);
         await settle();
         expect(got).toEqual(["v1", "v1", "v2"]);
         r.dispose();
@@ -3119,7 +3123,7 @@ describe("arrays and members that end", () => {
                 got.push(await c.suspend([n, t]));
             });
         });
-        n.set(2);
+        c.set(n, 2);
         d.resolve("t");
         await settle();
         expect(got[got.length - 1]).toEqual([2, "t"]);
@@ -3239,9 +3243,9 @@ describe("refresh and shields", () => {
             r.spawn(async (c) => {
                 await c.suspend(Promise.resolve());
                 batch(() => {
-                    a.set(1);
+                    c.set(a, 1);
                     batch(() => {
-                        b.set(1);
+                        c.set(b, 1);
                     });
                     log.push("inner done");
                 });

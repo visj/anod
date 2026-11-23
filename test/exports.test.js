@@ -115,7 +115,7 @@ describe("declarations", () => {
             c.effect(s, (v, cx) => { cx.is(TRACKING); }, DEFER);
             c.spawn(async (cx) => { cx.is(LOADING); }, STABLE);
             c.task(async (cx) => 1, void 0, EAGER);
-            const a = c.on(s, (v: number) => { s.set(v); });
+            const a = c.on(s, (v: number) => { c.set(s, v); });
             c.on(n, (v, args: string) => {}, "x");
             root((cx) => cx.on(s, (v) => {}));
             c.effect((cx) => { cx.on(s, (v) => {}); });
@@ -142,7 +142,7 @@ describe("declarations", () => {
                 cx.spawn(async (cx) => { cx.fatal("x"); });
                 cx.panic("x");
             });
-            try { s.set(2); } catch (e) { const d = e as Defect; if (d.type >= PANIC && d.type !== FATAL) {} const inner: Defect[] | null = d.inner; }
+            try { c.set(s, 2); } catch (e) { const d = e as Defect; if (d.type >= PANIC && d.type !== FATAL) {} const inner: Defect[] | null = d.inner; }
             if (REFUSE === PANIC) {}
         `);
         expect(diagnostics).toEqual([]);
@@ -206,7 +206,7 @@ describe("declarations", () => {
         });
         c2.get();
         expect(err).toBe(null);
-        s1.set(20);
+        c.set(s1, 20);
         c2.get();
         expect(err).toEqual(new Defect("too large", REFUSE));
     });

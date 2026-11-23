@@ -25,12 +25,12 @@ describe("throw mid-drain: engine state afterwards", () => {
         });
         expect(() => {
             batch(() => {
-                a.set(1);
-                b.set(() => { throw new Error("updater"); });
+                c.set(a, 1);
+                c.set(b, () => { throw new Error("updater"); });
             });
         }).toThrow();
         expect(runs).toBe(2);
-        a.set(2);
+        c.set(a, 2);
         expect(runs).toBe(3);
         r.dispose();
     });
@@ -49,14 +49,17 @@ describe("throw mid-drain: engine state afterwards", () => {
         const c2 = signal(0);
         expect(() => {
             batch(() => {
-                a.set(1);
-                b.set(() => { throw new Error("updater"); });
-                c2.set(5);
+                c.set(a, 1);
+                c.set(b, () => { throw new Error("updater"); });
+                c.set(c2, 5);
             });
         }).toThrow();
         expect(a.get()).toBe(1);
         await settle();
-        expect(c2.get()).toBe(5);
+        /** Changed 2026-11-23 (snapshot): an updater runs at the call, so it
+         *  throws inside the batch's fn, which stops before it writes c2. */
+        expect(c2.get()).toBe(0);
+        expect(b.get()).toBe(0);
     });
 
     /**
@@ -73,22 +76,24 @@ describe("throw mid-drain: engine state afterwards", () => {
         const b = signal(0);
         expect(() => {
             batch(() => {
-                a.set(() => { throw new Error("updater"); });
-                b.set(1);
+                c.set(a, () => { throw new Error("updater"); });
+                c.set(b, 1);
             });
         }).toThrow();
-        let ret;
-        batch(() => { ret = a.set(a.get()); });
-        expect(ret).toBe(false);
+        /** Changed 2026-11-23 (snapshot): c.set() returns nothing. A
+         *  phantom marker would now lose the next queued write, which goes
+         *  to _pending without a queue entry: the write must land. */
+        batch(() => { c.set(a, 7); });
+        expect(a.get()).toBe(7);
 
         const s = signal(0);
         const r = root((r) => {
-            r.effect(s, (v) => { if (v > 0) s.set(v + 1); });
+            r.effect(s, (v) => { if (v > 0) c.set(s, v + 1); });
         });
-        expect(() => s.set(1)).toThrow();
+        expect(() => c.set(s, 1)).toThrow();
         r.dispose();
-        batch(() => { ret = s.set(s.get()); });
-        expect(ret).toBe(false);
+        batch(() => { c.set(s, 100); });
+        expect(s.get()).toBe(100);
     });
 
     /**
@@ -114,9 +119,9 @@ describe("throw mid-drain: engine state afterwards", () => {
             });
             r.effect(s, () => { e2++; });
         });
-        expect(() => s.set(1)).toThrow();
+        expect(() => c.set(s, 1)).toThrow();
         expect(e2).toBe(2);
-        s.set(2);
+        c.set(s, 2);
         expect(e2).toBe(3);
         r.dispose();
     });
@@ -134,10 +139,10 @@ describe("throw mid-drain: engine state afterwards", () => {
         const s = signal(0);
         const out = signal(0);
         const r = root((r) => {
-            r.effect(s, (v) => { out.set(v); });
+            r.effect(s, (v) => { c.set(out, v); });
             r.effect(s, (v) => { if (v === 1) throw new Error("boom"); });
         });
-        expect(() => s.set(1)).toThrow();
+        expect(() => c.set(s, 1)).toThrow();
         expect(out.get()).toBe(1);
         r.dispose();
     });
@@ -160,12 +165,12 @@ describe("throw mid-drain: engine state afterwards", () => {
         });
         expect(() => {
             batch(() => {
-                a.set(1);
+                c.set(a, 1);
                 throw new Error("abort");
             });
         }).toThrow();
         const before = a.get();
-        b.set(1);
+        c.set(b, 1);
         expect(a.get()).toBe(before);
         expect(runs).toBe(before === 0 ? 1 : 2);
         r.dispose();
@@ -178,12 +183,12 @@ describe("throw mid-drain: engine state afterwards", () => {
         const r = root((r) => {
             r.recover(() => { recovered++; return true; });
             r.effect(s, (v) => { if (v === 1) throw new Error("boom"); });
-            r.effect(s, (v) => { out.set(v * 10); });
+            r.effect(s, (v) => { c.set(out, v * 10); });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(recovered).toBe(1);
         expect(out.get()).toBe(10);
-        s.set(2);
+        c.set(s, 2);
         expect(out.get()).toBe(20);
         r.dispose();
     });
@@ -193,11 +198,11 @@ describe("throw mid-drain: engine state afterwards", () => {
         const other = signal(0);
         const seen = [];
         const r = root((r) => {
-            r.effect(s, (v) => { if (v > 0) s.set(v + 1); });
+            r.effect(s, (v) => { if (v > 0) c.set(s, v + 1); });
         });
         let caught = null;
         try {
-            s.set(1);
+            c.set(s, 1);
         } catch (e) {
             caught = e;
         }
@@ -209,12 +214,12 @@ describe("throw mid-drain: engine state afterwards", () => {
         const r2 = root((r) => {
             r.effect(other, (v) => { seen.push(v); });
         });
-        other.set(1);
+        c.set(other, 1);
         batch(() => {
-            other.set(2);
-            other.set(3);
+            c.set(other, 2);
+            c.set(other, 3);
         });
-        s.set(-1);
+        c.set(s, -1);
         expect(s.get()).toBe(-1);
         expect(seen).toEqual([0, 1, 3]);
         r2.dispose();
@@ -243,9 +248,9 @@ describe("re-entrant flush", () => {
             r.effect(s, () => { e1++; flush(); });
             r.effect(s, () => {});
         });
-        s.set(1);
+        c.set(s, 1);
         expect(errors).toBe(0);
-        s.set(2);
+        c.set(s, 2);
         expect(e1).toBe(3);
         r.dispose();
     });
@@ -264,7 +269,7 @@ describe("re-entrant flush", () => {
             r.effect((cx) => { cx.val(comp); });
             r.effect(s, () => {});
         });
-        s.set(1);
+        c.set(s, 1);
         expect(comp.get()).toBe(1);
         r.dispose();
     });
@@ -285,12 +290,12 @@ describe("re-entrant flush", () => {
             r.recover(() => { errors++; return true; });
             r.effect(s, (v) => {
                 if (v) {
-                    inner = root(() => { x.set(v); });
+                    inner = root(() => { c.set(x, v); });
                 }
             });
             r.effect(s, () => {});
         });
-        s.set(1);
+        c.set(s, 1);
         expect(errors).toBe(0);
         expect(x.get()).toBe(1);
         inner.dispose();
@@ -313,10 +318,10 @@ describe("re-entrant flush", () => {
             r.effect((cx) => { seen.push(cx.val(a) + ":" + cx.val(b)); });
         });
         batch(() => {
-            a.set(1);
+            c.set(a, 1);
             flush();
-            b.set(2);
-            b.set(3);
+            c.set(b, 2);
+            c.set(b, 3);
         });
         expect(seen).toEqual(["0:0", "1:0", "1:3"]);
         r.dispose();
@@ -330,9 +335,9 @@ describe("re-entrant flush", () => {
         const r = root((r) => {
             r.effect((cx) => { seen.push([cx.val(a), cx.val(b), cx.val(d)].join(",")); });
         });
-        a.set((v) => {
-            b.set(1);
-            batch(() => { d.set(2); });
+        c.set(a, (v) => {
+            c.set(b, 1);
+            batch(() => { c.set(d, 2); });
             return v + 1;
         });
         expect([a.get(), b.get(), d.get()]).toEqual([1, 1, 2]);
@@ -349,10 +354,10 @@ describe("re-entrant flush", () => {
         });
         runs = 0;
         batch(() => {
-            a.set(1);
+            c.set(a, 1);
             try {
                 batch(() => {
-                    b.set(2);
+                    c.set(b, 2);
                     throw new Error("inner");
                 });
             } catch (e) { }
@@ -378,8 +383,8 @@ describe("writes scheduled while the sender queue drains", () => {
         const a = signal(0);
         const b = signal(0);
         batch(() => {
-            a.set((v) => {
-                b.set(5);
+            c.set(a, (v) => {
+                c.set(b, 5);
                 return v + 1;
             });
         });
@@ -400,7 +405,7 @@ describe("writes scheduled while the sender queue drains", () => {
         const saving = signal(false);
         batch(() => {
             r.set("b", async (rc) => {
-                saving.set(true);
+                c.set(saving, true);
                 await rc.suspend(new Promise(() => {}));
             });
         });
@@ -423,7 +428,7 @@ describe("writes scheduled while the sender queue drains", () => {
         });
         runs = 0;
         batch(() => {
-            a.set((v) => {
+            c.set(a, (v) => {
                 b.get().n = 1;
                 b.notify();
                 return v + 1;
@@ -467,7 +472,7 @@ describe("resource writes in queued paths", () => {
                 }
             });
         });
-        s.set(3);
+        c.set(s, 3);
         expect(r.get()).toBe(6);
         owner.dispose();
     });
@@ -528,7 +533,7 @@ describe("contextual writes (c.set)", () => {
         const b = signal(0);
         let comp;
         const r = root((r) => {
-            r.effect(trigger, (t) => { if (t) a.set(t); });
+            r.effect(trigger, (t) => { if (t) c.set(a, t); });
             comp = r.compute((cx) => {
                 cx.val(trigger);
                 const v = cx.val(a);
@@ -537,7 +542,7 @@ describe("contextual writes (c.set)", () => {
             });
             r.effect((cx) => { cx.val(comp); });
         });
-        trigger.set(5);
+        c.set(trigger, 5);
         expect(a.get()).toBe(5);
         expect(comp.get()).toBe(5);
         r.dispose();
@@ -555,14 +560,14 @@ describe("contextual writes (c.set)", () => {
         const b = signal(0);
         const seen = [];
         const r = root((r) => {
-            r.effect(trigger, (t) => { if (t) a.set(t); });
+            r.effect(trigger, (t) => { if (t) c.set(a, t); });
             r.effect((cx) => {
                 cx.val(trigger);
                 seen.push(cx.val(a));
                 cx.set(b, seen.length);
             });
         });
-        trigger.set(7);
+        c.set(trigger, 7);
         expect(seen).toEqual([0, 0, 7]);
         r.dispose();
     });
@@ -592,13 +597,16 @@ describe("contextual writes (c.set)", () => {
                     cx.set(name, low);
                 }
             });
-            r.effect(trigger, (t) => { if (t) name.set("CAROL"); });
+            r.effect(trigger, (t) => { if (t) c.set(name, "CAROL"); });
         });
         batch(() => {
-            name.set("BOB");
-            trigger.set(1);
+            c.set(name, "BOB");
+            c.set(trigger, 1);
         });
-        expect(seen).toEqual(["alice", "BOB", "CAROL"]);
+        /** Changed 2026-11-23 (snapshot): the contextual-write guard is
+         *  dropped: "bob" and "CAROL" land in one tick, the last wins, and
+         *  the interceptor runs again on its own "carol", which it keeps. */
+        expect(seen).toEqual(["alice", "BOB", "CAROL", "carol"]);
         expect(name.get()).toBe("carol");
         r.dispose();
     });
@@ -625,8 +633,9 @@ describe("contextual writes (c.set)", () => {
             });
         });
         expect(s.get()).toBe(1);
-        s.set(2);
-        expect(seen).toEqual([0, 20]);
+        c.set(s, 2);
+        /** Changed 2026-11-23 (snapshot): the guard is dropped, so its own write runs it again (10). */
+        expect(seen).toEqual([0, 10, 20]);
         r.dispose();
     });
 
@@ -645,13 +654,16 @@ describe("contextual writes (c.set)", () => {
                     cx.set(name, low);
                 }
             });
-            r.effect(trigger, (t) => { if (t) name.set("CAROL"); });
+            r.effect(trigger, (t) => { if (t) c.set(name, "CAROL"); });
         });
         batch(() => {
-            name.set("BOB");
-            trigger.set(1);
+            c.set(name, "BOB");
+            c.set(trigger, 1);
         });
-        expect(seen).toEqual(["alice", "BOB", "CAROL"]);
+        /** Changed 2026-11-23 (snapshot): the contextual-write guard is
+         *  dropped: "bob" and "CAROL" land in one tick, the last wins, and
+         *  the interceptor runs again on its own "carol", which it keeps. */
+        expect(seen).toEqual(["alice", "BOB", "CAROL", "carol"]);
         expect(name.get()).toBe("carol");
         r.dispose();
     });
@@ -680,7 +692,7 @@ describe("contextual writes (c.set)", () => {
         r.dispose();
     });
 
-    test("self-guarded c.set inside a batch with other writes runs the writer once", () => {
+    test("c.set of a dep inside a batch with other writes runs the writer once more", () => {
         const a = signal(0);
         const b = signal(0);
         let runs = 0;
@@ -694,10 +706,12 @@ describe("contextual writes (c.set)", () => {
         });
         runs = 0;
         batch(() => {
-            a.set(3);
+            c.set(a, 3);
         });
         expect(b.get()).toBe(6);
-        expect(runs).toBe(1);
+        /** Changed 2026-11-23 (snapshot): the guard is dropped, so its own
+         *  write of b runs it once more, which writes 6 again: no change. */
+        expect(runs).toBe(2);
         r.dispose();
     });
 });
@@ -712,7 +726,7 @@ describe("notify() interplay", () => {
         runs = 0;
         batch(() => {
             s.notify();
-            s.set(1);
+            c.set(s, 1);
             s.notify();
         });
         expect(runs).toBe(1);
@@ -733,9 +747,9 @@ describe("ordering and glitch-freedom", () => {
             });
         });
         batch(() => {
-            a.set(10);
-            b.set(20);
-            a.set((v) => v + 1);
+            c.set(a, 10);
+            c.set(b, 20);
+            c.set(a, (v) => v + 1);
         });
         expect(seen).toEqual(["1,2,3", "11,20,31"]);
         r.dispose();
@@ -748,8 +762,8 @@ describe("ordering and glitch-freedom", () => {
             r.effect(obj, (o) => { seen.push(o.n); });
         });
         batch(() => {
-            obj.set((o) => { o.n++; });
-            obj.set((o) => { o.n++; });
+            c.set(obj, (o) => { o.n++; });
+            c.set(obj, (o) => { o.n++; });
         });
         expect(seen).toEqual([0, 2]);
         r.dispose();

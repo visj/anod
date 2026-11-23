@@ -2,10 +2,11 @@
  * Type tests, checked by `tsc -p .`: each line fails to compile if a
  * type is wrong. Nothing here runs.
  */
-import { root, resource, DEFER, STABLE } from "../types/index.js";
+import { c, root, resource, DEFER, STABLE } from "../types/index.js";
 import type {
 	Defect,
 	Signal,
+	MutableSignal,
 	Task,
 	Resource,
 	Spawn,
@@ -230,3 +231,23 @@ root((r) => {
 resource(0, () => 1, DEFER);
 // @ts-expect-error
 resource(0, () => 1, STABLE);
+
+// c.set() is the one way to write: on the global c, a root and every context
+declare const mut: MutableSignal<number[]>;
+c.set(plain, 1);
+c.set(plain, (n) => n + 1);
+c.set(mut, (list) => {
+	list.push(1);
+});
+root((r) => {
+	r.set(plain, 2);
+});
+// A signal has no set() of its own
+// @ts-expect-error
+plain.set(1);
+// An updater of a signal that isn't mutable returns the value
+// @ts-expect-error
+c.set(plain, (n) => {});
+// A compute can't be written
+// @ts-expect-error
+c.set(c.compute(() => 1), 1);

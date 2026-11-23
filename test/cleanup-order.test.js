@@ -12,7 +12,7 @@ describe("the controller is aborted before cleanups run", () => {
             return v;
         });
         comp.get();
-        s.set(1);
+        c.set(s, 1);
         comp.get();
         expect(seen).toEqual([true]);
     });
@@ -37,7 +37,7 @@ describe("the controller is aborted before cleanups run", () => {
             const signal = cx.controller().signal;
             cx.cleanup(() => seen.push(signal.aborted));
         });
-        s.set(1);
+        c.set(s, 1);
         expect(seen).toEqual([true]);
     });
 
@@ -75,7 +75,7 @@ describe("teardown runs abort, then finalize, then children, then cleanups", () 
         const s = signal(0);
         const log = [];
         inflight(s, log);
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["abort0", "finalize0", "child0", "cleanup0"]);
     });
 
@@ -97,7 +97,7 @@ describe("teardown runs abort, then finalize, then children, then cleanups", () 
             return v;
         });
         comp.get();
-        s.set(1);
+        c.set(s, 1);
         comp.get();
         comp.dispose();
         expect(log).toEqual(["abort0", "cleanup0", "abort1", "cleanup1"]);
@@ -122,7 +122,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
         });
         let caught = null;
         try {
-            s.set(1);
+            c.set(s, 1);
         } catch (err) {
             caught = err;
         }
@@ -145,12 +145,12 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
             return v * 10;
         });
         expect(comp.get()).toBe(0);
-        s.set(1);
+        c.set(s, 1);
         expect(comp.get().type).toBe(PANIC);
         expect(comp.is(ERROR)).toBe(true);
         expect(comp.get().error.message).toBe("boom");
         expect(runs).toBe(1);
-        s.set(2);
+        c.set(s, 2);
         expect(comp.get()).toBe(20);
         expect(runs).toBe(2);
     });
@@ -176,7 +176,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
         });
         let thrown = null;
         try {
-            s.set(1);
+            c.set(s, 1);
         } catch (err) {
             thrown = err;
         }
@@ -210,7 +210,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(caught).toEqual(["own: boom", "root: boom"]);
         expect(runs).toBe(1);
         expect(e.is(DISPOSED)).toBe(true);
@@ -224,7 +224,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
                 throw new Error("boom");
             });
         });
-        expect(() => s.set(1)).toThrow();
+        expect(() => c.set(s, 1)).toThrow();
     });
 
     test("dispose() finishes the disposal, then throws what no handler took", () => {
@@ -309,7 +309,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
         });
         let thrown = null;
         try {
-            s.set(1);
+            c.set(s, 1);
         } catch (err) {
             thrown = err;
         }
@@ -338,7 +338,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
             });
         });
         expect(caught).toEqual([]);
-        s.set(1);
+        c.set(s, 1);
         expect(caught).toEqual(["finalize"]);
         expect(e.is(DISPOSED)).toBe(true);
     });
@@ -359,10 +359,10 @@ describe("an async run is torn down by the next run", () => {
             await cx.suspend(Promise.resolve());
         });
         await tick();
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["child0", "cleanup0"]);
         await tick();
-        s.set(2);
+        c.set(s, 2);
         expect(log).toEqual(["child0", "cleanup0", "child1", "cleanup1"]);
     });
 
@@ -376,7 +376,7 @@ describe("an async run is torn down by the next run", () => {
             cx.finalize(() => log.push("finalize" + v));
             await cx.suspend(new Promise(() => {}));
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["abort0", "finalize0", "cleanup0"]);
     });
 
@@ -392,7 +392,7 @@ describe("an async run is torn down by the next run", () => {
             await cx.suspend(t);
         });
         await tick();
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["cleanup0"]);
     });
 });

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, LOADING } from "#anod";
+import { signal, root, batch, LOADING, c } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -38,7 +38,7 @@ describe("stale task activation", () => {
 		/** Re-run task within the same flush cycle by batching
 		 *  with another signal that triggers a pull. */
 		batch(() => {
-			source.set(2);
+			c.set(source, 2);
 		});
 		await settle();
 		expect(settleCount).toBe(1);
@@ -98,7 +98,7 @@ describe("stale task activation", () => {
 		 */
 		taskRuns = 0;
 		console.log("before set: doubled._time =", doubled._time, "task._time =", task._time);
-		source.set(2);
+		c.set(source, 2);
 		console.log("after set: doubled._time =", doubled._time, "task._time =", task._time);
 
 		/** Task must re-run with the new value. */
@@ -137,7 +137,7 @@ describe("stale spawn activation", () => {
 		await settle();
 		expect(observed).toEqual([]);
 
-		trigger.set(1);
+		c.set(trigger, 1);
 		await settle();
 		expect(observed).toEqual(["new:1"]);
 
@@ -169,7 +169,7 @@ describe("stale spawn activation", () => {
 		await settle();
 		expect(spawnRef.is(LOADING)).toBe(false);
 
-		trigger.set(1);
+		c.set(trigger, 1);
 		await settle();
 		/** After re-run and settle, should not be loading. */
 		expect(spawnRef.is(LOADING)).toBe(false);
@@ -198,7 +198,7 @@ describe("stale spawn activation", () => {
 
 		await settle();
 
-		trigger.set(1);
+		c.set(trigger, 1);
 		await settle();
 		expect(errors).toEqual([]);
 

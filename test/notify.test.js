@@ -26,7 +26,7 @@ describe("equal()", () => {
         });
 
         runs = 0;
-        s1.set(2);
+        c.set(s1, 2);
         expect(c1.get()).toBe(2);
         /** c2 should not have re-run because c1 declared itself equal */
         expect(runs).toBe(0);
@@ -48,7 +48,7 @@ describe("equal()", () => {
         expect(c1.get()).toBe(42);
         runs = 0;
         /** Value stays 42, but equal(false) forces notification */
-        s1.set(2);
+        c.set(s1, 2);
         c2.get();
         expect(runs).toBe(1);
     });
@@ -67,7 +67,7 @@ describe("equal()", () => {
         });
 
         runs = 0;
-        s1.set(2);
+        c.set(s1, 2);
         expect(runs).toBe(1);
     });
 
@@ -84,7 +84,7 @@ describe("equal()", () => {
         });
 
         runs = 0;
-        s1.set(2);
+        c.set(s1, 2);
         c2.get();
         /** c1 returns 42 both times, so c2 should not re-run */
         expect(runs).toBe(0);
@@ -102,7 +102,7 @@ describe("equal()", () => {
         });
 
         runs = 0;
-        s1.set(2);
+        c.set(s1, 2);
         c2.get();
         expect(runs).toBe(1);
         expect(c2.get()).toBe(4);
@@ -160,7 +160,7 @@ describe("equal()", () => {
         });
 
         runs = 0;
-        s1.set(2);
+        c.set(s1, 2);
         c2.get();
         /** Last call was equal(false), so c2 should re-run */
         expect(runs).toBe(1);
@@ -180,7 +180,7 @@ describe("equal()", () => {
         });
 
         runs = 0;
-        s1.set(2);
+        c.set(s1, 2);
         c2.get();
         /** Last call was equal(true), so c2 should not re-run */
         expect(runs).toBe(0);
@@ -204,21 +204,21 @@ describe("equal()", () => {
 
         runs = 0;
         /** First run: no equal(false), value stays 42 → no notification */
-        s1.set(2);
+        c.set(s1, 2);
         c2.get();
         expect(runs).toBe(0);
 
         /** Second run: equal(false) → force notification */
         forceNotify = true;
         runs = 0;
-        s1.set(3);
+        c.set(s1, 3);
         c2.get();
         expect(runs).toBe(1);
 
         /** Third run: no equal(false) again → no notification */
         forceNotify = false;
         runs = 0;
-        s1.set(4);
+        c.set(s1, 4);
         c2.get();
         expect(runs).toBe(0);
     });

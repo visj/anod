@@ -9,7 +9,7 @@ describe("signal", () => {
 
     test("can be set by passing in a new value", () => {
         const s1 = signal(1);
-        s1.set(2);
+        c.set(s1, 2);
         expect(s1.get()).toBe(2); // "Value should update"
     });
 
@@ -23,7 +23,7 @@ describe("signal", () => {
         });
 
         expect(c1.get()).toBe(1);
-        s1.set(1);
+        c.set(s1, 1);
         expect(c1.get()).toBe(1); // "Compute count should remain 1"
     });
 
@@ -37,7 +37,7 @@ describe("signal", () => {
         });
 
         expect(c1.get()).toBe(1);
-        s1.set(2);
+        c.set(s1, 2);
         expect(c1.get()).toBe(2); // "Compute count should increment"
     });
 
@@ -62,15 +62,15 @@ describe("signal", () => {
 
             expect(count).toBe(1, "initial"); // "Initial execution"
 
-            s1.set(5);
+            c.set(s1, 5);
             c1.get();
             expect(count).toBe(2, "s1"); // "Propagates on s1 change"
 
-            s2.set(4);
+            c.set(s2, 4);
             c1.get();
             expect(count).toBe(3, "s2"); // "Propagates on s2 change"
 
-            s3.set(6);
+            c.set(s3, 6);
             c1.get();
             expect(count).toBe(4, "s3"); // "Propagates on s3 change"
         });

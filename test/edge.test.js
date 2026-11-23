@@ -19,9 +19,9 @@ describe("edge cases", () => {
             });
 
             expect(c1.get()).toBe(10);
-            s1.set(2);
+            c.set(s1, 2);
             expect(c1.get()).toBe(20);
-            s1.set(3);
+            c.set(s1, 3);
             expect(c1.get()).toBe(30);
         });
 
@@ -46,10 +46,10 @@ describe("edge cases", () => {
             });
 
             expect(outerRuns).toBe(1);
-            s1.set(1);
+            c.set(s1, 1);
             expect(outerRuns).toBe(2);
             /** Outer effect should still track s2 */
-            s2.set(1);
+            c.set(s2, 1);
             expect(outerRuns).toBe(3);
             r.dispose();
         });
@@ -74,10 +74,10 @@ describe("edge cases", () => {
             });
 
             expect(outerRuns).toBe(1);
-            s1.set(1);
+            c.set(s1, 1);
             expect(outerRuns).toBe(2);
             /** Outer effect survived -- root's recover handled the error */
-            s1.set(2);
+            c.set(s1, 2);
             expect(outerRuns).toBe(3);
             r.dispose();
         });
@@ -95,9 +95,9 @@ describe("edge cases", () => {
             });
 
             expect(c1.get()).toBe(101);
-            s1.set(2);
+            c.set(s1, 2);
             expect(c1.get()).toBe(102);
-            s1.set(3);
+            c.set(s1, 3);
             expect(c1.get()).toBe(103);
         });
 
@@ -121,9 +121,9 @@ describe("edge cases", () => {
             });
 
             expect(parentRuns).toBe(1);
-            s1.set(1);
+            c.set(s1, 1);
             expect(parentRuns).toBe(2);
-            s1.set(2);
+            c.set(s1, 2);
             expect(parentRuns).toBe(3);
             r.dispose();
         });
@@ -150,7 +150,7 @@ describe("edge cases", () => {
             });
 
             secondRan = false;
-            s1.set(1);
+            c.set(s1, 1);
             expect(secondRan).toBe(true);
             r.dispose();
         });
@@ -175,7 +175,7 @@ describe("edge cases", () => {
             });
 
             siblingRuns = 0;
-            s1.set(1);
+            c.set(s1, 1);
             expect(siblingRuns).toBe(1);
             r.dispose();
         });
@@ -195,11 +195,11 @@ describe("edge cases", () => {
             expect(d.get()).toBe(11);
             expect(runs).toBe(1);
 
-            s1.set(2);
+            c.set(s1, 2);
             expect(d.get()).toBe(12);
             expect(runs).toBe(2);
 
-            s2.set(20);
+            c.set(s2, 20);
             expect(d.get()).toBe(22);
             expect(runs).toBe(3);
         });
@@ -217,7 +217,7 @@ describe("edge cases", () => {
             expect(d.get()).toBe(42);
             expect(runs).toBe(1);
 
-            s1.set(2);
+            c.set(s1, 2);
             /** compute runs because s1 changed, but value is still 42 */
             expect(d.get()).toBe(42);
             expect(runs).toBe(2);
@@ -232,7 +232,7 @@ describe("edge cases", () => {
             c.effect(c => { last = c.val(s1); }, STABLE);
 
             expect(last).toBe(1);
-            s1.set(2);
+            c.set(s1, 2);
             expect(last).toBe(2);
         });
 
@@ -246,7 +246,7 @@ describe("edge cases", () => {
             });
 
             expect(cleanups).toBe(0);
-            s1.set(2);
+            c.set(s1, 2);
             expect(cleanups).toBe(1);
         });
     });
@@ -311,7 +311,7 @@ describe("edge cases", () => {
             await tick();
             expect(t.get()).toBe(10);
 
-            s1.set(2);
+            c.set(s1, 2);
             t.get();
             await tick();
             await tick();
@@ -334,7 +334,7 @@ describe("edge cases", () => {
             expect(t.get()).toBe("a");
             expect(runs).toBe(1);
 
-            s1.set(false);
+            c.set(s1, false);
             t.get();
             await tick();
             await tick();
@@ -342,7 +342,7 @@ describe("edge cases", () => {
             expect(runs).toBe(2);
 
             /** s2 should no longer be tracked */
-            s2.set("x");
+            c.set(s2, "x");
             t.get();
             await tick();
             await tick();
@@ -350,7 +350,7 @@ describe("edge cases", () => {
             expect(runs).toBe(2);
 
             /** s3 should be tracked */
-            s3.set("y");
+            c.set(s3, "y");
             t.get();
             await tick();
             await tick();
@@ -437,10 +437,10 @@ describe("edge cases", () => {
 
             expect(runs).toBe(1);
 
-            s1.set(2);
+            c.set(s1, 2);
             expect(runs).toBe(2);
 
-            s2.set(20);
+            c.set(s2, 20);
             expect(runs).toBe(3);
         });
 
@@ -463,18 +463,18 @@ describe("edge cases", () => {
 
             expect(runs).toBe(1);
 
-            s2.set(1);
+            c.set(s2, 1);
             expect(runs).toBe(2);
 
-            s1.set(false);
+            c.set(s1, false);
             expect(runs).toBe(3);
 
             /** s2 should no longer be tracked */
-            s2.set(2);
+            c.set(s2, 2);
             expect(runs).toBe(3);
 
             /** s3 should be tracked now */
-            s3.set(1);
+            c.set(s3, 1);
             expect(runs).toBe(4);
         });
     });
@@ -494,7 +494,7 @@ describe("edge cases", () => {
             });
 
             expect(runs).toBe(1);
-            s1.set(1);
+            c.set(s1, 1);
             expect(runs).toBe(2);
         });
 
@@ -505,9 +505,9 @@ describe("edge cases", () => {
             const sum = c.compute(c => { return c.val(left) + c.val(right); }, void 0, STABLE);
 
             expect(sum.get()).toBe(5);
-            s1.set(2);
+            c.set(s1, 2);
             expect(sum.get()).toBe(10);
-            s1.set(3);
+            c.set(s1, 3);
             expect(sum.get()).toBe(15);
         });
 
@@ -524,7 +524,7 @@ describe("edge cases", () => {
             });
 
             expect(runs).toBe(1);
-            s1.set(1);
+            c.set(s1, 1);
             expect(runs).toBe(2);
             expect(c1.get()).toBe(5);
         });
@@ -545,7 +545,7 @@ describe("edge cases", () => {
             expect(c1Runs).toBe(1);
             expect(c2Runs).toBe(1);
 
-            s1.set(2);
+            c.set(s1, 2);
             /** c1 runs but returns same value; c2 should NOT run */
             expect(c1Runs).toBe(2);
             expect(c2Runs).toBe(1);
@@ -562,7 +562,7 @@ describe("edge cases", () => {
             c.effect(c4, val => { runs++; });
 
             expect(runs).toBe(1);
-            s1.set(1);
+            c.set(s1, 1);
             /** c1 absorbs, c2/c3/c4 should not run, effect should not run */
             expect(runs).toBe(1);
         });
@@ -582,8 +582,8 @@ describe("edge cases", () => {
 
             expect(runs).toBe(1);
             batch(() => {
-                s1.set(1);
-                s2.set(2);
+                c.set(s1, 1);
+                c.set(s2, 2);
             });
             expect(runs).toBe(2);
         });
@@ -597,7 +597,7 @@ describe("edge cases", () => {
             expect(runs).toBe(1);
             batch(() => {
                 batch(() => {
-                    s1.set(1);
+                    c.set(s1, 1);
                 });
                 /** Still inside outer batch -- effect hasn't run yet */
             });
@@ -609,7 +609,7 @@ describe("edge cases", () => {
             let mid = -1;
 
             batch(() => {
-                s1.set(1);
+                c.set(s1, 1);
                 mid = s1.get();
             });
 
@@ -626,7 +626,7 @@ describe("edge cases", () => {
 
             expect(c1.get()).toBe(2);
             c1.dispose();
-            s1.set(2);
+            c.set(s1, 2);
             /** Disposed compute retains nothing usable */
         });
 
@@ -638,7 +638,7 @@ describe("edge cases", () => {
 
             expect(runs).toBe(1);
             e1.dispose();
-            s1.set(1);
+            c.set(s1, 1);
             expect(runs).toBe(1);
         });
 
@@ -653,7 +653,7 @@ describe("edge cases", () => {
 
             expect(runs).toBe(2);
             r.dispose();
-            s1.set(1);
+            c.set(s1, 1);
             expect(runs).toBe(2);
         });
 
@@ -682,16 +682,16 @@ describe("edge cases", () => {
             expect(c1.get()).toBe("a");
 
             /** Switch branch */
-            s1.set(false);
+            c.set(s1, false);
             expect(c1.get()).toBe("b");
             expect(runs).toBe(2);
 
             /** s2 should no longer trigger */
-            s2.set("x");
+            c.set(s2, "x");
             expect(runs).toBe(2);
 
             /** s3 should trigger */
-            s3.set("y");
+            c.set(s3, "y");
             expect(c1.get()).toBe("y");
             expect(runs).toBe(3);
         });
@@ -710,7 +710,7 @@ describe("edge cases", () => {
             c.effect(c => { runs++; c.val(c1); });
 
             expect(runs).toBe(1);
-            s1.set(1);
+            c.set(s1, 1);
             /** c1 value changed but equal(true) suppresses */
             expect(runs).toBe(1);
         });
@@ -728,7 +728,7 @@ describe("edge cases", () => {
             c.effect(c => { runs++; c.val(c1); });
 
             expect(runs).toBe(1);
-            s1.set(1);
+            c.set(s1, 1);
             /** Value didn't change (still 42) but equal(false) forces */
             expect(runs).toBe(2);
         });
@@ -794,7 +794,7 @@ describe("edge cases", () => {
             let s2val = 0;
 
             c.effect(c => {
-                s2.set(c.val(s1) * 10);
+                c.set(s2, c.val(s1) * 10);
             });
 
             c.effect(c => {
@@ -802,7 +802,7 @@ describe("edge cases", () => {
             });
 
             expect(s2val).toBe(0);
-            s1.set(1);
+            c.set(s1, 1);
             expect(s2val).toBe(10);
         });
     });
@@ -823,7 +823,7 @@ describe("edge cases", () => {
             });
 
             expect(caught).toBeNull();
-            s1.set(1);
+            c.set(s1, 1);
             expect(caught.type).toBe(2);
             expect(caught.error).toBeInstanceOf(Error);
             expect(caught.error.message).toBe("effect err");
@@ -853,7 +853,7 @@ describe("edge cases", () => {
             }
 
             expect(current.get()).toBe(50);
-            head.set(1);
+            c.set(head, 1);
             expect(current.get()).toBe(51);
         });
     });
@@ -869,7 +869,7 @@ describe("edge cases", () => {
 
             expect(total).toBe(0);
             total = 0;
-            s1.set(1);
+            c.set(s1, 1);
             expect(total).toBe(50);
         });
     });
@@ -884,7 +884,7 @@ describe("edge cases", () => {
             const c3 = c.compute(c => { return c.val(c1) + c.val(c2); }, void 0, STABLE);
 
             expect(c3.get()).toBe(9);
-            s1.set(3);
+            c.set(s1, 3);
             expect(c3.get()).toBe(15);
         });
     });

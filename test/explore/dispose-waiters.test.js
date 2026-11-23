@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, PANIC, DISPOSED, ERROR } from "#anod";
+import { signal, resource, root, PANIC, DISPOSED, ERROR, c } from "#anod";
 import { Defect } from "#anod-internal";
 
 /**
@@ -127,7 +127,7 @@ function waitOnTask(r, taskFirst, body) {
     });
     if (!taskFirst) {
         task = r.task((cx) => cx.suspend(never()));
-        go.set(1);
+        c.set(go, 1);
     }
     return { task, spawn };
 }

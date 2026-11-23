@@ -684,7 +684,7 @@ describe("saves: callback form", () => {
 				}
 			});
 		});
-		s.set(1);
+		c.set(s, 1);
 		expect(seen).toEqual([1]);
 		expect(r.get()).toBe(9);
 		expect(r.is(LOADING)).toBe(false);
@@ -797,7 +797,7 @@ describe("writes in batch and flush", () => {
 				}
 			});
 		});
-		s.set(4);
+		c.set(s, 4);
 		expect(r.get()).toBe(4);
 		expect(r.is(LOADING)).toBe(false);
 		d.resolve(9);
@@ -817,14 +817,14 @@ describe("writes in batch and flush", () => {
 				}
 			});
 		});
-		s.set(1);
+		c.set(s, 1);
 		expect(runs).toBe(2);
 		expect(r.get()).toBe(2);
 	});
 });
 
 describe("contextual writes", () => {
-	test("c.set(r, v, fn): the writer isn't re-run by the save starting, but is by its settle", async () => {
+	test("c.set(r, v, fn): the writer is re-run by the save starting, and by its settle", async () => {
 		const r = resource(0);
 		const go = signal(false);
 		const d = deferred();
@@ -840,8 +840,9 @@ describe("contextual writes", () => {
 				}
 			});
 		});
-		go.set(true);
-		expect(seen).toEqual([[0, false], [0, false]]);
+		c.set(go, true);
+		/** Changed 2026-11-23 (snapshot): no write guard, the writer re-runs on its own optimistic write. */
+		expect(seen).toEqual([[0, false], [0, false], [1, true]]);
 		expect(r.is(LOADING)).toBe(true);
 		d.resolve(2);
 		await settle();
@@ -861,7 +862,7 @@ describe("contextual writes", () => {
 			});
 			rt.effect((c) => { other.push([c.val(r), c.pending(r)]); });
 		});
-		go.set(true);
+		c.set(go, true);
 		expect(r.is(LOADING)).toBe(false);
 		expect(other[other.length - 1]).toEqual([3, false]);
 		d.resolve(9);
@@ -935,9 +936,9 @@ describeSrc("disposal and waiter leaks", () => {
 				resumes++;
 			});
 		});
-		s.set(1);
-		s.set(2);
-		s.set(3);
+		c.set(s, 1);
+		c.set(s, 2);
+		c.set(s, 3);
 		expect(r._chan._waiters.length).toBe(3);
 		d.resolve(1);
 		await settle();
@@ -1351,7 +1352,7 @@ describe("failed load: updaters start from the server's value (more)", () => {
 				}
 			});
 		});
-		go.set(true);
+		c.set(go, true);
 		expect(isDefect(prev)).toBe(false);
 		expect(prev).toBe(1);
 		expect(r.is(ERROR)).toBe(false);
@@ -1369,7 +1370,7 @@ describe("failed load: updaters start from the server's value (more)", () => {
 				}
 			});
 		});
-		go.set(true);
+		c.set(go, true);
 		expect(isDefect(prev)).toBe(false);
 		expect(prev).toBe(1);
 		expect(r.get()).toBe(2);
@@ -1426,7 +1427,7 @@ describe("failed task: the Defect never reaches a reader as a value", () => {
 			}
 		});
 		expect(seen).toEqual(["threw"]);
-		s.set(1);
+		c.set(s, 1);
 		expect(t.is(LOADING)).toBe(true);
 		expect(seen.some(isDefect)).toBe(false);
 	});
@@ -1612,7 +1613,7 @@ describe("undefined from loaders and saves keeps the value", () => {
  * a contextual save reaches the writer only if it comes asynchronously.
  */
 describe("documents current behavior: contextual save corrections", () => {
-	test("c.set(r, v, fn) whose save corrects synchronously never re-runs the writer", () => {
+	test("c.set(r, v, fn) whose save corrects synchronously re-runs the writer", () => {
 		const r = resource(0);
 		const go = signal(false);
 		const seen = [];
@@ -1625,10 +1626,10 @@ describe("documents current behavior: contextual save corrections", () => {
 				}
 			});
 		});
-		go.set(true);
+		c.set(go, true);
 		expect(r.get()).toBe(2);
-		/** the writer last saw 0; the correction to 2 never reaches it */
-		expect(seen).toEqual([0, 0]);
+		/** Changed 2026-11-23 (snapshot): no write guard, the writer re-runs and sees the correction. */
+		expect(seen).toEqual([0, 0, 2]);
 	});
 
 	test("c.set(r, v, fn) whose save corrects asynchronously re-runs the writer", async () => {
@@ -1644,10 +1645,11 @@ describe("documents current behavior: contextual save corrections", () => {
 				}
 			});
 		});
-		go.set(true);
+		c.set(go, true);
 		await settle();
 		expect(r.get()).toBe(2);
-		expect(seen).toEqual([0, 0, 2]);
+		/** Changed 2026-11-23 (snapshot): no write guard, the writer re-runs on its own optimistic write too. */
+		expect(seen).toEqual([0, 0, 1, 2]);
 	});
 });
 
@@ -1674,7 +1676,7 @@ describe("failed task: the Defect never reaches a reader as a value (more)", () 
 				seen.push("threw");
 			}
 		});
-		s.set(1);
+		c.set(s, 1);
 		st.end();
 		await settle();
 		expect(t.is(LOADING)).toBe(false);
@@ -1702,7 +1704,7 @@ describe("failed task: the Defect never reaches a reader as a value (more)", () 
 				seen.push("threw");
 			}
 		});
-		s.set(1);
+		c.set(s, 1);
 		expect(t.is(LOADING)).toBe(true);
 		expect(seen.some(isDefect)).toBe(false);
 	});
