@@ -368,7 +368,8 @@
       "$endFinalize": "Oe",
       "$hook": "ge",
       "$keepHooks": "qe",
-      "$callHooks": "ze"
+      "$callHooks": "ze",
+      "$runDelivery": "Be"
     }
   },
   "props": {

@@ -2548,7 +2548,7 @@ ComputeProto._update = function () {
 			 *  so that its reads link like reads after an await, and the
 			 *  steps it continues with run too (see runStep). */
 			try {
-				value = runStep(this);
+				value = runStep(this, false);
 			} catch (err) {
 				dropStep(this);
 				value = defect(err);
@@ -4367,7 +4367,7 @@ function awaitAll(node, values, resolve, reject) {
 	}
 	let all = Promise.all(values);
 	if (resolve !== void 0) {
-		waitPromise(node, all, stepOf(node, resolve, reject));
+		waitPromise(node, all, resolve, reject);
 		return REGRET;
 	}
 	return guardAwait(node, all.then(void 0, throwDefect));
@@ -4608,7 +4608,7 @@ function suspendTo(node, input, onResolve, onReject) {
 		} else if (isNode(input)) {
 			value = suspendTask(node, /** @type {AsyncSender} */(input), onResolve, onReject);
 		} else if (isThenable(input)) {
-			waitPromise(node, input, stepOf(node, onResolve, onReject));
+			waitPromise(node, input, onResolve, onReject);
 			value = REGRET;
 		} else {
 			value = input;
@@ -4631,27 +4631,29 @@ function suspendTo(node, input, onResolve, onReject) {
 }
 
 /**
- * Waits on a promise for a callback suspend: `step` gets its value, or
- * its error, unless the run that waits was re-run or disposed, or threw
- * after the suspend, which dropped it (dropStep clears FLAG_SUSPEND).
- * The reaction runs at idle, so it runs in a transaction, as a settle
- * does.
+ * Waits on a promise for a callback suspend, as stepOf() waits on a
+ * task: the step gets its value, or its error, unless the run that
+ * waits was re-run or disposed, or threw after the suspend, which
+ * dropped it (dropStep clears FLAG_SUSPEND). The reaction runs at
+ * idle, so it runs in a transaction, as a settle does.
  * @param {AsyncReceiver} node
  * @param {!IThenable<*>} promise
- * @param {function(*, boolean): void} step
+ * @param {function(*): *} onResolve
+ * @param {(function(*): *) | null} onReject
  * @returns {void}
  */
-function waitPromise(node, promise, step) {
+function waitPromise(node, promise, onResolve, onReject) {
 	let time = node._time;
+	node._flag |= callbackFlags(node);
 	promise.then(
 		function (val) {
 			if (isLive(node, time) && node._flag & FLAG_SUSPEND) {
-				transact(step, val, false);
+				transact(runDelivery, node, time, onResolve, val);
 			}
 		},
 		function (err) {
 			if (isLive(node, time) && node._flag & FLAG_SUSPEND) {
-				transact(step, err, true);
+				transact(runDelivery, node, time, onReject, onReject !== null ? defect(err) : err);
 			}
 		}
 	);
@@ -5411,10 +5413,9 @@ function deliver(awaiter, fn, value, isError) {
 /**
  * The waiter of c.suspend(task, onResolve, onReject) on a task that is
  * loading, which works like `.then(onResolve, onReject)`. It continues
- * the run that made the suspend, and only that one. The callback is
- * held, as one that settles while the node's fn still runs waits for
- * it to return, or runs now (relay). onReject gets a Defect. The node
- * waits on a callback from here on (callbackFlags).
+ * the run that made the suspend, and only that one (runDelivery).
+ * onReject gets a Defect. The node waits on a callback from here on
+ * (callbackFlags).
  * @param {AsyncReceiver} node
  * @param {function(*): *} onResolve
  * @param {(function(*): *) | null} onReject
@@ -5426,24 +5427,46 @@ function stepOf(node, onResolve, onReject) {
 	return function (value, isError) {
 		let fn = isError ? onReject : onResolve;
 		if (node._time === time) {
-			hold(node, fn, fn !== null && isError ? defect(value) : value);
-			if (!isHolding(node)) {
-				relay(node, time);
-			}
+			runDelivery(node, time, fn, fn !== null && isError ? defect(value) : value);
 		}
 	};
 }
 
 /**
+ * Hands a step its delivery. One made while the node's fn or a step's
+ * callback still runs is held until it returns. Otherwise the callback
+ * runs now (relay), without passing through HELD, unless an earlier
+ * delivery is held already, which wins.
+ * @param {AsyncReceiver} node
+ * @param {number} time
+ * @param {Function | null} fn
+ * @param {*} value
+ * @returns {void}
+ */
+function runDelivery(node, time, fn, value) {
+	if (isHolding(node) || findHeld(node) >= 0) {
+		hold(node, fn, value);
+		if (!isHolding(node)) {
+			relay(node, time, false);
+		}
+	} else {
+		relay(node, time, true, fn, value);
+	}
+}
+
+/**
  * Resumes a node waiting through c.suspend(task, onResolve, onReject)
- * with the delivery held for it: the node settles with what the
- * callback returns, or fails with what it throws. An error with no
+ * with its delivery, given or held for it: the node settles with what
+ * the callback returns, or fails with what it throws. An error with no
  * onReject fails the node.
  * @param {AsyncReceiver} node
  * @param {number} time
+ * @param {boolean} given - fn and value are the delivery, not HELD's
+ * @param {(Function | null)=} fn
+ * @param {*=} value
  * @returns {void}
  */
-function relay(node, time) {
+function relay(node, time, given, fn, value) {
 	/** A dep that changed in this settle made the run stale, as for a
 	 *  promise (settleIf): its re-run takes over, and the step never
 	 *  pairs an older read with the new value, nor reports its error. */
@@ -5453,7 +5476,7 @@ function relay(node, time) {
 	}
 	let result;
 	try {
-		result = runStep(node);
+		result = runStep(node, given, fn, value);
 	} catch (err) {
 		/** A step whose activation was replaced or disposed while it
 		 *  ran owns nothing: its error is dropped, as a stale await's.
@@ -5485,7 +5508,7 @@ function relay(node, time) {
 function settleHeldEffect(node) {
 	let held;
 	try {
-		held = runStep(node);
+		held = runStep(node, false);
 	} catch (err) {
 		dropStep(node);
 		node._flag &= ~(FLAG_LOADING | FLAG_SUSPEND | FLAG_CALLBACK);
@@ -5498,10 +5521,10 @@ function settleHeldEffect(node) {
 }
 
 /**
- * Runs the node's held delivery: a callback suspend's callback, and the
- * steps it continues with, until the run settles or waits. The callback
- * runs loading, with FLAG_CALLBACK set, so that a suspend made
- * in it is held like one made in the fn. Then:
+ * Runs the node's delivery, given or held: a callback suspend's
+ * callback, and the steps it continues with, until the run settles or
+ * waits. The callback runs loading, with FLAG_CALLBACK set, so that a
+ * suspend made in it is held like one made in the fn. Then:
  *
  * - It suspended again: the new suspend is the run's next step, and the
  *   callback's return value is ignored. A step that has settled runs
@@ -5520,15 +5543,22 @@ function settleHeldEffect(node) {
  * fails it, with a null one. The caller clears FLAG_CALLBACK, and
  * settles the node with the result, or fails it with what this throws.
  * @param {AsyncReceiver} node
+ * @param {boolean} given - fn and value are the first delivery, not HELD's
+ * @param {(Function | null)=} fn
+ * @param {*=} value
  * @returns {*} the result, or REGRET while the run waits
  */
-function runStep(node) {
+function runStep(node, given, fn, value) {
 	let time = node._time;
 	let i;
-	while ((i = findHeld(node)) >= 0) {
-		let fn = HELD[i + 1];
-		let value = HELD[i + 2];
-		dropHeld(i);
+	while (given || (i = findHeld(node)) >= 0) {
+		if (given) {
+			given = false;
+		} else {
+			fn = HELD[i + 1];
+			value = HELD[i + 2];
+			dropHeld(i);
+		}
 		node._flag &= ~FLAG_SUSPEND;
 		if (fn === void 0) {
 			return value;
