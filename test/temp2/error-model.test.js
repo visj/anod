@@ -57,13 +57,13 @@ function healthy() {
             log.push("b" + cx.val(s));
         });
     });
-    s.set(2);
+    c.set(s, 2);
     batch(() => {
-        s.set(3);
-        s.set(4);
+        c.set(s, 3);
+        c.set(s, 4);
     });
     r.dispose();
-    s.set(5);
+    c.set(s, 5);
     return log;
 }
 const HEALTHY = ["a2", "b1", "a4", "b2", "a8", "b4"];
@@ -86,12 +86,12 @@ describe("fatal across trees", () => {
                 }
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["B ends"]);
         expect(b.is(DISPOSED)).toBe(true);
         expect(a.is(DISPOSED)).toBe(false);
-        s.set(2);
+        c.set(s, 2);
         expect(log.slice(-1)).toEqual(["a2"]);
         expect(healthy()).toEqual(HEALTHY);
     });
@@ -114,13 +114,13 @@ describe("fatal across trees", () => {
                 log.push(cx.val(s));
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err).slice().sort()).toEqual(["one", "two"]);
         expect(t1.is(DISPOSED)).toBe(true);
         expect(t2.is(DISPOSED)).toBe(true);
         expect(t3.is(DISPOSED)).toBe(false);
-        s.set(2);
+        c.set(s, 2);
         expect(log).toEqual([0, 1, 2]);
         /** The next flush's Fatal holds only its own errors. */
         const t4 = root((r) => {
@@ -128,7 +128,7 @@ describe("fatal across trees", () => {
                 if (cx.val(s) === 3) cx.fatal("four");
             });
         });
-        const err2 = thrown(() => s.set(3));
+        const err2 = thrown(() => c.set(s, 3));
         expect(errorsOf(err2)).toEqual(["four"]);
         expect(t4.is(DISPOSED)).toBe(true);
         expect(healthy()).toEqual(HEALTHY);
@@ -142,7 +142,7 @@ describe("fatal across trees", () => {
                 if (cx.val(s) === 1) cx.fatal("A");
             });
         });
-        expect(isFatal(thrown(() => s.set(1)))).toBe(true);
+        expect(isFatal(thrown(() => c.set(s, 1)))).toBe(true);
         root((r) => {
             r.recover((err) => {
                 seen.push(err.error);
@@ -151,29 +151,35 @@ describe("fatal across trees", () => {
                 if (cx.val(s) === 2) throw "later";
             });
         });
-        expect(thrown(() => s.set(2))).toBe(null);
+        expect(thrown(() => c.set(s, 2))).toBe(null);
         expect(seen).toEqual(["later"]);
     });
 
-    test("c.fatal() in a spawn after an await can be caught there as a Fatal, and the tree is disposed", async () => {
-        let caught = null;
-        let after = 0;
-        const r = root((r) => {
-            r.spawn(async (cx) => {
-                await cx.suspend(tick());
-                try {
-                    cx.fatal("async");
-                } catch (e) {
-                    caught = e;
-                }
-                after++;
+    test("c.fatal() in a spawn after an await throws to stop it; the tree is disposed when the step ends, and the FATAL is unhandled", () => {
+        /** Changed 2026-11-23 (snapshot): the teardown waits for the step's end, and its FATAL is not thrown back into the step. */
+        const res = runIsolated(`
+            let rejected = null;
+            process.on("unhandledRejection", (r) => { rejected = isFatal(r) ? errorsOf(r) : "other:" + String(r); });
+            let caught = null;
+            let after = 0;
+            let disposedInStep = null;
+            const r = root((r) => {
+                r.spawn(async (cx) => {
+                    await cx.suspend(Promise.resolve());
+                    try {
+                        cx.fatal("async");
+                    } catch (e) {
+                        caught = e;
+                    }
+                    disposedInStep = r.is(DISPOSED);
+                    after++;
+                });
             });
-        });
-        await settle();
-        expect(isFatal(caught)).toBe(true);
-        expect(errorsOf(caught)).toEqual(["async"]);
-        expect(r.is(DISPOSED)).toBe(true);
-        expect(healthy()).toEqual(HEALTHY);
+            setTimeout(() => {
+                console.log(JSON.stringify({ caught: caught !== null, fatal: isFatal(caught), after, disposedInStep, disposed: r.is(DISPOSED), rejected }));
+            }, 20);
+        `);
+        expect(res).toEqual({ caught: true, fatal: false, after: 1, disposedInStep: false, disposed: true, rejected: ["async"] });
     });
 });
 
@@ -254,7 +260,7 @@ describe("REFUSE reaching effects and spawns", () => {
             });
         });
         await settle();
-        s.set(1);
+        c.set(s, 1);
         await settle();
         await settle();
         expect(seen).toEqual([PANIC + ":bad"]);
@@ -299,7 +305,7 @@ describe("REFUSE reaching effects and spawns", () => {
                 cx.val(comp);
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(seen).toEqual([PANIC + ":r"]);
         expect(act.is(DISPOSED)).toBe(true);
     });
@@ -317,7 +323,7 @@ describe("REFUSE reaching effects and spawns", () => {
                 if (e) cx.panic(e);
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(seen).toEqual([PANIC + ":r"]);
     });
 });
@@ -339,12 +345,12 @@ describe("Defect identity and c.rejected", () => {
             });
         });
         await settle();
-        s.set(1);
+        c.set(s, 1);
         await settle();
         const last = log[log.length - 1];
         expect(isDefect(last)).toBe(true);
         expect(last.error).toBe("fail");
-        s.set(2);
+        c.set(s, 2);
         /** While it loads again, the same Defect. */
         const during = log[log.length - 1];
         expect(during).toBe(last);
@@ -362,7 +368,7 @@ describe("Defect identity and c.rejected", () => {
                 throw e;
             }
         });
-        s.set(1);
+        c.set(s, 1);
         expect(b.get()).toBe(a.get());
         expect(b.get().type).toBe(REFUSE);
     });
@@ -413,8 +419,8 @@ describe("errored computes recover", () => {
                 log.push(cx.val(comp));
             });
         });
-        s.set(1);
-        s.set(2);
+        c.set(s, 1);
+        c.set(s, 2);
         expect(log).toEqual([0, "handled", 2]);
     });
 
@@ -427,10 +433,10 @@ describe("errored computes recover", () => {
             });
             return v;
         });
-        s.set(1);
+        c.set(s, 1);
         expect(comp.get().type).toBe(PANIC);
         expect(comp.get().error).toBe("cleanup");
-        s.set(2);
+        c.set(s, 2);
         expect(comp.get()).toBe(2);
     });
 
@@ -447,7 +453,7 @@ describe("errored computes recover", () => {
                 if (v === 0) throw "first";
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual([0, "h:first", 1]);
     });
 });
@@ -487,9 +493,9 @@ describe("errors in batch() and nested flushes", () => {
         });
         const err = thrown(() =>
             batch(() => {
-                s.set(1);
+                c.set(s, 1);
                 batch(() => {
-                    t.set(1);
+                    c.set(t, 1);
                     throw "inner";
                 });
             })
@@ -510,12 +516,12 @@ describe("errors in batch() and nested flushes", () => {
             if (cx.val(s) === 1) throw "bad";
         });
         c.effect((cx) => {
-            if (cx.val(s) === 1) t.set(10);
+            if (cx.val(s) === 1) cx.set(t, 10);
         });
         c.effect((cx) => {
             log.push(cx.val(t));
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(err.error).toBe("bad");
         expect(log).toEqual([0, 10]);
         expect(healthy()).toEqual(HEALTHY);
@@ -534,13 +540,13 @@ describe("errors in batch() and nested flushes", () => {
                 })
             );
         }
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(err.error).toBe("e0");
         expect(log.filter((x) => x.endsWith(":1")).sort()).toEqual(["1:1", "3:1", "5:1"]);
         for (let i = 0; i < 6; i++) {
             expect(nodes[i].is(DISPOSED)).toBe(i % 2 === 0);
         }
-        s.set(2);
+        c.set(s, 2);
         expect(log.filter((x) => x.endsWith(":2")).sort()).toEqual(["1:2", "3:2", "5:2"]);
     });
 });
@@ -553,11 +559,11 @@ describe("actions' errors", () => {
             log.push(v);
             if (v === 1) throw "act";
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(err.type).toBe(PANIC);
         expect(err.error).toBe("act");
         expect(a.is(DISPOSED)).toBe(true);
-        s.set(2);
+        c.set(s, 2);
         expect(log).toEqual([0, 1]);
         expect(healthy()).toEqual(HEALTHY);
     });
@@ -579,10 +585,10 @@ describe("actions' errors", () => {
             });
         });
         const before = act;
-        s.set(1);
+        c.set(s, 1);
         expect(log).toContain("h:act");
         /** The effect re-ran on the same change too, or not, but it is alive. */
-        s.set(2);
+        c.set(s, 2);
         expect(log[log.length - 1]).toBe("run");
     });
 
@@ -644,7 +650,7 @@ describe("cleanup and finalize error routing", () => {
         await settle();
         expect(seen).toEqual(["fin"]);
         expect(sp.is(DISPOSED)).toBe(false);
-        s.set(1);
+        c.set(s, 1);
         await settle();
         expect(log).toEqual([0, 1]);
     });
@@ -669,7 +675,7 @@ describe("cleanup and finalize error routing", () => {
                 });
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(seen).toEqual(["child"]);
         expect(err.type).toBe(PANIC);
         expect(errorsOf(err)).toEqual(["own"]);
@@ -712,7 +718,7 @@ describe("cleanup and finalize error routing", () => {
         c.effect((cx) => {
             log.push(cx.val(s));
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(err.error).toBe("c");
         expect(e.is(DISPOSED)).toBe(true);
         expect(log).toEqual([0, 1]);
@@ -771,7 +777,7 @@ describe("fatal in teardown and handler contexts", () => {
                 if (cx.val(s) === 1) throw "x";
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["escalated"]);
         /** Once as the re-run tears down the first run, once as the failed run is torn down. */
@@ -820,7 +826,7 @@ describe("fatal in teardown and handler contexts", () => {
                 });
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["cleanup fatal", "after"]);
         expect(err.inner[0].type).toBe(PANIC);
@@ -875,11 +881,11 @@ describe("more routing", () => {
                 log.push("after" + v);
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["after0", "h:child", "after1"]);
         expect(child.is(DISPOSED)).toBe(true);
         expect(parent.is(DISPOSED)).toBe(false);
-        s.set(2);
+        c.set(s, 2);
         expect(log[log.length - 1]).toBe("after2");
     });
 
@@ -900,7 +906,7 @@ describe("more routing", () => {
                 }
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(seen).toEqual([PANIC + ":inner"]);
         expect(inner.is(DISPOSED)).toBe(true);
     });
@@ -914,7 +920,7 @@ describe("more routing", () => {
         });
         const err = thrown(() =>
             c.effect(() => {
-                s.set(1);
+                c.set(s, 1);
                 throw "creation";
             })
         );
@@ -932,7 +938,7 @@ describe("more routing", () => {
             const comp = r.compute((cx) => (cx.val(s) === 1 ? cx.refuse("r") : cx.val(s)));
             eff = r.effect(comp, () => { });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(err.type).toBe(PANIC);
         expect(err.error).toBe("r");
         expect(eff.is(DISPOSED)).toBe(true);
@@ -950,7 +956,7 @@ describe("more routing", () => {
             const comp = r.compute((cx) => (cx.val(s) === 1 ? cx.refuse("r") : cx.val(s)));
             act = r.on(comp, () => { });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(seen).toEqual([PANIC + ":r"]);
         expect(act.is(DISPOSED)).toBe(true);
     });
@@ -975,7 +981,7 @@ describe("more routing", () => {
                 cx.val(comp);
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(seen.length).toBe(1);
         expect(seen[0]).toBe(comp.get());
         expect(seen[0].error).toBe("eager");
@@ -1040,11 +1046,11 @@ describe("tasks and errors", () => {
             });
         });
         await settle();
-        s.set(1);
+        c.set(s, 1);
         await settle();
-        s.set(2);
+        c.set(s, 2);
         await settle();
-        s.set(3);
+        c.set(s, 3);
         await settle();
         expect(log.filter((x, i) => i === 0 || x !== log[i - 1])).toEqual([
             null,
@@ -1156,7 +1162,7 @@ describe("fatal during a fatal teardown", () => {
                 if (cx.val(s) === 1) cx.fatal("first");
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["first", "second"]);
         expect(r.is(DISPOSED)).toBe(true);
@@ -1181,7 +1187,7 @@ describe("fatal during a fatal teardown", () => {
                 if (cx.val(s) === 1) cx.fatal("end");
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["end", "fin"]);
         expect(err.inner[0].type).toBe(PANIC);
@@ -1197,7 +1203,7 @@ describe("odd thrown values", () => {
         const e = c.effect((cx) => {
             if (cx.val(s) === 1) throw void 0;
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isDefect(err)).toBe(true);
         expect(err.type).toBe(PANIC);
         expect(err.error).toBe(undefined);
@@ -1217,7 +1223,7 @@ describe("odd thrown values", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(seen.length).toBe(1);
         expect(seen[0].type).toBe(PANIC);
         expect(seen[0].error).toBe(null);
@@ -1259,7 +1265,7 @@ describe("disposals queued by a teardown", () => {
                 });
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isDefect(err)).toBe(true);
         expect(err.error).toBe("b cleanup");
         expect(log).toEqual(["a", "b"]);
@@ -1285,7 +1291,7 @@ describe("async recover", () => {
         });
         await settle();
         expect(sp.is(DISPOSED)).toBe(false);
-        s.set(1);
+        c.set(s, 1);
         await settle();
         expect(log).toEqual(["h:async", "ok1"]);
     });
@@ -1350,13 +1356,13 @@ describe("more flush shapes", () => {
         let caught = null;
         const err = thrown(() =>
             batch(() => {
-                s.set(1);
+                c.set(s, 1);
                 try {
                     flush();
                 } catch (e) {
                     caught = e;
                 }
-                t.set(1);
+                c.set(t, 1);
             })
         );
         expect(caught.error).toBe("mid");
@@ -1376,7 +1382,7 @@ describe("more flush shapes", () => {
                 });
             });
         }
-        expect(thrown(() => s.set(1))).toBe(null);
+        expect(thrown(() => c.set(s, 1))).toBe(null);
         expect(seen).toEqual(["a:a", "b:b"]);
     });
 
@@ -1408,7 +1414,7 @@ describe("more flush shapes", () => {
         c.effect((cx) => {
             log.push(cx.val(s));
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(err.error).toBe("child");
         expect(parent.is(DISPOSED)).toBe(true);
         expect(log).toEqual([0, 1]);

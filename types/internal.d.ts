@@ -161,8 +161,13 @@ export interface ReadonlySignal<T = any> {
 	is(flag: Flag): boolean;
 }
 
+declare const WRITABLE: unique symbol;
+declare const MUTABLE: unique symbol;
+
+/** A signal: c.set() writes it. */
 export interface Signal<T = any> extends ReadonlySignal<T> {
-	set(value: T | ((prev: T) => T)): boolean;
+	/** For the type checker only: what c.set() takes. */
+	readonly [WRITABLE]: T;
 }
 
 export interface SignalConstructor {
@@ -178,7 +183,9 @@ export declare var Signal: SignalConstructor;
  * updater may return void to keep the current value.
  */
 export interface MutableSignal<T = any> extends ReadonlySignal<T> {
-	set(value: T | ((prev: T) => T | void)): boolean;
+	/** For the type checker only: what c.set() takes. */
+	readonly [WRITABLE]: T;
+	readonly [MUTABLE]: true;
 }
 
 /**
@@ -438,13 +445,23 @@ export type Disposer = Sender | Receiver | Root;
  * contextual set, cleanups, pending/rejected checks, is(), and the
  * activation's version, controller and defer.
  */
-export interface Context {
+/**
+ * c.set(): the one way to write. In a run, after an await, or in a
+ * root's fn, the write lands in the next tick; from outside any run, it
+ * lands before c.set() returns. An updater runs at once, on the value
+ * the writes queued before it leave.
+ */
+export interface Writer {
+	set<T>(sender: MutableSignal<T>, value: T | ((prev: T) => T | void)): void;
 	set<T>(sender: Writable<T>, value: T | ((prev: T) => T)): void;
 	set<T>(
 		sender: Resource<T>,
 		value: T | ((prev: T) => T),
 		fn: (c: ResourceContext, optimistic: T) => T | void | Promise<T | void>
 	): void;
+}
+
+export interface Context extends Writer {
 	/** Whether anything this node has read in its current run is loading. */
 	pending(): boolean;
 	/** Whether a sender, or any of several, is loading. Subscribes to them. */
@@ -588,7 +605,7 @@ export interface SpawnContext extends EffectContext {
 export interface SpawnReader extends SpawnContext, Reader {}
 
 /** Base factory — unowned node creation. Root and Effect extend this. */
-export interface Factory {
+export interface Factory extends Writer {
 	// Unbound compute
 	compute<U>(fn: (c: ComputeReader) => U): Compute<U>;
 	compute<U>(fn: (c: ComputeReader, prev: U) => U, seed: U): Compute<U>;

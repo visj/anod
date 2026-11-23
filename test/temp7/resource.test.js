@@ -246,11 +246,12 @@ describe("loading, refreshing and reloading on a filter", () => {
         });
         loads[0].resolve(["a"]);
         await settle();
-        filter.set("done");
+        c.set(filter, "done");
         loads[1].resolve(["b", "c"]);
         await settle();
         expect(asked).toEqual(["open", "done"]);
-        expect(seen).toEqual([["", true], ["a", false], ["a", true], ["b,c", false]]);
+        /** Changed 2026-11-23 (snapshot): the root fn is a run; the refresh it asked for lands when it returns, after the reader's first run. */
+        expect(seen).toEqual([["", false], ["", true], ["a", false], ["a", true], ["b,c", false]]);
     });
 
     /**
@@ -287,15 +288,16 @@ describe("loading, refreshing and reloading on a filter", () => {
                 seen.push([c.val(r), c.pending(r)]);
             });
         });
-        filter.set(1);
-        filter.set(2);
+        c.set(filter, 1);
+        c.set(filter, 2);
         expect(loads.map((d) => d.signal.aborted)).toEqual([true, true, false]);
         loads[2].resolve("two");
         loads[0].resolve("zero");
         loads[1].resolve("one");
         await settle();
         expect(r.get()).toBe("two");
-        expect(seen).toEqual([[null, true], ["two", false]]);
+        /** Changed 2026-11-23 (snapshot): the root fn is a run; the refresh it asked for lands when it returns, after the reader's first run. */
+        expect(seen).toEqual([[null, false], [null, true], ["two", false]]);
     });
 
     /** README 389-420 and 1179: a task that awaits a resource follows its loads and saves; c.pending(task) shows each. */
@@ -767,7 +769,7 @@ describe("plain writes during loads and saves", () => {
         });
         batch(() => {
             r.set(1);
-            other.set("y");
+            c.set(other, "y");
         });
         loads[0].resolve(9);
         await settle();
@@ -1115,7 +1117,7 @@ describe("live streams", () => {
         });
         s.push(["x1", "y1"]);
         await settle();
-        only.set("y");
+        c.set(only, "y");
         s.push(["x1", "y1", "y2"]);
         await settle();
         expect(loads).toBe(1);
@@ -1145,7 +1147,7 @@ describe("resources created in different places", () => {
         made[0].resolve("A");
         await settle();
         expect(t.get()).toBe("A@1");
-        id.set(2);
+        c.set(id, 2);
         made[1].resolve("B");
         await settle();
         expect(t.get()).toBe("B@2");
@@ -1208,7 +1210,7 @@ describe("resources created in different places", () => {
         const seen = [];
         let r;
         batch(() => {
-            other.set(1);
+            c.set(other, 1);
             r = resource("seed", () => "loaded");
             root((c) => {
                 c.effect((c) => {
@@ -1216,7 +1218,7 @@ describe("resources created in different places", () => {
                 });
             });
             expect(other.get()).toBe(0);
-            other.set(2);
+            c.set(other, 2);
         });
         expect(seen).toEqual([[0, "loaded", false], [2, "loaded", false]]);
     });
@@ -1227,7 +1229,7 @@ describe("resources created in different places", () => {
         const seen = [];
         let r;
         batch(() => {
-            other.set(1);
+            c.set(other, 1);
             r = resource(0, () => {
                 throw "x";
             });
@@ -1248,7 +1250,7 @@ describe("resources created in different places", () => {
         const other = signal(0);
         let r;
         batch(() => {
-            other.set(1);
+            c.set(other, 1);
             r = resource(0, () => s);
             expect(r.is(LOADING)).toBe(true);
             expect(other.get()).toBe(0);
@@ -1296,7 +1298,7 @@ describe("resources created in different places", () => {
                 });
             });
         });
-        filter.set("b");
+        c.set(filter, "b");
         loads.b.resolve("B");
         await settle();
         loads.a.resolve("A");
@@ -1432,7 +1434,7 @@ describe("readers of a resource", () => {
         expect(t.is(LOADING)).toBe(false);
     });
 
-    /** README 273 and 788: a bound effect over a resource that corrects it through c.set(r, v, fn) is not re-run by the save starting. */
+    /** Changed 2026-11-23 (snapshot): the contextual-write guard is dropped; the effect re-runs on the value it wrote. */
     test("a bound effect that clamps the resource through a contextual save", async () => {
         const api = fakeApi();
         const r = resource(5);
@@ -1447,12 +1449,13 @@ describe("readers of a resource", () => {
         });
         r.set(50);
         expect(r.get()).toBe(10);
-        expect(seen).toEqual([5, 50]);
+        expect(seen).toEqual([5, 50, 10]);
         api.answer();
         await settle();
         expect(r.get()).toBe(10);
         expect(r.is(LOADING)).toBe(false);
-        expect(seen).toEqual([5, 50, 10]);
+        /** The save's end is a change by itself (loading ends), as before. */
+        expect(seen).toEqual([5, 50, 10, 10]);
     });
 
     /** README 430: readers of c.pending(r) alone run when a load starts and when it ends, and an unchanged plain write at idle runs none. */
@@ -1486,7 +1489,7 @@ describe("readers of a resource", () => {
                 done.push(f + ":" + v);
             });
         });
-        filter.set(2);
+        c.set(filter, 2);
         await settle();
         expect(done).toEqual(["2:data"]);
     });
@@ -1508,7 +1511,7 @@ describe("readers of a resource", () => {
                 c.val(t);
             });
         });
-        k.set(2);
+        c.set(k, 2);
         await settle();
         expect(ran).toEqual([2]);
         expect(t.get()).toBe(210);
@@ -1813,13 +1816,13 @@ describe("random ordinary sequences end in a consistent state", () => {
                 } else if (k === 6) {
                     const v = R() < 0.3 ? r.get() : ++counter;
                     write = (c) => c.set(r, v);
-                    trigger.set(trigger.get() + 1);
+                    c.set(trigger, trigger.get() + 1);
                 } else if (k === 7) {
                     const d = deferred();
                     open.push(() => (R() < 0.3 ? d.reject("S") : d.resolve(++counter)));
                     const v = ++counter;
                     write = (c) => c.set(r, v, () => d.promise);
-                    trigger.set(trigger.get() + 1);
+                    c.set(trigger, trigger.get() + 1);
                 } else if (open.length > 0) {
                     open.splice(pick(open.length), 1)[0]();
                     await settle();

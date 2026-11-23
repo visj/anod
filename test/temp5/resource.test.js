@@ -743,7 +743,7 @@ describe("failed loads and saves", () => {
 				}
 			});
 		});
-		go.set(1);
+		c.set(go, 1);
 		expect(r.get()).toBe(4);
 		expect(r.is(ERROR)).toBe(false);
 	});
@@ -1049,7 +1049,7 @@ describe("batches and runs", () => {
 				}
 			});
 		});
-		go.set(1);
+		c.set(go, 1);
 		expect(order).toEqual(["after set", "fn"]);
 		await settle();
 		expect(r.get()).toBe(1);
@@ -1328,7 +1328,7 @@ describe("more orderings", () => {
 				}
 			});
 		});
-		go.set(1);
+		c.set(go, 1);
 		expect(seen).toEqual([1]);
 		expect(r.get()).toBe(5);
 		expect(r.is(LOADING)).toBe(false);
@@ -1593,7 +1593,7 @@ describe("writes from nodes", () => {
 				}
 			});
 		});
-		go.set(1);
+		c.set(go, 1);
 		expect(seen).toEqual([[0, true]]);
 		expect(r.get()).toBe(5);
 		expect(r.is(LOADING)).toBe(false);
@@ -1614,7 +1614,7 @@ describe("writes from nodes", () => {
 				}
 			});
 		});
-		go.set(1);
+		c.set(go, 1);
 		expect(calls).toEqual(["after refresh", "load"]);
 		expect(r.get()).toBe(1);
 	});
@@ -1665,7 +1665,8 @@ describe("writes from nodes", () => {
 		expect(r.is(LOADING)).toBe(false);
 	});
 
-	test("c.set(r, v, fn) from an effect that reads r: not re-run by the start, re-run by the settle", async () => {
+	test("c.set(r, v, fn) from an effect that reads r: re-run by the start and by the settle", async () => {
+		/** Changed 2026-11-23 (snapshot): the write guard is dropped: the optimistic write re-runs its writer. */
 		const r = resource(0);
 		const go = signal(0);
 		const d = deferred();
@@ -1681,8 +1682,8 @@ describe("writes from nodes", () => {
 				}
 			});
 		});
-		go.set(1);
-		expect(seen).toEqual([[0, false], [0, false]]);
+		c.set(go, 1);
+		expect(seen).toEqual([[0, false], [0, false], [1, true]]);
 		d.resolve(10);
 		await settle();
 		expect(seen[seen.length - 1]).toEqual([10, false]);
@@ -1703,7 +1704,7 @@ describe("writes from nodes", () => {
 			});
 		});
 		batch(() => {
-			go.set(1);
+			c.set(go, 1);
 			order.push("in batch");
 		});
 		expect(order).toEqual(["in batch", "fn"]);
@@ -1898,7 +1899,8 @@ describe("callbacks and batches", () => {
 });
 
 describe("readers, writers and errors", () => {
-	test("a spawn that awaits r, saves to it, and awaits it again resumes with the save's answer, once", async () => {
+	test("a spawn that awaits r and saves to it is re-run by its own write, and its new run gets the save's answer", async () => {
+		/** Changed 2026-11-23 (snapshot): the write guard is dropped: the save's optimistic write lands at the step's end (its next suspend) and re-runs the spawn, which read r; the old run stops at that suspend. */
 		const r = resource(0);
 		const got = [];
 		let runs = 0;
@@ -1918,7 +1920,8 @@ describe("readers, writers and errors", () => {
 		});
 		await settle();
 		await settle();
-		expect(got[0]).toEqual([0, 10]);
+		expect(got).toEqual([[10, 10]]);
+		expect(runs).toBe(2);
 		expect(r.get()).toBe(10);
 	});
 

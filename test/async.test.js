@@ -93,7 +93,7 @@ describe("async", () => {
       await settle();
       expect(c1.is(ERROR)).toBe(true);
 
-      s1.set(false);
+      c.set(s1, false);
       c1.get(); // Pull to trigger re-evaluation
       await settle();
 
@@ -131,7 +131,7 @@ describe("async", () => {
       });
 
       // Trigger a second promise by updating the signal
-      s1.set(1);
+      c.set(s1, 1);
       c1.get(); // Pull to trigger re-evaluation with new signal value
 
       // Resolve the stale (first) promise — should be ignored
@@ -287,7 +287,7 @@ describe("async", () => {
         })();
       });
 
-      s1.set(false);
+      c.set(s1, false);
       c1.get();
       await tick();
       await tick();
@@ -323,7 +323,7 @@ describe("async", () => {
           seen.push(e.error.message);
         }
       });
-      s.set(1);
+      c.set(s, 1);
       await settle();
       await settle();
       expect(t.is(LOADING)).toBe(false);
@@ -361,7 +361,7 @@ describe("async", () => {
       expect(c1.get()).toBe(10);
       expect(runs).toBe(1);
 
-      s2.set(20);
+      c.set(s2, 20);
       c1.get();
       await settle();
       expect(c1.get()).toBe(20);
@@ -383,19 +383,19 @@ describe("async", () => {
       expect(c1.get()).toBe("a");
 
       // sB is not a current dep — changing it must NOT trigger a re-run.
-      sB.set("B");
+      c.set(sB, "B");
       await tick();
       expect(runs).toBe(1);
 
       // Flip: now sB becomes the dep, sA is torn down.
-      s1.set(false);
+      c.set(s1, false);
       c1.get();
       await settle();
       expect(c1.get()).toBe("B");
       expect(runs).toBe(2);
 
       // sA no longer a dep.
-      sA.set("AA");
+      c.set(sA, "AA");
       await tick();
       expect(runs).toBe(2);
     });
@@ -416,7 +416,7 @@ describe("async", () => {
       expect(c1.get()).toBe(50);
       expect(runs).toBe(1);
 
-      s1.set(6);
+      c.set(s1, 6);
       c1.get();
       await settle();
       expect(c1.get()).toBe(60);
@@ -425,7 +425,7 @@ describe("async", () => {
       c1.dispose();
       const c2 = c.compute((c) => c.val(s1) + 1);
       expect(c2.get()).toBe(7);
-      s1.set(7);
+      c.set(s1, 7);
       expect(c2.get()).toBe(8);
     });
 
@@ -447,7 +447,7 @@ describe("async", () => {
       expect(c1.get()).toBe(10);
       expect(runs).toBe(1);
 
-      s2.set(20);
+      c.set(s2, 20);
       c1.get();
       await settle();
       expect(c1.get()).toBe(20);
@@ -456,7 +456,7 @@ describe("async", () => {
       c1.dispose();
       const c2 = c.compute((c) => c.val(s2));
       expect(c2.get()).toBe(20);
-      s2.set(21);
+      c.set(s2, 21);
       expect(c2.get()).toBe(21);
     });
 
@@ -484,7 +484,7 @@ describe("async", () => {
       await settle();
       expect(c1.get()).toBe(10);
 
-      s1.set(6);
+      c.set(s1, 6);
       c1.get();
       await settle();
       expect(c1.get()).toBe(12);
@@ -499,7 +499,7 @@ describe("async", () => {
       await settle();
       expect(observed).toBe(1);
 
-      s1.set(2);
+      c.set(s1, 2);
       await settle();
       expect(observed).toBe(2);
     });
@@ -517,7 +517,7 @@ describe("async", () => {
       await settle();
       expect(observed).toBe(11);
 
-      s2.set(20);
+      c.set(s2, 20);
       await settle();
       expect(observed).toBe(21);
     });
@@ -538,7 +538,7 @@ describe("async", () => {
       await settle();
       expect(c1.get()).toBe(11);
 
-      s2.set(20);
+      c.set(s2, 20);
       c1.get();
       await settle();
       expect(c1.get()).toBe(21);
@@ -559,13 +559,13 @@ describe("async", () => {
       await settle();
       expect(c1.get()).toBe(1);
 
-      s1.set(2);
+      c.set(s1, 2);
       c1.get();
       await settle();
       expect(c1.get()).toBe(12);
       expect(runs).toBe(2);
 
-      s2.set(99);
+      c.set(s2, 99);
       c1.get();
       await settle();
       expect(runs).toBe(2);
@@ -604,16 +604,16 @@ describe("async", () => {
       expect(observed).toBe(101);
       expect(runs).toBe(1);
 
-      s2.set(200); // tracked from run 1
+      c.set(s2, 200); // tracked from run 1
       await settle();
       expect(observed).toBe(201);
       expect(runs).toBe(2);
 
-      s3.set(9999); // read on run 2 but NOT tracked (stable)
+      c.set(s3, 9999); // read on run 2 but NOT tracked (stable)
       await settle();
       expect(runs).toBe(2);
 
-      s1.set(2); // tracked from run 1
+      c.set(s1, 2); // tracked from run 1
       await settle();
       expect(observed).toBe(202);
       expect(runs).toBe(3);
@@ -674,7 +674,7 @@ describe("async", () => {
       expect(c1.is(LOADING)).toBe(true);
       expect(runs).toBe(1);
 
-      s1.set(2);
+      c.set(s1, 2);
       c1.get();
       await settle();
 
@@ -708,7 +708,7 @@ describe("async", () => {
       await settle();
       expect(c1.get()).toBe(6);
 
-      s1.set(10);
+      c.set(s1, 10);
       c1.get();
       await settle();
       expect(c1.get()).toBe(11);
@@ -752,7 +752,7 @@ describe("async", () => {
       expect(c1.get()).toBe(1);
       expect(captured.signal.aborted).toBe(false);
 
-      s1.set(2);
+      c.set(s1, 2);
       c1.get();
       /** The old controller should be aborted on re-run. */
       expect(captured.signal.aborted).toBe(true);
@@ -790,7 +790,7 @@ describe("async", () => {
       await settle();
       expect(captured.signal.aborted).toBe(false);
 
-      s1.set(2);
+      c.set(s1, 2);
       await settle();
       /** A re-run aborts the previous activation's controller even
        *  when that activation has completed, as for a compute (D1). */
@@ -808,7 +808,7 @@ describe("async", () => {
       });
       await settle();
 
-      s1.set(2);
+      c.set(s1, 2);
       c1.get();
       await settle();
 
@@ -836,7 +836,7 @@ describe("async", () => {
 
       /** s2 was deferred — changing it while loading should NOT
        *  cause a re-run because we haven't subscribed yet. */
-      s2.set(20);
+      c.set(s2, 20);
       await tick();
       expect(runs).toBe(1);
 
@@ -863,7 +863,7 @@ describe("async", () => {
       });
 
       expect(runs).toBe(1);
-      s2.set(20);
+      c.set(s2, 20);
       await tick();
       expect(runs).toBe(1);
 
@@ -886,7 +886,7 @@ describe("async", () => {
       await settle();
       expect(runs).toBe(1);
 
-      s1.set(2);
+      c.set(s1, 2);
       c1.get();
       await settle();
       expect(runs).toBe(2);
@@ -907,7 +907,7 @@ describe("async", () => {
       await settle();
       expect(runs).toBe(1);
 
-      s2.set(20);
+      c.set(s2, 20);
       c1.get();
       await settle();
       expect(runs).toBe(2);
@@ -931,7 +931,7 @@ describe("async", () => {
       expect(observed).toBe(11);
       expect(runs).toBe(1);
 
-      s2.set(20);
+      c.set(s2, 20);
       await settle();
       expect(runs).toBe(2);
       expect(observed).toBe(21);
@@ -999,7 +999,7 @@ describe("async", () => {
       await settle();
       expect(runs).toBe(1);
 
-      s1.set(2);
+      c.set(s1, 2);
       await settle();
       expect(runs).toBe(2);
 
@@ -1026,7 +1026,7 @@ describe("async", () => {
       expect(observed).toBe(10);
       expect(runs).toBe(1);
 
-      s1.set(2);
+      c.set(s1, 2);
       await settle();
       expect(taskA.get()).toBe(20);
       await settle();
@@ -1172,7 +1172,7 @@ describe("async", () => {
        * effect must NOT be notified because the task is still
        * loading — its value hasn't settled yet.
        */
-      s1.set(2);
+      c.set(s1, 2);
       await settle();
 
       expect(taskRuns).toBe(2);
@@ -1209,7 +1209,7 @@ describe("async", () => {
       expect(observed).toBe(0);
 
       /** Changing s1 while task is loading should not propagate. */
-      s1.set(2);
+      c.set(s1, 2);
       await settle();
 
       expect(runs).toBe(1);
@@ -1247,9 +1247,9 @@ describe("async", () => {
        * Two dependency updates while loading — neither should
        * cause an extra effect run.
        */
-      s1.set(2);
+      c.set(s1, 2);
       await settle();
-      s2.set(20);
+      c.set(s2, 20);
       await settle();
 
       expect(runs).toBe(1);
@@ -1361,7 +1361,7 @@ describe("async", () => {
         const n = c.val(t);
         seen.push(c.pending(t) ? `${n} loading` : `${n}`);
       });
-      page.set(2);
+      c.set(page, 2);
       await settle();
       expect(seen).toEqual(["1", "1 loading", "2"]);
     });
@@ -1378,7 +1378,7 @@ describe("async", () => {
       c.effect((c) => {
         seen.push(c.pending(t));
       });
-      page.set(2);
+      c.set(page, 2);
       await settle();
       expect(seen).toEqual([false, true, false]);
     });
@@ -1394,7 +1394,7 @@ describe("async", () => {
       c.effect((c) => {
         seen.push(c.pending(t) ? "loading" : c.val(t));
       });
-      name.set("b");
+      c.set(name, "b");
       resolve();
       expect(seen).toEqual(["a", "loading", "b"]);
     });
@@ -1410,7 +1410,7 @@ describe("async", () => {
       c.effect((c) => {
         seen.push(c.pending(t));
       });
-      page.set(2);
+      c.set(page, 2);
       await settle();
       expect(seen).toEqual([false, true, false]);
     });
@@ -1426,9 +1426,9 @@ describe("async", () => {
         c.pending(t);
         runs++;
       });
-      page.set(2);
+      c.set(page, 2);
       expect(runs).toBe(2);
-      page.set(3);
+      c.set(page, 3);
       expect(runs).toBe(2);
       resolve();
       await settle();
@@ -1446,7 +1446,7 @@ describe("async", () => {
         runs++;
         seen.push(await c.suspend(t));
       });
-      page.set(2);
+      c.set(page, 2);
       expect(runs).toBe(1);
       resolve();
       await settle();
@@ -1473,7 +1473,7 @@ describe("async", () => {
       });
       await settle();
       await settle();
-      id.set(2);
+      c.set(id, 2);
       await settle();
       await settle();
       /** user settles first: the effect runs again, posts still loading. */
@@ -1548,9 +1548,9 @@ describe("async", () => {
         seen.push(c.pending());
       });
       /** t loads again, and the effect sees it. */
-      id.set(2);
+      c.set(id, 2);
       /** While t loads, the effect stops reading it. */
-      useTask.set(false);
+      c.set(useTask, false);
       expect(t.is(LOADING)).toBe(true);
       expect(seen).toEqual([false, true, false]);
     });
@@ -1572,7 +1572,7 @@ describe("async", () => {
       c.effect(t, (_, c) => {
         bound.push(c.pending());
       });
-      id.set(2);
+      c.set(id, 2);
       await settle();
       expect(stable).toEqual([false, true, false]);
       expect(bound).toEqual([false, true, false]);
@@ -1605,7 +1605,7 @@ describe("async", () => {
       expect(taskA.get()).toBe(10);
 
       /** Change dep but don't read taskA — should NOT re-run (pull). */
-      s1.set(2);
+      c.set(s1, 2);
       await tick();
       expect(taskRuns).toBe(1);
 
@@ -1632,7 +1632,7 @@ describe("async", () => {
       expect(task1.get()).toBe(10);
 
       /** Invalidate the task's dep while no one reads it. */
-      source.set(2);
+      c.set(source, 2);
       await settle();
       expect(taskRuns).toBe(1);
 
@@ -1647,7 +1647,7 @@ describe("async", () => {
       expect(observed).toBe(-1);
 
       /** Flip the toggle — spawn now reads the task, pulling it. */
-      toggle.set(true);
+      c.set(toggle, true);
       await settle();
 
       expect(taskRuns).toBe(2);
@@ -1675,12 +1675,12 @@ describe("async", () => {
       expect(observed).toBe(10);
 
       /** Stop reading the task. */
-      toggle.set(false);
+      c.set(toggle, false);
       await settle();
 
       /** Change the task's dep — it should NOT re-run (nobody reads it). */
       let before = taskRuns;
-      source.set(2);
+      c.set(source, 2);
       await settle();
       expect(taskRuns).toBe(before);
     });
@@ -1701,8 +1701,8 @@ describe("async", () => {
       expect(task1.get()).toBe("a");
 
       /** No one reads task1 — subsequent changes should not re-fire. */
-      dep.set("b");
-      dep.set("c");
+      c.set(dep, "b");
+      c.set(dep, "c");
       await settle();
       expect(fetches).toBe(1);
 

@@ -18,7 +18,7 @@
  */
 import { io, LoadError, Gate, runSuite, sum } from './shared.js';
 
-const { signal, root } = await import(process.env.ANOD_DIST || '../../dist/index.js');
+const { signal, root, c } = await import(process.env.ANOD_DIST || '../../dist/index.js');
 
 /**
  * What a task returns while a source it needs is loading: a promise that
@@ -62,7 +62,7 @@ function setupTaskUpdate() {
         gate,
         iteration() {
             const done = gate.wait(++i * 2);
-            s.set(i);
+            c.set(s, i);
             return done;
         },
     };
@@ -86,7 +86,7 @@ function setupSettledAwait() {
         gate,
         iteration() {
             const done = gate.wait(++i + 10);
-            s.set(i);
+            c.set(s, i);
             return done;
         },
     };
@@ -107,7 +107,7 @@ function setupSpawnUpdate() {
         gate,
         iteration() {
             const done = gate.wait(++i);
-            s.set(i);
+            c.set(s, i);
             return done;
         },
     };
@@ -131,7 +131,7 @@ function setupSpawnAwaits() {
         gate,
         iteration() {
             const done = gate.wait(++i + 100);
-            s.set(i);
+            c.set(s, i);
             return done;
         },
     };
@@ -164,7 +164,7 @@ function setupChain() {
         gate,
         iteration() {
             const done = gate.wait(++i + 9);
-            s.set(i);
+            c.set(s, i);
             return done;
         },
     };
@@ -188,7 +188,7 @@ function setupWaterfall() {
         gate,
         iteration() {
             const done = gate.wait(++i + 5);
-            s.set(i);
+            c.set(s, i);
             return done;
         },
     };
@@ -222,7 +222,7 @@ function setupFanIn() {
         gate,
         iteration() {
             const done = gate.wait(++i * 10 + 45);
-            s.set(i);
+            c.set(s, i);
             return done;
         },
     };
@@ -245,7 +245,7 @@ function setupFanOut() {
         gate,
         iteration() {
             const done = gate.wait(++i, 50);
-            s.set(i);
+            c.set(s, i);
             return done;
         },
     };
@@ -291,7 +291,7 @@ function setupDiamond() {
         gate,
         iteration() {
             const done = gate.wait(++i * 3 + 1);
-            s.set(i);
+            c.set(s, i);
             return done;
         },
     };
@@ -316,7 +316,7 @@ function setupTypeahead() {
             const base = ++i * 10;
             const done = gate.wait((base + 9) * 2);
             for (let k = 0; k < 10; k++) {
-                query.set(base + k);
+                c.set(query, base + k);
             }
             return done;
         },
@@ -340,7 +340,7 @@ function setupDashboard() {
         gate,
         iteration() {
             const done = gate.wait(++i, 20);
-            filter.set(i);
+            c.set(filter, i);
             return done;
         },
     };
@@ -396,7 +396,7 @@ function setupErrors() {
         iteration() {
             const v = ++i;
             const done = gate.wait(v % 2 ? -v : v * 2);
-            s.set(v);
+            c.set(s, v);
             return done;
         },
     };

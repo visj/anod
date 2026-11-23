@@ -45,6 +45,7 @@ export type {
 	Settled,
 	Step,
 	Outcome,
+	Writer,
 	Context,
 	Reader,
 	ComputeContext,

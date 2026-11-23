@@ -171,7 +171,7 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
         o2.dispose();
         e.dispose();
         log.length = 0;
-        a2.set(1);
+        c.set(a2, 1);
         expect(log).toEqual(["r1", "r2"]);
     });
 
@@ -204,7 +204,7 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
         o2.dispose();
         e.dispose();
         log.length = 0;
-        a2.set(1);
+        c.set(a2, 1);
         expect(log).toEqual(["r1", "r2"]);
     });
 
@@ -237,7 +237,7 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
         o2.dispose();
         t.dispose();
         log.length = 0;
-        a2.set(1);
+        c.set(a2, 1);
         expect(log).toEqual(["r1", "r2"]);
     });
 
@@ -269,7 +269,7 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
             cx.val(t);
         });
         expect(runs).toBe(1);
-        s.set(2);
+        c.set(s, 2);
         expect(runs).toBe(2);
         expect(t.is(LOADING)).toBe(true);
     });
@@ -312,7 +312,7 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
             cx.val(b);
         });
         for (let i = 1; i <= 3; i++) {
-            a.set(i);
+            c.set(a, i);
         }
         expect(subCount(b, e)).toBe(1);
     });
@@ -334,8 +334,8 @@ describe("25: c.lock() is never released when an activation finishes synchronous
             cx.shield();
             runs++;
         });
-        s.set(1);
-        s.set(2);
+        c.set(s, 1);
+        c.set(s, 2);
         expect(runs).toBe(3);
     });
 
@@ -368,7 +368,7 @@ describe("25: c.lock() is never released when an activation finishes synchronous
             cx.shield();
             runs++;
         });
-        s.set(1);
+        c.set(s, 1);
         await settle();
         expect(runs).toBe(2);
     });
@@ -450,7 +450,7 @@ describe("26: resource last-write-wins gaps", () => {
      * drain. Expected: loading ends, the writer is not re-run, and the
      * stale result is discarded. Actual: loading stays true.
      */
-    test("a contextual write from a running effect ends loading without re-running it", async () => {
+    test("a contextual write from a running effect ends loading, and re-runs it once", async () => {
         const r = resource("a");
         const d = deferred();
         const s = signal(0);
@@ -463,14 +463,17 @@ describe("26: resource last-write-wins gaps", () => {
                 cx.set(r, "fx");
             }
         });
-        s.set(1);
-        expect(runs).toBe(2);
+        c.set(s, 1);
+        /** Changed 2026-11-23 (snapshot): the contextual-write guard is
+         *  dropped, so its own write runs the writer once more; the second
+         *  write of "fx" is no change. */
+        expect(runs).toBe(3);
         expect(r.is(LOADING)).toBe(false);
         expect(r.get()).toBe("fx");
         d.resolve("server");
         await settle();
         expect(r.get()).toBe("fx");
-        expect(runs).toBe(2);
+        expect(runs).toBe(3);
     });
 
     test("an idle c.set(r, v) during an in-flight async write is not overwritten", async () => {
@@ -613,7 +616,7 @@ describeSrc("27: a callback that settles synchronously ends a spawn's activation
                 }
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(seen).toEqual(["r1"]);
     });
 
@@ -634,7 +637,7 @@ describeSrc("27: a callback that settles synchronously ends a spawn's activation
                 order.push("body " + v);
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(order).toEqual(["body 0", "finalize 0", "body 1", "finalize 1"]);
     });
 });
@@ -681,7 +684,7 @@ describe("30: an async settle notifies, whatever c.equal() says", () => {
         c.effect((cx) => {
             seen.push(cx.pending(t));
         });
-        id.set(2);
+        c.set(id, 2);
         t.get();
         await settle();
         expect(seen).toEqual([false, true, false]);
@@ -702,7 +705,7 @@ describe("30: an async settle notifies, whatever c.equal() says", () => {
         c.effect((cx) => {
             seen.push(cx.val(t).n);
         });
-        s.set(1);
+        c.set(s, 1);
         t.get();
         await settle();
         expect(seen).toEqual([1, 1, 2]);
@@ -738,7 +741,7 @@ describe("31: c.refuse() in an async task exposes the previous value as its erro
             }
             rejected.push(cx.rejected(t));
         });
-        s.set(-1);
+        c.set(s, -1);
         for (const err of thrown) {
             expect(err instanceof Defect).toBe(true);
         }
@@ -903,7 +906,7 @@ describe("D2: an owner's children are disposed before its cleanups run", () => {
                 cx2.cleanup(() => log.push("child" + v));
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["child0", "parent0"]);
     });
 
@@ -948,7 +951,7 @@ describe("D2: an owner's children are disposed before its cleanups run", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["parent0"]);
     });
 
@@ -976,11 +979,11 @@ describe("D2: an owner's children are disposed before its cleanups run", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(caught).toEqual(["0:child cleanup"]);
         expect(parent.is(DISPOSED)).toBe(false);
         expect(runs).toBe(2);
-        s.set(2);
+        c.set(s, 2);
         expect(runs).toBe(3);
     });
 });
@@ -1007,7 +1010,7 @@ describe("33: an error escaping a flush's pre-run check deafens queued effects",
         a.get();
         b.get();
         mode = 1;
-        s.set(1);
+        c.set(s, 1);
         try {
             a.get();
         } catch (err) {}
@@ -1029,13 +1032,13 @@ describe("33: an error escaping a flush's pre-run check deafens queued effects",
         });
         log.length = 0;
         try {
-            s2.set(1);
+            c.set(s2, 1);
         } catch (err) {
             /* the cycle may surface to the writer */
         }
         expect(log).toContain("E2");
         log.length = 0;
-        other.set(1);
+        c.set(other, 1);
         expect(log).toEqual(["E2"]);
     });
 
@@ -1056,7 +1059,7 @@ describe("33: an error escaping a flush's pre-run check deafens queued effects",
         a.get();
         b.get();
         mode = 1;
-        s.set(1);
+        c.set(s, 1);
         try {
             a.get();
         } catch (err) {}
@@ -1083,13 +1086,13 @@ describe("33: an error escaping a flush's pre-run check deafens queued effects",
         });
         log.length = 0;
         try {
-            s2.set(1);
+            c.set(s2, 1);
         } catch (err) {
             /* the cycle may surface to the writer */
         }
         expect(log).toContain("E2");
         log.length = 0;
-        other.set(1);
+        c.set(other, 1);
         expect(log).toEqual(["E2"]);
     });
 });
@@ -1127,8 +1130,8 @@ describeSrc("34: node functions that run while the engine is idle", () => {
         });
         resolvers.shift()(1);
         await settle();
-        s.set(2);
-        mode.set(true);
+        c.set(s, 2);
+        c.set(mode, true);
         resolvers.shift()(2);
         await settle();
         expect(runs).toBe(3);
@@ -1136,7 +1139,7 @@ describeSrc("34: node functions that run while the engine is idle", () => {
         resolvers.forEach((r) => r(3));
         await settle();
         const before = runs;
-        s.set(10);
+        c.set(s, 10);
         expect(runs).toBe(before + 1);
     });
 
@@ -1153,7 +1156,7 @@ describeSrc("34: node functions that run while the engine is idle", () => {
             runs++;
             const v = cx.val(s);
             const tok = cx.defer(token);
-            busy.set(runs);
+            cx.set(busy, runs);
             if (cx.val(mode)) {
                 cx.val(extra);
             }
@@ -1166,9 +1169,9 @@ describeSrc("34: node functions that run while the engine is idle", () => {
         });
         resolvers.shift()(1);
         await settle();
-        mode.set(true);
+        c.set(mode, true);
         t.get();
-        token.set("b");
+        c.set(token, "b");
         resolvers.shift()(2);
         await settle();
         expect(runs).toBe(3);
@@ -1193,7 +1196,7 @@ describeSrc("34: node functions that run while the engine is idle", () => {
             const v = cx.val(s);
             cx.val(trig);
             const before = eRuns;
-            busy.set(kRuns);
+            cx.set(busy, kRuns);
             if (eRuns !== before) {
                 nested++;
             }
@@ -1211,6 +1214,10 @@ describeSrc("34: node functions that run while the engine is idle", () => {
         });
         t.get();
         await settle();
+        /** Changed 2026-11-23 (snapshot): the step's write lands before its
+         *  settle, which checks k (unchanged), so the task settles current. */
+        expect(kRuns).toBe(2);
+        t.get();
         expect(kRuns).toBe(2);
         expect(nested).toBe(0);
         expect(depsOf(k).includes(s)).toBe(true);
@@ -1246,13 +1253,13 @@ describe("35: a throwing cleanup on re-run leaves the previous run's children al
         });
         const first = child;
         try {
-            s.set(1);
+            c.set(s, 1);
         } catch (err) {
             /* the cleanup error may surface; the child must still go */
         }
         expect(first.is(DISPOSED)).toBe(true);
         log.length = 0;
-        other.set(1);
+        c.set(other, 1);
         expect(log.includes("child0")).toBe(false);
     });
 });
@@ -1279,7 +1286,7 @@ describeSrc("36: c.suspend(task) in a stable task drops the task", () => {
         await settle();
         expect(depsOf(outer).includes(t)).toBe(true);
         const before = runs;
-        s.set(2);
+        c.set(s, 2);
         outer.get();
         await settle();
         expect(runs).toBe(before + 1);
@@ -1305,12 +1312,12 @@ describe("37: a cleanup error that is already a Defect is wrapped again", () => 
             return v;
         });
         comp.get();
-        s.set(1);
+        c.set(s, 1);
         const err = comp.get();
         expect(comp.is(ERROR)).toBe(true);
         expect(err.type).toBe(PANIC);
         expect(err.error).toBe("bye");
-        s.set(2);
+        c.set(s, 2);
         expect(comp.get()).toBe(2);
     });
 });
@@ -1329,7 +1336,7 @@ describe("D1: an effect's controller is aborted on every re-run", () => {
             cx.val(s);
             ctrls.push(cx.controller());
         });
-        s.set(1);
+        c.set(s, 1);
         expect(ctrls.length).toBe(2);
         expect(ctrls[0].signal.aborted).toBe(true);
         expect(ctrls[1].signal.aborted).toBe(false);
@@ -1379,8 +1386,8 @@ describeSrc("D9: a callback suspend waits for the fn to return", () => {
             });
         });
         expect(runs).toBe(1);
-        s.set(1);
-        s.set(2);
+        c.set(s, 1);
+        c.set(s, 2);
         expect(runs).toBe(3);
         expect(subCount(s, sp)).toBe(1);
     });
@@ -1399,7 +1406,7 @@ describeSrc("D9: a callback suspend waits for the fn to return", () => {
             cx.suspend(() => {});
         });
         expect(t.is(ERROR)).toBe(true);
-        s.set(1);
+        c.set(s, 1);
         t.get();
         expect(t.is(LOADING)).toBe(true);
     });
@@ -1607,11 +1614,11 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
                 cx.val(outer);
             });
         });
-        k.set(1);
+        c.set(k, 1);
         expect(t.get()).toBe(1010);
         expect(subCount(s, outer)).toBe(1);
         runs = 0;
-        s.set(2);
+        c.set(s, 2);
         expect(outer.get()).toBe(2);
         expect(runs).toBe(1);
     });
@@ -1651,9 +1658,9 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
                 cx.val(outer);
             });
         });
-        k.set(1);
+        c.set(k, 1);
         expect(depsOf(outer)).toEqual([k, s, w]);
-        s.set(2);
+        c.set(s, 2);
         expect(outer.get()).toBe(9);
     });
 
@@ -1690,8 +1697,8 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
                 seen.push(sv + (kv > 0 ? cx.val(w) : 0));
             });
         });
-        k.set(1);
-        s.set(2);
+        c.set(k, 1);
+        c.set(s, 2);
         expect(seen).toEqual([1, 8, 9]);
     });
 
@@ -1732,7 +1739,7 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
                 cx.val(outer);
             });
         });
-        k.set(1);
+        c.set(k, 1);
         await settle();
         expect(depsOf(outer)).toEqual([k, C, w]);
     });
@@ -1765,11 +1772,11 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
                 cx.val(outer);
             });
         });
-        k.set(1);
+        c.set(k, 1);
         expect(depsOf(outer)).toEqual([k, s, t, w]);
         expect(depsOf(t)).toEqual([k, s, q]);
         expect(subCount(s, t)).toBe(1);
-        s.set(2);
+        c.set(s, 2);
         expect(outer.get()).toBe(2 + (1 + 2 + 0) + 7);
     });
 });
@@ -1809,7 +1816,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
                 cx.val(outer);
             });
         });
-        k.set(1);
+        c.set(k, 1);
         expect(loading).toEqual([true]);
         expect(t.get()).toBe(50);
         expect(outer.get()).toBe(50);
@@ -1837,7 +1844,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
                 }
             });
         });
-        k.set(1);
+        c.set(k, 1);
         expect(seen).toEqual(["loading", "loading", true, "error"]);
     });
 
@@ -1881,11 +1888,11 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
                 cx.val(outer);
             });
         });
-        k.set(1);
+        c.set(k, 1);
         await settle();
         expect(outer.get()).toBe(12);
-        k.set(0);
-        base.set(2);
+        c.set(k, 0);
+        c.set(base, 2);
         resolveT(9);
         await settle();
         expect(outer.get()).toBe(9);
@@ -1919,7 +1926,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
         });
         batch(() => resolveT(5));
         expect(C.get()).toBe(5);
-        base.set(2);
+        c.set(base, 2);
         resolveT(5);
         await settle();
         expect(C.get()).toBe(5);
@@ -1949,9 +1956,9 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
                 }
             });
         });
-        go.set(1);
+        c.set(go, 1);
         expect(C.get()).toBe(5);
-        base.set(2);
+        c.set(base, 2);
         resolveT(5);
         await settle();
         expect(C.get()).toBe(5);

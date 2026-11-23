@@ -209,7 +209,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		});
 		await settle();
 		expect(got).toEqual([1]);
-		s.set(2);
+		c.set(s, 2);
 		await settle();
 		expect(got).toEqual([1, 2]);
 		r.dispose();
@@ -228,7 +228,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 				});
 			});
 		});
-		s.set("b");
+		c.set(s, "b");
 		g.resolve(1);
 		await settle();
 		expect(got).toEqual(["b1"]);
@@ -308,7 +308,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		g.resolve(10);
 		await settle();
 		expect(got).toEqual([11]);
-		s.set(2);
+		c.set(s, 2);
 		await settle();
 		expect(got).toEqual([11, 12]);
 		r.dispose();
@@ -331,7 +331,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 			});
 		});
 		await settle();
-		s.set(2);
+		c.set(s, 2);
 		await settle();
 		expect(got).toEqual([[1, 10], [2, 20]]);
 		r.dispose();
@@ -512,7 +512,7 @@ describe("settle order", () => {
 		});
 		await new Promise((res) => setTimeout(res, 20));
 		expect(seen).toEqual([[1, 10]]);
-		s.set(2);
+		c.set(s, 2);
 		await new Promise((res) => setTimeout(res, 20));
 		expect(seen).toEqual([[1, 10], [2, 20]]);
 		r.dispose();
@@ -536,7 +536,7 @@ describe("settle order", () => {
 		});
 		await new Promise((res) => setTimeout(res, 20));
 		expect(seen).toEqual([[1, 10]]);
-		s.set(2);
+		c.set(s, 2);
 		await new Promise((res) => setTimeout(res, 20));
 		expect(seen).toEqual([[1, 10], [2, 20]]);
 		r.dispose();

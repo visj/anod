@@ -25,7 +25,7 @@ describe("error types", () => {
       expect(c1.get()).toBe(1);
       expect(c1.is(ERROR)).toBe(false);
 
-      s1.set(20);
+      c.set(s1, 20);
       /** Compute is lazy — must pull to trigger re-run. */
       let caught;
       try {
@@ -59,7 +59,7 @@ describe("error types", () => {
       const c2 = c.compute(c1, (val) => val * 2);
       expect(c2.get()).toBe(0);
 
-      s1.set(-1);
+      c.set(s1, -1);
       /** Pull to trigger re-run through the chain. */
       let caught;
       try {
@@ -82,12 +82,12 @@ describe("error types", () => {
       });
       expect(c1.get()).toBe(1);
 
-      s1.set(20);
+      c.set(s1, 20);
       try { c1.get(); } catch (e) { }
       expect(c1.is(ERROR)).toBe(true);
 
       /** Fix the input — error clears, value updates. */
-      s1.set(5);
+      c.set(s1, 5);
       expect(c1.get()).toBe(5);
       expect(c1.is(ERROR)).toBe(false);
     });
@@ -118,7 +118,7 @@ describe("error types", () => {
         });
       });
 
-      s1.set(1);
+      c.set(s1, 1);
       expect(recovered).not.toBeNull();
       expect(recovered.type).toBe(PANIC);
       expect(recovered.error).toBe("effect panic");
@@ -142,9 +142,9 @@ describe("error types", () => {
         });
       });
 
-      s1.set(1);
-      s1.set(0);
-      s1.set(2);
+      c.set(s1, 1);
+      c.set(s1, 0);
+      c.set(s1, 2);
       expect(types).toEqual([PANIC, PANIC]);
     });
 
@@ -189,7 +189,7 @@ describe("error types", () => {
         });
       });
 
-      s1.set(1);
+      c.set(s1, 1);
       expect(recovered.type).toBe(PANIC);
       expect(recovered.error.message).toBe("crash");
     });

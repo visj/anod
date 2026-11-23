@@ -33,10 +33,10 @@ describe("self-disposal and disposing owners from below", () => {
                 }
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["run0", "clean0", "run1", "after-dispose", "clean1"]);
         expect(e.is(DISPOSED)).toBe(true);
-        s.set(2);
+        c.set(s, 2);
         expect(log.length).toBe(5);
     });
 
@@ -56,10 +56,10 @@ describe("self-disposal and disposing owners from below", () => {
                 }
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["child", "child-clean"]);
         expect(child.is(DISPOSED)).toBe(true);
-        s.set(2);
+        c.set(s, 2);
         expect(log).toEqual(["child", "child-clean"]);
     });
 
@@ -79,7 +79,7 @@ describe("self-disposal and disposing owners from below", () => {
                 c.cleanup(() => log.push("b-clean"));
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["a-clean", "b-clean", "a-clean", "root-clean"].slice(0, 0).concat(log));
         /** Each cleanup once per run, root's last. */
         expect(log.filter((x) => x === "root-clean").length).toBe(1);
@@ -103,9 +103,9 @@ describe("self-disposal and disposing owners from below", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["leaf-clean", "leaf-run1", "leaf-clean", "mid-clean"]);
-        s.set(2);
+        c.set(s, 2);
         expect(log.length).toBe(4);
     });
 
@@ -143,7 +143,7 @@ describe("self-disposal and disposing owners from below", () => {
             }, void 0, DEFER);
         });
         expect(k.get()).toBe(10);
-        s.set(2);
+        c.set(s, 2);
         expect(k.get()).toBe(20);
         expect(k.is(DISPOSED)).toBe(true);
         expect(log).toEqual(["clean1", "clean2"]);
@@ -168,9 +168,9 @@ describe("disposing a dependency someone reads", () => {
         });
         k.dispose();
         /** k's change no longer reaches anyone */
-        s.set(5);
+        c.set(s, 5);
         expect(seen).toEqual([1]);
-        t.set(1);
+        c.set(t, 1);
         expect(errs.length).toBe(1);
     });
 
@@ -183,7 +183,7 @@ describe("disposing a dependency someone reads", () => {
             c.effect(k, (v) => seen.push(v));
         });
         k.dispose();
-        s.set(1);
+        c.set(s, 1);
         expect(seen).toEqual([1]);
     });
 
@@ -204,7 +204,7 @@ describe("disposing a dependency someone reads", () => {
                 seen.push(c.val(k));
             });
         });
-        s.set(1);
+        c.set(s, 1);
         /** The disposal is scheduled behind the effects of this flush, or
          *  before them; either way the reader never sees a torn value. */
         expect(seen[0]).toBe(0);
@@ -281,7 +281,7 @@ describe("disposal from cleanups, recover handlers and finalizers", () => {
             c.effect((c) => {
                 c.cleanup(() => {
                     log.push("cleanup");
-                    s.set(1);
+                    c.set(s, 1);
                 });
             });
         });
@@ -299,7 +299,7 @@ describe("disposal from cleanups, recover handlers and finalizers", () => {
             });
             c.effect((c) => {
                 c.val(s);
-                c.cleanup(() => s.set(s.get() + 1));
+                c.cleanup(() => c.set(s, s.get() + 1));
             });
         });
         r.dispose();
@@ -323,11 +323,11 @@ describe("disposal from cleanups, recover handlers and finalizers", () => {
                 }
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["clean", "recover", "clean"]);
         expect(e.is(DISPOSED)).toBe(true);
-        s.set(2);
-        s.set(1);
+        c.set(s, 2);
+        c.set(s, 1);
         expect(log.length).toBe(3);
     });
 
@@ -347,7 +347,7 @@ describe("disposal from cleanups, recover handlers and finalizers", () => {
                 }
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log.filter((x) => x === "root-clean").length).toBe(1);
         /** One per run: the re-run's teardown, then the failed run's. */
         expect(log.filter((x) => x === "e-clean").length).toBe(2);
@@ -371,9 +371,9 @@ describe("disposal from cleanups, recover handlers and finalizers", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["fin0", "clean0", "fin1", "clean1"]);
-        s.set(2);
+        c.set(s, 2);
         expect(log.length).toBe(4);
     });
 
@@ -441,9 +441,9 @@ describe("disposal from cleanups, recover handlers and finalizers", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["born"]);
-        s.set(2);
+        c.set(s, 2);
         expect(log).toEqual(["born", "born-clean"]);
     });
 });
@@ -462,7 +462,7 @@ describe("a read that disposes the node it reads", () => {
                 return v * 10;
             });
         });
-        s.set(2);
+        c.set(s, 2);
         let got;
         let threw = false;
         try {
@@ -483,7 +483,7 @@ describe("a read that disposes the node it reads", () => {
             k = c.compute((c) => {
                 const v = c.val(s);
                 if (v === 2) {
-                    flagSig.set(true);
+                    c.set(flagSig, true);
                 }
                 return v * 10;
             });
@@ -493,7 +493,7 @@ describe("a read that disposes the node it reads", () => {
                 }
             });
         });
-        s.set(2);
+        c.set(s, 2);
         let got;
         let threw = false;
         try {
@@ -673,13 +673,13 @@ describe("shields holding a disposal", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["owner0"]);
         r.dispose();
         d.resolve();
         await settle();
         expect(log).toEqual(["owner0", "child-done0", "owner-clean0"]);
-        s.set(2);
+        c.set(s, 2);
         expect(log.length).toBe(3);
     });
 
@@ -699,7 +699,7 @@ describe("shields holding a disposal", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["owner0"]);
         child.dispose(true);
         expect(log).toEqual(["owner0", "child-clean0", "owner1"]);
@@ -720,7 +720,7 @@ describe("shields holding a disposal", () => {
                     log.push("child" + c.val(s));
                     c.cleanup(() => log.push("child-clean"));
                 });
-                s.set(1);
+                c.set(s, 1);
                 log.push("after-set");
             });
         });
@@ -784,7 +784,7 @@ describe("shields holding a disposal", () => {
             });
         });
         r.dispose();
-        s.set(5);
+        c.set(s, 5);
         expect(k.get()).toBe(2);
         d.resolve();
         await settle();
@@ -806,10 +806,10 @@ describe("shields holding a disposal", () => {
             });
         });
         r.dispose();
-        s.set(1);
+        c.set(s, 1);
         d.resolve();
         await settle();
-        s.set(2);
+        c.set(s, 2);
         expect(log).toEqual(["bound0", "dyn0", "act0"]);
     });
 
@@ -828,12 +828,12 @@ describe("shields holding a disposal", () => {
                 await c.suspend(d.promise);
             });
         });
-        s.set(2);
+        c.set(s, 2);
         r.dispose();
-        s.set(3);
+        c.set(s, 3);
         expect(k.get()).toBe(6);
         expect(k.get()).toBe(6);
-        s.set(4);
+        c.set(s, 4);
         expect(k.get()).toBe(6);
         expect(runs).toBe(2);
         d.resolve();
@@ -885,10 +885,10 @@ describe("async work inside a held subtree", () => {
             });
         });
         await settle();
-        s.set(2);
+        c.set(s, 2);
         await settle();
         r.dispose();
-        s.set(3);
+        c.set(s, 3);
         ds.resolve();
         await settle();
         expect(seen[0] === 20 || seen[0] === 30).toBe(true);
@@ -981,11 +981,11 @@ describe("async work inside a held subtree", () => {
         expect(caught && caught.error).toBe("cleanup-boom");
         /** and it does not linger to be thrown by an unrelated write */
         const s = signal(0);
-        expect(() => s.set(1)).not.toThrow();
+        expect(() => c.set(s, 1)).not.toThrow();
         const r2 = root((c) => {
             c.effect(s, () => {});
         });
-        expect(() => s.set(2)).not.toThrow();
+        expect(() => c.set(s, 2)).not.toThrow();
         r2.dispose();
     });
 
@@ -1091,10 +1091,10 @@ describe("disposal during a flush", () => {
         r2 = root((c) => {
             c.effect((c) => log.push("b" + c.val(s)));
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["b0", "b1"]);
         expect(r2.is(DISPOSED)).toBe(true);
-        s.set(2);
+        c.set(s, 2);
         expect(log).toEqual(["b0", "b1"]);
     });
 
@@ -1110,10 +1110,10 @@ describe("disposal during a flush", () => {
             });
             b = c.effect((c) => log.push("b" + c.val(s)));
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["b0", "b1"]);
         expect(b.is(DISPOSED)).toBe(true);
-        s.set(2);
+        c.set(s, 2);
         expect(log).toEqual(["b0", "b1"]);
     });
 
@@ -1124,11 +1124,11 @@ describe("disposal during a flush", () => {
         let e;
         batch(() => {
             e = r.effect((c) => log.push("e" + c.val(s)));
-            s.set(1);
+            c.set(s, 1);
             e.dispose();
         });
         expect(log).toEqual(["e0"]);
-        s.set(2);
+        c.set(s, 2);
         expect(log).toEqual(["e0"]);
     });
 
@@ -1144,7 +1144,7 @@ describe("disposal during a flush", () => {
                 }));
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual([]);
         expect(inner[0].is(DISPOSED)).toBe(false);
     });
@@ -1157,7 +1157,7 @@ describe("disposal during a flush", () => {
             e = c.effect((c) => log.push(c.val(s)));
         });
         batch(() => {
-            s.set(1);
+            c.set(s, 1);
             e.dispose();
         });
         expect(log).toEqual([0]);
@@ -1174,12 +1174,12 @@ describe("disposal during a flush", () => {
                 c.effect((c) => {
                     if (c.val(s) === 1) {
                         owner.dispose();
-                        t.set(1);
+                        c.set(t, 1);
                     }
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["watch0"]);
         expect(t.get()).toBe(1);
     });
@@ -1338,7 +1338,7 @@ describe("fatal, force and nested shields", () => {
             });
         });
         mid.dispose();
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["top0"]);
         d.resolve();
         await settle();
@@ -1359,8 +1359,8 @@ describe("fatal, force and nested shields", () => {
                 log.push("done" + v);
             });
         });
-        s.set(1);
-        s.set(2);
+        c.set(s, 1);
+        c.set(s, 2);
         ds[0].resolve();
         await settle();
         expect(log).toEqual(["done0", "clean0"]);
@@ -1449,7 +1449,7 @@ describe("TRACKING", () => {
                 return c.val(s);
             }, void 0, STABLE);
         });
-        s.set(1);
+        c.set(s, 1);
         k.get();
         expect(seen).toEqual([false, false]);
     });
@@ -1510,8 +1510,8 @@ describe("held teardown: writes, refreshes and reads", () => {
                 c.shield();
                 c.cleanup(() => {
                     log.push("sp-clean");
-                    s.set(1);
-                    s.set(2);
+                    c.set(s, 1);
+                    c.set(s, 2);
                 });
                 await c.suspend(d.promise);
             });
@@ -1602,12 +1602,12 @@ describe("held teardown: writes, refreshes and reads", () => {
             });
         });
         r.dispose();
-        s.set(2);
-        t.set(1);
+        c.set(s, 2);
+        c.set(t, 1);
         expect(log).toEqual([10, 10]);
         d.resolve();
         await settle();
-        t.set(2);
+        c.set(t, 2);
         expect(log).toEqual([10, 10, "err"]);
         other.dispose();
     });
@@ -1687,7 +1687,7 @@ describe("held teardown: writes, refreshes and reads", () => {
         d.resolve(1);
         await settle();
         expect(log).toEqual(["got1", "after", "clean"]);
-        t.set(1);
+        c.set(t, 1);
         expect(log.length).toBe(3);
     });
 
@@ -1867,9 +1867,9 @@ describe("waiters, fatal and odd teardown requests", () => {
                 }
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["clean0", "root:x", "clean1"]);
-        s.set(2);
+        c.set(s, 2);
         expect(log.length).toBe(3);
     });
 
@@ -1888,7 +1888,7 @@ describe("waiters, fatal and odd teardown requests", () => {
                 }
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["clean0", "own:x", "clean1"]);
         expect(e.is(DISPOSED)).toBe(true);
     });
@@ -1981,14 +1981,15 @@ describe("more held-tree combinations", () => {
                 r.dispose();
                 log.push("read" + c.val(s));
                 c.effect((c) => log.push("child" + c.val(s)));
-                out.set(1);
+                c.set(out, 1);
                 log.push("end");
             });
         });
         d.resolve();
         await settle();
-        s.set(2);
-        expect(log).toEqual(["out0", "read1", "child1", "out1", "end", "root-clean"]);
+        c.set(s, 2);
+        /** Changed 2026-11-23 (snapshot): the step's c.set(out, 1) lands at the step's end, with its settle: the root's teardown first, then the write. */
+        expect(log).toEqual(["out0", "read1", "child1", "end", "root-clean", "out1"]);
         watcher.dispose();
     });
 
@@ -2142,12 +2143,12 @@ describe("more held-tree combinations", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         owner.dispose(true);
         expect(log).toEqual(["owner0"]);
         d.resolve();
         await settle();
-        s.set(2);
+        c.set(s, 2);
         expect(log).toEqual(["owner0"]);
         expect(owner.is(DISPOSED)).toBe(true);
     });
@@ -2174,7 +2175,7 @@ describe("swept tasks", () => {
             });
         });
         r.dispose();
-        s.set(4);
+        c.set(s, 4);
         d.resolve();
         await settle();
         expect(seen).toEqual([8, 8]);
@@ -2360,7 +2361,7 @@ describeSrc("links left behind by a c.fatal() mid-run", () => {
             });
         });
         try {
-            n.set(1);
+            c.set(n, 1);
         } catch (e) {
             caught = e;
         }
@@ -2389,8 +2390,8 @@ describeSrc("links left behind by a c.fatal() mid-run", () => {
                 }
             });
         });
-        expect(() => n.set(1)).toThrow();
-        b.set(1);
+        expect(() => c.set(n, 1)).toThrow();
+        c.set(b, 1);
         expect(log).toEqual(["Y0", "Z0", "Y1", "Z1"]);
     });
 
@@ -2412,7 +2413,7 @@ describeSrc("links left behind by a c.fatal() mid-run", () => {
         });
         let caught = null;
         try {
-            n.set(1);
+            c.set(n, 1);
             k.get();
         } catch (e) {
             caught = e;
@@ -2465,7 +2466,7 @@ describe("misc ownership edges", () => {
         });
         expect(log.filter((x) => x === "clean").length).toBe(1);
         expect(e.is(DISPOSED)).toBe(true);
-        s.set(1);
+        c.set(s, 1);
         expect(log.filter((x) => x.startsWith("run")).length).toBe(1);
     });
 
@@ -2508,7 +2509,7 @@ describe("misc ownership edges", () => {
             });
         });
         r.dispose();
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["orphan0", "orphan1"]);
         orphan.dispose();
     });
@@ -2535,7 +2536,7 @@ describe("misc ownership edges", () => {
             });
         });
         r.dispose();
-        s.set(1);
+        c.set(s, 1);
         d.resolve();
         await settle();
         expect(seen).toEqual(["neg", "threw:neg"]);
@@ -2552,7 +2553,7 @@ describe("misc ownership edges", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["inner0:0", "inner1:1"]);
     });
 });

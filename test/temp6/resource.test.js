@@ -142,13 +142,13 @@ describe("creation and options", () => {
             });
         });
         batch(() => {
-            s.set(1);
+            c.set(s, 1);
             resource(0, () => 5);
             seen.push(s.get());
-            s.set(2);
+            c.set(s, 2);
             resource(0, () => new Promise(() => {}));
             seen.push(s.get());
-            s.set(3);
+            c.set(s, 3);
         });
         expect(seen).toEqual([0, 0]);
         expect(runs).toEqual([0, 3]);
@@ -486,7 +486,7 @@ describe("errors leaving anod: one Defect", () => {
                 }, () => {
                     saved = true;
                 });
-                s.set(1);
+                c.set(s, 1);
             });
         });
         expect(err.type).toBe(PANIC);
@@ -647,7 +647,7 @@ describe("contextual writes from a context outside its run", () => {
                 }
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(r.get()).toBe(11);
         expect(r.is(LOADING)).toBe(false);
     });
@@ -720,7 +720,7 @@ describe("the loader's context", () => {
             return s.get() + doubled.get();
         });
         expect(r.get()).toBe(3);
-        s.set(2);
+        c.set(s, 2);
         expect(calls).toBe(1);
         expect(r.get()).toBe(3);
         r.refresh();

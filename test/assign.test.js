@@ -13,16 +13,16 @@ describe("Signal.set", () => {
        *  resolve fn(0)=1 at call time, so final value is 1. */
       c.effect(s1, (v) => {
         if (v > 0) {
-          s2.set((prev) => prev + 1);
+          c.set(s2, (prev) => prev + 1);
         }
       });
       c.effect(s1, (v) => {
         if (v > 0) {
-          s2.set((prev) => prev + 1);
+          c.set(s2, (prev) => prev + 1);
         }
       });
 
-      s1.set(1);
+      c.set(s1, 1);
       expect(s2.get()).toBe(2);
     });
 
@@ -35,12 +35,12 @@ describe("Signal.set", () => {
        *  original (10). */
       c.effect(s1, (v) => {
         if (v > 0) {
-          s2.set(20);
-          s2.set((prev) => prev + 5);
+          c.set(s2, 20);
+          c.set(s2, (prev) => prev + 5);
         }
       });
 
-      s1.set(1);
+      c.set(s1, 1);
       expect(s2.get()).toBe(25);
     });
   });
@@ -60,11 +60,11 @@ describe("Signal.set", () => {
       /** This effect writes to s2 when s1 changes. */
       c.effect(s1, (v) => {
         if (v > 0) {
-          s2.set(200);
+          c.set(s2, 200);
         }
       });
 
-      s1.set(1);
+      c.set(s1, 1);
       /** First run: both effects see s1=1, s2=100.
        *  The set schedules s2=200 for the next drain cycle.
        *  Second run: first effect re-runs with s2=200. */
@@ -76,8 +76,8 @@ describe("Signal.set", () => {
     test("inside batch, updaters run in queue order", () => {
       const s1 = signal(0);
       batch(() => {
-        s1.set((v) => v + 1);
-        s1.set((v) => v * 10);
+        c.set(s1, (v) => v + 1);
+        c.set(s1, (v) => v * 10);
       });
       expect(s1.get()).toBe(10);
     });
@@ -85,8 +85,8 @@ describe("Signal.set", () => {
     test("inside batch, the last write wins even when it matches the current value", () => {
       const s1 = signal(0);
       batch(() => {
-        s1.set(1);
-        s1.set(0);
+        c.set(s1, 1);
+        c.set(s1, 0);
       });
       expect(s1.get()).toBe(0);
     });
@@ -98,8 +98,8 @@ describe("Signal.set", () => {
       runs = 0;
 
       batch(() => {
-        s1.set((v) => v);
-        s1.set((v) => v + 1);
+        c.set(s1, (v) => v);
+        c.set(s1, (v) => v + 1);
       });
       expect(s1.get()).toBe(1);
       expect(runs).toBe(1);

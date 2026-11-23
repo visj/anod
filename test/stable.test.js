@@ -36,11 +36,11 @@ describe("stable compute", () => {
 		expect(stable.get()).toBe(-1);
 
 		// Now make victim stale
-		trigger.set(2);
+		c.set(trigger, 2);
 
 		// Switch branch so stable reads victim on next run
 		branch = true;
-		stableTrigger.set("b"); // marks stable as stale
+		c.set(stableTrigger, "b"); // marks stable as stale
 
 		// stable re-runs in stable mode, reads victim for the first time.
 		// victim._version is 0, VERSION is 0 → collision!
@@ -79,11 +79,11 @@ describe("stable compute", () => {
 		expect(outer.get()).toBe(100);
 
 		// Make victim stale
-		s1.set(5);
+		c.set(s1, 5);
 
 		// Now enable reading victim
 		readVictim = true;
-		s2.set(200);
+		c.set(s2, 200);
 
 		// Should be 200 + (5+1) = 206
 		expect(outer.get()).toBe(206);

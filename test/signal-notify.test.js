@@ -34,9 +34,9 @@ describe("signal.notify()", () => {
     });
 
     expect(observed).toEqual([0]);
-    s1.set(1);
+    c.set(s1, 1);
     expect(observed).toEqual([0, 1]);
-    s1.set(2);
+    c.set(s1, 2);
     expect(observed).toEqual([0, 1, 2]);
   });
 

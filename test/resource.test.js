@@ -30,14 +30,15 @@ describe("resource", () => {
         });
 
         test("notifies subscribers on sync set", () => {
+            /** Changed 2026-11-23 (snapshot): a root fn is a run, so the writes are made after it returns. */
+            const r = resource(0);
+            let seen = [];
             root((c) => {
-                const r = resource(0);
-                let seen = [];
                 c.effect(r, (val) => { seen.push(val); });
-                r.set(1);
-                r.set(2);
-                expect(seen).toEqual([0, 1, 2]);
             });
+            r.set(1);
+            r.set(2);
+            expect(seen).toEqual([0, 1, 2]);
         });
     });
 
@@ -93,9 +94,10 @@ describe("resource", () => {
                 r.set(42, async (c, prev) => {
                     return await c.suspend(Promise.resolve(42));
                 });
-                /** Optimistic write notifies once. */
-                expect(notifyCount).toBe(1);
             });
+            /** Optimistic write notifies once. Changed 2026-11-23
+             *  (snapshot): a root fn is a run, so it lands when the fn returns. */
+            expect(notifyCount).toBe(1);
             await settle();
             /** Settle notifies again — loading transitioned to false,
              *  subscribers checking .is(LOADING) need to see the change. */
@@ -503,6 +505,7 @@ describe("resource", () => {
         });
 
         test("c.pending(resource) returns loading state from effect", async () => {
+            let isLoading = false;
             root((c) => {
                 const r = resource(0);
                 r.set(1, async (c, prev) => {
@@ -510,13 +513,14 @@ describe("resource", () => {
                         new Promise((resolve) => setTimeout(() => resolve(prev), 50))
                     );
                 });
-                let isLoading = false;
                 c.effect((c) => {
                     isLoading = c.pending(r);
                     c.val(r);
                 });
-                expect(isLoading).toBe(true);
             });
+            /** Changed 2026-11-23 (snapshot): a root fn is a run, so the
+             *  save starts when the fn returns, and the effect sees it then. */
+            expect(isLoading).toBe(true);
         });
 
         test("a settle to an equal value still notifies: loading ended", async () => {

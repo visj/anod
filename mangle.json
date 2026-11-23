@@ -375,7 +375,15 @@
       "$ACTION_COUNT": "Ge",
       "$takeHooks": "He",
       "$countRecover": "Ie",
-      "$flushActions": "Je"
+      "$flushActions": "Je",
+      "$TICKING": "Ke",
+      "$SMARKS": "Le",
+      "$write": "Me",
+      "$commit": "Ne",
+      "$clockSet": "Qe",
+      "$holdTick": "Re",
+      "$nextTick": "Te",
+      "$endTick": "Ue"
     }
   },
   "props": {
@@ -436,7 +444,8 @@
       "$_failed": "vt",
       "$_type": "Et",
       "$_stream": "bt",
-      "$_hooks": "i"
+      "$_hooks": "i",
+      "$_pending": "kt"
     }
   }
 }

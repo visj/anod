@@ -49,7 +49,7 @@ describe("stale activations", () => {
             });
         });
         for (let i = 1; i <= 3; i++) {
-            s.set(i);
+            c.set(s, i);
             t.get();
         }
         expect(ds.length).toBe(4);
@@ -81,7 +81,7 @@ describe("stale activations", () => {
             });
         });
         for (let i = 1; i < 20; i++) {
-            s.set(i);
+            c.set(s, i);
         }
         for (let i = 19; i >= 0; i--) {
             ds[i].resolve();
@@ -111,7 +111,7 @@ describe("stale activations", () => {
                 processed.push(u);
             });
         });
-        url.set("b");
+        c.set(url, "b");
         ds.b.resolve();
         ds.a.resolve();
         await settle();
@@ -143,7 +143,7 @@ describe("absorbed upstream change while awaiting", () => {
                 got.push(await c.suspend(t));
             });
         });
-        s.set(2);
+        c.set(s, 2);
         /** Secondary symptom: the spawn already reports loading=false here. */
         const loadingAfterChange = sp.is(LOADING);
         d.resolve("ok");
@@ -180,7 +180,7 @@ describe("absorbed upstream change while awaiting", () => {
                 return await c.suspend(d.promise);
             });
         });
-        s.set(2);
+        c.set(s, 2);
         expect(aborted).toBe(false);
         d.resolve(5);
         await settle();
@@ -209,7 +209,7 @@ describe("absorbed upstream change while awaiting", () => {
                 c.val(t);
             });
         });
-        s.set(2);
+        c.set(s, 2);
         d.resolve("done");
         await settle();
         expect(t.is(LOADING)).toBe(false);
@@ -250,11 +250,11 @@ describe("settling to an unchanged value", () => {
         await settle();
         expect(got).toEqual(["0:same"]);
         /** Re-run the task (pulled through the spawn's subscription). */
-        s.set(1);
+        c.set(s, 1);
         await settle();
         expect(t.is(LOADING)).toBe(true);
         /** Re-run the spawn so it awaits the loading task. */
-        x.set(1);
+        c.set(x, 1);
         await settle();
         ds[1].resolve();
         await settle();
@@ -322,11 +322,11 @@ describe("settling to an unchanged value", () => {
         ds[0].resolve();
         await settle();
         /** Deferred dep subscribed after the first settle: this re-runs the task. */
-        token.set("t2");
+        c.set(token, "t2");
         await settle();
         expect(runs).toBe(2);
         /** Change it again while activation 2 is in flight. */
-        token.set("t3");
+        c.set(token, "t3");
         ds[1].resolve();
         await settle();
         expect(runs).toBe(3);
@@ -349,7 +349,7 @@ describe("settling to an unchanged value", () => {
             t = r.task((c) => c.defer(s) * 2);
         });
         expect(t.get()).toBe(2);
-        s.set(5);
+        c.set(s, 5);
         expect(t.get()).toBe(10);
         r.dispose();
     });
@@ -552,7 +552,7 @@ describe("callback suspend", () => {
                 r.task((c) => {
                     c.suspend((res) => res(1));
                 });
-                s.set(1);
+                c.set(s, 1);
                 inside = s.get();
             });
         });
@@ -584,7 +584,7 @@ describe("callback suspend", () => {
                 }
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(t.is(ERROR)).toBe(false);
         expect(t.get()).toBe(1);
         r.dispose();
@@ -618,7 +618,7 @@ describe("shield", () => {
                 c.set(status, "saved:" + v);
             });
         });
-        list.set("b");
+        c.set(list, "b");
         ds[0].resolve();
         await settle();
         expect(status.get()).toBe("saved:a");
@@ -645,7 +645,7 @@ describe("c.controller()", () => {
                 await c.suspend(new Promise(() => {}));
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(ctrls[1].signal.aborted).toBe(true);
         expect(ctrls[0].signal.aborted).toBe(true);
         r.dispose();
@@ -697,7 +697,7 @@ describe("c.suspend([...])", () => {
         });
         await delay(20);
         expect(log).toEqual(["err"]);
-        ok.set(true);
+        c.set(ok, true);
         await delay(20);
         expect(log).toEqual(["err", "B"]);
         r.dispose();
@@ -739,7 +739,7 @@ describe("c.suspend([...])", () => {
         });
         await delay(20);
         expect(log).toEqual(["err"]);
-        ok.set(true);
+        c.set(ok, true);
         await delay(20);
         expect(log).toEqual(["err", "AB"]);
         r.dispose();
@@ -781,7 +781,7 @@ describe("c.suspend([...])", () => {
         });
         await delay(20);
         expect(log).toEqual(["err"]);
-        ok.set(true);
+        c.set(ok, true);
         await delay(20);
         expect(log).toEqual(["err", "AB"]);
         r.dispose();
@@ -818,12 +818,12 @@ describe("c.suspend([...])", () => {
         });
         await settle();
         batch(() => {
-            mode.set(1);
-            tv.set(2);
+            c.set(mode, 1);
+            c.set(tv, 2);
         });
         await settle();
         expect(log).toEqual([2]);
-        tv.set(3);
+        c.set(tv, 3);
         await settle();
         expect(log).toEqual([2, 3]);
         r.dispose();

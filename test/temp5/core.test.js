@@ -390,8 +390,8 @@ function fuzz(seed, steps, opts = {}) {
     const apply = () => {
       for (const [op, i, v, upd] of writes) {
         if (op === "set") {
-          if (upd) A.anod[i].set(() => v);
-          else A.anod[i].set(v);
+          if (upd) c.set(A.anod[i], () => v);
+          else c.set(A.anod[i], v);
         } else if (op === "notify") {
           A.anod[i].notify();
         } else {
@@ -467,11 +467,11 @@ describe("signals", () => {
   test("an updater sees the current value at idle and the queued value in a batch", () => {
     const s = signal(1);
     const seen = [];
-    s.set((v) => { seen.push(v); return v + 1; });
+    c.set(s, (v) => { seen.push(v); return v + 1; });
     batch(() => {
-      s.set(10);
-      s.set((v) => { seen.push(v); return v + 1; });
-      s.set((v) => { seen.push(v); return v * 2; });
+      c.set(s, 10);
+      c.set(s, (v) => { seen.push(v); return v + 1; });
+      c.set(s, (v) => { seen.push(v); return v * 2; });
     });
     expect(seen).toEqual([1, 10, 11]);
     expect(s.get()).toBe(22);
@@ -483,13 +483,13 @@ describe("signals", () => {
     let runs = 0;
     let seen;
     c.effect(s, (v) => { runs++; seen = v.n; });
-    s.set((o) => { o.n = 2; });
+    c.set(s, (o) => { o.n = 2; });
     expect(s.get()).toBe(obj);
     expect(runs).toBe(2);
     expect(seen).toBe(2);
     batch(() => {
-      s.set((o) => { o.n = 3; });
-      s.set((o) => { o.n++; });
+      c.set(s, (o) => { o.n = 3; });
+      c.set(s, (o) => { o.n++; });
     });
     expect(s.get()).toBe(obj);
     expect(runs).toBe(3);
@@ -502,25 +502,27 @@ describe("signals", () => {
     let mr = 0, ir = 0;
     c.effect(m, () => mr++);
     c.effect(i, () => ir++);
-    expect(m.set(1)).toBe(true);
-    expect(i.set(1)).toBe(false);
+    /** Changed 2026-11-23 (snapshot): c.set() returns nothing: the runs tell. */
+    c.set(m, 1);
+    c.set(i, 1);
     expect(mr).toBe(2);
     expect(ir).toBe(1);
   });
 
   test("an immutable updater returning undefined writes undefined", () => {
     const s = signal(1);
-    s.set(() => {});
+    c.set(s, () => {});
     expect(s.get()).toBe(void 0);
   });
 
   test("a write to a signal nobody reads still stores the value", () => {
     const s = signal(1);
-    expect(s.set(2)).toBe(true);
+    /** Changed 2026-11-23 (snapshot): c.set() returns nothing. */
+    c.set(s, 2);
     expect(s.get()).toBe(2);
     const d = c.compute((c) => c.val(s) * 10);
     expect(d.get()).toBe(20);
-    s.set(3);
+    c.set(s, 3);
     expect(d.get()).toBe(30);
   });
 
@@ -528,7 +530,7 @@ describe("signals", () => {
     const s = signal(1);
     let runs = 0;
     c.effect(() => { runs++; s.get(); });
-    s.set(2);
+    c.set(s, 2);
     expect(runs).toBe(1);
   });
 
@@ -551,8 +553,8 @@ describe("computes", () => {
     let runs = 0;
     const d = c.compute((c) => { runs++; return c.val(s) * 2; });
     expect(runs).toBe(1);
-    s.set(2);
-    s.set(3);
+    c.set(s, 2);
+    c.set(s, 3);
     expect(runs).toBe(1);
     expect(d.get()).toBe(6);
     expect(runs).toBe(2);
@@ -566,7 +568,7 @@ describe("computes", () => {
     const d = c.compute((c, prev) => { prevs.push(prev); return c.val(s) + prev; }, 100, DEFER);
     expect(prevs).toEqual([]);
     expect(d.get()).toBe(101);
-    s.set(2);
+    c.set(s, 2);
     expect(d.get()).toBe(103);
     expect(prevs).toEqual([100, 101]);
   });
@@ -576,7 +578,7 @@ describe("computes", () => {
     const d = c.compute((c) => c.val(s) * 2, void 0, DEFER);
     const seen = [];
     c.effect((c) => seen.push(c.val(d)));
-    s.set(5);
+    c.set(s, 5);
     expect(seen).toEqual([2, 10]);
   });
 
@@ -586,8 +588,8 @@ describe("computes", () => {
     const b = c.compute((c) => c.val(s) * 2);
     const seen = [];
     c.effect((c) => seen.push([c.val(a), c.val(b)]));
-    s.set(2);
-    s.set(3);
+    c.set(s, 2);
+    c.set(s, 3);
     expect(seen).toEqual([[2, 2], [3, 4], [4, 6]]);
   });
 
@@ -599,8 +601,8 @@ describe("computes", () => {
     let runs = 0;
     const seen = [];
     c.effect((c) => { runs++; seen.push(c.val(p2) + c.val(direct)); });
-    s.set(2);
-    s.set(3);
+    c.set(s, 2);
+    c.set(s, 3);
     expect(seen).toEqual([0, 2, 13]);
     expect(runs).toBe(3);
   });
@@ -611,11 +613,11 @@ describe("computes", () => {
     const pos = c.compute((c) => { mid++; return c.val(s) > 0; });
     const out = c.compute((c) => { end++; return c.val(pos) ? "yes" : "no"; });
     c.effect((c) => c.val(out));
-    s.set(2);
-    s.set(3);
+    c.set(s, 2);
+    c.set(s, 3);
     expect(mid).toBe(3);
     expect(end).toBe(1);
-    s.set(-1);
+    c.set(s, -1);
     expect(end).toBe(2);
   });
 
@@ -629,10 +631,10 @@ describe("computes", () => {
       return sum;
     });
     c.effect((c) => c.val(d));
-    s.set(2);
+    c.set(s, 2);
     expect(d.get()).toBe(100);
     expect(runs).toBe(2);
-    s.set(3);
+    c.set(s, 3);
     expect(d.get()).toBe(150);
     expect(runs).toBe(3);
   });
@@ -650,15 +652,15 @@ describe("computes", () => {
     });
     const seen = [];
     c.effect((c) => seen.push(c.val(d)));
-    n.set(3);
+    c.set(n, 3);
     expect(d.get()).toBe(0 + 1 + 2);
     const before = runs;
-    sigs[10].set(1000); // no longer read
+    c.set(sigs[10], 1000); // no longer read
     expect(runs).toBe(before);
-    sigs[1].set(100);
+    c.set(sigs[1], 100);
     expect(d.get()).toBe(0 + 100 + 2);
-    n.set(40);
-    sigs[39].set(0);
+    c.set(n, 40);
+    c.set(sigs[39], 0);
     let expected = 0;
     for (let i = 0; i < 40; i++) expected += sigs[i].get();
     expect(d.get()).toBe(expected);
@@ -673,13 +675,13 @@ describe("computes", () => {
     const d = c.compute((c) => { runs++; return c.val(flag) ? c.val(a) : c.val(b); });
     const seen = [];
     c.effect((c) => seen.push(c.val(d)));
-    b.set("b2");
+    c.set(b, "b2");
     expect(runs).toBe(1);
-    flag.set(false);
+    c.set(flag, false);
     expect(seen).toEqual(["a", "b2"]);
-    a.set("a2");
+    c.set(a, "a2");
     expect(runs).toBe(2);
-    b.set("b3");
+    c.set(b, "b3");
     expect(seen).toEqual(["a", "b2", "b3"]);
   });
 
@@ -689,12 +691,12 @@ describe("computes", () => {
       if (c.val(s) < 0) throw new Error("neg");
       return c.val(s);
     });
-    s.set(-1);
+    c.set(s, -1);
     expect(d.is(ERROR)).toBe(false); // lazy: not run yet
     expect(() => d.get()).not.toThrow();
     expect(d.is(ERROR)).toBe(true);
     expect(d.get().error.message).toBe("neg");
-    s.set(2);
+    c.set(s, 2);
     expect(d.get()).toBe(2);
     expect(d.is(ERROR)).toBe(false);
   });
@@ -707,9 +709,9 @@ describe("computes", () => {
     });
     const log = [];
     c.effect((c) => log.push(c.rejected(d) ? "err" : c.val(d)));
-    s.set(-1);
-    s.set(-2);
-    s.set(3);
+    c.set(s, -1);
+    c.set(s, -2);
+    c.set(s, 3);
     expect(log[0]).toBe(1);
     expect(log[log.length - 1]).toBe(3);
     expect(log.includes("err")).toBe(true);
@@ -719,9 +721,9 @@ describe("computes", () => {
     const s = signal(0);
     const versions = [];
     const d = c.compute((c) => { c.val(s); versions.push(c.version()); return 0; });
-    s.set(1); d.get();
-    s.set(2); d.get();
-    s.set(3); d.get();
+    c.set(s, 1); d.get();
+    c.set(s, 2); d.get();
+    c.set(s, 3); d.get();
     for (let i = 1; i < versions.length; i++) {
       expect(versions[i]).toBeGreaterThan(versions[i - 1]);
     }
@@ -731,8 +733,8 @@ describe("computes", () => {
     const s = signal(0);
     const versions = [];
     c.effect((c) => { c.val(s); versions.push(c.version()); });
-    s.set(1);
-    s.set(2);
+    c.set(s, 1);
+    c.set(s, 2);
     expect(versions.length).toBe(3);
     expect(versions[1]).toBeGreaterThan(versions[0]);
     expect(versions[2]).toBeGreaterThan(versions[1]);
@@ -859,8 +861,8 @@ function nestedFuzz(seed, steps) {
     }
     for (const [i, v] of writes) vals[i] = v;
     try {
-      if (writes.length > 1) batch(() => writes.forEach(([i, v]) => sigs[i].set(v)));
-      else sigs[writes[0][0]].set(writes[0][1]);
+      if (writes.length > 1) batch(() => writes.forEach(([i, v]) => c.set(sigs[i], v)));
+      else c.set(sigs[writes[0][0]], writes[0][1]);
     } catch (err) {
       throw failure ?? err;
     }
@@ -895,7 +897,7 @@ describe("effects and actions", () => {
       c.on(s, () => { log.push("C"); });
     });
     log.length = 0;
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["B", "A", "C"]);
   });
 
@@ -909,7 +911,7 @@ describe("effects and actions", () => {
         c.effect((c) => { log.push("child " + v + " sees " + c.val(s)); });
       });
     });
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["parent 0", "child 0 sees 0", "parent 1", "child 1 sees 1"]);
   });
 
@@ -925,8 +927,8 @@ describe("effects and actions", () => {
         });
       });
     });
-    s.set(1);
-    s.set(2);
+    c.set(s, 1);
+    c.set(s, 2);
     expect(log).toEqual(["gc 0 0", "gc 1 1", "gc 2 2"]);
   });
 
@@ -940,8 +942,8 @@ describe("effects and actions", () => {
         c.effect((c) => log.push([v, c.val(d)]));
       });
     });
-    s.set(1);
-    s.set(2);
+    c.set(s, 1);
+    c.set(s, 2);
     expect(log).toEqual([[0, 0], [1, 2], [2, 4]]);
   });
 
@@ -950,16 +952,16 @@ describe("effects and actions", () => {
     const log = [];
     c.effect((c) => { c.set(t, c.val(s) * 10); });
     c.effect((c) => log.push([c.val(s), c.val(t)]));
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual([[0, 0], [1, 0], [1, 10]]);
   });
 
   test("writes in a flush queue behind earlier writes, updaters see them", () => {
     const s = signal(0), t = signal(0);
     const log = [];
-    c.effect((c) => { if (c.val(s) === 1) { t.set(1); t.set((v) => v + 1); } });
+    c.effect((c) => { if (c.val(s) === 1) { c.set(t, 1); c.set(t, (v) => v + 1); } });
     c.effect((c) => log.push(c.val(t)));
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual([0, 2]);
   });
 
@@ -973,7 +975,7 @@ describe("effects and actions", () => {
     const s = signal(0);
     let err;
     try {
-      c.effect((c) => { s.set(c.val(s) + 1); });
+      c.effect((c) => { c.set(s, c.val(s) + 1); });
     } catch (e) {
       err = e;
     }
@@ -983,7 +985,7 @@ describe("effects and actions", () => {
     const t = signal(0);
     const log = [];
     c.effect((c) => log.push(c.val(t)));
-    t.set(1);
+    c.set(t, 1);
     expect(log).toEqual([0, 1]);
   });
 
@@ -995,12 +997,12 @@ describe("effects and actions", () => {
       c.effect((c) => { const v = c.val(y); if (v > 0) c.set(x, v + 1); });
       c.effect((c) => log.push(c.val(z)));
     });
-    const err = thrown(() => x.set(1));
+    const err = thrown(() => c.set(x, 1));
     expect(err.type).toBe(PANIC);
     expect(err.error.message).toBe("Cycle detected");
     expect(err.inner).toBe(null);
-    z.set(1);
-    z.set(2);
+    c.set(z, 1);
+    c.set(z, 2);
     expect(log).toEqual([0, 1, 2]);
   });
 
@@ -1009,10 +1011,10 @@ describe("effects and actions", () => {
     const d = c.compute(s, (v) => v > 0);
     let runs = 0;
     c.on(d, () => runs++);
-    s.set(2);
-    s.set(3);
+    c.set(s, 2);
+    c.set(s, 3);
     expect(runs).toBe(1);
-    s.set(-1);
+    c.set(s, -1);
     expect(runs).toBe(2);
   });
 
@@ -1025,10 +1027,10 @@ describe("effects and actions", () => {
       c.recover((e) => errors.push(e.error));
       a = c.on(s, (v) => { runs++; if (v === 1) throw "boom"; });
     });
-    s.set(1);
+    c.set(s, 1);
     expect(errors).toEqual(["boom"]);
     expect(a.is(DISPOSED)).toBe(true);
-    s.set(2);
+    c.set(s, 2);
     expect(runs).toBe(2);
   });
 
@@ -1043,8 +1045,8 @@ describe("effects and actions", () => {
         c.effect((c) => log.push(c.val(t)));
       }
     });
-    s.set(1);
-    t.set(1);
+    c.set(s, 1);
+    c.set(t, 1);
     expect(log).toEqual([0, 1]);
   });
 
@@ -1052,10 +1054,10 @@ describe("effects and actions", () => {
     const flag = signal(false), a = signal(1);
     const log = [];
     c.effect((c) => { log.push(c.val(flag) ? c.val(a) : -1); }, STABLE);
-    flag.set(true);
-    a.set(2); // not tracked
-    flag.set(false);
-    flag.set(true);
+    c.set(flag, true);
+    c.set(a, 2); // not tracked
+    c.set(flag, false);
+    c.set(flag, true);
     expect(log).toEqual([-1, 1, -1, 2]);
   });
 
@@ -1064,20 +1066,20 @@ describe("effects and actions", () => {
     const log = [];
     c.effect(s, (v) => log.push(v), DEFER);
     expect(log).toEqual([]);
-    s.set(0);
-    s.set(1);
+    c.set(s, 0);
+    c.set(s, 1);
     expect(log).toEqual([1]);
   });
 
   test("a bound DEFER effect over a stale compute runs only when the compute changes later", () => {
     const s = signal(0);
     const d = c.compute(s, (v) => v * 2);
-    s.set(3);
+    c.set(s, 3);
     const log = [];
     c.effect(d, (v) => log.push(v), DEFER);
-    s.set(3);
+    c.set(s, 3);
     expect(log).toEqual([]);
-    s.set(4);
+    c.set(s, 4);
     expect(log).toEqual([8]);
   });
 
@@ -1086,9 +1088,9 @@ describe("effects and actions", () => {
     const d = c.compute(s, (v) => v > 1);
     const log = [];
     c.effect(d, (v) => log.push(v), DEFER);
-    s.set(1);
-    s.set(2);
-    s.set(3);
+    c.set(s, 1);
+    c.set(s, 2);
+    c.set(s, 3);
     expect(log).toEqual([true]);
   });
 
@@ -1104,7 +1106,7 @@ describe("effects and actions", () => {
     const s = signal(0);
     let runs = 0;
     const e = c.effect((c) => { c.val(s); runs++; });
-    batch(() => { s.set(1); e.refresh(); e.refresh(); });
+    batch(() => { c.set(s, 1); e.refresh(); e.refresh(); });
     expect(runs).toBe(2);
   });
 });
@@ -1115,7 +1117,7 @@ describe("batch", () => {
     const log = [];
     c.effect((c) => log.push([c.val(a), c.val(b)]));
     batch(() => {
-      a.set(1); b.set(1); a.set(2); b.set((v) => v + 5);
+      c.set(a, 1); c.set(b, 1); c.set(a, 2); c.set(b, (v) => v + 5);
     });
     expect(log).toEqual([[0, 0], [2, 6]]);
   });
@@ -1125,10 +1127,10 @@ describe("batch", () => {
     const log = [];
     c.effect((c) => log.push(c.val(a)));
     batch(() => {
-      a.set(1);
-      batch(() => { a.set(2); });
+      c.set(a, 1);
+      batch(() => { c.set(a, 2); });
       expect(log).toEqual([0]);
-      a.set(3);
+      c.set(a, 3);
     });
     expect(log).toEqual([0, 3]);
   });
@@ -1137,12 +1139,12 @@ describe("batch", () => {
     const s = signal(0), t = signal(0);
     const log = [];
     c.effect((c) => log.push([c.val(s), c.val(t)]));
-    const err = thrown(() => batch(() => { s.set(1); throw new Error("x"); }));
+    const err = thrown(() => batch(() => { c.set(s, 1); throw new Error("x"); }));
     expect(err.type).toBe(PANIC);
     expect(err.error.message).toBe("x");
     expect(err.inner).toBe(null);
     expect(log).toEqual([[0, 0], [1, 0]]);
-    t.set(1);
+    c.set(t, 1);
     expect(log).toEqual([[0, 0], [1, 0], [1, 1]]);
   });
 
@@ -1151,25 +1153,26 @@ describe("batch", () => {
     const log = [];
     c.effect((c) => log.push([c.val(s), c.val(t), c.val(u)]));
     batch(() => {
-      s.set(1);
-      try { batch(() => { t.set(1); throw "x"; }); } catch (e) {}
-      u.set(1);
+      c.set(s, 1);
+      try { batch(() => { c.set(t, 1); throw "x"; }); } catch (e) {}
+      c.set(u, 1);
     });
     expect(log).toEqual([[0, 0, 0], [1, 1, 1]]);
   });
 
-  test("an updater that throws in a batch only loses its own write", () => {
+  test("an updater that throws in a batch throws at the write: the batch fn stops there", () => {
+    /** Changed 2026-11-23 (snapshot): an updater runs at the call, so its throw is the writer's: the write after it is never made. */
     const s = signal(0), t = signal(0);
     const log = [];
     c.effect((c) => log.push([c.val(s), c.val(t)]));
     const err = thrown(() => batch(() => {
-      s.set(() => { throw new Error("u"); });
-      t.set(1);
+      c.set(s, () => { throw new Error("u"); });
+      c.set(t, 1);
     }));
     expect(err.type).toBe(PANIC);
     expect(err.error.message).toBe("u");
     expect(err.inner).toBe(null);
-    expect(log).toEqual([[0, 0], [0, 1]]);
+    expect(log).toEqual([[0, 0]]);
     expect(s.get()).toBe(0);
   });
 
@@ -1177,7 +1180,7 @@ describe("batch", () => {
     const s = signal(1);
     const d = c.compute((c) => c.val(s) * 2);
     let inside;
-    batch(() => { s.set(5); inside = d.get(); });
+    batch(() => { c.set(s, 5); inside = d.get(); });
     expect(inside).toBe(2);
     expect(d.get()).toBe(10);
   });
@@ -1192,18 +1195,19 @@ describe("batch", () => {
     expect(seen).toEqual([1, 2]);
   });
 
-  /** UNSURE: a batch that writes a signal and writes it back to its first value still re-runs its readers. Why unsure: README says "A write notifies subscribers when the new value is not === the current one" and "the last write wins", so the net write is no change; but the README never promises a batch compares against the value before the batch, and each queued write is compared one by one (assign()), so the first one notifies. Asserts the current behaviour (re-run). */
-  test("a batch that writes a signal back to its value still re-runs readers (current behaviour)", () => {
+  test("a batch that writes a signal back to its value is no change", () => {
+    /** Changed 2026-11-23 (snapshot): the queued writes leave one pending value, compared once at the commit. */
     const s = signal(1);
     let runs = 0;
     c.effect(s, () => runs++);
-    batch(() => { s.set(2); s.set(1); });
-    expect(runs).toBe(2);
+    batch(() => { c.set(s, 2); c.set(s, 1); });
+    expect(runs).toBe(1);
   });
 });
 
 describe("contextual writes: c.set()", () => {
-  test("the writer is not re-run by its own write, but a change from another dep still re-runs it", () => {
+  test("the writer is re-run by its own write, until it writes no change", () => {
+    /** Changed 2026-11-23 (snapshot): the write guard is dropped. */
     const s = signal(0), t = signal(0);
     const log = [];
     c.effect((c) => {
@@ -1212,11 +1216,11 @@ describe("contextual writes: c.set()", () => {
       log.push([tv, sv]);
       if (tv > 0 && sv !== tv * 10) c.set(s, tv * 10);
     });
-    t.set(1);
-    expect(log).toEqual([[0, 0], [1, 0]]);
+    c.set(t, 1);
+    expect(log).toEqual([[0, 0], [1, 0], [1, 10]]);
     expect(s.get()).toBe(10);
-    s.set(3);
-    expect(log).toEqual([[0, 0], [1, 0], [1, 3]]);
+    c.set(s, 3);
+    expect(log).toEqual([[0, 0], [1, 0], [1, 10], [1, 3], [1, 10]]);
     expect(s.get()).toBe(10);
   });
 
@@ -1229,13 +1233,14 @@ describe("contextual writes: c.set()", () => {
       if (c.val(go) === 1) c.set(s, 1);
     });
     c.effect((c) => { if (c.val(go) === 1) c.set(s, 2); });
-    go.set(1);
-    /** B's 2 re-runs A, which writes 1 again, and is not re-run by that. */
-    expect(log).toEqual(["A 0", "A 0", "A 2"]);
+    c.set(go, 1);
+    /** Changed 2026-11-23 (snapshot): no guard: B's 2 wins the tick and re-runs A, whose 1 re-runs it once more; its next 1 is no change. */
+    expect(log).toEqual(["A 0", "A 0", "A 2", "A 1"]);
     expect(s.get()).toBe(1);
   });
 
-  test("a guarded write that reaches the writer through a compute does not re-run it", () => {
+  test("a write that reaches the writer through a compute re-runs it", () => {
+    /** Changed 2026-11-23 (snapshot): the write guard is dropped. */
     const t = signal(0), s = signal(0);
     const d = c.compute((c) => c.val(s) * 2);
     const log = [];
@@ -1244,8 +1249,8 @@ describe("contextual writes: c.set()", () => {
       log.push([tv, c.val(d)]);
       if (tv > 0) c.set(s, tv);
     });
-    t.set(1);
-    expect(log).toEqual([[0, 0], [1, 0]]);
+    c.set(t, 1);
+    expect(log).toEqual([[0, 0], [1, 0], [1, 2]]);
     expect(d.get()).toBe(2);
   });
 
@@ -1255,12 +1260,12 @@ describe("contextual writes: c.set()", () => {
     const other = [];
     c.effect((c) => { const tv = c.val(t); c.val(d); if (tv > 0) c.set(s, tv); });
     c.effect((c) => other.push(c.val(d)));
-    t.set(1);
+    c.set(t, 1);
     expect(other).toEqual([0, 2]);
   });
 
-  /** BUG (CONFIRMED): after a guarded write that reaches the writer through a compute, a later notification of that compute that does not change it re-runs the writer, which then re-runs because of its own earlier write. Reading the signal directly, it never re-runs. README: "c.set(signal, value) writes to a signal while preventing the current node from re-triggering itself." Cause: unguard() brings the receiver's stale dep compute up to date (dep._refresh()), which stamps the compute's _ctime with the drain's time, later than the receiver's _time; it only clears the receiver's flags, so the next PENDING notice through that compute makes needsUpdate()/checkRun() see dep._ctime > node._time and run the writer. */
-  test("a no-op change of the compute a guarded write went through does not re-run the writer", () => {
+  test("a no-op change of the compute a write went through does not re-run the writer", () => {
+    /** Changed 2026-11-23 (snapshot): no guard: the write re-runs the writer once; the later no-op change does not. */
     const t = signal(0), s = signal(0), w = signal(0);
     const d = c.compute((c) => c.val(s) + (c.val(w) > 100 ? 1 : 0));
     const log = [];
@@ -1269,15 +1274,15 @@ describe("contextual writes: c.set()", () => {
       log.push([tv, c.val(d)]);
       if (tv > 0) c.set(s, tv * 10);
     });
-    t.set(1);
-    expect(log).toEqual([[0, 0], [1, 0]]);
-    w.set(1); // d stays 10
+    c.set(t, 1);
+    expect(log).toEqual([[0, 0], [1, 0], [1, 10]]);
+    c.set(w, 1); // d stays 10
     expect(d.get()).toBe(10);
-    expect(log).toEqual([[0, 0], [1, 0]]);
+    expect(log).toEqual([[0, 0], [1, 0], [1, 10]]);
   });
 
-  /** BUG (CONFIRMED): same as above, with a compute as the writer: a no-op change of its dep compute re-runs it because of its own earlier write. README: "c.set(signal, value) writes to a signal while preventing the current node from re-triggering itself." Cause: unguard() refreshes the dep compute (its _ctime becomes the drain time) without the writer catching up, so checkRun() sees the dep as changed on the next pull. */
-  test("a compute writer is not re-run later by its own guarded write", () => {
+  test("a compute writer re-runs once on its own write, and not on a later no-op change", () => {
+    /** Changed 2026-11-23 (snapshot): no guard: the write re-runs the writer once. */
     const t = signal(0), s = signal(0), w = signal(0);
     const d = c.compute((c) => c.val(s) + (c.val(w) > 100 ? 1 : 0));
     let runs = 0;
@@ -1289,13 +1294,14 @@ describe("contextual writes: c.set()", () => {
       return tv;
     });
     c.effect((c) => c.val(writer));
-    t.set(1);
-    expect(runs).toBe(2);
-    w.set(1); // d stays 10
-    expect(runs).toBe(2);
+    c.set(t, 1);
+    expect(runs).toBe(3);
+    c.set(w, 1); // d stays 10
+    expect(runs).toBe(3);
   });
 
   test("the same no-op change does not re-run a writer that reads the signal directly", () => {
+    /** Changed 2026-11-23 (snapshot): no guard: the write itself re-runs the writer once. */
     const t = signal(0), s = signal(0), w = signal(0);
     const log = [];
     c.effect((c) => {
@@ -1303,9 +1309,9 @@ describe("contextual writes: c.set()", () => {
       log.push([tv, c.val(s)]);
       if (tv > 0) c.set(s, tv * 10);
     });
-    t.set(1);
-    w.set(1);
-    expect(log).toEqual([[0, 0], [1, 0]]);
+    c.set(t, 1);
+    c.set(w, 1);
+    expect(log).toEqual([[0, 0], [1, 0], [1, 10]]);
   });
 
   test("c.set with an updater sees the queued value", () => {
@@ -1316,7 +1322,7 @@ describe("contextual writes: c.set()", () => {
         c.set(s, (v) => v * 10);
       }
     });
-    go.set(1);
+    c.set(go, 1);
     expect(s.get()).toBe(20);
   });
 
@@ -1326,12 +1332,13 @@ describe("contextual writes: c.set()", () => {
     const seen = [];
     c.effect((c) => { if (c.val(go)) c.set(s, (o) => { o.n++; }); });
     c.effect((c) => seen.push(c.val(s).n));
-    go.set(1);
+    c.set(go, 1);
     expect(seen).toEqual([0, 1]);
     expect(s.get()).toBe(obj);
   });
 
-  test("c.set from a cleanup is guarded too", () => {
+  test("c.set from a cleanup re-runs the node too, until it writes no change", () => {
+    /** Changed 2026-11-23 (snapshot): the write guard is dropped. */
     const s = signal(0), t = signal(0);
     const log = [];
     c.effect((c) => {
@@ -1340,8 +1347,8 @@ describe("contextual writes: c.set()", () => {
       log.push([tv, sv]);
       c.cleanup(() => c.set(s, sv + 1));
     });
-    t.set(1);
-    expect(log).toEqual([[0, 0], [1, 0]]);
+    c.set(t, 1);
+    expect(log).toEqual([[0, 0], [1, 0], [1, 1]]);
     expect(s.get()).toBe(1);
   });
 
@@ -1351,7 +1358,7 @@ describe("contextual writes: c.set()", () => {
     const d = c.compute((c) => { runs++; const v = c.val(s); c.set(out, v * 2); return v; });
     const seen = [];
     c.effect((c) => seen.push(c.val(out)));
-    s.set(5);
+    c.set(s, 5);
     expect(d.get()).toBe(5);
     expect(out.get()).toBe(10);
     expect(seen).toEqual([0, 10]);
@@ -1363,7 +1370,7 @@ describe("contextual writes: c.set()", () => {
     const log = [];
     const r = root((c) => {
       c.effect((c) => { log.push("in " + c.val(s)); });
-      c.effect(() => { c.cleanup(() => s.set(1)); });
+      c.effect(() => { c.cleanup(() => c.set(s, 1)); });
     });
     c.effect((c) => log.push("out " + c.val(s)));
     r.dispose();
@@ -1512,7 +1519,7 @@ function writerFuzz(seed, steps) {
     for (const op of ops) if (op[0] === "set") vals[op[1]] = op[2];
     const apply = () => {
       for (const op of ops) {
-        if (op[0] === "set") nodes[op[1]].set(op[2]);
+        if (op[0] === "set") c.set(nodes[op[1]], op[2]);
         else {
           // a refresh may make the effect's check see "nothing changed"
           const rec = recs[op[1]];
@@ -1590,8 +1597,8 @@ describe("refresh, notify, equal, EAGER, TRACKING", () => {
     const d = c.compute((c) => c.val(a) + (c.val(a) > 1 ? c.val(b) : 0), void 0, STABLE);
     const seen = [];
     c.effect((c) => seen.push(c.val(d)));
-    a.set(2);
-    b.set(20); // untracked
+    c.set(a, 2);
+    c.set(b, 20); // untracked
     d.refresh();
     expect(seen).toEqual([1, 12, 22]);
   });
@@ -1625,7 +1632,7 @@ describe("refresh, notify, equal, EAGER, TRACKING", () => {
     const d = c.compute((c) => c.val(s) * 2);
     const e2 = c.compute((c) => c.val(d) + 1);
     c.effect((c) => seen.push(c.val(e2)));
-    batch(() => { s.set(5); d.notify(); });
+    batch(() => { c.set(s, 5); d.notify(); });
     expect(seen).toEqual([3, 11]);
   });
 
@@ -1634,10 +1641,10 @@ describe("refresh, notify, equal, EAGER, TRACKING", () => {
     const seen = [];
     const d = c.compute((c) => { const v = c.val(s); c.equal(v < 10); return v; });
     c.effect((c) => seen.push(c.val(d)));
-    s.set(2);
-    s.set(3);
+    c.set(s, 2);
+    c.set(s, 3);
     expect(d.get()).toBe(3);
-    s.set(20);
+    c.set(s, 20);
     expect(seen).toEqual([1, 20]);
   });
 
@@ -1646,8 +1653,8 @@ describe("refresh, notify, equal, EAGER, TRACKING", () => {
     let runs = 0;
     const d = c.compute(s, (v, c) => { c.equal(false); return v > 0; });
     c.effect(d, () => runs++);
-    s.set(2);
-    s.set(3);
+    c.set(s, 2);
+    c.set(s, 3);
     expect(runs).toBe(3);
   });
 
@@ -1656,8 +1663,8 @@ describe("refresh, notify, equal, EAGER, TRACKING", () => {
     let runs = 0, eruns = 0;
     const d = c.compute((c) => { eruns++; c.equal(true); return c.val(s); }, void 0, EAGER);
     c.effect((c) => { c.val(d); runs++; });
-    s.set(2);
-    s.set(3);
+    c.set(s, 2);
+    c.set(s, 3);
     expect(eruns).toBe(3);
     expect(runs).toBe(1);
     expect(d.get()).toBe(3);
@@ -1667,13 +1674,13 @@ describe("refresh, notify, equal, EAGER, TRACKING", () => {
     const f = signal(true), a = signal(1), b = signal(2);
     let runs = 0;
     const e = c.compute((c) => { runs++; return c.val(f) ? c.val(a) : c.val(b); }, void 0, EAGER);
-    a.set(10);
+    c.set(a, 10);
     expect(runs).toBe(2);
-    f.set(false);
+    c.set(f, false);
     expect(runs).toBe(3);
-    a.set(11);
+    c.set(a, 11);
     expect(runs).toBe(3);
-    b.set(20);
+    c.set(b, 20);
     expect(runs).toBe(4);
     expect(e.get()).toBe(20);
   });
@@ -1683,9 +1690,9 @@ describe("refresh, notify, equal, EAGER, TRACKING", () => {
     let runs = 0;
     const a = c.compute((c) => c.val(s) % 3);
     const e = c.compute((c) => { runs++; return c.val(a) * 2; }, void 0, EAGER);
-    s.set(3);
+    c.set(s, 3);
     expect(runs).toBe(1);
-    s.set(4);
+    c.set(s, 4);
     expect(runs).toBe(2);
     expect(e.get()).toBe(2);
   });
@@ -1732,12 +1739,12 @@ describe("refresh, notify, equal, EAGER, TRACKING", () => {
     const C = c.compute((c) => c.val(s) % 2);
     const D = c.compute((c) => c.val(C) + 100);
     D.get();
-    s.set(2);
+    c.set(s, 2);
     D.get();
     c.effect(D, (v) => seen.push(v), DEFER);
-    s.set(3);
-    s.set(5);
-    s.set(4);
+    c.set(s, 3);
+    c.set(s, 5);
+    c.set(s, 4);
     expect(seen).toEqual([101, 100]);
   });
 });
@@ -1749,7 +1756,7 @@ describe("cycles", () => {
     let b;
     const a = c.compute((c) => (c.val(s) ? c.val(b) + 1 : 0));
     b = c.compute((c) => c.val(a) + 1);
-    s.set(true);
+    c.set(s, true);
     a.get();
     b.get();
     expect(a.is(ERROR) || b.is(ERROR)).toBe(true);
@@ -1759,7 +1766,7 @@ describe("cycles", () => {
     let d;
     const s = signal(0);
     d = c.compute((c) => (c.val(s) > 0 ? c.val(d) : 0));
-    s.set(1);
+    c.set(s, 1);
     expect(d.get().error.message).toBe("Cannot read a disposed node or yourself");
   });
 
@@ -1772,9 +1779,9 @@ describe("cycles", () => {
       prev = c.compute((c) => c.val(p) + 1);
       nodes.push(prev);
     }
-    s.set(1);
+    c.set(s, 1);
     expect(prev.get()).toBe(2501);
-    s.set(2);
+    c.set(s, 2);
     expect(prev.get()).toBe(2502);
   });
 });
@@ -1791,8 +1798,8 @@ describe("errors in the sync graph", () => {
       return v;
     });
     c.effect((c) => log.push(c.rejected(d) ? "err" : c.val(d)));
-    s.set(-1);
-    s.set(5);
+    c.set(s, -1);
+    c.set(s, 5);
     expect(d.get()).toBe(5);
     expect(log).toEqual([1, "err", 5]);
   });
@@ -1807,7 +1814,7 @@ describe("errors in the sync graph", () => {
       return v;
     });
     c.effect((c) => log.push(c.rejected(d) ? "err" : c.val(d)));
-    s.set(-1);
+    c.set(s, -1);
     expect(log).toEqual([1, "err"]);
   });
 
@@ -1820,11 +1827,11 @@ describe("errors in the sync graph", () => {
       c.effect((c) => log.push(c.val(s)));
     });
     let thrown;
-    try { s.set(1); } catch (e) { thrown = e; }
+    try { c.set(s, 1); } catch (e) { thrown = e; }
     expect(thrown.error.message).toBe("bad");
     expect(log).toEqual([0, 1]);
     expect(bad.is(DISPOSED)).toBe(true);
-    s.set(2);
+    c.set(s, 2);
     expect(log).toEqual([0, 1, 2]);
   });
 
@@ -1836,8 +1843,8 @@ describe("errors in the sync graph", () => {
       c.recover((e) => log.push("rec " + e.error));
       c.effect(d, (v) => log.push(v));
     });
-    s.set(-1);
-    s.set(3);
+    c.set(s, -1);
+    c.set(s, 3);
     expect(log).toEqual([1, "rec neg"]);
   });
 
@@ -1850,19 +1857,19 @@ describe("errors in the sync graph", () => {
       return c.val(b);
     });
     c.effect((c) => { c.rejected(d); });
-    a.set(1);
+    c.set(a, 1);
     expect(runs).toBe(2);
-    b.set(1); // no longer read
+    c.set(b, 1); // no longer read
     expect(runs).toBe(2);
-    a.set(0);
+    c.set(a, 0);
     expect(runs).toBe(3);
     expect(d.get()).toBe(1);
   });
 });
 
 describe("more scheduling", () => {
-  /** BUG (CONFIRMED): bound variant of the guarded-write bug: a bound effect over a compute that writes the compute's input with c.set() is run again by any later notice of the compute that leaves it unchanged, with the value its own write produced. README: "c.set(signal, value) writes to a signal while preventing the current node from re-triggering itself." Cause: unguard() refreshes the bound dep (its _ctime becomes the drain time, later than the effect's _time); on the next PENDING notice needsUpdate() sees dep._ctime > node._time. */
-  test("a bound effect is not re-run later by the guarded write it made through its dep", () => {
+  test("a bound effect is re-run once by the write it made through its dep, and not by a later no-op notice", () => {
+    /** Changed 2026-11-23 (snapshot): no guard: its own write re-runs it once. */
     const s = signal(0), w = signal(0);
     const d = c.compute((c) => c.val(s) + (c.val(w) > 100 ? 1 : 0));
     const log = [];
@@ -1871,8 +1878,8 @@ describe("more scheduling", () => {
       log.push(v);
       if (n++ === 0) c.set(s, 5);
     });
-    w.set(1); // d stays 5
-    expect(log).toEqual([0]);
+    c.set(w, 1); // d stays 5
+    expect(log).toEqual([0, 5]);
   });
 
   /** UNSURE: an effect disposed from a sibling's run in the same flush still runs once more, with the new values, before the disposal lands. Why unsure: README says a dispose() "called while anod is busy, inside a run ... is scheduled as dispose() is: the run that called it finishes first", so the deferral is by design; but it only promises that the caller finishes first, and running a node its owner code has just disposed (often because what it touches is gone) is surprising. Cause: dispose() queues onto DISPOSES while not IDLE; the disposal drains at the start of the next pass, and the already queued effect runs in this one. Asserts the current behaviour. */
@@ -1884,7 +1891,7 @@ describe("more scheduling", () => {
       c.effect((c) => { if (c.val(s) === 1) e2.dispose(); log.push("e1"); });
       e2 = c.effect((c) => { log.push("e2 " + c.val(s)); });
     });
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["e1", "e2 0", "e1", "e2 1"]);
     expect(e2.is(DISPOSED)).toBe(true);
   });
@@ -1894,7 +1901,7 @@ describe("more scheduling", () => {
     const log = [];
     const e = c.effect(s, (v) => log.push(v), DEFER);
     e.refresh();
-    s.set(4);
+    c.set(s, 4);
     expect(log).toEqual([3, 4]);
   });
 
@@ -1913,7 +1920,7 @@ describe("more scheduling", () => {
     const d = c.compute((c) => c.val(s));
     let runs = 0;
     c.effect(() => { runs++; d.get(); });
-    s.set(2);
+    c.set(s, 2);
     expect(runs).toBe(1);
     expect(d.get()).toBe(2);
   });
@@ -1922,7 +1929,7 @@ describe("more scheduling", () => {
     const s = signal(1);
     const log = [];
     const d = c.compute((c) => c.val(s) * 2);
-    batch(() => { s.set(2); c.effect((c) => log.push(c.val(d))); });
+    batch(() => { c.set(s, 2); c.effect((c) => log.push(c.val(d))); });
     expect(log).toEqual([2, 4]);
   });
 
@@ -1938,17 +1945,17 @@ describe("more scheduling", () => {
       return sum;
     });
     c.effect((c) => c.val(d));
-    few.set(true);
+    c.set(few, true);
     const before = runs;
-    for (let i = 0; i < 300; i += 7) if (i !== 150) sigs[i].set(-1);
+    for (let i = 0; i < 300; i += 7) if (i !== 150) c.set(sigs[i], -1);
     expect(runs).toBe(before);
-    sigs[150].set(1000);
+    c.set(sigs[150], 1000);
     expect(d.get()).toBe(1000);
-    few.set(false);
+    c.set(few, false);
     let sum = 0;
     for (const s of sigs) sum += s.get();
     expect(d.get()).toBe(sum);
-    sigs[299].set(0);
+    c.set(sigs[299], 0);
     expect(d.get()).toBe(sum - 299);
   });
 
@@ -1962,9 +1969,9 @@ describe("more scheduling", () => {
     const rnd = mulberry32(7);
     for (let step = 0; step < 200; step++) {
       const i = Math.floor(rnd() * 30);
-      gates[i].set(!gates[i].get());
+      c.set(gates[i], !gates[i].get());
       const before = runs.slice();
-      s.set(s.get() + 1);
+      c.set(s, s.get() + 1);
       for (let k = 0; k < 30; k++) {
         expect(runs[k] - before[k]).toBe(gates[k].get() ? 1 : 0);
       }

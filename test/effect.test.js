@@ -10,13 +10,13 @@ describe("effect", () => {
 
             c.effect(c => {
                 if (c.val(s1)) {
-                    s2.set(1);
+                    c.set(s2, 1);
                     v1 = s2.get();
-                    s1.set(false);
+                    c.set(s1, false);
                 }
             });
 
-            s1.set(true);
+            c.set(s1, true);
             expect(s2.get()).toBe(1); // "Outer state should update"
             expect(v1).toBe(0); // "Inner state should read previous value until batch ends"
         });
@@ -26,7 +26,7 @@ describe("effect", () => {
             expect(() => {
                 c.effect(c => {
                     c.val(s1);
-                    s1.set(s1.get() + 1); // Triggers runaway cycle
+                    c.set(s1, s1.get() + 1); // Triggers runaway cycle
                 });
             }).toThrow(); // "Should throw runaway cycle"
         });
@@ -40,7 +40,7 @@ describe("effect", () => {
             expect(() => {
                 c.effect(c => {
                     c.val(c3);
-                    s1.set(s1.get() + 1); // Triggers runaway cycle
+                    c.set(s1, s1.get() + 1); // Triggers runaway cycle
                 });
             }).toThrow(); // "Should throw runaway cycle through computes"
         });
@@ -58,8 +58,8 @@ describe("effect", () => {
 
             expect(() => {
                 batch(() => {
-                    s1.set(true);
-                    s2.set(2);
+                    c.set(s1, true);
+                    c.set(s2, 2);
                 });
             }).toThrow(); // "Batch should surface the thrown error"
 
@@ -75,7 +75,7 @@ describe("effect", () => {
 
         c.effect(c => {
             seq += "e1";
-            s2.set(c.val(s1));
+            c.set(s2, c.val(s1));
         });
 
         const c2 = c.compute(c => { seq += "c2"; return c.val(s2); });
@@ -90,7 +90,7 @@ describe("effect", () => {
             c.val(c2);
         });
         seq = "";
-        s1.set(1);
+        c.set(s1, 1);
         expect(seq).toBe("c1e2s2{0}e1e3s2{1}c2e2s2{1}"); // "Pull: effects pull computes lazily"
     });
 
@@ -105,7 +105,7 @@ describe("effect", () => {
             });
 
             expect(count).toBe(0);
-            s1.set(2);
+            c.set(s1, 2);
             expect(count).toBe(1); // "Cleanup triggered on update"
         });
 
@@ -123,7 +123,7 @@ describe("effect", () => {
             });
 
             expect(calls).toBe(0);
-            s1.set(2);
+            c.set(s1, 2);
             expect(calls).toBe(1); // "Nested effect cleanup triggered"
         });
 
@@ -138,14 +138,16 @@ describe("effect", () => {
                 });
 
                 expect(calls).toBe(0);
-                s1.set(s1.get() + 1);
-                expect(calls).toBe(1); // "Update causes 1 cleanup"
             });
+
+            /** Changed 2026-11-23 (snapshot): a root fn is a run, so the write is made after it returns. */
+            c.set(s1, s1.get() + 1);
+            expect(calls).toBe(1); // "Update causes 1 cleanup"
 
             r1.dispose();
             expect(calls).toBe(2); // "Dispose triggers final cleanup"
 
-            s1.set(s1.get() + 1);
+            c.set(s1, s1.get() + 1);
             expect(calls).toBe(2); // "Subsequent sets do nothing because node is dead"
         });
     });

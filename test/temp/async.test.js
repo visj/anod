@@ -39,10 +39,10 @@ describe("loading notifications", () => {
 			seen.push(c.pending(t));
 		});
 		expect(seen).toEqual([false]);
-		mode.set(1);
+		c.set(mode, 1);
 		expect(t.is(LOADING)).toBe(true);
 		expect(seen).toEqual([false, true]);
-		mode.set(0);
+		c.set(mode, 0);
 		expect(t.is(LOADING)).toBe(false);
 		expect(seen).toEqual([false, true, false]);
 	});
@@ -69,10 +69,10 @@ describe("loading notifications (more)", () => {
 			seen.push(c.pending(t));
 		});
 		expect(seen).toEqual([false]);
-		mode.set(1);
+		c.set(mode, 1);
 		expect(t.is(LOADING)).toBe(true);
 		expect(seen).toEqual([false, true]);
-		mode.set(0);
+		c.set(mode, 0);
 		expect(t.is(LOADING)).toBe(false);
 		expect(seen).toEqual([false, true, false]);
 	});
@@ -96,7 +96,7 @@ describe("loading notifications (more)", () => {
 			seen.push(c.val(t));
 		});
 		expect(seen).toEqual([2]);
-		s.set(2);
+		c.set(s, 2);
 		expect(t.get()).toBe(4);
 		expect(seen).toEqual([2, 4]);
 	});
@@ -119,7 +119,7 @@ describe("loading notifications (more)", () => {
 			seen.push([c.pending(t), t.get()]);
 		});
 		expect(seen).toEqual([[false, 1]]);
-		s.set(2);
+		c.set(s, 2);
 		expect(t.is(LOADING)).toBe(true);
 		expect(seen).toEqual([[false, 1], [true, 1]]);
 		await settle();
@@ -135,7 +135,7 @@ describe("loading notifications (more)", () => {
 		}, 0, EAGER);
 		await settle();
 		expect(runs).toBe(1);
-		s.set(2);
+		c.set(s, 2);
 		expect(runs).toBe(2);
 		expect(t.is(LOADING)).toBe(true);
 		await settle();
@@ -152,10 +152,10 @@ describe("loading notifications (more)", () => {
 			runs++;
 		});
 		expect(runs).toBe(1);
-		s.set(1);
+		c.set(s, 1);
 		expect(runs).toBe(2);
-		s.set(2);
-		s.set(3);
+		c.set(s, 2);
+		c.set(s, 3);
 		expect(runs).toBe(2);
 		await settle();
 		expect(runs).toBe(3);
@@ -175,7 +175,7 @@ describe("loading notifications (more)", () => {
 		c.effect((c) => {
 			seen.push([c.pending(t), t.get()]);
 		});
-		s.set(1);
+		c.set(s, 1);
 		await settle();
 		expect(seen).toEqual([[false, 0], [true, 0], [false, 1]]);
 	});
@@ -192,7 +192,7 @@ describe("loading notifications (more)", () => {
 			c.val(t);
 			runs++;
 		});
-		s.set(5);
+		c.set(s, 5);
 		expect(runs).toBe(1);
 		expect(t.get()).toBe(5);
 	});
@@ -218,7 +218,7 @@ describe("settles from inside runs", () => {
 			log.push(["reader", c.pending(t), c.val(t)]);
 		});
 		log.length = 0;
-		trigger.set(1);
+		c.set(trigger, 1);
 		expect(log).toEqual([["during", true, 0], ["reader", false, 7]]);
 	});
 
@@ -237,7 +237,7 @@ describe("settles from inside runs", () => {
 		log.length = 0;
 		batch(() => {
 			res(5);
-			s.set(1);
+			c.set(s, 1);
 		});
 		expect(log).toEqual([[1, false, 5]]);
 	});
@@ -307,7 +307,7 @@ describe("settles from inside runs", () => {
 			}
 		});
 		seen.length = 0;
-		go.set(1);
+		c.set(go, 1);
 		expect(t.is(LOADING)).toBe(true);
 		resolvers[resolvers.length - 1]();
 		expect(t.get()).toBe(1);
@@ -327,9 +327,9 @@ describe("glitch freedom", () => {
 			seen.push([c.val(t), c.val(d)]);
 		});
 		await settle();
-		s.set(2);
+		c.set(s, 2);
 		await settle();
-		s.set(3);
+		c.set(s, 3);
 		await settle();
 		for (const [a, b] of seen) {
 			expect(b).toBe(a * 10);
@@ -350,7 +350,7 @@ describe("glitch freedom", () => {
 		await settle(20);
 		expect(seen[seen.length - 1]).toEqual([2, 10]);
 		seen.length = 0;
-		s.set(5);
+		c.set(s, 5);
 		await settle(20);
 		for (const [x, y] of seen) {
 			expect(y).toBe((x - 1) * 10);
@@ -371,7 +371,7 @@ describe("glitch freedom", () => {
 			seen.push([c.val(b), c.val(d)]);
 		});
 		await settle(20);
-		s.set(4);
+		c.set(s, 4);
 		await settle(20);
 		for (const [x, y] of seen) {
 			expect(y).toBe((x - 1) * 10);
@@ -608,7 +608,7 @@ describe("refresh", () => {
 				expect(runs).toBe(1);
 			}
 		});
-		go.set(1);
+		c.set(go, 1);
 		expect(runs).toBe(2);
 	});
 });
@@ -637,7 +637,7 @@ describe("controller", () => {
 			await c.suspend(new Promise(() => {}));
 		});
 		expect(ctrls[0].signal.aborted).toBe(false);
-		s.set(1);
+		c.set(s, 1);
 		expect(ctrls[0].signal.aborted).toBe(true);
 		expect(ctrls[1].signal.aborted).toBe(false);
 	});
@@ -654,7 +654,7 @@ describe("controller", () => {
 		c.effect((c) => c.val(t));
 		await settle();
 		expect(ctrls[0].signal.aborted).toBe(false);
-		s.set(1);
+		c.set(s, 1);
 		expect(ctrls[0].signal.aborted).toBe(true);
 	});
 });
@@ -691,7 +691,7 @@ describe("suspend rules", () => {
 			runs++;
 		});
 		log.length = 0;
-		s.set(2);
+		c.set(s, 2);
 		/** The task re-ran on s, and the code after suspend saw the old value. */
 		expect(log).toEqual(["setup-after-resolve", ["after", "r"]]);
 		expect(runs).toBe(1);
@@ -712,7 +712,7 @@ describe("suspend rules", () => {
 				}
 			});
 		});
-		s.set(1);
+		c.set(s, 1);
 		expect(caught).toEqual(["boom"]);
 	});
 
@@ -729,7 +729,7 @@ describe("suspend rules", () => {
 		}, -1);
 		c.effect((c) => c.val(t));
 		expect(t.is(LOADING)).toBe(true);
-		s.set(1);
+		c.set(s, 1);
 		expect(ds.length).toBe(2);
 		ds[0][0].resolve("stale");
 		await settle();
@@ -768,7 +768,7 @@ describe("suspend rules", () => {
 				rejects.push(reject);
 			});
 		});
-		s.set(1);
+		c.set(s, 1);
 		rejects[0](new Error("stale"));
 		expect(caught).toEqual([]);
 	});
@@ -790,7 +790,7 @@ describe("cycles", () => {
 			return await c.suspend(a);
 		}, 0);
 		await settle();
-		go.set(true);
+		c.set(go, true);
 		a.get();
 		await settle(20);
 		expect(a.is(LOADING) || b.is(LOADING)).toBe(false);
@@ -818,8 +818,8 @@ describe("lazy and options", () => {
 			runs++;
 			return c.suspend(Promise.resolve(c.val(s)));
 		}, 0);
-		s.set(1);
-		s.set(2);
+		c.set(s, 1);
+		c.set(s, 2);
 		expect(runs).toBe(1);
 	});
 
@@ -838,7 +838,7 @@ describe("lazy and options", () => {
 		c.spawn(async (c) => {
 			seen.push(await c.suspend(t));
 		});
-		s.set(1);
+		c.set(s, 1);
 		expect(runs).toBe(2);
 		ds[0][0].resolve("v0");
 		await settle();
@@ -879,13 +879,13 @@ describe("defer", () => {
 			return c.suspend(d.promise.then(() => v + tok));
 		}, "");
 		c.effect((c) => c.val(t));
-		s.set(1);
+		c.set(s, 1);
 		ds[0].resolve();
 		ds[1].resolve();
 		await settle();
 		expect(t.get()).toBe("1none");
 		const before = runs;
-		token.set("b");
+		c.set(token, "b");
 		await settle();
 		expect(runs).toBe(before);
 	});
@@ -898,7 +898,7 @@ describe("defer", () => {
 			await c.suspend(tick());
 			seen.push(tok);
 		});
-		token.set("b");
+		c.set(token, "b");
 		await settle();
 		expect(seen).toEqual(["a", "b"]);
 	});
@@ -915,7 +915,7 @@ describe("version and generators", () => {
 			v.push([a, c.version()]);
 		});
 		await settle();
-		s.set(1);
+		c.set(s, 1);
 		await settle();
 		expect(v.length).toBe(2);
 		expect(v[0][0]).toBe(v[0][1]);
@@ -1003,7 +1003,7 @@ describe("waiters on a task that settles synchronously", () => {
 		c.spawn(async (c) => {
 			seen.push(await c.suspend(t));
 		});
-		mode.set(0);
+		c.set(mode, 0);
 		expect(t.get()).toBe("sync");
 		expect(t.is(LOADING)).toBe(false);
 		await settle();
@@ -1021,7 +1021,7 @@ describe("waiters on a task that settles synchronously", () => {
 				seen.push(v);
 			});
 		});
-		mode.set(0);
+		c.set(mode, 0);
 		expect(seen).toEqual(["sync"]);
 	});
 
@@ -1031,7 +1031,7 @@ describe("waiters on a task that settles synchronously", () => {
 		const d = deferred();
 		const t = c.task((c) => (c.val(mode) === 1 ? c.suspend(d.promise) : "sync"), 0);
 		const u = c.task(async (c) => "u:" + (await c.suspend(t)), "");
-		mode.set(0);
+		c.set(mode, 0);
 		await settle();
 		expect(u.is(LOADING)).toBe(false);
 		expect(u.get()).toBe("u:sync");
@@ -1054,7 +1054,7 @@ describe("waiters on a task that settles synchronously", () => {
 		c.spawn(async (c) => {
 			seen.push(await c.suspend(t));
 		});
-		mode.set(0);
+		c.set(mode, 0);
 		await settle();
 		expect(seen).toEqual(["sync"]);
 	});
@@ -1073,10 +1073,10 @@ describe("steps that outlive their activation", () => {
 	 * still current. The new activation's LOADING is cleared and the task holds
 	 * the old run's value. (An async fn's stale return is dropped by settleIf.)
 	 */
-	/* Updated 2026-11-19: a callback continues the run, so its write is
-	 * queued until it returns. The run settles with "old", then the write
-	 * drains and the task re-runs and loads again. */
-	test("a step callback that writes its task's dep settles its run first, then the task re-runs", async () => {
+	/* Changed 2026-11-23 (snapshot): the step's write lands in the same
+	 * tick as its settle, before it: the task re-runs and the old run's
+	 * "old" is dropped, as for an async fn. */
+	test("a step callback that writes its task's dep re-runs the task, and its result is dropped", async () => {
 		const s = signal(0);
 		const d = deferred();
 		const runs = [];
@@ -1087,7 +1087,7 @@ describe("steps that outlive their activation", () => {
 				return c.suspend(new Promise(() => {}));
 			}
 			return c.suspend(d.promise, () => {
-				s.set(1);
+				c.set(s, 1);
 				return "old";
 			});
 		}, "seed");
@@ -1099,7 +1099,7 @@ describe("steps that outlive their activation", () => {
 		await settle();
 		expect(runs).toEqual([0, 1]);
 		expect(t.is(LOADING)).toBe(true);
-		expect(t.get()).toBe("old");
+		expect(t.get()).toBe("seed");
 	});
 
 	/**
@@ -1123,7 +1123,7 @@ describe("steps that outlive their activation", () => {
 				return;
 			}
 			c.suspend(d.promise, () => {
-				s.set(1);
+				c.set(s, 1);
 				return c.suspend(1, () => {
 					log.push(["step2 of run", v]);
 				});
@@ -1155,7 +1155,7 @@ describe("steps that outlive their activation", () => {
 			c.spawn((c) => {
 				c.suspend(d.promise, () => {
 					log.push("step1");
-					show.set(false);
+					c.set(show, false);
 					return c.suspend(1, () => {
 						log.push("step2");
 					});
@@ -1185,7 +1185,7 @@ describeSrc("leaks", () => {
 			await c.suspend(t);
 		});
 		for (let i = 1; i < 50; i++) {
-			s.set(i);
+			c.set(s, i);
 		}
 		expect(t._chan._waiters.length).toBe(9);
 	});
@@ -1217,7 +1217,7 @@ describe("controls", () => {
 				return await c.suspend(new Promise(() => {}));
 			}
 			await c.suspend(tick());
-			s.set(1);
+			c.set(s, 1);
 			return "old";
 		}, "seed");
 		c.effect((c) => {
@@ -1248,7 +1248,7 @@ describe("controls", () => {
 			}
 			c.spawn(async (c) => {
 				await c.suspend(tick());
-				show.set(false);
+				c.set(show, false);
 				/** Held: the step's own disposal waits until the step ends. */
 				log.push(["disposed", c.is(DISPOSED)]);
 				await c.suspend(settled);
@@ -1301,7 +1301,7 @@ describe("STABLE reads after an await on the first run", () => {
 		}, 0, STABLE);
 		await settle();
 		expect(t.get()).toBe(10);
-		s.set(2);
+		c.set(s, 2);
 		t.get();
 		await settle();
 		expect(runs).toBe(2);
@@ -1318,7 +1318,7 @@ describe("STABLE reads after an await on the first run", () => {
 		}, STABLE);
 		await settle();
 		expect(seen).toEqual([1]);
-		s.set(2);
+		c.set(s, 2);
 		await settle();
 		expect(seen).toEqual([1, 2]);
 	});
@@ -1334,7 +1334,7 @@ describe("STABLE reads after an await on the first run", () => {
 		}, 0, STABLE);
 		await settle();
 		expect(t.get()).toBe(10);
-		s.set(2);
+		c.set(s, 2);
 		t.get();
 		await settle();
 		expect(runs).toBe(2);
@@ -1352,7 +1352,7 @@ describe("STABLE reads after an await on the first run", () => {
 		}, STABLE);
 		await settle();
 		expect(seen).toEqual([1]);
-		s.set(2);
+		c.set(s, 2);
 		await settle();
 		expect(seen).toEqual([1, 2]);
 	});
@@ -1367,7 +1367,7 @@ describe("STABLE reads after an await on the first run", () => {
 			c.suspend((resolve) => resolve(0), () => c.val(s) * 10);
 		}, 0, STABLE);
 		expect(t.get()).toBe(10);
-		s.set(2);
+		c.set(s, 2);
 		expect(t.get()).toBe(20);
 		expect(runs).toBe(2);
 	});
@@ -1385,12 +1385,12 @@ describe("STABLE reads after an await on the first run", () => {
 			return v > 1 ? v + c.val(b) : v;
 		}, 0, STABLE);
 		await settle();
-		a.set(2);
+		c.set(a, 2);
 		t.get();
 		await settle();
 		expect(t.get()).toBe(102);
 		expect(runs).toBe(2);
-		b.set(200);
+		c.set(b, 200);
 		t.get();
 		await settle();
 		expect(runs).toBe(2);
@@ -1416,21 +1416,21 @@ describe("STABLE reads after an await on the first run", () => {
 		}, 0, STABLE);
 		t.get();
 		expect(t.is(LOADING)).toBe(true);
-		a.set(2);
+		c.set(a, 2);
 		t.get();
 		await settle();
 		expect(t.get()).toBe(12);
 		expect(runs).toBe(2);
-		x.set(1);
+		c.set(x, 1);
 		t.get();
 		await settle();
 		expect(runs).toBe(2);
-		b.set(20);
+		c.set(b, 20);
 		t.get();
 		await settle();
 		expect(runs).toBe(3);
 		expect(t.get()).toBe(22);
-		a.set(3);
+		c.set(a, 3);
 		t.get();
 		await settle();
 		expect(runs).toBe(4);
@@ -1452,16 +1452,16 @@ describe("STABLE reads after an await on the first run", () => {
 			await c.suspend(v === 1 ? d.promise : tick());
 			seen.push(v + c.val(b));
 		}, STABLE);
-		a.set(2);
+		c.set(a, 2);
 		await settle();
 		expect(seen).toEqual([12]);
-		x.set(1);
+		c.set(x, 1);
 		await settle();
 		expect(seen).toEqual([12]);
-		b.set(20);
+		c.set(b, 20);
 		await settle();
 		expect(seen).toEqual([12, 22]);
-		a.set(3);
+		c.set(a, 3);
 		await settle();
 		expect(seen).toEqual([12, 22, 23]);
 	});
@@ -1487,7 +1487,7 @@ describe("re-entry", () => {
 				return v;
 			}
 			return c.suspend(d.promise, () => {
-				s.set(1);
+				c.set(s, 1);
 				log.push("after set");
 				return "old";
 			});
@@ -1519,7 +1519,7 @@ describe("re-entry", () => {
 				return;
 			}
 			c.suspend(d.promise, () => {
-				s.set(1);
+				c.set(s, 1);
 				log.push("after set");
 			});
 		});
@@ -1600,7 +1600,7 @@ describe("re-entry", () => {
 				return;
 			}
 			c.suspend(d.promise, () => {
-				s.set(1);
+				c.set(s, 1);
 				return c.suspend(1, () => {
 					log.push(["step2 of run", v]);
 				});
@@ -1655,7 +1655,7 @@ describe("re-entry", () => {
 				return;
 			}
 			await c.suspend(tick());
-			s.set(1);
+			c.set(s, 1);
 			await c.suspend(tick());
 			log.push(["resumed", v]);
 		});
@@ -1697,7 +1697,7 @@ describe("re-entry (nested pulls)", () => {
 			c.val(m);
 		});
 		batch(() => {
-			s.set(1);
+			c.set(s, 1);
 			resolveOther(5);
 		});
 		await settle();
@@ -1734,7 +1734,7 @@ describe("re-entry (nested pulls)", () => {
 			c.val(m);
 		});
 		batch(() => {
-			s.set(1);
+			c.set(s, 1);
 			resolveOther(5);
 		});
 		await settle();

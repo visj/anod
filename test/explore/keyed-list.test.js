@@ -1,3 +1,4 @@
+import { c } from "#anod";
 import { describe, describeSrc, test, expect, isFatal, errorsOf } from "#test-runner";
 import { Effect, Root, signal, root, batch, connect, addOwned, startRoot, startEffect, FLAG_BOUND, FLAG_SINGLE, TYPE_OWNER, FLAG_SHIELD, DISPOSED } from "#anod-internal";
 
@@ -51,7 +52,7 @@ function reconcile(values, list) {
         let item = prev.get(k);
         if (item !== void 0) {
             prev.delete(k);
-            item.index.set(i);
+            c.set(item.index, i);
         } else {
             item = createItem(list, value, i);
         }
@@ -108,9 +109,9 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
             });
         });
         expect(log).toEqual(["create 1", "create 2"]);
-        todos.set([{ id: 1 }, { id: 2 }, { id: 3 }]);
+        c.set(todos, [{ id: 1 }, { id: 2 }, { id: 3 }]);
         expect(log).toEqual(["create 1", "create 2", "create 3"]);
-        todos.set([{ id: 3 }, { id: 1 }]);
+        c.set(todos, [{ id: 3 }, { id: 1 }]);
         expect(log).toEqual(["create 1", "create 2", "create 3", "dispose 2"]);
         r.dispose();
     });
@@ -124,7 +125,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
             });
         });
         expect(seen).toEqual({ a: 0, b: 1, c: 2 });
-        items.set(["c", "a", "b"]);
+        c.set(items, ["c", "a", "b"]);
         expect(seen).toEqual({ a: 1, b: 2, c: 0 });
         r.dispose();
     });
@@ -141,7 +142,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
             });
         });
         expect(listRuns).toBe(2);
-        counts[1].set(5);
+        c.set(counts[1], 5);
         expect(seen).toEqual(["0:0", "1:0", "1:5"]);
         expect(listRuns).toBe(2);
         r.dispose();
@@ -161,7 +162,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
             list.recover((e) => { caught.push("list: " + e.error.message); });
             r.recover((e) => { caught.push("root: " + e.error.message); });
         });
-        bad.set(true);
+        c.set(bad, true);
         expect(caught).toEqual(["list: item failed"]);
         r.dispose();
     });
@@ -179,7 +180,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
             });
             r.recover((e) => { caught.push("root: " + e.error.message); });
         });
-        bad.set(true);
+        c.set(bad, true);
         expect(caught).toEqual(["root: item failed"]);
         r.dispose();
     });
@@ -210,7 +211,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
                 });
             });
         });
-        page.set(2);
+        c.set(page, 2);
         expect(log).toEqual([
             "create 1x", "create 1y",
             "dispose 1y", "dispose 1x",
@@ -229,8 +230,8 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
             });
         });
         batch(() => {
-            items.set([1]);
-            value.set(1);
+            c.set(items, [1]);
+            c.set(value, 1);
         });
         expect(seen).toEqual(["1:0", "2:0", "1:1"]);
         r.dispose();
@@ -252,8 +253,8 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
             });
         });
         batch(() => {
-            value.set(1);
-            items.set([1]);
+            c.set(value, 1);
+            c.set(items, [1]);
         });
         expect(seen).toEqual(["1:0", "2:0", "1:1"]);
         r.dispose();
@@ -273,7 +274,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
                     });
                 });
             });
-            boom.set(true);
+            c.set(boom, true);
         } catch (err) {
             caught = err;
         }
@@ -296,7 +297,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
                 });
             });
         });
-        items.set([1, 2]);
+        c.set(items, [1, 2]);
         expect(log).toEqual(["start 1"]);
         release();
         await settle();

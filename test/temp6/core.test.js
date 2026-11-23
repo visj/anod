@@ -517,9 +517,9 @@ function fuzzOne(seed, steps, opts = {}) {
             for (const op of ops) {
                 if (op[0] === "set") {
                     const [, i, v, mode] = op;
-                    if (mode === "upd") A[i].set(() => v);
-                    else if (mode === "void") A[i].set(() => {});
-                    else A[i].set(v);
+                    if (mode === "upd") c.set(A[i], () => v);
+                    else if (mode === "void") c.set(A[i], () => {});
+                    else c.set(A[i], v);
                 } else if (op[0] === "notify") {
                     A[op[1]].notify();
                 } else if (op[0] === "dispose") {
@@ -643,7 +643,7 @@ describe("signals", () => {
         const s = signal(0);
         let runs = 0;
         c.effect((c) => { c.val(s); runs++; });
-        s.set(-0);
+        c.set(s, -0);
         expect(runs).toBe(1);
     });
 
@@ -652,8 +652,8 @@ describe("signals", () => {
         const s = signal(NaN);
         let runs = 0;
         c.effect((c) => { c.val(s); runs++; });
-        s.set(NaN);
-        s.set(NaN);
+        c.set(s, NaN);
+        c.set(s, NaN);
         expect(runs).toBe(3);
     });
 
@@ -663,9 +663,9 @@ describe("signals", () => {
         const s = signal(f);
         expect(s.get()).toBe(f);
         const g = () => 7;
-        s.set(() => g);
+        c.set(s, () => g);
         expect(s.get()).toBe(g);
-        s.set((prev) => prev);
+        c.set(s, (prev) => prev);
         expect(s.get()).toBe(g);
     });
 
@@ -675,7 +675,7 @@ describe("signals", () => {
         const s = signal(obj);
         let runs = 0;
         c.effect((c) => { c.val(s); runs++; });
-        s.set((o) => { o.n = 2; return o; });
+        c.set(s, (o) => { o.n = 2; return o; });
         expect(runs).toBe(1);
         expect(s.get().n).toBe(2);
     });
@@ -685,8 +685,8 @@ describe("signals", () => {
         const s = signal({ n: 1 }, false);
         const seen = [];
         c.effect((c) => { seen.push(c.val(s).n); });
-        s.set((o) => { o.n = 2; return o; });
-        s.set((o) => { o.n = 3; });
+        c.set(s, (o) => { o.n = 2; return o; });
+        c.set(s, (o) => { o.n = 3; });
         expect(seen).toEqual([1, 2, 3]);
     });
 
@@ -695,7 +695,7 @@ describe("signals", () => {
         const s = signal(1);
         let inside;
         batch(() => {
-            s.set(2);
+            c.set(s, 2);
             inside = s.get();
         });
         expect(inside).toBe(1);
@@ -708,9 +708,9 @@ describe("signals", () => {
         const seen = [];
         c.effect((c) => { seen.push(c.val(s)); });
         batch(() => {
-            s.set((v) => v + 1);
-            s.set((v) => v * 10);
-            s.set((v) => v + 3);
+            c.set(s, (v) => v + 1);
+            c.set(s, (v) => v * 10);
+            c.set(s, (v) => v + 3);
         });
         expect(seen).toEqual([1, 23]);
     });
@@ -721,28 +721,28 @@ describe("signals", () => {
         const seen = [];
         c.effect((c) => { seen.push([c.val(a), c.val(b)]); });
         batch(() => {
-            a.set((v) => { b.set(20); return v + 1; });
+            c.set(a, (v) => { c.set(b, 20); return v + 1; });
         });
         expect(seen).toEqual([[1, 10], [2, 20]]);
     });
 
-    /** README Batching: set() at idle flushes synchronously, before it returns. */
-    test("a write inside a root fn flushes at once", () => {
+    test("a write inside a root fn lands when the fn returns", () => {
+        /** Changed 2026-11-23 (snapshot): a root fn is a run: its writes land when it returns. */
         const s = signal(1);
         const seen = [];
         root((c) => {
             c.effect(s, (v) => { seen.push(v); });
-            s.set(2);
+            c.set(s, 2);
             seen.push("after");
         });
-        expect(seen).toEqual([1, 2, "after"]);
+        expect(seen).toEqual([1, "after", 2]);
     });
 
     /** README Signal: a signal with no readers still stores the value; readers made later see it. */
     test("a reader created after writes sees the latest value", () => {
         const s = signal(1);
-        s.set(2);
-        s.set(3);
+        c.set(s, 2);
+        c.set(s, 3);
         let v;
         c.effect((c) => { v = c.val(s); });
         expect(v).toBe(3);
@@ -761,13 +761,6 @@ describe("signals", () => {
         expect(runs).toBe(2);
     });
 
-    /** types: set() returns whether the value changed (idle). */
-    test("set() at idle returns false for an equal write and true for a change", () => {
-        const s = signal(1);
-        expect(s.set(1)).toBe(false);
-        expect(s.set(2)).toBe(true);
-    });
-
     /** README Signal: signals have no owner, so disposing a root never touches them. */
     test("a signal outlives the root that created it and still drives other readers", () => {
         let s;
@@ -775,7 +768,7 @@ describe("signals", () => {
         r.dispose();
         const seen = [];
         c.effect((c) => { seen.push(c.val(s)); });
-        s.set(2);
+        c.set(s, 2);
         expect(seen).toEqual([1, 2]);
     });
 });
@@ -793,8 +786,8 @@ describe("computes", () => {
         const b = c.compute((c) => { runs++; return c.val(a) + 1; });
         const d = c.compute((c) => { runs++; return c.val(b) + 1; });
         runs = 0;
-        s.set(2);
-        s.set(3);
+        c.set(s, 2);
+        c.set(s, 3);
         expect(runs).toBe(0);
         expect(d.get()).toBe(6);
         expect(runs).toBe(3);
@@ -810,7 +803,7 @@ describe("computes", () => {
         const r = c.compute((c) => { runs.r++; return c.val(s) * 3; });
         const seen = [];
         const j = c.compute((c) => { runs.j++; const v = [c.val(l), c.val(r)]; seen.push(v); return v[0] + v[1]; });
-        s.set(2);
+        c.set(s, 2);
         expect(j.get()).toBe(10);
         expect(runs).toEqual({ l: 2, r: 2, j: 2 });
         expect(seen).toEqual([[2, 3], [4, 6]]);
@@ -825,11 +818,11 @@ describe("computes", () => {
         const y = c.compute((c) => c.val(x) * 2);
         let eff = 0;
         c.effect((c) => { c.val(y); eff++; });
-        s.set(3);
-        s.set(5);
+        c.set(s, 3);
+        c.set(s, 5);
         expect(below).toBe(1);
         expect(eff).toBe(1);
-        s.set(4);
+        c.set(s, 4);
         expect(below).toBe(2);
         expect(eff).toBe(2);
     });
@@ -840,13 +833,13 @@ describe("computes", () => {
         let runs = 0;
         const d = c.compute((c) => { c.equal(false); c.equal(true); return c.val(s); });
         c.effect((c) => { c.val(d); runs++; });
-        s.set(2);
+        c.set(s, 2);
         expect(runs).toBe(1);
         expect(d.get()).toBe(2);
         const e = c.compute((c) => { c.equal(true); c.equal(false); return c.val(s) > 0; });
         let runs2 = 0;
         c.effect((c) => { c.val(e); runs2++; });
-        s.set(3);
+        c.set(s, 3);
         expect(runs2).toBe(2);
     });
 
@@ -856,7 +849,7 @@ describe("computes", () => {
         let runs = 0;
         const d = c.compute((c) => { const v = c.val(s); c.equal(); return v; });
         c.effect((c) => { c.val(d); runs++; });
-        s.set(2);
+        c.set(s, 2);
         expect(runs).toBe(1);
     });
 
@@ -866,8 +859,8 @@ describe("computes", () => {
         const seen = [];
         const d = c.compute((c) => { const v = c.val(s); if (v === 2) c.equal(true); return v; });
         c.effect((c) => { seen.push(c.val(d)); });
-        s.set(2);
-        s.set(3);
+        c.set(s, 2);
+        c.set(s, 3);
         expect(seen).toEqual([1, 3]);
     });
 
@@ -881,9 +874,9 @@ describe("computes", () => {
             return next;
         });
         c.effect((c) => { c.val(d); runs++; });
-        s.set(0);
+        c.set(s, 0);
         expect(runs).toBe(1);
-        s.set(2);
+        c.set(s, 2);
         expect(runs).toBe(2);
         expect(d.get().half).toBe(1);
     });
@@ -894,11 +887,11 @@ describe("computes", () => {
         const seen = [];
         const d = c.compute((c) => (c.val(f) ? c.val(a) * 10 + c.val(b) : c.val(b) * 10 + c.val(a)));
         c.effect((c) => { seen.push(c.val(d)); });
-        f.set(false);
-        a.set(5);
-        b.set(6);
-        f.set(true);
-        a.set(7);
+        c.set(f, false);
+        c.set(a, 5);
+        c.set(b, 6);
+        c.set(f, true);
+        c.set(a, 7);
         expect(seen).toEqual([12, 21, 25, 65, 56, 76]);
     });
 
@@ -916,15 +909,15 @@ describe("computes", () => {
             return t;
         });
         c.effect((c) => { c.val(d); });
-        n.set(1);
+        c.set(n, 1);
         const before = runs;
-        for (let i = 1; i < 30; i++) sigs[i].set(100 + i);
+        for (let i = 1; i < 30; i++) c.set(sigs[i], 100 + i);
         expect(runs).toBe(before);
-        sigs[0].set(50);
+        c.set(sigs[0], 50);
         expect(runs).toBe(before + 1);
         expect(d.get()).toBe(50);
-        n.set(30);
-        sigs[29].set(0);
+        c.set(n, 30);
+        c.set(sigs[29], 0);
         let want = 50;
         for (let i = 1; i < 29; i++) want += 100 + i;
         expect(d.get()).toBe(want);
@@ -942,17 +935,17 @@ describe("computes", () => {
             return c.val(a);
         });
         c.effect((c) => { c.val(d); });
-        mode.set(1);
+        c.set(mode, 1);
         let r = runs;
-        a.set(10);
+        c.set(a, 10);
         expect(runs).toBe(r);
-        b.set(20);
+        c.set(b, 20);
         expect(runs).toBe(r + 1);
-        mode.set(2);
+        c.set(mode, 2);
         r = runs;
-        b.set(30);
+        c.set(b, 30);
         expect(runs).toBe(r);
-        a.set(40);
+        c.set(a, 40);
         expect(runs).toBe(r + 1);
         expect(d.get()).toBe(40);
     });
@@ -963,9 +956,9 @@ describe("computes", () => {
         let runs = 0;
         const d = c.compute((c) => { runs++; return c.val(on) ? c.val(s) : -1; });
         c.effect((c) => { c.val(d); });
-        on.set(false);
+        c.set(on, false);
         const r = runs;
-        s.set(5);
+        c.set(s, 5);
         expect(runs).toBe(r);
         expect(d.get()).toBe(-1);
     });
@@ -975,8 +968,8 @@ describe("computes", () => {
         const s = signal(1);
         let runs = 0;
         const d = c.compute((c) => { runs++; return c.val(s); }, void 0, DEFER);
-        s.set(2);
-        s.set(3);
+        c.set(s, 2);
+        c.set(s, 3);
         expect(runs).toBe(0);
         expect(d.get()).toBe(3);
         expect(runs).toBe(1);
@@ -998,11 +991,11 @@ describe("computes", () => {
         let runs = 0;
         const d = c.compute((c) => { runs++; return c.val(s); }, void 0, EAGER | DEFER);
         expect(d.is(EAGER)).toBe(true);
-        s.set(2);
+        c.set(s, 2);
         expect(runs).toBe(0);
         expect(d.get()).toBe(2);
         expect(runs).toBe(1);
-        s.set(3);
+        c.set(s, 3);
         expect(runs).toBe(2);
     });
 
@@ -1011,9 +1004,9 @@ describe("computes", () => {
         const a = signal(1), b = signal(2);
         let runs = 0;
         c.compute((c) => { runs++; return c.val(a) + c.val(b); }, void 0, EAGER);
-        a.set(2);
+        c.set(a, 2);
         expect(runs).toBe(2);
-        batch(() => { a.set(3); b.set(4); });
+        batch(() => { c.set(a, 3); c.set(b, 4); });
         expect(runs).toBe(3);
     });
 
@@ -1023,8 +1016,8 @@ describe("computes", () => {
         const d = c.compute((c) => c.val(s) * 2, void 0, EAGER);
         const seen = [];
         c.effect((c) => { seen.push([c.val(s), c.val(d)]); });
-        s.set(2);
-        s.set(3);
+        c.set(s, 2);
+        c.set(s, 3);
         expect(seen).toEqual([[1, 2], [2, 4], [3, 6]]);
     });
 
@@ -1035,8 +1028,8 @@ describe("computes", () => {
         const a = c.compute((c) => { runs[0]++; return c.val(s) + 1; }, void 0, EAGER);
         const b = c.compute((c) => { runs[1]++; return c.val(a) + 1; }, void 0, EAGER);
         const d = c.compute((c) => { runs[2]++; return c.val(b) + c.val(a); }, void 0, EAGER);
-        s.set(1);
-        s.set(2);
+        c.set(s, 1);
+        c.set(s, 2);
         expect(runs).toEqual([3, 3, 3]);
         expect(d.get()).toBe(7);
     });
@@ -1055,7 +1048,7 @@ describe("computes", () => {
             });
             c.effect((c) => { c.val(d); });
         });
-        s.set(2);
+        c.set(s, 2);
         expect(log).toEqual(["b1", "a1"]);
         r.dispose();
         expect(log).toEqual(["b1", "a1", "b2", "a2"]);
@@ -1066,7 +1059,7 @@ describe("computes", () => {
         const s = signal(1);
         let d;
         batch(() => {
-            s.set(2);
+            c.set(s, 2);
             d = c.compute((c) => c.val(s) * 10);
             expect(d.get()).toBe(10);
         });
@@ -1078,7 +1071,7 @@ describe("computes", () => {
         const s = signal(1), out = signal(0);
         const d = c.compute((c) => { c.set(out, c.val(s) * 2); return 1; });
         expect(out.get()).toBe(2);
-        s.set(5);
+        c.set(s, 5);
         expect(out.get()).toBe(2);
         d.get();
         expect(out.get()).toBe(10);
@@ -1090,7 +1083,7 @@ describe("computes", () => {
         let runs = 0;
         const d = c.compute((c) => { runs++; c.pending(s); c.rejected(s); return c.val(s) + c.val(s); });
         c.effect((c) => { c.val(d); });
-        s.set(2);
+        c.set(s, 2);
         expect(runs).toBe(2);
         expect(d.get()).toBe(4);
     });
@@ -1110,9 +1103,9 @@ describe("computes", () => {
         let runs = 0;
         const d = c.compute(s, (v, c) => { runs++; return v + c.val(t); });
         c.effect((c) => { c.val(d); });
-        t.set(20);
+        c.set(t, 20);
         expect(runs).toBe(1);
-        s.set(2);
+        c.set(s, 2);
         expect(d.get()).toBe(22);
     });
 
@@ -1123,9 +1116,9 @@ describe("computes", () => {
         let runs = 0;
         const d = c.compute((c) => { runs++; return c.val(s) + inner.get(); });
         c.effect((c) => { c.val(d); });
-        t.set(2);
+        c.set(t, 2);
         expect(runs).toBe(1);
-        s.set(2);
+        c.set(s, 2);
         expect(runs).toBe(2);
         expect(d.get()).toBe(202);
     });
@@ -1141,9 +1134,9 @@ describe("effects and actions", () => {
         const f = signal(true), a = signal(1), b = signal(2);
         const seen = [];
         c.effect((c) => { seen.push(c.val(f) ? c.val(a) : c.val(b)); });
-        f.set(false);
-        a.set(10);
-        b.set(20);
+        c.set(f, false);
+        c.set(a, 10);
+        c.set(b, 20);
         expect(seen).toEqual([1, 2, 20]);
     });
 
@@ -1158,7 +1151,7 @@ describe("effects and actions", () => {
                 c.cleanup(() => log.push("y" + v));
             });
         });
-        s.set(2);
+        c.set(s, 2);
         expect(log).toEqual(["y1", "x1"]);
         r.dispose();
         expect(log).toEqual(["y1", "x1", "y2", "x2"]);
@@ -1196,7 +1189,7 @@ describe("effects and actions", () => {
         const a = c.effect(s, () => { runs++; }, DEFER);
         expect(a.is(DEFER)).toBe(false);
         expect(runs).toBe(0);
-        s.set(2);
+        c.set(s, 2);
         expect(runs).toBe(1);
         expect(a.is(DEFER)).toBe(false);
     });
@@ -1206,7 +1199,7 @@ describe("effects and actions", () => {
         const s = signal(1);
         let runs = 0;
         c.effect(s, () => { runs++; });
-        s.set(1);
+        c.set(s, 1);
         expect(runs).toBe(1);
     });
 
@@ -1216,9 +1209,9 @@ describe("effects and actions", () => {
         const parity = c.compute((c) => c.val(s) % 2);
         const seen = [];
         c.effect(parity, (v) => { seen.push(v); });
-        s.set(3);
-        s.set(4);
-        s.set(6);
+        c.set(s, 3);
+        c.set(s, 4);
+        c.set(s, 6);
         expect(seen).toEqual([1, 0]);
     });
 
@@ -1228,8 +1221,8 @@ describe("effects and actions", () => {
         let runs = 0;
         let e;
         e = c.effect((c) => { c.val(s); runs++; if (runs === 2) e.dispose(); });
-        s.set(2);
-        s.set(3);
+        c.set(s, 2);
+        c.set(s, 3);
         expect(runs).toBe(2);
         expect(e.is(DISPOSED)).toBe(true);
     });
@@ -1243,7 +1236,7 @@ describe("effects and actions", () => {
             c.on(s, () => { runs++; });
         });
         r.dispose();
-        s.set(2);
+        c.set(s, 2);
         expect(runs).toBe(2);
     });
 
@@ -1259,7 +1252,7 @@ describe("effects and actions", () => {
                 c.set(s, (v) => v * 10);
             }
         });
-        go.set(1);
+        c.set(go, 1);
         expect(seen).toEqual([0, 10]);
     });
 
@@ -1270,7 +1263,7 @@ describe("effects and actions", () => {
         let runs = 0;
         c.effect((c) => { c.val(s); runs++; });
         c.effect((c) => { if (c.val(go)) c.set(s, 5); });
-        go.set(1);
+        c.set(go, 1);
         expect(runs).toBe(1);
     });
 
@@ -1280,7 +1273,7 @@ describe("effects and actions", () => {
         const seen = [];
         c.effect((c) => { seen.push(["reader", c.val(out), c.val(s)]); });
         c.effect((c) => { c.set(out, c.val(s) * 2); });
-        s.set(2);
+        c.set(s, 2);
         expect(seen).toEqual([["reader", 0, 1], ["reader", 2, 1], ["reader", 2, 2], ["reader", 4, 2]]);
     });
 
@@ -1300,8 +1293,8 @@ describe("effects and actions", () => {
             return v + cx.val(t);
         });
         c.effect((ce) => { ce.val(d); });
-        s.set(2);
-        t.set(2);
+        c.set(s, 2);
+        c.set(t, 2);
         expect(seen).toEqual([2, 3, 4]);
         expect(druns).toBe(3);
         expect(d.get()).toBe(4);
@@ -1319,8 +1312,8 @@ describe("effects and actions", () => {
                 c.val(s);
             });
         });
-        s.set(2);
-        s.set(3);
+        c.set(s, 2);
+        c.set(s, 3);
         expect(parent).toBe(3);
         expect(child).toBe(3);
     });
@@ -1340,7 +1333,7 @@ describe("effects and actions", () => {
             make(c, 1);
         });
         order.length = 0;
-        s.set(1);
+        c.set(s, 1);
         expect(order).toEqual([1, 2, 3, 4, 5, 6]);
     });
 
@@ -1363,9 +1356,9 @@ describe("effects and actions", () => {
             });
         });
         order.length = 0;
-        b.set(1);
+        c.set(b, 1);
         expect(order).toEqual(["leaf"]);
-        a.set(1);
+        c.set(a, 1);
         expect(order).toEqual(["leaf", "p", "m", "leaf"]);
     });
 });
@@ -1381,10 +1374,10 @@ describe("batch and flush", () => {
         const seen = [];
         c.effect((c) => { seen.push(c.val(s)); });
         batch(() => {
-            s.set(1);
+            c.set(s, 1);
             flush();
             seen.push("mid");
-            s.set(2);
+            c.set(s, 2);
             expect(seen).toEqual([0, 1, "mid"]);
         });
         expect(seen).toEqual([0, 1, "mid", 2]);
@@ -1397,9 +1390,9 @@ describe("batch and flush", () => {
         c.effect((c) => { seen.push(c.val(out)); });
         c.effect((c) => {
             const v = c.val(s);
-            batch(() => { out.set(v * 2); out.set(v * 3); });
+            batch(() => { c.set(out, v * 2); c.set(out, v * 3); });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(seen).toEqual([0, 3]);
     });
 
@@ -1411,7 +1404,7 @@ describe("batch and flush", () => {
         const y = c.compute((c) => { runs.y++; return c.val(a) * c.val(b); });
         const z = c.compute((c) => { runs.z++; return c.val(x) + c.val(y); });
         c.effect((c) => { runs.e++; c.val(z); c.val(a); });
-        batch(() => { a.set(2); b.set(3); });
+        batch(() => { c.set(a, 2); c.set(b, 3); });
         expect(runs).toEqual({ x: 2, y: 2, z: 2, e: 2 });
         expect(z.get()).toBe(11);
     });
@@ -1422,7 +1415,7 @@ describe("batch and flush", () => {
         const d = c.compute((c) => c.val(s) + 1);
         let runs = 0;
         const e = c.effect((c) => { c.val(d); c.val(m); runs++; });
-        batch(() => { s.set(2); m.notify(); e.refresh(); d.refresh(); });
+        batch(() => { c.set(s, 2); m.notify(); e.refresh(); d.refresh(); });
         expect(runs).toBe(2);
     });
 
@@ -1432,7 +1425,7 @@ describe("batch and flush", () => {
         let runs = 0;
         c.effect((c) => { c.val(s); runs++; });
         batch(() => {});
-        batch(() => { s.set(1); });
+        batch(() => { c.set(s, 1); });
         expect(runs).toBe(1);
     });
 });
@@ -1444,7 +1437,7 @@ describe("more batch, bound and DEFER", () => {
         let prev = "unset";
         let runs = 0;
         const d = c.compute(s, (v, c, p) => { runs++; prev = p; return v * 2; }, "S", DEFER);
-        s.set(2);
+        c.set(s, 2);
         expect(runs).toBe(0);
         expect(d.get()).toBe(4);
         expect(prev).toBe("S");
@@ -1455,7 +1448,7 @@ describe("more batch, bound and DEFER", () => {
         const s = signal(1);
         const seen = [];
         batch(() => {
-            s.set(2);
+            c.set(s, 2);
             c.effect(s, (v) => { seen.push(v); });
             c.effect(s, (v) => { seen.push("defer " + v); }, DEFER);
         });
@@ -1467,7 +1460,7 @@ describe("more batch, bound and DEFER", () => {
         const s = signal(1);
         const seen = [];
         batch(() => {
-            s.set(2);
+            c.set(s, 2);
             root((c) => { c.effect(s, (v) => { seen.push(v); }); });
         });
         expect(seen).toEqual([1, 2]);
@@ -1479,7 +1472,7 @@ describe("more batch, bound and DEFER", () => {
         let runs = 0;
         const d = c.compute((c) => { runs++; return c.val(s); }, void 0, EAGER);
         d.dispose();
-        s.set(2);
+        c.set(s, 2);
         expect(runs).toBe(1);
     });
 
@@ -1489,8 +1482,8 @@ describe("more batch, bound and DEFER", () => {
         let runs = 0;
         c.effect((c) => { c.val(s); runs++; });
         batch(() => {
-            s.set((o) => { o.n++; });
-            s.set((o) => { o.n++; });
+            c.set(s, (o) => { o.n++; });
+            c.set(s, (o) => { o.n++; });
         });
         expect(runs).toBe(2);
         expect(s.get().n).toBe(2);
@@ -1504,7 +1497,7 @@ describe("more batch, bound and DEFER", () => {
         const seen = [];
         c.effect((c) => { seen.push(c.val(d)); });
         batch(() => {
-            s.set(5);
+            c.set(s, 5);
             expect(d.get()).toBe(2);
         });
         expect(seen).toEqual([2, 10]);
@@ -1530,7 +1523,7 @@ describe("more batch, bound and DEFER", () => {
         const s = signal(1);
         let runs = 0;
         const e = c.effect(() => { runs++; s.get(); });
-        s.set(2);
+        c.set(s, 2);
         expect(runs).toBe(1);
         e.refresh();
         expect(runs).toBe(2);
@@ -1541,9 +1534,9 @@ describe("more batch, bound and DEFER", () => {
         const a = signal(1), b = signal(10), first = signal(true);
         const seen = [];
         c.effect((c) => { seen.push(c.val(a) + (c.val(first) ? 0 : c.val(b))); }, STABLE);
-        first.set(false);
-        b.set(20);
-        a.set(2);
+        c.set(first, false);
+        c.set(b, 20);
+        c.set(a, 2);
         expect(seen).toEqual([1, 11, 22]);
     });
 });
@@ -1559,8 +1552,8 @@ describe("STABLE, TRACKING and is()", () => {
         let runs = 0;
         const d = c.compute((c) => { runs++; return c.val(f) ? c.val(a) + c.val(b) : c.val(a); }, void 0, STABLE);
         c.effect((c) => { c.val(d); });
-        f.set(false);
-        b.set(20);
+        c.set(f, false);
+        c.set(b, 20);
         expect(runs).toBe(3);
         expect(d.get()).toBe(1);
     });
@@ -1573,12 +1566,12 @@ describe("STABLE, TRACKING and is()", () => {
         const d = c.compute((c) => { runs++; return on ? c.val(s) : 0; }, void 0, STABLE);
         expect(runs).toBe(1);
         on = true;
-        s.set(2);
+        c.set(s, 2);
         expect(d.get()).toBe(0);
         expect(runs).toBe(1);
         d.refresh();
         expect(d.get()).toBe(2);
-        s.set(3);
+        c.set(s, 3);
         expect(d.get()).toBe(2);
     });
 
@@ -1607,7 +1600,7 @@ describe("STABLE, TRACKING and is()", () => {
         const s = signal(1);
         let runs = 0;
         c.effect((c) => { c.pending(s); runs++; });
-        s.set(2);
+        c.set(s, 2);
         expect(runs).toBe(2);
     });
 
@@ -1616,7 +1609,7 @@ describe("STABLE, TRACKING and is()", () => {
         const s = signal(1);
         const seen = [];
         c.effect((c) => { seen.push(c.rejected(s)); });
-        s.set(2);
+        c.set(s, 2);
         expect(seen).toEqual([null, null]);
     });
 
@@ -1626,9 +1619,9 @@ describe("STABLE, TRACKING and is()", () => {
         const d = c.compute((c) => { if (c.val(s) < 0) throw new Error("neg"); return c.val(s); });
         c.effect((c) => { c.rejected(d); });
         expect(d.is(ERROR)).toBe(false);
-        s.set(-1);
+        c.set(s, -1);
         expect(d.is(ERROR)).toBe(true);
-        s.set(2);
+        c.set(s, 2);
         expect(d.is(ERROR)).toBe(false);
         expect(d.get()).toBe(2);
     });
@@ -1677,7 +1670,7 @@ describe("reading disposed nodes", () => {
             c.effect((c) => { if (c.val(s)) c.val(d); });
         });
         r1.dispose();
-        s.set(1);
+        c.set(s, 1);
         expect(caught && caught.type).toBe(PANIC);
     });
 
@@ -1744,10 +1737,10 @@ describe("reading disposed nodes", () => {
         });
         const seen = [];
         c.effect((c) => { seen.push(c.val(d)); });
-        s.set(2);
+        c.set(s, 2);
         expect(err).not.toBe(null);
-        t.set(2);
-        s.set(3);
+        c.set(t, 2);
+        c.set(s, 3);
         expect(seen).toEqual([1, 2, 3]);
     });
 });
@@ -1774,7 +1767,7 @@ describe("cycles", () => {
         const X = c.compute((c) => (c.val(F) ? c.val(Y) + 1 : 0));
         Y = c.compute((c) => c.val(X) + 1);
         c.effect((c) => { try { c.val(X); c.val(Y); } catch (e) { /* the cycle */ } });
-        flip.set(true);
+        c.set(flip, true);
         const x = X.get(), y = Y.get();
         expect(isDefect(x) || isDefect(y)).toBe(true);
     });
@@ -1786,7 +1779,7 @@ describe("cycles", () => {
         const X = c.compute((c) => (c.val(flip) ? c.val(Y) + 1 : 0));
         Y = c.compute((c) => c.val(X) + 1);
         c.effect((c) => { try { c.val(X); c.val(Y); } catch (e) { /* the cycle */ } });
-        flip.set(true);
+        c.set(flip, true);
         expect(X.is(ERROR)).toBe(true);
         const e = X.get();
         expect(e.type).toBe(PANIC);
@@ -1812,7 +1805,7 @@ describe("cycles", () => {
         const Z = c.compute((c) => c.val(Q) + c.val(s3));
         c.effect((c) => { c.val(Z); });
         expect(Y.get()).toBe(1);
-        flip.set(true);
+        c.set(flip, true);
         expect(X.is(ERROR)).toBe(true);
         expect(isDefect(P.get())).toBe(true);
         expect(isDefect(Y.get())).toBe(true);
@@ -1826,10 +1819,10 @@ describe("cycles", () => {
         b = c.compute((c) => c.val(a) + 1);
         const seen = [];
         c.effect((c) => { try { seen.push([c.val(a), c.val(b)]); } catch (e) { seen.push("cycle"); } });
-        flip.set(true);
+        c.set(flip, true);
         expect(a.is(ERROR)).toBe(true);
-        flip.set(false);
-        s.set(5);
+        c.set(flip, false);
+        c.set(s, 5);
         expect(seen).toEqual([[1, 2], "cycle", [1, 2], [5, 6]]);
         expect(a.is(ERROR)).toBe(false);
     });
@@ -1840,7 +1833,7 @@ describe("cycles", () => {
         let b;
         const a = c.compute((c) => (c.val(on) ? c.val(b) + 1 : 0), void 0, EAGER);
         b = c.compute((c) => c.val(a) + 1, void 0, EAGER);
-        on.set(true);
+        c.set(on, true);
         expect(a.is(ERROR) || b.is(ERROR)).toBe(true);
     });
 
@@ -1848,7 +1841,7 @@ describe("cycles", () => {
     test("an effect that bumps what it reads with a plain set() re-runs until it stops writing", () => {
         const s = signal(0);
         let runs = 0;
-        c.effect((c) => { runs++; const v = c.val(s); if (v < 5) s.set(v + 1); });
+        c.effect((c) => { runs++; const v = c.val(s); if (v < 5) c.set(s, v + 1); });
         expect(s.get()).toBe(5);
         expect(runs).toBe(6);
     });
@@ -1995,8 +1988,8 @@ function cycleFuzz(seed, steps) {
             if (!writes.some((x) => x[0] === i)) writes.push([i, i === gate ? ri(4) : ri(4)]);
         }
         try {
-            if (writes.length > 1) batch(() => { for (const [i, v] of writes) A[i].set(v); });
-            else A[writes[0][0]].set(writes[0][1]);
+            if (writes.length > 1) batch(() => { for (const [i, v] of writes) c.set(A[i], v); });
+            else c.set(A[writes[0][0]], writes[0][1]);
         } catch (e) {
             /** A cycle met by an eager compute's pre-run check reaches the writer. */
             if (!(isDefect(e) && e.error instanceof Error && e.error.message === "Cycle detected")) {

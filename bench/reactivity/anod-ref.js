@@ -39,7 +39,7 @@ function setupDeep() {
     });
     let i = 0;
     return () => {
-        head.set(++i);
+        c.set(head, ++i);
     };
 }
 
@@ -61,7 +61,7 @@ function setupBroad() {
     }
     let i = 0;
     return () => {
-        head.set(++i);
+        c.set(head, ++i);
     };
 }
 
@@ -85,7 +85,7 @@ function setupDiamond() {
     });
     let i = 0;
     return () => {
-        head.set(++i);
+        c.set(head, ++i);
     };
 }
 
@@ -113,7 +113,7 @@ function setupTriangle() {
     });
     let i = 0;
     return () => {
-        head.set(++i);
+        c.set(head, ++i);
     };
 }
 
@@ -141,7 +141,7 @@ function setupMux() {
     let i = 0;
     return () => {
         const idx = i % heads.length;
-        heads[idx].set(++i);
+        c.set(heads[idx], ++i);
     };
 }
 
@@ -169,7 +169,7 @@ function setupUnstable() {
     });
     let i = 0;
     return () => {
-        head.set(++i);
+        c.set(head, ++i);
     };
 }
 
@@ -202,7 +202,7 @@ function setupAvoidable() {
     });
     let i = 0;
     return () => {
-        head.set(++i);
+        c.set(head, ++i);
     };
 }
 
@@ -223,7 +223,7 @@ function setupRepeatedObservers() {
     });
     let i = 0;
     return () => {
-        head.set(++i);
+        c.set(head, ++i);
     };
 }
 
@@ -272,10 +272,10 @@ function setupCellx(layers) {
     return () => {
         toggle = !toggle;
         batch(() => {
-            start.prop1.set(toggle ? 4 : 1);
-            start.prop2.set(toggle ? 3 : 2);
-            start.prop3.set(toggle ? 2 : 3);
-            start.prop4.set(toggle ? 1 : 4);
+            c.set(start.prop1, toggle ? 4 : 1);
+            c.set(start.prop2, toggle ? 3 : 2);
+            c.set(start.prop3, toggle ? 2 : 3);
+            c.set(start.prop4, toggle ? 1 : 4);
         });
         end.prop1.get();
         end.prop2.get();
@@ -326,12 +326,12 @@ function setupMolWire() {
     return () => {
         i++;
         batch(() => {
-            B.set(1);
-            A.set(1 + i * 2);
+            c.set(B, 1);
+            c.set(A, 1 + i * 2);
         });
         batch(() => {
-            A.set(2 + i * 2);
-            B.set(2);
+            c.set(A, 2 + i * 2);
+            c.set(B, 2);
         });
     };
 }
@@ -435,7 +435,7 @@ function setupFanEffects() {
     }
     let i = 0;
     return () => {
-        head.set(++i);
+        c.set(head, ++i);
     };
 }
 
@@ -476,7 +476,7 @@ function setupFanSources() {
     return () => {
         batch(() => {
             for (let i = 0; i < 8; i++) {
-                sources[writes[step++]].set(++value);
+                c.set(sources[writes[step++]], ++value);
             }
         });
         if (step === len) {
@@ -508,9 +508,9 @@ function setupLifecycle() {
                 });
             }
         });
-        head.set(++cycle);
+        c.set(head, ++cycle);
         owner.dispose();
-        head.set(++cycle);
+        c.set(head, ++cycle);
     };
 }
 
@@ -529,7 +529,7 @@ function setupObjectReplace() {
     });
     let i = 0;
     return () => {
-        payload.set({ count: ++i });
+        c.set(payload, { count: ++i });
     };
 }
 
@@ -550,7 +550,7 @@ function setupObjectVersioned() {
     let i = 0;
     return () => {
         shared.count = ++i;
-        version.set(i);
+        c.set(version, i);
     };
 }
 
@@ -571,7 +571,7 @@ function setupPushRect() {
     return () => {
         iter++;
         const sourceDex = iter % 32;
-        sources[sourceDex].set(iter + sourceDex);
+        c.set(sources[sourceDex], iter + sourceDex);
     };
 }
 
@@ -623,7 +623,7 @@ function setupLayered(fanIn, mesh, burst) {
     const write = () => {
         for (let k = 0; k < burst; k++) {
             const sourceDex = tick % 256;
-            sources[sourceDex].set(tick + sourceDex);
+            c.set(sources[sourceDex], tick + sourceDex);
             tick++;
         }
     };
@@ -783,7 +783,7 @@ function setupDynUpdate(width, totalLayers, staticFraction, nSources, readFracti
     return () => {
         iter++;
         const sourceDex = iter % srcLen;
-        sources[sourceDex].set(iter + sourceDex);
+        c.set(sources[sourceDex], iter + sourceDex);
         for (let r = 0; r < readLen; r++) {
             sink += readLeaves[r].get();
         }

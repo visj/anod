@@ -74,10 +74,10 @@ describe("lists of item effects", () => {
             });
         });
         log.length = 0;
-        items.set([2, 3, 4]);
+        c.set(items, [2, 3, 4]);
         expect(log).toEqual(["clean3", "clean2", "clean1", "run2", "run3", "run4"]);
         log.length = 0;
-        items.set([]);
+        c.set(items, []);
         expect(log).toEqual(["clean4", "clean3", "clean2"]);
     });
 
@@ -99,9 +99,9 @@ describe("lists of item effects", () => {
             });
         });
         expect(src.count()).toBe(3);
-        items.set([1]);
+        c.set(items, [1]);
         expect(src.count()).toBe(1);
-        items.set([1, 2, 3, 4, 5]);
+        c.set(items, [1, 2, 3, 4, 5]);
         expect(src.count()).toBe(5);
         src.emit("x");
         expect(seen.length).toBe(5);
@@ -125,9 +125,9 @@ describe("lists of item effects", () => {
                 }
             });
         });
-        items.set(["c", "d"]);
+        c.set(items, ["c", "d"]);
         log.length = 0;
-        sel.set("c");
+        c.set(sel, "c");
         expect(log.sort()).toEqual(["c*", "d"]);
     });
 
@@ -153,11 +153,11 @@ describe("lists of item effects", () => {
             });
         });
         expect(out).toEqual({ 1: 10, 2: 20 });
-        factor.set(2);
+        c.set(factor, 2);
         expect(out).toEqual({ 1: 2, 2: 4 });
         expect(log.sort()).toEqual(["action1", "action2"]);
         log.length = 0;
-        items.set([3]);
+        c.set(items, [3]);
         expect(log).toEqual(["action2", "item2", "action1", "item1"]);
         expect(out[3]).toBe(6);
     });
@@ -191,10 +191,10 @@ describe("lists of item effects", () => {
         });
         expect(log).toEqual(["mount a", "mount b", "mount c"]);
         log.length = 0;
-        keys.set(["a", "c", "d"]);
+        c.set(keys, ["a", "c", "d"]);
         expect(log).toEqual(["mount d", "unmount b"]);
         log.length = 0;
-        keys.set(["d"]);
+        c.set(keys, ["d"]);
         expect(log.sort()).toEqual(["unmount a", "unmount c"]);
         log.length = 0;
         app.dispose();
@@ -235,16 +235,16 @@ describe("lists of item effects", () => {
                 }
             });
         });
-        keys.set([2, 4]);
+        c.set(keys, [2, 4]);
         expect(log).toEqual(["run1:0", "run2:0", "run3:0", "run4:0", "clean1", "clean3"]);
         log.length = 0;
-        tick.set(1);
+        c.set(tick, 1);
         expect(log.sort()).toEqual(["clean2", "clean4", "run2:1", "run4:1"]);
         log.length = 0;
         app.dispose();
         expect(log.sort()).toEqual(["clean2", "clean4"]);
         log.length = 0;
-        tick.set(2);
+        c.set(tick, 2);
         expect(log).toEqual([]);
     });
 });
@@ -268,9 +268,9 @@ describe("conditional subtrees", () => {
             });
         });
         for (let i = 0; i < 10; i++) {
-            show.set(true);
+            c.set(show, true);
             expect(src.count()).toBe(1);
-            show.set(false);
+            c.set(show, false);
             expect(src.count()).toBe(0);
         }
         src.emit();
@@ -291,9 +291,9 @@ describe("conditional subtrees", () => {
                 }
             });
         });
-        user.set(null);
+        c.set(user, null);
         expect(log).toEqual(["a"]);
-        user.set({ name: "b" });
+        c.set(user, { name: "b" });
         expect(log).toEqual(["a", "b"]);
     });
 
@@ -316,10 +316,10 @@ describe("conditional subtrees", () => {
                 }
             });
         });
-        s.set(1);
-        show.set(false);
-        s.set(2);
-        show.set(true);
+        c.set(s, 1);
+        c.set(show, false);
+        c.set(s, 2);
+        c.set(show, true);
         expect(log).toEqual(["run0", "clean", "run1", "clean", "run2"]);
     });
 
@@ -348,10 +348,10 @@ describe("conditional subtrees", () => {
                 });
             });
         });
-        show.set(false);
+        c.set(show, false);
         expect(log).toEqual(["footer", "row2", "row1", "list", "page"]);
-        show.set(true);
-        show.set(false);
+        c.set(show, true);
+        c.set(show, false);
         expect(log.length).toBe(10);
     });
 });
@@ -375,10 +375,10 @@ describe("an item effect that disposes itself", () => {
                 });
             });
         });
-        done[1].set(true);
+        c.set(done[1], true);
         expect(log).toEqual(["clean1", "bye1", "clean1"]);
         log.length = 0;
-        tick.set(1);
+        c.set(tick, 1);
         expect(log.sort()).toEqual(["clean0", "clean2"]);
     });
 
@@ -400,10 +400,10 @@ describe("an item effect that disposes itself", () => {
                 }
             });
         });
-        kill.set(1);
+        c.set(kill, 1);
         expect(log.sort()).toEqual(["clean1", "clean1", "clean2"]);
         log.length = 0;
-        items.set([3]);
+        c.set(items, [3]);
         expect(log).toEqual(["clean2"]);
     });
 
@@ -419,7 +419,7 @@ describe("an item effect that disposes itself", () => {
                     c.dispose();
                     return;
                 }
-                const fn = () => clicks.set(clicks.get() + 1);
+                const fn = () => c.set(clicks, clicks.get() + 1);
                 src.add(fn);
                 c.cleanup(() => src.remove(fn));
             });
@@ -453,10 +453,10 @@ describe("the scheduling rule: disposals made while running", () => {
             });
         });
         log.length = 0;
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["disposed", "clean" + false, "other1", "clean" + true]);
         expect(other.is(DISPOSED)).toBe(true);
-        s.set(2);
+        c.set(s, 2);
         expect(log.length).toBe(4);
     });
 
@@ -475,12 +475,12 @@ describe("the scheduling rule: disposals made while running", () => {
         root((c) => {
             c.effect((c) => {
                 if (c.val(s) === 1) {
-                    t.set(1);
+                    c.set(t, 1);
                     other.dispose();
                 }
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["t0"]);
     });
 
@@ -496,9 +496,9 @@ describe("the scheduling rule: disposals made while running", () => {
             });
         });
         batch(() => {
-            s.set(1);
+            c.set(s, 1);
             app.dispose();
-            s.set(2);
+            c.set(s, 2);
         });
         expect(log).toEqual(["run0", "clean"]);
     });
@@ -519,7 +519,7 @@ describe("the scheduling rule: disposals made while running", () => {
                 }
             });
         });
-        s.set(1);
+        c.set(s, 1);
         after = target.is(DISPOSED);
         expect(during).toBe(false);
         expect(after).toBe(true);
@@ -545,10 +545,10 @@ describe("the scheduling rule: disposals made while running", () => {
                 }
             });
         });
-        items.set([4]);
+        c.set(items, [4]);
         expect(log).toEqual(["clean3", "clean2", "clean1"]);
         log.length = 0;
-        items.set([]);
+        c.set(items, []);
         expect(log).toEqual(["clean4"]);
     });
 
@@ -569,7 +569,7 @@ describe("the scheduling rule: disposals made while running", () => {
                 }
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(runs).toBe(1);
         expect(item.is(DISPOSED)).toBe(true);
     });
@@ -637,7 +637,7 @@ describe("async items and unmounting", () => {
                 }
             });
         });
-        items.set([3]);
+        c.set(items, [3]);
         expect(log).toEqual(["abort2", "abort1"]);
         gates.get(1).resolve();
         gates.get(2).resolve();
@@ -757,8 +757,8 @@ describe("shields around a save that must finish", () => {
                 }
             });
         });
-        items.set([2]);
-        label.set("y");
+        c.set(items, [2]);
+        c.set(label, "y");
         expect(log).toEqual(["render2", "row2x", "row2y"]);
         d.resolve();
         await settle();
@@ -781,8 +781,8 @@ describe("shields around a save that must finish", () => {
                 saved.push(v);
             });
         });
-        text.set("b");
-        text.set("c");
+        c.set(text, "b");
+        c.set(text, "c");
         expect(gates.length).toBe(1);
         gates[0].resolve();
         await settle();
@@ -874,7 +874,7 @@ describe("c.fatal() from ordinary runs", () => {
             });
         });
         expect(src.count()).toBe(7);
-        const err = catchOf(() => s.set(1));
+        const err = catchOf(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(err.error).toBe("broken");
         expect(app.is(DISPOSED)).toBe(true);
@@ -901,9 +901,9 @@ describe("c.fatal() from ordinary runs", () => {
                 log.push("b" + c.val(s));
             });
         });
-        expect(isFatal(catchOf(() => s.set(1)))).toBe(true);
+        expect(isFatal(catchOf(() => c.set(s, 1)))).toBe(true);
         log.length = 0;
-        s.set(2);
+        c.set(s, 2);
         expect(log).toEqual(["b2"]);
     });
 
@@ -925,10 +925,11 @@ describe("c.fatal() from ordinary runs", () => {
         });
         expect(isFatal(err)).toBe(true);
         expect(err.error).toBe("F");
-        expect(log).toEqual(["inner", "outer goes on"]);
+        /** Changed 2026-11-23 (snapshot): the inner tree is torn down when the outer fn returns. */
+        expect(log).toEqual(["outer goes on", "inner"]);
         expect(outer.is(DISPOSED)).toBe(false);
         outer.dispose();
-        expect(log).toEqual(["inner", "outer goes on", "outer"]);
+        expect(log).toEqual(["outer goes on", "inner", "outer"]);
     });
 
     /** README, Fatal errors: a fatal from an effect's first run waits for
@@ -996,7 +997,7 @@ describe("c.fatal() from ordinary runs", () => {
                 }
             });
         });
-        const err = catchOf(() => s.set(1));
+        const err = catchOf(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(log).toEqual(["child", "child", "top"]);
         expect(top.is(DISPOSED)).toBe(true);
@@ -1110,7 +1111,7 @@ describeSrc("engine health after ordinary scenarios", () => {
             });
         });
         for (let i = 0; i < 100; i++) {
-            items.set(i % 2 === 0 ? [1, 2] : [1, 2, 3, 4]);
+            c.set(items, i % 2 === 0 ? [1, 2] : [1, 2, 3, 4]);
         }
         expect(subs(sel)).toBe(3 * 4);
         expect(list._owned.length).toBe(3 * 4);
@@ -1144,7 +1145,7 @@ describeSrc("engine health after ordinary scenarios", () => {
             });
         });
         for (let i = 0; i < 200; i++) {
-            keys.set([i, i + 1, i + 2]);
+            c.set(keys, [i, i + 1, i + 2]);
         }
         expect(subs(sel)).toBe(3);
         expect(app._owned.length).toBe(4);
@@ -1177,7 +1178,7 @@ describeSrc("engine health after ordinary scenarios", () => {
             });
         });
         for (let i = 0; i < 200; i++) {
-            keys.set([i, i + 1]);
+            c.set(keys, [i, i + 1]);
         }
         expect(subs(sel)).toBe(2);
         expect(app._owned.length).toBe(3);
@@ -1201,10 +1202,10 @@ describeSrc("engine health after ordinary scenarios", () => {
             });
         });
         for (let i = 0; i < 100; i++) {
-            show.set(false);
-            show.set(true);
+            c.set(show, false);
+            c.set(show, true);
         }
-        show.set(false);
+        c.set(show, false);
         expect(subs(a)).toBe(0);
         expect(subs(b)).toBe(0);
     });
@@ -1224,7 +1225,7 @@ describeSrc("engine health after ordinary scenarios", () => {
             }
         });
         for (let i = 1; i <= 10; i++) {
-            s.set(i);
+            c.set(s, i);
         }
         expect(subs(s)).toBe(0);
         expect(app._owned.length).toBe(0);
@@ -1248,7 +1249,7 @@ describeSrc("engine health after ordinary scenarios", () => {
                 });
             });
         });
-        catchOf(() => s.set(1));
+        catchOf(() => c.set(s, 1));
         expect(subs(s)).toBe(0);
         expect(subs(t)).toBe(0);
     });
@@ -1323,7 +1324,7 @@ describe("collection after ordinary mount and unmount", () => {
         await expectCollected(refs);
         expect(refs.every((r) => r.deref() === void 0)).toBe(true);
         expect(src.count()).toBe(0);
-        s.set(1);
+        c.set(s, 1);
     });
 
     /** Same, for keyed rows disposed one by one from the list's run. */
@@ -1350,11 +1351,11 @@ describe("collection after ordinary mount and unmount", () => {
                 }
             });
         });
-        keys.set([3]);
+        c.set(keys, [3]);
         const gone = [refs.get(1), refs.get(2)];
         await expectCollected(gone);
         expect(gone.every((r) => r.deref() === void 0)).toBe(true);
-        s.set(1);
+        c.set(s, 1);
     });
 
     /** Stale activation safety: a spawn unmounted mid-await is released once
@@ -1393,7 +1394,7 @@ describe("collection after ordinary mount and unmount", () => {
             });
             refs.push(new WeakRef(app));
         })();
-        catchOf(() => s.set(1));
+        catchOf(() => c.set(s, 1));
         await expectCollected(refs);
         expect(refs.every((r) => r.deref() === void 0)).toBe(true);
     });
@@ -1425,8 +1426,8 @@ describe("component-like scenarios", () => {
                 c.cleanup(() => log.push("leave " + page));
             });
         });
-        route.set("b");
-        route.set("c");
+        c.set(route, "b");
+        c.set(route, "c");
         expect(log).toEqual(["render a"]);
         save.resolve();
         await settle();
@@ -1444,7 +1445,7 @@ describe("component-like scenarios", () => {
             c.effect((c) => {
                 c.recover((e) => {
                     log.push("caught " + e.error);
-                    failed.set(true);
+                    c.set(failed, true);
                 });
                 if (c.val(failed)) {
                     log.push("fallback");
@@ -1462,14 +1463,14 @@ describe("component-like scenarios", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["leave bad", "caught boom", "leave bad", "leave ok", "fallback"]);
         log.length = 0;
-        s.set(0);
-        failed.set(false);
+        c.set(s, 0);
+        c.set(failed, false);
         expect(log).toEqual(["leave fallback"]);
         log.length = 0;
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["leave bad", "caught boom", "leave bad", "leave ok", "fallback"]);
     });
 
@@ -1488,7 +1489,7 @@ describe("component-like scenarios", () => {
                     m.effect((c) => {
                         const close = () => {
                             modal.dispose();
-                            open.set(false);
+                            c.set(open, false);
                         };
                         btn.add(close);
                         c.cleanup(() => {
@@ -1503,7 +1504,7 @@ describe("component-like scenarios", () => {
         btn.emit();
         expect(log).toEqual(["modal gone"]);
         expect(btn.count()).toBe(0);
-        open.set(true);
+        c.set(open, true);
         expect(btn.count()).toBe(1);
     });
 
@@ -1527,13 +1528,13 @@ describe("component-like scenarios", () => {
             });
         });
         expect(src.count()).toBe(3);
-        hover.set(1);
+        c.set(hover, 1);
         expect(src.count()).toBe(3);
-        items.set([1]);
+        c.set(items, [1]);
         expect(src.count()).toBe(1);
         batch(() => {
-            hover.set(2);
-            items.set([1, 2]);
+            c.set(hover, 2);
+            c.set(items, [1, 2]);
         });
         expect(src.count()).toBe(2);
     });
@@ -1586,7 +1587,7 @@ describe("component-like scenarios", () => {
                 }
             });
         });
-        items.set([1, 2]);
+        c.set(items, [1, 2]);
         expect(caught).toBe("bad row");
         expect(log).toEqual(["row cleanup"]);
         expect(row.is(DISPOSED)).toBe(true);
@@ -1636,7 +1637,7 @@ describe("component-like scenarios", () => {
                 log.push("got");
             });
         });
-        rows.set([]);
+        c.set(rows, []);
         await settle();
         expect(log).toEqual(["panic"]);
     });
@@ -1699,7 +1700,7 @@ describe("shields are never left locked", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["owner0", "owner1"]);
         app.dispose();
         expect(owner.is(DISPOSED)).toBe(true);
@@ -1722,7 +1723,7 @@ describe("shields are never left locked", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         app.dispose();
         expect(log).toEqual(["owner0", "caught src", "owner1", "caught src"]);
         expect(app.is(DISPOSED)).toBe(true);
@@ -1772,7 +1773,7 @@ describe("shields are never left locked", () => {
                 }
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["owner0"]);
         d.reject("save failed");
         await settle();
@@ -1820,8 +1821,8 @@ describe("shields are never left locked", () => {
                 }
             });
         });
-        s.set(1);
-        items.set([2]);
+        c.set(s, 1);
+        c.set(items, [2]);
         app.dispose();
         expect(log).toEqual(["row1:0", "row1:1", "row2:1"]);
         expect(app.is(DISPOSED)).toBe(true);
@@ -1846,7 +1847,7 @@ describe("shields are never left locked", () => {
         root((c) => {
             c.effect((c) => log.push("new" + c.val(s)));
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["old", "new0", "new1"]);
         d.resolve();
         await settle();
@@ -1873,7 +1874,7 @@ describe("shields are never left locked", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         gates[0].resolve();
         await settle();
         expect(gates.length).toBe(2);
@@ -1900,7 +1901,7 @@ describe("is(DISPOSED) at each stage", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["child true", "owner false"]);
     });
 
@@ -1984,7 +1985,7 @@ describe("c.fatal() and disposals that wait on a shield", () => {
         const err = catchOf(() =>
             batch(() => {
                 row.dispose();
-                s.set(1);
+                c.set(s, 1);
             })
         );
         expect(isFatal(err)).toBe(true);
@@ -2032,7 +2033,7 @@ describe("c.fatal() and disposals that wait on a shield", () => {
                 }
             });
         });
-        const err = catchOf(() => s.set(1));
+        const err = catchOf(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(app.is(DISPOSED)).toBe(true);
         expect(log).toEqual(["saver", "root"]);
@@ -2066,7 +2067,7 @@ describe("a failing run's own teardown", () => {
                 }
             });
         });
-        const err = catchOf(() => s.set(1));
+        const err = catchOf(() => c.set(s, 1));
         expect(handled).toEqual(["row saw run", "run"]);
         expect(row.is(DISPOSED)).toBe(true);
         expect(err !== null && errorsOf(err)).toEqual(["cleanup"]);
@@ -2090,7 +2091,7 @@ describe("a failing run's own teardown", () => {
                 }
             });
         });
-        const err = catchOf(() => s.set(1));
+        const err = catchOf(() => c.set(s, 1));
         expect(handled).toEqual(["run"]);
         expect(a.is(DISPOSED)).toBe(true);
         expect(err !== null && errorsOf(err)).toEqual(["cleanup"]);
@@ -2113,7 +2114,7 @@ describe("a failing run's own teardown", () => {
                 });
             });
             for (let i = 0; i < 50; i++) {
-                q.set("q" + i);
+                c.set(q, "q" + i);
             }
             await settle();
             expect(subs(q)).toBe(1);
@@ -2144,7 +2145,7 @@ describe("a failing run's own teardown", () => {
                 }
             });
         });
-        e.promise.then(() => items.set([2]));
+        e.promise.then(() => c.set(items, [2]));
         d.resolve();
         e.resolve();
         await settle();
@@ -2211,7 +2212,7 @@ describe("documented teardown details", () => {
                 }
             });
         });
-        s.set(2);
+        c.set(s, 2);
         after = catchOf(() => k.get());
         expect(readLater).toBe(4);
         expect(k.is(DISPOSED)).toBe(true);
@@ -2232,7 +2233,7 @@ describe("documented teardown details", () => {
             });
         });
         for (let i = 1; i <= 5; i++) {
-            s.set(i);
+            c.set(s, i);
         }
         log.length = 0;
         app.dispose();
@@ -2252,7 +2253,7 @@ describe("documented teardown details", () => {
                     }
                 });
                 try {
-                    s.set(1);
+                    c.set(s, 1);
                 } catch (e) {
                     log.push("write threw");
                 }
@@ -2329,14 +2330,14 @@ describe("more list shapes", () => {
                 });
             });
         });
-        color.set("blue");
+        c.set(color, "blue");
         expect(out).toEqual(["a:blue", "b:blue"]);
-        items.set(["c"]);
+        c.set(items, ["c"]);
         expect(log).toEqual(["clean a:red", "clean b:red", "clean b:blue", "clean a:blue"]);
         log.length = 0;
         app.dispose();
         expect(log).toEqual(["clean c:blue"]);
-        color.set("green");
+        c.set(color, "green");
         expect(out[0]).toBe("c:blue");
     });
 
@@ -2364,7 +2365,7 @@ describe("more list shapes", () => {
                 }
             });
         });
-        items.set([3]);
+        c.set(items, [3]);
         await settle();
         expect(log).toEqual(["spawn abort 2", "task abort 2", "spawn abort 1", "task abort 1"]);
     });
@@ -2414,10 +2415,10 @@ describe("more list shapes", () => {
                 });
             });
         });
-        flags[0].set(false);
+        c.set(flags[0], false);
         expect(log).toEqual(["detail0"]);
-        flags[0].set(true);
-        flags[1].set(false);
+        c.set(flags[0], true);
+        c.set(flags[1], false);
         expect(log).toEqual(["detail0", "detail1"]);
     });
 });

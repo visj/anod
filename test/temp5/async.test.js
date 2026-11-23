@@ -167,7 +167,7 @@ describe("callback rule", () => {
 		});
 		expect(runs).toBe(1);
 		expect(finals).toBe(1);
-		s.set(1);
+		c.set(s, 1);
 		expect(runs).toBe(2);
 		expect(finals).toBe(2);
 		r.dispose();
@@ -245,7 +245,7 @@ describe("disposed continuation", () => {
 				log.push(n + ":" + v);
 			});
 		});
-		s.set(1);
+		c.set(s, 1);
 		ds[0].resolve(10);
 		ds[1].resolve(20);
 		await settle();
@@ -297,7 +297,7 @@ describe("generators and async iterables", () => {
 		await settle();
 		expect(seen).toEqual([undefined, 0, 10]);
 		/** A re-run of the task must not crash on a half-linked dep. */
-		expect(() => s2.set(6)).not.toThrow();
+		expect(() => c.set(s2, 6)).not.toThrow();
 		await settle();
 		r.dispose();
 	});
@@ -323,7 +323,7 @@ describe("generators and async iterables", () => {
 			});
 		});
 		await settle();
-		s.set(1);
+		c.set(s, 1);
 		await settle();
 		gates[0].resolve();
 		gates[1].resolve();
@@ -377,7 +377,7 @@ describe("generators and async iterables", () => {
 				}
 			});
 		});
-		s.set(1);
+		c.set(s, 1);
 		await settle();
 		expect(t.is(LOADING)).toBe(false);
 		expect(t.is(ERROR)).toBe(true);
@@ -424,7 +424,7 @@ describe("setup form and controller", () => {
 				seen.push(cx.val(t));
 			});
 		});
-		s.set(1);
+		c.set(s, 1);
 		expect(t.is(LOADING)).toBe(true);
 		expect(seen.includes("old")).toBe(false);
 		r.dispose();
@@ -443,7 +443,7 @@ describe("setup form and controller", () => {
 		await settle();
 		const ctl = ctx.controller();
 		expect(ctl.signal.aborted).toBe(false);
-		s.set(1);
+		c.set(s, 1);
 		expect(ctl.signal.aborted).toBe(true);
 		r.dispose();
 	});
@@ -458,13 +458,13 @@ describe("setup form and controller", () => {
 				cx.val(s);
 				cx.val(flag);
 				const ctl = cx.controller();
-				ctl.signal.addEventListener("abort", () => flag.set(1));
+				ctl.signal.addEventListener("abort", () => cx.set(flag, 1));
 				return await cx.suspend(new Promise(() => {}));
 			});
 			r.effect((cx) => cx.val(t));
 		});
 		expect(runs).toBe(1);
-		s.set(1);
+		c.set(s, 1);
 		await settle();
 		/** Run 2 from s; its abort of run 1 wrote flag=1 -> run 3; run 3's abort of run 2 writes 1 again: no change. */
 		expect(runs).toBe(3);
@@ -514,7 +514,7 @@ describe("kept contexts", () => {
 		await settle();
 		/** A context outside its activation cannot read. */
 		expect(() => ctx.val(s)).toThrow("Cannot use a context outside its run");
-		expect(() => s2.set(2)).not.toThrow();
+		expect(() => c.set(s2, 2)).not.toThrow();
 		r.dispose();
 	});
 });
@@ -535,7 +535,7 @@ describe("bound, EAGER, DEFER and STABLE async nodes", () => {
 				cx.val(t);
 			});
 		});
-		s.set(2);
+		c.set(s, 2);
 		ds[1].resolve("one");
 		await settle();
 		expect(t.get()).toBe(void 0);
@@ -583,7 +583,7 @@ describe("bound, EAGER, DEFER and STABLE async nodes", () => {
 				log.push(await cx.suspend(t));
 			});
 		});
-		s.set(2);
+		c.set(s, 2);
 		expect(runs).toBe(2);
 		ds[1].resolve("a");
 		await settle();
@@ -608,7 +608,7 @@ describe("bound, EAGER, DEFER and STABLE async nodes", () => {
 		});
 		await settle();
 		expect(log).toEqual([]);
-		s.set(2);
+		c.set(s, 2);
 		await settle();
 		expect(log).toEqual([2]);
 		r.dispose();
@@ -638,10 +638,10 @@ describe("bound, EAGER, DEFER and STABLE async nodes", () => {
 		});
 		await settle();
 		expect(t.get()).toBe("0a");
-		a.set("A");
+		c.set(a, "A");
 		await settle();
 		expect(t.get()).toBe("0A");
-		s.set(1);
+		c.set(s, 1);
 		await settle();
 		expect(t.get()).toBe("1A");
 		expect(runs).toBe(3);
@@ -663,7 +663,7 @@ describe("bound, EAGER, DEFER and STABLE async nodes", () => {
 			r.effect((cx) => cx.val(t));
 		});
 		await settle();
-		other.set(20);
+		c.set(other, 20);
 		await settle();
 		expect(t.get()).toBe(11);
 		expect(runs).toBe(1);
@@ -689,7 +689,7 @@ describe("bound, EAGER, DEFER and STABLE async nodes", () => {
 			);
 		});
 		fire();
-		s.set(1);
+		c.set(s, 1);
 		expect(runs).toBe(2);
 		r.dispose();
 	});
@@ -746,7 +746,7 @@ describe("waiters", () => {
 			});
 		});
 		await settle();
-		s.set(1);
+		c.set(s, 1);
 		await settle();
 		expect(log).toEqual(["caught x", 1]);
 		r.dispose();
@@ -791,7 +791,7 @@ describe("waiters", () => {
 			});
 			r.effect((cx) => {
 				if (cx.val(t) === 1) {
-					show.set(false);
+					cx.set(show, false);
 				}
 			});
 		});
@@ -818,7 +818,7 @@ describe("waiters", () => {
 				cx.suspend(t, (v) => {
 					log.push("B" + v);
 					if (v === "x") {
-						s.set(1);
+						cx.set(s, 1);
 					}
 				});
 			});
@@ -1001,7 +1001,7 @@ describe("stale activations", () => {
 		});
 		gates[0].resolve(10);
 		await tick();
-		s.set(1);
+		c.set(s, 1);
 		gates[1].resolve(20);
 		await settle();
 		expect(log.filter((l) => l.startsWith("0:step2"))).toEqual([]);
@@ -1035,7 +1035,7 @@ describe("pulls from an async continuation", () => {
 			});
 		});
 		/** X has no reader that pulls it now: it stays stale. */
-		s.set(2);
+		c.set(s, 2);
 		g.resolve();
 		await settle();
 		/** Observed: ["E other=2 X=10", "W X=20"]. */
@@ -1061,7 +1061,7 @@ describe("pulls from an async continuation", () => {
 				}
 			});
 		});
-		s.set(2);
+		c.set(s, 2);
 		X.get();
 		expect(log).toEqual(["E other=2 X=20"]);
 		r.dispose();
@@ -1139,7 +1139,7 @@ describe("randomized: every activation ends exactly once", () => {
 				for (let step = 0; step < 12; step++) {
 					const roll = rand();
 					if (roll < 0.35) {
-						s.set(s.get() + 1);
+						c.set(s, s.get() + 1);
 					} else if (pending.length > 0) {
 						const i = Math.floor(rand() * pending.length);
 						const p = pending.splice(i, 1)[0];
@@ -1184,7 +1184,7 @@ describe("the guard's microtask window", () => {
 			});
 		});
 		ds[0].resolve("a");
-		Promise.resolve().then(() => s.set(1));
+		Promise.resolve().then(() => c.set(s, 1));
 		await settle();
 		ds[1].resolve("b");
 		await settle();
@@ -1231,7 +1231,7 @@ describe("the guard's microtask window", () => {
 			for (let i = 0; i < delay; i++) {
 				p = p.then(() => {});
 			}
-			p.then(() => s.set(1));
+			p.then(() => c.set(s, 1));
 			await settle();
 			const ran = log.indexOf("run 0");
 			expect(ran === -1 || ran < log.indexOf("start 1")).toBe(true);
@@ -1254,7 +1254,7 @@ describe("the guard's microtask window", () => {
 			});
 		});
 		ds[0].resolve("a");
-		Promise.resolve().then(() => s.set(1));
+		Promise.resolve().then(() => c.set(s, 1));
 		await settle();
 		ds[1].resolve("b");
 		await settle();
@@ -1273,7 +1273,7 @@ describe("the guard's microtask window", () => {
 				log.push("start " + n);
 				if (n === 0) {
 					await cx.suspend(g.promise);
-					s.set(1);
+					cx.set(s, 1);
 					log.push("wrote");
 					await cx.suspend(settled);
 					log.push("never");
@@ -1302,7 +1302,7 @@ describe("the guard's microtask window", () => {
 			});
 		});
 		ds[0].resolve("a");
-		Promise.resolve().then(() => s.set(1));
+		Promise.resolve().then(() => c.set(s, 1));
 		await settle();
 		expect(log).toEqual(["start 0", "run 0", "start 1"]);
 		r.dispose();
@@ -1325,7 +1325,7 @@ describe("the guard's microtask window", () => {
 			for (let i = 0; i < delay; i++) {
 				p = p.then(() => {});
 			}
-			p.then(() => s.set(1));
+			p.then(() => c.set(s, 1));
 			await settle();
 			expect(log.every((x) => x)).toBe(true);
 			r.dispose();
@@ -1405,7 +1405,7 @@ describeSrc("assorted", () => {
 				events.push("resumed" + n);
 			});
 		});
-		s.set(1);
+		c.set(s, 1);
 		g.resolve();
 		await settle();
 		expect(events).toEqual(["abort0", "cleanup0", "resumed1"]);
@@ -1451,7 +1451,7 @@ describeSrc("assorted", () => {
 				cx.rejected(t) || cx.val(t);
 			});
 		});
-		s.set(1);
+		c.set(s, 1);
 		rejects[0](new Error("stale"));
 		await settle();
 		expect(t.is(ERROR)).toBe(false);

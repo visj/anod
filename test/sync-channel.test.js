@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root } from "#anod";
+import { signal, root, c } from "#anod";
 
 describe("sync compute with channel", () => {
     test("controller is aborted on re-run", () => {
@@ -17,7 +17,7 @@ describe("sync compute with channel", () => {
         });
         expect(c1.get()).toBe(0);
         expect(aborted).toBe(false);
-        s.set(1);
+        c.set(s, 1);
         expect(c1.get()).toBe(10);
         expect(aborted).toBe(true);
     });
@@ -48,8 +48,8 @@ describe("sync compute with channel", () => {
             });
             r.effect(c1, () => {});
         });
-        s.set(1);
-        s.set(2);
+        c.set(s, 1);
+        c.set(s, 2);
         expect(controllers.length).toBe(3);
         expect(controllers[0]).not.toBe(controllers[1]);
         expect(controllers[1]).not.toBe(controllers[2]);
@@ -70,7 +70,7 @@ describe("sync compute with channel", () => {
             });
         });
         expect(second).toBe(first);
-        s.set(1);
+        c.set(s, 1);
         c1.get();
         expect(second).toBe(first);
         expect(first).not.toBe(prev);

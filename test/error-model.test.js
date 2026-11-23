@@ -35,7 +35,7 @@ describe("recover: handled unless the handler throws", () => {
                 }
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(seen).toEqual(["own"]);
         expect(e.is(DISPOSED)).toBe(false);
     });
@@ -181,7 +181,7 @@ describe("failing goes through c", () => {
         });
         let err = null;
         try {
-            s.set(1);
+            c.set(s, 1);
         } catch (e) {
             err = e;
         }
@@ -227,7 +227,7 @@ describe("a REFUSE that reaches an effect is a PANIC", () => {
                 cx.val(a);
             });
         });
-        s.set(-1);
+        c.set(s, -1);
         expect(seen.type).toBe(PANIC);
         expect(seen.error).toBe("neg");
     });
@@ -273,7 +273,7 @@ describe("FATAL tears its tree down", () => {
             });
         });
         seen.length = 0;
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["give up"]);
         expect(seen).not.toContain("root");
@@ -303,11 +303,11 @@ describe("FATAL tears its tree down", () => {
                 other++;
             });
         });
-        expect(() => s.set(1)).toThrow();
+        expect(() => c.set(s, 1)).toThrow();
         expect(r1.is(DISPOSED)).toBe(true);
         expect(r2.is(DISPOSED)).toBe(false);
         expect(other).toBe(2);
-        s.set(2);
+        c.set(s, 2);
         expect(other).toBe(3);
     });
 
@@ -318,7 +318,7 @@ describe("FATAL tears its tree down", () => {
                 cx.fatal("alone");
             }
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(e.is(DISPOSED)).toBe(true);
     });
@@ -344,14 +344,14 @@ describe("FATAL tears its tree down", () => {
                 }
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["first", err.inner[0].error, "second"]);
         expect(err.inner[0].type).toBe(PANIC);
         expect(err.inner[0].error.message).toBe("a panic");
         expect(err.inner[1].type).toBe(FATAL);
         /** The next flush starts clean. */
-        expect(() => s.set(2)).not.toThrow();
+        expect(() => c.set(s, 2)).not.toThrow();
     });
 
     test("a FATAL in a root's fn disposes it and reaches root()'s caller", () => {
@@ -393,7 +393,7 @@ describe("FATAL tears its tree down", () => {
                 }
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(after).toBe(true);
         expect(child.is(DISPOSED)).toBe(true);
@@ -425,7 +425,7 @@ describe("FATAL tears its tree down", () => {
                 });
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(err.error).toBe("fatal");
         expect(err.inner.length).toBe(2);
@@ -453,7 +453,7 @@ describe("FATAL tears its tree down", () => {
                 }
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(r1.is(DISPOSED)).toBe(true);
         release();
@@ -463,7 +463,7 @@ describe("FATAL tears its tree down", () => {
     test("the shielded effect itself can end its tree mid-run", () => {
         const src = new URL("../src/index.js", import.meta.url).href;
         const script = `
-            import { root, signal, DISPOSED, FATAL } from ${JSON.stringify(src)};
+            import { root, signal, c, DISPOSED, FATAL } from ${JSON.stringify(src)};
             const isFatal = (e) => e !== null && typeof e === "object" && e.type === FATAL; const errorsOf = (e) => [e.error].concat((e.inner || []).map((x) => x.error));
             let seen = null;
             process.on("unhandledRejection", (reason) => {
@@ -481,7 +481,7 @@ describe("FATAL tears its tree down", () => {
                 });
             });
             setTimeout(() => {
-                s.set(1);
+                c.set(s, 1);
                 console.log(JSON.stringify({ disposed: r1.is(DISPOSED), after, seen }));
             }, 20);
         `;
@@ -505,7 +505,7 @@ describe("FATAL tears its tree down", () => {
             });
         });
         try {
-            s.set(1);
+            c.set(s, 1);
         } catch (e) {
             caught = e;
         }
@@ -522,7 +522,7 @@ describe("FATAL tears its tree down", () => {
                 }
             });
         });
-        t.set(1);
+        c.set(t, 1);
         expect(seen.length).toBe(1);
         expect(seen[0]).not.toBe(caught);
         expect(seen[0].type).toBe(PANIC);
@@ -606,7 +606,7 @@ describe("FATAL tears its tree down", () => {
         });
         let err = null;
         try {
-            s.set(1);
+            c.set(s, 1);
         } catch (e) {
             err = e;
         }

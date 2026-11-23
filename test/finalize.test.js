@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, PANIC, ERROR } from "#anod";
+import { signal, root, PANIC, ERROR, c } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -16,7 +16,7 @@ describe("finalize", () => {
             });
         });
         expect(log).toEqual(["run", "finalize"]);
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["run", "finalize", "run", "finalize"]);
     });
 
@@ -58,7 +58,7 @@ describe("finalize", () => {
             });
         });
         expect(log).toEqual(["finalize-1"]);
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["finalize-1"]);
     });
 
@@ -194,7 +194,7 @@ describe("finalizers and cleanups in one list", () => {
         });
         expect(log).toEqual(["run", "f1", "f2"]);
         log.length = 0;
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["c2", "c1", "run", "f1", "f2"]);
     });
 
@@ -212,9 +212,9 @@ describe("finalizers and cleanups in one list", () => {
             });
         });
         expect(log).toEqual(["run0"]);
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["run0", "clean", "run1", "fin"]);
-        s.set(2);
+        c.set(s, 2);
         expect(log).toEqual(["run0", "clean", "run1", "fin", "run2", "fin"]);
     });
 
@@ -250,7 +250,7 @@ describe("finalizers and cleanups in one list", () => {
             });
             r.effect((cx) => { cx.pending(t); });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["fin0 aborted true", "clean0"]);
     });
 

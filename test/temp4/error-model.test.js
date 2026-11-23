@@ -57,13 +57,13 @@ function healthy() {
             log.push("b" + cx.val(s));
         });
     });
-    s.set(2);
+    c.set(s, 2);
     batch(() => {
-        s.set(3);
-        s.set(4);
+        c.set(s, 3);
+        c.set(s, 4);
     });
     r.dispose();
-    s.set(5);
+    c.set(s, 5);
     return log;
 }
 const HEALTHY = ["a2", "b1", "a4", "b2", "a8", "b4"];
@@ -78,7 +78,7 @@ function unrelatedWrite() {
     const e = c.effect((cx) => {
         cx.val(x);
     });
-    const err = thrown(() => x.set(1));
+    const err = thrown(() => c.set(x, 1));
     e.dispose();
     return err;
 }
@@ -155,7 +155,7 @@ describe("an idle entry point whose run ends a disposal unhandled", () => {
             }
             return cx.val(s);
         });
-        s.set(1);
+        c.set(s, 1);
         const err = thrown(() => comp.get());
         expect(locked.is(DISPOSED)).toBe(true);
         expect(isDefect(err)).toBe(true);
@@ -356,7 +356,7 @@ describe("a handler's c.fatal() during a re-run's teardown", () => {
                 });
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["ended by handler"]);
         expect(a.is(DISPOSED)).toBe(true);
@@ -383,7 +383,7 @@ describe("a handler's c.fatal() during a re-run's teardown", () => {
                 });
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(log).toEqual(["run0"]);
     });
@@ -402,7 +402,7 @@ describe("a handler's c.fatal() during a re-run's teardown", () => {
                 });
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(log).toEqual(["run0"]);
     });
@@ -439,7 +439,7 @@ describe("a child that a cleanup creates and that fails at creation", () => {
                 });
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(err.error).toBe("child");
         expect(log).toEqual(["owner:child", "root:child"]);
     });
@@ -468,7 +468,7 @@ describe("a child that a cleanup creates and that fails at creation", () => {
                 });
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(err.error).toBe("sibling");
         expect(log).toEqual(["owner:sibling", "root:sibling"]);
     });
@@ -489,7 +489,7 @@ describe("a child that a cleanup creates and that fails at creation", () => {
                 });
             });
         });
-        expect(thrown(() => s.set(1))).toBe(null);
+        expect(thrown(() => c.set(s, 1))).toBe(null);
         expect(log).toEqual(["run0", "owner:child", "run1"]);
     });
 });
@@ -530,7 +530,7 @@ describe("a handler an owner further up registers after declining a creation err
                 }
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(err).toBe(null);
         expect(log).toEqual(["h1:child", "h2:child"]);
         expect(a.is(DISPOSED)).toBe(false);
@@ -583,7 +583,7 @@ describe("a handler an owner further up registers after declining a creation err
                 }
             });
         });
-        expect(thrown(() => s.set(1))).toBe(null);
+        expect(thrown(() => c.set(s, 1))).toBe(null);
         expect(log).toEqual(["late:child"]);
     });
 });
@@ -724,7 +724,7 @@ describe("a spawn's failed run that its own handler recovers, and c.defer()", ()
         });
         fail("net");
         await settle();
-        tok.set("b");
+        c.set(tok, "b");
         await settle();
         expect(log).toEqual(["run a", "handled net", "run b"]);
     });
@@ -744,7 +744,7 @@ describe("a spawn's failed run that its own handler recovers, and c.defer()", ()
                 await cx.suspend(new Promise((_, j) => (fail = j)));
             });
         });
-        tok.set("b");
+        c.set(tok, "b");
         fail("net");
         await settle();
         expect(log).toEqual(["run a", "handled net", "run b"]);
@@ -761,7 +761,7 @@ describe("a spawn's failed run that its own handler recovers, and c.defer()", ()
                 await cx.suspend(new Promise((res) => (ok = res)));
             });
         });
-        tok.set("b");
+        c.set(tok, "b");
         ok(1);
         await settle();
         expect(log).toEqual(["run a", "run b"]);
@@ -784,7 +784,7 @@ describe("a spawn's failed run that its own handler recovers, and c.defer()", ()
         });
         fail("net");
         await settle();
-        tok.set("b");
+        c.set(tok, "b");
         await settle();
         expect(log).toEqual(["run a", "run b"]);
     });
@@ -875,7 +875,7 @@ describe("c.fatal() values and repeats", () => {
                 }
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["deep"]);
     });
@@ -890,7 +890,7 @@ describe("c.fatal() values and repeats", () => {
                 }
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(errorsOf(err)[0]).toBe(boom);
     });
 
@@ -922,7 +922,7 @@ describe("c.fatal() reached through other contexts", () => {
                 return cx.val(s);
             });
         });
-        s.set(1);
+        c.set(s, 1);
         const err = thrown(() => comp.get());
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["from compute"]);
@@ -987,11 +987,11 @@ describe("c.fatal() reached through other contexts", () => {
                 }
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(other.is(DISPOSED)).toBe(true);
         expect(a.is(DISPOSED)).toBe(false);
-        s.set(2);
+        c.set(s, 2);
         expect(log).toEqual(["act0", "act1", "act2"]);
     });
 
@@ -1017,7 +1017,7 @@ describe("fatal and shields", () => {
                 }
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(errorsOf(err)).toEqual(["sibling ends"]);
         expect(a.is(DISPOSED)).toBe(true);
         release();
@@ -1060,7 +1060,7 @@ describe("fatal and shields", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["P0", "C:c0", "P1", "C:c1"]);
     });
 
@@ -1082,7 +1082,7 @@ describe("fatal and shields", () => {
         });
         const first = child;
         expect(first.is(DISPOSED)).toBe(true);
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["P0", "root:fin", "P1", "root:fin"]);
     });
 
@@ -1106,7 +1106,7 @@ describe("fatal and shields", () => {
                 }
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["P0"]);
         fail("late");
         await settle();
@@ -1161,8 +1161,8 @@ describe("errors at creation", () => {
                 }
             });
         });
-        s.set(1);
-        s.set(2);
+        c.set(s, 1);
+        c.set(s, 2);
         expect(log).toEqual(["banner bad 1", "banner bad 2"]);
     });
 
@@ -1226,7 +1226,7 @@ describe("recover handlers", () => {
             });
         });
         a.recover((err) => log.push(err.error));
-        expect(thrown(() => s.set(1))).toBe(null);
+        expect(thrown(() => c.set(s, 1))).toBe(null);
         expect(log).toEqual(["later"]);
     });
 
@@ -1245,7 +1245,7 @@ describe("recover handlers", () => {
                 }
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["root:x", "late cleanup"]);
     });
 
@@ -1265,9 +1265,9 @@ describe("recover handlers", () => {
                 }
             });
         });
-        expect(thrown(() => s.set(1))).toBe(null);
+        expect(thrown(() => c.set(s, 1))).toBe(null);
         expect(eff.is(DISPOSED)).toBe(false);
-        s.set(2);
+        c.set(s, 2);
         expect(log).toEqual(["run0", "run1", "async handler", "run2"]);
     });
 
@@ -1286,7 +1286,7 @@ describe("recover handlers", () => {
                 }
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(err).not.toBe(null);
         expect(runs > 1000).toBe(true);
         expect(healthy()).toEqual(HEALTHY);
@@ -1391,7 +1391,7 @@ describe("Defect identity in async shapes", () => {
                 cx.val(comp);
             });
         });
-        s.set(1);
+        c.set(s, 1);
         const d = comp.get();
         expect(d.type).toBe(PANIC);
         expect(d.error).toBe("compute panic");
@@ -1543,10 +1543,13 @@ describe("errors thrown to idle callers", () => {
         expect(err.error).toBe("mutated");
     });
 
-    test("a contextual write at idle after an await whose reader fails unhandled: the spawn's own handler sees it", async () => {
+    test("a contextual write after an await whose reader fails: the reader's owners see it, the spawn's own handler doesn't", async () => {
+        /** Changed 2026-11-23 (snapshot): the write lands after the step, and its tick's errors are never thrown back into the writer. */
         const s = signal(0);
         const seen = [];
+        const readerSeen = [];
         root((r) => {
+            r.recover((err) => readerSeen.push(err.error));
             r.effect((cx) => {
                 if (cx.val(s) === 1) {
                     throw "reader";
@@ -1561,7 +1564,8 @@ describe("errors thrown to idle callers", () => {
             });
         });
         await settle();
-        expect(seen).toEqual(["reader"]);
+        expect(seen).toEqual([]);
+        expect(readerSeen).toEqual(["reader"]);
     });
 
     test("a get() of an errored compute at idle returns the Defect without throwing", () => {
@@ -1609,7 +1613,7 @@ describe("dispose(true) and errors, more shapes", () => {
                 }
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(locked.is(DISPOSED)).toBe(true);
         expect(err.error).toBe("locked cleanup");
         expect(unrelatedWrite()).toBe(null);
@@ -1656,7 +1660,7 @@ describe("documented current behaviour (see the questions)", () => {
      * declined it, and are asked a second time. For a creation error the
      * engine avoids that (UNHANDLED).
      */
-    test("a spawn's write after an await fails its own child: its handlers and the root's are asked twice", () => {
+    test("a spawn's write after an await fails its own child: its handlers and the root's are asked once", () => {
         const res = runIsolated(`
             let rejected = null;
             process.on("unhandledRejection", (r) => { rejected = r && r.error !== undefined ? r.error : String(r); });
@@ -1685,7 +1689,8 @@ describe("documented current behaviour (see the questions)", () => {
                 console.log(JSON.stringify({ log, rejected }));
             }, 20);
         `);
-        expect(res.log).toEqual(["spawn:child", "root:child", "spawn:child", "root:child"]);
+        /** Changed 2026-11-23 (snapshot): the tick's error is not thrown back into the spawn, so nobody is asked twice (bug 7). */
+        expect(res.log).toEqual(["spawn:child", "root:child"]);
         /** Declined everywhere: the spawn's own failure has no caller. */
         expect(res.rejected).toBe("child");
     });
@@ -1716,7 +1721,7 @@ describe("documented current behaviour (see the questions)", () => {
                 log.push("b" + cx.val(x));
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(errorsOf(err)).toEqual(["a ends"]);
         expect(a.is(DISPOSED)).toBe(true);
         expect(log).toEqual(["x0", "b0", "x1", "b1"]);
@@ -1744,7 +1749,7 @@ describe("documented current behaviour (see the questions)", () => {
                 }
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(errorsOf(err)).toEqual(["outer ends"]);
         expect(a.is(DISPOSED)).toBe(true);
         expect(inner.is(DISPOSED)).toBe(false);

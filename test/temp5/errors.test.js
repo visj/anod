@@ -59,13 +59,13 @@ function healthy() {
             log.push("b" + cx.val(s));
         });
     });
-    s.set(2);
+    c.set(s, 2);
     batch(() => {
-        s.set(3);
-        s.set(4);
+        c.set(s, 3);
+        c.set(s, 4);
     });
     r.dispose();
-    s.set(5);
+    c.set(s, 5);
     return log;
 }
 const HEALTHY = ["a2", "b1", "a4", "b2", "a8", "b4"];
@@ -98,7 +98,7 @@ describe("a creation error the creator swallows", () => {
                 }
             });
         });
-        const err = thrown(() => t.set(1));
+        const err = thrown(() => c.set(t, 1));
         expect(err.error).toBe("boom");
         expect(log).toEqual(["root:boom", "caught", "root:boom"]);
     });
@@ -128,7 +128,7 @@ describe("a creation error the creator swallows", () => {
                 }
             });
         });
-        const err = thrown(() => t.set(1));
+        const err = thrown(() => c.set(t, 1));
         expect(err).toBe(null);
         expect(log).toEqual(["caught:nope", "root:nope"]);
     });
@@ -155,7 +155,7 @@ describe("a creation error thrown to a caller at idle", () => {
             })
         );
         expect(first.error).toBe("boom");
-        const second = thrown(() => t.set(1));
+        const second = thrown(() => c.set(t, 1));
         expect(second.error).toBe("boom");
         expect(log).toEqual(["root:boom", "root:boom"]);
     });
@@ -193,10 +193,10 @@ describe("many effects in one flush", () => {
                 });
             }
         });
-        s.set(1);
+        c.set(s, 1);
         expect(ran).toEqual([0, 2, 4, 6, 8, 10, 12, 14, 16, 18]);
         expect(handled).toEqual([1, 3, 5, 7, 9, 11, 13, 15, 17, 19]);
-        s.set(2);
+        c.set(s, 2);
         expect(ran.length).toBe(20);
         expect(handled.length).toBe(10);
     });
@@ -219,7 +219,7 @@ describe("many effects in one flush", () => {
                 })
             );
         }
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(err.error).toBe("inner0");
         expect(ran.sort()).toEqual(["inner1", "inner3"]);
     });
@@ -241,7 +241,7 @@ describe("many effects in one flush", () => {
                 log.push("sib:" + cx.val(s));
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["sib:0", "handled:first", "sib:1"]);
         expect(sib.is(DISPOSED)).toBe(true);
     });
@@ -265,8 +265,8 @@ describe("errored computes read by effects", () => {
                 }
             });
         });
-        s.set(1);
-        s.set(2);
+        c.set(s, 1);
+        c.set(s, 2);
         expect(log).toEqual([0, "err:odd", 2]);
     });
 
@@ -306,8 +306,8 @@ describe("errored computes read by effects", () => {
                 }
             }, STABLE);
         });
-        s.set(2);
-        s.set(1);
+        c.set(s, 2);
+        c.set(s, 1);
         expect(log).toEqual(["err:one", 2, "err:one"]);
     });
 
@@ -323,7 +323,7 @@ describe("errored computes read by effects", () => {
                 log.push(v);
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual([0, "root:bad"]);
         expect(e.is(DISPOSED)).toBe(true);
     });
@@ -336,7 +336,7 @@ describe("errored computes read by effects", () => {
             r.recover((err) => log.push("root:" + err.error));
             r.effect(comp, (v) => log.push(v), DEFER);
         });
-        s.set(2);
+        c.set(s, 2);
         expect(log).toEqual([2]);
     });
 
@@ -356,7 +356,7 @@ describe("errored computes read by effects", () => {
         const s = signal(0);
         const comp = c.compute(s, (v, cx) => (v === 0 ? cx.refuse("zero") : v * 10));
         expect(comp.get().type).toBe(REFUSE);
-        s.set(2);
+        c.set(s, 2);
         expect(comp.get()).toBe(20);
         expect(comp.is(ERROR)).toBe(false);
     });
@@ -373,7 +373,7 @@ describe("errored computes read by effects", () => {
                 cx.val(d);
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(seen.length).toBe(1);
         expect(seen[0].type).toBe(PANIC);
         expect(seen[0].error).toBe("deep");
@@ -398,7 +398,7 @@ describe("nested owners", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["child:g", "root:wrapped"]);
         expect(grand.is(DISPOSED)).toBe(true);
         expect(child.is(DISPOSED)).toBe(false);
@@ -421,7 +421,7 @@ describe("nested owners", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["other:0", "parent:bad child", "other:1"]);
         expect(other.is(DISPOSED)).toBe(false);
     });
@@ -439,7 +439,7 @@ describe("nested owners", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["root:deep"]);
     });
 
@@ -458,7 +458,7 @@ describe("nested owners", () => {
                 if (cx.val(s) === 1) throw "parent";
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["child cleanup", "root:cleanup"]);
     });
 });
@@ -478,8 +478,8 @@ describe("errors inside batch()", () => {
         const w = c.effect((cx) => log.push(cx.val(a) + cx.val(b)));
         const err = thrown(() =>
             batch(() => {
-                a.set(1);
-                b.set(1);
+                c.set(a, 1);
+                c.set(b, 1);
             })
         );
         expect(err.error).toBe("A");
@@ -498,7 +498,7 @@ describe("errors inside batch()", () => {
         const err = thrown(() =>
             batch(() => {
                 try {
-                    s.set(1);
+                    c.set(s, 1);
                 } catch (x) {
                     log.push("caught in batch");
                 }
@@ -524,7 +524,7 @@ describe("errors inside batch()", () => {
                 if (cx.val(s) === 1) cx.fatal("end");
             });
         });
-        const err = thrown(() => batch(() => s.set(1)));
+        const err = thrown(() => batch(() => c.set(s, 1)));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["end", "panic"]);
         expect(err.inner[0].type).toBe(PANIC);
@@ -622,7 +622,7 @@ describe("async errors", () => {
             });
         });
         await settle();
-        s.set(1);
+        c.set(s, 1);
         await settle();
         expect(log).toEqual(["rec:fail0", "cleanup0", "ok1"]);
     });
@@ -814,7 +814,7 @@ describe("errors across trees", () => {
                 cx.val(comp);
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["B:bad"]);
     });
 
@@ -840,9 +840,9 @@ describe("errors across trees", () => {
                 cx.val(comp);
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["reader:cleanup"]);
-        s.set(2);
+        c.set(s, 2);
         expect(comp.get()).toBe(2);
     });
 
@@ -862,7 +862,7 @@ describe("errors across trees", () => {
                 cx.val(comp);
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         for (const e of seen) {
             expect(isDefect(e)).toBe(true);
@@ -920,7 +920,7 @@ describe("handlers during disposal", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["owner:fin"]);
     });
 });
@@ -979,10 +979,10 @@ describe("refuse and panic shapes", () => {
                 log.push(d ? "err:" + d.error : cx.val(comp));
             });
         });
-        s.set(1);
-        s.set(2);
-        s.set(3);
-        s.set(4);
+        c.set(s, 1);
+        c.set(s, 2);
+        c.set(s, 3);
+        c.set(s, 4);
         expect(log).toEqual([0, "err:odd", 2, "err:odd", 4]);
     });
 
@@ -996,7 +996,7 @@ describe("refuse and panic shapes", () => {
                 cx.val(comp);
             });
         });
-        expect(thrown(() => s.set(1))).toBe(null);
+        expect(thrown(() => c.set(s, 1))).toBe(null);
         expect(log).toEqual(["eager"]);
     });
 });
@@ -1191,7 +1191,7 @@ describe("fatal combinations", () => {
                 }
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         // The tree is ended by the first: nothing in it runs again.
         expect(log).toEqual(["e1"]);
@@ -1211,7 +1211,7 @@ describe("fatal combinations", () => {
                 if (cx.val(s) === 1) cx.fatal("A");
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["A", "B"]);
         expect(err.inner[0].type).toBe(PANIC);
@@ -1235,7 +1235,7 @@ describe("fatal combinations", () => {
                 cx.val(s);
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(log).toEqual([]);
     });
@@ -1247,7 +1247,7 @@ function unrelated() {
     const e = c.effect((cx) => {
         cx.val(x);
     });
-    const err = thrown(() => x.set(1));
+    const err = thrown(() => c.set(x, 1));
     e.dispose();
     return err;
 }
@@ -1273,7 +1273,7 @@ describe("a failing node's own handlers and its teardown", () => {
                 }
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(e.is(DISPOSED)).toBe(true);
         expect(log).toEqual(["own:run", "root:run"]);
         expect(err.type).toBe(PANIC);
@@ -1377,7 +1377,7 @@ describe("rejections delivered by a teardown outside a flush", () => {
                 }
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(log).toEqual(["B reader fails", "C ends"]);
         expect(isFatal(err)).toBe(true);
         expect(err && errorsOf(err)).toEqual(["end C", "E fails", "reader"]);
@@ -1537,7 +1537,7 @@ describe("whoever started the flush", () => {
                 if (cx.val(s) === 1) cx.fatal("first");
             });
         });
-        const fatal = thrown(() => s.set(1));
+        const fatal = thrown(() => c.set(s, 1));
         expect(isFatal(fatal)).toBe(true);
         const t = signal(0);
         const seen = [];
@@ -1550,7 +1550,7 @@ describe("whoever started the flush", () => {
                 if (cx.val(t) === 1) throw "x";
             });
         });
-        expect(thrown(() => t.set(1))).toBe(null);
+        expect(thrown(() => c.set(t, 1))).toBe(null);
         expect(seen.length).toBe(1);
         expect(seen[0]).not.toBe(fatal);
         expect(seen[0].type).toBe(PANIC);
@@ -1574,7 +1574,7 @@ describe("teardown of a failing node, more shapes", () => {
                 if (cx.val(s) === 1) throw "run";
             });
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["from cleanup"]);
         expect(rr.is(DISPOSED)).toBe(true);
@@ -1596,7 +1596,7 @@ describe("teardown of a failing node, more shapes", () => {
                 if (cx.val(s) === 1) throw "x";
             });
         });
-        expect(thrown(() => s.set(1))).toBe(null);
+        expect(thrown(() => c.set(s, 1))).toBe(null);
         expect(child.is(DISPOSED)).toBe(true);
         // run 0 registered a cleanup, run 1 registered another: run 0's runs at the re-run, run 1's at the teardown.
         expect(log).toEqual(["cleanup", "root:x", "cleanup"]);
@@ -1662,7 +1662,7 @@ describe("async tasks failing in their sync part", () => {
         });
         await settle();
         expect(t.is(ERROR)).toBe(true);
-        s.set(1);
+        c.set(s, 1);
         root((r) => {
             r.spawn(async (cx) => {
                 cx.recover((e) => log.push("rec:" + e.error));
@@ -1864,7 +1864,7 @@ describe("several Fatals in one transaction at idle", () => {
         });
         c.spawn((cx) => {
             cx.suspend(t, (v) => {
-                s.set(v);
+                cx.set(s, v);
             });
         });
         const rC = root((r) => {
@@ -1895,7 +1895,7 @@ describe("several Fatals in one transaction at idle", () => {
         });
         c.spawn((cx) => {
             cx.suspend(t, (v) => {
-                s.set(v);
+                cx.set(s, v);
             });
         });
         const ec = c.effect((cx) => {
@@ -1932,8 +1932,8 @@ describe("a Fatal thrown into a root fn, and another from its disposal", () => {
 });
 
 describe("another tree's c.fatal() during a root fn at idle", () => {
-    /** BUG (CONFIRMED): inside a root fn at idle, another tree's c.fatal() makes the creation skip its flush: the write the new effect made stays queued while anod is idle, the next set() writes 2, then its flush applies the stale 1 over it and throws the other tree's Fatal from that set(). README: "Other trees are left alone." / "It goes to whoever started the flush: the write, root(), the creation of the node" / "the last write wins". Cause: startEffect() idle branch skips the flush when waits() (PENDING === FATAL && ROOTING > 0), without checking that the ended tree is the one whose root fn is running (KILLED); set() at IDLE then writes before the queued write drains. */
-    test("an effect created in a root fn that ends another tree and writes a signal: the creation flushes and throws the Fatal, and a later write wins", () => {
+    test("an effect created in a root fn that ends another tree and writes a signal: everything lands when the fn returns, and root() throws the Fatal", () => {
+        /** Changed 2026-11-23 (snapshot): a root fn is a run: the writes and the other tree's teardown land when it returns, the fn's write last, and root() throws the Fatal. */
         const other = root(() => {});
         const s = signal(0);
         const log = [];
@@ -1948,21 +1948,22 @@ describe("another tree's c.fatal() during a root fn at idle", () => {
                         try {
                             other.fatal("other");
                         } catch (e) {}
-                        s.set(1);
+                        c.set(s, 1);
                     });
                 } catch (e) {
                     log.push(isFatal(e) ? "creation threw Fatal" : "creation threw other");
                 }
                 log.push("after effect: " + s.get());
-                s.set(2);
+                c.set(s, 2);
                 log.push("after set: " + s.get());
             })
         );
         expect(other.is(DISPOSED)).toBe(true);
-        expect(err).toBe(null);
-        expect(log).toEqual(["creation threw Fatal", "after effect: 1", "after set: 2"]);
+        expect(isFatal(err)).toBe(true);
+        expect(errorsOf(err)).toEqual(["other"]);
+        expect(log).toEqual(["after effect: 0", "after set: 0"]);
         expect(s.get()).toBe(2);
-        expect(seen).toEqual([0, 1, 2]);
+        expect(seen).toEqual([0, 2]);
     });
 
     test("control: the same at idle outside any root fn", () => {
@@ -1974,12 +1975,12 @@ describe("another tree's c.fatal() during a root fn at idle", () => {
                 try {
                     other.fatal("other");
                 } catch (e) {}
-                s.set(1);
+                c.set(s, 1);
             })
         );
         expect(isFatal(err)).toBe(true);
         expect(s.get()).toBe(1);
-        s.set(2);
+        c.set(s, 2);
         expect(s.get()).toBe(2);
     });
 });
@@ -1994,7 +1995,7 @@ describe("errors of a flush that dispose() started", () => {
             });
         });
         const a = root((r) => {
-            r.cleanup(() => s.set(1));
+            r.cleanup(() => c.set(s, 1));
         });
         const err = thrown(() => a.dispose());
         expect(isDefect(err)).toBe(true);
@@ -2013,7 +2014,7 @@ describe("errors of a flush that dispose() started", () => {
         });
         const a = root((r) => {
             r.cleanup(() => {
-                s.set(1);
+                c.set(s, 1);
                 throw "A cleanup";
             });
         });
@@ -2045,7 +2046,7 @@ describe("a write inside a handler that fails another node", () => {
         const t = signal(0);
         let e2;
         root((r) => {
-            r.recover(() => t.set(1));
+            r.recover(() => c.set(t, 1));
             r.effect((cx) => {
                 if (cx.val(s) === 1) throw "first";
             });
@@ -2053,7 +2054,7 @@ describe("a write inside a handler that fails another node", () => {
         e2 = c.effect((cx) => {
             if (cx.val(t) === 1) throw "second";
         });
-        const err = thrown(() => s.set(1));
+        const err = thrown(() => c.set(s, 1));
         expect(isDefect(err)).toBe(true);
         expect(err.error).toBe("second");
         expect(e2.is(DISPOSED)).toBe(true);
@@ -2068,13 +2069,13 @@ describe("a write inside a handler that fails another node", () => {
                 const v = cx.val(s);
                 cx.recover((e) => {
                     log.push("rec:" + e.error);
-                    if (v < 3) s.set(v + 1);
+                    if (v < 3) cx.set(s, v + 1);
                 });
                 log.push("run:" + v);
                 if (v > 0) throw "v" + v;
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(log).toEqual(["run:0", "run:1", "rec:v1", "run:2", "rec:v2", "run:3", "rec:v3"]);
     });
 });

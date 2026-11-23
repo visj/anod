@@ -1,170 +1,12 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, batch, ERROR, LOADING } from "#anod";
+import { signal, resource, root, batch, ERROR, LOADING, c } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
 
-describe("contextual set (interceptor pattern)", () => {
-    test("effect can read and write to the same signal without looping", () => {
-        root((c) => {
-            const count = signal(0);
-            let runs = 0;
-            c.effect(count, (val, c) => {
-                runs++;
-                c.set(count, val + 1);
-            });
-            /** Initial run sees 0, writes 1. The write is deferred to
-             *  drain time. When it drains, the effect is paused so it
-             *  doesn't re-run from its own write. */
-            expect(runs).toBe(1);
-            expect(count.get()).toBe(1);
-
-            /** External write triggers the effect normally. */
-            count.set(10);
-            expect(runs).toBe(2);
-            expect(count.get()).toBe(11);
-        });
-    });
-
-    test("compute can read and write to the same signal", () => {
-        root((c) => {
-            const s = signal(5);
-            const doubled = c.compute(s, (val, c) => {
-                c.set(s, val * 2);
-                return val;
-            });
-            /** Compute reads s=5, writes s=10 via guarded assign.
-             *  The compute itself is paused during the write. */
-            expect(doubled.get()).toBe(5);
-            expect(s.get()).toBe(10);
-        });
-    });
-
-    test("paused receiver ignores transitive notifications", () => {
-        root((c) => {
-            const s = signal(0);
-            const derived = c.compute(s, (val) => val + 100);
-            let effectRuns = 0;
-            c.effect((c) => {
-                effectRuns++;
-                let val = c.val(s);
-                c.val(derived);
-                if (val === 0) {
-                    c.set(s, 1);
-                }
-            });
-            /** Effect depends on both s and derived (which also depends on s).
-             *  The c.set(s, 1) triggers both paths, but the effect is paused
-             *  so neither the direct nor transitive notification re-enqueues it. */
-            expect(effectRuns).toBe(1);
-            expect(s.get()).toBe(1);
-            expect(derived.get()).toBe(101);
-
-            /** External write triggers the effect. */
-            s.set(5);
-            expect(effectRuns).toBe(2);
-        });
-    });
-
-    test("external writes still trigger the effect after a guarded write", () => {
-        root((c) => {
-            const s = signal("a");
-            let seen = [];
-            c.effect(s, (val, c) => {
-                seen.push(val);
-                if (val === "a") {
-                    c.set(s, "b");
-                }
-            });
-            /** Initial: sees "a", writes "b". Effect doesn't re-run. */
-            expect(seen).toEqual(["a"]);
-            expect(s.get()).toBe("b");
-
-            /** External write: effect runs normally. */
-            s.set("c");
-            expect(seen).toEqual(["a", "c"]);
-        });
-    });
-
-    test("guarded write works inside batch", () => {
-        root((c) => {
-            const a = signal(0);
-            const b = signal(0);
-            let runs = 0;
-            c.effect((c) => {
-                runs++;
-                let val = c.val(a);
-                c.val(b);
-                if (val > 0) {
-                    c.set(b, val * 10);
-                }
-            });
-            expect(runs).toBe(1);
-
-            a.set(5);
-            /** Effect runs from a changing, writes b=50 via guarded assign.
-             *  Effect does NOT re-run from its own b write. */
-            expect(runs).toBe(2);
-            expect(b.get()).toBe(50);
-        });
-    });
-
-    test("multiple guarded writes in one effect body", () => {
-        root((c) => {
-            const x = signal(1);
-            const y = signal(1);
-            let runs = 0;
-            c.effect((c) => {
-                runs++;
-                let xv = c.val(x);
-                let yv = c.val(y);
-                if (xv !== yv) {
-                    c.set(y, xv);
-                }
-            });
-            expect(runs).toBe(1);
-
-            x.set(5);
-            expect(runs).toBe(2);
-            expect(y.get()).toBe(5);
-        });
-    });
-
-    test("guarded write with signal(value, false) always notifies", () => {
-        root((c) => {
-            const r = signal({ count: 0 }, false);
-            let runs = 0;
-            c.effect(r, (val, c) => {
-                runs++;
-                if (val.count === 0) {
-                    val.count = 1;
-                    c.set(r, val);
-                }
-            });
-            expect(runs).toBe(1);
-            expect(r.get().count).toBe(1);
-
-            /** External set triggers normally. */
-            r.set({ count: 5 });
-            expect(runs).toBe(2);
-        });
-    });
-
-    test("guarded write with updater function", () => {
-        root((c) => {
-            const s = signal(10);
-            c.effect(s, (val, c) => {
-                if (val < 100) {
-                    c.set(s, (prev) => prev * 2);
-                }
-            });
-            expect(s.get()).toBe(20);
-
-            s.set(50);
-            expect(s.get()).toBe(100);
-        });
-    });
-});
+/** Changed 2026-11-23 (snapshot): the "contextual set (interceptor pattern)"
+ *  tests were deleted: the contextual-write guard is dropped, and a node that
+ *  writes a signal it reads runs again in the next tick. */
 
 describe("a context outside its run", () => {
     test("a write from an event handler is not guarded: the node runs again", () => {
@@ -200,8 +42,8 @@ describe("a context outside its run", () => {
                 seen.push(c.val(b));
             });
         });
-        b.set(1);
-        b.set(2);
+        c.set(b, 1);
+        c.set(b, 2);
         expect(seen).toEqual([0, 1, 2]);
         r.dispose();
     });
@@ -221,7 +63,7 @@ describe("a context outside its run", () => {
                 });
             });
         });
-        s.set(1);
+        c.set(s, 1);
         expect(errors.length).toBe(1);
         r.dispose();
     });
@@ -258,7 +100,7 @@ describe("optimistic update interceptor (async)", () => {
                     expect(serverLog).toEqual(["saved:alice"]);
 
                     /** User writes optimistically. */
-                    name.set("bob");
+                    c.set(name, "bob");
                     settle().then(() => {
                         expect(name.get()).toBe("bob");
                         expect(serverLog).toEqual(["saved:alice", "saved:bob"]);
@@ -295,7 +137,7 @@ describe("optimistic update interceptor (async)", () => {
                     expect(log).toEqual(["rollback:0"]);
 
                     /** User writes optimistically. */
-                    count.set(5);
+                    c.set(count, 5);
                     settle().then(() => {
                         /** Server rejects again, rolls back to 5 (the
                          *  snapshot at the time of the spawn re-run). */
@@ -335,7 +177,7 @@ describe("optimistic update interceptor (async)", () => {
                     expect(price.get()).toBe(50);
 
                     /** User writes 200 optimistically. */
-                    price.set(200);
+                    c.set(price, 200);
                     expect(price.get()).toBe(200);
 
                     settle().then(() => {
@@ -373,9 +215,9 @@ describe("optimistic update interceptor (async)", () => {
 
                 /** Rapid-fire writes — each one restarts the spawn,
                  *  dropping the in-flight request via suspend. */
-                value.set("b");
-                value.set("c");
-                value.set("d");
+                c.set(value, "b");
+                c.set(value, "c");
+                c.set(value, "d");
 
                 /** Only "d" should actually reach the server. */
                 setTimeout(() => {
@@ -413,7 +255,7 @@ describe("optimistic update interceptor (async)", () => {
                     expect(s.get()).toBe("init");
 
                     /** External write does trigger re-run. */
-                    s.set("changed");
+                    c.set(s, "changed");
                     settle().then(() => {
                         expect(spawnRuns).toBe(2);
                         expect(s.get()).toBe("changed");
@@ -456,7 +298,8 @@ describe("contextual write to a resource with an async fn", () => {
         expect(log.set).toEqual(["0:false", "5:true", "5:false"]);
     });
 
-    test("the writer does not run again because its own write started loading", async () => {
+    test("the writer runs again because its own write started loading", async () => {
+        /** Changed 2026-11-23 (snapshot): the contextual-write guard is dropped. */
         const r = resource(0);
         let runs = 0;
         root((c) => {
@@ -471,7 +314,7 @@ describe("contextual write to a resource with an async fn", () => {
         });
         await settle();
         expect(r.is(LOADING)).toBe(true);
-        expect(runs).toBe(1);
+        expect(runs).toBe(2);
         await settle();
         await settle();
         expect(r.is(LOADING)).toBe(false);
@@ -488,7 +331,7 @@ describe("contextual write to a resource with an async fn", () => {
                 }
             });
         });
-        trigger.set(1);
+        c.set(trigger, 1);
         await settle();
         expect(prev).toBe(r.get());
         expect(r.get().n).toBe(2);

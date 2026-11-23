@@ -8,7 +8,7 @@
  * the unbound build, is an effect. Each row's root disposes its own.
  */
 import { bench, run } from 'mitata';
-import { signal, root, batch, STABLE } from '../../dist/index.js';
+import { signal, root, batch, STABLE, c } from '../../dist/index.js';
 import { ROWS, REMOUNT, BATCH, FILTERS, LABELS_A, LABELS_B, makeEls, makeEl, initialDone, validate, measureAlloc, printAlloc } from './shared.js';
 import { saveRun } from '../reactivity/save-run.js';
 
@@ -45,11 +45,11 @@ function createSelector(r, source) {
     r.on(source, (id) => {
         const old = keys.get(prev);
         if (old !== void 0) {
-            old.set(false);
+            c.set(old, false);
         }
         const next = keys.get(id);
         if (next !== void 0) {
-            next.set(true);
+            c.set(next, true);
         }
         prev = id;
     });
@@ -177,7 +177,7 @@ const scenarios = {
         return () => {
             const i = iter++ % ROWS;
             const row = store.rows[i];
-            row.label.set(row.label.get() === LABELS_A[i] ? LABELS_B[i] : LABELS_A[i]);
+            c.set(row.label, row.label.get() === LABELS_A[i] ? LABELS_B[i] : LABELS_A[i]);
         };
     })(),
     'Toggle one row': (() => {
@@ -185,21 +185,21 @@ const scenarios = {
         let iter = 0;
         return () => {
             const row = store.rows[(iter++ * 7) % ROWS];
-            row.done.set(!row.done.get());
+            c.set(row.done, !row.done.get());
         };
     })(),
     'Select a row': (() => {
         const { store } = createApp(ROWS);
         let iter = 0;
         return () => {
-            store.selected.set((iter++ * 13) % ROWS);
+            c.set(store.selected, (iter++ * 13) % ROWS);
         };
     })(),
     'Select a row, no selector': (() => {
         const { store } = createApp(ROWS, true);
         let iter = 0;
         return () => {
-            store.selected.set((iter++ * 13) % ROWS);
+            c.set(store.selected, (iter++ * 13) % ROWS);
         };
     })(),
     'Edit 10 rows in a batch': (() => {
@@ -210,7 +210,7 @@ const scenarios = {
             batch(() => {
                 for (let k = 0; k < BATCH; k++) {
                     const count = store.rows[base + k].count;
-                    count.set(count.get() + 1);
+                    c.set(count, count.get() + 1);
                 }
             });
         };
@@ -219,13 +219,13 @@ const scenarios = {
         const { store } = createApp(ROWS);
         let iter = 0;
         return () => {
-            store.filter.set(FILTERS[++iter % FILTERS.length]);
+            c.set(store.filter, FILTERS[++iter % FILTERS.length]);
         };
     })(),
     'Change theme': (() => {
         const { store } = createApp(ROWS);
         return () => {
-            store.theme.set(store.theme.get() === 'light' ? 'dark' : 'light');
+            c.set(store.theme, store.theme.get() === 'light' ? 'dark' : 'light');
         };
     })(),
     'Remount 100 rows': (() => {

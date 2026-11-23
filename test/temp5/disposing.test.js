@@ -1,3 +1,4 @@
+import { c } from "#anod";
 import { describe, describeSrc, test, expect } from "#test-runner";
 /** Reads engine fields, which the dist build mangles: always the source. */
 import {
@@ -251,7 +252,7 @@ async function scenario(seed) {
         try {
             if (action === 0 || action === 1) {
                 const s = pick(signals);
-                s.set(s.get() + 1);
+                c.set(s, s.get() + 1);
             } else if (action === 2) {
                 if (pending.length > 0) {
                     pending.splice(Math.floor(rand() * pending.length), 1)[0]();
@@ -340,7 +341,7 @@ describeSrc("a swept node is unlinked exactly once", () => {
         await settle();
         expect(k._flag & FLAG_DISPOSED).toBeTruthy();
         expect(violations([s])).toEqual([]);
-        s.set(1);
+        c.set(s, 1);
         expect(seen).toEqual([0, "u0", 1, "u1"]);
     });
 
@@ -394,7 +395,7 @@ describeSrc("a swept compute with no valid value computes once when read, and ke
             return v * 10;
         }, void 0, DEFER));
         h.r.dispose();
-        h.s.set(2);
+        c.set(h.s, 2);
         h.release();
         await settle();
         /** It runs when read, on the values then, and keeps that value. */
@@ -421,9 +422,9 @@ describeSrc("a swept compute with no valid value computes once when read, and ke
             return c.val(s) * 100;
         }));
         h.k.get();
-        h.s.set(2);
+        c.set(h.s, 2);
         h.r.dispose();
-        h.s.set(3);
+        c.set(h.s, 3);
         h.release();
         await settle();
         expect(h.seen).toEqual([300, 300]);
@@ -437,7 +438,7 @@ describeSrc("a swept compute with no valid value computes once when read, and ke
         }));
         h.k.get();
         h.r.dispose();
-        h.s.set(3);
+        c.set(h.s, 3);
         h.release();
         await settle();
         expect(h.seen).toEqual([100, 100]);

@@ -35,10 +35,10 @@ function sanity() {
       log.push(c.val(d));
     });
   });
-  s.set(2);
-  s.set(3);
+  c.set(s, 2);
+  c.set(s, 3);
   r.dispose();
-  s.set(4);
+  c.set(s, 4);
   expect(log).toEqual([2, 4, 6]);
 }
 
@@ -116,7 +116,7 @@ describe("options stay fixed (is())", () => {
       seen.push(c.is(LOADING) ? "L" : "-");
     });
     await settle();
-    s.set(1);
+    c.set(s, 1);
     await settle();
     expect(seen).toEqual(["-", "L", "-", "L"]);
     expect(sp.is(LOADING)).toBe(false);
@@ -147,7 +147,7 @@ describe("shield, round 2", () => {
       });
     });
     expect(log).toEqual(["run0"]);
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["run0"]);
     d.resolve();
     await settle();
@@ -172,7 +172,7 @@ describe("shield, round 2", () => {
     });
     d1.resolve(1);
     await settle();
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["run0"]);
     d2.resolve();
     await settle();
@@ -206,7 +206,7 @@ describe("shield, round 2", () => {
         log.push("Oend" + v);
       });
     });
-    s.set(1);
+    c.set(s, 1);
     dOwner.resolve();
     await settle();
     expect(log).toEqual(["O0", "C0", "Oend0"]);
@@ -229,9 +229,9 @@ describe("shield, round 2", () => {
     });
     ds[0].resolve();
     await settle();
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["start0", "end0", "start1"]);
-    s.set(2);
+    c.set(s, 2);
     /* run 1 is shielded: the change waits */
     expect(log).toEqual(["start0", "end0", "start1"]);
     ds[1].resolve();
@@ -259,7 +259,7 @@ describe("shield, round 2", () => {
         });
       });
     });
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["O0"]);
     owner.dispose();
     expect(owner.is(DISPOSED)).toBe(false);
@@ -267,7 +267,7 @@ describe("shield, round 2", () => {
     await settle();
     expect(log).toEqual(["O0", "Cend", "Oclean"]);
     expect(owner.is(DISPOSED)).toBe(true);
-    s.set(2);
+    c.set(s, 2);
     expect(log).toEqual(["O0", "Cend", "Oclean"]);
     r.dispose();
     sanity();
@@ -286,11 +286,11 @@ describe("shield, round 2", () => {
       });
     });
     r.dispose();
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["A0", "B0"]);
     d.resolve();
     await settle();
-    s.set(2);
+    c.set(s, 2);
     expect(log).toEqual(["A0", "B0"]);
   });
 
@@ -311,7 +311,7 @@ describe("shield, round 2", () => {
     d1.resolve();
     await settle();
     expect(log).toEqual(["A0"]);
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["A0"]);
     d2.resolve();
     await settle();
@@ -327,8 +327,8 @@ describe("shield, round 2", () => {
       log.push(c.val(s));
       c.cleanup(() => saved.shield());
     });
-    s.set(1);
-    s.set(2);
+    c.set(s, 1);
+    c.set(s, 2);
     expect(log).toEqual([0, 1, 2]);
     e.dispose();
     expect(e.is(DISPOSED)).toBe(true);
@@ -349,7 +349,7 @@ describe("shield, round 2", () => {
         log.push("Oend" + v);
       });
     });
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["O0"]);
     d.resolve();
     await settle();
@@ -379,7 +379,7 @@ describe("shield, round 2", () => {
       });
     });
     r.dispose();
-    s.set(1);
+    c.set(s, 1);
     r.dispose(true);
     expect(log).toEqual(["inner", "outer", "root"]);
     expect(r.is(DISPOSED)).toBe(true);
@@ -425,7 +425,7 @@ describe("controller in teardown", () => {
       c.finalize(() => log.push("fin" + v + ":" + c.controller().signal.aborted));
       await c.suspend(new Promise(() => {}));
     });
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["fin0:true"]);
     sp.dispose();
     expect(log).toEqual(["fin0:true", "fin1:true"]);
@@ -447,7 +447,7 @@ describe("controller in teardown", () => {
       c.cleanup(() => log.push("clean" + v + ":" + c.controller().signal.aborted));
       await c.suspend(new Promise(() => {}));
     });
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["clean0:true"]);
     sp.dispose();
   });
@@ -459,7 +459,7 @@ describe("controller in teardown", () => {
       c.val(s);
       ctrls.push(c.controller());
     });
-    s.set(1);
+    c.set(s, 1);
     expect(ctrls[0].signal.aborted).toBe(true);
     expect(ctrls[1].signal.aborted).toBe(false);
     expect(ctrls[0]).not.toBe(ctrls[1]);
@@ -474,7 +474,7 @@ describe("controller in teardown", () => {
       ctrls.push(c.controller());
       return c.val(s);
     });
-    s.set(1);
+    c.set(s, 1);
     comp.get();
     expect(ctrls.length).toBe(2);
     expect(ctrls[0].signal.aborted).toBe(true);
@@ -495,7 +495,7 @@ describe("controller in teardown", () => {
       c.val(s);
       c.cleanup(() => seen.push(other.controller() === otherCtrl, other.controller().signal.aborted));
     });
-    s.set(1);
+    c.set(s, 1);
     expect(seen).toEqual([true, false]);
     e.dispose();
     keep.dispose();
@@ -519,11 +519,11 @@ describe("dispose from inside, round 2", () => {
       });
       c.effect((c) => log.push("e" + c.val(comp)));
     });
-    s.set(1);
+    c.set(s, 1);
     expect(r.is(DISPOSED)).toBe(true);
     expect(log.filter((x) => x === "root-clean").length).toBe(1);
     expect(log.filter((x) => x === "comp-clean0").length).toBe(1);
-    s.set(2);
+    c.set(s, 2);
     expect(log.indexOf("e2")).toBe(-1);
     sanity();
   });
@@ -546,10 +546,10 @@ describe("dispose from inside, round 2", () => {
         });
       });
     });
-    s.set(1);
+    c.set(s, 1);
     expect(owner.is(DISPOSED)).toBe(true);
     expect(log).toEqual(["O0", "C0", "Cclean0", "Oclean0", "O1", "C1", "Cclean1", "Oclean1"]);
-    s.set(2);
+    c.set(s, 2);
     expect(log.length).toBe(8);
     r.dispose();
   });
@@ -590,9 +590,9 @@ describe("dispose from inside, round 2", () => {
         c.cleanup(() => log.push("sibclean"));
       });
     });
-    s.set(1);
+    c.set(s, 1);
     expect(sib.is(DISPOSED)).toBe(true);
-    s.set(2);
+    c.set(s, 2);
     expect(log.indexOf("sib2")).toBe(-1);
     r.dispose();
     sanity();
@@ -611,13 +611,14 @@ describe("graph core, round 2", () => {
         c.set(s, 2);
       }
     });
-    s.set(1);
-    expect(log).toEqual([0, 1]);
+    c.set(s, 1);
+    /** Changed 2026-11-23 (snapshot): no write guard, the writer re-runs on its own write. */
+    expect(log).toEqual([0, 1, 2]);
     expect(s.get()).toBe(2);
     e.dispose();
   });
 
-  test("an effect's c.set() of its own dep does not re-run it; another reader sees it", () => {
+  test("an effect's c.set() of its own dep re-runs it; another reader sees it", () => {
     const s = signal(0);
     const log = [];
     const r = root((c) => {
@@ -630,44 +631,44 @@ describe("graph core, round 2", () => {
       });
       c.effect((c) => log.push("e" + c.val(s)));
     });
-    s.set(1);
-    expect(log.filter((x) => x.startsWith("a"))).toEqual(["a0", "a1"]);
+    c.set(s, 1);
+    /** Changed 2026-11-23 (snapshot): no write guard, the writer re-runs on its own write. */
+    expect(log.filter((x) => x.startsWith("a"))).toEqual(["a0", "a1", "a5"]);
     expect(log[log.length - 1]).toBe("e5");
     r.dispose();
   });
 
-  test("c.set() with an updater from an effect reading the signal runs once", () => {
+  test("c.set() with an updater from an effect reading the signal re-runs it once", () => {
     const s = signal(0);
     let runs = 0;
+    /** Changed 2026-11-23 (snapshot): no write guard, so the writer re-runs on its own write; it writes only on multiples of 10 to stop. */
     const e = c.effect((c) => {
       runs++;
-      c.val(s);
-      c.set(s, (v) => v + 1);
+      if (c.val(s) % 10 === 0) {
+        c.set(s, (v) => v + 1);
+      }
     });
     expect(s.get()).toBe(1);
-    expect(runs).toBe(1);
-    s.set(10);
-    expect(s.get()).toBe(11);
     expect(runs).toBe(2);
+    c.set(s, 10);
+    expect(s.get()).toBe(11);
+    expect(runs).toBe(4);
     e.dispose();
   });
 
-  test("set() return values: idle updater unchanged, batched change back, mutable", () => {
+  test("c.set() values: idle updater unchanged, batched change back, mutable", () => {
+    /** Changed 2026-11-23 (snapshot): c.set() returns nothing; only the values are checked. */
     const s = signal(1);
-    expect(s.set((v) => v)).toBe(false);
-    expect(s.set(1)).toBe(false);
-    expect(s.set(2)).toBe(true);
-    let inBatch = [];
+    c.set(s, (v) => v);
+    c.set(s, 2);
+    expect(s.get()).toBe(2);
     batch(() => {
-      inBatch.push(s.set(2));
-      inBatch.push(s.set(3));
-      inBatch.push(s.set(2));
+      c.set(s, 3);
+      c.set(s, 2);
     });
-    expect(inBatch).toEqual([false, true, true]);
     expect(s.get()).toBe(2);
     const m = signal(1, false);
-    expect(m.set(1)).toBe(true);
-    expect(m.set((v) => void 0)).toBe(true);
+    c.set(m, (v) => void 0);
     expect(m.get()).toBe(1);
   });
 
@@ -686,11 +687,11 @@ describe("graph core, round 2", () => {
     const log = [];
     const n = c.compute(s, (o) => o.n);
     const e = c.effect(n, (v) => log.push(v));
-    s.set((o) => {
+    c.set(s, (o) => {
       o.x = 1;
     });
     expect(log).toEqual([0]);
-    s.set((o) => {
+    c.set(s, (o) => {
       o.n = 1;
     });
     expect(log).toEqual([0, 1]);
@@ -707,7 +708,7 @@ describe("graph core, round 2", () => {
     const e1 = c.effect((c) => log.push(["u", c.val(s), c.val(ab2), c.val(a)]));
     const e2 = c.on(ab2, (v) => log.push(["b", v]));
     log.length = 0;
-    s.set(2);
+    c.set(s, 2);
     expect(log.length).toBe(2);
     expect(log.find((x) => x[0] === "u")).toEqual(["u", 2, 70, 3]);
     expect(log.find((x) => x[0] === "b")).toEqual(["b", 70]);
@@ -724,8 +725,8 @@ describe("graph core, round 2", () => {
         c.val(s);
       }
     });
-    s.set(1);
-    s.set(2);
+    c.set(s, 1);
+    c.set(s, 2);
     expect(runs).toBe(2);
     e.dispose();
   });
@@ -739,7 +740,7 @@ describe("graph core, round 2", () => {
         c.val(s);
       }
     }, STABLE);
-    s.set(1);
+    c.set(s, 1);
     expect(runs).toBe(1);
     e.dispose();
   });
@@ -749,7 +750,7 @@ describe("graph core, round 2", () => {
     const log = [];
     const a = c.effect(s, (v) => log.push(v), DEFER);
     expect(log).toEqual([]);
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual([1]);
     a.dispose();
   });
@@ -758,10 +759,10 @@ describe("graph core, round 2", () => {
     const s = signal(0);
     const log = [];
     const comp = c.compute((c) => c.val(s) * 2);
-    s.set(1);
+    c.set(s, 1);
     const e = c.effect(comp, (v) => log.push(v), DEFER);
     expect(log).toEqual([]);
-    s.set(2);
+    c.set(s, 2);
     expect(log).toEqual([4]);
     e.dispose();
   });
@@ -777,7 +778,7 @@ describe("engine health, round 2", () => {
     try {
       batch(() => {
         e.dispose();
-        s.set(1);
+        c.set(s, 1);
         throw new Error("x");
       });
     } catch (err) {
@@ -797,7 +798,7 @@ describe("engine health, round 2", () => {
     const keep = c.effect((c) => log.push(c.val(s)));
     expect(() =>
       batch(() => {
-        s.set(1);
+        c.set(s, 1);
         c.effect(() => {
           throw new Error("first");
         });
@@ -824,7 +825,7 @@ function rng(seed) {
 }
 
 describe("more targeted, round 2", () => {
-  test("c.set() of a signal the writer reads only through a compute does not re-run the writer", () => {
+  test("c.set() of a signal the writer reads only through a compute re-runs the writer", () => {
     const s = signal(0);
     const log = [];
     const comp = c.compute((c) => c.val(s) * 2);
@@ -836,15 +837,16 @@ describe("more targeted, round 2", () => {
       }
     });
     const other = c.effect((c) => log.push("o" + c.val(comp)));
-    s.set(1);
+    c.set(s, 1);
     expect(s.get()).toBe(5);
-    expect(log.filter((x) => typeof x === "number")).toEqual([0, 2]);
+    /** Changed 2026-11-23 (snapshot): no write guard, the writer re-runs on its own write. */
+    expect(log.filter((x) => typeof x === "number")).toEqual([0, 2, 10]);
     expect(log[log.length - 1]).toBe("o10");
     e.dispose();
     other.dispose();
   });
 
-  test("a compute's c.set() of its own dep does not re-run it on the next read", () => {
+  test("a compute's c.set() of its own dep re-runs it on the next read", () => {
     const s = signal(0);
     let runs = 0;
     const comp = c.compute((c) => {
@@ -857,10 +859,11 @@ describe("more targeted, round 2", () => {
     });
     const log = [];
     const e = c.effect((c) => log.push(c.val(comp)));
-    s.set(1);
+    c.set(s, 1);
     expect(s.get()).toBe(2);
-    expect(runs).toBe(2);
-    expect(log).toEqual([0, 1]);
+    /** Changed 2026-11-23 (snapshot): no write guard, the compute re-runs on its own write. */
+    expect(runs).toBe(3);
+    expect(log).toEqual([0, 1, 2]);
     e.dispose();
   });
 
@@ -913,14 +916,14 @@ describe("more targeted, round 2", () => {
     const log = [];
     const e = c.effect((c) => log.push(c.val(a) + ":" + c.val(b)));
     batch(() => {
-      a.set(1);
+      c.set(a, 1);
       try {
         batch(() => {
-          b.set(1);
+          c.set(b, 1);
           throw new Error("inner");
         });
       } catch (err) {}
-      a.set(2);
+      c.set(a, 2);
     });
     expect(log).toEqual(["0:0", "2:1"]);
     e.dispose();
@@ -953,9 +956,9 @@ describe("more targeted, round 2", () => {
         throw new Error("x");
       }
     });
-    s.set(1);
+    c.set(s, 1);
     saved.shield();
-    s.set(2);
+    c.set(s, 2);
     expect(log).toEqual([0, 1, "rec", 2]);
     e.dispose();
     expect(e.is(DISPOSED)).toBe(true);
@@ -988,7 +991,7 @@ describe("more targeted, round 2", () => {
       });
     });
     batch(() => {
-      s.set(1);
+      c.set(s, 1);
       r.dispose(true);
       expect(r.is(DISPOSED)).toBe(false);
     });
@@ -1003,10 +1006,10 @@ describe("more targeted, round 2", () => {
     const a = c.compute((c) => (runs.a++, c.val(s) + 1), void 0, EAGER);
     const b = c.compute((c) => (runs.b++, c.val(s) * 2), void 0, EAGER);
     const d = c.compute((c) => (runs.c++, c.val(a) + c.val(b)), void 0, EAGER);
-    s.set(1);
+    c.set(s, 1);
     expect(runs).toEqual({ a: 2, b: 2, c: 2 });
     expect(d.get()).toBe(4);
-    s.set(2);
+    c.set(s, 2);
     expect(runs).toEqual({ a: 3, b: 3, c: 3 });
     a.dispose();
     b.dispose();
@@ -1018,9 +1021,9 @@ describe("more targeted, round 2", () => {
     let runs = 0;
     const parity = c.compute((c) => c.val(s) % 2);
     const e = c.compute((c) => (runs++, c.val(parity)), void 0, EAGER);
-    s.set(3);
+    c.set(s, 3);
     expect(runs).toBe(1);
-    s.set(4);
+    c.set(s, 4);
     expect(runs).toBe(2);
     e.dispose();
   });
@@ -1185,11 +1188,13 @@ describe("randomized: effects run exactly when what they read changed", () => {
         crun.clear();
         const op = rand();
         let desc = "";
+        /** Changed 2026-11-23 (snapshot): writes in one tick commit together, so a signal written back to its value is no change. */
+        const starts = new Map();
         const write = (i, v) => {
-          const cur = sigs[i].get();
+          if (!starts.has(i)) starts.set(i, sigs[i].get());
           desc += " s" + i + "=" + v;
-          if (mutable[i] || cur !== v) touched.add(i);
-          sigs[i].set(v);
+          if (mutable[i]) touched.add(i);
+          c.set(sigs[i], v);
         };
         if (op < 0.45) {
           batch(() => {
@@ -1218,6 +1223,7 @@ describe("randomized: effects run exactly when what they read changed", () => {
           e.wasRefreshed = true;
           e.inst.refresh();
         }
+        for (const [i, v0] of starts) if (sigs[i].get() !== v0) touched.add(i);
         const where = "seed " + seed + " step " + step + desc;
         if (violation !== null) throw new Error(violation + " @ " + where);
         for (const e of effs) {
@@ -1286,12 +1292,12 @@ describe("bugs, round 2", () => {
         });
       });
     });
-    s1.set(1);
-    s2.set(2);
+    c.set(s1, 1);
+    c.set(s2, 2);
     d.resolve();
     await settle();
     expect(log).toEqual(["O0", "S0", "Send0", "S1"]);
-    s1.set(2);
+    c.set(s1, 2);
     expect(log).toEqual(["O0", "S0", "Send0", "S1", "S2"]);
     r.dispose();
   });
@@ -1318,8 +1324,8 @@ describe("bugs, round 2", () => {
         });
       });
     });
-    s1.set(1);
-    s2.set(2);
+    c.set(s1, 1);
+    c.set(s2, 2);
     d.resolve();
     await settle();
     expect(log).toEqual(["M0", "M1"]);
@@ -1343,7 +1349,7 @@ describe("bugs, round 2", () => {
     const r = root((c) => {
       c.effect((c) => log.push("E2:" + c.val(x)));
       c.effect((c) => {
-        c.cleanup(() => x.set(1));
+        c.cleanup(() => c.set(x, 1));
       });
       c.spawn(async (c) => {
         c.shield();
@@ -1362,7 +1368,7 @@ describe("bugs, round 2", () => {
     const r = root((c) => {
       c.effect((c) => log.push("E2:" + c.val(x)));
       c.effect((c) => {
-        c.cleanup(() => x.set(1));
+        c.cleanup(() => c.set(x, 1));
       });
       c.spawn(async (c) => {
         c.shield();

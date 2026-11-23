@@ -40,7 +40,7 @@ describe("channel cleanup", () => {
     /** Invalidate the spawn. resetChannel must detect that
      *  _responds is non-null and call clearChannel, removing
      *  the spawn from taskB's waiter list. */
-    s1.set(2);
+    c.set(s1, 2);
     await settle();
     expect(runs).toBe(2);
 
@@ -145,7 +145,7 @@ describe("channel cleanup", () => {
 
     /** Invalidate the spawn while it's waiting for taskA.
      *  resetChannel removes the old waiter. Spawn re-runs. */
-    s1.set(2);
+    c.set(s1, 2);
     await settle();
     expect(runs).toBe(2);
 
@@ -184,7 +184,7 @@ describe("channel cleanup", () => {
     expect(runs).toBe(1);
 
     /** Invalidate spawn while waiting. */
-    s1.set(2);
+    c.set(s1, 2);
     await settle();
     expect(runs).toBe(2);
 

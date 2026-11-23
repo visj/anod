@@ -36,10 +36,10 @@ function sanity() {
       log.push(c.val(d));
     });
   });
-  s.set(2);
-  s.set(3);
+  c.set(s, 2);
+  c.set(s, 3);
   r.dispose();
-  s.set(4);
+  c.set(s, 4);
   expect(log).toEqual([2, 4, 6]);
 }
 
@@ -82,8 +82,8 @@ describe("pause / resume, round 4", () => {
         c.effect((c) => log.push("B" + c.val(t)));
       });
     });
-    s.set(1);
-    t.set(1);
+    c.set(s, 1);
+    c.set(t, 1);
     expect(log).toEqual(["A0", "B0", "B1"]);
     d.resolve();
     await settle();
@@ -139,7 +139,7 @@ describe("controller in teardown, round 4", () => {
         c.cleanup(() => log.push("clean" + v + ":" + c.controller().signal.aborted));
       });
     });
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["listener0:true", "clean0:true"]);
     r.dispose();
   });
@@ -154,7 +154,7 @@ describe("controller in teardown, round 4", () => {
       c.cleanup(() => log.push("clean" + v + ":" + c.controller().signal.aborted));
       return v;
     });
-    s.set(1);
+    c.set(s, 1);
     k.get();
     expect(log).toEqual(["clean0:true"]);
     k.dispose();
@@ -188,7 +188,7 @@ describe("controller in teardown, round 4", () => {
         });
       });
     });
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["leaf0:true"]);
     r.dispose();
     expect(log).toEqual(["leaf0:true", "leaf1:true"]);
@@ -210,7 +210,7 @@ describe("controller in teardown, round 4", () => {
         });
       });
     });
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["new:false"]);
     r.dispose();
   });
@@ -227,7 +227,7 @@ describe("controller in teardown, round 4", () => {
         });
       });
     });
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["fin0:true"]);
     r.dispose();
     expect(log).toEqual(["fin0:true", "fin1:true"]);
@@ -281,7 +281,7 @@ describe("teardown order and nodes created in teardown, round 4", () => {
     });
     r.dispose();
     expect(log).toEqual(["B", "N0", "Nclean", "A"]);
-    s.set(1);
+    c.set(s, 1);
     expect(log.length).toBe(4);
   });
 
@@ -324,11 +324,11 @@ describe("teardown order and nodes created in teardown, round 4", () => {
         });
       });
     });
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["n0"]);
     /** The child of run 1 was created after n0, so it goes first, and its
      *  cleanup makes n1 before n0 is disposed. */
-    s.set(2);
+    c.set(s, 2);
     expect(log).toEqual(["n0", "n1", "nclean0"]);
     r.dispose();
     expect(log).toEqual(["n0", "n1", "nclean0", "nclean1"]);
@@ -371,9 +371,9 @@ describe("teardown order and nodes created in teardown, round 4", () => {
         c.effect((c) => c.cleanup(() => counts.ch++));
       });
     });
-    s.set(1);
-    s.set(2);
-    s.set(3);
+    c.set(s, 1);
+    c.set(s, 2);
+    c.set(s, 3);
     expect(counts).toEqual({ e: 3, k: 3, ch: 3, runs: 4 });
     r.dispose();
     expect(counts).toEqual({ e: 4, k: 4, ch: 4, runs: 4 });
@@ -389,7 +389,7 @@ describe("teardown order and nodes created in teardown, round 4", () => {
       });
     });
     e.dispose();
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["m0", "m1"]);
     made.dispose();
   });
@@ -419,7 +419,7 @@ describe("dispose() vs dispose(true), round 4", () => {
     expect(log).toEqual(["A0", "before", "Sfin", "Sclean"]);
     await settle();
     expect(log).toEqual(["A0", "before", "Sfin", "Sclean"]);
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["A0", "before", "Sfin", "Sclean", "A1"]);
     r.dispose();
   });
@@ -506,7 +506,7 @@ describe("dispose() vs dispose(true), round 4", () => {
         });
       });
     });
-    s.set(1);
+    c.set(s, 1);
     M.dispose();
     expect(log).toEqual(["top0"]);
     M.dispose(true);
@@ -580,7 +580,7 @@ describe("shields and replay, round 4", () => {
         }
       });
     });
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["A0"]);
     d.reject("bad");
     await settle();
@@ -622,7 +622,7 @@ describe("shields and replay, round 4", () => {
         shielded(c, d2.promise, null, "b");
       });
     });
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["A0", "B0"]);
     d2.resolve();
     await settle();
@@ -648,10 +648,10 @@ describe("shields and replay, round 4", () => {
         });
       });
     });
-    s.set(1);
+    c.set(s, 1);
     batch(() => {
       resolveSync(1);
-      t.set(1);
+      c.set(t, 1);
     });
     expect(log).toEqual(["A0:0", "A1:1"]);
     r.dispose();
@@ -672,7 +672,7 @@ describe("shields and replay, round 4", () => {
           log.push("child" + c.val(s));
           c.cleanup(() => log.push("childclean"));
         });
-        s.set(1);
+        c.set(s, 1);
         log.push("end");
       });
     });
@@ -696,7 +696,7 @@ describe("shields and replay, round 4", () => {
         log.push("end" + v);
       });
     });
-    s.set(1);
+    c.set(s, 1);
     S.refresh();
     S.refresh();
     d.resolve();
@@ -773,12 +773,12 @@ describe("weak and eager, round 4", () => {
         );
       });
     });
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["k0"]);
-    t.set(1);
+    c.set(t, 1);
     expect(log).toEqual(["k0", "k1"]);
-    s.set(2);
-    t.set(2);
+    c.set(s, 2);
+    c.set(t, 2);
     expect(log).toEqual(["k0", "k1"]);
     r.dispose();
   });
@@ -800,12 +800,12 @@ describeSrc("options and is(), round 4", () => {
         log.push("run" + va + ":" + c.val(b));
       }, STABLE);
     });
-    a.set(1);
+    c.set(a, 1);
     ds[0].resolve();
     ds[1].resolve();
     await settle();
     expect(log).toEqual(["run1:0"]);
-    b.set(1);
+    c.set(b, 1);
     ds[2].resolve();
     await settle();
     expect(log).toEqual(["run1:0", "run1:1"]);
@@ -828,8 +828,8 @@ describeSrc("options and is(), round 4", () => {
         c.val(b);
       }, STABLE);
     });
-    a.set(1);
-    b.set(1);
+    c.set(a, 1);
+    c.set(b, 1);
     expect(log).toEqual(["e0", "rec", "e1", "e1"]);
     r.dispose();
   });
@@ -844,7 +844,7 @@ describeSrc("options and is(), round 4", () => {
         await c.suspend(new Promise(() => {}));
       });
     });
-    s.set(1);
+    c.set(s, 1);
     r.dispose();
     expect(log).toEqual(["0:false:false", "1:true:false"]);
   });
@@ -886,9 +886,9 @@ describeSrc("options and is(), round 4", () => {
         c.effect(s, (v) => log.push("e" + w + ":" + v), DEFER);
       });
     });
-    which.set(1);
+    c.set(which, 1);
     expect(log).toEqual([]);
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["e1:1"]);
     r.dispose();
   });
@@ -907,8 +907,8 @@ describeSrc("actions, round 4", () => {
       });
     });
     batch(() => {
-      s.set(1);
-      t.set(1);
+      c.set(s, 1);
+      c.set(t, 1);
     });
     expect(log).toEqual(["a0:0", "a1:1"]);
     r.dispose();
@@ -927,8 +927,8 @@ describeSrc("actions, round 4", () => {
         }
       });
     });
-    s.set(1);
-    s.set(2);
+    c.set(s, 1);
+    c.set(s, 2);
     expect(log).toEqual(["a0", "a1", "after"]);
     expect(subCount(s)).toBe(0);
     r.dispose();
@@ -941,13 +941,13 @@ describeSrc("actions, round 4", () => {
     });
     let thrown = null;
     try {
-      s.set(1);
+      c.set(s, 1);
     } catch (e) {
       thrown = e;
     }
     expect(thrown && thrown.error).toBe("x");
     expect(a.is(DISPOSED)).toBe(true);
-    s.set(2);
+    c.set(s, 2);
     sanity();
   });
 
@@ -981,11 +981,11 @@ describeSrc("actions, round 4", () => {
     const r = root((c) => {
       c.on(s, (v) => {
         log.push("a" + v);
-        out.set(v * 10);
+        c.set(out, v * 10);
       });
       c.effect((c) => log.push("e" + c.val(out)));
     });
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["a0", "e0", "a1", "e10"]);
     r.dispose();
   });
@@ -1006,10 +1006,10 @@ describe("batch and flush levels, round 4", () => {
       mk(c, 0);
     });
     log.length = 0;
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["L1:1", "L2:0", "L3:1", "L4:0", "L5:1", "L6:0", "L7:1"]);
     log.length = 0;
-    t.set(1);
+    c.set(t, 1);
     expect(log).toEqual(["L0:1", "L1:1", "L2:1", "L3:1", "L4:1", "L5:1", "L6:1", "L7:1"]);
     r.dispose();
   });
@@ -1027,7 +1027,7 @@ describe("batch and flush levels, round 4", () => {
       mk(c, 0);
     });
     log.length = 0;
-    s.set(1);
+    c.set(s, 1);
     expect(log.length).toBe(7);
     expect(new Set(log).size).toBe(7);
     expect(log.every((x) => x.endsWith(":1"))).toBe(true);
@@ -1050,9 +1050,9 @@ describe("batch and flush levels, round 4", () => {
         chain(cc, 0);
       });
     });
-    go.set(true);
-    s.set(1);
-    s.set(2);
+    c.set(go, true);
+    c.set(s, 1);
+    c.set(s, 2);
     expect(log).toEqual(["deep0", "deep1", "deep2"]);
     r.dispose();
   });
@@ -1094,7 +1094,7 @@ describe("batch and flush levels, round 4", () => {
       });
     });
     log.length = 0;
-    s.set(1);
+    c.set(s, 1);
     expect(log.sort()).toEqual(["child1:1", "flat1"]);
     r.dispose();
   });
@@ -1130,7 +1130,7 @@ describe("questions, round 4 (documented as current behaviour)", () => {
         log.push("O" + v);
       });
     });
-    s.set(1);
+    c.set(s, 1);
     expect(log).toEqual(["O0", "O0:boom", "O1"]);
     r.dispose();
   });
@@ -1158,7 +1158,7 @@ describe("questions, round 4 (documented as current behaviour)", () => {
     });
     await settle();
     r.dispose();
-    s.set(1);
+    c.set(s, 1);
     await settle();
     expect(log).toEqual(["k0", "got0"]);
     d.resolve();
@@ -1185,7 +1185,7 @@ describeSrc("questions, round 4, continued", () => {
         }
       });
     });
-    z.set(1);
+    c.set(z, 1);
     const k = c.compute(() => {
       log.push("k-start");
       S.dispose(true);

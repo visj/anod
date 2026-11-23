@@ -3,11 +3,11 @@ import { signal, root, c } from "#anod";
 
 describe("update", () => {
     test("does not register a dependency on the subcomputation", () => {
+        /** Changed 2026-11-23 (snapshot): a root fn is a run, so the write is made after it returns. */
+        const s1 = signal(1);
+        let outerCount = 0;
+        let innerCount = 0;
         root(r => {
-            const s1 = signal(1);
-            let outerCount = 0;
-            let innerCount = 0;
-
             r.effect(c => {
                 outerCount++;
                 c.effect(c2 => {
@@ -15,13 +15,13 @@ describe("update", () => {
                     c2.val(s1);
                 });
             });
-
-            outerCount = innerCount = 0;
-            s1.set(2);
-
-            expect(innerCount).toBe(1); // "Inner effect should re-run"
-            expect(outerCount).toBe(0); // "Outer effect should not re-run"
         });
+
+        outerCount = innerCount = 0;
+        c.set(s1, 2);
+
+        expect(innerCount).toBe(1); // "Inner effect should re-run"
+        expect(outerCount).toBe(0); // "Outer effect should not re-run"
     });
 
     describe("may update", () => {
@@ -38,12 +38,12 @@ describe("update", () => {
             });
 
             order = "";
-            s1.set(2);
+            c.set(s1, 2);
             c2.get();
             expect(order).toBe("c1"); // "c1 runs, but c2 should be skipped as value is same"
 
             order = "";
-            s1.set(-1);
+            c.set(s1, -1);
             c2.get();
             expect(order).toBe("c1c2"); // "c2 runs because value changed"
         });
@@ -71,7 +71,7 @@ describe("update", () => {
             });
 
             order = "";
-            s1.set(1);
+            c.set(s1, 1);
             expect(order).toBe("c1cl1e1e2"); // "c1 pulled by scope, cleanup runs, then re-execution"
         });
     });

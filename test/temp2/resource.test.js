@@ -151,7 +151,7 @@ describe("a settle delivered to callback waiters continues their run (as settleI
 				return;
 			}
 			c.suspend(r, () => {
-				s.set(1);
+				c.set(s, 1);
 				return c.suspend(1, () => {
 					log.push(["step2 of run", v]);
 				});
@@ -435,7 +435,7 @@ describe("writes in a batch", () => {
 			const v = c.val(s);
 			if (v > 0) c.set(r, v * 10);
 		});
-		s.set(2);
+		c.set(s, 2);
 		expect(r.get()).toBe(20);
 		expect(r.is(LOADING)).toBe(false);
 		d.resolve(1);
@@ -627,7 +627,7 @@ describe("stable readers of a resource", () => {
 		d.resolve(1);
 		await settle();
 		expect(got).toEqual(["1a"]);
-		s.set("b");
+		c.set(s, "b");
 		await settle();
 		expect(got).toEqual(["1a", "1b"]);
 	});
@@ -642,7 +642,7 @@ describe("stable readers of a resource", () => {
 			const v = await c.suspend(r);
 			got.push([n, v]);
 		}, STABLE);
-		s.set(1);
+		c.set(s, 1);
 		d.resolve(5);
 		await settle();
 		expect(got).toEqual([[1, 5]]);
@@ -866,9 +866,9 @@ describe("callback waiters and re-runs", () => {
 			const n = c.val(s);
 			c.suspend(r, (v) => { calls.push([n, v]); });
 		});
-		s.set(1);
-		s.set(2);
-		s.set(3);
+		c.set(s, 1);
+		c.set(s, 2);
+		c.set(s, 3);
 		d.resolve(5);
 		await settle();
 		expect(calls).toEqual([[3, 5]]);
@@ -1160,8 +1160,8 @@ describe("contextual saves from async nodes", () => {
 				return d.promise;
 			});
 		});
-		s.set(2);
-		s.set(3);
+		c.set(s, 2);
+		c.set(s, 3);
 		expect(ds.length).toBe(3);
 		ds[2].resolve(30);
 		ds[0].resolve(10);
@@ -1180,7 +1180,7 @@ describe("contextual saves from async nodes", () => {
 			if (c.val(s) > 0) c.set(r, 1, () => { throw new Error("x"); });
 		});
 		c.effect((c) => { other.push([c.val(r), !!c.rejected(r)]); });
-		s.set(1);
+		c.set(s, 1);
 		expect(r.get()).toBe(0);
 		expect(r.is(ERROR)).toBe(true);
 		expect(other[other.length - 1]).toEqual([0, true]);
@@ -1213,7 +1213,7 @@ describeSrc("waiter leaks", () => {
 			c.suspend(r, () => {});
 		});
 		const one = waiters(r);
-		for (let i = 1; i <= 50; i++) s.set(i);
+		for (let i = 1; i <= 50; i++) c.set(s, i);
 		expect(waiters(r)).toBe(one);
 		d.resolve(2);
 		await settle();
@@ -1230,7 +1230,7 @@ describeSrc("waiter leaks", () => {
 			await c.suspend([r, 1]);
 		});
 		const one = waiters(r);
-		for (let i = 1; i <= 50; i++) s.set(i);
+		for (let i = 1; i <= 50; i++) c.set(s, i);
 		expect(waiters(r)).toBe(one);
 		d.resolve(2);
 		await settle();
