@@ -42,7 +42,7 @@ node bench/async/run.js "floor-sync=baseline.js?FLOOR=sync" "floor-guard=baselin
 
 **I/O.** Every load awaits `io(value)`, an already-resolved promise. All libraries await the same thing, so the numbers measure each framework's overhead around an await, not the I/O.
 
-**Completion.** A `Gate` decides when an iteration is over. The iteration arms it with the value the final consumer must see, makes its writes, and waits until the consumers have reported that value (`gate.hit`) as many times as there are consumers. A library that delivers an intermediate or stale value doesn't finish the iteration early. The gate is armed before the write, since a library that settles synchronously reports during the write itself.
+**Completion.** A `Gate` decides when an iteration is over. The iteration arms it with the value the final consumer must see, makes its writes, and waits until the consumers have reported that value (`gate.hit`) as many times as there are consumers. A library that delivers an intermediate or stale value doesn't finish the iteration early. The gate is armed before the write, since a library that settles synchronously reports during the write itself. It opens a microtask after the last report, so a consumer that reports from an async continuation has settled before the next iteration writes; otherwise those writes land while it still runs, and an engine that defers them merges ten writes into one run.
 
 **Validation.** Before timing, each benchmark runs three iterations. Each must finish within a second, which catches a wrong value or a hang. A consumer that reports the target again after its iteration ended is logged (it did the work twice), except under `run.js`.
 

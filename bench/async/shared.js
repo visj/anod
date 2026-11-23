@@ -60,7 +60,10 @@ export class Gate {
         if (--this.need === 0) {
             const resolve = this.resolve;
             this.resolve = null;
-            resolve();
+            /** A microtask later, so that a consumer that reports from an
+             *  async continuation settles before the next iteration's
+             *  writes: otherwise they land while it is still running. */
+            queueMicrotask(resolve);
         }
     }
 }
