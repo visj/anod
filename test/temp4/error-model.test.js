@@ -980,8 +980,7 @@ describe("c.fatal() reached through other contexts", () => {
         const log = [];
         const other = root(() => {});
         const a = root((r) => {
-            r.action((cx) => {
-                const v = cx.val(s);
+            r.on(s, (v) => {
                 log.push("act" + v);
                 if (v === 1) {
                     other.fatal("other ends");
@@ -1205,7 +1204,7 @@ describe("errors at creation", () => {
                     log.push("root:" + err.error);
                     throw err;
                 });
-                r.action(() => {
+                r.on(signal(0), () => {
                     throw "act";
                 });
             });

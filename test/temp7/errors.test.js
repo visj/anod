@@ -1361,21 +1361,20 @@ describe("stable and bound effects", () => {
 
 describe("actions", () => {
     /** README "Action": an error in an action goes to its owner's handlers, and the action is disposed. */
-    test("an action that throws: the owner's handler is asked, the action is disposed, its cleanup ran", () => {
+    test("an action that throws: the owner's handler is asked, the action is disposed and runs no more", () => {
         const s = signal(0);
         const log = [];
         let a;
         root((r) => {
             r.recover((err) => log.push("root " + err.error));
-            a = r.action((cx) => {
-                const v = cx.val(s);
-                cx.cleanup(() => log.push("cleanup " + v));
+            a = r.on(s, (v) => {
+                log.push("run " + v);
                 if (v === 1) throw "act";
             });
         });
         s.set(1);
         s.set(2);
-        expect(log).toEqual(["cleanup 0", "root act", "cleanup 1"]);
+        expect(log).toEqual(["run 0", "run 1", "root act"]);
         expect(a.is(DISPOSED)).toBe(true);
     });
 
@@ -1386,22 +1385,20 @@ describe("actions", () => {
         root((r) => {
             r.recover((err) => log.push(err.type + " " + err.error));
             const d = r.compute((cx) => (cx.val(s) === 1 ? cx.refuse("no") : 0));
-            r.action((cx) => {
-                cx.val(d);
-            });
+            r.on(d, () => {});
         });
         s.set(1);
         expect(log).toEqual([PANIC + " no"]);
     });
 
-    /** README "Action": an action fails with c.panic(). */
-    test("an action's c.panic(): the owner's handler gets it, the write does not throw", () => {
+    /** README "Action": an action fails by throwing, a PANIC. */
+    test("an action's throw: the owner's handler gets a PANIC, the write does not throw", () => {
         const s = signal(0);
         const log = [];
         root((r) => {
-            r.recover((err) => log.push(err.error));
-            r.action((cx) => {
-                if (cx.val(s) === 1) cx.panic("pan");
+            r.recover((err) => log.push(err.type === PANIC ? err.error : "?"));
+            r.on(s, (v) => {
+                if (v === 1) throw "pan";
             });
         });
         expect(thrown(() => s.set(1))).toBe(null);
@@ -1412,8 +1409,8 @@ describe("actions", () => {
     test("an action failing with no handler: the write throws once, later writes throw nothing", () => {
         const s = signal(0);
         root((r) => {
-            r.action((cx) => {
-                if (cx.val(s) === 1) throw "act";
+            r.on(s, (v) => {
+                if (v === 1) throw "act";
             });
         });
         const err = thrown(() => s.set(1));

@@ -157,7 +157,7 @@ anod has these primitives:
 | Signal | Resource | A writable value. A resource can also be written by an async function, optimistically or not. |
 | Compute | Task | A derived value. It runs when created, then only when read after a dependency changed. |
 | Effect | Spawn | A side effect. It runs again whenever what it reads changes, and owns the nodes it creates. |
-| Action | | A slim effect with no cleanups or children, for small writes like setting a DOM property. |
+| Action | | The slimmest node: it passes one dependency's value to a function, for small writes like setting a DOM property. |
 
 A **root** owns the nodes created inside it and disposes them together. Every callback gets a **context** `c`, through which it reads (`c.val()`), writes (`c.set()`) and creates owned nodes (`c.compute()`, `c.effect()`, ...).
 
@@ -329,25 +329,33 @@ root((c) => {
 
 #### Action
 
-An action is a slim effect for the common case of a function that runs when its dependencies change and does nothing else, like writing a value to the DOM. It takes the same arguments and options as `c.effect()`, and its context keeps `c.val()`, `c.pending()`, `c.rejected()`, `c.set()`, `c.refresh()` and `c.is()`.
+An action is the slimmest node, for the most common job in a UI: passing one value to the DOM. `c.on(dep, fn, args)` calls `fn(value, args)` with the dependency's value now, and again each time it changes. That's all it does.
 
 ```ts
 import { root, signal } from "anod";
 root((c) => {
 	const name = signal("anod");
 	const el = document.createElement("span");
-	c.action(name, (val) => {
+	c.on(name, (val) => {
 		el.textContent = val;
-	});
-	c.action((c) => {
-		el.title = `Hello ${c.val(name)}`;
 	});
 });
 ```
 
-An action owns nothing, and has no `c.recover()`, `c.finalize()`, async variant or child nodes. That makes it about half the size of an effect: 9 fields instead of 13. It takes `c.cleanup()`, which runs before its next run and when it is disposed, as an effect's does: add a listener, remove it in the cleanup. A cleanup that throws fails the action's next run, and its error goes to the owner. It still tracks dynamic dependencies, as an effect does, and takes `STABLE` and `DEFER`. The root or effect that creates it disposes it and recovers its errors: an error in an action, or in a compute it reads, goes to its owner's `c.recover()` handlers, and the action is disposed, as an effect would be. It can fail its run with `c.panic()`, but has no `c.fatal()`: it is not an owner, so it has no tree to tear down.
+`fn` gets no context, and its reads aren't tracked: the action is bound to its one dependency for good. `args` is passed as `fn`'s second argument, so one shared function can serve many actions without a closure for each:
 
-Use an effect for anything that needs cleanups, children of its own or async work.
+```ts
+function setTitle(val, el) {
+	el.title = val;
+}
+for (const el of rows) {
+	c.on(title, setTitle, el);
+}
+```
+
+An action has no cleanups, children or async variant, and takes no options. That makes it much smaller than an effect: 7 fields instead of 12. The root or effect that creates it disposes it and recovers its errors: an error in its function, or in a compute it is bound to, goes to its owner's `c.recover()` handlers, and the action is disposed, as an effect would be. In each pass of the flush, actions run after the effects. The node has `dispose()`, `is()` and `refresh()`.
+
+Use an effect for anything that reads more than one value, or needs cleanups, children of its own or async work.
 
 #### Batching
 
@@ -554,7 +562,7 @@ A node that can't produce a value, or can't finish its run, fails with a `Defect
 | --- | --- |
 | compute, task | `return c.refuse(x)`, or `c.panic(x)` |
 | root, effect, spawn | `c.panic(x)`, or `c.fatal(x)` |
-| action | `c.panic(x)` |
+| action | any `throw` |
 | the global `c` | nothing: wrap your app in a `root()` for error handling |
 | anywhere | any other `throw` is a `PANIC` |
 
@@ -723,7 +731,7 @@ root((c) => {
 
 #### `c.refresh()`
 
-Runs a compute, task, effect, spawn or action again, as if one of its dependencies had changed. Call it on the node, `node.refresh()`, or as `c.refresh()` from inside its run. It is for a value the node derives from outside the graph, such as storage or a server, which the graph can't see change.
+Runs a compute, task, effect, spawn or action again, as if one of its dependencies had changed. Call it on the node, `node.refresh()`, or as `c.refresh()` from inside its run (an action has no `c`: call it on the node). It is for a value the node derives from outside the graph, such as storage or a server, which the graph can't see change.
 
 * Only the node runs. Its readers run only if its value changes. `notify()` on a signal is different: everything that reads the signal runs.
 * A compute with no readers goes stale and runs on its next read.
@@ -917,7 +925,7 @@ The values are in order of severity, so `err.type >= PANIC` reads "a panic or wo
 
 **`c.refuse(x)`** is available on computes and tasks. It sets the compute into an error state without throwing, and returns the `Defect` for the fn to return. A task keeps its previous value until the activation settles. Given a `Defect`, it keeps it rather than wrapping it again, so a compute can pass a failure it checked on: `return c.refuse(c.rejected(input))`.
 
-**`c.panic(x)`** is available on computes, tasks, roots, effects and actions. It throws, failing the current run. Given a `REFUSE`, it throws a `PANIC` with the same error. Anything else thrown, an engine error such as `"Cycle detected"`, and a rejected promise are panics too. anod uses it as well: when a task is disposed while a node waits on it, the waiter is rejected with a `PANIC` (see [Stale activation safety](#stale-activation-safety)).
+**`c.panic(x)`** is available on computes, tasks, roots and effects. It throws, failing the current run. Given a `REFUSE`, it throws a `PANIC` with the same error. Anything else thrown, an engine error such as `"Cycle detected"`, and a rejected promise are panics too. anod uses it as well: when a task is disposed while a node waits on it, the waiter is rejected with a `PANIC` (see [Stale activation safety](#stale-activation-safety)).
 
 **`c.fatal(x)`** is available on roots, effects and spawns. See [Fatal errors](#fatal-errors).
 

@@ -32,7 +32,7 @@ describeSrc("FLAG_VISIT", () => {
     const seen = [];
     root((cx) => {
       nodes.push(cx.effect(t, (v) => { seen.push(v); }));
-      nodes.push(cx.action(t, (v) => { seen.push(v); }));
+      nodes.push(cx.on(t, (v) => { seen.push(v); }));
       nodes.push(cx.compute((cx) => cx.val(t) * 2));
       /** A waiter only, and one that is a subscriber too. */
       nodes.push(cx.spawn(async (cx) => { seen.push(await cx.suspend(t)); }));

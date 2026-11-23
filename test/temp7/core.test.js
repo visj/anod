@@ -546,7 +546,7 @@ describe("effects writing signals", () => {
         const a = signal("x"), mirror = signal("");
         const seen = [];
         root((r) => {
-            r.action((c) => { c.set(mirror, c.val(a).toUpperCase()); });
+            r.on(a, (v) => { mirror.set(v.toUpperCase()); });
             r.effect(mirror, (m) => seen.push(m));
         });
         a.set("y");
@@ -951,7 +951,7 @@ describe("options and is()", () => {
         const s = signal(1);
         const k = c.compute((c) => c.val(s));
         const e = c.effect((c) => { c.val(s); });
-        const a = c.action((c) => { c.val(s); });
+        const a = c.on(s, () => {});
         for (const n of [k, e, a]) {
             expect([n.is(LOADING), n.is(ERROR), n.is(DISPOSED)]).toEqual([false, false, false]);
         }
@@ -959,14 +959,15 @@ describe("options and is()", () => {
     });
 
     /**
-     * UNSURE: an effect or action created with EAGER reads back as is(EAGER) true, though EAGER does nothing on it
+     * UNSURE: an effect created with EAGER reads back as is(EAGER) true, though EAGER does nothing on it
      * (README EAGER: "only applies to computes and tasks"). An unbound effect's DEFER is masked and reads as false
-     * (makeEffect, src/internal.js:3940); should EAGER on an effect be masked the same way?
+     * (makeEffect, src/internal.js:3940); should EAGER on an effect be masked the same way? An action takes no
+     * options: EAGER in its third place is its args.
      */
     test("EAGER passed to an effect does nothing; does it read back as EAGER?", () => {
         const s = signal(0);
         const e = c.effect((c) => { c.val(s); }, EAGER);
-        const a = c.action((c) => { c.val(s); }, EAGER);
+        const a = c.on(s, () => {}, EAGER);
         expect([e.is(EAGER), a.is(EAGER)]).toEqual([false, false]);
     });
 
@@ -1238,7 +1239,7 @@ describe("README examples and helpers", () => {
     test("refresh() of an action runs it again once", () => {
         const s = signal(1);
         let runs = 0;
-        const a = c.action((c) => { runs++; c.val(s); });
+        const a = c.on(s, () => { runs++; });
         a.refresh();
         expect(runs).toBe(2);
         batch(() => { a.refresh(); s.set(2); a.refresh(); });
@@ -1413,21 +1414,22 @@ describe("more tracking, options and contextual writes", () => {
         expect(seen).toEqual([10, 20]);
     });
 
-    /** README Action: "It still tracks dynamic dependencies, as an effect does, and takes STABLE and DEFER." */
-    test("a STABLE action keeps the deps of its first run", () => {
+    /** README STABLE: an unbound node created STABLE keeps the deps of its first run. (Was about actions, which no
+     *  longer track: c.on() is bound to one dep.) */
+    test("a STABLE effect keeps the deps of its first run", () => {
         const on = signal(false), a = signal(1);
         let runs = 0;
-        c.action((c) => { runs++; if (c.val(on)) c.val(a); }, STABLE);
+        c.effect((c) => { runs++; if (c.val(on)) c.val(a); }, STABLE);
         on.set(true);
         a.set(2);
         expect(runs).toBe(2);
     });
 
-    /** README Action: an action switches deps like an effect. */
-    test("a dynamic action that switches deps stops listening to the old one", () => {
+    /** A dynamic effect switches deps. (Was about actions, which no longer track: c.on() is bound to one dep.) */
+    test("a dynamic effect that switches deps stops listening to the old one", () => {
         const on = signal(true), a = signal(1), b = signal(1);
         let runs = 0;
-        c.action((c) => { runs++; c.val(on) ? c.val(a) : c.val(b); });
+        c.effect((c) => { runs++; c.val(on) ? c.val(a) : c.val(b); });
         on.set(false);
         a.set(2);
         expect(runs).toBe(2);
@@ -1558,6 +1560,9 @@ describe("app-shaped graphs", () => {
  * sources (batched or not), notify() sources and computes, refresh()
  * computes, pull computes from "event handlers", and, inside batches, run
  * updaters that pull computes between the writes.
+ * An action is bound and has no context: an "action" writer that is
+ * unbound, or writes with c.set(), is an effect, and so is an unbound
+ * "action" observer.
  *
  * Checked: every read of a compute, in any run or updater, equals its fn
  * over the current values of its inputs (no glitch, no stale read); a node
@@ -1788,9 +1793,10 @@ function writerFuzz(seed, steps, o = {}) {
                         : rc.compute((c) => body(c), void 0, (w.sp.kind === "stable" ? STABLE : 0) | (w.eager ? EAGER : 0));
                     rc.effect(k, () => {});
                 } else {
-                    const factory = w.kind === "action" ? rc.action : rc.effect;
-                    if (w.sp.kind === "bound") factory.call(rc, A[w.sp.cond], (v, c) => { body(c, v); });
-                    else factory.call(rc, (c) => { body(c); }, w.sp.kind === "stable" ? STABLE : 0);
+                    if (w.sp.kind === "bound") {
+                        if (w.kind === "action" && (w.mode === "plain" || w.mode === "pupd")) rc.on(A[w.sp.cond], (v) => { body(null, v); });
+                        else rc.effect(A[w.sp.cond], (v, c) => { body(c, v); });
+                    } else rc.effect((c) => { body(c); }, w.sp.kind === "stable" ? STABLE : 0);
                 }
             } else {
                 const label = `compute ${i} (${n.sp.kind}${n.eager ? " eager" : ""}${n.defer ? " defer" : ""} ${n.eq})`;
@@ -1840,9 +1846,11 @@ function writerFuzz(seed, steps, o = {}) {
                     h.done(ob.sp.kind !== "dynamic");
                 }
             };
-            const factory = ob.action ? rc.action : rc.effect;
-            if (ob.sp.kind === "bound") factory.call(rc, A[ob.sp.cond], (v, c) => body(c, v));
-            else factory.call(rc, (c) => body(c), ob.sp.kind === "stable" ? STABLE : 0);
+            /** An action is bound: an unbound "action" observer is an effect. */
+            if (ob.sp.kind === "bound") {
+                if (ob.action) rc.on(A[ob.sp.cond], (v) => body(null, v));
+                else rc.effect(A[ob.sp.cond], (v, c) => body(c, v));
+            } else rc.effect((c) => body(c), ob.sp.kind === "stable" ? STABLE : 0);
         });
     });
     if (failure) throw failure;

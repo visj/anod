@@ -286,7 +286,7 @@ describe("REFUSE reaching effects and spawns", () => {
         expect(seen[0].type).toBe(REFUSE);
     });
 
-    test("an action reading a refused compute: the owner's handler sees a PANIC, the action is disposed", () => {
+    test("an effect reading a refused compute: the owner's handler sees a PANIC, the effect is disposed", () => {
         const s = signal(0);
         const seen = [];
         let act;
@@ -295,7 +295,7 @@ describe("REFUSE reaching effects and spawns", () => {
                 seen.push(err.type + ":" + err.error);
             });
             const comp = r.compute((cx) => (cx.val(s) === 1 ? cx.refuse("r") : 0));
-            act = r.action((cx) => {
+            act = r.effect((cx) => {
                 cx.val(comp);
             });
         });
@@ -549,10 +549,9 @@ describe("actions' errors", () => {
     test("an action on the global c that throws: the writer gets it, the action is disposed, the engine works", () => {
         const s = signal(0);
         const log = [];
-        const a = c.action((cx) => {
-            const v = cx.val(s);
+        const a = c.on(s, (v) => {
             log.push(v);
-            if (v === 1) cx.panic("act");
+            if (v === 1) throw "act";
         });
         const err = thrown(() => s.set(1));
         expect(err.type).toBe(PANIC);
@@ -574,8 +573,8 @@ describe("actions' errors", () => {
                 });
                 cx.val(s);
                 log.push("run");
-                act = cx.action((ax) => {
-                    if (ax.val(s) === 1) throw "act";
+                act = cx.on(s, (v) => {
+                    if (v === 1) throw "act";
                 });
             });
         });
@@ -592,7 +591,7 @@ describe("actions' errors", () => {
         const err = thrown(() => {
             root((r) => {
                 r1 = r;
-                r.action(() => {
+                r.on(signal(0), () => {
                     throw "first";
                 });
             });
@@ -949,7 +948,7 @@ describe("more routing", () => {
                 seen.push(err.type + ":" + err.error);
             });
             const comp = r.compute((cx) => (cx.val(s) === 1 ? cx.refuse("r") : cx.val(s)));
-            act = r.action(comp, () => { });
+            act = r.on(comp, () => { });
         });
         s.set(1);
         expect(seen).toEqual([PANIC + ":r"]);

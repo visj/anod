@@ -56,7 +56,5 @@ export type {
 	TaskReader,
 	SpawnContext,
 	SpawnReader,
-	ActionContext,
-	ActionReader,
 	Factory
 } from "./internal.js";

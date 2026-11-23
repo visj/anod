@@ -369,7 +369,13 @@
       "$hook": "ge",
       "$keepHooks": "qe",
       "$callHooks": "ze",
-      "$runDelivery": "Be"
+      "$runDelivery": "Be",
+      "$FLAG_RECOVER": "De",
+      "$ACTIONS": "Fe",
+      "$ACTION_COUNT": "Ge",
+      "$takeHooks": "He",
+      "$countRecover": "Ie",
+      "$flushActions": "Je"
     }
   },
   "props": {
@@ -429,7 +435,8 @@
       "$_save": "dt",
       "$_failed": "vt",
       "$_type": "Et",
-      "$_stream": "bt"
+      "$_stream": "bt",
+      "$_hooks": "i"
     }
   }
 }

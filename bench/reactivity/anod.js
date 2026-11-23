@@ -27,7 +27,7 @@ function setupDeep() {
         });
     }
     const tail = current;
-    c.action(tail, val => {
+    c.on(tail, val => {
         counter++;
         sink += val;
     });
@@ -48,7 +48,7 @@ function setupBroad() {
             counter++;
             return val + 1;
         });
-        c.action(current2, val => {
+        c.on(current2, val => {
             counter++;
             sink += val;
         });
@@ -73,7 +73,7 @@ function setupDiamond() {
         counter++;
         return branches.reduce((a, b) => a + cx.val(b), 0);
     });
-    c.action(sum, val => {
+    c.on(sum, val => {
         counter++;
         sink += val;
     });
@@ -101,7 +101,7 @@ function setupTriangle() {
         counter++;
         return list.reduce((a, b) => a + cx.val(b), 0);
     });
-    c.action(sum, val => {
+    c.on(sum, val => {
         counter++;
         sink += val;
     });
@@ -127,7 +127,7 @@ function setupMux() {
             return val + 1;
         }));
     for (const x of split) {
-        c.action(x, val => {
+        c.on(x, val => {
             counter++;
             sink += val;
         });
@@ -157,7 +157,7 @@ function setupUnstable() {
         }
         return result;
     });
-    c.action(current, val => {
+    c.on(current, val => {
         counter++;
         sink += val;
     });
@@ -189,7 +189,7 @@ function setupAvoidable() {
         counter++;
         return val + 3;
     });
-    c.action(computed5, val => {
+    c.on(computed5, val => {
         counter++;
         sink += val;
     });
@@ -210,7 +210,7 @@ function setupRepeatedObservers() {
         }
         return result;
     });
-    c.action(current, val => {
+    c.on(current, val => {
         counter++;
         sink += val;
     });
@@ -250,14 +250,14 @@ function setupCellx(layers) {
                 return val;
             }),
         };
-        c.action(s.prop1, val => { counter++; sink += val; });
-        c.action(s.prop2, val => { counter++; sink += val; });
-        c.action(s.prop3, val => { counter++; sink += val; });
-        c.action(s.prop4, val => { counter++; sink += val; });
-        c.action(s.prop1, val => { counter++; sink += val; });
-        c.action(s.prop2, val => { counter++; sink += val; });
-        c.action(s.prop3, val => { counter++; sink += val; });
-        c.action(s.prop4, val => { counter++; sink += val; });
+        c.on(s.prop1, val => { counter++; sink += val; });
+        c.on(s.prop2, val => { counter++; sink += val; });
+        c.on(s.prop3, val => { counter++; sink += val; });
+        c.on(s.prop4, val => { counter++; sink += val; });
+        c.on(s.prop1, val => { counter++; sink += val; });
+        c.on(s.prop2, val => { counter++; sink += val; });
+        c.on(s.prop3, val => { counter++; sink += val; });
+        c.on(s.prop4, val => { counter++; sink += val; });
         layer = s;
     }
     const end = layer;
@@ -303,15 +303,15 @@ function setupMolWire() {
         counter++;
         return cx.val(C) + (cx.val(C) || cx.val(E) % 2) + cx.val(D)[4].x + cx.val(F);
     });
-    c.action(G, val => {
+    c.on(G, val => {
         counter++;
         sink += hard(val, 'H');
     });
-    c.action(G, val => {
+    c.on(G, val => {
         counter++;
         sink += val;
     });
-    c.action(F, val => {
+    c.on(F, val => {
         counter++;
         sink += hard(val, 'J');
     });
@@ -349,7 +349,7 @@ function benchCreateComputations(count) {
                 counter++;
                 return val;
             });
-            c.action(comp, val => {
+            c.on(comp, val => {
                 counter++;
                 sink += val;
             });
@@ -414,13 +414,13 @@ function setupFanEffects() {
         return val * 2;
     });
     for (let i = 0; i < 48; i++) {
-        c.action(head, val => {
+        c.on(head, val => {
             counter++;
             sink += val;
         });
     }
     for (let i = 0; i < 48; i++) {
-        c.action(doubled, val => {
+        c.on(doubled, val => {
             counter++;
             sink += val;
         });
@@ -449,11 +449,11 @@ function setupFanSources() {
         }
         return sum;
     });
-    c.action(total, val => {
+    c.on(total, val => {
         counter++;
         sink += val;
     });
-    c.action(cx => {
+    c.effect(cx => {
         counter++;
         let sum = 0;
         for (let i = 0; i < 128; i += 16) {
@@ -494,7 +494,7 @@ function setupLifecycle() {
                     counter++;
                     return val + i;
                 });
-                r.action(node, val => {
+                r.on(node, val => {
                     counter++;
                     sink += val;
                 });
@@ -515,7 +515,7 @@ function setupObjectReplace() {
         counter++;
         return val.count * 2;
     });
-    c.action(derived, val => {
+    c.on(derived, val => {
         counter++;
         sink += val;
     });
@@ -535,7 +535,7 @@ function setupObjectVersioned() {
         cx.val(version);
         return cx.val(payload).count * 2;
     });
-    c.action(derived, val => {
+    c.on(derived, val => {
         counter++;
         sink += val;
     });
@@ -554,7 +554,7 @@ function setupPushRect() {
     const leaves = layers[layers.length - 1];
     for (let r = 0; r < leaves.length; r++) {
         const leaf = leaves[r];
-        c.action(leaf, val => {
+        c.on(leaf, val => {
             counter++;
             sink += val;
         });

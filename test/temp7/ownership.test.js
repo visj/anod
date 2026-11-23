@@ -132,8 +132,8 @@ describe("lists of item effects", () => {
     });
 
     /** README, Effect: an effect re-runs when what it reads changes, and owns
-     *  what it creates. Items that each own a compute and an action. */
-    test("item effects owning a compute and an action: one write updates each item once, re-render disposes all", () => {
+     *  what it creates. Items that each own a compute and an effect. */
+    test("item effects owning a compute and an effect: one write updates each item once, re-render disposes all", () => {
         const items = signal([1, 2]);
         const factor = signal(10);
         const out = {};
@@ -143,7 +143,7 @@ describe("lists of item effects", () => {
                 for (const it of c.val(items)) {
                     c.effect((c) => {
                         const scaled = c.compute((c) => it * c.val(factor));
-                        c.action((c) => {
+                        c.effect((c) => {
                             out[it] = c.val(scaled);
                             c.cleanup(() => log.push("action" + it));
                         });
@@ -407,14 +407,14 @@ describe("an item effect that disposes itself", () => {
         expect(log).toEqual(["clean2"]);
     });
 
-    /** README, Action: an action takes c.cleanup(); disposed from its own
+    /** README, Effect: an effect takes c.cleanup(); disposed from its own
      *  run, it finishes the run and is torn down once. */
-    test("an action row that disposes itself on a click removes its listener once", () => {
+    test("an effect row that disposes itself on a click removes its listener once", () => {
         const src = source();
         const clicks = signal(0);
         let a;
         root((c) => {
-            a = c.action((c) => {
+            a = c.effect((c) => {
                 if (c.val(clicks) > 0) {
                     c.dispose();
                     return;
@@ -1104,7 +1104,7 @@ describeSrc("engine health after ordinary scenarios", () => {
                         c.val(sel);
                         c.cleanup(() => {});
                     });
-                    c.action((c) => c.val(sel));
+                    c.on(sel, () => {});
                     c.compute((c) => c.val(sel) + it);
                 }
             });
@@ -1171,10 +1171,7 @@ describeSrc("engine health after ordinary scenarios", () => {
                 }
                 for (const k of next) {
                     if (!rows.has(k)) {
-                        rows.set(k, r.action((c) => {
-                            c.val(sel);
-                            c.cleanup(() => {});
-                        }));
+                        rows.set(k, r.on(sel, () => {}));
                     }
                 }
             });
@@ -1242,7 +1239,7 @@ describeSrc("engine health after ordinary scenarios", () => {
             c.compute((c) => c.val(t));
             c.effect((c) => {
                 c.val(t);
-                c.action((c) => c.val(t));
+                c.on(t, () => {});
                 c.effect((c) => {
                     c.val(t);
                     if (c.val(s) === 1) {
@@ -1315,7 +1312,7 @@ describe("collection after ordinary mount and unmount", () => {
                     c.cleanup(() => src.remove(fn));
                     refs.push(new WeakRef(c.compute((c) => c.val(s))));
                 })));
-                refs.push(new WeakRef(c.action((c) => c.val(s))));
+                refs.push(new WeakRef(c.on(s, () => {})));
             });
             refs.push(new WeakRef(app));
             app.dispose();
@@ -1510,17 +1507,17 @@ describe("component-like scenarios", () => {
         expect(btn.count()).toBe(1);
     });
 
-    /** README, Action: an action takes c.cleanup(), which runs before its
-     *  next run and when it is disposed. Listener bindings as actions under
+    /** README, Effect: an effect takes c.cleanup(), which runs before its
+     *  next run and when it is disposed. Listener bindings as effects under
      *  a component that re-renders. */
-    test("action bindings with listeners under a re-rendering component: one listener per live binding", () => {
+    test("effect bindings with listeners under a re-rendering component: one listener per live binding", () => {
         const items = signal([1, 2, 3]);
         const hover = signal(0);
         const src = source();
         root((c) => {
             c.effect((c) => {
                 for (const it of c.val(items)) {
-                    c.action((c) => {
+                    c.effect((c) => {
                         c.val(hover);
                         const fn = () => {};
                         src.add(fn);
@@ -1944,6 +1941,7 @@ describe("is(DISPOSED) at each stage", () => {
     /** README, is(): every node kind reads DISPOSED once disposed with dispose(true). */
     test("dispose(true) of each kind outside any shield: each reads DISPOSED and its cleanup ran once", () => {
         const log = [];
+        const s = signal(0);
         let nodes;
         root((c) => {
             nodes = [
@@ -1951,13 +1949,14 @@ describe("is(DISPOSED) at each stage", () => {
                 c.task(async (c) => c.cleanup(() => log.push("task"))),
                 c.effect((c) => c.cleanup(() => log.push("effect"))),
                 c.spawn(async (c) => c.cleanup(() => log.push("spawn"))),
-                c.action((c) => c.cleanup(() => log.push("action")))
+                /** An action has no cleanups. */
+                c.on(s, () => {})
             ];
         });
         nodes.forEach((n) => n.dispose(true));
         nodes.forEach((n) => n.dispose(true));
         expect(nodes.map((n) => n.is(DISPOSED))).toEqual([true, true, true, true, true]);
-        expect(log).toEqual(["compute", "task", "effect", "spawn", "action"]);
+        expect(log).toEqual(["compute", "task", "effect", "spawn"]);
     });
 });
 
@@ -2073,17 +2072,16 @@ describe("a failing run's own teardown", () => {
         expect(err !== null && errorsOf(err)).toEqual(["cleanup"]);
     });
 
-    /** README, Action: "A cleanup that throws fails the action's next run,
-     *  and its error goes to the owner." An action whose run throws after
-     *  registering a cleanup that throws too: the run's error goes to the
-     *  owner, the cleanup's to the caller after it. */
-    test("an action that throws after registering a failing cleanup: the owner's handler gets the run's error, the caller the cleanup's", () => {
+    /** An effect whose run throws after registering a cleanup that throws
+     *  too: the run's error goes to the owner, the cleanup's to the caller
+     *  after it. (Was about actions, which no longer take cleanups.) */
+    test("an effect that throws after registering a failing cleanup: the owner's handler gets the run's error, the caller the cleanup's", () => {
         const s = signal(0);
         const handled = [];
         let a;
         root((c) => {
             c.recover((e) => handled.push(e.error));
-            a = c.action((c) => {
+            a = c.effect((c) => {
                 if (c.val(s) === 1) {
                     c.cleanup(() => {
                         throw "cleanup";
@@ -2315,8 +2313,8 @@ describe("refresh() inside a subtree whose unmount waits", () => {
 describe("more list shapes", () => {
     /** README, Compute: the bound signature for a single dependency; README,
      *  Effect: a re-run disposes the previous run's children. A bound list
-     *  effect with bound action rows. */
-    test("a bound list effect with bound action rows: rows follow the list, each row's cleanup once, nothing runs after unmount", () => {
+     *  effect with bound effect rows. */
+    test("a bound list effect with bound effect rows: rows follow the list, each row's cleanup once, nothing runs after unmount", () => {
         const items = signal(["a", "b"]);
         const color = signal("red");
         const out = [];
@@ -2324,7 +2322,7 @@ describe("more list shapes", () => {
         const app = root((c) => {
             c.effect(items, (list, c) => {
                 list.forEach((it, i) => {
-                    c.action(color, (col, c) => {
+                    c.effect(color, (col, c) => {
                         out[i] = it + ":" + col;
                         c.cleanup(() => log.push("clean " + it + ":" + col));
                     });

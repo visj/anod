@@ -924,8 +924,8 @@ describe("readers of a resource", () => {
         const r = resource(0);
         const seen = [];
         root((c) => {
-            c.action((c) => {
-                seen.push([c.val(r), c.pending(r)]);
+            c.on(r, (v) => {
+                seen.push([v, r.is(LOADING)]);
             });
         });
         r.set(1, () => d.promise);
@@ -952,11 +952,11 @@ describe("readers of a resource", () => {
         expect(runs).toBe(2);
     });
 
-    test("c.pending() with no argument in an action sees a resource it read loading", () => {
+    test("c.pending() with no argument in an effect sees a resource it read loading", () => {
         const r = resource(0, () => new Promise(() => {}), DEFER);
         const seen = [];
         root((c) => {
-            c.action((c) => {
+            c.effect((c) => {
                 c.val(r);
                 seen.push(c.pending());
             });

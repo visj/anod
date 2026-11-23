@@ -273,13 +273,13 @@ describe("shield, round 2", () => {
     sanity();
   });
 
-  test("an action in a subtree waiting to be disposed does not run on change", async () => {
+  test("an effect and an action (c.on) in a subtree waiting to be disposed do not run on change", async () => {
     const s = signal(0);
     const d = deferred();
     const log = [];
     const r = root((c) => {
-      c.action((c) => log.push("A" + c.val(s)));
-      c.action(s, (v) => log.push("B" + v));
+      c.effect((c) => log.push("A" + c.val(s)));
+      c.on(s, (v) => log.push("B" + v));
       c.spawn(async (c) => {
         c.shield();
         await c.suspend(d.promise);
@@ -303,7 +303,7 @@ describe("shield, round 2", () => {
       c.spawn(async (c) => {
         c.shield();
         await c.suspend(d1.promise);
-        c.action((c) => log.push("A" + c.val(s)));
+        c.on(s, (v) => log.push("A" + v));
         await c.suspend(d2.promise);
       });
     });
@@ -617,11 +617,11 @@ describe("graph core, round 2", () => {
     e.dispose();
   });
 
-  test("an action's c.set() of its own dep does not re-run it; another reader sees it", () => {
+  test("an effect's c.set() of its own dep does not re-run it; another reader sees it", () => {
     const s = signal(0);
     const log = [];
     const r = root((c) => {
-      c.action((c) => {
+      c.effect((c) => {
         const v = c.val(s);
         log.push("a" + v);
         if (v === 1) {
@@ -705,7 +705,7 @@ describe("graph core, round 2", () => {
     const ab = c.compute((c) => c.val(a) + c.val(b));
     const ab2 = c.compute(ab, (v) => v * 10);
     const e1 = c.effect((c) => log.push(["u", c.val(s), c.val(ab2), c.val(a)]));
-    const e2 = c.action(ab2, (v) => log.push(["b", v]));
+    const e2 = c.on(ab2, (v) => log.push(["b", v]));
     log.length = 0;
     s.set(2);
     expect(log.length).toBe(2);
@@ -744,10 +744,10 @@ describe("graph core, round 2", () => {
     e.dispose();
   });
 
-  test("a bound DEFER action runs on its dep's first change only", () => {
+  test("a bound DEFER effect runs on its dep's first change only", () => {
     const s = signal(0);
     const log = [];
-    const a = c.action(s, (v) => log.push(v), DEFER);
+    const a = c.effect(s, (v) => log.push(v), DEFER);
     expect(log).toEqual([]);
     s.set(1);
     expect(log).toEqual([1]);
@@ -934,7 +934,7 @@ describe("more targeted, round 2", () => {
     r.dispose();
     expect(() => saved.effect(() => {})).toThrow();
     expect(() => saved.compute(() => 1)).toThrow();
-    expect(() => saved.action(() => {})).toThrow();
+    expect(() => saved.on(signal(0), () => {})).toThrow();
     expect(() => saved.spawn(async () => {})).toThrow();
     expect(() => saved.task(async () => 1)).toThrow();
     sanity();
@@ -1050,6 +1050,7 @@ describe("more targeted, round 2", () => {
 
 /**
  * Exact re-run predicate for effects and actions over a dynamic graph:
+ * an action (c.on) is bound, so it runs when its one dep changed;
  * an effect runs in an op if and only if it was refreshed, a signal it
  * read was written with a different value (or notified, or is mutable and
  * written), or a compute it read now has a different value or was
@@ -1166,7 +1167,11 @@ describe("randomized: effects run exactly when what they read changed", () => {
               info.refreshed = false;
             });
           } else if (kind === "act") {
-            info.inst = c.action((c) => body(c));
+            info.inst = c.on(node(sel), (v) => {
+              info.runs++;
+              info.reads = [{ s: sel, v }];
+              info.refreshed = false;
+            });
           } else {
             info.inst = c.effect((c) => body(c), kind === "stable" ? STABLE : 0);
           }

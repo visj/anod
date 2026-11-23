@@ -207,12 +207,12 @@ async function scenario(seed) {
                     return k;
                 }, opt()), "sp"));
             } else if (kind === 6) {
-                reg(cx.action((c) => {
+                reg(cx.effect((c) => {
                     c.val(a);
                     c.val(b);
                 }, opt()), "a");
             } else if (kind === 7) {
-                reg(cx.action(a, () => {}), "ab");
+                reg(cx.on(a, () => {}), "ab");
             } else {
                 computes.push(reg(cx.task(a, async (v, c) => {
                     await c.suspend(wait());

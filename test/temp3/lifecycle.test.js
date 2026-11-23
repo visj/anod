@@ -570,8 +570,8 @@ describeSrc("disposed in the middle of its own run", () => {
     expect(a._sub1 === null && (a._subs === null || a._subs.length === 0)).toBe(true);
   });
 
-  /** FAILS. Same, for an action (ActionProto._update reconciles too). Pre-existing on a9865f8. */
-  test("an action disposed by dispose(true) mid re-run does not stay subscribed", () => {
+  /** Same, for an effect that reads after the dispose(true). (Was an action, which no longer tracks.) */
+  test("an effect disposed by dispose(true) mid re-run, reading after it, does not stay subscribed", () => {
     const s = signal(0);
     const a = signal(0);
     let r;
@@ -580,7 +580,7 @@ describeSrc("disposed in the middle of its own run", () => {
         c.shield();
         await c.suspend(new Promise(() => {}));
       });
-      c.action((c) => {
+      c.effect((c) => {
         if (c.val(s) === 1) {
           r.dispose(true);
           c.val(a);
@@ -852,7 +852,7 @@ describe("shields under shields", () => {
     const r = root((c) => {
       E = c.effect(() => log.push("E"));
       K = c.compute(() => log.push("K"), void 0, EAGER);
-      c.action(() => log.push("act"));
+      c.on(signal(0), () => log.push("act"));
       shielded(c, d.promise, null, "s");
     });
     r.dispose();
@@ -1178,15 +1178,15 @@ describe("EAGER computes and lifecycle", () => {
 describe("options and is()", () => {
   test("DEFER on an unbound effect is masked; on a bound effect it reads back", () => {
     const s = signal(0);
-    let e1, e2, a1, a2;
+    let e1, e2, a1;
     const r = root((c) => {
       e1 = c.effect(() => {}, DEFER);
       e2 = c.effect(s, () => {}, DEFER);
-      a1 = c.action(() => {}, DEFER);
-      a2 = c.action(s, () => {}, DEFER);
+      a1 = c.on(s, () => {});
     });
-    /** DEFER only applies at creation: is() never reads it back. */
-    expect([e1, e2, a1, a2].map((n) => n.is(DEFER))).toEqual([false, false, false, false]);
+    /** DEFER only applies at creation: is() never reads it back. An
+     *  action (c.on) takes no options. */
+    expect([e1, e2, a1].map((n) => n.is(DEFER))).toEqual([false, false, false]);
     r.dispose();
   });
 
@@ -1223,7 +1223,6 @@ describe("options and is()", () => {
         c.shield();
         await c.suspend(d.promise);
         c.effect(s, (v) => log.push("e" + v), DEFER);
-        c.action(s, (v) => log.push("a" + v), DEFER);
         s.set(1);
         await c.suspend(tick());
         log.push("end");
@@ -1266,7 +1265,7 @@ describe("actions", () => {
    * same pass still runs once more after dispose() returned, though
    * is(DISPOSED) is still false then. The same holds for effects.
    */
-  test("an action disposed by an earlier effect in the same pass still runs once in that pass", () => {
+  test("an action (c.on) disposed by an earlier effect in the same pass still runs once in that pass", () => {
     const s = signal(0);
     const log = [];
     let act;
@@ -1274,7 +1273,7 @@ describe("actions", () => {
       c.effect((c) => {
         if (c.val(s) === 1) act.dispose();
       });
-      act = c.action((c) => log.push("a" + c.val(s)));
+      act = c.on(s, (v) => log.push("a" + v));
     });
     s.set(1);
     expect(log).toEqual(["a0", "a1"]);
@@ -1284,7 +1283,7 @@ describe("actions", () => {
     r.dispose();
   });
 
-  test("an action under an owner whose re-run waits on a shield keeps reacting; the owner's re-run replaces it", async () => {
+  test("an action (c.on) under an owner whose re-run waits on a shield keeps reacting; the owner's re-run replaces it", async () => {
     const s = signal(0);
     const t = signal(0);
     const d = deferred();
@@ -1293,7 +1292,7 @@ describe("actions", () => {
       c.effect((c) => {
         const vt = c.val(t);
         log.push("E" + vt);
-        c.action((c) => log.push("a" + vt + ":" + c.val(s)));
+        c.on(s, (v) => log.push("a" + vt + ":" + v));
         if (vt === 0) shielded(c, d.promise, null, "s");
       });
     });
@@ -1308,11 +1307,11 @@ describe("actions", () => {
     r.dispose();
   });
 
-  test("an action's c.refresh() inside its own run queues exactly one more run", () => {
+  test("an effect's c.refresh() inside its own run queues exactly one more run", () => {
     const log = [];
     let n = 0;
     const r = root((c) => {
-      c.action((c) => {
+      c.effect((c) => {
         n++;
         log.push(n);
         if (n === 1) c.refresh();
@@ -1322,12 +1321,12 @@ describe("actions", () => {
     r.dispose();
   });
 
-  test("an action that throws on its first run inside a running owner goes to the owner's handler; the owner continues", () => {
+  test("an action (c.on) that throws on its first run inside a running owner goes to the owner's handler; the owner continues", () => {
     const log = [];
     const r = root((c) => {
       c.effect((c) => {
         c.recover((e) => log.push("rec:" + e.error));
-        const a = c.action(() => {
+        const a = c.on(signal(0), () => {
           throw "bad";
         });
         log.push("after:" + a.is(DISPOSED));
@@ -1337,7 +1336,7 @@ describe("actions", () => {
     r.dispose();
   });
 
-  test("an action's c.set() of a signal its owner reads re-runs the owner, which replaces the action", () => {
+  test("an action's (c.on) write of a signal its owner reads re-runs the owner, which replaces the action", () => {
     const s = signal(0);
     const t = signal(0);
     const log = [];
@@ -1345,10 +1344,9 @@ describe("actions", () => {
       c.effect((c) => {
         const vt = c.val(t);
         log.push("E" + vt);
-        c.action((c) => {
-          const v = c.val(s);
+        c.on(s, (v) => {
           log.push("a" + vt + ":" + v);
-          if (v === 1) c.set(t, 1);
+          if (v === 1) t.set(1);
         });
       });
     });

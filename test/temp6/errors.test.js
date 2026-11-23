@@ -1189,15 +1189,16 @@ describe("a shielded node's failure whose replay flushes", () => {
     });
 });
 
-describe("actions", () => {
-    /** README Action: "A cleanup that throws fails the action's next run, and its error goes to the owner"; the second cleanup's error goes to the caller. */
-    test("an action whose two cleanups throw on its re-run: the owner's handler gets the first, the writer the second, the action is disposed", () => {
+/** These were action tests: the action that had cleanups and a context is an effect now. */
+describe("effects without children: cleanups and c.panic()", () => {
+    /** A cleanup that throws fails the effect's next run, and its error goes to the owner; the second cleanup's error goes to the caller. */
+    test("an effect whose two cleanups throw on its re-run: the owner's handler gets the first, the writer the second, the effect is disposed", () => {
         const s = signal(0);
         const seen = [];
         let act;
         root((r) => {
             r.recover((e) => seen.push(e.error));
-            act = r.action((cx) => {
+            act = r.effect((cx) => {
                 cx.val(s);
                 cx.cleanup(() => {
                     throw "a";
@@ -1213,13 +1214,13 @@ describe("actions", () => {
         expect(act.is(DISPOSED)).toBe(true);
     });
 
-    /** An action that fails, taken by its owner, whose cleanup throws on its teardown: the caller gets the cleanup's error, no handler asked about it. */
-    test("an action that fails with a cleanup that throws: the owner's handler gets the run error only, the writer the cleanup's", () => {
+    /** An effect that fails, taken by its owner, whose cleanup throws on its teardown: the caller gets the cleanup's error, no handler asked about it. */
+    test("an effect that fails with a cleanup that throws: the owner's handler gets the run error only, the writer the cleanup's", () => {
         const s = signal(0);
         const seen = [];
         root((r) => {
             r.recover((e) => seen.push(e.error));
-            r.action((cx) => {
+            r.effect((cx) => {
                 if (cx.val(s) === 1) {
                     cx.cleanup(() => {
                         throw "cleanup";
@@ -1234,10 +1235,10 @@ describe("actions", () => {
         expect(err.inner).toBe(null);
     });
 
-    /** dispose() of a root with an action whose cleanup throws: dispose() throws it. */
-    test("dispose() of a root whose action's cleanup throws: dispose() throws a PANIC holding it", () => {
+    /** dispose() of a root with an effect whose cleanup throws: dispose() throws it. */
+    test("dispose() of a root whose effect's cleanup throws: dispose() throws a PANIC holding it", () => {
         const r = root((r) => {
-            r.action((cx) => {
+            r.effect((cx) => {
                 cx.cleanup(() => {
                     throw "ac";
                 });
@@ -1248,12 +1249,12 @@ describe("actions", () => {
         expect(err.error).toBe("ac");
     });
 
-    /** An action's c.panic() of a REFUSE: a PANIC with the same error (README Action / c.panic()). */
-    test("an action's c.panic() of a refused compute's Defect, unhandled: the writer gets a PANIC with the same error", () => {
+    /** An effect's c.panic() of a REFUSE: a PANIC with the same error (README c.panic()). */
+    test("an effect's c.panic() of a refused compute's Defect, unhandled: the writer gets a PANIC with the same error", () => {
         const s = signal(0);
         const comp = c.compute((cx) => (cx.val(s) === 1 ? cx.refuse("r") : 0));
         root((r) => {
-            r.action((cx) => {
+            r.effect((cx) => {
                 const err = cx.rejected(comp);
                 if (err !== null) cx.panic(err);
             });

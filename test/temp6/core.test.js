@@ -156,7 +156,10 @@ function buildGraph(seed, opts) {
         if (kind !== "bound" && rnd() < 0.4) {
             sp.untracked.push(ri(total));
         }
-        effects.push({ kind, action: rnd() < 0.35, defer: kind === "bound" && rnd() < 0.3, sp });
+        const action = rnd() < 0.35;
+        const defer = kind === "bound" && rnd() < 0.3;
+        /** An action (c.on) is bound and takes no options. */
+        effects.push({ kind, action: action && kind === "bound" && !defer, defer, sp });
     }
     return { rnd, ri, NS, NC, NE, nodes, effects };
 }
@@ -411,7 +414,7 @@ function fuzzOne(seed, steps, opts = {}) {
             const k = N + e;
             const label = `effect ${e} (${ef.kind}${ef.action ? " action" : ""}${ef.defer ? " defer" : ""})`;
             const fn = body(k, ef, label, "none");
-            const factory = ef.action ? rc.action : rc.effect;
+            const factory = ef.action ? rc.on : rc.effect;
             if (ef.kind === "bound") {
                 H[e] = factory.call(rc, A[ef.sp.cond], (v, c) => {
                     try {
@@ -1144,12 +1147,12 @@ describe("effects and actions", () => {
         expect(seen).toEqual([1, 2, 20]);
     });
 
-    /** README Action: an action takes c.cleanup(), run before its next run and on disposal. */
-    test("an action's cleanups run in reverse before its next run and when its owner is disposed", () => {
+    /** README Effect: c.cleanup() runs before the next run and on disposal. */
+    test("an effect's cleanups run in reverse before its next run and when its owner is disposed", () => {
         const s = signal(1);
         const log = [];
         const r = root((c) => {
-            c.action((c) => {
+            c.effect((c) => {
                 const v = c.val(s);
                 c.cleanup(() => log.push("x" + v));
                 c.cleanup(() => log.push("y" + v));
@@ -1161,38 +1164,36 @@ describe("effects and actions", () => {
         expect(log).toEqual(["y1", "x1", "y2", "x2"]);
     });
 
-    /** README Action: an action takes the same arguments as c.effect(); args are passed through. */
+    /** README Action: c.on(dep, fn, args) calls fn(value, args). */
     test("effects and actions get their args, bound ones the dep's value first", () => {
         const s = signal(1);
         const got = [];
         c.effect((c, args) => { got.push(["ue", args]); }, 0, "A3");
-        c.action((c, args) => { got.push(["ua", args]); }, 0, "A5");
-        c.action(s, (v, c, args) => { got.push(["ba", v, args]); }, 0, "A6");
-        expect(got).toEqual([["ue", "A3"], ["ua", "A5"], ["ba", 1, "A6"]]);
+        c.effect(s, (v, c, args) => { got.push(["be", v, args]); }, 0, "A5");
+        c.on(s, (v, args) => { got.push(["ba", v, args]); }, "A6");
+        expect(got).toEqual([["ue", "A3"], ["be", 1, "A5"], ["ba", 1, "A6"]]);
     });
 
     /** README c.refresh(): called during the run, it runs again once the run is done. */
-    test("an action that refreshes itself during its run runs once more each time", () => {
+    test("an effect that refreshes itself during its run runs once more each time", () => {
         let n = 0;
-        c.action((c) => { n++; if (n < 3) c.refresh(); });
+        c.effect((c) => { n++; if (n < 3) c.refresh(); });
         expect(n).toBe(3);
     });
 
-    /** types StableOption: DEFER on an unbound action is masked: it runs at once and does not read as DEFER. */
-    test("DEFER on an unbound action or effect is masked and reads back as not DEFER", () => {
+    /** types StableOption: DEFER on an unbound effect is masked: it runs at once and does not read as DEFER. */
+    test("DEFER on an unbound effect is masked and reads back as not DEFER", () => {
         let runs = 0;
-        const a = c.action(() => { runs++; }, DEFER);
         const e = c.effect(() => { runs++; }, DEFER);
-        expect(runs).toBe(2);
-        expect(a.is(DEFER)).toBe(false);
+        expect(runs).toBe(1);
         expect(e.is(DEFER)).toBe(false);
     });
 
     /** README is(): DEFER only applies at creation, so is() doesn't read it back. */
-    test("a bound DEFER action doesn't read back as DEFER, before or after it has run", () => {
+    test("a bound DEFER effect doesn't read back as DEFER, before or after it has run", () => {
         const s = signal(1);
         let runs = 0;
-        const a = c.action(s, () => { runs++; }, DEFER);
+        const a = c.effect(s, () => { runs++; }, DEFER);
         expect(a.is(DEFER)).toBe(false);
         expect(runs).toBe(0);
         s.set(2);
@@ -1239,7 +1240,7 @@ describe("effects and actions", () => {
         let runs = 0;
         const r = root((c) => {
             c.effect((c) => { c.val(s); runs++; });
-            c.action((c) => { c.val(s); runs++; });
+            c.on(s, () => { runs++; });
         });
         r.dispose();
         s.set(2);
@@ -1588,7 +1589,7 @@ describe("STABLE, TRACKING and is()", () => {
         c.compute((c) => { got.push(c.is(TRACKING)); return c.val(s); });
         c.compute((c) => { got.push(c.is(TRACKING)); return c.val(s); }, void 0, STABLE);
         c.compute(s, (v, c) => { got.push(c.is(TRACKING)); return v; });
-        c.action(s, (v, c) => { got.push(c.is(TRACKING)); });
+        c.effect(s, (v, c) => { got.push(c.is(TRACKING)); });
         expect(got).toEqual([true, false, false, false]);
     });
 

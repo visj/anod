@@ -1,9 +1,8 @@
 /**
- * Reference benchmark using only c.compute() and c.action() — the "dumb" API
+ * Reference benchmark using only c.compute() and c.effect() — the "dumb" API
  * that matches what other frameworks expose. No derive/watch/bound
  * optimizations. This measures anod's baseline performance when used the
- * same way as alien-signals, preact-signals, etc. Side effects are
- * actions: none of them owns nodes or registers cleanups.
+ * same way as alien-signals, preact-signals, etc.
  */
 import { EXPECTED } from './expected.js';
 import { signal, c, batch, root } from '../../dist/index.js';
@@ -34,7 +33,7 @@ function setupDeep() {
         });
     }
     const tail = current;
-    c.action(cx => {
+    c.effect(cx => {
         counter++;
         sink += cx.val(tail);
     });
@@ -55,7 +54,7 @@ function setupBroad() {
             counter++;
             return cx.val(current) + 1;
         });
-        c.action(cx => {
+        c.effect(cx => {
             counter++;
             sink += cx.val(current2);
         });
@@ -80,7 +79,7 @@ function setupDiamond() {
         counter++;
         return branches.reduce((a, b) => a + cx.val(b), 0);
     });
-    c.action(cx => {
+    c.effect(cx => {
         counter++;
         sink += cx.val(sum);
     });
@@ -108,7 +107,7 @@ function setupTriangle() {
         counter++;
         return list.reduce((a, b) => a + cx.val(b), 0);
     });
-    c.action(cx => {
+    c.effect(cx => {
         counter++;
         sink += cx.val(sum);
     });
@@ -134,7 +133,7 @@ function setupMux() {
             return cx.val(x) + 1;
         }));
     for (const x of split) {
-        c.action(cx => {
+        c.effect(cx => {
             counter++;
             sink += cx.val(x);
         });
@@ -164,7 +163,7 @@ function setupUnstable() {
         }
         return result;
     });
-    c.action(cx => {
+    c.effect(cx => {
         counter++;
         sink += cx.val(current);
     });
@@ -197,7 +196,7 @@ function setupAvoidable() {
         counter++;
         return cx.val(computed4) + 3;
     });
-    c.action(cx => {
+    c.effect(cx => {
         counter++;
         sink += cx.val(computed5);
     });
@@ -218,7 +217,7 @@ function setupRepeatedObservers() {
         }
         return result;
     });
-    c.action(cx => {
+    c.effect(cx => {
         counter++;
         sink += cx.val(current);
     });
@@ -258,14 +257,14 @@ function setupCellx(layers) {
                 return cx.val(m.prop3);
             }),
         };
-        c.action(cx => { counter++; sink += cx.val(s.prop1); });
-        c.action(cx => { counter++; sink += cx.val(s.prop2); });
-        c.action(cx => { counter++; sink += cx.val(s.prop3); });
-        c.action(cx => { counter++; sink += cx.val(s.prop4); });
-        c.action(cx => { counter++; sink += cx.val(s.prop1); });
-        c.action(cx => { counter++; sink += cx.val(s.prop2); });
-        c.action(cx => { counter++; sink += cx.val(s.prop3); });
-        c.action(cx => { counter++; sink += cx.val(s.prop4); });
+        c.effect(cx => { counter++; sink += cx.val(s.prop1); });
+        c.effect(cx => { counter++; sink += cx.val(s.prop2); });
+        c.effect(cx => { counter++; sink += cx.val(s.prop3); });
+        c.effect(cx => { counter++; sink += cx.val(s.prop4); });
+        c.effect(cx => { counter++; sink += cx.val(s.prop1); });
+        c.effect(cx => { counter++; sink += cx.val(s.prop2); });
+        c.effect(cx => { counter++; sink += cx.val(s.prop3); });
+        c.effect(cx => { counter++; sink += cx.val(s.prop4); });
         layer = s;
     }
     const end = layer;
@@ -311,15 +310,15 @@ function setupMolWire() {
         counter++;
         return cx.val(C) + (cx.val(C) || cx.val(E) % 2) + cx.val(D)[4].x + cx.val(F);
     });
-    c.action(cx => {
+    c.effect(cx => {
         counter++;
         sink += hard(cx.val(G), 'H');
     });
-    c.action(cx => {
+    c.effect(cx => {
         counter++;
         sink += cx.val(G);
     });
-    c.action(cx => {
+    c.effect(cx => {
         counter++;
         sink += hard(cx.val(F), 'J');
     });
@@ -357,7 +356,7 @@ function benchCreateComputations(count) {
                 counter++;
                 return cx.val(src);
             });
-            c.action(cx => {
+            c.effect(cx => {
                 counter++;
                 sink += cx.val(comp);
             });
@@ -423,13 +422,13 @@ function setupFanEffects() {
         return cx.val(head) * 2;
     });
     for (let i = 0; i < 48; i++) {
-        c.action(cx => {
+        c.effect(cx => {
             counter++;
             sink += cx.val(head);
         });
     }
     for (let i = 0; i < 48; i++) {
-        c.action(cx => {
+        c.effect(cx => {
             counter++;
             sink += cx.val(doubled);
         });
@@ -458,11 +457,11 @@ function setupFanSources() {
         }
         return sum;
     });
-    c.action(cx => {
+    c.effect(cx => {
         counter++;
         sink += cx.val(total);
     });
-    c.action(cx => {
+    c.effect(cx => {
         counter++;
         let sum = 0;
         for (let i = 0; i < 128; i += 16) {
@@ -503,7 +502,7 @@ function setupLifecycle() {
                     counter++;
                     return cx.val(head) + i;
                 });
-                r.action(cx => {
+                r.effect(cx => {
                     counter++;
                     sink += cx.val(node);
                 });
@@ -524,7 +523,7 @@ function setupObjectReplace() {
         counter++;
         return cx.val(payload).count * 2;
     });
-    c.action(cx => {
+    c.effect(cx => {
         counter++;
         sink += cx.val(derived);
     });
@@ -544,7 +543,7 @@ function setupObjectVersioned() {
         cx.val(version);
         return cx.val(payload).count * 2;
     });
-    c.action(cx => {
+    c.effect(cx => {
         counter++;
         sink += cx.val(derived);
     });
@@ -563,7 +562,7 @@ function setupPushRect() {
     const leaves = layers[layers.length - 1];
     for (let r = 0; r < leaves.length; r++) {
         const leaf = leaves[r];
-        c.action(cx => {
+        c.effect(cx => {
             counter++;
             sink += cx.val(leaf);
         });

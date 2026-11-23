@@ -130,14 +130,14 @@ describe("failing goes through c", () => {
         expect(d.get()).toBe(b.get());
     });
 
-    test("roots, effects and actions panic", () => {
+    test("roots and effects panic, and an action's throw is a panic", () => {
         let seen = [];
         root((r) => {
             r.recover((err) => {
                 seen.push(err.type + ":" + err.error);
             });
-            r.action((cx) => {
-                cx.panic("action");
+            r.on(signal(1), () => {
+                throw "action";
             });
             r.effect((cx) => {
                 cx.panic("effect");

@@ -255,7 +255,7 @@ describe("teardown order and nodes created in teardown, round 4", () => {
         c.cleanup(() => log.push("k2"));
         return 1;
       });
-      c.action(() => {});
+      c.on(signal(0), () => {});
     });
     r.dispose();
     expect(log).toEqual(["k2", "e1.e", "e1.k", "e1", "k1", "root"]);
@@ -903,7 +903,7 @@ describeSrc("actions, round 4", () => {
     const r = root((c) => {
       c.effect((c) => {
         const v = c.val(s);
-        c.action((c) => log.push("a" + v + ":" + c.val(t)));
+        c.on(t, (tv) => log.push("a" + v + ":" + tv));
       });
     });
     batch(() => {
@@ -919,8 +919,7 @@ describeSrc("actions, round 4", () => {
     const log = [];
     let a;
     const r = root((c) => {
-      a = c.action((c) => {
-        const v = c.val(s);
+      a = c.on(s, (v) => {
         log.push("a" + v);
         if (v === 1) {
           a.dispose();
@@ -937,8 +936,8 @@ describeSrc("actions, round 4", () => {
 
   test("an action on the global c that throws on a change: the write throws, the action is disposed", () => {
     const s = signal(0);
-    const a = c.action((c) => {
-      if (c.val(s) === 1) throw "x";
+    const a = c.on(s, (v) => {
+      if (v === 1) throw "x";
     });
     let thrown = null;
     try {
@@ -961,7 +960,7 @@ describeSrc("actions, round 4", () => {
       c.spawn(async (c) => {
         c.shield();
         await c.suspend(d.promise);
-        a = c.action(() => {
+        a = c.on(signal(0), () => {
           throw "x";
         });
         log.push("after");
@@ -975,15 +974,14 @@ describeSrc("actions, round 4", () => {
     expect(r.is(DISPOSED)).toBe(true);
   });
 
-  test("an action's c.set() of a sibling effect's dep: the effect sees it, the action does not re-run", () => {
+  test("an action's write of a sibling effect's dep: the effect sees it, the action does not re-run", () => {
     const s = signal(0);
     const out = signal(0);
     const log = [];
     const r = root((c) => {
-      c.action((c) => {
-        const v = c.val(s);
+      c.on(s, (v) => {
         log.push("a" + v);
-        c.set(out, v * 10);
+        out.set(v * 10);
       });
       c.effect((c) => log.push("e" + c.val(out)));
     });

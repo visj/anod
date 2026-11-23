@@ -982,18 +982,17 @@ describe("STABLE and DEFER", () => {
 });
 
 describe("action", () => {
-  test("an action that throws goes to the owner's recover and is disposed; siblings live", () => {
+  test("an action (c.on) that throws goes to the owner's recover and is disposed; siblings live", () => {
     const s = signal(0);
     const errs = [];
     let sibling = 0;
     let act;
     const r = root((c) => {
       c.recover((e) => errs.push(e.error.message));
-      act = c.action((c) => {
-        if (c.val(s) === 1) throw new Error("bad");
+      act = c.on(s, (v) => {
+        if (v === 1) throw new Error("bad");
       });
-      c.action((c) => {
-        c.val(s);
+      c.on(s, () => {
         sibling++;
       });
     });
@@ -1007,7 +1006,7 @@ describe("action", () => {
 
   test("action.refresh() re-runs it; disposed action refresh throws or ignores but doesn't run", () => {
     let runs = 0;
-    const act = c.action(() => {
+    const act = c.on(signal(0), () => {
       runs++;
     });
     act.refresh();

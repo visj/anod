@@ -187,36 +187,39 @@ describe("refresh()", () => {
 	});
 
 	describe("action", () => {
-		test("runs again, with nothing it reads changed", () => {
+		test("runs again, with its dep unchanged", () => {
 			const store = { title: "a" };
+			const s = signal(0);
 			const seen = [];
-			const a = c.action(() => { seen.push(store.title); });
+			const a = c.on(s, () => { seen.push(store.title); });
 			store.title = "b";
 			a.refresh();
 			expect(seen).toEqual(["a", "b"]);
 		});
 
-		test("c.refresh() during its own run runs it once more, after the run", () => {
+		test("refresh() during its own run runs it once more, after the run", () => {
+			const s = signal(1);
 			let runs = 0;
-			c.action((c) => {
+			const a = c.on(s, () => {
 				runs++;
-				if (runs === 1) {
-					c.refresh();
+				if (runs === 2) {
+					a.refresh();
 				}
 			});
-			expect(runs).toBe(2);
+			s.set(2);
+			expect(runs).toBe(3);
 		});
 
 		test("a bound action runs again with the same value", () => {
 			const s = signal(1);
 			const seen = [];
-			const a = c.action(s, (v) => { seen.push(v); });
+			const a = c.on(s, (v) => { seen.push(v); });
 			a.refresh();
 			expect(seen).toEqual([1, 1]);
 		});
 
 		test("throws on a disposed action", () => {
-			const a = c.action(() => {});
+			const a = c.on(signal(1), () => {});
 			a.dispose();
 			expect(() => a.refresh()).toThrow();
 		});

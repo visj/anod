@@ -35,11 +35,13 @@ function catchOf(fn) {
 
 const ILLEGAL = "Cannot read a disposed node or yourself";
 
-describe("actions own cleanups", () => {
+/** These were action tests: an effect with cleanups and a context is an
+ *  effect now (c.on() has neither), so they run on child effects. */
+describe("child effects own cleanups", () => {
     /** README, Action: the root or effect that creates it disposes it;
      *  README, c.cleanup(): children go before the owner's cleanups, in
      *  reverse creation order. */
-    test("an action's cleanup runs among its owner's children, before the owner's cleanups", () => {
+    test("an effect's cleanup runs among its owner's children, before the owner's cleanups", () => {
         const s = signal(0);
         const t = signal(0);
         const log = [];
@@ -47,7 +49,7 @@ describe("actions own cleanups", () => {
             c.effect((c) => {
                 c.val(t);
                 c.cleanup(() => log.push("owner"));
-                c.action((c) => {
+                c.effect((c) => {
                     c.val(s);
                     c.cleanup(() => log.push("action"));
                 });
@@ -62,14 +64,14 @@ describe("actions own cleanups", () => {
 
     /** README, c.cleanup(): on a re-run, a child's teardown error goes to
      *  the run's own handlers; handled there, the node re-runs. */
-    test("an action's cleanup that throws on its owner's re-run goes to the owner's handler, and the owner re-runs", () => {
+    test("an effect's cleanup that throws on its owner's re-run goes to the owner's handler, and the owner re-runs", () => {
         const t = signal(0);
         const log = [];
         root((c) => {
             c.effect((c) => {
                 c.recover((e) => log.push("handled " + e.error));
                 const v = c.val(t);
-                c.action(() => {
+                c.effect((c) => {
                     c.cleanup(() => {
                         throw "boom" + v;
                     });
@@ -81,16 +83,16 @@ describe("actions own cleanups", () => {
         expect(log).toEqual(["run0", "handled boom0", "run1"]);
     });
 
-    /** README, Action: "A cleanup that throws fails the action's next run,
+    /** README, c.cleanup(): a cleanup that throws fails the effect's next run,
      *  and its error goes to the owner." Every other cleanup still runs. */
-    test("an action's cleanup that throws fails its next run: every cleanup ran, the fn did not, and it is disposed", () => {
+    test("an effect's cleanup that throws fails its next run: every cleanup ran, the fn did not, and it is disposed", () => {
         const t = signal(0);
         const log = [];
         const errs = [];
         let a;
         root((c) => {
             c.recover((e) => errs.push(e.error));
-            a = c.action((c) => {
+            a = c.effect((c) => {
                 const v = c.val(t);
                 log.push("run" + v);
                 c.cleanup(() => {
@@ -111,14 +113,14 @@ describe("actions own cleanups", () => {
     });
 
     /** README, c.cleanup(): "On dispose, it goes to the node's own
-     *  handlers, then to the owners above it." An action has none of its
+     *  handlers, then to the owners above it." This one has none of its
      *  own, so its owner's. */
-    test("an action disposed directly whose cleanup throws: the owner's handler takes it, dispose() does not throw", () => {
+    test("an effect disposed directly whose cleanup throws: the owner's handler takes it, dispose() does not throw", () => {
         const errs = [];
         let a;
         root((c) => {
             c.recover((e) => errs.push(e.error));
-            a = c.action((c) => {
+            a = c.effect((c) => {
                 c.cleanup(() => {
                     throw "dz";
                 });
@@ -131,8 +133,8 @@ describe("actions own cleanups", () => {
 
     /** README, c.cleanup(): unhandled, dispose() throws it once the
      *  disposal has finished. */
-    test("an action on the global c whose cleanup throws on dispose: dispose() throws it as a PANIC", () => {
-        const a = c.action((c) => {
+    test("an effect on the global c whose cleanup throws on dispose: dispose() throws it as a PANIC", () => {
+        const a = c.effect((c) => {
             c.cleanup(() => {
                 throw "g";
             });
@@ -147,12 +149,12 @@ describe("actions own cleanups", () => {
     /** docs/1.0-api.md section 2: a cleanup that registers a cleanup during
      *  the node's own teardown runs it at once; on a re-run it waits for
      *  the next teardown (as an effect's, test/temp3). */
-    test("an action's cleanup that registers a cleanup: on re-run it waits for the next teardown, on dispose it runs at once", () => {
+    test("an effect's cleanup that registers a cleanup: on re-run it waits for the next teardown, on dispose it runs at once", () => {
         const t = signal(0);
         const log = [];
         let a;
         root((c) => {
-            a = c.action((c) => {
+            a = c.effect((c) => {
                 const v = c.val(t);
                 c.cleanup(() => {
                     log.push("c" + v);
@@ -167,12 +169,12 @@ describe("actions own cleanups", () => {
     });
 
     /** README, is(): DISPOSED is a state, read on c inside a callback too. */
-    test("an action's cleanup reads c.is(DISPOSED): false on re-run, true on dispose", () => {
+    test("an effect's cleanup reads c.is(DISPOSED): false on re-run, true on dispose", () => {
         const t = signal(0);
         const log = [];
         let a;
         root((c) => {
-            a = c.action((c) => {
+            a = c.effect((c) => {
                 c.val(t);
                 c.cleanup(() => log.push(c.is(DISPOSED)));
             });
@@ -183,14 +185,14 @@ describe("actions own cleanups", () => {
     });
 
     /** Scheduling rule: a dispose made while busy waits for the run. The
-     *  action's own cleanup asks during its re-run: the run goes on, then
-     *  the action is torn down. */
-    test("an action's cleanup that disposes the action on re-run: the run happens, then one teardown", () => {
+     *  effect's own cleanup asks during its re-run: the run goes on, then
+     *  the effect is torn down. */
+    test("an effect's cleanup that disposes the action on re-run: the run happens, then one teardown", () => {
         const t = signal(0);
         const log = [];
         let a;
         root((c) => {
-            a = c.action((c) => {
+            a = c.effect((c) => {
                 const v = c.val(t);
                 log.push("run" + v);
                 c.cleanup(() => {
@@ -210,12 +212,12 @@ describe("actions own cleanups", () => {
 
     /** README, c.refresh(): while the node's own run is busy, a refresh is
      *  queued and runs once the current work is done. */
-    test("an action's c.refresh() from its cleanup on re-run queues exactly one more run", () => {
+    test("an effect's c.refresh() from its cleanup on re-run queues exactly one more run", () => {
         const t = signal(0);
         const log = [];
         let n = 0;
         root((c) => {
-            c.action((c) => {
+            c.effect((c) => {
                 log.push("run" + c.val(t));
                 c.cleanup(() => {
                     if (n++ === 0) {
@@ -228,15 +230,15 @@ describe("actions own cleanups", () => {
         expect(log).toEqual(["run0", "run1", "run1"]);
     });
 
-    /** README, Action: an error in an action goes to its owner's handlers
+    /** README, Action: an error in an effect goes to its owner's handlers
      *  and the action is disposed, as an effect would be: its teardown
      *  runs what the failed run registered. */
-    test("an action that throws in its first run after registering a cleanup: the cleanup runs once, the owner goes on", () => {
+    test("an effect that throws in its first run after registering a cleanup: the cleanup runs once, the owner goes on", () => {
         const log = [];
         const errs = [];
         root((c) => {
             c.recover((e) => errs.push(e.error));
-            c.action((c) => {
+            c.effect((c) => {
                 c.cleanup(() => log.push("clean"));
                 throw "first";
             });
@@ -246,7 +248,7 @@ describe("actions own cleanups", () => {
         expect(errs).toEqual(["first"]);
     });
 
-    test("an action failing on re-run through a compute it reads: old and new cleanups each run once", () => {
+    test("an effect failing on re-run through a compute it reads: old and new cleanups each run once", () => {
         const s = signal(0);
         const log = [];
         const errs = [];
@@ -259,7 +261,7 @@ describe("actions own cleanups", () => {
                 }
                 return c.val(s);
             });
-            a = c.action((c) => {
+            a = c.effect((c) => {
                 c.cleanup(() => log.push("pre"));
                 const v = c.val(k);
                 c.cleanup(() => log.push("post" + v));
@@ -273,10 +275,10 @@ describe("actions own cleanups", () => {
     });
 
     /** README: on a disposed node, c.cleanup() runs the fn at once. */
-    test("c.cleanup() on a disposed action's kept context runs the fn at once", () => {
+    test("c.cleanup() on a disposed effect's kept context runs the fn at once", () => {
         let keep;
         let ran = false;
-        const a = c.action((c) => {
+        const a = c.effect((c) => {
             keep = c;
         });
         a.dispose();
@@ -287,7 +289,7 @@ describe("actions own cleanups", () => {
     /** Scheduling rule: a queued sibling disposed in the same pass runs
      *  once, then is disposed: its old cleanup before that run, the run's
      *  own cleanup at the teardown. */
-    test("an action disposed by an earlier sibling in the same pass: one more run, each cleanup once", () => {
+    test("an effect disposed by an earlier sibling in the same pass: one more run, each cleanup once", () => {
         const s = signal(0);
         const log = [];
         let a;
@@ -297,7 +299,7 @@ describe("actions own cleanups", () => {
                     a.dispose();
                 }
             });
-            a = c.action((c) => {
+            a = c.effect((c) => {
                 const v = c.val(s);
                 log.push("run" + v);
                 c.cleanup(() => log.push("clean" + v));
@@ -310,13 +312,13 @@ describe("actions own cleanups", () => {
 
     /** README, c.shield(): a disposed subtree is frozen until the shield
      *  ends, then torn down: cleanups once, at the teardown. */
-    test("an action under a root whose disposal waits on a shield: no run meanwhile, its cleanup once at the teardown", async () => {
+    test("an effect under a root whose disposal waits on a shield: no run meanwhile, its cleanup once at the teardown", async () => {
         const s = signal(0);
         const d = deferred();
         const log = [];
         const r = root((c) => {
             c.cleanup(() => log.push("root"));
-            c.action((c) => {
+            c.effect((c) => {
                 const v = c.val(s);
                 log.push("act" + v);
                 c.cleanup(() => log.push("actc" + v));
@@ -335,7 +337,7 @@ describe("actions own cleanups", () => {
         expect(log).toEqual(["act0", "|", "done", "actc0", "root"]);
     });
 
-    test("an action torn down by its tree's c.fatal(): its cleanup runs once", () => {
+    test("an effect torn down by its tree's c.fatal(): its cleanup runs once", () => {
         const s = signal(0);
         const log = [];
         let err = null;
@@ -346,7 +348,7 @@ describe("actions own cleanups", () => {
                         c.fatal("F");
                     }
                 });
-                c.action((c) => {
+                c.effect((c) => {
                     c.val(s);
                     c.cleanup(() => log.push("actc"));
                 });
@@ -361,10 +363,10 @@ describe("actions own cleanups", () => {
         expect(log).toEqual(["actc"]);
     });
 
-    test("an action on the global c that throws on re-run: the write throws, its cleanups each ran once", () => {
+    test("an effect on the global c that throws on re-run: the write throws, its cleanups each ran once", () => {
         const s = signal(0);
         const log = [];
-        const a = c.action((c) => {
+        const a = c.effect((c) => {
             const v = c.val(s);
             c.cleanup(() => log.push("c" + v));
             if (v === 1) {
@@ -390,7 +392,7 @@ describe("scheduling: a dispose made while busy waits", () => {
         root((c) => {
             k = c.compute(() => 1);
             e2 = c.effect(() => {});
-            a = c.action(() => {});
+            a = c.on(signal(0), () => {});
             r2 = root(() => {});
             c.effect((c) => {
                 if (c.val(t) === 1) {
@@ -593,7 +595,7 @@ describe("disposals asked in odd places", () => {
         expect(o.is(DISPOSED)).toBe(true);
     });
 
-    test("an action's cleanup disposes its owner during the owner's re-run: the re-run happens, then one teardown", () => {
+    test("a child effect's cleanup disposes its owner during the owner's re-run: the re-run happens, then one teardown", () => {
         const s = signal(0);
         const log = [];
         let o;
@@ -602,7 +604,7 @@ describe("disposals asked in odd places", () => {
                 const v = c.val(s);
                 log.push("run" + v);
                 c.cleanup(() => log.push("oclean" + v));
-                c.action(() => {
+                c.effect((c) => {
                     c.cleanup(() => {
                         log.push("aclean" + v);
                         if (v === 0) {
@@ -804,7 +806,7 @@ describe("disposals asked in odd places", () => {
 
     /** docs/1.0-api.md section 2: reads through a context in a cleanup
      *  throw. */
-    test("reads through c in a cleanup throw, for an effect, an action and a compute; c.pending() with no argument does not", () => {
+    test("reads through c in a cleanup throw, for effects and a compute; c.pending() with no argument does not", () => {
         const s = signal(0);
         const t = signal(0);
         const out = [];
@@ -827,7 +829,7 @@ describe("disposals asked in odd places", () => {
                     tryit("e.pending0", () => c.pending());
                 });
             });
-            c.action((c) => {
+            c.effect((c) => {
                 c.val(t);
                 c.cleanup(() => tryit("a.val", () => c.val(s)));
             });
@@ -850,7 +852,7 @@ describe("is(DISPOSED) and reads at each stage", () => {
         const kids = [];
         let seen;
         const r = root((c) => {
-            kids.push(c.compute(() => 1), c.task(async () => 1), c.effect(() => {}), c.spawn(async () => {}), c.action(() => {}));
+            kids.push(c.compute(() => 1), c.task(async () => 1), c.effect(() => {}), c.spawn(async () => {}), c.on(signal(0), () => {}));
             c.cleanup(() => {
                 seen = kids.map((k) => k.is(DISPOSED));
             });
@@ -952,7 +954,7 @@ describe("is(DISPOSED) and reads at each stage", () => {
                 return 1;
             });
             e = c.effect((c) => c.cleanup(() => log.push("e")));
-            a = c.action((c) => c.cleanup(() => log.push("a")));
+            a = c.effect((c) => c.cleanup(() => log.push("a")));
             c.cleanup(() => log.push("r"));
         });
         for (const n of [k, e, a]) {
@@ -966,7 +968,7 @@ describe("is(DISPOSED) and reads at each stage", () => {
         expect(log).toEqual(["k", "e", "a", "r"]);
     });
 
-    test("dispose(true) of nodes without shields behaves as dispose(), for computes, tasks and actions too", () => {
+    test("dispose(true) of nodes without shields behaves as dispose(), for computes, tasks and effects too", () => {
         const log = [];
         const s = signal(0);
         let k, t, a;
@@ -979,7 +981,7 @@ describe("is(DISPOSED) and reads at each stage", () => {
                 c.cleanup(() => log.push("t"));
                 return c.val(s);
             });
-            a = c.action((c) => {
+            a = c.effect((c) => {
                 c.val(s);
                 c.cleanup(() => log.push("a"));
             });
@@ -998,17 +1000,21 @@ describe("creating nodes in teardowns and handlers", () => {
      *  error (README, What the caller gets). */
     test("each kind created from the root's own cleanups during its disposal throws; dispose() throws them all", () => {
         const log = [];
-        const kinds = ["compute", "task", "effect", "spawn", "action"];
+        const kinds = ["compute", "task", "effect", "spawn", "on"];
         const r = root((c) => {
             for (const k of kinds) {
                 c.cleanup(() => {
                     log.push(k);
-                    c[k](() => log.push("ran " + k));
+                    if (k === "on") {
+                        c.on(signal(0), () => log.push("ran " + k));
+                    } else {
+                        c[k](() => log.push("ran " + k));
+                    }
                 });
             }
         });
         const err = catchOf(() => r.dispose());
-        expect(log).toEqual(["action", "spawn", "effect", "task", "compute"]);
+        expect(log).toEqual(["on", "spawn", "effect", "task", "compute"]);
         expect(err.type).toBe(PANIC);
         expect(errorsOf(err).map(said)).toEqual([ILLEGAL, ILLEGAL, ILLEGAL, ILLEGAL, ILLEGAL]);
     });
@@ -1829,7 +1835,7 @@ describe("async children", () => {
             c.spawn(async (c) => {
                 const v = c.val(s);
                 await c.suspend(tick());
-                c.action(() => {
+                c.on(signal(0), () => {
                     log.push("act" + v);
                     c.cleanup(() => log.push("actc" + v));
                 });
@@ -1957,10 +1963,8 @@ describe("engine health with many nodes", () => {
                         c.cleanup(() => cleans++);
                     });
                 } else if (i % 3 === 1) {
-                    c.action((c) => {
-                        c.val(s);
+                    c.on(s, () => {
                         runs++;
-                        c.cleanup(() => cleans++);
                     });
                 } else {
                     c.compute((c) => {
@@ -1974,9 +1978,10 @@ describe("engine health with many nodes", () => {
         expect(runs).toBe(10000);
         s.set(1);
         expect(runs).toBe(10000 + 6667);
-        expect(cleans).toBe(6667);
+        /** The effects' cleanups: an action has none. */
+        expect(cleans).toBe(3334);
         r.dispose();
-        expect(cleans).toBe(6667 + 10000);
+        expect(cleans).toBe(3334 + 3334 + 3333);
     });
 
     test("a 1000-deep chain of nested effects re-runs and disposes without overflowing", () => {
@@ -2012,7 +2017,7 @@ describeSrc("subscriptions and owner lists after disposal", () => {
                 if (i % 3 === 0) {
                     c.effect((c) => c.val(s));
                 } else if (i % 3 === 1) {
-                    c.action((c) => c.val(s));
+                    c.on(s, () => {});
                 } else {
                     c.compute((c) => c.val(s));
                 }
@@ -2031,7 +2036,7 @@ describeSrc("subscriptions and owner lists after disposal", () => {
             owner = c.effect((c) => {
                 c.val(t);
                 c.compute((c) => c.val(s));
-                c.action((c) => c.val(s));
+                c.on(s, () => {});
                 c.effect((c) => c.val(s));
             });
         });
@@ -2048,7 +2053,7 @@ describeSrc("subscriptions and owner lists after disposal", () => {
         const list = [];
         const r = iroot((c) => {
             for (let i = 0; i < 50; i++) {
-                list.push(c.action((c) => c.val(s)), c.effect((c) => c.val(s)));
+                list.push(c.on(s, () => {}), c.effect((c) => c.val(s)));
             }
         });
         for (const n of list) {
@@ -2059,26 +2064,23 @@ describeSrc("subscriptions and owner lists after disposal", () => {
     });
 
     test("an action that fails on re-run leaves no subscription behind", () => {
-        const s = isignal(0);
         const u = isignal(0);
         iroot((c) => {
             c.recover(() => {});
-            c.action((c) => {
-                c.val(s);
-                if (c.val(u) === 1) {
+            c.on(u, (v) => {
+                if (v === 1) {
                     throw "x";
                 }
             });
         });
         u.set(1);
-        expect(subs(s)).toBe(0);
         expect(subs(u)).toBe(0);
     });
 
     test("an unowned effect and action on the global c leave no subscription once disposed", () => {
         const s = isignal(0);
         const e = ic.effect((c) => c.val(s));
-        const a = ic.action((c) => c.val(s));
+        const a = ic.on(s, () => {});
         const k = ic.compute((c) => c.val(s));
         expect(subs(s)).toBe(3);
         e.dispose();
@@ -2092,7 +2094,7 @@ describeSrc("subscriptions and owner lists after disposal", () => {
         const d = deferred();
         const r = iroot((c) => {
             c.effect((c) => c.val(s));
-            c.action((c) => c.val(s));
+            c.on(s, () => {});
             c.spawn(async (c) => {
                 c.shield();
                 c.val(s);
@@ -2118,10 +2120,7 @@ describe("collection after disposal", () => {
             c.effect((c) => {
                 c.val(t);
                 refs.push(new WeakRef(c.compute((c) => c.val(s))));
-                refs.push(new WeakRef(c.action((c) => {
-                    c.val(s);
-                    c.cleanup(() => {});
-                })));
+                refs.push(new WeakRef(c.on(s, () => {})));
                 refs.push(new WeakRef(c.effect((c) => c.val(s))));
             });
         });
@@ -2140,7 +2139,7 @@ describe("collection after disposal", () => {
         let d = deferred();
         (() => {
             const r = root((c) => {
-                refs.push(new WeakRef(c.action((c) => c.val(s))));
+                refs.push(new WeakRef(c.on(s, () => {})));
                 refs.push(new WeakRef(c.spawn(async (c) => {
                     c.shield();
                     c.val(s);
@@ -2163,9 +2162,8 @@ describe("collection after disposal", () => {
         let ref;
         root((c) => {
             c.recover(() => {});
-            ref = new WeakRef(c.action((c) => {
-                c.cleanup(() => {});
-                if (c.val(s) === 1) {
+            ref = new WeakRef(c.on(s, (v) => {
+                if (v === 1) {
                     throw "x";
                 }
             }));

@@ -84,7 +84,7 @@ export type EffectOption = Option & { readonly [EFFECT_OPTION]: true };
 /** The option a resource takes too: DEFER. */
 export type ResourceOption = EffectOption & { readonly [RESOURCE_OPTION]: true };
 /**
- * The option an unbound effect, spawn or action takes: STABLE. DEFER
+ * The option an unbound effect or spawn takes: STABLE. DEFER
  * waits for a dep's first change, and an unbound node has none before
  * its first run.
  */
@@ -333,48 +333,31 @@ export declare var Effect: EffectConstructor;
 export interface Spawn extends Effect {}
 
 /**
- * A slim sync effect: it runs its fn when its deps change, and nothing
- * else. It owns nothing and takes no recover or finalize; the root or
- * effect that creates it disposes it and recovers its errors.
+ * The slimmest receiver, made by `c.on()`: it calls its fn with its
+ * dep's value and its args when the dep changes, and nothing else. It
+ * has no context, tracks no reads, and owns nothing; the root or effect
+ * that creates it disposes it and recovers its errors.
  */
 export interface Action {
-	/** Whether the node has `flag` set: a creation option or a state. */
+	/** Whether the node has `flag` set: a state. */
 	is(flag: Flag): boolean;
-	/** Runs the action again, as if a dependency had changed. */
+	/** Runs the action again, as if its dep had changed. */
 	refresh(): void;
 	dispose(): void;
 }
 
-/** Pass `null` as `dep1` for an unbound action, or a sender to bind it. */
 export interface ActionConstructor {
-	new <W = undefined>(
-		opts: number,
-		fn: (c: ActionReader, args: W) => void,
-		dep1: null,
-		owner: Owner | null,
-		args?: W
-	): Action;
 	new <T, W = undefined>(
-		opts: number,
-		fn: (val: T, c: ActionContext, args: W) => void,
+		fn: (val: T, args: W) => void,
 		dep1: ReadonlySignal<T>,
-		owner: Owner | null,
+		owner: Owner | Clock,
 		args?: W
 	): Action;
-	call<W = undefined>(
-		self: Action,
-		opts: number,
-		fn: (c: ActionReader, args: W) => void,
-		dep1: null,
-		owner: Owner | null,
-		args?: W
-	): void;
 	call<T, W = undefined>(
 		self: Action,
-		opts: number,
-		fn: (val: T, c: ActionContext, args: W) => void,
+		fn: (val: T, args: W) => void,
 		dep1: ReadonlySignal<T>,
-		owner: Owner | null,
+		owner: Owner | Clock,
 		args?: W
 	): void;
 	readonly prototype: Action;
@@ -451,11 +434,11 @@ export type Owner = Root | Effect;
 export type Disposer = Sender | Receiver | Root;
 
 /**
- * Bound action callback context: contextual set, cleanups,
- * pending/rejected checks and is(). The base of every other receiver
- * context.
+ * Base context available on compute, task, effect and spawn callbacks:
+ * contextual set, cleanups, pending/rejected checks, is(), and the
+ * activation's version, controller and defer.
  */
-export interface ActionContext {
+export interface Context {
 	set<T>(sender: Writable<T>, value: T | ((prev: T) => T)): void;
 	set<T>(
 		sender: Resource<T>,
@@ -479,13 +462,6 @@ export interface ActionContext {
 	 * again once the run is done.
 	 */
 	refresh(): void;
-}
-
-/**
- * Base context available on compute, task, effect and spawn callbacks.
- * Adds the activation's version, controller and defer.
- */
-export interface Context extends ActionContext {
 	version(): number;
 	controller(): AbortController;
 	defer<R>(sender: ReadonlySignal<R>): R;
@@ -550,9 +526,6 @@ export interface EffectContext extends RootContext, Context {
 
 /** Unbound effect callback context. */
 export interface EffectReader extends EffectContext, Reader {}
-
-/** Unbound action callback context. */
-export interface ActionReader extends ActionContext, Reader {}
 
 /** Bound task callback context. */
 export interface TaskContext extends ComputeContext {
@@ -718,25 +691,12 @@ export interface Factory {
 		opts?: EffectOption
 	): Spawn;
 
-	// Unbound action
-	action(fn: (c: ActionReader) => void, opts?: StableOption): Action;
-	action<W>(
-		fn: (c: ActionReader, args: W) => void,
-		opts?: StableOption,
-		args?: W
-	): Action;
-	// Bound action
-	action<T>(
-		dep: ReadonlySignal<T>,
-		fn: (val: T, c: ActionContext) => void,
-		opts?: EffectOption
-	): Action;
-	action<T, W>(
-		dep: ReadonlySignal<T>,
-		fn: (val: T, c: ActionContext, args: W) => void,
-		opts?: EffectOption,
-		args?: W
-	): Action;
+	/**
+	 * Calls fn with the dep's value and args now, and again each time the
+	 * dep changes. fn gets no context and its reads are not tracked.
+	 */
+	on<T>(dep: ReadonlySignal<T>, fn: (val: T) => void): Action;
+	on<T, W>(dep: ReadonlySignal<T>, fn: (val: T, args: W) => void, args: W): Action;
 }
 
 /** Unowned factory — nodes created through it live until GC or dispose. */

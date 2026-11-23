@@ -1186,15 +1186,16 @@ describe("an async node's error that no handler takes, inside a flush", () => {
 });
 
 describe("actions", () => {
-    test("an action's c.panic() of a REFUSE: the owner's handler sees a PANIC with the same error, the action is disposed", () => {
+    test("an action (c.on) that throws a REFUSE: the owner's handler sees a PANIC with the same error, the action is disposed", () => {
         const s = signal(0);
         const seen = [];
         let act;
         root((r) => {
             const bad = r.compute((cx) => cx.refuse("ref"));
             r.recover((err) => seen.push(err.type + ":" + err.error));
-            act = r.action((cx) => {
-                if (cx.val(s) === 1) cx.panic(bad.get());
+            act = r.on(s, (v) => {
+                /** get() returns the REFUSE Defect: thrown, it is a PANIC. */
+                if (v === 1) throw bad.get();
             });
         });
         s.set(1);
@@ -1210,8 +1211,8 @@ describe("actions", () => {
             r.effect((cx) => {
                 if (cx.val(s) === 1) r.fatal("end");
             });
-            r.action((cx) => {
-                if (cx.val(s) === 1) throw "action";
+            r.on(s, (v) => {
+                if (v === 1) throw "action";
             });
         });
         const err = thrown(() => s.set(1));
@@ -1230,9 +1231,7 @@ describe("actions", () => {
                 if (cx.val(s) === 1) r.fatal("from compute");
                 return cx.val(s);
             });
-            r.action((cx) => {
-                cx.val(comp);
-            });
+            r.on(comp, () => { });
         });
         const err = thrown(() => s.set(1));
         expect(isFatal(err)).toBe(true);
@@ -1246,7 +1245,7 @@ describe("actions", () => {
         root((r) => {
             parent = r.effect((cx) => {
                 cx.recover((err) => seen.push("own:" + err.error));
-                cx.action(() => {
+                cx.on(signal(0), () => {
                     throw "act";
                 });
                 seen.push("after");

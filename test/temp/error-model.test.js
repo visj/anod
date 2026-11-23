@@ -61,9 +61,10 @@ describe("the global c", () => {
             r.compute((cx) => {
                 cc = cx;
             }).get();
-            r.action((cx) => {
-                ac = cx;
-            });
+            /** An action (c.on) has no context: its fn gets the value and its args. */
+            r.on(signal(0), (v, args) => {
+                ac = args;
+            }, "args");
         });
         expect(typeof rc.panic).toBe("function");
         expect(typeof rc.fatal).toBe("function");
@@ -75,9 +76,7 @@ describe("the global c", () => {
         expect(typeof cc.panic).toBe("function");
         expect(cc.fatal).toBe(undefined);
         expect(cc.recover).toBe(undefined);
-        expect(typeof ac.panic).toBe("function");
-        expect(ac.fatal).toBe(undefined);
-        expect(ac.refuse).toBe(undefined);
+        expect(ac).toBe("args");
         expect(ac.recover).toBe(undefined);
     });
 });
@@ -449,7 +448,7 @@ describe("recover order and survival", () => {
         expect(r1.is(DISPOSED)).toBe(false);
     });
 
-    test("an action's error goes to its owner's recover, and the action is disposed", () => {
+    test("an action's (c.on) error goes to its owner's recover, and the action is disposed", () => {
         const s = signal(0);
         const seen = [];
         let a;
@@ -461,9 +460,7 @@ describe("recover order and survival", () => {
                 const v = cx.val(s);
                 return v === 1 ? cx.refuse("refused") : v;
             });
-            a = r.action((cx) => {
-                cx.val(comp);
-            });
+            a = r.on(comp, () => { });
         });
         s.set(1);
         expect(seen).toEqual([PANIC + ":refused"]);
@@ -472,7 +469,7 @@ describe("recover order and survival", () => {
         expect(() => s.set(2)).not.toThrow();
     });
 
-    test("an action under an effect: the effect's handlers then the root's", () => {
+    test("an action (c.on) under an effect: the effect's handlers then the root's", () => {
         const s = signal(0);
         const seen = [];
         let e, a;
@@ -485,9 +482,9 @@ describe("recover order and survival", () => {
                     seen.push("effect:" + err.error);
                     throw err;
                 });
-                a = cx.action((cx2) => {
-                    if (cx2.val(s) === 1) {
-                        cx2.panic("act");
+                a = cx.on(s, (v) => {
+                    if (v === 1) {
+                        throw "act";
                     }
                 });
             });

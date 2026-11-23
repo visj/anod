@@ -799,7 +799,7 @@ describe("shields holding a disposal", () => {
         const r = root((c) => {
             c.effect(s, (v) => log.push("bound" + v));
             c.effect((c) => log.push("dyn" + c.val(s)));
-            c.action(s, (v) => log.push("act" + v));
+            c.on(s, (v) => log.push("act" + v));
             c.spawn(async (c) => {
                 c.shield();
                 await c.suspend(d.promise);
@@ -1421,7 +1421,7 @@ describe("TRACKING", () => {
             seen.stable = c.compute((c) => c.val(s), void 0, STABLE).is(TRACKING);
             seen.bound = c.compute(s, (v) => v).is(TRACKING);
             seen.eff = c.effect((c) => c.val(s)).is(TRACKING);
-            seen.act = c.action((c) => c.val(s)).is(TRACKING);
+            seen.act = c.on(s, () => {}).is(TRACKING);
             seen.boundEff = c.effect(s, () => {}).is(TRACKING);
             seen.root = c.is(TRACKING);
             seen.signal = s.is(TRACKING);
@@ -1431,7 +1431,7 @@ describe("TRACKING", () => {
             stable: false,
             bound: false,
             eff: true,
-            act: true,
+            act: false,
             boundEff: false,
             root: false,
             signal: false
@@ -2300,16 +2300,13 @@ describeSrc("links left behind by a c.fatal() mid-run", () => {
         expect([linked(a), linked(b), linked(d)]).toEqual([false, false, false]);
     });
 
-    /** BUG (CONFIRMED, same cause, action flavour): an action that closes over its root's c and calls fatal() inside a try in its first run stays linked to its second and later deps. README: fatal "ends the tree the moment it's called, wherever it's called from, a compute that closed over an owner's c included". Cause: ActionProto._update connects the setup DSTACK deps in its finally and has no "swept in its run" clearDeps at all; ActionProto._dispose skips clearDeps for a FLAG_DISPOSING node. */
+    /** Action flavour (was a BUG when actions tracked reads): an action (c.on) that closes over its root's c and calls fatal() inside a try in its first run leaves its dep unlinked. README: fatal "ends the tree the moment it's called, wherever it's called from, a compute that closed over an owner's c included". */
     test("an action that calls its root's fatal() in its first run leaves no links", () => {
         const s1 = signal(1);
-        const s2 = signal(2);
         let caught = null;
         try {
             root((rc) => {
-                rc.action((c) => {
-                    c.val(s1);
-                    c.val(s2);
+                rc.on(s1, () => {
                     try {
                         rc.fatal("y");
                     } catch (e) {}
@@ -2319,7 +2316,7 @@ describeSrc("links left behind by a c.fatal() mid-run", () => {
             caught = e;
         }
         expect(isFatal(caught)).toBe(true);
-        expect([linked(s1), linked(s2)]).toEqual([false, false]);
+        expect(linked(s1)).toBe(false);
     });
 
     test("a compute that reads a, b and calls its root's fatal() in its first run leaves no links", () => {

@@ -88,7 +88,7 @@ describe("declarations", () => {
                 Effect.call(this, 0, (c) => { c.val(s); }, null, null);
             }
             Derived.prototype = Object.create(Effect.prototype);
-            const act = new Action(0, (v: number, c) => { c.is(0 as any); }, s, owner);
+            const act = new Action((v: number, args: string) => {}, s, owner, "x");
             connect(s, act);
             addOwned(owner, act);
             startEffect(act);
@@ -115,11 +115,12 @@ describe("declarations", () => {
             c.effect(s, (v, cx) => { cx.is(TRACKING); }, DEFER);
             c.spawn(async (cx) => { cx.is(LOADING); }, STABLE);
             c.task(async (cx) => 1, void 0, EAGER);
-            const a = c.action((cx) => { cx.set(s, cx.val(s) + 1); cx.pending(n); cx.rejected(n); cx.is(TRACKING); }, STABLE);
-            c.action(s, (v: number, cx) => { cx.set(s, v); }, DEFER);
-            c.action(s, (v, cx, args: string) => {}, DEFER, "x");
-            root((cx) => cx.action((cx) => {}));
+            const a = c.on(s, (v: number) => { s.set(v); });
+            c.on(n, (v, args: string) => {}, "x");
+            root((cx) => cx.on(s, (v) => {}));
+            c.effect((cx) => { cx.on(s, (v) => {}); });
             a.is(DISPOSED);
+            a.refresh();
             a.dispose();
             n.is(TRACKING);
             n.is(LOADING);
@@ -130,7 +131,6 @@ describe("declarations", () => {
             c.compute((cx) => cx.refuse(new Error("x")));
             c.compute((cx) => { cx.panic("x"); });
             c.task(async (cx) => { cx.panic("x"); });
-            c.action((cx) => { cx.panic("x"); });
             root((cx) => {
                 cx.recover((e: Defect) => {
                     if (e.type === PANIC) {
@@ -168,22 +168,18 @@ describe("declarations", () => {
             "c.compute((cx) => { cx.fatal('x'); });",
             "c.compute((cx) => { cx.recover(() => {}); });",
             "c.effect((cx) => { cx.refuse('x'); });",
-            "c.action((cx) => { cx.fatal('x'); });",
-            "c.action((cx) => { cx.refuse('x'); });",
             "n.stable();",
             "n.weak();",
             "n.eager();",
             "n.disposed;",
             "n.loading;",
             "n.error;",
-            "c.action(() => {}, EAGER);",
-            "c.action(() => {}, LOADING);",
-            "c.action((cx) => { cx.recover(() => true); });",
-            "c.action(n, (v, cx) => { cx.finalize(() => {}); });",
-            "c.action((cx) => { cx.effect(() => {}); });",
-            "c.action((cx) => { cx.controller(); });",
-            "c.action(() => {}).pause();",
-            "c.action(() => {}).cleanup(() => {});"
+            "c.action(() => {});",
+            "c.on(() => {});",
+            "c.on(n, (v: string) => {});",
+            "c.on(n, () => {}).cleanup(() => {});",
+            "c.on(n, () => {}).val(n);",
+            "c.on(n, () => {}).pause();"
         ];
         const header = [
             `import { c, STABLE, EAGER, LOADING, ERROR, TRACKING, REFUSE, PANIC, FATAL, Defect } from "./index.js";`,

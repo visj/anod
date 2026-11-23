@@ -685,14 +685,14 @@ describe("contextual writes", () => {
 		expect(r.get()).toBe(5);
 	});
 
-	test("c.set(r, v, fn) from an action reading r: the action isn't re-run by the start, the save lands", async () => {
+	test("c.set(r, v, fn) from an effect reading r: the effect isn't re-run by the start, the save lands", async () => {
 		const d = deferred();
 		const r = resource(0);
 		const s = signal(0);
 		let runs = 0;
 		let once = false;
 		root((rt) => {
-			rt.action((c) => {
+			rt.effect((c) => {
 				runs++;
 				c.val(r);
 				if (c.val(s) === 1 && !once) {

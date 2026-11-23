@@ -134,7 +134,8 @@ function buildGraph(seed, opts = {}) {
     const base = spec;
     const key = NS + NC + k;
     spec = (read) => base(read) + ext[key];
-    effects.push({ mode, action, spec, cond, defer: mode === "bound" && k % 2 === 1 });
+    /** An action (c.on) is bound and takes no options. */
+    effects.push({ mode, action: action && mode === "bound" && k % 2 === 0, spec, cond, defer: mode === "bound" && k % 2 === 1 });
   }
   return { nodes, effects, NS, NC, rnd, ri, ext, forced, pending };
 }
@@ -308,7 +309,7 @@ function buildAnod(graph, initial, owner, ref, fail) {
     const ef = effects[e];
     const k = nodes.length + e;
     effRuns[e] = 0;
-    const factory = ef.action ? owner.action : owner.effect;
+    const factory = ef.action ? owner.on : owner.effect;
     let handle;
     const label = `effect ${e} (${ef.mode}${ef.action ? " action" : ""})`;
     if (ef.mode === "bound") {
@@ -809,7 +810,7 @@ function nestedFuzz(seed, steps) {
       const nk = ri(3);
       for (let k = 0; k < nk; k++) kids.push(makeTemplate(depth + 1));
     }
-    return { cond, a, b, kids, action: rnd() < 0.25 && depth > 0, stable: rnd() < 0.1, id: Math.floor(rnd() * 1e9) };
+    return { cond, a, b, kids, leaf: rnd() < 0.25 && depth > 0, stable: rnd() < 0.1, id: Math.floor(rnd() * 1e9) };
   }
   const tops = [];
   for (let k = 0; k < 2 + ri(3); k++) tops.push(makeTemplate(0));
@@ -824,12 +825,12 @@ function nestedFuzz(seed, steps) {
       } else {
         for (const d of cv % 2 ? tpl.a : tpl.b) read(d);
       }
-      if (!tpl.action) {
+      if (!tpl.leaf) {
         tpl.kids.forEach((kid, i) => spawnEffect(c, kid, `${label}.${i}`));
         c.cleanup(() => {});
       }
     };
-    const node = tpl.action ? owner.action(body, tpl.stable ? STABLE : 0) : owner.effect(body, tpl.stable ? STABLE : 0);
+    const node = owner.effect(body, tpl.stable ? STABLE : 0);
     rec.node = node;
     live.add(rec);
     return rec;
@@ -891,7 +892,7 @@ describe("effects and actions", () => {
     root((c) => {
       c.effect((c) => { c.val(s); log.push("A"); });
       c.effect((c) => { c.val(s); log.push("B"); c.effect(() => {}); });
-      c.action((c) => { c.val(s); log.push("C"); });
+      c.on(s, () => { log.push("C"); });
     });
     log.length = 0;
     s.set(1);
@@ -1007,7 +1008,7 @@ describe("effects and actions", () => {
     const s = signal(1);
     const d = c.compute(s, (v) => v > 0);
     let runs = 0;
-    c.action(d, () => runs++);
+    c.on(d, () => runs++);
     s.set(2);
     s.set(3);
     expect(runs).toBe(1);
@@ -1022,7 +1023,7 @@ describe("effects and actions", () => {
     let runs = 0;
     root((c) => {
       c.recover((e) => errors.push(e.error));
-      a = c.action((c) => { runs++; if (c.val(s) === 1) throw "boom"; });
+      a = c.on(s, (v) => { runs++; if (v === 1) throw "boom"; });
     });
     s.set(1);
     expect(errors).toEqual(["boom"]);
@@ -1080,11 +1081,11 @@ describe("effects and actions", () => {
     expect(log).toEqual([8]);
   });
 
-  test("a bound DEFER action works as a bound DEFER effect", () => {
+  test("a bound DEFER effect over a compute runs once per change of the compute's value", () => {
     const s = signal(0);
     const d = c.compute(s, (v) => v > 1);
     const log = [];
-    c.action(d, (v) => log.push(v), DEFER);
+    c.effect(d, (v) => log.push(v), DEFER);
     s.set(1);
     s.set(2);
     s.set(3);
@@ -1456,7 +1457,8 @@ function writerFuzz(seed, steps) {
         // keep the compute pulled
         c.effect((c) => { c.val(node); });
       } else {
-        rec.node = w.kind === "action" ? c.action(body) : c.effect(body);
+        /** "action" was an unbound slim effect: an effect now. */
+        rec.node = c.effect(body);
       }
     });
     const NE = 2 + ri(4);
@@ -1599,7 +1601,7 @@ describe("refresh, notify, equal, EAGER, TRACKING", () => {
     const r = root((c) => {
       d = c.compute(() => 1);
       e = c.effect(() => {});
-      a = c.action(() => {});
+      a = c.on(signal(0), () => {});
     });
     r.dispose();
     expect(() => d.refresh()).toThrow();
@@ -1700,13 +1702,12 @@ describe("refresh, notify, equal, EAGER, TRACKING", () => {
         c.effect((c) => { c.val(s); }),
         c.effect((c) => { c.val(s); }, STABLE),
         c.effect(s, () => {}),
-        c.action((c) => { c.val(s); }),
-        c.action((c) => { c.val(s); }, STABLE),
+        c.on(s, () => {}),
       ];
       c.effect((c) => { inside.push(c.is(TRACKING)); }, STABLE);
       c.effect((c) => { inside.push(c.is(TRACKING)); });
     });
-    expect(nodes.map((n) => n.is(TRACKING))).toEqual([true, false, false, true, false, false, true, false]);
+    expect(nodes.map((n) => n.is(TRACKING))).toEqual([true, false, false, true, false, false, false]);
     expect(nodes[1].is(STABLE)).toBe(false);
     expect(nodes[0].is(STABLE)).toBe(true);
     expect(inside).toEqual([false, true]);
