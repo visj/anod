@@ -4177,67 +4177,98 @@ function guardAwait(node, promise) {
 }
 
 /**
- * Awaits an array of tasks, promises and plain values. Settled
- * members are collected synchronously. From the first loading one on,
- * the await waits (waitArray), and FLAG_BLOCKED keeps settleNotify
- * from subscribing the awaiter as a waiter meanwhile. Once every
- * member has settled, or one fails, the awaiter subscribes to the
- * members in one pass (subscribeArray), and the await resolves or
- * rejects.
+ * Awaits an array of tasks, promises and plain values. Settled tasks
+ * are collected synchronously. From the first loading one on, the
+ * await waits (waitArray), and FLAG_BLOCKED keeps settleNotify from
+ * subscribing the awaiter as a waiter meanwhile. Once every task has
+ * settled and the promises have resolved, or something fails, the
+ * awaiter subscribes to the tasks in one pass (subscribeArray), and the
+ * await resolves or rejects.
+ *
+ * The await keeps its own copy: the tasks in their slots, a plain value
+ * in its result already, and the promises in one Promise.all. A promise
+ * is not a dep: which one landed first, or which one rejected, does not
+ * matter, only that they all resolved or one rejected.
  *
  * With callbacks, they receive the snapshot and no Promise is made.
  *
  * @param {AsyncReceiver} node
- * @param {Array<AsyncSender | IThenable | *>} tasks
+ * @param {Array<AsyncSender | IThenable | *>} input
  * @param {function(Array): *=} resolve
  * @param {(function(*): *)|null=} reject
  * @returns {Array | Promise<Array>}
  */
-function suspendArray(node, tasks, resolve, reject) {
-	let count = tasks.length;
+function suspendArray(node, input, resolve, reject) {
+	let count = input.length;
 	if (count === 0) {
 		return resolve === void 0 ? settled(node, [], false) : [];
 	}
 	/** Without a node in it, it is Promise.all's: nothing in it reloads,
 	 *  and there is nothing to subscribe to. */
 	let i = 0;
-	while (i < count && !isNode(tasks[i])) {
+	while (i < count && !isNode(input[i])) {
 		i++;
 	}
 	if (i === count) {
-		return awaitAll(node, tasks, resolve, reject);
+		return awaitAll(node, input, resolve, reject);
 	}
+	/** @type {Array<AsyncSender | null>} */
+	let tasks = new Array(count);
 	let results = new Array(count);
-	/** Next to a node, promises and plain values are read as members
-	 *  (see Member). */
-	tasks = toMembers(tasks);
-	/** Fast path: collect everything synchronously. A failing member
+	/** @type {Array<IThenable> | null} */
+	let promises = null;
+	/** @type {Array<number> | null} */
+	let slots = null;
+	for (i = 0; i < count; i++) {
+		let item = input[i];
+		if (isNode(item)) {
+			tasks[i] = item;
+		} else {
+			tasks[i] = null;
+			if (isThenable(item)) {
+				if (promises === null) {
+					promises = [];
+					slots = [];
+				}
+				promises.push(item);
+				slots.push(i);
+			} else {
+				results[i] = item;
+			}
+		}
+	}
+	let all = promises === null ? null : Promise.all(promises);
+	/** Fast path: collect the tasks synchronously. A failing task
 	 *  throws, after subscribing like a single task. */
 	let sync = !(node._flag & FLAG_LOADING);
 	let blocked;
 	try {
 		blocked = scanArray(node, tasks, results);
 	} catch (error) {
+		/** The promises' outcome is dropped, a rejection too. */
+		if (all !== null) {
+			all.then(void 0, NOOP);
+		}
 		subscribeArray(node, tasks, sync, true);
-		/** A member's failure is the await's result. Misuse, a member
-		 *  that is disposed, the node itself or a cycle, throws now. */
+		/** A task's failure is the await's result. Misuse, a task that
+		 *  is disposed, the node itself or a cycle, throws now. */
 		if (resolve === void 0 && error instanceof Defect) {
 			return settled(node, error, true);
 		}
 		throw error;
 	}
-	if (blocked === -1) {
+	if (blocked === -1 && all === null) {
 		subscribeArray(node, tasks, sync, false);
 		return resolve === void 0 ? settled(node, results, false) : results;
 	}
 	node._flag |= FLAG_BLOCKED;
 	if (resolve !== void 0) {
 		resolve = stepOf(node, resolve, reject);
-		waitArray(node, tasks, results, blocked, resolve, resolve);
+		waitArray(node, tasks, results, blocked, all, slots, resolve, resolve);
 		return REGRET;
 	}
 	return guardAwait(node, new Promise(function (resolve, reject) {
-		waitArray(node, tasks, results, blocked, resolve, reject);
+		waitArray(node, tasks, results, blocked, all, slots, resolve, reject);
 	}));
 }
 
@@ -4303,19 +4334,22 @@ function pullTask(node, task) {
 }
 
 /**
- * One scan of an array await: collects the settled members into
- * results, in order, and stops at the first loading one. A member
- * that rejected, was disposed, is the node itself, or would close an
- * await cycle throws.
+ * One scan of an array await: collects the settled tasks into results,
+ * in order, and stops at the first loading one. A task that rejected,
+ * was disposed, is the node itself, or would close an await cycle
+ * throws. The slots of promises and plain values are null.
  * @param {AsyncReceiver} node
- * @param {Array<AsyncSender>} tasks
+ * @param {Array<AsyncSender | null>} tasks
  * @param {Array} results
- * @returns {number} the index of the first loading member, or -1
+ * @returns {number} the index of the first loading task, or -1
  */
 function scanArray(node, tasks, results) {
 	let count = tasks.length;
 	for (let i = 0; i < count; i++) {
 		let task = tasks[i];
+		if (task === null) {
+			continue;
+		}
 		if (pullTask(node, task)) {
 			return i;
 		}
@@ -4328,33 +4362,41 @@ function scanArray(node, tasks, results) {
 }
 
 /**
- * Waits on the loading members of an array await. It is a waiter of
- * each of them, so that the disposal of any one rejects it with the
- * disposal's PANIC, as it rejects every waiter. A settle of the one
- * it is blocked on rescans from the start: a member that had settled
- * may be loading again. Only a full scan that finds nothing loading
- * resolves it, so the values are a consistent snapshot, as
- * c.pending() would see them; a member that rejected fails it. A
- * settle of a later member is picked up by that scan. Either way the
- * awaiter leaves the members it still waits on, and subscribes to
- * every member.
+ * Waits on the loading tasks of an array await, and on its promises. It
+ * is a waiter of each loading task, so that the disposal of any one
+ * rejects it with the disposal's PANIC, as it rejects every waiter. A
+ * settle of the task it is blocked on, or the promises resolving,
+ * rescans from the start: a task that had settled may be loading again.
+ * Only a full scan that finds nothing loading, once the promises have
+ * resolved, resolves it, so the values are a consistent snapshot, as
+ * c.pending() would see them. A task that rejected fails it, and so
+ * does a promise that rejected, at once. A settle of a later task is
+ * picked up by that scan. Either way the awaiter leaves the tasks it
+ * still waits on, and subscribes to them (subscribeArray).
+ *
+ * A promise's reaction can't be taken back: it checks that this await
+ * is still the node's, in the same activation, when it runs. A re-run,
+ * a disposal or a dropped step ends the await (FLAG_BLOCKED).
  * @param {AsyncReceiver} node
- * @param {Array<AsyncSender>} tasks
+ * @param {Array<AsyncSender | null>} tasks
  * @param {Array} results
  * @param {number} blocked
+ * @param {Promise<Array> | null} all
+ * @param {Array<number> | null} slots
  * @param {function(Array): void} resolve
  * @param {function(*): void} reject
  * @returns {void}
  */
-function waitArray(node, tasks, results, blocked, resolve, reject) {
+function waitArray(node, tasks, results, blocked, all, slots, resolve, reject) {
 	let count = tasks.length;
-	/** bound[i]: a waiter of member i. A member drops its waiters
-	 *  when it settles or is disposed, and calls onSettle. */
+	let time = node._time;
+	/** bound[i]: a waiter of task i. A task drops its waiters when it
+	 *  settles or is disposed, and calls onSettle. */
 	let bound = new Array(count);
 	let done = false;
 	/** Leaves only its own waits: the node may wait on other things,
 	 *  an await started before this one, or another array. */
-	let end = function (fn, value, isError) {
+	let end = function (fn, value, isError, failed) {
 		done = true;
 		node._flag &= ~FLAG_BLOCKED;
 		for (let i = 0; i < count; i++) {
@@ -4362,29 +4404,39 @@ function waitArray(node, tasks, results, blocked, resolve, reject) {
 				let task = tasks[i];
 				if (task._flag & FLAG_WAITER) {
 					removeWaiter(task, node, onSettle);
-				} else if (!(task._type & TYPE_SENDER)) {
-					task._fn = null;
 				}
 				clearRespond(node, task);
 			}
 		}
-		subscribeArray(node, tasks, false, isError);
+		subscribeArray(node, tasks, false, failed);
 		deliver(node, fn, value, isError);
 	};
 	let bind = function () {
 		for (let i = blocked; i < count; i++) {
 			let task = tasks[i];
+			if (task === null) {
+				continue;
+			}
 			if (i > blocked && task._flag & (FLAG_STALE | FLAG_PENDING)) {
 				pull(task);
 			}
 			if (!bound[i] && task._flag & FLAG_LOADING) {
 				bound[i] = true;
-				if (!(task._type & TYPE_SENDER)) {
-					waitMember(node, task, onSettle);
-				} else {
-					send(node, task, onSettle, onSettle);
-				}
+				send(node, task, onSettle, onSettle);
 			}
+		}
+	};
+	let scan = function () {
+		try {
+			blocked = scanArray(node, tasks, results);
+		} catch (error) {
+			end(reject, error, true, true);
+			return;
+		}
+		if (blocked !== -1) {
+			bind();
+		} else if (all === null) {
+			end(resolve, results, false, false);
 		}
 	};
 	let onSettle = function (value, isError) {
@@ -4394,9 +4446,9 @@ function waitArray(node, tasks, results, blocked, resolve, reject) {
 		for (let i = 0; i < count; i++) {
 			if (bound[i]) {
 				let flag = tasks[i]._flag;
-				/** A member's disposal rejects the await with its PANIC. */
+				/** A task's disposal rejects the await with its PANIC. */
 				if (isError && flag & FLAG_DISPOSED) {
-					end(reject, value, true);
+					end(reject, value, true, true);
 					return;
 				}
 				if (!(flag & FLAG_LOADING)) {
@@ -4404,44 +4456,65 @@ function waitArray(node, tasks, results, blocked, resolve, reject) {
 				}
 			}
 		}
-		if (bound[blocked]) {
+		if (blocked !== -1 && bound[blocked]) {
 			return;
 		}
-		try {
-			blocked = scanArray(node, tasks, results);
-		} catch (error) {
-			end(reject, error, true);
-			return;
-		}
-		if (blocked === -1) {
-			end(resolve, results, false);
-			return;
-		}
-		bind();
+		scan();
 	};
-	bind();
+	/** The promises fill their slots and rescan. A rejection fails the
+	 *  await, and rules no task out: a promise's failure says nothing of
+	 *  the next run, which makes new ones, so a change of any task re-runs
+	 *  the node. Reactions run at idle, so they run in a transaction. */
+	let onValues = function (values) {
+		for (let k = 0; k < slots.length; k++) {
+			results[slots[k]] = values[k];
+		}
+		all = null;
+		scan();
+	};
+	if (all !== null) {
+		all.then(
+			function (values) {
+				if (!done && isLive(node, time) && node._flag & FLAG_BLOCKED) {
+					transact(onValues, values);
+				}
+			},
+			function (error) {
+				if (!done && isLive(node, time) && node._flag & FLAG_BLOCKED) {
+					transact(end, reject, defect(error), true, false);
+				}
+			}
+		);
+	}
+	if (blocked !== -1) {
+		bind();
+	}
 }
 
 /**
- * Subscribes an array awaiter to every live member, so that it
- * re-runs when any of them changes, whether the await resolved
- * or failed. A promise or a plain value never changes (a Member).
- * A member that waits on it closed a cycle, which the
- * single-task form does not subscribe to either: the two would
- * re-run each other for good. So did a member left pending: its
- * check walked into the node's run. A failed await is read as val()
+ * Subscribes an array awaiter to every live task, so that it re-runs
+ * when any of them changes, whether the await resolved or failed. A
+ * promise or a plain value is not a dep. A task that waits on it closed
+ * a cycle, which the single-task form does not subscribe to either: the
+ * two would re-run each other for good. So did a task left pending: its
+ * check walked into the node's run. A task's failure is read as val()
  * calls are: in order, and a read that throws ends the reads. The scan
- * stopped at the first member not settled, the one that failed it, so
- * the members after it were never read and are not subscribed to.
+ * stopped at the first task not settled, the one that failed it, so the
+ * tasks after it were never read and are not subscribed to. That task
+ * holds its failure until it runs again, and the node hears of that, so
+ * a later task's change would only fail the node again.
  * @param {AsyncReceiver} node
- * @param {Array<Compute>} tasks
+ * @param {Array<AsyncSender | null>} tasks
  * @param {boolean} sync - inside node's sync run: track like val()
- * @param {boolean} failed - the scan threw
+ * @param {boolean} failed - a task's failure ended the await
  */
 function subscribeArray(node, tasks, sync, failed) {
 	let count = tasks.length;
 	for (let i = 0; i < count; i++) {
 		let task = tasks[i];
+		if (task === null) {
+			continue;
+		}
 		let flag = task._flag;
 		if (
 			task._type & TYPE_SENDER &&
@@ -4586,98 +4659,6 @@ function suspendWith(node, setup) {
  */
 function callbackFlags(node) {
 	return node._flag & FLAG_LOADING ? FLAG_SUSPEND : FLAG_SUSPEND | FLAG_CALLBACK;
-}
-
-/**
- * A promise or a plain value in an array await with a node in it, as
- * the await reads it: loading until the promise settles, then holding its value or its
- * Defect, or holding the plain value. It has the fields an array scan
- * reads (pullTask, scanArray), and no channel: an await waits on it
- * through _fn (waitMember), and nothing else reaches it.
- * @constructor
- * @param {*} value
- */
-function Member(value) {
-	/** @type {number} */
-	this._flag = 0;
-	/** @type {*} */
-	this._value = value;
-	/** @type {null} */
-	this._chan = null;
-	/** @type {(function(*, boolean): void) | null} */
-	this._fn = null;
-	if (isThenable(value)) {
-		let member = this;
-		this._flag = FLAG_LOADING;
-		this._value = void 0;
-		value.then(
-			function (val) {
-				settleMember(member, val, false);
-			},
-			function (err) {
-				settleMember(member, err, true);
-			}
-		);
-	}
-}
-
-/** Neither a sender nor a receiver: an awaiter does not subscribe to a
- *  member, as once settled it never changes. */
-Member.prototype._type = 0;
-
-/**
- * Settles a member with what its promise gave, and hands it to the
- * await that waits on it, if any. Promise reactions run at idle, so it
- * runs in a transaction, as a settle does.
- * @param {Member} member
- * @param {*} value
- * @param {boolean} failed
- * @returns {void}
- */
-function settleMember(member, value, failed) {
-	member._flag = failed ? FLAG_ERROR : 0;
-	member._value = failed ? defect(value) : value;
-	let fn = member._fn;
-	if (fn !== null) {
-		member._fn = null;
-		transact(fn, member._value, failed);
-	}
-}
-
-/**
- * Waits on a loading member from `node`: `fn` gets its value or its
- * Defect when it settles. The member goes on the node's responds, as a
- * task it waits on does, so that whatever drops the node's waits (a
- * re-run, a disposal, a step that threw) drops this one too, through
- * removeWaiter.
- * @param {AsyncReceiver} node
- * @param {Member} member
- * @param {function(*, boolean): void} fn
- * @returns {void}
- */
-function waitMember(node, member, fn) {
-	member._fn = function (value, isError) {
-		clearRespond(node, member);
-		fn(value, isError);
-	};
-	respond(node._channel(), member);
-}
-
-/**
- * A suspend array's own copy, with each promise or plain value made a
- * member. The await keeps it until it ends, so a caller that changes
- * its array meanwhile changes nothing it waits on.
- * @param {Array<*>} tasks
- * @returns {Array<AsyncSender | Member>}
- */
-function toMembers(tasks) {
-	let count = tasks.length;
-	let members = new Array(count);
-	for (let i = 0; i < count; i++) {
-		let task = tasks[i];
-		members[i] = isNode(task) ? task : new Member(task);
-	}
-	return members;
 }
 
 /**
@@ -5048,7 +5029,7 @@ function endStream(node, time) {
  *
  * A node walking an array await (FLAG_BLOCKED) is neither subscribed
  * as a waiter nor woken as a sub: its walk rescans instead, and
- * subscribes to every member when it ends.
+ * subscribes to every task when it ends.
  * @param {AsyncSender} node
  * @param {boolean} quiet - Only resolve the waiters, without marking
  *     subscribers stale (the value did not change).
@@ -5605,9 +5586,9 @@ function send(awaiter, task, resolve, reject) {
 
 /**
  * Records on an awaiter's channel what it waits on, for clearChannel
- * to drop the wait: a task, or a member (waitMember).
+ * to drop the wait.
  * @param {IChannel} awaiterCh
- * @param {AsyncSender | Member} task
+ * @param {AsyncSender} task
  * @returns {void}
  */
 function respond(awaiterCh, task) {
@@ -5681,11 +5662,6 @@ function awaits(task, node) {
  * @returns {void}
  */
 function removeWaiter(responder, awaiter, resolve) {
-	/** A member has one waiter, and no channel. */
-	if (!(responder._type & TYPE_SENDER)) {
-		responder._fn = null;
-		return;
-	}
 	let responderCh = responder._chan;
 	let waiters = responderCh._waiters;
 	let count = waiters.length;
