@@ -142,9 +142,16 @@ root((r) => {
 	r.spawn(count, async (n) => {
 		expectType<number>()(n);
 	});
-	r.action(count, (n) => {
+	r.on(count, (n) => {
 		expectType<number>()(n);
 	});
+	r.on(count, (n, el) => {
+		expectType<number>()(n);
+		expectType<{ title: string }>()(el);
+	}, { title: "" });
+	// An action's fn gets no context
+	// @ts-expect-error
+	r.on(count, (n, c) => c.val(count), void 0);
 	// A compute or task can't be written to
 	r.effect((c) => {
 		// @ts-expect-error
@@ -179,9 +186,7 @@ root((r) => {
 	// A root has nothing to run again
 	// @ts-expect-error
 	root(() => {}).refresh();
-	r.action(count, (_, c) => {
-		c.refresh();
-	}).refresh();
+	r.on(count, () => {}).refresh();
 });
 
 // A resource with a loader, saves and refresh()
@@ -207,6 +212,18 @@ root((r) => {
 	r.effect((c) => {
 		expectType<Defect | null>()(c.rejected(count));
 	});
+});
+
+// An unbound effect or spawn takes STABLE, not DEFER: it has no
+// dep to wait on
+root((r) => {
+	r.effect((c) => {}, STABLE);
+	// @ts-expect-error
+	r.effect((c) => {}, DEFER);
+	// @ts-expect-error
+	r.spawn((c) => {}, DEFER);
+	const s = r.compute(() => 1);
+	r.effect(s, () => {}, DEFER);
 });
 
 // A resource takes DEFER, and no other option

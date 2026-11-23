@@ -424,7 +424,6 @@ describe("resource DEFER", () => {
 		}, DEFER);
 		expect(loads).toBe(0);
 		expect(r.is(LOADING)).toBe(false);
-		expect(r.is(DEFER)).toBe(true);
 		r.set(5, async () => { throw new Error("x"); });
 		await settle();
 		expect(r.get()).toBe(1);

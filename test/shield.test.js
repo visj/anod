@@ -470,28 +470,6 @@ describe("shield", () => {
       expect(cleaned).toBe(1);
     });
 
-    test("resume() inside a disposing subtree does nothing", async () => {
-      const s = signal(0);
-      const seen = [];
-      const d = deferred();
-      let child;
-      const r1 = root((r) => {
-        r.spawn(async (sc) => {
-          sc.shield();
-          await sc.suspend(d.promise);
-        });
-        child = r.effect((cx) => {
-          seen.push(cx.val(s));
-        });
-      });
-      r1.dispose();
-      child.resume();
-      s.set(1);
-      expect(seen).toEqual([0]);
-      d.resolve();
-      await settle();
-    });
-
     test("a graceful dispose doesn't abort the controller", async () => {
       const d = deferred();
       let ctrl;
@@ -519,7 +497,7 @@ describe("shield", () => {
         r.spawn(async (sc) => {
           sc.shield();
           await sc.suspend(a.promise);
-          /** Created after the disposal froze the subtree, so not paused. */
+          /** Created after the disposal froze the subtree: frozen with it. */
           sc.spawn(async (inner) => {
             runs++;
             inner.val(s);

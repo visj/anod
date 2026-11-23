@@ -10,7 +10,6 @@ import {
     PANIC,
     DEFER,
     STABLE,
-    WEAK,
     EAGER,
     LOADING,
     ERROR,
@@ -1090,8 +1089,4 @@ describe("errors across await", () => {
         await settle();
         expect(errors.length).toBe(0);
     });
-});
-
-/** Kept last: these blow the stack inside flush(). */
-describe("resource sync asyncFn inside a drain", () => {
 });

@@ -89,12 +89,10 @@ class Factory {
 class Owner extends Disposer {
 	constructor() {
 		super();
-		/** @type {(function(): void) | Array<(function(): void)> | null} */
-		this._cleanup = null;
+		/** @type {Function | Array<Function | number> | null} */
+		this._hooks = null;
 		/** @type {Array<Receiver> | null} */
 		this._owned = null;
-		/** @type {(function(*): boolean) | Array<(function(*): boolean)> | null} */
-		this._recover = null;
 	}
 	/** @returns {void} */
 	_purge() { }
@@ -179,8 +177,6 @@ class Receiver extends Disposer {
 		this._fn;
 		/** @type {*} */
 		this._args;
-		/** @type {(function(): void) | Array<(function(): void)> | null} */
-		this._cleanup;
 	}
 	/**
 	 * @template T
@@ -272,8 +268,8 @@ class ICompute extends Sender {
 		this._chan = null;
 		/** @type {*} */
 		this._args = void 0;
-		/** @type {(function(): void) | Array<(function(): void)> | null} */
-		this._cleanup = null;
+		/** @type {Function | Array<Function | number> | null} */
+		this._hooks = null;
 	}
 	/* Receiver methods */
 	/**
@@ -363,23 +359,19 @@ class IEffect extends Owner {
 }
 
 /**
- * Action interface — a sync Receiver that owns nothing. It keeps its
- * owner for disposal and recovery, but has no cleanup, recover,
- * finalize or channel, and creates no children, so
- * its context carries only val, pending, rejected, set, post, is and
- * dispose.
+ * Action interface — the slimmest Receiver, bound to one dep at
+ * creation. It keeps its owner for disposal and recovery, and has no
+ * context, hooks, children or channel.
  * @interface
  * @extends {Receiver}
  */
 class IAction extends Receiver {
 	constructor() {
 		super();
-		/** @type {Sender | null} */
-		this._dep1 = null;
+		/** @type {Sender} */
+		this._dep1;
 		/** @type {number} */
 		this._dep1slot = -1;
-		/** @type {Array<Sender | number> | null} */
-		this._deps = null;
 		/** @type {number} */
 		this._time = 0;
 		/** @type {Function | null} */
@@ -394,18 +386,6 @@ class IAction extends Receiver {
 	_update(time) { }
 	/** @returns {void} */
 	_receive() { }
-	/**
-	 * @param {Sender} sender
-	 * @param {number} stamp
-	 * @returns {void}
-	 */
-	_read(sender, stamp) { }
-	/**
-	 * @template T
-	 * @param {Sender<T>} sender
-	 * @returns {T}
-	 */
-	val(sender) { }
 	/** @returns {void} */
 	dispose() { }
 }

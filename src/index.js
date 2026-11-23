@@ -1,10 +1,10 @@
 export {
     REFUSE,
     PANIC,
-    Fatal,
+    FATAL,
     DEFER,
     STABLE,
-    WEAK,
+    TRACKING,
     EAGER,
     DISPOSED,
     LOADING,

@@ -1,22 +1,5 @@
-import { describe, test, expect } from "#test-runner";
-import {
-    Effect,
-    Root,
-    Fatal,
-    signal,
-    root,
-    batch,
-    connect,
-    addOwned,
-    startRoot,
-    startEffect,
-    FLAG_STABLE,
-    FLAG_BOUND,
-    FLAG_SINGLE,
-    FLAG_OWNER,
-    FLAG_SHIELD,
-    DISPOSED
-} from "../../src/internal.js";
+import { describe, describeSrc, test, expect, isFatal, errorsOf } from "#test-runner";
+import { Effect, Root, signal, root, batch, connect, addOwned, startRoot, startEffect, FLAG_BOUND, FLAG_SINGLE, TYPE_OWNER, FLAG_SHIELD, DISPOSED } from "#anod-internal";
 
 /**
  * Spike: a keyed list in the style of Solid's <For>, built the way
@@ -33,7 +16,7 @@ import {
  * Imports the source, since the dist build renames every _ property.
  */
 function ListEffect(owner, list, key, render) {
-    Effect.call(this, FLAG_STABLE | FLAG_BOUND | FLAG_SINGLE, reconcile, list, owner, void 0);
+    Effect.call(this, FLAG_BOUND | FLAG_SINGLE, reconcile, list, owner, void 0);
     this._key = key;
     this._render = render;
     this._items = new Map();
@@ -104,7 +87,7 @@ function For(owner, list, key, render) {
     let node = new ListEffect(owner, list, key, render);
     node._dep1slot = connect(list, node, -1);
     node._level = owner._level + 1;
-    if (owner._flag & FLAG_OWNER) {
+    if (owner._type & TYPE_OWNER) {
         addOwned(owner, node);
     }
     startEffect(node);
@@ -114,7 +97,7 @@ function For(owner, list, key, render) {
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
 
-describe("keyed list spike (Solid's <For> on an Effect subclass)", () => {
+describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
     test("items survive the list's re-runs: only added and removed keys create and dispose", () => {
         const todos = signal([{ id: 1 }, { id: 2 }]);
         const log = [];
@@ -279,7 +262,8 @@ describe("keyed list spike (Solid's <For> on an Effect subclass)", () => {
     test("c.fatal() inside an item ends the whole tree", () => {
         const boom = signal(false);
         let r;
-        expect(() => {
+        let caught = null;
+        try {
             r = root((r) => {
                 For(r, signal([1]), (x) => x, (rc) => {
                     rc.effect(boom, (b, c) => {
@@ -290,28 +274,12 @@ describe("keyed list spike (Solid's <For> on an Effect subclass)", () => {
                 });
             });
             boom.set(true);
-        }).toThrow(Fatal);
+        } catch (err) {
+            caught = err;
+        }
+        expect(isFatal(caught)).toBe(true);
+        expect(errorsOf(caught)).toEqual(["item"]);
         expect(r.is(DISPOSED)).toBe(true);
-    });
-
-    /**
-     * Gap: pause() and resume() walk _owned, and the items are not in it.
-     * Passes with design C (keyed-list-hook.test.js).
-     */
-    test.skip("pausing the outer root pauses the items too", () => {
-        const value = signal(0);
-        const seen = [];
-        const r = root((r) => {
-            For(r, signal([1]), (x) => x, (rc) => {
-                rc.effect(value, (v) => { seen.push(v); });
-            });
-        });
-        r.pause();
-        value.set(1);
-        expect(seen).toEqual([0]);
-        r.resume();
-        expect(seen).toEqual([0, 1]);
-        r.dispose();
     });
 
     test("a shielded item holds the list's re-run until it ends", async () => {

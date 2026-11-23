@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
 import * as anod from "#anod";
 import * as internal from "#anod-internal";
 import { signal, c, REFUSE } from "#anod";
@@ -88,7 +88,7 @@ describe("declarations", () => {
                 Effect.call(this, 0, (c) => { c.val(s); }, null, null);
             }
             Derived.prototype = Object.create(Effect.prototype);
-            const act = new Action(0, (v: number, c) => { c.is(0 as any); }, s, owner);
+            const act = new Action((v: number, args: string) => {}, s, owner, "x");
             connect(s, act);
             addOwned(owner, act);
             startEffect(act);
@@ -107,22 +107,22 @@ describe("declarations", () => {
 
     test("options, states and Defect types type-check where they belong", () => {
         const { diagnostics } = compile(`
-            import { c, signal, root, STABLE, WEAK, EAGER, DEFER, DISPOSED, LOADING, ERROR, REFUSE, PANIC, Fatal } from "./index.js";
+            import { c, signal, root, STABLE, EAGER, DEFER, DISPOSED, LOADING, ERROR, TRACKING, REFUSE, PANIC, FATAL } from "./index.js";
             import type { Defect } from "./index.js";
             const s = signal(1);
             const n = c.compute((cx) => cx.val(s), void 0, STABLE);
-            c.compute((cx) => cx.val(s), void 0, WEAK);
             c.compute((cx) => cx.val(s), void 0, EAGER);
-            c.effect((cx) => { cx.is(STABLE); }, DEFER);
+            c.effect(s, (v, cx) => { cx.is(TRACKING); }, DEFER);
             c.spawn(async (cx) => { cx.is(LOADING); }, STABLE);
             c.task(async (cx) => 1, void 0, EAGER);
-            const a = c.action((cx) => { cx.set(s, cx.val(s) + 1); cx.pending(n); cx.rejected(n); cx.is(STABLE); }, STABLE);
-            c.action(s, (v: number, cx) => { cx.set(s, v); }, DEFER);
-            c.action(s, (v, cx, args: string) => {}, DEFER, "x");
-            root((cx) => cx.action((cx) => {}));
+            const a = c.on(s, (v: number) => { s.set(v); });
+            c.on(n, (v, args: string) => {}, "x");
+            root((cx) => cx.on(s, (v) => {}));
+            c.effect((cx) => { cx.on(s, (v) => {}); });
             a.is(DISPOSED);
+            a.refresh();
             a.dispose();
-            n.is(STABLE);
+            n.is(TRACKING);
             n.is(LOADING);
             s.is(ERROR);
             root((cx) => cx.is(DISPOSED));
@@ -131,7 +131,6 @@ describe("declarations", () => {
             c.compute((cx) => cx.refuse(new Error("x")));
             c.compute((cx) => { cx.panic("x"); });
             c.task(async (cx) => { cx.panic("x"); });
-            c.action((cx) => { cx.panic("x"); });
             root((cx) => {
                 cx.recover((e: Defect) => {
                     if (e.type === PANIC) {
@@ -143,7 +142,7 @@ describe("declarations", () => {
                 cx.spawn(async (cx) => { cx.fatal("x"); });
                 cx.panic("x");
             });
-            try { s.set(2); } catch (e) { if (e instanceof Fatal) { const errors: unknown[] = e.errors; } }
+            try { s.set(2); } catch (e) { const d = e as Defect; if (d.type >= PANIC && d.type !== FATAL) {} const inner: Defect[] | null = d.inner; }
             if (REFUSE === PANIC) {}
         `);
         expect(diagnostics).toEqual([]);
@@ -153,40 +152,37 @@ describe("declarations", () => {
         const cases = [
             "c.compute(() => 1, void 0, ERROR);",
             "c.effect(() => {}, LOADING);",
-            "c.effect(() => {}, WEAK);",
+            "c.effect(() => {}, EAGER);",
             "c.spawn(async () => {}, EAGER);",
-            "c.compute(() => 1, void 0, STABLE | WEAK);",
+            "c.compute(() => 1, void 0, STABLE | EAGER);",
             "c.compute(() => 1, void 0, 2048);",
             "n.is(REFUSE);",
+            "n.is(STABLE);",
+            "c.compute(() => 1, void 0, TRACKING);",
             "n.is(LOADING | ERROR);",
             "if (d.type === ERROR) {}",
             "new Defect('x', PANIC);",
-            "new Fatal();",
+            "n.is(FATAL);",
             "c.panic('x');",
             "c.recover(() => {});",
             "c.compute((cx) => { cx.fatal('x'); });",
             "c.compute((cx) => { cx.recover(() => {}); });",
             "c.effect((cx) => { cx.refuse('x'); });",
-            "c.action((cx) => { cx.fatal('x'); });",
-            "c.action((cx) => { cx.refuse('x'); });",
             "n.stable();",
             "n.weak();",
             "n.eager();",
             "n.disposed;",
             "n.loading;",
             "n.error;",
-            "c.action(() => {}, WEAK);",
-            "c.action(() => {}, LOADING);",
-            "c.action((cx) => { cx.cleanup(() => {}); });",
-            "c.action((cx) => { cx.recover(() => true); });",
-            "c.action(n, (v, cx) => { cx.finalize(() => {}); });",
-            "c.action((cx) => { cx.effect(() => {}); });",
-            "c.action((cx) => { cx.controller(); });",
-            "c.action(() => {}).pause();",
-            "c.action(() => {}).cleanup(() => {});"
+            "c.action(() => {});",
+            "c.on(() => {});",
+            "c.on(n, (v: string) => {});",
+            "c.on(n, () => {}).cleanup(() => {});",
+            "c.on(n, () => {}).val(n);",
+            "c.on(n, () => {}).pause();"
         ];
         const header = [
-            `import { c, STABLE, WEAK, EAGER, LOADING, ERROR, REFUSE, PANIC, Defect, Fatal } from "./index.js";`,
+            `import { c, STABLE, EAGER, LOADING, ERROR, TRACKING, REFUSE, PANIC, FATAL, Defect } from "./index.js";`,
             "const n = c.compute(() => 1);",
             `declare const d: import("./index.js").Defect;`
         ];

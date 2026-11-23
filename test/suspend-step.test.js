@@ -504,6 +504,80 @@ describe("steps: a promise a callback returns is adopted", () => {
 	});
 });
 
+describe("callbacks and a promise in one run fail it", () => {
+	test("an async fn that suspends with callbacks and then awaits fails, and its callback never runs", async () => {
+		let t;
+		const log = [];
+		const r = root((r) => {
+			const a = done(r, 1);
+			t = r.task(async (cx) => {
+				cx.suspend(a, (v) => {
+					log.push("callback");
+					return v;
+				});
+				await tick();
+				log.push("after await");
+			});
+		});
+		await settle();
+		expect(t.is(ERROR)).toBe(true);
+		expect(t.get().type).toBe(PANIC);
+		expect(log).toEqual(["after await"]);
+		r.dispose();
+	});
+
+	test("an async callback that suspends with callbacks fails the run, as an async fn does", async () => {
+		let t;
+		const log = [];
+		const r = root((r) => {
+			const a = done(r, 1);
+			t = r.task((cx) =>
+				cx.suspend(a, async () => {
+					cx.suspend(a, (v) => {
+						log.push("next step");
+						return v + 10;
+					});
+					await tick();
+					log.push("after await");
+				})
+			);
+		});
+		await settle();
+		expect(t.is(ERROR)).toBe(true);
+		expect(t.get().type).toBe(PANIC);
+		expect(log).toEqual(["after await"]);
+		r.dispose();
+	});
+
+	test("a spawn's async callback that suspends with callbacks fails it, and its context is closed after", async () => {
+		const log = [];
+		const r = root((r) => {
+			const a = done(r, 1);
+			r.spawn((cx) => {
+				cx.recover((e) => {
+					log.push(e.error.message);
+					return true;
+				});
+				return cx.suspend(a, async () => {
+					cx.suspend(a, () => {});
+					await tick();
+					try {
+						cx.val(a);
+					} catch (e) {
+						log.push(e.message);
+					}
+				});
+			});
+		});
+		await settle();
+		expect(log).toEqual([
+			"Cannot suspend() with callbacks in an async fn",
+			"Cannot use a context outside its run",
+		]);
+		r.dispose();
+	});
+});
+
 describe("promises and plain values in suspend", () => {
 	test("the callback form takes a single promise", async () => {
 		let t;
@@ -767,5 +841,54 @@ describe("an async write tells readers the resource is loading", () => {
 		expect(res.get()).toBe(2);
 		expect(runs).toBe(2);
 		r.dispose();
+	});
+});
+
+describe("a step that awaits a task as a promise before its callback suspend", () => {
+	/** The promise waiter is the callback's own: it is not relayed as the
+	 *  step's callback, so the run ends with its real next step. */
+	test("the run ends with the callback's next step, not the promise await", async () => {
+		const log = [];
+		const da = deferred();
+		const db = deferred();
+		root((r) => {
+			const settled = r.task(() => 1);
+			const t1 = r.task((cx) => cx.suspend(da.promise));
+			const t2 = r.task((cx) => cx.suspend(db.promise));
+			r.spawn((cx) => {
+				cx.finalize(() => log.push("end"));
+				cx.suspend(settled, () => {
+					cx.suspend(t1).then((v) => log.push("await " + v));
+					return cx.suspend(t2, (v) => log.push("step " + v));
+				});
+			});
+		});
+		da.resolve("a");
+		await settle();
+		db.resolve("b");
+		await settle();
+		expect(log).toEqual(["await a", "step b", "end"]);
+	});
+
+	/** In a task, the step settles it with the callback's value, not
+	 *  with what the promise waiter's resolve returns. */
+	test("a task's step settles with the callback's value", async () => {
+		const da = deferred();
+		const db = deferred();
+		let t;
+		root((r) => {
+			const settled = r.task(() => 1);
+			const t1 = r.task((cx) => cx.suspend(da.promise));
+			const t2 = r.task((cx) => cx.suspend(db.promise));
+			t = r.task((cx) => cx.suspend(settled, () => {
+				cx.suspend(t1).then(() => { });
+				return cx.suspend(t2, (v) => "got " + v);
+			}));
+		});
+		da.resolve("a");
+		await settle();
+		db.resolve("b");
+		await settle();
+		expect(t.get()).toBe("got b");
 	});
 });

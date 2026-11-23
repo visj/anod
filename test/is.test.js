@@ -5,7 +5,7 @@ import {
     root,
     c,
     STABLE,
-    WEAK,
+    TRACKING,
     EAGER,
     DEFER,
     DISPOSED,
@@ -14,51 +14,62 @@ import {
     REFUSE,
     PANIC
 } from "#anod";
-import { FLAG_STALE, FLAG_OWNER, FLAG_MUTABLE } from "#anod-internal";
+import { FLAG_STALE, FLAG_SHIELD, FLAG_MUTABLE } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
 
 describe("is()", () => {
-    test("reads back the creation options of a compute", () => {
+    test("reads back EAGER; DEFER only applies at creation, and reads as false", () => {
+        const s = signal(1);
+        const plain = c.compute((cx) => cx.val(s));
+        const eager = c.compute((cx) => cx.val(s), void 0, EAGER);
+        const deferred = c.compute((cx) => cx.val(s), void 0, DEFER);
+        expect([plain.is(EAGER), plain.is(DEFER)]).toEqual([false, false]);
+        expect(eager.is(EAGER)).toBe(true);
+        expect(deferred.is(DEFER)).toBe(false);
+        expect(eager.is(DEFER)).toBe(false);
+    });
+
+    test("TRACKING: a node tracks its deps unless it is STABLE", () => {
         const s = signal(1);
         const plain = c.compute((cx) => cx.val(s));
         const stable = c.compute((cx) => cx.val(s), void 0, STABLE);
-        const weak = c.compute((cx) => cx.val(s), void 0, WEAK);
-        const eager = c.compute((cx) => cx.val(s), void 0, EAGER);
-        const deferred = c.compute((cx) => cx.val(s), void 0, DEFER);
-        expect([plain.is(STABLE), plain.is(WEAK), plain.is(EAGER), plain.is(DEFER)]).toEqual([false, false, false, false]);
-        expect(stable.is(STABLE)).toBe(true);
-        expect(weak.is(WEAK)).toBe(true);
-        expect(eager.is(EAGER)).toBe(true);
-        expect(deferred.is(DEFER)).toBe(true);
-        expect(stable.is(WEAK)).toBe(false);
+        expect(plain.is(TRACKING)).toBe(true);
+        expect(stable.is(TRACKING)).toBe(false);
     });
 
     test("JavaScript can pass several options at creation", () => {
         const s = signal(1);
-        const n = c.compute((cx) => cx.val(s), void 0, STABLE | WEAK);
-        expect([n.is(STABLE), n.is(WEAK), n.is(EAGER)]).toEqual([true, true, false]);
+        const n = c.compute((cx) => cx.val(s), void 0, STABLE | EAGER);
+        expect([n.is(TRACKING), n.is(EAGER), n.is(DEFER)]).toEqual([false, true, false]);
     });
 
-    test("a bound node is always stable", () => {
+    test("a bound node never tracks", () => {
         const s = signal(1);
         const n = c.compute(s, (v) => v + 1);
         let inside;
         c.effect(s, (v, cx) => {
-            inside = cx.is(STABLE);
+            inside = cx.is(TRACKING);
         });
-        expect(n.is(STABLE)).toBe(true);
-        expect(inside).toBe(true);
+        expect(n.is(TRACKING)).toBe(false);
+        expect(inside).toBe(false);
+    });
+
+    test("a disposed node is not tracking", () => {
+        const s = signal(1);
+        const n = c.compute((cx) => cx.val(s));
+        n.dispose();
+        expect(n.is(TRACKING)).toBe(false);
     });
 
     test("works on c inside the node's own callback", () => {
         const s = signal(1);
         let seen;
         const n = c.compute((cx) => {
-            seen = [cx.is(STABLE), cx.is(DISPOSED)];
+            seen = [cx.is(TRACKING), cx.is(DISPOSED)];
             return cx.val(s);
-        }, void 0, STABLE);
+        });
         n.get();
         expect(seen).toEqual([true, false]);
     });
@@ -138,7 +149,7 @@ describe("is()", () => {
         expect(n.is(REFUSE)).toBe(false);
         expect(n.is(PANIC)).toBe(false);
         const r = root(() => {});
-        expect(r.is(FLAG_OWNER)).toBe(false);
+        expect(r.is(FLAG_SHIELD)).toBe(false);
         expect(signal(1, false).is(FLAG_MUTABLE)).toBe(false);
     });
 

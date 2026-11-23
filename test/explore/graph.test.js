@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, describeSrc, test, expect } from "#test-runner";
 import {
     signal,
     resource,
@@ -10,11 +10,10 @@ import {
     PANIC,
     DEFER,
     STABLE,
-    WEAK,
     EAGER,
     DISPOSED,
     ERROR,
-} from "#anod-src";
+} from "#anod";
 import { spawnSync } from "node:child_process";
 
 /**
@@ -65,7 +64,7 @@ function expectIntegrity(node) {
     }
 }
 
-describe("dynamic dependencies", () => {
+describeSrc("dynamic dependencies", () => {
     test("switching branches stops reacting to the inactive branch", () => {
         const cond = signal(true);
         const a = signal("a");
@@ -297,60 +296,7 @@ describe("dynamic dependencies", () => {
         expect(runs).toBe(r + 3);
     });
 
-    /**
-     * BUG. Expected: a weak compute that read nothing, was released, and
-     * is then re-evaluated reading `x`, tracks `x` and reports the new
-     * value after `x` changes. Actual: `w.get()` returns the stale 2.
-     * Root cause: patchDeps (src/internal.js:3286-3292) handles "no dep1
-     * yet" by connecting the first new dep and writing it to `deps[i]`
-     * without assigning `node._dep1` or advancing `tail`; with tail still
-     * 0 the dep1 promotion (src/internal.js:3303) is skipped and the
-     * `tail === 0` branch nulls `_deps`, so the node ends up with no deps
-     * while `x` still lists it as a subscriber. (A dep-less node only
-     * re-runs once released by WEAK, which marks it STALE.)
-     */
-    test("weak compute with no deps keeps the dep it picks up after release", () => {
-        let mode = false;
-        const a = signal(1);
-        const x = c.compute((cx) => cx.val(a) * 2);
-        const w = c.compute((cx) => (mode ? cx.val(x) : 0), void 0, WEAK);
-        const e = c.effect((cx) => {
-            cx.val(w);
-        });
-        e.dispose();
-        mode = true;
-        expect(w.get()).toBe(2);
-        a.set(2);
-        expect(w.get()).toBe(4);
-    });
 
-    /**
-     * BUG. Same setup, but the released weak compute is read by an
-     * effect. Expected: the effect sees [2, 4]. Actual: `a.set(2)` throws
-     * "null is not an object (evaluating 'dep._flag')". Root cause: the
-     * same patchDeps bug (src/internal.js:3286-3292) leaves `_dep1`
-     * null on a PENDING node, and checkRun dereferences it
-     * (src/internal.js:3483, 3490).
-     */
-    test("weak compute with no deps, re-read by an effect, does not crash checkRun", () => {
-        let mode = false;
-        const a = signal(1);
-        const x = c.compute((cx) => cx.val(a) * 2);
-        const w = c.compute((cx) => (mode ? cx.val(x) : 0), void 0, WEAK);
-        const e = c.effect((cx) => {
-            cx.val(w);
-        });
-        e.dispose();
-        mode = true;
-        const seen = [];
-        root((r) => {
-            r.effect((cx) => {
-                seen.push(cx.val(w));
-            });
-        });
-        expect(() => a.set(2)).not.toThrow();
-        expect(seen).toEqual([2, 4]);
-    });
 
     /**
      * BUG. Expected: a compute that stops reading its only dep `y` (a
@@ -449,7 +395,7 @@ describe("dynamic dependencies", () => {
     });
 });
 
-describe("version stamping across nesting", () => {
+describeSrc("version stamping across nesting", () => {
     test("outer effect reads A, pulls a stale inner compute that reads A, reads A again", () => {
         const a = signal(1);
         const gate = signal(false);
@@ -831,7 +777,7 @@ describe("cycles", () => {
     });
 });
 
-describe("options", () => {
+describeSrc("options", () => {
     test("STABLE: deps come from the first run only", () => {
         const flag = signal(false);
         const a = signal(1);
@@ -902,104 +848,10 @@ describe("options", () => {
         expect(runs).toBe(2);
     });
 
-    test("WEAK: released compute re-subscribes and updates when observed again", () => {
-        const s = signal(1);
-        let runs = 0;
-        let cleanups = 0;
-        const w = c.compute((cx) => {
-            runs++;
-            cx.cleanup(() => {
-                cleanups++;
-            });
-            return cx.val(s) * 2;
-        }, void 0, WEAK);
-        const e1 = c.effect((cx) => {
-            cx.val(w);
-        });
-        e1.dispose();
-        expect(cleanups).toBe(1);
-        expect(w._value).toBeUndefined();
-        s.set(2);
-        expect(runs).toBe(1);
-        const seen = [];
-        const e2 = c.effect((cx) => {
-            seen.push(cx.val(w));
-        });
-        s.set(3);
-        expect(seen).toEqual([4, 6]);
-        expect(runs).toBe(3);
-        e2.dispose();
-        expect(cleanups).toBe(3);
-        expect(w.get()).toBe(6);
-    });
 
-    /**
-     * A released weak compute keeps nothing from its previous life, not
-     * even its seed: the seed is the first prev, and releasing drops
-     * prev. The recompute gets undefined as prev, so a default
-     * parameter reapplies on every fresh activation.
-     */
-    test("WEAK: recompute after release gets undefined as prev, not the seed", () => {
-        const s = signal(1);
-        const prevs = [];
-        const w = c.compute((cx, prev) => {
-            prevs.push(prev);
-            return cx.val(s);
-        }, 100, WEAK);
-        const e = c.effect((cx) => {
-            cx.val(w);
-        });
-        e.dispose();
-        expect(w._value).toBeUndefined();
-        w.get();
-        expect(prevs).toEqual([100, void 0]);
-    });
 
-    test("WEAK: a default parameter reapplies after release", () => {
-        const s = signal(1);
-        const w = c.compute((cx, prev = 100) => prev + cx.val(s), void 0, WEAK);
-        const e = c.effect((cx) => {
-            cx.val(w);
-        });
-        expect(w.get()).toBe(101);
-        e.dispose();
-        expect(w.get()).toBe(101);
-    });
 
-    test("WEAK: a seed mutated in place is not retained after release", () => {
-        const s = signal(1);
-        const seed = [];
-        const w = c.compute((cx, prev) => {
-            prev = prev || [];
-            prev.push(cx.val(s));
-            return prev;
-        }, seed, WEAK);
-        const e = c.effect((cx) => {
-            cx.val(w);
-        });
-        s.set(2);
-        expect(w.get()).toBe(seed);
-        e.dispose();
-        expect(w._value).toBeUndefined();
-        const next = w.get();
-        expect(next).not.toBe(seed);
-        expect(next).toEqual([2]);
-    });
 
-    test("WEAK: recompute after release gets undefined as prev", () => {
-        const s = signal(1);
-        const prevs = [];
-        const w = c.compute((cx, prev) => {
-            prevs.push(prev);
-            return cx.val(s);
-        }, 100, WEAK);
-        const e = c.effect((cx) => {
-            cx.val(w);
-        });
-        e.dispose();
-        w.get();
-        expect(prevs).toEqual([100, void 0]);
-    });
 
     /**
      * BUG. Expected: an eager compute that recomputes to the same value
@@ -1099,76 +951,6 @@ describe("options", () => {
         expect(viaMid).toBe(1);
     });
 
-    test("pause()/resume() inside a batch with pending updates runs once with the latest value", () => {
-        const s = signal(0);
-        const x = c.compute((cx) => cx.val(s) * 2);
-        const seen = [];
-        const e = c.effect((cx) => {
-            seen.push(cx.val(x));
-        });
-        e.pause();
-        s.set(1);
-        s.set(2);
-        expect(seen).toEqual([0]);
-        batch(() => {
-            s.set(3);
-            e.resume();
-            s.set(4);
-        });
-        expect(seen).toEqual([0, 8]);
-        batch(() => {
-            e.pause();
-            s.set(5);
-        });
-        expect(seen).toEqual([0, 8]);
-        e.resume();
-        expect(seen).toEqual([0, 8, 10]);
-    });
-
-    test("resume() of a pending-only effect whose upstream absorbed the change does not run it", () => {
-        const s = signal(2);
-        const even = c.compute((cx) => cx.val(s) % 2 === 0);
-        let runs = 0;
-        const e = c.effect((cx) => {
-            cx.val(even);
-            runs++;
-        });
-        e.pause();
-        s.set(4);
-        e.resume();
-        expect(runs).toBe(1);
-        s.set(5);
-        expect(runs).toBe(2);
-    });
-
-    /**
-     * BUG (medium). Expected: an effect paused by a sibling earlier in the
-     * same flush does not run ("While paused ... defers all
-     * re-evaluation until resume()"). Actual: it runs (2), and since its
-     * flags are cleared by that run, resume() has nothing to replay.
-     * Root cause: pause() only sets FLAG_PAUSED (src/internal.js:1124),
-     * which notify() honours, but an effect already queued in RECEIVERS
-     * is run by flushEffects without checking FLAG_PAUSED
-     * (src/internal.js:4238-4240).
-     */
-    test("an effect paused by a sibling during the flush does not run", () => {
-        const s = signal(0);
-        let e2runs = 0;
-        let e2 = null;
-        c.effect((cx) => {
-            if (cx.val(s) === 1) {
-                e2.pause();
-            }
-        });
-        e2 = c.effect((cx) => {
-            cx.val(s);
-            e2runs++;
-        });
-        s.set(1);
-        expect(e2runs).toBe(1);
-        e2.resume();
-        expect(e2runs).toBe(2);
-    });
 });
 
 describe("nested creation and disposed deps", () => {
@@ -1305,7 +1087,7 @@ describe("nested creation and disposed deps", () => {
     });
 });
 
-describe("subscriber bookkeeping", () => {
+describeSrc("subscriber bookkeeping", () => {
     test("disposing 40 of 50 subscribers: only the live ones run, subs compacted", () => {
         const s = signal(0);
         const runs = new Array(50).fill(0);

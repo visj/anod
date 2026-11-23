@@ -1,7 +1,28 @@
 import { describe, test } from 'node:test';
+import { FATAL } from '#anod';
 import { strict as assert } from 'node:assert';
 
 export { describe, test };
+
+/**
+ * Whether "#anod" resolved to the source files, not the minified build.
+ * The build renames the engine's fields, so tests that read them only
+ * run against src.
+ */
+export const SRC = import.meta.resolve('#anod').endsWith('/src/index.js');
+
+/** A describe whose tests read engine fields: skipped against dist. */
+export const describeSrc = SRC ? describe : describe.skip;
+
+/** Whether `err` is a Defect of type FATAL, what a c.fatal() throws. */
+export function isFatal(err) {
+    return err !== null && typeof err === 'object' && err.type === FATAL;
+}
+
+/** What each error a Defect holds was given: its own, then its inner ones. */
+export function errorsOf(err) {
+    return [err.error].concat((err.inner || []).map((e) => e.error));
+}
 
 /** Forces a full stop-the-world GC via Node's --expose-gc global. */
 export function forceGC() {
@@ -45,7 +66,8 @@ export async function expectCollected(refs) {
 /**
  * Lightweight expect() shim that covers the assertion surface used by our tests.
  * Supports: toBe, toEqual, toBeInstanceOf, toBeNull, toBeUndefined,
- * toBeGreaterThan, toMatch, toContain, toThrow,
+ * toBeTruthy, toBeGreaterThan, toBeLessThanOrEqual, toMatch, toContain,
+ * toContainEqual, toThrow,
  * and the .not modifier for each.
  * @param {*} actual
  */
@@ -109,6 +131,21 @@ function makeAssertions(actual, negated) {
                 assert.ok(actual > expected, `Expected ${actual} to be greater than ${expected}`);
             }
         },
+        toBeTruthy() {
+            if (negated) {
+                assert.ok(!actual, `Expected ${actual} to be falsy`);
+            } else {
+                assert.ok(actual, `Expected ${actual} to be truthy`);
+            }
+        },
+        /** @param {number} expected */
+        toBeLessThanOrEqual(expected) {
+            if (negated) {
+                assert.ok(!(actual <= expected), `Expected ${actual} not to be at most ${expected}`);
+            } else {
+                assert.ok(actual <= expected, `Expected ${actual} to be at most ${expected}`);
+            }
+        },
         /** @param {string|RegExp} expected */
         toMatch(expected) {
             const matched = typeof expected === 'string' ? actual.includes(expected) : expected.test(actual);
@@ -126,7 +163,23 @@ function makeAssertions(actual, negated) {
                 assert.ok(actual.includes(expected), `Expected ${actual} to contain ${expected}`);
             }
         },
-        /** @param {string|RegExp} [expected] */
+        /** @param {*} expected - deep-equal to an item */
+        toContainEqual(expected) {
+            const found = actual.some((item) => {
+                try {
+                    assert.deepStrictEqual(item, expected);
+                    return true;
+                } catch {
+                    return false;
+                }
+            });
+            if (negated) {
+                assert.ok(!found, `Expected ${JSON.stringify(actual)} not to contain ${JSON.stringify(expected)}`);
+            } else {
+                assert.ok(found, `Expected ${JSON.stringify(actual)} to contain ${JSON.stringify(expected)}`);
+            }
+        },
+        /** @param {string|RegExp|Function} [expected] */
         toThrow(expected) {
             if (typeof actual !== 'function') {
                 throw new TypeError('expect(fn).toThrow() requires a function');
@@ -155,6 +208,9 @@ function makeAssertions(actual, negated) {
                         }
                         if (expected instanceof RegExp) {
                             return expected.test(msg);
+                        }
+                        if (typeof expected === 'function') {
+                            return e instanceof expected;
                         }
                         return false;
                     });

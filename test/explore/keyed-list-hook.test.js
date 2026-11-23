@@ -1,12 +1,9 @@
-import { describe, test, expect } from "#test-runner";
-import {
-    Effect, Root, Fatal, signal, root, batch, connect, addOwned, startRoot, startEffect,
-    FLAG_STABLE, FLAG_BOUND, FLAG_SINGLE, FLAG_OWNER, FLAG_DISPOSED, DISPOSED
-} from "../../src/internal.js";
+import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
+import { Effect, Root, signal, root, batch, connect, addOwned, startRoot, startEffect, FLAG_BOUND, FLAG_SINGLE, TYPE_OWNER, FLAG_DISPOSED, DISPOSED } from "#anod-internal";
 
 /**
  * Spike, design C: the keyed list of keyed-list.test.js, with its items
- * kept in the list's _owned. Then pause() reaches them, and the list is
+ * kept in the list's _owned. Then a freeze reaches them, and the list is
  * queued ahead of their effects, as an owner with children is. A re-run
  * would dispose them, so the list decides what its re-run tears down,
  * through a hook anod does not have yet. Skipped until it does. The hook,
@@ -23,7 +20,7 @@ import {
  * which _dispose() sets before it tears down.
  */
 function ListEffect(owner, list, key, render) {
-    Effect.call(this, FLAG_STABLE | FLAG_BOUND | FLAG_SINGLE, reconcile, list, owner, void 0);
+    Effect.call(this, FLAG_BOUND | FLAG_SINGLE, reconcile, list, owner, void 0);
     this._key = key;
     this._render = render;
     this._items = new Map();
@@ -90,7 +87,7 @@ function For(owner, list, key, render) {
     node._dep1slot = connect(list, node, -1);
     node._level = owner._level + 1;
     node._owned = [];
-    if (owner._flag & FLAG_OWNER) {
+    if (owner._type & TYPE_OWNER) {
         addOwned(owner, node);
     }
     startEffect(node);
@@ -259,7 +256,8 @@ describe.skip("keyed list spike, design C (hook)", () => {
     test("c.fatal() inside an item ends the whole tree", () => {
         const boom = signal(false);
         let r;
-        expect(() => {
+        let caught = null;
+        try {
             r = root((r) => {
                 For(r, signal([1]), (x) => x, (rc) => {
                     rc.effect(boom, (b, c) => {
@@ -270,24 +268,12 @@ describe.skip("keyed list spike, design C (hook)", () => {
                 });
             });
             boom.set(true);
-        }).toThrow(Fatal);
+        } catch (err) {
+            caught = err;
+        }
+        expect(isFatal(caught)).toBe(true);
+        expect(errorsOf(caught)).toEqual(["item"]);
         expect(r.is(DISPOSED)).toBe(true);
-    });
-
-    test("pausing the outer root pauses the items too", () => {
-        const value = signal(0);
-        const seen = [];
-        const r = root((r) => {
-            For(r, signal([1]), (x) => x, (rc) => {
-                rc.effect(value, (v) => { seen.push(v); });
-            });
-        });
-        r.pause();
-        value.set(1);
-        expect(seen).toEqual([0]);
-        r.resume();
-        expect(seen).toEqual([0, 1]);
-        r.dispose();
     });
 
     test("a shielded item holds the list's re-run until it ends", async () => {

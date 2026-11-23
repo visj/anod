@@ -1,7 +1,6 @@
-import { bench, run } from 'mitata';
 import { EXPECTED } from './expected.js';
-import { signal, computed, effect, startBatch, endBatch } from 'alien-signals';
-import { saveRun } from './save-run.js';
+import { signal, computed, effect, effectScope, startBatch, endBatch } from 'alien-signals';
+import { selectBenches, addBench, once, finish, fanSchedule, layeredSources, meshSources } from './shared.js';
 
 let sink = 0;
 let counter = 0;
@@ -366,6 +365,281 @@ function benchCreateComputations(count) {
     };
 }
 
+/* === S.js Creation Benchmarks === */
+
+/**
+ * Create computeds over sources made fresh for each iteration (outside the
+ * timing), and read each one once so lazy frameworks evaluate it too.
+ * @param {number} nodes
+ * @param {number} fanIn - sources each computed reads
+ * @param {number} fanOut - computeds that share one source group
+ */
+function setupCreateFan(nodes, fanIn, fanOut) {
+    const count = (nodes / fanOut) * fanIn;
+    return {
+        prepare() {
+            const sources = new Array(count);
+            for (let i = 0; i < count; i++) {
+                sources[i] = signal(i);
+            }
+            return sources;
+        },
+        run(sources) {
+            const list = new Array(nodes);
+            for (let i = 0; i < nodes; i++) {
+                const offset = Math.floor(i / fanOut) * fanIn;
+                let node;
+                if (fanIn === 1) {
+                    const source = sources[offset];
+                    node = computed(() => {
+                        counter++;
+                        return source();
+                    });
+                } else {
+                    node = computed(() => {
+                        counter++;
+                        let sum = 0;
+                        for (let j = 0; j < fanIn; j++) {
+                            sum += sources[offset + j]();
+                        }
+                        return sum;
+                    });
+                }
+                list[i] = node;
+                sink += node();
+            }
+            return list;
+        },
+    };
+}
+
+/* === Fan Benchmarks === */
+
+/** One source, a computed over it, and 96 effects split between the two. */
+function setupFanEffects() {
+    const head = signal(0);
+    const doubled = computed(() => {
+        counter++;
+        return head() * 2;
+    });
+    for (let i = 0; i < 48; i++) {
+        effect(() => {
+            counter++;
+            sink += head();
+        });
+    }
+    for (let i = 0; i < 48; i++) {
+        effect(() => {
+            counter++;
+            sink += doubled();
+        });
+    }
+    let i = 0;
+    return () => {
+        head(++i);
+    };
+}
+
+/**
+ * 128 sources summed by one computed with an effect, plus an effect that
+ * reads every 16th source directly. Each iteration writes 8 distinct
+ * sources in one batch.
+ */
+function setupFanSources() {
+    const sources = new Array(128);
+    for (let i = 0; i < 128; i++) {
+        sources[i] = signal(i);
+    }
+    const total = computed(() => {
+        counter++;
+        let sum = 0;
+        for (let i = 0; i < 128; i++) {
+            sum += sources[i]();
+        }
+        return sum;
+    });
+    effect(() => {
+        counter++;
+        sink += total();
+    });
+    effect(() => {
+        counter++;
+        let sum = 0;
+        for (let i = 0; i < 128; i += 16) {
+            sum += sources[i]();
+        }
+        sink += sum;
+    });
+    const writes = fanSchedule();
+    const len = writes.length;
+    let step = 0;
+    let value = 128;
+    return () => {
+        batch(() => {
+            for (let i = 0; i < 8; i++) {
+                sources[writes[step++]](++value);
+            }
+        });
+        if (step === len) {
+            step = 0;
+        }
+    };
+}
+
+/* === Lifecycle Benchmark === */
+
+/**
+ * Create an owned graph of 32 computeds with an effect each, propagate one
+ * write, dispose the graph, and write again: nothing may run after disposal.
+ */
+function setupLifecycle() {
+    const width = 32;
+    const head = signal(0);
+    let cycle = 0;
+    return () => {
+        const dispose = effectScope(() => {
+            for (let i = 0; i < width; i++) {
+                const node = computed(() => {
+                    counter++;
+                    return head() + i;
+                });
+                effect(() => {
+                    counter++;
+                    sink += node();
+                });
+            }
+        });
+        head(++cycle);
+        dispose();
+        head(++cycle);
+    };
+}
+
+/* === Object Publication Benchmarks === */
+
+/** Write a new object to a signal every iteration. */
+function setupObjectReplace() {
+    const payload = signal({ count: 0 });
+    const derived = computed(() => {
+        counter++;
+        return payload().count * 2;
+    });
+    effect(() => {
+        counter++;
+        sink += derived();
+    });
+    let i = 0;
+    return () => {
+        payload({ count: ++i });
+    };
+}
+
+/** Mutate one object in place and publish it through a version signal. */
+function setupObjectVersioned() {
+    const shared = { count: 0 };
+    const payload = signal(shared);
+    const version = signal(0);
+    const derived = computed(() => {
+        counter++;
+        version();
+        return payload().count * 2;
+    });
+    effect(() => {
+        counter++;
+        sink += derived();
+    });
+    let i = 0;
+    return () => {
+        shared.count = ++i;
+        version(i);
+    };
+}
+
+/* === Large Graph Benchmarks === */
+
+/** A static 32x8 rectangular graph with an effect on every leaf. */
+function setupPushRect() {
+    const { sources, layers } = makeDynGraph(32, 8, 1, 4);
+    const leaves = layers[layers.length - 1];
+    for (let r = 0; r < leaves.length; r++) {
+        const leaf = leaves[r];
+        effect(() => {
+            counter++;
+            sink += leaf();
+        });
+    }
+    let iter = 0;
+    return () => {
+        iter++;
+        const sourceDex = iter % 32;
+        sources[sourceDex](iter + sourceDex);
+    };
+}
+
+/**
+ * Build 32 layers of 512 static computeds over 256 sources, each reading
+ * `fanIn` nodes of the previous layer.
+ * @param {number} fanIn
+ * @param {boolean} mesh - overlapping clusters instead of strided sources
+ */
+function makeLayeredGraph(fanIn, mesh) {
+    const sources = new Array(256);
+    for (let i = 0; i < 256; i++) {
+        sources[i] = signal(i);
+    }
+    let prevRow = sources;
+    for (let layer = 0; layer < 32; layer++) {
+        const row = new Array(512);
+        for (let nodeDex = 0; nodeDex < 512; nodeDex++) {
+            const mySources = mesh
+                ? meshSources(prevRow, nodeDex, fanIn, layer)
+                : layeredSources(prevRow, nodeDex, fanIn, layer);
+            row[nodeDex] = computed(() => {
+                counter++;
+                let sum = 0;
+                for (let s = 0; s < mySources.length; s++) {
+                    sum += mySources[s]();
+                }
+                return sum;
+            });
+        }
+        prevRow = row;
+    }
+    return { sources, leaves: prevRow };
+}
+
+/**
+ * Write `burst` distinct sources (in one batch when more than one), then
+ * read all 512 leaves.
+ * @param {number} fanIn
+ * @param {boolean} mesh
+ * @param {number} burst
+ */
+function setupLayered(fanIn, mesh, burst) {
+    const { sources, leaves } = makeLayeredGraph(fanIn, mesh);
+    for (let r = 0; r < 512; r++) {
+        sink += leaves[r]();
+    }
+    let tick = 256;
+    const write = () => {
+        for (let k = 0; k < burst; k++) {
+            const sourceDex = tick % 256;
+            sources[sourceDex](tick + sourceDex);
+            tick++;
+        }
+    };
+    return () => {
+        if (burst === 1) {
+            write();
+        } else {
+            batch(write);
+        }
+        for (let r = 0; r < 512; r++) {
+            sink += leaves[r]();
+        }
+    };
+}
+
 /* === Dynamic Graph Benchmarks === */
 
 /**
@@ -528,7 +802,7 @@ function setupDynUpdate(width, totalLayers, staticFraction, nSources, readFracti
 
 function validate(name, setupFn) {
     const expected = EXPECTED[name];
-    const run = setupFn();
+    const run = once(setupFn());
     counter = 0;
     run();
     if (counter !== expected) {
@@ -537,52 +811,54 @@ function validate(name, setupFn) {
     counter = 0;
 }
 
-validate('deep', setupDeep);
-validate('broad', setupBroad);
-validate('diamond', setupDiamond);
-validate('triangle', setupTriangle);
-validate('mux', setupMux);
-validate('unstable', setupUnstable);
-validate('avoidable', setupAvoidable);
-validate('repeatedObservers', setupRepeatedObservers);
-validate('cellx10', () => setupCellx(10));
-validate('molWire', setupMolWire);
-validate('createComputations1k', () => benchCreateComputations(1000));
-validate('dynBuildSimple', () => setupDynBuild(10, 5, 1, 2));
-validate('dynBuildLargeWebApp', () => setupDynBuild(1000, 12, 0.95, 4));
-validate('dynUpdateSimple', () => setupDynUpdate(10, 5, 1, 2, 0.2));
-validate('dynUpdateDynamic', () => setupDynUpdate(10, 10, 0.75, 6, 0.2));
-validate('dynUpdateLargeWebApp', () => setupDynUpdate(1000, 12, 0.95, 4, 1));
-validate('dynUpdateWideDense', () => setupDynUpdate(1000, 5, 1, 25, 1));
-validate('dynUpdateDeep', () => setupDynUpdate(5, 500, 1, 3, 1));
-validate('dynUpdateVeryDynamic', () => setupDynUpdate(100, 15, 0.5, 6, 1));
-
 /* === Run === */
 
-bench('Kairo: deep propagation', setupDeep());
-bench('Kairo: broad propagation', setupBroad());
-bench('Kairo: diamond', setupDiamond());
-bench('Kairo: triangle', setupTriangle());
-bench('Kairo: mux', setupMux());
-bench('Kairo: unstable', setupUnstable());
-bench('Kairo: avoidable propagation', setupAvoidable());
-bench('Kairo: repeated observers', setupRepeatedObservers());
-bench('CellX 10 layers', setupCellx(10));
-bench('$mol_wire', setupMolWire());
-bench('Create 1k signals', benchCreateSignals(1_000));
-bench('Create 1k computations', benchCreateComputations(1_000));
+/** `[name, expected counter key, setup]`; a null key skips validation. */
+const BENCHES = [
+    ['Kairo: deep propagation', 'deep', setupDeep],
+    ['Kairo: broad propagation', 'broad', setupBroad],
+    ['Kairo: diamond', 'diamond', setupDiamond],
+    ['Kairo: triangle', 'triangle', setupTriangle],
+    ['Kairo: mux', 'mux', setupMux],
+    ['Kairo: unstable', 'unstable', setupUnstable],
+    ['Kairo: avoidable propagation', 'avoidable', setupAvoidable],
+    ['Kairo: repeated observers', 'repeatedObservers', setupRepeatedObservers],
+    ['CellX 10 layers', 'cellx10', () => setupCellx(10)],
+    ['CellX 1000 layers', 'cellx1000', () => setupCellx(1000)],
+    ['CellX 2500 layers', 'cellx2500', () => setupCellx(2500)],
+    ['$mol_wire', 'molWire', setupMolWire],
+    ['Create 1k signals', null, () => benchCreateSignals(1_000)],
+    ['Create 1k computations', 'createComputations1k', () => benchCreateComputations(1_000)],
+    ['Create 1k computations: 1 to 1', 'create1to1', () => setupCreateFan(1000, 1, 1)],
+    ['Create 1k computations: 4 to 1', 'create4to1', () => setupCreateFan(250, 4, 1)],
+    ['Create 1k computations: 1000 to 1', 'create1000to1', () => setupCreateFan(1, 1000, 1)],
+    ['Create 1k computations: 1 to 4', 'create1to4', () => setupCreateFan(1000, 1, 4)],
+    ['Fan: 96 effects on one source', 'fanEffects', setupFanEffects],
+    ['Fan: 128 sources, 8 writes per batch', 'fanSources', setupFanSources],
+    ['Lifecycle: create, update, dispose 32', 'lifecycle', setupLifecycle],
+    ['Object: immutable replacement', 'objectReplace', setupObjectReplace],
+    ['Object: in-place versioned', 'objectVersioned', setupObjectVersioned],
+    ['Push: 32x8 graph, effect per leaf', 'pushRect', setupPushRect],
+    ['Layered: full drain, fan-in 4', 'layeredDrain', () => setupLayered(4, false, 1)],
+    ['Layered: burst of 16 writes, fan-in 8', 'layeredBurst', () => setupLayered(8, false, 16)],
+    ['Diamond mesh: fan-in 8', 'diamondMesh', () => setupLayered(8, true, 1)],
+    ['Dynamic build: simple component', 'dynBuildSimple', () => setupDynBuild(10, 5, 1, 2)],
+    ['Dynamic build: large web app', 'dynBuildLargeWebApp', () => setupDynBuild(1000, 12, 0.95, 4)],
+    ['Dynamic build: wide dense', null, () => setupDynBuild(1000, 5, 1, 25)],
+    ['Dynamic update: simple component', 'dynUpdateSimple', () => setupDynUpdate(10, 5, 1, 2, 0.2)],
+    ['Dynamic update: dynamic component', 'dynUpdateDynamic', () => setupDynUpdate(10, 10, 0.75, 6, 0.2)],
+    ['Dynamic update: large web app', 'dynUpdateLargeWebApp', () => setupDynUpdate(1000, 12, 0.95, 4, 1)],
+    ['Dynamic update: wide dense', 'dynUpdateWideDense', () => setupDynUpdate(1000, 5, 1, 25, 1)],
+    ['Dynamic update: deep', 'dynUpdateDeep', () => setupDynUpdate(5, 500, 1, 3, 1)],
+    ['Dynamic update: dashboard selective reads', 'dynUpdateDashboard', () => setupDynUpdate(64, 6, 0.95, 4, 0.12)],
+    ['Dynamic update: very dynamic', 'dynUpdateVeryDynamic', () => setupDynUpdate(100, 15, 0.5, 6, 1)],
+];
 
-bench('Dynamic build: simple component', setupDynBuild(10, 5, 1, 2));
-bench('Dynamic build: large web app', setupDynBuild(1000, 12, 0.95, 4));
+for (const [name, key, setup] of selectBenches(BENCHES)) {
+    if (key !== null) {
+        validate(key, setup);
+    }
+    addBench(name, setup());
+}
 
-bench('Dynamic build: wide dense', setupDynBuild(1000, 5, 1, 25));
-bench('Dynamic update: simple component', setupDynUpdate(10, 5, 1, 2, 0.2));
-bench('Dynamic update: dynamic component', setupDynUpdate(10, 10, 0.75, 6, 0.2));
-bench('Dynamic update: large web app', setupDynUpdate(1000, 12, 0.95, 4, 1));
-bench('Dynamic update: wide dense', setupDynUpdate(1000, 5, 1, 25, 1));
-bench('Dynamic update: deep', setupDynUpdate(5, 500, 1, 3, 1));
-bench('Dynamic update: very dynamic', setupDynUpdate(100, 15, 0.5, 6, 1));
-
-const results = await run();
-
-saveRun('alien-signals', results);
+await finish('alien-signals');

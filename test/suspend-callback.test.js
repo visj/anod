@@ -358,6 +358,25 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		r.dispose();
 	});
 
+	test("a callback suspend after any other suspend in the fn throws: a promise, a settled task or a value", () => {
+		const caught = [];
+		const r = root((r) => {
+			const done = r.task(() => 1);
+			for (const first of [new Promise(() => {}), done, 5]) {
+				r.spawn((cx) => {
+					cx.suspend(first);
+					try {
+						cx.suspend(done, () => {});
+					} catch (err) {
+						caught.push(err.message);
+					}
+				});
+			}
+		});
+		expect(caught).toEqual(Array(3).fill("Cannot call suspend() on a node that is already suspended"));
+		r.dispose();
+	});
+
 	test("an async spawn cannot use the callback form after an await", async () => {
 		let g, caught;
 		const r = root((r) => {

@@ -1,10 +1,10 @@
 export {
 	REFUSE,
 	PANIC,
-	Fatal,
+	FATAL,
 	DEFER,
 	STABLE,
-	WEAK,
+	TRACKING,
 	EAGER,
 	DISPOSED,
 	LOADING,
@@ -20,8 +20,10 @@ export {
 export type {
 	Resolve,
 	Option,
+	Flag,
 	EffectOption,
 	ResourceOption,
+	StableOption,
 	State,
 	DefectType,
 	Defect,
@@ -54,7 +56,5 @@ export type {
 	TaskReader,
 	SpawnContext,
 	SpawnReader,
-	ActionContext,
-	ActionReader,
 	Factory
 } from "./internal.js";

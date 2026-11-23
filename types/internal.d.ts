@@ -31,27 +31,26 @@ export declare const FLAG_SCHEDULED: number;
 export declare const FLAG_DISPOSED: number;
 export declare const FLAG_ERROR: number;
 export declare const FLAG_MUTABLE: number;
-export declare const FLAG_WEAK: number;
 
 /* Receiver flags (bits 7+) — only valid on Compute/Effect nodes. */
 export declare const FLAG_SETUP: number;
 export declare const FLAG_LOADING: number;
-export declare const FLAG_DEFER: number;
-export declare const FLAG_STABLE: number;
+export declare const FLAG_TRACKING: number;
 export declare const FLAG_EQUAL: number;
 export declare const FLAG_ASYNC: number;
 export declare const FLAG_BOUND: number;
 export declare const FLAG_WAITER: number;
-export declare const FLAG_CHANNEL: number;
+export declare const FLAG_CLEANING: number;
 export declare const FLAG_BLOCKED: number;
 export declare const FLAG_SHIELD: number;
 export declare const FLAG_SUSPEND: number;
-export declare const FLAG_RELAY: number;
 export declare const FLAG_SINGLE: number;
 export declare const FLAG_EAGER: number;
 export declare const FLAG_PURGE: number;
-export declare const FLAG_PAUSED: number;
-export declare const FLAG_OWNER: number;
+export declare const FLAG_DISPOSING: number;
+export declare const TYPE_OWNER: number;
+export declare const TYPE_SENDER: number;
+export declare const TYPE_RECEIVER: number;
 export declare const FLAG_CALLBACK: number;
 /** A scratch mark on any node, set and cleared within one engine call:
  *  cycle checks and the dedupe passes of an async settle. */
@@ -64,46 +63,57 @@ export {};
 declare const OPTION: unique symbol;
 declare const EFFECT_OPTION: unique symbol;
 declare const RESOURCE_OPTION: unique symbol;
+declare const STABLE_OPTION: unique symbol;
 declare const STATE: unique symbol;
+declare const FLAG: unique symbol;
 declare const DEFECT_TYPE: unique symbol;
 
 /**
- * A creation option: STABLE, EAGER, WEAK or DEFER. Pass one in a
- * factory's `opts`; it is fixed once the node is created, and `is()`
- * reads it back.
+ * A creation option: STABLE, EAGER or DEFER. Pass one in a
+ * factory's `opts`; it is fixed once the node is created.
  */
 export type Option = number & { readonly [OPTION]: true };
+/**
+ * What `is()` answers for: the option EAGER, and the states. STABLE is
+ * not one: read `is(TRACKING)`, its inverse. Nor is DEFER, which only
+ * applies when the node is created.
+ */
+export type Flag = number & { readonly [FLAG]: true };
 /** The options an effect or spawn takes too: STABLE and DEFER. */
 export type EffectOption = Option & { readonly [EFFECT_OPTION]: true };
 /** The option a resource takes too: DEFER. */
 export type ResourceOption = EffectOption & { readonly [RESOURCE_OPTION]: true };
-/** A node state, read with `is()`: DISPOSED, LOADING or ERROR. */
-export type State = number & { readonly [STATE]: true };
-/** The type of a Defect: REFUSE or PANIC. */
+/**
+ * The option an unbound effect or spawn takes: STABLE. DEFER
+ * waits for a dep's first change, and an unbound node has none before
+ * its first run.
+ */
+export type StableOption = EffectOption & { readonly [STABLE_OPTION]: true };
+/** A node state, read with `is()`: DISPOSED, LOADING, ERROR or TRACKING. */
+export type State = Flag & { readonly [STATE]: true };
+/** The type of a Defect, in order of severity: REFUSE, PANIC or FATAL. */
 export type DefectType = number & { readonly [DEFECT_TYPE]: true };
 
 export declare const REFUSE: DefectType;
 export declare const PANIC: DefectType;
+export declare const FATAL: DefectType;
 
 /**
- * An error in the signal graph, tagged REFUSE or PANIC. It holds
+ * An error in the signal graph, tagged REFUSE, PANIC or FATAL. It holds
  * any value: pass an `Error` when you want a stack. The public package
  * exports it as a type only; fail a node through `c.refuse()`,
  * `c.panic()` and `c.fatal()`.
+ *
+ * A node's Defect is single: `inner` is null. Where errors leave anod,
+ * from a write, `dispose()`, `root()`, `batch()` or a flush, several are
+ * joined into one Defect for the main error, the first of the highest
+ * type, and `inner` holds the others, in order.
  */
 export declare class Defect<T = unknown> {
 	constructor(error: T, type: DefectType);
 	type: DefectType;
 	error: T;
-}
-
-/**
- * What a flush throws once it ends after one or more `c.fatal()` calls,
- * whose trees it has torn down: `errors` holds what each was given.
- */
-export declare class Fatal {
-	private constructor();
-	readonly errors: unknown[];
+	inner: Defect[] | null;
 }
 
 /**
@@ -114,13 +124,12 @@ export declare class Fatal {
 export declare const DEFER: ResourceOption;
 /**
  * Tracks dependencies on the first run only. Later runs read through
- * `c.val()` without subscribing. A bound node is always stable.
+ * `c.val()` without subscribing. A bound node is always stable. The node
+ * reads back as not `is(TRACKING)`.
  */
-export declare const STABLE: EffectOption;
-/** A compute releases its value and runs its cleanups once it loses its last subscriber. */
-export declare const WEAK: Option;
+export declare const STABLE: StableOption;
 /** A compute re-runs as soon as a dependency changes, instead of when it is read. */
-export declare const EAGER: Option;
+export declare const EAGER: Option & Flag;
 
 /** Every option flag, for masking the opts a caller passes in. */
 export declare const OPTIONS: number;
@@ -131,6 +140,11 @@ export declare const DISPOSED: State;
 export declare const LOADING: State;
 /** The node's value is a Defect. */
 export declare const ERROR: State;
+/**
+ * The node registers the deps it reads: not a STABLE or bound node, nor
+ * a disposed one.
+ */
+export declare const TRACKING: State;
 
 /** Every bit `is()` answers for; the rest are internal. */
 export declare const PUBLIC: number;
@@ -144,7 +158,7 @@ export interface ReadonlySignal<T = any> {
 	get(): T;
 	notify(): void;
 	/** Whether the node has `flag` set: a creation option or a state. */
-	is(flag: Option | State): boolean;
+	is(flag: Flag): boolean;
 }
 
 export interface Signal<T = any> extends ReadonlySignal<T> {
@@ -251,7 +265,7 @@ export interface Task<T = any> extends Compute<T> {}
 
 export interface Root {
 	/** Whether the node has `flag` set: a creation option or a state. */
-	is(flag: Option | State): boolean;
+	is(flag: Flag): boolean;
 	/**
 	 * A handler that returns has handled the error. One that throws passes
 	 * what it throws on, to the next handler and up the owners.
@@ -264,8 +278,6 @@ export interface Root {
 	 * `force` ends the shields and disposes now.
 	 */
 	dispose(force?: boolean): void;
-	pause(): void;
-	resume(): void;
 }
 
 export interface RootConstructor {
@@ -321,48 +333,31 @@ export declare var Effect: EffectConstructor;
 export interface Spawn extends Effect {}
 
 /**
- * A slim sync effect: it runs its fn when its deps change, and nothing
- * else. It owns nothing and takes no cleanup, recover or finalize; the
- * root or effect that creates it disposes it and recovers its errors.
+ * The slimmest receiver, made by `c.on()`: it calls its fn with its
+ * dep's value and its args when the dep changes, and nothing else. It
+ * has no context, tracks no reads, and owns nothing; the root or effect
+ * that creates it disposes it and recovers its errors.
  */
 export interface Action {
-	/** Whether the node has `flag` set: a creation option or a state. */
-	is(flag: Option | State): boolean;
-	/** Runs the action again, as if a dependency had changed. */
+	/** Whether the node has `flag` set: a state. */
+	is(flag: Flag): boolean;
+	/** Runs the action again, as if its dep had changed. */
 	refresh(): void;
 	dispose(): void;
 }
 
-/** Pass `null` as `dep1` for an unbound action, or a sender to bind it. */
 export interface ActionConstructor {
-	new <W = undefined>(
-		opts: number,
-		fn: (c: ActionReader, args: W) => void,
-		dep1: null,
-		owner: Owner | null,
-		args?: W
-	): Action;
 	new <T, W = undefined>(
-		opts: number,
-		fn: (val: T, c: ActionContext, args: W) => void,
+		fn: (val: T, args: W) => void,
 		dep1: ReadonlySignal<T>,
-		owner: Owner | null,
+		owner: Owner | Clock,
 		args?: W
 	): Action;
-	call<W = undefined>(
-		self: Action,
-		opts: number,
-		fn: (c: ActionReader, args: W) => void,
-		dep1: null,
-		owner: Owner | null,
-		args?: W
-	): void;
 	call<T, W = undefined>(
 		self: Action,
-		opts: number,
-		fn: (val: T, c: ActionContext, args: W) => void,
+		fn: (val: T, args: W) => void,
 		dep1: ReadonlySignal<T>,
-		owner: Owner | null,
+		owner: Owner | Clock,
 		args?: W
 	): void;
 	readonly prototype: Action;
@@ -439,10 +434,11 @@ export type Owner = Root | Effect;
 export type Disposer = Sender | Receiver | Root;
 
 /**
- * Bound action callback context: contextual set, pending/rejected
- * checks and is(). The base of every other receiver context.
+ * Base context available on compute, task, effect and spawn callbacks:
+ * contextual set, cleanups, pending/rejected checks, is(), and the
+ * activation's version, controller and defer.
  */
-export interface ActionContext {
+export interface Context {
 	set<T>(sender: Writable<T>, value: T | ((prev: T) => T)): void;
 	set<T>(
 		sender: Resource<T>,
@@ -454,24 +450,18 @@ export interface ActionContext {
 	/** Whether a sender, or any of several, is loading. Subscribes to them. */
 	pending(senders: ReadonlySignal | ReadonlySignal[]): boolean;
 	rejected(sender: ReadonlySignal): Defect | null;
+	/** Runs before the next run, and on disposal. */
+	cleanup(fn: () => void): void;
 	/** Fails the run with a PANIC. A REFUSE becomes a PANIC with its error. */
 	panic(val: unknown): never;
 	/** Whether this node has `flag` set: a creation option or a state. */
-	is(flag: Option | State): boolean;
+	is(flag: Flag): boolean;
 	/**
 	 * Runs this node again, as if a dependency had changed: for a value
 	 * derived from outside the graph. Called during the run, it runs
 	 * again once the run is done.
 	 */
 	refresh(): void;
-}
-
-/**
- * Base context available on compute, task, effect and spawn callbacks.
- * Adds cleanups, the activation's version, controller and defer.
- */
-export interface Context extends ActionContext {
-	cleanup(fn: () => void): void;
 	version(): number;
 	controller(): AbortController;
 	defer<R>(sender: ReadonlySignal<R>): R;
@@ -490,6 +480,8 @@ export interface ComputeContext extends Context {
 	 * returns. Given a Defect, it keeps it.
 	 */
 	refuse<E>(val: E): Defect<E>;
+	/** Runs fn at the end of this run, as an effect's finalize does. */
+	finalize(fn: () => void): void;
 	suspend(
 		fn: (resolve: (value?: any) => void, reject: (error?: any) => void) => void
 	): void;
@@ -510,12 +502,12 @@ export interface RootContext extends Factory {
 	panic(val: unknown): never;
 	/**
 	 * Ends this owner's tree at once: no handler is asked, nothing in it
-	 * runs again, and the flush disposes it and throws a `Fatal`. Given
+	 * runs again, and the flush disposes it and throws a `Defect` of type FATAL. Given
 	 * a Defect, it escalates its error.
 	 */
 	fatal(val: unknown): never;
 	/** Whether this node has `flag` set: a creation option or a state. */
-	is(flag: Option | State): boolean;
+	is(flag: Flag): boolean;
 }
 
 /** Bound effect callback context. */
@@ -535,13 +527,10 @@ export interface EffectContext extends RootContext, Context {
 /** Unbound effect callback context. */
 export interface EffectReader extends EffectContext, Reader {}
 
-/** Unbound action callback context. */
-export interface ActionReader extends ActionContext, Reader {}
-
 /** Bound task callback context. */
 export interface TaskContext extends ComputeContext {
 	suspend<T>(promise: PromiseLike<T>): Promise<T>;
-	suspend<T>(sender: AsyncSender<T>): T | Promise<T>;
+	suspend<T>(sender: AsyncSender<T>): Promise<T>;
 	/**
 	 * Waits through callbacks. A suspend made in a callback is the run's
 	 * next step, and a promise a callback returns is adopted. Return the
@@ -571,7 +560,7 @@ export interface TaskReader extends TaskContext, Reader {}
 /** Bound spawn callback context. */
 export interface SpawnContext extends EffectContext {
 	suspend<T>(promise: PromiseLike<T>): Promise<T>;
-	suspend<T>(sender: AsyncSender<T>): T | Promise<T>;
+	suspend<T>(sender: AsyncSender<T>): Promise<T>;
 	/**
 	 * Waits through callbacks. A suspend made in a callback is the run's
 	 * next step, and a promise a callback returns is adopted. Return the
@@ -672,10 +661,10 @@ export interface Factory {
 	): Task<U>;
 
 	// Unbound effect
-	effect(fn: (c: EffectReader) => void, opts?: EffectOption): Effect;
+	effect(fn: (c: EffectReader) => void, opts?: StableOption): Effect;
 	effect<W>(
 		fn: (c: EffectReader, args: W) => void,
-		opts?: EffectOption,
+		opts?: StableOption,
 		args?: W
 	): Effect;
 	// Bound effect
@@ -688,11 +677,11 @@ export interface Factory {
 	// Unbound spawn
 	spawn(
 		fn: (c: SpawnReader) => Promise<void> | Step<unknown> | void,
-		opts?: EffectOption
+		opts?: StableOption
 	): Spawn;
 	spawn<W>(
 		fn: (c: SpawnReader, args: W) => Promise<void> | Step<unknown> | void,
-		opts?: EffectOption,
+		opts?: StableOption,
 		args?: W
 	): Spawn;
 	// Bound spawn
@@ -702,25 +691,12 @@ export interface Factory {
 		opts?: EffectOption
 	): Spawn;
 
-	// Unbound action
-	action(fn: (c: ActionReader) => void, opts?: EffectOption): Action;
-	action<W>(
-		fn: (c: ActionReader, args: W) => void,
-		opts?: EffectOption,
-		args?: W
-	): Action;
-	// Bound action
-	action<T>(
-		dep: ReadonlySignal<T>,
-		fn: (val: T, c: ActionContext) => void,
-		opts?: EffectOption
-	): Action;
-	action<T, W>(
-		dep: ReadonlySignal<T>,
-		fn: (val: T, c: ActionContext, args: W) => void,
-		opts?: EffectOption,
-		args?: W
-	): Action;
+	/**
+	 * Calls fn with the dep's value and args now, and again each time the
+	 * dep changes. fn gets no context and its reads are not tracked.
+	 */
+	on<T>(dep: ReadonlySignal<T>, fn: (val: T) => void): Action;
+	on<T, W>(dep: ReadonlySignal<T>, fn: (val: T, args: W) => void, args: W): Action;
 }
 
 /** Unowned factory — nodes created through it live until GC or dispose. */

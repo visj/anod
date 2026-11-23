@@ -344,4 +344,98 @@ describe("recover", () => {
             expect(recovered).toBe(false);
         });
     });
+
+    describe("recover handlers in one list with the cleanups and finalizers", () => {
+        test("a cleanup that throws at the re-run goes to its run's handler, registered after it", () => {
+            const s = signal(0);
+            const log = [];
+            root(r => {
+                r.effect(c => {
+                    const v = c.val(s);
+                    c.cleanup(() => {
+                        if (v === 0) {
+                            throw "c0";
+                        }
+                        log.push("clean" + v);
+                    });
+                    c.recover(err => { log.push("rec" + v + ":" + err.error); });
+                    log.push("run" + v);
+                });
+            });
+            s.set(1);
+            s.set(2);
+            expect(log).toEqual(["run0", "rec0:c0", "run1", "clean1", "run2"]);
+        });
+
+        test("finalizers run at the run's end; its cleanups and handler stay for the re-run", () => {
+            const s = signal(0);
+            const log = [];
+            root(r => {
+                r.effect(c => {
+                    const v = c.val(s);
+                    c.recover(err => { log.push("rec" + v + ":" + err.error); });
+                    c.cleanup(() => {
+                        log.push("clean" + v);
+                        if (v === 1) {
+                            throw "boom";
+                        }
+                    });
+                    c.finalize(() => { log.push("fin" + v); });
+                    log.push("run" + v);
+                });
+            });
+            s.set(1);
+            s.set(2);
+            expect(log).toEqual([
+                "run0", "fin0",
+                "clean0", "run1", "fin1",
+                "clean1", "rec1:boom", "run2", "fin2"
+            ]);
+        });
+
+        test("a single recover handler is not run as a cleanup", () => {
+            const s = signal(0);
+            let calls = 0;
+            root(r => {
+                r.effect(c => {
+                    c.val(s);
+                    c.recover(() => { calls++; });
+                });
+            });
+            s.set(1);
+            s.set(2);
+            expect(calls).toBe(0);
+        });
+
+        test("a root's handler takes what its cleanup throws at disposal", () => {
+            const log = [];
+            const r1 = root(r => {
+                r.cleanup(() => { throw "c"; });
+                r.recover(err => { log.push("rec:" + err.error); });
+            });
+            r1.dispose();
+            expect(log).toEqual(["rec:c"]);
+        });
+
+        test("a creation error its owner declined is not asked about again, with a cleanup before the handler", () => {
+            const log = [];
+            let thrown = null;
+            try {
+                root(r => {
+                    r.effect(c => {
+                        c.cleanup(() => { log.push("clean"); });
+                        c.recover(err => {
+                            log.push("rec:" + err.error.message);
+                            throw err;
+                        });
+                        c.effect(() => { throw new Error("boom"); });
+                    });
+                });
+            } catch (err) {
+                thrown = err;
+            }
+            expect(log).toEqual(["rec:boom", "clean"]);
+            expect(thrown.error.message).toBe("boom");
+        });
+    });
 });

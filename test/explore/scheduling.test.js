@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, batch, flush, c, ERROR } from "#anod";
+import { signal, resource, root, batch, flush, c, ERROR, PANIC } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick).then(tick);
@@ -195,13 +195,15 @@ describe("throw mid-drain: engine state afterwards", () => {
         const r = root((r) => {
             r.effect(s, (v) => { if (v > 0) s.set(v + 1); });
         });
-        let message = null;
+        let caught = null;
         try {
             s.set(1);
         } catch (e) {
-            message = e.message;
+            caught = e;
         }
-        expect(message).toBe("Cycle detected");
+        expect(caught.type).toBe(PANIC);
+        expect(caught.error.message).toBe("Cycle detected");
+        expect(caught.inner).toBe(null);
         r.dispose();
 
         const r2 = root((r) => {
@@ -516,7 +518,7 @@ describe("contextual writes (c.set)", () => {
      * Actual: comp.get() returns 0, a stale value, and never recomputes.
      * Root cause: in the same drain, assign(a) marks comp STALE, then
      * comp's own guarded write to `b` runs guardedAssign, whose finally
-     * does `receiver._flag &= ~(FLAG_PAUSED | FLAG_STALE | FLAG_PENDING)`
+     * does `receiver._flag &= ~(FLAG_STALE | FLAG_PENDING)`
      * (src/internal.js:2016). That wipes staleness that came from another
      * dependency.
      */
@@ -655,64 +657,6 @@ describe("contextual writes (c.set)", () => {
     });
 
     /**
-     * Expected: a paused spawn does not re-run when a dep changes.
-     * Actual: the spawn's own c.set (after an await) clears FLAG_PAUSED
-     * when it releases the guard (src/internal.js:2016).
-     * That silently resumes the spawn, and it re-runs on name.set("b").
-     */
-    test("a paused spawn stays paused after its own contextual set", async () => {
-        const name = signal("a");
-        const saved = signal(0);
-        const seen = [];
-        let release;
-        let node;
-        const r = root((r) => {
-            node = r.spawn(async (cx) => {
-                seen.push(cx.val(name));
-                await cx.suspend(new Promise((res) => { release = res; }));
-                cx.set(saved, 1);
-            });
-        });
-        node.pause();
-        release();
-        await settle();
-        expect(saved.get()).toBe(1);
-        name.set("b");
-        expect(seen).toEqual(["a"]);
-        r.dispose();
-    });
-
-    /**
-     * Expected: an effect that went stale while paused re-runs on resume()
-     * (README pause/resume).
-     * Actual: the guarded write cleared FLAG_PAUSED and FLAG_STALE
-     * (src/internal.js:2016), so resume() is a no-op and the "b" update
-     * is lost.
-     */
-    test("resume() re-runs an effect that went stale while paused, even if its c.set drained meanwhile", () => {
-        const name = signal("a");
-        const saved = signal(0);
-        const seen = [];
-        let ctx;
-        let node;
-        const r = root((r) => {
-            node = r.effect((cx) => {
-                ctx = cx;
-                seen.push(cx.val(name));
-            });
-        });
-        node.pause();
-        batch(() => {
-            ctx.set(saved, 1);
-            name.set("b");
-        });
-        expect(saved.get()).toBe(1);
-        node.resume();
-        expect(seen).toEqual(["a", "b"]);
-        r.dispose();
-    });
-
-    /**
      * Expected: c.set on a signal(v, false) with a void updater keeps the
      * mutated object, like set() and the queued c.set path do.
      * Actual: the value becomes undefined.
@@ -810,7 +754,4 @@ describe("ordering and glitch-freedom", () => {
         expect(seen).toEqual([0, 2]);
         r.dispose();
     });
-});
-
-describe("dispose interplay", () => {
 });

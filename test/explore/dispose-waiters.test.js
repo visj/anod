@@ -53,7 +53,7 @@ import { Defect } from "#anod-internal";
  *     "Awaited task was disposed".
  *     If the disposal is part of a teardown (inside a flush, or inside
  *     teardown()), the rejections are not called yet: they go into a
- *     queue (REJECTS), which is delivered once the teardown has finished.
+ *     queue (the write queue), which drains once the teardown has finished.
  *
  * Whoever calls a stored function first checks the waiter: a disposed
  * waiter is skipped. A shielded one (c.shield() promises to run to the
@@ -154,9 +154,9 @@ describe("an owner's teardown and the waiters inside it", () => {
      *
      *     r.dispose()                 (drains inside a flush)
      *       └─ dispose task           ← last created, goes first
-     *            rejectWaiters: the spawn's reject goes into REJECTS
+     *            rejectWaiters: the spawn's reject goes on the write queue
      *       └─ dispose spawn
-     *       teardown finished → deliver REJECTS:
+     *       teardown finished → drain the write queue:
      *            the spawn is disposed → skipped
      *     → seen = []
      *
@@ -197,9 +197,9 @@ describe("an owner's teardown and the waiters inside it", () => {
      * things now stop the continuation:
      *
      *     r.dispose()
-     *       └─ dispose task → reject queued in REJECTS
+     *       └─ dispose task → reject queued on the write queue
      *       └─ dispose spawn
-     *       deliver REJECTS → the spawn is disposed → skipped (rule A)
+     *       drain the write queue → the spawn is disposed → skipped (rule A)
      *
      * Even if the reject had been called, the await would not resume:
      * `c.suspend(task)` now returns `promise.then(guard)`, like
@@ -237,9 +237,9 @@ describe("an owner's teardown and the waiters inside it", () => {
      * they are delivered, so only the timing of the delivery protects it.
      *
      *     r.dispose()
-     *       └─ dispose task → the spawn's onReject queued in REJECTS
+     *       └─ dispose task → the spawn's onReject queued on the write queue
      *       └─ dispose spawn
-     *       deliver REJECTS → the spawn is disposed → skipped
+     *       drain the write queue → the spawn is disposed → skipped
      *     → seen = []
      *
      * Before, the task's disposal called the relay at once: onReject
@@ -274,7 +274,7 @@ describe("an owner's teardown and the waiters inside it", () => {
      *     r.dispose()
      *       └─ dispose task → the spawn's (missing) onReject queued
      *       └─ dispose spawn
-     *       deliver REJECTS → the spawn is disposed → skipped
+     *       drain the write queue → the spawn is disposed → skipped
      *     → no handler runs, nothing is thrown
      *
      * Before, the rejection ran during the task's disposal:
@@ -435,7 +435,7 @@ describe("an owner's teardown and the waiters inside it", () => {
      *     taskRoot.dispose()
      *       └─ dispose task → both rejections queued
      *       └─ dispose sentinel        ← teardown complete
-     *       deliver REJECTS:
+     *       drain the write queue:
      *         callback spawn → onReject runs now (sentinel disposed)
      *         promise spawn  → reject called, the catch runs later
      *     taskRoot.dispose() returns
@@ -518,25 +518,34 @@ describe("a waiter disposed while a settle delivers to it", () => {
      *       task settles; its waiter list is detached:
      *         [ waiter1, waiter2 ]
      *       pass 4, waiter 1 (FLAG_RELAY) → relay → onResolve:
-     *         other().dispose()   ← anod is idle, so this runs now
-     *           waiter 2 is disposed. Disposal resets its flags to
-     *           FLAG_DISPOSED alone, so FLAG_RELAY is gone.
-     *       pass 4, waiter 2: disposed → skipped
-     *     → seen = []
+     *         other().dispose()   ← queued: a settle delivers as a
+     *           transaction, as batch() does (2026-11-19), so a
+     *           callback's writes and disposals drain once it returns
+     *       pass 4, waiter 2: not disposed yet → onResolve(1)
+     *       the drain disposes waiter 2
+     *     → seen = [1], and waiter 2 is disposed
+     *
+     * Before 2026-11-19 the callback ran at idle, so the dispose ran at
+     * once and waiter 2 was skipped (seen = []).
      *
      * Before, the loop did not check: with FLAG_RELAY gone, waiter 2
      * looked like a plain function waiter, and its onResolve(1) was
      * called on a disposed spawn (seen = [1]).
      */
-    test("a callback waiter disposed by an earlier waiter's callback never runs", async () => {
+    test("a callback waiter disposed by an earlier waiter's callback is disposed once the settle has delivered", async () => {
         const seen = [];
+        let second;
         const { r, resolve } = twoWaiters(
-            (cx, task, other) => cx.suspend(task, () => other().dispose()),
+            (cx, task, other) => cx.suspend(task, () => {
+                second = other();
+                second.dispose();
+            }),
             (cx, task) => cx.suspend(task, (v) => seen.push(v))
         );
         resolve(1);
         await wait();
-        expect(seen).toEqual([]);
+        expect(seen).toEqual([1]);
+        expect(second.is(DISPOSED)).toBe(true);
         r.dispose();
     });
 
@@ -812,7 +821,7 @@ describe("a waiter that fails while a task's disposal delivers to it", () => {
      *     taskRoot.dispose()
      *       └─ dispose task → rejectWaiters: list detached, every link
      *          cleared, all three rejections queued
-     *       teardown finished → deliver REJECTS:
+     *       teardown finished → drain the write queue:
      *            w1 → relay → no onReject → w1._error(...)
      *                 w1 declines, r handles → w1 is disposed (its own
      *                 teardown; nothing is left pointing at it)
@@ -950,7 +959,4 @@ describe("the error a disposed task hands its waiters", () => {
         expect(waiter.get().error.message).toBe("Awaited task was disposed");
         r.dispose();
     });
-});
-
-describe("a disposed resource and its waiters", () => {
 });

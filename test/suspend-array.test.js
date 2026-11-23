@@ -120,6 +120,80 @@ describe("suspend([tasks]) consistency", () => {
   });
 });
 
+describe("suspend([tasks]) keeps its own copy of the array", () => {
+  function deferred() {
+    let resolve;
+    const promise = new Promise((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  }
+
+  test("changing the array after an await started does not change what it waits on", async () => {
+    const da = deferred();
+    const db = deferred();
+    let got;
+    const a = c.task(async (cx) => await cx.suspend(da.promise));
+    const b = c.task(async (cx) => await cx.suspend(db.promise));
+    c.spawn(async (cx) => {
+      const arr = [a, b];
+      const p = cx.suspend(arr);
+      arr.pop();
+      arr.push("x");
+      got = await p;
+    });
+    da.resolve(1);
+    db.resolve(2);
+    await settle();
+    expect(got).toEqual([1, 2]);
+  });
+
+  test("changing the array after a callback suspend started does not change what it waits on", async () => {
+    const da = deferred();
+    const db = deferred();
+    let got;
+    const a = c.task(async (cx) => await cx.suspend(da.promise));
+    const b = c.task(async (cx) => await cx.suspend(db.promise));
+    c.spawn((cx) => {
+      const arr = [a, b];
+      cx.suspend(arr, (values) => {
+        got = values;
+      });
+      arr.length = 0;
+    });
+    da.resolve(1);
+    db.resolve(2);
+    await settle();
+    expect(got).toEqual([1, 2]);
+  });
+
+  test("a member whose re-run changes the array while the await reads it does not change the await", async () => {
+    const s = signal(1);
+    const arr = [];
+    const a = c.compute((cx) => {
+      const v = cx.val(s);
+      if (v === 2) {
+        arr.pop();
+      }
+      return v;
+    });
+    const b = c.task(async (cx) => {
+      await cx.suspend(tick());
+      return 3;
+    });
+    arr.push(a, b);
+    a.get();
+    s.set(2);
+    let got;
+    c.spawn(async (cx) => {
+      got = await cx.suspend(arr);
+    });
+    await settle();
+    expect(arr).toEqual([a]);
+    expect(got).toEqual([2, 3]);
+  });
+});
+
 describe("suspend([tasks]) cycles", () => {
   function later() {
     let resolve;

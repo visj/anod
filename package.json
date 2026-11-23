@@ -28,6 +28,7 @@
   "scripts": {
     "make": "bun scripts/build.js",
     "test": "bun test",
+    "test:all": "bun scripts/test.js",
     "docs:check": "bun --preload ./docs/reference/_harness/svelte-plugin.js --conditions browser docs/reference/_harness/run.js"
   },
   "keywords": ["signals", "reactive", "async", "state", "compute", "effect"],
@@ -49,6 +50,9 @@
     "@reactively/core": "^0.0.8",
     "@solidjs/signals": "^2.0.0-beta.8",
     "@tanstack/react-query": "^5.107.1",
+    "@volynets/reflex": "3.0.3",
+    "@volynets/reflex-async": "0.2.3",
+    "@volynets/reflex-runtime": "1.2.2",
     "@zeix/cause-effect": "^1.2.1",
     "alien-signals": "^3.1.2",
     "jotai": "^3.0.2",
@@ -64,13 +68,12 @@
   },
   "imports": {
     "#anod": {
-      "src": "./src/index.js",
-      "default": "./dist/index.js"
+      "dist": "./dist/index.js",
+      "default": "./src/index.js"
     },
-    "#anod-src": "./src/index.js",
     "#anod-internal": {
-      "src": "./src/internal.js",
-      "default": "./dist/internal.js"
+      "dist": "./dist/internal.js",
+      "default": "./src/internal.js"
     },
     "#test-runner": {
       "bun": "./test/env/bun.js",
