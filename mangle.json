@@ -358,7 +358,17 @@
       "$queued": "me",
       "$endStep": "Ae",
       "$replayHold": "Ce",
-      "$endHolds": "Pe"
+      "$endHolds": "Pe",
+      "$FLAG_FINALIZE": "ie",
+      "$FLAG_FAILED": "ue",
+      "$awaitAll": "_e",
+      "$throwDefect": "je",
+      "$waitPromise": "Se",
+      "$clearHooks": "xe",
+      "$endFinalize": "Oe",
+      "$hook": "ge",
+      "$keepHooks": "qe",
+      "$callHooks": "ze"
     }
   },
   "props": {
@@ -418,8 +428,7 @@
       "$_save": "dt",
       "$_failed": "vt",
       "$_type": "Et",
-      "$_stream": "bt",
-      "$_blocked": "kt"
+      "$_stream": "bt"
     }
   }
 }

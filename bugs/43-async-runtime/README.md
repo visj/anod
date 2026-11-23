@@ -10,8 +10,8 @@ Found on `fix/round5`, 2026-11-22: parts 1–6 by the async runtime review (`doc
 | 4 | An optimistic save at idle calls a function value as an updater | fixed in `2920548` |
 | 5 | Each finished await leaves a null slot in the awaiter's responds | fixed in `2920548` |
 | 6 | A looping array await of promises gains a dep per member per round | fixed in `2920548` |
-| 7 | A callback suspend on a promise makes a resource per step, and gains a dep per step | fixed in `5f1487b` |
-| 8 | Two array awaits in flight share `FLAG_BLOCKED` | fixed in `61a98c0` |
+| 7 | A callback suspend on a promise makes a resource per step, and gains a dep per step | fixed: a reaction on the promise; arrays without a node use `Promise.all` |
+| 8 | Two array awaits in flight share `FLAG_BLOCKED` | fixed: a second suspend in flight throws SUSPEND_TWICE |
 | 9 | A step's continuation resumes after its run was replaced | fixed: the hold is a bit on the node, cleared where the step ends |
 
 ## 1. A replay that throws after a handler took the error
@@ -61,10 +61,12 @@ Part 6 kept arrays from subscribing to the wrapper, but the single form still di
 
 **Cost:** the callback form lost to `await c.suspend()` in the waterfall and errors rows of `bench/async`, where it should be cheaper.
 
-**Fix:** a `Member` holds what an await reads of a promise (`_flag`, `_value`) and the one waiter's fn.
-- **Settling:** the promise settles it, and calls the fn in a transaction.
-- **Dropping:** it goes on the awaiter's responds like a task, so whatever drops the node's waits drops it too, through `removeWaiter`: a re-run, a disposal, or a step that threw (`dropStep`).
-- **Why the bookkeeping:** chaining on the promise with a time check alone misses `dropStep`. A fn that throws after `c.suspend(p, cb)` then still ran `cb`. The test "a fn that throws after it" catches that version.
+**Fix:** the promise is waited on through a reaction (`waitPromise`), with no node or member around it.
+- **Settling:** the reaction hands the value or the error to the step in a transaction, as a task's waiter gets it.
+- **Dropping:** it checks that the run is still live and still waits (`FLAG_SUSPEND`). A re-run or a disposal fails the first check; a fn that throws after `c.suspend(p, cb)` clears the bit (`dropStep`), and fails the second. The test "a fn that throws after it" pins that.
+- **Arrays:** one without a node in it waits on `Promise.all`, as there is nothing to subscribe to and nothing that reloads; a rejection still arrives as a `Defect`. Plain values alone are settled already. Only an array that mixes nodes with promises makes a `Member` per promise, which the scan reads like a task.
+
+The first fix (`5f1487b`) made a `Member` for the single promise too, and put it on the awaiter's responds.
 
 **Result:** callback rows of `bench/async` got 24–33% faster, for +117 B gzip.
 
@@ -86,7 +88,9 @@ c.spawn(async (c) => {
 
 With `p2` alone, the spawn runs once.
 
-**Fix:** the channel counts the array awaits in flight (`_blocked`), and the bit clears with the last one. `resetChannel` and `dropStep`, which drop every wait, reset the count.
+**Fix:** a node waits on one thing at a time. A suspend made before the previous one resumed throws SUSPEND_TWICE, whatever the two are; the guard that lets an await resume clears `FLAG_SUSPEND`. So only one array await is ever in flight, and `FLAG_BLOCKED` is its alone. The first fix (`61a98c0`) counted the array awaits in flight on the channel (`_blocked`), which is gone.
+
+Starting two waits at once, as `Promise.all([c.suspend(a), c.suspend(b)])`, now throws. `c.suspend([a, b])` waits on both. Seven tests that started two waits at once now expect the throw.
 
 ## 9. A step's continuation resumes after its run was replaced
 

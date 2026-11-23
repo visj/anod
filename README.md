@@ -1113,6 +1113,8 @@ A task that awaits a task which, directly or through other tasks, awaits it back
 
 **Array**: awaits multiple tasks, resources and promises concurrently. Returns when all of them have settled, with the values in the same order. A plain value in the array is returned as it is. A promise is waited on like a task, so a rejection reaches you as a `Defect`. With callbacks, an array with a promise in it still takes at least a microtask, since a promise can't be read synchronously.
 
+A node waits on one thing at a time. Calling `c.suspend()` again before the previous one has resumed throws, whatever the two are: start both, as in `Promise.all([c.suspend(a), c.suspend(b)])`, and the second throws. Wait on several things with an array instead: `c.suspend([a, b])`.
+
 ```ts
 import { root } from "anod";
 const delay = (val, ms) => new Promise((r) => setTimeout(() => r(val), ms));

@@ -696,7 +696,10 @@ describe("bound, EAGER, DEFER and STABLE async nodes", () => {
 });
 
 describe("waiters", () => {
-	test("Promise.all over two suspends of the same loading task resumes once with both values", async () => {
+	/** Changed 2026-11-23: a node waits on one thing at a time, so the
+	 *  second suspend throws, and the first goes on. c.suspend([t, t])
+	 *  waits on both. */
+	test("two suspends of the same loading task: the second throws SUSPEND_TWICE, and the first resolves", async () => {
 		const g = deferred();
 		let runs = 0;
 		const log = [];
@@ -704,13 +707,20 @@ describe("waiters", () => {
 			const t = r.task(async (cx) => await cx.suspend(g.promise));
 			r.spawn(async (cx) => {
 				runs++;
-				const [x, y] = await Promise.all([cx.suspend(t), cx.suspend(t)]);
+				const p = cx.suspend(t);
+				try {
+					cx.suspend(t);
+				} catch (err) {
+					log.push(err.message);
+				}
+				log.push(await p);
+				const [x, y] = await cx.suspend([t, t]);
 				log.push(x + y);
 			});
 		});
 		g.resolve(3);
 		await settle();
-		expect(log).toEqual([6]);
+		expect(log).toEqual(["Cannot call suspend() on a node that is already suspended", 3, 6]);
 		expect(runs).toBe(1);
 		r.dispose();
 	});

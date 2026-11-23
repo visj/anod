@@ -235,7 +235,7 @@ var INACTIVE = "Cannot use a context outside its run";
  * in the same activation.
  * @const
  */
-var SUSPEND_TWICE = "Cannot call suspend() with callbacks after a previous suspend()";
+var SUSPEND_TWICE = "Cannot call suspend() on a node that is already suspended";
 
 /**
  * Thrown when a fn that suspended with callbacks returns a promise: an
@@ -734,8 +734,6 @@ function Channel() {
 	this._defers = null;
 	/** @type {number} The activation whose returned async iterable is still open, or -1. */
 	this._stream = -1;
-	/** @type {number} Array awaits in flight: FLAG_BLOCKED is set while there are any. */
-	this._blocked = 0;
 }
 
 /**
@@ -4126,9 +4124,15 @@ function suspend(promiseOrTask, onResolve, onReject) {
 		suspendWith(this, promiseOrTask);
 		return;
 	}
-	/** In a step's callback, an await is the callback's own: the
-	 *  promise it returns is adopted, so it isn't the step's suspend. */
+	/** A node waits on one thing at a time: a suspend made before the
+	 *  previous one resumed throws, of any form. The guard that lets
+	 *  an await resume clears the bit (holdStep). In a step's callback,
+	 *  an await is the callback's own: the promise it returns is
+	 *  adopted, so it isn't the step's suspend. */
 	if ((this._flag & (FLAG_LOADING | FLAG_CALLBACK)) !== (FLAG_LOADING | FLAG_CALLBACK)) {
+		if (this._flag & FLAG_SUSPEND) {
+			throw new Error(SUSPEND_TWICE);
+		}
 		this._flag |= FLAG_SUSPEND;
 	}
 	/** A thenable is adopted first, since its then() need not return
@@ -4141,9 +4145,9 @@ function suspend(promiseOrTask, onResolve, onReject) {
 	if (!array && !isNode(promiseOrTask)) {
 		return settled(this, promiseOrTask, false);
 	}
-	/** After a callback suspend in this fn or step, a task or array
+	/** After a callback suspend in a step's callback, a task or array
 	 *  await is a second suspend. A promise await is let through: the
-	 *  run fails once the fn returns its promise (SUSPEND_ASYNC). */
+	 *  run fails once the callback returns its promise (SUSPEND_ASYNC). */
 	if (isHolding(this)) {
 		throw new Error(SUSPEND_TWICE);
 	}
@@ -4297,8 +4301,18 @@ function suspendArray(node, tasks, resolve, reject) {
 	if (count === 0) {
 		return resolve === void 0 ? settled(node, [], false) : [];
 	}
+	/** Without a node in it, it is Promise.all's: nothing in it reloads,
+	 *  and there is nothing to subscribe to. */
+	let i = 0;
+	while (i < count && !isNode(tasks[i])) {
+		i++;
+	}
+	if (i === count) {
+		return awaitAll(node, tasks, resolve, reject);
+	}
 	let results = new Array(count);
-	/** Promises and plain values are read as members (see Member). */
+	/** Next to a node, promises and plain values are read as members
+	 *  (see Member). */
 	tasks = toMembers(tasks);
 	/** Fast path: collect everything synchronously. A failing member
 	 *  throws, after subscribing like a single task. */
@@ -4320,7 +4334,6 @@ function suspendArray(node, tasks, resolve, reject) {
 		return resolve === void 0 ? settled(node, results, false) : results;
 	}
 	node._flag |= FLAG_BLOCKED;
-	node._channel()._blocked++;
 	if (resolve !== void 0) {
 		resolve = stepOf(node, resolve, reject);
 		waitArray(node, tasks, results, blocked, resolve, resolve);
@@ -4329,6 +4342,43 @@ function suspendArray(node, tasks, resolve, reject) {
 	return guardAwait(node, new Promise(function (resolve, reject) {
 		waitArray(node, tasks, results, blocked, resolve, reject);
 	}));
+}
+
+/**
+ * An array await of promises and plain values only. With no promise in
+ * it, it is settled already. Otherwise it waits on Promise.all, and a
+ * rejection reaches the await as a Defect, as it does from an array
+ * with a node in it.
+ * @param {AsyncReceiver} node
+ * @param {Array<*>} values
+ * @param {function(Array): *=} resolve
+ * @param {(function(*): *)|null=} reject
+ * @returns {Array | Promise<Array>}
+ */
+function awaitAll(node, values, resolve, reject) {
+	let count = values.length;
+	let i = 0;
+	while (i < count && !isThenable(values[i])) {
+		i++;
+	}
+	if (i === count) {
+		values = values.slice();
+		return resolve === void 0 ? settled(node, values, false) : values;
+	}
+	let all = Promise.all(values);
+	if (resolve !== void 0) {
+		waitPromise(node, all, stepOf(node, resolve, reject));
+		return REGRET;
+	}
+	return guardAwait(node, all.then(void 0, throwDefect));
+}
+
+/**
+ * @param {*} error
+ * @returns {void}
+ */
+function throwDefect(error) {
+	throw defect(error);
 }
 
 /**
@@ -4409,10 +4459,7 @@ function waitArray(node, tasks, results, blocked, resolve, reject) {
 	 *  an await started before this one, or another array. */
 	let end = function (fn, value, isError) {
 		done = true;
-		/** Another array await in flight keeps it blocked. */
-		if (--node._chan._blocked === 0) {
-			node._flag &= ~FLAG_BLOCKED;
-		}
+		node._flag &= ~FLAG_BLOCKED;
 		for (let i = 0; i < count; i++) {
 			if (bound[i]) {
 				let task = tasks[i];
@@ -4537,7 +4584,7 @@ function subscribeArray(node, tasks, sync, failed) {
  *
  * A callback continues the run (see runStep): a suspend made inside
  * it is the next step, and a promise it returns is adopted. A promise
- * is waited on as a member (see waitMember), and a plain value is
+ * is waited on through a reaction (waitPromise), and a plain value is
  * settled already.
  * @param {AsyncReceiver} node
  * @param {*} input
@@ -4561,7 +4608,7 @@ function suspendTo(node, input, onResolve, onReject) {
 		} else if (isNode(input)) {
 			value = suspendTask(node, /** @type {AsyncSender} */(input), onResolve, onReject);
 		} else if (isThenable(input)) {
-			waitMember(node, new Member(input), stepOf(node, onResolve, onReject));
+			waitPromise(node, input, stepOf(node, onResolve, onReject));
 			value = REGRET;
 		} else {
 			value = input;
@@ -4581,6 +4628,33 @@ function suspendTo(node, input, onResolve, onReject) {
 	 *  code after c.suspend() runs first either way. */
 	node._flag |= FLAG_SUSPEND | FLAG_CALLBACK;
 	hold(node, failed ? onReject : onResolve, value);
+}
+
+/**
+ * Waits on a promise for a callback suspend: `step` gets its value, or
+ * its error, unless the run that waits was re-run or disposed, or threw
+ * after the suspend, which dropped it (dropStep clears FLAG_SUSPEND).
+ * The reaction runs at idle, so it runs in a transaction, as a settle
+ * does.
+ * @param {AsyncReceiver} node
+ * @param {!IThenable<*>} promise
+ * @param {function(*, boolean): void} step
+ * @returns {void}
+ */
+function waitPromise(node, promise, step) {
+	let time = node._time;
+	promise.then(
+		function (val) {
+			if (isLive(node, time) && node._flag & FLAG_SUSPEND) {
+				transact(step, val, false);
+			}
+		},
+		function (err) {
+			if (isLive(node, time) && node._flag & FLAG_SUSPEND) {
+				transact(step, err, true);
+			}
+		}
+	);
 }
 
 ComputeProto.suspend = EffectProto.suspend = suspend;
@@ -4616,8 +4690,8 @@ function callbackFlags(node) {
 }
 
 /**
- * A promise or a plain value given to c.suspend(), as the await reads
- * it: loading until the promise settles, then holding its value or its
+ * A promise or a plain value in an array await with a node in it, as
+ * the await reads it: loading until the promise settles, then holding its value or its
  * Defect, or holding the plain value. It has the fields an array scan
  * reads (pullTask, scanArray), and no channel: an await waits on it
  * through _fn (waitMember), and nothing else reaches it.
@@ -5505,7 +5579,6 @@ function dropStep(node) {
 	unhold(node);
 	if (node._chan !== null) {
 		clearChannel(node._chan, node);
-		node._chan._blocked = 0;
 	}
 	node._flag &= ~(FLAG_SUSPEND | FLAG_BLOCKED);
 }
@@ -5533,7 +5606,6 @@ function resetChannel(node) {
 	chan._defers = null;
 	chan._stream = -1;
 	clearChannel(chan, node);
-	chan._blocked = 0;
 	node._flag &= ~FLAG_BLOCKED;
 }
 
@@ -6226,13 +6298,19 @@ function holdStep(node, time) {
 		return false;
 	}
 	let flag = node._flag;
+	/** The await resumes: the node may suspend again. A resource's
+	 *  bit is its loader's callback suspend, and stays. */
+	if (node._type & TYPE_RECEIVER) {
+		flag &= ~FLAG_SUSPEND;
+	}
 	if (
 		node._type & TYPE_OWNER &&
 		flag & FLAG_LOADING &&
 		!(flag & FLAG_SHIELD && SHIELDS.indexOf(/** @type {Effect} */(node)) !== -1)
 	) {
-		node._flag = flag | FLAG_HOLD;
+		flag |= FLAG_HOLD;
 	}
+	node._flag = flag;
 	return true;
 }
 

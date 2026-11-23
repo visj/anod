@@ -459,7 +459,7 @@ describe("a callback suspend in an async fn", () => {
 		});
 		await settle();
 		expect(t.is(ERROR)).toBe(true);
-		expect(t.get().error.message).toBe("Cannot call suspend() with callbacks after a previous suspend()");
+		expect(t.get().error.message).toBe("Cannot call suspend() on a node that is already suspended");
 		d.resolve(99);
 		await settle();
 		expect(t.is(ERROR)).toBe(true);
@@ -470,7 +470,10 @@ describe("a callback suspend in an async fn", () => {
 	 * await resumes, as the fn's code after a plain await would: the PANIC
 	 * is the answer to the misuse, and what the fn returns is let go.
 	 */
-	test("an await after a callback suspend fails the run, which stays failed when the fn goes on", async () => {
+	/** Changed 2026-11-23: a node waits on one thing at a time, so the
+	 *  await's suspend throws SUSPEND_TWICE, and the fn goes no further.
+	 *  The run has failed already, when the fn returned its promise. */
+	test("an await after a callback suspend throws, so the fn goes no further, and the run fails", async () => {
 		const d = deferred();
 		const after = [];
 		const t = c.task(async (c) => {
@@ -482,8 +485,9 @@ describe("a callback suspend in an async fn", () => {
 		expect(t.is(ERROR)).toBe(true);
 		d.resolve(99);
 		await settle();
-		expect(after).toEqual([99]);
+		expect(after).toEqual([]);
 		expect(t.is(ERROR)).toBe(true);
+		expect(t.get().error.message).toBe("Cannot suspend() with callbacks in an async fn");
 	});
 });
 
@@ -1273,7 +1277,8 @@ describeSrc("waiters and subscribers", () => {
 		expect(t._chan._waiters).toBe(null);
 	});
 
-	test("a task waited on by a promise await and a callback await of one spawn settles both", async () => {
+	/** Changed 2026-11-23: a node waits on one thing at a time. */
+	test("a task await while another task await is in flight throws SUSPEND_TWICE", async () => {
 		const d1 = deferred();
 		const d2 = deferred();
 		const a = c.task((c) => c.suspend(d1.promise));
@@ -1281,14 +1286,17 @@ describeSrc("waiters and subscribers", () => {
 		const seen = [];
 		c.spawn(async (c) => {
 			const p = c.suspend(b);
-			seen.push(await c.suspend(a));
+			try {
+				c.suspend(a);
+			} catch (err) {
+				seen.push(err.message);
+			}
 			seen.push(await p);
 		});
 		d2.resolve("b");
-		await settle();
 		d1.resolve("a");
 		await settle();
-		expect(seen).toEqual(["a", "b"]);
+		expect(seen).toEqual(["Cannot call suspend() on a node that is already suspended", "b"]);
 	});
 });
 

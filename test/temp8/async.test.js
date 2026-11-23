@@ -147,35 +147,46 @@ describe("a callback suspend on a promise is dropped with the run", () => {
 	});
 });
 
-/** Bug 43.8: two array awaits in flight shared FLAG_BLOCKED. */
+/** Bug 43.8: two array awaits in flight shared FLAG_BLOCKED. A node
+ *  waits on one thing at a time, so the second throws SUSPEND_TWICE. */
 describe("two array awaits in flight", () => {
-	test("a member of the second reloading after the first ended does not re-run the node", async () => {
-		for (const two of [false, true]) {
-			const sb = signal(1);
-			const slow = deferred();
-			let runs = 0;
-			let got = null;
-			root((r) => {
-				const a = r.task(async (c) => await c.suspend(Promise.resolve("a")));
-				const c2 = r.task(async (c) => await c.suspend(slow.promise));
-				const b = r.task(async (c) => await c.suspend(Promise.resolve(c.val(sb))));
-				r.spawn(async (c) => {
-					runs++;
-					const p1 = two ? c.suspend([a]) : null;
-					const p2 = c.suspend([c2, b]);
-					if (p1 !== null) {
-						await p1;
-					}
-					got = await p2;
-				});
+	test("the second throws SUSPEND_TWICE", async () => {
+		let caught = null;
+		root((r) => {
+			const a = r.task(async (c) => await c.suspend(new Promise(() => {})));
+			r.spawn(async (c) => {
+				const p = c.suspend([a]);
+				try {
+					c.suspend([a]);
+				} catch (err) {
+					caught = err.message;
+				}
+				await p;
 			});
-			await settle(5);
-			sb.set(2);
-			await settle(5);
-			slow.resolve("c");
-			await settle();
-			expect({ two, runs, got }).toEqual({ two, runs: 1, got: ["c", 2] });
-		}
+		});
+		await settle();
+		expect(caught).toBe("Cannot call suspend() on a node that is already suspended");
+	});
+
+	test("a member reloading while the array waits on a slower one does not re-run the node", async () => {
+		const sb = signal(1);
+		const slow = deferred();
+		let runs = 0;
+		let got = null;
+		root((r) => {
+			const c2 = r.task(async (c) => await c.suspend(slow.promise));
+			const b = r.task(async (c) => await c.suspend(Promise.resolve(c.val(sb))));
+			r.spawn(async (c) => {
+				runs++;
+				got = await c.suspend([c2, b]);
+			});
+		});
+		await settle(5);
+		sb.set(2);
+		await settle(5);
+		slow.resolve("c");
+		await settle();
+		expect({ runs, got }).toEqual({ runs: 1, got: ["c", 2] });
 	});
 });
 
@@ -233,5 +244,56 @@ describe("a guarded await's continuation", () => {
 		expect(restart).toBeGreaterThan(-1);
 		expect(log.slice(restart).every((e) => e.startsWith("1:"))).toBe(true);
 		expect(log.slice(restart)).toEqual(["1:0", "1:1", "1:2", "1:3"]);
+	});
+});
+
+/** An array without a node in it waits on Promise.all: nothing in it
+ *  reloads, and there is nothing to subscribe to. */
+describe("array awaits of promises and plain values", () => {
+	test("an await gives the values in order, and a rejection as a Defect", async () => {
+		const log = [];
+		root((r) => {
+			r.spawn(async (c) => {
+				log.push(await c.suspend([Promise.resolve(1), 2, tick().then(() => 3)]));
+				try {
+					await c.suspend([Promise.resolve(1), Promise.reject("no")]);
+				} catch (err) {
+					log.push(err.error);
+				}
+			});
+		});
+		await settle();
+		expect(log).toEqual([[1, 2, 3], "no"]);
+	});
+
+	test("with callbacks, plain values alone are settled already, and the callback runs in the same run", () => {
+		const log = [];
+		root((r) => {
+			r.spawn((c) => {
+				c.suspend([1, 2], (values) => {
+					log.push(values);
+				});
+				log.push("after");
+			});
+		});
+		expect(log).toEqual(["after", [1, 2]]);
+	});
+
+	test("with callbacks, a re-run before the promises settle drops the old run's callback", async () => {
+		const s = signal(0);
+		const first = deferred();
+		const seen = [];
+		root((r) => {
+			r.spawn((c) => {
+				const run = c.val(s);
+				c.suspend([run === 0 ? first.promise : Promise.resolve("b")], ([v]) => {
+					seen.push(run + ":" + v);
+				});
+			});
+		});
+		s.set(1);
+		first.resolve("a");
+		await settle();
+		expect(seen).toEqual(["1:b"]);
 	});
 });

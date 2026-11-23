@@ -1601,80 +1601,38 @@ describe("a spawn blocked on an array that also reads another task", () => {
 	});
 });
 
+/** Changed 2026-11-23: a node waits on one thing at a time. A suspend
+ *  made before the previous one resumed throws SUSPEND_TWICE, whatever
+ *  the two are; c.suspend([a, b]) waits on several. The first wait goes
+ *  on. */
 describe("awaits started together", () => {
-	/**
-	 * FAILS. README "2. Await with c.suspend()" (l.1134): c.suspend() of a task
-	 * returns a promise guarded against staleness, and an array "awaits multiple
-	 * tasks, resources and promises concurrently"; only the callback forms are
-	 * limited to one per step. Starting a task await and then an array await
-	 * before awaiting the first is plain JS. When the array resolves,
-	 * waitArray()'s `end` (internal.js l.2237) calls clearChannel(node._chan, node), which unbinds the
-	 * node from *every* responder, tA included: tA's settle then resolves no one
-	 * and `await pa` never resumes. REGRESSION from c32c808 ("Reject an array
-	 * await when any member it waits on is disposed"); passes on a9865f8.
-	 */
-	test("a task await started before an array await still resumes after the array resolves", async () => {
-		const da = deferred();
-		const db = deferred();
-		const tA = c.task((c) => c.suspend(da.promise));
-		const tB = c.task((c) => c.suspend(db.promise));
-		const log = [];
-		const sp = c.spawn(async (c) => {
-			const pa = c.suspend(tA);
-			const [b] = await c.suspend([tB]);
-			log.push("b " + b);
-			log.push("a " + (await pa));
+	for (const [name, first, second] of [
+		["a task await, then an array await", (c, t) => c.suspend(t[0]), (c, t) => c.suspend([t[1]])],
+		["two array awaits", (c, t) => c.suspend([t[0]]), (c, t) => c.suspend([t[1]])],
+		["two task awaits", (c, t) => c.suspend(t[0]), (c, t) => c.suspend(t[1])],
+	]) {
+		test(name + ": the second throws SUSPEND_TWICE, and the first resolves", async () => {
+			const da = deferred();
+			const db = deferred();
+			const tasks = [c.task((c) => c.suspend(da.promise)), c.task((c) => c.suspend(db.promise))];
+			const log = [];
+			const sp = c.spawn(async (c) => {
+				const p = first(c, tasks);
+				try {
+					second(c, tasks);
+				} catch (err) {
+					log.push(err.message);
+				}
+				log.push(await p);
+			});
+			db.resolve("B");
+			da.resolve("A");
+			await settle();
+			expect(log).toEqual(["Cannot call suspend() on a node that is already suspended", log[1]]);
+			expect([["A"], "A"]).toContainEqual(log[1]);
+			expect(sp.is(LOADING)).toBe(false);
 		});
-		db.resolve("B");
-		await settle();
-		da.resolve("A");
-		await settle();
-		expect(log).toEqual(["b B", "a A"]);
-		expect(sp.is(LOADING)).toBe(false);
-	});
-
-	/**
-	 * FAILS. Same culprit (waitArray's `end` clears the whole channel, and
-	 * FLAG_BLOCKED is one flag for the node): two array awaits started together
-	 * and joined with Promise.all. The first to resolve unbinds the other one's
-	 * waiter, which then never resolves. REGRESSION from c32c808; passes on
-	 * a9865f8.
-	 */
-	test("two array awaits started together both resolve", async () => {
-		const de = deferred();
-		const df = deferred();
-		const tE = c.task((c) => c.suspend(de.promise));
-		const tF = c.task((c) => c.suspend(df.promise));
-		const log = [];
-		c.spawn(async (c) => {
-			const pe = c.suspend([tE]);
-			const pf = c.suspend([tF]);
-			log.push(await Promise.all([pe, pf]));
-		});
-		df.resolve("F");
-		await settle();
-		de.resolve("E");
-		await settle();
-		expect(log).toEqual([[["E"], ["F"]]]);
-	});
-
-	test("control: two task awaits started together both resolve", async () => {
-		const da = deferred();
-		const db = deferred();
-		const tA = c.task((c) => c.suspend(da.promise));
-		const tB = c.task((c) => c.suspend(db.promise));
-		const log = [];
-		c.spawn(async (c) => {
-			const pa = c.suspend(tA);
-			const pb = c.suspend(tB);
-			log.push(await Promise.all([pa, pb]));
-		});
-		db.resolve("B");
-		await settle();
-		da.resolve("A");
-		await settle();
-		expect(log).toEqual([["A", "B"]]);
-	});
+	}
 });
 
 describe("more deliveries", () => {

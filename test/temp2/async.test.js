@@ -757,7 +757,7 @@ describe("steps", () => {
 			c.suspend(s1, () => {});
 		});
 		await settle();
-		expect(errs).toEqual(["Cannot call suspend() with callbacks after a previous suspend()"]);
+		expect(errs).toEqual(["Cannot call suspend() on a node that is already suspended"]);
 	});
 
 	test("an async step callback's awaits are its own, and the task settles with its return", async () => {

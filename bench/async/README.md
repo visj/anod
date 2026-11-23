@@ -9,6 +9,7 @@ The async counterpart of `bench/reactivity`: the same scenarios written for each
 | `anod-sync.js` | anod's sync form, written line for line like `reflex.js`: tasks read their inputs before the first `await` and then await plain promises, and consumers are sync effects that check `c.pending()` and return. A task that needs a dep still loading stays loading until the dep's settle re-runs it, as reflex's `read()` and Solid's `NotReadyError` do. This is the like-for-like comparison with Solid and reflex. Compare it with `anod-ref.js` and `anod.js` to see what `c.suspend`'s guarantees cost. |
 | `solid.js` | Solid 2.0 (`@solidjs/signals`). Async memos return promises, a read of a pending memo throws `NotReadyError` and suspends the reader, and `flush()` follows each write. |
 | `reflex.js` | Reflex with `@volynets/reflex-async`. `asyncDerived` sources capture their inputs before the first `await`, and effects read their committed values. Reflex has no async effect, so a side effect after an await is an `asyncDerived` plus an `effect`. |
+| `baseline.js` | The floor: seven of the shapes in plain JavaScript, with the same `io()` and gate and no framework. `FLOOR` picks how consumers and steps wait: `sync` (plain calls from one reaction, the best a sync engine can do), `then` (a reaction per consumer and step, the callback form's floor), `await` (an async function per consumer, raw awaits), `guard` (`await` plus one checking reaction per await, the floor of `await c.suspend()`). A library's gap to its floor is its own overhead. |
 
 ## Running
 
@@ -30,6 +31,12 @@ node bench/async/run.js anod-ref anod-ref-new=anod-ref.js?ANOD_DIST=/path/to/cop
 ```
 
 The ratio columns compare each library against the first one.
+
+**The floors** run next to the libraries, on the benchmarks they share:
+
+```sh
+node bench/async/run.js "floor-sync=baseline.js?FLOOR=sync" "floor-guard=baseline.js?FLOOR=guard" anod-sync anod-ref reflex
+```
 
 ## How an iteration works
 

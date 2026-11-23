@@ -373,7 +373,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 				});
 			}
 		});
-		expect(caught).toEqual(Array(3).fill("Cannot call suspend() with callbacks after a previous suspend()"));
+		expect(caught).toEqual(Array(3).fill("Cannot call suspend() on a node that is already suspended"));
 		r.dispose();
 	});
 
