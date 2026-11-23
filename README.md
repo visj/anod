@@ -837,7 +837,7 @@ The options are `STABLE` and `EAGER` below, and `DEFER`, which skips a node's fi
 
 #### `STABLE`
 
-A stable node tracks its dependencies on its first run, and freezes them in place. Later runs read through `c.val()` without subscribing, so they skip the reconcile machinery that handles dynamic dependencies. For an async node, the first run is its whole first activation: what it reads, awaits or defers until that settles. After it, nothing links it again, not an `await` of a task, nor `c.defer()`. This is useful for a compute or effect that reads a long array of signals that never changes. A bound node (`c.compute(dep, fn)`) is always stable.
+A stable node tracks its dependencies on its first run, and freezes them in place. Later runs read through `c.val()` without subscribing, so they skip the reconcile machinery that handles dynamic dependencies. For an async node, the first run is its whole first activation: what it reads, awaits or defers until that settles. After it, nothing links it again, not an `await` of a task, nor `c.defer()`. A first run that throws, or an activation that fails, doesn't count: the node stays in setup, and its next run tracks from scratch, so a read the failed run never reached is still linked. This is useful for a compute or effect that reads a long array of signals that never changes. A bound node (`c.compute(dep, fn)`) is always stable.
 
 ```ts
 import { root, signal, STABLE } from "anod";
@@ -1173,7 +1173,7 @@ root((c) => {
 });
 ```
 
-Note the spawn body is sync — no `async` keyword, no promise allocation. The setup function controls when the node settles. If `url` changes, the spawn re-runs: the child effect is disposed, `cleanup` closes the old websocket, and the old `resolve` becomes stale and is silently ignored.
+Note the spawn body is sync — no `async` keyword, no promise allocation. The setup function controls when the node settles. If `url` changes, the spawn re-runs: the child effect is disposed, `cleanup` closes the old websocket, and the old `resolve` becomes stale and is silently ignored. `resolve(promise)` adopts the promise, as a promise's own `resolve` does: the node settles with what it gives, or fails if it rejects.
 
 You can only call `c.suspend()` with a setup function or with callbacks once per step: once in the fn, and once in each callback that continues the run (see [task callbacks](#4-task-callbacks-with-csuspendtask-onresolve-onreject)). Calling it twice in the same place throws an error. This prevents ambiguous double-settlement.
 

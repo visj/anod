@@ -2945,7 +2945,7 @@ describe("more open questions", () => {
         r.dispose();
     });
 
-    /** UNSURE: a setup's resolve(promise) settles a task with the Promise object itself, while a promise returned by the fn or by a step callback is adopted. README §3 says the pair works "Like a promise", which adopts a thenable passed to resolve. Should resolve() adopt a thenable? */
+    /** FIXED 2026-11-23, was UNSURE: a setup's resolve(promise) settled a task with the Promise object itself, while a promise returned by the fn or by a step callback is adopted. Decided: resolve() adopts a thenable, as a promise's resolve does. README §3 says the pair works "Like a promise", which adopts a thenable passed to resolve. Should resolve() adopt a thenable? */
     test("a setup's resolve() given a promise settles the task with the promise's value", async () => {
         /** README §3: "Like a promise, the pair settles once"; README §4: a promise a callback returns is adopted. */
         let resolve;
@@ -2963,7 +2963,7 @@ describe("more open questions", () => {
         r.dispose();
     });
 
-    /** UNSURE: a stream's iterator is closed only when it next yields: a feed task re-run (or disposed) while its old feed is idle leaves that feed open, e.g. events.on() keeps its listener, until another value arrives. src resolveIterator: "Once it is not [current], the iterator is closed." Should a re-run or disposal call return() at once? */
+    /** FIXED 2026-11-23, was UNSURE: a stream's iterator was closed only when it next yielded. Decided: a re-run or disposal closes it at once, as a cleanup. a feed task re-run (or disposed) while its old feed is idle leaves that feed open, e.g. events.on() keeps its listener, until another value arrives. src resolveIterator: "Once it is not [current], the iterator is closed." Should a re-run or disposal call return() at once? */
     test("a feed task re-run while its old feed is idle closes the old feed at once", async () => {
         /** src resolveIterator doc: "Once it is not [current], the iterator is closed." */
         const sym = signal("A");

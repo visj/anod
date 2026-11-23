@@ -1359,10 +1359,11 @@ function clearSubs(sender) {
 
 /**
  * A setup run of a node that has deps: a stable task or spawn re-run
- * before its first activation settled, which keeps it in setup. What
+ * before its first activation settled, or a stable node whose setup run
+ * threw, which keeps it in setup. What
  * the dropped activation tracked is dropped, and it tracks again from
  * scratch, so setup never links a dep twice.
- * @param {Compute | Effect} node
+ * @param {Receiver} node
  * @returns {void}
  */
 function restartSetup(node) {
@@ -2472,10 +2473,14 @@ ComputeProto._update = function () {
 			depsLen = this._deps !== null ? this._deps.length : 0;
 		}
 
+		/** A stable node that throws in setup stays in setup: its deps are
+		 *  those of its first run that completes. */
+		let threw = false;
 		try {
 			value = this._fn(this, this._value, args);
 		} catch (error) {
 			value = defect(error);
+			threw = true;
 			/** A throw wins over a callback, settled or not. */
 			if (this._flag & FLAG_CALLBACK) {
 				dropStep(this);
@@ -2498,6 +2503,9 @@ ComputeProto._update = function () {
 				this._flag |= FLAG_SINGLE;
 			}
 			DBASE = dbase;
+			if (!threw || flag & FLAG_TRACKING) {
+				this._flag &= ~FLAG_SETUP;
+			}
 		} else {
 			let newLen = this._deps !== null ? this._deps.length : 0;
 			if (REUSED !== depCount || newLen !== depsLen) {
@@ -2518,8 +2526,9 @@ ComputeProto._update = function () {
 		STAMP = current;
 	}
 
-	/** flag keeps the state before the run, for the async branch. */
-	let state = (this._flag &= ~(FLAG_STALE | FLAG_PENDING | FLAG_SETUP | FLAG_RUNNING));
+	/** flag keeps the state before the run, for the async branch. Setup
+	 *  ended in the setup branch, unless the run threw. */
+	let state = (this._flag &= ~(FLAG_STALE | FLAG_PENDING | FLAG_RUNNING));
 
 	/** Async, a callback suspend made in the fn, swept in it, or with
 	 *  finalizers to run. A disposal waits for the run to end (dispose).
@@ -2569,7 +2578,10 @@ ComputeProto._update = function () {
 			startedLoading(this, flag, time);
 			return;
 		}
-		this._flag &= ~FLAG_SETUP;
+		/** A stable task stays in setup after a run that failed. */
+		if (!(this._flag & FLAG_ERROR) || flag & FLAG_TRACKING) {
+			this._flag &= ~FLAG_SETUP;
+		}
 		if (this._flag & FLAG_REFUSE) {
 			this._flag = (this._flag | FLAG_ERROR) & ~FLAG_REFUSE;
 		}
@@ -2635,8 +2647,9 @@ ComputeProto._settle = function (value) {
 	if (flag & FLAG_REFUSE) {
 		flag = (flag | FLAG_ERROR) & ~FLAG_REFUSE;
 	}
-	/** The activation ends: a stable task's first one ends its setup. */
-	this._flag = flag & ~(FLAG_LOADING | FLAG_SETUP);
+	/** The activation ends: a stable task's first one ends its setup,
+	 *  unless it failed. */
+	this._flag = flag & ~(FLAG_LOADING | (flag & FLAG_ERROR ? 0 : FLAG_SETUP));
 
 	/** A disposed task never settles. */
 	if (flag & FLAG_DISPOSED) {
@@ -2887,8 +2900,12 @@ EffectProto._update = function () {
 			depsLen = deps !== null ? deps.length : 0;
 		}
 
+		/** A stable node that throws in setup stays in setup, as a compute
+		 *  does. */
+		let threw = true;
 		try {
 			value = this._fn(this, args);
+			threw = false;
 		} finally {
 			if (flag & FLAG_SETUP) {
 				if (DCOUNT > DBASE) {
@@ -2908,7 +2925,7 @@ EffectProto._update = function () {
 				/** A stable spawn tracks the reads of its whole first
 				 *  activation, after an await too: it stays in setup until
 				 *  that settles, or the async tail sees a sync result. */
-				if ((flag & (FLAG_TRACKING | FLAG_ASYNC)) !== FLAG_ASYNC) {
+				if ((flag & (FLAG_TRACKING | FLAG_ASYNC)) !== FLAG_ASYNC && (!threw || flag & FLAG_TRACKING)) {
 					this._flag &= ~FLAG_SETUP;
 				}
 			} else {
@@ -2988,8 +3005,8 @@ EffectProto._update = function () {
 EffectProto._settle = function (err) {
 	let flag = this._flag;
 	/** The activation ends: a stable spawn's first one ends its setup,
-	 *  and a held step ends with it. */
-	this._flag &= ~(FLAG_LOADING | FLAG_SUSPEND | FLAG_SETUP | FLAG_HOLD);
+	 *  unless it failed, and a held step ends with it. */
+	this._flag &= ~(FLAG_LOADING | FLAG_SUSPEND | FLAG_HOLD | (flag & FLAG_ERROR ? 0 : FLAG_SETUP));
 
 	/** A disposed node never settles. One whose disposal waits for
 	 *  its shields is not marked yet, and settles as usual. */
@@ -3148,6 +3165,10 @@ ActionProto._update = function () {
 		/** @type {number} */
 		let reused;
 		if (flag & FLAG_SETUP) {
+			/** Again after a setup run that threw (see below). */
+			if (this._dep1 !== null || this._deps !== null) {
+				restartSetup(this);
+			}
 			dbase = DBASE;
 			DBASE = DCOUNT;
 		} else {
@@ -3158,8 +3179,12 @@ ActionProto._update = function () {
 			depsLen = deps !== null ? deps.length : 0;
 		}
 
+		/** A stable node that throws in setup stays in setup, as a compute
+		 *  does. */
+		let threw = true;
 		try {
 			this._fn(this, args);
+			threw = false;
 		} finally {
 			if (flag & FLAG_SETUP) {
 				if (DCOUNT > DBASE) {
@@ -3193,7 +3218,9 @@ ActionProto._update = function () {
 				VCOUNT = saveStart;
 			}
 			STAMP = current;
-			this._flag &= ~(FLAG_SETUP | FLAG_STALE | FLAG_PENDING | FLAG_RUNNING);
+			this._flag &= threw && !(flag & FLAG_TRACKING)
+				? ~(FLAG_STALE | FLAG_PENDING | FLAG_RUNNING)
+				: ~(FLAG_SETUP | FLAG_STALE | FLAG_PENDING | FLAG_RUNNING);
 		}
 	}
 };
@@ -4824,7 +4851,14 @@ function startAsync(node, value, time) {
 			node._flag |= FLAG_LOADING;
 			/** Its body goes on after the first yield ends loading. */
 			node._channel()._stream = time;
-			resolveIterator(node, value, time);
+			let close = resolveIterator(node, value, time);
+			/** A task's re-run or disposal closes it at once, after the
+			 *  abort, as a cleanup: not when it next yields, which an idle
+			 *  feed may never do. A resource has no cleanups: a write or
+			 *  a refresh closes its stream at the next yield. */
+			if (close !== null && node._type & TYPE_RECEIVER) {
+				hook(node, close, false);
+			}
 			return true;
 		}
 	}
@@ -4972,8 +5006,24 @@ function resolvePromise(node, source, time) {
 	let resolve = function (val) {
 		if (!done && (!setup || node._flag & FLAG_SUSPEND)) {
 			done = true;
-			settleOrQueue(node, val, time, false);
+			/** The callback form's resolve adopts a promise, as a promise's
+			 *  does: the node settles with what it gives. */
+			if (setup && isThenable(val)) {
+				val.then(adopted(false), adopted(true));
+			} else {
+				settleOrQueue(node, val, time, false);
+			}
 		}
+	};
+	/** Settles with what an adopted promise gave, if the node still waits
+	 *  on the callback form then.
+	 *  @param {boolean} failed */
+	let adopted = function (failed) {
+		return function (val) {
+			if (node._flag & FLAG_SUSPEND) {
+				settleOrQueue(node, val, time, failed);
+			}
+		};
 	};
 	/** @param {*} err */
 	let reject = function (err) {
@@ -4998,24 +5048,34 @@ function resolvePromise(node, source, time) {
  * @param {AsyncDisposer<T>} node
  * @param {AsyncIterable<T>} iterable
  * @param {number} time
- * @returns {void}
+ * @returns {(function(): void) | null} what closes the iterator, at most
+ *     once, unless it has ended; null if there is none
  */
 function resolveIterator(node, iterable, time) {
 	/** @type {AsyncIterator<T>} */
 	let iterator;
+	let closed = false;
+
+	let close = function () {
+		if (!closed) {
+			closed = true;
+			if (typeof iterator.return === "function") {
+				iterator.return();
+			}
+		}
+	};
 
 	/** @param {IteratorResult<T>} result */
 	let onNext = function (result) {
 		if (!isCurrent(node, time)) {
 			endStream(node, time);
-			if (typeof iterator.return === "function") {
-				iterator.return();
-			}
+			close();
 			return;
 		}
 
 		let value = result.value;
 		if (result.done) {
+			closed = true;
 			endStream(node, time);
 			/** A finished iterator settles with its return value. If it
 			 *  returned nothing, the last yield already settled the node; if
@@ -5041,6 +5101,7 @@ function resolveIterator(node, iterable, time) {
 
 	/** @param {*} err */
 	let onError = function (err) {
+		closed = true;
 		endStream(node, time);
 		settleOrQueue(node, err, time, true);
 	};
@@ -5055,9 +5116,10 @@ function resolveIterator(node, iterable, time) {
 		iterator = iterable[Symbol.asyncIterator]();
 	} catch (err) {
 		Promise.reject(err).catch(onError);
-		return;
+		return null;
 	}
 	next();
+	return close;
 }
 
 /**

@@ -814,7 +814,8 @@ describeSrc("options and is(), round 4", () => {
     r.dispose();
   });
 
-  test("a STABLE effect whose first run throws and is recovered by itself keeps the deps read before the throw", () => {
+  /** Changed 2026-11-23: a stable node stays in setup until a run completes, so the run that does links b. */
+  test("a STABLE effect whose first run throws and is recovered by itself stays in setup: its next run that completes sets its deps", () => {
     const a = signal(0);
     const b = signal(0);
     const log = [];
@@ -829,7 +830,7 @@ describeSrc("options and is(), round 4", () => {
     });
     a.set(1);
     b.set(1);
-    expect(log).toEqual(["e0", "rec", "e1"]);
+    expect(log).toEqual(["e0", "rec", "e1", "e1"]);
     r.dispose();
   });
 

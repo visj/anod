@@ -1307,7 +1307,7 @@ describe("creating nodes that fail", () => {
 });
 
 describe("stable and bound effects", () => {
-    /** UNSURE: should a stable node whose first run failed before reaching all its reads stay in setup until a run completes? README "STABLE" freezes the deps of "its first run"; today a sync effect (or compute) freezes the reads before the throw (FLAG_SETUP cleared in _update's finally, src/internal.js:3552), so it never hears from `b`, while a stable spawn failing the same way stays in setup and tracks `b` on its next run (its first activation never settled). An app whose stable view starts on a refused compute never updates for the rest. */
+    /** FIXED 2026-11-23, was UNSURE (decided: yes, a stable node stays in setup until a run completes without throwing): should a stable node whose first run failed before reaching all its reads stay in setup until a run completes? README "STABLE" freezes the deps of "its first run"; today a sync effect (or compute) freezes the reads before the throw (FLAG_SETUP cleared in _update's finally, src/internal.js:3552), so it never hears from `b`, while a stable spawn failing the same way stays in setup and tracks `b` on its next run (its first activation never settled). An app whose stable view starts on a refused compute never updates for the rest. */
     test("a stable effect whose first run fails on its first read: once that recovers, it tracks the reads it never reached", () => {
         const s = signal(0);
         const b = signal("b0");
