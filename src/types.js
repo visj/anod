@@ -140,7 +140,7 @@ class Sender extends Disposer {
 }
 
 /**
- * Async-capable sender — Cell (resource) and async Compute (task).
+ * Async-capable sender — an async Compute (task).
  * Adds channel, settlement, and error handling on top of Sender.
  * @interface
  * @template T
@@ -266,8 +266,8 @@ class ICompute extends Sender {
 		this._fn = null;
 		/** @type {IChannel | null} */
 		this._chan = null;
-		/** @type {*} */
-		this._args = void 0;
+		/** @type {*} The value its queued writes leave. */
+		this._pending = void 0;
 		/** @type {Function | Array<Function | number> | null} */
 		this._hooks = null;
 	}

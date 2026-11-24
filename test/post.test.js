@@ -1,5 +1,5 @@
 import { describe, test, expect, describeSrc } from "#test-runner";
-import { signal, root, batch, c, DEFER, LOADING, ERROR, PANIC } from "#anod";
+import { signal, root, batch, c, DEFER, EAGER, LOADING, ERROR, PANIC } from "#anod";
 
 /* c.post(fn, arg): a write that takes time. What it writes to a task  */
 /* is shown at once, kept when the post settles, dropped if it fails.  */
@@ -633,6 +633,49 @@ describe("c.post()", () => {
             expect([t.is(ERROR), t.get()]).toEqual([false, "ok+a"]);
             take("a").ok();
             expect([t.is(ERROR), t.get()]).toEqual([false, "ok+a"]);
+        });
+
+        test("a spawn that awaits a task whose dep changed meanwhile gets the reloaded value", async () => {
+            const { request, take } = requests();
+            const id = signal(1);
+            const t = c.task(async (c) => "list" + c.val(id));
+            await tick();
+            c.post((c) => {
+                c.set(t, (v) => v + "+a");
+                request(c, "a");
+            });
+            c.set(id, 2);
+            const got = [];
+            const r = root((c) => {
+                c.spawn(async (c) => {
+                    got.push(await c.suspend(t));
+                });
+            });
+            await tick();
+            expect(got).toEqual([]);
+            take("a").ok();
+            await tick();
+            expect(got).toEqual(["list2"]);
+            r.dispose();
+        });
+
+        test("an eager task with no reader loads again by itself once the posts settle", async () => {
+            const { request, take } = requests();
+            const id = signal(1);
+            let loads = 0;
+            const t = c.task(async (c) => { loads++; return "list" + c.val(id); }, void 0, EAGER);
+            await tick();
+            c.post((c) => {
+                c.set(t, "guess");
+                request(c, "a");
+            });
+            c.set(id, 2);
+            await tick();
+            expect(loads).toBe(1);
+            take("a").ok();
+            await tick();
+            expect(loads).toBe(2);
+            expect(t.get()).toBe("list2");
         });
 
         test("a spawn that awaits the task gets the value the posts leave", async () => {
