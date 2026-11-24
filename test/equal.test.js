@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c } from "#anod";
+import { signal, root, c, EAGER } from "#anod";
 
 describe("c.equal()", () => {
   describe("c.equal() / c.equal(true) — suppress notification", () => {
@@ -226,5 +226,73 @@ describe("c.equal()", () => {
       expect(runs).toBe(3);
     });
 
+  });
+
+  describe("other kinds of compute", () => {
+    test("c.equal(false) on a bound compute tells readers on every run", () => {
+      const s1 = signal(1);
+      let runs = 0;
+      const c1 = c.compute(s1, (v, cx) => {
+        cx.equal(false);
+        return v > 0;
+      });
+      c.effect(c1, () => { runs++; });
+      c.set(s1, 2);
+      c.set(s1, 3);
+      expect(runs).toBe(3);
+    });
+
+    test("c.equal(true) on an EAGER compute cuts its readers off", () => {
+      const s1 = signal(1);
+      let runs = 0;
+      let eruns = 0;
+      const c1 = c.compute((cx) => {
+        eruns++;
+        cx.equal(true);
+        return cx.val(s1);
+      }, void 0, EAGER);
+      c.effect((cx) => { cx.val(c1); runs++; });
+      c.set(s1, 2);
+      c.set(s1, 3);
+      expect(eruns).toBe(3);
+      expect(runs).toBe(1);
+      expect(c1.get()).toBe(3);
+    });
+  });
+
+  describe("an error is never equal", () => {
+    test("a compute leaving the error state tells its readers, even when it calls c.equal(true)", () => {
+      const s1 = signal(1);
+      const log = [];
+      const c1 = c.compute((cx) => {
+        const v = cx.val(s1);
+        if (v < 0) {
+          throw "neg";
+        }
+        cx.equal(v < 10);
+        return v;
+      });
+      c.effect((cx) => { log.push(cx.rejected(c1) ? "err" : cx.val(c1)); });
+      c.set(s1, -1);
+      c.set(s1, 5);
+      expect(c1.get()).toBe(5);
+      expect(log).toEqual([1, "err", 5]);
+    });
+
+    test("a compute entering the error state tells its readers, even when it calls c.equal(true)", () => {
+      const s1 = signal(1);
+      const log = [];
+      const c1 = c.compute((cx) => {
+        cx.equal(true);
+        const v = cx.val(s1);
+        if (v < 0) {
+          throw "neg";
+        }
+        return v;
+      });
+      c.effect((cx) => { log.push(cx.rejected(c1) ? "err" : cx.val(c1)); });
+      c.set(s1, -1);
+      expect(log).toEqual([1, "err"]);
+    });
   });
 });

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, STABLE, LOADING, ERROR } from "#anod";
+import { signal, resource, root, batch, c, STABLE, DEFER, LOADING, ERROR, PANIC } from "#anod";
 
 const tick = () => Promise.resolve();
 
@@ -886,6 +886,175 @@ describe("edge cases", () => {
             expect(c3.get()).toBe(9);
             c.set(s1, 3);
             expect(c3.get()).toBe(15);
+        });
+    });
+
+    describe("reading a disposed node", () => {
+        test("get() of a disposed compute throws", () => {
+            const c1 = c.compute(() => 1);
+            c1.dispose();
+            expect(() => c1.get()).toThrow();
+        });
+
+        test("c.val() of a disposed compute in an effect reaches the owner's recover as a PANIC", () => {
+            let c1;
+            const r1 = root(r => { c1 = r.compute(() => 1); });
+            const s1 = signal(0);
+            let caught = null;
+            root(r => {
+                r.recover(err => { caught = err; });
+                r.effect(c => {
+                    if (c.val(s1)) {
+                        c.val(c1);
+                    }
+                });
+            });
+            r1.dispose();
+            c.set(s1, 1);
+            expect(caught.type).toBe(PANIC);
+            expect(caught.error.message).toBe("Cannot read a disposed node or yourself");
+        });
+
+        test("c.rejected() of a disposed compute throws: it is an illegal read, not an error", () => {
+            const c1 = c.compute(() => 1);
+            c1.dispose();
+            let threw = false;
+            c.effect(c => {
+                try {
+                    c.rejected(c1);
+                } catch (err) {
+                    threw = true;
+                }
+            });
+            expect(threw).toBe(true);
+        });
+
+        test("a compute that reads a disposed compute fails with a Defect", () => {
+            const c1 = c.compute(() => 1);
+            c1.dispose();
+            const c2 = c.compute(c => c.val(c1) + 1);
+            expect(c2.is(ERROR)).toBe(true);
+            expect(c2.get().type).toBe(PANIC);
+        });
+
+        test("a bound compute created over a disposed compute fails without calling its fn", () => {
+            const c1 = c.compute(() => 1);
+            c1.dispose();
+            let runs = 0;
+            const c2 = c.compute(c1, v => { runs++; return v; });
+            expect(runs).toBe(0);
+            expect(c2.is(ERROR)).toBe(true);
+        });
+
+        test("disposing a compute twice runs its cleanups once", () => {
+            let runs = 0;
+            const c1 = c.compute(c => {
+                c.cleanup(() => { runs++; });
+                return 1;
+            });
+            c1.dispose();
+            c1.dispose();
+            expect(runs).toBe(1);
+        });
+    });
+
+    describe("the time a node counts as having run", () => {
+        test("an effect that pulls a compute after another effect's loader ran in the pass does not re-run for an unchanged compute", () => {
+            /** A loader that runs inside an effect (a resource made in the run) moves the time on. */
+            const s1 = signal(0);
+            const s2 = signal(0);
+            let runs = 0;
+            const r = root(r => {
+                r.effect(c => {
+                    c.val(s1);
+                    resource(0, () => 1);
+                });
+                const x = r.compute(c => c.val(s1) * 2);
+                const y = r.compute(c => c.val(s2) > 100);
+                r.effect(c => {
+                    runs++;
+                    c.val(s1);
+                    c.val(x);
+                    c.val(y);
+                });
+            });
+            c.set(s1, 1);
+            expect(runs).toBe(2);
+            c.set(s2, 1);
+            expect(runs).toBe(2);
+            r.dispose();
+        });
+
+        test("a dep a stream's idle check runs pulls a new compute; a later recompute of it to the same value does not re-run the dep", async () => {
+            /** Every node the check runs, a compute pulled for the first time included, runs at one time. */
+            const s1 = signal(0);
+            const other = signal(10);
+            const f = c.compute(c => Math.floor(c.val(other) / 100), void 0, DEFER);
+            let runs = 0;
+            const d = c.compute(c => {
+                runs++;
+                const v = c.val(s1);
+                return v > 0 ? v + c.val(f) : v;
+            });
+            let resolve;
+            const p = new Promise(r => { resolve = r; });
+            c.task(c => {
+                c.val(d);
+                return (async function* () {
+                    await p;
+                    yield 1;
+                })();
+            });
+            await tick();
+            c.set(s1, 1);
+            resolve(1);
+            await new Promise(r => setTimeout(r, 0));
+            expect(runs).toBe(2);
+            c.set(other, 20);
+            d.get();
+            expect(runs).toBe(2);
+        });
+    });
+
+    describe("app-shaped graphs", () => {
+        test("selection: changing the selected id re-runs only the old and the new row", () => {
+            const selected = signal(1);
+            const runs = [0, 0, 0, 0, 0];
+            const state = [];
+            for (let i = 0; i < 5; i++) {
+                const isSelected = c.compute(selected, id => id === i);
+                c.effect(isSelected, on => {
+                    runs[i]++;
+                    state[i] = on;
+                });
+            }
+            c.set(selected, 3);
+            expect(runs).toEqual([1, 2, 1, 2, 1]);
+            expect(state).toEqual([false, false, false, true, false]);
+            c.set(selected, 3);
+            expect(runs).toEqual([1, 2, 1, 2, 1]);
+        });
+
+        test("todos: a done-count over a list of item signals follows adds, removes and toggles", () => {
+            const items = signal([signal(false), signal(true)]);
+            let runs = 0;
+            const count = c.compute(c => {
+                runs++;
+                return c.val(items).filter(t => c.val(t)).length;
+            });
+            c.effect(count, () => { });
+            expect(count.get()).toBe(1);
+            const removed = items.get()[1];
+            const added = signal(true);
+            c.set(items, [items.get()[0], added]);
+            expect(count.get()).toBe(1);
+            runs = 0;
+            c.set(removed, false);
+            expect(runs).toBe(0);
+            c.set(added, false);
+            c.set(items.get()[0], true);
+            expect(count.get()).toBe(1);
+            expect(runs).toBe(2);
         });
     });
 });

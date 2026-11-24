@@ -1,8 +1,21 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, ERROR } from "#anod";
+import { signal, root, c, ERROR, LOADING, PANIC } from "#anod";
 
 const tick = () => Promise.resolve();
-const settle = () => tick().then(tick).then(tick).then(tick).then(tick);
+const settle = async (n = 5) => {
+  for (let i = 0; i < n; i++) {
+    await tick();
+  }
+};
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 describe("suspend([tasks]) consistency", () => {
   test("re-scans when a previously settled task goes back to loading", async () => {
@@ -238,5 +251,269 @@ describe("suspend([tasks]) cycles", () => {
     expect(rejected).not.toBe(null);
     expect(String(rejected.error.message)).toBe("Cycle detected");
     expect(t1.get()).toBe("recovered");
+  });
+  test("an array await that closes a cycle fails each task once, as the single-task form does", async () => {
+    for (const array of [false, true]) {
+      const go = signal(false);
+      let b;
+      let ra = 0;
+      let rb = 0;
+      const a = c.task(async (c) => {
+        ra++;
+        if (c.val(go)) {
+          return array ? (await c.suspend([b]))[0] : await c.suspend(b);
+        }
+        await c.suspend(tick());
+        return 1;
+      }, 0);
+      b = c.task(async (c) => {
+        rb++;
+        await c.suspend(tick());
+        return array ? (await c.suspend([a]))[0] : await c.suspend(a);
+      }, 0);
+      const e = c.effect((c) => {
+        c.pending([a, b]);
+      });
+      await settle(10);
+      c.set(go, true);
+      await settle(200);
+      const loading = a.is(LOADING) || b.is(LOADING);
+      e.dispose();
+      a.dispose();
+      b.dispose();
+      expect(loading).toBe(false);
+      expect([ra, rb]).toEqual([2, 2]);
+    }
+  });
+});
+
+describe("suspend([tasks]) members", () => {
+  test("a loading task listed twice resumes the await once, with its value twice", async () => {
+    const d = deferred();
+    const t = c.task((c) => c.suspend(d.promise));
+    const got = [];
+    c.spawn(async (c) => {
+      got.push(await c.suspend([t, t]));
+      got.push(await c.suspend(Promise.resolve("next")));
+    });
+    d.resolve(7);
+    await settle(10);
+    expect(got).toEqual([[7, 7], "next"]);
+  });
+
+  test("an empty array gives [] a microtask later, and with callbacks calls back once the fn returns", async () => {
+    const order = [];
+    let p;
+    c.spawn((c) => {
+      p = c.suspend([]);
+    });
+    c.spawn((c) => {
+      c.suspend([], (v) => {
+        order.push(["cb", v]);
+      });
+      order.push("after");
+    });
+    expect(order).toEqual(["after", ["cb", []]]);
+    expect(await p).toEqual([]);
+  });
+
+  test("a signal member is read when the last member settles, and a write to it re-runs the awaiter", async () => {
+    const s = signal(1);
+    const d = deferred();
+    const log = [];
+    c.spawn(async (c) => {
+      const [a, b] = await c.suspend([s, c.task((c) => c.suspend(d.promise))]);
+      log.push([a, b]);
+    });
+    const t = c.task((c) => c.suspend(Promise.resolve(10)));
+    const sums = [];
+    c.spawn(async (c) => {
+      const [a, b] = await c.suspend([t, s]);
+      sums.push(a + b);
+    });
+    c.set(s, 2);
+    d.resolve("t");
+    await settle(10);
+    expect(log[log.length - 1]).toEqual([2, "t"]);
+    expect(sums).toEqual([12]);
+    c.set(s, 3);
+    await settle(10);
+    expect(sums).toEqual([12, 13]);
+  });
+
+  test("a stale lazy member after the one the await is blocked on is pulled, so the snapshot is fresh", async () => {
+    const id = signal(1);
+    const lazy = c.task((c) => "L" + c.val(id));
+    lazy.get();
+    const d = deferred();
+    const blocker = c.task((c) => c.suspend(d.promise));
+    const got = [];
+    c.spawn(async (c) => {
+      got.push(await c.suspend([blocker, lazy]));
+    });
+    c.set(id, 2);
+    d.resolve("B");
+    await settle(10);
+    expect(got).toEqual([["B", "L2"]]);
+  });
+
+  test("a failed array await depends on the members up to the failing one, not the ones after", async () => {
+    const a = signal(0);
+    const b = signal(0);
+    const c3 = signal(0);
+    const c4 = signal(0);
+    let d1, d2;
+    const log = [];
+    root((r) => {
+      const t1 = r.task(async (cx) => {
+        cx.val(a);
+        d1 = deferred();
+        return cx.suspend(d1.promise);
+      });
+      const t2 = r.task(async (cx) => {
+        cx.val(b);
+        d2 = deferred();
+        return cx.suspend(d2.promise);
+      });
+      const t3 = r.task((cx) => cx.val(c3));
+      const t4 = r.task((cx) => cx.val(c4));
+      r.spawn(async (cx) => {
+        log.push("run");
+        cx.recover((e) => {
+          log.push("rec:" + e.error);
+        });
+        await cx.suspend([t1, t2, t3, t4]);
+        log.push("resumed");
+      });
+    });
+    d1.resolve(1);
+    await settle(10);
+    d2.reject("t2 failed");
+    await settle(10);
+    expect(log).toEqual(["run", "rec:t2 failed"]);
+    /** t3 and t4 were never read. */
+    c.set(c3, 1);
+    c.set(c4, 1);
+    await settle(10);
+    expect(log).toEqual(["run", "rec:t2 failed"]);
+    /** t1 was read: it reloads, and the spawn runs again. */
+    c.set(a, 1);
+    await settle(10);
+    expect(log).toEqual(["run", "rec:t2 failed", "run"]);
+  });
+
+  test("an await of a failed task and a promise fails once, and the promise settling does not re-run it", async () => {
+    for (const failedFirst of [true, false]) {
+      let runs = 0;
+      let errs = 0;
+      const r = root((r) => {
+        const bad = r.task(() => {
+          throw new Error("bad");
+        });
+        r.spawn(async (cx) => {
+          runs++;
+          cx.recover(() => {
+            errs++;
+          });
+          await cx.suspend(failedFirst ? [bad, Promise.resolve(1)] : [Promise.resolve(1), bad]);
+        });
+      });
+      await settle(20);
+      r.dispose();
+      expect(runs).toBe(1);
+      expect(errs).toBe(1);
+    }
+  });
+});
+
+describe("suspend([tasks]) disposed members", () => {
+  test("disposing any loading member rejects the await with the disposal's PANIC, through await and callbacks alike", async () => {
+    for (const blocked of [0, 1]) {
+      let inner;
+      const holder = root((r) => {
+        inner = r.task((c) => c.suspend(new Promise(() => {})), 0);
+      });
+      const other = c.task((c) => c.suspend(new Promise(() => {})), 0);
+      const members = blocked === 0 ? [inner, other] : [other, inner];
+      let caught = null;
+      let cb = null;
+      const r = root((r) => {
+        r.spawn(async (c) => {
+          try {
+            await c.suspend(members);
+          } catch (e) {
+            caught = e;
+          }
+        });
+        r.spawn((c) => {
+          c.suspend(members, () => {}, (e) => {
+            cb = e;
+          });
+        });
+      });
+      holder.dispose();
+      await settle(10);
+      expect(caught !== null && caught.type).toBe(PANIC);
+      expect(caught.error.message).toBe("Awaited task was disposed");
+      expect(cb !== null && cb.type).toBe(PANIC);
+      r.dispose();
+      other.dispose();
+    }
+  });
+
+  test("two members disposed together, or one task listed twice, reject the await once", async () => {
+    let a, b;
+    const owner = root((c) => {
+      a = c.task((c) => c.suspend(new Promise(() => {})), 0);
+      b = c.task((c) => c.suspend(new Promise(() => {})), 0);
+    });
+    const calls = [];
+    c.spawn((c) => {
+      c.suspend([a, b], () => calls.push("ok"), (e) => {
+        calls.push(e.type);
+      });
+    });
+    c.spawn(async (c) => {
+      c.recover((e) => {
+        calls.push("twice " + e.error.message);
+        return true;
+      });
+      await c.suspend([a, 1, a]);
+    });
+    owner.dispose();
+    await settle(10);
+    expect(calls).toEqual([PANIC, "twice Awaited task was disposed"]);
+  });
+});
+
+describe("suspend([tasks]) waits left behind once it resolves", () => {
+  test("an array that ends inside the settle of a member it also waits on settles with its next step", async () => {
+    const d = deferred();
+    const t0 = c.task((c) => c.suspend(d.promise));
+    const t2 = c.task((c) => c.suspend(t0, (v) => v + 1));
+    const t4 = c.task((c) => c.suspend([t2, t0], ([a, b]) => c.suspend(Promise.resolve(0), () => a + b)));
+    const t1 = c.task((c) => c.suspend([t0, t0], (vals) => c.suspend(Promise.resolve(0), () => "v" + vals.join())));
+    d.resolve(10);
+    await settle(10);
+    expect(t4.get()).toBe(21);
+    expect(t1.get()).toBe("v10,10");
+  });
+
+  test("a spawn whose array lists a loading task twice runs its finalizer after its last step", async () => {
+    const d = deferred();
+    const d2 = deferred();
+    const t0 = c.task((c) => c.suspend(d.promise));
+    const log = [];
+    c.spawn((c) => {
+      c.finalize(() => log.push("fin"));
+      c.suspend([t0, t0], () => c.suspend(d2.promise, (x) => {
+        log.push("step " + x);
+      }));
+    });
+    d.resolve(1);
+    await settle(10);
+    d2.resolve("x");
+    await settle(10);
+    expect(log).toEqual(["step x", "fin"]);
   });
 });

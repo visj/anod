@@ -1,5 +1,5 @@
 import { describe, test, expect, collectAsync, expectCollected } from "#test-runner";
-import { signal, root, c, LOADING } from "#anod";
+import { signal, root, batch, c, LOADING, ERROR, PANIC, DISPOSED } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -1053,6 +1053,246 @@ describe("suspend(setupFn): callback constructor", () => {
 		ws._fire("open");
 		await settle();
 		expect(opened).toBe(true);
+		r.dispose();
+	});
+});
+
+describe("suspend(setupFn): resolve and reject", () => {
+	test("code after a setup that resolves at once runs first, and its reads are tracked", () => {
+		const s = signal(1);
+		const log = [];
+		let self = null;
+		const t = c.task((c) => {
+			c.suspend((resolve) => {
+				resolve("r");
+				log.push("setup-after-resolve");
+			});
+			log.push(["after", self === null ? "creating" : self.get()]);
+			c.val(s);
+		}, 0);
+		self = t;
+		expect(log).toEqual(["setup-after-resolve", ["after", "creating"]]);
+		expect(t.get()).toBe("r");
+		let runs = 0;
+		c.effect((c) => {
+			c.val(t);
+			runs++;
+		});
+		log.length = 0;
+		c.set(s, 2);
+		/** The task re-ran on s, and the code after suspend saw the old value. */
+		expect(log).toEqual(["setup-after-resolve", ["after", "r"]]);
+		expect(runs).toBe(1);
+	});
+
+	test("a sync fn's return value is ignored: the setup's resolve settles the task", () => {
+		const t = c.task((cx) => {
+			cx.suspend((res) => res(1));
+			return 2;
+		});
+		expect(t.get()).toBe(1);
+	});
+
+	test("the first call wins: a resolve after a reject does nothing, and a second resolve settles nothing more", async () => {
+		let res, rej;
+		const t = c.task((c) => {
+			c.suspend((resolve, reject) => {
+				res = resolve;
+				rej = reject;
+			});
+		}, 0);
+		rej(new Error("x"));
+		res(5);
+		await settle();
+		expect(t.is(ERROR)).toBe(true);
+
+		const log = [];
+		let resolve;
+		const r = root((r) => {
+			r.spawn((cx) => {
+				cx.finalize(() => log.push("end"));
+				cx.suspend((res) => {
+					resolve = res;
+				});
+				log.push("after");
+			});
+		});
+		expect(log).toEqual(["after"]);
+		resolve();
+		resolve();
+		expect(log).toEqual(["after", "end"]);
+		r.dispose();
+	});
+
+	test("a reject fails the run with a PANIC holding what it was given, called later or before the fn returns", () => {
+		let rej;
+		const t = c.task((c) =>
+			c.suspend((_, reject) => {
+				rej = reject;
+			})
+		);
+		expect(t.is(LOADING)).toBe(true);
+		rej("bad");
+		expect(t.is(ERROR)).toBe(true);
+		expect(t.get().type).toBe(PANIC);
+		expect(t.get().error).toBe("bad");
+
+		const s = signal(0);
+		const caught = [];
+		c.spawn((c) => {
+			const v = c.val(s);
+			c.recover((e) => {
+				caught.push([e.type, e.error]);
+				return true;
+			});
+			c.suspend((resolve, reject) => {
+				if (v === 1) {
+					reject("boom");
+				}
+			});
+		});
+		c.set(s, 1);
+		expect(caught).toEqual([[PANIC, "boom"]]);
+	});
+
+	test("a setup function that throws fails the task with its error instead of leaving it loading", () => {
+		const t = c.task((cx) => {
+			cx.suspend(() => {
+				throw new Error("setup");
+			});
+			return 1;
+		});
+		expect(t.is(LOADING)).toBe(false);
+		expect(t.is(ERROR)).toBe(true);
+		expect(t.get().error.message).toBe("setup");
+	});
+
+	test("a setup suspend made inside another setup throws, and fails the run", () => {
+		const t = c.task((cx) => {
+			cx.suspend((res) => {
+				cx.suspend((res2) => res2(1));
+				res(2);
+			});
+		});
+		expect(t.is(ERROR)).toBe(true);
+		expect(t.is(LOADING)).toBe(false);
+	});
+});
+
+describe("suspend(setupFn): a resolve called while the engine is busy", () => {
+	test("a resolve from inside another effect's run is queued until that run ends", () => {
+		let res;
+		const t = c.task((c) => {
+			c.suspend((resolve) => {
+				res = resolve;
+			});
+		}, 0);
+		const trigger = signal(0);
+		const log = [];
+		c.effect((c) => {
+			if (c.val(trigger) === 1) {
+				res(7);
+				log.push(["during", t.is(LOADING), t.get()]);
+			}
+		});
+		c.effect((c) => {
+			log.push(["reader", c.pending(t), c.val(t)]);
+		});
+		log.length = 0;
+		c.set(trigger, 1);
+		expect(log).toEqual([["during", true, 0], ["reader", false, 7]]);
+	});
+
+	test("resolves inside batch() settle once it ends, and a common reader runs once with every value", () => {
+		let ra, rb;
+		const a = c.task((c) => {
+			c.suspend((r) => {
+				ra = r;
+			});
+		}, 0);
+		const b = c.task((c) => {
+			c.suspend((r) => {
+				rb = r;
+			});
+		}, 0);
+		const s = signal(0);
+		const seen = [];
+		c.effect((c) => {
+			seen.push([c.val(s), c.pending([a, b]), c.val(a), c.val(b)]);
+		});
+		batch(() => {
+			ra(1);
+			rb(2);
+			c.set(s, 1);
+		});
+		expect(seen).toEqual([[0, true, 0, 0], [1, false, 1, 2]]);
+	});
+
+	test("a reader that resolves the task it reads runs again once, with the settled value", () => {
+		let res;
+		const t = c.task((c) => {
+			c.suspend((resolve) => {
+				res = resolve;
+			});
+		}, 0);
+		const log = [];
+		let done = false;
+		c.effect((c) => {
+			const loading = c.pending(t);
+			const v = c.val(t);
+			log.push([loading, v]);
+			if (!done) {
+				done = true;
+				res(3);
+				log.push(["after", t.is(LOADING)]);
+			}
+		});
+		expect(log).toEqual([[true, 0], ["after", true], [false, 3]]);
+	});
+
+	test("a resolve from a cleanup during a disposal settles the task", () => {
+		let res;
+		const t = c.task((c) => {
+			c.suspend((resolve) => {
+				res = resolve;
+			});
+		}, 0);
+		const r = root((c) => {
+			c.effect((c) => {
+				c.cleanup(() => res(9));
+			});
+		});
+		const seen = [];
+		c.effect((c) => {
+			seen.push([c.pending(t), c.val(t)]);
+		});
+		r.dispose();
+		expect(t.is(LOADING)).toBe(false);
+		expect(t.get()).toBe(9);
+		expect(seen).toEqual([[true, 0], [false, 9]]);
+	});
+
+	test("a settle queued in a batch for a task disposed in the same batch never reaches its readers", async () => {
+		let resolve;
+		let t;
+		const seen = [];
+		const r = root((r) => {
+			t = r.task((cx) => {
+				cx.suspend((res) => {
+					resolve = res;
+				});
+			});
+			r.effect((cx) => {
+				seen.push(cx.val(t));
+			});
+		});
+		batch(() => {
+			resolve(5);
+			t.dispose();
+		});
+		await settle();
+		expect(seen).not.toContain(5);
+		expect(t.is(DISPOSED)).toBe(true);
 		r.dispose();
 	});
 });

@@ -1,8 +1,37 @@
 import { describe, test, expect, expectCollected } from "#test-runner";
-import { signal, root, c, LOADING, ERROR } from "#anod";
+import { signal, root, batch, c, LOADING, ERROR, DISPOSED, PANIC, DEFER } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
+
+function deferred() {
+    let resolve, reject;
+    const promise = new Promise((res, rej) => {
+        resolve = res;
+        reject = rej;
+    });
+    return { promise, resolve, reject };
+}
+
+/** A spawn that shields and waits on `promise`, logging its cleanup. */
+function shielded(c, promise, log, name) {
+    return c.spawn(async (c) => {
+        c.shield();
+        c.cleanup(() => log.push("clean:" + name));
+        await c.suspend(promise);
+        log.push("end:" + name);
+    });
+}
+
+/** Runs fn, and returns what it threw, or null. */
+function thrown(fn) {
+    try {
+        fn();
+    } catch (err) {
+        return err;
+    }
+    return null;
+}
 
 describe("dispose", () => {
     describe("scope", () => {
@@ -290,5 +319,948 @@ describe("dispose", () => {
                 expect(ref.deref()).toBeUndefined();
             }
         });
+    });
+});
+
+describe("dispose from inside a run", () => {
+    test("an effect that disposes itself finishes its run, then is torn down once", () => {
+        const s = signal(0);
+        const log = [];
+        let e;
+        root((r) => {
+            e = r.effect((cx) => {
+                const v = cx.val(s);
+                log.push("run" + v);
+                cx.cleanup(() => log.push("clean" + v));
+                if (v === 1) {
+                    e.dispose();
+                    log.push("after-dispose");
+                }
+            });
+        });
+        c.set(s, 1);
+        expect(log).toEqual(["run0", "clean0", "run1", "after-dispose", "clean1"]);
+        expect(e.is(DISPOSED)).toBe(true);
+        c.set(s, 2);
+        expect(log.length).toBe(5);
+    });
+
+    test("a child created after the owner asked to dispose itself is disposed with it", () => {
+        const s = signal(0);
+        const log = [];
+        let e, child;
+        root((r) => {
+            e = r.effect((cx) => {
+                if (cx.val(s) === 1) {
+                    e.dispose();
+                    child = cx.effect((cx2) => {
+                        cx2.val(s);
+                        log.push("child");
+                        cx2.cleanup(() => log.push("child-clean"));
+                    });
+                }
+            });
+        });
+        c.set(s, 1);
+        expect(log).toEqual(["child", "child-clean"]);
+        expect(child.is(DISPOSED)).toBe(true);
+        c.set(s, 2);
+        expect(log).toEqual(["child", "child-clean"]);
+    });
+
+    test("an effect disposes itself through its own context in its first run", () => {
+        const s = signal(0);
+        const log = [];
+        let e;
+        root((r) => {
+            e = r.effect((cx) => {
+                log.push("run" + cx.val(s));
+                cx.dispose();
+                cx.cleanup(() => log.push("clean"));
+            });
+        });
+        expect(log).toEqual(["run0", "clean"]);
+        expect(e.is(DISPOSED)).toBe(true);
+        c.set(s, 1);
+        expect(log).toEqual(["run0", "clean"]);
+    });
+
+    test("a child that disposes its owner: the child finishes its run, a sibling queued in the pass runs once more, then the tree goes", () => {
+        const s = signal(0);
+        const log = [];
+        let A;
+        root((r) => {
+            A = r.effect((cx) => {
+                cx.cleanup(() => log.push("cleanA"));
+                cx.effect((cx2) => {
+                    const v = cx2.val(s);
+                    if (v === 1) {
+                        A.dispose();
+                        log.push("asked, disposed: " + A.is(DISPOSED));
+                    }
+                    cx2.cleanup(() => log.push("cleanChild" + v));
+                });
+                cx.effect((cx2) => log.push("sib" + cx2.val(s)));
+            });
+        });
+        c.set(s, 1);
+        expect(log).toEqual(["sib0", "cleanChild0", "asked, disposed: false", "sib1", "cleanChild1", "cleanA"]);
+        expect(A.is(DISPOSED)).toBe(true);
+    });
+
+    test("an effect that disposes its root: the root's cleanup runs once, last, and nothing re-runs", () => {
+        const s = signal(0);
+        const log = [];
+        let aRuns = 0;
+        let bRuns = 0;
+        const r = root((r) => {
+            r.cleanup(() => log.push("root"));
+            r.effect((cx) => {
+                aRuns++;
+                if (cx.val(s) === 1) {
+                    r.dispose();
+                }
+            });
+            r.effect((cx) => {
+                bRuns++;
+                cx.val(s);
+                cx.cleanup(() => log.push("b"));
+            });
+        });
+        c.set(s, 1);
+        expect(r.is(DISPOSED)).toBe(true);
+        expect(log.filter((x) => x === "root").length).toBe(1);
+        expect(log[log.length - 1]).toBe("root");
+        const a = aRuns;
+        const b = bRuns;
+        c.set(s, 2);
+        expect([aRuns, bRuns]).toEqual([a, b]);
+    });
+
+    test("a compute that disposes itself in its own pull returns its run's value, then reading it throws", () => {
+        const s = signal(1);
+        let k;
+        const log = [];
+        root((r) => {
+            k = r.compute((cx) => {
+                const v = cx.val(s);
+                cx.cleanup(() => log.push("clean" + v));
+                if (v === 2) {
+                    k.dispose();
+                }
+                return v * 10;
+            }, void 0, DEFER);
+        });
+        expect(k.get()).toBe(10);
+        c.set(s, 2);
+        expect(k.get()).toBe(20);
+        expect(k.is(DISPOSED)).toBe(true);
+        expect(log).toEqual(["clean1", "clean2"]);
+        expect(() => k.get()).toThrow();
+    });
+
+    test("a compute whose write wakes an effect that disposes it: get() returns its run's value", () => {
+        const s = signal(1);
+        const flag = signal(false);
+        let k;
+        root((r) => {
+            k = r.compute((cx) => {
+                const v = cx.val(s);
+                if (v === 2) {
+                    cx.set(flag, true);
+                }
+                return v * 10;
+            });
+            r.effect(flag, (f) => {
+                if (f) {
+                    k.dispose();
+                }
+            });
+        });
+        c.set(s, 2);
+        expect(k.get()).toBe(20);
+        expect(k.is(DISPOSED)).toBe(true);
+    });
+
+    test("an effect that disposes itself and throws: torn down once, the error goes to its owner", () => {
+        const s = signal(0);
+        const log = [];
+        let e;
+        root((r) => {
+            r.recover((err) => log.push("root:" + err.error));
+            e = r.effect((cx) => {
+                const v = cx.val(s);
+                cx.cleanup(() => log.push("clean" + v));
+                if (v === 1) {
+                    e.dispose();
+                    throw "x";
+                }
+            });
+        });
+        c.set(s, 1);
+        expect(log).toEqual(["clean0", "root:x", "clean1"]);
+        c.set(s, 2);
+        expect(log.length).toBe(3);
+    });
+
+    test("an effect that disposes itself and throws into its own handler is still disposed", () => {
+        const s = signal(0);
+        const log = [];
+        let e;
+        root((r) => {
+            e = r.effect((cx) => {
+                const v = cx.val(s);
+                cx.recover((err) => log.push("own:" + err.error));
+                cx.cleanup(() => log.push("clean" + v));
+                if (v === 1) {
+                    e.dispose();
+                    throw "x";
+                }
+            });
+        });
+        c.set(s, 1);
+        expect(log).toEqual(["clean0", "own:x", "clean1"]);
+        expect(e.is(DISPOSED)).toBe(true);
+    });
+
+    test("an effect's cleanup that disposes it on a re-run: the run happens, then one teardown", () => {
+        const s = signal(0);
+        const log = [];
+        let e;
+        root((r) => {
+            e = r.effect((cx) => {
+                const v = cx.val(s);
+                log.push("run" + v);
+                cx.cleanup(() => {
+                    log.push("clean" + v);
+                    if (v === 0) {
+                        e.dispose();
+                    }
+                });
+            });
+        });
+        c.set(s, 1);
+        expect(log).toEqual(["run0", "clean0", "run1", "clean1"]);
+        expect(e.is(DISPOSED)).toBe(true);
+        c.set(s, 2);
+        expect(log.length).toBe(4);
+    });
+
+    test("a child's cleanup that disposes its owner while the owner is being disposed is a no-op", () => {
+        const log = [];
+        let o;
+        root((r) => {
+            o = r.effect((cx) => {
+                cx.cleanup(() => log.push("o"));
+                cx.effect((cx2) => cx2.cleanup(() => {
+                    o.dispose();
+                    o.dispose(true);
+                    log.push("child");
+                }));
+            });
+        });
+        o.dispose();
+        expect(log).toEqual(["child", "o"]);
+    });
+
+    test("an effect's own recover handler that disposes it: one cleanup per run, and it never runs again", () => {
+        const s = signal(0);
+        const log = [];
+        let e;
+        root((r) => {
+            e = r.effect((cx) => {
+                cx.cleanup(() => log.push("clean"));
+                cx.recover(() => {
+                    log.push("recover");
+                    e.dispose();
+                });
+                if (cx.val(s) === 1) {
+                    throw new Error("x");
+                }
+            });
+        });
+        c.set(s, 1);
+        expect(log).toEqual(["clean", "recover", "clean"]);
+        expect(e.is(DISPOSED)).toBe(true);
+        c.set(s, 2);
+        c.set(s, 1);
+        expect(log.length).toBe(3);
+    });
+
+    test("a root's recover handler that disposes the root: the root's cleanup runs once, last", () => {
+        const s = signal(0);
+        const log = [];
+        const r = root((r) => {
+            r.cleanup(() => log.push("root-clean"));
+            r.recover(() => {
+                log.push("recover");
+                r.dispose();
+            });
+            r.effect((cx) => {
+                cx.cleanup(() => log.push("e-clean"));
+                if (cx.val(s) === 1) {
+                    throw new Error("boom");
+                }
+            });
+        });
+        expect(() => c.set(s, 1)).not.toThrow();
+        expect(log.filter((x) => x === "root-clean").length).toBe(1);
+        /** One per run: the re-run's teardown, then the failed run's. */
+        expect(log.filter((x) => x === "e-clean").length).toBe(2);
+        expect(log[log.length - 1]).toBe("root-clean");
+        expect(r.is(DISPOSED)).toBe(true);
+    });
+});
+
+describe("a dispose made while busy is scheduled", () => {
+    test("disposals made in an effect's run, of every kind, land once the run is done", () => {
+        const t = signal(0);
+        let k, e2, a, r2;
+        let during;
+        root((r) => {
+            k = r.compute(() => 1);
+            e2 = r.effect(() => {});
+            a = r.on(signal(0), () => {});
+            r2 = root(() => {});
+            r.effect((cx) => {
+                if (cx.val(t) === 1) {
+                    k.dispose();
+                    e2.dispose();
+                    a.dispose();
+                    r2.dispose();
+                    during = [k.is(DISPOSED), e2.is(DISPOSED), a.is(DISPOSED), r2.is(DISPOSED), cx.val(k)];
+                }
+            });
+        });
+        c.set(t, 1);
+        expect(during).toEqual([false, false, false, false, 1]);
+        expect([k.is(DISPOSED), e2.is(DISPOSED), a.is(DISPOSED), r2.is(DISPOSED)]).toEqual([true, true, true, true]);
+    });
+
+    test("a compute disposed inside a batch still reads its value until the batch ends, then throws", () => {
+        let k;
+        const seen = [];
+        root((r) => {
+            k = r.compute(() => 7);
+        });
+        batch(() => {
+            k.dispose();
+            seen.push(k.is(DISPOSED), k.get());
+        });
+        expect(seen).toEqual([false, 7]);
+        expect(k.is(DISPOSED)).toBe(true);
+        expect(() => k.get()).toThrow();
+    });
+
+    test("an effect disposed by an earlier sibling in the same pass: one more run, each cleanup once", () => {
+        const s = signal(0);
+        const log = [];
+        let a;
+        root((r) => {
+            r.effect((cx) => {
+                if (cx.val(s) === 1) {
+                    a.dispose();
+                }
+            });
+            a = r.effect((cx) => {
+                const v = cx.val(s);
+                log.push("run" + v);
+                cx.cleanup(() => log.push("clean" + v));
+            });
+        });
+        c.set(s, 1);
+        c.set(s, 2);
+        expect(log).toEqual(["run0", "clean0", "run1", "clean1"]);
+        expect(a.is(DISPOSED)).toBe(true);
+    });
+
+    test("a spawn disposed by an earlier sibling in the same pass: it starts once more, is aborted, never continues", async () => {
+        const s = signal(0);
+        const log = [];
+        let sp;
+        root((r) => {
+            r.effect((cx) => {
+                if (cx.val(s) === 1) {
+                    sp.dispose();
+                }
+            });
+            sp = r.spawn(async (cx) => {
+                const v = cx.val(s);
+                log.push("start" + v);
+                cx.controller().signal.addEventListener("abort", () => log.push("abort" + v));
+                await cx.suspend(tick());
+                log.push("cont" + v);
+            });
+        });
+        c.set(s, 1);
+        await settle();
+        expect(log).toEqual(["start0", "abort0", "start1", "abort1"]);
+        expect(sp.is(DISPOSED)).toBe(true);
+    });
+
+    test("an effect that writes a signal and disposes the root that reads it, in one run: the root never sees the write", () => {
+        const s = signal(0);
+        const t = signal(0);
+        const log = [];
+        const other = root((r) => {
+            r.effect((cx) => {
+                log.push("t" + cx.val(t));
+            });
+        });
+        root((r) => {
+            r.effect((cx) => {
+                if (cx.val(s) === 1) {
+                    cx.set(t, 1);
+                    other.dispose();
+                }
+            });
+        });
+        c.set(s, 1);
+        expect(log).toEqual(["t0"]);
+        expect(t.get()).toBe(1);
+    });
+
+    test("a write and a dispose in one batch, in either order: the disposed effect does not see the write", () => {
+        const s = signal(0);
+        const log = [];
+        let e1, e2;
+        root((r) => {
+            e1 = r.effect((cx) => log.push("a" + cx.val(s)));
+            e2 = r.effect((cx) => log.push("b" + cx.val(s)));
+        });
+        batch(() => {
+            c.set(s, 1);
+            e1.dispose();
+        });
+        batch(() => {
+            e2.dispose();
+            c.set(s, 2);
+        });
+        expect(log).toEqual(["a0", "b0", "b1"]);
+    });
+
+    test("an effect created and disposed in one batch runs at creation only", () => {
+        const s = signal(0);
+        const log = [];
+        const r = root(() => {});
+        batch(() => {
+            const e = r.effect((cx) => log.push("e" + cx.val(s)));
+            c.set(s, 1);
+            e.dispose();
+        });
+        c.set(s, 2);
+        expect(log).toEqual(["e0"]);
+    });
+
+    test("dispose() and refresh() of one effect in a batch, in either order: it never runs again", () => {
+        const log = [];
+        let e1, e2;
+        root((r) => {
+            e1 = r.effect(() => log.push("e1"));
+            e2 = r.effect(() => log.push("e2"));
+        });
+        batch(() => {
+            e1.dispose();
+            e1.refresh();
+            e2.refresh();
+            e2.dispose();
+        });
+        expect(log).toEqual(["e1", "e2"]);
+        expect(e1.is(DISPOSED)).toBe(true);
+        expect(e2.is(DISPOSED)).toBe(true);
+    });
+
+    test("an owner refreshed and then disposed by its child's run is torn down and never re-runs", () => {
+        const s = signal(0);
+        const log = [];
+        let o;
+        root((r) => {
+            o = r.effect((cx) => {
+                log.push("o");
+                cx.cleanup(() => log.push("oc"));
+                cx.effect((cx2) => {
+                    if (cx2.val(s) === 1) {
+                        o.refresh();
+                        o.dispose();
+                    }
+                });
+            });
+        });
+        c.set(s, 1);
+        expect(log).toEqual(["o", "oc"]);
+        expect(o.is(DISPOSED)).toBe(true);
+    });
+
+    test("a batch fn that throws after a dispose call still disposes", () => {
+        const s = signal(0);
+        const log = [];
+        const e = c.effect((cx) => log.push(cx.val(s)));
+        const err = thrown(() => batch(() => {
+            e.dispose();
+            c.set(s, 1);
+            throw new Error("x");
+        }));
+        expect(err.type).toBe(PANIC);
+        expect(err.error.message).toBe("x");
+        expect(e.is(DISPOSED)).toBe(true);
+        expect(log).toEqual([0]);
+    });
+});
+
+describe("disposing a node others read", () => {
+    test("a disposed compute no longer notifies its readers; a reader's next run fails into recover", () => {
+        const s = signal(0);
+        const t = signal(0);
+        let k;
+        const errs = [];
+        const seen = [];
+        root((r) => {
+            r.recover((e) => errs.push(e.error.message));
+            k = r.compute((cx) => cx.val(s) + 1);
+            r.effect((cx) => {
+                cx.val(t);
+                seen.push(cx.val(k));
+            });
+        });
+        k.dispose();
+        c.set(s, 5);
+        expect(seen).toEqual([1]);
+        c.set(t, 1);
+        expect(errs).toEqual(["Cannot read a disposed node or yourself"]);
+    });
+
+    test("c.val(), c.pending() and c.rejected() of a disposed compute throw ILLEGAL_READ into the reader", () => {
+        const t = signal(0);
+        const out = [];
+        let k;
+        root((r) => {
+            k = r.compute(() => 1);
+            r.effect((cx) => {
+                if (cx.val(t) === 1) {
+                    for (const f of [() => cx.val(k), () => cx.pending(k), () => cx.rejected(k), () => cx.pending([k])]) {
+                        try {
+                            f();
+                            out.push("ok");
+                        } catch (e) {
+                            out.push(e.message);
+                        }
+                    }
+                }
+            });
+        });
+        k.dispose();
+        c.set(t, 1);
+        expect(out).toEqual(Array(4).fill("Cannot read a disposed node or yourself"));
+    });
+
+    test("creating any kind of node through a disposed root's kept context throws", () => {
+        let saved;
+        const r = root((r) => {
+            saved = r;
+        });
+        r.dispose();
+        expect(() => saved.effect(() => {})).toThrow();
+        expect(() => saved.compute(() => 1)).toThrow();
+        expect(() => saved.on(signal(0), () => {})).toThrow();
+        expect(() => saved.spawn(async () => {})).toThrow();
+        expect(() => saved.task(async () => 1)).toThrow();
+    });
+});
+
+describe("dispose(true)", () => {
+    test("without a shield it disposes as dispose() does, for every kind, and any later dispose is a no-op", () => {
+        const log = [];
+        const s = signal(0);
+        let nodes, r;
+        r = root((r) => {
+            r.cleanup(() => log.push("root"));
+            nodes = [
+                r.compute((cx) => cx.cleanup(() => log.push("compute"))),
+                r.task(async (cx) => cx.cleanup(() => log.push("task"))),
+                r.effect((cx) => cx.cleanup(() => log.push("effect"))),
+                r.spawn(async (cx) => cx.cleanup(() => log.push("spawn"))),
+                /** An action has no cleanups. */
+                r.on(s, () => {})
+            ];
+        });
+        for (const n of nodes) {
+            n.dispose(true);
+            n.dispose();
+            n.dispose(true);
+        }
+        expect(nodes.map((n) => n.is(DISPOSED))).toEqual([true, true, true, true, true]);
+        expect(log).toEqual(["compute", "task", "effect", "spawn"]);
+        r.dispose(true);
+        r.dispose();
+        r.dispose(true);
+        expect(log).toEqual(["compute", "task", "effect", "spawn", "root"]);
+    });
+
+    test("a forced held tree tears down in order at each level: abort, finalizers, children, cleanups, once", async () => {
+        const log = [];
+        const r = root((r) => {
+            r.cleanup(() => log.push("root-clean"));
+            r.spawn(async (cx) => {
+                cx.shield();
+                cx.controller().signal.addEventListener("abort", () => log.push("A-abort"));
+                cx.finalize(() => log.push("A-fin"));
+                cx.cleanup(() => log.push("A-clean"));
+                cx.spawn(async (cx2) => {
+                    cx2.shield();
+                    cx2.controller().signal.addEventListener("abort", () => log.push("B-abort"));
+                    cx2.finalize(() => log.push("B-fin"));
+                    cx2.cleanup(() => log.push("B-clean"));
+                    await cx2.suspend(new Promise(() => {}));
+                    log.push("B-cont");
+                });
+                await cx.suspend(new Promise(() => {}));
+                log.push("A-cont");
+            });
+        });
+        r.dispose();
+        expect(log).toEqual([]);
+        r.dispose(true);
+        expect(log).toEqual(["A-abort", "A-fin", "B-abort", "B-fin", "B-clean", "A-clean", "root-clean"]);
+        expect(r.is(DISPOSED)).toBe(true);
+        await settle();
+        expect(log.length).toBe(7);
+    });
+
+    test("made in another node's run, it is scheduled: the run that asked finishes first", async () => {
+        const trig = signal(0);
+        const d = deferred();
+        const log = [];
+        const r = root((r) => {
+            r.cleanup(() => log.push("root"));
+            r.spawn(async (cx) => {
+                cx.cleanup(() => log.push("spawn"));
+                cx.shield();
+                await cx.suspend(d.promise);
+                log.push("never");
+            });
+        });
+        c.effect((cx) => {
+            if (cx.val(trig) === 1) {
+                r.dispose(true);
+                log.push("asked");
+            }
+        });
+        c.set(trig, 1);
+        expect(log).toEqual(["asked", "spawn", "root"]);
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["asked", "spawn", "root"]);
+    });
+
+    test("made in a cleanup of another root's dispose, it is scheduled: the cleanup that asked finishes first", () => {
+        const log = [];
+        const held = root((r) => {
+            r.cleanup(() => log.push("held"));
+            shielded(r, new Promise(() => {}), log, "s");
+        });
+        const other = root((r) => {
+            r.cleanup(() => {
+                held.dispose(true);
+                log.push("other");
+            });
+        });
+        other.dispose();
+        expect(log).toEqual(["other", "clean:s", "held"]);
+        expect(held.is(DISPOSED)).toBe(true);
+    });
+
+    test("made in a compute pulled by get() at idle, it frees the waiting owner, which re-runs after the compute's run", () => {
+        const z = signal(0);
+        const log = [];
+        let S;
+        root((r) => {
+            r.effect((cx) => {
+                log.push("A" + cx.val(z));
+                if (cx.val(z) === 0) {
+                    S = cx.spawn(async (cx2) => {
+                        cx2.shield();
+                        await cx2.suspend(new Promise(() => {}));
+                    });
+                }
+            });
+        });
+        c.set(z, 1);
+        const k = c.compute(() => {
+            log.push("k-start");
+            S.dispose(true);
+            log.push("k-end");
+            return 1;
+        }, void 0, DEFER);
+        k.get();
+        expect(log).toEqual(["A0", "k-start", "k-end", "A1"]);
+    });
+
+    test("made in a batch, it is applied when the batch ends, and the batch's writes skip the tree", () => {
+        const s = signal(0);
+        const log = [];
+        const r = root((r) => {
+            r.effect((cx) => log.push("e" + cx.val(s)));
+            r.spawn(async (cx) => {
+                cx.shield();
+                cx.cleanup(() => log.push("clean"));
+                await cx.suspend(new Promise(() => {}));
+            });
+        });
+        batch(() => {
+            c.set(s, 1);
+            r.dispose(true);
+            expect(r.is(DISPOSED)).toBe(false);
+        });
+        expect(r.is(DISPOSED)).toBe(true);
+        expect(log).toEqual(["e0", "clean"]);
+    });
+
+    test("dispose() and dispose(true) in one batch, in either order: one forced teardown", async () => {
+        const d = deferred();
+        const log = [];
+        const make = (name) => root((r) => {
+            r.cleanup(() => log.push(name));
+            shielded(r, d.promise, log, name);
+        });
+        const r1 = make("a");
+        const r2 = make("b");
+        batch(() => {
+            r1.dispose();
+            r1.dispose(true);
+            r2.dispose(true);
+            r2.dispose();
+        });
+        expect(log).toEqual(["clean:a", "a", "clean:b", "b"]);
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["clean:a", "a", "clean:b", "b"]);
+    });
+
+    test("of one shielded spawn, it keeps a waiting root held by another shield", async () => {
+        const d1 = deferred();
+        const d2 = deferred();
+        const log = [];
+        let s1;
+        const r = root((r) => {
+            r.cleanup(() => log.push("root"));
+            s1 = shielded(r, d1.promise, log, "s1");
+            shielded(r, d2.promise, log, "s2");
+        });
+        r.dispose();
+        s1.dispose(true);
+        expect(log).toEqual(["clean:s1"]);
+        expect(r.is(DISPOSED)).toBe(false);
+        d1.resolve();
+        await settle();
+        expect(log).toEqual(["clean:s1"]);
+        d2.resolve();
+        await settle();
+        expect(log).toEqual(["clean:s1", "end:s2", "clean:s2", "root"]);
+        expect(r.is(DISPOSED)).toBe(true);
+    });
+
+    test("of the only held child of a waiting root, it tears the whole root down now, in order", () => {
+        const log = [];
+        let mid;
+        const r = root((r) => {
+            r.cleanup(() => log.push("root"));
+            r.effect((cx) => cx.cleanup(() => log.push("first")));
+            mid = r.effect((cx) => {
+                cx.cleanup(() => log.push("mid"));
+                shielded(cx, new Promise(() => {}), log, "s");
+            });
+            r.effect((cx) => cx.cleanup(() => log.push("last")));
+        });
+        r.dispose();
+        expect(log).toEqual([]);
+        mid.dispose(true);
+        expect(r.is(DISPOSED)).toBe(true);
+        expect(log).toEqual(["clean:s", "mid", "last", "first", "root"]);
+    });
+
+    test("of a frozen sibling that is not held, while the root waits: it goes now, once, and the root still waits", async () => {
+        const d = deferred();
+        const log = [];
+        let sib;
+        const r = root((r) => {
+            r.cleanup(() => log.push("root"));
+            sib = r.effect((cx) => cx.cleanup(() => log.push("sib")));
+            shielded(r, d.promise, log, "s");
+        });
+        r.dispose();
+        sib.dispose(true);
+        expect(log).toEqual(["sib"]);
+        expect(r.is(DISPOSED)).toBe(false);
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["sib", "end:s", "clean:s", "root"]);
+    });
+
+    test("of a middle owner with nested shields: inner cleanups first, each once, and the root lives on", async () => {
+        const d1 = deferred();
+        const d2 = deferred();
+        const log = [];
+        let mid;
+        const r = root((r) => {
+            r.cleanup(() => log.push("root"));
+            mid = r.effect((cx) => {
+                cx.cleanup(() => log.push("mid"));
+                cx.spawn(async (cx2) => {
+                    cx2.shield();
+                    cx2.cleanup(() => log.push("outerSpawn"));
+                    cx2.spawn(async (cx3) => {
+                        cx3.shield();
+                        cx3.cleanup(() => log.push("innerSpawn"));
+                        await cx3.suspend(d2.promise);
+                        log.push("innerEnd");
+                    });
+                    await cx2.suspend(d1.promise);
+                    log.push("outerEnd");
+                });
+            });
+        });
+        mid.dispose(true);
+        expect(log).toEqual(["innerSpawn", "outerSpawn", "mid"]);
+        d1.resolve();
+        d2.resolve();
+        await settle();
+        expect(log).toEqual(["innerSpawn", "outerSpawn", "mid"]);
+        r.dispose();
+        expect(log).toEqual(["innerSpawn", "outerSpawn", "mid", "root"]);
+    });
+
+    test("of the root from its shielded continuation while the root waits: the teardown runs at once, the step goes on to its next suspend", async () => {
+        const d = deferred();
+        const log = [];
+        let r;
+        r = root((r) => {
+            r.cleanup(() => log.push("root"));
+            r.spawn(async (cx) => {
+                cx.shield();
+                cx.finalize(() => log.push("fin"));
+                cx.cleanup(() => log.push("clean"));
+                await cx.suspend(d.promise);
+                r.dispose(true);
+                log.push("after:" + cx.controller().signal.aborted);
+                await cx.suspend(tick());
+                log.push("never");
+            });
+        });
+        r.dispose();
+        expect(log).toEqual([]);
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["fin", "clean", "root", "after:true"]);
+        expect(r.is(DISPOSED)).toBe(true);
+    });
+
+    test("after it, the continuation's c.cleanup() runs at once and c.effect() throws", async () => {
+        const d = deferred();
+        const log = [];
+        let r;
+        r = root((r) => {
+            r.spawn(async (cx) => {
+                cx.shield();
+                await cx.suspend(d.promise);
+                r.dispose(true);
+                cx.cleanup(() => log.push("late"));
+                try {
+                    cx.effect(() => log.push("never"));
+                } catch (e) {
+                    log.push("effect threw");
+                }
+            });
+        });
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["late", "effect threw"]);
+    });
+
+    test("from a finalizer of the last shield of a waiting disposal: one teardown", async () => {
+        const d = deferred();
+        const log = [];
+        let r;
+        r = root((r) => {
+            r.cleanup(() => log.push("root"));
+            r.spawn(async (cx) => {
+                cx.shield();
+                cx.cleanup(() => log.push("spawn"));
+                cx.finalize(() => {
+                    log.push("fin");
+                    r.dispose(true);
+                });
+                await cx.suspend(d.promise);
+                log.push("end");
+            });
+        });
+        r.dispose();
+        expect(r.is(DISPOSED)).toBe(false);
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["end", "fin", "spawn", "root"]);
+        expect(r.is(DISPOSED)).toBe(true);
+    });
+
+    test("of a root from its own cleanup during a plain teardown is a no-op", () => {
+        const log = [];
+        let r;
+        r = root((r) => {
+            r.effect((cx) => cx.cleanup(() => log.push("e")));
+            r.cleanup(() => {
+                r.dispose(true);
+                log.push("r");
+            });
+        });
+        r.dispose();
+        expect(log).toEqual(["e", "r"]);
+    });
+
+    /**
+     * dispose(true) runs the teardown at idle: the writes of its cleanups
+     * are queued until it has finished, so no node of the tree runs for
+     * them, the same as with a plain dispose().
+     */
+    test("the writes of its cleanups land once the whole teardown is done, and re-run nothing in the tree", () => {
+        const a = signal(0);
+        const b = signal(0);
+        const log = [];
+        const r = root((r) => {
+            r.effect((cx) => log.push("in:" + cx.val(a)));
+            r.effect((cx) => cx.cleanup(() => c.set(a, 1)));
+            r.effect((cx) => cx.cleanup(() => batch(() => c.set(b, 1))));
+            r.spawn(async (cx) => {
+                cx.shield();
+                await cx.suspend(new Promise(() => {}));
+            });
+        });
+        const out = c.effect((cx) => log.push("out:" + cx.val(a) + ":" + cx.val(b)));
+        r.dispose(true);
+        expect(log).toEqual(["in:0", "out:0:0", "out:1:1"]);
+        out.dispose();
+    });
+
+    test("a throwing cleanup goes to the root's handler after the root's cleanups, or is thrown once the disposal has finished", () => {
+        const log = [];
+        const make = (handle) => root((r) => {
+            if (handle) {
+                r.recover((e) => log.push("rec:" + e.error));
+            }
+            r.cleanup(() => log.push("root"));
+            r.effect((cx) => cx.cleanup(() => {
+                throw "bad";
+            }));
+            r.spawn(async (cx) => {
+                cx.shield();
+                await cx.suspend(new Promise(() => {}));
+            });
+        });
+        make(true).dispose(true);
+        expect(log).toEqual(["root", "rec:bad"]);
+        log.length = 0;
+        const r2 = make(false);
+        const err = thrown(() => r2.dispose(true));
+        expect(log).toEqual(["root"]);
+        expect(err.error).toBe("bad");
+        expect(r2.is(DISPOSED)).toBe(true);
     });
 });

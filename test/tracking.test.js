@@ -155,4 +155,19 @@ describe("a node that is not tracking registers no deps", () => {
         expect(runs).toBe(2);
         expect(seen).toEqual([1, 2]);
     });
+
+    test("c.val() inside a bound compute reads without subscribing", () => {
+        const s = signal(1);
+        const t = signal(10);
+        let runs = 0;
+        const d = c.compute(s, (v, c) => {
+            runs++;
+            return v + c.val(t);
+        });
+        c.effect((c) => { c.val(d); });
+        c.set(t, 20);
+        expect(runs).toBe(1);
+        c.set(s, 2);
+        expect(d.get()).toBe(22);
+    });
 });

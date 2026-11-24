@@ -383,7 +383,8 @@
       "$clockSet": "Qe",
       "$holdTick": "Re",
       "$nextTick": "Te",
-      "$endTick": "Ue"
+      "$endTick": "Ue",
+      "$Fault": "Ve"
     }
   },
   "props": {
@@ -445,7 +446,9 @@
       "$_type": "Et",
       "$_stream": "bt",
       "$_hooks": "i",
-      "$_pending": "kt"
+      "$_pending": "kt",
+      "$_err": "_t",
+      "$_val": "At"
     }
   }
 }

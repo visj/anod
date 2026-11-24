@@ -1,5 +1,15 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c } from "#anod";
+import { signal, root, batch, c, PANIC, DISPOSED, STABLE } from "#anod";
+
+/** Runs fn, and returns what it threw, or null. */
+function thrown(fn) {
+    try {
+        fn();
+    } catch (err) {
+        return err;
+    }
+    return null;
+}
 
 describe("recover", () => {
     describe("root recovery", () => {
@@ -437,5 +447,725 @@ describe("recover", () => {
             expect(log).toEqual(["rec:boom", "clean"]);
             expect(thrown.error.message).toBe("boom");
         });
+    });
+});
+
+describe("the handler walk", () => {
+    test("a node's own handlers in order, then each owner up the chain; the failing node goes, the owners live", () => {
+        const s = signal(0);
+        const seen = [];
+        let mid, leaf;
+        const r1 = root((r) => {
+            r.recover((err) => {
+                seen.push("root:" + err.error);
+            });
+            mid = r.effect((cx) => {
+                cx.recover((err) => {
+                    seen.push("mid:" + err.error);
+                    throw err;
+                });
+                leaf = cx.effect((cx2) => {
+                    cx2.recover((err) => {
+                        seen.push("leaf1:" + err.error);
+                        throw err;
+                    });
+                    cx2.recover((err) => {
+                        seen.push("leaf2:" + err.error);
+                        throw err;
+                    });
+                    if (cx2.val(s) === 1) {
+                        cx2.panic("x");
+                    }
+                });
+            });
+        });
+        c.set(s, 1);
+        expect(seen).toEqual(["leaf1:x", "leaf2:x", "mid:x", "root:x"]);
+        expect(leaf.is(DISPOSED)).toBe(true);
+        expect(mid.is(DISPOSED)).toBe(false);
+        expect(r1.is(DISPOSED)).toBe(false);
+    });
+
+    test("a handler that declines with throw err passes the very same Defect on", () => {
+        const s = signal(0);
+        const seen = [];
+        root((r) => {
+            r.recover((err) => seen.push(err));
+            r.effect((cx) => {
+                cx.recover((err) => {
+                    seen.push(err);
+                    throw err;
+                });
+                cx.recover((err) => {
+                    seen.push(err);
+                    throw err;
+                });
+                if (cx.val(s) === 1) {
+                    cx.panic("p");
+                }
+            });
+        });
+        c.set(s, 1);
+        expect(seen.length).toBe(3);
+        expect(seen[0]).toBe(seen[1]);
+        expect(seen[1]).toBe(seen[2]);
+        expect(seen[0].error).toBe("p");
+    });
+
+    test("a handler's c.panic(err) of the PANIC it was given passes it on unchanged", () => {
+        const seen = [];
+        let first;
+        root((r) => {
+            r.recover((err) => {
+                seen.push(err);
+            });
+            r.effect((cx) => {
+                cx.recover((err) => {
+                    first = err;
+                    cx.panic(err);
+                });
+                throw "x";
+            });
+        });
+        expect(seen.length).toBe(1);
+        expect(seen[0]).toBe(first);
+    });
+
+    test("a handler that throws a REFUSE Defect: the next handler sees a PANIC with its error", () => {
+        const s = signal(0);
+        const seen = [];
+        root((r) => {
+            const bad = r.compute((cx) => cx.refuse("ref"));
+            r.recover((err) => seen.push(err.type + ":" + err.error));
+            r.effect((cx) => {
+                cx.recover(() => {
+                    throw bad.get();
+                });
+                if (cx.val(s) === 1) {
+                    throw "orig";
+                }
+            });
+        });
+        c.set(s, 1);
+        expect(seen).toEqual([PANIC + ":ref"]);
+    });
+
+    test("a handler that returns a promise has handled the error", () => {
+        const s = signal(0);
+        const log = [];
+        let eff;
+        root((r) => {
+            eff = r.effect((cx) => {
+                const v = cx.val(s);
+                log.push("run" + v);
+                cx.recover(async () => {
+                    log.push("async handler");
+                });
+                if (v === 1) {
+                    throw "x";
+                }
+            });
+        });
+        expect(thrown(() => c.set(s, 1))).toBe(null);
+        expect(eff.is(DISPOSED)).toBe(false);
+        c.set(s, 2);
+        expect(log).toEqual(["run0", "run1", "async handler", "run2"]);
+    });
+
+    test("a handler registered only in an earlier run does not take a later run's error", () => {
+        const s = signal(0);
+        const log = [];
+        let e;
+        root((r) => {
+            r.recover((err) => log.push("root " + err.error));
+            e = r.effect((cx) => {
+                const v = cx.val(s);
+                if (v === 0) {
+                    cx.recover(() => log.push("stale handler"));
+                }
+                if (v === 1) {
+                    throw "second run";
+                }
+            });
+        });
+        c.set(s, 1);
+        expect(log).toEqual(["root second run"]);
+        expect(e.is(DISPOSED)).toBe(true);
+    });
+
+    test("a handler registered on the root handle after root() returned is asked", () => {
+        const s = signal(0);
+        const log = [];
+        const a = root((r) => {
+            r.effect((cx) => {
+                if (cx.val(s) === 1) {
+                    throw "later";
+                }
+            });
+        });
+        a.recover((err) => log.push(err.error));
+        expect(thrown(() => c.set(s, 1))).toBe(null);
+        expect(log).toEqual(["later"]);
+    });
+});
+
+describe("surviving a failure", () => {
+    test("an effect that fails on every other write is asked once per failure", () => {
+        const s = signal(0);
+        let asked = 0;
+        root((r) => {
+            r.effect((cx) => {
+                cx.recover(() => {
+                    asked++;
+                });
+                if (cx.val(s) % 2 === 1) {
+                    throw "odd";
+                }
+            });
+        });
+        for (let i = 1; i <= 6; i++) {
+            c.set(s, i);
+        }
+        expect(asked).toBe(3);
+    });
+
+    test("a parent that takes its child's failure: the child is gone, the parent makes a new one on its next run", () => {
+        const s = signal(0);
+        const show = signal(1);
+        const log = [];
+        root((r) => {
+            r.effect((cx) => {
+                cx.val(show);
+                cx.recover((err) => log.push("parent took " + err.error));
+                cx.effect((cx2) => {
+                    const v = cx2.val(s);
+                    if (v === 1) {
+                        throw "child";
+                    }
+                    log.push("child " + v);
+                });
+            });
+        });
+        c.set(s, 1);
+        c.set(s, 2);
+        c.set(show, 2);
+        c.set(s, 3);
+        expect(log).toEqual(["child 0", "parent took child", "child 2", "child 3"]);
+    });
+
+    test("a child's error the parent takes leaves the parent's cleanups and other children alone", () => {
+        const s = signal(0);
+        const log = [];
+        let other;
+        root((r) => {
+            r.effect((cx) => {
+                cx.cleanup(() => log.push("parent cleanup"));
+                cx.recover((err) => log.push("parent:" + err.error));
+                cx.effect((cx2) => {
+                    if (cx2.val(s) === 1) {
+                        throw "bad child";
+                    }
+                });
+                other = cx.effect((cx2) => {
+                    log.push("other:" + cx2.val(s));
+                });
+            });
+        });
+        c.set(s, 1);
+        expect(log).toEqual(["other:0", "parent:bad child", "other:1"]);
+        expect(other.is(DISPOSED)).toBe(false);
+    });
+
+    test("two readers of a failing compute: the one that handles it lives, the other fails the writer", () => {
+        const s = signal(0);
+        const log = [];
+        const k = c.compute((cc) => {
+            if (cc.val(s) === 1) {
+                cc.panic("k");
+            }
+            return cc.val(s);
+        });
+        const e1 = c.effect((cx) => {
+            cx.val(k);
+        });
+        let e2;
+        root((r) => {
+            e2 = r.effect((cx) => {
+                cx.recover(() => log.push("h"));
+                cx.val(k);
+            });
+        });
+        const err = thrown(() => c.set(s, 1));
+        expect(err).toBe(k.get());
+        expect(e1.is(DISPOSED)).toBe(true);
+        expect(e2.is(DISPOSED)).toBe(false);
+        expect(log).toEqual(["h"]);
+    });
+
+    test("a bound effect on a compute that panics: its fn is skipped, so its last run's handler is gone and the root takes it", () => {
+        const s = signal(0);
+        const comp = c.compute(s, (v, cx) => (v === 1 ? cx.panic("bad") : v));
+        const log = [];
+        let e;
+        root((r) => {
+            r.recover((err) => log.push("root:" + err.error));
+            e = r.effect(comp, (v, cx) => {
+                cx.recover((err) => log.push("own:" + err.error));
+                log.push(v);
+            });
+        });
+        c.set(s, 1);
+        expect(log).toEqual([0, "root:bad"]);
+        expect(e.is(DISPOSED)).toBe(true);
+    });
+
+    test("a stable effect whose first run fails on its first read: once that recovers, it tracks the reads it never reached", () => {
+        const s = signal(0);
+        const b = signal("b0");
+        const log = [];
+        root((r) => {
+            const a = r.compute((cx) => (cx.val(s) === 0 ? cx.refuse("not yet") : cx.val(s)));
+            r.effect((cx) => {
+                cx.recover((err) => log.push("err " + err.error));
+                log.push(cx.val(a) + " " + cx.val(b));
+            }, STABLE);
+        });
+        c.set(s, 1);
+        c.set(b, "b1");
+        expect(log).toEqual(["err not yet", "1 b0", "1 b1"]);
+    });
+});
+
+describe("handlers that act", () => {
+    test("a handler that writes a signal the node reads: the write lands in the same flush, and the node lives", () => {
+        const s = signal(0);
+        const log = [];
+        let e;
+        root((r) => {
+            e = r.effect((cx) => {
+                cx.recover(() => {
+                    log.push("h");
+                    cx.set(s, 0);
+                });
+                const v = cx.val(s);
+                log.push(v);
+                if (v === 1) {
+                    throw "x";
+                }
+            });
+        });
+        c.set(s, 1);
+        expect(log).toEqual([0, 1, "h", 0]);
+        expect(e.is(DISPOSED)).toBe(false);
+    });
+
+    test("an own handler that refreshes the effect runs it again in the same write", () => {
+        const s = signal(0);
+        const log = [];
+        let failedOnce = false;
+        root((r) => {
+            r.effect((cx) => {
+                const v = cx.val(s);
+                cx.recover(() => {
+                    log.push("retry");
+                    cx.refresh();
+                });
+                if (v === 1 && !failedOnce) {
+                    failedOnce = true;
+                    throw "flaky";
+                }
+                log.push("ok " + v);
+            });
+        });
+        expect(thrown(() => c.set(s, 1))).toBe(null);
+        expect(log).toEqual(["ok 0", "retry", "ok 1"]);
+    });
+
+    test("a handler that refreshes its effect forever is stopped by the runaway guard, and the engine recovers", () => {
+        const s = signal(0);
+        let eff;
+        let runs = 0;
+        root((r) => {
+            eff = r.effect((cx) => {
+                runs++;
+                cx.recover(() => {
+                    eff.refresh();
+                });
+                if (cx.val(s) === 1) {
+                    throw "again";
+                }
+            });
+        });
+        const err = thrown(() => c.set(s, 1));
+        expect(err).not.toBe(null);
+        expect(runs > 1000).toBe(true);
+        const t = signal(0);
+        const seen = [];
+        root((r) => {
+            r.effect((cx) => {
+                seen.push(cx.val(t));
+            });
+        });
+        c.set(t, 1);
+        expect(seen).toEqual([0, 1]);
+    });
+
+    test("an own handler that disposes the effect: nothing is thrown, and each run's cleanup ran once", () => {
+        const s = signal(0);
+        const log = [];
+        let e;
+        root((r) => {
+            e = r.effect((cx) => {
+                const v = cx.val(s);
+                cx.cleanup(() => log.push("cleanup " + v));
+                cx.recover(() => cx.dispose());
+                if (v === 1) {
+                    throw "x";
+                }
+            });
+        });
+        expect(thrown(() => c.set(s, 1))).toBe(null);
+        expect(e.is(DISPOSED)).toBe(true);
+        c.set(s, 2);
+        expect(log).toEqual(["cleanup 0", "cleanup 1"]);
+    });
+
+    test("a root handler that disposes its own root: nothing is thrown, the root is cleaned up, its effects run no more", () => {
+        const s = signal(0);
+        const log = [];
+        let e, r1;
+        r1 = root((r) => {
+            r.cleanup(() => log.push("root cleanup"));
+            e = r.effect((cx) => {
+                cx.recover(() => {
+                    r1.dispose();
+                });
+                if (cx.val(s) === 1) {
+                    throw "x";
+                }
+            });
+            r.effect((cx) => {
+                log.push("sib" + cx.val(s));
+            });
+        });
+        expect(thrown(() => c.set(s, 1))).toBe(null);
+        expect(r1.is(DISPOSED)).toBe(true);
+        expect(e.is(DISPOSED)).toBe(true);
+        expect(log).toContain("root cleanup");
+        c.set(s, 2);
+        expect(log).not.toContain("sib2");
+    });
+
+    test("a handler that registers a cleanup on its failing node and declines: the cleanup runs at the teardown", () => {
+        const s = signal(0);
+        const log = [];
+        root((r) => {
+            r.recover((err) => log.push("root:" + err.error));
+            r.effect((cx) => {
+                if (cx.val(s) === 1) {
+                    cx.recover((err) => {
+                        cx.cleanup(() => log.push("late cleanup"));
+                        throw err;
+                    });
+                    throw "x";
+                }
+            });
+        });
+        c.set(s, 1);
+        expect(log).toEqual(["root:x", "late cleanup"]);
+    });
+
+    test("an effect a root's handler creates during a flush runs, and reacts later", () => {
+        const s = signal(0);
+        const log = [];
+        root((r) => {
+            r.recover((err) => {
+                r.effect((cx) => {
+                    log.push("banner " + err.error + " " + cx.val(s));
+                });
+            });
+            r.effect((cx) => {
+                if (cx.val(s) === 1) {
+                    throw "bad";
+                }
+            });
+        });
+        c.set(s, 1);
+        c.set(s, 2);
+        expect(log).toEqual(["banner bad 1", "banner bad 2"]);
+    });
+});
+
+describe("creation errors", () => {
+    test("one the root takes during setup: root() returns, and the effects after it are made", () => {
+        const log = [];
+        const s = signal(0);
+        let r0;
+        let e;
+        expect(
+            thrown(() => {
+                r0 = root((r) => {
+                    r.recover((err) => log.push("root " + err.error));
+                    e = r.effect(() => {
+                        throw "first";
+                    });
+                    r.effect((cx) => {
+                        log.push("second " + cx.val(s));
+                    });
+                });
+            })
+        ).toBe(null);
+        c.set(s, 1);
+        expect(log).toEqual(["root first", "second 0", "second 1"]);
+        expect(e.is(DISPOSED)).toBe(true);
+        r0.dispose();
+    });
+
+    test("one no handler takes reaches root()'s caller once: each owner is asked once, and the root is torn down", () => {
+        const seen = [];
+        let cleaned = false;
+        const err = thrown(() => {
+            root((r) => {
+                r.cleanup(() => {
+                    cleaned = true;
+                });
+                r.effect((cx) => {
+                    cx.recover((err) => {
+                        seen.push("outer");
+                        throw err;
+                    });
+                    cx.effect(() => {
+                        throw "inner";
+                    });
+                });
+            });
+        });
+        expect(err.type).toBe(PANIC);
+        expect(err.error).toBe("inner");
+        expect(seen).toEqual(["outer"]);
+        expect(cleaned).toBe(true);
+    });
+
+    test("an owner that rethrows a child's creation error: the handler that declined it is not asked again, one registered after is", () => {
+        const seen = [];
+        let parent;
+        const err = thrown(() =>
+            root((r) => {
+                parent = r.effect((cx) => {
+                    cx.recover((err) => {
+                        seen.push("first:" + err.error);
+                        throw err;
+                    });
+                    let saved = null;
+                    try {
+                        cx.effect(() => {
+                            throw "child";
+                        });
+                    } catch (e) {
+                        saved = e;
+                    }
+                    cx.recover((err) => {
+                        seen.push("second:" + err.error);
+                    });
+                    throw saved;
+                });
+            })
+        );
+        expect(seen).toEqual(["first:child", "second:child"]);
+        expect(err).toBe(null);
+        expect(parent.is(DISPOSED)).toBe(false);
+    });
+
+    test("a handler an owner further up registers after declining a creation error is asked on the rethrow", () => {
+        const s = signal(0);
+        const log = [];
+        const a = root((r) => {
+            r.recover((err) => {
+                log.push("h1:" + err.error);
+                throw err;
+            });
+            r.effect((cx) => {
+                if (cx.val(s) === 0) {
+                    return;
+                }
+                try {
+                    cx.effect(() => {
+                        throw "child";
+                    });
+                } catch (e) {
+                    r.recover((err) => {
+                        log.push("h2:" + err.error);
+                    });
+                    throw e;
+                }
+            });
+        });
+        const err = thrown(() => c.set(s, 1));
+        expect(err).toBe(null);
+        expect(log).toEqual(["h1:child", "h2:child"]);
+        expect(a.is(DISPOSED)).toBe(false);
+    });
+
+    test("an owner that catches a child's creation error and then fails with its own: its handler sees both", () => {
+        const seen = [];
+        root((r) => {
+            r.recover((err) => {
+                seen.push("root:" + err.error);
+            });
+            r.effect((cx) => {
+                cx.recover((err) => {
+                    seen.push("parent:" + err.error);
+                });
+                try {
+                    cx.effect(() => {
+                        throw "child";
+                    });
+                } catch (e) { }
+                throw "own";
+            });
+        });
+        expect(seen).toEqual(["parent:child", "parent:own"]);
+    });
+
+    test("a creation error the creator catches: a handler that declined it is asked again when another node fails with the same Defect", () => {
+        const s = signal(0);
+        const t = signal(0);
+        const bad = c.compute((cx) => {
+            cx.val(s);
+            cx.panic("boom");
+        });
+        const log = [];
+        root((r) => {
+            r.recover((err) => {
+                log.push("root:" + err.error);
+                throw err;
+            });
+            try {
+                r.effect((cx) => {
+                    cx.val(bad);
+                });
+            } catch (e) {
+                log.push("caught");
+            }
+            r.effect((cx) => {
+                if (cx.val(t) === 1) {
+                    cx.val(bad);
+                }
+            });
+        });
+        const err = thrown(() => c.set(t, 1));
+        expect(err.error).toBe("boom");
+        expect(log).toEqual(["root:boom", "caught", "root:boom"]);
+    });
+
+    test("the same in one flush: a parent catches its child's creation error, then a sibling fails with that Defect", () => {
+        const t = signal(0);
+        const bad = c.compute(() => {
+            throw "broken";
+        });
+        const log = [];
+        root((r) => {
+            r.recover((err) => {
+                log.push("root " + err.error);
+                throw err;
+            });
+            r.effect((cx) => {
+                if (cx.val(t) === 1) {
+                    try {
+                        cx.effect((c2) => {
+                            c2.val(bad);
+                        });
+                    } catch (e) {
+                        log.push("caught");
+                    }
+                }
+            });
+            r.effect((cx) => {
+                if (cx.val(t) === 1) {
+                    cx.val(bad);
+                }
+            });
+        });
+        const err = thrown(() => c.set(t, 1));
+        expect(err.error).toBe("broken");
+        expect(log).toEqual(["root broken", "caught", "root broken"]);
+    });
+
+    test("a child a cleanup creates that fails at creation: the owner's handler is asked once", () => {
+        const s = signal(0);
+        const log = [];
+        root((r) => {
+            r.recover((err) => {
+                log.push("root:" + err.error);
+                throw err;
+            });
+            r.effect((cx) => {
+                cx.val(s);
+                cx.recover((err) => {
+                    log.push("owner:" + err.error);
+                    throw err;
+                });
+                cx.cleanup(() => {
+                    cx.effect(() => {
+                        throw "child";
+                    });
+                });
+            });
+        });
+        const err = thrown(() => c.set(s, 1));
+        expect(err.error).toBe("child");
+        expect(log).toEqual(["owner:child", "root:child"]);
+    });
+
+    test("a handler registered after a child failed in the root fn is not asked about it: root() throws", () => {
+        const log = [];
+        const err = thrown(() =>
+            root((r) => {
+                r.effect(() => {
+                    throw "early";
+                });
+                r.recover((err) => log.push(err.error));
+            })
+        );
+        expect(err.error).toBe("early");
+        expect(log).toEqual([]);
+    });
+
+    test("an effect created in a root's cleanup during its dispose(): the cleanup fails with a PANIC the root's handler sees", () => {
+        const seen = [];
+        const a = root((r) => {
+            r.recover((err) => seen.push(err));
+            r.cleanup(() => {
+                r.effect(() => {});
+            });
+        });
+        expect(thrown(() => a.dispose())).toBe(null);
+        expect(seen.length).toBe(1);
+        expect(seen[0].type).toBe(PANIC);
+        expect(seen[0].error).toBeInstanceOf(Error);
+    });
+
+    test("a root() in an effect whose fn throws: the inner root is torn down, the effect's handlers get the setup error, the writer its cleanup's", () => {
+        const s = signal(0);
+        const seen = [];
+        let inner;
+        root((r) => {
+            r.recover((e) => seen.push(e.type + ":" + e.error));
+            r.effect((cx) => {
+                if (cx.val(s) === 1) {
+                    root((r2) => {
+                        inner = r2;
+                        r2.cleanup(() => {
+                            throw "inner-cleanup";
+                        });
+                        throw "inner";
+                    });
+                }
+            });
+        });
+        const err = thrown(() => c.set(s, 1));
+        expect(seen).toEqual([PANIC + ":inner"]);
+        expect(inner.is(DISPOSED)).toBe(true);
+        expect(err.error).toBe("inner-cleanup");
     });
 });

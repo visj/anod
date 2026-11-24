@@ -1,0 +1,454 @@
+import { describe, test, expect } from "#test-runner";
+import { signal, resource, root, batch, c, DEFER, STABLE, EAGER } from "#anod";
+
+/* Fuzz: layered graphs whose effects write signals the layers above   */
+/* read, with updaters that pull computes mid-drain.                   */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Each graph has sources, computes (dynamic, STABLE or bound; EAGER, DEFER;
+ * plain, c.equal() on an object, or c.equal(false)), and writers (effects,
+ * actions or computes, some EAGER) that read the layer below them and write
+ * a sink signal with c.set(), set() or an updater, sometimes twice or inside
+ * a batch() of their run. The layers above read the sinks. Steps write the
+ * sources (batched or not), notify() sources and computes, refresh()
+ * computes, pull computes from "event handlers", and, inside batches, run
+ * updaters that pull computes between the writes.
+ * An action is bound and has no context: an "action" writer that is
+ * unbound, or writes with c.set(), is an effect, and so is an unbound
+ * "action" observer.
+ *
+ * Checked: every read of a compute, in any run or updater, equals its fn
+ * over the current values of its inputs (no glitch, no stale read); a node
+ * never runs unless an input changed (by anod's rules, counting a change
+ * and change back) or it was refreshed; a node runs at most once per pass;
+ * after each step, every node and every observer's last run match the
+ * fixed point of the graph.
+ */
+function mulberry32(a) {
+    return function () {
+        a |= 0;
+        a = (a + 0x6d2b79f5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+function num(v) {
+    return v !== null && typeof v === "object" ? v.v : v;
+}
+
+/** A node's fn over read(i): shared by the truth and by anod. */
+function evalSpec(sp, read) {
+    if (sp.kind === "bound") {
+        const v = read(sp.cond);
+        return (((v * 3 + sp.add) % sp.mod) + sp.mod) % sp.mod;
+    }
+    const cv = read(sp.cond);
+    let acc = cv + sp.add;
+    const list = sp.kind === "stable" ? sp.a.concat(sp.b) : ((cv % 2) + 2) % 2 ? sp.b : sp.a;
+    for (let k = 0; k < list.length; k++) acc += read(list[k]) * (k + 2);
+    return ((acc % sp.mod) + sp.mod) % sp.mod;
+}
+
+/**
+ * A layered graph: sources, computes, and writers that read the layer
+ * below them and write a sink signal that the layers above read.
+ */
+function buildWriterGraph(seed, o) {
+    const rnd = mulberry32(seed);
+    const ri = (n) => Math.floor(rnd() * n);
+    const nodes = [];
+    const writers = [];
+    const NS = 2 + ri(4);
+    for (let i = 0; i < NS; i++) nodes.push({ type: "src" });
+    const layers = 1 + ri(o.layers || 3);
+    const mkSpec = (lim, kind) => {
+        const sp = { kind, cond: ri(lim), a: [], b: [], add: ri(7), mod: 3 + ri(6) };
+        for (let k = 0, n = 1 + ri(3); k < n; k++) sp.a.push(ri(lim));
+        for (let k = 0, n = ri(3); k < n; k++) sp.b.push(ri(lim));
+        return sp;
+    };
+    for (let L = 0; L < layers; L++) {
+        const NC = 1 + ri(o.wide ? 8 : 4);
+        for (let j = 0; j < NC; j++) {
+            const lim = nodes.length;
+            const r = rnd();
+            const kind = r < 0.15 ? "stable" : r < 0.35 ? "bound" : "dynamic";
+            const eager = rnd() < 0.2;
+            const defer = !eager && rnd() < 0.12;
+            const er = rnd();
+            const eq = er < 0.15 ? "obj" : er < 0.22 ? "always" : "none";
+            nodes.push({ type: "cmp", sp: mkSpec(lim, kind), eager, defer, eq });
+        }
+        const NW = 1 + ri(2);
+        for (let w = 0; w < NW; w++) {
+            const lim = nodes.length;
+            const r = rnd();
+            const kind = r < 0.25 ? "action" : r < 0.45 ? "compute" : "effect";
+            const m = rnd();
+            const mode = m < 0.45 ? "cset" : m < 0.7 ? "plain" : m < 0.85 ? "cupd" : "pupd";
+            const sk = rnd();
+            const skind = sk < 0.2 ? "stable" : sk < 0.4 ? "bound" : "dynamic";
+            writers.push({ kind, mode, sp: mkSpec(lim, skind), twice: rnd() < 0.2, batched: rnd() < 0.25, eager: kind === "compute" && rnd() < 0.4, sink: nodes.length });
+            nodes.push({ type: "sink", writer: writers.length - 1 });
+        }
+    }
+    /** A last layer of computes over everything. */
+    for (let j = 0, n = 1 + ri(4); j < n; j++) {
+        const lim = nodes.length;
+        const r = rnd();
+        const kind = r < 0.15 ? "stable" : r < 0.35 ? "bound" : "dynamic";
+        const eager = rnd() < 0.2;
+        nodes.push({ type: "cmp", sp: mkSpec(lim, kind), eager, defer: !eager && rnd() < 0.12, eq: rnd() < 0.15 ? "obj" : "none" });
+    }
+    const observers = [];
+    for (let k = 0, n = 1 + ri(4); k < n; k++) {
+        const r = rnd();
+        const kind = r < 0.2 ? "stable" : r < 0.4 ? "bound" : "dynamic";
+        observers.push({ sp: mkSpec(nodes.length, kind), action: rnd() < 0.3 });
+    }
+    return { rnd, ri, NS, nodes, writers, observers, layers };
+}
+
+function writerFuzz(seed, steps, o = {}) {
+    const g = buildWriterGraph(seed, o);
+    const { rnd, ri, NS, nodes, writers, observers, layers } = g;
+    const N = nodes.length;
+    const A = [];
+    const runs = [];
+    const notifies = [];
+    const refreshed = new Set();
+    let failure = null;
+    let where = "create";
+    const fail = (m) => {
+        if (failure === null) failure = new Error(`writer seed ${seed} (${where}): ${m}`);
+        throw failure;
+    };
+    /** The value node i should hold given the current values of the sources and sinks. */
+    const cur = (i, memo) => {
+        if (memo.has(i)) return memo.get(i);
+        const n = nodes[i];
+        let v;
+        if (n.type !== "cmp") v = A[i].get();
+        else v = evalSpec(n.sp, (d) => cur(d, memo));
+        memo.set(i, v);
+        return v;
+    };
+    /** The fixed point: sinks hold their writer's value over the truth below them. */
+    const truth = (i, memo) => {
+        if (memo.has(i)) return memo.get(i);
+        const n = nodes[i];
+        let v;
+        if (n.type === "src") v = A[i].get();
+        else if (n.type === "sink") v = evalSpec(writers[n.writer].sp, (d) => truth(d, memo));
+        else v = evalSpec(n.sp, (d) => truth(d, memo));
+        memo.set(i, v);
+        return v;
+    };
+    /** Each sink's values in the order its writer wrote them, consecutive ones distinct. */
+    const sinkVals = [];
+    /** Each source's values in the order they were applied, consecutive ones distinct. */
+    const srcVals = [];
+    /** How many times each compute's value changed, by anod's rule (an "always" compute changes each run). */
+    const kver = [];
+    /** What a reader saw of node i, to tell whether it changed since. A sink's last write may be queued still. */
+    /** Changed 2026-11-23 (snapshot): inside a batch fn, a source written in it still reads the value before the batch. */
+    const batchBase = new Map();
+    let inBatch = false;
+    const mark = (i) => {
+        const n = nodes[i];
+        if (n.type === "src") {
+            const vals = srcVals[i];
+            const k = inBatch && batchBase.has(i) ? batchBase.get(i) : vals.length - 1;
+            if (vals[k] !== A[i].get()) fail(`source ${i} holds ${A[i].get()}, not its last write ${vals[k]}`);
+            return "v" + k + "/" + (notifies[i] || 0);
+        }
+        if (n.type === "sink") {
+            const vals = sinkVals[i];
+            const v = A[i].get();
+            if (v === vals[vals.length - 1]) return "w" + (vals.length - 1);
+            if (vals.length > 1 && v === vals[vals.length - 2]) return "w" + (vals.length - 2);
+            fail(`sink ${i} holds ${v}, which its writer did not write last (${JSON.stringify(vals.slice(-3))})`);
+        }
+        return "k" + (kver[i] || 0);
+    };
+    const changed = (i, out, prev) => {
+        const n = nodes[i];
+        const was = num(prev);
+        const ch = n.eq === "always" || prev === void 0 || was !== out;
+        if (ch) kver[i] = (kver[i] || 0) + 1;
+    };
+    const last = new Map();
+    /** Starts a run of node key: checks it was due, and returns a read fn that checks for glitches. */
+    function begin(key, label) {
+        const prev = last.get(key);
+        if (prev !== void 0 && !refreshed.delete(key)) {
+            if (!prev.some(([i, m]) => mark(i) !== m)) {
+                fail(`${label} re-ran with no input changed ${JSON.stringify(prev)}`);
+            }
+        }
+        refreshed.delete(key);
+        const reads = [];
+        const memo = new Map();
+        return {
+            read: (i, v) => {
+                const want = cur(i, memo);
+                if (num(v) !== want) fail(`${label} read node ${i} = ${num(v)}, but its inputs give ${want} (glitch)`);
+                if (!reads.some((r) => r[0] === i)) reads.push([i, null]);
+                return num(v);
+            },
+            done: (keepPrev) => {
+                /** A stable or bound node keeps the deps of its first run. */
+                const list = keepPrev && prev !== void 0 ? prev : reads;
+                last.set(key, list.map(([i]) => [i, mark(i)]));
+            }
+        };
+    }
+    const seenObs = [];
+    const r = root((rc) => {
+        for (let i = 0; i < N; i++) {
+            const n = nodes[i];
+            if (n.type === "src") {
+                A[i] = signal(ri(5));
+                srcVals[i] = [A[i].get()];
+            } else if (n.type === "sink") {
+                A[i] = signal(-1);
+                sinkVals[i] = [-1];
+                const w = writers[n.writer];
+                const label = `writer ${n.writer} (${w.kind} ${w.mode}${w.twice ? " twice" : ""}${w.batched ? " batched" : ""} ${w.sp.kind})`;
+                const key = "w" + n.writer;
+                const sink = A[i];
+                const write = (cx, v) => {
+                    const one = () => {
+                        if (w.mode === "cset") cx.set(sink, v);
+                        else if (w.mode === "plain") c.set(sink, v);
+                        else if (w.mode === "cupd") cx.set(sink, () => v);
+                        else c.set(sink, () => v);
+                    };
+                    const all = () => { one(); if (w.twice) one(); };
+                    if (w.batched) batch(all);
+                    else all();
+                };
+                const body = (c, boundVal) => {
+                    runs[key] = (runs[key] || 0) + 1;
+                    const h = begin(key, label);
+                    let v;
+                    try {
+                        v = evalSpec(w.sp, (d) => (w.sp.kind === "bound" ? h.read(d, boundVal) : h.read(d, c.val(A[d]))));
+                    } finally {
+                        h.done(w.sp.kind !== "dynamic");
+                    }
+                    const vals = sinkVals[i];
+                    if (vals[vals.length - 1] !== v) vals.push(v);
+                    write(c, v);
+                    return v;
+                };
+                if (w.kind === "compute") {
+                    const k = w.sp.kind === "bound"
+                        ? rc.compute(A[w.sp.cond], (v, c) => body(c, v), void 0, w.eager ? EAGER : 0)
+                        : rc.compute((c) => body(c), void 0, (w.sp.kind === "stable" ? STABLE : 0) | (w.eager ? EAGER : 0));
+                    rc.effect(k, () => {});
+                } else {
+                    if (w.sp.kind === "bound") {
+                        if (w.kind === "action" && (w.mode === "plain" || w.mode === "pupd")) rc.on(A[w.sp.cond], (v) => { body(null, v); });
+                        else rc.effect(A[w.sp.cond], (v, c) => { body(c, v); });
+                    } else rc.effect((c) => { body(c); }, w.sp.kind === "stable" ? STABLE : 0);
+                }
+            } else {
+                const label = `compute ${i} (${n.sp.kind}${n.eager ? " eager" : ""}${n.defer ? " defer" : ""} ${n.eq})`;
+                const sp = n.sp;
+                const finish = (out, c, prev) => {
+                    changed(i, out, prev);
+                    if (n.eq === "obj") {
+                        c.equal(prev !== null && typeof prev === "object" && prev.v === out);
+                        return { v: out };
+                    }
+                    if (n.eq === "always") c.equal(false);
+                    return out;
+                };
+                const opts = (sp.kind === "stable" ? STABLE : 0) | (n.eager ? EAGER : 0) | (n.defer ? DEFER : 0);
+                if (sp.kind === "bound") {
+                    A[i] = rc.compute(A[sp.cond], (v, c, prev) => {
+                        runs[i] = (runs[i] || 0) + 1;
+                        const h = begin(i, label);
+                        try {
+                            return finish(evalSpec(sp, (d) => h.read(d, v)), c, prev);
+                        } finally {
+                            h.done(true);
+                        }
+                    }, void 0, opts);
+                } else {
+                    A[i] = rc.compute((c, prev) => {
+                        runs[i] = (runs[i] || 0) + 1;
+                        const h = begin(i, label);
+                        try {
+                            return finish(evalSpec(sp, (d) => h.read(d, c.val(A[d]))), c, prev);
+                        } finally {
+                            h.done(sp.kind === "stable");
+                        }
+                    }, void 0, opts);
+                }
+            }
+        }
+        observers.forEach((ob, e) => {
+            const label = `observer ${e} (${ob.action ? "action " : ""}${ob.sp.kind})`;
+            const key = "o" + e;
+            const body = (c, boundVal) => {
+                runs[key] = (runs[key] || 0) + 1;
+                const h = begin(key, label);
+                try {
+                    seenObs[e] = evalSpec(ob.sp, (d) => (ob.sp.kind === "bound" ? h.read(d, boundVal) : h.read(d, c.val(A[d]))));
+                } finally {
+                    h.done(ob.sp.kind !== "dynamic");
+                }
+            };
+            /** An action is bound: an unbound "action" observer is an effect. */
+            if (ob.sp.kind === "bound") {
+                if (ob.action) rc.on(A[ob.sp.cond], (v) => body(null, v));
+                else rc.effect(A[ob.sp.cond], (v, c) => body(c, v));
+            } else rc.effect((c) => body(c), ob.sp.kind === "stable" ? STABLE : 0);
+        });
+    });
+    if (failure) throw failure;
+    const dummy = signal(0);
+    const verify = () => {
+        const memo = new Map();
+        for (let i = NS; i < N; i++) {
+            const want = truth(i, memo);
+            const got = num(A[i].get());
+            if (got !== want) fail(`node ${i} (${nodes[i].type}) holds ${got}, truth ${want}`);
+        }
+        observers.forEach((ob, e) => {
+            const want = evalSpec(ob.sp, (d) => truth(d, memo));
+            if (seenObs[e] !== want) fail(`observer ${e} last saw ${seenObs[e]}, truth ${want}`);
+        });
+    };
+    const computeIdx = [];
+    const drainRes = resource(0);
+    for (let i = NS; i < N; i++) if (nodes[i].type === "cmp") computeIdx.push(i);
+    for (let step = 0; step < steps; step++) {
+        const doBatch = rnd() < 0.5;
+        const count = doBatch ? 1 + ri(5) : 1;
+        const ops = [];
+        const used = new Set();
+        for (let w = 0; w < count; w++) {
+            const roll = rnd();
+            if (o.noProbe !== true && roll < (doBatch ? 0.25 : 0.08) && computeIdx.length > 0) {
+                const picks = [];
+                for (let k = 0, n = 1 + ri(3); k < n; k++) picks.push(computeIdx[ri(computeIdx.length)]);
+                ops.push(["probe", picks]);
+            } else if (roll < 0.33 && computeIdx.length > 0) {
+                ops.push(["refresh", computeIdx[ri(computeIdx.length)]]);
+            } else if (roll < 0.36 && computeIdx.length > 0) {
+                ops.push(["cnotify", computeIdx[ri(computeIdx.length)]]);
+            } else if (roll < 0.41) {
+                const i = ri(NS);
+                if (used.has(i)) continue;
+                used.add(i);
+                ops.push(["notify", i]);
+            } else {
+                const i = ri(NS);
+                /** Writing one source twice in a batch only when the test asks for it. */
+                if (used.has(i) && !(o.rewrite === true && doBatch)) continue;
+                used.add(i);
+                ops.push([rnd() < 0.3 ? "upd" : "set", i, ri(5)]);
+            }
+        }
+        where = `step ${step} ${doBatch ? "batch " : ""}${JSON.stringify(ops)}`;
+        /** Changed 2026-11-23 (snapshot): a signal's updater runs at the c.set call, so "when the drain reaches the op" is
+         *  a resource's updater now, which still runs in the drain, in queue order. */
+        const atDrain = (fn) => c.set(drainRes, (v) => { fn(); return v + 1; });
+        const before = Object.assign({}, runs);
+        const apply = () => {
+            for (const op of ops) {
+                if (op[0] === "set" || op[0] === "upd") {
+                    const i = op[1], v = op[2];
+                    const vals = srcVals[i];
+                    if (inBatch && !batchBase.has(i)) batchBase.set(i, vals.length - 1);
+                    /** At idle the value lands before any reader runs; in a batch, the last write wins when it lands. */
+                    if (vals[vals.length - 1] !== v) vals.push(v);
+                    if (op[0] === "set") c.set(A[i], v);
+                    else c.set(A[i], () => v);
+                }
+                /** The marks go in when the drain reaches the op, as a queued updater, not when it is queued. */
+                else if (op[0] === "notify") { atDrain(() => { notifies[op[1]] = (notifies[op[1]] || 0) + 1; }); A[op[1]].notify(); }
+                else if (op[0] === "refresh") { atDrain(() => refreshed.add(op[1])); A[op[1]].refresh(); }
+                /** notify() of a compute tells its readers it changed: a change for the no-change rule. */
+                else if (op[0] === "cnotify") { atDrain(() => { kver[op[1]] = (kver[op[1]] || 0) + 1; }); A[op[1]].notify(); }
+                else {
+                    c.set(dummy, (v) => {
+                        const memo = new Map();
+                        for (const k of op[1]) {
+                            const got = num(A[k].get());
+                            const want = cur(k, memo);
+                            if (got !== want) fail(`an updater's get() of compute ${k} = ${got}, but its inputs give ${want}`);
+                        }
+                        return v + 1;
+                    });
+                }
+            }
+        };
+        try {
+            if (doBatch) {
+                batch(() => {
+                    inBatch = true;
+                    batchBase.clear();
+                    try {
+                        apply();
+                    } finally {
+                        inBatch = false;
+                    }
+                });
+            } else apply();
+        } catch (e) {
+            if (failure) throw failure;
+            fail(`threw ${e && (e.message || (e.error && e.error.message) || e)}`);
+        }
+        if (failure) throw failure;
+        verify();
+        /** A node runs at most once per pass, and a step has at most a pass per writer layer, plus the ones its ops start. */
+        const limit = layers + 2 + ops.length;
+        for (const key of Object.keys(runs)) {
+            if (runs[key] - (before[key] || 0) > limit) fail(`node ${key} ran ${runs[key] - (before[key] || 0)} times, more than ${limit}`);
+        }
+        /** Handler-time pulls of a few lazy computes. */
+        if (rnd() < 0.3) {
+            for (let k = 0, n = ri(3); k < n && computeIdx.length > 0; k++) A[computeIdx[ri(computeIdx.length)]].get();
+        }
+        if (failure) throw failure;
+    }
+    r.dispose();
+}
+
+/** Runs `count` seeded graphs and returns the first few failures. */
+function fuzzMany(count, steps, o) {
+    const failures = [];
+    for (let seed = 1; seed <= count; seed++) {
+        try {
+            writerFuzz(seed * (o.mul || 1), steps, o);
+        } catch (e) {
+            failures.push(e.message);
+            if (failures.length >= 3) break;
+        }
+    }
+    return failures;
+}
+
+
+describe("fuzz: writer graphs against their fixed point", () => {
+    /** Writers converge, and readers see consistent values. */
+    test("600 graphs, 40 steps each, with sources rewritten inside batches", () => {
+        expect(fuzzMany(600, 40, { noProbe: true, rewrite: true })).toEqual([]);
+    });
+
+    test("300 wide graphs with up to five writer layers", () => {
+        expect(fuzzMany(300, 30, { noProbe: true, rewrite: true, wide: true, layers: 5, mul: 7919 })).toEqual([]);
+    });
+
+    /** Updaters that pull computes between a batch's writes must never leave a compute on a value its inputs no longer give. */
+    test("400 graphs whose batches run updaters that pull computes between writes", () => {
+        expect(fuzzMany(400, 40, { rewrite: true, mul: 104729 })).toEqual([]);
+    });
+});

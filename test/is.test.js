@@ -169,4 +169,61 @@ describe("is()", () => {
             expect(name in res).toBe(false);
         }
     });
+
+    test("TRACKING on effects and actions: a dynamic effect tracks; STABLE, bound and actions do not", () => {
+        const s = signal(0);
+        const inside = [];
+        const nodes = [
+            c.effect((cx) => { cx.val(s); }),
+            c.effect((cx) => { cx.val(s); }, STABLE),
+            c.effect(s, () => {}),
+            c.on(s, () => {})
+        ];
+        c.effect((cx) => { inside.push(cx.is(TRACKING)); }, STABLE);
+        expect(nodes.map((n) => n.is(TRACKING))).toEqual([true, false, false, false]);
+        /** Not even in its first run, when it subscribes. */
+        expect(inside).toEqual([false]);
+        expect(s.is(TRACKING)).toBe(false);
+    });
+
+    test("STABLE and TRACKING share a bit: is(STABLE) reads as is(TRACKING)", () => {
+        const s = signal(0);
+        const stable = c.compute((cx) => cx.val(s), void 0, STABLE);
+        const dynamic = c.compute((cx) => cx.val(s));
+        expect([stable.is(STABLE), dynamic.is(STABLE)]).toEqual([false, true]);
+    });
+
+    test("EAGER on an effect does nothing and reads back as false; an action takes no options", () => {
+        const s = signal(0);
+        const e = c.effect((cx) => { cx.val(s); }, EAGER);
+        /** An action's third argument is its args. */
+        const a = c.on(s, () => {}, EAGER);
+        expect([e.is(EAGER), a.is(EAGER)]).toEqual([false, false]);
+    });
+
+    test("sync nodes never read as LOADING, nor ERROR or DISPOSED when fresh", () => {
+        const s = signal(1);
+        const n = c.compute((cx) => cx.val(s));
+        let pending;
+        const e = c.effect((cx) => {
+            cx.val(n);
+            pending = cx.pending();
+        });
+        const a = c.on(s, () => {});
+        for (const node of [n, e, a]) {
+            expect([node.is(LOADING), node.is(ERROR), node.is(DISPOSED)]).toEqual([false, false, false]);
+        }
+        expect(s.is(LOADING)).toBe(false);
+        /** c.pending() with no argument asks whether any dep is loading. */
+        expect(pending).toBe(false);
+    });
+
+    test("a compute that failed, once disposed, reads DISPOSED and not ERROR", () => {
+        const s = signal(1);
+        const n = c.compute((cx) => { throw cx.val(s); });
+        expect(n.is(ERROR)).toBe(true);
+        n.dispose();
+        expect(n.is(DISPOSED)).toBe(true);
+        expect(n.is(ERROR)).toBe(false);
+    });
 });

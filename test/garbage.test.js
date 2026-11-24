@@ -1,5 +1,8 @@
 import { describe, test, expect, collect, expectCollected } from "#test-runner";
-import { signal, root } from "#anod";
+import { signal, root, c, DISPOSED } from "#anod";
+
+const tick = () => Promise.resolve();
+const settle = () => tick().then(tick).then(tick);
 
 describe("garbage collection", () => {
     test("should not be collected when referenced", async () => {
@@ -36,5 +39,109 @@ describe("garbage collection", () => {
          *  stack scan can still see a stale pointer, depending on what ran
          *  before. A real leak fails either way. */
         await expectCollected([c1]);
+    });
+});
+
+describe("collection after disposal", () => {
+    test("children replaced by an owner's re-runs are collected while a signal they read lives", async () => {
+        const s = signal(0);
+        const t = signal(0);
+        const refs = [];
+        root((r) => {
+            r.effect((cx) => {
+                cx.val(t);
+                refs.push(new WeakRef(cx.compute((cx2) => cx2.val(s))));
+                refs.push(new WeakRef(cx.on(s, () => {})));
+                refs.push(new WeakRef(cx.effect((cx2) => cx2.val(s))));
+            });
+        });
+        for (let i = 1; i <= 5; i++) {
+            c.set(t, i);
+        }
+        const old = refs.slice(0, refs.length - 3);
+        await expectCollected(old);
+        expect(old.every((r) => r.deref() === void 0)).toBe(true);
+        c.set(s, 1);
+    });
+
+    test("a root disposed while a shielded spawn waits is collected with its subtree once released", async () => {
+        const s = signal(0);
+        const refs = [];
+        let release;
+        (() => {
+            const r = root((r) => {
+                refs.push(new WeakRef(r.on(s, () => {})));
+                refs.push(new WeakRef(r.spawn(async (cx) => {
+                    cx.shield();
+                    cx.val(s);
+                    await cx.suspend(new Promise((res) => (release = res)));
+                })));
+            });
+            refs.push(new WeakRef(r));
+            r.dispose();
+        })();
+        release();
+        release = null;
+        await settle();
+        await expectCollected(refs);
+        expect(refs.every((r) => r.deref() === void 0)).toBe(true);
+        c.set(s, 1);
+    });
+
+    test("an action that failed and was disposed is collected while its signal lives", async () => {
+        const s = signal(0);
+        let ref;
+        root((r) => {
+            r.recover(() => {});
+            ref = new WeakRef(r.on(s, (v) => {
+                if (v === 1) {
+                    throw "x";
+                }
+            }));
+        });
+        c.set(s, 1);
+        await expectCollected([ref]);
+        expect(ref.deref()).toBe(void 0);
+    });
+
+    /** Regression: a failed effect whose disposal waited for a child's
+     *  shield stayed in the engine's list of failed nodes when the wait
+     *  was ended by dispose(true) of an owner above it. */
+    test("a failed effect held by a shielded child, torn down by its root's dispose(true), is collected", async () => {
+        let ref;
+        const r = root((r) => {
+            r.recover(() => {});
+            ref = new WeakRef(r.effect((cx) => {
+                cx.spawn((cx2) => {
+                    cx2.shield();
+                    cx2.suspend(() => {});
+                });
+                throw "fail";
+            }));
+        });
+        r.dispose(true);
+        expect(ref.deref().is(DISPOSED)).toBe(true);
+        await expectCollected([ref]);
+        expect(ref.deref()).toBe(void 0);
+    });
+
+    test("a tree ended by c.fatal() is collected while its signal lives", async () => {
+        const s = signal(0);
+        const refs = [];
+        (() => {
+            const r = root((r) => {
+                refs.push(new WeakRef(r.effect((cx) => {
+                    if (cx.val(s) === 1) {
+                        cx.fatal("x");
+                    }
+                })));
+            });
+            refs.push(new WeakRef(r));
+        })();
+        try {
+            c.set(s, 1);
+        } catch (e) {}
+        await expectCollected(refs);
+        expect(refs.every((r) => r.deref() === void 0)).toBe(true);
     });
 });

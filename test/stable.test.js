@@ -1,6 +1,72 @@
 import { describe, test, expect } from "#test-runner";
 import { signal, root, c, STABLE } from "#anod";
 
+describe("STABLE", () => {
+	test("a compute keeps the deps of its first run, and a dep first read later is read but not tracked", () => {
+		const a = signal(1);
+		const b = signal(10);
+		const first = signal(true);
+		let runs = 0;
+		const d = c.compute((cx) => {
+			runs++;
+			return cx.val(first) ? cx.val(a) : cx.val(b);
+		}, void 0, STABLE);
+		c.effect((cx) => { cx.val(d); });
+		c.set(first, false);
+		expect(d.get()).toBe(10);
+		/** b was first read in a later run: not tracked. */
+		c.set(b, 20);
+		expect(runs).toBe(2);
+		expect(d.get()).toBe(10);
+		/** a is no longer read, but is still tracked. */
+		c.set(a, 2);
+		expect(runs).toBe(3);
+		expect(d.get()).toBe(20);
+	});
+
+	test("an effect keeps the deps of its first run, and later runs read the current value of the others", () => {
+		const flag = signal(false);
+		const a = signal(1);
+		const log = [];
+		c.effect((cx) => { log.push(cx.val(flag) ? cx.val(a) : -1); }, STABLE);
+		c.set(flag, true);
+		c.set(a, 2);
+		c.set(flag, false);
+		c.set(flag, true);
+		expect(log).toEqual([-1, 1, -1, 2]);
+	});
+
+	test("a compute whose first run reads nothing runs again only on refresh()", () => {
+		const s = signal(1);
+		let on = false;
+		let runs = 0;
+		const d = c.compute((cx) => {
+			runs++;
+			return on ? cx.val(s) : 0;
+		}, void 0, STABLE);
+		on = true;
+		c.set(s, 2);
+		expect(d.get()).toBe(0);
+		expect(runs).toBe(1);
+		d.refresh();
+		expect(d.get()).toBe(2);
+		c.set(s, 3);
+		expect(d.get()).toBe(2);
+	});
+
+	test("refresh() re-reads the deps it does not track too", () => {
+		const a = signal(1);
+		const b = signal(10);
+		const d = c.compute((cx) => cx.val(a) + (cx.val(a) > 1 ? cx.val(b) : 0), void 0, STABLE);
+		const seen = [];
+		c.effect((cx) => { seen.push(cx.val(d)); });
+		c.set(a, 2);
+		c.set(b, 20);
+		d.refresh();
+		expect(seen).toEqual([1, 12, 22]);
+	});
+});
+
 describe("stable compute", () => {
 	test("val() returns stale value for unread compute (version 0 collision)", () => {
 		/**

@@ -75,4 +75,57 @@ describe("signal", () => {
             expect(count).toBe(4, "s3"); // "Propagates on s3 change"
         });
     });
+
+    describe("equality", () => {
+        test("+0 and -0 are ===: a write of -0 over 0 does not notify", () => {
+            const s1 = signal(0);
+            let runs = 0;
+            c.effect(s1, () => { runs++; });
+            c.set(s1, -0);
+            expect(runs).toBe(1);
+        });
+
+        test("NaN is never === NaN: each NaN write notifies", () => {
+            const s1 = signal(NaN);
+            let runs = 0;
+            c.effect(s1, () => { runs++; });
+            c.set(s1, NaN);
+            c.set(s1, NaN);
+            expect(runs).toBe(3);
+        });
+
+        test("an updater that mutates and returns the same object does not notify", () => {
+            const obj = { n: 1 };
+            const s1 = signal(obj);
+            let runs = 0;
+            c.effect(s1, () => { runs++; });
+            c.set(s1, (o) => {
+                o.n = 2;
+                return o;
+            });
+            expect(runs).toBe(1);
+            expect(s1.get().n).toBe(2);
+        });
+    });
+
+    test("a function passed to set() is called as an updater, so a function value must be wrapped", () => {
+        const f = () => 42;
+        const s1 = signal(f);
+        expect(s1.get()).toBe(f);
+        const g = () => 7;
+        c.set(s1, () => g);
+        expect(s1.get()).toBe(g);
+        c.set(s1, (prev) => prev);
+        expect(s1.get()).toBe(g);
+    });
+
+    test("a signal outlives the root that created it, and still drives other readers", () => {
+        let s1;
+        const r = root(() => { s1 = signal(1); });
+        r.dispose();
+        const seen = [];
+        c.effect(s1, (v) => { seen.push(v); });
+        c.set(s1, 2);
+        expect(seen).toEqual([1, 2]);
+    });
 });

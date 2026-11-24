@@ -1,0 +1,1538 @@
+import { describe, test, expect, isFatal } from "#test-runner";
+import { signal, root, batch, c, DISPOSED, EAGER, DEFER, TRACKING } from "#anod";
+
+/**
+ * How c.shield() holds the lifecycle of the nodes around it: an owner
+ * whose re-run waits, a disposal that waits and freezes its subtree, and
+ * what runs, reads and fails in a held subtree until its teardown. The
+ * basics are in shield.test.js.
+ */
+
+const tick = () => Promise.resolve();
+const settle = async (n = 10) => {
+    for (let i = 0; i < n; i++) {
+        await tick();
+    }
+};
+
+function deferred() {
+    let resolve, reject;
+    const promise = new Promise((res, rej) => {
+        resolve = res;
+        reject = rej;
+    });
+    return { promise, resolve, reject };
+}
+
+/** A spawn that shields and waits on `promise`, logging its cleanup and its end. */
+function shielded(c, promise, log, name) {
+    return c.spawn(async (c) => {
+        c.shield();
+        if (log) {
+            c.cleanup(() => log.push("clean:" + name));
+        }
+        await c.suspend(promise);
+        if (log) {
+            log.push("end:" + name);
+        }
+    });
+}
+
+/** Runs fn, and returns what it threw, or null. */
+function thrown(fn) {
+    try {
+        fn();
+    } catch (err) {
+        return err;
+    }
+    return null;
+}
+
+describe("owners held by a shield", () => {
+    test("two shields under one owner: the owner re-runs once both have ended", async () => {
+        const route = signal(0);
+        const d1 = deferred();
+        const d2 = deferred();
+        const log = [];
+        root((r) => {
+            r.effect((cx) => {
+                const v = cx.val(route);
+                log.push("owner" + v);
+                if (v === 0) {
+                    shielded(cx, d1.promise, log, "s1");
+                    shielded(cx, d2.promise, log, "s2");
+                }
+            });
+        });
+        c.set(route, 1);
+        d1.resolve();
+        await settle();
+        expect(log).toEqual(["owner0", "end:s1"]);
+        d2.resolve();
+        await settle();
+        expect(log).toEqual(["owner0", "end:s1", "end:s2", "clean:s2", "clean:s1", "owner1"]);
+    });
+
+    test("two shields under one owner: forcing one keeps the owner held until the other ends", async () => {
+        const route = signal(0);
+        const d2 = deferred();
+        const log = [];
+        let s1;
+        root((r) => {
+            r.effect((cx) => {
+                const v = cx.val(route);
+                log.push("owner" + v);
+                if (v === 0) {
+                    s1 = shielded(cx, new Promise(() => {}), null, "s1");
+                    shielded(cx, d2.promise, log, "s2");
+                }
+            });
+        });
+        c.set(route, 1);
+        s1.dispose(true);
+        expect(log).toEqual(["owner0"]);
+        d2.resolve();
+        await settle();
+        expect(log).toEqual(["owner0", "end:s2", "clean:s2", "owner1"]);
+    });
+
+    test("nested shields: the owner re-runs once, after whichever of them ends last", async () => {
+        for (const innerFirst of [true, false]) {
+            const s = signal(0);
+            const outer = deferred();
+            const inner = deferred();
+            const log = [];
+            root((r) => {
+                r.effect((cx) => {
+                    const v = cx.val(s);
+                    log.push("A" + v);
+                    if (v === 0) {
+                        cx.spawn(async (cx2) => {
+                            cx2.shield();
+                            cx2.spawn(async (cx3) => {
+                                cx3.shield();
+                                await cx3.suspend(inner.promise);
+                                log.push("inner");
+                            });
+                            await cx2.suspend(outer.promise);
+                            log.push("outer");
+                        });
+                    }
+                });
+            });
+            c.set(s, 1);
+            (innerFirst ? inner : outer).resolve();
+            await settle();
+            expect(log).toEqual(["A0", innerFirst ? "inner" : "outer"]);
+            (innerFirst ? outer : inner).resolve();
+            await settle();
+            expect(log).toEqual(innerFirst ? ["A0", "inner", "outer", "A1"] : ["A0", "outer", "inner", "A1"]);
+        }
+    });
+
+    test("two stale owners on the path: the topmost re-runs once, and the middle one is replaced without running", async () => {
+        const a = signal(0);
+        const b = signal(0);
+        const d = deferred();
+        const log = [];
+        root((r) => {
+            r.effect((cx) => {
+                const va = cx.val(a);
+                log.push("A" + va);
+                cx.effect((cx2) => {
+                    const vb = cx2.val(b);
+                    log.push("B" + va + vb);
+                    if (va === 0 && vb === 0) {
+                        shielded(cx2, d.promise, null, "s");
+                    }
+                });
+            });
+        });
+        c.set(b, 1);
+        c.set(a, 1);
+        expect(log).toEqual(["A0", "B00"]);
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["A0", "B00", "A1", "B11"]);
+    });
+
+    test("only the middle owner stale: it re-runs once, and the top does not", async () => {
+        const a = signal(0);
+        const b = signal(0);
+        const d = deferred();
+        const log = [];
+        root((r) => {
+            r.effect((cx) => {
+                log.push("A" + cx.val(a));
+                cx.effect((cx2) => {
+                    const vb = cx2.val(b);
+                    log.push("B" + vb);
+                    if (vb === 0) {
+                        shielded(cx2, d.promise, null, "s");
+                    }
+                });
+            });
+        });
+        c.set(b, 1);
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["A0", "B0", "B1"]);
+    });
+
+    /** Regression: the replay queued only the topmost pending owner; when
+     *  it turned out unchanged, the stale shielded child was never queued
+     *  and stayed stuck. */
+    test("a shielded child's deferred re-run is not lost when its owner turns out unchanged", async () => {
+        const s1 = signal(0);
+        const s2 = signal(0);
+        const d = deferred();
+        const log = [];
+        root((r) => {
+            const parity = r.compute((cx) => cx.val(s2) % 2);
+            r.effect((cx) => {
+                log.push("O" + cx.val(parity));
+                cx.spawn(async (cx2) => {
+                    const v = cx2.val(s1);
+                    log.push("S" + v);
+                    if (v === 0) {
+                        cx2.shield();
+                        await cx2.suspend(d.promise);
+                        log.push("Send" + v);
+                    }
+                });
+            });
+        });
+        c.set(s1, 1);
+        c.set(s2, 2);
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["O0", "S0", "Send0", "S1"]);
+        c.set(s1, 2);
+        expect(log).toEqual(["O0", "S0", "Send0", "S1", "S2"]);
+    });
+
+    test("a stale middle owner held by a shield re-runs when the top owner turns out unchanged", async () => {
+        const s1 = signal(0);
+        const s2 = signal(0);
+        const d = deferred();
+        const log = [];
+        root((r) => {
+            const parity = r.compute((cx) => cx.val(s2) % 2);
+            r.effect((cx) => {
+                cx.val(parity);
+                cx.effect((cx2) => {
+                    const v = cx2.val(s1);
+                    log.push("M" + v);
+                    if (v === 0) {
+                        shielded(cx2, d.promise, null, "s");
+                    }
+                });
+            });
+        });
+        c.set(s1, 1);
+        c.set(s2, 2);
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["M0", "M1"]);
+    });
+
+    test("a shielded spawn whose dep changes while its owner's re-run waits: the owner re-runs, and the spawn is replaced rather than re-run", async () => {
+        const route = signal(0);
+        const dep = signal(0);
+        const d = deferred();
+        const log = [];
+        root((r) => {
+            r.effect((cx) => {
+                const v = cx.val(route);
+                log.push("owner" + v);
+                cx.spawn(async (cx2) => {
+                    const x = cx2.val(dep);
+                    log.push("spawn" + v + ":" + x);
+                    if (v === 0 && x === 0) {
+                        cx2.shield();
+                        await cx2.suspend(d.promise);
+                        log.push("done");
+                    }
+                });
+            });
+        });
+        c.set(dep, 1);
+        c.set(route, 1);
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["owner0", "spawn0:0", "done", "owner1", "spawn1:1"]);
+    });
+
+    test("a middle owner disposed while held, with a stale owner above: torn down once the shield ends, then the owner re-runs once", async () => {
+        const a = signal(0);
+        const d = deferred();
+        const log = [];
+        let B;
+        const r = root((r) => {
+            r.effect((cx) => {
+                const va = cx.val(a);
+                log.push("A" + va);
+                B = cx.effect((cx2) => {
+                    cx2.cleanup(() => log.push("cleanB" + va));
+                    if (va === 0) {
+                        shielded(cx2, d.promise, log, "s");
+                    }
+                });
+            });
+        });
+        B.dispose();
+        c.set(a, 1);
+        expect(log).toEqual(["A0"]);
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["A0", "end:s", "clean:s", "cleanB0", "A1"]);
+        r.dispose();
+        expect(log).toEqual(["A0", "end:s", "clean:s", "cleanB0", "A1", "cleanB1"]);
+    });
+
+    test("an owner whose re-run waits on a shield, then is disposed: torn down when the shield ends, never re-run", async () => {
+        const s = signal(0);
+        const d = deferred();
+        const log = [];
+        let owner;
+        root((r) => {
+            owner = r.effect((cx) => {
+                log.push("O" + cx.val(s));
+                cx.cleanup(() => log.push("Oclean"));
+                shielded(cx, d.promise, log, "s");
+            });
+        });
+        c.set(s, 1);
+        owner.dispose();
+        expect(owner.is(DISPOSED)).toBe(false);
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["O0", "end:s", "clean:s", "Oclean"]);
+        expect(owner.is(DISPOSED)).toBe(true);
+        c.set(s, 2);
+        expect(log.length).toBe(4);
+    });
+
+    test("an owner whose re-run waits on a shield, then is force-disposed: torn down now, never re-run", async () => {
+        const s = signal(0);
+        const d = deferred();
+        const log = [];
+        let owner;
+        root((r) => {
+            owner = r.effect((cx) => {
+                log.push("owner" + cx.val(s));
+                shielded(cx, d.promise, log, "s");
+            });
+        });
+        c.set(s, 1);
+        owner.dispose(true);
+        expect(log).toEqual(["owner0", "clean:s"]);
+        d.resolve();
+        await settle();
+        c.set(s, 2);
+        expect(log).toEqual(["owner0", "clean:s"]);
+        expect(owner.is(DISPOSED)).toBe(true);
+    });
+
+    test("dispose(true) of the shielded child releases the owner's deferred re-run at once", () => {
+        const route = signal(0);
+        const log = [];
+        let sp;
+        root((r) => {
+            r.effect((cx) => {
+                const v = cx.val(route);
+                log.push("owner" + v);
+                if (v === 0) {
+                    sp = shielded(cx, new Promise(() => {}), log, "s");
+                }
+            });
+        });
+        c.set(route, 1);
+        expect(log).toEqual(["owner0"]);
+        sp.dispose(true);
+        expect(log).toEqual(["owner0", "clean:s", "owner1"]);
+        expect(sp.is(DISPOSED)).toBe(true);
+        c.set(route, 2);
+        expect(log).toEqual(["owner0", "clean:s", "owner1", "owner2"]);
+    });
+
+    test("dispose(true) of a waiting middle owner whose shield is a grandchild: the grandparent's deferred re-run follows", async () => {
+        const s = signal(0);
+        const d = deferred();
+        const log = [];
+        let M;
+        root((r) => {
+            r.effect((cx) => {
+                log.push("top" + cx.val(s));
+                if (cx.val(s) > 0) {
+                    return;
+                }
+                M = cx.effect((cx2) => {
+                    cx2.cleanup(() => log.push("M"));
+                    cx2.effect((cx3) => {
+                        shielded(cx3, d.promise, log, "s");
+                    });
+                });
+            });
+        });
+        c.set(s, 1);
+        M.dispose();
+        expect(log).toEqual(["top0"]);
+        M.dispose(true);
+        expect(log).toEqual(["top0", "clean:s", "M", "top1"]);
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["top0", "clean:s", "M", "top1"]);
+    });
+
+    test("refresh() of an owner held by a shield runs it once, after the shield ends", async () => {
+        const d = deferred();
+        const log = [];
+        let A;
+        let n = 0;
+        root((r) => {
+            A = r.effect((cx) => {
+                const me = ++n;
+                log.push("A" + me);
+                if (me === 1) {
+                    shielded(cx, d.promise, log, "s");
+                }
+            });
+        });
+        A.refresh();
+        A.refresh();
+        expect(log).toEqual(["A1"]);
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["A1", "end:s", "clean:s", "A2"]);
+    });
+
+    test("a sync shielded child that writes its owner's dep: the owner re-runs once, after the child's run", () => {
+        const s = signal(0);
+        const log = [];
+        root((r) => {
+            r.effect((cx) => {
+                const v = cx.val(s);
+                log.push("O" + v);
+                cx.effect((cx2) => {
+                    cx2.shield();
+                    if (v === 0) {
+                        cx2.set(s, 1);
+                    }
+                    log.push("C" + v);
+                });
+            });
+        });
+        expect(log).toEqual(["O0", "C0", "O1", "C1"]);
+    });
+
+    test("a shield released from another tree's cleanup replays the owner in that flush", () => {
+        const s = signal(0);
+        const log = [];
+        let release;
+        root((r) => {
+            r.effect((cx) => {
+                const v = cx.val(s);
+                log.push("A" + v);
+                if (v === 0) {
+                    cx.spawn((cx2) => {
+                        cx2.shield();
+                        cx2.suspend((res) => {
+                            release = res;
+                        });
+                    });
+                }
+            });
+        });
+        c.set(s, 1);
+        expect(log).toEqual(["A0"]);
+        const other = root((r) => r.cleanup(() => release(1)));
+        other.dispose();
+        expect(log).toEqual(["A0", "A1"]);
+    });
+
+    test("a shield ending inside a batch: the owner's re-run waits for the batch and sees its writes", () => {
+        const s = signal(0);
+        const t = signal(0);
+        const log = [];
+        let release;
+        root((r) => {
+            r.effect((cx) => {
+                log.push("A" + cx.val(s) + ":" + cx.val(t));
+                cx.spawn((cx2) => {
+                    cx2.shield();
+                    return cx2.suspend((res) => (release = res));
+                });
+            });
+        });
+        c.set(s, 1);
+        batch(() => {
+            release(1);
+            c.set(t, 1);
+        });
+        expect(log).toEqual(["A0:0", "A1:1"]);
+    });
+
+    test("a stale owner whose shielded spawn fails, handled by the owner: the spawn goes, then the owner re-runs once", async () => {
+        const s = signal(0);
+        const d = deferred();
+        const log = [];
+        root((r) => {
+            r.effect((cx) => {
+                const v = cx.val(s);
+                log.push("A" + v);
+                cx.recover((e) => log.push("rec:" + e.error));
+                if (v === 0) {
+                    cx.spawn(async (cx2) => {
+                        cx2.shield();
+                        cx2.cleanup(() => log.push("Sclean"));
+                        await cx2.suspend(d.promise);
+                    });
+                }
+            });
+        });
+        c.set(s, 1);
+        expect(log).toEqual(["A0"]);
+        d.reject("bad");
+        await settle();
+        expect(log).toEqual(["A0", "rec:bad", "Sclean", "A1"]);
+    });
+
+});
+
+describe("shields are never left locked", () => {
+    test("c.shield() outside a run, through a kept context, in a cleanup, a finalizer or a recover handler, holds nothing", () => {
+        const s = signal(0);
+        const log = [];
+        let saved;
+        const r = root((r) => {
+            r.effect((cx) => {
+                saved = cx;
+                const v = cx.val(s);
+                log.push(v);
+                cx.cleanup(() => cx.shield());
+                cx.finalize(() => cx.shield());
+                cx.recover(() => {
+                    cx.shield();
+                    log.push("rec");
+                });
+                if (v === 1) {
+                    throw "x";
+                }
+            });
+        });
+        saved.shield();
+        c.set(s, 1);
+        saved.shield();
+        c.set(s, 2);
+        expect(log).toEqual([0, 1, "rec", 2]);
+        r.dispose();
+        expect(r.is(DISPOSED)).toBe(true);
+    });
+
+    test("c.shield() in a bound spawn's first run, before its first await, still holds", async () => {
+        const s = signal(0);
+        const d = deferred();
+        const log = [];
+        const sp = c.spawn(s, async (v, cx) => {
+            cx.shield();
+            await cx.suspend(d.promise);
+            log.push("end" + v);
+        });
+        sp.dispose();
+        expect(sp.is(DISPOSED)).toBe(false);
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["end0"]);
+        expect(sp.is(DISPOSED)).toBe(true);
+    });
+
+    test("a shielded callback suspend that delivers at once, or whose source throws, leaves nothing locked", () => {
+        const s = signal(0);
+        const log = [];
+        const r = root((r) => {
+            r.recover((e) => log.push("caught " + e.error));
+            r.effect((cx) => {
+                log.push("owner" + cx.val(s));
+                cx.spawn((cx2) => {
+                    cx2.shield();
+                    cx2.suspend((resolve) => resolve(1));
+                });
+                cx.spawn((cx2) => {
+                    cx2.shield();
+                    cx2.suspend(() => {
+                        throw "src";
+                    });
+                });
+            });
+        });
+        c.set(s, 1);
+        r.dispose();
+        expect(log).toEqual(["owner0", "caught src", "owner1", "caught src"]);
+        expect(r.is(DISPOSED)).toBe(true);
+    });
+
+});
+
+describe("a disposal held by a shield", () => {
+    test("a cleanup the shielded continuation registers after the dispose runs once, at the teardown, children first", async () => {
+        const d = deferred();
+        const log = [];
+        const r = root((r) => {
+            r.cleanup(() => log.push("root"));
+            r.spawn(async (cx) => {
+                cx.cleanup(() => log.push("spawn"));
+                cx.shield();
+                await cx.suspend(d.promise);
+                log.push("done");
+                cx.cleanup(() => log.push("late"));
+            });
+            r.effect((cx) => {
+                cx.cleanup(() => log.push("sib"));
+            });
+        });
+        r.dispose();
+        expect(log).toEqual([]);
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["done", "sib", "late", "spawn", "root"]);
+        r.dispose();
+        r.dispose(true);
+        expect(log.length).toBe(5);
+    });
+
+    test("a child the shielded continuation creates runs once, does not react to changes, and goes before the spawn's cleanup", async () => {
+        const d1 = deferred();
+        const d2 = deferred();
+        const s = signal(0);
+        const log = [];
+        const r = root((r) => {
+            r.cleanup(() => log.push("root"));
+            r.spawn(async (cx) => {
+                cx.shield();
+                cx.cleanup(() => log.push("spawn"));
+                await cx.suspend(d1.promise);
+                cx.effect((cx2) => {
+                    log.push("child" + cx2.val(s));
+                    cx2.cleanup(() => log.push("child-clean"));
+                });
+                cx.set(s, 1);
+                await cx.suspend(d2.promise);
+                log.push("end");
+            });
+        });
+        r.dispose();
+        d1.resolve();
+        await settle();
+        c.set(s, 2);
+        expect(log).toEqual(["child0"]);
+        d2.resolve();
+        await settle();
+        expect(log).toEqual(["child0", "end", "child-clean", "spawn", "root"]);
+    });
+
+    test("a child the shielded continuation creates that shields too holds the disposal", async () => {
+        const d1 = deferred();
+        const d2 = deferred();
+        const log = [];
+        const r = root((r) => {
+            r.cleanup(() => log.push("root"));
+            r.spawn(async (cx) => {
+                cx.shield();
+                await cx.suspend(d1.promise);
+                shielded(cx, d2.promise, log, "inner");
+                log.push("outer-done");
+            });
+        });
+        r.dispose();
+        d1.resolve();
+        await settle();
+        expect(log).toEqual(["outer-done"]);
+        expect(r.is(DISPOSED)).toBe(false);
+        d2.resolve();
+        await settle();
+        expect(log).toEqual(["outer-done", "end:inner", "clean:inner", "root"]);
+    });
+
+    test("a root the shielded continuation creates is its own tree: not frozen, and not disposed with the held root", async () => {
+        const s = signal(0);
+        const d = deferred();
+        const log = [];
+        let inner;
+        const r = root((r) => {
+            r.spawn(async (cx) => {
+                cx.shield();
+                await cx.suspend(d.promise);
+                inner = root((r2) => {
+                    r2.effect((cx2) => log.push("inner" + cx2.val(s)));
+                });
+                cx.set(s, 1);
+            });
+        });
+        r.dispose();
+        d.resolve();
+        await settle();
+        expect(r.is(DISPOSED)).toBe(true);
+        expect(log).toEqual(["inner0", "inner1"]);
+        c.set(s, 2);
+        expect(log).toEqual(["inner0", "inner1", "inner2"]);
+        inner.dispose();
+    });
+
+    test("a child disposed on its own while its owner's disposal waits goes now, once, and the teardown disposes the rest", async () => {
+        const d = deferred();
+        const log = [];
+        let a;
+        const r = root((r) => {
+            a = r.effect((cx) => cx.cleanup(() => log.push("a")));
+            r.effect((cx) => cx.cleanup(() => log.push("b")));
+            shielded(r, d.promise, log, "s");
+        });
+        r.dispose();
+        a.dispose();
+        expect(log).toEqual(["a"]);
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["a", "end:s", "clean:s", "b"]);
+    });
+
+    test("refresh() of a frozen effect, an EAGER compute or the shielded spawn itself runs nothing, during or after the hold", async () => {
+        const d = deferred();
+        const log = [];
+        let E, K, sp;
+        const r = root((r) => {
+            E = r.effect(() => log.push("E"));
+            K = r.compute(() => log.push("K"), void 0, EAGER);
+            sp = r.spawn(async (cx) => {
+                log.push("S");
+                cx.shield();
+                await cx.suspend(d.promise);
+            });
+        });
+        r.dispose();
+        E.refresh();
+        K.refresh();
+        sp.refresh();
+        expect(log).toEqual(["E", "K", "S"]);
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["E", "K", "S"]);
+        expect(r.is(DISPOSED)).toBe(true);
+    });
+
+    test("an EAGER compute of a frozen subtree does not re-run on a change, keeps is(EAGER), and is torn down once", async () => {
+        const s = signal(0);
+        const d = deferred();
+        const log = [];
+        let k;
+        const r = root((r) => {
+            k = r.compute((cx) => {
+                log.push("k" + cx.val(s));
+                cx.cleanup(() => log.push("cleanK"));
+            }, void 0, EAGER);
+            shielded(r, d.promise, log, "s");
+        });
+        r.dispose();
+        c.set(s, 1);
+        expect(log).toEqual(["k0"]);
+        expect(k.is(EAGER)).toBe(true);
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["k0", "end:s", "clean:s", "cleanK"]);
+    });
+
+    test("an EAGER compute of a frozen subtree gives a reader outside it its last value", async () => {
+        const s = signal(0);
+        const d = deferred();
+        const log = [];
+        let comp;
+        const r = root((r) => {
+            comp = r.compute((cx) => cx.val(s) * 10, void 0, EAGER);
+            shielded(r, d.promise, null, "s");
+        });
+        const e = c.effect((cx) => log.push(cx.val(comp)));
+        r.dispose();
+        c.set(s, 1);
+        expect(log).toEqual([0]);
+        expect(comp.get()).toBe(0);
+        d.resolve();
+        await settle();
+        e.dispose();
+    });
+
+    test("an EAGER compute the shielded continuation creates runs once, is(EAGER), and does not re-run on a change", async () => {
+        const s = signal(0);
+        const d1 = deferred();
+        const d2 = deferred();
+        const log = [];
+        let eager = null;
+        const r = root((r) => {
+            r.spawn(async (cx) => {
+                cx.shield();
+                await cx.suspend(d1.promise);
+                const k = cx.compute((cx2) => {
+                    log.push("E" + cx2.val(s));
+                    return 0;
+                }, void 0, EAGER);
+                eager = k.is(EAGER);
+                await cx.suspend(d2.promise);
+            });
+        });
+        r.dispose();
+        d1.resolve();
+        await settle();
+        c.set(s, 1);
+        expect(log).toEqual(["E0"]);
+        expect(eager).toBe(true);
+        d2.resolve();
+        await settle();
+        expect(r.is(DISPOSED)).toBe(true);
+    });
+
+    test("an EAGER compute under a nested owner is frozen once another shield of the tree releases, and keeps its last value", async () => {
+        const s = signal(0);
+        const d1 = deferred();
+        const d2 = deferred();
+        const log = [];
+        let k;
+        const r = root((r) => {
+            r.effect((cx) => {
+                k = cx.compute((cx2) => {
+                    log.push("k" + cx2.val(s));
+                    return cx2.val(s);
+                }, void 0, EAGER);
+                shielded(cx, d1.promise, null, "s1");
+            });
+            shielded(r, d2.promise, null, "s2");
+        });
+        r.dispose();
+        d1.resolve();
+        await settle();
+        c.set(s, 1);
+        expect(log).toEqual(["k0"]);
+        expect(k.get()).toBe(0);
+        d2.resolve();
+        await settle();
+        expect(r.is(DISPOSED)).toBe(true);
+    });
+
+    test("a DEFER compute the shielded continuation creates runs once, when the continuation reads it", async () => {
+        const d = deferred();
+        const log = [];
+        let value = null;
+        const r = root((r) => {
+            r.spawn(async (cx) => {
+                cx.shield();
+                await cx.suspend(d.promise);
+                const k = cx.compute(() => {
+                    log.push("k");
+                    return 5;
+                }, void 0, DEFER);
+                log.push("made");
+                value = cx.val(k);
+            });
+        });
+        r.dispose();
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["made", "k"]);
+        expect(value).toBe(5);
+        expect(r.is(DISPOSED)).toBe(true);
+    });
+
+    test("swept nodes are not tracking: those of the held tree, and those its continuation creates", async () => {
+        const d = deferred();
+        const s = signal(0);
+        const nodes = {};
+        const seen = {};
+        const r = root((r) => {
+            nodes.eff = r.effect((cx) => cx.val(s));
+            nodes.k = r.compute((cx) => cx.val(s));
+            r.spawn(async (cx) => {
+                seen.before = cx.is(TRACKING);
+                cx.shield();
+                await cx.suspend(d.promise);
+                seen.held = cx.is(TRACKING);
+                const born = cx.compute((cx2) => cx2.val(s));
+                const task = cx.task(async () => 1);
+                seen.born = [born.is(TRACKING), task.is(TRACKING)];
+            });
+        });
+        r.dispose();
+        expect([nodes.eff.is(TRACKING), nodes.k.is(TRACKING)]).toEqual([false, false]);
+        d.resolve();
+        await settle();
+        expect(seen).toEqual({ before: true, held: false, born: [false, false] });
+    });
+});
+
+describe("computes of a held tree", () => {
+    /** The shielded continuation reads `k` twice after the tree was swept. */
+    async function heldRead(make) {
+        const s = signal(1);
+        let release;
+        let runs = 0;
+        const seen = [];
+        let k;
+        const r = root((r) => {
+            k = make(r, s, () => runs++);
+            r.spawn(async (cx) => {
+                cx.shield();
+                await cx.suspend(new Promise((res) => (release = res)));
+                seen.push(cx.val(k), cx.val(k));
+            });
+        });
+        return { s, k: () => k, r, seen, runs: () => runs, release: () => release() };
+    }
+
+    test("one up to date when swept keeps its value", async () => {
+        const h = await heldRead((r, s, count) => r.compute((cx) => {
+            count();
+            return cx.val(s) * 100;
+        }));
+        h.k().get();
+        h.r.dispose();
+        c.set(h.s, 3);
+        expect(h.k().get()).toBe(100);
+        h.release();
+        await settle();
+        expect(h.seen).toEqual([100, 100]);
+        expect(h.runs()).toBe(1);
+        expect(() => h.k().get()).toThrow();
+    });
+
+    test("one stale when swept computes once when read, on the values then, and keeps that value", async () => {
+        const h = await heldRead((r, s, count) => r.compute((cx) => {
+            count();
+            return cx.val(s) * 100;
+        }));
+        h.k().get();
+        c.set(h.s, 2);
+        h.r.dispose();
+        c.set(h.s, 3);
+        h.release();
+        await settle();
+        expect(h.seen).toEqual([300, 300]);
+        expect(h.runs()).toBe(2);
+    });
+
+    test("a DEFER compute never read, bound or not, computes once when read", async () => {
+        const bound = await heldRead((r, s, count) => r.compute(s, (v) => {
+            count();
+            return v * 10;
+        }, void 0, DEFER));
+        bound.r.dispose();
+        c.set(bound.s, 2);
+        bound.release();
+        await settle();
+        expect(bound.seen).toEqual([20, 20]);
+        expect(bound.runs()).toBe(1);
+        expect(bound.k().is(DISPOSED)).toBe(true);
+
+        const unbound = await heldRead((r, s, count) => r.compute((cx) => {
+            count();
+            return cx.val(s) + 1;
+        }, void 0, DEFER));
+        unbound.r.dispose();
+        unbound.release();
+        await settle();
+        expect(unbound.seen).toEqual([2, 2]);
+        expect(unbound.runs()).toBe(1);
+    });
+
+    test("one that had failed keeps its error until disposed", async () => {
+        const d = deferred();
+        const s = signal(-1);
+        const seen = [];
+        const r = root((r) => {
+            const k = r.compute((cx) => {
+                const v = cx.val(s);
+                return v < 0 ? cx.refuse("neg") : v;
+            });
+            r.spawn(async (cx) => {
+                cx.shield();
+                await cx.suspend(d.promise);
+                seen.push(cx.rejected(k).error);
+                try {
+                    cx.val(k);
+                } catch (e) {
+                    seen.push("threw:" + e.error);
+                }
+            });
+        });
+        r.dispose();
+        c.set(s, 1);
+        d.resolve();
+        await settle();
+        expect(seen).toEqual(["neg", "threw:neg"]);
+    });
+
+    test("an effect elsewhere reading one keeps its value, and fails once the held tree is torn down", async () => {
+        const d = deferred();
+        const s = signal(1);
+        const t = signal(0);
+        let k;
+        const log = [];
+        const r = root((r) => {
+            k = r.compute((cx) => cx.val(s) * 10);
+            shielded(r, d.promise, null, "s");
+        });
+        const other = root((r) => {
+            r.recover(() => log.push("err"));
+            r.effect((cx) => {
+                cx.val(t);
+                log.push(cx.val(k));
+            });
+        });
+        r.dispose();
+        c.set(s, 2);
+        c.set(t, 1);
+        expect(log).toEqual([10, 10]);
+        d.resolve();
+        await settle();
+        c.set(t, 2);
+        expect(log).toEqual([10, 10, "err"]);
+        other.dispose();
+    });
+});
+
+describe("async work in a held tree", () => {
+    test("the continuation awaits a sibling task in flight: it resumes with the task's value", async () => {
+        const dt = deferred();
+        const ds = deferred();
+        const seen = [];
+        const r = root((r) => {
+            const t = r.task(async (cx) => await cx.suspend(dt.promise));
+            r.spawn(async (cx) => {
+                cx.shield();
+                await cx.suspend(ds.promise);
+                seen.push(await cx.suspend(t));
+            });
+        });
+        r.dispose();
+        ds.resolve();
+        await settle();
+        dt.resolve(42);
+        await settle();
+        expect(seen).toEqual([42]);
+        expect(r.is(DISPOSED)).toBe(true);
+    });
+
+    test("the continuation awaits a task it creates, and one created DEFER that never ran: each runs once and settles", async () => {
+        const d = deferred();
+        const s = signal(3);
+        let runs = 0;
+        const seen = [];
+        const r = root((r) => {
+            const t = r.task(async (cx) => {
+                runs++;
+                const v = cx.val(s);
+                await cx.suspend(tick());
+                return v * 2;
+            }, void 0, DEFER);
+            r.spawn(async (cx) => {
+                cx.shield();
+                await cx.suspend(d.promise);
+                seen.push(await cx.suspend(t));
+                seen.push(await cx.suspend(t));
+                const born = cx.task(async (cx2) => {
+                    const v = cx2.val(s);
+                    await cx2.suspend(tick());
+                    return v + 1;
+                });
+                seen.push(await cx.suspend(born));
+            });
+        });
+        r.dispose();
+        c.set(s, 4);
+        d.resolve();
+        await settle(30);
+        expect(seen).toEqual([8, 8, 5]);
+        expect(runs).toBe(1);
+        expect(r.is(DISPOSED)).toBe(true);
+    });
+
+    /** Regression: refresh() marked the swept task stale, which dropped
+     *  its activation in flight, and a swept task never runs again. */
+    test("refresh() of a task in flight that the held continuation awaits: the continuation still gets the value, and the root goes", async () => {
+        const d = deferred();
+        const log = [];
+        let t;
+        const r = root((r) => {
+            r.cleanup(() => log.push("root"));
+            t = r.task(async (cx) => await cx.suspend(d.promise));
+            r.spawn(async (cx) => {
+                cx.shield();
+                const v = await cx.suspend(t);
+                log.push("saved " + v);
+            });
+        });
+        r.dispose();
+        t.refresh();
+        d.resolve(5);
+        await settle();
+        expect(log).toEqual(["saved 5", "root"]);
+        expect(r.is(DISPOSED)).toBe(true);
+    });
+
+    test("c.pending() and c.rejected() of a swept task in flight, from the continuation", async () => {
+        const d = deferred();
+        const dt = deferred();
+        const seen = [];
+        const r = root((r) => {
+            const t = r.task(async (cx) => await cx.suspend(dt.promise));
+            r.spawn(async (cx) => {
+                cx.shield();
+                await cx.suspend(d.promise);
+                seen.push(cx.pending(t), cx.rejected(t));
+                try {
+                    await cx.suspend(t);
+                } catch (e) {
+                    seen.push(e.error);
+                }
+                seen.push(cx.pending(t), cx.rejected(t) !== null);
+            });
+        });
+        r.dispose();
+        d.resolve();
+        await settle();
+        dt.reject("nope");
+        await settle();
+        expect(seen).toEqual([true, null, "nope", false, true]);
+        expect(r.is(DISPOSED)).toBe(true);
+    });
+
+    test("a task of a frozen subtree that a node outside awaits does not re-run on its dep's change", async () => {
+        const s = signal(0);
+        const d = deferred();
+        const log = [];
+        let k;
+        const r = root((r) => {
+            k = r.task(async (cx) => {
+                const v = cx.val(s);
+                log.push("k" + v);
+                await cx.suspend(tick());
+                return v;
+            });
+            shielded(r, d.promise, null, "s");
+        });
+        const out = c.spawn(async (cx) => {
+            log.push("got" + (await cx.suspend(k)));
+        });
+        await settle();
+        r.dispose();
+        c.set(s, 1);
+        await settle();
+        expect(log).toEqual(["k0", "got0"]);
+        d.resolve();
+        await settle();
+        out.dispose();
+    });
+
+    test("an unshielded spawn in flight under a held root: it is aborted at the teardown, and its continuation is dropped", async () => {
+        const dA = deferred();
+        const dB1 = deferred();
+        const dB2 = deferred();
+        const log = [];
+        let ctrlB;
+        const r = root((r) => {
+            shielded(r, dA.promise, null, "A");
+            r.spawn(async (cx) => {
+                ctrlB = cx.controller();
+                cx.cleanup(() => log.push("B-clean"));
+                await cx.suspend(dB1.promise);
+                log.push("B-step1");
+                await cx.suspend(dB2.promise);
+                log.push("B-step2");
+            });
+        });
+        r.dispose();
+        dB1.resolve();
+        await settle();
+        dA.resolve();
+        await settle();
+        expect(ctrlB.signal.aborted).toBe(true);
+        dB2.resolve();
+        await settle();
+        expect(log.includes("B-step2")).toBe(false);
+        expect(log.filter((x) => x === "B-clean").length).toBe(1);
+    });
+
+    test("a held callback-suspend spawn that delivers: the tree is torn down in the call to resolve()", () => {
+        let res;
+        const log = [];
+        const r = root((r) => {
+            r.cleanup(() => log.push("root"));
+            r.spawn((cx) => {
+                cx.shield();
+                cx.cleanup(() => log.push("spawn"));
+                cx.suspend((resolve) => {
+                    res = resolve;
+                });
+            });
+        });
+        r.dispose();
+        expect(log).toEqual([]);
+        res();
+        expect(log).toEqual(["spawn", "root"]);
+    });
+});
+
+describe("errors in a held tree", () => {
+    test("a held spawn that fails after its await: the root's handler gets it, then the teardown runs once", async () => {
+        const d = deferred();
+        const log = [];
+        const r = root((r) => {
+            r.recover((e) => log.push("root-recover:" + e.error));
+            r.cleanup(() => log.push("root-clean"));
+            r.spawn(async (cx) => {
+                cx.shield();
+                cx.cleanup(() => log.push("spawn-clean"));
+                await cx.suspend(d.promise);
+                throw "late";
+            });
+        });
+        r.dispose();
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["root-recover:late", "spawn-clean", "root-clean"]);
+        expect(r.is(DISPOSED)).toBe(true);
+    });
+
+    test("a child the continuation creates that throws in its first run: the root's handler takes it, and the continuation goes on", async () => {
+        const d = deferred();
+        const log = [];
+        let a = null;
+        const r = root((r) => {
+            r.recover((e) => log.push("root:" + e.error));
+            r.spawn(async (cx) => {
+                cx.shield();
+                await cx.suspend(d.promise);
+                cx.effect((cx2) => {
+                    cx2.cleanup(() => log.push("child-clean"));
+                    throw "child-fail";
+                });
+                a = cx.on(signal(0), () => {
+                    throw "action-fail";
+                });
+                log.push("goes-on");
+            });
+        });
+        r.dispose();
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["root:child-fail", "child-clean", "root:action-fail", "goes-on"]);
+        expect(a.is(DISPOSED)).toBe(true);
+        expect(r.is(DISPOSED)).toBe(true);
+    });
+
+    test("a teardown error of a held tree goes to the root's own handler", async () => {
+        const d = deferred();
+        const log = [];
+        const r = root((r) => {
+            r.recover((e) => log.push("root:" + e.error));
+            r.spawn(async (cx) => {
+                cx.shield();
+                cx.cleanup(() => {
+                    throw "cleanup-boom";
+                });
+                await cx.suspend(d.promise);
+            });
+        });
+        r.dispose();
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["root:cleanup-boom"]);
+    });
+
+    test("with no handler, a teardown error of a held tree is thrown to whoever called resolve(), and not to a later write", () => {
+        let res;
+        const r = root((r) => {
+            r.spawn((cx) => {
+                cx.shield();
+                cx.cleanup(() => {
+                    throw "cleanup-boom";
+                });
+                cx.suspend((resolve) => {
+                    res = resolve;
+                });
+            });
+        });
+        r.dispose();
+        const err = thrown(() => res());
+        expect(err.error).toBe("cleanup-boom");
+        const s = signal(0);
+        const r2 = root((r) => {
+            r.effect(s, () => {});
+        });
+        expect(() => c.set(s, 1)).not.toThrow();
+        r2.dispose();
+    });
+
+    test("c.fatal() from a cleanup of a held teardown: resolve()'s caller gets the FATAL, and everything is still torn down once", () => {
+        let res;
+        const log = [];
+        const r = root((r) => {
+            r.cleanup(() => log.push("root-clean"));
+            r.spawn((cx) => {
+                cx.shield();
+                cx.cleanup(() => {
+                    log.push("sp-clean");
+                    r.fatal("in-cleanup");
+                });
+                cx.suspend((resolve) => {
+                    res = resolve;
+                });
+            });
+            r.effect((cx) => {
+                cx.cleanup(() => log.push("sib-clean"));
+            });
+        });
+        r.dispose();
+        expect(isFatal(thrown(() => res()))).toBe(true);
+        expect(log.slice().sort()).toEqual(["root-clean", "sib-clean", "sp-clean"]);
+        expect(log[log.length - 1]).toBe("root-clean");
+        expect(r.is(DISPOSED)).toBe(true);
+    });
+
+    test("an effect that fails while a shielded child holds it is disposed once the shield releases", () => {
+        let res;
+        const log = [];
+        root((r) => {
+            r.recover((e) => log.push("root:" + e.error));
+            r.effect((cx) => {
+                cx.cleanup(() => log.push("e-clean"));
+                cx.spawn((cx2) => {
+                    cx2.shield();
+                    cx2.cleanup(() => log.push("s-clean"));
+                    cx2.suspend((resolve) => {
+                        res = resolve;
+                    });
+                });
+                throw "fail";
+            });
+        });
+        expect(log).toEqual(["root:fail"]);
+        res();
+        expect(log).toEqual(["root:fail", "s-clean", "e-clean"]);
+    });
+
+    test("an effect that fails while held, then its root is force-disposed: torn down once", () => {
+        const log = [];
+        const r = root((r) => {
+            r.recover((e) => log.push("root:" + e.error));
+            r.cleanup(() => log.push("r-clean"));
+            r.effect((cx) => {
+                cx.cleanup(() => log.push("e-clean"));
+                cx.spawn((cx2) => {
+                    cx2.shield();
+                    cx2.cleanup(() => log.push("s-clean"));
+                    cx2.suspend(() => {});
+                });
+                throw "fail";
+            });
+        });
+        r.dispose(true);
+        expect(log).toEqual(["root:fail", "s-clean", "e-clean", "r-clean"]);
+    });
+});
+
+describe("a held tree disposed from its own continuation", () => {
+    test("the shielded continuation disposes its root at idle, then reads, creates and writes: the teardown and the write land when its step ends", async () => {
+        const d = deferred();
+        const s = signal(1);
+        const out = signal(0);
+        const log = [];
+        let r;
+        const watcher = root((r) => {
+            r.effect(out, (v) => log.push("out" + v));
+        });
+        r = root((r) => {
+            r.cleanup(() => log.push("root-clean"));
+            r.spawn(async (cx) => {
+                cx.shield();
+                await cx.suspend(d.promise);
+                r.dispose();
+                log.push("read" + cx.val(s));
+                cx.effect((cx2) => log.push("child" + cx2.val(s)));
+                cx.set(out, 1);
+                log.push("end");
+            });
+        });
+        d.resolve();
+        await settle();
+        c.set(s, 2);
+        expect(log).toEqual(["out0", "read1", "child1", "end", "root-clean", "out1"]);
+        watcher.dispose();
+    });
+
+    test("an unshielded continuation that disposes its own root: its step goes on, its next suspend drops it, then it is torn down", async () => {
+        const d = deferred();
+        const log = [];
+        let r;
+        r = root((r) => {
+            r.spawn(async (cx) => {
+                cx.cleanup(() => log.push("clean"));
+                await cx.suspend(d.promise);
+                r.dispose();
+                log.push("after-dispose");
+                await cx.suspend(tick());
+                log.push("never");
+            });
+        });
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["after-dispose", "clean"]);
+    });
+
+    test("a shielded step that disposes its root: the cleanups' writes reach a reader outside once, after the teardown", async () => {
+        const w = signal(0);
+        const log = [];
+        let r;
+        root((r) => {
+            r.effect((cx) => {
+                const v = cx.val(w);
+                if (v !== 0) {
+                    log.push("outside" + v);
+                }
+            });
+        });
+        r = root((r) => {
+            r.cleanup(() => log.push("root-last"));
+            r.cleanup(() => {
+                c.set(w, 1);
+                log.push("root-write");
+            });
+            r.spawn(async (cx) => {
+                cx.shield();
+                cx.cleanup(() => {
+                    c.set(w, 2);
+                    log.push("sp-write");
+                });
+                await cx.suspend(tick());
+                r.dispose();
+            });
+        });
+        await settle();
+        expect(log).toEqual(["sp-write", "root-write", "root-last", "outside1"]);
+    });
+
+    /** Changed 2026-11-22: a hold is the node's alone. The root tears down
+     *  at once, inside dispose(), and the spawn's own teardown follows its
+     *  step, as a disposal of its own. */
+    test("an unshielded step that disposes its root: the root tears down at once, and the spawn after its step", async () => {
+        const w = signal(0);
+        const log = [];
+        let r;
+        root((r) => {
+            r.effect((cx) => {
+                const v = cx.val(w);
+                if (v !== 0) {
+                    log.push("outside" + v);
+                }
+            });
+        });
+        r = root((r) => {
+            r.cleanup(() => log.push("root-last"));
+            r.cleanup(() => {
+                c.set(w, 1);
+                log.push("root-write");
+            });
+            r.spawn(async (cx) => {
+                cx.cleanup(() => {
+                    c.set(w, 2);
+                    log.push("sp-write");
+                });
+                await cx.suspend(tick());
+                r.dispose();
+                log.push("step " + r.is(DISPOSED));
+            });
+        });
+        await settle();
+        expect(log).toEqual(["root-write", "root-last", "outside1", "step true", "sp-write", "outside2"]);
+    });
+});
+
+describe("c.fatal() ends a held disposal", () => {
+    /** Regression: the purge of the row's own waiting disposal dropped it
+     *  from the root's list before the fatal teardown reached it. */
+    test("a shielded row disposed in the same batch as its tree's c.fatal() is still torn down in full", () => {
+        const s = signal(0);
+        const log = [];
+        let row;
+        const r = root((r) => {
+            r.cleanup(() => log.push("root"));
+            row = r.spawn(async (cx) => {
+                cx.controller().signal.addEventListener("abort", () => log.push("abort"));
+                cx.finalize(() => log.push("finalize"));
+                cx.cleanup(() => log.push("row"));
+                cx.shield();
+                await cx.suspend(new Promise(() => {}));
+            });
+            r.effect((cx) => {
+                if (cx.val(s) === 1) {
+                    cx.fatal("F");
+                }
+            });
+        });
+        const err = thrown(() => batch(() => {
+            row.dispose();
+            c.set(s, 1);
+        }));
+        expect(isFatal(err)).toBe(true);
+        expect(r.is(DISPOSED)).toBe(true);
+        expect(log).toEqual(["abort", "finalize", "row", "root"]);
+    });
+
+    /** Regression: a shield a later sibling took in the run that called
+     *  c.fatal() held the FATAL teardown until its save ended. */
+    test("c.fatal() in a spawn's first step, then a shielding sibling in the same run: the tree goes at once, and the sibling never resumes", async () => {
+        const s = signal(0);
+        const d = deferred();
+        const log = [];
+        const r = root((r) => {
+            r.cleanup(() => log.push("root"));
+            r.effect((cx) => {
+                if (cx.val(s) === 1) {
+                    cx.spawn(async (cx2) => {
+                        cx2.fatal("no session");
+                    });
+                    cx.spawn(async (cx2) => {
+                        cx2.cleanup(() => log.push("saver"));
+                        cx2.shield();
+                        await cx2.suspend(d.promise);
+                        log.push("saved");
+                    });
+                }
+            });
+        });
+        expect(isFatal(thrown(() => c.set(s, 1)))).toBe(true);
+        expect(r.is(DISPOSED)).toBe(true);
+        expect(log).toEqual(["saver", "root"]);
+        d.resolve();
+        await settle();
+        expect(log).toEqual(["saver", "root"]);
+    });
+
+    test("a shielded spawn awaiting a task of another root that is disposed is told: its shield ends and the waiting disposal goes on", async () => {
+        const d = deferred();
+        const log = [];
+        let t;
+        const other = root((r) => {
+            t = r.task(async (cx) => await cx.suspend(d.promise));
+        });
+        const r = root((r) => {
+            r.recover((e) => log.push("caught " + e.error.message));
+            r.cleanup(() => log.push("root"));
+            r.spawn(async (cx) => {
+                cx.shield();
+                await cx.suspend(t);
+                log.push("never");
+            });
+        });
+        r.dispose();
+        other.dispose();
+        await settle();
+        expect(log).toEqual(["caught Awaited task was disposed", "root"]);
+    });
+});

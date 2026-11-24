@@ -1,0 +1,319 @@
+import { describe, test, expect } from "#test-runner";
+import { signal, root, c, DEFER, LOADING } from "#anod";
+
+/**
+ * Async nodes in ordinary app code, with the network faked: searches
+ * re-run on each keystroke, loading and error states, and the README's
+ * examples.
+ */
+
+const tick = () => Promise.resolve();
+const settle = async (n = 10) => {
+    for (let i = 0; i < n; i++) {
+        await tick();
+    }
+};
+
+function deferred() {
+    let resolve, reject;
+    const promise = new Promise((res, rej) => {
+        resolve = res;
+        reject = rej;
+    });
+    return { promise, resolve, reject };
+}
+
+/** A fake fetch: each call is a deferred, kept in `calls`, aborted with its signal. */
+function fakeApi() {
+    const calls = [];
+    const api = function (arg, signal) {
+        const d = deferred();
+        const call = { arg, signal, resolve: d.resolve, reject: d.reject, aborted: false };
+        if (signal) {
+            signal.addEventListener("abort", () => {
+                call.aborted = true;
+            });
+        }
+        calls.push(call);
+        return d.promise;
+    };
+    api.calls = calls;
+    api.last = () => calls[calls.length - 1];
+    return api;
+}
+
+/** The message of a Defect's error, or of an Error. */
+function msg(err) {
+    if (err === null || err === void 0) {
+        return err;
+    }
+    const e = err.error !== void 0 ? err.error : err;
+    return e instanceof Error ? e.message : e;
+}
+
+describe("search as you type", () => {
+    test("a spawn re-run on every keystroke renders only the last query's result, and aborts the others", async () => {
+        /** README Spawn: "When a spawn re-runs, any in-flight async work from the previous run is silently dropped"; c.controller(): aborted on re-run. */
+        const api = fakeApi();
+        const query = signal("a");
+        const rendered = [];
+        let s;
+        const r = root((r) => {
+            s = r.spawn(async (c) => {
+                const q = c.val(query);
+                const res = await c.suspend(api(q, c.controller().signal));
+                rendered.push(res);
+            });
+        });
+        c.set(query, "ab");
+        c.set(query, "abc");
+        expect(api.calls.map((x) => x.arg)).toEqual(["a", "ab", "abc"]);
+        expect(api.calls.map((x) => x.aborted)).toEqual([true, true, false]);
+        api.calls[2].resolve("R:abc");
+        api.calls[0].resolve("R:a");
+        api.calls[1].resolve("R:ab");
+        await settle();
+        expect(rendered).toEqual(["R:abc"]);
+        expect(s.is(LOADING)).toBe(false);
+        r.dispose();
+    });
+
+    test("a task derived from the query, shown with c.pending(), shows loading once per burst and only the last result", async () => {
+        /** README Task: "Readers of a task run when it starts loading again ... A task that re-runs while it is still loading doesn't tell them twice." */
+        const api = fakeApi();
+        const query = signal("a");
+        const log = [];
+        let results;
+        const r = root((r) => {
+            results = r.task(query, async (q, c) => await c.suspend(api(q, c.controller().signal)), "none");
+            r.effect((c) => {
+                log.push(c.pending(results) ? "loading:" + c.val(results) : "show:" + c.val(results));
+            });
+        });
+        api.last().resolve("R:a");
+        await settle();
+        expect(log).toEqual(["loading:none", "show:R:a"]);
+        c.set(query, "ab");
+        c.set(query, "abc");
+        expect(log).toEqual(["loading:none", "show:R:a", "loading:R:a"]);
+        api.calls[1].resolve("R:ab");
+        await settle();
+        expect(log).toEqual(["loading:none", "show:R:a", "loading:R:a"]);
+        api.calls[2].resolve("R:abc");
+        await settle();
+        expect(log).toEqual(["loading:none", "show:R:a", "loading:R:a", "show:R:abc"]);
+        expect(results.is(LOADING)).toBe(false);
+        r.dispose();
+    });
+});
+
+describe("loading and error state in the UI", () => {
+    test("c.pending() and c.rejected() follow a task through settle, reload, fail, and recover", async () => {
+        /** README "Async state checks": pending true while loading; rejected gives the error or null; a failed task keeps its failure while it reloads (src doc startedLoading). */
+        const id = signal(1);
+        const reqs = [];
+        const log = [];
+        const r = root((r) => {
+            const user = r.task(id, async (i, c) => {
+                const d = deferred();
+                reqs.push(d);
+                return await c.suspend(d.promise);
+            });
+            r.effect((c) => {
+                if (c.pending(user)) {
+                    log.push("loading");
+                    return;
+                }
+                const err = c.rejected(user);
+                log.push(err ? "error:" + msg(err) : "user:" + c.val(user));
+            });
+        });
+        reqs[0].resolve("ada");
+        await settle();
+        c.set(id, 2);
+        reqs[1].reject(new Error("404"));
+        await settle();
+        c.set(id, 3);
+        reqs[2].resolve("bob");
+        await settle();
+        expect(log).toEqual(["loading", "user:ada", "loading", "error:404", "loading", "user:bob"]);
+        r.dispose();
+    });
+
+    test("a reader of a failed task that reloads sees the old error and pending together, then the new value", async () => {
+        /** src startedLoading: "A task that failed keeps its failure while it loads again ... c.rejected() returns it." */
+        const id = signal(1);
+        const reqs = [];
+        const log = [];
+        const r = root((r) => {
+            const user = r.task(id, async (i, c) => {
+                const d = deferred();
+                reqs.push(d);
+                return await c.suspend(d.promise);
+            });
+            r.effect((c) => {
+                log.push([c.pending(user), msg(c.rejected(user))]);
+            });
+        });
+        reqs[0].reject(new Error("down"));
+        await settle();
+        c.set(id, 2);
+        reqs[1].resolve("ok");
+        await settle();
+        expect(log).toEqual([[true, null], [false, "down"], [true, "down"], [false, null]]);
+        r.dispose();
+    });
+});
+
+describe("README examples", () => {
+    test("the c.suspend() example: the plain await finishes the replaced run, the suspended one does not", async () => {
+        /** README c.suspend(): output "await: data from /a", "await: data from /b", "suspend: data from /b". */
+        const url = signal("/a");
+        const loads = [];
+        const load = (u) => {
+            const d = deferred();
+            loads.push([u, d]);
+            return d.promise.then(() => "data from " + u);
+        };
+        const out = [];
+        const r = root((r) => {
+            r.spawn(async (c) => {
+                const data = await load(c.val(url));
+                out.push("await: " + data);
+            });
+            r.spawn(async (c) => {
+                const data = await c.suspend(load(c.val(url)));
+                out.push("suspend: " + data);
+            });
+        });
+        c.set(url, "/b");
+        for (const [, d] of loads) {
+            d.resolve();
+        }
+        await settle();
+        expect(out.filter((x) => x.startsWith("await")).sort()).toEqual(["await: data from /a", "await: data from /b"]);
+        expect(out.filter((x) => x.startsWith("suspend"))).toEqual(["suspend: data from /b"]);
+        r.dispose();
+    });
+    test("the order total example: two steps over promises settle with the total, and a changed order drops the old steps", async () => {
+        /** README §4: "If order changes, the task re-runs, and the steps the old run hadn't reached are dropped." */
+        const order = signal({ address: "Main St 1", coupon: "SPRING" });
+        const shipping = [];
+        const getShipping = (address) => {
+            const d = deferred();
+            shipping.push([address, d]);
+            return d.promise;
+        };
+        let taxCalls = 0;
+        const getTax = () => {
+            taxCalls++;
+            return Promise.resolve(2);
+        };
+        const getDiscount = () => Promise.resolve(1);
+        let total;
+        const r = root((r) => {
+            total = r.task((c) =>
+                c.suspend(getShipping(c.val(order).address), (quotes) => {
+                    const quote = quotes[0];
+                    return c.suspend([getTax(quote.id), getDiscount(quote.id, c.val(order).coupon)], ([tax, discount]) => quote.price + tax - discount);
+                })
+            );
+            r.effect((c) => {
+                c.val(total);
+            });
+        });
+        c.set(order, { address: "Elm St 2", coupon: "SPRING" });
+        shipping[0][1].resolve([{ id: "q1", price: 10 }]);
+        await settle();
+        expect(taxCalls).toBe(0);
+        shipping[1][1].resolve([{ id: "q2", price: 20 }]);
+        await settle();
+        expect(total.get()).toBe(21);
+        expect(taxCalls).toBe(1);
+        r.dispose();
+    });
+    test("the WebSocket example: the child effect made in the open listener forwards messages until the url changes", () => {
+        /** README §3: "If url changes, the spawn re-runs: the child effect is disposed, cleanup closes the old websocket, and the old resolve becomes stale". */
+        const sockets = [];
+        class FakeSocket {
+            constructor(u) {
+                this.url = u;
+                this.sent = [];
+                this.closed = false;
+                this.listeners = {};
+                sockets.push(this);
+            }
+            addEventListener(type, fn) {
+                this.listeners[type] = fn;
+            }
+            send(m) {
+                this.sent.push(m);
+            }
+            close() {
+                this.closed = true;
+            }
+        }
+        const url = signal("ws://a");
+        const outgoing = signal("");
+        let s;
+        const r = root((r) => {
+            s = r.spawn((c) => {
+                const ws = new FakeSocket(c.val(url));
+                c.cleanup(() => ws.close());
+                c.suspend((resolve, reject) => {
+                    ws.addEventListener("open", () => {
+                        c.effect(outgoing, (m) => ws.send(m), DEFER);
+                        resolve();
+                    });
+                    ws.addEventListener("error", reject);
+                });
+            });
+        });
+        expect(s.is(LOADING)).toBe(true);
+        sockets[0].listeners.open();
+        expect(s.is(LOADING)).toBe(false);
+        c.set(outgoing, "hello");
+        c.set(url, "ws://b");
+        expect(sockets[0].closed).toBe(true);
+        c.set(outgoing, "lost");
+        sockets[1].listeners.open();
+        c.set(outgoing, "again");
+        expect(sockets[0].sent).toEqual(["hello"]);
+        expect(sockets[1].sent).toEqual(["again"]);
+        r.dispose();
+    });
+
+    test("the shield example: the batch saves every item, and the update waits for it", async () => {
+        /** README c.shield(): "This update waits until the current batch finishes". */
+        const saved = [];
+        const pending = [];
+        const saveToDb = (item) => {
+            const d = deferred();
+            pending.push(() => {
+                saved.push(item);
+                d.resolve();
+            });
+            return d.promise;
+        };
+        const todoList = signal(["buy milk", "write docs"]);
+        const log = [];
+        const app = root((c) => {
+            c.spawn(async (c) => {
+                const items = c.val(todoList);
+                c.shield();
+                for (const item of items) {
+                    await c.suspend(saveToDb(item));
+                }
+                log.push("batch complete");
+            });
+        });
+        c.set(todoList, ["deploy", "celebrate"]);
+        while (pending.length) {
+            pending.shift()();
+            await settle();
+        }
+        expect(saved).toEqual(["buy milk", "write docs", "deploy", "celebrate"]);
+        expect(log).toEqual(["batch complete", "batch complete"]);
+        app.dispose();
+    });
+});

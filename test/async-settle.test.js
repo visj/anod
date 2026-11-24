@@ -1,0 +1,418 @@
+import { describe, test, expect } from "#test-runner";
+import { signal, root, batch, c, LOADING } from "#anod";
+
+/**
+ * What readers and waiters see when a task settles: a settle inside a
+ * run or a pull, a settle that makes its readers stale, and the
+ * snapshot a waiter is resumed with.
+ */
+
+const tick = () => Promise.resolve();
+const settle = async (n = 10) => {
+	for (let i = 0; i < n; i++) {
+		await tick();
+	}
+};
+
+function deferred() {
+	let resolve, reject;
+	const promise = new Promise((res, rej) => {
+		resolve = res;
+		reject = rej;
+	});
+	return { promise, resolve, reject };
+}
+
+describe("glitch freedom across async settles", () => {
+	test("a diamond of computes over a task runs its effect once per settle with a consistent pair", async () => {
+		const id = signal(1);
+		const t = c.task(async (c) => {
+			const v = c.val(id);
+			await c.suspend(tick());
+			return v;
+		}, 0);
+		const double = c.compute((c) => c.val(t) * 2);
+		const neg = c.compute((c) => -c.val(t));
+		const seen = [];
+		c.effect((c) => {
+			seen.push([c.val(double), c.val(neg)]);
+		});
+		await settle();
+		c.set(id, 2);
+		await settle();
+		expect(seen).toEqual([
+			[0, -0],
+			[2, -1],
+			[4, -2]
+		]);
+	});
+
+	test("a compute over the awaited task, read after the await, is fresh", async () => {
+		const s = signal(1);
+		const t = c.task(s, async (v, c) => {
+			await c.suspend(tick());
+			return v;
+		});
+		const doubled = c.compute(t, (v) => v * 2);
+		const seen = [];
+		c.spawn(async (c) => {
+			const v = await c.suspend(t);
+			seen.push([v, c.val(doubled)]);
+		});
+		await settle();
+		c.set(s, 2);
+		await settle();
+		expect(seen).toEqual([
+			[1, 2],
+			[2, 4]
+		]);
+	});
+
+	test("a callback waiter reading a reader of the task while that reader is being pulled sees the settled value", () => {
+		const s = signal(0);
+		const t = c.task((c) => {
+			const v = c.val(s);
+			if (v === 0) {
+				return c.suspend(new Promise(() => {}));
+			}
+			return v;
+		}, "seed");
+		const R = c.compute((c) => "R" + c.val(t));
+		const w = c.task((c) => c.suspend(t, (v) => v + "/" + c.val(R)));
+		const seen = [];
+		c.effect((c) => {
+			seen.push(c.val(R));
+		});
+		expect(seen).toEqual(["Rseed"]);
+		c.set(s, 1);
+		expect(seen).toEqual(["Rseed", "R1"]);
+		expect(w.get()).toBe("1/R1");
+	});
+
+	test("an array waiter resumed by a sync settle during a pull gets a consistent snapshot", async () => {
+		const s = signal(0);
+		const t = c.task((c) => {
+			const v = c.val(s);
+			if (v === 0) {
+				return c.suspend(new Promise(() => {}));
+			}
+			return v;
+		}, "seed");
+		const R = c.compute((c) => "R" + c.val(t));
+		const got = [];
+		c.spawn((c) => {
+			c.suspend([t, R], (pair) => {
+				got.push(pair);
+			});
+		});
+		c.effect((c) => {
+			c.val(R);
+		});
+		c.set(s, 1);
+		await settle();
+		expect(got).toEqual([[1, "R1"]]);
+	});
+});
+
+describe("a step that settles a task whose dep changed in the same settle", () => {
+	test("a task waiting on it sees the value the re-run gives, not the stale read", async () => {
+		const d = deferred();
+		const t0 = c.task((c) => c.suspend(d.promise), "seed");
+		const t1 = c.compute((c) => "t1:" + c.val(t0));
+		const t2 = c.task((c) => c.suspend(t1, (a) => c.suspend(t0, (b) => a + "|" + b)));
+		const t3 = c.task(async (c) => {
+			const x = await c.suspend(t2);
+			return [x, c.val(t2)];
+		});
+		d.resolve("new");
+		await settle();
+		expect(t2.get()).toBe("t1:new|new");
+		expect(t3.get()).toEqual(["t1:new|new", "t1:new|new"]);
+	});
+
+	test("a spawn's step never pairs a read the settle made stale with the settled value", async () => {
+		const d = deferred();
+		const t0 = c.task((c) => c.suspend(d.promise), "seed");
+		const t1 = c.compute((c) => "t1:" + c.val(t0));
+		const log = [];
+		c.spawn((c) => {
+			c.suspend(t1, (a) => c.suspend(t0, (b) => {
+				log.push(a + "|" + b);
+			}));
+		});
+		d.resolve("new");
+		await settle();
+		expect(log).toEqual(["t1:new|new"]);
+	});
+
+	test("an effect that writes a dep of a loading task in the flush of the task's settle drops the old settle", () => {
+		const s = signal(0);
+		const resolvers = [];
+		const t = c.task((c) => {
+			const v = c.val(s);
+			c.suspend((resolve) => {
+				resolvers.push(() => resolve(v));
+			});
+		}, -1);
+		const seen = [];
+		c.effect((c) => {
+			seen.push([c.pending(t), c.val(t)]);
+		});
+		const go = signal(0);
+		c.effect((c) => {
+			if (c.val(go)) {
+				resolvers[0]();
+				c.set(s, 1);
+			}
+		});
+		seen.length = 0;
+		c.set(go, 1);
+		expect(t.is(LOADING)).toBe(true);
+		resolvers[resolvers.length - 1]();
+		expect(t.get()).toBe(1);
+		expect(t.is(LOADING)).toBe(false);
+		expect(seen[seen.length - 1]).toEqual([false, 1]);
+		expect(seen.some(([p, v]) => !p && v === 0)).toBe(false);
+	});
+
+	test("a step that re-runs its own task through a pull does not settle the new activation", async () => {
+		const s = signal(0);
+		let resolveOther;
+		const other = c.task((c) => c.suspend((res) => { resolveOther = res; }), 0);
+		const runs = [];
+		let m;
+		const t = c.task((c) => {
+			const v = c.val(s);
+			runs.push(v);
+			if (v > 0) {
+				return c.suspend(new Promise(() => {}));
+			}
+			return c.suspend(other, () => {
+				runs.push("cb " + m.get());
+				return "old";
+			});
+		}, "seed");
+		m = c.compute((c) => (c.pending(t) ? "loading" : c.val(t)));
+		c.effect((c) => {
+			c.val(m);
+		});
+		batch(() => {
+			c.set(s, 1);
+			resolveOther(5);
+		});
+		await settle();
+		/** The batch made the run stale before other settled: its step is dropped. */
+		expect(runs).toEqual([0, 1]);
+		expect(t.is(LOADING)).toBe(true);
+		expect(t.get()).toBe("seed");
+	});
+
+	test("a task re-run nested inside its own step callback adopts the promise it returns", async () => {
+		const s = signal(0);
+		let resolveOther;
+		const other = c.task((c) => c.suspend((res) => { resolveOther = res; }), 0);
+		let m;
+		const t = c.task((c) => {
+			if (c.val(s) > 0) {
+				return c.suspend(Promise.resolve(7));
+			}
+			return c.suspend(other, () => {
+				m.get();
+				return "old";
+			});
+		}, "seed");
+		m = c.compute((c) => (c.pending(t) ? "loading" : c.val(t)));
+		c.effect((c) => {
+			c.val(m);
+		});
+		batch(() => {
+			c.set(s, 1);
+			resolveOther(5);
+		});
+		await settle();
+		expect(t.is(LOADING)).toBe(false);
+		expect(t.get()).toBe(7);
+	});
+});
+
+describe("a node re-run inside an idle settle", () => {
+	test("an effect reading a task pulled by an array await during the settle sees it settle", async () => {
+		const s = signal(0);
+		let d;
+		const t1 = c.task((c) => {
+			if (c.val(s) === 0) {
+				return "a";
+			}
+			return c.suspend(new Promise((r) => (d = r)));
+		});
+		const u0 = c.task((c) => {
+			const v = c.val(t1);
+			if (c.pending()) {
+				return c.suspend(new Promise(() => {}));
+			}
+			return v + "0";
+		});
+		const seen = [];
+		c.effect((c) => {
+			seen.push(c.pending(u0) ? "loading" : c.val(u0));
+		});
+		const got = [];
+		c.spawn(async (c) => {
+			got.push(await c.suspend([t1, u0]));
+		});
+		c.set(s, 1);
+		d("b");
+		await settle();
+		expect(got).toEqual([["b", "b0"]]);
+		expect(u0.get()).toBe("b0");
+		expect(seen).toEqual(["a0", "loading", "b0"]);
+	});
+
+	test("a spawn that reads and waits on a task pulled during the settle gets its value", async () => {
+		const s = signal(0);
+		let d;
+		const t1 = c.task((c) => {
+			if (c.val(s) === 0) {
+				return "a";
+			}
+			return c.suspend(new Promise((r) => (d = r)));
+		});
+		const u0 = c.task((c) => {
+			const v = c.val(t1);
+			if (c.pending()) {
+				return c.suspend(new Promise(() => {}));
+			}
+			return v + "0";
+		});
+		const log = [];
+		const sp = c.spawn((c) => {
+			c.val(u0);
+			c.suspend(u0, (v) => log.push(v));
+		});
+		c.spawn((c) => {
+			c.suspend(t1, () => {
+				c.val(u0);
+			});
+		});
+		c.set(s, 1);
+		d("b");
+		await settle();
+		expect(sp.is(LOADING)).toBe(false);
+		expect(log).toEqual(["a0", "b0"]);
+	});
+
+	test("it is a new activation, so the old one's result is dropped", async () => {
+		const s = signal(0);
+		let du;
+		const u = c.task((c) => (c.val(s) === 0 ? "u0" : c.suspend(new Promise((r) => (du = r)))));
+		const ds = [];
+		const versions = [];
+		const X = c.task(async (c) => {
+			const v = c.val(u);
+			versions.push(c.version());
+			const d = deferred();
+			ds.push(d);
+			await c.suspend(d.promise);
+			return "X:" + v;
+		});
+		const seen = [];
+		c.effect((c) => {
+			seen.push(c.pending(X) ? "loading" : c.val(X));
+		});
+		c.spawn((c) => {
+			c.suspend(u, () => {
+				c.val(X);
+			});
+		});
+		ds[0].resolve();
+		await settle();
+		c.set(s, 1);
+		du("u1");
+		await settle();
+		expect(ds.length).toBe(3);
+		ds[1].resolve();
+		await settle();
+		ds[2].resolve();
+		await settle();
+		expect(seen).toEqual(["loading", "X:u0", "loading", "X:u1"]);
+		expect(versions[2]).not.toBe(versions[1]);
+	});
+});
+
+describe("a spawn blocked on an array", () => {
+	test("a settle of another task it reads, while it is blocked, re-runs it", async () => {
+		const d1 = deferred();
+		const d2 = deferred();
+		const t1 = c.task((c) => c.suspend(d1.promise));
+		const t2 = c.task((c) => c.suspend(d2.promise));
+		const x = signal(0);
+		c.spawn((c) => {
+			c.suspend(t2, () => {});
+		});
+		const log = [];
+		c.spawn((c) => {
+			const v2 = c.val(t2);
+			const vx = c.val(x);
+			c.suspend([t1], ([v1]) => log.push([v1, v2, vx]));
+		});
+		d2.resolve("B");
+		await settle();
+		d1.resolve("A");
+		await settle();
+		expect(log[log.length - 1]).toEqual(["A", "B", 0]);
+		c.set(x, 1);
+		await settle();
+		expect(log[log.length - 1]).toEqual(["A", "B", 1]);
+	});
+
+	test("a member that reloads while the array waits on a slower one does not re-run it", async () => {
+		const sb = signal(1);
+		const slow = deferred();
+		let runs = 0;
+		let got = null;
+		root((r) => {
+			const c2 = r.task(async (c) => await c.suspend(slow.promise));
+			const b = r.task(async (c) => await c.suspend(Promise.resolve(c.val(sb))));
+			r.spawn(async (c) => {
+				runs++;
+				got = await c.suspend([c2, b]);
+			});
+		});
+		await settle(5);
+		c.set(sb, 2);
+		await settle(5);
+		slow.resolve("c");
+		await settle();
+		expect({ runs, got }).toEqual({ runs: 1, got: ["c", 2] });
+	});
+});
+
+describe("a write whose change is absorbed", () => {
+	test("a keystroke in the same tick as the response, absorbed by a compute, does not drop the response", async () => {
+		const reqs = [];
+		const query = signal("abc");
+		const shown = [];
+		const r = root((r) => {
+			const normalized = r.compute((c) => c.val(query).trim());
+			const t = r.task(async (c) => {
+				const d = deferred();
+				reqs.push(d);
+				c.val(normalized);
+				return await c.suspend(d.promise);
+			});
+			r.effect((c) => {
+				if (!c.pending(t)) {
+					shown.push(c.val(t));
+				}
+			});
+		});
+		reqs[0].resolve("R");
+		batch(() => {
+			c.set(query, "abc ");
+		});
+		await settle();
+		expect(reqs.length).toBe(1);
+		expect(shown).toEqual(["R"]);
+		r.dispose();
+	});
+});

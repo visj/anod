@@ -1,5 +1,5 @@
-import { describe, test, expect, collectAsync, expectCollected } from "#test-runner";
-import { signal, root, c } from "#anod";
+import { describe, describeSrc, test, expect, collectAsync, expectCollected, isFatal } from "#test-runner";
+import { signal, root, c, DISPOSED, STABLE } from "#anod";
 import { inspect } from "node:util";
 
 /**
@@ -171,5 +171,524 @@ describe("stack retention after disposal", () => {
 		for (const r of refs) {
 			expect(r.deref()).toBeUndefined();
 		}
+	});
+});
+
+const tick = () => Promise.resolve();
+const settle = () => tick().then(tick).then(tick);
+
+/** How many receivers a sender links to. Reads engine fields. */
+function subs(s) {
+	return (s._sub1 !== null ? 1 : 0) + (s._subs !== null ? s._subs.length / 2 : 0);
+}
+
+describeSrc("subscriptions left after disposal", () => {
+	test("a disposed 10k-node root leaves its signal with no subscriber", () => {
+		const s = signal(0);
+		const r = root((r) => {
+			for (let i = 0; i < 10000; i++) {
+				if (i % 3 === 0) {
+					r.effect((cx) => cx.val(s));
+				} else if (i % 3 === 1) {
+					r.on(s, () => {});
+				} else {
+					r.compute((cx) => cx.val(s));
+				}
+			}
+		});
+		expect(subs(s)).toBe(10000);
+		r.dispose();
+		expect(subs(s)).toBe(0);
+	});
+
+	test("an owner re-run 1000 times that makes a compute, an action and an effect each run keeps three subscriptions", () => {
+		const s = signal(0);
+		const t = signal(0);
+		let owner;
+		root((r) => {
+			owner = r.effect((cx) => {
+				cx.val(t);
+				cx.compute((cx2) => cx2.val(s));
+				cx.on(s, () => {});
+				cx.effect((cx2) => cx2.val(s));
+			});
+		});
+		for (let i = 1; i <= 1000; i++) {
+			c.set(t, i);
+		}
+		expect(subs(s)).toBe(3);
+		expect(s._subs === null || s._subs.length <= 4).toBe(true);
+		expect(owner._owned.length).toBe(3);
+	});
+
+	test("an effect, an action and a compute on the global c leave no subscription once disposed", () => {
+		const s = signal(0);
+		const e = c.effect((cx) => cx.val(s));
+		const a = c.on(s, () => {});
+		const k = c.compute((cx) => cx.val(s));
+		expect(subs(s)).toBe(3);
+		e.dispose();
+		a.dispose();
+		k.dispose();
+		expect(subs(s)).toBe(0);
+	});
+
+	test("an action that fails on a re-run, and one that disposes itself in its run, leave no subscription", () => {
+		const u = signal(0);
+		const s = signal(0);
+		const log = [];
+		let a;
+		root((r) => {
+			r.recover(() => {});
+			r.on(u, (v) => {
+				if (v === 1) {
+					throw "x";
+				}
+			});
+			a = r.on(s, (v) => {
+				log.push("a" + v);
+				if (v === 1) {
+					a.dispose();
+					log.push("after");
+				}
+			});
+		});
+		c.set(u, 1);
+		c.set(s, 1);
+		c.set(s, 2);
+		expect(log).toEqual(["a0", "a1", "after"]);
+		expect(subs(u)).toBe(0);
+		expect(subs(s)).toBe(0);
+	});
+
+	test("a held root's nodes are unlinked while it waits, and nothing the continuation reads or creates links after", async () => {
+		const s = signal(0);
+		let release;
+		const r = root((r) => {
+			r.effect((cx) => cx.val(s));
+			r.on(s, () => {});
+			r.spawn(async (cx) => {
+				cx.val(s);
+				cx.shield();
+				await cx.suspend(new Promise((res) => (release = res)));
+				cx.val(s);
+				cx.effect((cx2) => cx2.val(s));
+			});
+		});
+		expect(subs(s)).toBe(3);
+		r.dispose();
+		expect(subs(s)).toBe(0);
+		release();
+		await settle();
+		expect(r.is(DISPOSED)).toBe(true);
+		expect(subs(s)).toBe(0);
+	});
+
+	test("disposing a root while its spawn awaits its task leaves no subscription", async () => {
+		const id = signal(1);
+		let release;
+		const r = root((r) => {
+			const t = r.task(id, async (v, cx) => await cx.suspend(new Promise((res) => (release = res))));
+			r.spawn(async (cx) => {
+				await cx.suspend(t);
+			});
+		});
+		r.dispose();
+		expect(subs(id)).toBe(0);
+		release(5);
+		await settle();
+		expect(subs(id)).toBe(0);
+	});
+
+	test("a spawn re-run 50 times before its await settles keeps one subscription per signal it read", async () => {
+		const q = signal("");
+		const page = signal(0);
+		let sp;
+		root((r) => {
+			sp = r.spawn(async (cx) => {
+				cx.val(q);
+				await cx.suspend(new Promise(() => {}));
+				cx.val(page);
+			});
+		});
+		for (let i = 0; i < 50; i++) {
+			c.set(q, "q" + i);
+		}
+		await settle();
+		expect(subs(q)).toBe(1);
+		expect(subs(page)).toBe(0);
+		sp.dispose();
+		expect(subs(q)).toBe(0);
+	});
+
+	test("a STABLE spawn re-run before its first activation settles links each dep once", async () => {
+		const a = signal(0);
+		const b = signal(0);
+		const log = [];
+		const gates = [];
+		const r = root((r) => {
+			r.spawn(async (cx) => {
+				const va = cx.val(a);
+				const gate = new Promise((res) => gates.push(res));
+				await cx.suspend(gate);
+				log.push("run" + va + ":" + cx.val(b));
+			}, STABLE);
+		});
+		c.set(a, 1);
+		gates[0]();
+		gates[1]();
+		await settle();
+		expect(log).toEqual(["run1:0"]);
+		c.set(b, 1);
+		gates[2]();
+		await settle();
+		expect(log).toEqual(["run1:0", "run1:1"]);
+		expect(subs(a)).toBe(1);
+		expect(subs(b)).toBe(1);
+		r.dispose();
+	});
+});
+
+/**
+ * dispose(true) tears its tree down synchronously, so a node of the tree
+ * that calls it is disposed while its fn is still on the stack. The run's
+ * deps must not be linked to it afterwards.
+ */
+describeSrc("a node disposed by dispose(true) in its own run", () => {
+	function held(r) {
+		r.spawn(async (cx) => {
+			cx.shield();
+			await cx.suspend(new Promise(() => {}));
+		});
+	}
+
+	test("an effect in its first run stays subscribed to nothing it read", () => {
+		const a = signal(0);
+		const b = signal(0);
+		const r = root((r) => {
+			held(r);
+			r.effect((cx) => {
+				cx.val(a);
+				cx.val(b);
+				r.dispose(true);
+			});
+		});
+		expect(r.is(DISPOSED)).toBe(true);
+		expect([subs(a), subs(b)]).toEqual([0, 0]);
+	});
+
+	test("an effect in a re-run finishes its run, then its cleanups run, and it stays subscribed to nothing it read", () => {
+		const s = signal(0);
+		const a = signal(0);
+		const log = [];
+		let r;
+		r = root((r) => {
+			held(r);
+			r.effect((cx) => {
+				const v = cx.val(s);
+				cx.cleanup(() => log.push("clean" + v));
+				if (v === 1) {
+					r.dispose(true);
+					cx.val(a);
+					log.push("after");
+					cx.cleanup(() => log.push("late"));
+				}
+			});
+		});
+		c.set(s, 1);
+		expect(log).toEqual(["clean0", "after", "late", "clean1"]);
+		expect(r.is(DISPOSED)).toBe(true);
+		expect([subs(s), subs(a)]).toEqual([0, 0]);
+	});
+
+	test("a compute in a re-run: its reader sees the run's value, and it stays subscribed to nothing", () => {
+		const s = signal(0);
+		const a = signal(0);
+		const log = [];
+		let r;
+		r = root((r) => {
+			held(r);
+			const k = r.compute((cx) => {
+				const v = cx.val(s);
+				if (v === 1) {
+					r.dispose(true);
+					cx.val(a);
+				}
+				return v;
+			});
+			r.effect((cx) => log.push("E" + cx.val(k)));
+		});
+		c.set(s, 1);
+		expect(log).toEqual(["E0", "E1"]);
+		expect([subs(s), subs(a)]).toEqual([0, 0]);
+	});
+});
+
+describeSrc("a node that calls c.fatal() in its own run", () => {
+	test("an effect that reads a, b, d and calls c.fatal() in its first run leaves no links", () => {
+		const a = signal(1);
+		const b = signal(2);
+		const d = signal(3);
+		let caught = null;
+		try {
+			root((r) => {
+				r.effect((cx) => {
+					cx.val(a);
+					cx.val(b);
+					cx.val(d);
+					cx.fatal("x");
+				});
+			});
+		} catch (e) {
+			caught = e;
+		}
+		expect(isFatal(caught)).toBe(true);
+		expect([subs(a), subs(b), subs(d)]).toEqual([0, 0, 0]);
+	});
+
+	test("a compute that reads a, b and calls its root's fatal() in its first run leaves no links", () => {
+		const a = signal(1);
+		const b = signal(2);
+		let caught = null;
+		try {
+			root((r) => {
+				r.compute((cx) => {
+					cx.val(a);
+					cx.val(b);
+					r.fatal("z");
+				});
+			});
+		} catch (e) {
+			caught = e;
+		}
+		expect(isFatal(caught)).toBe(true);
+		expect([subs(a), subs(b)]).toEqual([0, 0]);
+	});
+
+	test("an action that catches its root's fatal() in its first run leaves no links", () => {
+		const s1 = signal(1);
+		let caught = null;
+		try {
+			root((r) => {
+				r.on(s1, () => {
+					try {
+						r.fatal("y");
+					} catch (e) {}
+				});
+			});
+		} catch (e) {
+			caught = e;
+		}
+		expect(isFatal(caught)).toBe(true);
+		expect(subs(s1)).toBe(0);
+	});
+
+	/** Regression: a dep the re-run read for the first time was still an
+	 *  unconnected placeholder when the sweep unlinked it, which crashed
+	 *  the sweep, so the tree was never torn down. */
+	test("an effect that calls c.fatal() in a re-run after reading a new dep: the tree is torn down and leaves no links", () => {
+		const a = signal(0);
+		const b = signal(0);
+		const n = signal(0);
+		const log = [];
+		let caught = null;
+		const r = root((r) => {
+			r.cleanup(() => log.push("root-clean"));
+			r.effect((cx) => {
+				cx.cleanup(() => log.push("sib-clean"));
+				log.push("sib" + cx.val(a));
+			});
+			r.effect((cx) => {
+				cx.val(a);
+				if (cx.val(n) === 1) {
+					cx.val(b);
+					cx.fatal("w");
+				}
+			});
+		});
+		try {
+			c.set(n, 1);
+		} catch (e) {
+			caught = e;
+		}
+		expect(isFatal(caught)).toBe(true);
+		expect(r.is(DISPOSED)).toBe(true);
+		expect(log).toEqual(["sib0", "sib-clean", "root-clean"]);
+		expect([subs(a), subs(b), subs(n)]).toEqual([0, 0, 0]);
+	});
+
+	test("a spawn that calls c.fatal() in a callback step, having read signals before and in it, leaves no links", () => {
+		const a = signal(1);
+		const b = signal(2);
+		let res;
+		let caught = null;
+		const r = root((r) => {
+			const t = r.task((cx) => cx.suspend((resolve) => {
+				res = resolve;
+			}));
+			r.spawn((cx) => {
+				cx.val(a);
+				return cx.suspend(t, () => {
+					cx.val(b);
+					cx.fatal("v");
+				});
+			});
+		});
+		try {
+			res(1);
+		} catch (e) {
+			caught = e;
+		}
+		expect(isFatal(caught)).toBe(true);
+		expect(r.is(DISPOSED)).toBe(true);
+		expect([subs(a), subs(b)]).toEqual([0, 0]);
+	});
+});
+
+describe("a node that calls c.fatal() in a re-run after reading a new dep", () => {
+	/** Regression: the sweep treated the unconnected new dep as a real link
+	 *  and unlinked the last subscriber of an unrelated tree instead. */
+	test("other trees keep their subscriptions to that dep", () => {
+		const a = signal(0);
+		const b = signal(0);
+		const n = signal(0);
+		const log = [];
+		root((r) => {
+			r.effect((cx) => log.push("Y" + cx.val(b)));
+			r.effect((cx) => log.push("Z" + cx.val(b)));
+		});
+		root((r) => {
+			r.effect((cx) => {
+				cx.val(a);
+				if (cx.val(n) === 1) {
+					cx.val(b);
+					cx.fatal("w");
+				}
+			});
+		});
+		expect(() => c.set(n, 1)).toThrow();
+		c.set(b, 1);
+		expect(log).toEqual(["Y0", "Z0", "Y1", "Z1"]);
+	});
+
+	test("a compute calling its root's fatal(): the tree is torn down", () => {
+		const b = signal(0);
+		const n = signal(0);
+		const log = [];
+		let k;
+		const r = root((r) => {
+			r.cleanup(() => log.push("root-clean"));
+			k = r.compute((cx) => {
+				if (cx.val(n) === 1) {
+					cx.val(b);
+					r.fatal("u");
+				}
+				return cx.val(n);
+			});
+		});
+		let caught = null;
+		try {
+			c.set(n, 1);
+			k.get();
+		} catch (e) {
+			caught = e;
+		}
+		expect(isFatal(caught)).toBe(true);
+		expect(r.is(DISPOSED)).toBe(true);
+		expect(log).toEqual(["root-clean"]);
+	});
+});
+
+describeSrc("owner lists are compacted", () => {
+	test("effects and actions disposed one by one do not pile up in their root's list", () => {
+		const s = signal(0);
+		const list = [];
+		const r = root((r) => {
+			for (let i = 0; i < 50; i++) {
+				list.push(r.on(s, () => {}), r.effect((cx) => cx.val(s)));
+			}
+		});
+		for (const n of list) {
+			n.dispose();
+		}
+		expect(r._owned.length).toBe(0);
+		expect(subs(s)).toBe(0);
+	});
+
+	test("rows that dispose themselves are purged from the root and leave no subscription", () => {
+		const s = signal(0);
+		const r = root((r) => {
+			for (let i = 0; i < 10; i++) {
+				r.effect((cx) => {
+					if (cx.val(s) >= i) {
+						cx.dispose();
+					}
+				});
+			}
+		});
+		for (let i = 1; i <= 10; i++) {
+			c.set(s, i);
+		}
+		expect(subs(s)).toBe(0);
+		expect(r._owned.length).toBe(0);
+	});
+
+	test("a keyed list whose rows the root owns, changed 200 times: the root's list holds only the live rows", () => {
+		const keys = signal([]);
+		const sel = signal(0);
+		const r = root((r) => {
+			const rows = new Map();
+			r.effect((cx) => {
+				const next = cx.val(keys);
+				for (const [k, row] of rows) {
+					if (!next.includes(k)) {
+						row.dispose();
+						rows.delete(k);
+					}
+				}
+				for (const k of next) {
+					if (!rows.has(k)) {
+						rows.set(k, r.effect((cx2) => {
+							cx2.val(sel);
+						}));
+					}
+				}
+			});
+		});
+		for (let i = 0; i < 200; i++) {
+			c.set(keys, [i, i + 1, i + 2]);
+		}
+		expect(subs(sel)).toBe(3);
+		expect(r._owned.length).toBe(4);
+		r.dispose();
+		expect(subs(sel)).toBe(0);
+		expect(subs(keys)).toBe(0);
+	});
+
+	test("a child disposed in the same flush its owner re-runs in is disposed once, and the owner's list stays right", () => {
+		const s = signal(0);
+		const log = [];
+		let kid;
+		let A;
+		const r = root((r) => {
+			/** Owns a child, so it sits at level 1 and is subscribed first: it runs before A. */
+			r.effect((cx) => {
+				cx.effect(() => {});
+				if (cx.val(s) === 1) {
+					kid.dispose();
+				}
+			});
+			A = r.effect((cx) => {
+				const v = cx.val(s);
+				kid = cx.effect((cx2) => cx2.cleanup(() => log.push("kid" + v)));
+			});
+		});
+		c.set(s, 1);
+		expect(log).toEqual(["kid0"]);
+		c.set(s, 2);
+		expect(log).toEqual(["kid0", "kid1"]);
+		expect(A._owned.length).toBe(1);
+		r.dispose();
+		expect(log).toEqual(["kid0", "kid1", "kid2"]);
 	});
 });

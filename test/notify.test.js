@@ -1,6 +1,23 @@
 import { describe, test, expect, collectAsync, expectCollected } from "#test-runner";
 import { signal, root, c } from "#anod";
 
+const tick = () => Promise.resolve();
+/** Runs n microtasks: enough for a chain of awaits to settle. */
+const flush = async (n = 10) => {
+    for (let i = 0; i < n; i++) {
+        await tick();
+    }
+};
+
+function deferred() {
+    let resolve, reject;
+    const promise = new Promise((res, rej) => {
+        resolve = res;
+        reject = rej;
+    });
+    return { promise, resolve, reject };
+}
+
 /**
  * Runs `fn` in a child scope and returns WeakRefs to everything `fn`
  * returns. After this helper returns the only strong references should
@@ -221,5 +238,111 @@ describe("equal()", () => {
         c.set(s1, 4);
         c2.get();
         expect(runs).toBe(0);
+    });
+});
+
+describe("c.equal() on a task", () => {
+    test("c.equal(true) on a task that settles after an await still notifies", async () => {
+        const s = signal(0);
+        const t = c.task(async (c) => {
+            const v = c.val(s);
+            await c.suspend(tick());
+            c.equal(true);
+            return v;
+        }, 0);
+        await flush();
+        const seen = [];
+        c.effect((c) => {
+            seen.push([c.pending(t), t.get()]);
+        });
+        c.set(s, 1);
+        await flush();
+        expect(seen).toEqual([[false, 0], [true, 0], [false, 1]]);
+    });
+
+    test("c.equal(true) on a task returning a sync value suppresses its readers", () => {
+        const s = signal(0);
+        const t = c.task((c) => {
+            const v = c.val(s);
+            c.equal(true);
+            return v;
+        }, 0);
+        let runs = 0;
+        c.effect((c) => {
+            c.val(t);
+            runs++;
+        });
+        c.set(s, 5);
+        expect(runs).toBe(1);
+        expect(t.get()).toBe(5);
+    });
+
+    test("c.equal(true) with a step callback over a settled task suppresses readers", () => {
+        const s = signal(1);
+        const src = c.task((c) => c.val(s));
+        const t = c.task((c) => {
+            c.equal(true);
+            return c.suspend(src, () => "same");
+        });
+        let runs = 0;
+        c.effect((c) => {
+            runs++;
+            c.val(t);
+        });
+        c.set(s, 2);
+        expect(runs).toBe(1);
+    });
+
+    test("c.equal(false) on a sync task result notifies readers of an identical value", () => {
+        const s = signal(1);
+        const obj = {};
+        const t = c.task((c) => {
+            c.val(s);
+            c.equal(false);
+            return obj;
+        });
+        let runs = 0;
+        c.effect((c) => {
+            runs++;
+            c.val(t);
+        });
+        c.set(s, 2);
+        expect(runs).toBe(2);
+    });
+
+    test("c.equal(true) on a loading task's sync re-run still tells its c.pending() reader it ended", () => {
+        const s = signal(0);
+        const t = c.task((c) => {
+            if (c.val(s) === 0) {
+                return c.suspend(new Promise(() => {}));
+            }
+            c.equal(true);
+            return void 0;
+        });
+        const seen = [];
+        c.effect((c) => {
+            seen.push(c.pending(t));
+        });
+        c.set(s, 1);
+        expect(seen).toEqual([true, false]);
+    });
+
+    test("c.equal(true) in a step callback delivered after the task loaded still notifies its readers", async () => {
+        const d = deferred();
+        const a = c.task((c) => c.suspend(d.promise));
+        const t = c.task((c) =>
+            c.suspend(a, (v) => {
+                c.equal(true);
+                return v;
+            }),
+            "seed"
+        );
+        const seen = [];
+        c.effect((c) => {
+            seen.push([c.pending(t), c.val(t)]);
+        });
+        d.resolve("seed");
+        await flush();
+        expect(seen).toEqual([[true, "seed"], [false, "seed"]]);
     });
 });

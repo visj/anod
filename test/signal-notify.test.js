@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c } from "#anod";
+import { signal, root, batch, c } from "#anod";
 
 describe("signal.notify()", () => {
   test("notifies subscribers without changing the value", () => {
@@ -61,5 +61,56 @@ describe("signal.notify()", () => {
     });
     r.dispose();
     expect(() => cm.notify()).toThrow();
+  });
+
+  test("every reader of the signal runs; a compute over it tells its readers only if its value changes", () => {
+    const s = signal(1);
+    let direct = 0, cruns = 0, behind = 0;
+    const d = c.compute(s, (v) => { cruns++; return v > 0; });
+    c.effect(s, () => { direct++; });
+    c.effect(d, () => { behind++; });
+    s.notify();
+    expect([direct, cruns, behind]).toEqual([2, 2, 1]);
+  });
+
+  test("notify() twice in a batch runs readers once", () => {
+    const s = signal({ n: 1 });
+    let runs = 0;
+    c.effect(s, () => { runs++; });
+    batch(() => {
+      s.get().n = 2;
+      s.notify();
+      s.notify();
+    });
+    expect(runs).toBe(2);
+  });
+
+  test("notify() of a stale compute in a batch: readers see its new value once", () => {
+    const s = signal(1);
+    const seen = [];
+    const d = c.compute((cx) => cx.val(s) * 2);
+    const e = c.compute((cx) => cx.val(d) + 1);
+    c.effect((cx) => { seen.push(cx.val(e)); });
+    batch(() => {
+      c.set(s, 5);
+      d.notify();
+    });
+    expect(seen).toEqual([3, 11]);
+  });
+
+  test("a compute pulled between two notify() calls in a batch catches the second", () => {
+    const s = signal({ n: 0 }), log = signal([]), other = signal(0);
+    const dbl = c.compute((cx) => cx.val(s).n * 2);
+    batch(() => {
+      s.notify();
+      c.set(log, (l) => l.concat([dbl.get()]));
+      c.set(other, () => {
+        s.get().n = 5;
+        return 1;
+      });
+      s.notify();
+    });
+    expect(log.get()).toEqual([0]);
+    expect(dbl.get()).toBe(10);
   });
 });

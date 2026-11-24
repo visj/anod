@@ -1,8 +1,42 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, SRC } from "#test-runner";
 import { signal, root, c, batch } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
+/** Runs n microtasks: enough for a chain of awaits to settle. */
+const flush = async (n = 10) => {
+	for (let i = 0; i < n; i++) {
+		await tick();
+	}
+};
+
+function deferred() {
+	let resolve, reject;
+	const promise = new Promise((res, rej) => {
+		resolve = res;
+		reject = rej;
+	});
+	return { promise, resolve, reject };
+}
+
+/** A fake fetch: each call is a deferred, kept in calls, aborted with its signal. */
+function fakeApi() {
+	const calls = [];
+	const api = function (arg, signal) {
+		const d = deferred();
+		const call = { arg, signal, resolve: d.resolve, reject: d.reject, aborted: false };
+		if (signal) {
+			signal.addEventListener("abort", () => {
+				call.aborted = true;
+			});
+		}
+		calls.push(call);
+		return d.promise;
+	};
+	api.calls = calls;
+	api.last = () => calls[calls.length - 1];
+	return api;
+}
 
 describe("refresh()", () => {
 	describe("compute", () => {
@@ -263,5 +297,171 @@ describe("refresh()", () => {
 			await settle();
 			expect(log).toEqual(["done 1", "done 2"]);
 		});
+	});
+});
+
+describe("refresh() of async nodes", () => {
+	test("refresh() on a loading task with a c.pending() reader does not tell the reader twice", async () => {
+		let n = 0;
+		const ds = [];
+		const t = c.task((c) => {
+			n++;
+			const d = deferred();
+			ds.push(d);
+			return c.suspend(d.promise);
+		});
+		const seen = [];
+		c.effect((c) => {
+			seen.push(c.pending(t));
+		});
+		expect(seen).toEqual([true]);
+		t.refresh();
+		expect(n).toBe(2);
+		expect(seen).toEqual([true]);
+		ds[0].resolve("old");
+		await flush();
+		expect(seen).toEqual([true]);
+		ds[1].resolve("new");
+		await flush();
+		expect(seen).toEqual([true, false]);
+		expect(t.get()).toBe("new");
+	});
+
+	test("refresh() of a loading task keeps its waiting spawn suspended until the new run settles", async () => {
+		const ds = [];
+		const t = c.task((c) => {
+			const d = deferred();
+			ds.push(d);
+			return c.suspend(d.promise);
+		}, 0);
+		const seen = [];
+		c.spawn(async (c) => {
+			seen.push(await c.suspend(t));
+		});
+		t.refresh();
+		ds[0].resolve("old");
+		await flush();
+		expect(seen).toEqual([]);
+		ds[1].resolve("new");
+		await flush();
+		expect(seen).toEqual(["new"]);
+	});
+
+	test("c.refresh() after an await in a task replaces its own run, and the task settles with the new run", async () => {
+		let n = 0;
+		const t = c.task(async (c) => {
+			const k = ++n;
+			await c.suspend(tick());
+			if (k === 1) {
+				c.refresh();
+			}
+			return "run" + k;
+		});
+		const seen = [];
+		c.effect((c) => {
+			seen.push(c.pending(t) ? "loading" : c.val(t));
+		});
+		await flush();
+		expect(n).toBe(2);
+		expect(t.get()).toBe("run2");
+		expect(seen).toEqual(["loading", "run2"]);
+	});
+
+	test("refresh() of a task waiting with callbacks drops the old wait, and only the new run's callback settles it", async () => {
+		const d = deferred();
+		const a = c.task((c) => c.suspend(d.promise));
+		let runs = 0;
+		const t = c.task((c) => {
+			runs++;
+			const n = runs;
+			return c.suspend(a, (v) => v + n);
+		});
+		t.refresh();
+		t.get();
+		if (SRC) {
+			/** Engine fields: renamed in dist. */
+			expect(a._chan._waiters.length).toBe(3);
+		}
+		d.resolve(10);
+		await flush();
+		expect(t.get()).toBe(12);
+		expect(runs).toBe(2);
+	});
+
+	test("a refresh() retry after a failure shows loading, then the value", async () => {
+		/** README c.refresh(): "A retry: runs the task again"; readers see it start loading (Task). */
+		let n = 0;
+		const reqs = [];
+		const log = [];
+		let t;
+		const r = root((r) => {
+			t = r.task(async (c) => {
+				n++;
+				const d = deferred();
+				reqs.push(d);
+				return await c.suspend(d.promise);
+			});
+			r.effect((c) => {
+				if (c.pending(t)) {
+					log.push("loading");
+				} else {
+					const e = c.rejected(t);
+					log.push(e ? "error" : "ok:" + c.val(t));
+				}
+			});
+		});
+		reqs[0].reject(new Error("x"));
+		await flush();
+		t.refresh();
+		reqs[1].resolve(5);
+		await flush();
+		expect(n).toBe(2);
+		expect(log).toEqual(["loading", "error", "loading", "ok:5"]);
+		r.dispose();
+	});
+
+	test("a spawn polling with c.refresh() from its continuation runs again after the step, once per poll", async () => {
+		/** README c.refresh(): "as c.refresh() from inside its run"; "While the engine is busy, the node's own run included, the refresh is queued". */
+		const api = fakeApi();
+		const seen = [];
+		const r = root((r) => {
+			r.spawn(async (c) => {
+				const res = await c.suspend(api(api.calls.length));
+				seen.push(res);
+				if (res !== "done") {
+					c.refresh();
+				}
+			});
+		});
+		api.calls[0].resolve("wait");
+		await flush();
+		api.calls[1].resolve("wait");
+		await flush();
+		api.calls[2].resolve("done");
+		await flush();
+		expect(seen).toEqual(["wait", "wait", "done"]);
+		expect(api.calls.length).toBe(3);
+		r.dispose();
+	});
+
+	test("c.refresh() from a spawn's own continuation waits for the step", async () => {
+		/** README c.suspend(): "the continuation's own writes and disposals: they land when the step ends". */
+		let runs = 0;
+		let changed = null;
+		const r = root((r) => {
+			r.spawn(async (c) => {
+				const run = ++runs;
+				await c.suspend(Promise.resolve());
+				if (run === 1) {
+					const before = c.version();
+					c.refresh();
+					changed = c.version() !== before;
+				}
+			});
+		});
+		await flush();
+		expect(changed).toBe(false);
+		expect(runs).toBe(2);
+		r.dispose();
 	});
 });

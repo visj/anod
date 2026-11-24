@@ -542,3 +542,230 @@ describe("settle order", () => {
 		r.dispose();
 	});
 });
+
+describe("a run that ends before its callbacks run", () => {
+	test("a fn that throws after a callback suspend fails with its own error, and the callback never runs", async () => {
+		const d = deferred();
+		const p = deferred();
+		const src = c.task((c) => c.suspend(d.promise));
+		const log = [];
+		let res;
+		const onTask = c.task((c) => {
+			c.suspend(src, (v) => {
+				log.push("task cb " + v);
+				return "cb:" + v;
+			});
+			throw new Error("boom");
+		});
+		const onPromise = c.task((c) => {
+			c.suspend(p.promise, () => {
+				log.push("promise cb");
+			});
+			throw new Error("boom");
+		});
+		const onSetup = c.task((c) => {
+			c.suspend((resolve) => {
+				res = resolve;
+			});
+			throw new Error("boom");
+		});
+		const sp = c.spawn((c) => {
+			c.recover((e) => {
+				log.push("recover " + e.error.message);
+			});
+			c.suspend(src, (v) => {
+				log.push("spawn cb " + v);
+			});
+			throw new Error("boom");
+		});
+		d.resolve(1);
+		p.resolve(2);
+		res("late");
+		await settle();
+		expect(log).toEqual(["recover boom"]);
+		for (const t of [onTask, onPromise, onSetup]) {
+			expect(t.is(ERROR)).toBe(true);
+			expect(t.get().error.message).toBe("boom");
+		}
+		expect(sp.is(LOADING)).toBe(false);
+	});
+
+	test("a throwing onResolve does not call onReject, and a throwing onReject fails the task with what it threw", async () => {
+		const calls = [];
+		const r = root((r) => {
+			const ok = r.task(() => 1);
+			const bad = r.task(() => {
+				throw new Error("first");
+			});
+			const a = r.task((cx) =>
+				cx.suspend(
+					ok,
+					() => {
+						throw new Error("in resolve");
+					},
+					() => {
+						calls.push("reject");
+						return "fallback";
+					}
+				)
+			);
+			const b = r.task((cx) =>
+				cx.suspend(
+					bad,
+					() => 1,
+					() => {
+						throw new Error("second");
+					}
+				)
+			);
+			expect(calls).toEqual([]);
+			expect(a.get().error.message).toBe("in resolve");
+			expect(b.get().error.message).toBe("second");
+		});
+		r.dispose();
+	});
+
+	test("a promise onReject returns is adopted, and the task settles with what it gives", async () => {
+		let t;
+		const r = root((r) => {
+			const bad = r.task(async (cx) => {
+				await cx.suspend(tick());
+				throw new Error("bad");
+			});
+			t = r.task((cx) =>
+				cx.suspend(
+					bad,
+					(v) => v,
+					(e) => Promise.resolve("recovered:" + e.error.message)
+				)
+			);
+			r.effect((cx) => cx.val(t));
+		});
+		await settle();
+		expect(t.get()).toBe("recovered:bad");
+		expect(t.is(LOADING)).toBe(false);
+		r.dispose();
+	});
+
+	test("a refused task hands onReject its REFUSE Defect; without one, a spawn's recover gets a PANIC and a task fails with the same Defect", async () => {
+		const d = deferred();
+		const t = c.task(async (c) => {
+			await c.suspend(d.promise);
+			return c.refuse("nope");
+		});
+		const seen = [];
+		c.spawn((c) => {
+			c.suspend(t, () => {}, (e) => {
+				seen.push(["onReject", e.type, e.error]);
+			});
+		});
+		c.spawn((c) => {
+			c.recover((e) => {
+				seen.push(["recover", e.type, e.error]);
+			});
+			c.suspend(t, () => seen.push("resolved"));
+		});
+		const w = c.task(async (c) => await c.suspend(t));
+		d.resolve();
+		await settle();
+		expect(seen).toEqual([["onReject", REFUSE, "nope"], ["recover", PANIC, "nope"]]);
+		expect(w.get()).toBe(t.get());
+	});
+});
+
+describe("callback waiters across the task's re-runs", () => {
+	test("a spawn that read a settled task through c.suspend() can suspend with callbacks in its next run", async () => {
+		const s = signal(0);
+		const log = [];
+		const errs = [];
+		let t2;
+		const r = root((r) => {
+			const t = r.task(() => 7);
+			r.spawn((cx) => {
+				cx.recover((e) => {
+					errs.push(e.error);
+				});
+				if (cx.val(s) === 0) {
+					cx.suspend(t);
+					log.push("sync");
+				} else {
+					cx.suspend(t, (v) => {
+						log.push("cb " + v);
+					});
+				}
+			});
+			t2 = r.task((cx) => (cx.val(s) === 0 ? cx.suspend(t) : cx.suspend(t, (v) => v + 1)));
+			r.effect((cx) => cx.val(t2));
+		});
+		c.set(s, 1);
+		await settle();
+		expect(errs).toEqual([]);
+		expect(log).toEqual(["sync", "cb 7"]);
+		expect(t2.is(ERROR)).toBe(false);
+		expect(t2.get()).toBe(8);
+		r.dispose();
+	});
+
+	test("a callback waiter that writes the task's dep moves the other waiters on to the new value", async () => {
+		const s = signal(0);
+		const ds = [deferred(), deferred()];
+		const log = [];
+		let t;
+		const r = root((r) => {
+			t = r.task(async (cx) => {
+				const n = cx.val(s);
+				return await cx.suspend(ds[n].promise);
+			});
+			r.spawn(async (cx) => {
+				log.push("A" + (await cx.suspend(t)));
+			});
+			r.spawn((cx) => {
+				cx.suspend(t, (v) => {
+					log.push("B" + v);
+					if (v === "x") {
+						cx.set(s, 1);
+					}
+				});
+			});
+			r.spawn(async (cx) => {
+				log.push("C" + (await cx.suspend(t)));
+			});
+		});
+		ds[0].resolve("x");
+		await settle();
+		expect(log).toEqual(["Bx"]);
+		expect(t.is(LOADING)).toBe(true);
+		ds[1].resolve("y");
+		await settle();
+		expect(log.slice().sort()).toEqual(["Ay", "Bx", "By", "Cy"]);
+		r.dispose();
+	});
+
+	test("a waiter that also reads the task runs its callback once per settle, however the task ends loading", async () => {
+		const shapes = [
+			(c, v) => v,
+			(c, v, src) => c.suspend(src, (x) => x + v)
+		];
+		for (const shape of shapes) {
+			const s = signal(0);
+			const src = c.task(() => "src");
+			const t = c.task((c) => {
+				const v = c.val(s);
+				if (v === 0) {
+					return c.suspend(new Promise(() => {}));
+				}
+				return shape(c, v, src);
+			}, "seed");
+			const log = [];
+			c.spawn((c) => {
+				const p = c.pending(t);
+				c.suspend(t, (v) => {
+					log.push([p, v]);
+				});
+			});
+			c.set(s, 1);
+			await settle();
+			expect(log.length).toBe(1);
+		}
+	});
+});

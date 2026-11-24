@@ -1,5 +1,18 @@
-import { describe, test, expect } from "#test-runner";
-import { signal, root, c } from "#anod";
+import { describe, test, expect, errorsOf } from "#test-runner";
+import { signal, root, batch, c, DISPOSED, PANIC } from "#anod";
+
+const tick = () => Promise.resolve();
+const settle = () => tick().then(tick).then(tick);
+
+/** Runs fn, and returns what it threw, or null. */
+function thrown(fn) {
+    try {
+        fn();
+    } catch (err) {
+        return err;
+    }
+    return null;
+}
 
 describe("root", () => {
     test("allows subcomputations to escape their parents via nested scope", () => {
@@ -57,5 +70,229 @@ describe("root", () => {
         });
         expect(seen).toBe(1);
         expect(c1.get()).toBe(3);
+    });
+});
+
+describe("a root is its own tree", () => {
+    test("a root created inside an effect is not owned by it: it outlives the effect's re-runs and disposal", () => {
+        const s = signal(0);
+        const inner = signal(0);
+        const log = [];
+        let made = null;
+        const e = c.effect((cx) => {
+            cx.val(s);
+            if (made === null) {
+                made = root((r) => {
+                    r.cleanup(() => log.push("inner-clean"));
+                    r.effect((cx2) => log.push(cx2.val(inner)));
+                });
+            }
+        });
+        c.set(s, 1);
+        c.set(inner, 5);
+        e.dispose();
+        c.set(inner, 6);
+        expect(log).toEqual([0, 5, 6]);
+        expect(made.is(DISPOSED)).toBe(false);
+        made.dispose();
+        expect(log).toEqual([0, 5, 6, "inner-clean"]);
+    });
+
+    test("a root made in a root fn is its own tree: disposing the outer leaves it", () => {
+        const log = [];
+        let inner;
+        const r = root((r) => {
+            inner = root((r2) => r2.cleanup(() => log.push("inner")));
+            r.cleanup(() => log.push("outer"));
+        });
+        r.dispose();
+        expect(log).toEqual(["outer"]);
+        expect(inner.is(DISPOSED)).toBe(false);
+        inner.dispose();
+        expect(log).toEqual(["outer", "inner"]);
+    });
+
+    test("a root and an effect on the global c that a cleanup creates both outlive the teardown", () => {
+        const s = signal(0);
+        const log = [];
+        let inner;
+        let free;
+        const r = root((r) => {
+            r.effect((cx) => cx.cleanup(() => log.push("child")));
+            r.cleanup(() => {
+                inner = root((r2) => {
+                    r2.effect((cx) => log.push("inner" + cx.val(s)));
+                });
+                free = c.effect((cx) => log.push("free" + cx.val(s)));
+            });
+        });
+        r.dispose();
+        expect(log).toEqual(["child", "inner0", "free0"]);
+        c.set(s, 1);
+        expect(log).toEqual(["child", "inner0", "free0", "inner1", "free1"]);
+        inner.dispose();
+        free.dispose();
+        c.set(s, 2);
+        expect(log.length).toBe(5);
+    });
+
+    test("an effect created on the global c inside another effect's run is not owned by it", () => {
+        const s = signal(0);
+        const log = [];
+        let outer;
+        let inner = null;
+        root((r) => {
+            outer = r.effect((cx) => {
+                cx.val(s);
+                if (inner === null) {
+                    inner = c.effect((cx2) => {
+                        log.push("g" + cx2.val(s));
+                    });
+                }
+            });
+        });
+        c.set(s, 1);
+        outer.dispose();
+        c.set(s, 2);
+        expect(log).toEqual(["g0", "g1", "g2"]);
+        expect(inner.is(DISPOSED)).toBe(false);
+        inner.dispose();
+    });
+
+    test("an effect created through the root's kept context inside another effect's run belongs to the root", () => {
+        const s = signal(0);
+        const log = [];
+        let keep;
+        let made = null;
+        const r = root((r) => {
+            keep = r;
+            r.effect((cx) => {
+                if (cx.val(s) === 1 && made === null) {
+                    made = keep.effect((cx2) => {
+                        log.push("made" + cx2.val(s));
+                        cx2.cleanup(() => log.push("made-clean"));
+                    });
+                }
+            });
+        });
+        c.set(s, 1);
+        c.set(s, 2);
+        expect(log).toEqual(["made1", "made-clean", "made2"]);
+        r.dispose();
+        expect(log).toEqual(["made1", "made-clean", "made2", "made-clean"]);
+        expect(made.is(DISPOSED)).toBe(true);
+    });
+});
+
+describe("a root fn that throws", () => {
+    test("the children it made are disposed, its cleanups run once, and root() throws a PANIC", () => {
+        const log = [];
+        let e;
+        const err = thrown(() => root((r) => {
+            e = r.effect((cx) => cx.cleanup(() => log.push("e")));
+            r.cleanup(() => log.push("root"));
+            throw new Error("setup");
+        }));
+        expect(err.type).toBe(PANIC);
+        expect(err.error.message).toBe("setup");
+        expect(err.inner).toBe(null);
+        expect(log).toEqual(["e", "root"]);
+        expect(e.is(DISPOSED)).toBe(true);
+    });
+
+    test("with a child whose cleanup throws: root() throws the fn's error first, the cleanup's after", () => {
+        const log = [];
+        const err = thrown(() => root((r) => {
+            r.effect((cx) => cx.cleanup(() => {
+                log.push("row");
+                throw "cleanup";
+            }));
+            throw "setup";
+        }));
+        expect(log).toEqual(["row"]);
+        expect(errorsOf(err)).toEqual(["setup", "cleanup"]);
+    });
+
+    test("after starting a shield: root() throws at once, and the root goes when the shield ends", async () => {
+        let release;
+        const log = [];
+        const err = thrown(() => root((r) => {
+            r.cleanup(() => log.push("root-clean"));
+            r.spawn(async (cx) => {
+                cx.shield();
+                await cx.suspend(new Promise((res) => (release = res)));
+                log.push("done");
+            });
+            throw "setup-fail";
+        }));
+        expect(err.type).toBe(PANIC);
+        expect(err.error).toBe("setup-fail");
+        expect(log).toEqual([]);
+        release();
+        await settle();
+        expect(log).toEqual(["done", "root-clean"]);
+    });
+
+    test("inside a run or a batch, root() passes the raw error to the code around it, and the root is disposed", () => {
+        const items = signal(0);
+        const log = [];
+        const caught = [];
+        const made = [];
+        const attempt = (name) => {
+            try {
+                root((r) => {
+                    made.push(r);
+                    r.cleanup(() => log.push(name + " cleanup"));
+                    throw "bad " + name;
+                });
+            } catch (e) {
+                caught.push(e);
+            }
+        };
+        root((r) => {
+            r.effect((cx) => {
+                if (cx.val(items) === 1) {
+                    attempt("row");
+                }
+            });
+        });
+        c.set(items, 1);
+        batch(() => {
+            attempt("batch");
+            log.push("batch goes on");
+        });
+        expect(caught).toEqual(["bad row", "bad batch"]);
+        expect(log).toEqual(["row cleanup", "batch goes on", "batch cleanup"]);
+        expect(made.map((r) => r.is(DISPOSED))).toEqual([true, true]);
+    });
+});
+
+describe("a root fn is a run: its disposals land when it returns", () => {
+    test("dispose() of a child in a root fn lands when the fn returns", () => {
+        let child;
+        let seen;
+        root((r) => {
+            child = r.effect(() => {});
+            child.dispose();
+            seen = child.is(DISPOSED);
+        });
+        expect(seen).toBe(false);
+        expect(child.is(DISPOSED)).toBe(true);
+    });
+
+    test("a root fn that disposes its own root can still create: the teardown lands when the fn returns, its cleanup once", () => {
+        const log = [];
+        let r;
+        const err = thrown(() => {
+            r = root((r) => {
+                r.cleanup(() => log.push("rc"));
+                r.dispose();
+                log.push(r.is(DISPOSED));
+                r.effect(() => log.push("child"));
+            });
+        });
+        expect(err).toBe(null);
+        expect(log).toEqual([false, "child", "rc"]);
+        expect(r.is(DISPOSED)).toBe(true);
     });
 });

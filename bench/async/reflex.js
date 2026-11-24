@@ -110,6 +110,18 @@ function setupSpawnAwaits() {
 
 /* === Composition === */
 
+/**
+ * Each level reads its upstream with `commit()`, not `read()`. `read()` is
+ * what the reflex-async README recommends for fresh values, but in 0.2.3 it
+ * makes a linear chain quadratic: while the upstream loads it throws a
+ * blocker, and the job re-runs as each level above settles, so level k runs
+ * 2k times (91 jobs per update, ~346 µs). `commit()` reads the last
+ * published value and re-runs the job when the upstream publishes again. In
+ * a linear chain a level only re-runs after the level above has published,
+ * so it sees the fresh value and never publishes a stale one: the same
+ * result, in 10 jobs per update (~4.5 µs). The first run, before anything is
+ * published, falls back to `read()`. Measured 2026-11-23.
+ */
 function setupChain() {
     const gate = new Gate();
     const s = signal(0);
@@ -119,8 +131,9 @@ function setupChain() {
     });
     for (let k = 1; k < 10; k++) {
         const dep = prev;
-        prev = asyncDerived(async ({ read }) => {
-            const v = read(dep);
+        prev = asyncDerived(async ({ read, commit }) => {
+            const last = commit(dep);
+            const v = last === undefined ? read(dep) : last.value;
             return await io(v + 1);
         });
     }
@@ -158,6 +171,13 @@ function setupWaterfall() {
     };
 }
 
+/**
+ * `read()` here, though `commit()` would be ~5x faster (11 vs 56 µs in a probe):
+ * with `commit()` the sum re-runs as each task publishes and publishes 9
+ * partial sums per update. The gate only waits for the final sum, so that
+ * would pass, but anod's readers never see a partial one; `read()` gives
+ * Reflex the same guarantee. Measured 2026-11-23.
+ */
 function setupFanIn() {
     const gate = new Gate();
     const s = signal(0);
@@ -202,6 +222,13 @@ function setupFanOut() {
     };
 }
 
+/**
+ * `read()` here, though `commit()` would be ~10x faster (3.6 vs 38 µs in a probe):
+ * with `commit()`, D publishes a mixed value (B new, D2 old) once per
+ * update before the right one. The gate only waits for the right value, so
+ * that would pass, but anod never shows a reader a mixed value; `read()`
+ * gives Reflex the same guarantee. Measured 2026-11-23.
+ */
 function setupDiamond() {
     const gate = new Gate();
     const s = signal(0);

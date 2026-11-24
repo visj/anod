@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c } from "#anod";
+import { signal, root, c, PANIC } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -196,5 +196,109 @@ describe("channel cleanup", () => {
 
     /** One result from the current activation. */
     expect(observed).toEqual(["10:20"]);
+  });
+});
+
+describe("waiters of a disposed task", () => {
+  test("a spawn and the task it awaits, torn down by one disposal: the spawn is not told", async () => {
+    let release;
+    const got = [];
+    const r = root((r) => {
+      r.recover((e) => got.push("root", e.type));
+      const t = r.task(async (cx) => await cx.suspend(new Promise((res) => (release = res))));
+      r.spawn(async (cx) => {
+        cx.recover((e) => got.push("own", e.type));
+        await cx.suspend(t);
+        got.push("resumed");
+      });
+    });
+    r.dispose();
+    release(1);
+    await settle();
+    expect(got).toEqual([]);
+  });
+
+  test("rows that each own a task and a spawn awaiting it, re-rendered in flight: both aborted, nothing told", async () => {
+    const items = signal([1, 2]);
+    const log = [];
+    root((r) => {
+      r.recover((e) => log.push("root caught " + e.error));
+      r.effect((cx) => {
+        for (const it of cx.val(items)) {
+          cx.effect((cx2) => {
+            const t = cx2.task(async (cx3) => {
+              cx3.controller().signal.addEventListener("abort", () => log.push("task abort " + it));
+              return await cx3.suspend(new Promise(() => {}));
+            });
+            cx2.spawn(async (cx3) => {
+              cx3.recover((e) => log.push("spawn caught " + e.error));
+              cx3.controller().signal.addEventListener("abort", () => log.push("spawn abort " + it));
+              await cx3.suspend(t);
+            });
+          });
+        }
+      });
+    });
+    c.set(items, [3]);
+    await settle();
+    expect(log).toEqual(["spawn abort 2", "task abort 2", "spawn abort 1", "task abort 1"]);
+  });
+
+  test("a task disposed on its own while a sibling spawn awaits it: the spawn's handler gets the PANIC after the task's cleanup", async () => {
+    const log = [];
+    let t;
+    root((r) => {
+      t = r.task(async (cx) => {
+        cx.cleanup(() => log.push("task cleanup"));
+        return await cx.suspend(new Promise(() => {}));
+      });
+      r.spawn(async (cx) => {
+        cx.recover((e) => log.push("spawn " + e.type + " " + e.error.message));
+        await cx.suspend(t);
+        log.push("never");
+      });
+    });
+    t.dispose();
+    await settle();
+    expect(log).toEqual(["task cleanup", "spawn " + PANIC + " Awaited task was disposed"]);
+  });
+
+  test("a task awaiting a task of another root: disposing the awaiter, then the awaited, throws nowhere", async () => {
+    let release;
+    let B;
+    const rB = root((r) => {
+      B = r.task(async (cx) => await cx.suspend(new Promise((res) => (release = res))));
+    });
+    const rA = root((r) => {
+      r.task(async (cx) => await cx.suspend(B));
+    });
+    rA.dispose();
+    expect(() => rB.dispose()).not.toThrow();
+    release(1);
+    await settle();
+  });
+
+  test("an onResolve callback that disposes its own spawn: the callback finishes, then one teardown", async () => {
+    let release;
+    const log = [];
+    let sp;
+    const t = signal(0);
+    root((r) => {
+      const task = r.task(async (cx) => await cx.suspend(new Promise((res) => (release = res))));
+      sp = r.spawn((cx) => {
+        cx.val(t);
+        cx.cleanup(() => log.push("clean"));
+        cx.suspend(task, (v) => {
+          log.push("got" + v);
+          sp.dispose();
+          log.push("after");
+        });
+      });
+    });
+    release(1);
+    await settle();
+    expect(log).toEqual(["got1", "after", "clean"]);
+    c.set(t, 1);
+    expect(log.length).toBe(3);
   });
 });

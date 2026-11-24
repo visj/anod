@@ -45,8 +45,8 @@ const FLAG_RUNNING = 1 << 6;
  * (Root, Effect) carry PURGE, HELD, SHIELD and RECOVER, any owned node
  * DISPOSING, and FLAG_VISIT goes on any node. A bit that only one kind of node carries is shared
  * with one only another kind carries. */
-/** On a resource: its newest save failed, the value fell back to
- *  _svalue, and _fault holds the error. is(ERROR) and c.rejected()
+/** On a resource: its newest save failed, the value fell back to the
+ *  server's, and _svalue holds a Fault of the error and that value. is(ERROR) and c.rejected()
  *  report it; reads don't throw. On a task that failed and loads again:
  *  the error is the last run's, kept until the settle replaces it. */
 const FLAG_REJECTED = 1 << 7;
@@ -507,6 +507,25 @@ function Defect(error, type) {
 }
 
 /**
+ * What a failed node holds as its value while FLAG_ERROR is set: the
+ * Defect it failed with, and the value it had before, which its next
+ * run starts from as prev. Only a failure allocates one, and every
+ * read that sees FLAG_ERROR takes the Defect out. A resource whose
+ * newest save failed keeps a readable value, so its Fault sits in
+ * _svalue instead, while FLAG_REJECTED is set.
+ * @constructor
+ * @template T
+ * @param {Defect} err
+ * @param {T} val
+ */
+function Fault(err, val) {
+	/** @type {Defect} */
+	this._err = err;
+	/** @type {T} */
+	this._val = val;
+}
+
+/**
  * Minimal factory-only context with no ownership. Nodes created
  * through Clock are unowned — they live until GC or manual dispose.
  * Extensible via Clock.prototype for user-defined context methods.
@@ -580,8 +599,8 @@ function Signal(value) {
  * last value a load, a save or a plain write confirmed, and _stime the
  * activation that confirmed it. The value is the value, optimistic or
  * confirmed; when the newest save fails, it falls back to _svalue, and
- * _fault holds the error until the next write. _loader is the fn that
- * refresh() runs.
+ * until the next write _svalue is a Fault of the error and that value
+ * (FLAG_REJECTED). _loader is the fn that refresh() runs.
  * @template T
  * @constructor
  * @extends {Signal<T>}
@@ -611,8 +630,6 @@ function Resource(value, flag, loader) {
 	this._stime = 0;
 	/** @type {(function(AsyncSender<T>, T): *) | null} */
 	this._loader = loader;
-	/** @type {Defect | null} */
-	this._fault = null;
 }
 Resource.prototype = Object.create(Signal.prototype);
 
@@ -1042,7 +1059,7 @@ function val(sender) {
 				state = sender._flag;
 			}
 			if (state & FLAG_ERROR) {
-				throw sender._value;
+				throw sender._value._err;
 			}
 			return sender._value;
 		}
@@ -1052,7 +1069,7 @@ function val(sender) {
 	if (sender._stamp === version) {
 		/** Already read this run: an errored sender throws on every read. */
 		if (state & FLAG_ERROR) {
-			throw sender._value;
+			throw sender._value._err;
 		}
 		return sender._value;
 	}
@@ -1067,7 +1084,7 @@ function val(sender) {
 		this._read(sender, stamp);
 	}
 	if (sender._flag & FLAG_ERROR) {
-		throw sender._value;
+		throw sender._value._err;
 	}
 	return sender._value;
 }
@@ -1125,7 +1142,7 @@ function _readAsync(sender, safe) {
 		subscribe(this, sender);
 	}
 	if (!safe && sender._flag & FLAG_ERROR) {
-		throw sender._value;
+		throw sender._value._err;
 	}
 	return sender._value;
 }
@@ -2157,6 +2174,17 @@ SignalProto.get = function () {
 	return this._value;
 };
 
+/**
+ * A resource's get(): after a failed load, the Defect, as a compute's
+ * get() gives it. A signal never fails, so its get() has no test.
+ * @template T
+ * @this {Resource<T>}
+ * @returns {T}
+ */
+ResourceProto.get = function () {
+	return this._flag & FLAG_ERROR ? this._value._err : this._value;
+};
+
 
 /**
  * Notifies subscribers without changing the value. Useful after
@@ -2280,7 +2308,8 @@ EffectProto.set = contextSet;
 /**
  * Pulls and returns the compute's current value. Triggers lazy
  * re-evaluation if stale or pending. A disposed compute has no value,
- * so reading it throws ILLEGAL_READ, as c.val() does.
+ * so reading it throws ILLEGAL_READ, as c.val() does. A failed one
+ * gives its Defect.
  * @template T
  * @this {Compute<T>}
  * @returns {T}
@@ -2301,7 +2330,7 @@ ComputeProto.get = function () {
 				if (queued()) {
 					/** The flush may dispose it, which drops its value: the
 					 *  read still gets what its own run computed. */
-					let value = this._value;
+					let value = this._flag & FLAG_ERROR ? this._value._err : this._value;
 					flush();
 					if (this._flag & FLAG_DISPOSED) {
 						return value;
@@ -2314,7 +2343,7 @@ ComputeProto.get = function () {
 			this._refresh();
 		}
 	}
-	return this._value;
+	return this._flag & FLAG_ERROR ? this._value._err : this._value;
 };
 
 ComputeProto.val = val;
@@ -2341,13 +2370,13 @@ ComputeProto._refresh = function () {
  * @this {Compute<T>}
  */
 ComputeProto._update = function () {
-	let time = TIME;
 	let flag = this._flag;
 	/** A task held for its step does not re-run: its flags stay, and
 	 *  the step's end replays the change. */
 	if (flag & FLAG_HOLD) {
 		return;
 	}
+	let time = TIME;
 	this._time = time;
 	/** PENDING is cleared too: a running compute reached through a
 	 *  compute dep must not be walked as a pending dep, so a cycle
@@ -2377,6 +2406,12 @@ ComputeProto._update = function () {
 
 	let value;
 	let args = this._args;
+	/** A failed node holds a Fault: its run starts from the value it
+	 *  had before it failed. */
+	let prev = this._value;
+	if (flag & FLAG_ERROR) {
+		prev = prev._val;
+	}
 
 	/** A new node has no cleanups, so its first run skips them too. A
 	 *  cleanup that throws fails the run before the fn is called, and
@@ -2393,9 +2428,9 @@ ComputeProto._update = function () {
 				if (dep._flag & (FLAG_ERROR | FLAG_DISPOSED | FLAG_RUNNING)) {
 					throw boundError(dep);
 				}
-				value = this._fn(dep._value, this, this._value, args);
+				value = this._fn(dep._value, this, prev, args);
 			} else {
-				value = this._fn(this, this._value, args);
+				value = this._fn(this, prev, args);
 			}
 		} catch (error) {
 			value = defect(error);
@@ -2434,7 +2469,7 @@ ComputeProto._update = function () {
 		 *  those of its first run that completes. */
 		let threw = false;
 		try {
-			value = this._fn(this, this._value, args);
+			value = this._fn(this, prev, args);
 		} catch (error) {
 			value = defect(error);
 			threw = true;
@@ -2557,7 +2592,7 @@ ComputeProto._update = function () {
 		 *  the readers see the change through _ctime. So is one that a
 		 *  waiter bound in a step saw loading. */
 		if (flag & FLAG_LOADING || this._flag & FLAG_WAITER) {
-			this._value = value;
+			this._value = this._flag & FLAG_ERROR ? new Fault(value, prev) : value;
 			this._ctime = time;
 			if (this._flag & FLAG_WAITER) {
 				settleNotify(this, true, true);
@@ -2570,7 +2605,7 @@ ComputeProto._update = function () {
 	 *  a change, whatever c.equal() says, as entering it is. */
 	state = this._flag;
 	if (state & FLAG_ERROR) {
-		this._value = value;
+		this._value = new Fault(value, prev);
 		this._ctime = time;
 	} else if (value !== this._value) {
 		this._value = value;
@@ -2597,8 +2632,12 @@ ComputeProto._update = function () {
  */
 ComputeProto._settle = function (value) {
 	let flag = this._flag;
-	/** The error kept from the last run while loading (startedLoading). */
+	/** The value a failure here keeps for the next run. While loading,
+	 *  the error of the last run is kept (startedLoading), in a Fault
+	 *  that holds the value before it. */
+	let last = this._value;
 	if (flag & FLAG_REJECTED) {
+		last = last._val;
 		flag &= ~(FLAG_ERROR | FLAG_REJECTED);
 	}
 	if (flag & FLAG_REFUSE) {
@@ -2628,7 +2667,7 @@ ComputeProto._settle = function (value) {
 			: value !== this._value
 				? !(flag & FLAG_EQUAL)
 				: !!(flag & FLAG_MUTABLE);
-	this._value = value;
+	this._value = flag & FLAG_ERROR ? new Fault(value, last) : value;
 
 	/** Outside a drain, the flush() below starts the pass at TIME + 1.
 	 *  Inside one (a queued settle), that flush() returns at once, and
@@ -3339,7 +3378,7 @@ function defer(sender) {
 		}
 	}
 	if (sender._flag & FLAG_ERROR) {
-		throw value;
+		throw value._err;
 	}
 	return value;
 }
@@ -3411,11 +3450,12 @@ function rejected(sender) {
 	}
 	let state = sender._flag;
 	if (state & FLAG_ERROR) {
-		return sender._value;
+		return sender._value._err;
 	}
-	/** A resource whose newest save failed keeps a usable value. */
+	/** A resource whose newest save failed keeps a usable value, and
+	 *  its Fault in _svalue. */
 	if (state & FLAG_REJECTED) {
-		return /** @type {Resource} */(sender)._fault;
+		return /** @type {Resource} */(sender)._svalue._err;
 	}
 	return null;
 }
@@ -3428,12 +3468,14 @@ ComputeProto.rejected = EffectProto.rejected = rejected;
  * each re-run (it is the time of the flush that started the run), or
  * with each write to a resource. Useful for attaching to requests for
  * server-side ordering, or for manual staleness detection across
- * async boundaries. A save's context gives the save's own.
+ * async boundaries. A save's context gives the save's own. A disposed
+ * node's is -1, which matches no activation: a body that checks its
+ * version after an await bails out, as it does after a re-run.
  * @this {Receiver | Resource | Save}
  * @returns {number}
  */
 ResourceProto.version = ComputeProto.version = EffectProto.version = SaveProto.version = function () {
-	return this._time;
+	return this._flag & FLAG_DISPOSED ? -1 : this._time;
 };
 
 /* Resources: loads, saves and plain writes. */
@@ -3546,9 +3588,6 @@ function writeResource(node, value) {
 function store(node, flag, value) {
 	node._flag = flag;
 	node._value = value;
-	if (!(flag & FLAG_REJECTED)) {
-		node._fault = null;
-	}
 	if (flag & FLAG_WAITER) {
 		settleNotify(node, false);
 	} else {
@@ -3571,7 +3610,10 @@ function beginWrite(node, prev) {
 	let flag = node._flag;
 	let chan = node._chan;
 	node._flag = flag & ~(FLAG_ERROR | FLAG_SUSPEND | FLAG_LOADING | FLAG_REJECTED);
-	node._fault = null;
+	/** A failed save's error goes: the server's value is plain again. */
+	if (flag & FLAG_REJECTED) {
+		node._svalue = node._svalue._val;
+	}
 	node._value = prev;
 	/** The load in flight is aborted, if it asked for a controller. A
 	 *  save has none, so a request it made is never aborted. */
@@ -3783,8 +3825,9 @@ function settleSave(node, save) {
 		 *  and the error is kept for c.rejected() and is(ERROR) until the
 		 *  next write. */
 		if (node._time === time) {
-			node._fault = defect(value);
-			store(node, (node._flag & ~FLAG_LOADING) | FLAG_REJECTED, node._svalue);
+			let server = node._svalue;
+			node._svalue = new Fault(defect(value), server);
+			store(node, (node._flag & ~FLAG_LOADING) | FLAG_REJECTED, server);
 		}
 	} else if (node._time === time) {
 		/** The newest save that went async: the resource is loading for
@@ -3944,10 +3987,13 @@ ResourceProto._settle = function (value) {
 		value = this._value;
 	}
 	let flag = this._flag;
-	/** A load, a stream or the newest save that succeeds confirms it. */
+	/** A load, a stream or the newest save that succeeds confirms it.
+	 *  A failed load holds a Fault, whose value is the server's. */
 	if (!(flag & FLAG_ERROR)) {
 		this._svalue = value;
 		this._stime = this._time;
+	} else {
+		value = new Fault(value, this._svalue);
 	}
 	store(this, flag & ~(FLAG_LOADING | FLAG_REJECTED), value);
 };
@@ -4096,13 +4142,14 @@ function suspendTask(node, taskNode, resolve, reject) {
 			track(node, taskNode);
 		}
 		let failed = (taskNode._flag & FLAG_ERROR) !== 0;
+		let value = failed ? taskNode._value._err : taskNode._value;
 		if (resolve === void 0) {
-			return settled(node, taskNode._value, failed);
+			return settled(node, value, failed);
 		}
 		if (failed) {
-			throw taskNode._value;
+			throw value;
 		}
-		return taskNode._value;
+		return value;
 	}
 
 	/** Task is loading — create channel binding and return a Promise.
@@ -4156,7 +4203,9 @@ function settled(node, value, failed) {
  * what it waits on settled and before the await resumes, one microtask
  * later. The guard runs at that point, and resolves to REGRET instead,
  * so the await never resumes. One it lets through holds a task or an
- * effect for the step (holdStep).
+ * effect for the step (holdStep). A rejection reaches the await as a
+ * Defect, as it does through an array or onReject; a task's Defect
+ * passes through as the same object.
  * @template T
  * @param {AsyncReceiver} node
  * @param {Promise<T>} promise
@@ -4175,7 +4224,7 @@ function guardAwait(node, promise) {
 		/** @param {*} error */
 		function (error) {
 			if (holdStep(node, time)) {
-				throw error;
+				throw defect(error);
 			}
 			return REGRET;
 		}
@@ -4304,15 +4353,7 @@ function awaitAll(node, values, resolve, reject) {
 		waitPromise(node, all, resolve, reject);
 		return REGRET;
 	}
-	return guardAwait(node, all.then(void 0, throwDefect));
-}
-
-/**
- * @param {*} error
- * @returns {void}
- */
-function throwDefect(error) {
-	throw defect(error);
+	return guardAwait(node, all);
 }
 
 /**
@@ -4360,7 +4401,7 @@ function scanArray(node, tasks, results) {
 			return i;
 		}
 		if (task._flag & FLAG_ERROR) {
-			throw task._value;
+			throw task._value._err;
 		}
 		results[i] = task._value;
 	}
@@ -5052,8 +5093,8 @@ function settleNotify(node, quiet, rerun) {
 	let chan = node._chan;
 	let waiters = /** @type {Array<AsyncReceiver | Function>} */(chan._waiters);
 	let waiterCount = waiters.length;
-	let value = node._value;
 	let isError = (node._flag & FLAG_ERROR) !== 0;
+	let value = isError ? node._value._err : node._value;
 	chan._waiters = null;
 	node._flag &= ~FLAG_WAITER;
 
@@ -6568,7 +6609,7 @@ function boundError(dep) {
 		clearSubs(dep);
 		return defect(new Error(ILLEGAL_READ));
 	}
-	return dep._value;
+	return dep._value._err;
 }
 
 /**
@@ -7095,7 +7136,7 @@ function startCompute(node) {
  * the flush throws the run's error first. The flush sits outside the
  * run's try: an error from an effect it triggers belongs to that
  * effect's owners, and passes straight to the caller.
- * @param {Effect} node
+ * @param {Action | Effect} node
  * @returns {void}
  */
 function startEffect(node) {

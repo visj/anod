@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c } from "#anod";
+import { signal, root, batch, c, DEFER, DISPOSED } from "#anod";
 
 describe("effect", () => {
     describe("modifies signals", () => {
@@ -149,6 +149,268 @@ describe("effect", () => {
 
             c.set(s1, s1.get() + 1);
             expect(calls).toBe(2); // "Subsequent sets do nothing because node is dead"
+        });
+    });
+
+    test("bound and unbound fns get args, bound ones the dep's value first", () => {
+        const s1 = signal(1);
+        const got = [];
+        c.effect((c, args) => { got.push(["u", args]); }, 0, "A1");
+        c.effect(s1, (v, c, args) => { got.push(["b", v, args]); }, 0, "A2");
+        expect(got).toEqual([["u", "A1"], ["b", 1, "A2"]]);
+    });
+
+    test("an effect created by the global c inside a run is not owned by the run", () => {
+        const s1 = signal(0);
+        const s2 = signal(0);
+        const log = [];
+        let made = false;
+        c.effect(cx => {
+            cx.val(s1);
+            if (!made) {
+                made = true;
+                c.effect(c => { log.push(c.val(s2)); });
+            }
+        });
+        c.set(s1, 1);
+        c.set(s2, 1);
+        expect(log).toEqual([0, 1]);
+    });
+
+    test("an effect that stops reading everything, then starts again, tracks again", () => {
+        const on = signal(true);
+        const s1 = signal(0);
+        let runs = 0;
+        const gate = c.compute(c => c.val(on));
+        c.effect(c => {
+            runs++;
+            if (c.val(gate)) {
+                c.val(s1);
+            }
+        });
+        c.set(on, false);
+        c.set(s1, 1);
+        expect(runs).toBe(2);
+        c.set(on, true);
+        c.set(s1, 2);
+        expect(runs).toBe(4);
+    });
+
+    describe("nested effects", () => {
+        test("owner effects run before leaf effects, and leaves in the order they were notified", () => {
+            const s1 = signal(0);
+            const log = [];
+            root(r => {
+                r.effect(c => { c.val(s1); log.push("A"); });
+                r.effect(c => { c.val(s1); log.push("B"); c.effect(() => { }); });
+                r.on(s1, () => { log.push("C"); });
+            });
+            log.length = 0;
+            c.set(s1, 1);
+            expect(log).toEqual(["B", "A", "C"]);
+        });
+
+        test("a parent's re-run disposes its old child before the child can run with the new value", () => {
+            const s1 = signal(0);
+            const log = [];
+            root(r => {
+                r.effect(c => {
+                    const v = c.val(s1);
+                    log.push("parent " + v);
+                    c.effect(c => { log.push("child " + v + " sees " + c.val(s1)); });
+                });
+            });
+            c.set(s1, 1);
+            expect(log).toEqual(["parent 0", "child 0 sees 0", "parent 1", "child 1 sees 1"]);
+        });
+
+        test("a grandchild queued at a deeper level is disposed by its grandparent's re-run", () => {
+            const s1 = signal(0);
+            const log = [];
+            root(r => {
+                r.effect(c => {
+                    const v = c.val(s1);
+                    c.effect(c => {
+                        c.effect(c => { log.push("gc " + v + " " + c.val(s1)); });
+                        c.effect(() => { });
+                    });
+                });
+            });
+            c.set(s1, 1);
+            c.set(s1, 2);
+            expect(log).toEqual(["gc 0 0", "gc 1 1", "gc 2 2"]);
+        });
+
+        test("a parent and the child it creates both read one signal: each runs once per write", () => {
+            const s1 = signal(1);
+            let parent = 0;
+            let child = 0;
+            root(r => {
+                r.effect(c => {
+                    parent++;
+                    c.val(s1);
+                    c.effect(c => { child++; c.val(s1); });
+                    c.val(s1);
+                });
+            });
+            c.set(s1, 2);
+            c.set(s1, 3);
+            expect(parent).toBe(3);
+            expect(child).toBe(3);
+        });
+
+        test("effects nested six deep each run once, outermost first, on a shared write", () => {
+            const s1 = signal(0);
+            const order = [];
+            root(r => {
+                const make = (c, depth) => {
+                    c.effect(c => {
+                        c.val(s1);
+                        order.push(depth);
+                        if (depth < 6) {
+                            make(c, depth + 1);
+                        }
+                    });
+                };
+                make(r, 1);
+            });
+            order.length = 0;
+            c.set(s1, 1);
+            expect(order).toEqual([1, 2, 3, 4, 5, 6]);
+        });
+
+        test("a deep child re-runs alone when only its dep changes", () => {
+            const a = signal(0);
+            const b = signal(0);
+            const order = [];
+            root(r => {
+                r.effect(c => {
+                    c.val(a);
+                    order.push("p");
+                    c.effect(c => {
+                        order.push("m");
+                        c.effect(c => {
+                            c.effect(c => {
+                                c.effect(c => { c.val(b); order.push("leaf"); });
+                            });
+                        });
+                    });
+                });
+            });
+            order.length = 0;
+            c.set(b, 1);
+            expect(order).toEqual(["leaf"]);
+            c.set(a, 1);
+            expect(order).toEqual(["leaf", "p", "m", "leaf"]);
+        });
+    });
+
+    describe("errors", () => {
+        test("a run that throws with no recover disposes the effect; the rest of the queue runs, and the error escapes the write", () => {
+            const s1 = signal(0);
+            const log = [];
+            let bad;
+            root(r => {
+                bad = r.effect(c => {
+                    if (c.val(s1) === 1) {
+                        throw new Error("bad");
+                    }
+                });
+                r.effect(c => { log.push(c.val(s1)); });
+            });
+            let thrown;
+            try {
+                c.set(s1, 1);
+            } catch (err) {
+                thrown = err;
+            }
+            expect(thrown.error.message).toBe("bad");
+            expect(log).toEqual([0, 1]);
+            expect(bad.is(DISPOSED)).toBe(true);
+            c.set(s1, 2);
+            expect(log).toEqual([0, 1, 2]);
+        });
+
+        test("a bound effect over a compute in the error state fails without calling its fn", () => {
+            const s1 = signal(1);
+            const log = [];
+            const c1 = c.compute(c => {
+                if (c.val(s1) < 0) {
+                    throw "neg";
+                }
+                return c.val(s1);
+            });
+            root(r => {
+                r.recover(err => { log.push("recover " + err.error); });
+                r.effect(c1, v => { log.push(v); });
+            });
+            c.set(s1, -1);
+            c.set(s1, 3);
+            expect(log).toEqual([1, "recover neg"]);
+        });
+    });
+
+    describe("bound DEFER", () => {
+        test("is not run by an equal write, and runs on the first real change", () => {
+            const s1 = signal(1);
+            const seen = [];
+            c.effect(s1, v => { seen.push(v); }, DEFER);
+            c.set(s1, 1);
+            expect(seen).toEqual([]);
+            c.set(s1, 2);
+            expect(seen).toEqual([2]);
+        });
+
+        test("refresh() runs it with its dep's value", () => {
+            const s1 = signal(3);
+            const seen = [];
+            const e1 = c.effect(s1, v => { seen.push(v); }, DEFER);
+            e1.refresh();
+            c.set(s1, 4);
+            expect(seen).toEqual([3, 4]);
+        });
+
+        test("over a stale compute, a recompute to the same value does not run it", () => {
+            const s1 = signal(1);
+            const parity = c.compute(c => c.val(s1) % 2);
+            parity.get();
+            c.set(s1, 3);
+            let runs = 0;
+            root(r => { r.effect(parity, () => { runs++; }, DEFER); });
+            expect(runs).toBe(0);
+            c.set(s1, 5);
+            expect(runs).toBe(0);
+            c.set(s1, 6);
+            expect(runs).toBe(1);
+        });
+
+        test("created in a batch over a compute the batch makes stale, a recompute to the same value does not run it", () => {
+            const s1 = signal(1);
+            const parity = c.compute(c => c.val(s1) % 2);
+            parity.get();
+            let runs = 0;
+            batch(() => {
+                c.set(s1, 3);
+                root(r => { r.effect(parity, () => { runs++; }, DEFER); });
+            });
+            expect(runs).toBe(0);
+            c.set(s1, 5);
+            expect(runs).toBe(0);
+            c.set(s1, 6);
+            expect(runs).toBe(1);
+        });
+
+        test("the change its creation's pull made to its dep is not one it missed", () => {
+            const s1 = signal(1);
+            const tens = c.compute(c => Math.floor(c.val(s1) / 10));
+            tens.get();
+            c.set(s1, 15);
+            let runs = 0;
+            root(r => { r.effect(tens, () => { runs++; }, DEFER); });
+            c.set(s1, 16);
+            expect(runs).toBe(0);
+            c.set(s1, 25);
+            expect(runs).toBe(1);
         });
     });
 });

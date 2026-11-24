@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c } from "#anod";
+import { signal, root, batch, c } from "#anod";
 
 describe("signal(value, false)", () => {
   test("always notifies on set even when value is the same", () => {
@@ -131,5 +131,29 @@ describe("signal(value, false)", () => {
   test("get() returns the value", () => {
     const r = signal({ x: 1 }, false);
     expect(r.get().x).toBe(1);
+  });
+
+  test("writes in a batch both apply, and readers run once", () => {
+    const obj = { n: 0 };
+    const m = signal(obj, false);
+    let runs = 0;
+    let seen;
+    c.effect(m, (val) => {
+      runs++;
+      seen = val.n;
+    });
+    batch(() => {
+      c.set(m, (o) => { o.n++; });
+      c.set(m, (o) => { o.n++; });
+    });
+    expect(runs).toBe(2);
+    expect(seen).toBe(2);
+    expect(m.get()).toBe(obj);
+
+    batch(() => {
+      c.set(m, m.get());
+      c.set(m, m.get());
+    });
+    expect(runs).toBe(3);
   });
 });

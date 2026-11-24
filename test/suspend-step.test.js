@@ -576,6 +576,62 @@ describe("callbacks and a promise in one run fail it", () => {
 		]);
 		r.dispose();
 	});
+
+	test("an async fn whose only work is a callback suspend fails too, as does a sync fn that returns a promise after one", async () => {
+		const MIX = "Cannot suspend() with callbacks in an async fn";
+		const d = deferred();
+		const a = c.task((c) => c.suspend(d.promise));
+		const ready = c.task(() => "a");
+		const asyncFn = c.task(async (c) => c.suspend(a, (v) => "cb:" + v));
+		const syncFn = c.task((c) => {
+			c.suspend(ready, (v) => "cb:" + v);
+			return Promise.resolve("p");
+		});
+		expect(asyncFn.is(ERROR)).toBe(true);
+		expect(syncFn.is(ERROR)).toBe(true);
+		d.resolve("x");
+		await settle();
+		expect(asyncFn.get().error.message).toBe(MIX);
+		expect(asyncFn.get().type).toBe(PANIC);
+	});
+
+	test("a setup suspend after a plain await throws: the run fails once, and its setup's resolve never settles it", async () => {
+		const seen = [];
+		const errs = [];
+		const log = [];
+		let t;
+		const r = root((r) => {
+			t = r.task(async (cx) => {
+				await tick();
+				cx.suspend((res) => res(5));
+				return 1;
+			});
+			r.effect((cx) => {
+				seen.push(cx.rejected(t) ? "err" : cx.val(t));
+			});
+			r.spawn(async (cx) => {
+				cx.recover((e) => {
+					errs.push(e.error.message);
+				});
+				cx.finalize(() => log.push("finalize"));
+				await tick();
+				try {
+					cx.suspend((res) => res());
+				} catch (err) {
+					log.push("threw");
+					throw err;
+				}
+				log.push("after");
+			});
+		});
+		await settle();
+		expect(seen).toEqual([void 0, "err"]);
+		expect(t.is(ERROR)).toBe(true);
+		expect(log[0]).toBe("threw");
+		expect(log).not.toContain("after");
+		expect(errs.length).toBe(1);
+		r.dispose();
+	});
 });
 
 describe("promises and plain values in suspend", () => {
@@ -890,5 +946,360 @@ describe("a step that awaits a task as a promise before its callback suspend", (
 		db.resolve("b");
 		await settle();
 		expect(t.get()).toBe("got b");
+	});
+});
+
+describe("a callback continues the run: what it writes, refreshes or disposes waits until it returns", () => {
+	test("a write in a task's step callback lands once the callback returns, and the task re-runs after", async () => {
+		const s = signal(0);
+		const d = deferred();
+		const log = [];
+		const t = c.task((c) => {
+			const v = c.val(s);
+			log.push("run " + v);
+			if (v > 0) {
+				return v;
+			}
+			return c.suspend(d.promise, () => {
+				c.set(s, 1);
+				log.push("after set");
+				return "old";
+			});
+		}, "seed");
+		c.effect((c) => {
+			if (!c.pending(t)) {
+				log.push("read " + c.val(t));
+			}
+		});
+		d.resolve(1);
+		await settle();
+		expect(log).toEqual(["run 0", "after set", "run 1", "read 1"]);
+	});
+
+	test("a spawn's step chain goes on after a write in its callback, and the write lands after the chain", async () => {
+		const s = signal(0);
+		const d = deferred();
+		const log = [];
+		c.spawn((c) => {
+			const v = c.val(s);
+			log.push(["run", v]);
+			if (v > 0) {
+				return;
+			}
+			c.suspend(d.promise, () => {
+				c.set(s, 1);
+				return c.suspend(1, () => {
+					log.push(["step2 of run", v]);
+				});
+			});
+		});
+		d.resolve(1);
+		await settle();
+		expect(log).toEqual([["run", 0], ["step2 of run", 0], ["run", 1]]);
+	});
+
+	test("two writes in a step callback run their common reader once, whatever delivered the callback", async () => {
+		const deliveries = {
+			promise: (r, d) => d.resolve(5),
+			"plain resource write": (r) => r.set(5),
+			"refresh with a sync loader": (r) => r.refresh(),
+			"save with a sync result": (r) => r.set(() => 5)
+		};
+		for (const name in deliveries) {
+			let first = true;
+			const d = deferred();
+			const res = resource(0, (c) => {
+				if (first) {
+					first = false;
+					return c.suspend(d.promise);
+				}
+				return 5;
+			});
+			const a = signal(0);
+			const b = signal(0);
+			const seen = [];
+			const r = root((r) => {
+				r.effect((c) => {
+					seen.push([c.val(a), c.val(b)]);
+				});
+				r.spawn((c) => {
+					c.suspend(res, (v) => {
+						c.set(a, v);
+						c.set(b, v);
+					});
+				});
+			});
+			deliveries[name](res, d);
+			await settle();
+			expect([name, seen]).toEqual([name, [[0, 0], [5, 5]]]);
+			r.dispose();
+		}
+	});
+
+	test("a step callback that writes its own task's dep re-runs the task, and the old run's result is dropped", async () => {
+		const s = signal(0);
+		const d = deferred();
+		const runs = [];
+		const t = c.task((c) => {
+			const v = c.val(s);
+			runs.push(v);
+			if (v > 0) {
+				return c.suspend(new Promise(() => {}));
+			}
+			return c.suspend(d.promise, () => {
+				c.set(s, 1);
+				return "old";
+			});
+		}, "seed");
+		c.effect((c) => {
+			c.pending(t);
+			c.val(t);
+		});
+		d.resolve(1);
+		await settle();
+		expect(runs).toEqual([0, 1]);
+		expect(t.is(LOADING)).toBe(true);
+		expect(t.get()).toBe("seed");
+	});
+
+	test("disposing a task in a step callback rejects its other waiters after the step", async () => {
+		let t;
+		const owner = root((c) => {
+			t = c.task((c) => c.suspend(new Promise(() => {})));
+		});
+		const order = [];
+		const w = c.task((c) =>
+			c.suspend(t, (v) => v, (e) => {
+				order.push("w-reject");
+				return "x";
+			})
+		);
+		const d = deferred();
+		c.spawn((c) => {
+			c.suspend(d.promise, () => {
+				owner.dispose();
+				order.push("step-end");
+			});
+		});
+		d.resolve();
+		await settle();
+		expect(order).toEqual(["step-end", "w-reject"]);
+		expect(w.get()).toBe("x");
+	});
+
+	test("a step that waits on a task and then disposes it gets the PANIC in its onReject", async () => {
+		const d = deferred();
+		const seen = [];
+		c.spawn((c) => {
+			const a = c.task(() => "a");
+			c.suspend(a, () => {
+				const b = c.task((c) => c.suspend(d.promise));
+				const step = c.suspend(b, () => seen.push("resolved"), (e) => seen.push(e.type + ":" + e.error.message));
+				b.dispose();
+				return step;
+			});
+		});
+		await settle();
+		expect(seen).toEqual([PANIC + ":Awaited task was disposed"]);
+	});
+
+	test("a shielded spawn force-disposed in a step callback runs its next settled step before it goes", async () => {
+		const d = deferred();
+		const log = [];
+		const r = root((c) => {
+			c.spawn((c) => {
+				c.shield();
+				c.suspend(d.promise, () => {
+					log.push("step1");
+					r.dispose(true);
+					return c.suspend(1, () => {
+						log.push("step2");
+					});
+				});
+			});
+		});
+		d.resolve(1);
+		await settle();
+		expect(log).toEqual(["step1", "step2"]);
+	});
+});
+
+describe("steps and shields", () => {
+	test("a shielded spawn's chain of steps finishes before a change re-runs it", async () => {
+		const s = signal(0);
+		const d1 = deferred();
+		const d2 = deferred();
+		const log = [];
+		let n = 0;
+		c.spawn((c) => {
+			const k = ++n;
+			const v = c.val(s);
+			log.push("run" + k + ":" + v);
+			if (k > 1) {
+				return;
+			}
+			c.shield();
+			c.suspend(d1.promise, () => {
+				log.push("step1");
+				c.suspend(d2.promise, () => {
+					log.push("step2");
+				});
+			});
+		});
+		c.set(s, 1);
+		d1.resolve();
+		await settle();
+		expect(log).toEqual(["run1:0", "step1"]);
+		d2.resolve();
+		await settle();
+		expect(log).toEqual(["run1:0", "step1", "step2", "run2:1"]);
+	});
+
+	test("a shield taken in a step callback holds the owner's disposal until the chain delivers", async () => {
+		const d = deferred();
+		const d2 = deferred();
+		const t = c.task((c) => c.suspend(d.promise));
+		const log = [];
+		const r = root((c) => {
+			c.cleanup(() => log.push("root cleanup"));
+			c.spawn((c) => {
+				c.suspend(t, (v) => {
+					c.shield();
+					return c.suspend(d2.promise, (w) => {
+						log.push("done " + v + w);
+					});
+				});
+			});
+		});
+		d.resolve("a");
+		await settle();
+		r.dispose();
+		expect(log).toEqual([]);
+		d2.resolve("b");
+		await settle();
+		expect(log).toEqual(["done ab", "root cleanup"]);
+	});
+});
+
+describe("more step forms", () => {
+	test("a setup suspend in a step callback is the run's next step, and one resolved at once settles the run with its value", async () => {
+		const later = c.task((c) =>
+			c.suspend(Promise.resolve(2), (v) => {
+				c.suspend((resolve) => {
+					setTimeout(() => resolve(v * 10), 1);
+				});
+			})
+		);
+		const now = c.task((c) =>
+			c.suspend(Promise.resolve(2), (v) => {
+				c.suspend((resolve) => resolve(v + 1));
+				return "ignored";
+			})
+		);
+		await new Promise((r) => setTimeout(r, 10));
+		expect(later.is(LOADING)).toBe(false);
+		expect(later.get()).toBe(20);
+		expect(now.get()).toBe(3);
+	});
+
+	test("a step callback that returns nothing settles the task to undefined, not its seed", () => {
+		const s1 = c.task(() => 1);
+		const t = c.task((c) => c.suspend(s1, () => {}), "seed");
+		expect(t.get()).toBe(void 0);
+	});
+});
+
+describe("a loading task's re-run whose first step has settled", () => {
+	test("a c.pending() reader runs once more only when the run ends loading, wherever the chain stops", async () => {
+		const s = signal(1);
+		const a = c.task(() => "a");
+		const d = deferred();
+		const ds = [];
+		const b = c.task((c) => c.suspend(d.promise));
+		const waits = c.task((c) => {
+			c.val(s);
+			return c.suspend(a, (av) => c.suspend(b, (bv) => av + bv));
+		});
+		const adopts = c.task((c) => {
+			c.val(s);
+			return c.suspend(a, (av) => {
+				const p = deferred();
+				ds.push(p);
+				return p.promise.then((v) => av + v);
+			});
+		});
+		const ends = c.task((c) =>
+			c.val(s) === 1 ? c.suspend(new Promise(() => {})) : c.suspend(a, (av) => c.suspend(a, (av2) => av + av2))
+		);
+		const seen = { waits: [], adopts: [], ends: [] };
+		c.effect((c) => {
+			seen.waits.push(c.pending(waits));
+		});
+		c.effect((c) => {
+			seen.adopts.push(c.pending(adopts));
+		});
+		c.effect((c) => {
+			seen.ends.push(c.pending(ends));
+		});
+		c.set(s, 2);
+		expect(seen).toEqual({ waits: [true], adopts: [true], ends: [true, false] });
+		expect(ends.get()).toBe("aa");
+		d.resolve("b");
+		ds[1].resolve("!");
+		await settle();
+		expect(seen).toEqual({ waits: [true, false], adopts: [true, false], ends: [true, false] });
+		expect(waits.get()).toBe("ab");
+		expect(adopts.get()).toBe("a!");
+	});
+
+	test("a reader sees the reload of a settled task whose re-run waits in its second step", async () => {
+		const s = signal(1);
+		const ds = [];
+		const t = c.task((c) =>
+			c.suspend(c.val(s), (v) => {
+				const d = deferred();
+				ds.push(d);
+				return c.suspend(d.promise, () => v * 10);
+			})
+		);
+		const seen = [];
+		c.effect((c) => {
+			seen.push([c.pending(t), c.val(t)]);
+		});
+		ds[0].resolve();
+		await settle();
+		c.set(s, 2);
+		expect(t.is(LOADING)).toBe(true);
+		ds[1].resolve();
+		await settle();
+		expect(seen).toEqual([
+			[true, void 0],
+			[false, 10],
+			[true, 10],
+			[false, 20]
+		]);
+	});
+
+	test("a failed task reloading through a settled first step keeps its Defect for its readers", () => {
+		const m = signal(0);
+		const t = c.task((c) => {
+			const x = c.val(m);
+			if (x === 0) {
+				throw new Error("first");
+			}
+			return c.suspend(x, (v) => c.suspend(new Promise(() => {}), () => v));
+		});
+		c.set(m, 1);
+		t.get();
+		expect(t.is(LOADING)).toBe(true);
+		const probe = c.compute((c) => {
+			try {
+				const v = c.val(t);
+				return v !== null && typeof v === "object" && "error" in v ? "defect as value" : v;
+			} catch (e) {
+				return "throws " + e.error.message;
+			}
+		});
+		expect(probe.get()).toBe("throws first");
 	});
 });

@@ -1,5 +1,6 @@
-import { describe, test, expect } from "#test-runner";
-import { signal, root, c, DISPOSED, LOADING } from "#anod";
+import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
+import { signal, root, batch, c, DISPOSED, LOADING, PANIC } from "#anod";
+import { spawnSync } from "node:child_process";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -11,6 +12,40 @@ function deferred() {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+const never = () => new Promise(() => {});
+
+/** Runs fn, and returns what it threw, or null. */
+function thrown(fn) {
+  try {
+    fn();
+  } catch (err) {
+    return err;
+  }
+  return null;
+}
+
+/** A root held by a shielded spawn that never ends on its own. */
+function lockedRoot(onCleanup) {
+  return root((r) => {
+    r.cleanup(onCleanup);
+    r.spawn(async (cx) => {
+      cx.shield();
+      await cx.suspend(never());
+    });
+  });
+}
+
+/** A write no earlier error could belong to: returns what it threw. */
+function unrelatedWrite() {
+  const x = signal(0);
+  const e = c.effect((cx) => {
+    cx.val(x);
+  });
+  const err = thrown(() => c.set(x, 1));
+  e.dispose();
+  return err;
 }
 
 /**
@@ -731,5 +766,492 @@ describe("shield", () => {
       expect(observed).toEqual([2, 4]);
       expect(runs).toBe(2);
     });
+  });
+});
+
+describe("errors under a shield", () => {
+  test("a compute's error read by an effect a shielded spawn owns goes to the spawn's handler", async () => {
+    const s = signal(0);
+    const seen = [];
+    const gate = deferred();
+    let child;
+    root((r) => {
+      r.recover((err) => {
+        seen.push("root:" + err.error);
+      });
+      const comp = r.compute((cx) => {
+        const v = cx.val(s);
+        if (v === 1) {
+          cx.panic("comp");
+        }
+        return v;
+      });
+      r.spawn(async (cx) => {
+        cx.recover((err) => {
+          seen.push("spawn:" + err.error);
+        });
+        child = cx.effect((cx2) => {
+          cx2.val(comp);
+        });
+        cx.shield();
+        await cx.suspend(gate.promise);
+      });
+    });
+    c.set(s, 1);
+    expect(seen).toEqual(["spawn:comp"]);
+    expect(child.is(DISPOSED)).toBe(true);
+    gate.resolve();
+    await settle();
+  });
+
+  test("an unhandled error under a shield still reaches the writer", async () => {
+    const s = signal(0);
+    const gate = deferred();
+    root((r) => {
+      r.spawn(async (cx) => {
+        cx.effect((cx2) => {
+          if (cx2.val(s) === 1) {
+            throw new Error("under shield");
+          }
+        });
+        cx.shield();
+        await cx.suspend(gate.promise);
+      });
+    });
+    const err = thrown(() => c.set(s, 1));
+    expect(err).not.toBe(null);
+    expect(err.type).toBe(PANIC);
+    expect(err.error.message).toBe("under shield");
+    gate.resolve();
+    await settle();
+  });
+
+  test("a shielded effect that fails: its cleanup's error on the teardown asks no handler and reaches the writer", () => {
+    const s = signal(0);
+    const seen = [];
+    let eff;
+    root((r) => {
+      r.recover((err) => {
+        seen.push(err.error);
+      });
+      eff = r.effect((cx) => {
+        if (cx.val(s) === 1) {
+          cx.shield();
+          cx.cleanup(() => {
+            throw "cleanup";
+          });
+          throw "run";
+        }
+      });
+    });
+    const err = thrown(() => c.set(s, 1));
+    expect(err.type).toBe(PANIC);
+    expect(errorsOf(err)).toEqual(["cleanup"]);
+    expect(seen).toEqual(["run"]);
+    expect(eff.is(DISPOSED)).toBe(true);
+  });
+
+  test("a shielded spawn whose own handler takes its error replays the change that waited", async () => {
+    const s = signal(0);
+    const log = [];
+    const ds = [deferred(), deferred()];
+    root((r) => {
+      r.spawn(async (cx) => {
+        cx.shield();
+        const v = cx.val(s);
+        cx.recover((err) => log.push("rec " + err.error));
+        await cx.suspend(ds[v].promise);
+        log.push("done " + v);
+      });
+    });
+    c.set(s, 1);
+    ds[0].reject("write failed");
+    await settle();
+    ds[1].resolve();
+    await settle();
+    expect(log).toEqual(["rec write failed", "done 1"]);
+  });
+
+  test("a shielded spawn whose own handler declines after an await: the root takes it, and the owner's waiting re-run follows", async () => {
+    const s = signal(0);
+    const log = [];
+    let fail;
+    root((r) => {
+      r.recover((err) => log.push("root:" + err.error));
+      r.effect((cx) => {
+        log.push("P" + cx.val(s));
+        if (s.get() === 0) {
+          cx.spawn(async (cx2) => {
+            cx2.shield();
+            cx2.recover((err) => {
+              log.push("own:" + err.error);
+              throw err;
+            });
+            await cx2.suspend(new Promise((_, j) => (fail = j)));
+          });
+        }
+      });
+    });
+    c.set(s, 1);
+    expect(log).toEqual(["P0"]);
+    fail("late");
+    await settle();
+    expect(log).toEqual(["P0", "own:late", "root:late", "P1"]);
+  });
+
+  test("a shielded spawn that fails while its root's disposal waits: its handler rolls back, then the disposal ends, nothing thrown", async () => {
+    const log = [];
+    const d = deferred();
+    const r = root((r) => {
+      r.cleanup(() => log.push("root cleanup"));
+      r.spawn(async (cx) => {
+        cx.shield();
+        cx.finalize(() => log.push("fin"));
+        cx.recover((err) => log.push("rolled back " + err.error));
+        await cx.suspend(d.promise);
+        log.push("committed");
+      });
+    });
+    r.dispose();
+    expect(r.is(DISPOSED)).toBe(false);
+    d.reject("dup key");
+    await settle();
+    expect(log).toEqual(["fin", "rolled back dup key", "root cleanup"]);
+    expect(r.is(DISPOSED)).toBe(true);
+  });
+
+  test("a shielded child that fails at creation, taken by its own handler, does not hold its owner", () => {
+    const s = signal(0);
+    const log = [];
+    root((r) => {
+      r.effect((cx) => {
+        log.push("P" + cx.val(s));
+        cx.effect((cx2) => {
+          cx2.recover((err) => log.push("C:" + err.error));
+          cx2.shield();
+          throw "c" + s.get();
+        });
+      });
+    });
+    c.set(s, 1);
+    expect(log).toEqual(["P0", "C:c0", "P1", "C:c1"]);
+  });
+
+  test("a shielded child whose finalizer throws, taken by the root: the child goes, and the owner re-runs", () => {
+    const s = signal(0);
+    const log = [];
+    let child;
+    root((r) => {
+      r.recover((err) => log.push("root:" + err.error));
+      r.effect((cx) => {
+        log.push("P" + cx.val(s));
+        child = cx.effect((cx2) => {
+          cx2.shield();
+          cx2.finalize(() => {
+            throw "fin";
+          });
+        });
+      });
+    });
+    const first = child;
+    expect(first.is(DISPOSED)).toBe(true);
+    c.set(s, 1);
+    expect(log).toEqual(["P0", "root:fin", "P1", "root:fin"]);
+  });
+
+  test("reject() of a shielded spawn whose owner's re-run waits for it: it throws the run's error, the cleanup's behind", () => {
+    let rej;
+    const s = signal(0);
+    const log = [];
+    root((r) => {
+      r.effect((cx) => {
+        log.push("E" + cx.val(s));
+        cx.spawn((c2) => {
+          c2.shield();
+          c2.cleanup(() => {
+            throw "cleanup-err";
+          });
+          c2.suspend((res, reject) => {
+            rej = reject;
+          });
+        });
+      });
+    });
+    c.set(s, 1);
+    const reject = rej;
+    const err = thrown(() => reject("run-err"));
+    expect(log).toEqual(["E0", "E1"]);
+    expect(errorsOf(err)).toEqual(["run-err", "cleanup-err"]);
+  });
+
+  /** The failed node's cleanup error asks no handler; its disposal
+   *  waited for the child's shield, so the caller is the shield's
+   *  release, a microtask: it is an unhandled rejection. */
+  test("a node that fails while a child shields: its cleanup's error reaches the platform once the shield ends", () => {
+    const src = new URL("../src/index.js", import.meta.url).href;
+    const script = `
+      import { root, DISPOSED } from ${JSON.stringify(src)};
+      let rejected = null;
+      process.on("unhandledRejection", (r) => { rejected = r && r.error !== undefined ? r.error : String(r); });
+      const log = [];
+      let release;
+      let eff;
+      root((r) => {
+        r.recover((err) => {
+          log.push("root:" + err.error);
+        });
+        eff = r.effect((cx) => {
+          cx.cleanup(() => {
+            log.push("cleanup");
+            throw "cleanup";
+          });
+          cx.spawn(async (cx2) => {
+            cx2.shield();
+            await cx2.suspend(new Promise((r) => (release = r)));
+            log.push("child done");
+          });
+          throw "fails";
+        });
+      });
+      const held = eff.is(DISPOSED);
+      release();
+      setTimeout(() => {
+        console.log(JSON.stringify({ log, rejected, held, disposed: eff.is(DISPOSED) }));
+      }, 20);
+    `;
+    const args = process.versions.bun !== void 0 ? ["-e", script] : ["--input-type=module", "-e", script];
+    const res = JSON.parse(spawnSync(process.execPath, args, { encoding: "utf8" }).stdout.trim());
+    expect(res.held).toBe(false);
+    expect(res.disposed).toBe(true);
+    expect(res.log).toEqual(["root:fails", "child done", "cleanup"]);
+    expect(res.rejected).toBe("cleanup");
+  });
+});
+
+describe("c.fatal() and shields", () => {
+  test("a sibling's c.fatal() ends a shield in flight: its controller is aborted, its cleanup runs, it never resumes", async () => {
+    const s = signal(0);
+    const log = [];
+    let ctrl;
+    const gate = deferred();
+    const a = root((r) => {
+      r.spawn(async (cx) => {
+        cx.shield();
+        ctrl = cx.controller();
+        cx.cleanup(() => log.push("cleanup aborted=" + ctrl.signal.aborted));
+        await cx.suspend(gate.promise);
+        log.push("resumed");
+      });
+      r.effect((cx) => {
+        if (cx.val(s) === 1) {
+          cx.fatal("sibling ends");
+        }
+      });
+    });
+    const err = thrown(() => c.set(s, 1));
+    expect(errorsOf(err)).toEqual(["sibling ends"]);
+    expect(a.is(DISPOSED)).toBe(true);
+    gate.resolve();
+    await settle();
+    expect(log).toEqual(["cleanup aborted=true"]);
+  });
+
+  test("c.fatal() on a root whose plain dispose() waits for a shield: the tree goes at once", async () => {
+    const log = [];
+    const gate = deferred();
+    const a = root((r) => {
+      r.cleanup(() => log.push("root cleanup"));
+      r.spawn(async (cx) => {
+        cx.shield();
+        await cx.suspend(gate.promise);
+        log.push("resumed");
+      });
+    });
+    a.dispose();
+    expect(a.is(DISPOSED)).toBe(false);
+    const err = thrown(() => a.fatal("now"));
+    expect(isFatal(err)).toBe(true);
+    expect(a.is(DISPOSED)).toBe(true);
+    expect(log).toEqual(["root cleanup"]);
+    gate.resolve();
+    await settle();
+    expect(log).toEqual(["root cleanup"]);
+  });
+
+  test("a shielded effect whose fn ends another tree: its shield ends, and it re-runs on the next change", () => {
+    const s = signal(0);
+    const other = root(() => {});
+    const log = [];
+    let eff;
+    const a = root((r) => {
+      eff = r.effect((cx) => {
+        const v = cx.val(s);
+        log.push("run" + v);
+        if (v === 1) {
+          cx.shield();
+          other.fatal("other");
+        }
+      });
+    });
+    const err = thrown(() => c.set(s, 1));
+    expect(isFatal(err)).toBe(true);
+    expect(other.is(DISPOSED)).toBe(true);
+    c.set(s, 2);
+    expect(log).toEqual(["run0", "run1", "run2"]);
+    a.dispose();
+    expect(a.is(DISPOSED)).toBe(true);
+    expect(eff.is(DISPOSED)).toBe(true);
+  });
+});
+
+describe("dispose(true) errors", () => {
+  test("they reach the caller in the order they happened: the in-flight finalizer, the spawn's cleanup, the root's", () => {
+    const r = root((r) => {
+      r.cleanup(() => {
+        throw "rootc";
+      });
+      r.spawn(async (cx) => {
+        cx.shield();
+        cx.finalize(() => {
+          throw "fin";
+        });
+        cx.cleanup(() => {
+          throw "spc";
+        });
+        await cx.suspend(never());
+      });
+    });
+    const err = thrown(() => r.dispose(true));
+    expect(err.type).toBe(PANIC);
+    expect(errorsOf(err)).toEqual(["fin", "spc", "rootc"]);
+    expect(r.is(DISPOSED)).toBe(true);
+    expect(unrelatedWrite()).toBe(null);
+  });
+
+  test("inside a batch: the batch fn goes on, and the batch throws the error at its end", () => {
+    const log = [];
+    const a = lockedRoot(() => {
+      throw "boom";
+    });
+    const err = thrown(() =>
+      batch(() => {
+        a.dispose(true);
+        log.push("after dispose");
+      })
+    );
+    expect(log).toEqual(["after dispose"]);
+    expect(err.error).toBe("boom");
+    expect(a.is(DISPOSED)).toBe(true);
+  });
+
+  test("after a plain dispose() that waited: the teardown error reaches the handler once", () => {
+    const seen = [];
+    const a = root((r) => {
+      r.recover((err) => seen.push(err.error));
+      r.spawn(async (cx) => {
+        cx.shield();
+        cx.cleanup(() => {
+          throw "boom";
+        });
+        await cx.suspend(never());
+      });
+    });
+    expect(thrown(() => a.dispose())).toBe(null);
+    expect(a.is(DISPOSED)).toBe(false);
+    expect(thrown(() => a.dispose(true))).toBe(null);
+    expect(seen).toEqual(["boom"]);
+    expect(a.is(DISPOSED)).toBe(true);
+  });
+
+  test("called from a new effect's first run at idle: the creation throws it, and nothing leaks into the next write", () => {
+    const locked = lockedRoot(() => {
+      throw "root cleanup";
+    });
+    const err = thrown(() =>
+      c.effect(() => {
+        locked.dispose(true);
+      })
+    );
+    expect(locked.is(DISPOSED)).toBe(true);
+    expect(err.type).toBe(PANIC);
+    expect(err.error).toBe("root cleanup");
+    expect(unrelatedWrite()).toBe(null);
+  });
+
+  test("of a root whose task a callback waiter elsewhere waits on: dispose(true) throws the waiter's PANIC", async () => {
+    let task;
+    const owner = root((r) => {
+      task = r.task(async (cx) => {
+        await cx.suspend(never());
+        return 1;
+      });
+      r.spawn(async (cx) => {
+        cx.shield();
+        await cx.suspend(never());
+      });
+    });
+    let waiter;
+    root((r) => {
+      waiter = r.effect((cx) => {
+        cx.suspend(task, () => {});
+      });
+    });
+    await settle();
+    const err = thrown(() => owner.dispose(true));
+    expect(waiter.is(DISPOSED)).toBe(true);
+    expect(err.type).toBe(PANIC);
+    expect(err.error.message).toBe("Awaited task was disposed");
+  });
+
+  test("of a root whose task a waiter task elsewhere waits on: nothing is thrown, and the waiter recovers through onReject", () => {
+    const rB = root(() => {});
+    let W;
+    const R = root((r) => {
+      const T = r.task((cx) => {
+        cx.suspend(() => {});
+      });
+      W = rB.task((cx) => cx.suspend(T, (v) => v, () => "recovered"));
+      r.spawn(async (cx) => {
+        cx.shield();
+        await cx.suspend(never());
+      });
+    });
+    expect(thrown(() => R.dispose(true))).toBe(null);
+    expect(R.is(DISPOSED)).toBe(true);
+    expect(W.get()).toBe("recovered");
+  });
+
+  test("a cleanup that resolves another node, then a cleanup that calls c.fatal(): dispose(true) throws the Fatal", () => {
+    const log = [];
+    let resolveB;
+    const b = root((r) => {
+      r.spawn((cx) => {
+        cx.suspend((res) => {
+          resolveB = res;
+        });
+      });
+      r.spawn(() => { });
+    });
+    const a = root((r) => {
+      r.cleanup(() => {
+        log.push("fatal");
+        r.fatal("x");
+      });
+      r.cleanup(() => {
+        log.push("resolve");
+        resolveB(1);
+      });
+      r.spawn(async (cx) => {
+        cx.shield();
+        await cx.suspend(never());
+      });
+    });
+    const err = thrown(() => a.dispose(true));
+    expect(log).toEqual(["resolve", "fatal"]);
+    expect(isFatal(err)).toBe(true);
+    expect(errorsOf(err)).toEqual(["x"]);
+    expect(a.is(DISPOSED)).toBe(true);
+    expect(b.is(DISPOSED)).toBe(false);
+    expect(unrelatedWrite()).toBe(null);
   });
 });
