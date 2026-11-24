@@ -171,12 +171,12 @@ describe("compute", () => {
         });
     });
 
-    test("bound and unbound fns get prev, the seed first, and args", () => {
+    test("bound and unbound fns get prev, the seed first, and nothing after it", () => {
         const s1 = signal(1);
         const got = [];
-        c.compute((c, prev, args) => { got.push(["u", prev, args]); return "x"; }, "seed", 0, "A1");
-        c.compute(s1, (v, c, prev, args) => { got.push(["b", v, prev, args]); return "y"; }, "seed2", 0, "A2");
-        expect(got).toEqual([["u", "seed", "A1"], ["b", 1, "seed2", "A2"]]);
+        c.compute((c, prev, ...rest) => { got.push(["u", prev, rest.length]); return "x"; }, "seed", 0, "A1");
+        c.compute(s1, (v, c, prev, ...rest) => { got.push(["b", v, prev, rest.length]); return "y"; }, "seed2", 0, "A2");
+        expect(got).toEqual([["u", "seed", 0], ["b", 1, "seed2", 0]]);
     });
 
     test("c.version() grows with each run, of a compute and of an effect", () => {

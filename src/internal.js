@@ -100,7 +100,9 @@ const FLAG_SINGLE = 1 << 22;
 /** Creation option: a compute re-runs in the flush when notified,
  *  instead of waiting for a read. */
 const FLAG_EAGER = 1 << 23;
-/* Bit 24 is free. */
+/** On every compute and task, from creation: c.set() tells one from a
+ *  signal by it, in the test it makes anyway (clockSet). */
+const FLAG_COMPUTE = 1 << 24;
 /** Swept, its teardown pending: the node holds no links and links
  *  nothing again (sweep). A bound node keeps _dep1 to read it, unlinked.
  *  A swept compute runs at most once more, if it had no valid value.
@@ -635,17 +637,16 @@ Resource.prototype = Object.create(Signal.prototype);
 
 /**
  * @constructor
- * @template T, U, W
- * @param {(function(U, T, W): T) | (function(T, W): T)} fn
+ * @template T, U
+ * @param {(function(U, T): T) | (function(T): T)} fn
  * @param {number} flag - FLAG_ASYNC, the setup or bound flags, and the options
  * @param {Sender<U> | null} dep1
  * @param {T=} seed
- * @param {W=} args
  * @implements {ICompute<T>}
  */
-function Compute(fn, flag, dep1, seed, args) {
+function Compute(fn, flag, dep1, seed) {
 	/** @type {number} */
-	this._flag = FLAG_STALE | flag;
+	this._flag = FLAG_STALE | FLAG_COMPUTE | flag;
 	/** @type {T} */
 	this._value = seed;
 	/** @type {number} */
@@ -654,7 +655,9 @@ function Compute(fn, flag, dep1, seed, args) {
 	this._sub1 = null;
 	/** @type {Array<Receiver | number> | null} */
 	this._subs = null;
-	/** @type {(function(U, T, W): T) | (function(T, W): T) | null} */
+	/** @type {T | undefined} The value its queued writes leave, while FLAG_SCHEDULED. */
+	this._pending = void 0;
+	/** @type {(function(U, T): T) | (function(T): T) | null} */
 	this._fn = fn;
 	/** @type {Sender<U> | null} */
 	this._dep1 = dep1;
@@ -670,8 +673,6 @@ function Compute(fn, flag, dep1, seed, args) {
 	this._hooks = null;
 	/** @type {IChannel | null} */
 	this._chan = null;
-	/** @type {W | undefined} */
-	this._args = args;
 }
 
 /**
@@ -910,26 +911,25 @@ function root(fn) {
 
 /**
  * Creates a compute, or a task when async is FLAG_ASYNC.
- * Unbound: compute(fn, seed?, opts?, args?)
- * Bound:   compute(dep, fn, seed?, opts?, args?)
- * @template T, U, W
+ * Unbound: compute(fn, seed?, opts?)
+ * Bound:   compute(dep, fn, seed?, opts?)
+ * @template T, U
  * @param {Owner} owner
  * @param {number} async
- * @param {Sender<U> | (function(T, W): T)} depOrFn
- * @param {(function(U, T, W): T) | T=} fnOrSeed
+ * @param {Sender<U> | (function(T): T)} depOrFn
+ * @param {(function(U, T): T) | T=} fnOrSeed
  * @param {number | T=} optsOrSeed
- * @param {number | W=} argsOrOpts
- * @param {W=} args
- * @returns {Compute<T, U, W>}
+ * @param {number=} opts
+ * @returns {Compute<T, U>}
  */
-function makeCompute(owner, async, depOrFn, fnOrSeed, optsOrSeed, argsOrOpts, args) {
-	let opts, node;
+function makeCompute(owner, async, depOrFn, fnOrSeed, optsOrSeed, opts) {
+	let node;
 	if (typeof depOrFn === "function") {
 		opts = 0 | optsOrSeed;
-		node = new Compute(depOrFn, (async | FLAG_SETUP | FLAG_TRACKING) ^ (opts & (STABLE | EAGER)), null, fnOrSeed, argsOrOpts);
+		node = new Compute(depOrFn, (async | FLAG_SETUP | FLAG_TRACKING) ^ (opts & (STABLE | EAGER)), null, fnOrSeed);
 	} else {
-		opts = 0 | argsOrOpts;
-		node = new Compute(/** @type {!Function} */(fnOrSeed), async | FLAG_BOUND | FLAG_SINGLE | (opts & EAGER), depOrFn, optsOrSeed, args);
+		opts = 0 | opts;
+		node = new Compute(/** @type {!Function} */(fnOrSeed), async | FLAG_BOUND | FLAG_SINGLE | (opts & EAGER), depOrFn, optsOrSeed);
 	}
 	own(owner, node);
 	if (!(opts & DEFER)) {
@@ -980,13 +980,13 @@ function makeEffect(owner, async, depOrFn, fnOrOpts, optsOrArgs, args) {
 }
 
 /** @this {Owner} */
-function compute(depOrFn, fnOrSeed, optsOrSeed, argsOrOpts, args) {
-	return makeCompute(this, 0, depOrFn, fnOrSeed, optsOrSeed, argsOrOpts, args);
+function compute(depOrFn, fnOrSeed, optsOrSeed, opts) {
+	return makeCompute(this, 0, depOrFn, fnOrSeed, optsOrSeed, opts);
 }
 
 /** @this {Owner} */
-function task(depOrFn, fnOrSeed, optsOrSeed, argsOrOpts, args) {
-	return makeCompute(this, FLAG_ASYNC, depOrFn, fnOrSeed, optsOrSeed, argsOrOpts, args);
+function task(depOrFn, fnOrSeed, optsOrSeed, opts) {
+	return makeCompute(this, FLAG_ASYNC, depOrFn, fnOrSeed, optsOrSeed, opts);
 }
 
 /** @this {Owner} */
@@ -2099,6 +2099,116 @@ function commit(node) {
 }
 
 /**
+ * A write to a compute. It overrides the value the fn derived, until a
+ * dep changes: the fn then runs again, with the written value as prev.
+ * The value waits in _pending for the tick to commit it, as a signal's
+ * does, and outside any run the write is a tick of its own. An updater
+ * runs at once, on the value a read would give, so the compute is
+ * brought up to date for it first; a plain value needs no run. A
+ * disposed compute takes no writes.
+ * @template T
+ * @param {Compute<T>} node
+ * @param {T | (function(T): T)} value
+ * @returns {void}
+ */
+function writeCompute(node, value) {
+	let flag = node._flag;
+	if (flag & (FLAG_DISPOSED | FLAG_DISPOSING | FLAG_ASYNC | FLAG_LOADING)) {
+		return;
+	}
+	if (flag & FLAG_SCHEDULED) {
+		node._pending = typeof value === "function" ? value(node._pending) : value;
+		if (IDLE) {
+			flush();
+		}
+		return;
+	}
+	if (typeof value === "function") {
+		/** A compute that runs is written by its own run, through others
+		 *  or not: its updater gets the value the run started from. */
+		if (flag & (FLAG_STALE | FLAG_PENDING) && !(flag & FLAG_RUNNING)) {
+			pull(node);
+			flag = node._flag;
+		}
+		value = value(flag & FLAG_ERROR ? node._value._val : node._value);
+	}
+	node._pending = value;
+	if (IDLE) {
+		transact(commitCompute, node);
+	} else {
+		node._flag |= FLAG_SCHEDULED;
+		postSettle(node, null, commitCompute);
+	}
+}
+
+/**
+ * Stores what a compute's queued writes left, and notifies if it
+ * changed: the drain handler for a write to a compute, and the body of
+ * one made outside any run. The write is the newest change, so it
+ * replaces an error, and a compute that was stale or pending is fresh
+ * again without its fn running. Its deps are brought up to date for
+ * that: a stale compute passes no notifications on, so a compute that
+ * is fresh over a stale dep would never hear of that dep's next change.
+ * One that has never run runs once first, to link its deps. A change of
+ * a dep later in the same tick still runs the fn again.
+ * @template T
+ * @param {Compute<T>} node
+ * @returns {void}
+ */
+function commitCompute(node) {
+	let flag = (node._flag &= ~FLAG_SCHEDULED);
+	let value = node._pending;
+	node._pending = void 0;
+	if (flag & FLAG_DISPOSING) {
+		return;
+	}
+	if (flag & (FLAG_STALE | FLAG_PENDING)) {
+		FENCE = SEED;
+		if (flag & FLAG_SETUP) {
+			node._update();
+		} else {
+			refreshDeps(node);
+			/** Fresh as of now: what its deps changed to so far is older
+			 *  than the write. */
+			node._time = TIME;
+		}
+		/** What that ran, ran at this time: a change later in the drain
+		 *  comes after it (see resolveStart). */
+		TIME++;
+		flag = node._flag;
+	}
+	node._flag = flag & ~(FLAG_STALE | FLAG_PENDING | FLAG_ERROR);
+	if (flag & FLAG_ERROR || node._value !== value) {
+		node._value = value;
+		node._ctime = TIME;
+		notify(node, FLAG_STALE);
+	}
+}
+
+/**
+ * Brings every dep of `node` up to date, as its run would by reading
+ * them, without running the node itself.
+ * @param {Receiver} node
+ * @returns {void}
+ */
+function refreshDeps(node) {
+	let dep = node._dep1;
+	if (dep !== null && dep._flag & (FLAG_STALE | FLAG_PENDING)) {
+		dep._refresh();
+	}
+	let deps = node._deps;
+	if (deps !== null) {
+		let count = deps.length;
+		for (let i = 0; i < count; i += 2) {
+			dep = deps[i];
+			if (dep._flag & (FLAG_STALE | FLAG_PENDING)) {
+				dep._refresh();
+			}
+		}
+	}
+}
+
+/**
  * Batch-drain handler for notify(). No value write: every one notifies,
  * as every changing write does (see assign).
  * @template T
@@ -2217,8 +2327,11 @@ SignalProto.notify =
  * @returns {void}
  */
 function clockSet(sender, value, asyncFn) {
-	if (!(sender._flag & FLAG_ASYNC)) {
+	let flag = sender._flag;
+	if (!(flag & (FLAG_ASYNC | FLAG_COMPUTE))) {
 		write(/** @type {Signal<T>} */(sender), value);
+	} else if (flag & FLAG_COMPUTE) {
+		writeCompute(/** @type {Compute<T>} */(sender), value);
 	} else if (asyncFn !== void 0) {
 		sender.set(value, asyncFn);
 	} else if (!IDLE) {
@@ -2405,7 +2518,6 @@ ComputeProto._update = function () {
 	}
 
 	let value;
-	let args = this._args;
 	/** A failed node holds a Fault: its run starts from the value it
 	 *  had before it failed. */
 	let prev = this._value;
@@ -2428,9 +2540,9 @@ ComputeProto._update = function () {
 				if (dep._flag & (FLAG_ERROR | FLAG_DISPOSED | FLAG_RUNNING)) {
 					throw boundError(dep);
 				}
-				value = this._fn(dep._value, this, prev, args);
+				value = this._fn(dep._value, this, prev);
 			} else {
-				value = this._fn(this, prev, args);
+				value = this._fn(this, prev);
 			}
 		} catch (error) {
 			value = defect(error);
@@ -2469,7 +2581,7 @@ ComputeProto._update = function () {
 		 *  those of its first run that completes. */
 		let threw = false;
 		try {
-			value = this._fn(this, prev, args);
+			value = this._fn(this, prev);
 		} catch (error) {
 			value = defect(error);
 			threw = true;
@@ -2757,7 +2869,7 @@ ComputeProto._dispose = function () {
 	let flag = this._flag;
 	/** The finalizers of a task's run still in flight are kept, for
 	 *  cleanupRun. */
-	this._flag = FLAG_DISPOSED | (flag & FLAG_FINALIZE);
+	this._flag = FLAG_DISPOSED | (flag & (FLAG_FINALIZE | FLAG_COMPUTE));
 	clearSubs(this);
 	dropDeps(this, flag);
 	if (this._chan !== null) {
@@ -2769,7 +2881,7 @@ ComputeProto._dispose = function () {
 		}
 	}
 	let error = this._hooks !== null ? clearHooks(this) : null;
-	this._fn = this._value = this._args = this._chan = null;
+	this._fn = this._value = this._pending = this._chan = null;
 	return error;
 };
 

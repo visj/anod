@@ -153,11 +153,12 @@ root((r) => {
 	// An action's fn gets no context
 	// @ts-expect-error
 	r.on(count, (n, c) => c.val(count), void 0);
-	// A compute or task can't be written to
+	// A compute takes a write of its own value type, or an updater of it
 	r.effect((c) => {
-		// @ts-expect-error
 		c.set(r.compute(count, (n) => n), 1);
+		c.set(r.compute(count, (n) => n), (n) => n + 1);
 		// @ts-expect-error
+		c.set(r.compute(count, (n) => n), "one");
 		c.set(userId, 1);
 		c.set(flag, true);
 	});
@@ -248,6 +249,10 @@ plain.set(1);
 // An updater of a signal that isn't mutable returns the value
 // @ts-expect-error
 c.set(plain, (n) => {});
-// A compute can't be written
+// A compute can be written, with its own value type
+c.set(c.compute(() => 1), 2);
 // @ts-expect-error
-c.set(c.compute(() => 1), 1);
+c.set(c.compute(() => 1), "two");
+// A compute's fn gets no args
+// @ts-expect-error
+c.compute((c, prev, args) => 1, 0, void 0, {});

@@ -224,7 +224,14 @@ export interface ResourceConstructor {
 
 export declare var Resource: ResourceConstructor;
 
+/**
+ * A derived value. c.set() writes it too: the write overrides what the
+ * fn derived, until a dependency changes and the fn runs again, with
+ * the written value as its `prev`.
+ */
 export interface Compute<T = any> extends ReadonlySignal<T> {
+	/** For the type checker only: what c.set() takes. */
+	readonly [WRITABLE]: T;
 	dispose(): void;
 	cleanup(fn: () => void): void;
 	/** Runs the compute again, as if a dependency had changed. */
@@ -233,35 +240,31 @@ export interface Compute<T = any> extends ReadonlySignal<T> {
 
 /** Pass `null` as `dep1` for an unbound compute, or a sender to bind it. */
 export interface ComputeConstructor {
-	new <U, W = undefined>(
-		fn: (c: ComputeReader, prev: U | undefined, args: W) => U,
+	new <U>(
+		fn: (c: ComputeReader, prev: U | undefined) => U,
 		opts: number,
 		dep1: null,
-		seed?: U,
-		args?: W
+		seed?: U
 	): Compute<U>;
-	new <T, U, W = undefined>(
-		fn: (val: T, c: ComputeContext, prev: U | undefined, args: W) => U,
+	new <T, U>(
+		fn: (val: T, c: ComputeContext, prev: U | undefined) => U,
 		opts: number,
 		dep1: ReadonlySignal<T>,
-		seed?: U,
-		args?: W
+		seed?: U
 	): Compute<U>;
-	call<U, W = undefined>(
+	call<U>(
 		self: Compute<U>,
-		fn: (c: ComputeReader, prev: U | undefined, args: W) => U,
+		fn: (c: ComputeReader, prev: U | undefined) => U,
 		opts: number,
 		dep1: null,
-		seed?: U,
-		args?: W
+		seed?: U
 	): void;
-	call<T, U, W = undefined>(
+	call<T, U>(
 		self: Compute<U>,
-		fn: (val: T, c: ComputeContext, prev: U | undefined, args: W) => U,
+		fn: (val: T, c: ComputeContext, prev: U | undefined) => U,
 		opts: number,
 		dep1: ReadonlySignal<T>,
-		seed?: U,
-		args?: W
+		seed?: U
 	): void;
 	readonly prototype: Compute;
 }
@@ -409,8 +412,8 @@ export type Loader<T = any> = (
 ) => T | void | Promise<T | void> | AsyncIterable<T>;
 
 export type Sender<T = any> = Signal<T> | MutableSignal<T> | Resource<T> | Compute<T> | Task<T>;
-/** What a contextual set() writes to: a signal or a resource. */
-export type Writable<T = any> = Signal<T> | MutableSignal<T> | Resource<T>;
+/** What a contextual set() writes to: a signal, a resource or a compute. */
+export type Writable<T = any> = Signal<T> | MutableSignal<T> | Resource<T> | Compute<T>;
 export type AsyncSender<T = any> = Resource<T> | Task<T>;
 /**
  * What suspend() gives for one of its inputs: a sender's or a promise's
@@ -608,18 +611,11 @@ export interface SpawnReader extends SpawnContext, Reader {}
 export interface Factory extends Writer {
 	// Unbound compute
 	compute<U>(fn: (c: ComputeReader) => U): Compute<U>;
-	compute<U>(fn: (c: ComputeReader, prev: U) => U, seed: U): Compute<U>;
-	compute<U, W>(
-		fn: (c: ComputeReader, prev: U, args: W) => U,
-		seed: U,
-		opts?: Option,
-		args?: W
-	): Compute<U>;
-	compute<U, W>(
-		fn: (c: ComputeReader, prev: U | undefined, args: W) => U,
+	compute<U>(fn: (c: ComputeReader, prev: U) => U, seed: U, opts?: Option): Compute<U>;
+	compute<U>(
+		fn: (c: ComputeReader, prev: U | undefined) => U,
 		seed?: U,
-		opts?: Option,
-		args?: W
+		opts?: Option
 	): Compute<U>;
 	// Bound compute
 	compute<T, U>(
@@ -631,12 +627,11 @@ export interface Factory extends Writer {
 		fn: (val: T, c: ComputeContext, prev: U) => U,
 		seed: U
 	): Compute<U>;
-	compute<T, U, W>(
+	compute<T, U>(
 		dep: ReadonlySignal<T>,
-		fn: (val: T, c: ComputeContext, prev: U, args: W) => U,
-		seed: U,
-		opts?: Option,
-		args?: W
+		fn: (val: T, c: ComputeContext, prev: U | undefined) => U,
+		seed?: U,
+		opts?: Option
 	): Compute<U>;
 
 	// Unbound task
@@ -645,23 +640,11 @@ export interface Factory extends Writer {
 		seed?: Resolve<U>,
 		opts?: Option
 	): Task<Resolve<U>>;
-	task<U, W>(
-		fn: (c: TaskReader, prev: Resolve<U>, args: W) => Promise<U> | Step<U>,
-		seed?: Resolve<U>,
-		opts?: Option,
-		args?: W
-	): Task<Resolve<U>>;
 	/** A callback-form fn that doesn't return its step: name U. */
 	task<U>(
 		fn: (c: TaskReader, prev: U) => void,
 		seed?: U,
 		opts?: Option
-	): Task<U>;
-	task<U, W>(
-		fn: (c: TaskReader, prev: U, args: W) => void,
-		seed?: U,
-		opts?: Option,
-		args?: W
 	): Task<U>;
 	// Bound task
 	task<T, U>(
