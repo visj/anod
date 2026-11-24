@@ -62,7 +62,6 @@ export declare const FLAG_REFUSE: number;
 export {};
 declare const OPTION: unique symbol;
 declare const EFFECT_OPTION: unique symbol;
-declare const RESOURCE_OPTION: unique symbol;
 declare const STABLE_OPTION: unique symbol;
 declare const STATE: unique symbol;
 declare const FLAG: unique symbol;
@@ -81,8 +80,6 @@ export type Option = number & { readonly [OPTION]: true };
 export type Flag = number & { readonly [FLAG]: true };
 /** The options an effect or spawn takes too: STABLE and DEFER. */
 export type EffectOption = Option & { readonly [EFFECT_OPTION]: true };
-/** The option a resource takes too: DEFER. */
-export type ResourceOption = EffectOption & { readonly [RESOURCE_OPTION]: true };
 /**
  * The option an unbound effect or spawn takes: STABLE. DEFER
  * waits for a dep's first change, and an unbound node has none before
@@ -117,11 +114,10 @@ export declare class Defect<T = unknown> {
 }
 
 /**
- * Skips the node's first run: a compute runs when it is first read, a
- * bound effect when its dep first changes, and a resource's loader on
- * its first refresh().
+ * Skips the node's first run: a compute or a task runs when it is first
+ * read, and a bound effect when its dep first changes.
  */
-export declare const DEFER: ResourceOption;
+export declare const DEFER: EffectOption;
 /**
  * Tracks dependencies on the first run only. Later runs read through
  * `c.val()` without subscribing. A bound node is always stable. The node
@@ -189,42 +185,6 @@ export interface MutableSignal<T = any> extends ReadonlySignal<T> {
 }
 
 /**
- * An async signal. It keeps the server's value next to its own: a
- * load, a save or a plain write confirms it, and the value falls back
- * to it when the newest save fails.
- */
-export interface Resource<T = any> extends Signal<T> {
-	/** A plain write: the value, and the server's value from now on. */
-	set(value: T): boolean;
-	/**
-	 * A save. It runs to completion, even when a newer write supersedes
-	 * it. What it returns is the server's value; returning nothing
-	 * confirms the current one. If it fails, the value is kept.
-	 */
-	set(fn: (c: ResourceContext, current: T) => T | void | Promise<T | void>): boolean;
-	/**
-	 * An optimistic write, then a save. What the save returns is the
-	 * server's value; returning nothing confirms the optimistic one. If
-	 * the newest save fails, the value falls back to the server's, and
-	 * is(ERROR) and c.rejected() report the error until the next write.
-	 */
-	set(
-		value: T | ((prev: T) => T),
-		fn: (c: ResourceContext, optimistic: T) => T | void | Promise<T | void>
-	): boolean;
-	/** Runs the loader again, to get the server's value. Without a loader, ignored. */
-	refresh(): void;
-}
-
-export interface ResourceConstructor {
-	new <T>(value: T, flag: number, loader: Loader<T> | null): Resource<T>;
-	call<T>(self: Resource<T>, value: T, flag: number, loader: Loader<T> | null): void;
-	readonly prototype: Resource;
-}
-
-export declare var Resource: ResourceConstructor;
-
-/**
  * A derived value. c.set() writes it too: the write overrides what the
  * fn derived, until a dependency changes and the fn runs again, with
  * the written value as its `prev`.
@@ -271,6 +231,13 @@ export interface ComputeConstructor {
 
 export declare var Compute: ComputeConstructor;
 
+/**
+ * An async compute: a value that comes from elsewhere, over time. A
+ * plain c.set() is its value from now on, and takes the place of a load
+ * in flight. A post's c.set() is shown on top of its value until the
+ * post settles (see Post); the task is loading meanwhile, and does not
+ * run until every post that wrote it has settled.
+ */
 export interface Task<T = any> extends Compute<T> {}
 
 export interface Root {
@@ -386,35 +353,10 @@ export interface ChannelConstructor {
 
 export declare var Channel: ChannelConstructor;
 
-/** Context of a save, and the base of a loader's. */
-export interface ResourceContext {
-	suspend<T>(promise: Promise<T>): Promise<T>;
-	suspend(
-		fn: (resolve: (value?: any) => void, reject: (error?: any) => void) => void
-	): void;
-	/** The current activation's sequence number; each async write bumps it. */
-	version(): number;
-}
-
-/**
- * Context of a loader. Its controller is aborted when a newer load,
- * save or write supersedes the load. A save has no controller: it runs
- * to completion.
- */
-export interface LoaderContext extends ResourceContext {
-	controller(): AbortController;
-}
-
-/** Loads a resource: at creation, and on each refresh(). */
-export type Loader<T = any> = (
-	c: LoaderContext,
-	current: T
-) => T | void | Promise<T | void> | AsyncIterable<T>;
-
-export type Sender<T = any> = Signal<T> | MutableSignal<T> | Resource<T> | Compute<T> | Task<T>;
-/** What a contextual set() writes to: a signal, a resource or a compute. */
-export type Writable<T = any> = Signal<T> | MutableSignal<T> | Resource<T> | Compute<T>;
-export type AsyncSender<T = any> = Resource<T> | Task<T>;
+export type Sender<T = any> = Signal<T> | MutableSignal<T> | Compute<T> | Task<T>;
+/** What a contextual set() writes to: a signal, a compute or a task. */
+export type Writable<T = any> = Signal<T> | MutableSignal<T> | Compute<T>;
+export type AsyncSender<T = any> = Task<T>;
 /**
  * What suspend() gives for one of its inputs: a sender's or a promise's
  * value, or a plain value as it is.
@@ -457,11 +399,43 @@ export type Disposer = Sender | Receiver | Root;
 export interface Writer {
 	set<T>(sender: MutableSignal<T>, value: T | ((prev: T) => T | void)): void;
 	set<T>(sender: Writable<T>, value: T | ((prev: T) => T)): void;
-	set<T>(
-		sender: Resource<T>,
-		value: T | ((prev: T) => T),
-		fn: (c: ResourceContext, optimistic: T) => T | void | Promise<T | void>
-	): void;
+}
+
+/**
+ * c.post(fn, arg): a write that takes time. It runs fn(c, arg) now.
+ * What fn writes to a task is shown at once, on top of the task's value,
+ * and is the task's value for good once the post settles; if the post
+ * fails, its writes are dropped, and the error goes to the recover
+ * handlers of the owner that posted, or is thrown by the flush.
+ *
+ * A post ends with what fn does: nothing, and it settles at once; a
+ * request made with `c.suspend(fn)`, and it ends when the request does;
+ * or a promise it returns, as an async fn does.
+ */
+export interface Poster {
+	post(fn: (c: Post) => void | PromiseLike<unknown>): void;
+	post<A>(fn: (c: Post, arg: A) => void | PromiseLike<unknown>, arg: A): void;
+}
+
+/**
+ * The context of one post. A post runs to completion: nothing re-runs
+ * or disposes it.
+ */
+export interface Post extends Writer, Poster {
+	/**
+	 * The post's request: `request(resolve, reject)` is called when it is
+	 * the post's turn, so posts that write the same task send one at a
+	 * time, in the order they started. A promise it returns is adopted.
+	 * In a fn that returned no promise, the request's outcome ends the
+	 * post. Otherwise await what this returns.
+	 */
+	suspend<T = void>(
+		request: (resolve: (value: T) => void, reject: (error?: any) => void) => void | PromiseLike<T>
+	): Promise<T>;
+	/** A promise is a request already sent: it is returned as it is. */
+	suspend<T>(promise: PromiseLike<T>): PromiseLike<T>;
+	/** The post's number: posts send in this order. */
+	version(): number;
 }
 
 export interface Context extends Writer {
@@ -608,7 +582,7 @@ export interface SpawnContext extends EffectContext {
 export interface SpawnReader extends SpawnContext, Reader {}
 
 /** Base factory — unowned node creation. Root and Effect extend this. */
-export interface Factory extends Writer {
+export interface Factory extends Writer, Poster {
 	// Unbound compute
 	compute<U>(fn: (c: ComputeReader) => U): Compute<U>;
 	compute<U>(fn: (c: ComputeReader, prev: U) => U, seed: U, opts?: Option): Compute<U>;
@@ -726,16 +700,6 @@ export declare function startEffect(node: Effect | Action): void;
 
 export declare function signal<T>(value: T): Signal<T>;
 export declare function signal<T>(value: T, mutable: false): MutableSignal<T>;
-/**
- * An async signal seeded with `value`. A loader loads it at once, and
- * again on each refresh(); with DEFER, the seed is the server's value
- * until the first refresh().
- */
-export declare function resource<T>(
-	value: T,
-	loader?: Loader<NoInfer<T>>,
-	opts?: ResourceOption
-): Resource<T>;
 export declare function root(fn: (c: RootContext) => void): Root;
 export declare function batch(fn: () => void): void;
 export declare function flush(): void;

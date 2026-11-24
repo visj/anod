@@ -1,7 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import {
     signal,
-    resource,
     root,
     batch,
     flush,
@@ -397,107 +396,6 @@ describe("c.pending / c.rejected", () => {
 
 });
 
-describe("resource", () => {
-    /**
-     * BUG (medium). Expected: a plain set() is a newer write than the in-flight
-     * async write, so last-write-wins keeps "plain" and the resource stops
-     * loading (README: when a new set() fires, the old callback "doesn't yield
-     * back" and only the latest activation settles). Actual: loading stays true
-     * and the stale server result "server" later overwrites "plain". The plain
-     * path of set() (src/internal.js:520-551) neither bumps node._time nor
-     * clears FLAG_LOADING, so the old activation still passes the time guards in
-     * CellProto.suspend (src/internal.js:1752) and resolvePromise (src/internal.js:3666).
-     */
-    test("plain set() during an in-flight async write is not overwritten by the stale result", async () => {
-        const r = resource("a");
-        const d = deferred();
-        r.set("b", async (c) => await c.suspend(d.promise));
-        expect(r.is(LOADING)).toBe(true);
-        r.set("plain");
-        const loadingAfterPlainSet = r.is(LOADING);
-        d.resolve("server");
-        await settle();
-        expect(r.get()).toBe("plain");
-        expect(loadingAfterPlainSet).toBe(false);
-        expect(r.is(LOADING)).toBe(false);
-    });
-
-    /**
-     * BUG. Expected: a spawn awaiting a loading resource resumes once the
-     * resource settles, however it settles. Actual: got stays [] forever.
-     * A sync-returning asyncFn takes the ASYNC_SYNC branch of _runAsync
-     * (src/internal.js:603-612), which bumps _time (orphaning the in-flight
-     * activation), clears FLAG_LOADING and writes the value, but never resolves
-     * the Cell's _waiters the way CellProto._settle does (src/internal.js:1780-1787).
-     */
-    test("sync asyncFn superseding an in-flight write resolves the resource's waiters", async () => {
-        const r = resource(0);
-        const d = deferred();
-        const got = [];
-        r.set(async (c) => await c.suspend(d.promise));
-        const rt = root((rt) => {
-            rt.spawn(async (c) => {
-                got.push(await c.suspend(r));
-            });
-        });
-        r.set(() => 7);
-        await settle();
-        expect(r.is(LOADING)).toBe(false);
-        expect(r.get()).toBe(7);
-        expect(got).toEqual([7]);
-        rt.dispose();
-    });
-
-    /**
-     * BUG (medium). Expected: effects that check c.pending(r) see the optimistic
-     * value as loading: ["a:false", "b:true", "c:false"]. Actual:
-     * ["a:false", "b:false", "c:false"]: the effect never observes the loading
-     * state, although r.is(LOADING) is true right after set() returns. set() notifies
-     * and flushes the optimistic write (src/internal.js:545-546) before
-     * _runAsync sets FLAG_LOADING (src/internal.js:596), and setting
-     * FLAG_LOADING notifies nobody. An effect like the README's resource
-     * example (`console.log(val, name.is(LOADING) ? "(loading)" : "")`), if created
-     * before the optimistic write, prints "charlie" without "(loading)".
-     */
-    test("effect checking c.pending(resource) sees the optimistic value as loading", async () => {
-        const r = resource("a");
-        const d = deferred();
-        const log = [];
-        const rt = root((rt) => {
-            rt.effect((c) => {
-                log.push(c.val(r) + ":" + c.pending(r));
-            });
-        });
-        r.set("b", async (c) => await c.suspend(d.promise));
-        expect(r.is(LOADING)).toBe(true);
-        d.resolve("c");
-        await settle();
-        expect(log).toEqual(["a:false", "b:true", "c:false"]);
-        rt.dispose();
-    });
-
-    test("LWW without c.suspend: out-of-order raw promises keep the latest write", async () => {
-        const r = resource(0);
-        const d1 = deferred();
-        const d2 = deferred();
-        r.set(1, async () => {
-            await d1.promise;
-            return "old";
-        });
-        r.set(2, async () => {
-            await d2.promise;
-            return "new";
-        });
-        d2.resolve();
-        await settle();
-        expect(r.get()).toBe("new");
-        d1.resolve();
-        await settle();
-        expect(r.get()).toBe("new");
-        expect(r.is(LOADING)).toBe(false);
-    });
-});
-
 describe("callback suspend", () => {
     /**
      * BUG. Expected: calling resolve(42) synchronously inside the setup function
@@ -653,11 +551,14 @@ describe("c.controller()", () => {
 });
 
 describe("c.suspend([...])", () => {
-    test("mixed array of a loading resource and a loading task resolves once both settle", async () => {
-        const res = resource("r0");
+    test("mixed array of a task a post has written and a loading task resolves once both settle", async () => {
+        const res = c.task(() => "r0");
         const dr = deferred();
         let out = null;
-        res.set(async (c) => await c.suspend(dr.promise));
+        c.post(async (cx) => {
+            cx.set(res, "r0");
+            cx.set(res, await dr.promise);
+        });
         const r = root((r) => {
             const t = r.task(async (c) => {
                 await c.suspend(delay(5));

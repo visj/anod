@@ -1,5 +1,5 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
-import { signal, resource, root, batch, flush, c, REFUSE, PANIC, FATAL, DEFER, STABLE, EAGER, DISPOSED, ERROR } from "#anod";
+import { signal, root, batch, flush, c, REFUSE, PANIC, FATAL, DEFER, STABLE, EAGER, DISPOSED, ERROR } from "#anod";
 import { Defect } from "#anod-internal";
 
 const refuse = (error) => new Defect(error, REFUSE);

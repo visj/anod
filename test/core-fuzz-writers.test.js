@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, batch, c, DEFER, STABLE, EAGER } from "#anod";
+import { signal, root, batch, c, DEFER, STABLE, EAGER } from "#anod";
 
 /* Fuzz: layered graphs whose effects write signals the layers above   */
 /* read, with updaters that pull computes mid-drain.                   */
@@ -326,7 +326,7 @@ function writerFuzz(seed, steps, o = {}) {
         });
     };
     const computeIdx = [];
-    const drainRes = resource(0);
+    const drainTask = c.task(() => 0);
     for (let i = NS; i < N; i++) if (nodes[i].type === "cmp") computeIdx.push(i);
     for (let step = 0; step < steps; step++) {
         const doBatch = rnd() < 0.5;
@@ -358,8 +358,8 @@ function writerFuzz(seed, steps, o = {}) {
         }
         where = `step ${step} ${doBatch ? "batch " : ""}${JSON.stringify(ops)}`;
         /** Changed 2026-11-23 (snapshot): a signal's updater runs at the c.set call, so "when the drain reaches the op" is
-         *  a resource's updater now, which still runs in the drain, in queue order. */
-        const atDrain = (fn) => c.set(drainRes, (v) => { fn(); return v + 1; });
+         *  the updater of a post's write to a task, which runs in the drain, in queue order. */
+        const atDrain = (fn) => c.post((cx) => { cx.set(drainTask, (v) => { fn(); return v + 1; }); });
         const before = Object.assign({}, runs);
         const apply = () => {
             for (const op of ops) {

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, batch, flush, c, ERROR, PANIC } from "#anod";
+import { signal, root, batch, flush, c, ERROR, PANIC } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick).then(tick);
@@ -393,20 +393,17 @@ describe("writes scheduled while the sender queue drains", () => {
     });
 
     /**
-     * The same root cause, reached naturally: the synchronous prefix of a
-     * resource's async callback runs at drain time (asyncAssign -> _runAsync,
-     * src/internal.js:664-667). A write it makes before its first await is
-     * appended past `count` and dropped.
-     * Expected: saving === true, as on the idle r.set(value, fn) path.
-     * Actual: saving stays false.
+     * The same, from a post made in a batch: a write its fn makes before
+     * its first await lands with the batch.
      */
-    test("a write made synchronously by a batched resource callback is applied", async () => {
-        const r = resource("a");
+    test("a write made synchronously by a post in a batch is applied", async () => {
+        const r = c.task(() => "a");
         const saving = signal(false);
         batch(() => {
-            r.set("b", async (rc) => {
+            c.post(async (cx) => {
+                cx.set(r, "b");
                 c.set(saving, true);
-                await rc.suspend(new Promise(() => {}));
+                await new Promise(() => {});
             });
         });
         await settle();
@@ -437,84 +434,6 @@ describe("writes scheduled while the sender queue drains", () => {
         expect(runs).toBe(1);
         r.dispose();
     });
-});
-
-describe("resource writes in queued paths", () => {
-    /**
-     * Expected: the batched set(fn) settles synchronously with 11
-     * (README: "If the callback returns a sync value, it settles immediately").
-     * Actual: RangeError "Maximum call stack size exceeded".
-     * Root cause: asyncAssign (src/internal.js:664-667) calls _runAsync at
-     * drain time, and its sync-result branch calls flush() (src/internal.js:611).
-     * The nested flush re-drains SENDERS from index 0, which still holds
-     * this entry. That re-runs assign + asyncFn, which flushes again, and so on.
-     */
-    test("batched resource set(fn) with a sync result settles without overflowing the stack", () => {
-        const r = resource(0);
-        batch(() => {
-            r.set((rr, cur) => cur + 11);
-        });
-        expect(r.get()).toBe(11);
-    });
-
-    /**
-     * Same root cause, reached naturally: an effect writes a resource with
-     * a sync updater-style async callback (queued since the effect runs
-     * inside a flush). Actual: RangeError.
-     */
-    test("resource set(value, fn) with a sync result from inside an effect does not overflow the stack", () => {
-        const s = signal(0);
-        const r = resource(0);
-        const owner = root((o) => {
-            o.effect(s, (v) => {
-                if (v) {
-                    r.set(v, (rr, optimistic) => optimistic * 2);
-                }
-            });
-        });
-        c.set(s, 3);
-        expect(r.get()).toBe(6);
-        owner.dispose();
-    });
-
-    /**
-     * Same root cause through the error path: a queued asyncFn that throws
-     * synchronously goes to _error -> _settle -> flush() (src/internal.js:1790)
-     * during the drain. Actual: RangeError instead of an errored resource.
-     */
-    test("batched resource set(value, fn) whose fn throws synchronously sets the error state", () => {
-        const r = resource(0);
-        batch(() => {
-            r.set(1, () => { throw new Error("sync fail"); });
-        });
-        expect(r.is(ERROR)).toBe(true);
-    });
-
-    /**
-     * Expected: inside a batch, r.set(5) then r.set(asyncFn) keeps 5 visible
-     * and passes current = 5 to the callback ("keep current value visible,
-     * replace when done"; queued writes apply in order).
-     * Actual: r.get() is 0 and the callback sees 0. The single-arg resource
-     * form snapshots `this._value` when queued, and asyncAssign writes that
-     * snapshot back at drain time, reverting 5.
-     * Root cause: src/internal.js:516 (set) captures
-     * { _value: this._value } eagerly, and assign(node, payload._value)
-     * (src/internal.js:665) re-applies it.
-     */
-    test("queued resource set(asyncFn) does not revert an earlier queued write", () => {
-        const r = resource(0);
-        let current = null;
-        batch(() => {
-            r.set(5);
-            r.set((rr, cur) => {
-                current = cur;
-                return new Promise(() => {});
-            });
-        });
-        expect(r.get()).toBe(5);
-        expect(current).toBe(5);
-    });
-
 });
 
 describe("contextual writes (c.set)", () => {

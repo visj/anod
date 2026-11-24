@@ -1,5 +1,5 @@
 import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
-import { signal, resource, root, batch, c, REFUSE, PANIC, DISPOSED, ERROR, LOADING } from "#anod";
+import { signal, root, batch, c, REFUSE, PANIC, DISPOSED, ERROR, LOADING } from "#anod";
 import { spawnSync } from "node:child_process";
 
 const tick = () => Promise.resolve();
@@ -373,16 +373,16 @@ describe("Defect identity through awaits", () => {
         expect(got.map((e) => [e.type, e.error])).toEqual([[PANIC, "x"], [PANIC, "y"], [PANIC, "z"]]);
     });
 
-    test("a loader's await of a promise that rejects throws a PANIC holding the reason", async () => {
+    test("a task's await of a promise that rejects throws a PANIC holding the reason", async () => {
         let got;
-        resource(0, async (c) => {
+        c.task(async (c) => {
             try {
                 await c.suspend(Promise.reject("x"));
             } catch (e) {
                 got = e;
             }
             return 1;
-        });
+        }, 0);
         await settle();
         expect([got.type, got.error]).toEqual([PANIC, "x"]);
     });
@@ -640,11 +640,11 @@ describe("whoever settled it gets what no handler took", () => {
         expect(w2.is(DISPOSED)).toBe(true);
     });
 
-    test("res.set(v) at idle resumes a waiter whose onResolve throws: the write throws it", async () => {
-        const res = resource(0, async (cx) => {
+    test("c.set(task, v) at idle resumes a waiter whose onResolve throws: the write throws it", async () => {
+        const res = c.task(async (cx) => {
             await cx.suspend(never());
             return 1;
-        });
+        }, 0);
         let waiter;
         root((r) => {
             waiter = r.effect((cx) => {
@@ -654,7 +654,7 @@ describe("whoever settled it gets what no handler took", () => {
             });
         });
         await settle();
-        const err = thrown(() => res.set(5));
+        const err = thrown(() => c.set(res, 5));
         expect(waiter.is(DISPOSED)).toBe(true);
         expect(err.type).toBe(PANIC);
         expect(err.error).toBe("onResolve 5");
@@ -778,10 +778,10 @@ describe("whoever settled it gets what no handler took", () => {
     });
 
     test("two trees ended by the readers of two waiter tasks of one write: the Fatal holds both errors", async () => {
-        const res = resource(0, async (cx) => {
+        const res = c.task(async (cx) => {
             await cx.suspend(never());
             return 1;
-        });
+        }, 0);
         const make = (name) =>
             root((r) => {
                 const t = r.task((cx) => cx.suspend(res, (v) => v * 10));
@@ -794,7 +794,7 @@ describe("whoever settled it gets what no handler took", () => {
         const a = make("A ends");
         const b = make("B ends");
         await settle();
-        const err = thrown(() => res.set(5));
+        const err = thrown(() => c.set(res, 5));
         expect(a.is(DISPOSED)).toBe(true);
         expect(b.is(DISPOSED)).toBe(true);
         expect(isFatal(err)).toBe(true);

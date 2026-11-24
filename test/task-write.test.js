@@ -1,0 +1,360 @@
+import { describe, test, expect, describeSrc } from "#test-runner";
+import { signal, root, batch, c, LOADING, ERROR, PANIC } from "#anod";
+
+/* A plain c.set() on a task: the value from now on. It takes the place */
+/* of a load in flight, as a write to a stale compute takes the place   */
+/* of its run: the load started before the write.                       */
+/* -------------------------------------------------------------------- */
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function deferred() {
+    let resolve, reject;
+    const promise = new Promise((res, rej) => {
+        resolve = res;
+        reject = rej;
+    });
+    return { promise, resolve, reject };
+}
+
+describe("a plain write to a loading task", () => {
+    test("in a batch: loading ends at the write, and the load's answer is dropped", async () => {
+        const d = deferred();
+        const t = c.task(() => d.promise, "a");
+        batch(() => {
+            c.set(t, "plain");
+        });
+        expect([t.get(), t.is(LOADING)]).toEqual(["plain", false]);
+        d.resolve("server");
+        await tick();
+        expect(t.get()).toBe("plain");
+    });
+
+    test("of the value it already holds still ends loading, and tells its readers", () => {
+        const d = deferred();
+        const t = c.task(() => d.promise, "a");
+        const seen = [];
+        c.effect((c) => { seen.push([c.val(t), c.pending(t)]); });
+        batch(() => {
+            c.set(t, "a");
+        });
+        expect(t.is(LOADING)).toBe(false);
+        expect(seen).toEqual([["a", true], ["a", false]]);
+    });
+
+    test("a task waiting on it resumes with the write", async () => {
+        const d = deferred();
+        const t = c.task(() => d.promise, "a");
+        const waiter = c.task(async (c) => await c.suspend(t));
+        batch(() => {
+            c.set(t, "plain");
+        });
+        await tick();
+        expect(waiter.get()).toBe("plain");
+        d.resolve("server");
+        await tick();
+        expect([t.get(), waiter.get()]).toEqual(["plain", "plain"]);
+    });
+
+    test("a callback waiter resumes with the write, in the same tick", () => {
+        const d = deferred();
+        const t = c.task(() => d.promise, "a");
+        const got = [];
+        const r = root((c) => {
+            c.spawn((c) => {
+                c.suspend(t, (v) => { got.push(v); });
+            });
+        });
+        c.set(t, "plain");
+        expect(got).toEqual(["plain"]);
+        r.dispose();
+    });
+
+    test("an array await over it and another task resumes once both have a value", async () => {
+        const d1 = deferred();
+        const d2 = deferred();
+        const a = c.task(() => d1.promise, "a");
+        const b = c.task(() => d2.promise, "b");
+        let got;
+        const r = root((c) => {
+            c.spawn(async (c) => {
+                got = await c.suspend([a, b]);
+            });
+        });
+        c.set(a, "A");
+        await tick();
+        expect(got).toBe(void 0);
+        d2.resolve("B");
+        await tick();
+        expect(got).toEqual(["A", "B"]);
+        r.dispose();
+    });
+
+    test("from an effect that reads it: loading ends, and the effect runs once more", async () => {
+        const d = deferred();
+        const t = c.task(() => d.promise, "a");
+        const s = signal(0);
+        let runs = 0;
+        c.effect((c) => {
+            runs++;
+            c.val(t);
+            if (c.val(s) > 0) {
+                c.set(t, "fx");
+            }
+        });
+        c.set(s, 1);
+        expect(runs).toBe(3);
+        expect([t.get(), t.is(LOADING)]).toEqual(["fx", false]);
+        d.resolve("server");
+        await tick();
+        expect(t.get()).toBe("fx");
+        expect(runs).toBe(3);
+    });
+
+    test("from a continuation after an await", async () => {
+        const d = deferred();
+        const go = deferred();
+        const t = c.task(() => d.promise, "a");
+        const r = root((c) => {
+            c.spawn(async (c) => {
+                await c.suspend(go.promise);
+                c.set(t, "ctx");
+            });
+        });
+        go.resolve();
+        await tick();
+        expect([t.get(), t.is(LOADING)]).toEqual(["ctx", false]);
+        d.resolve("server");
+        await tick();
+        expect(t.get()).toBe("ctx");
+        r.dispose();
+    });
+
+    test("an effect that cancels a load by writing a cached value when it sees it loading", async () => {
+        const id = signal(1);
+        const cache = { 2: "cached two" };
+        let loads = 0;
+        const t = c.task(async (c) => {
+            loads++;
+            const key = c.val(id);
+            await c.suspend(tick());
+            return "loaded " + key;
+        });
+        await tick();
+        await tick();
+        const seen = [];
+        const r = root((c) => {
+            c.effect((c) => {
+                if (c.pending(t) && cache[id.get()] !== void 0) {
+                    c.set(t, cache[id.get()]);
+                }
+                seen.push(c.val(t));
+            });
+        });
+        c.set(id, 2);
+        await tick();
+        await tick();
+        expect(t.get()).toBe("cached two");
+        expect(t.is(LOADING)).toBe(false);
+        expect(seen[seen.length - 1]).toBe("cached two");
+        expect(loads).toBe(2);
+        r.dispose();
+    });
+
+    test("a write made in a cleanup, as on unmount, takes the load's place for readers elsewhere", async () => {
+        const d = deferred();
+        const t = c.task(() => d.promise, "a");
+        const seen = [];
+        c.effect((c) => { seen.push(c.val(t)); });
+        const r = root((c) => {
+            c.cleanup(() => { c.set(t, "left"); });
+        });
+        r.dispose();
+        expect(t.get()).toBe("left");
+        d.resolve("server");
+        await tick();
+        expect(seen).toEqual(["a", "left"]);
+    });
+
+    test("its controller is aborted, and a new one is given to the next run", async () => {
+        const s = signal(1);
+        const signals = [];
+        const t = c.task((c) => {
+            c.val(s);
+            signals.push(c.controller().signal);
+            return new Promise(() => {});
+        }, 0);
+        c.set(t, 5);
+        expect(signals[0].aborted).toBe(true);
+        c.set(s, 2);
+        t.get();
+        expect(signals.length).toBe(2);
+        expect(signals[1].aborted).toBe(false);
+    });
+
+    test("its cleanups and finalizers run at the write", () => {
+        const log = [];
+        const t = c.task((c) => {
+            c.cleanup(() => { log.push("cleanup"); });
+            c.finalize(() => { log.push("finalize"); });
+            return new Promise(() => {});
+        }, 0);
+        c.set(t, 5);
+        expect(log).toEqual(["finalize", "cleanup"]);
+    });
+});
+
+describe("a plain write to a task with a stream", () => {
+    test("after the first yield: the next yield is dropped, and the stream is closed at once", async () => {
+        const step = deferred();
+        let closed = false;
+        const t = c.task(async function* () {
+            try {
+                yield 1;
+                await step.promise;
+                yield 2;
+            } finally {
+                closed = true;
+            }
+        }, 0);
+        await tick();
+        expect(t.get()).toBe(1);
+        c.set(t, 100);
+        expect(t.get()).toBe(100);
+        step.resolve();
+        await tick();
+        expect(t.get()).toBe(100);
+        expect(closed).toBe(true);
+    });
+
+    test("a refresh after the write opens the stream again", async () => {
+        let opened = 0;
+        const t = c.task(async function* () {
+            opened++;
+            yield "feed " + opened;
+            await new Promise(() => {});
+        }, "");
+        await tick();
+        c.set(t, "pushed");
+        expect(t.get()).toBe("pushed");
+        t.refresh();
+        t.get();
+        await tick();
+        expect([t.get(), opened]).toEqual(["feed 2", 2]);
+    });
+});
+
+describe("a plain write to a task that waits on a callback", () => {
+    test("is not overwritten by a late resolve", () => {
+        let res;
+        const t = c.task((c) => {
+            c.suspend((resolve) => { res = resolve; });
+        }, 0);
+        expect(t.is(LOADING)).toBe(true);
+        c.set(t, 100);
+        res(2);
+        expect([t.get(), t.is(LOADING)]).toEqual([100, false]);
+    });
+});
+
+describe("a plain write to a failed task", () => {
+    test("replaces the error: readers get the value, not a throw", async () => {
+        const t = c.task(async () => { throw new Error("net"); }, 1);
+        await tick();
+        expect(t.is(ERROR)).toBe(true);
+        c.set(t, 5);
+        const seen = [];
+        c.effect((c) => {
+            try {
+                seen.push(["value", c.val(t)]);
+            } catch (err) {
+                seen.push(["threw", err]);
+            }
+        });
+        expect(seen).toEqual([["value", 5]]);
+        expect(t.is(ERROR)).toBe(false);
+    });
+
+    test("in a batch too", async () => {
+        const t = c.task(async () => { throw new Error("net"); }, 1);
+        await tick();
+        batch(() => {
+            c.set(t, 7);
+        });
+        expect([t.get(), t.is(ERROR)]).toEqual([7, false]);
+    });
+
+    test("a reader of c.rejected(t) alone runs when the write replaces the error", async () => {
+        const t = c.task(async () => { throw new Error("net"); }, 1);
+        await tick();
+        const seen = [];
+        c.effect((c) => { seen.push(c.rejected(t) !== null); });
+        c.set(t, 5);
+        expect(seen).toEqual([true, false]);
+    });
+
+    test("an updater on a task that failed while loading again gets its last good value", async () => {
+        const fail = signal(false);
+        const t = c.task(async (c) => {
+            if (c.val(fail)) {
+                throw new Error("net");
+            }
+            return 10;
+        });
+        await tick();
+        c.set(fail, true);
+        t.get();
+        await tick();
+        expect(t.is(ERROR)).toBe(true);
+        c.set(t, (v) => v + 1);
+        expect([t.get(), t.is(ERROR)]).toEqual([11, false]);
+    });
+});
+
+describe("readers that throw on a write to a task", () => {
+    test("the write lands, and throws their error", () => {
+        const d = deferred();
+        const t = c.task(() => d.promise, 0);
+        const r = root((c) => {
+            c.effect((c) => {
+                if (c.val(t) === 5) {
+                    throw new Error("reader");
+                }
+            });
+        });
+        let caught;
+        try {
+            c.set(t, 5);
+        } catch (err) {
+            caught = err;
+        }
+        expect(caught.type).toBe(PANIC);
+        expect(caught.error.message).toBe("reader");
+        expect(t.get()).toBe(5);
+        r.dispose();
+    });
+});
+
+describeSrc("engine state after a write to a loading task", () => {
+    test("waiters are unlisted when the write resumes them", async () => {
+        const d = deferred();
+        const t = c.task(() => d.promise, 0);
+        const r = root((c) => {
+            c.spawn(async (c) => { await c.suspend(t); });
+            c.spawn((c) => { c.suspend(t, () => {}); });
+        });
+        await tick();
+        expect(t._chan._waiters.length).toBe(6);
+        c.set(t, 1);
+        expect(t._chan._waiters).toBe(null);
+        r.dispose();
+    });
+
+    test("the write gives the task a new activation: the load's is stale", async () => {
+        const d = deferred();
+        const t = c.task(() => d.promise, 0);
+        const before = t._time;
+        c.set(t, 1);
+        expect(t._time).toBeGreaterThan(before);
+    });
+});

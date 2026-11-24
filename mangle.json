@@ -384,7 +384,25 @@
       "$holdTick": "Re",
       "$nextTick": "Te",
       "$endTick": "Ue",
-      "$Fault": "Ve"
+      "$Fault": "Ve",
+      "$POSTS": "We",
+      "$Post": "Xe",
+      "$PostProto": "Ye",
+      "$writeCompute": "Ze",
+      "$commitCompute": "$e",
+      "$refreshDeps": "ur",
+      "$runPost": "hr",
+      "$landPost": "sr",
+      "$guess": "cr",
+      "$fold": "wr",
+      "$refold": "yr",
+      "$canSend": "dr",
+      "$sendPost": "vr",
+      "$deliverPost": "Er",
+      "$endPost": "br",
+      "$settlePost": "kr",
+      "$settleLog": "_r",
+      "$release": "Ar"
     }
   },
   "props": {
@@ -448,7 +466,12 @@
       "$_hooks": "i",
       "$_pending": "kt",
       "$_err": "_t",
-      "$_val": "At"
+      "$_val": "At",
+      "$_log": "Pt",
+      "$_tasks": "Ct",
+      "$_send": "jt",
+      "$_resolve": "xt",
+      "$_reject": "St"
     }
   }
 }

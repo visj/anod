@@ -152,7 +152,7 @@ Changes to anod suggested by these examples, roughly from smallest to largest.
 
 ### 1. Tell readers when a task starts loading again (05, 12, 13): done
 
-A task that re-ran because a dependency changed didn't tell its readers it was loading, so `c.pending(task)` was never seen as `true` on a reload. Now, as with a resource:
+A task that re-ran because a dependency changed didn't tell its readers it was loading, so `c.pending(task)` was never seen as `true` on a reload. Now:
 
 - A task that starts loading, and wasn't loading already, tells its readers. Both the promise and the callback form of `c.suspend()` do.
 - Its settle always counts as a change, even to an equal value, so readers run again and see the loading end. `c.equal()` still applies to a sync result, but no longer hides an async settle.
@@ -167,21 +167,17 @@ Example 12 needed no engine change. Its task is still loading `"A"` when the use
 
 `node.refresh()`, or `c.refresh()` from inside a run, runs a compute, task, effect, spawn or action again as if a dependency had changed. Only that node runs; its readers run only if its value changes. This differs from `notify()` on a signal, which runs everything that reads the signal. A compute with no readers goes stale and runs on its next read. Called while the engine is busy, including during the node's own run, it is queued like a write.
 
-It covers a retry (13) and any value derived from outside the graph, such as `localStorage`, sync or async. A resource's `refresh()` with a loader is still open: see 4.
+It covers a retry (13) and any value derived from outside the graph, such as `localStorage`, sync or async.
 
-### 3. `c.controller()` in a resource's loader (07): done
+### 3. Writable tasks and posts (07, 08): done
 
-A resource's loader has `c.controller()`, aborted when a newer load, save or plain write supersedes the load. A save has none: it runs to completion (see 4).
+A value the server owns is a task, and a write to the server is a post: `c.post(fn, arg)` runs `fn(c, arg)` as a write that takes time. The earlier resource, with its loader, saves and server value, is gone.
 
-### 4. Loaders and the server's value (07, 08): done
+- **A plain `c.set(task, value)`** is the task's value from now on, as a server's push is. It takes the place of a load in flight, whose controller is aborted.
+- **A post's `c.set(task, value)`** is shown at once, on top of the task's value, and is the value for good once the post settles. If the post fails, its writes are dropped and the ones after them replayed. The task is loading meanwhile, and doesn't run until every post that wrote it has settled.
+- **Requests** made with `c.suspend(fn)` are sent one at a time for posts that write the same task, in the order the posts started. A post runs to completion.
 
-A resource keeps the server's value next to its own: `resource(seed, loader)`, where `refresh()` runs the loader again.
-
-- **Loads** (the loader) are dropped and aborted when superseded, as a task's run is.
-- **Saves** (`set(value, fn)` and `set(fn)`) run to completion, since the server may have applied them already. What a save returns, or the value it wrote if it returns nothing, is the server's value, unless a later activation confirmed one. Only the newest save sets the value.
-- **When the newest save fails**, the value falls back to the server's value. `is(ERROR)` and `c.rejected()` report the error, and reads don't throw.
-
-08 needs no rollback code and no extra request. A loader runs at creation, as a task's fn does; with `DEFER`, as in 07, the seed is the server's value until the first `refresh()`.
+08 needs no rollback code and no extra request. In 07, the task's first run gives back the list the page was rendered with.
 
 ### 5. Concurrency policies (09)
 

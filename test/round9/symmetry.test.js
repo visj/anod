@@ -20,7 +20,7 @@
  *   doesn't compile under strict: U is inferred from the `null` seed.
  */
 import { describe, test, expect } from "#test-runner";
-import { c, signal, resource, batch, PANIC } from "#anod";
+import { c, signal, batch, PANIC } from "#anod";
 import { spawnSync } from "node:child_process";
 
 const tick = () => Promise.resolve();
@@ -34,7 +34,7 @@ const flush = async (n = 20) => {
 function runIsolated(body) {
 	const src = new URL("../../src/index.js", import.meta.url).href;
 	const script =
-		`import { root, signal, resource, c } from ${JSON.stringify(src)};\n` +
+		`import { root, signal, c } from ${JSON.stringify(src)};\n` +
 		`const rejected = []; process.on("unhandledRejection", (r) => { rejected.push(r !== null && typeof r === "object" && "type" in r ? "Defect:" + String(r.error) : String(r)); });\n` +
 		body;
 	const args = process.versions.bun !== void 0 ? ["-e", script] : ["--input-type=module", "-e", script];
@@ -46,10 +46,10 @@ function runIsolated(body) {
 	}
 }
 
-describe("c.set(): the same verb on a signal and on a resource", () => {
-	/** CONFIRMED BUG: clockSet's resource branch runs transact(writeResource, …), so the updater runs inside the transaction and its throw is collected as a PANIC; ResourceProto.set's save branch resolves the updater before transact on purpose (docs/failing-tests.md 2.4), and no test pins the PANIC. Cold path: resolve with resolveStart before transact. Promise: "An updater that throws at idle, before anything is written, throws its own value." (README §What the caller gets). Actual: a Defect {type: PANIC, error: "upd"}; c.set(signal, …), r.set(updater, fn) and c.set(r, updater, fn) all throw "upd" itself. */
-	test("c.set(resource, updater) at idle whose updater throws throws its own value, as for a signal", () => {
-		const r = resource(0);
+describe("c.set(): the same verb on a signal and on a task", () => {
+	/** Was B2, on a resource. A task is written as a signal is: the updater runs at the call (writeCompute). */
+	test("c.set(task, updater) at idle whose updater throws throws its own value, as for a signal", () => {
+		const r = c.task(() => 0);
 		let err;
 		try {
 			c.set(r, () => {
@@ -62,10 +62,10 @@ describe("c.set(): the same verb on a signal and on a resource", () => {
 		expect(r.get()).toBe(0);
 	});
 
-	/** UNCLEAR (verifier): same root cause as the batch test below: in a step, contextSet sets IDLE false, so clockSet queues the resource write (postSettle writeResource) and the updater runs in endTick's drain, where the throw belongs to no node, so rule 6 of docs/snapshot-plan.md sends it to the unhandled channel. Rule 3 moved a signal's updater to the call ("throws to the caller, raw") but said "Resources keep their current write path". Options: (a) run a resource's updater at the call too, against its last queued value, so the step catches the raw value; (b) keep it at the drain and document that it is an unhandled rejection (or route it to the writer's owners). Recommend (a). Cold path. Hunter's note: (BUG) in a step after an await, c.set(resource, updater) whose updater throws can't be caught, and no handler is asked: it becomes an unhandled rejection. Promise: "An updater that throws at idle, before anything is written, throws its own value." (README §What the caller gets); for a signal the same call in the same place throws "upd" to the caller. Actual: the catch never runs, the root's recover handler is not asked, and process gets an unhandled rejection Defect "upd". */
-	test("in a continuation, c.set(resource, updater) whose updater throws throws to the caller, as for a signal", () => {
+	/** Was U4, on a resource: its updater ran at the drain. A task's runs at the call. */
+	test("in a continuation, c.set(task, updater) whose updater throws throws to the caller, as for a signal", () => {
 		const out = runIsolated(`
-			const r = resource(0);
+			const r = c.task(() => 0);
 			const log = [];
 			root((rc) => {
 				rc.recover((e) => log.push("root " + e.error));
@@ -83,9 +83,9 @@ describe("c.set(): the same verb on a signal and on a resource", () => {
 		expect(out).toEqual({ log: ["caught upd"], rejected: [] });
 	});
 
-	/** DOC (verifier: confirmed; same doc mismatch as round9/sync.test.js "an updater passed to c.set() inside a batch runs at drain time", seen from the resource side; same root cause as the continuation test above). README §Batching says a queued updater "runs at drain time"; types/internal.d.ts Writer says "An updater runs at once, on the value the writes queued before it leave". Since the snapshot change a signal's updater runs at the call and a resource's at the drain, so each doc is right for one Writable only. Actual: ["after", "updater"] for a resource, ["updater", "after"] for a signal. */
-	test("c.set(resource, updater) in a batch runs the updater at the call, as a signal's does", () => {
-		const r = resource(0);
+	/** Was a DOC row, on a resource. A task's updater runs at the call, as the types say. */
+	test("c.set(task, updater) in a batch runs the updater at the call, as a signal's does", () => {
+		const r = c.task(() => 0);
 		const log = [];
 		batch(() => {
 			c.set(r, (p) => {
@@ -115,25 +115,5 @@ describe("c.set(): the same verb on a signal and on a resource", () => {
 	test("the README's signal.set() exists", () => {
 		const name = signal("Vilhelm");
 		expect(typeof name.set).toBe("function");
-	});
-});
-
-describe("c.suspend(): the same verb in every async context", () => {
-	/** DOC (verifier): deliberate: ResourceProto.suspend says resources "cannot await tasks or other resources" and wraps anything not a function in Promise.resolve; types' ResourceContext takes only a promise or a setup fn, so TS catches it (the sane-input rule: no runtime throw). README §Await should say a loader's and a save's c.suspend take a promise or a setup fn only. Same root as the onResolve test below. Hunter's note: (UNCLEAR) in a loader, `await c.suspend(task)` resolves to the Task node itself, not its value (a save does the same, and an array comes back unawaited). Why: README §Await says c.suspend() "accepts a promise, a task or resource, or an array", and a loader is the async counterpart of a task's fn; but types' ResourceContext only takes a promise, and the source comment says resources "cannot await tasks". Either it should wait, or refuse loudly. Actual: r.get() is the Task object. */
-	test("a loader that awaits a task through c.suspend() gets the task's value", async () => {
-		const t = c.task(async (c) => {
-			await c.suspend(tick());
-			return 9;
-		});
-		const r = resource(0, async (c) => await c.suspend(t));
-		await flush();
-		expect(r.get()).toBe(9);
-	});
-
-	/** DOC (verifier): ResourceProto.suspend and SaveProto.suspend take one argument by design (source: "Only supports raw promises and the callback pattern"), and types have no callback overload. The README sentence quoted is in the "callbacks or await, not both" paragraph, where "callback suspend" means the setup form; README should say onResolve/onReject are for tasks and spawns. Same root as the test above. Hunter's note: (UNCLEAR) in a loader (and in a save), c.suspend(promise, onResolve) ignores onResolve: the promise is returned, the loader returns it, and the resource settles with the raw value. Why: README §Callbacks: "c.suspend(task, onResolve, onReject) reads a task, a resource, a promise, or an array of them, through callbacks", and "The same holds for a resource's loader and for a save"; types' ResourceContext has no callback overload. Actual: 4, and onResolve never runs. */
-	test("a loader's c.suspend(promise, onResolve) settles with what onResolve returns", async () => {
-		const r = resource(0, (c) => c.suspend(Promise.resolve(4), (v) => v * 2));
-		await flush();
-		expect(r.get()).toBe(8);
 	});
 });

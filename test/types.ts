@@ -2,13 +2,13 @@
  * Type tests, checked by `tsc -p .`: each line fails to compile if a
  * type is wrong. Nothing here runs.
  */
-import { c, root, resource, DEFER, STABLE } from "../types/index.js";
+import { c, root, DEFER, STABLE } from "../types/index.js";
 import type {
 	Defect,
 	Signal,
 	MutableSignal,
 	Task,
-	Resource,
+	Post,
 	Spawn,
 	Compute,
 	ReadonlySignal,
@@ -26,7 +26,7 @@ function expectType<A>() {
 
 type User = { name: string; orgId: number };
 declare const userId: Task<number>;
-declare const flag: Resource<boolean>;
+declare const flag: Task<boolean>;
 declare const plain: Signal<number>;
 declare function fetchUser(id: number): Promise<User>;
 declare function org(id: number): Task<{ title: string }>;
@@ -181,7 +181,7 @@ root((r) => {
 	userId.refresh();
 	r.effect(() => {}).refresh();
 	r.spawn(async () => {}).refresh();
-	// A signal is written, not refreshed (a resource refreshes its loader)
+	// A signal is written, not refreshed (a task runs its fn again)
 	// @ts-expect-error
 	plain.refresh();
 	flag.refresh();
@@ -191,28 +191,55 @@ root((r) => {
 	r.on(count, () => {}).refresh();
 });
 
-// A resource with a loader, saves and refresh()
+// A task, written by posts and by plain writes
 root((r) => {
-	const count = resource(0, async (c) => {
+	const count = r.task(async (c) => {
 		const signal = c.controller().signal;
 		return await c.suspend(fetch("/count", { signal }).then((res) => res.json() as Promise<number>));
-	});
-	expectType<Resource<number>>()(count);
+	}, 0);
+	expectType<Task<number>>()(count);
 	count.refresh();
-	count.set((n) => n + 1, async (c) => {
-		await c.suspend(fetch("/like", { method: "POST" }));
+	// A plain write, as a server's push
+	c.set(count, 5);
+	// A post: the arg's type comes from the fn's parameter, or from the arg
+	const like = async (c: Post, by: number) => {
+		c.set(count, (n) => n + by);
+		const answer = await c.suspend(() => fetch("/like", { method: "POST" }).then((res) => res.json() as Promise<number>));
+		expectType<number>()(answer);
+		c.set(count, answer);
+	};
+	r.post(like, 1);
+	// @ts-expect-error
+	r.post(like, "one");
+	c.post((c, id) => {
+		expectType<string>()(id);
+		c.set(count, 1);
+	}, "id");
+	// The callback form: the request ends the post
+	c.post((c) => {
+		c.set(count, 2);
+		c.suspend((resolve, reject) => {
+			fetch("/like").then(() => resolve(), reject);
+		});
 	});
-	count.set(1, (c, n) => n);
-	// A save has no controller: it runs to completion
-	count.set(2, async (c) => {
+	// A post writes a task with its own value type
+	c.post((c) => {
+		// @ts-expect-error
+		c.set(count, "two");
+	});
+	// A post has no controller: it runs to completion
+	c.post((c) => {
 		// @ts-expect-error
 		c.controller();
+		expectType<number>()(c.version());
 	});
-	// A loader gives the resource's value type
-	// @ts-expect-error
-	resource(0, () => "x");
+	// A post can post
+	c.post((c) => {
+		c.post(like, 2);
+	});
 	r.effect((c) => {
 		expectType<Defect | null>()(c.rejected(count));
+		c.post(like, 3);
 	});
 });
 
@@ -228,10 +255,8 @@ root((r) => {
 	r.effect(s, () => {}, DEFER);
 });
 
-// A resource takes DEFER, and no other option
-resource(0, () => 1, DEFER);
-// @ts-expect-error
-resource(0, () => 1, STABLE);
+// A task takes DEFER
+c.task(async () => 1, 0, DEFER);
 
 // c.set() is the one way to write: on the global c, a root and every context
 declare const mut: MutableSignal<number[]>;

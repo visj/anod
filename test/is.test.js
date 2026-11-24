@@ -1,7 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import {
     signal,
-    resource,
     root,
     c,
     STABLE,
@@ -113,15 +112,25 @@ describe("is()", () => {
         expect(t.get()).toBe(5);
     });
 
-    test("LOADING and ERROR on a resource", async () => {
-        const r = resource(1);
+    test("LOADING on a task a post has written, until the post settles", async () => {
+        const t = c.task(() => 1);
         let reject;
-        r.set(async (cx) => await cx.suspend(new Promise((_, rej) => (reject = rej))));
-        expect(r.is(LOADING)).toBe(true);
+        const errors = [];
+        const r = root((r) => {
+            r.recover((err) => { errors.push(err.error.message); });
+            r.post(async (cx) => {
+                cx.set(t, 2);
+                await new Promise((_, rej) => (reject = rej));
+            });
+        });
+        expect(t.is(LOADING)).toBe(true);
         reject(new Error("failed"));
         await settle();
-        expect(r.is(LOADING)).toBe(false);
-        expect(r.is(ERROR)).toBe(true);
+        expect(t.is(LOADING)).toBe(false);
+        /** The post failed, not the task: its value is back, and it has no error. */
+        expect([t.is(ERROR), t.get()]).toEqual([false, 1]);
+        expect(errors).toEqual(["failed"]);
+        r.dispose();
     });
 
     test("a plain signal has no options or states", () => {
@@ -157,7 +166,6 @@ describe("is()", () => {
         const n = c.compute(() => 1);
         const e = c.effect(() => {});
         const r = root(() => {});
-        const res = resource(1);
         for (const name of ["stable", "weak", "eager"]) {
             expect(n[name]).toBeUndefined();
             expect(e[name]).toBeUndefined();
@@ -166,7 +174,6 @@ describe("is()", () => {
             expect(name in n).toBe(false);
             expect(name in e).toBe(false);
             expect(name in r).toBe(false);
-            expect(name in res).toBe(false);
         }
     });
 

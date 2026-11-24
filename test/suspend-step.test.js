@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, batch, PANIC, LOADING, ERROR, c } from "#anod";
+import { signal, root, batch, PANIC, LOADING, ERROR, c } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = async (n = 10) => {
@@ -393,9 +393,9 @@ describe("steps: a promise a callback returns is adopted", () => {
 		r.dispose();
 	});
 
-	test("a returned task or resource is the run's value, as the fn's would be", () => {
+	test("a returned task or signal is the run's value, as the fn's would be", () => {
 		let fromStep, fromFn, fromRes;
-		const res = resource(0);
+		const res = signal(0);
 		let a;
 		const r = root((r) => {
 			a = done(r, 1);
@@ -803,9 +803,9 @@ describe("promises and plain values in suspend", () => {
 	});
 });
 
-describe("an async write tells readers the resource is loading", () => {
-	test("r.set(fn) with a promise makes c.pending(r) true for its readers", async () => {
-		const res = resource(1);
+describe("a post tells readers the task is loading", () => {
+	test("a post that awaits a promise makes c.pending(t) true for its readers", async () => {
+		const res = c.task(() => 1);
 		const d = deferred();
 		const seen = [];
 		const r = root((r) => {
@@ -813,16 +813,20 @@ describe("an async write tells readers the resource is loading", () => {
 				seen.push(cx.pending(res));
 			});
 		});
-		res.set((cx) => cx.suspend(d.promise));
+		c.post(async (cx) => {
+			cx.set(res, 1);
+			cx.set(res, await d.promise);
+		});
 		expect(seen).toEqual([false, true]);
 		d.resolve(5);
 		await settle();
 		expect(seen).toEqual([false, true, false]);
+		expect(res.get()).toBe(5);
 		r.dispose();
 	});
 
-	test("r.set(fn) with a callback suspend makes c.pending(r) true for its readers", async () => {
-		const res = resource(1);
+	test("a post with a callback request makes c.pending(t) true for its readers", async () => {
+		const res = c.task(() => 1);
 		let finish;
 		const seen = [];
 		const r = root((r) => {
@@ -830,9 +834,13 @@ describe("an async write tells readers the resource is loading", () => {
 				seen.push(cx.pending(res));
 			});
 		});
-		res.set((cx) => {
+		c.post((cx) => {
+			cx.set(res, 1);
 			cx.suspend((resolve) => {
-				finish = resolve;
+				finish = (v) => {
+					cx.set(res, v);
+					resolve();
+				};
 			});
 		});
 		expect(seen).toEqual([false, true]);
@@ -843,8 +851,8 @@ describe("an async write tells readers the resource is loading", () => {
 		r.dispose();
 	});
 
-	test("a write to a resource that is already loading doesn't tell its readers again", async () => {
-		const res = resource(1);
+	test("a post on a task that is already loading for a post doesn't tell its readers again", async () => {
+		const res = c.task(() => 1);
 		const d1 = deferred();
 		const d2 = deferred();
 		let runs = 0;
@@ -854,18 +862,23 @@ describe("an async write tells readers the resource is loading", () => {
 				runs++;
 			});
 		});
-		res.set((cx) => cx.suspend(d1.promise));
+		const write = async (cx, d) => {
+			cx.set(res, 1);
+			cx.set(res, await d.promise);
+		};
+		c.post(write, d1);
 		expect(runs).toBe(2);
-		res.set((cx) => cx.suspend(d2.promise));
+		c.post(write, d2);
 		expect(runs).toBe(2);
-		d2.resolve(3);
+		d1.resolve(1);
+		d2.resolve(1);
 		await settle();
 		expect(runs).toBe(3);
 		r.dispose();
 	});
 
-	test("an async write queued in a batch tells readers when the batch ends", async () => {
-		const res = resource(1);
+	test("a post made in a batch tells readers when the batch ends", async () => {
+		const res = c.task(() => 1);
 		const d = deferred();
 		const seen = [];
 		const r = root((r) => {
@@ -874,7 +887,10 @@ describe("an async write tells readers the resource is loading", () => {
 			});
 		});
 		batch(() => {
-			res.set((cx) => cx.suspend(d.promise));
+			c.post(async (cx) => {
+				cx.set(res, 1);
+				cx.set(res, await d.promise);
+			});
 		});
 		expect(seen).toEqual([false, true]);
 		d.resolve(5);
@@ -883,16 +899,19 @@ describe("an async write tells readers the resource is loading", () => {
 		r.dispose();
 	});
 
-	test("a sync result doesn't make the resource loading", () => {
-		const res = resource(1);
+	test("a post with no request leaves the task not loading", () => {
+		const res = c.task(() => 1);
 		let runs = 0;
 		const r = root((r) => {
 			r.effect((cx) => {
 				cx.pending(res);
+				cx.val(res);
 				runs++;
 			});
 		});
-		res.set(() => 2);
+		c.post((cx) => {
+			cx.set(res, 2);
+		});
 		expect(res.is(LOADING)).toBe(false);
 		expect(res.get()).toBe(2);
 		expect(runs).toBe(2);
@@ -1001,14 +1020,14 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 	test("two writes in a step callback run their common reader once, whatever delivered the callback", async () => {
 		const deliveries = {
 			promise: (r, d) => d.resolve(5),
-			"plain resource write": (r) => r.set(5),
-			"refresh with a sync loader": (r) => r.refresh(),
-			"save with a sync result": (r) => r.set(() => 5)
+			"plain write to the task": (r) => c.set(r, 5),
+			"refresh with a sync result": (r) => r.refresh(),
+			"a post with no request": (r) => c.post((cx) => cx.set(r, 5))
 		};
 		for (const name in deliveries) {
 			let first = true;
 			const d = deferred();
-			const res = resource(0, (c) => {
+			const res = c.task((c) => {
 				if (first) {
 					first = false;
 					return c.suspend(d.promise);

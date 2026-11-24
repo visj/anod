@@ -1,23 +1,36 @@
-import { root, resource } from "anod";
+import { root } from "anod";
 
 export function mount({ api, show }) {
+	let post;
 	/** Seeded with the count the page was rendered with. */
-	const likes = resource(0);
+	let likes;
 
 	const app = root((c) => {
+		likes = c.task(() => 0);
 		c.effect((c) => {
 			const n = c.val(likes);
 			show(c.pending(likes) ? `${n} (saving)` : String(n));
 		});
+		/** A failed like is dropped by anod: nothing to do here. */
+		c.recover(() => {});
+		post = (fn, arg) => c.post(fn, arg);
 	});
 
+	/**
+	 * A post: the new count is shown at once, on top of the task's value.
+	 * What api.like() returns is the server's count, written at this
+	 * post's place, under the clicks made since. A post that fails takes
+	 * back its own write and nothing else.
+	 */
+	const like = (c, count) => {
+		c.set(likes, count);
+		c.suspend(() => api.like().then((server) => {
+			c.set(likes, server);
+		}));
+	};
+
 	return {
-		/**
-		 * A save: what api.like() returns is the server's count. When the
-		 * newest save fails, the value falls back to the last count the
-		 * server confirmed, even one a superseded save returned.
-		 */
-		like: () => likes.set((n) => n + 1, () => api.like()),
+		like: () => post(like, likes.get() + 1),
 		unmount: () => app.dispose()
 	};
 }

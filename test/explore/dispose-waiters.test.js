@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, PANIC, DISPOSED, ERROR, c } from "#anod";
+import { signal, root, PANIC, DISPOSED, ERROR, c } from "#anod";
 import { Defect } from "#anod-internal";
 
 /**

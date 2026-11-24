@@ -5,7 +5,7 @@
  * requests ran, which were aborted, and what the UI showed.
  */
 import { describe, test, expect, describeSrc } from "#test-runner";
-import { signal, resource, root, c } from "#anod";
+import { signal, root, c } from "#anod";
 
 /* ------------------------------------------------------------------ */
 /* Harness                                                             */
@@ -234,12 +234,13 @@ describe("findings", () => {
 	test("an autosave effect that shows its own saving state saves each draft once", async () => {
 		const api = makeApi();
 		const draft = signal("a");
-		const doc = resource("");
+		const doc = c.task(() => "");
 		const ui = [];
 		root((c) => {
 			c.effect((c) => {
 				const d = c.val(draft);
-				c.set(doc, d, async (c) => {
+				c.post(async (c) => {
+					c.set(doc, d);
 					await c.suspend(api.call("save " + d));
 				});
 				ui.push(c.pending(doc) ? "saving" : "saved");
@@ -484,10 +485,10 @@ describe("uncovered guarantees (passing): interop", () => {
 const waiters = (node) => (node._chan !== null && node._chan._waiters !== null ? node._chan._waiters.length / 3 : 0);
 
 describeSrc("uncovered guarantees (passing): long sessions", () => {
-	test("1,000 re-runs or remounts of a waiter on a task or resource stuck loading leave at most one waiter", async () => {
+	test("1,000 re-runs or remounts of a waiter on a task stuck loading leave at most one waiter", async () => {
 		const tick = signal(0);
 		const show = signal(true);
-		const r = resource(0, (c) => c.suspend(never()));
+		const r = c.task((c) => c.suspend(never()), 0);
 		const tasks = [];
 		root((c) => {
 			const viaAwait = c.task(async (c) => await c.suspend(never()));

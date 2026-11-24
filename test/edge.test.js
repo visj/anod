@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, batch, c, STABLE, DEFER, LOADING, ERROR, PANIC } from "#anod";
+import { signal, root, batch, c, STABLE, DEFER, LOADING, ERROR, PANIC } from "#anod";
 
 const tick = () => Promise.resolve();
 
@@ -959,15 +959,15 @@ describe("edge cases", () => {
     });
 
     describe("the time a node counts as having run", () => {
-        test("an effect that pulls a compute after another effect's loader ran in the pass does not re-run for an unchanged compute", () => {
-            /** A loader that runs inside an effect (a resource made in the run) moves the time on. */
+        test("an effect that pulls a compute after another effect's post ran in the pass does not re-run for an unchanged compute", () => {
+            /** A post that runs inside an effect moves the time on. */
             const s1 = signal(0);
             const s2 = signal(0);
             let runs = 0;
             const r = root(r => {
                 r.effect(c => {
                     c.val(s1);
-                    resource(0, () => 1);
+                    c.post(() => {});
                 });
                 const x = r.compute(c => c.val(s1) * 2);
                 const y = r.compute(c => c.val(s2) > 100);

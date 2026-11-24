@@ -7,7 +7,7 @@ anod is a fast signal library where async is part of the reactive graph, not bol
 npm install anod
 ```
 
-* **Async without races.** Tasks, resources and spawns are the async versions of computes, signals and effects. When a dependency changes while one is in flight, the old run is dropped: its late response never lands, and its `AbortController` is aborted.
+* **Async without races.** Tasks and spawns are the async versions of computes and effects, and a post is a write that takes time. When a dependency changes while a task or spawn is in flight, the old run is dropped: its late response never lands, and its `AbortController` is aborted.
 * **Tracking that survives `await`.** Every callback gets a context `c`, and `c.val()` reads and subscribes. Since tracking goes through `c` rather than a global listener, a read after an `await` is tracked like any other.
 * **Fast and lean.** A hybrid push/pull graph that reconciles dependencies without allocating. In a benchmark shaped like a real list view, anod is 12–65% faster than alien-signals and 69–93% faster than Solid 2.0's signals (see [Benchmarks](#benchmarks)).
 * **Errors and lifecycles you can reason about.** Every error is a typed `Defect`. `c.recover()` and `c.finalize()` work like `catch` and `finally` for a reactive run, `c.cleanup()` runs before the next one, and `c.shield()` lets an async side effect run to completion.
@@ -54,27 +54,27 @@ query.set("anod");
 
 There is no request id to compare and no `isMounted` flag to check. The requests for `"an"` and `"ant"` are aborted, and even a response that arrived after the abort would be dropped.
 
-The same guard covers writes. A resource is a signal that can be written optimistically and confirmed later:
+Writes to a server get the same care. A post is a write that takes time: what it writes is shown at once, and is kept when the server answers, or dropped if it fails:
 
 ```ts
-import { root, resource, LOADING } from "anod";
+import { root, LOADING } from "anod";
 
-const save = (todos) => new Promise((r) => setTimeout(() => r(todos), 100));
+const save = (todo) => new Promise((r) => setTimeout(() => r({ ...todo, saved: true }), 100));
 
 root((c) => {
-	const todos = resource([]);
+	const todos = c.task(() => []);
 
-	function add(text) {
-		/**
-		 * Shows the todo at once, then settles with what the server
-		 * confirms. If add() runs again before this save returns, both
-		 * saves still finish, but only the latest sets the list. If it
-		 * fails, the list falls back to what the server last confirmed.
-		 */
-		todos.set([...todos.get(), { text, saved: false }], async (c, optimistic) => {
-			const saved = await c.suspend(save(optimistic));
-			return saved.map((t) => ({ ...t, saved: true }));
-		});
+	/**
+	 * Shows the todo at once, on top of the list, and replaces it with
+	 * what the server confirms. Posts that write the same task send one
+	 * at a time, in order. If a post fails, its own writes are dropped,
+	 * and nothing else.
+	 */
+	function add(c, todo) {
+		c.set(todos, (list) => [...list, todo]);
+		c.suspend(() => save(todo).then((saved) => {
+			c.set(todos, (list) => list.map((t) => (t === todo ? saved : t)));
+		}));
 	}
 
 	c.effect(todos, (list) => {
@@ -82,12 +82,13 @@ root((c) => {
 		console.log(items.join(", ") || "(empty)", todos.is(LOADING) ? "(saving)" : "");
 	});
 
-	add("Write docs");
-	setTimeout(() => add("Ship it"), 50);
+	c.post(add, { text: "Write docs", saved: false });
+	setTimeout(() => c.post(add, { text: "Ship it", saved: false }), 50);
 });
 // (empty)
 // … Write docs (saving)
 // … Write docs, … Ship it (saving)
+// ✓ Write docs, … Ship it (saving)
 // ✓ Write docs, ✓ Ship it
 ```
 
@@ -104,9 +105,9 @@ root((c) => {
 		- [Action](#action)
 		- [Batching](#batching)
 	- [Async reactivity](#async-reactivity)
-		- [Resource](#resource)
 		- [Task](#task)
 		- [Spawn](#spawn)
+		- [Writing to a task: `c.post()`](#writing-to-a-task-cpost)
 		- [`c.suspend()`](#csuspend)
 	- [Error handling](#error-handling)
 		- [c.recover(), REFUSE, PANIC, c.fatal()](#crecover-refuse-panic-cfatal)
@@ -154,10 +155,11 @@ anod has these primitives:
 
 | Sync | Async | Role |
 | --- | --- | --- |
-| Signal | Resource | A writable value. A resource can also be written by an async function, optimistically or not. |
-| Compute | Task | A derived value. It runs when created, then only when read after a dependency changed. |
+| Signal | | A writable value. |
+| Compute | Task | A derived value. It runs when created, then only when read after a dependency changed. Both can be written too. |
 | Effect | Spawn | A side effect. It runs again whenever what it reads changes, and owns the nodes it creates. |
 | Action | | The slimmest node: it passes one dependency's value to a function, for small writes like setting a DOM property. |
+| `c.set()` | `c.post()` | A write. A post is a write that takes time: what it writes to a task is shown at once, and confirmed or dropped later. |
 
 A **root** owns the nodes created inside it and disposes them together. Every callback gets a **context** `c`, through which it reads (`c.val()`), writes (`c.set()`) and creates owned nodes (`c.compute()`, `c.effect()`, ...).
 
@@ -281,6 +283,26 @@ root((c) => {
 });
 ```
 
+A compute can be written, with `c.set()`, as a signal is. The write overrides what the fn derived, until a dependency changes: the fn then runs again, and gets the written value as `prev`, so it can keep it. This is derived state that the user can also edit, such as an input that starts from a server value, or a selection that survives while its item is still in the list:
+
+```ts
+import { root, signal, c } from "anod";
+root((r) => {
+	const items = signal(["a", "b", "c"]);
+	const selected = r.compute((c, prev) => {
+		const list = c.val(items);
+		return list.includes(prev) ? prev : list[0];
+	});
+	c.set(selected, "c"); // the user picks "c"
+	c.set(items, ["b", "c", "d"]); // still "c"
+	c.set(items, ["x", "y"]); // "c" is gone: "x"
+});
+```
+
+* The write is the newest change: it replaces an error, and a compute that was out of date is up to date again, without its fn running.
+* An updater, `c.set(node, (value) => next)`, gets the value a read would give, so it brings the compute up to date first.
+* A dependency that changes after the write runs the fn again.
+
 #### Effect
 
 An effect is a receiver that listens to senders and performs actions.
@@ -384,68 +406,7 @@ root((c) => {
 
 ### Async reactivity
 
-Each sync primitive has an async counterpart: a resource is a signal, a task is a compute, and a spawn is an effect, each of which can wait on promises and on each other. They share one guard: when a node runs again or is disposed, whatever its previous run was waiting on is dropped.
-
-#### Resource
-
-A resource is an async Signal: a value that lives on a server. It keeps two values side by side:
-
-* **The value:** what readers see, optimistic or confirmed.
-* **The server's value:** the last value a load, a save or a plain write confirmed. The value falls back to it when a save fails.
-
-```ts
-import { root, resource, LOADING, ERROR } from "anod";
-
-root((c) => {
-	/**
-	 * Seeded with [], and loaded at once by the loader. refresh() runs
-	 * the loader again. A load's controller is aborted when a newer
-	 * load, save or write replaces it.
-	 */
-	const todos = resource([], async (c) => {
-		const res = await c.suspend(fetch("/api/todos", { signal: c.controller().signal }));
-		return res.json();
-	});
-
-	function add(text) {
-		/**
-		 * An optimistic write, then a save. What the save returns is the
-		 * server's value; returning nothing confirms the optimistic one.
-		 */
-		todos.set((list) => [...list, text], async (c) => {
-			await c.suspend(fetch("/api/todos", { method: "POST", body: text }));
-		});
-	}
-
-	c.effect((c) => {
-		const list = c.val(todos);
-		const failed = c.rejected(todos);
-		console.log(list.join(", "), c.pending(todos) ? "(saving)" : "", failed ? "(not saved)" : "");
-	});
-
-	document.querySelector("#reload").onclick = () => todos.refresh();
-});
-```
-
-A loader runs at creation, as a task's fn does. With `DEFER`, `resource(seed, loader, DEFER)`, the seed is the server's value until the first `refresh()`: for a value the page was rendered or hydrated with.
-
-There are three ways to write to a resource:
-
-* **`r.set(value)`, a plain write**, writes like a signal. It is also the server's value from then on, and it supersedes the work in flight.
-* **`r.set(value, fn)`, an optimistic write and a save**, shows `value` at once, then runs `fn(c, optimistic)`.
-* **`r.set(fn)`, a save**, runs `fn(c, current)` with no optimistic value: the current value stays visible until it settles.
-
-While a save or a load is in flight, `is(LOADING)` is true, and its readers are told when it starts, so `c.pending(resource)` sees it. A save or a load that returns a value synchronously settles at once.
-
-**Saves run to completion.** The server may already have applied a save that a newer write supersedes, so anod doesn't drop it, and a save has no controller to abort. Only the newest save sets the value. What an older one returns still counts as the server's value, if no later activation confirmed one. Inside a save, `c.suspend()` returns the promise as it is, and the callback form works as elsewhere.
-
-**When the newest save fails**, the value falls back to the server's value, with no rollback code. The resource then reports the failure without losing its value: `is(ERROR)` is true and `c.rejected(resource)` gives the error, while `get()` and `c.val()` return the value it fell back to, without throwing. Nodes waiting on it resume with that value. The next write or refresh clears the error. An older save that fails changes nothing.
-
-Two clicks on a like button, where the first save succeeds and the second fails, end on the count the first one returned. Two saves that both fail go back to what the server held before either, not to the first click's guess.
-
-**A load that fails** is an error, as a task's is: the value is the `Defect`, and reading it throws. The server's value is kept, and the next successful load, save or write replaces the error.
-
-A plain write counts as a new write however it is made: `.set()`, inside a batch, or `c.set()` from a node. It discards what a load in flight produces later, including the next `yield` of a generator or a later `resolve`. A plain write to a resource that is loading or failed settles it with the written value, even an equal one, so `is(LOADING)` and `is(ERROR)` turn false and the nodes waiting on it resume. Since every plain write ends the work in flight, a batched one is queued even when the value is unchanged.
+A task is an async compute and a spawn is an async effect. Each can wait on promises and on each other, and they share one guard: when a node runs again or is disposed, whatever its previous run was waiting on is dropped. A write has an async counterpart too: `c.post()`, a write that takes time.
 
 #### Task
 
@@ -514,6 +475,73 @@ root((c) => {
 	url.set("/api/other");
 });
 ```
+
+#### Writing to a task: `c.post()`
+
+A task holds a value that comes from elsewhere, usually a server. There are two ways to write one.
+
+**A plain `c.set(task, value)`** is the task's value from now on, as a server's push or a cached answer is. It takes the place of a load in flight: the load started before the write, so its controller is aborted and what it delivers later is dropped. Nodes waiting on the task resume with the written value.
+
+**A post** is a write that takes time. `c.post(fn, arg)` runs `fn(c, arg)` now, and what `fn` writes to a task with `c.set()` is shown at once, on top of the task's value. When the post settles, its writes are the task's value for good. If it fails, they are dropped, and the writes that other posts made after them are replayed, so a failure takes back its own writes and nothing else.
+
+```ts
+import { root, LOADING } from "anod";
+
+root((c) => {
+	const todos = c.task(async (c) => {
+		const res = await c.suspend(fetch("/api/todos", { signal: c.controller().signal }));
+		return res.json();
+	}, []);
+
+	/** One function per endpoint: its guess, its request, and the answer. */
+	function add(c, todo) {
+		c.set(todos, (list) => [...list, todo]);
+		c.suspend(() =>
+			fetch("/api/todos", { method: "POST", body: JSON.stringify(todo) })
+				.then((res) => res.json())
+				.then((saved) => {
+					c.set(todos, (list) => list.map((t) => (t === todo ? saved : t)));
+				})
+		);
+	}
+
+	function remove(c, id) {
+		c.set(todos, (list) => list.filter((t) => t.id !== id));
+		c.suspend(() => fetch("/api/todos/" + id, { method: "DELETE" }));
+	}
+
+	c.effect((c) => {
+		console.log(c.val(todos).map((t) => t.text).join(", "), c.pending(todos) ? "(saving)" : "");
+	});
+
+	document.querySelector("#add").onclick = () => c.post(add, { id: crypto.randomUUID(), text: "Milk" });
+	document.querySelector("#reload").onclick = () => todos.refresh();
+});
+```
+
+A post ends with what its fn does:
+
+* **Nothing:** it settles at once, and its writes land as plain ones.
+* **`c.suspend(request)`:** `request(resolve, reject)` is the post's request, and a promise it returns is adopted. In a fn that returns no promise, the request's outcome ends the post.
+* **A promise it returns,** as an async fn does: the post ends when it settles. Inside it, `await c.suspend(request)` gives the request's answer.
+
+```ts
+async function setQuantity(c, n) {
+	c.set(qty, n);
+	const answer = await c.suspend(() => api.putQuantity(n));
+	c.set(qty, answer.quantity);
+}
+```
+
+* **Requests are sent in order.** A request passed to `c.suspend()` as a function is called when it is the post's turn: posts that write the same task send one at a time, in the order they started. Three clicks on a plus button send three requests, one after the other, while the count shows the last click at once. Posts that write different tasks send at once. A promise passed to `c.suspend()` is a request already sent, which nothing can order, so it is returned as it is.
+* **An answer lands in its own post's place.** A write a post makes when its request is answered goes where its first write went: under the writes that other posts made since. The answer to the first click never overwrites the third.
+* **Values and updaters.** A value, `c.set(task, 4)`, is what the task shows until a later write. An updater, `c.set(task, (v) => v + 1)`, is kept and replayed when the writes before it change: when an earlier post fails, or its answer differs from its guess.
+* **One request, several tasks.** A post can write any number of tasks. Its writes land in one tick, and are kept or dropped together. A post that makes two requests in sequence keeps its writes shown until both are done.
+* **The task is loading meanwhile.** While a post that wrote a task is unsettled, `is(LOADING)` is true, `c.pending(task)` sees it, and a node that awaits the task waits for the value the posts leave. The task doesn't run its own fn until they have settled: a load in flight when the first write lands is dropped, since nothing can tell whether it read the server before or after the post, and the task loads again afterwards. So do a dependency that changed and a `refresh()` made meanwhile.
+* **A plain `c.set()` while posts are unsettled** joins their order: it shows at once, and nothing is dropped.
+* **A post runs to completion.** Nothing re-runs or disposes it, not even the disposal of the owner that posted.
+* **A failed post** goes to the `c.recover()` handlers of the owner that posted, as a `PANIC`. With none, the flush throws it: to the caller of `reject()`, or as an unhandled rejection.
+* **Signals and computes** are written by a post as by any run: a plain write, which a failure doesn't undo.
 
 #### `c.suspend()`
 
@@ -794,11 +822,9 @@ root((c) => {
 });
 ```
 
-`c.set()` also supports writing to resources with an async callback: `c.set(resource, value, asyncFn)`. It writes as `resource.set(value, asyncFn)` would, optimistically and then async, and the node that writes is not run again by its own write, including the resource starting to load.
-
 ### Async state checks: `c.pending()` / `c.rejected()`
 
-`c.pending(sender)` subscribes to a sender and returns `true` if it is loading. It works with tasks, resources, or any sender, and accepts an array of senders, returning `true` if any of them is loading.
+`c.pending(sender)` subscribes to a sender and returns `true` if it is loading. It works with tasks, or any sender, and accepts an array of senders, returning `true` if any of them is loading.
 
 `c.pending()` with no argument asks "am I pending?": whether anything the node has read so far in this run is loading, a read through `c.defer()` included. It doesn't subscribe to anything new. Read first, then ask:
 
@@ -833,15 +859,15 @@ root((c) => {
 Options change how a node evaluates. They are passed in the `opts` argument of the factory that creates the node, and they are fixed from then on: a node cannot become stable or eager later, or stop being one.
 
 ```ts
-c.compute(fn, seed, opts, args);
-c.task(fn, seed, opts, args);
+c.compute(fn, seed, opts);
+c.task(fn, seed, opts);
 c.effect(fn, opts, args);
 c.spawn(fn, opts, args);
-c.compute(dep, fn, seed, opts, args); // bound
+c.compute(dep, fn, seed, opts); // bound
 c.effect(dep, fn, opts); // bound
 ```
 
-The options are `STABLE` and `EAGER` below, and `DEFER`, which skips a node's first run (see [Compute](#compute)), or a resource's first load (see [Resource](#resource)). `EAGER` only applies to computes and tasks. In TypeScript, `opts` takes one option, and an effect or spawn only takes `STABLE` or `DEFER`. JavaScript can combine options with `|`.
+The options are `STABLE` and `EAGER` below, and `DEFER`, which skips a node's first run (see [Compute](#compute)). `EAGER` only applies to computes and tasks. In TypeScript, `opts` takes one option, and an effect or spawn only takes `STABLE` or `DEFER`. JavaScript can combine options with `|`.
 
 #### `STABLE`
 
@@ -1078,7 +1104,7 @@ root((c) => {
 
 #### 2. Await with `c.suspend()`
 
-`c.suspend()` is the primary async delivery mechanism. It accepts a promise, a task or resource, or an array that mixes them. A plain value passes through, as `await value` would.
+`c.suspend()` is the primary async delivery mechanism. It accepts a promise, a task, or an array that mixes them. A plain value passes through, as `await value` would.
 
 **Promise**: wraps the promise so that if the node is disposed or re-run before it resolves, the continuation is silently dropped.
 
@@ -1119,7 +1145,7 @@ root((c) => {
 
 A task that awaits a task which, directly or through other tasks, awaits it back would never settle. The await that closes such a cycle throws `"Cycle detected"` instead, so the tasks fail rather than stay loading. The same goes for an array await, and with callbacks, `onReject` receives the error.
 
-**Array**: awaits multiple tasks, resources and promises concurrently. Returns when all of them have settled, with the values in the same order. A plain value in the array is returned as it is. A promise is waited on like a task, so a rejection reaches you as a `Defect`. With callbacks, an array with a promise in it still takes at least a microtask, since a promise can't be read synchronously.
+**Array**: awaits multiple tasks and promises concurrently. Returns when all of them have settled, with the values in the same order. A plain value in the array is returned as it is. A promise is waited on like a task, so a rejection reaches you as a `Defect`. With callbacks, an array with a promise in it still takes at least a microtask, since a promise can't be read synchronously.
 
 A node waits on one thing at a time. Calling `c.suspend()` again before the previous one has resumed throws, whatever the two are: start both, as in `Promise.all([c.suspend(a), c.suspend(b)])`, and the second throws. Wait on several things with an array instead: `c.suspend([a, b])`.
 
@@ -1187,12 +1213,12 @@ You can only call `c.suspend()` with a setup function or with callbacks once per
 
 #### 4. Task callbacks with `c.suspend(task, onResolve, onReject)`
 
-`c.suspend(task, onResolve, onReject)` reads a task, a resource, a promise, or an array of them, through callbacks instead of `await`. It works like `.then(onResolve, onReject)`, without the promise:
+`c.suspend(task, onResolve, onReject)` reads a task, a promise, or an array of them, through callbacks instead of `await`. It works like `.then(onResolve, onReject)`, without the promise:
 
 * **Settled task**: `onResolve(value)` is called as soon as your fn returns, so the code after `c.suspend()` runs first, as it does for a loading task. There is still no microtask: the node finishes in the same run. Reads inside the callback are tracked like reads after an `await`.
 * **Loading task**: the callbacks are stored on the task, and the node is loading until one of them runs. When the task settles, the callback runs synchronously, in the same tick, after everything that depends on the task has been marked stale. So a read inside the callback sees the graph as it is after the settle. A task that settles while your fn is still running is treated like a settled one.
 * **Tasks settle with the result**: in a task, what the callback returns becomes the task's value, and what it throws becomes its error. In a spawn, the return value is ignored.
-* **A callback continues the run**: a `c.suspend()` made inside a callback is the run's next step, and the run settles with the last step's result. A promise that a task's or spawn's callback returns is adopted, as when the fn returns one: the run stays loading and settles with what it gives. A returned task or resource is the value, as it would be from the fn; to wait for one, suspend on it. A step whose input has settled runs at once, in the same run, so a chain over settled tasks finishes without a microtask, in constant stack however long it is.
+* **A callback continues the run**: a `c.suspend()` made inside a callback is the run's next step, and the run settles with the last step's result. A promise that a task's or spawn's callback returns is adopted, as when the fn returns one: the run stays loading and settles with what it gives. A returned task is the value, as it would be from the fn; to wait for one, suspend on it. A step whose input has settled runs at once, in the same run, so a chain over settled tasks finishes without a microtask, in constant stack however long it is.
 * **Promises**: a promise, alone or in an array, is waited on like a task that settles when it does. It always takes at least a microtask.
 * **Errors**: a failing task calls `onReject(error)` with the anod error (a `Defect`). If `onReject` returns, a task settles with that value, as with `.then`. Without `onReject`, the error fails the node, as a throwing `await` would, so it reaches `c.recover()`.
 * **Staleness**: if the node re-runs or is disposed before the task settles, the callbacks are dropped and never run.
@@ -1253,7 +1279,7 @@ The node subscribes to the task, the same as with `await`. When the task settles
 
 Use one suspend per step: the fn makes the first, and each callback may make the next. A second suspend in the same fn or callback throws. Wait on several things at once with an array.
 
-Use callbacks or `await` in a fn, not both. Callbacks settle the run in the same tick; a promise settles it a microtask later at the earliest, so a run that has both would have two ends. A fn that suspends with callbacks and returns a promise, as an async fn always does, fails its run with a `PANIC`, and its callbacks never run. The same holds for a resource's loader and for a save, and in each of them a callback suspend after an `await` throws. A callback may still return a promise: that is the run's next step, and it is adopted. The rule holds inside a callback too: one that suspends with callbacks and returns a promise fails the run.
+Use callbacks or `await` in a fn, not both. Callbacks settle the run in the same tick; a promise settles it a microtask later at the earliest, so a run that has both would have two ends. A fn that suspends with callbacks and returns a promise, as an async fn always does, fails its run with a `PANIC`, and its callbacks never run. A callback may still return a promise: that is the run's next step, and it is adopted. The rule holds inside a callback too: one that suspends with callbacks and returns a promise fails the run.
 
 ### Deferred dependencies with `c.defer()`
 
@@ -1368,7 +1394,7 @@ Every call to `c.suspend()` captures the current activation timestamp. When the 
 
 This applies to both resolve and reject: if a promise rejects after the node was invalidated, the error is also discarded. You are never notified about errors from stale activations.
 
-The same holds for awaiting a task, and for the callback form: a node that has been disposed never resumes, whatever it waits on. When a task is disposed, the nodes waiting on it are rejected once the disposal has finished, with a `Defect` of type `PANIC` ("Awaited task was disposed"). Signals and resources are not owned, so they are never disposed. It is a `PANIC`, which a handler can stop: what you waited on was ended by its owner, like an `AbortError` from `fetch`. Every waiter gets the same value, through `await` and `onReject` alike. A waiter that the same disposal tore down (a spawn and the task it awaits, owned by the same root) is not told; a waiter elsewhere is. A shielded node (`c.shield()`) is not disposed until its activation finishes, so it is told, and is disposed once it completes.
+The same holds for awaiting a task, and for the callback form: a node that has been disposed never resumes, whatever it waits on. When a task is disposed, the nodes waiting on it are rejected once the disposal has finished, with a `Defect` of type `PANIC` ("Awaited task was disposed"). Signals are not owned, so they are never disposed. It is a `PANIC`, which a handler can stop: what you waited on was ended by its owner, like an `AbortError` from `fetch`. Every waiter gets the same value, through `await` and `onReject` alike. A waiter that the same disposal tore down (a spawn and the task it awaits, owned by the same root) is not told; a waiter elsewhere is. A shielded node (`c.shield()`) is not disposed until its activation finishes, so it is told, and is disposed once it completes.
 
 A dropped continuation never runs, so it can't clean up after itself either. Register what a run acquires with `c.cleanup()`, which runs when the node runs again or is disposed, and call `c.shield()` when the run must finish.
 
@@ -1376,28 +1402,7 @@ The point is that promises don't write state at unpredictable times. In the sync
 
 ### Manual versioning with `c.version()`
 
-`c.suspend()` handles client-side staleness automatically, but it doesn't control what happens on the server. If you fire 5 requests from a like button, the server may process them in any order. Request 3 might land after request 5. The server's final state could disagree with what the client settled.
-
-`c.version()` returns the current activation's sequence number. It increments every time the node re-runs. You can attach it to requests so the server can enforce ordering:
-
-```ts
-root((c) => {
-	const likes = resource(0);
-	likes.set(likes.get() + 1, async (c, optimistic) => {
-		const version = c.version();
-		const res = await c.suspend(
-			fetch("/api/likes", {
-				method: "POST",
-				headers: { "X-Version": String(version) },
-				body: JSON.stringify({ count: optimistic })
-			})
-		);
-		return (await res.json()).count;
-	});
-});
-```
-
-The server can reject or reorder writes based on the version header. This gives you end-to-end ordering guarantees that `c.suspend()` alone cannot provide.
+`c.version()` returns the current activation's sequence number. It increments every time the node re-runs, and a disposed node's is `-1`. A post's `c.version()` is the post's number: posts are numbered in the order they start, which is the order their requests are sent in.
 
 You can also use `c.version()` without `c.suspend()` for full manual control over async flows:
 

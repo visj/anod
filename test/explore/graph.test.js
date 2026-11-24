@@ -1,7 +1,6 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
 import {
     signal,
-    resource,
     root,
     batch,
     flush,

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, batch, ERROR, LOADING, c } from "#anod";
+import { signal, root, batch, ERROR, LOADING, c } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -268,7 +268,7 @@ describe("optimistic update interceptor (async)", () => {
 });
 
 
-describe("contextual write to a resource with an async fn", () => {
+describe("a post made from a node's context", () => {
     /** Runs fn(c) from a spawn after an await, when the engine is idle. */
     function whenIdle(fn) {
         root((c) => {
@@ -280,27 +280,27 @@ describe("contextual write to a resource with an async fn", () => {
         return settle();
     }
 
-    test("readers see the optimistic value already loading, as with resource.set", async () => {
-        const viaSet = resource(0);
-        const viaCtx = resource(0);
-        const log = { set: [], ctx: [] };
+    test("readers see the write already loading, as with a post made from outside", async () => {
+        const viaTop = c.task(() => 0);
+        const viaCtx = c.task(() => 0);
+        const log = { top: [], ctx: [] };
         root((c) => {
-            c.effect((c) => { log.set.push(c.val(viaSet) + ":" + c.pending(viaSet)); });
+            c.effect((c) => { log.top.push(c.val(viaTop) + ":" + c.pending(viaTop)); });
             c.effect((c) => { log.ctx.push(c.val(viaCtx) + ":" + c.pending(viaCtx)); });
         });
-        const slow = async (c, v) => { await c.suspend(settle()); return v; };
-        viaSet.set(5, slow);
+        const slow = async (c, t) => { c.set(t, 5); await settle(); };
+        c.post(slow, viaTop);
         await whenIdle((c) => {
-            c.set(viaCtx, 5, slow);
+            c.post(slow, viaCtx);
         });
         await settle();
-        expect(log.ctx).toEqual(log.set);
-        expect(log.set).toEqual(["0:false", "5:true", "5:false"]);
+        expect(log.ctx).toEqual(log.top);
+        expect(log.top).toEqual(["0:false", "5:true", "5:false"]);
     });
 
-    test("the writer runs again because its own write started loading", async () => {
+    test("the writer runs again because its own post started loading", async () => {
         /** Changed 2026-11-23 (snapshot): the contextual-write guard is dropped. */
-        const r = resource(0);
+        const r = c.task(() => 0);
         let runs = 0;
         root((c) => {
             c.spawn(async (c) => {
@@ -308,7 +308,7 @@ describe("contextual write to a resource with an async fn", () => {
                 c.pending(r);
                 await c.suspend(tick());
                 if (runs === 1) {
-                    c.set(r, 1, async (c, v) => { await c.suspend(settle()); return v; });
+                    c.post(async (c) => { c.set(r, 1); await settle(); });
                 }
             });
         });
@@ -320,20 +320,19 @@ describe("contextual write to a resource with an async fn", () => {
         expect(r.is(LOADING)).toBe(false);
     });
 
-    test("inside a flush, it matches resource.set too", async () => {
-        const r = resource({ n: 1 });
+    test("inside a flush, a post's updater sees the value the task shows", async () => {
+        const r = c.task(() => ({ n: 1 }));
         const trigger = signal(0);
-        let prev = null;
         root((c) => {
             c.effect(trigger, (t, c) => {
                 if (t === 1) {
-                    c.set(r, (v) => ({ n: v.n + 1 }), (c, p) => { prev = p; return p; });
+                    c.post((c) => { c.set(r, (v) => ({ n: v.n + 1 })); });
                 }
             });
         });
         c.set(trigger, 1);
         await settle();
-        expect(prev).toBe(r.get());
         expect(r.get().n).toBe(2);
+        expect(r.is(LOADING)).toBe(false);
     });
 });

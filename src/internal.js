@@ -13,9 +13,7 @@ import {
 	AsyncDisposer
 } from "./types.js";
 
-/* Sender flags (bits 0-5) — readable on any Sender (Signal or Compute).
- * The write paths also read FLAG_LOADING and FLAG_ASYNC on a signal,
- * since a resource is a signal. */
+/* Sender flags (bits 0-5) — readable on any Sender (Signal or Compute). */
 /** A dep changed: the node must run again. */
 const FLAG_STALE = 1 << 0;
 /** A compute upstream may have changed: the deps must be checked. */
@@ -40,15 +38,12 @@ const FLAG_MUTABLE = 1 << 5;
 const FLAG_RUNNING = 1 << 6;
 
 /* Bits 7 and up. Most belong to receivers (Compute, Effect, Action).
- * A resource carries the async bits it shares with a task (LOADING,
- * ASYNC, WAITER, SUSPEND, CALLBACK), REJECTED and LOADER, the owners
- * (Root, Effect) carry PURGE, HELD, SHIELD and RECOVER, any owned node
- * DISPOSING, and FLAG_VISIT goes on any node. A bit that only one kind of node carries is shared
- * with one only another kind carries. */
-/** On a resource: its newest save failed, the value fell back to the
- *  server's, and _svalue holds a Fault of the error and that value. is(ERROR) and c.rejected()
- *  report it; reads don't throw. On a task that failed and loads again:
- *  the error is the last run's, kept until the settle replaces it. */
+ * The owners (Root, Effect) carry PURGE, HELD, SHIELD and RECOVER, any
+ * owned node DISPOSING, and FLAG_VISIT goes on any node. A post's flags
+ * are a few of a task's (see Post). A bit that only one kind of node
+ * carries is shared with one only another kind carries. */
+/** On a task that failed and loads again: the error is the last run's,
+ *  kept until the settle replaces it. */
 const FLAG_REJECTED = 1 << 7;
 /** In the first run of an unbound node: reads go to DSTACK, and are
  *  sliced into _deps when the fn returns. A bound node is created with
@@ -57,7 +52,10 @@ const FLAG_SETUP = 1 << 8;
 /** Waiting on async work: the value is the previous one until the node
  *  settles. */
 const FLAG_LOADING = 1 << 9;
-/* Bit 10 is free: DEFER is read at creation, and not kept. */
+/** On a task whose channel holds the writes of posts that have not
+ *  settled (its _log): it is loading, and does not run until they have.
+ *  The bit is DEFER's, which is read at creation alone and not kept. */
+const FLAG_POSTED = 1 << 10;
 /** The node registers the deps it reads. Set on a new node unless it is
  *  STABLE or bound: those register deps in setup alone (FLAG_SETUP). A
  *  disposing node is not tracking. */
@@ -70,8 +68,8 @@ const FLAG_HELD = 1 << 13;
 /** On a compute, which has no shields: c.equal() in this run, the new
  *  value counts as unchanged. c.equal(false) sets FLAG_MUTABLE instead. */
 const FLAG_EQUAL = FLAG_HELD;
-/** A task, spawn or resource: a promise or async iterable that its fn
- *  (or an async write) returns is awaited, and settles it. */
+/** A task or spawn: a promise or async iterable that its fn returns is
+ *  awaited, and settles it. */
 const FLAG_ASYNC = 1 << 14;
 /** Created with a dep: _dep1 is that dep, and its value is the fn's
  *  first argument. */
@@ -118,9 +116,6 @@ const FLAG_CALLBACK = 1 << 27;
  *  when the activation settles, so readers never see the error flag next
  *  to the previous value. */
 const FLAG_REFUSE = 1 << 28;
-/** On a resource, which has no c.refuse(): its loader runs now, for a
- *  callback suspend. */
-const FLAG_LOADER = FLAG_REFUSE;
 /** On an owner, which has no c.refuse(): its run failed and its
  *  disposal waits for a child's shield. No handler is asked about its
  *  teardown's error then either, as endRun() asks none now. */
@@ -129,7 +124,7 @@ const FLAG_FAILED = FLAG_REFUSE;
 /** Keeps an _owned list: a Root or an Effect, not the global `c` or an
  *  Action. See isOwner(). */
 const TYPE_OWNER = 1;
-/** Has subscribers: a Signal, a Resource or a Compute. */
+/** Has subscribers: a Signal or a Compute. */
 const TYPE_SENDER = 2;
 /** Reads deps: a Compute, an Effect or an Action. */
 const TYPE_RECEIVER = 4;
@@ -150,10 +145,9 @@ const FATAL = 4;
 
 /* Creation options, passed in a factory's opts. A node's options are
  * fixed once it is created. */
-/** A compute waits for its first read before it runs, a resource for
- *  its first refresh() before it loads, and a bound effect
- *  for its dep's first change. Read at creation alone: its bit means
- *  nothing in a node's flags. */
+/** A compute waits for its first read before it runs, and a bound
+ *  effect for its dep's first change. Read at creation alone: its bit
+ *  is FLAG_POSTED in a node's flags. */
 const DEFER = 1 << 10;
 /** Clears FLAG_TRACKING: a new node takes its options flipped onto the
  *  default (creation XORs them in), so the deps are fixed after setup. */
@@ -274,8 +268,7 @@ var TICKING = false;
  * transaction that ran user code, so that what that code pulled comes
  * before what follows (see assign). A receiver's run reads it when it
  * starts, into _time, and a compute whose value changes stamps it into
- * _ctime: the walks compare these, and nothing else. A Resource's _time
- * is its own activation counter instead, raised by each write.
+ * _ctime: the walks compare these, and nothing else.
  * @type {number}
  */
 var TIME = 1;
@@ -381,9 +374,9 @@ var DISPOSER_COUNT = 0;
 /**
  * The write queue: three parallel arrays that share SENDER_COUNT. The
  * drain calls UPDATES[i](SENDERS[i], PAYLOADS[i]) for each entry,
- * then clears them back to null. Entries are signal and resource writes
- * (schedule) and settles queued by
- * postSettle. Sized to the longest queued burst the session has seen.
+ * then clears them back to null. Entries are writes to signals and
+ * computes, what posts wrote and their settles, and the settles queued
+ * by postSettle. Sized to the longest queued burst the session has seen.
  * @const @type {Array<Sender>}
  */
 var SENDERS = [];
@@ -423,10 +416,10 @@ var ACTION_COUNT = 0;
  * running, held until the fn returns, as triples [node, fn, value, ...].
  * fn is undefined to settle with value, null to fail with it, or a
  * task callback to call with it. Only nodes whose fn is on the stack
- * have an entry: _update (for a resource, runLoad) takes it when the
- * fn returns, and a throw or a disposal drops it, so the stack holds
- * one entry per nested run at most.
- * @const @type {Array<Receiver | AsyncSender | Function | null | undefined | *>}
+ * have an entry: _update takes it when the fn returns, and a throw or a
+ * disposal drops it, so the stack holds one entry per nested run at
+ * most.
+ * @const @type {Array<Receiver | Function | null | undefined | *>}
  */
 var HELD = [];
 
@@ -440,6 +433,12 @@ var HELD = [];
  */
 var SHIELDS = [];
 
+
+/**
+ * How many posts have started: a post's number is its _time.
+ * @type {number}
+ */
+var POSTS = 0;
 
 /* Engine state: errors on their way out of anod. */
 
@@ -512,9 +511,7 @@ function Defect(error, type) {
  * What a failed node holds as its value while FLAG_ERROR is set: the
  * Defect it failed with, and the value it had before, which its next
  * run starts from as prev. Only a failure allocates one, and every
- * read that sees FLAG_ERROR takes the Defect out. A resource whose
- * newest save failed keeps a readable value, so its Fault sits in
- * _svalue instead, while FLAG_REJECTED is set.
+ * read that sees FLAG_ERROR takes the Defect out.
  * @constructor
  * @template T
  * @param {Defect} err
@@ -591,49 +588,6 @@ function Signal(value) {
 	/** @type {T} The value its queued writes leave, while FLAG_SCHEDULED. */
 	this._pending = value;
 }
-
-/**
- * An async signal, made by resource(). Extends Signal with _time (for
- * LWW stale activation tracking) and _chan (the channel its waiters
- * wait in).
- *
- * It also keeps the server's value next to its own: _svalue is the
- * last value a load, a save or a plain write confirmed, and _stime the
- * activation that confirmed it. The value is the value, optimistic or
- * confirmed; when the newest save fails, it falls back to _svalue, and
- * until the next write _svalue is a Fault of the error and that value
- * (FLAG_REJECTED). _loader is the fn that refresh() runs.
- * @template T
- * @constructor
- * @extends {Signal<T>}
- * @implements {AsyncSender<T>}
- * @param {T} value
- * @param {number} flag
- * @param {(function(AsyncSender<T>, T): *) | null} loader
- */
-function Resource(value, flag, loader) {
-	/** @type {number} */
-	this._flag = flag;
-	/** @type {T} */
-	this._value = value;
-	/** @type {number} */
-	this._stamp = -1;
-	/** @type {Receiver | null} */
-	this._sub1 = null;
-	/** @type {Array<Receiver | number> | null} */
-	this._subs = null;
-	/** @type {number} */
-	this._time = 0;
-	/** @type {Resolver | null} */
-	this._chan = null;
-	/** @type {T} */
-	this._svalue = value;
-	/** @type {number} */
-	this._stime = 0;
-	/** @type {(function(AsyncSender<T>, T): *) | null} */
-	this._loader = loader;
-}
-Resource.prototype = Object.create(Signal.prototype);
 
 /**
  * @constructor
@@ -744,17 +698,16 @@ function Action(fn, dep1, owner, args) {
 }
 
 /**
- * The async state of a task, spawn or resource, held in its _chan
- * field. Created lazily by _channel() on first use: controller(),
- * defer(), an await of a task, or being awaited. A resource uses
- * _waiters and its load's _controller.
+ * The async state of a task or spawn, held in its _chan field. Created
+ * lazily by _channel() on first use: controller(), defer(), an await of
+ * a task, being awaited, or a post's first write to a task.
  * @constructor
  * @implements {IChannel}
  */
 function Channel() {
-	/** @type {AsyncSender | null} The first responder the node waits on. */
+	/** @type {Compute | null} The first responder the node waits on. */
 	this._res1 = null;
-	/** @type {Array<AsyncSender> | null} Additional responders. */
+	/** @type {Array<Compute> | null} Additional responders. */
 	this._responds = null;
 	/** @type {Array<AsyncReceiver | (function(*): void)> | null} 3-stride: [awaiter, resolve, reject]. */
 	this._waiters = null;
@@ -764,42 +717,55 @@ function Channel() {
 	this._defers = null;
 	/** @type {number} The activation whose returned async iterable is still open, or -1. */
 	this._stream = -1;
+	/**
+	 * @type {Array | null} On a task that posts have written to: the
+	 *  value it holds for good, then a [post, write] pair for each write
+	 *  not yet part of it, in order. The post is null once it has settled.
+	 */
+	this._log = null;
 }
 
 /**
- * The context of one save (see runSave). A save runs to completion, so
- * its suspend() guards nothing: it returns a promise as it is. Each
- * save has its own context, so that version() and a callback after an
- * await still know which save they belong to.
+ * One post: a run of c.post(fn, arg), and the context its fn gets. What
+ * it writes to a task is shown at once, and is the task's value for good
+ * once the post settles, or is dropped if it fails. A post runs to
+ * completion: nothing re-runs or disposes it.
  * @constructor
- * @param {AsyncSender} node
- * @param {number} time - the save's activation
- * @param {*} value - the value it wrote, which a save that returns nothing confirms
+ * @param {Owner | null} owner - whose recover handlers take its failure
  */
-function Save(node, time, value) {
-	/** @type {AsyncSender} */
-	this._node = node;
-	/** @type {number} */
-	this._time = time;
-	/** @type {*} The value it wrote, until the save delivers its own. */
-	this._value = value;
+function Post(owner) {
 	/**
-	 * @type {number} FLAG_CALLBACK while the fn runs, FLAG_SUSPEND once
-	 *  suspend() took callbacks or the fn returned a promise,
-	 *  FLAG_LOADING until the save delivers, and FLAG_ERROR if it
-	 *  failed, with the error in _value.
+	 * @type {number} FLAG_RUNNING while the fn runs, FLAG_LOADING while
+	 *  it waits, FLAG_SUSPEND while its request is open, FLAG_ASYNC if the
+	 *  fn returned a promise, which ends it then, and FLAG_ERROR once it
+	 *  has failed, with the error in _value.
 	 */
-	this._flag = FLAG_CALLBACK;
+	this._flag = FLAG_RUNNING;
+	/** @type {*} What it failed with. */
+	this._value = void 0;
+	/** @type {Owner | null} */
+	this._owner = owner;
+	/** @type {number} Its place among the posts: they send in this order. */
+	this._time = ++POSTS;
+	/** @type {Array<Compute> | null} The tasks whose logs hold its writes. */
+	this._tasks = null;
+	/** @type {Array | null} [task, write] pairs written this tick, until it commits them. */
+	this._pending = null;
+	/** @type {Function | null} Its request, until its turn to send it. */
+	this._send = null;
+	/** @type {Function | null} Settle the promise suspend() gave for the request. */
+	this._resolve = null;
+	/** @type {Function | null} */
+	this._reject = null;
 }
 
 /** The prototypes, which the methods are assigned to. @const */
 var RootProto = Root.prototype;
 var SignalProto = Signal.prototype;
-var ResourceProto = Resource.prototype;
 var ComputeProto = Compute.prototype;
 var EffectProto = Effect.prototype;
 var ActionProto = Action.prototype;
-var SaveProto = Save.prototype;
+var PostProto = Post.prototype;
 var ClockProto = Clock.prototype;
 
 
@@ -829,9 +795,9 @@ ActionProto._deps = ActionProto._owned = ActionProto._hooks = null;
 
 /**
  * Classifies what an async run rejected with, for _error(): a value
- * for a resource or a compute, a failed run for an effect.
+ * for a compute, a failed run for an effect.
  */
-ResourceProto._wrap = ComputeProto._wrap = defect;
+ComputeProto._wrap = defect;
 EffectProto._wrap = failure;
 
 /**
@@ -842,8 +808,8 @@ EffectProto._wrap = failure;
 SignalProto._refresh =
 	SignalProto._update = NOOP;
 
-// Disposer#dispose — shared by the owned node types. Signals and
-// resources are not owned, and are never disposed.
+// Disposer#dispose — shared by the owned node types. Signals are not
+// owned, and are never disposed.
 RootProto.dispose =
 	ComputeProto.dispose =
 	EffectProto.dispose =
@@ -855,7 +821,7 @@ ComputeProto._read = EffectProto._read = _read;
 
 ComputeProto._readAsync = EffectProto._readAsync = _readAsync;
 
-/* Factories: signal(), resource(), root(), and those on every owner. */
+/* Factories: signal(), root(), and those on every owner. */
 
 /**
  * Creates a signal. A write notifies when the value is not `===` the
@@ -871,30 +837,6 @@ function signal(value, mutable) {
 	let node = new Signal(value);
 	if (mutable === false) {
 		node._flag = FLAG_MUTABLE;
-	}
-	return node;
-}
-
-/**
- * Creates an async-capable signal, seeded with `value`. A loader, if
- * given, loads it at once and again on each refresh(), as a task's fn
- * would. With DEFER, the seed is the server's value until the first
- * refresh(), as a deferred compute waits for its first read. Supports
- * optimistic writes with background async work via `set(value,
- * asyncFn)`. Anything but a function as loader is ignored, and so is
- * any option but DEFER.
- * @template T
- * @param {T} value
- * @param {(function(AsyncSender<T>, T): *)=} loader
- * @param {number=} opts
- * @returns {Resource<T>}
- */
-function resource(value, loader, opts) {
-	let node = new Resource(value, FLAG_ASYNC, typeof loader === "function" ? loader : null);
-	if (node._loader !== null && !((0 | opts) & DEFER)) {
-		/** Created in a run, it loads at once, as a task's fn runs: the
-		 *  run that made it reads it loading. */
-		transact(runLoad, node);
 	}
 	return node;
 }
@@ -1023,6 +965,7 @@ EffectProto.task = ClockProto.task = task;
 EffectProto.effect = ClockProto.effect = effect;
 EffectProto.spawn = ClockProto.spawn = spawn;
 EffectProto.on = ClockProto.on = on;
+
 
 /* Reading and tracking: val(), and the links between nodes. */
 
@@ -2062,26 +2005,6 @@ function resolveValue(node, current, value) {
 }
 
 /**
- * resolveValue() for a write to a resource: after a failed load, the
- * value is the Defect, and an updater gets the server's value instead
- * (see startValue). A resource is never mutable.
- * @template T
- * @param {AsyncSender<T>} node
- * @param {T | (function(T): T)} value
- * @returns {T}
- */
-function resolveStart(node, value) {
-	if (typeof value !== "function") {
-		return value;
-	}
-	value = value(startValue(node));
-	/** What the updater pulled ran at this time: a write after it,
-	 *  later in the drain, comes after it. */
-	TIME++;
-	return value;
-}
-
-/**
  * Drain handler for a signal's queued writes: stores what they left,
  * and notifies if it changed. The signal takes writes for the next tick
  * from here on.
@@ -2099,13 +2022,14 @@ function commit(node) {
 }
 
 /**
- * A write to a compute. It overrides the value the fn derived, until a
- * dep changes: the fn then runs again, with the written value as prev.
- * The value waits in _pending for the tick to commit it, as a signal's
- * does, and outside any run the write is a tick of its own. An updater
- * runs at once, on the value a read would give, so the compute is
- * brought up to date for it first; a plain value needs no run. A
- * disposed compute takes no writes.
+ * A write to a compute or a task. On a compute it overrides the value
+ * the fn derived, until a dep changes: the fn then runs again, with the
+ * written value as prev. On a task it is the value from now on, as a
+ * server's push is. The value waits in _pending for the tick to commit
+ * it, as a signal's does, and outside any run the write is a tick of
+ * its own. An updater runs at once, on the value a read would give, so
+ * the node is brought up to date for it first; a plain value needs no
+ * run. A disposed node takes no writes.
  * @template T
  * @param {Compute<T>} node
  * @param {T | (function(T): T)} value
@@ -2113,7 +2037,7 @@ function commit(node) {
  */
 function writeCompute(node, value) {
 	let flag = node._flag;
-	if (flag & (FLAG_DISPOSED | FLAG_DISPOSING | FLAG_ASYNC | FLAG_LOADING)) {
+	if (flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
 		return;
 	}
 	if (flag & FLAG_SCHEDULED) {
@@ -2142,15 +2066,24 @@ function writeCompute(node, value) {
 }
 
 /**
- * Stores what a compute's queued writes left, and notifies if it
- * changed: the drain handler for a write to a compute, and the body of
- * one made outside any run. The write is the newest change, so it
- * replaces an error, and a compute that was stale or pending is fresh
- * again without its fn running. Its deps are brought up to date for
- * that: a stale compute passes no notifications on, so a compute that
- * is fresh over a stale dep would never hear of that dep's next change.
- * One that has never run runs once first, to link its deps. A change of
- * a dep later in the same tick still runs the fn again.
+ * Stores what the queued writes to a compute or a task left, and
+ * notifies if it changed: the drain handler for such a write, and the
+ * body of one made outside any run.
+ *
+ * The write is the newest change, so it replaces an error, and a node
+ * that was stale or pending is fresh again without its fn running. Its
+ * deps are brought up to date for that: a stale compute passes no
+ * notifications on, so a node that is fresh over a stale dep would never
+ * hear of that dep's next change. A compute that has never run runs
+ * once first, to link its deps; a task that has never run stays stale
+ * instead, and its first run gets the write as prev. A change of a dep
+ * later in the same tick still runs the fn again.
+ *
+ * A load in flight started before the write, so the write takes its
+ * place (supersede), and the task's waiters resume with the value. On
+ * a task that holds the writes of posts, the write joins their order,
+ * settled already: it shows at once, and is the task's value for good
+ * once the posts before it have settled.
  * @template T
  * @param {Compute<T>} node
  * @returns {void}
@@ -2162,7 +2095,10 @@ function commitCompute(node) {
 	if (flag & FLAG_DISPOSING) {
 		return;
 	}
-	if (flag & (FLAG_STALE | FLAG_PENDING)) {
+	if (
+		flag & (FLAG_STALE | FLAG_PENDING) &&
+		(flag & (FLAG_SETUP | FLAG_ASYNC)) !== (FLAG_SETUP | FLAG_ASYNC)
+	) {
 		FENCE = SEED;
 		if (flag & FLAG_SETUP) {
 			node._update();
@@ -2173,16 +2109,59 @@ function commitCompute(node) {
 			node._time = TIME;
 		}
 		/** What that ran, ran at this time: a change later in the drain
-		 *  comes after it (see resolveStart). */
+		 *  comes after it. */
 		TIME++;
+		flag = node._flag &= ~(FLAG_STALE | FLAG_PENDING);
+	}
+	if (flag & FLAG_POSTED) {
+		let log = node._chan._log;
+		log.push(null, value);
+		refold(node, log);
+		return;
+	}
+	let chan = node._chan;
+	let loading = flag & FLAG_LOADING || (chan !== null && chan._stream === node._time);
+	if (loading) {
+		supersede(node);
 		flag = node._flag;
 	}
-	node._flag = flag & ~(FLAG_STALE | FLAG_PENDING | FLAG_ERROR);
-	if (flag & FLAG_ERROR || node._value !== value) {
+	node._flag = flag & ~(FLAG_ERROR | FLAG_REJECTED);
+	if (loading || flag & FLAG_ERROR || node._value !== value) {
 		node._value = value;
 		node._ctime = TIME;
-		notify(node, FLAG_STALE);
+		if (flag & FLAG_WAITER) {
+			settleNotify(node, false);
+		} else {
+			notify(node, FLAG_STALE);
+		}
 	}
+}
+
+/**
+ * Ends the activation of a task that is in flight, for a write that
+ * takes its place: the controller is aborted, its waits are dropped,
+ * its finalizers and cleanups run, which close a stream, and a new
+ * activation number makes what it delivers later stale. The task's own
+ * waiters stay.
+ * @param {Compute} node
+ * @returns {void}
+ */
+function supersede(node) {
+	if (node._chan !== null) {
+		resetChannel(node);
+	}
+	if (node._hooks !== null) {
+		node._flag |= FLAG_CLEANING;
+		let error = clearHooks(node);
+		node._flag &= ~FLAG_CLEANING;
+		if (error !== null) {
+			collect(error);
+		}
+	}
+	node._flag &= ~(FLAG_LOADING | FLAG_SUSPEND | FLAG_CALLBACK | FLAG_HOLD | FLAG_REFUSE);
+	/** The cleanups ran at this time, and the activation it replaces may
+	 *  have started at it. */
+	node._time = ++TIME;
 }
 
 /**
@@ -2243,7 +2222,7 @@ function schedule(node, payload, fn) {
  * until the drain settles it, so a run in progress never sees the graph
  * change under it. A settle made while the node's own fn runs
  * (FLAG_CALLBACK) is held by the node instead. No FLAG_SCHEDULED: a
- * write to a resource supersedes its activation through _time, which
+ * write to a task supersedes its activation through _time, which
  * isCurrent checks when the settle drains.
  * @param {Sender | Receiver} node
  * @param {*} payload
@@ -2284,17 +2263,6 @@ SignalProto.get = function () {
 	return this._value;
 };
 
-/**
- * A resource's get(): after a failed load, the Defect, as a compute's
- * get() gives it. A signal never fails, so its get() has no test.
- * @template T
- * @this {Resource<T>}
- * @returns {T}
- */
-ResourceProto.get = function () {
-	return this._flag & FLAG_ERROR ? this._value._err : this._value;
-};
-
 
 /**
  * Notifies subscribers without changing the value. Useful after
@@ -2318,26 +2286,19 @@ SignalProto.notify =
 
 /**
  * c.set() on the global `c` and on a root: a write as from outside any
- * run, which a run or a transaction queues. A resource takes an updater
- * as a plain write does, and a save fn as r.set(value, fn) does.
+ * run, which a run or a transaction queues. A compute or a task has a
+ * write path of its own (writeCompute): c.set() tells one from a signal
+ * by FLAG_COMPUTE.
  * @template T
- * @param {Sender<T> | AsyncSender<T>} sender
+ * @param {Sender<T>} sender
  * @param {(function(T): T) | T} value
- * @param {function(AsyncSender<T>, T): (T | Promise<T>)=} asyncFn
  * @returns {void}
  */
-function clockSet(sender, value, asyncFn) {
-	let flag = sender._flag;
-	if (!(flag & (FLAG_ASYNC | FLAG_COMPUTE))) {
-		write(/** @type {Signal<T>} */(sender), value);
-	} else if (flag & FLAG_COMPUTE) {
+function clockSet(sender, value) {
+	if (sender._flag & FLAG_COMPUTE) {
 		writeCompute(/** @type {Compute<T>} */(sender), value);
-	} else if (asyncFn !== void 0) {
-		sender.set(value, asyncFn);
-	} else if (!IDLE) {
-		postSettle(sender, value, writeResource);
 	} else {
-		transact(writeResource, sender, value);
+		write(/** @type {Signal<T>} */(sender), value);
 	}
 }
 
@@ -2349,22 +2310,21 @@ function clockSet(sender, value, asyncFn) {
  * @throws
  * @template T
  * @this {Receiver}
- * @param {Sender<T> | AsyncSender<T>} sender
+ * @param {Sender<T>} sender
  * @param {(function(T): T) | T} value
- * @param {function(AsyncSender<T>, T): (T | Promise<T>)=} asyncFn
  * @returns {void}
  */
-function contextSet(sender, value, asyncFn) {
+function contextSet(sender, value) {
 	if (IDLE && isActive(this)) {
 		IDLE = false;
 		try {
-			clockSet(sender, value, asyncFn);
+			clockSet(sender, value);
 		} finally {
 			IDLE = true;
 		}
 		holdTick();
 	} else {
-		clockSet(sender, value, asyncFn);
+		clockSet(sender, value);
 	}
 }
 
@@ -2485,8 +2445,9 @@ ComputeProto._refresh = function () {
 ComputeProto._update = function () {
 	let flag = this._flag;
 	/** A task held for its step does not re-run: its flags stay, and
-	 *  the step's end replays the change. */
-	if (flag & FLAG_HOLD) {
+	 *  the step's end replays the change. Neither does one that holds
+	 *  the writes of posts, until they have settled (release). */
+	if (flag & (FLAG_HOLD | FLAG_POSTED)) {
 		return;
 	}
 	let time = TIME;
@@ -3422,9 +3383,7 @@ function _channel() {
 	return channel;
 }
 
-/** A resource only uses the channel's _waiters and its load's
- *  _controller: it is awaited, and never awaits. */
-ResourceProto._channel = ComputeProto._channel = EffectProto._channel = _channel;
+ComputeProto._channel = EffectProto._channel = _channel;
 
 /**
  * Returns the AbortController of this async activation, which is
@@ -3454,8 +3413,7 @@ function controller() {
 	return ctrl;
 }
 
-/** A resource's controller belongs to its load: a save has none. */
-ComputeProto.controller = EffectProto.controller = ResourceProto.controller = controller;
+ComputeProto.controller = EffectProto.controller = controller;
 
 /**
  * Reads a sender's current value without subscribing immediately.
@@ -3564,11 +3522,6 @@ function rejected(sender) {
 	if (state & FLAG_ERROR) {
 		return sender._value._err;
 	}
-	/** A resource whose newest save failed keeps a usable value, and
-	 *  its Fault in _svalue. */
-	if (state & FLAG_REJECTED) {
-		return /** @type {Resource} */(sender)._svalue._err;
-	}
 	return null;
 }
 
@@ -3577,550 +3530,510 @@ ComputeProto.rejected = EffectProto.rejected = rejected;
 
 /**
  * Returns the current activation's sequence number. It grows with
- * each re-run (it is the time of the flush that started the run), or
- * with each write to a resource. Useful for attaching to requests for
- * server-side ordering, or for manual staleness detection across
- * async boundaries. A save's context gives the save's own. A disposed
- * node's is -1, which matches no activation: a body that checks its
- * version after an await bails out, as it does after a re-run.
- * @this {Receiver | Resource | Save}
+ * each re-run (it is the time of the flush that started the run), and
+ * with a write that takes the place of a load. Useful for manual
+ * staleness detection across async boundaries. A disposed node's is
+ * -1, which matches no activation: a body that checks its version
+ * after an await bails out, as it does after a re-run.
+ * @this {Receiver}
  * @returns {number}
  */
-ResourceProto.version = ComputeProto.version = EffectProto.version = SaveProto.version = function () {
+ComputeProto.version = EffectProto.version = function () {
 	return this._flag & FLAG_DISPOSED ? -1 : this._time;
 };
 
-/* Resources: loads, saves and plain writes. */
+/* Posts: writes that take time. */
 
 /**
- * is() for a resource: a failed save is ERROR too, though the value
- * fell back to the server's and reading it doesn't throw.
- * @this {Resource}
- * @param {number} flag
- * @returns {boolean}
- */
-ResourceProto.is = function (flag) {
-	let state = this._flag;
-	if (state & FLAG_REJECTED) {
-		state |= FLAG_ERROR;
-	}
-	return (state & flag & PUBLIC) !== 0;
-};
-
-/**
- * set for Resource. Besides a plain write, it takes the async
- * forms: r.set(fn) runs fn
- * as (c, current) with no value of its own, and r.set(value, fn)
- * writes value optimistically, then runs fn with the resource as
- * context and the optimistic value as prev, before the flush. A
- * plain write goes through writeResource(), which supersedes the
- * activation in flight, so it is queued even when unchanged.
- * @template T
- * @this {Resource<T>}
- * @param {T | (function(T): T)} value
- * @param {(function(AsyncSender<T>, T): (T | Promise<T>))=} asyncFn
- * @returns {boolean}
- */
-ResourceProto.set = function (value, asyncFn) {
-	if (asyncFn !== void 0) {
-		if (!IDLE) {
-			postSettle(this, { _value: value, _fn: asyncFn }, asyncAssign);
-		} else {
-			/** Its updater runs first, as c.set() runs a signal's:
-			 *  one that throws, before anything is written, throws its
-			 *  own value. */
-			transact(optimistic, this, resolveStart(this, value), asyncFn);
-		}
-		return true;
-	}
-	if (typeof value === "function") {
-		runOrPost(this, value, asyncRun);
-		return true;
-	}
-	if (!IDLE) {
-		postSettle(this, value, writeResource);
-		return true;
-	}
-	/** A transaction, as a save and a load are: the load's abort
-	 *  listeners write as part of it, after it. */
-	return transact(writeResource, this, value);
-};
-
-/**
- * Runs the resource's loader again, to get the server's value. A
- * resource without a loader ignores it. While the engine is busy,
- * it is queued, as a write is.
- * @this {Resource}
- * @returns {void}
- */
-ResourceProto.refresh = function () {
-	if (this._loader !== null) {
-		runOrPost(this, null, runLoad);
-	}
-};
-
-/**
- * Plain write to a resource, immediate or drained. Every plain write
- * supersedes the activation in flight, even one that is no longer
- * loading, such as a generator past its first yield: the new token
- * discards whatever the activation produces later, and a load's
- * controller is aborted. A write that ends a load, an error or a failed
- * save is a change by itself, whatever the value, so the waiters resume.
- * A plain write is not a guess: it is also the server's value from now.
- * In the drain it runs in queue order. The caller flushes. An updater
- * only comes from c.set(), since r.set(fn) is async.
- * @template T
- * @param {AsyncSender<T>} node
- * @param {T | (function(T): T)} value
- * @returns {boolean} whether subscribers were notified
- */
-function writeResource(node, value) {
-	value = resolveStart(node, value);
-	let changed = node._flag & (FLAG_LOADING | FLAG_ERROR | FLAG_REJECTED) || node._value !== value;
-	beginWrite(node, value);
-	node._svalue = value;
-	node._stime = node._time;
-	if (changed) {
-		store(node, node._flag, value);
-	}
-	return !!changed;
-}
-
-/**
- * Writes a resource's new state and tells its readers: the waiters
- * resume, and the other subscribers go stale. The error of a failed save
- * is kept only while the state is FLAG_REJECTED. Every write to a
- * resource is made inside a transaction or a drain, which flushes when
- * it ends.
- * @param {AsyncSender} node
- * @param {number} flag
- * @param {*} value
- * @returns {void}
- */
-function store(node, flag, value) {
-	node._flag = flag;
-	node._value = value;
-	if (flag & FLAG_WAITER) {
-		settleNotify(node, false);
-	} else {
-		notify(node, FLAG_STALE);
-	}
-}
-
-/**
- * Starts a new activation of a resource, a load, a save or a plain write:
- * it clears the state the last one left, aborts a load in flight and
- * takes the next activation number. After a failed load the value is
- * the Defect: it becomes the value the activation starts from, the
- * server's value (see startValue), so that no reader gets the Defect as
- * a value while the activation is in flight.
- * @param {AsyncSender} node
- * @param {*} prev - startValue(), or the value just written
- * @returns {number} the state before
- */
-function beginWrite(node, prev) {
-	let flag = node._flag;
-	let chan = node._chan;
-	node._flag = flag & ~(FLAG_ERROR | FLAG_SUSPEND | FLAG_LOADING | FLAG_REJECTED);
-	/** A failed save's error goes: the server's value is plain again. */
-	if (flag & FLAG_REJECTED) {
-		node._svalue = node._svalue._val;
-	}
-	node._value = prev;
-	/** The load in flight is aborted, if it asked for a controller. A
-	 *  save has none, so a request it made is never aborted. */
-	if (chan !== null && chan._controller !== null) {
-		chan._controller.abort();
-		chan._controller = null;
-	}
-	node._time++;
-	return flag;
-}
-
-/**
- * Runs a resource's loader: a load, like a task's run. Increments
- * _time for LWW, so a newer activation drops it, and aborts the load
- * it replaces. Runs the loader, and dispatches on what it returns. A
- * sync result that supersedes an activation in flight settles even if
- * unchanged, so loading ends and the waiters resume, and one that is
- * void keeps the value the load started from (see startValue). What it
- * settles with is the server's value (see _settle).
+ * Starts a post: runs fn(c, arg) as a write that takes time. A write is
+ * committed when the run that made it ends: for any other run that is
+ * the tick, and for a post it is when the post settles. Until then what
+ * it writes to a task is shown, on top of the task's value; when the
+ * post settles, its writes are the task's value for good, and if it
+ * fails they are dropped, and the error goes to the handlers of the
+ * owner that posted, or is thrown by the flush.
  *
- * A loader, like a save's fn, runs inside a transaction or a drain, never
- * at idle: every write, refresh or settle it makes is queued, so nothing
- * takes a newer activation before it returns.
- * @template T
- * @param {AsyncSender<T>} node
+ * A post ends with what its fn does:
+ * - nothing: it settles at once, and its writes land as plain ones;
+ * - c.suspend(request): it ends when the request does (PostProto.suspend);
+ * - a promise it returns, as an async fn does: it ends when that settles.
+ * @this {Owner | Clock | Post}
+ * @template A
+ * @param {function(Post, A): *} fn
+ * @param {A=} arg
+ * @returns {void}
  */
-function runLoad(node) {
-	let prev = startValue(node);
-	let flag = beginWrite(node, prev);
-	let failed = false;
+function post(fn, arg) {
+	transact(runPost, new Post(this._type & TYPE_OWNER ? this : this._owner), fn, arg);
+}
+
+/**
+ * Runs a post's fn, inside the transaction that starts it: what it
+ * writes lands when that tick commits, and its request is sent after.
+ * @template A
+ * @param {Post} node
+ * @param {function(Post, A): *} fn
+ * @param {A} arg
+ * @returns {void}
+ */
+function runPost(node, fn, arg) {
 	let result;
-	node._flag |= FLAG_LOADER;
 	try {
-		result = node._loader(node, prev);
+		result = fn(node, arg);
 	} catch (err) {
-		result = err;
-		failed = true;
+		node._flag |= FLAG_ERROR;
+		node._value = err;
 	}
-	/** What the loader pulled ran at this time (see assign). */
+	/** What the fn pulled ran at this time (see commitCompute). */
 	TIME++;
-	node._flag &= ~FLAG_LOADER;
-	if (!failed && node._flag & FLAG_SUSPEND) {
-		/** Callbacks and a promise give the load two ends: it fails, as a
-		 *  throw in the loader does. The promise is let go. */
+	let flag = (node._flag &= ~FLAG_RUNNING);
+	if (!(flag & FLAG_ERROR)) {
 		if (isThenable(result)) {
-			result = twoEnds(result);
-			failed = true;
+			node._flag = flag | FLAG_ASYNC | FLAG_LOADING;
+			result.then(
+				function () {
+					endPost(node, void 0, false);
+				},
+				function (err) {
+					endPost(node, err, true);
+				}
+			);
+			return;
+		}
+		/** Its request ends it. */
+		if (flag & FLAG_SUSPEND) {
+			return;
+		}
+	}
+	postSettle(node, null, settlePost);
+}
+
+/**
+ * c.set() in a post. A write to a task is kept in its log until the
+ * post settles (guess); any other write is a plain one. In the fn it is
+ * queued for the tick, as any write is; after an await or in a callback,
+ * the step's writes land together when it ends. Once the post is over,
+ * its context writes as from outside.
+ * @this {Post}
+ * @template T
+ * @param {Sender<T>} sender
+ * @param {T | (function(T): T)} value
+ * @returns {void}
+ */
+PostProto.set = function (sender, value) {
+	if (!(this._flag & (FLAG_RUNNING | FLAG_LOADING))) {
+		clockSet(sender, value);
+		return;
+	}
+	let idle = IDLE;
+	IDLE = false;
+	try {
+		if (
+			(sender._flag & (FLAG_COMPUTE | FLAG_ASYNC | FLAG_DISPOSED | FLAG_DISPOSING)) ===
+			(FLAG_COMPUTE | FLAG_ASYNC)
+		) {
+			if (this._pending === null) {
+				this._pending = [sender, value];
+				postSettle(this, null, landPost);
+			} else {
+				this._pending.push(sender, value);
+			}
 		} else {
-			/** The callback settles it. What it delivered during the
-			 *  loader settles now. */
-			node._flag &= ~FLAG_CALLBACK;
-			let i = findHeld(node);
-			if (i < 0) {
-				startLoading(node, flag);
-				return;
-			}
-			failed = HELD[i + 1] === null;
-			result = HELD[i + 2];
-			dropHeld(i);
-			if (!failed) {
-				node._settle(result);
-				return;
+			clockSet(sender, value);
+		}
+	} finally {
+		IDLE = idle;
+	}
+	if (idle) {
+		holdTick();
+	}
+};
+
+/**
+ * The request of a post: fn(resolve, reject), called when it is the
+ * post's turn (canSend), so posts that write the same task send one at
+ * a time, in the order they started. A promise the fn returns is
+ * adopted. In a fn that returned no promise, the request's outcome ends
+ * the post; otherwise it settles the promise this returns, for the fn
+ * to await. Anything but a function is returned as it is: a promise is
+ * a request already sent, which nothing can order.
+ * @this {Post}
+ * @param {*} request
+ * @returns {*}
+ */
+PostProto.suspend = function (request) {
+	if (typeof request !== "function") {
+		return request;
+	}
+	let flag = this._flag;
+	if (flag & FLAG_SUSPEND) {
+		throw new Error(SUSPEND_TWICE);
+	}
+	if (!(flag & (FLAG_RUNNING | FLAG_LOADING))) {
+		throw new Error(INACTIVE);
+	}
+	this._flag = flag | FLAG_SUSPEND | FLAG_LOADING;
+	this._send = request;
+	let node = this;
+	let promise = new Promise(function (resolve, reject) {
+		node._resolve = resolve;
+		node._reject = reject;
+	});
+	/** Behind what the step wrote: its turn is taken on those tasks too. */
+	postSettle(this, null, sendPost);
+	if (IDLE) {
+		flush();
+	}
+	return promise;
+};
+
+/** A post's number: posts send in this order. @this {Post} */
+PostProto.version = function () {
+	return this._time;
+};
+
+/** A post is no node: it owns nothing, and posts for its owner. */
+PostProto._type = 0;
+
+ClockProto.post = EffectProto.post = PostProto.post = post;
+
+/**
+ * Drain handler for what a post wrote to tasks in one tick: each write
+ * enters its task's log, and the tasks show them. A post that failed
+ * since writes nothing.
+ * @param {Post} node
+ * @returns {void}
+ */
+function landPost(node) {
+	let writes = node._pending;
+	node._pending = null;
+	if (node._flag & FLAG_ERROR) {
+		return;
+	}
+	let count = writes.length;
+	for (let i = 0; i < count; i += 2) {
+		let task = /** @type {Compute} */ (writes[i]);
+		if (!(task._flag & (FLAG_DISPOSED | FLAG_DISPOSING))) {
+			guess(node, task, writes[i + 1]);
+		}
+	}
+}
+
+/**
+ * Enters one write of a post into a task's log, and shows it. The
+ * first write to a task opens its log over the value it has: the task
+ * is loading from then on, and does not run until every post has
+ * settled (FLAG_POSTED). A load in flight could carry the value from
+ * before the post or from after it, and nothing can tell which, so it
+ * is dropped, and the task runs again once the log is empty (release).
+ *
+ * A post's writes to a task stay together, in the place of its first:
+ * a later one, such as the server's answer, lands under the writes
+ * that other posts made since.
+ * @param {Post} node
+ * @param {Compute} task
+ * @param {*} write
+ * @returns {void}
+ */
+function guess(node, task, write) {
+	let chan = task._channel();
+	let log = chan._log;
+	if (log === null) {
+		let flag = task._flag;
+		if (flag & FLAG_LOADING || chan._stream === task._time) {
+			supersede(task);
+			flag = task._flag | FLAG_STALE;
+		}
+		if (flag & FLAG_ERROR) {
+			task._value = task._value._val;
+		}
+		task._flag = (flag & ~(FLAG_ERROR | FLAG_REJECTED)) | FLAG_LOADING | FLAG_POSTED;
+		log = chan._log = [task._value];
+		/** It starts loading: its readers are told, whatever the value. */
+		task._ctime = TIME;
+		notify(task, FLAG_STALE);
+	}
+	let i = log.length;
+	while (i > 1 && log[i - 2] !== node) {
+		i -= 2;
+	}
+	if (i === 1) {
+		if (node._tasks === null) {
+			node._tasks = [task];
+		} else {
+			node._tasks.push(task);
+		}
+		log.push(node, write);
+	} else {
+		log.splice(i, 0, node, write);
+	}
+	refold(task, log);
+}
+
+/**
+ * The value a log holds up to index `end`: its writes over its first
+ * slot, in order. An updater that throws is skipped, and its error is
+ * thrown by the flush.
+ * @param {Array} log
+ * @param {number} end
+ * @returns {*}
+ */
+function fold(log, end) {
+	let value = log[0];
+	for (let i = 1; i < end; i += 2) {
+		let write = log[i + 1];
+		if (typeof write !== "function") {
+			value = write;
+		} else {
+			try {
+				value = write(value);
+			} catch (err) {
+				collect(err);
 			}
 		}
 	}
-	if (failed) {
-		/** A callback it suspended on no longer counts. */
-		node._flag &= ~(FLAG_CALLBACK | FLAG_SUSPEND);
-		unhold(node);
-		node._error(result);
-		return;
-	}
-	/** A thenable that answers inside then() settles it there, in a
-	 *  drain too, as a sync value would (settleOrQueue). */
-	node._flag |= FLAG_CALLBACK;
-	let async = startAsync(node, result, node._time);
-	node._flag &= ~FLAG_CALLBACK;
-	if (!async) {
-		settleWrite(node, result === void 0 ? prev : result, flag);
-	} else if (node._flag & FLAG_LOADING) {
-		/** Unless a thenable that answered synchronously settled it. */
-		startLoading(node, flag);
-	}
+	return value;
 }
 
 /**
- * Settles the current activation of a sync load or save with `value`,
- * which the server confirmed. It settles only if the value or the state
- * changes; otherwise it only confirms the server's value.
- * @param {AsyncSender} node
- * @param {*} value
- * @param {number} flag - the resource's state before the activation
+ * Shows what a task's log holds now, and notifies if that changed.
+ * @param {Compute} task
+ * @param {Array} log
  * @returns {void}
  */
-function settleWrite(node, value, flag) {
-	if (flag & (FLAG_LOADING | FLAG_ERROR | FLAG_REJECTED) || node._value !== value) {
-		node._settle(value);
-	} else {
-		node._svalue = value;
-		node._stime = node._time;
-	}
-}
-
-/**
- * Runs a save: r.set(fn), r.set(value, fn) or c.set(r, value, fn). A
- * save runs to completion. A newer activation doesn't drop it, since
- * the server may have applied it already: it only stops it from
- * settling the value (see settleSave). It gets its own context (Save),
- * which has no controller. An async iterable is a stream rather than a
- * save, and settles value by value while current, as a load's does.
- * Nothing supersedes it before the fn returns (see runLoad).
- * @template T
- * @param {AsyncSender<T>} node
- * @param {function(Save, T): *} fn
- * @param {T} prev - the value the save wrote, or the current one
- * @returns {void}
- */
-function runSave(node, fn, prev) {
-	let flag = beginWrite(node, prev);
-	let save = new Save(node, node._time, prev);
-	let result;
-	try {
-		result = fn(save, prev);
-	} catch (err) {
-		/** What a callback delivers later is ignored: the save failed. */
-		save._flag = FLAG_ERROR;
-		save._value = err;
-	}
-	/** What the fn pulled ran at this time (see assign). */
+function refold(task, log) {
+	let value = fold(log, log.length);
+	/** What the updaters pulled ran at this time (see commitCompute). */
 	TIME++;
-	if (save._flag & FLAG_SUSPEND) {
-		/** Callbacks and a promise give the save two ends: it fails, as a
-		 *  throw in the fn does, and what the callback delivers later is
-		 *  ignored. The promise is let go. */
-		if (isThenable(result)) {
-			save._flag = FLAG_ERROR;
-			save._value = twoEnds(result);
-		}
-	} else if (isThenable(result)) {
-		/** A promise is a callback suspend on its then(): one that answers
-		 *  inside then() settles now, as a sync value would. Its handlers
-		 *  are attached before the readers are told, so a reader that
-		 *  throws can't lose the save's answer. */
-		save.suspend(function (resolve, reject) {
-			result.then(resolve, reject);
-		});
-	} else if (
-		result !== null &&
-		typeof result === "object" &&
-		typeof result[Symbol.asyncIterator] === "function"
-	) {
-		resolveIterator(node, result, save._time);
-		startLoading(node, flag);
-		return;
-	} else if (result !== void 0) {
-		save._value = result;
-	}
-	save._flag &= ~FLAG_CALLBACK;
-	if (save._flag & FLAG_LOADING) {
-		startLoading(node, flag);
-	} else if (save._flag & FLAG_ERROR) {
-		settleSave(node, save);
-	} else {
-		settleWrite(node, save._value, flag);
+	if (value !== task._value) {
+		task._value = value;
+		task._ctime = TIME;
+		notify(task, FLAG_STALE);
 	}
 }
 
 /**
- * What a save's promise or callback delivered, once. Nothing keeps the
- * value it wrote. While the fn runs the delivery waits for it to return;
- * after, it settles now at idle, as a transaction, or in the drain.
- * @param {Save} save
+ * Whether a post may send its request: no post that started before it
+ * has an unsettled write in a log it writes to. The posts have one
+ * order, so the oldest one that waits can always send.
+ * @param {Post} node
+ * @returns {boolean}
+ */
+function canSend(node) {
+	let tasks = node._tasks;
+	if (tasks !== null) {
+		let time = node._time;
+		for (let i = 0; i < tasks.length; i++) {
+			let chan = tasks[i]._chan;
+			let log = chan !== null ? chan._log : null;
+			if (log !== null) {
+				for (let j = 1; j < log.length; j += 2) {
+					let other = log[j];
+					if (other !== null && other._time < time) {
+						return false;
+					}
+				}
+			}
+		}
+	}
+	return true;
+}
+
+/**
+ * Sends a post's request if it is the post's turn: calls it with its
+ * resolve and reject, and adopts a promise it returns. A request that
+ * throws has failed. Otherwise the request waits in _send, until a post
+ * before it settles (settleLog). A post that failed sends nothing. Also
+ * the drain handler for a request just made.
+ * @param {Post} node
+ * @returns {void}
+ */
+function sendPost(node) {
+	let request = node._send;
+	if (request === null || node._flag & FLAG_ERROR || !canSend(node)) {
+		return;
+	}
+	node._send = null;
+	let resolve = function (value) {
+		deliverPost(node, value, false);
+	};
+	let reject = function (err) {
+		deliverPost(node, err, true);
+	};
+	try {
+		let result = request(resolve, reject);
+		if (isThenable(result)) {
+			result.then(resolve, reject);
+		}
+	} catch (err) {
+		reject(err);
+	}
+	/** What the request pulled ran at this time (see commitCompute). */
+	TIME++;
+}
+
+/**
+ * What a post's request delivered, once. If the fn returned a promise,
+ * the fn goes on from its await of the request, and ends the post
+ * itself; otherwise the request ends the post.
+ * @param {Post} node
  * @param {*} value
  * @param {boolean} failed
  * @returns {void}
  */
-function deliverSave(save, value, failed) {
-	let flag = save._flag;
-	if (!(flag & FLAG_LOADING)) {
+function deliverPost(node, value, failed) {
+	let flag = node._flag;
+	if (!(flag & FLAG_SUSPEND)) {
 		return;
 	}
-	save._flag = (flag & ~FLAG_LOADING) | (failed ? FLAG_ERROR : 0);
-	if (failed || value !== void 0) {
-		save._value = value;
-	}
-	if (flag & FLAG_CALLBACK) {
-		return;
-	}
-	runOrPost(save._node, save, settleSave);
-}
-
-/**
- * Settles one save, the newest or not, with what it delivered. A save
- * that succeeds confirms that as the server's value, unless a later
- * activation confirmed one already. The newest save also settles the
- * value. An older one moves the value only when nothing newer is in
- * flight, which means the newer write failed. The newest save that
- * fails falls back to the server's value; an older one that fails
- * changes nothing. Also the drain handler for a queued delivery.
- * @param {AsyncSender} node
- * @param {Save} save
- * @returns {void}
- */
-function settleSave(node, save) {
-	let time = save._time;
-	let value = save._value;
-	if (save._flag & FLAG_ERROR) {
-		/** The newest save failed: the value falls back to the server's,
-		 *  and the error is kept for c.rejected() and is(ERROR) until the
-		 *  next write. */
-		if (node._time === time) {
-			let server = node._svalue;
-			node._svalue = new Fault(defect(value), server);
-			store(node, (node._flag & ~FLAG_LOADING) | FLAG_REJECTED, server);
-		}
-	} else if (node._time === time) {
-		/** The newest save that went async: the resource is loading for
-		 *  it, so it settles, changed or not. */
-		node._settle(value);
-	} else if (time > node._stime) {
-		node._svalue = value;
-		node._stime = time;
-		/** An older save confirmed a value after the newer write failed,
-		 *  and nothing newer is in flight: the value follows the server's. */
-		if (!(node._flag & FLAG_LOADING)) {
-			store(node, node._flag & ~(FLAG_ERROR | FLAG_REJECTED), value);
-		}
-	}
-}
-
-/**
- * A load or a save goes async: the resource is loading until the newest
- * activation settles. Its readers are told, so that a reader of
- * c.pending() or c.rejected() sees it. They can't be told apart from
- * the readers of its value, which run again too and read the value it
- * had. Already loading, its readers know.
- * @param {AsyncSender} node
- * @param {number} flag - the state before the activation
- * @returns {void}
- */
-function startLoading(node, flag) {
-	node._flag |= FLAG_LOADING;
-	if (!(flag & FLAG_LOADING)) {
-		notify(node, FLAG_STALE);
-	}
-}
-
-/**
- * What a resource holds as its value for a load or a save to start
- * from: after a failed load, the value is the Defect, and the server's
- * value stands in for it.
- * @template T
- * @param {AsyncSender<T>} node
- * @returns {T}
- */
-function startValue(node) {
-	return node._flag & FLAG_ERROR ? node._svalue : node._value;
-}
-
-/**
- * Drain handler for r.set(value, fn) or c.set(r, value, fn): resolves
- * an updater against the value at drain time (see optimistic).
- * @template T
- * @param {AsyncSender<T>} node
- * @param {{ _value: T, _fn: (function(AsyncSender<T>, T): (T | Promise<T>)) }} payload
- */
-function asyncAssign(node, payload) {
-	optimistic(node, resolveStart(node, payload._value), payload._fn);
-}
-
-/**
- * r.set(value, fn), made now or drained: writes the optimistic value,
- * then starts the save before the flush, so that subscribers see it as
- * loading. A failed resource counts as changed, so the write always
- * replaces the Defect.
- * @template T
- * @param {AsyncSender<T>} node
- * @param {T} value - resolved already
- * @param {function(AsyncSender<T>, T): (T | Promise<T>)} fn
- * @returns {void}
- */
-function optimistic(node, value, fn) {
-	if (node._flag & FLAG_ERROR || node._value !== value) {
-		node._value = value;
-		notify(node, FLAG_STALE);
-	}
-	runSave(node, fn, value);
-}
-
-/**
- * r.set(fn), made now or drained. Writes no value of its own: runs fn
- * against the value at that time, so in the drain it sees every write
- * queued before it.
- * @template T
- * @param {AsyncSender<T>} node
- * @param {function(AsyncSender<T>, T): (T | Promise<T>)} fn
- */
-function asyncRun(node, fn) {
-	runSave(node, fn, startValue(node));
-}
-
-/**
- * suspend() in a save. A promise is returned as it is: a save runs to
- * completion, so there is nothing to guard. The callback form settles
- * the save when resolve or reject is called, once; a call made while
- * the fn runs is held until it returns.
- * @this {Save}
- * @param {Promise<*> | function(function(*): void, function(*): void): void} promiseOrFn
- * @returns {Promise<*> | void}
- */
-SaveProto.suspend = function (promiseOrFn) {
-	if (typeof promiseOrFn !== "function") {
-		return promiseOrFn;
-	}
-	/** The fn has returned its promise: an async fn after an await may
-	 *  not suspend with callbacks. */
-	if (!(this._flag & FLAG_CALLBACK)) {
-		throw new Error(SUSPEND_ASYNC);
-	}
-	if (this._flag & FLAG_SUSPEND) {
-		throw new Error(SUSPEND_TWICE);
-	}
-	this._flag |= FLAG_SUSPEND | FLAG_LOADING;
-	let save = this;
-	promiseOrFn(
-		function (val) {
-			deliverSave(save, val, false);
-		},
-		function (err) {
-			deliverSave(save, err, true);
-		}
-	);
-};
-
-/**
- * Resource-specific suspend. Only supports raw promises and the
- * callback pattern. Resources are senders, not receivers — they
- * cannot await tasks or other resources.
- * @template T
- * @this {Resource<T>}
- * @param {Promise<T> | (function(Function, Function): ?)} promiseOrFn
- * @returns {Promise<T> | void}
- */
-ResourceProto.suspend = function (promiseOrFn) {
-	if (typeof promiseOrFn === "function") {
-		/** Only the loader itself, before it returns: after an await
-		 *  or a yield, the load already ends with what it returned. */
-		if (!(this._flag & FLAG_LOADER)) {
-			throw new Error(SUSPEND_ASYNC);
-		}
-		suspendWith(this, promiseOrFn);
-		return;
-	}
-	/** A thenable is adopted first, since its then() need not
-	 *  return a promise. A resource is never disposed, so isLive()
-	 *  only compares the activation. */
-	return guardAwait(this, Promise.resolve(promiseOrFn));
-};
-
-/**
- * Settles an async resource. Clears FLAG_LOADING, writes value,
- * resolves waiters and notifies the other subscribers (store).
- * @template T
- * @this {Resource<T>}
- * @param {T} value
- */
-ResourceProto._settle = function (value) {
-	/** A load that gives nothing keeps the value it started from, as
-	 *  a sync loader and a save do: only r.set(void 0) writes it. */
-	if (value === void 0) {
-		value = this._value;
-	}
-	let flag = this._flag;
-	/** A load, a stream or the newest save that succeeds confirms it.
-	 *  A failed load holds a Fault, whose value is the server's. */
-	if (!(flag & FLAG_ERROR)) {
-		this._svalue = value;
-		this._stime = this._time;
+	node._flag = flag & ~FLAG_SUSPEND;
+	let settle = failed ? node._reject : node._resolve;
+	node._resolve = node._reject = null;
+	if (flag & FLAG_ASYNC) {
+		settle(value);
 	} else {
-		value = new Fault(value, this._svalue);
+		endPost(node, value, failed);
 	}
-	store(this, flag & ~(FLAG_LOADING | FLAG_REJECTED), value);
-};
+}
 
 /**
- * Settles an async resource, compute or effect with an error. Wraps
- * as PANIC unless anod created it, sets FLAG_ERROR, and delegates to
- * _settle. A callback that rejects while the fn still runs is held
- * (settleIf), and _update throws it once the fn has returned, as a
- * throw in the body would. An effect fails as its run would (see
- * _wrap).
- * @this {Resource | Compute | Effect}
+ * Ends a post, with its error if it failed. The settle is queued behind
+ * what the post's last step wrote, so those writes and the settle land
+ * in one tick: a reader never sees the answer and the commit apart. The
+ * post is over from here on: what its context writes after this is a
+ * write from outside, even before the settle has drained.
+ * @param {Post} node
+ * @param {*} value
+ * @param {boolean} failed
+ * @returns {void}
+ */
+function endPost(node, value, failed) {
+	let flag = node._flag & ~(FLAG_RUNNING | FLAG_LOADING | FLAG_SUSPEND);
+	if (failed) {
+		flag |= FLAG_ERROR;
+		node._value = value;
+	}
+	node._flag = flag;
+	postSettle(node, null, settlePost);
+	if (IDLE) {
+		flush();
+	}
+}
+
+/**
+ * Drain handler for a post that ended. Its writes are settled in each
+ * log (settleLog): kept, or removed if it failed. A request that still
+ * waited is never sent. The error of a failed post goes to the handlers
+ * of the owner that posted, and the flush throws what none takes.
+ * @param {Post} node
+ * @returns {void}
+ */
+function settlePost(node) {
+	let flag = node._flag;
+	let failed = (flag & FLAG_ERROR) !== 0;
+	let tasks = node._tasks;
+	node._flag = flag & FLAG_ERROR;
+	node._tasks = node._send = node._resolve = node._reject = null;
+	if (tasks !== null) {
+		for (let i = 0; i < tasks.length; i++) {
+			let chan = tasks[i]._chan;
+			if (chan !== null && chan._log !== null) {
+				settleLog(tasks[i], chan._log, node, failed);
+			}
+		}
+	}
+	if (failed) {
+		raise(node._owner, failure(node._value));
+	}
+}
+
+/**
+ * Settles the writes of one post in a task's log. A failed post's
+ * writes are removed, and the ones after them replayed, so a failure
+ * takes back its own writes and nothing else. Otherwise they are marked
+ * settled, and stay where they are.
+ *
+ * The settled writes at the front of the log then become the task's
+ * value for good: they fold into the first slot. The value the task
+ * shows does not change by that, so a write the server confirmed runs
+ * no reader. A log with nothing left ends (release). Otherwise the
+ * posts that waited for this one may send now.
+ * @param {Compute} task
+ * @param {Array} log
+ * @param {Post} node
+ * @param {boolean} failed
+ * @returns {void}
+ */
+function settleLog(task, log, node, failed) {
+	let removed = false;
+	for (let i = log.length - 2; i > 0; i -= 2) {
+		if (log[i] === node) {
+			if (failed) {
+				log.splice(i, 2);
+				removed = true;
+			} else {
+				log[i] = null;
+			}
+		}
+	}
+	if (removed) {
+		refold(task, log);
+	}
+	let end = 1;
+	while (end < log.length && log[end] === null) {
+		end += 2;
+	}
+	if (end === log.length) {
+		release(task);
+		return;
+	}
+	if (end > 1) {
+		log[0] = fold(log, end);
+		log.splice(1, end - 1);
+	}
+	for (let i = 1; i < log.length; i += 2) {
+		if (log[i] !== null) {
+			sendPost(/** @type {Post} */(log[i]));
+		}
+	}
+}
+
+/**
+ * Ends a task's log, once every write in it has settled: the value it
+ * shows is its value. It stops loading, which its readers are told
+ * whatever the value, and its waiters resume with it. If a dep changed
+ * meanwhile, or a load was dropped for the first write, it runs again
+ * instead, as after a held step (replayHold), and its waiters wait for
+ * that run.
+ * @param {Compute} task
+ * @returns {void}
+ */
+function release(task) {
+	let flag = (task._flag &= ~(FLAG_POSTED | FLAG_LOADING));
+	task._chan._log = null;
+	task._ctime = TIME;
+	if (flag & (FLAG_STALE | FLAG_PENDING)) {
+		notify(task, FLAG_STALE);
+		task._receive();
+	} else if (flag & FLAG_WAITER) {
+		settleNotify(task, false);
+	} else {
+		notify(task, FLAG_STALE);
+	}
+}
+
+/* Settling with an error. */
+
+/**
+ * Settles an async compute or effect with an error. Wraps as PANIC
+ * unless anod created it, sets FLAG_ERROR, and delegates to _settle. A
+ * callback that rejects while the fn still runs is held (settleIf), and
+ * _update throws it once the fn has returned, as a throw in the body
+ * would. An effect fails as its run would (see _wrap).
+ * @this {Compute | Effect}
  * @param {*} err
  */
-ResourceProto._error = ComputeProto._error = EffectProto._error = function (err) {
+ComputeProto._error = EffectProto._error = function (err) {
 	this._flag = (this._flag & ~FLAG_REJECTED) | FLAG_ERROR;
 	this._settle(this._wrap(err));
 };
@@ -4144,7 +4057,7 @@ ResourceProto._error = ComputeProto._error = EffectProto._error = function (err)
  * never resumes.
  * @template T
  * @this {AsyncReceiver}
- * @param {IThenable<T> | AsyncSender<T> | Array<AsyncSender> | (function(Function, Function))} promiseOrTask
+ * @param {IThenable<T> | Compute<T> | Array<Compute> | (function(Function, Function))} promiseOrTask
  * @param {function(*): *=} onResolve
  * @param {function(*): *=} onReject
  * @returns {T | Array<T> | Promise<T | Array<T>> | void}
@@ -4215,7 +4128,7 @@ function suspend(promiseOrTask, onResolve, onReject) {
 	if (array) {
 		return suspendArray(this, promiseOrTask);
 	}
-	return suspendTask(this, /** @type {AsyncSender<T>} */(promiseOrTask));
+	return suspendTask(this, /** @type {Compute<T>} */(promiseOrTask));
 }
 
 /**
@@ -4234,7 +4147,7 @@ function suspend(promiseOrTask, onResolve, onReject) {
  * callbacks themselves as the waiter, and REGRET is returned.
  * @template T
  * @param {AsyncReceiver} node
- * @param {AsyncSender<T>} taskNode
+ * @param {Compute<T>} taskNode
  * @param {function(*): *=} resolve
  * @param {(function(*): *) | null=} reject
  * @returns {T | Promise<T>}
@@ -4360,7 +4273,7 @@ function guardAwait(node, promise) {
  * With callbacks, they receive the snapshot and no Promise is made.
  *
  * @param {AsyncReceiver} node
- * @param {Array<AsyncSender | IThenable | *>} input
+ * @param {Array<Compute | IThenable | *>} input
  * @param {function(Array): *=} resolve
  * @param {(function(*): *)|null=} reject
  * @returns {Array | Promise<Array>}
@@ -4379,7 +4292,7 @@ function suspendArray(node, input, resolve, reject) {
 	if (i === count) {
 		return awaitAll(node, input, resolve, reject);
 	}
-	/** @type {Array<AsyncSender | null>} */
+	/** @type {Array<Compute | null>} */
 	let tasks = new Array(count);
 	let results = new Array(count);
 	/** @type {Array<IThenable> | null} */
@@ -4473,7 +4386,7 @@ function awaitAll(node, values, resolve, reject) {
  * is loading. A task that is disposed, or the node itself, throws, and
  * so does a loading one that waits on the node: it would wait forever.
  * @param {AsyncReceiver} node
- * @param {AsyncSender} task
+ * @param {Compute} task
  * @returns {boolean}
  */
 function pullTask(node, task) {
@@ -4498,7 +4411,7 @@ function pullTask(node, task) {
  * was disposed, is the node itself, or would close an await cycle
  * throws. The slots of promises and plain values are null.
  * @param {AsyncReceiver} node
- * @param {Array<AsyncSender | null>} tasks
+ * @param {Array<Compute | null>} tasks
  * @param {Array} results
  * @returns {number} the index of the first loading task, or -1
  */
@@ -4537,7 +4450,7 @@ function scanArray(node, tasks, results) {
  * is still the node's, in the same activation, when it runs. A re-run,
  * a disposal or a dropped step ends the await (FLAG_BLOCKED).
  * @param {AsyncReceiver} node
- * @param {Array<AsyncSender | null>} tasks
+ * @param {Array<Compute | null>} tasks
  * @param {Array} results
  * @param {number} blocked
  * @param {Promise<Array> | null} all
@@ -4663,7 +4576,7 @@ function waitArray(node, tasks, results, blocked, all, slots, resolve, reject) {
  * holds its failure until it runs again, and the node hears of that, so
  * a later task's change would only fail the node again.
  * @param {AsyncReceiver} node
- * @param {Array<AsyncSender | null>} tasks
+ * @param {Array<Compute | null>} tasks
  * @param {boolean} sync - inside node's sync run: track like val()
  * @param {boolean} failed - a task's failure ended the await
  */
@@ -4735,7 +4648,7 @@ function suspendTo(node, input, onResolve, onReject) {
 		if (Array.isArray(input)) {
 			value = suspendArray(node, input, onResolve, onReject);
 		} else if (isNode(input)) {
-			value = suspendTask(node, /** @type {AsyncSender} */(input), onResolve, onReject);
+			value = suspendTask(node, /** @type {Compute} */(input), onResolve, onReject);
 		} else if (isThenable(input)) {
 			waitPromise(node, input, onResolve, onReject);
 			value = REGRET;
@@ -4795,7 +4708,7 @@ ComputeProto.suspend = EffectProto.suspend = suspend;
  * FLAG_SUSPEND, so the run knows the node waits for a callback, not a
  * returned promise. A resolve or reject made before the node's fn
  * returns is held until it does (callbackFlags). Once per step.
- * @param {AsyncReceiver | AsyncSender} node
+ * @param {AsyncReceiver} node
  * @param {function(function(*): void, function(*): void)} setup
  * @returns {void}
  */
@@ -4813,7 +4726,7 @@ function suspendWith(node, setup) {
  * and the node becomes loading only then, so the rest of the fn reads
  * and tracks as any run does. Made after the run, in a continuation,
  * the node is already loading.
- * @param {Receiver | AsyncSender} node
+ * @param {Receiver} node
  * @returns {number}
  */
 function callbackFlags(node) {
@@ -4821,7 +4734,7 @@ function callbackFlags(node) {
 }
 
 /**
- * Whether `value` is a node: a signal, a resource or a receiver.
+ * Whether `value` is a node: a signal or a receiver.
  * @param {*} value
  * @returns {boolean}
  */
@@ -4862,11 +4775,10 @@ function startAsync(node, value, time) {
 			/** Its body goes on after the first yield ends loading. */
 			node._channel()._stream = time;
 			let close = resolveIterator(node, value, time);
-			/** A task's re-run or disposal closes it at once, after the
-			 *  abort, as a cleanup: not when it next yields, which an idle
-			 *  feed may never do. A resource has no cleanups: a write or
-			 *  a refresh closes its stream at the next yield. */
-			if (close !== null && node._type & TYPE_RECEIVER) {
+			/** A re-run, a disposal or a write that takes the run's place
+			 *  closes it at once, after the abort, as a cleanup: not when
+			 *  it next yields, which an idle feed may never do. */
+			if (close !== null) {
 				hook(node, close, 0);
 			}
 			return true;
@@ -4876,8 +4788,8 @@ function startAsync(node, value, time) {
 }
 
 /**
- * A task that starts loading tells its readers, as a resource's async
- * write does (startLoading): its value is unchanged, but a reader of
+ * A task that starts loading tells its readers: its value is
+ * unchanged, but a reader of
  * c.pending() must run again to see it. The reader checking it, and
  * the others it marked pending, see the change time. Already loading,
  * its readers know. On a first run no reader has run before it, so the
@@ -5114,9 +5026,7 @@ function resolveIterator(node, iterable, time) {
 			 *  throwing reader does not stop the iteration. */
 			next();
 		}
-		if (!unchanged(node, value)) {
-			settleOrQueue(node, value, time, false);
-		}
+		settleOrQueue(node, value, time, false);
 	};
 
 	/** @param {*} err */
@@ -5140,21 +5050,6 @@ function resolveIterator(node, iterable, time) {
 	}
 	next();
 	return close;
-}
-
-/**
- * Whether a resource's stream value is no change: past loading, an
- * equal one, or undefined, which keeps the value as a load's does, is
- * like a signal's equal write. A task's _settle decides that itself,
- * with c.equal().
- * @param {AsyncDisposer} node
- * @param {*} value
- * @returns {boolean}
- */
-function unchanged(node, value) {
-	return !(node._type & TYPE_RECEIVER) &&
-		!(node._flag & (FLAG_LOADING | FLAG_ERROR | FLAG_REJECTED)) &&
-		(value === void 0 || value === node._value);
 }
 
 /**
@@ -5194,7 +5089,7 @@ function endStream(node, time) {
  * A node walking an array await (FLAG_BLOCKED) is neither subscribed
  * as a waiter nor woken as a sub: its walk rescans instead, and
  * subscribes to every task when it ends.
- * @param {AsyncSender} node
+ * @param {Compute} node
  * @param {boolean} quiet - Only resolve the waiters, without marking
  *     subscribers stale (the value did not change).
  * @param {boolean=} rerun - The subscribers see the change through the
@@ -5406,7 +5301,7 @@ function unmarkDeps(node) {
 /**
  * True while a delivery to the node must be held: a callback suspend
  * was made in its fn, which has not returned yet.
- * @param {Receiver | AsyncSender} node
+ * @param {Receiver} node
  * @returns {boolean}
  */
 function isHolding(node) {
@@ -5416,7 +5311,7 @@ function isHolding(node) {
 /**
  * Holds a delivery until the node's fn returns. Like a promise, the
  * first one wins.
- * @param {Receiver | AsyncSender} node
+ * @param {Receiver} node
  * @param {Function | null | undefined} fn
  * @param {*} value
  * @returns {void}
@@ -5432,7 +5327,7 @@ function hold(node, fn, value) {
  * Finds the node's held delivery. Nested runs push above it, and they
  * have all returned by the time the node's fn does, but an outer node
  * resolved from inside this run can sit above it.
- * @param {Receiver | AsyncSender} node
+ * @param {Receiver} node
  * @returns {number} the index of the entry, or -1
  */
 function findHeld(node) {
@@ -5465,7 +5360,7 @@ function dropHeld(i) {
  * Drops the node's held delivery, if any: its fn or a step's callback
  * threw (see dropStep, runStart, flushEffects), or it was disposed
  * while the fn ran.
- * @param {Receiver | AsyncSender} node
+ * @param {Receiver} node
  * @returns {void}
  */
 function unhold(node) {
@@ -5621,7 +5516,7 @@ function settleHeldEffect(node) {
  * - It returned a promise or an async iterable: the run settles with
  *   what that gives, as when the fn returns one.
  * - Otherwise, the run settles with what it returned, a task or a
- *   resource included, as when the fn returns one.
+ *   as when the fn returns one.
  *
  * Only an async node (task or spawn) adopts what a callback returns, as
  * only an async node adopts what its fn returns.
@@ -5731,7 +5626,7 @@ function resetChannel(node) {
  * Stores the task in the awaiter's responds list and the awaiter
  * in the task's waiters list.
  * @param {AsyncReceiver} awaiter
- * @param {AsyncSender} task
+ * @param {Compute} task
  * @param {function(*): *} resolve
  * @param {function(*): *} reject
  * @returns {void}
@@ -5752,7 +5647,7 @@ function send(awaiter, task, resolve, reject) {
  * Records on an awaiter's channel what it waits on, for clearChannel
  * to drop the wait.
  * @param {IChannel} awaiterCh
- * @param {AsyncSender} task
+ * @param {Compute} task
  * @returns {void}
  */
 function respond(awaiterCh, task) {
@@ -5773,7 +5668,7 @@ function respond(awaiterCh, task) {
  * is checked here before it is bound, so the waits form no cycle of
  * their own and the walk ends; FLAG_VISIT skips a task reached twice.
  * The list is the walk's queue, and then what it unmarks.
- * @param {AsyncSender} task
+ * @param {Compute} task
  * @param {AsyncReceiver} node
  * @returns {boolean}
  */
@@ -5787,7 +5682,7 @@ function awaits(task, node) {
 		return false;
 	}
 	let found = false;
-	/** @type {Array<AsyncSender>} */
+	/** @type {Array<Compute>} */
 	let list = [task];
 	for (let i = 0; i < list.length; i++) {
 		let next = list[i];
@@ -5820,7 +5715,7 @@ function awaits(task, node) {
  * Removes a single awaiter from a responder's _waiters array.
  * Linear scan for identity match, then 3-stride swap-with-last.
  * Clears FLAG_WAITER on the responder when the last waiter is removed.
- * @param {AsyncSender} responder
+ * @param {Compute} responder
  * @param {AsyncReceiver} awaiter
  * @param {Function=} resolve - only the entry with this resolve
  * @returns {void}
@@ -5876,7 +5771,7 @@ function clearChannel(channel, awaiter) {
  * depends on their order, and a run that awaits again and again in one
  * activation leaves no holes behind.
  * @param {AsyncReceiver} awaiter
- * @param {AsyncSender} responder
+ * @param {Compute} responder
  */
 function clearRespond(awaiter, responder) {
 	let awaiterCh = awaiter._chan;
@@ -5896,7 +5791,7 @@ function clearRespond(awaiter, responder) {
  * finished. Each
  * carries the waiter's activation, so a waiter that re-ran before the
  * delivery never sees it.
- * @param {AsyncSender} responder
+ * @param {Compute} responder
  * @param {Resolver} responderCh
  * @param {Error} error
  * @returns {void}
@@ -6405,13 +6300,9 @@ function holdStep(node, time) {
 		return false;
 	}
 	let flag = node._flag;
-	/** The await resumes: the node may suspend again. A resource's
-	 *  bit is its loader's callback suspend, and stays. */
-	if (node._type & TYPE_RECEIVER) {
-		flag &= ~FLAG_SUSPEND;
-	}
+	/** The await resumes: the node may suspend again. */
+	flag &= ~FLAG_SUSPEND;
 	if (
-		node._type & TYPE_RECEIVER &&
 		flag & FLAG_LOADING &&
 		!(flag & FLAG_SHIELD && SHIELDS.indexOf(/** @type {Effect} */(node)) !== -1)
 	) {
@@ -6748,8 +6639,8 @@ function classify(error, keep) {
 }
 
 /**
- * A value that becomes a node's value: a compute's, a task's or a
- * resource's. A REFUSE stays. A FATAL thrown back into a node, by a
+ * A value that becomes a node's value: a compute's or a task's. A
+ * REFUSE stays. A FATAL thrown back into a node, by a
  * flush that a write in it started, is a PANIC there.
  * @param {*} error
  * @returns {Defect}
@@ -7752,7 +7643,6 @@ export {
 	Clock,
 	Root,
 	Signal,
-	Resource,
 	Compute,
 	Effect,
 	Action,
@@ -7765,7 +7655,6 @@ export {
 	startEffect,
 
 	signal,
-	resource,
 	root,
 	batch,
 	flush

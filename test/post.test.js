@@ -1,0 +1,1012 @@
+import { describe, test, expect, describeSrc } from "#test-runner";
+import { signal, root, batch, c, DEFER, LOADING, ERROR, PANIC } from "#anod";
+
+/* c.post(fn, arg): a write that takes time. What it writes to a task  */
+/* is shown at once, kept when the post settles, dropped if it fails.  */
+/* -------------------------------------------------------------------- */
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** A fake endpoint: each call waits until the test answers it. */
+function endpoint() {
+    const calls = [];
+    const api = (arg) => new Promise((resolve, reject) => {
+        calls.push({ arg, resolve, reject });
+    });
+    api.calls = calls;
+    api.args = () => calls.map((call) => call.arg);
+    return api;
+}
+
+/** A post in the callback form: the request waits for the test. */
+function requests() {
+    const open = [];
+    const sent = [];
+    const request = (c, tag, onAnswer) => {
+        c.suspend((resolve, reject) => {
+            sent.push(tag);
+            open.push({
+                tag,
+                ok(answer) {
+                    if (onAnswer) {
+                        onAnswer(answer);
+                    }
+                    resolve();
+                },
+                fail(err) {
+                    reject(err);
+                },
+            });
+        });
+    };
+    const take = (tag) => {
+        const i = open.findIndex((r) => r.tag === tag);
+        return open.splice(i, 1)[0];
+    };
+    return { request, sent, take };
+}
+
+describe("c.post()", () => {
+    describe("a post with no request", () => {
+        test("writes its values as plain writes, in one tick", () => {
+            const a = c.task(() => 1);
+            const b = c.task(() => 2);
+            const seen = [];
+            c.effect((c) => { seen.push([c.val(a), c.val(b)]); });
+            c.post((c, n) => {
+                c.set(a, n);
+                c.set(b, n + 1);
+            }, 10);
+            expect(seen).toEqual([[1, 2], [10, 11]]);
+            expect([a.is(LOADING), b.is(LOADING)]).toEqual([false, false]);
+        });
+
+        test("passes its arg, and a context with set, suspend, post and version", () => {
+            let got;
+            c.post((c, arg) => {
+                got = [arg, typeof c.set, typeof c.suspend, typeof c.post, typeof c.version()];
+            }, "arg");
+            expect(got).toEqual(["arg", "function", "function", "function", "number"]);
+        });
+
+        test("that throws writes nothing, and throws to the caller of c.post()", () => {
+            const a = c.task(() => 1);
+            let caught;
+            try {
+                c.post((c) => {
+                    c.set(a, 2);
+                    throw new Error("boom");
+                });
+            } catch (err) {
+                caught = err;
+            }
+            expect(caught.type).toBe(PANIC);
+            expect(caught.error.message).toBe("boom");
+            expect(a.get()).toBe(1);
+            expect(a.is(LOADING)).toBe(false);
+        });
+
+        test("writes a signal and a compute as any run does", () => {
+            const s = signal(1);
+            const d = c.compute(() => 1);
+            c.post((c) => {
+                c.set(s, 2);
+                c.set(d, 3);
+            });
+            expect([s.get(), d.get()]).toEqual([2, 3]);
+        });
+    });
+
+    describe("a post with a request", () => {
+        test("shows its write at once, and the task is loading until it settles", () => {
+            const { request, sent, take } = requests();
+            const qty = c.task(() => 1);
+            c.post((c, n) => {
+                c.set(qty, n);
+                request(c, n);
+            }, 2);
+            expect(qty.get()).toBe(2);
+            expect(qty.is(LOADING)).toBe(true);
+            expect(sent).toEqual([2]);
+            take(2).ok();
+            expect(qty.get()).toBe(2);
+            expect(qty.is(LOADING)).toBe(false);
+        });
+
+        test("does not run the task's fn, before or after", () => {
+            const { request, take } = requests();
+            let runs = 0;
+            const qty = c.task(() => { runs++; return 1; });
+            c.post((c) => {
+                c.set(qty, 2);
+                request(c, "a");
+            });
+            take("a").ok();
+            expect([qty.get(), runs]).toEqual([2, 1]);
+        });
+
+        test("a reader runs for the write, and once more when loading ends", () => {
+            const { request, take } = requests();
+            const qty = c.task(() => 1);
+            const seen = [];
+            c.effect((c) => { seen.push([c.val(qty), c.pending(qty)]); });
+            c.post((c) => {
+                c.set(qty, 2);
+                request(c, "a");
+            });
+            expect(seen).toEqual([[1, false], [2, true]]);
+            take("a").ok();
+            expect(seen).toEqual([[1, false], [2, true], [2, false]]);
+        });
+
+        test("that fails takes its write back", () => {
+            const { request, take } = requests();
+            const qty = c.task(() => 1);
+            const seen = [];
+            c.effect((c) => { seen.push(c.val(qty)); });
+            c.post((c) => {
+                c.set(qty, 2);
+                request(c, "a");
+            });
+            let caught;
+            try {
+                take("a").fail(new Error("offline"));
+            } catch (err) {
+                caught = err;
+            }
+            expect(caught.error.message).toBe("offline");
+            expect(qty.get()).toBe(1);
+            expect(qty.is(LOADING)).toBe(false);
+            expect(seen[seen.length - 1]).toBe(1);
+        });
+
+        test("the server's answer and the settle reach a reader in one run", () => {
+            const { request, take } = requests();
+            const qty = c.task(() => 1);
+            const total = c.task(() => 100);
+            const seen = [];
+            c.effect((c) => { seen.push([c.val(qty), c.val(total)]); });
+            c.post((c) => {
+                c.set(qty, 4);
+                request(c, "a", (answer) => {
+                    c.set(qty, answer.qty);
+                    c.set(total, answer.total);
+                });
+            });
+            expect(seen).toEqual([[1, 100], [4, 100]]);
+            take("a").ok({ qty: 3, total: 300 });
+            expect(seen).toEqual([[1, 100], [4, 100], [3, 300]]);
+        });
+
+        test("a request that throws fails the post", () => {
+            const qty = c.task(() => 1);
+            let caught;
+            try {
+                c.post((c) => {
+                    c.set(qty, 2);
+                    c.suspend(() => { throw new Error("bad request"); });
+                });
+            } catch (err) {
+                caught = err;
+            }
+            expect(caught.error.message).toBe("bad request");
+            expect(qty.get()).toBe(1);
+        });
+
+        test("a request that returns a promise is adopted", async () => {
+            const api = endpoint();
+            const qty = c.task(() => 1);
+            c.post((c, n) => {
+                c.set(qty, n);
+                c.suspend(() => api(n));
+            }, 2);
+            expect(api.args()).toEqual([2]);
+            expect(qty.is(LOADING)).toBe(true);
+            api.calls[0].resolve();
+            await tick();
+            expect([qty.get(), qty.is(LOADING)]).toEqual([2, false]);
+        });
+
+        test("resolves once: a second resolve or a late reject is ignored", () => {
+            const qty = c.task(() => 1);
+            let res, rej;
+            c.post((c) => {
+                c.set(qty, 2);
+                c.suspend((resolve, reject) => { res = resolve; rej = reject; });
+            });
+            res();
+            res();
+            rej(new Error("late"));
+            expect(qty.get()).toBe(2);
+        });
+
+        test("a second suspend while the request is open throws", () => {
+            let caught;
+            try {
+                c.post((c) => {
+                    c.suspend(() => {});
+                    c.suspend(() => {});
+                });
+            } catch (err) {
+                caught = err;
+            }
+            expect(String(caught.error.message)).toContain("suspend");
+        });
+    });
+
+    describe("several posts on one task", () => {
+        test("the cart: three clicks, the second fails, the server clamps the third", () => {
+            const { request, sent, take } = requests();
+            const qty = c.task(() => 1);
+            const seen = [];
+            c.effect((c) => { seen.push(c.val(qty)); });
+            const setQty = (c, n) => {
+                c.set(qty, n);
+                request(c, n, (answer) => { c.set(qty, answer); });
+            };
+            c.post(setQty, 2);
+            c.post(setQty, 3);
+            c.post(setQty, 4);
+            expect(qty.get()).toBe(4);
+            expect(sent).toEqual([2]);
+            take(2).ok(2);
+            expect(qty.get()).toBe(4);
+            expect(sent).toEqual([2, 3]);
+            try {
+                take(3).fail(new Error("offline"));
+            } catch (err) { /* thrown to the caller of reject */ }
+            expect(qty.get()).toBe(4);
+            expect(sent).toEqual([2, 3, 4]);
+            take(4).ok(3);
+            expect(qty.get()).toBe(3);
+            expect(qty.is(LOADING)).toBe(false);
+            /** The shown value never went back, until the server's own correction. */
+            expect(seen).toEqual([1, 2, 3, 4, 3]);
+        });
+
+        test("requests go one at a time, in the order the posts started", () => {
+            const { request, sent, take } = requests();
+            const list = c.task(() => "");
+            const add = (c, item) => {
+                c.set(list, (v) => v + item);
+                request(c, item);
+            };
+            c.post(add, "a");
+            c.post(add, "b");
+            c.post(add, "c");
+            expect(list.get()).toBe("abc");
+            expect(sent).toEqual(["a"]);
+            take("a").ok();
+            expect(sent).toEqual(["a", "b"]);
+            take("b").ok();
+            expect(sent).toEqual(["a", "b", "c"]);
+            take("c").ok();
+            expect(list.get()).toBe("abc");
+        });
+
+        test("a failure removes its own updater, and the later ones replay", () => {
+            const { request, take } = requests();
+            const list = c.task(() => "");
+            const add = (c, item) => {
+                c.set(list, (v) => v + item);
+                request(c, item);
+            };
+            c.post(add, "a");
+            c.post(add, "b");
+            c.post(add, "c");
+            try {
+                take("a").fail(new Error("no"));
+            } catch (err) { /* thrown to the caller of reject */ }
+            expect(list.get()).toBe("bc");
+            take("b").ok();
+            take("c").ok();
+            expect(list.get()).toBe("bc");
+        });
+
+        test("an answer lands at its own post's place, under the later writes", () => {
+            const { request, take } = requests();
+            const list = c.task(() => "");
+            const add = (c, item) => {
+                c.set(list, (v) => v + item);
+                request(c, item, (saved) => {
+                    c.set(list, (v) => v.replace(item, saved));
+                });
+            };
+            c.post(add, "a");
+            c.post(add, "b");
+            take("a").ok("A");
+            expect(list.get()).toBe("Ab");
+            take("b").ok("B");
+            expect(list.get()).toBe("AB");
+        });
+
+        test("a full value in an answer does not hide the writes after it", () => {
+            const { request, take } = requests();
+            const list = c.task(() => "");
+            const add = (c, item) => {
+                c.set(list, (v) => v + item);
+                request(c, item, (full) => { c.set(list, full); });
+            };
+            c.post(add, "a");
+            c.post(add, "b");
+            take("a").ok("[a]");
+            expect(list.get()).toBe("[a]b");
+            take("b").ok("[a][b]");
+            expect(list.get()).toBe("[a][b]");
+        });
+
+        test("a confirmed write runs no reader for its value", () => {
+            const { request, take } = requests();
+            const list = c.task(() => "");
+            let runs = 0;
+            c.compute((c) => { runs++; return c.val(list); }, void 0, 0);
+            const d = c.compute((c) => { runs++; return c.val(list).length; });
+            c.effect((c) => { c.val(d); });
+            const add = (c, item) => {
+                c.set(list, (v) => v + item);
+                request(c, item);
+            };
+            c.post(add, "a");
+            c.post(add, "b");
+            const before = runs;
+            take("a").ok();
+            /** The first post settled, the second still shows: nothing changed. */
+            expect(runs).toBe(before);
+            expect(list.get()).toBe("ab");
+        });
+
+        test("posts on different tasks send at once", () => {
+            const { request, sent } = requests();
+            const a = c.task(() => 1);
+            const b = c.task(() => 1);
+            c.post((c) => { c.set(a, 2); request(c, "a"); });
+            c.post((c) => { c.set(b, 2); request(c, "b"); });
+            expect(sent).toEqual(["a", "b"]);
+        });
+    });
+
+    describe("a post over several tasks", () => {
+        test("its writes land in one tick, and are kept or dropped together", () => {
+            const { request, take } = requests();
+            const from = c.task(() => "xy");
+            const to = c.task(() => "");
+            const seen = [];
+            c.effect((c) => { seen.push(c.val(from) + "|" + c.val(to)); });
+            const move = (c, item) => {
+                c.set(from, (v) => v.replace(item, ""));
+                c.set(to, (v) => v + item);
+                request(c, item);
+            };
+            c.post(move, "x");
+            expect(seen).toEqual(["xy|", "y|x"]);
+            c.post(move, "y");
+            try {
+                take("x").fail(new Error("no"));
+            } catch (err) { /* thrown to the caller of reject */ }
+            expect(from.get() + "|" + to.get()).toBe("x|y");
+            take("y").ok();
+            expect(from.get() + "|" + to.get()).toBe("x|y");
+            expect([from.is(LOADING), to.is(LOADING)]).toEqual([false, false]);
+        });
+
+        test("it waits for the older posts on each of its tasks", () => {
+            const { request, sent, take } = requests();
+            const a = c.task(() => 0);
+            const b = c.task(() => 0);
+            c.post((c) => { c.set(a, 1); request(c, "A"); });
+            c.post((c) => { c.set(b, 1); request(c, "B"); });
+            c.post((c) => { c.set(a, 2); c.set(b, 2); request(c, "AB"); });
+            expect(sent).toEqual(["A", "B"]);
+            take("A").ok();
+            expect(sent).toEqual(["A", "B"]);
+            take("B").ok();
+            expect(sent).toEqual(["A", "B", "AB"]);
+            take("AB").ok();
+            expect([a.get(), b.get()]).toEqual([2, 2]);
+        });
+
+        test("an older post that writes a task late still sends first: no two posts wait on each other", async () => {
+            const sent = [];
+            const open = {};
+            const gate = {};
+            const a = c.task(() => "");
+            const b = c.task(() => "");
+            const run = (name, first, second) => c.post(async (c) => {
+                c.set(first, (v) => v + name);
+                await new Promise((resolve) => { gate[name] = resolve; });
+                c.set(second, (v) => v + name);
+                await c.suspend(() => new Promise((resolve) => {
+                    sent.push(name);
+                    open[name] = resolve;
+                }));
+            });
+            run("old", a, b);
+            run("new", b, a);
+            gate.new();
+            await tick();
+            gate.old();
+            await tick();
+            expect(sent).toEqual(["old"]);
+            open.old();
+            await tick();
+            expect(sent).toEqual(["old", "new"]);
+            open.new();
+            await tick();
+            expect([a.is(LOADING), b.is(LOADING)]).toEqual([false, false]);
+        });
+    });
+
+    describe("a plain write to a task", () => {
+        test("with no post: it is the value at once", () => {
+            let runs = 0;
+            const t = c.task(() => { runs++; return 1; });
+            const seen = [];
+            c.effect((c) => { seen.push(c.val(t)); });
+            c.set(t, 5);
+            expect([t.get(), runs]).toEqual([5, 1]);
+            expect(seen).toEqual([1, 5]);
+        });
+
+        test("while posts are unsettled: it shows at once, and nothing is dropped", () => {
+            const { request, sent, take } = requests();
+            const qty = c.task(() => 1);
+            const setQty = (c, n) => {
+                c.set(qty, n);
+                request(c, n, (answer) => { c.set(qty, answer); });
+            };
+            c.post(setQty, 2);
+            c.post(setQty, 3);
+            c.set(qty, 10);
+            expect(qty.get()).toBe(10);
+            expect(qty.is(LOADING)).toBe(true);
+            take(2).ok(2);
+            expect(qty.get()).toBe(10);
+            expect(sent).toEqual([2, 3]);
+            take(3).ok(3);
+            expect(qty.get()).toBe(10);
+            expect(qty.is(LOADING)).toBe(false);
+        });
+
+        test("while posts are unsettled, then they all fail: the write stays", () => {
+            const { request, take } = requests();
+            const qty = c.task(() => 1);
+            c.post((c) => { c.set(qty, 2); request(c, "a"); });
+            c.set(qty, (v) => v + 10);
+            expect(qty.get()).toBe(12);
+            try {
+                take("a").fail(new Error("no"));
+            } catch (err) { /* thrown to the caller of reject */ }
+            expect(qty.get()).toBe(12);
+            expect(qty.is(LOADING)).toBe(false);
+        });
+
+        test("to a loading task takes the load's place, and its late answer is dropped", async () => {
+            let answer;
+            let aborted = false;
+            const t = c.task((c) => {
+                c.controller().signal.addEventListener("abort", () => { aborted = true; });
+                return new Promise((resolve) => { answer = resolve; });
+            }, 0);
+            expect(t.is(LOADING)).toBe(true);
+            c.set(t, 5);
+            expect([t.get(), t.is(LOADING), aborted]).toEqual([5, false, true]);
+            answer(9);
+            await tick();
+            expect(t.get()).toBe(5);
+        });
+
+        test("to a loading task resumes what awaits it, with the value", async () => {
+            const t = c.task(() => new Promise(() => {}), 0);
+            let got;
+            const r = root((c) => {
+                c.spawn(async (c) => {
+                    got = await c.suspend(t);
+                });
+            });
+            await tick();
+            c.set(t, 5);
+            await tick();
+            expect(got).toBe(5);
+            r.dispose();
+        });
+
+        test("to a stale task wins, and a later change of the dep loads again", async () => {
+            const s = signal(1);
+            let runs = 0;
+            const t = c.task(async (c) => { runs++; return c.val(s) * 10; });
+            await tick();
+            expect(t.get()).toBe(10);
+            c.set(s, 2);
+            c.set(t, 5);
+            expect([t.get(), runs]).toEqual([5, 1]);
+            c.set(s, 3);
+            t.get();
+            await tick();
+            expect([t.get(), runs]).toEqual([30, 2]);
+        });
+
+        test("to a task that has never run seeds it: its first run gets the write as prev", async () => {
+            const prevs = [];
+            const t = c.task(async (c, prev) => { prevs.push(prev); return "loaded"; }, "seed", DEFER);
+            c.set(t, "written");
+            expect(prevs).toEqual([]);
+            expect(t.get()).toBe("written");
+            await tick();
+            expect(prevs).toEqual(["written"]);
+            expect(t.get()).toBe("loaded");
+        });
+
+        test("to a failed task replaces the error", async () => {
+            const t = c.task(async () => { throw new Error("boom"); });
+            await tick();
+            expect(t.is(ERROR)).toBe(true);
+            c.set(t, "fine");
+            expect([t.is(ERROR), t.get()]).toEqual([false, "fine"]);
+        });
+    });
+
+    describe("a task that loads", () => {
+        test("a write of a post drops the load in flight, and the task loads again after", async () => {
+            const { request, take } = requests();
+            let loads = 0;
+            let aborts = 0;
+            const answers = [];
+            const t = c.task((c) => {
+                loads++;
+                c.controller().signal.addEventListener("abort", () => { aborts++; });
+                return new Promise((resolve) => { answers.push(resolve); });
+            }, "seed");
+            expect(loads).toBe(1);
+            c.post((c) => {
+                c.set(t, (v) => v + "+a");
+                request(c, "a");
+            });
+            expect([t.get(), aborts, loads]).toEqual(["seed+a", 1, 1]);
+            answers[0]("stale");
+            await tick();
+            expect(t.get()).toBe("seed+a");
+            take("a").ok();
+            t.get();
+            expect(loads).toBe(2);
+            expect(t.is(LOADING)).toBe(true);
+            answers[1]("fresh");
+            await tick();
+            expect([t.get(), t.is(LOADING)]).toEqual(["fresh", false]);
+        });
+
+        test("a dep that changes while posts are unsettled loads again once they settle", async () => {
+            const { request, take } = requests();
+            const id = signal(1);
+            let loads = 0;
+            const t = c.task(async (c) => { loads++; return "list" + c.val(id); });
+            await tick();
+            const seen = [];
+            c.effect((c) => { seen.push(c.val(t)); });
+            c.post((c) => {
+                c.set(t, (v) => v + "+a");
+                request(c, "a");
+            });
+            c.set(id, 2);
+            expect([t.get(), loads]).toEqual(["list1+a", 1]);
+            take("a").ok();
+            await tick();
+            expect([t.get(), loads]).toEqual(["list2", 2]);
+            expect(seen[seen.length - 1]).toBe("list2");
+        });
+
+        test("refresh() waits for the posts too", async () => {
+            const { request, take } = requests();
+            let loads = 0;
+            const t = c.task(async () => { loads++; return "v" + loads; });
+            await tick();
+            c.post((c) => {
+                c.set(t, "guess");
+                request(c, "a");
+            });
+            t.refresh();
+            await tick();
+            expect([t.get(), loads]).toEqual(["guess", 1]);
+            take("a").ok();
+            t.get();
+            await tick();
+            expect([t.get(), loads]).toEqual(["v2", 2]);
+        });
+
+        test("a post on a failed task writes over its last value, and clears the error", async () => {
+            const { request, take } = requests();
+            const fail = signal(false);
+            const t = c.task(async (c) => {
+                if (c.val(fail)) {
+                    throw new Error("boom");
+                }
+                return "ok";
+            });
+            await tick();
+            c.set(fail, true);
+            t.get();
+            await tick();
+            expect(t.is(ERROR)).toBe(true);
+            c.post((c) => {
+                c.set(t, (v) => v + "+a");
+                request(c, "a");
+            });
+            expect([t.is(ERROR), t.get()]).toEqual([false, "ok+a"]);
+            take("a").ok();
+            expect([t.is(ERROR), t.get()]).toEqual([false, "ok+a"]);
+        });
+
+        test("a spawn that awaits the task gets the value the posts leave", async () => {
+            const { request, take } = requests();
+            const t = c.task(() => 1);
+            let got;
+            c.post((c) => {
+                c.set(t, 2);
+                request(c, "a", (answer) => { c.set(t, answer); });
+            });
+            const r = root((c) => {
+                c.spawn(async (c) => {
+                    got = await c.suspend(t);
+                });
+            });
+            await tick();
+            expect(got).toBe(void 0);
+            take("a").ok(3);
+            await tick();
+            expect(got).toBe(3);
+            r.dispose();
+        });
+    });
+
+    describe("an async post", () => {
+        test("awaits its request, which is sent in turn, and ends when the fn does", async () => {
+            const api = endpoint();
+            const qty = c.task(() => 1);
+            const setQty = async (c, n) => {
+                c.set(qty, n);
+                const answer = await c.suspend(() => api(n));
+                c.set(qty, answer);
+            };
+            c.post(setQty, 2);
+            c.post(setQty, 3);
+            expect(qty.get()).toBe(3);
+            expect(api.args()).toEqual([2]);
+            api.calls[0].resolve(2);
+            await tick();
+            expect(api.args()).toEqual([2, 3]);
+            expect(qty.get()).toBe(3);
+            api.calls[1].resolve(30);
+            await tick();
+            expect([qty.get(), qty.is(LOADING)]).toEqual([30, false]);
+        });
+
+        test("that rejects takes its writes back", async () => {
+            const api = endpoint();
+            const qty = c.task(() => 1);
+            const errors = [];
+            const r = root((c) => {
+                c.recover((err) => { errors.push(err.error.message); });
+                c.post(async (c, n) => {
+                    c.set(qty, n);
+                    await c.suspend(() => api(n));
+                }, 2);
+            });
+            expect(qty.get()).toBe(2);
+            api.calls[0].reject(new Error("offline"));
+            await tick();
+            expect(qty.get()).toBe(1);
+            expect(errors).toEqual(["offline"]);
+            r.dispose();
+        });
+
+        test("a promise passed to suspend is returned as it is: sent already, in no order", async () => {
+            const api = endpoint();
+            const list = c.task(() => "");
+            const add = async (c, item) => {
+                c.set(list, (v) => v + item);
+                await c.suspend(api(item));
+            };
+            c.post(add, "a");
+            c.post(add, "b");
+            expect(api.args()).toEqual(["a", "b"]);
+            api.calls[1].resolve();
+            await tick();
+            expect(list.get()).toBe("ab");
+            expect(list.is(LOADING)).toBe(true);
+            api.calls[0].resolve();
+            await tick();
+            expect([list.get(), list.is(LOADING)]).toEqual(["ab", false]);
+        });
+
+        test("a fn that returns a promise ends with it", async () => {
+            const api = endpoint();
+            const qty = c.task(() => 1);
+            c.post((c, n) => {
+                c.set(qty, n);
+                return api(n).then((answer) => { c.set(qty, answer); });
+            }, 2);
+            expect(qty.get()).toBe(2);
+            api.calls[0].resolve(7);
+            await tick();
+            expect([qty.get(), qty.is(LOADING)]).toEqual([7, false]);
+        });
+
+        test("writes after an await land together", async () => {
+            const api = endpoint();
+            const a = c.task(() => 1);
+            const b = c.task(() => 1);
+            const seen = [];
+            c.effect((c) => { seen.push([c.val(a), c.val(b)]); });
+            c.post(async (c) => {
+                await c.suspend(() => api());
+                c.set(a, 2);
+                c.set(b, 2);
+            });
+            api.calls[0].resolve();
+            await tick();
+            expect(seen).toEqual([[1, 1], [2, 2]]);
+        });
+
+        test("two requests in sequence: the second is not sent if the first fails", async () => {
+            const first = endpoint();
+            const second = endpoint();
+            const from = c.task(() => "x");
+            const to = c.task(() => "");
+            const errors = [];
+            const r = root((c) => {
+                c.recover((err) => { errors.push(err.error.message); });
+                c.post(async (c) => {
+                    c.set(from, "");
+                    c.set(to, "x");
+                    await c.suspend(() => first());
+                    await c.suspend(() => second());
+                });
+            });
+            expect([from.get(), to.get()]).toEqual(["", "x"]);
+            first.calls[0].reject(new Error("no"));
+            await tick();
+            expect(second.calls.length).toBe(0);
+            expect([from.get(), to.get()]).toEqual(["x", ""]);
+            expect(errors).toEqual(["no"]);
+            r.dispose();
+        });
+
+        test("two requests in sequence: its writes show until both are done", async () => {
+            const first = endpoint();
+            const second = endpoint();
+            const t = c.task(() => "");
+            c.post(async (c) => {
+                c.set(t, "guess");
+                await c.suspend(() => first());
+                await c.suspend(() => second());
+            });
+            first.calls[0].resolve();
+            await tick();
+            expect(second.calls.length).toBe(1);
+            expect([t.get(), t.is(LOADING)]).toEqual(["guess", true]);
+            second.calls[0].resolve();
+            await tick();
+            expect([t.get(), t.is(LOADING)]).toEqual(["guess", false]);
+        });
+    });
+
+    describe("errors", () => {
+        test("a failed post goes to the handlers of the owner that posted", () => {
+            const { request, take } = requests();
+            const qty = c.task(() => 1);
+            const errors = [];
+            const r = root((c) => {
+                c.recover((err) => { errors.push([err.type, err.error.message]); });
+                c.post((c) => {
+                    c.set(qty, 2);
+                    request(c, "a");
+                });
+            });
+            take("a").fail(new Error("offline"));
+            expect(errors).toEqual([[PANIC, "offline"]]);
+            expect(qty.get()).toBe(1);
+            r.dispose();
+        });
+
+        test("a post made in an effect goes to the effect's handlers, then up", () => {
+            const { request, take } = requests();
+            const t = c.task(() => 1);
+            const log = [];
+            const r = root((c) => {
+                c.recover((err) => { log.push("root:" + err.error.message); });
+                c.effect((c) => {
+                    c.recover((err) => {
+                        log.push("effect:" + err.error.message);
+                        throw err;
+                    });
+                    c.post((c) => {
+                        c.set(t, 2);
+                        request(c, "a");
+                    });
+                });
+            });
+            take("a").fail(new Error("no"));
+            expect(log).toEqual(["effect:no", "root:no"]);
+            r.dispose();
+        });
+
+        test("a post made in a post belongs to the same owner", () => {
+            const { request, take } = requests();
+            const t = c.task(() => 1);
+            const errors = [];
+            const r = root((c) => {
+                c.recover((err) => { errors.push(err.error.message); });
+                c.post((c) => {
+                    c.post((c) => {
+                        c.set(t, 2);
+                        request(c, "inner");
+                    });
+                });
+            });
+            take("inner").fail(new Error("inner failed"));
+            expect(errors).toEqual(["inner failed"]);
+            r.dispose();
+        });
+
+        test("an updater that throws is skipped, and its error is thrown by the flush", () => {
+            const { request, take } = requests();
+            const t = c.task(() => 1);
+            let caught;
+            try {
+                c.post((c) => {
+                    c.set(t, () => { throw new Error("bad updater"); });
+                    request(c, "a");
+                });
+            } catch (err) {
+                caught = err;
+            }
+            expect(caught.error.message).toBe("bad updater");
+            expect(t.get()).toBe(1);
+            try {
+                take("a").ok();
+            } catch (err) { /* the updater throws again when the log folds */ }
+            expect(t.get()).toBe(1);
+        });
+    });
+
+    describe("edges", () => {
+        test("a write to a signal in a post is a plain write: a failure does not undo it", () => {
+            const { request, take } = requests();
+            const s = signal(1);
+            c.post((c) => {
+                c.set(s, 2);
+                request(c, "a");
+            });
+            try {
+                take("a").fail(new Error("no"));
+            } catch (err) { /* thrown to the caller of reject */ }
+            expect(s.get()).toBe(2);
+        });
+
+        test("a post goes on after its owner is disposed", () => {
+            const { request, take } = requests();
+            const t = c.task(() => 1);
+            const r = root((c) => {
+                c.post((c) => {
+                    c.set(t, 2);
+                    request(c, "a", (answer) => { c.set(t, answer); });
+                });
+            });
+            r.dispose();
+            take("a").ok(3);
+            expect([t.get(), t.is(LOADING)]).toEqual([3, false]);
+        });
+
+        test("a task disposed while a post is unsettled is left alone", () => {
+            const { request, take } = requests();
+            const t = c.task(() => 1);
+            const other = c.task(() => 1);
+            c.post((c) => {
+                c.set(t, 2);
+                c.set(other, 2);
+                request(c, "a", () => { c.set(t, 3); });
+            });
+            t.dispose();
+            take("a").ok();
+            expect([other.get(), other.is(LOADING)]).toEqual([2, false]);
+        });
+
+        test("once a post is over, its context writes as from outside", () => {
+            const t = c.task(() => 1);
+            let kept;
+            c.post((c) => { kept = c; });
+            kept.set(t, 5);
+            expect([t.get(), t.is(LOADING)]).toEqual([5, false]);
+        });
+
+        test("a write its context makes after resolve(), in the same batch, is a plain write", () => {
+            const t = c.task(() => 1);
+            let finish;
+            c.post((c) => {
+                c.set(t, 2);
+                c.suspend((resolve) => {
+                    finish = () => {
+                        resolve();
+                        c.set(t, 3);
+                    };
+                });
+            });
+            batch(() => { finish(); });
+            expect([t.get(), t.is(LOADING)]).toEqual([3, false]);
+        });
+
+        test("version() numbers the posts in the order they start", () => {
+            const versions = [];
+            c.post((c) => { versions.push(c.version()); });
+            c.post((c) => { versions.push(c.version()); });
+            expect(versions[1]).toBe(versions[0] + 1);
+        });
+
+        test("a post in a batch runs at once, and its writes land with the batch", () => {
+            const t = c.task(() => 1);
+            const s = signal(1);
+            const seen = [];
+            c.effect((c) => { seen.push([c.val(t), c.val(s)]); });
+            batch(() => {
+                c.set(s, 2);
+                c.post((c) => { c.set(t, 2); });
+            });
+            expect(seen).toEqual([[1, 1], [2, 2]]);
+        });
+
+        test("a post with a request and no write sends at once", () => {
+            const { request, sent, take } = requests();
+            c.post((c) => { request(c, "ping"); });
+            expect(sent).toEqual(["ping"]);
+            take("ping").ok();
+        });
+
+        test("a guess written twice by one post in one tick keeps both, in order", () => {
+            const { request, take } = requests();
+            const t = c.task(() => "");
+            c.post((c) => {
+                c.set(t, (v) => v + "a");
+                c.set(t, (v) => v + "b");
+                request(c, "x");
+            });
+            expect(t.get()).toBe("ab");
+            take("x").ok();
+            expect(t.get()).toBe("ab");
+        });
+    });
+
+    describeSrc("engine state", () => {
+        test("a settled log leaves nothing behind", () => {
+            const { request, take } = requests();
+            const t = c.task(() => 1);
+            let post;
+            c.post((c) => {
+                post = c;
+                c.set(t, 2);
+                request(c, "a");
+            });
+            expect(t._chan._log.length).toBe(3);
+            take("a").ok();
+            expect(t._chan._log).toBe(null);
+            expect(post._tasks).toBe(null);
+            expect(post._send).toBe(null);
+            expect(post._resolve).toBe(null);
+            expect(post._pending).toBe(null);
+        });
+
+        test("settled writes fold into the first slot of the log", () => {
+            const { request, take } = requests();
+            const t = c.task(() => "");
+            const add = (c, item) => {
+                c.set(t, (v) => v + item);
+                request(c, item);
+            };
+            c.post(add, "a");
+            c.post(add, "b");
+            c.post(add, "c");
+            expect(t._chan._log.length).toBe(7);
+            take("a").ok();
+            expect(t._chan._log[0]).toBe("a");
+            expect(t._chan._log.length).toBe(5);
+        });
+    });
+});

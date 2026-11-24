@@ -1,7 +1,6 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
 import {
     signal,
-    resource,
     root,
     batch,
     c,
@@ -75,59 +74,6 @@ function depsOf(node) {
     }
     return out;
 }
-
-describe("23: a plain write leaves a resource errored", () => {
-    /**
-     * Expected: a plain set() replaces the error with the new value, the
-     * way the async form does ("error cleared on next successful set").
-     * Actual: r.is(ERROR) stays true and r.get() is 5.
-     */
-    test("plain set() after a failed async write clears the error", () => {
-        const r = resource(1);
-        r.set(() => {
-            throw new Error("boom");
-        });
-        expect(r.is(ERROR)).toBe(true);
-        r.set(5);
-        expect(r.is(ERROR)).toBe(false);
-        expect(r.get()).toBe(5);
-    });
-
-    /**
-     * Expected: c.val(r) returns 5.
-     * Actual: c.val(r) throws the raw number 5, since FLAG_ERROR is still
-     * set: a thrown value that is not a Defect.
-     */
-    test("c.val() of a resource rewritten after an error returns the new value", async () => {
-        const r = resource(1);
-        r.set(async (rc) => await rc.suspend(Promise.reject(new Error("net"))));
-        await settle();
-        expect(r.is(ERROR)).toBe(true);
-        r.set(5);
-        const seen = [];
-        c.effect((cx) => {
-            try {
-                seen.push(["value", cx.val(r)]);
-            } catch (err) {
-                seen.push(["threw", err]);
-            }
-        });
-        expect(seen).toEqual([["value", 5]]);
-    });
-
-    /** Expected: false. Actual: true (assign() never clears FLAG_ERROR). */
-    test("a batched plain write clears the error", () => {
-        const r = resource(1);
-        r.set(() => {
-            throw new Error("boom");
-        });
-        batch(() => {
-            r.set(7);
-        });
-        expect(r.get()).toBe(7);
-        expect(r.is(ERROR)).toBe(false);
-    });
-});
 
 describeSrc("24: reads after a loading callback suspend corrupt dependency links", () => {
     /**
@@ -394,148 +340,6 @@ describe("25: c.lock() is never released when an activation finishes synchronous
     });
 });
 
-describe("26: resource last-write-wins gaps", () => {
-    /**
-     * Fix 18 made an idle plain set() supersede the activation in
-     * flight, and left the queued paths for after the chains merged.
-     * Expected: loading ends at the write, and the stale result is
-     * discarded. Actual: loading stays true, then "server" wins.
-     */
-    test("a batched plain write during an in-flight async write is not overwritten", async () => {
-        const r = resource("a");
-        const d = deferred();
-        r.set("b", async (rc) => await rc.suspend(d.promise));
-        batch(() => {
-            r.set("plain");
-        });
-        expect(r.is(LOADING)).toBe(false);
-        d.resolve("server");
-        await settle();
-        expect(r.get()).toBe("plain");
-    });
-
-    /**
-     * Ending the load is a change by itself, so a queued write of the
-     * optimistic value is not dropped as unchanged. Expected: false.
-     * Actual: true, since the batched set() compares and queues nothing.
-     */
-    test("a batched plain write of the optimistic value still ends loading", () => {
-        const r = resource("a");
-        const d = deferred();
-        r.set("b", async (rc) => await rc.suspend(d.promise));
-        batch(() => {
-            r.set("b");
-        });
-        expect(r.is(LOADING)).toBe(false);
-    });
-
-    /** Expected: "plain". Actual: the task keeps waiting, then gets "server". */
-    test("a task waiting on a resource resumes with a batched plain write", async () => {
-        const r = resource("a");
-        const d = deferred();
-        r.set("b", async (rc) => await rc.suspend(d.promise));
-        const t = c.task(async (cx) => await cx.suspend(r));
-        batch(() => {
-            r.set("plain");
-        });
-        await settle();
-        expect(t.get()).toBe("plain");
-        d.resolve("server");
-        await settle();
-        expect(r.get()).toBe("plain");
-    });
-
-    /**
-     * A c.set() from a node that runs in a flush goes through the guarded
-     * drain. Expected: loading ends, the writer is not re-run, and the
-     * stale result is discarded. Actual: loading stays true.
-     */
-    test("a contextual write from a running effect ends loading, and re-runs it once", async () => {
-        const r = resource("a");
-        const d = deferred();
-        const s = signal(0);
-        let runs = 0;
-        r.set("b", async (rc) => await rc.suspend(d.promise));
-        c.effect((cx) => {
-            runs++;
-            cx.val(r);
-            if (cx.val(s) > 0) {
-                cx.set(r, "fx");
-            }
-        });
-        c.set(s, 1);
-        /** Changed 2026-11-23 (snapshot): the contextual-write guard is
-         *  dropped, so its own write runs the writer once more; the second
-         *  write of "fx" is no change. */
-        expect(runs).toBe(3);
-        expect(r.is(LOADING)).toBe(false);
-        expect(r.get()).toBe("fx");
-        d.resolve("server");
-        await settle();
-        expect(r.get()).toBe("fx");
-        expect(runs).toBe(3);
-    });
-
-    test("an idle c.set(r, v) during an in-flight async write is not overwritten", async () => {
-        const r = resource("a");
-        const d = deferred();
-        const go = deferred();
-        r.set("b", async (rc) => await rc.suspend(d.promise));
-        c.spawn(async (cx) => {
-            await cx.suspend(go.promise);
-            cx.set(r, "ctx");
-        });
-        go.resolve();
-        await settle();
-        expect(r.get()).toBe("ctx");
-        expect(r.is(LOADING)).toBe(false);
-        d.resolve("server");
-        await settle();
-        expect(r.get()).toBe("ctx");
-    });
-
-    /**
-     * A generator clears FLAG_LOADING at its first yield, but keeps the
-     * activation token, so the plain write no longer bumps `_time`.
-     * Expected: 100. Actual: 2.
-     */
-    test("a plain write after a generator's first yield is not overwritten by a later yield", async () => {
-        const r = resource(0);
-        const step = deferred();
-        r.set(async function* () {
-            yield 1;
-            await step.promise;
-            yield 2;
-        });
-        await settle();
-        expect(r.get()).toBe(1);
-        r.set(100);
-        step.resolve();
-        await settle();
-        expect(r.get()).toBe(100);
-    });
-
-    /**
-     * Whether resolve may be called twice is open (see the design
-     * questions), but either way a newer plain write must win.
-     * Expected: 100. Actual: 2.
-     */
-    test("a plain write is not overwritten by a late resolve of the callback form", () => {
-        const r = resource(0);
-        let res;
-        r.set((rc) => {
-            rc.suspend((resolve) => {
-                res = resolve;
-            });
-        });
-        res(1);
-        expect(r.get()).toBe(1);
-        r.set(100);
-        res(2);
-        expect(r.get()).toBe(100);
-    });
-});
-
 describeSrc("27: a callback that settles synchronously ends a spawn's activation mid-body", () => {
     /**
      * README: finalize "runs at the end of _this_ run".
@@ -639,27 +443,6 @@ describeSrc("27: a callback that settles synchronously ends a spawn's activation
         });
         c.set(s, 1);
         expect(order).toEqual(["body 0", "finalize 0", "body 1", "finalize 1"]);
-    });
-});
-
-describe("29: c.version() in a resource callback", () => {
-    /**
-     * The README's manual versioning example calls c.version() inside a
-     * resource callback, where `c` is the resource.
-     * Expected: a number. Actual: TypeError (Cell has no version()), and
-     * the resource settles with a FATAL error.
-     */
-    test("c.version() is available in a resource callback, as the README shows", async () => {
-        const likes = resource(0);
-        let version;
-        likes.set(likes.get() + 1, async (rc, optimistic) => {
-            version = rc.version();
-            return optimistic;
-        });
-        await settle();
-        expect(likes.is(ERROR)).toBe(false);
-        expect(typeof version).toBe("number");
-        expect(likes.get()).toBe(1);
     });
 });
 
@@ -1409,29 +1192,6 @@ describeSrc("D9: a callback suspend waits for the fn to return", () => {
         c.set(s, 1);
         t.get();
         expect(t.is(LOADING)).toBe(true);
-    });
-
-    test("a resource callback that resolves synchronously settles after it returns", () => {
-        const r = resource(0);
-        const seen = [];
-        r.set((rc) => {
-            rc.suspend((res) => res(1));
-            seen.push(r.get());
-        });
-        expect(seen).toEqual([0]);
-        expect(r.get()).toBe(1);
-        expect(r.is(LOADING)).toBe(false);
-    });
-
-    /** The write supersedes the activation, so its end does not start loading. */
-    test("a plain write inside a resource callback is not left loading", () => {
-        const r = resource(0);
-        r.set((rc) => {
-            rc.suspend(() => {});
-            r.set(5);
-        });
-        expect(r.get()).toBe(5);
-        expect(r.is(LOADING)).toBe(false);
     });
 
     /**

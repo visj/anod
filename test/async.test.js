@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, c, STABLE, EAGER, LOADING, ERROR, PANIC, DISPOSED } from "#anod";
+import { signal, root, c, STABLE, EAGER, LOADING, ERROR, PANIC, DISPOSED } from "#anod";
 
 const tick = () => Promise.resolve();
 /** suspend() adds one extra microtask layer; settle needs 2 ticks for
@@ -3010,12 +3010,12 @@ describe("shields over awaits", () => {
   });
 });
 
-describe("awaiting resources", () => {
-  test("a task awaiting a loading resource settles with a plain write, and the late load is dropped", async () => {
+describe("awaiting a task that is written", () => {
+  test("a task awaiting a loading task settles with a plain write to it, and the late load is dropped", async () => {
     let res;
-    const r = resource(0, () => new Promise((x) => (res = x)));
+    const r = c.task(() => new Promise((x) => (res = x)), 0);
     const t = c.task(async (c) => (await c.suspend(r)) + 1);
-    r.set(5);
+    c.set(r, 5);
     await flush();
     expect(t.get()).toBe(6);
     res(100);
@@ -3024,11 +3024,18 @@ describe("awaiting resources", () => {
     expect(r.get()).toBe(5);
   });
 
-  test("a spawn awaiting a resource whose newest save fails resumes with the server's value", async () => {
-    const r = resource(1);
+  test("a spawn awaiting a task whose post fails resumes with the value the task had", async () => {
+    const r = c.task(() => 1);
     const d = deferred();
-    r.set(2, async (c) => {
-      await c.suspend(d.promise);
+    const failed = [];
+    const owner = root((c) => {
+      c.recover((e) => {
+        failed.push(e.error.message);
+      });
+      c.post(async (c) => {
+        c.set(r, 2);
+        await d.promise;
+      });
     });
     const got = [];
     const errs = [];
@@ -3043,5 +3050,7 @@ describe("awaiting resources", () => {
     await flush();
     expect(errs).toEqual([]);
     expect(got).toEqual([1]);
+    expect(failed).toEqual(["nope"]);
+    owner.dispose();
   });
 });

@@ -11,7 +11,6 @@ export {
     ERROR,
     c,
     signal,
-    resource,
     root,
     batch,
     flush

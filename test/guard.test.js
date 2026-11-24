@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, resource, c } from "#anod";
+import { signal, c } from "#anod";
 
 describe("signal equality", () => {
     test("a write notifies when the value is not === the current one", () => {
@@ -19,11 +19,6 @@ describe("signal equality", () => {
         c.effect(s, () => { runs++; });
         c.set(s, { id: 1 });
         expect(runs).toBe(2);
-        const r = resource({ id: 1 }, (prev, next) => prev.id === next.id);
-        let reads = 0;
-        c.effect(r, () => { reads++; });
-        r.set({ id: 1 });
-        expect(reads).toBe(2);
     });
 
     test("a compute over one field cuts off its readers, in place of an equality function", () => {
