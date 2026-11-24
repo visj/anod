@@ -90,9 +90,10 @@ const FLAG_SHIELD = 1 << 19;
 /** c.suspend() was called in this activation. With the callback form,
  *  the callback settles it. */
 const FLAG_SUSPEND = 1 << 20;
-/** On an effect whose guarded await let its continuation through: its
- *  re-run and its disposal wait until that step ends, at its next
- *  suspend or its settle (holdStep). Nothing above it is held. */
+/** On a task or an effect whose guarded await let its continuation
+ *  through: its re-run, and an effect's disposal, wait until that step
+ *  ends, at its next suspend or its settle (holdStep). Nothing above it
+ *  is held. */
 const FLAG_HOLD = 1 << 21;
 /** Has _dep1 and no _deps, so a pull checks it with checkSingle. */
 const FLAG_SINGLE = 1 << 22;
@@ -2342,6 +2343,11 @@ ComputeProto._refresh = function () {
 ComputeProto._update = function () {
 	let time = TIME;
 	let flag = this._flag;
+	/** A task held for its step does not re-run: its flags stay, and
+	 *  the step's end replays the change. */
+	if (flag & FLAG_HOLD) {
+		return;
+	}
 	this._time = time;
 	/** PENDING is cleared too: a running compute reached through a
 	 *  compute dep must not be walked as a pending dep, so a cycle
@@ -2599,8 +2605,8 @@ ComputeProto._settle = function (value) {
 		flag = (flag | FLAG_ERROR) & ~FLAG_REFUSE;
 	}
 	/** The activation ends: a stable task's first one ends its setup,
-	 *  unless it failed. */
-	this._flag = flag & ~(FLAG_LOADING | (flag & FLAG_ERROR ? 0 : FLAG_SETUP));
+	 *  unless it failed, and a held step ends with it. */
+	this._flag = flag & ~(FLAG_LOADING | FLAG_HOLD | (flag & FLAG_ERROR ? 0 : FLAG_SETUP));
 
 	/** A disposed task never settles. */
 	if (flag & FLAG_DISPOSED) {
@@ -4149,8 +4155,8 @@ function settled(node, value, failed) {
  * array or a settled value. A node can be disposed or re-run after
  * what it waits on settled and before the await resumes, one microtask
  * later. The guard runs at that point, and resolves to REGRET instead,
- * so the await never resumes. One it lets through holds an effect for
- * the step (holdStep).
+ * so the await never resumes. One it lets through holds a task or an
+ * effect for the step (holdStep).
  * @template T
  * @param {AsyncReceiver} node
  * @param {Promise<T>} promise
@@ -4768,8 +4774,13 @@ function isCurrent(node, time) {
 	}
 	let flag = node._flag;
 	/** Locked, held for its step, or settled by a callback in the fn. */
-	if (flag & (FLAG_SHIELD | FLAG_HOLD | FLAG_CALLBACK)) {
+	if (flag & (FLAG_SHIELD | FLAG_CALLBACK)) {
 		return true;
+	}
+	/** An effect's settle ends its step (_settle). A task's ends here:
+	 *  a re-run that waited for it drops the step's result. */
+	if (flag & FLAG_HOLD) {
+		return node._type & TYPE_OWNER ? true : !endStep(node);
 	}
 	/** A swept node is stale only for a read to run it again, which
 	 *  replaces the run in flight: until then, that run is its own. */
@@ -6220,17 +6231,18 @@ function deferDispose(node) {
 }
 
 /**
- * Holds an effect whose guarded await just let its continuation
- * through, until that step ends: at the continuation's next suspend
- * (endStep), or at the run's settle. Between the guard and the
- * continuation, jobs already queued run, and a re-run or a disposal of
- * the node one of them causes would let the old run's continuation
- * resume stale. Held, the node is marked instead, and what waited runs
- * when the step ends. Only the node is held: an owner re-runs or tears
- * down at once, and the node's own teardown follows its step. A task is
- * not held, and neither is a run that has ended, or one with a shield
- * of its own, which waits anyway. A run re-run or disposed since `time`
- * never resumes.
+ * Holds a task or an effect whose guarded await just let its
+ * continuation through, until that step ends: at the continuation's
+ * next suspend (endStep), or at the run's settle. Between the guard and
+ * the continuation, jobs already queued run, and a re-run or a disposal
+ * of the node one of them causes would let the old run's continuation
+ * resume stale, or link its reads into the new run. Held, the node is
+ * marked instead, and what waited runs when the step ends. Only the
+ * node is held: an owner re-runs or tears down at once, and an effect's
+ * own teardown follows its step. A task's disposal is not held: its
+ * continuation stops at its next suspend. Neither is a run that has
+ * ended, or one with a shield of its own, which waits anyway. A run
+ * re-run or disposed since `time` never resumes.
  * @param {AsyncReceiver} node
  * @param {number} time - the activation that awaited
  * @returns {boolean} Whether the step runs.
@@ -6246,7 +6258,7 @@ function holdStep(node, time) {
 		flag &= ~FLAG_SUSPEND;
 	}
 	if (
-		node._type & TYPE_OWNER &&
+		node._type & TYPE_RECEIVER &&
 		flag & FLAG_LOADING &&
 		!(flag & FLAG_SHIELD && SHIELDS.indexOf(/** @type {Effect} */(node)) !== -1)
 	) {
@@ -6257,18 +6269,24 @@ function holdStep(node, time) {
 }
 
 /**
- * Ends the step `node` was held for, at its next suspend. Whether a
- * re-run or a disposal waited for it: then the suspend gives REGRET,
- * so the stale run takes no further step, and what waited is scheduled
- * after the job, so that the old run's code before its await finishes
- * first. A node swept by an owner's disposal that waits for a shield
- * goes no further either.
- * @param {Effect} node
+ * Ends the step `node` was held for, at its next suspend, or at a
+ * task's settle. Whether a re-run or a disposal waited for it: then the
+ * suspend gives REGRET, so the stale run takes no further step, a
+ * task's settle is dropped, and what waited is scheduled after the job,
+ * so that the old run's code before its await finishes first. An effect
+ * swept by an owner's disposal that waits for a shield goes no further
+ * either. A swept task's run stays its own until a read replaces it.
+ * @param {Compute | Effect} node
  * @returns {boolean} Whether the run is stale.
  */
 function endStep(node) {
 	let flag = (node._flag &= ~FLAG_HOLD);
-	if (!(flag & (FLAG_STALE | FLAG_HELD | FLAG_DISPOSING))) {
+	/** On a task, FLAG_HELD is FLAG_EQUAL. */
+	let owner = node._type & TYPE_OWNER;
+	if (!owner && flag & FLAG_DISPOSING) {
+		return false;
+	}
+	if (!(flag & (owner ? FLAG_STALE | FLAG_HELD | FLAG_DISPOSING : FLAG_STALE))) {
 		if (!(flag & FLAG_PENDING && transact(needsUpdate, node))) {
 			return false;
 		}
@@ -6283,7 +6301,9 @@ function endStep(node) {
 /**
  * Runs what waited for a held step: the node's disposal, or its re-run.
  * A shield of its own, or one below it, replays what it defers itself.
- * @param {Effect} node
+ * A task tells its readers again, as _receive does: they checked it
+ * while it was held, and saw no change.
+ * @param {Compute | Effect} node
  * @returns {void}
  */
 function replayHold(node) {
@@ -6291,7 +6311,11 @@ function replayHold(node) {
 	if (flag & (FLAG_DISPOSED | FLAG_SHIELD)) {
 		return;
 	}
-	if (flag & FLAG_HELD) {
+	if (!(node._type & TYPE_OWNER)) {
+		if (flag & FLAG_STALE) {
+			node._receive();
+		}
+	} else if (flag & FLAG_HELD) {
 		disposeHeld(node);
 	} else if (flag & (FLAG_STALE | FLAG_PENDING)) {
 		node._receive();

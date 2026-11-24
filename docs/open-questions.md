@@ -8,7 +8,7 @@ has what happens, why, and the fix I propose.
 | # | Test | State |
 |---|---|---|
 | 1 | Two saves, the newer fails: is(ERROR) depends on order | proposal below (was 3.8, held) |
-| 2 | A task continuation let through before its re-run links its reads into the new run | open: the other session brings it to you (the hold covers effects only, so a task's continuation the guard let through isn't held, and a re-run in the gap lets its reads land in the new run) |
+| 2 | A task continuation let through before its re-run links its reads into the new run | **fixed** (2026-11-24): tasks are held for their step as effects are; a re-run that waited drops the step's result (docs/1.0-api.md §2) |
 | 3 | resolve(promise) in the callback form | **fixed**: resolve() adopts a promise |
 | 4 | A stream task re-run while its old stream is idle | **fixed**: the old iterator's return() runs at the re-run or disposal |
 | 5 | get() returns a value its own flush made stale | proposal below, held |
