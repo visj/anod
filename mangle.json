@@ -412,7 +412,9 @@
       "$writeTask": "uf",
       "$later": "ef",
       "$runLater": "ff",
-      "$commitTask": "Sr"
+      "$commitTask": "Sr",
+      "$STEPPING": "Or",
+      "$CHAIN": "gr"
     }
   },
   "props": {

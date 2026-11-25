@@ -426,6 +426,30 @@ describe("a plain write to a failed task", () => {
     });
 });
 
+describe("a task that fails twice in a row", () => {
+    test("keeps the value from before the first failure: for prev, and for an updater", async () => {
+        let res, rej;
+        const prevs = [];
+        const t = c.task((c, prev) => {
+            prevs.push(prev);
+            c.suspend((resolve, reject) => { res = resolve; rej = reject; });
+        }, "seed");
+        res("good");
+        t.refresh();
+        t.get();
+        rej(new Error("one"));
+        t.refresh();
+        t.get();
+        rej(new Error("two"));
+        expect(t.is(ERROR)).toBe(true);
+        let got;
+        c.set(t, (v) => { got = v; return "written"; });
+        expect(got).toBe("good");
+        expect(t.get()).toBe("written");
+        expect(prevs).toEqual(["seed", "good", "good"]);
+    });
+});
+
 describe("readers that throw on a write to a task", () => {
     test("the write lands, and throws their error", () => {
         const d = deferred();

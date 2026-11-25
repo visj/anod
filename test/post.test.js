@@ -1644,6 +1644,75 @@ describe("c.post()", () => {
             expect([t.get(), sent, t.is(LOADING)]).toEqual([3, true, false]);
         });
 
+        test("a batch may hold any number of task writes: only steps that queue steps count as a cycle", () => {
+            const rows = c.task(() => 0);
+            const u = c.task(() => "ubase");
+            let done, ok;
+            const l = c.task((c) => { c.suspend((resolve) => { done = resolve; }); }, "lseed");
+            c.post((pc) => {
+                pc.set(u, "guess");
+                pc.suspend((resolve) => { ok = resolve; });
+            });
+            batch(() => {
+                for (let i = 0; i < 100001; i++) {
+                    c.set(rows, (n) => n + 1);
+                }
+                ok();
+                done("answer");
+                c.set(rows, (n) => n + 1);
+            });
+            expect(rows.get()).toBe(100002);
+            expect([u.get(), u.is(LOADING), l.get(), l.is(LOADING)]).toEqual(["guess", false, "answer", false]);
+        });
+
+        test("a long chain of posts that each start the next is no cycle", () => {
+            const t = c.task(() => 0);
+            let left = 20000;
+            const next = (pc) => {
+                pc.set(t, (n) => n + 1);
+                pc.suspend((resolve) => {
+                    resolve();
+                    if (--left > 0) {
+                        c.post(next);
+                    }
+                });
+            };
+            c.post(next);
+            expect([t.get(), t.is(LOADING)]).toEqual([20000, false]);
+        });
+
+        test("an updater of a settling post and a waiter of another of its tasks: a compute both pull ends up right", () => {
+            const s = signal(1);
+            const t1 = c.task(() => "b1");
+            const t2 = c.task(() => "b2");
+            const m = c.compute((c) => c.val(t2) + (c.pending(t2) ? "(loading)" : ""));
+            const rr = c.compute((c) => "rr(" + c.val(s) + "," + c.val(m) + ")");
+            let armed = false, ok;
+            c.post((pc) => {
+                pc.set(t1, (v) => {
+                    if (armed) {
+                        rr.get();
+                    }
+                    return v + "+p";
+                });
+                pc.set(t2, "g2");
+                pc.suspend((resolve) => { ok = resolve; });
+            });
+            /** A younger post keeps the first task's log open, so the settled front folds. */
+            c.post((pc) => {
+                pc.set(t1, "q");
+                pc.suspend(() => {});
+            });
+            const w = c.task((c) => { c.suspend(t2, (v) => { rr.get(); return v; }); });
+            rr.get();
+            armed = true;
+            batch(() => {
+                c.set(s, 2);
+                ok();
+            });
+            expect([m.get(), rr.get(), w.get()]).toEqual(["g2", "rr(2,g2)", "g2"]);
+        });
+
         test("after a flush stopped as a cycle, task writes and posts still work", () => {
             const s = signal(0);
             const t = c.task(() => "base");

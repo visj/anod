@@ -452,6 +452,19 @@ var POSTS = 0;
  */
 var LATERS = [];
 
+/** Whether runLater runs a step now: a step queued meanwhile is queued
+ *  by a step. */
+var STEPPING = false;
+
+/**
+ * How many steps were queued by steps since LATERS was last empty. A
+ * step that queues another, which queues another, without end, is
+ * stopped as a cycle when it passes 100000 (runLater). Steps that a
+ * batch or an effect queues don't count: a batch may hold any number.
+ * @type {number}
+ */
+var CHAIN = 0;
+
 /* Engine state: errors on their way out of anod. */
 
 /**
@@ -2139,14 +2152,19 @@ function writeTask(node, value) {
 /**
  * Queues fn(node, payload) to run once the tick's writes have landed
  * (LATERS). LATER carries FLAG_SCHEDULED while it is on the write
- * queue: the drain clears it with the queue, so a drain that stops
- * early leaves nothing behind to wait on.
+ * queue, and the drain clears it with the queue. So when a drain is
+ * stopped as a cycle, the steps it left behind are not lost: a post's
+ * settle among them would leave its tasks loading for good. They run
+ * with the next step that is queued, before it.
  * @param {function(?, ?): void} fn
  * @param {Compute | Effect | Post} node
  * @param {*} payload
  * @returns {void}
  */
 function later(fn, node, payload) {
+	if (STEPPING) {
+		CHAIN++;
+	}
 	LATERS.push(fn, node, payload);
 	if (!(LATER._flag & FLAG_SCHEDULED)) {
 		LATER._flag |= FLAG_SCHEDULED;
@@ -2160,8 +2178,9 @@ function later(fn, node, payload) {
  * it is the last entry, and again whenever one of the steps it runs
  * queues a write, so the next step sees that too. Each step runs at a
  * time of its own: what it pulled is older than what the next one
- * changes. One that throws does not keep the rest from running. A
- * step that queues another, forever, is stopped as a cycle.
+ * changes. One that throws does not keep the rest from running. Steps
+ * that queue steps without end are stopped as a cycle (CHAIN), and
+ * what is queued then is dropped.
  * @param {Signal} node - LATER
  * @returns {void}
  */
@@ -2173,15 +2192,17 @@ function runLater(node) {
 	let laters = LATERS;
 	let i = 0;
 	while (i < laters.length) {
+		STEPPING = true;
 		try {
 			laters[i](laters[i + 1], laters[i + 2]);
 		} catch (err) {
 			collect(err);
 		}
+		STEPPING = false;
 		TIME++;
 		i += 3;
-		if (i >= 3e5) {
-			laters.length = i = 0;
+		if (CHAIN > 1e5) {
+			laters.length = i = CHAIN = 0;
 			collect(new Error(CYCLE));
 		} else if (SENDERS[SENDER_COUNT - 1] !== node) {
 			break;
@@ -2192,6 +2213,7 @@ function runLater(node) {
 		postSettle(node, null, runLater);
 	} else {
 		laters.length = 0;
+		CHAIN = 0;
 		node._flag &= ~FLAG_SCHEDULED;
 	}
 }
@@ -2985,7 +3007,12 @@ ComputeProto._dispose = function () {
 		if (chan._log !== null) {
 			let log = chan._log;
 			chan._log = null;
-			sendNext(log);
+			for (let i = 1; i < log.length; i += 2) {
+				let node = /** @type {Post | null} */ (log[i]);
+				if (node !== null && node._send !== null) {
+					later(sendPost, node, null);
+				}
+			}
 		}
 	}
 	let error = this._hooks !== null ? clearHooks(this) : null;
@@ -4115,6 +4142,9 @@ function settlePost(node) {
 				settleLog(tasks[i], chan._log, node, failed);
 			}
 		}
+		/** What the updaters pulled while the logs folded ran at this
+		 *  time: the logs end after it. */
+		TIME++;
 		/** Once every log is settled: what a waiter's callback or the
 		 *  next request reads then is the post's writes all kept, or all
 		 *  taken back. A log with nothing left ends: the task stops
@@ -4192,17 +4222,24 @@ function settleLog(task, log, node, failed) {
 }
 
 /**
- * Lets the posts in a log send their requests, if they waited for a
- * post that has settled, or for a task that is gone.
+ * Lets the post that a log held back send its request, once a post in
+ * the log has settled: only the oldest post with an unsettled write
+ * there can have been waiting for that, since every other one still
+ * waits for it.
  * @param {Array} log
  * @returns {void}
  */
 function sendNext(log) {
+	/** @type {Post | null} */
+	let oldest = null;
 	for (let i = 1; i < log.length; i += 2) {
 		let node = /** @type {Post | null} */ (log[i]);
-		if (node !== null && node._send !== null) {
-			later(sendPost, node, null);
+		if (node !== null && (oldest === null || node._time < oldest._time)) {
+			oldest = node;
 		}
+	}
+	if (oldest !== null && oldest._send !== null) {
+		later(sendPost, oldest, null);
 	}
 }
 
@@ -4218,7 +4255,13 @@ function sendNext(log) {
  * @param {*} err
  */
 ComputeProto._error = EffectProto._error = function (err) {
-	this._flag = (this._flag & ~FLAG_REJECTED) | FLAG_ERROR;
+	let flag = this._flag;
+	/** A task that failed and loads again still holds the last run's
+	 *  Fault: this failure keeps the value from before that one. */
+	if (flag & FLAG_REJECTED) {
+		this._value = this._value._val;
+	}
+	this._flag = (flag & ~FLAG_REJECTED) | FLAG_ERROR;
 	this._settle(this._wrap(err));
 };
 
