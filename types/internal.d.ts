@@ -187,7 +187,8 @@ export interface MutableSignal<T = any> extends ReadonlySignal<T> {
 /**
  * A derived value. c.set() writes it too: the write overrides what the
  * fn derived, until a dependency changes and the fn runs again, with
- * the written value as its `prev`.
+ * the written value as its `prev`. A compute that is out of date runs
+ * once before it is written, as for a read.
  */
 export interface Compute<T = any> extends ReadonlySignal<T> {
 	/** For the type checker only: what c.set() takes. */

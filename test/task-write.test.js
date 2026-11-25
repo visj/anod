@@ -1,5 +1,5 @@
 import { describe, test, expect, describeSrc } from "#test-runner";
-import { signal, root, batch, c, LOADING, ERROR, PANIC } from "#anod";
+import { signal, root, batch, c, DEFER, STABLE, LOADING, ERROR, PANIC } from "#anod";
 
 /* A plain c.set() on a task: the value from now on. It takes the place */
 /* of a load in flight, as a write to a stale compute takes the place   */
@@ -241,6 +241,100 @@ describe("a plain write to a task with a stream", () => {
         t.get();
         await tick();
         expect([t.get(), opened]).toEqual(["feed 2", 2]);
+    });
+});
+
+describe("a plain write to a stale task", () => {
+    test("with an open stream: the stream is closed and aborted all the same", async () => {
+        for (const how of ["fresh", "stale", "batch"]) {
+            const s = signal(1);
+            const log = [];
+            const t = c.task(async function* (c) {
+                c.val(s);
+                c.controller().signal.addEventListener("abort", () => log.push("abort"));
+                c.cleanup(() => log.push("cleanup"));
+                yield "first";
+                await new Promise(() => {});
+            });
+            await tick();
+            if (how === "fresh") {
+                c.set(t, "written");
+            } else if (how === "stale") {
+                c.set(s, 2);
+                c.set(t, "written");
+            } else {
+                batch(() => {
+                    c.set(s, 2);
+                    c.set(t, "written");
+                });
+            }
+            expect([how, log]).toEqual([how, ["abort", "cleanup"]]);
+        }
+    });
+
+    test("with waiters: they wait for the run that the dep's change asks for, as after any change", async () => {
+        for (const opts of [void 0, STABLE]) {
+            const s = signal(1);
+            let loads = 0;
+            const answers = [];
+            const t = c.task((c) => {
+                loads++;
+                c.val(s);
+                return c.suspend(new Promise((resolve) => { answers.push(resolve); }));
+            }, "seed", opts);
+            const got = ["never", "never", "never"];
+            const r = root((c) => {
+                c.spawn(async (c) => { got[0] = (await c.suspend([t]))[0]; });
+                c.spawn(async (c) => { got[1] = (await c.suspend([t]))[0]; });
+                c.spawn(async (c) => { got[2] = await c.suspend(t); });
+            });
+            batch(() => {
+                c.set(s, 2);
+                c.set(t, "written");
+            });
+            await tick();
+            expect([t.get(), t.is(LOADING), loads]).toEqual(["written", true, 2]);
+            for (const answer of answers) {
+                answer("loaded");
+            }
+            await tick();
+            expect(got).toEqual(["loaded", "loaded", "loaded"]);
+            expect(t.get()).toBe("loaded");
+            r.dispose();
+        }
+    });
+
+    test("that has never run, bound or not: the write seeds it, and its first run gets it as prev", async () => {
+        for (const kind of ["unbound", "bound"]) {
+            const dep = signal(1);
+            let runs = 0, prevSeen = "none";
+            const t = kind === "unbound"
+                ? c.task(async (cx, prev) => { runs++; prevSeen = prev; return "L" + cx.val(dep); }, "seed", DEFER)
+                : c.task(dep, async (v, cx, prev) => { runs++; prevSeen = prev; return "L" + v; }, "seed", DEFER);
+            c.set(t, "written");
+            expect(runs).toBe(0);
+            const first = t.get();
+            await tick();
+            expect([kind, first, t.get(), runs, prevSeen]).toEqual([kind, "written", "L1", 1, "written"]);
+        }
+    });
+
+    test("what its dropped load read with c.defer() still runs it again", async () => {
+        const id = signal(1);
+        let loads = 0;
+        const answers = [];
+        const t = c.task(async (cx) => {
+            loads++;
+            const n = cx.defer(id);
+            await cx.suspend(new Promise((resolve) => { answers.push(resolve); }));
+            return "L" + n;
+        }, "seed");
+        c.set(t, "written");
+        c.set(id, 2);
+        t.get();
+        answers[answers.length - 1]();
+        await tick();
+        expect([t.get(), loads]).toEqual(["L2", 2]);
     });
 });
 

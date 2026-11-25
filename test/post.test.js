@@ -1,11 +1,29 @@
 import { describe, test, expect, describeSrc } from "#test-runner";
 import { signal, root, batch, c, DEFER, EAGER, LOADING, ERROR, PANIC } from "#anod";
+import { spawnSync } from "node:child_process";
 
 /* c.post(fn, arg): a write that takes time. What it writes to a task  */
 /* is shown at once, kept when the post settles, dropped if it fails.  */
 /* -------------------------------------------------------------------- */
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** Runs body in its own process, where an unhandled rejection can be
+ *  recorded, and parses the JSON it prints. */
+function runIsolated(body) {
+    const src = new URL("../src/index.js", import.meta.url).href;
+    const script =
+        `import { root, signal, c } from ${JSON.stringify(src)};\n` +
+        `const rejected = []; process.on("unhandledRejection", (r) => { rejected.push(r !== null && typeof r === "object" && "error" in r ? String(r.error.message) : String(r)); });\n` +
+        body;
+    const args = process.versions.bun !== void 0 ? ["-e", script] : ["--input-type=module", "-e", script];
+    const out = spawnSync(process.execPath, args, { encoding: "utf8" });
+    try {
+        return JSON.parse(out.stdout.trim());
+    } catch (e) {
+        throw new Error("isolated run failed: " + out.stdout + out.stderr);
+    }
+}
 
 /** A fake endpoint: each call waits until the test answers it. */
 function endpoint() {
@@ -510,19 +528,20 @@ describe("c.post()", () => {
             r.dispose();
         });
 
-        test("to a stale task wins, and a later change of the dep loads again", async () => {
+        test("to a stale task is its value until the load that was due answers, which gets it as prev", async () => {
             const s = signal(1);
-            let runs = 0;
-            const t = c.task(async (c) => { runs++; return c.val(s) * 10; });
+            const prevs = [];
+            const t = c.task(async (c, prev) => { prevs.push(prev); return c.val(s) * 10; });
             await tick();
             expect(t.get()).toBe(10);
             c.set(s, 2);
             c.set(t, 5);
-            expect([t.get(), runs]).toEqual([5, 1]);
-            c.set(s, 3);
-            t.get();
+            expect(prevs.length).toBe(1);
+            expect(t.get()).toBe(5);
+            expect(t.is(LOADING)).toBe(true);
             await tick();
-            expect([t.get(), runs]).toEqual([30, 2]);
+            expect(t.get()).toBe(20);
+            expect(prevs).toEqual([void 0, 5]);
         });
 
         test("to a task that has never run seeds it: its first run gets the write as prev", async () => {
@@ -1014,6 +1033,248 @@ describe("c.post()", () => {
             expect(t.get()).toBe("ab");
             take("x").ok();
             expect(t.get()).toBe("ab");
+        });
+    });
+
+    describe("found by the break-it round", () => {
+        test("a task disposed while posts wait behind it: they are sent, and their other tasks settle", async () => {
+            const t = c.task(() => 1);
+            const u = c.task(() => 10);
+            const sent = [];
+            let answerA;
+            c.post((c) => {
+                c.set(t, 2);
+                c.suspend((resolve) => { sent.push("a"); answerA = resolve; });
+            });
+            c.post((c) => {
+                c.set(t, 3);
+                c.set(u, 11);
+                c.suspend((resolve) => { sent.push("b"); resolve(); });
+            });
+            expect(sent).toEqual(["a"]);
+            t.dispose();
+            expect(sent).toEqual(["a", "b"]);
+            expect([u.get(), u.is(LOADING)]).toEqual([11, false]);
+            answerA();
+        });
+
+        test("a waiter gets a value when the log ends on a task whose dep turned out unchanged", async () => {
+            const s = signal(1);
+            const parity = c.compute((c) => c.val(s) % 2);
+            const t = c.task(async (c) => "L" + c.val(parity));
+            await tick();
+            let got = "never", answer;
+            c.post((pc) => {
+                pc.set(t, "guess");
+                pc.suspend((resolve) => {
+                    answer = (n) => {
+                        pc.set(s, n);
+                        resolve();
+                    };
+                });
+            });
+            const r = root((c) => {
+                c.spawn(async (c) => { got = await c.suspend(t); });
+            });
+            answer(3);
+            await tick();
+            expect(got).toBe("L1");
+            expect(t.is(LOADING)).toBe(false);
+            r.dispose();
+        });
+
+        test("a load that a post dropped can't hold the task by going on to its next await", async () => {
+            let response, parsed, settle, runs = 0;
+            const t = c.task(async (c) => {
+                runs++;
+                await new Promise((resolve) => { response = resolve; });
+                return await c.suspend(new Promise((resolve) => { parsed = resolve; }));
+            }, "seed");
+            c.post((pc) => {
+                pc.set(t, "guess");
+                pc.suspend((resolve) => { settle = resolve; });
+            });
+            const first = response;
+            first();
+            await tick();
+            settle();
+            await tick();
+            t.get();
+            expect(runs).toBe(2);
+            response();
+            await tick();
+            parsed("fresh");
+            await tick();
+            expect([t.get(), t.is(LOADING)]).toEqual(["fresh", false]);
+        });
+
+        test("a failed task written by a post that fails loads again, and is not left looking healthy", async () => {
+            let loads = 0, fail;
+            const t = c.task(async () => {
+                loads++;
+                if (loads === 1) {
+                    throw new Error("load failed");
+                }
+                return "loaded";
+            }, "seed");
+            await tick();
+            expect(t.is(ERROR)).toBe(true);
+            const r = root((c) => {
+                c.recover(() => {});
+                c.post((pc) => {
+                    pc.set(t, (v) => v + "+guess");
+                    pc.suspend((_, reject) => { fail = reject; });
+                });
+            });
+            expect(t.get()).toBe("seed+guess");
+            fail(new Error("post failed"));
+            t.get();
+            await tick();
+            expect([t.get(), loads]).toEqual(["loaded", 2]);
+            r.dispose();
+        });
+
+        test("an updater that throws is thrown once, not by every later flush", () => {
+            const t = c.task(() => 1);
+            let done;
+            const attempt = (fn) => {
+                try {
+                    fn();
+                    return "ok";
+                } catch (err) {
+                    return "threw " + err.error.message;
+                }
+            };
+            expect(attempt(() => c.post((pc) => {
+                pc.set(t, () => { throw new Error("upd"); });
+                pc.suspend((resolve) => { done = resolve; });
+            }))).toBe("threw upd");
+            expect(attempt(() => c.post((pc) => {
+                pc.set(t, (n) => n + 1);
+                pc.suspend((resolve) => { resolve(); });
+            }))).toBe("ok");
+            expect(attempt(() => done())).toBe("ok");
+            expect(t.get()).toBe(2);
+        });
+
+        test("a reader that throws does not fail an async post that is about to send", async () => {
+            const t = c.task(() => 1);
+            let bad = false, answer1;
+            const sent = [], failed = [], readerErrors = [];
+            const readers = root((c) => {
+                c.recover((err) => { readerErrors.push(err.error.message); });
+                c.effect((c) => {
+                    c.val(t);
+                    if (bad) {
+                        throw new Error("reader");
+                    }
+                });
+            });
+            const r = root((c) => {
+                c.recover((err) => { failed.push(err.error.message); });
+                c.post(async (pc) => {
+                    pc.set(t, 2);
+                    await pc.suspend(() => new Promise((resolve) => { sent.push("r1"); answer1 = resolve; }));
+                    bad = true;
+                    pc.set(t, 3);
+                    await pc.suspend(() => { sent.push("r2"); return Promise.resolve(); });
+                });
+            });
+            answer1();
+            await tick();
+            expect(sent).toEqual(["r1", "r2"]);
+            expect(readerErrors).toEqual(["reader"]);
+            expect(failed).toEqual([]);
+            expect(t.get()).toBe(3);
+            r.dispose();
+            readers.dispose();
+        });
+
+        test("an unhandled reader error at a post's suspend is an unhandled rejection, not the post's failure", () => {
+            const out = runIsolated(`
+                const t = c.task(() => 1);
+                let bad = false, answer1;
+                const sent = [], failed = [];
+                c.effect((c) => {
+                    c.val(t);
+                    if (bad) {
+                        throw new Error("reader");
+                    }
+                });
+                root((c) => {
+                    c.recover((err) => { failed.push(err.error.message); });
+                    c.post(async (pc) => {
+                        pc.set(t, 2);
+                        await pc.suspend(() => new Promise((resolve) => { sent.push("r1"); answer1 = resolve; }));
+                        bad = true;
+                        pc.set(t, 3);
+                        await pc.suspend(() => { sent.push("r2"); return Promise.resolve(); });
+                    });
+                });
+                answer1();
+                setTimeout(() => console.log(JSON.stringify({ sent, failed, rejected, value: t.get() })), 30);
+            `);
+            expect(out).toEqual({ sent: ["r1", "r2"], failed: [], rejected: ["reader"], value: 3 });
+        });
+
+        test("a failed post's writes are all taken back before the next request is sent", () => {
+            const a = c.task(() => "a0");
+            const b = c.task(() => "b0");
+            let fail, payload;
+            const r = root((c) => {
+                c.recover(() => {});
+                c.post((pc) => {
+                    pc.set(a, "a1");
+                    pc.set(b, "b1");
+                    pc.suspend((_, reject) => { fail = reject; });
+                });
+                c.post((pc) => {
+                    pc.set(a, (v) => v + "+x");
+                    pc.suspend((resolve) => {
+                        payload = [a.get(), b.get()];
+                        resolve();
+                    });
+                });
+            });
+            fail(new Error("no"));
+            expect(payload).toEqual(["a0+x", "b0"]);
+            expect([a.get(), b.get()]).toEqual(["a0+x", "b0"]);
+            r.dispose();
+        });
+
+        test("a plain write made after a post's write, outside any run, lands after it", () => {
+            const t = c.task(() => "base");
+            let pc, done;
+            c.post((c) => {
+                pc = c;
+                c.suspend((resolve) => { done = resolve; });
+            });
+            pc.set(t, "post-write");
+            c.set(t, "plain-write");
+            expect(t.get()).toBe("plain-write");
+            done();
+            expect(t.get()).toBe("plain-write");
+        });
+
+        test("a post with no request on a loading task drops the load, and the task loads again", async () => {
+            let loads = 0;
+            const answers = [];
+            const t = c.task(() => {
+                loads++;
+                return new Promise((resolve) => { answers.push(resolve); });
+            }, "seed");
+            let got = "never";
+            const r = root((c) => {
+                c.spawn(async (c) => { got = await c.suspend(t); });
+            });
+            await tick();
+            c.post((pc) => { pc.set(t, "x"); });
+            await tick();
+            expect([t.get(), t.is(LOADING), loads, got]).toEqual(["x", true, 2, "never"]);
+            answers[1]("loaded");
+            await tick();
+            expect(got).toBe("loaded");
+            r.dispose();
         });
     });
 

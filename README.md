@@ -299,9 +299,9 @@ root((r) => {
 });
 ```
 
-* The write is the newest change: it replaces an error, and a compute that was out of date is up to date again, without its fn running.
-* An updater, `c.set(node, (value) => next)`, gets the value a read would give, so it brings the compute up to date first.
-* A dependency that changes after the write runs the fn again.
+* A compute is brought up to date before it is written, as for a read: one that is out of date runs once, and the write then overrides it. A compute with a reader is always up to date, so nothing runs.
+* A dependency that changes after the write runs the fn again. So does one that changes in the same batch, whichever came first.
+* The write replaces an error. An updater, `c.set(node, (value) => next)`, runs at once, as a signal's does.
 
 #### Effect
 
@@ -480,7 +480,7 @@ root((c) => {
 
 A task holds a value that comes from elsewhere, usually a server. There are two ways to write one.
 
-**A plain `c.set(task, value)`** is the task's value from now on, as a server's push or a cached answer is. It takes the place of a load in flight: the load started before the write, so its controller is aborted and what it delivers later is dropped. Nodes waiting on the task resume with the written value.
+**A plain `c.set(task, value)`** is the task's value from now on, as a server's push or a cached answer is. It takes the place of a load in flight: the load started before the write, so its controller is aborted and what it delivers later is dropped. Nodes waiting on the task resume with the written value. A write never runs the task: one whose dependency has changed still loads when it is next read, and gets the written value as `prev`.
 
 **A post** is a write that takes time. `c.post(fn, arg)` runs `fn(c, arg)` now, and what `fn` writes to a task with `c.set()` is shown at once, on top of the task's value. When the post settles, its writes are the task's value for good. If it fails, they are dropped, and the writes that other posts made after them are replayed, so a failure takes back its own writes and nothing else.
 
@@ -521,7 +521,7 @@ root((c) => {
 
 A post ends with what its fn does:
 
-* **Nothing:** it settles at once, and its writes land as plain ones.
+* **Nothing:** it settles in the tick it started in.
 * **`c.suspend(request)`:** `request(resolve, reject)` is the post's request, and a promise it returns is adopted. In a fn that returns no promise, the request's outcome ends the post.
 * **A promise it returns,** as an async fn does: the post ends when it settles. Inside it, `await c.suspend(request)` gives the request's answer.
 

@@ -711,10 +711,13 @@ the engine keeps, and the fn's body is the half that runs once.
 - **The cart is the model case.** Three clicks send three requests,
   one after the other, while the count shows the last click. An answer
   is written at its own post's place, under the later clicks.
-- **A write to a compute or a task is the newest change.** It clears a
-  stale mark without running the fn. Its deps are brought up to date,
-  or it would be cut off from them. An updater and a compute that has
-  never run are the two cases where the fn runs first.
+- **A compute is brought up to date before it is written.** The plan
+  was to clear the stale mark without running the fn. The break-it
+  round showed that isn't safe: the compute keeps the deps of its last
+  run, so it can miss a dep it reads now, or end in a cycle with a
+  compute that now reads it. So a stale compute runs once at the call,
+  as for a read, and a dep that changes in the same tick wins. A task
+  is never run for a write: a stale one loads when next read.
 - **A plain `c.set()` while posts are unsettled joins their order.**
   The earlier variant, under the guesses, made a write that read back
   as something else.

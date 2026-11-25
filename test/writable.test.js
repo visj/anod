@@ -164,6 +164,98 @@ describe("writable compute", () => {
         });
     });
 
+    describe("an updater in a tick that already writes the compute", () => {
+        test("an updater that writes the compute it updates: its own result lands last", () => {
+            const d = c.compute(() => 1);
+            batch(() => {
+                c.set(d, (v) => {
+                    c.set(d, 5);
+                    return v + 1;
+                });
+            });
+            expect(d.get()).toBe(2);
+        });
+
+        test("a compute written by the run that an updater's pull starts is not queued twice", () => {
+            const s = signal(1);
+            let target;
+            const writer = c.compute((c) => {
+                const v = c.val(s);
+                if (target) {
+                    c.set(target, v * 100);
+                }
+                return v;
+            });
+            target = c.compute((c) => c.val(writer) + 1);
+            c.set(s, 2);
+            const got = [];
+            batch(() => {
+                c.set(target, (v) => { got.push(v); return v + 1; });
+            });
+            expect(got).toEqual([200]);
+            expect(target.get()).toBe(201);
+        });
+
+        test("an updater on a compute that runs after it failed gets the value it had before", () => {
+            const s = signal(0);
+            let d, got;
+            d = c.compute((c) => {
+                const v = c.val(s);
+                if (v === 1) {
+                    throw new Error("boom");
+                }
+                if (v === 2) {
+                    c.set(d, (cur) => { got = cur; return cur + 100; });
+                }
+                return v;
+            });
+            c.set(s, 1);
+            d.get();
+            c.set(s, 2);
+            expect(d.get()).toBe(100);
+            expect(got).toBe(0);
+        });
+
+        test("an updater is not called on a compute that its own pull disposed", () => {
+            const s = signal(1), t = signal(0);
+            const up = c.compute((c) => {
+                const v = c.val(s);
+                if (v === 2) {
+                    c.set(t, 1);
+                }
+                return v;
+            });
+            let d;
+            c.effect((c) => {
+                c.val(t);
+                d = c.compute((c) => c.val(up) * 10);
+            });
+            const old = d;
+            c.set(s, 2);
+            let called = false;
+            c.set(old, () => { called = true; return 99; });
+            expect(called).toBe(false);
+            expect(() => old.get()).toThrow();
+        });
+
+        test("a compute written by a dep's fn while it is being checked takes the write as prev", () => {
+            const s = signal(1);
+            let b;
+            const prevs = [];
+            const a = c.compute((c) => {
+                const v = c.val(s);
+                if (b) {
+                    c.set(b, "from a" + v);
+                }
+                return v;
+            });
+            b = c.compute((c, prev) => { prevs.push(prev); return "b" + c.val(a); });
+            c.set(s, 2);
+            expect(b.get()).toBe("from a2");
+            expect(a.is(ERROR)).toBe(false);
+        });
+    });
+
     describe("in a batch", () => {
         test("the write lands when the batch ends: a read inside it sees the old value", () => {
             const d = c.compute(() => 1);
@@ -215,14 +307,16 @@ describe("writable compute", () => {
     });
 
     describe("against a change of a dep", () => {
-        test("a write to a stale compute wins, and its fn does not run", () => {
+        test("a write to a stale compute brings it up to date first, then overrides it", () => {
             const s = signal(1);
             let runs = 0;
             const d = c.compute((c) => { runs++; return c.val(s) * 10; });
             c.set(s, 2);
-            c.set(d, 5);
-            expect(d.get()).toBe(5);
             expect(runs).toBe(1);
+            c.set(d, 5);
+            expect(runs).toBe(2);
+            expect(d.get()).toBe(5);
+            expect(runs).toBe(2);
         });
 
         test("a later change of the dep still runs the fn again", () => {
@@ -233,7 +327,7 @@ describe("writable compute", () => {
             c.set(d, 5);
             c.set(s, 3);
             expect(d.get()).toBe(30);
-            expect(runs).toBe(2);
+            expect(runs).toBe(3);
         });
 
         test("a write to a compute over a stale compute wins, and is not cut off from it", () => {
@@ -244,54 +338,64 @@ describe("writable compute", () => {
             c.set(s, 2);
             c.set(outer, 7);
             expect(outer.get()).toBe(7);
-            /** The dep was brought up to date, the written compute not. */
-            expect([innerRuns, outerRuns]).toEqual([2, 1]);
+            expect([innerRuns, outerRuns]).toEqual([2, 2]);
             c.set(s, 3);
             expect(outer.get()).toBe(8);
-            expect([innerRuns, outerRuns]).toEqual([3, 2]);
+            expect([innerRuns, outerRuns]).toEqual([3, 3]);
         });
 
-        test("an older change of a compute dep does not undo the write later", () => {
-            const s = signal(1);
-            const other = signal(0);
-            const inner = c.compute((c) => c.val(s) + 1);
-            const outer = c.compute((c) => c.val(inner) * 2 + c.val(other) * 0);
-            c.set(s, 2);
-            c.set(outer, 7);
-            /** A dep that does not change the inner compute: the written
-             *  compute is checked, and keeps the write. */
-            const twin = signal(0);
-            const inner2 = c.compute((c) => { c.val(twin); return 1; });
-            const outer2 = c.compute((c) => c.val(inner) + c.val(inner2));
-            c.set(s, 3);
-            c.set(outer2, 50);
-            c.set(twin, 1);
-            expect(outer2.get()).toBe(50);
-            expect(outer.get()).toBe(8);
-        });
-
-        test("in one batch, the dep first: the write wins", () => {
+        test("a pending compute whose deps turn out unchanged is written without a run", () => {
             const s = signal(1);
             let runs = 0;
-            const d = c.compute((c) => { runs++; return c.val(s) * 10; });
-            batch(() => {
-                c.set(s, 2);
-                c.set(d, 99);
-            });
-            expect(d.get()).toBe(99);
-            expect(runs).toBe(1);
+            const parity = c.compute((c) => c.val(s) % 2);
+            const d = c.compute((c) => { runs++; return "p" + c.val(parity); });
+            c.set(s, 3);
+            c.set(d, "w");
+            expect([d.get(), runs]).toEqual(["w", 1]);
+            c.set(s, 4);
+            expect([d.get(), runs]).toEqual(["p0", 2]);
         });
 
-        test("in one batch, the write first: the dep's change runs the fn, with the write as prev", () => {
+        test("a compute that reads other deps now than in its last run follows the ones it reads now", () => {
+            const sel = signal(true), a = signal("a0"), b = signal("b0");
+            const d = c.compute((c) => (c.val(sel) ? c.val(a) : c.val(b)));
+            c.set(sel, false);
+            c.set(d, "W");
+            c.set(a, "a1");
+            expect(d.get()).toBe("W");
+            c.set(b, "b1");
+            expect(d.get()).toBe("b1");
+        });
+
+        test("two computes that swap which reads the other: a write to the stale one neither throws nor loops", () => {
+            const flag = signal(true), x = signal("x");
+            let later;
+            const first = c.compute((c) => (c.val(flag) ? "f" : "F(" + c.val(later) + ")"));
+            later = c.compute((c) => (c.val(flag) ? "L(" + c.val(first) + c.val(x) + ")" : "L(" + c.val(x) + ")"));
+            c.set(flag, false);
+            c.set(later, "W");
+            expect(later.get()).toBe("W");
+            expect(first.get()).toBe("F(W)");
+            c.set(x, "y");
+            expect(later.get()).toBe("L(y)");
+            expect(first.get()).toBe("F(L(y))");
+        });
+
+        test("in one batch, a dep's change runs the fn again, whichever came first, with the write as prev", () => {
             const s = signal(1);
             const prevs = [];
             const d = c.compute((c, prev) => { prevs.push(prev); return c.val(s) * 10; });
             batch(() => {
-                c.set(d, 99);
                 c.set(s, 2);
+                c.set(d, 99);
             });
             expect(d.get()).toBe(20);
-            expect(prevs).toEqual([void 0, 99]);
+            batch(() => {
+                c.set(d, 98);
+                c.set(s, 3);
+            });
+            expect(d.get()).toBe(30);
+            expect(prevs).toEqual([void 0, 99, 98]);
         });
 
         test("in one batch, through a compute dep, in either order", () => {
@@ -302,12 +406,44 @@ describe("writable compute", () => {
                 c.set(s, 2);
                 c.set(outer, 99);
             });
-            expect(outer.get()).toBe(99);
+            expect(outer.get()).toBe(6);
             batch(() => {
                 c.set(outer, 98);
                 c.set(s, 3);
             });
             expect(outer.get()).toBe(8);
+        });
+
+        test("no fn runs while a batch's writes land: a compute sees the whole batch or none of it", () => {
+            const s = signal(1), x = signal(10);
+            const views = [];
+            const a = c.compute((c) => { const v = c.val(s) + "," + c.val(x); views.push(v); return v; });
+            const b = c.compute((c) => "b(" + c.val(a) + ")");
+            views.length = 0;
+            batch(() => {
+                c.set(s, 2);
+                c.set(b, "w");
+                c.set(x, 20);
+            });
+            expect(b.get()).toBe("b(2,20)");
+            expect(views).toEqual(["2,20"]);
+        });
+
+        test("a compute that keeps its prev is not run on half a batch by a write below it", () => {
+            const items = signal(["a", "b", "c"]), extra = signal([]);
+            const list = c.compute((c) => c.val(items).concat(c.val(extra)));
+            const selected = c.compute((c, prev) => {
+                const l = c.val(list);
+                return l.includes(prev) ? prev : l[0];
+            });
+            const label = c.compute((c) => "selected: " + c.val(selected));
+            c.set(selected, "c");
+            batch(() => {
+                c.set(items, ["a", "b"]);
+                c.set(label, "custom");
+                c.set(extra, ["c"]);
+            });
+            expect(selected.get()).toBe("c");
         });
 
         test("a reader sees the write and the dep's change of one batch in one run", () => {
@@ -321,21 +457,10 @@ describe("writable compute", () => {
             });
             expect(seen).toEqual([10, 20]);
         });
-
-        test("a write of the value a stale compute still holds clears it without a run", () => {
-            const s = signal(1);
-            let runs = 0, below = 0;
-            const d = c.compute((c) => { runs++; return c.val(s) * 10; });
-            const e = c.compute((c) => { below++; return c.val(d) + 1; });
-            c.set(s, 2);
-            c.set(d, 10);
-            expect([d.get(), e.get()]).toEqual([10, 11]);
-            expect([runs, below]).toEqual([1, 1]);
-        });
     });
 
     describe("a compute that has never run", () => {
-        test("unbound and deferred: the write runs it once, to link its deps", () => {
+        test("unbound and deferred: the write runs it once, which links its deps", () => {
             const s = signal(1);
             let runs = 0;
             const d = c.compute((c) => { runs++; return c.val(s) * 10; }, void 0, DEFER);
@@ -346,14 +471,14 @@ describe("writable compute", () => {
             expect([d.get(), runs]).toEqual([20, 2]);
         });
 
-        test("bound and deferred: the write needs no run, and the dep's change runs it", () => {
+        test("bound and deferred: the write runs it once too, and the dep's change runs it again", () => {
             const s = signal(1);
             let runs = 0;
             const d = c.compute(s, (v) => { runs++; return v * 10; }, void 0, DEFER);
             c.set(d, 5);
-            expect([d.get(), runs]).toEqual([5, 0]);
+            expect([d.get(), runs]).toEqual([5, 1]);
             c.set(s, 2);
-            expect([d.get(), runs]).toEqual([20, 1]);
+            expect([d.get(), runs]).toEqual([20, 2]);
         });
 
         test("deferred, written in a batch", () => {

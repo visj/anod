@@ -402,7 +402,10 @@
       "$endPost": "br",
       "$settlePost": "kr",
       "$settleLog": "_r",
-      "$release": "Ar"
+      "$release": "Ar",
+      "$settleTask": "Pr",
+      "$keep": "Cr",
+      "$sendNext": "xr"
     }
   },
   "props": {

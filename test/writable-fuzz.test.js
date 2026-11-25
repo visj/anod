@@ -13,8 +13,8 @@ import { signal, root, batch, c, DEFER, EAGER, STABLE } from "#anod";
  * a value changing back.
  *
  * The truth is then simple. A compute holds what was last written to it
- * until one of its deps changes after that; otherwise it holds its fn
- * over its deps. Writes in one batch land in the order they were made.
+ * until one of its deps changes, in a later tick or in the same one;
+ * otherwise it holds its fn over its deps.
  *
  * Steps write signals and computes, alone or in a batch (each node once
  * per batch), with plain values or updaters, read computes from outside,
@@ -22,7 +22,8 @@ import { signal, root, batch, c, DEFER, EAGER, STABLE } from "#anod";
  * sometimes watched and sometimes left stale.
  *
  * Checked after every step: every compute reads as the truth says, an
- * effect's last run saw the truth, and no effect ran twice for one step.
+ * effect's last run saw the truth, no effect ran twice for one step,
+ * and no compute ever ran with nothing it reads changed.
  */
 function mulberry32(a) {
     return function () {
@@ -80,11 +81,12 @@ function runGraph(seed, steps) {
         }
         return out;
     };
-    /** After a change: a compute whose dep changed loses what was
-     *  written to it, in order, so that its own change counts below. */
-    const settle = (before, except) => {
+    /** After a tick: a compute whose dep changed in it loses what was
+     *  written to it, whether before the tick or in it. In order, so
+     *  that its own change counts for the computes below it. */
+    const settle = (before) => {
         for (let j = 0; j < NC; j++) {
-            if (j === except || written[j] === NONE) {
+            if (written[j] === NONE) {
                 continue;
             }
             const deps = specs[j].deps;
@@ -104,23 +106,30 @@ function runGraph(seed, steps) {
         nodes.push(signal(sigVal[i]));
     }
     const failures = [];
+    const lastDerived = new Array(NC).fill(null);
     const r = root((cx) => {
         for (let j = 0; j < NC; j++) {
             const sp = specs[j];
             const deps = sp.deps.map((d) => nodes[d]);
+            /** A run that derives what the last run derived read the same
+             *  values: nothing it read had changed. */
+            const derived = (value) => {
+                runs[j]++;
+                if (value === lastDerived[j]) {
+                    failures.push(`seed ${seed}: compute ${j} ran with nothing changed: ${value}`);
+                }
+                lastDerived[j] = value;
+                return value;
+            };
             if (sp.kind === "bound") {
-                nodes.push(cx.compute(deps[0], (v) => {
-                    runs[j]++;
-                    return "c" + j + "(" + v + ")";
-                }, void 0, sp.opt));
+                nodes.push(cx.compute(deps[0], (v) => derived("c" + j + "(" + v + ")"), void 0, sp.opt));
             } else {
                 nodes.push(cx.compute((c) => {
-                    runs[j]++;
                     const parts = [];
                     for (let k = 0; k < deps.length; k++) {
                         parts.push(c.val(deps[k]));
                     }
-                    return "c" + j + "(" + parts.join(",") + ")";
+                    return derived("c" + j + "(" + parts.join(",") + ")");
                 }, void 0, sp.opt | (sp.kind === "stable" ? STABLE : 0)));
             }
         }
@@ -139,16 +148,18 @@ function runGraph(seed, steps) {
         watchers.push(w);
     };
 
-    const applyWrite = (i, v) => {
+    /** One tick's writes, in the order they were made. */
+    const applyWrites = (list) => {
         const before = snapshot();
-        if (i < NS) {
-            sigVal[i] = v;
-            settle(before, -1);
-        } else {
-            written[i - NS] = v;
-            settle(before, i - NS);
+        for (let k = 0; k < list.length; k++) {
+            const i = list[k][0];
+            if (i < NS) {
+                sigVal[i] = list[k][1];
+            } else {
+                written[i - NS] = list[k][1];
+            }
         }
-        return v;
+        settle(before);
     };
     const freshFor = (i) => next(i < NS ? "s" + i : "w" + (i - NS));
 
@@ -161,10 +172,12 @@ function runGraph(seed, steps) {
             const i = ri(NS + NC);
             if (i >= NS && rnd() < 0.4) {
                 const tag = "+" + next("u");
-                applyWrite(i, truth(i) + tag);
+                applyWrites([[i, truth(i) + tag]]);
                 c.set(nodes[i], (v) => v + tag);
             } else {
-                c.set(nodes[i], applyWrite(i, freshFor(i)));
+                const v = freshFor(i);
+                applyWrites([[i, v]]);
+                c.set(nodes[i], v);
             }
         } else if (op < 8) {
             const count = 2 + ri(3);
@@ -175,7 +188,8 @@ function runGraph(seed, steps) {
                     picked.push(i);
                 }
             }
-            const values = picked.map((i) => applyWrite(i, freshFor(i)));
+            const values = picked.map((i) => freshFor(i));
+            applyWrites(picked.map((i, k) => [i, values[k]]));
             batch(() => {
                 for (let k = 0; k < picked.length; k++) {
                     c.set(nodes[picked[k]], values[k]);
