@@ -98,9 +98,7 @@ const FLAG_SINGLE = 1 << 22;
 /** Creation option: a compute re-runs in the flush when notified,
  *  instead of waiting for a read. */
 const FLAG_EAGER = 1 << 23;
-/** On every compute and task, from creation: c.set() tells one from a
- *  signal by it, in the test it makes anyway (clockSet). */
-const FLAG_COMPUTE = 1 << 24;
+/* Bit 24 is free. */
 /** Swept, its teardown pending: the node holds no links and links
  *  nothing again (sweep). A bound node keeps _dep1 to read it, unlinked.
  *  A swept compute runs at most once more, if it had no valid value.
@@ -625,7 +623,7 @@ function Signal(value) {
  */
 function Compute(fn, flag, dep1, seed) {
 	/** @type {number} */
-	this._flag = FLAG_STALE | FLAG_COMPUTE | flag;
+	this._flag = FLAG_STALE | flag;
 	/** @type {T} */
 	this._value = seed;
 	/** @type {number} */
@@ -2450,14 +2448,15 @@ SignalProto.notify =
  * c.set() on the global `c` and on a root: a write as from outside any
  * run, which a run or a transaction queues. A compute or a task has a
  * write path of its own (writeCompute): c.set() tells one from a signal
- * by FLAG_COMPUTE.
+ * by its type, which costs a signal's write nothing that can be
+ * measured, and no flag bit.
  * @template T
  * @param {Sender<T>} sender
  * @param {(function(T): T) | T} value
  * @returns {void}
  */
 function clockSet(sender, value) {
-	if (sender._flag & FLAG_COMPUTE) {
+	if (sender._type & TYPE_RECEIVER) {
 		writeCompute(/** @type {Compute<T>} */(sender), value);
 	} else {
 		write(/** @type {Signal<T>} */(sender), value);
@@ -2992,7 +2991,7 @@ ComputeProto._dispose = function () {
 	let flag = this._flag;
 	/** The finalizers of a task's run still in flight are kept, for
 	 *  cleanupRun. */
-	this._flag = FLAG_DISPOSED | (flag & (FLAG_FINALIZE | FLAG_COMPUTE));
+	this._flag = FLAG_DISPOSED | (flag & FLAG_FINALIZE);
 	clearSubs(this);
 	dropDeps(this, flag);
 	if (this._chan !== null) {
@@ -3804,10 +3803,8 @@ PostProto.set = function (sender, value) {
 	let idle = IDLE;
 	IDLE = false;
 	try {
-		if (
-			(sender._flag & (FLAG_COMPUTE | FLAG_ASYNC | FLAG_DISPOSED | FLAG_DISPOSING)) ===
-			(FLAG_COMPUTE | FLAG_ASYNC)
-		) {
+		/** A signal is never async: this is a task that is alive. */
+		if ((sender._flag & (FLAG_ASYNC | FLAG_DISPOSED | FLAG_DISPOSING)) === FLAG_ASYNC) {
 			if (this._pending === null) {
 				this._pending = [sender, value];
 				later(landPost, this, null);
