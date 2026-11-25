@@ -1,4 +1,4 @@
-import { root, signal } from "anod";
+import { c, root, signal } from "anod";
 
 export function mount({ api, show }) {
 	const channel = signal("A");
@@ -6,7 +6,7 @@ export function mount({ api, show }) {
 	const app = root((c) => {
 		c.effect(channel, (name, c) => {
 			const last = signal("waiting");
-			const socket = api.connect(name, (msg) => last.set(msg));
+			const socket = api.connect(name, (msg) => c.set(last, msg));
 			/** Runs before the next channel opens, and on dispose. */
 			c.cleanup(() => socket.close());
 			/** A child: disposed with the run that created it. */
@@ -15,7 +15,7 @@ export function mount({ api, show }) {
 	});
 
 	return {
-		setChannel: (name) => channel.set(name),
+		setChannel: (name) => c.set(channel, name),
 		unmount: () => app.dispose()
 	};
 }

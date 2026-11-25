@@ -1,4 +1,4 @@
-import { root, signal } from "anod";
+import { c, root, signal } from "anod";
 
 export function mount({ api, show }) {
 	const token = signal("t1");
@@ -17,7 +17,7 @@ export function mount({ api, show }) {
 	});
 
 	return {
-		setToken: (t) => token.set(t),
+		setToken: (t) => c.set(token, t),
 		unmount: () => app.dispose()
 	};
 }

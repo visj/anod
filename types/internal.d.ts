@@ -234,12 +234,29 @@ export declare var Compute: ComputeConstructor;
 
 /**
  * An async compute: a value that comes from elsewhere, over time. A
- * plain c.set() is its value from now on, and takes the place of a load
- * in flight. A post's c.set() is shown on top of its value until the
- * post settles (see Post); the task is loading meanwhile, and does not
- * run until every post that wrote it has settled.
+ * plain c.set() is its value from now on. It takes the place of the
+ * task's own load, if its fn is loading, and never of a post: while
+ * posts are unsettled it joins their order. A post's c.set() is shown
+ * on top of the task's value until the post settles (see Post); the
+ * task is loading meanwhile, and does not run until every post that
+ * wrote it has settled.
  */
 export interface Task<T = any> extends Compute<T> {}
+
+declare const OPTIMISTIC: unique symbol;
+
+/**
+ * A value that changes only by writes, from optimistic(value). A post's
+ * c.set() is shown on top of it until the post settles, and is dropped
+ * if the post fails; it is loading meanwhile, and c.suspend() waits for
+ * the settled value. A plain c.set() is its value from now on. It never
+ * runs anything, so it has nothing to refresh, clean up or dispose.
+ */
+export interface Optimistic<T = any> extends ReadonlySignal<T> {
+	/** For the type checker only: what c.set() takes. */
+	readonly [WRITABLE]: T;
+	readonly [OPTIMISTIC]: true;
+}
 
 export interface Root {
 	/** Whether the node has `flag` set: a creation option or a state. */
@@ -354,10 +371,15 @@ export interface ChannelConstructor {
 
 export declare var Channel: ChannelConstructor;
 
-export type Sender<T = any> = Signal<T> | MutableSignal<T> | Compute<T> | Task<T>;
-/** What a contextual set() writes to: a signal, a compute or a task. */
-export type Writable<T = any> = Signal<T> | MutableSignal<T> | Compute<T>;
-export type AsyncSender<T = any> = Task<T>;
+export type Sender<T = any> =
+	| Signal<T>
+	| MutableSignal<T>
+	| Compute<T>
+	| Task<T>
+	| Optimistic<T>;
+/** What a contextual set() writes to: a signal, a compute, a task or an optimistic value. */
+export type Writable<T = any> = Signal<T> | MutableSignal<T> | Compute<T> | Optimistic<T>;
+export type AsyncSender<T = any> = Task<T> | Optimistic<T>;
 /**
  * What suspend() gives for one of its inputs: a sender's or a promise's
  * value, or a plain value as it is.
@@ -615,6 +637,13 @@ export interface Factory extends Writer, Poster {
 		seed?: Resolve<U>,
 		opts?: Option
 	): Task<Resolve<U>>;
+	/** A fn that returns its value at once. */
+	task<U>(fn: (c: TaskReader, prev: U) => U, seed: U, opts?: Option): Task<U>;
+	task<U>(
+		fn: (c: TaskReader, prev: U | undefined) => U,
+		seed?: U,
+		opts?: Option
+	): Task<U>;
 	/** A callback-form fn that doesn't return its step: name U. */
 	task<U>(
 		fn: (c: TaskReader, prev: U) => void,
@@ -628,6 +657,18 @@ export interface Factory extends Writer, Poster {
 		seed?: Resolve<U>,
 		opts?: Option
 	): Task<Resolve<U>>;
+	task<T, U>(
+		dep: ReadonlySignal<T>,
+		fn: (val: T, c: TaskContext, prev: U) => U,
+		seed: U,
+		opts?: Option
+	): Task<U>;
+	task<T, U>(
+		dep: ReadonlySignal<T>,
+		fn: (val: T, c: TaskContext, prev: U | undefined) => U,
+		seed?: U,
+		opts?: Option
+	): Task<U>;
 	task<T, U>(
 		dep: ReadonlySignal<T>,
 		fn: (val: T, c: TaskContext, prev: U) => void,
@@ -701,6 +742,7 @@ export declare function startEffect(node: Effect | Action): void;
 
 export declare function signal<T>(value: T): Signal<T>;
 export declare function signal<T>(value: T, mutable: false): MutableSignal<T>;
+export declare function optimistic<T>(value: T): Optimistic<T>;
 export declare function root(fn: (c: RootContext) => void): Root;
 export declare function batch(fn: () => void): void;
 export declare function flush(): void;

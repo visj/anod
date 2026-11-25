@@ -6,6 +6,13 @@ Tests: `test/round9/{sync,async,errors-lifecycle,symmetry,scenarios}.test.js`. 2
 
 Overall, the engine held up well. Glitch freedom, lazy pull, stale-result dropping, controllers, tracking after `await`, `c.shield()`, teardown order, exactly-once cleanups, error identity, and growth over 1,000-iteration sessions found nothing. What's left: 4 confirmed bugs, all on cold paths. 7 decisions for you. And a README that no longer matches the snapshot model.
 
+## Status (2026-11-25)
+
+The README was rewritten for the snapshot model, so the DOC tests now pin what it says: a signal has no `set()`, the counter loop, the dropped write guard, updaters at the call, finalizers before handlers, and the narrower Limitations sentence (the last two README sentences were fixed with this update). The verifiers' duplicates were deleted, and so was the interceptor test (same dropped guard). B2 and U4 were superseded by the task-write decision of 2026-11-25 and flipped to pin it. Fixed since: **B1** (startRoot disposes the root when its tick's flush throws), **B3** (an array await is a waiter of every task in it while it is live, so a settled one reloads at once), and **U3**, decided: a held child whose owner moved on is a stale run, so its error goes to its own handlers and no further, and is dropped if they decline it. **U2**, decided: a lazy task whose run goes stale while loading has its request aborted in the drain (`abortStale`); a pending notice still leaves it alone. The autosave finding was removed: an effect that posts to a task and reads its state in one run is a loop of its own making; the bound-effect pattern that replaces it is pinned. Still failing, 1 test:
+
+- **B4**: the confirmed bug below, to be discussed with a context object per activation.
+- Not a failing test, but open: a task updater that throws in a continuation is an unhandled rejection, even when the spawn's root has a recover handler (pinned in symmetry).
+
 ## Confirmed bugs (4)
 
 | # | Test | What happens | Root cause | Hot path |

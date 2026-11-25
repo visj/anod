@@ -872,6 +872,31 @@ function signal(value, mutable) {
 }
 
 /**
+ * The fn of an optimistic value: it never loads, so a run keeps the
+ * value the writes left.
+ * @template T
+ * @param {Compute<T>} c
+ * @param {T} prev
+ * @returns {T}
+ */
+function keepPrev(c, prev) {
+	return prev;
+}
+
+/**
+ * Creates an optimistic value: a task with no fn of its own, whose
+ * value changes only by writes. A post's write is shown on top of it
+ * until the post settles, and is dropped if the post fails. It has no
+ * owner and no deps, so it is collected like a signal.
+ * @template T
+ * @param {T} value
+ * @returns {Compute<T>}
+ */
+function optimistic(value) {
+	return makeCompute(c, FLAG_ASYNC, keepPrev, value);
+}
+
+/**
  * @param {function(Root): void} fn
  * @returns {Root}
  */
@@ -2367,22 +2392,6 @@ function poke(node) {
 }
 
 /**
- * Enqueues a write to run during the next drain cycle, as postSettle()
- * does. FLAG_SCHEDULED marks the sender as having queued writes, until
- * the drain clears it once every write has run: a write equal to the
- * current value is queued then too, as it may undo one queued before it.
- * @template T
- * @param {Sender<T>} node
- * @param {T} payload
- * @param {Function} fn
- * @returns {void}
- */
-function schedule(node, payload, fn) {
-	node._flag |= FLAG_SCHEDULED;
-	postSettle(node, payload, fn);
-}
-
-/**
  * Queues `fn(node, payload)` on the write queue, which the drain
  * runs in order: a write (schedule), a notify(), a refresh(), or a
  * settle made while the engine is busy, such as a callback resolved
@@ -2979,6 +2988,7 @@ ComputeProto._receive = function () {
 			flag &
 			(FLAG_EAGER |
 				FLAG_WAITER |
+				FLAG_LOADING |
 				FLAG_DISPOSING |
 				FLAG_DISPOSED)
 		)
@@ -2987,7 +2997,13 @@ ComputeProto._receive = function () {
 	} else if (flag & (FLAG_DISPOSING | FLAG_DISPOSED)) {
 		return;
 	} else {
-		COMPUTES[COMPUTE_COUNT++] = this;
+		/** A loading task that nothing pulls stays lazy, but a dep that
+		 *  changed ends its run, whose answer is dropped: the drain aborts
+		 *  its request (abortStale). A pending notice may still resolve
+		 *  to no change, so it is left alone. */
+		if (flag & (FLAG_EAGER | FLAG_WAITER | FLAG_STALE)) {
+			COMPUTES[COMPUTE_COUNT++] = this;
+		}
 		notify(this, FLAG_PENDING);
 	}
 };
@@ -3256,6 +3272,13 @@ EffectProto._settle = function (err) {
 	/** The activation ends: a stable spawn's first one ends its setup,
 	 *  unless it failed, and a held step ends with it. */
 	this._flag &= ~(FLAG_LOADING | FLAG_SUSPEND | FLAG_HOLD | (flag & FLAG_ERROR ? 0 : FLAG_SETUP));
+	/** A step a guarded await let through failed after its owner moved
+	 *  on: the owner re-ran or was disposed, and the node's disposal
+	 *  waited for the step. The run is stale, so its error goes to its
+	 *  own handlers, as a catch in the continuation would take it, and
+	 *  no further: the owner's handlers are now those of a run it does
+	 *  not belong to, or gone. */
+	let orphan = (flag & (FLAG_ERROR | FLAG_HOLD | FLAG_HELD)) === (FLAG_ERROR | FLAG_HOLD | FLAG_HELD);
 
 	/** A disposed node never settles. One whose disposal waits for
 	 *  its shields is not marked yet, and settles as usual. */
@@ -3289,6 +3312,12 @@ EffectProto._settle = function (err) {
 	}
 	if (flag & FLAG_ERROR) {
 		this._flag &= ~FLAG_ERROR;
+		if (orphan) {
+			checkRecover(this, err, false);
+			replayHold(this);
+			flush();
+			return;
+		}
 		/** What no handler takes is thrown by the flush or transaction
 		 *  the settle runs in, as a disposal's error is (raise), to
 		 *  whoever started it: a settle at idle is a transaction of its
@@ -4667,9 +4696,12 @@ function scanArray(node, tasks, results) {
 }
 
 /**
- * Waits on the loading tasks of an array await, and on its promises. It
- * is a waiter of each loading task, so that the disposal of any one
- * rejects it with the disposal's PANIC, as it rejects every waiter. A
+ * Waits on the tasks of an array await, and on its promises. It is a
+ * waiter of each task, settled ones too, while the await is live (a
+ * signal or a sync compute never loads, so it is only read): a
+ * task with a waiter runs again as soon as its dep changes, so the
+ * tasks reload side by side, and the disposal of any one rejects the
+ * await with the disposal's PANIC, as it rejects every waiter. A
  * settle of the task it is blocked on, or the promises resolving,
  * rescans from the start: a task that had settled may be loading again.
  * Only a full scan that finds nothing loading, once the promises have
@@ -4695,9 +4727,10 @@ function scanArray(node, tasks, results) {
 function waitArray(node, tasks, results, blocked, all, slots, resolve, reject) {
 	let count = tasks.length;
 	let time = node._time;
-	/** bound[i]: a waiter of task i. A task drops its waiters when it
-	 *  settles or is disposed, and calls onSettle. */
+	/** bound[i]: a waiter of task i, through fns[i]. A task drops its
+	 *  waiters when it settles or is disposed, and calls fns[i]. */
 	let bound = new Array(count);
+	let fns = new Array(count);
 	let done = false;
 	/** Leaves only its own waits: the node may wait on other things,
 	 *  an await started before this one, or another array. */
@@ -4708,7 +4741,7 @@ function waitArray(node, tasks, results, blocked, all, slots, resolve, reject) {
 			if (bound[i]) {
 				let task = tasks[i];
 				if (task._flag & FLAG_WAITER) {
-					removeWaiter(task, node, onSettle);
+					removeWaiter(task, node, fns[i]);
 				}
 				clearRespond(node, task);
 			}
@@ -4717,7 +4750,7 @@ function waitArray(node, tasks, results, blocked, all, slots, resolve, reject) {
 		deliver(node, fn, value, isError);
 	};
 	let bind = function () {
-		for (let i = blocked; i < count; i++) {
+		for (let i = 0; i < count; i++) {
 			let task = tasks[i];
 			if (task === null) {
 				continue;
@@ -4725,9 +4758,9 @@ function waitArray(node, tasks, results, blocked, all, slots, resolve, reject) {
 			if (i > blocked && task._flag & (FLAG_STALE | FLAG_PENDING)) {
 				pull(task);
 			}
-			if (!bound[i] && task._flag & FLAG_LOADING) {
+			if (!bound[i] && task._flag & FLAG_ASYNC) {
 				bound[i] = true;
-				send(node, task, onSettle, onSettle);
+				send(node, task, fns[i], fns[i]);
 			}
 		}
 	};
@@ -4744,28 +4777,31 @@ function waitArray(node, tasks, results, blocked, all, slots, resolve, reject) {
 			end(resolve, results, false, false);
 		}
 	};
-	let onSettle = function (value, isError) {
-		if (done) {
-			return;
-		}
-		for (let i = 0; i < count; i++) {
-			if (bound[i]) {
-				let flag = tasks[i]._flag;
-				/** A task's disposal rejects the await with its PANIC. */
-				if (isError && flag & FLAG_DISPOSED) {
-					end(reject, value, true, true);
-					return;
-				}
-				if (!(flag & FLAG_LOADING)) {
-					bound[i] = false;
-				}
+	/** Task i settled, or was disposed, which rejects the await with its
+	 *  PANIC. A settle of any task but the one it is blocked on only
+	 *  binds it again. */
+	let settleOf = function (i) {
+		return function (value, isError) {
+			if (done) {
+				return;
 			}
-		}
-		if (blocked !== -1 && bound[blocked]) {
-			return;
-		}
-		scan();
+			bound[i] = false;
+			if (isError && tasks[i]._flag & FLAG_DISPOSED) {
+				end(reject, value, true, true);
+				return;
+			}
+			if (blocked !== -1 && bound[blocked]) {
+				bind();
+				return;
+			}
+			scan();
+		};
 	};
+	for (let i = 0; i < count; i++) {
+		if (tasks[i] !== null && tasks[i]._flag & FLAG_ASYNC) {
+			fns[i] = settleOf(i);
+		}
+	}
 	/** The promises fill their slots and rescan. A rejection fails the
 	 *  await, and rules no task out: a promise's failure says nothing of
 	 *  the next run, which makes new ones, so a change of any task re-runs
@@ -5856,6 +5892,24 @@ function resetChannel(node) {
 	chan._stream = -1;
 	clearChannel(chan, node);
 	node._flag &= ~FLAG_BLOCKED;
+}
+
+/**
+ * Aborts the controller of a lazy task's run that went stale while
+ * loading. The run's answer is dropped anyway; its cleanups and
+ * finalizers wait for the re-run or the disposal, which keep their
+ * order, and find the controller aborted already.
+ * @param {Compute} node
+ * @returns {void}
+ */
+function abortStale(node) {
+	let ctrl = node._chan !== null ? node._chan._controller : null;
+	if (ctrl !== null && !ctrl.signal.aborted) {
+		let flag = node._flag;
+		node._flag = flag | FLAG_CLEANING;
+		ctrl.abort();
+		node._flag &= flag | ~FLAG_CLEANING;
+	}
 }
 
 /**
@@ -7296,8 +7350,8 @@ function endRun(node, error) {
  * lands once it has returned, as one tick; a c.fatal() in it tears the
  * tree down then, and root() throws the FATAL. A root created inside a
  * running node stays in its transaction, and the dependency fence is
- * kept. If `fn` throws, the caller never gets the root back, so it is
- * disposed, and the error is thrown first.
+ * kept. If `fn` or its tick throws, the caller never gets the root
+ * back, so it is disposed, and the error is thrown first.
  * @param {Root} root
  * @param {function(Root): void} fn
  * @returns {void}
@@ -7341,8 +7395,23 @@ function startRoot(root, fn) {
 	} finally {
 		IDLE = true;
 	}
+	/** The tick's flush throws an error no handler took: root() throws
+	 *  it too, so the caller never gets the root, which is disposed. Its
+	 *  teardown's errors go behind the tick's. */
 	if (queued()) {
-		flush();
+		try {
+			flush();
+		} catch (error) {
+			try {
+				root.dispose();
+			} catch (thrown) {
+				let list = [];
+				addError(list, error);
+				addError(list, thrown);
+				error = joinAll(list);
+			}
+			throw error;
+		}
 	}
 }
 
@@ -7650,6 +7719,12 @@ function flush() {
 				for (let i = 0; i < count; i++) {
 					let node = COMPUTES[i];
 					COMPUTES[i] = null;
+					/** A lazy task whose run went stale while loading: only
+					 *  its request is aborted, and it waits for a read. */
+					if ((node._flag & (FLAG_EAGER | FLAG_WAITER | FLAG_LOADING | FLAG_STALE)) === (FLAG_LOADING | FLAG_STALE)) {
+						abortStale(node);
+						continue;
+					}
 					try {
 						if (
 							node._flag & FLAG_STALE ||
@@ -7892,6 +7967,7 @@ export {
 	startEffect,
 
 	signal,
+	optimistic,
 	root,
 	batch,
 	flush

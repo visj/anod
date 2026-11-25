@@ -3054,3 +3054,60 @@ describe("awaiting a task that is written", () => {
     owner.dispose();
   });
 });
+
+describe("a lazy task whose dep changes while it loads", () => {
+  /** U2 of break-it round 9: the run is dead once a dep changes, so its request is aborted then, not at the next read. */
+  function fakeFetch(log) {
+    return (key, signal) => new Promise((resolve, reject) => {
+      log.push("req " + key);
+      signal.addEventListener("abort", () => {
+        log.push("abort " + key);
+        reject(new DOMException("aborted", "AbortError"));
+      });
+    });
+  }
+
+  test("aborts the request at once, drops its answer, and re-runs on the next read", async () => {
+    const log = [];
+    const fetch = fakeFetch(log);
+    const id = signal(1);
+    const rejected = [];
+    const onRejection = (e) => rejected.push(e);
+    process.on("unhandledRejection", onRejection);
+    try {
+      const details = c.task(id, async (v, c) => {
+        c.cleanup(() => log.push("cleanup " + v + " aborted:" + c.controller().signal.aborted));
+        return await c.suspend(fetch(v, c.controller().signal));
+      });
+      c.set(id, 2);
+      expect(log).toEqual(["req 1", "abort 1"]);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(details.is(LOADING)).toBe(true);
+      details.get();
+      expect(log).toEqual(["req 1", "abort 1", "cleanup 1 aborted:true", "req 2"]);
+      expect(rejected).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onRejection);
+    }
+  });
+
+  test("a change that only reaches it through a compute that stays the same aborts nothing", () => {
+    const log = [];
+    const fetch = fakeFetch(log);
+    const n = signal(1);
+    const sign = c.compute((c) => c.val(n) > 0);
+    c.task(async (c) => await c.suspend(fetch(String(c.val(sign)), c.controller().signal)));
+    c.set(n, 2);
+    expect(log).toEqual(["req true"]);
+  });
+
+  test("a task that is read keeps aborting through its re-run, as before", () => {
+    const log = [];
+    const fetch = fakeFetch(log);
+    const id = signal(1);
+    const details = c.task(id, async (v, c) => await c.suspend(fetch(v, c.controller().signal)));
+    c.effect((c) => { c.pending(details); });
+    c.set(id, 2);
+    expect(log).toEqual(["req 1", "abort 1", "req 2"]);
+  });
+});

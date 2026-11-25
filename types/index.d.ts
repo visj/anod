@@ -11,6 +11,7 @@ export {
 	ERROR,
 	c,
 	signal,
+	optimistic,
 	root,
 	batch,
 	flush
@@ -30,6 +31,7 @@ export type {
 	MutableSignal,
 	Compute,
 	Task,
+	Optimistic,
 	Root,
 	Effect,
 	Spawn,

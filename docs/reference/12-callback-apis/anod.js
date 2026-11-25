@@ -1,4 +1,4 @@
-import { root, signal } from "anod";
+import { c, root, signal } from "anod";
 
 export function mount({ api, show }) {
 	const name = signal("A");
@@ -23,7 +23,7 @@ export function mount({ api, show }) {
 	});
 
 	return {
-		lookup: (n) => name.set(n),
+		lookup: (n) => c.set(name, n),
 		unmount: () => app.dispose()
 	};
 }

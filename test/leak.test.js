@@ -1,4 +1,4 @@
-import { describe, describeSrc, test, expect, collectAsync, expectCollected, isFatal } from "#test-runner";
+import { describe, describeSrc, test, expect, expectCollected, isFatal } from "#test-runner";
 import { signal, root, c, DISPOSED, STABLE } from "#anod";
 import { inspect } from "node:util";
 
@@ -41,7 +41,7 @@ describe("stack retention after disposal", () => {
 			return [s1, s2, s3, s4, s5, cx];
 		});
 
-		await collectAsync();
+		await expectCollected(refs);
 		// Everything disposed and unreferenced -- nothing should be retained.
 		for (const r of refs) {
 			expect(r.deref()).toBeUndefined();
@@ -90,7 +90,7 @@ describe("stack retention after disposal", () => {
 			return holders;
 		});
 
-		await collectAsync();
+		await expectCollected(refs);
 		for (const r of refs) {
 			expect(r.deref()).toBeUndefined();
 		}
@@ -130,7 +130,7 @@ describe("stack retention after disposal", () => {
 			return [s1, s2, c1, c2, c3, c4, r];
 		});
 
-		await collectAsync();
+		await expectCollected(holders);
 		for (const ref of holders) {
 			expect(ref.deref()).toBeUndefined();
 		}
@@ -167,7 +167,7 @@ describe("stack retention after disposal", () => {
 			r.dispose();
 			return [outer, sGate, sShared, sOther];
 		});
-		await collectAsync();
+		await expectCollected(refs);
 		for (const r of refs) {
 			expect(r.deref()).toBeUndefined();
 		}

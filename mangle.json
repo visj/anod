@@ -414,7 +414,8 @@
       "$runLater": "ff",
       "$commitTask": "Sr",
       "$STEPPING": "Or",
-      "$CHAIN": "gr"
+      "$CHAIN": "gr",
+      "$keepPrev": "qr"
     }
   },
   "props": {

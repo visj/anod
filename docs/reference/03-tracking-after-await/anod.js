@@ -1,4 +1,4 @@
-import { root, signal } from "anod";
+import { c, root, signal } from "anod";
 
 export function mount({ api, show }) {
 	const language = signal("en");
@@ -14,7 +14,7 @@ export function mount({ api, show }) {
 	});
 
 	return {
-		setLanguage: (lang) => language.set(lang),
+		setLanguage: (lang) => c.set(language, lang),
 		unmount: () => app.dispose()
 	};
 }

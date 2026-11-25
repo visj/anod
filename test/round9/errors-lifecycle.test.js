@@ -46,8 +46,8 @@ function runIsolated(body) {
 }
 
 describe("recover and finalize as catch and finally", () => {
-    /** DOC (verifier: confirmed; README §c.finalize() "behave just like a try/catch/finally clause" vs the finalizer-first order pinned in test/error-async.test.js:107). Hunter's note: README says recover + finalize "behave just like a try/catch/finally clause", but finalizers run before the handlers (pinned in test/error-async.test.js "a finalizer that writes: it runs before the handler"), the reverse of JS, where catch runs before finally. The README should name the order. */
-    test("a failed run calls its recover handler before its finalizer, as catch runs before finally", () => {
+    /** Was DOC: README §c.finalize() said recover and finalize "behave just like a try/catch/finally clause", but finalizers run first (pinned in test/error-async.test.js "a finalizer that writes: it runs before the handler"). The README now names the order. */
+    test("a failed run calls its finalizer before its recover handler", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
@@ -56,7 +56,7 @@ describe("recover and finalize as catch and finally", () => {
                 throw "boom";
             });
         });
-        expect(log).toEqual(["catch", "finally"]);
+        expect(log).toEqual(["finally", "catch"]);
     });
 });
 
@@ -108,8 +108,8 @@ describe("root() that throws leaves nothing behind", () => {
 });
 
 describe("unmounting in the guard's window", () => {
-    /** UNCLEAR (verifier): same root cause as the next test: a held child keeps _owner after its owner moved on (root disposed at once, per 9d0eebf "owners re-run and tear down at once"), and endRun bubbles through that owner, whose handlers are gone. With c.shield() the root waits and its handler is asked (pinned, test/lifecycle-shield.test.js:1182). Options: (a) keep it: own handlers, then unhandled, and the README's c.suspend() paragraph says an owner torn down in the window no longer handles the node's errors; (b) keep the dead root's handlers for its held children, a partial lock, which 9d0eebf removed on purpose. Recommend (a). Cold path (endRun). Hunter's note: a held child that throws after its root was unmounted in the window skips the root's c.recover(). Why: README §Recovery: "A root's recover() is the last line of defense", and "A step that ends the run, by returning or throwing, ends it first: ... its error reaches the run's handlers" (§c.suspend()); but owners "tear down at once", so the root's handlers are gone. Actual: the root's handler is not asked, and the PANIC is an unhandled rejection; with c.shield() instead, the root's handler gets it. */
-    test("a held child's error after an unmount in the window reaches the root's handler", () => {
+    /** DECIDED (2026-11-25, was U3): a continuation the guard let through after its owner moved on (here, the root was unmounted in the window) is a stale run, so its error is dropped, as its result would be: no handler is asked and nothing rejects unhandled. With c.shield() the root waits, and its handler is asked (pinned, test/lifecycle-shield.test.js). */
+    test("a held child's error after an unmount in the window is dropped", () => {
         const out = runIsolated(`
             const log = [];
             process.on("unhandledRejection", (e) => log.push("unhandled " + e.error));
@@ -126,10 +126,10 @@ describe("unmounting in the guard's window", () => {
             Promise.resolve().then(() => app.dispose());
             setTimeout(() => console.log(JSON.stringify(log)), 20);
         `);
-        expect(out).toEqual(["root late"]);
+        expect(out).toEqual([]);
     });
 
-    /** UNCLEAR (verifier), leaning bug: the held child of run 0 keeps _owner, the owner re-runs at once (decided, 9d0eebf), and endRun's bubble() asks the owner's handlers as they are now, run 1's. README §c.cleanup() routes a run's teardown errors to "the recover handlers of the run the cleanup belonged to", and §c.recover() handlers are per run, so run 1 catching run 0's error contradicts the spirit, though nothing names held children. Options: (a) an owner that re-ran or was disposed since the child's run began is skipped (the child counts as orphaned: own handlers, then unhandled, same as the test above); (b) keep and document that the owner's current handlers get it. Recommend (a), one rule for both tests. Cold path (endRun / the deferred disposal in deferDispose). Hunter's note: the error of a child from an owner's previous run lands in the handler of the owner's new run. Why: the intro says c.recover() works "like catch ... for a reactive run", and a re-run drops the old run ("its late response never lands"); but README §c.suspend() lets the continuation through ("runs as current") while "its owners re-run ... at once", and says nothing about where its error then goes. Actual: the owner's run-1 handler (closed over route 1) gets run 0's child error, and the owner's run-0 cleanup runs before that child's. */
+    /** DECIDED (2026-11-25, was U3): as above. The owner re-ran at once, so the old run's child is stale, and its error is dropped instead of landing in the handler the owner's new run registered. */
     test("a held child of an owner's old run does not fail into the owner's new run's handler", async () => {
         const log = [];
         const route = signal(0);
@@ -150,7 +150,7 @@ describe("unmounting in the guard's window", () => {
         /** Queued after the guard's check, before the continuation. */
         Promise.resolve().then(() => c.set(route, 1));
         await settle();
-        expect(log).not.toContain("owner1 caught old request failed");
+        expect(log).toEqual([]);
         app.dispose();
     });
 });

@@ -2,12 +2,13 @@
  * Type tests, checked by `tsc -p .`: each line fails to compile if a
  * type is wrong. Nothing here runs.
  */
-import { c, root, DEFER, STABLE } from "../types/index.js";
+import { c, root, optimistic, DEFER, STABLE } from "../types/index.js";
 import type {
 	Defect,
 	Signal,
 	MutableSignal,
 	Task,
+	Optimistic,
 	Post,
 	Spawn,
 	Compute,
@@ -119,6 +120,18 @@ root((r) => {
 	// A wrong value is caught
 	// @ts-expect-error
 	expectType<Task<string>>()(r.task((c) => c.suspend(userId, (id) => id)));
+
+	// A fn that returns its value at once
+	expectType<Task<number>>()(r.task(() => 1));
+	expectType<Task<User[]>>()(r.task((c, prev) => prev, [] as User[]));
+	expectType<Task<string>>()(r.task(userId, (id) => String(id)));
+	expectType<Task<number>>()(r.task(userId, (id, c, prev) => id + prev, 0));
+	// A callback-form fn that names U still types
+	expectType<Task<number>>()(
+		r.task<number>((c) => {
+			c.suspend(userId, (id) => id);
+		})
+	);
 });
 
 // A ReadonlySignal is read wherever a node is read (bug 42)
@@ -281,3 +294,33 @@ c.set(c.compute(() => 1), "two");
 // A compute's fn gets no args
 // @ts-expect-error
 c.compute((c, prev, args) => 1, 0, void 0, {});
+
+// An optimistic value: written like a signal, waited on like a task
+const cart = optimistic([] as User[]);
+expectType<Optimistic<User[]>>()(cart);
+expectType<Optimistic<number>>()(optimistic(1));
+c.set(cart, (list) => [...list, { name: "Ada", orgId: 1 }]);
+// @ts-expect-error
+c.set(cart, 1);
+c.post(async (c) => {
+	c.set(cart, []);
+	await c.suspend(Promise.resolve());
+});
+root((r) => {
+	expectType<Compute<number>>()(r.compute(cart, (list) => list.length));
+	expectType<Task<number>>()(r.task(async (c) => (await c.suspend(cart)).length));
+	r.effect((c) => {
+		expectType<User[]>()(c.val(cart));
+		expectType<boolean>()(c.pending(cart));
+	});
+});
+// It never runs, so it has nothing to refresh, clean up or dispose
+// @ts-expect-error
+cart.refresh();
+// @ts-expect-error
+cart.cleanup(() => {});
+// @ts-expect-error
+cart.dispose();
+// A signal is not waited on
+// @ts-expect-error
+c.task(async (c) => await c.suspend(plain));

@@ -47,8 +47,8 @@ function runIsolated(body) {
 }
 
 describe("c.set(): the same verb on a signal and on a task", () => {
-	/** DECIDED DIFFERENCE (2026-11-25, docs/1.0-api.md §10): each write to a task is a step that lands once the tick's other writes have, and its updater runs then, so that it can be replayed while posts hold writes. One that throws is thrown by the flush, as a PANIC. Was B2, on a resource. Kept failing until the README's symmetry promise is reworded, or you decide otherwise. */
-	test("c.set(task, updater) at idle whose updater throws throws its own value, as for a signal", () => {
+	/** DECIDED DIFFERENCE (2026-11-25, docs/1.0-api.md §10; README §What the caller gets): each write to a task is a step that lands once the tick's other writes have, and its updater runs then, so that it can be replayed while posts hold writes. One that throws is thrown by the flush, as a PANIC. Was B2, on a resource. */
+	test("c.set(task, updater) at idle whose updater throws throws a PANIC, and the task keeps its value", () => {
 		const r = c.task(() => 0);
 		let err;
 		try {
@@ -58,12 +58,13 @@ describe("c.set(): the same verb on a signal and on a task", () => {
 		} catch (e) {
 			err = e;
 		}
-		expect(err).toBe("upd");
+		expect(err.type).toBe(PANIC);
+		expect(err.error).toBe("upd");
 		expect(r.get()).toBe(0);
 	});
 
-	/** DECIDED DIFFERENCE (2026-11-25): as above. In a step the write lands when the step ends, so the updater's throw is not the step's to catch. Was U4, on a resource. */
-	test("in a continuation, c.set(task, updater) whose updater throws throws to the caller, as for a signal", () => {
+	/** DECIDED DIFFERENCE (2026-11-25): as above. In a step the write lands when the step ends, so the updater's throw is not the step's to catch. Was U4, on a resource. Where it goes is not decided: it is unhandled today, though the spawn's root has a handler (see the round 9 summary). */
+	test("in a continuation, c.set(task, updater) whose updater throws is not the step's to catch", () => {
 		const out = runIsolated(`
 			const r = c.task(() => 0);
 			const log = [];
@@ -78,13 +79,13 @@ describe("c.set(): the same verb on a signal and on a task", () => {
 					}
 				});
 			});
-			setTimeout(() => console.log(JSON.stringify({ log, rejected })), 30);
+			setTimeout(() => console.log(JSON.stringify({ log, rejected, value: r.get() })), 30);
 		`);
-		expect(out).toEqual({ log: ["caught upd"], rejected: [] });
+		expect(out).toEqual({ log: [], rejected: ["Defect:upd"], value: 0 });
 	});
 
 	/** DECIDED DIFFERENCE (2026-11-25): as above: a task's updater runs when its write lands, a signal's and a compute's at the call. */
-	test("c.set(task, updater) in a batch runs the updater at the call, as a signal's does", () => {
+	test("c.set(task, updater) in a batch runs the updater when the write lands, after the batch fn", () => {
 		const r = c.task(() => 0);
 		const log = [];
 		batch(() => {
@@ -94,26 +95,7 @@ describe("c.set(): the same verb on a signal and on a task", () => {
 			});
 			log.push("after");
 		});
-		expect(log).toEqual(["updater", "after"]);
+		expect(log).toEqual(["after", "updater"]);
 		expect(r.get()).toBe(1);
-	});
-
-	/** DOC (verifier: confirmed, README line ~762 vs snapshot-plan rule 3 "The contextual-write guard is dropped for now"; duplicates round9/sync.test.js "a correction written back with c.set()…" and round9/scenarios.test.js's interceptor and autosave tests). README §Contextual writes still promises "c.set(signal, value) writes to a signal while preventing the current node from re-triggering itself" (and the same for c.set(resource, value, asyncFn)). Commit 7b7970e dropped the guard on purpose ("Contextual writes are dropped"); the README's interceptor example now re-runs its spawn on its own rollback. Actual: the effect runs twice. */
-	test("a node is not run again by its own c.set()", () => {
-		const s = signal(0);
-		let runs = 0;
-		c.effect((c) => {
-			runs++;
-			if (c.val(s) === 0) {
-				c.set(s, 1);
-			}
-		});
-		expect(runs).toBe(1);
-	});
-
-	/** DOC (verifier: confirmed, no SignalProto.set in src/internal.js; duplicates round9/sync.test.js "a signal can be written with signal.set()…" and round9/async.test.js "the quick example's query.set()…"). README §Signal, §Effect, §Batching and the quick example write `name.set("Leif")`, `counter.set(counter.get() + 1)`, `shape.set(fn)`. A signal has no set() since the snapshot change (test/types.ts: "A signal has no set() of its own"); every write goes through c.set(). Actual: undefined, so each README example throws a TypeError. */
-	test("the README's signal.set() exists", () => {
-		const name = signal("Vilhelm");
-		expect(typeof name.set).toBe("function");
 	});
 });

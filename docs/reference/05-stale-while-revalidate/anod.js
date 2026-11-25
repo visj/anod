@@ -1,4 +1,4 @@
-import { root, signal } from "anod";
+import { c, root, signal } from "anod";
 
 export function mount({ api, show }) {
 	const page = signal(1);
@@ -21,7 +21,7 @@ export function mount({ api, show }) {
 	});
 
 	return {
-		setPage: (n) => page.set(n),
+		setPage: (n) => c.set(page, n),
 		unmount: () => app.dispose()
 	};
 }

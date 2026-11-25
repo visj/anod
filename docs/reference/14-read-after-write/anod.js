@@ -1,4 +1,4 @@
-import { root, signal } from "anod";
+import { c, root, signal } from "anod";
 
 export function mount({ api, show }) {
 	const price = signal(10);
@@ -12,7 +12,7 @@ export function mount({ api, show }) {
 
 	return {
 		setQuantity(n) {
-			quantity.set(n);
+			c.set(quantity, n);
 			/** The graph is up to date when set() returns. */
 			api.track(total.get());
 		},

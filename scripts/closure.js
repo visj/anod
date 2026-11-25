@@ -13,6 +13,7 @@ const args = [
   '--assume_function_wrapper', 'true',
   '--language_in', 'ECMASCRIPT_NEXT',
   '--language_out', 'ECMASCRIPT_2015',
+  '--checks_only',
   '--rewrite_polyfills', 'false',
   '--js_output_file', 'dist/closure.js',
   '--externs' ,'externs/externs.js',

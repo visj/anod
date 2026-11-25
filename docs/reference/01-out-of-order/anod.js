@@ -1,4 +1,4 @@
-import { root, signal } from "anod";
+import { c, root, signal } from "anod";
 
 export function mount({ api, show }) {
 	const query = signal("a");
@@ -20,7 +20,7 @@ export function mount({ api, show }) {
 	});
 
 	return {
-		type: (q) => query.set(q),
+		type: (q) => c.set(query, q),
 		unmount: () => app.dispose()
 	};
 }

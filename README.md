@@ -1,105 +1,255 @@
 <!-- omit in toc -->
 # anod
 
-anod is a fast signal library where async is part of the reactive graph, not bolted onto it.
+anod is a fast signal library where async work is part of the reactive graph. A value that loads is a node, a side effect that awaits is a node, and a write to a server is a write.
 
 ```sh
 npm install anod
 ```
 
-* **Async without races.** Tasks and spawns are the async versions of computes and effects, and a post is a write that takes time. When a dependency changes while a task or spawn is in flight, the old run is dropped: its late response never lands, and its `AbortController` is aborted.
-* **Tracking that survives `await`.** Every callback gets a context `c`, and `c.val()` reads and subscribes. Since tracking goes through `c` rather than a global listener, a read after an `await` is tracked like any other.
-* **Fast and lean.** A hybrid push/pull graph that reconciles dependencies without allocating. In a benchmark shaped like a real list view, anod is 12–65% faster than alien-signals and 69–93% faster than Solid 2.0's signals (see [Benchmarks](#benchmarks)).
-* **Errors and lifecycles you can reason about.** Every error is a typed `Defect`. `c.recover()` and `c.finalize()` work like `catch` and `finally` for a reactive run, `c.cleanup()` runs before the next one, and `c.shield()` lets an async side effect run to completion.
+```ts
+import { c, signal } from "anod";
+
+const price = signal(10);
+const quantity = signal(2);
+const total = c.compute((c) => c.val(price) * c.val(quantity));
+
+c.effect((c) => console.log("Total:", c.val(total)));
+// Total: 20
+c.set(quantity, 3);
+// Total: 30
+```
+
+Every callback gets a context, `c`, and does its reading, writing and creating through it: `c.val()`, `c.set()`, `c.effect()`. The `c` you import is the global one, for code outside any callback. Reads are tracked through `c` instead of a global listener, which is what lets the graph follow a run across an `await`.
 
 <!-- omit in toc -->
-## Quick example
+## What sets anod apart
 
-A search box. Each keystroke starts a request, and only the latest one is ever shown:
+<!-- omit in toc -->
+### Async reads without races
+
+A task is an async compute. When something it reads changes, it runs again, and the run it replaces is dropped: its `AbortController` is aborted, and a response that arrives anyway never lands.
+
+A profile panel, where each click on a list loads that user:
 
 ```ts
-import { root, signal } from "anod";
+import { c, root, signal } from "anod";
 
-const query = signal("an");
+const userId = signal(1);
 
 root((c) => {
-	/**
-	 * A task is an async compute. When query changes, it runs again:
-	 * anod aborts the previous request through c.controller(), and
-	 * c.suspend() drops its response if it arrives anyway.
-	 */
-	const results = c.task(query, async (q, c) => {
+	const user = c.task(userId, async (id, c) => {
 		const res = await c.suspend(
-			fetch(`/api/search?q=${q}`, { signal: c.controller().signal })
+			fetch(`/api/users/${id}`, { signal: c.controller().signal })
 		);
 		return await c.suspend(res.json());
 	});
 
-	const count = c.compute(results, (list) => list.length);
-
 	c.effect((c) => {
-		if (c.pending(results)) {
-			console.log("Searching...");
+		if (c.pending(user)) {
+			console.log("Loading...");
 		} else {
-			console.log(`${c.val(count)} results:`, c.val(results));
+			console.log("Showing user", c.val(user).id);
 		}
 	});
 });
 
-query.set("ant");
-query.set("anod");
-// Searching...
-// 1 results: ["anod"]
+c.set(userId, 2);
+c.set(userId, 3);
+// Loading...
+// Showing user 3
 ```
 
-There is no request id to compare and no `isMounted` flag to check. The requests for `"an"` and `"ant"` are aborted, and even a response that arrived after the abort would be dropped.
+There is no request id to compare and no `isMounted` flag to check. The requests for users 1 and 2 are aborted, and a response that arrived after the abort would be dropped too: user 1 can never show up in user 3's panel.
 
-Writes to a server get the same care. A post is a write that takes time: what it writes is shown at once, and is kept when the server answers, or dropped if it fails:
+Dropping the old run is the default, not the only policy. A search box on a slow connection wants the request in flight to finish and show, and then one more search for what was typed meanwhile. That is a spawn with [`c.shield()`](#running-to-completion-with-cshield).
+
+<!-- omit in toc -->
+### Async writes that stay in order
+
+A post is a write that takes time. What it writes to a task is shown at once. When the server answers, the write is kept, and if the request fails, it is dropped. Posts that write the same task send their requests one at a time, in the order they started.
+
+Three fast clicks on a plus button, against a server that has 3 in stock:
 
 ```ts
-import { root, LOADING } from "anod";
+import { root } from "anod";
 
-const save = (todo) => new Promise((r) => setTimeout(() => r({ ...todo, saved: true }), 100));
+/** A server that takes 100 ms to answer, and has 3 in stock. */
+let stock = 3, stored = 1, sent = 0;
+const api = {
+	add: (n) => new Promise((resolve, reject) => {
+		const id = ++sent;
+		console.log(`  request ${id} sent`);
+		setTimeout(() => {
+			if (stored + n > stock) {
+				console.log(`  request ${id} failed`);
+				reject(new Error("Out of stock"));
+			} else {
+				console.log(`  request ${id} answered: ${stored + n}`);
+				resolve({ quantity: (stored += n) });
+			}
+		}, 100);
+	})
+};
+
+let plus;
 
 root((c) => {
-	const todos = c.task(() => []);
+	c.recover((err) => console.log("Failed:", err.error.message));
 
-	/**
-	 * Shows the todo at once, on top of the list, and replaces it with
-	 * what the server confirms. Posts that write the same task send one
-	 * at a time, in order. If a post fails, its own writes are dropped,
-	 * and nothing else.
-	 */
-	function add(c, todo) {
-		c.set(todos, (list) => [...list, todo]);
-		c.suspend(() => save(todo).then((saved) => {
-			c.set(todos, (list) => list.map((t) => (t === todo ? saved : t)));
+	/** A task holds a value that lives on the server: here, the 1 the page was rendered with. */
+	const quantity = c.task(() => 1);
+
+	function add(c, n) {
+		/** The guess: shown at once. */
+		c.set(quantity, (q) => q + n);
+		/** The request: sent once the clicks before it are answered. */
+		c.suspend(() => api.add(n).then((cart) => {
+			/** The answer: it takes the place of this click's guess. */
+			c.set(quantity, cart.quantity);
 		}));
 	}
 
-	c.effect(todos, (list) => {
-		const items = list.map((t) => (t.saved ? "✓ " : "… ") + t.text);
-		console.log(items.join(", ") || "(empty)", todos.is(LOADING) ? "(saving)" : "");
+	c.effect((c) => {
+		console.log(`Quantity: ${c.val(quantity)}${c.pending(quantity) ? " (saving)" : ""}`);
 	});
 
-	c.post(add, { text: "Write docs", saved: false });
-	setTimeout(() => c.post(add, { text: "Ship it", saved: false }), 50);
+	plus = () => c.post(add, 1);
 });
-// (empty)
-// … Write docs (saving)
-// … Write docs, … Ship it (saving)
-// ✓ Write docs, … Ship it (saving)
-// ✓ Write docs, ✓ Ship it
+
+plus();
+plus();
+plus();
+// Quantity: 1
+//   request 1 sent
+// Quantity: 2 (saving)
+// Quantity: 3 (saving)
+// Quantity: 4 (saving)
+//   request 1 answered: 2
+//   request 2 sent
+//   request 2 answered: 3
+//   request 3 sent
+//   request 3 failed
+// Failed: Out of stock
+// Quantity: 3
 ```
+
+The first answer says 2 while the page shows 4, and the page keeps showing 4: an answer lands in its own post's place, under the clicks made since. The third request fails, and only the third click is taken back. There is no rollback code, no request queue and no version counter.
+
+<!-- omit in toc -->
+### Tracking that survives `await`
+
+Most signal libraries track reads through a global "current listener", which is gone after the first `await`. anod tracks through `c`, so a read after an `await` subscribes like one before it, and a node created there is owned like any other.
+
+```ts
+c.spawn(async (c) => {
+	const user = await c.suspend(fetchUser(c.val(userId)));
+	/** Read after the await, and tracked: a change of theme runs the spawn again. */
+	document.title = `${user.name} (${c.val(theme)})`;
+	/** Created after the await, and owned: disposed when the spawn runs again. */
+	c.effect(unread, (n) => setBadge(n));
+});
+```
+
+<!-- omit in toc -->
+### One snapshot per run
+
+While code runs, the graph holds still. A write made by a run lands when the run ends, in one tick with every other write the run made, so nothing ever reads half of a change. That holds after an `await` too: what a continuation writes before its next suspend lands together.
+
+```ts
+import { c, signal } from "anod";
+
+const fetchUser = (id) => Promise.resolve({ name: "Ada", email: "ada@example.com" });
+
+const userId = signal(1);
+const name = signal("?");
+const email = signal("?");
+
+c.effect((c) => console.log(`${c.val(name)} <${c.val(email)}>`));
+
+c.spawn(async (c) => {
+	const user = await c.suspend(fetchUser(c.val(userId)));
+	c.set(name, user.name);
+	c.set(email, user.email);
+});
+// ? <?>
+// Ada <ada@example.com>
+```
+
+The effect never prints `Ada <?>`, and the spawn needed no `batch()`.
+
+A write from outside any run, such as an event handler's, goes the other way: it has landed, with every effect run, when `c.set()` returns. The handler can read the result on its next line.
+
+<!-- omit in toc -->
+### Derived state you can write
+
+A compute can be written, as a signal can. The write overrides what the compute derived until a dependency changes, and the fn then gets the written value as `prev`, so it decides whether to keep it. That covers state that is derived but that the user can also edit: a selection, a form field that starts from a server value.
+
+```ts
+import { c, signal } from "anod";
+
+const items = signal(["a", "b", "c"]);
+const selected = c.compute((c, prev) => {
+	const list = c.val(items);
+	return list.includes(prev) ? prev : list[0];
+});
+
+c.set(selected, "c"); // the user picks "c"
+c.set(items, ["b", "c", "d"]); // still "c"
+c.set(items, ["x", "y"]); // "c" is gone: "x"
+```
+
+<!-- omit in toc -->
+### Failure and teardown are part of the model
+
+* **One error shape.** Every failure is a `Defect` with an `error` and a `type`: `REFUSE` when a compute can't produce a value, `PANIC` when a run fails, `FATAL` when a whole tree ends. A compute refuses with `return c.refuse(x)`, which costs no `try`/`catch`.
+* **`catch` and `finally` for a run.** `c.recover()` and `c.finalize()` work on async runs as on sync ones. An error that nothing handles walks up the owners, and none is dropped: when one flush has several, the caller gets all of them.
+* **Teardown in a fixed order.** When a node runs again or is disposed, its controller is aborted, its children are disposed, and its `c.cleanup()` functions run, in that order every time.
+* **Run to completion.** `c.shield()` lets an async side effect finish: a re-run, and the disposal of every owner above it, wait until it's done. A run that inserts a parent row and then its children is never cut off between the two.
+* **Read without cancelling.** `c.defer()` reads a value for async work without letting a change to it restart the work in flight.
+
+<!-- omit in toc -->
+### Fast
+
+In a benchmark shaped like a real list view (1,000 rows, each with its own signals, computes and DOM writes), anod takes 9–69% less time than [alien-signals](https://github.com/stackblitz/alien-signals) and 68–92% less than Solid 2.0's signals, and never allocates more than either. The full tables are under [Benchmarks](#benchmarks).
+
+| Scenario | alien-signals | Solid 2.0 | anod |
+| :-- | --: | --: | --: |
+| Mount and unmount 1,000 rows | 1.16 ms | 7.19 ms | 1.06 ms |
+| Edit one row | 239 ns | 1,889 ns | 191 ns |
+| Toggle one row | 23.2 µs | 61.9 µs | 7.2 µs |
+| Change theme | 139 µs | 1.03 ms | 90.9 µs |
+
+* A write only marks what depends on it, and a compute runs when something reads it. A node that reads the same dependencies on every run allocates nothing to track them.
+* A node with one dependency has a bound form, `c.compute(dep, fn)`, that skips tracking altogether, and `c.on(dep, fn)` is a 7-field node for the commonest job in a UI: writing one value to the DOM. The numbers above use neither.
+* The async forms have callback variants that settle in the same tick, with no promise and no microtask.
+
+<!-- omit in toc -->
+### How it compares
+
+[docs/reference](docs/reference/README.md) solves fourteen async problems in five ways: anod, React with TanStack Query, Solid 2.0, React with Jotai, and Svelte 5. Every version runs, and a harness checks that all five show the same thing. It is written to be fair, so it also says where anod is behind.
+
+The short version: the others are strongest where async produces a value to display, in queries, reloads, transitions and boundaries. anod is strongest where async *does* something: side effects, writes, transactions and shutdown.
+
+| Problem | anod | Elsewhere |
+| :-- | :-- | :-- |
+| An async side effect whose stale run must stop | `c.spawn()`, guarded like a task | Solid by splitting it into memos, the rest by hand |
+| A read after an `await` that must be tracked | any `c.val()` | Jotai's `get` also does it; Svelte in the expression only; Solid doesn't |
+| Overlapping optimistic writes | `c.post()`, no rollback code | Solid's `createOptimistic` is as good; TanStack's official recipe is wrong under overlap |
+| A save that must finish before the next starts, or before teardown | `c.shield()` | a hand-written queue |
+| A value read for a request, without restarting on its change | `c.defer()` | shadow the value by hand |
+| Two async values shown from the same moment | an explicit join, `c.suspend([a, b])` | Solid and Svelte do it by default |
+| Loading and error boundaries | none: check `c.pending()` and `c.rejected()` | Solid and Svelte have them |
 
 <!-- omit in toc -->
 ## Table of contents
 
 - [Basic usage](#basic-usage)
+	- [The context `c`](#the-context-c)
 	- [Sync reactivity](#sync-reactivity)
 		- [Root](#root)
-		- [Global `c` context](#global-c-context)
 		- [Signal](#signal)
+		- [Writing: `c.set()` and ticks](#writing-cset-and-ticks)
 		- [Compute](#compute)
 		- [Effect](#effect)
 		- [Action](#action)
@@ -120,7 +270,6 @@ root((c) => {
 		- [`c.equal()`](#cequal)
 		- [`c.cleanup()`](#ccleanup)
 		- [`c.refresh()`](#crefresh)
-	- [Contextual writes: `c.set()`](#contextual-writes-cset)
 	- [Async state checks: `c.pending()` / `c.rejected()`](#async-state-checks-cpending--crejected)
 	- [Evaluation helpers](#evaluation-helpers)
 		- [`STABLE`](#stable)
@@ -145,6 +294,7 @@ root((c) => {
 - [Benchmarks](#benchmarks)
 	- [anod vs alien-signals by Stackblitz (Vue-js internal engine)](#anod-vs-alien-signals-by-stackblitz-vue-js-internal-engine)
 	- [anod vs @solidjs/signals (Solid 2.0 beta)](#anod-vs-solidjssignals-solid-20-beta)
+- [Status](#status)
 - [Acknowledgements](#acknowledgements)
 - [Contributing](#contributing)
 - [License](#license)
@@ -155,183 +305,222 @@ anod has these primitives:
 
 | Sync | Async | Role |
 | --- | --- | --- |
-| Signal | | A writable value. |
+| Signal | | A value you write. |
 | Compute | Task | A derived value. It runs when created, then only when read after a dependency changed. Both can be written too. |
 | Effect | Spawn | A side effect. It runs again whenever what it reads changes, and owns the nodes it creates. |
 | Action | | The slimmest node: it passes one dependency's value to a function, for small writes like setting a DOM property. |
 | `c.set()` | `c.post()` | A write. A post is a write that takes time: what it writes to a task is shown at once, and confirmed or dropped later. |
 
-A **root** owns the nodes created inside it and disposes them together. Every callback gets a **context** `c`, through which it reads (`c.val()`), writes (`c.set()`) and creates owned nodes (`c.compute()`, `c.effect()`, ...).
+A **root** owns the nodes created inside it and disposes them together.
+
+### The context `c`
+
+Every callback that anod calls gets a context as `c`. Whatever depends on who is asking goes through it:
+
+| | |
+| --- | --- |
+| `c.val(x)` | Reads `x`, and subscribes this node to it. |
+| `c.set(x, value)` | Writes `x`. |
+| `c.compute()`, `c.task()`, `c.effect()`, `c.spawn()`, `c.on()` | Create a node. A root, effect or spawn owns the nodes it creates, and disposes them when it runs again or is disposed. |
+| `c.cleanup()`, `c.recover()`, `c.finalize()`, ... | Register what this run needs done later. |
+
+Reading without subscribing needs no context: `x.get()` returns the current value from anywhere.
+
+anod also exports a global `c`, for code that runs outside any callback: top-level code, event handlers, timers. It writes with `c.set()` and posts with `c.post()`. It can create nodes too, but nothing owns them: they live until they are garbage collected, or until you dispose them.
+
+Inside a callback, use the callback's own `c`. Naming the parameter `c` in every callback, as the examples here do, shadows the outer one, so the nearest context is always the one in reach.
+
+The examples below use the global `c` where they can, to stay short. An app creates its nodes inside a `root()`.
 
 ### Sync reactivity
 
 #### Root
 
-The foundation is the root. It creates a top level reactive ownership space.
+A root owns everything created through its `c`, and handles the errors that nothing below it handled.
 
 ```ts
 import { root, type RootContext } from "anod";
 
 const app = root((c: RootContext) => {
-	// Add other reactive primitives here
+	// Create signals, computes and effects here
 });
-// Later when you're done with the root
+// Later, when you're done with it
 app.dispose();
 ```
 
-#### Global `c` context
-
-For simple use cases where you don't need ownership or disposal, anod exports a global `c` that creates unowned nodes: `import { c } from "anod"` . Nodes created through `c` live until GC collects them.
-
 #### Signal
 
-A signal stores a value and notifies subscribers when changed. You can read it to get its current value, and write to it to update anyone who depends on it.
+A signal holds a value. `signal.get()` returns it, `c.val(signal)` returns it and subscribes, and `c.set(signal, value)` writes it.
 
-A write notifies subscribers when the new value is not `===` the current one. Pass `false`, `signal(value, false)`, for objects that you want to change in place and notify about changes. Such a signal notifies on every write, without comparing.
+A write notifies subscribers when the new value is not `===` the current one. Pass `false`, `signal(value, false)`, for an object that you change in place. Such a signal notifies on every write, without comparing, and its updater may return nothing to keep the same object.
 
 There is no custom equality function. To react only when part of an object changes, read that part through a compute: `c.compute(user, (u) => u.name)` re-runs its readers only when the name changes. Different readers can care about different parts, and `c.equal()` covers anything more custom.
 
 ```ts
-import { root, signal } from "anod";
+import { c, signal } from "anod";
 
-root((c) => {
-	const name = signal("Vilhelm");
-	const shape = signal({ job: "dev", hobby: "fidology" }, false);
-	/**
-	 * The .get() method only returns the current value.
-	 * Unlike other libraries, this method by itself does
-	 * not have any reactive capabilities. Instead, reactivity
-	 * is controlled through the context
-	 */
-	console.log(name.get());
-	c.effect((c) => {
-		/**
-		 * To read and subscribe to a signal,
-		 * we use the `c.val()` function provided
-		 * by the current reactive context.
-		 */
-		console.log(c.val(name), c.val(shape));
-	});
-	/**
-	 * Prints 'Leif' to console.
-	 * The .set() method is immediate, it
-	 * flushes the internal queue synchronously.
-	 */
-	name.set("Leif");
+const name = signal("Vilhelm");
+const shape = signal({ job: "dev", hobby: "fidology" }, false);
 
-	/**
-	 * A mutable signal is convenient when you work with mutable
-	 * data structures. It takes a callback where you can mutate
-	 * the value in place. Returning void keeps the current value
-	 * and still notifies all subscribers.
-	 */
-	shape.set((s) => {
-		s.job = "self-employed";
-	});
+/** get() returns the current value, and subscribes to nothing. */
+console.log(name.get());
+
+c.effect((c) => {
+	/** c.val() reads and subscribes: the effect runs again when either changes. */
+	console.log(c.val(name), c.val(shape));
+});
+
+/** Written from outside any run: the effect has run again when c.set() returns. */
+c.set(name, "Leif");
+
+/** An updater gets the current value. */
+c.set(name, (prev) => prev + " Eriksson");
+
+/**
+ * A mutable signal is convenient for a structure you change in place.
+ * Returning nothing keeps the same object, and still tells every subscriber.
+ */
+c.set(shape, (s) => {
+	s.job = "self-employed";
 });
 ```
+
+`signal.notify()` tells a signal's subscribers that it changed, without writing it.
+
+#### Writing: `c.set()` and ticks
+
+`c.set(x, value)` is the only way to write, and it writes a signal, a compute or a task. `value` can be an updater, `(prev) => next`.
+
+When the write lands depends on where it is made:
+
+* **From outside any run**, such as an event handler, a timer or top-level code, the write is a tick of its own. Everything that depends on it is up to date when `c.set()` returns, effects included.
+* **From a run**, the write is queued. It lands when the run ends, in one tick with every other write queued by then. A run is any code that anod calls: the fn of a compute, an effect, a root or a `batch()`, a cleanup, a handler. Until the run ends the graph holds still, so a read after your own write still gives the old value.
+
+```ts
+import { c, signal } from "anod";
+
+const celsius = signal(20);
+const fahrenheit = signal(68);
+
+c.effect(fahrenheit, (f) => console.log("fahrenheit:", f));
+c.effect((c) => {
+	c.set(fahrenheit, c.val(celsius) * 1.8 + 32);
+	/** Not landed yet: this run still sees the graph it started with. */
+	console.log("during the run:", fahrenheit.get());
+});
+
+c.set(celsius, 30);
+console.log("after the write:", fahrenheit.get());
+// fahrenheit: 68
+// during the run: 68
+// during the run: 68
+// fahrenheit: 86
+// after the write: 86
+```
+
+A few rules follow from this:
+
+* **Nothing reads half of a change.** Computes and effects run only once a tick's writes have all landed.
+* **An updater runs at the call**, on the value that the writes queued before it will leave. Two updaters in one tick both count. A task's updater is the exception: it runs when its write lands (see [Writing to a task](#writing-to-a-task-cpost)).
+* **A node that writes what it reads runs again** in the next tick. One that never stops is stopped with a `"Cycle detected"` error.
+* **After an `await`, the code up to the next `c.suspend()` is one run.** Its writes land together when it ends. Write through the node's own `c` there: the global `c` can't know that it is inside a run after an `await`, so each of its writes would be a tick of its own.
+* **`dispose()` and `refresh()` follow the same rule**: called from a run, they take effect when the run ends.
 
 #### Compute
 
-A compute is a derived signal. It can subscribe to signals or other computes, and updates whenever any of them change.
+A compute is a derived value. It subscribes to the signals and computes it reads, and is out of date when any of them changes.
 
 ```ts
-import { root, signal, DEFER } from "anod";
-root((c) => {
-	const temp = signal(10);
+import { c, signal, DEFER } from "anod";
+
+const temp = signal(10);
+
+/**
+ * A compute runs when it is created: this prints at once. After
+ * that, it runs only when it is read after a dependency changed.
+ */
+const feelsCold = c.compute((c) => {
+	console.log("Evaluating weather");
+	return c.val(temp) < 0;
+});
+
+/** DEFER skips the first run too: this one runs when it is first read. */
+const shiver = c.compute((c) => (c.val(feelsCold) ? "Brr" : ""), "", DEFER);
+
+c.set(temp, 15); // nothing reads feelsCold, so nothing prints
+
+c.effect((c) => {
 	/**
-	 * Computes are eager when created and run immediately.
-	 * After they have produced an initial value, they update only if they are read.
-	 * Below, it immediately prints to console.
+	 * feelsCold is out of date here, so reading it runs it first:
+	 * the console prints 'Evaluating weather', then 'Not too bad'.
 	 */
-	const feelsCold = c.compute((c) => {
-		console.log("Evaluating weather");
-		return c.val(temp) < 0;
-	});
-
-	// Create a compute node, but defer its initial run with DEFER.
-	const shiver = c.compute(
-		(c) => (c.val(feelsCold) ? "Brr" : ""),
-		"",
-		DEFER
-	);
-
-	temp.set(15); // feelsCold has no subscribers, nothing prints to the console
-
-	c.effect((c) => {
-		/**
-		 * Here, feelsCold is out of date. When we try to get its value,
-		 * it re-runs to get the latest value.
-		 * The console prints 'Evaluating weather' before
-		 * assessing whether it's cold today.
-		 */
-		console.log(c.val(feelsCold) ? "Feels cold" : "Not too bad", c.val(shiver));
-	});
-	temp.set(5); // Evaluating, but it's still warm, effect is not notified
-	temp.set(-10); // Now we went from warm to cold, effect prints 'Feels cold'
+	console.log(c.val(feelsCold) ? "Feels cold" : "Not too bad", c.val(shiver));
 });
+
+c.set(temp, 5); // evaluates, but it is still not cold: the effect doesn't run
+c.set(temp, -10); // from warm to cold: the effect prints 'Feels cold Brr'
 ```
 
-All reactive receivers also accept a single dependency signature, `compute(dep: ReadonlySignal<T>, (val: T, c: Context) => T)` . For single dependency, this is the preferred way of creating receivers, as it both greatly improves performance and simplifies callback logic.
+Every node also has a single-dependency form: `c.compute(dep, (value, c) => ...)`. It is bound to that one dependency for good and tracks nothing else, which makes it both faster and simpler. Prefer it whenever a node reads one thing.
 
 ```ts
-import { root, signal } from "anod";
-root((c) => {
-	const name = signal("Vilhelm");
-	const isSelf = c.compute(name, (val) => val === "Vilhelm");
-	c.effect(isSelf, (self) => console.log(`Is it me? ${self}`));
-});
+import { c, signal } from "anod";
+
+const name = signal("Vilhelm");
+const isSelf = c.compute(name, (val) => val === "Vilhelm");
+c.effect(isSelf, (self) => console.log(`Is it me? ${self}`));
 ```
 
-A compute can be written, with `c.set()`, as a signal is. The write overrides what the fn derived, until a dependency changes: the fn then runs again, and gets the written value as `prev`, so it can keep it. This is derived state that the user can also edit, such as an input that starts from a server value, or a selection that survives while its item is still in the list:
+A compute can be written with `c.set()`, as a signal can. The write overrides what the fn derived, until a dependency changes: the fn then runs again, and gets the written value as `prev`, so it can keep it. This is derived state that the user can also edit, such as an input that starts from a server value, or a selection that survives while its item is still in the list:
 
 ```ts
-import { root, signal, c } from "anod";
-root((r) => {
-	const items = signal(["a", "b", "c"]);
-	const selected = r.compute((c, prev) => {
-		const list = c.val(items);
-		return list.includes(prev) ? prev : list[0];
-	});
-	c.set(selected, "c"); // the user picks "c"
-	c.set(items, ["b", "c", "d"]); // still "c"
-	c.set(items, ["x", "y"]); // "c" is gone: "x"
+import { c, signal } from "anod";
+
+const items = signal(["a", "b", "c"]);
+const selected = c.compute((c, prev) => {
+	const list = c.val(items);
+	return list.includes(prev) ? prev : list[0];
 });
+
+c.set(selected, "c"); // the user picks "c"
+c.set(items, ["b", "c", "d"]); // still "c"
+c.set(items, ["x", "y"]); // "c" is gone: "x"
 ```
 
 * A compute is brought up to date before it is written, as for a read: one that is out of date runs once, and the write then overrides it. A compute with a reader is always up to date, so nothing runs.
-* A dependency that changes after the write runs the fn again. So does one that changes in the same batch, whichever came first.
-* The write replaces an error. An updater, `c.set(node, (value) => next)`, runs at once, as a signal's does.
+* A dependency that changes after the write runs the fn again. So does one that changes in the same tick, whichever was written first.
+* The write replaces an error. An updater, `c.set(node, (value) => next)`, runs at the call, as a signal's does.
 
 #### Effect
 
-An effect is a receiver that listens to senders and performs actions.
+An effect is a side effect that runs again when what it reads changes.
 
 ```ts
-import { root, signal } from "anod";
-root((c) => {
-	const counter = signal(0);
-	c.effect(counter, (val) => {
-		console.log(`Val is ${val}`);
-	});
-	/**
-	 * Signals flush synchronously.
-	 * This will print 10 times to console,
-	 * once for each counter.
-	 */
-	for (let i = 0; i < 10; i++) {
-		counter.set(counter.get() + 1);
-	}
+import { c, signal } from "anod";
+
+const counter = signal(0);
+c.effect(counter, (val) => {
+	console.log(`Val is ${val}`);
 });
+
+/**
+ * Each write from outside a run is a tick of its own,
+ * so this prints 10 more times, once for each write.
+ */
+for (let i = 0; i < 10; i++) {
+	c.set(counter, (n) => n + 1);
+}
 ```
 
-Effects can be nested, each effect managing ownership of any effect node created below it.
+An effect owns the nodes it creates. When it runs again or is disposed, they are disposed first.
 
 ```ts
-import { root, signal } from "anod";
+import { c, root, signal } from "anod";
+
+const allow = signal(false);
+const message = signal("hello");
+
 root((c) => {
-	const allow = signal(false);
-	const message = signal("hello");
 	c.effect(allow, (allowed, c) => {
 		if (allowed) {
 			c.cleanup(() => {
@@ -342,11 +531,12 @@ root((c) => {
 			});
 		}
 	});
-	allow.set(true); // inner effect created, prints "hello"
-	message.set("world"); // inner effect re-runs, prints "world"
-	allow.set(false); // prints "disposing logger", inner effect disposed
-	message.set("ignored"); // nothing happens, no inner effect exists
 });
+
+c.set(allow, true); // inner effect created, prints "hello"
+c.set(message, "world"); // inner effect runs again, prints "world"
+c.set(allow, false); // prints "disposing logger", inner effect disposed
+c.set(message, "ignored"); // nothing happens: no inner effect exists
 ```
 
 #### Action
@@ -381,28 +571,28 @@ Use an effect for anything that reads more than one value, or needs cleanups, ch
 
 #### Batching
 
-`batch()` groups multiple signal writes into a single notification pass. Without batch, each `.set()` immediately flushes the reactive graph. Inside a batch, writes are coalesced and the graph flushes once at the end.
+`batch(fn)` makes the writes in `fn` one tick. Without it, each `c.set()` from outside a run is a tick of its own.
 
 ```ts
-import { root, signal, batch } from "anod";
-root((c) => {
-	const first = signal("Ada");
-	const last = signal("Lovelace");
-	c.effect((c) => {
-		console.log(`${c.val(first)} ${c.val(last)}`);
-	});
-	/**
-	 * Without batch: two separate flushes, effect runs twice.
-	 * With batch: one flush, effect runs once with both values updated.
-	 */
-	batch(() => {
-		first.set("Grace");
-		last.set("Hopper");
-	});
+import { c, signal, batch } from "anod";
+
+const first = signal("Ada");
+const last = signal("Lovelace");
+c.effect((c) => {
+	console.log(`${c.val(first)} ${c.val(last)}`);
+});
+
+/**
+ * Without batch: two ticks, and the effect runs twice.
+ * With batch: one tick, and the effect runs once, with both values.
+ */
+batch(() => {
+	c.set(first, "Grace");
+	c.set(last, "Hopper");
 });
 ```
 
-`.set()` accepts an updater function `(prev) => next`. At idle, the updater is called immediately. Inside a batch or a flush, the write is queued and the updater runs at drain time, so it sees the writes queued before it, and the last write wins.
+A run never needs `batch()`: its writes are one tick already (see [Writing](#writing-cset-and-ticks)).
 
 ### Async reactivity
 
@@ -410,16 +600,18 @@ A task is an async compute and a spawn is an async effect. Each can wait on prom
 
 #### Task
 
-A Task is an async Compute. Just like compute, it runs eagerly, but after it has produced an initial value, it only re-evaluates when read.
+A task is an async compute. Like a compute, it runs when it is created, and after that only when it is read after a dependency changed.
 
 ```ts
-import { root, signal } from "anod";
+import { c, root, signal } from "anod";
+
+const userId = signal(1);
+
 root((c) => {
-	const userId = signal(1);
 	/**
-	 * A task returns a promise. While loading,
-	 * .get() returns the previous value (or undefined on first run).
-	 * When it resolves, subscribers are notified.
+	 * A task's fn returns a promise. While it loads, .get() returns
+	 * the previous value: the seed, or undefined, on the first run.
+	 * When it settles, its readers are told.
 	 */
 	const user = c.task(userId, async (id, c) => {
 		const res = await c.suspend(fetch(`/api/users/${id}`));
@@ -427,36 +619,35 @@ root((c) => {
 	});
 
 	/**
-	 * Spawns await tasks through c.suspend().
-	 * While the task is loading, the spawn suspends.
-	 * When the task settles, the spawn resumes.
+	 * A spawn awaits a task through c.suspend(). While the
+	 * task loads, the spawn waits, and it resumes with the value.
 	 */
 	c.spawn(async (c) => {
 		const data = await c.suspend(user);
 		console.log(data.name);
 	});
-
-	/**
-	 * Changing userId triggers the task to re-fetch.
-	 * The old promise is discarded if still pending.
-	 * When the new result arrives, the spawn re-runs.
-	 * If the task invalidates while the spawn is waiting,
-	 * the spawn stays suspended until the task settles.
-	 */
-	userId.set(2);
 });
+
+/**
+ * The task fetches again, and the response of the old request is
+ * dropped if it is still on its way. A spawn that is waiting on
+ * the task keeps waiting, and resumes with the new user: it prints once.
+ */
+c.set(userId, 2);
 ```
 
 Readers of a task run when it starts loading again, while it keeps its old value, so `c.pending(task)` sees the reload. They run again when it settles, even to an equal value. A task that re-runs while it is still loading doesn't tell them twice.
 
 #### Spawn
 
-A Spawn is an async Effect. It runs eagerly, re-runs when dependencies change, and can await promises and tasks. When a spawn re-runs, any in-flight async work from the previous run is silently dropped through the `c.suspend()` mechanism.
+A spawn is an async effect. It runs when created, runs again when what it reads changes, and can await promises and tasks. When it runs again, whatever its previous run was waiting on is dropped: `c.suspend()` never resumes it.
 
 ```ts
-import { root, signal } from "anod";
+import { c, root, signal } from "anod";
+
+const url = signal("/api/data");
+
 root((c) => {
-	const url = signal("/api/data");
 	c.spawn(async (c) => {
 		const endpoint = c.val(url);
 		c.cleanup(() => {
@@ -466,26 +657,48 @@ root((c) => {
 		const data = await c.suspend(res.json());
 		console.log(data);
 	});
-	/**
-	 * The first spawn is mid-flight, waiting for fetch.
-	 * Setting url causes the spawn to re-run. The old
-	 * fetch promise is abandoned: c.suspend() detects that
-	 * the activation is stale and silently drops the continuation.
-	 */
-	url.set("/api/other");
 });
+
+/**
+ * The first run is waiting for its fetch. The write runs the
+ * spawn again: the cleanup runs, and the old run's c.suspend()
+ * never resumes, whenever its fetch comes back.
+ */
+c.set(url, "/api/other");
 ```
 
 #### Writing to a task: `c.post()`
 
-A task holds a value that comes from elsewhere, usually a server. There are two ways to write one.
+A task holds a value that comes from elsewhere, usually a server. Its fn loads the value, and `c.set(task, value)` writes it. What the write means depends on whose `c` makes it.
 
-**A plain `c.set(task, value)`** is the task's value from now on, as a server's push or a cached answer is. It takes the place of a load in flight: the load started before the write, so its controller is aborted and what it delivers later is dropped. Nodes waiting on the task resume with the written value. A write never runs the task: one whose dependency has changed still loads when it is next read, and gets the written value as `prev`. An updater, `c.set(task, (value) => next)`, runs when the write lands, not at the call as a signal's does.
+**A plain write**, made through any `c` but a post's, is the task's value from now on, as a message pushed by the server or a cached answer is.
 
-**A post** is a write that takes time. `c.post(fn, arg)` runs `fn(c, arg)` now, and what `fn` writes to a task with `c.set()` is shown at once, on top of the task's value. When the post settles, its writes are the task's value for good. If it fails, they are dropped, and the writes that other posts made after them are replayed, so a failure takes back its own writes and nothing else.
+* It never touches a post. While posts are unsettled, a plain write joins their order: it shows at once, and no post or request is dropped (see the table below).
+* It takes the place of the task's own load, if the fn is loading at that moment. That load started before the write, so it can only bring older data: its controller is aborted, and what it delivers later is dropped. Nodes waiting on the task resume with the written value.
+* It never runs the task. A task whose dependency has changed still loads when it is next read, and gets the written value as `prev`.
+* An updater, `c.set(task, (value) => next)`, runs when the write lands, not at the call as a signal's does.
+
+**A post's write** is a guess. `c.post(fn, arg)` runs `fn(c, arg)` now, with the post as `c`, and a `c.set(task, value)` made through that `c` doesn't replace the task's value. The task keeps the value it had, and next to it a list of the writes made since, each with the post that made it. What the task shows is its value with those writes applied in order.
+
+* When a post settles, its writes become part of the task's value.
+* When a post fails, its writes are taken out of the list, and the ones after them are applied again. A failure takes back its own writes and nothing else.
+
+A cart that holds 1, two clicks on plus, each a post that writes `(q) => q + 1`, sends a request and writes the answer:
+
+| Event | The task's value | Writes since | Shown |
+| :-- | --: | :-- | --: |
+| Click A | 1 | A: +1 | 2 |
+| Click B | 1 | A: +1, B: +1 | 3 |
+| A's request answers 2 | 1 | A: +1, A: 2, B: +1 | 3 |
+| A settles | 2 | B: +1 | 3 |
+| B's request fails | 2 | | 2 |
+
+A's answer went next to A's guess, under B's write, so the page kept showing 3. A plain `c.set(cart, 10)` at any point goes to the end of the list as a write that is settled already: the page shows 10, and A and B go on as before.
+
+The same thing with a list of todos:
 
 ```ts
-import { root, LOADING } from "anod";
+import { root } from "anod";
 
 root((c) => {
 	const todos = c.task(async (c) => {
@@ -515,11 +728,12 @@ root((c) => {
 	});
 
 	document.querySelector("#add").onclick = () => c.post(add, { id: crypto.randomUUID(), text: "Milk" });
+	document.querySelector("#clear").onclick = () => c.post(remove, todos.get()[0].id);
 	document.querySelector("#reload").onclick = () => todos.refresh();
 });
 ```
 
-A post ends with what its fn does:
+`c.post()` is on the global `c`, on roots, effects and spawns, and on a post's own `c`. A post ends with what its fn does:
 
 * **Nothing:** it settles in the tick it started in.
 * **`c.suspend(request)`:** `request(resolve, reject)` is the post's request, and a promise it returns is adopted. In a fn that returns no promise, the request's outcome ends the post.
@@ -538,26 +752,25 @@ async function setQuantity(c, n) {
 * **Values and updaters.** A value, `c.set(task, 4)`, is what the task shows until a later write. An updater, `c.set(task, (v) => v + 1)`, is kept and replayed when the writes before it change: when an earlier post fails, or its answer differs from its guess.
 * **One request, several tasks.** A post can write any number of tasks. Its writes land in one tick, and are kept or dropped together. A post that makes two requests in sequence keeps its writes shown until both are done.
 * **The task is loading meanwhile.** While a post that wrote a task is unsettled, `is(LOADING)` is true, `c.pending(task)` sees it, and a node that awaits the task waits for the value the posts leave. The task doesn't run its own fn until they have settled: a load in flight when the first write lands is dropped, since nothing can tell whether it read the server before or after the post, and the task loads again afterwards. So do a dependency that changed and a `refresh()` made meanwhile.
-* **A plain `c.set()` while posts are unsettled** joins their order: it shows at once, and nothing is dropped. An updater written then is replayed like a post's, so a message the server pushes meanwhile is applied over a post's answer, not over its guess.
-* **Nothing sees half a batch.** A post's request is sent, and its failure handled, once every write of the batch that started it has landed.
+* **A plain updater written while posts are unsettled** is replayed like a post's, so a message the server pushes meanwhile is applied over a post's answer, not over its guess.
+* **Nothing sees half a tick.** A post's request is sent, and its failure handled, once every write of the tick that started it has landed.
 * **A post runs to completion.** Nothing re-runs or disposes it, not even the disposal of the owner that posted.
 * **A failed post** goes to the `c.recover()` handlers of the owner that posted, as a `PANIC`. With none, the flush throws it: to the caller of `reject()`, or as an unhandled rejection.
 * **Signals and computes** are written by a post as by any run: a plain write, which a failure doesn't undo.
 
 #### `c.suspend()`
 
-`c.suspend()` is the easiest way to handle async staleness in anod. It guards the `await` boundary: if the node has been re-run or disposed since the suspend was issued, the continuation silently stops. This prevents stale async results from writing to state that has moved on.
+`c.suspend()` guards an `await`: if the node has run again or been disposed since the suspend was issued, the continuation never resumes. A stale async result can't write to state that has moved on.
 
-However, `c.suspend()` is not the only way. For cases where you need more control — like attaching sequence numbers to requests for server-side ordering, you can use `c.version()` and manage staleness yourself (see [Manual versioning](#manual-versioning-with-cversion) below).
+It is the easiest way to handle staleness, not the only one. When you need the stale continuation to run, you can check `c.version()` yourself (see [Manual versioning](#manual-versioning-with-cversion)).
 
 ```ts
-import { root, signal } from "anod";
+import { c, root, signal } from "anod";
 
 const load = (url) => new Promise((r) => setTimeout(() => r(`data from ${url}`), 100));
+const url = signal("/a");
 
 root((c) => {
-	const url = signal("/a");
-
 	/** A plain await: nothing stops the stale run once its promise resolves. */
 	c.spawn(async (c) => {
 		const data = await load(c.val(url));
@@ -569,15 +782,17 @@ root((c) => {
 		const data = await c.suspend(load(c.val(url)));
 		console.log("suspend:", data);
 	});
-
-	url.set("/b");
 });
-// await:   data from /a   <- the run that url.set() replaced still finishes
+
+c.set(url, "/b");
+// await:   data from /a   <- the run that the write replaced still finishes
 // await:   data from /b
 // suspend: data from /b
 ```
 
-A continuation that the guard lets through runs as current. Between the guard's check and the continuation, other jobs already in the microtask queue run, such as a second fetch finishing in the same tick. A re-run or disposal of that node they cause waits until the step ends, at the continuation's next `c.suspend()` or the run's end, and follows then. Only the node waits: its owners re-run or tear down at once. A raw `await` of an unguarded promise is no step end, so the node stays held across it. A step that ends the run, by returning or throwing, ends it first: its value settles, or its error reaches the run's handlers, before the re-run starts. The same goes for the continuation's own writes and disposals: they land when the step ends, and its next `c.suspend()` stops it.
+The code between two suspends is a step, and a step is one run: what it writes lands when it ends, in one tick (see [Writing](#writing-cset-and-ticks)). A step ends at its next `c.suspend()`, or when the fn returns or throws. One that ends in a plain `await` instead has its writes land shortly after, from a microtask.
+
+A continuation that the guard lets through runs as current. Between the guard's check and the continuation, other jobs already in the microtask queue run, such as a second fetch finishing in the same tick. A re-run or disposal of that node they cause waits until the step ends, and follows then. Only the node waits: its owners re-run or tear down at once. A raw `await` of an unguarded promise is no step end, so the node stays held across it. A step that ends the run, by returning or throwing, ends it first: its value settles, or its error reaches the run's handlers, before the re-run starts.
 
 This holds for `await c.suspend(x)`. Chaining after the guard, as `await c.suspend(p).then(f)` or `await Promise.all([c.suspend(a), c.suspend(b)])`, is not supported: the step ends before the continuation resumes. Chain inside it instead: `c.suspend(p.then(f))`, `c.suspend([a, b])`.
 
@@ -630,17 +845,19 @@ root((c) => {
 
 #### c.finalize()
 
-Effects, spawns, computes and tasks support `c.finalize()` for guaranteed cleanup at the end of the current activation, regardless of whether it succeeded or threw. `cleanup` runs at the start of the _next_ run. `recover` handles errors, and `finalize` runs at the end of _this_ run. Together, `recover` and `finalize` behave just like a `try/catch/finally` clause.
+Effects, spawns, computes and tasks support `c.finalize()` for guaranteed cleanup at the end of the current activation, regardless of whether it succeeded or threw. `cleanup` runs at the start of the _next_ run. `recover` handles errors, and `finalize` runs at the end of _this_ run. Together, `recover` and `finalize` work like a `try/catch/finally` clause, with one difference in order: a failed run's finalizers run before its `recover` handlers, so a handler sees the run already closed.
 
 The primary use case is async effects that acquire resources mid-activation and need guaranteed release. Without `finalize` , you'd have to duplicate cleanup logic in both the normal path and `recover` .
 
 ```ts
 import { root, signal } from "anod";
+import { openDB } from "idb"; // IndexedDB with promises
+
 root((c) => {
 	const record = signal({ id: 1, name: "Ada" });
 	c.spawn(async (c) => {
 		c.shield(); // Run to completion: updates and disposal wait until we commit
-		const db = await c.suspend(indexedDB.open("mydb"));
+		const db = await c.suspend(openDB("mydb"));
 		const tx = db.transaction("store", "readwrite");
 		const store = tx.objectStore("store");
 		/**
@@ -653,8 +870,8 @@ root((c) => {
 			tx.abort();
 			console.warn("Write failed, rolled back:", err.error);
 		});
-		await c.suspend(store.put(c.val(record)));
-		tx.commit();
+		await c.suspend(store.add(c.val(record)));
+		await c.suspend(tx.done);
 	});
 });
 ```
@@ -674,7 +891,7 @@ anod is written in plain JavaScript with JSDoc types, so one source serves two t
 
 The npm package ships both the minified build, in `dist/`, and the raw source, in `src/`. Bundlers pick the build by default, and the `src` export condition picks the source.
 
-The context `c` is the node itself, and its methods live on prototypes. Ordinary bundlers can't tree-shake methods out of a prototype, so they keep all of anod; to my knowledge, only Closure Compiler can drop the methods you don't call. The build mangles anod's internal property names, and the name map ships as `anod/mangle.json`, so a library that extends anod can minify its own code with the same names.
+The context `c` is the node itself, and its methods live on prototypes. Ordinary bundlers can't tree-shake methods out of a prototype, so they keep all of anod, which is about 14 kB minified and gzipped; to my knowledge, only Closure Compiler can drop the methods you don't call. The build mangles anod's internal property names, and the name map ships as `anod/mangle.json`, so a library that extends anod can minify its own code with the same names.
 
 ## The reactive graph in depth
 
@@ -736,26 +953,26 @@ A cleanup that throws doesn't stop the rest: every other cleanup still runs, and
 It never replaces an error: if the node is failing already, the first error is the one handled, and no handler is asked about the cleanup's, which the caller gets after it. A bug in a cleanup can't hide the failure that caused the teardown, and isn't lost either. A `c.fatal()` in a cleanup ends the tree, as it does anywhere else.
 
 ```ts
-import { root, signal } from "anod";
+import { c, root, signal } from "anod";
+
+const url = signal("ws://localhost:8080");
+
 root((c) => {
-	const url = signal("ws://localhost:8080");
 	c.effect(url, (addr, c) => {
 		const socket = new WebSocket(addr);
 		/**
-		 * Cleanup closes the old socket whenever the effect
-		 * re-runs (url changed) or when the effect is disposed.
+		 * The cleanup closes the old socket whenever the effect
+		 * runs again (url changed), and when the effect is disposed.
 		 */
 		c.cleanup(() => socket.close());
 		socket.addEventListener("open", () => {
 			socket.send("Hello from " + addr);
 		});
 	});
-	/**
-	 * The old socket is closed via cleanup,
-	 * a new one opens to the updated url.
-	 */
-	url.set("ws://localhost:9090");
 });
+
+/** The cleanup closes the old socket, and a new one opens to the new url. */
+c.set(url, "ws://localhost:9090");
 ```
 
 #### `c.refresh()`
@@ -783,43 +1000,6 @@ root((c) => {
 	});
 	// A retry: runs the task again, with nothing it reads changed.
 	document.querySelector("#retry").onclick = () => user.refresh();
-});
-```
-
-### Contextual writes: `c.set()`
-
-Inside a callback, `c.set(signal, value)` writes to a signal while preventing the current node from re-triggering itself. This enables the interceptor pattern: subscribe to a signal, observe writes from elsewhere in the app, persist or validate them asynchronously, and write back a correction if needed, without causing a circular dependency.
-
-```ts
-import { root, signal } from "anod";
-const save = (val) => fetch("/api/name", { method: "POST", body: val });
-
-root((c) => {
-	const name = signal("alice");
-
-	/**
-	 * Persistence interceptor. Any part of the app can
-	 * write to `name` optimistically. This spawn observes
-	 * the write, tries to persist it, and rolls back on failure.
-	 * c.set() writes back without re-triggering the spawn,
-	 * which would otherwise cause an infinite loop.
-	 *
-	 * If multiple writes arrive while a save is in flight,
-	 * c.suspend() drops the stale request and only the
-	 * latest value is persisted (last-write-wins).
-	 */
-	c.spawn(async (c) => {
-		const optimistic = c.val(name);
-		const res = await c.suspend(save(optimistic));
-		if (!res.ok) {
-			c.set(name, (await c.suspend(res.json())).rollback);
-		}
-	});
-
-	c.effect(name, (val) => render(val));
-
-	/** UI code just writes, unaware of persistence. */
-	name.set("bob");
 });
 ```
 
@@ -868,50 +1048,51 @@ c.compute(dep, fn, seed, opts); // bound
 c.effect(dep, fn, opts); // bound
 ```
 
-The options are `STABLE` and `EAGER` below, and `DEFER`, which skips a node's first run (see [Compute](#compute)). `EAGER` only applies to computes and tasks. In TypeScript, `opts` takes one option, and an effect or spawn only takes `STABLE` or `DEFER`. JavaScript can combine options with `|`.
+The options are `STABLE` and `EAGER` below, and `DEFER`, which skips a node's first run: a compute or task then runs when it is first read (see [Compute](#compute)), and a bound effect or spawn when its dependency first changes. `EAGER` only applies to computes and tasks, and `DEFER` doesn't apply to an unbound effect or spawn, which has no dependency before its first run. In TypeScript, `opts` takes one option. JavaScript can combine options with `|`.
 
 #### `STABLE`
 
 A stable node tracks its dependencies on its first run, and freezes them in place. Later runs read through `c.val()` without subscribing, so they skip the reconcile machinery that handles dynamic dependencies. For an async node, the first run is its whole first activation: what it reads, awaits or defers until that settles. After it, nothing links it again, not an `await` of a task, nor `c.defer()`. A first run that throws, or an activation that fails, doesn't count: the node stays in setup, and its next run tracks from scratch, so a read the failed run never reached is still linked. This is useful for a compute or effect that reads a long array of signals that never changes. A bound node (`c.compute(dep, fn)`) is always stable.
 
 ```ts
-import { root, signal, STABLE } from "anod";
-root((c) => {
-	const signals = [];
-	for (let i = 0; i < 100; i++) {
-		signals[i] = signal(i);
-	}
-	/**
-	 * We know this node reads the same 100 signals
-	 * every time, so we create it stable and avoid
-	 * the subscription overhead.
-	 */
-	const formatted = c.compute(
-		(c) => signals.map((i) => `Item: ${c.val(i)}`),
-		void 0,
-		STABLE
-	);
+import { c, signal, STABLE } from "anod";
 
-	const first = signal(false);
-	const second = signal(2);
-	const wrong = c.compute(
-		(c) => {
-			if (c.val(first)) {
-				return c.val(second);
-			}
-		},
-		void 0,
-		STABLE
-	);
+const signals = [];
+for (let i = 0; i < 100; i++) {
+	signals[i] = signal(i);
+}
+/**
+ * We know this node reads the same 100 signals
+ * every time, so we create it stable and avoid
+ * the subscription overhead.
+ */
+const formatted = c.compute(
+	(c) => signals.map((i) => `Item: ${c.val(i)}`),
+	void 0,
+	STABLE
+);
 
-	/**
-	 * Since the node is stable, it doesn't track new
-	 * dependencies on update. Even though it reads
-	 * second through c.val(), it doesn't listen to
-	 * changes from second.
-	 */
-	first.set(true);
-});
+const first = signal(false);
+const second = signal(2);
+const wrong = c.compute(
+	(c) => {
+		if (c.val(first)) {
+			return c.val(second);
+		}
+	},
+	void 0,
+	STABLE
+);
+
+/**
+ * Since the node is stable, it doesn't track new
+ * dependencies when it runs again. It reads second
+ * through c.val() now, but doesn't listen to it.
+ */
+c.set(first, true);
+console.log(wrong.get()); // 2
+c.set(second, 3);
+console.log(wrong.get()); // still 2
 ```
 
 #### `EAGER`
@@ -925,15 +1106,14 @@ Makes a compute push-based instead of pull-based. An eager compute re-evaluates 
 `TRACKING` means the node registers the dependencies it reads. A node created with `STABLE` is not tracking, nor is a bound node, which only listens to its one dependency, nor a disposed one. `STABLE` is the creation option, `TRACKING` the state you read back: the two share a bit, so `is(STABLE)` is a compile error in TypeScript, and reads as `is(TRACKING)` in JavaScript.
 
 ```ts
-import { root, signal, LOADING, ERROR, DISPOSED, STABLE, TRACKING } from "anod";
-root((c) => {
-	const user = c.task(async (c) => fetchUser(), void 0, STABLE);
-	user.is(TRACKING); // false
-	user.is(LOADING); // true while the fetch is in flight
-	user.is(ERROR); // true if the fetch failed
-	user.dispose();
-	user.is(DISPOSED); // true
-});
+import { c, LOADING, ERROR, DISPOSED, STABLE, TRACKING } from "anod";
+
+const user = c.task(async (c) => fetchUser(), void 0, STABLE);
+user.is(TRACKING); // false
+user.is(LOADING); // true while the fetch is in flight
+user.is(ERROR); // true if the fetch failed
+user.dispose();
+user.is(DISPOSED); // true
 ```
 
 Any flag that is not an option or a state reads as `false`. In TypeScript, each group of constants has its own type, so `is(REFUSE)`, or comparing `defect.type === ERROR`, is a compile error.
@@ -1025,18 +1205,18 @@ root((c) => {
 
 #### What the caller gets
 
-Whoever started the flush, the write, `root()`, `batch()`, `dispose()` or the creation of a node, gets one `Defect`, however many errors the flush had. You catch it and check `type` and `error`, as for a single error. When there were several, `inner` holds the others:
+The code outside anod that started the flush, with a write, `root()`, `batch()`, `dispose()` or the creation of a node, gets one `Defect`, however many errors the flush had. You catch it and check `type` and `error`, as for a single error. When there were several, `inner` holds the others:
 
 * **The main error is the first of the highest type.** A `FATAL` comes before any `PANIC`, and among errors of one type, the first one comes first.
 * **`inner` holds every other error, in order**, each a `Defect` of its own with `inner` set to `null`. It is `null` when there was only one error, and then the thrown `Defect` is that error itself, the same object a node failed with.
 * **Nothing is dropped.** Errors that happened while another was being handled reach the caller too, without asking a handler: a teardown's errors after its first, a cleanup or finalizer that throws in a node that has failed already, and the teardown errors of a tree a `c.fatal()` ended.
-* **Everything is a `Defect`.** A `batch()` or `root()` fn that throws, a `set()` updater that throws inside a batch or a flush, and `"Cycle detected"` reach the caller as a `PANIC` holding the value thrown, and a `REFUSE` thrown there becomes a `PANIC` with the same error, as in an effect. An updater that throws at idle, before anything is written, throws its own value. A `batch()` inside another batch, or a `root()` inside a run, is not where errors leave anod: what its fn throws passes to the code around it as it is.
+* **Everything is a `Defect`.** A `batch()` or `root()` fn that throws, a `c.set()` updater that throws inside one, and `"Cycle detected"` reach the caller as a `PANIC` holding the value thrown, and a `REFUSE` thrown there becomes a `PANIC` with the same error, as in an effect. An updater that throws in a write from outside any run throws its own value, before anything is written. A task's updater is the exception, as it runs when its write lands: one that throws reaches the caller as a `PANIC`, and the task keeps its value. A `batch()` inside another batch, or a `root()` inside a run, is not where errors leave anod: what its fn throws passes to the code around it as it is.
 
-A `Defect` anod gives a node or a handler has `inner` set to `null`: the errors are joined only where they leave anod. A joined `Defect` you caught and throw back in, from a node, a handler or a loader, keeps its `inner`, and when it leaves anod again its errors are flattened into the one the caller gets. One `Defect` that failed several nodes, such as a compute's error read by two effects, is still one error there.
+A `Defect` anod gives a node or a handler has `inner` set to `null`: the errors are joined only where they leave anod. A joined `Defect` you caught and throw back in, from a node or a handler, keeps its `inner`, and when it leaves anod again its errors are flattened into the one the caller gets. One `Defect` that failed several nodes, such as a compute's error read by two effects, is still one error there.
 
 ```ts
 try {
-	url.set("/next");
+	c.set(url, "/next");
 } catch (err) {
 	report(err.error);
 	if (err.inner !== null) {
@@ -1110,19 +1290,22 @@ root((c) => {
 **Promise**: wraps the promise so that if the node is disposed or re-run before it resolves, the continuation is silently dropped.
 
 ```ts
-import { root, signal } from "anod";
+import { c, root, signal } from "anod";
 const fetchData = (url) => new Promise((r) => setTimeout(() => r({ url }), 50));
 
+const url = signal("/api/data");
+
 root((c) => {
-	const url = signal("/api/data");
 	c.spawn(async (c) => {
-		// If the spawn re-runs while fetchData is pending,
-		// the old promise's .then() never fires.
+		// If the spawn runs again while fetchData is pending,
+		// the old run never continues past this line.
 		const res = await c.suspend(fetchData(c.val(url)));
 		console.log("Got:", res.url);
 	});
-	url.set("/api/other"); // old activation silently dropped
 });
+
+c.set(url, "/api/other"); // the first run is dropped
+// Got: /api/other
 ```
 
 **Task**: returns a promise of the task's value. If the task is loading, it creates a two-way channel binding: the spawn suspends until the task settles, then resumes with the value. If the task has settled already, the promise has its value at once, and the await resumes a microtask later. Either way, a run that re-runs or is disposed before the await resumes never resumes. Without callbacks, `c.suspend()` always returns a promise, never sometimes the value: to read a settled task synchronously, use `c.val()`. To skip the promise and the microtask, pass callbacks instead (see [task callbacks](#4-task-callbacks-with-csuspendtask-onresolve-onreject)).
@@ -1187,7 +1370,7 @@ root((c) => {
 		c.suspend((resolve, reject) => {
 			ws.addEventListener("open", () => {
 				ws.addEventListener("message", (e) => {
-					incoming.set(JSON.parse(e.data));
+					c.set(incoming, JSON.parse(e.data));
 				});
 				/**
 				 * Socket is open. Create a child effect that forwards
@@ -1204,7 +1387,7 @@ root((c) => {
 	});
 
 	c.effect(incoming, (msg) => console.log("received:", msg));
-	outgoing.set("hello server");
+	document.querySelector("#send").onclick = () => c.set(outgoing, "hello server");
 });
 ```
 
@@ -1314,14 +1497,16 @@ root((c) => {
 Every call within one activation returns the same controller, so several requests can share its signal. If you abort it yourself, the next call returns a fresh one.
 
 ```ts
-import { root, signal } from "anod";
+import { c, root, signal } from "anod";
+
+const url = signal("/api/data");
+
 root((c) => {
-	const url = signal("/api/data");
 	c.spawn(async (c) => {
 		const endpoint = c.val(url);
 		const ctrl = c.controller();
-		// If the spawn re-runs, c.controller() aborts the old fetch
-		// and c.suspend() silently drops the stale activation.
+		// When the spawn runs again, the old fetch is aborted through
+		// its controller, and c.suspend() never resumes the old run.
 		// Use recover for errors in the current activation.
 		c.recover((err) => {
 			console.error("Fetch failed:", err.error);
@@ -1329,14 +1514,15 @@ root((c) => {
 		const res = await c.suspend(fetch(endpoint, { signal: ctrl.signal }));
 		console.log(await c.suspend(res.json()));
 	});
-	// Changing url re-runs the spawn, which aborts the old fetch
-	url.set("/api/other");
 });
+
+// Changing url runs the spawn again, which aborts the old fetch
+c.set(url, "/api/other");
 ```
 
 ### Running to completion with `c.shield()`
 
-By default, when a spawn's dependencies change during async work, the spawn re-runs: the old activation is abandoned and a new one starts. Sometimes that is wrong. If you are iterating over an array and saving each element to a database, the whole iteration has to finish before the next update is processed.
+By default, when a spawn's dependencies change during async work, the spawn re-runs: the old activation is abandoned and a new one starts. Sometimes that is wrong. A run that inserts an order and then its lines, which need the order's id, must not be dropped between the two: that would leave an order with no lines.
 
 `c.shield()` lets the current activation run to completion. Call it anywhere in the activation; it holds from then on, until the activation ends: when the function returns or throws, when its promise settles, or when a callback suspend delivers. There is no way to unshield.
 
@@ -1347,34 +1533,56 @@ By default, when a spawn's dependencies change during async work, the spawn re-r
 Only effects and spawns can shield, because they perform the side effects that must finish. A task only produces data, and a disposed task simply stops.
 
 ```ts
-import { root, signal } from "anod";
-const saveToDb = (item) =>
-	new Promise((r) =>
+import { c, root, signal } from "anod";
+
+/** A stand-in for a database: an insert takes 10 ms and returns the new row's id. */
+let nextId = 1;
+const insert = (table, row) =>
+	new Promise((resolve) =>
 		setTimeout(() => {
-			console.log("saved:", item);
-			r();
+			const id = nextId++;
+			console.log(`insert into ${table}:`, JSON.stringify({ id, ...row }));
+			resolve(id);
 		}, 10)
 	);
 
+const order = signal({ customer: "Ada", items: ["milk", "bread"] });
+
 const app = root((c) => {
-	const todoList = signal(["buy milk", "write docs"]);
+	c.cleanup(() => console.log("shut down"));
 	c.spawn(async (c) => {
-		const items = c.val(todoList);
+		const { customer, items } = c.val(order);
 		c.shield();
-		for (const item of items) {
-			await c.suspend(saveToDb(item));
-		}
-		// The shield ends when the spawn completes. If todoList
-		// changed during the loop, the spawn re-runs now with
-		// the updated list.
-		console.log("batch complete");
+		/** The parent row first: every line needs its id. */
+		const orderId = await c.suspend(insert("orders", { customer }));
+		/** Then its lines, together. */
+		await c.suspend(items.map((item) => insert("order_lines", { orderId, item })));
+		console.log(`order ${orderId} saved`);
 	});
-	// This update waits until the current batch finishes
-	todoList.set(["deploy", "celebrate"]);
 });
 
-app.dispose(); // Waits for the batch in flight, then tears down
+/**
+ * Ada's order row is on its way. Without the shield, this write would
+ * drop that run before it inserts the lines. With it, the write waits,
+ * and the spawn runs again once Ada's order is whole.
+ */
+c.set(order, { customer: "Grace", items: ["tea"] });
+
+setTimeout(() => {
+	/** So does the disposal: it waits for Grace's order, then tears down. */
+	app.dispose();
+}, 30);
+// insert into orders: {"id":1,"customer":"Ada"}
+// insert into order_lines: {"id":2,"orderId":1,"item":"milk"}
+// insert into order_lines: {"id":3,"orderId":1,"item":"bread"}
+// order 1 saved
+// insert into orders: {"id":4,"customer":"Grace"}
+// insert into order_lines: {"id":5,"orderId":4,"item":"tea"}
+// order 4 saved
+// shut down
 ```
+
+A search box is the other common case: a request in flight should finish and show its results, and one more search should follow for what was typed meanwhile. The spawn reads the query, shields, fetches, and writes the results to a signal.
 
 `dispose(true)` doesn't wait. It ends every shield under the node, aborts their controllers, runs the cleanups, and drops each shielded continuation at its next `c.suspend()`. It also works on a disposal that is already waiting. Called while anod is busy, inside a run, a cleanup or a `batch()`, it is scheduled as `dispose()` is: the run that called it finishes first. You need it when a shielded activation waits on something that only its own teardown would deliver, such as its controller's abort, or a cleanup of its owner or of one of its children. Those waits never end on their own.
 
@@ -1423,13 +1631,13 @@ Check before you use `c` again. After a plain `await`, anod can't tell a stale c
 
 ## Limitations
 
-I went back and forth between a global listener and a context object, and settled on the context: a global can't follow a run across an `await`, and the async graph needs exactly that. The cost is that `c` has to be passed along, and reading through the wrong one, such as an outer `c` inside an inner callback, subscribes the wrong node. Naming the parameter `c` in every callback, as the examples here do, shadows the outer one. A lint rule, or a stronger compile-time check, could catch the rest.
+I went back and forth between a global listener and a context object, and settled on the context: a global can't follow a run across an `await`, and the async graph needs exactly that. The cost is that `c` has to be passed along, and reading through the wrong one, such as an outer `c` inside an inner callback, subscribes the wrong node while the outer run is still going, and throws once it is over. Naming the parameter `c` in every callback, as the examples here do, shadows the outer one. A lint rule, or a stronger compile-time check, could catch the rest.
 
 A library built on anod can still offer a global listener for sync code, and hand out the context only where an async callback needs it.
 
 anod uses the O(1) two-way slot binding that S.js uses: each link stores its index in the other node's list, so a receiver that is disposed, or that drops a dep on a re-run, is unlinked at once by moving the last entry into its slot. The cost is memory: `_subs` and `_deps` hold pairs, which doubles their length. Ownership lists are cheaper: a child disposed on its own stays in its owner's `_owned` list until the owner compacts the list, once the disposal has finished.
 
-A write marks the computes downstream of it by recursion, one level per compute in a chain. A chain of computes that each read the previous one, deeper than about 3,500, overflows the call stack under V8 (Node, Chrome) with its default stack size; Bun handles about 20,000. Reading a deep chain is iterative and has no such limit. A real graph is rarely more than a few dozen computes deep: a list modeled as one compute per item, each reading the one before (running totals, layout offsets), is better written as one compute over the array.
+A write marks the computes downstream of it by recursion, one level per compute in a chain. A chain of computes that each read the previous one, deeper than about 3,500, overflows the call stack under V8 (Node, Chrome) with its default stack size; Bun handles about 20,000. Reading a deep chain is iterative when the computes in it are only pending, as when the change reached them through the one before. When each of them reads the changed signal itself, reading recurses through each fn, and overflows sooner: at about 2,000 deep under V8 and 8,000 in Bun. A real graph is rarely more than a few dozen computes deep: a list modeled as one compute per item, each reading the one before (running totals, layout offsets), is better written as one compute over the array.
 
 ## Benchmarks
 
@@ -1451,41 +1659,47 @@ Every suite builds the same graph, and checks at startup that each scenario runs
 | Change theme | toggle light/dark | 1,000 computes, 1,000 effects |
 | Remount 100 rows | dispose and rebuild 100 row components | 300 computes, 500 effects |
 
-Time is the average per iteration, the median of 8 rounds run in rotated order. Alloc is the bytes one iteration allocates, the median across rounds, measured with V8's sampling heap profiler. It counts objects already collected, unlike mitata's heap column, which under-reports libraries that allocate a lot. Part of it is the benchmark's own strings, the same in every suite. Negative Δ = anod is faster / allocates less. Ran on Apple M1 Pro, Node v26.11.1, macOS 26.6.
+Time is the average per iteration, the median of 8 rounds run in rotated order. Alloc is the bytes one iteration allocates, the median across rounds, measured with V8's sampling heap profiler. It counts objects already collected, unlike mitata's heap column, which under-reports libraries that allocate a lot. Part of it is the benchmark's own strings, the same in every suite. Negative Δ = anod is faster / allocates less. Ran on an Apple M1 Pro on battery, in low power mode, with Node v26.11.1 on macOS 26.6.
 
 ### anod vs [alien-signals](https://github.com/stackblitz/alien-signals) by Stackblitz (Vue-js internal engine)
 
 | Scenario | alien | anod | Δ time | alien | anod | Δ alloc |
 | :-- | --: | --: | --: | --: | --: | --: |
 | | **Time** | **Time** | | **Alloc** | **Alloc** | |
-| Mount + unmount 1k rows | 1.07 ms | 779 µs | -27% | 3.8 MB | 3.2 MB | -16% |
-| Edit one row | 184 ns | 154 ns | -16% | 177 B | 96 B | -46% |
-| Toggle one row | 17.8 µs | 6,260 ns | -65% | 25 B | 25 B | +1% |
-| Select a row | 425 ns | 374 ns | -12% | 97 B | 97 B | 0% |
-| Select a row, no selector | 101 µs | 70.6 µs | -30% | 40.4 kB | 97 B | -100% |
-| Edit 10 rows in a batch | 2,223 ns | 1,887 ns | -15% | 2.1 kB | 1.4 kB | -34% |
-| Change filter | 98.4 µs | 75.9 µs | -23% | 26.9 kB | 21.4 kB | -20% |
-| Change theme | 109 µs | 71.4 µs | -35% | 28.2 kB | 28.2 kB | 0% |
-| Remount 100 rows | 106 µs | 67.4 µs | -36% | 303.4 kB | 246.2 kB | -19% |
+| Mount + unmount 1k rows | 1.16 ms | 1.06 ms | -9% | 3.7 MB | 3.1 MB | -18% |
+| Edit one row | 239 ns | 191 ns | -20% | 177 B | 97 B | -45% |
+| Toggle one row | 23.2 µs | 7,162 ns | -69% | 25 B | 25 B | 0% |
+| Select a row | 567 ns | 450 ns | -21% | 97 B | 97 B | 0% |
+| Select a row, no selector | 124 µs | 87.8 µs | -29% | 40.4 kB | 96 B | -100% |
+| Edit 10 rows in a batch | 2,838 ns | 2,336 ns | -18% | 2.1 kB | 1.4 kB | -34% |
+| Change filter | 130 µs | 91.5 µs | -29% | 26.8 kB | 21.4 kB | -20% |
+| Change theme | 139 µs | 90.9 µs | -35% | 28.2 kB | 28.2 kB | 0% |
+| Remount 100 rows | 102 µs | 93.5 µs | -9% | 296.0 kB | 231.7 kB | -22% |
 
 ### anod vs [@solidjs/signals](https://github.com/solidjs/solid) (Solid 2.0 beta)
 
 | Scenario | solid | anod | Δ time | solid | anod | Δ alloc |
 | :-- | --: | --: | --: | --: | --: | --: |
 | | **Time** | **Time** | | **Alloc** | **Alloc** | |
-| Mount + unmount 1k rows | 6.16 ms | 779 µs | -87% | 11.2 MB | 3.2 MB | -72% |
-| Edit one row | 1,622 ns | 154 ns | -90% | 1.1 kB | 96 B | -91% |
-| Toggle one row | 48.4 µs | 6,260 ns | -87% | 1.0 kB | 25 B | -98% |
-| Select a row | 4,990 ns | 374 ns | -93% | 3.5 kB | 97 B | -97% |
-| Select a row, no selector | 227 µs | 70.6 µs | -69% | 150.8 kB | 97 B | -100% |
-| Edit 10 rows in a batch | 14.3 µs | 1,887 ns | -87% | 8.9 kB | 1.4 kB | -85% |
-| Change filter | 548 µs | 75.9 µs | -86% | 390.6 kB | 21.4 kB | -95% |
-| Change theme | 871 µs | 71.4 µs | -92% | 511.4 kB | 28.2 kB | -94% |
-| Remount 100 rows | 599 µs | 67.4 µs | -89% | 990.5 kB | 246.2 kB | -75% |
+| Mount + unmount 1k rows | 7.19 ms | 1.06 ms | -85% | 11.2 MB | 3.1 MB | -73% |
+| Edit one row | 1,889 ns | 191 ns | -90% | 1.1 kB | 97 B | -91% |
+| Toggle one row | 61.9 µs | 7,162 ns | -88% | 1.0 kB | 25 B | -98% |
+| Select a row | 5,786 ns | 450 ns | -92% | 3.5 kB | 97 B | -97% |
+| Select a row, no selector | 270 µs | 87.8 µs | -68% | 151.1 kB | 96 B | -100% |
+| Edit 10 rows in a batch | 16.5 µs | 2,336 ns | -86% | 8.9 kB | 1.4 kB | -85% |
+| Change filter | 633 µs | 91.5 µs | -86% | 389.6 kB | 21.4 kB | -95% |
+| Change theme | 1.03 ms | 90.9 µs | -91% | 511.6 kB | 28.2 kB | -94% |
+| Remount 100 rows | 690 µs | 93.5 µs | -86% | 991.9 kB | 231.7 kB | -77% |
 
-Solid's projection also slows its scenarios that never touch the selection: in a run of just that scenario, a toggle takes about 34 µs without it and 44 µs with it. Real Solid apps use stores throughout, so the suite keeps it; see [bench/app/README.md](bench/app/README.md).
+Solid's projection also slows its scenarios that never touch the selection: in a run of just that scenario, a toggle is about 30% slower with it. Real Solid apps use stores throughout, so the suite keeps it; see [bench/app/README.md](bench/app/README.md).
 
 Run them with `ANOD_API=unbound node bench/app/anod.js`, `node bench/app/alien-signals.js` and `node bench/app/solid.js` after `npm run make`. Without `ANOD_API=unbound`, `bench/app/anod.js` uses the bound API for single-dependency nodes and creates the 1,000-signal count with `STABLE`. See [bench/app/README.md](bench/app/README.md) for the full graph.
+
+## Status
+
+anod is a release candidate, `1.0.0-rc.1`. Some names are planned to change before 1.0, `c.val()` to `c.get()` among them. The list is in [docs/1.0-api.md](docs/1.0-api.md).
+
+The test suite has about 1,800 tests. Its randomized tests check several thousand generated graphs and programs against a plain model of what each node should hold: the sync graph, writable computes, async settles, and posts against a fake server that answers in any order.
 
 ## Acknowledgements
 

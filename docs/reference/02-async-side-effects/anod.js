@@ -1,4 +1,4 @@
-import { root, signal } from "anod";
+import { c, root, signal } from "anod";
 
 export function mount({ api }) {
 	const selected = signal(1);
@@ -17,7 +17,7 @@ export function mount({ api }) {
 	});
 
 	return {
-		select: (id) => selected.set(id),
+		select: (id) => c.set(selected, id),
 		unmount: () => app.dispose()
 	};
 }

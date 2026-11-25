@@ -208,6 +208,65 @@ describe("a spawn that fails after an await", () => {
         await later(5);
         expect(log).toEqual(["continued", "own0 continuation failed", "rerun 1"]);
     });
+
+    test("a held continuation that throws after its owner re-ran: its own handler is asked, and the owner's new run is not", async () => {
+        const route = signal(0);
+        const log = [];
+        let res, resQ;
+        const q = new Promise((r) => (resQ = r));
+        /** A job queued after the guard's check, before the continuation: it re-runs the spawn's owner. */
+        q.then(() => c.set(route, 1));
+        const app = root((r) => {
+            r.recover((err) => log.push("root " + err.error));
+            r.effect((cx) => {
+                const v = cx.val(route);
+                cx.recover((err) => log.push("owner" + v + " " + err.error));
+                cx.spawn(async (cx) => {
+                    cx.recover((err) => log.push("own" + v + " " + err.error));
+                    cx.cleanup(() => log.push("spawn" + v + " disposed"));
+                    if (v === 0) {
+                        await cx.suspend(new Promise((r) => (res = r)));
+                        log.push("continued");
+                        throw "continuation failed";
+                    }
+                });
+            });
+        });
+        res();
+        resQ();
+        await later(5);
+        expect(log).toEqual(["continued", "own0 continuation failed", "spawn0 disposed"]);
+        app.dispose();
+    });
+
+    test("a held continuation that throws after its owner re-ran, with no handler of its own: the error is dropped", async () => {
+        const res = runIsolated(`
+            const rejected = [];
+            process.on("unhandledRejection", (r) => rejected.push(String(r.error)));
+            const route = signal(0);
+            const log = [];
+            let release, go;
+            const q = new Promise((r) => (go = r));
+            q.then(() => c.set(route, 1));
+            root((r) => {
+                r.recover((err) => log.push("root " + err.error));
+                r.effect((cx) => {
+                    const v = cx.val(route);
+                    cx.recover((err) => log.push("owner" + v + " " + err.error));
+                    cx.spawn(async (cx) => {
+                        if (v === 0) {
+                            await cx.suspend(new Promise((r) => (release = r)));
+                            throw "continuation failed";
+                        }
+                    });
+                });
+            });
+            release();
+            go();
+            setTimeout(() => console.log(JSON.stringify({ log, rejected })), 20);
+        `);
+        expect(res).toEqual({ log: [], rejected: [] });
+    });
 });
 
 describe("c.fatal() after an await", () => {

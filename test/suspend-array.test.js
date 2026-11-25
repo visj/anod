@@ -517,3 +517,35 @@ describe("suspend([tasks]) waits left behind once it resolves", () => {
     expect(log).toEqual(["step x", "fin"]);
   });
 });
+
+describe("suspend([tasks]) reloads side by side", () => {
+  /** B3 of break-it round 9: a member that settled stayed lazy while the await waited on another, so a change reloaded the two one after the other. The awaiter now stays a waiter of every task while the await is live. */
+  for (const order of ["settled first", "settled last"]) {
+    test(`a member that settled reloads at once when its dep changes, ${order} in the array`, async () => {
+      const sent = [];
+      const open = {};
+      const call = (key) => new Promise((resolve) => { sent.push(key); open[key] = resolve; });
+      const id = signal(1);
+      const shown = [];
+      const app = root((c) => {
+        const slow = c.task(id, async (i, c) => await c.suspend(call("slow" + i)));
+        const fast = c.task(id, async (i, c) => await c.suspend(call("fast" + i)));
+        const pair = order === "settled first" ? [fast, slow] : [slow, fast];
+        c.spawn(async (c) => {
+          const values = await c.suspend(pair);
+          shown.push(values.join("|"));
+        });
+      });
+      open.fast1("F1");
+      await settle();
+      c.set(id, 2);
+      await settle();
+      expect(sent.sort()).toEqual(["fast1", "fast2", "slow1", "slow2"]);
+      open.slow2("S2");
+      open.fast2("F2");
+      await settle(10);
+      expect(shown).toEqual([order === "settled first" ? "F2|S2" : "S2|F2"]);
+      app.dispose();
+    });
+  }
+});
