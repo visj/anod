@@ -411,7 +411,8 @@
       "$LATER": "lf",
       "$writeTask": "uf",
       "$later": "ef",
-      "$runLater": "ff"
+      "$runLater": "ff",
+      "$commitTask": "Sr"
     }
   },
   "props": {

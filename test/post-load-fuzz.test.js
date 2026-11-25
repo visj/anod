@@ -22,7 +22,8 @@ import { signal, root, c, LOADING } from "#anod";
  *
  * Checked: a task never shows a token twice, and never one of a post
  * that failed; and whenever nothing is in flight, each task holds
- * exactly what the server holds. One client that sends in turn never
+ * exactly what the server holds, and every spawn that waits on tasks
+ * (with await, with an array, with a callback) has resumed with it. One client that sends in turn never
  * needs a refetch to agree with the server.
  */
 function mulberry32(a) {
@@ -75,6 +76,34 @@ async function runServer(seed, steps) {
     for (let i = 0; i < NT; i++) {
         c.effect((c) => { seen[i] = c.val(tasks[i]); });
     }
+    /** Waiters of every form: each run must resume, with what the tasks hold. */
+    const waiters = [];
+    const waitRoot = root((cx) => {
+        for (let i = 0; i < NT; i++) {
+            const j = ri(NT);
+            const single = { runs: 0, done: 0, got: null, want: () => server[i] };
+            cx.spawn(async (c) => {
+                single.runs++;
+                single.got = await c.suspend(tasks[i]);
+                single.done++;
+            });
+            const both = { runs: 0, done: 0, got: null, want: () => server[i] + "|" + server[j] };
+            cx.spawn(async (c) => {
+                both.runs++;
+                both.got = (await c.suspend([tasks[i], tasks[j]])).join("|");
+                both.done++;
+            });
+            const called = { runs: 0, done: 0, got: null, want: () => server[i] };
+            cx.spawn((c) => {
+                called.runs++;
+                c.suspend(tasks[i], (v) => {
+                    called.got = v;
+                    called.done++;
+                });
+            });
+            waiters.push(single, both, called);
+        }
+    });
 
     /** @type {{ state: string, send: Function | null }[]} */
     const posts = [];
@@ -187,6 +216,14 @@ async function runServer(seed, steps) {
                     fail(step, `task ${i}'s reader saw ${seen[i]}, the server ${server[i]}`);
                 }
             }
+            for (let k = 0; k < waiters.length; k++) {
+                const w = waiters[k];
+                if (w.done !== w.runs) {
+                    fail(step, `waiter ${k} ran ${w.runs} times and resumed ${w.done}`);
+                } else if (w.got !== w.want()) {
+                    fail(step, `waiter ${k} got ${w.got}, the server holds ${w.want()}`);
+                }
+            }
         }
     };
 
@@ -233,6 +270,7 @@ async function runServer(seed, steps) {
             }
         }
     }
+    waitRoot.dispose();
     r.dispose();
     return failures;
 }

@@ -725,12 +725,16 @@ the engine keeps, and the fn's body is the half that runs once.
   compute is a plain write.
 - **No node for the post.** Status and waiting go through the task. An
   error goes to the owner that posted.
-- **Nothing a post runs sees half a tick.** Two break-it rounds found
-  fourteen bugs. Most came from running user code where a write landed:
-  a request built its payload from half a batch, and a compute pulled
-  there kept a value from a state that never was. A write to a task and
-  every step of a post now run after the tick's writes have landed.
-- **A plain updater on a task is replayed** while posts hold writes, so
-  a pushed message lands over a post's answer, not over its guess.
+- **Nothing a post runs sees half a tick.** Three break-it rounds
+  found twenty-two bugs. Most came from running user code where a write
+  landed: a request built its payload from half a batch, and a compute
+  pulled there kept a value from a state that never was. A write to a
+  task, every step of a post and a queued settle now run after the
+  tick's writes have landed, in order, each at a time of its own.
+- **Each write to a task is a step, and its updater runs when it
+  lands.** It is replayed while posts hold writes, so a pushed message
+  lands over a post's answer, not over its guess. This is the one place
+  where a task differs from a signal: a signal's updater runs at the
+  call.
 - **Not built:** an explicit abort, parallel requests on one task,
   batching, and a task seeded until its first `refresh()`.

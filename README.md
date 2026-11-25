@@ -480,7 +480,7 @@ root((c) => {
 
 A task holds a value that comes from elsewhere, usually a server. There are two ways to write one.
 
-**A plain `c.set(task, value)`** is the task's value from now on, as a server's push or a cached answer is. It takes the place of a load in flight: the load started before the write, so its controller is aborted and what it delivers later is dropped. Nodes waiting on the task resume with the written value. A write never runs the task: one whose dependency has changed still loads when it is next read, and gets the written value as `prev`.
+**A plain `c.set(task, value)`** is the task's value from now on, as a server's push or a cached answer is. It takes the place of a load in flight: the load started before the write, so its controller is aborted and what it delivers later is dropped. Nodes waiting on the task resume with the written value. A write never runs the task: one whose dependency has changed still loads when it is next read, and gets the written value as `prev`. An updater, `c.set(task, (value) => next)`, runs when the write lands, not at the call as a signal's does.
 
 **A post** is a write that takes time. `c.post(fn, arg)` runs `fn(c, arg)` now, and what `fn` writes to a task with `c.set()` is shown at once, on top of the task's value. When the post settles, its writes are the task's value for good. If it fails, they are dropped, and the writes that other posts made after them are replayed, so a failure takes back its own writes and nothing else.
 

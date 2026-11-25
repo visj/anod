@@ -47,7 +47,7 @@ function runIsolated(body) {
 }
 
 describe("c.set(): the same verb on a signal and on a task", () => {
-	/** Was B2, on a resource. A task's updater runs at the call, as a signal's does, unless a post is in play (writeTask). */
+	/** DECIDED DIFFERENCE (2026-11-25, docs/1.0-api.md §10): each write to a task is a step that lands once the tick's other writes have, and its updater runs then, so that it can be replayed while posts hold writes. One that throws is thrown by the flush, as a PANIC. Was B2, on a resource. Kept failing until the README's symmetry promise is reworded, or you decide otherwise. */
 	test("c.set(task, updater) at idle whose updater throws throws its own value, as for a signal", () => {
 		const r = c.task(() => 0);
 		let err;
@@ -62,7 +62,7 @@ describe("c.set(): the same verb on a signal and on a task", () => {
 		expect(r.get()).toBe(0);
 	});
 
-	/** Was U4, on a resource: its updater ran at the drain. A task's runs at the call. */
+	/** DECIDED DIFFERENCE (2026-11-25): as above. In a step the write lands when the step ends, so the updater's throw is not the step's to catch. Was U4, on a resource. */
 	test("in a continuation, c.set(task, updater) whose updater throws throws to the caller, as for a signal", () => {
 		const out = runIsolated(`
 			const r = c.task(() => 0);
@@ -83,7 +83,7 @@ describe("c.set(): the same verb on a signal and on a task", () => {
 		expect(out).toEqual({ log: ["caught upd"], rejected: [] });
 	});
 
-	/** Was a DOC row, on a resource. A task's updater runs at the call, as the types say. */
+	/** DECIDED DIFFERENCE (2026-11-25): as above: a task's updater runs when its write lands, a signal's and a compute's at the call. */
 	test("c.set(task, updater) in a batch runs the updater at the call, as a signal's does", () => {
 		const r = c.task(() => 0);
 		const log = [];

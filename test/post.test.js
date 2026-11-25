@@ -515,7 +515,7 @@ describe("c.post()", () => {
             expect(list.get().map((m) => m.text)).toEqual(["sent", "pushed"]);
         });
 
-        test("with no post in play, an updater runs at the call, as a signal's does", () => {
+        test("an updater runs when its write lands, on the value the task holds then", () => {
             const t = c.task(() => 1);
             const log = [];
             batch(() => {
@@ -523,22 +523,53 @@ describe("c.post()", () => {
                 c.set(t, (v) => { log.push("updater " + v); return v * 10; });
                 log.push("after");
             });
-            expect(log).toEqual(["updater 1", "updater 2", "after"]);
+            expect(log).toEqual(["after", "updater 1", "updater 2"]);
             expect(t.get()).toBe(20);
         });
 
-        test("with no post in play, an updater that throws throws its own value, and writes nothing", () => {
+        test("each write is a step of its own: a value, an updater and a value, in order", () => {
             const t = c.task(() => 1);
+            const seen = [];
+            c.effect((c) => { seen.push(c.val(t)); });
+            batch(() => {
+                c.set(t, 5);
+                c.set(t, (v) => v + 1);
+                c.set(t, (v) => v * 2);
+            });
+            expect(t.get()).toBe(12);
+            expect(seen).toEqual([1, 12]);
+        });
+
+        test("an updater that throws writes nothing, and loses no other write of the tick", () => {
+            const t = c.task(() => "base");
             let caught;
             try {
-                c.set(t, () => { throw "upd"; });
+                batch(() => {
+                    c.set(t, (v) => v + "+a");
+                    c.set(t, () => { throw new Error("upd"); });
+                    c.set(t, (v) => v + "+b");
+                });
             } catch (err) {
                 caught = err;
             }
-            expect(caught).toBe("upd");
-            expect([t.get(), t.is(LOADING)]).toEqual([1, false]);
-            c.set(t, 2);
-            expect(t.get()).toBe(2);
+            expect(caught.type).toBe(PANIC);
+            expect(caught.error.message).toBe("upd");
+            expect([t.get(), t.is(LOADING)]).toEqual(["base+a+b", false]);
+        });
+
+        test("an updater that writes its own task: the write it makes lands after its own", () => {
+            const t = c.task(() => "base");
+            c.set(t, (v) => {
+                c.set(t, "inner");
+                return v + "+outer";
+            });
+            expect(t.get()).toBe("inner");
+            const d = c.task(() => "base");
+            c.set(d, (v) => {
+                d.dispose();
+                return v + "+u";
+            });
+            expect(() => d.get()).toThrow();
         });
 
         test("while a post holds a write, an updater that throws is thrown by the flush, and writes nothing", () => {
@@ -1369,6 +1400,51 @@ describe("c.post()", () => {
         });
     });
 
+    describe("a post over two tasks, one of them stale when it settles", () => {
+        test("a waiter on both resumes once, after the stale one has loaded again", async () => {
+            const { request, take } = requests();
+            const id = signal(1);
+            const a = c.task(async () => "a");
+            const answers = [];
+            let loads = 0;
+            const b = c.task((c) => {
+                loads++;
+                c.val(id);
+                return c.suspend(new Promise((resolve) => { answers.push(resolve); }));
+            }, "b0");
+            answers[0]("b1");
+            await tick();
+            const got = [];
+            const r = root((c) => {
+                c.spawn(async (c) => {
+                    got.push((await c.suspend([a, b])).join("|"));
+                });
+                c.spawn((c) => {
+                    c.suspend(b, (v) => { got.push("cb:" + v); });
+                });
+            });
+            await tick();
+            got.length = 0;
+            c.post((pc) => {
+                pc.set(a, "a+");
+                pc.set(b, (v) => v + "+");
+                request(pc, "x");
+            });
+            c.set(id, 2);
+            await tick();
+            expect(got).toEqual([]);
+            take("x").ok();
+            await tick();
+            expect([b.is(LOADING), loads]).toEqual([true, 2]);
+            expect(got).toEqual([]);
+            answers[1]("b2");
+            await tick();
+            expect(got.slice().sort()).toEqual(["a+|b2", "cb:b2"]);
+            expect([a.is(LOADING), b.is(LOADING)]).toEqual([false, false]);
+            r.dispose();
+        });
+    });
+
     describe("nothing a post or a task write runs sees half a batch", () => {
         const graph = () => {
             const s = signal(1), s2 = signal(10);
@@ -1467,6 +1543,136 @@ describe("c.post()", () => {
             first();
             expect(sent).toEqual(["E", "P"]);
             expect([t.get(), t.is(LOADING)]).toEqual(["base+e+p", false]);
+        });
+    });
+
+    describe("steps that wait for the tick's writes", () => {
+        test("two requests that read a compute, around a write to a task it reads: the compute ends up right", () => {
+            const s = signal(1);
+            const b = c.task(() => "b0");
+            const x = c.compute((c) => c.val(s) + "," + c.val(b));
+            const rr = c.compute((c) => "rr(" + c.val(x) + ")");
+            const seen = [];
+            const r = root((c) => { c.effect((c) => { seen.push(c.val(rr)); }); });
+            batch(() => {
+                c.set(s, 2);
+                c.post((pc) => { pc.suspend((resolve) => { rr.get(); resolve(); }); });
+                c.set(b, "b1");
+                c.post((pc) => { pc.suspend((resolve) => { rr.get(); resolve(); }); });
+            });
+            expect([x.get(), rr.get()]).toEqual(["2,b1", "rr(2,b1)"]);
+            expect(seen[seen.length - 1]).toBe("rr(2,b1)");
+            r.dispose();
+        });
+
+        test("a request made before the post's write does not move the write ahead of one made in between", () => {
+            const t = c.task(() => "base");
+            let ok;
+            c.post((pc) => {
+                pc.suspend((resolve) => { ok = resolve; });
+                c.set(t, "plain");
+                pc.set(t, "a");
+            });
+            expect(t.get()).toBe("a");
+            ok();
+            expect(t.get()).toBe("a");
+        });
+
+        test("a write made before the load is answered, in one batch, takes the load's place", () => {
+            let done;
+            const t = c.task((c) => { c.suspend((resolve) => { done = resolve; }); }, "seed");
+            let got;
+            const w = c.task((c) => { c.suspend(t, (v) => { got = v; return v; }); });
+            batch(() => {
+                c.set(t, "written");
+                done("answer");
+            });
+            expect([got, t.get(), w.get()]).toEqual(["written", "written", "written"]);
+        });
+
+        test("an answer made before a write, in one batch: the write's updater gets the answer", () => {
+            let done;
+            const t = c.task((c) => { c.suspend((resolve) => { done = resolve; }); }, "seed");
+            batch(() => {
+                done("answer");
+                c.set(t, (v) => v + "+u");
+            });
+            expect(t.get()).toBe("answer+u");
+        });
+
+        test("what a request writes has landed when the next step runs", () => {
+            const s = signal(1);
+            const t = c.task(() => new Promise(() => {}), "seed");
+            let saw;
+            const w = c.task((c) => { c.suspend(t, (v) => { saw = "t=" + v + ", s=" + s.get(); return v; }); });
+            c.post((pc) => {
+                pc.suspend((resolve) => {
+                    c.set(s, 2);
+                    c.set(t, "written");
+                    resolve();
+                });
+            });
+            expect(saw).toBe("t=written, s=2");
+            expect(w.get()).toBe("written");
+        });
+
+        test("a request that posts again without end is stopped as a cycle", () => {
+            let posts = 0;
+            const again = (pc) => {
+                posts++;
+                pc.suspend((resolve) => {
+                    resolve();
+                    c.post(again);
+                });
+            };
+            let caught;
+            try {
+                c.post(again);
+            } catch (err) {
+                caught = err;
+            }
+            expect(String(caught.error.message)).toBe("Cycle detected");
+            expect(posts).toBeGreaterThan(1000);
+            /** The queue is clean: a later write and a later post work. */
+            const t = c.task(() => 1);
+            c.set(t, 2);
+            let sent = false;
+            c.post((pc) => {
+                pc.set(t, 3);
+                pc.suspend((resolve) => { sent = true; resolve(); });
+            });
+            expect([t.get(), sent, t.is(LOADING)]).toEqual([3, true, false]);
+        });
+
+        test("after a flush stopped as a cycle, task writes and posts still work", () => {
+            const s = signal(0);
+            const t = c.task(() => "base");
+            const other = c.task(() => "o");
+            const r = root((c) => {
+                c.effect((c) => {
+                    const v = c.val(s);
+                    if (v > 0 && v < 200001) {
+                        c.set(t, "w" + v);
+                        c.set(s, v + 1);
+                    }
+                });
+            });
+            let caught;
+            try {
+                c.set(s, 1);
+            } catch (err) {
+                caught = err;
+            }
+            expect(String(caught.error.message)).toBe("Cycle detected");
+            r.dispose();
+            c.set(other, "o2");
+            expect(other.get()).toBe("o2");
+            let sent = false;
+            c.post((pc) => {
+                pc.set(other, "g");
+                pc.suspend((resolve) => { sent = true; resolve(); });
+            });
+            expect([other.get(), sent, other.is(LOADING)]).toEqual(["g", true, false]);
         });
     });
 
