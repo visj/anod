@@ -405,7 +405,13 @@
       "$release": "Ar",
       "$settleTask": "Pr",
       "$keep": "Cr",
-      "$sendNext": "xr"
+      "$sendNext": "xr",
+      "$LATERS": "tf",
+      "$LATER_QUEUED": "nf",
+      "$LATER": "lf",
+      "$writeTask": "uf",
+      "$later": "ef",
+      "$runLater": "ff"
     }
   },
   "props": {

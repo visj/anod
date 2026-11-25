@@ -47,7 +47,7 @@ function runIsolated(body) {
 }
 
 describe("c.set(): the same verb on a signal and on a task", () => {
-	/** Was B2, on a resource. A task is written as a signal is: the updater runs at the call (writeCompute). */
+	/** Was B2, on a resource. A task's updater runs at the call, as a signal's does, unless a post is in play (writeTask). */
 	test("c.set(task, updater) at idle whose updater throws throws its own value, as for a signal", () => {
 		const r = c.task(() => 0);
 		let err;

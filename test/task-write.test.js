@@ -338,6 +338,27 @@ describe("a plain write to a stale task", () => {
     });
 });
 
+describe("a plain write and c.defer()", () => {
+    test("a deferred dep that changed during the load leaves the task stale: it loads again", async () => {
+        const id = signal(1);
+        let loads = 0;
+        const answers = [];
+        const t = c.task(async (cx) => {
+            loads++;
+            const n = cx.defer(id);
+            await cx.suspend(new Promise((resolve) => { answers.push(resolve); }));
+            return "L" + n;
+        }, "seed");
+        c.set(id, 2);
+        c.set(t, "written");
+        expect(t.get()).toBe("written");
+        expect(loads).toBe(2);
+        answers[1]();
+        await tick();
+        expect(t.get()).toBe("L2");
+    });
+});
+
 describe("a plain write to a task that waits on a callback", () => {
     test("is not overwritten by a late resolve", () => {
         let res;

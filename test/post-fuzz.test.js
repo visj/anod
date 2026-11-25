@@ -17,7 +17,7 @@ import { root, c, LOADING } from "#anod";
  *
  * The truth: a task shows its first value with every write made to it
  * since folded over it, in order, without the writes of posts that
- * failed. A post's writes to a task stay together, in the place of its
+ * failed. A plain updater is replayed as a post's is. A post's writes to a task stay together, in the place of its
  * first. A task is loading while a post that wrote it is unsettled.
  *
  * Checked after every step: each task shows the truth and is loading
@@ -215,9 +215,9 @@ async function runPosts(seed, steps) {
             const i = ri(NT);
             if (rnd() < 0.5) {
                 const tok = token();
-                const value = shown(i) + tok;
-                c.set(tasks[i], (v) => v + tok);
-                enter(i, null, value);
+                const updater = (v) => v + tok;
+                c.set(tasks[i], updater);
+                enter(i, null, updater);
             } else {
                 const value = "p" + token();
                 c.set(tasks[i], value);

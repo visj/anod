@@ -538,7 +538,8 @@ async function setQuantity(c, n) {
 * **Values and updaters.** A value, `c.set(task, 4)`, is what the task shows until a later write. An updater, `c.set(task, (v) => v + 1)`, is kept and replayed when the writes before it change: when an earlier post fails, or its answer differs from its guess.
 * **One request, several tasks.** A post can write any number of tasks. Its writes land in one tick, and are kept or dropped together. A post that makes two requests in sequence keeps its writes shown until both are done.
 * **The task is loading meanwhile.** While a post that wrote a task is unsettled, `is(LOADING)` is true, `c.pending(task)` sees it, and a node that awaits the task waits for the value the posts leave. The task doesn't run its own fn until they have settled: a load in flight when the first write lands is dropped, since nothing can tell whether it read the server before or after the post, and the task loads again afterwards. So do a dependency that changed and a `refresh()` made meanwhile.
-* **A plain `c.set()` while posts are unsettled** joins their order: it shows at once, and nothing is dropped.
+* **A plain `c.set()` while posts are unsettled** joins their order: it shows at once, and nothing is dropped. An updater written then is replayed like a post's, so a message the server pushes meanwhile is applied over a post's answer, not over its guess.
+* **Nothing sees half a batch.** A post's request is sent, and its failure handled, once every write of the batch that started it has landed.
 * **A post runs to completion.** Nothing re-runs or disposes it, not even the disposal of the owner that posted.
 * **A failed post** goes to the `c.recover()` handlers of the owner that posted, as a `PANIC`. With none, the flush throws it: to the caller of `reject()`, or as an unhandled rejection.
 * **Signals and computes** are written by a post as by any run: a plain write, which a failure doesn't undo.

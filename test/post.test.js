@@ -485,7 +485,7 @@ describe("c.post()", () => {
             expect(qty.is(LOADING)).toBe(false);
         });
 
-        test("while posts are unsettled, then they all fail: the write stays", () => {
+        test("an updater while posts are unsettled is replayed: it is applied over what the posts leave", () => {
             const { request, take } = requests();
             const qty = c.task(() => 1);
             c.post((c) => { c.set(qty, 2); request(c, "a"); });
@@ -494,8 +494,99 @@ describe("c.post()", () => {
             try {
                 take("a").fail(new Error("no"));
             } catch (err) { /* thrown to the caller of reject */ }
-            expect(qty.get()).toBe(12);
+            expect(qty.get()).toBe(11);
             expect(qty.is(LOADING)).toBe(false);
+        });
+
+        test("an updater is applied over the server's answer to a post, not over its guess", () => {
+            const { request, take } = requests();
+            const list = c.task(() => []);
+            const guess = { text: "sending" };
+            c.post((c) => {
+                c.set(list, (v) => v.concat(guess));
+                request(c, "a", (saved) => {
+                    c.set(list, (v) => v.map((m) => (m === guess ? saved : m)));
+                });
+            });
+            /** A message pushed by the server while the post is unsettled. */
+            c.set(list, (v) => v.concat({ text: "pushed" }));
+            expect(list.get().map((m) => m.text)).toEqual(["sending", "pushed"]);
+            take("a").ok({ text: "sent" });
+            expect(list.get().map((m) => m.text)).toEqual(["sent", "pushed"]);
+        });
+
+        test("with no post in play, an updater runs at the call, as a signal's does", () => {
+            const t = c.task(() => 1);
+            const log = [];
+            batch(() => {
+                c.set(t, (v) => { log.push("updater " + v); return v + 1; });
+                c.set(t, (v) => { log.push("updater " + v); return v * 10; });
+                log.push("after");
+            });
+            expect(log).toEqual(["updater 1", "updater 2", "after"]);
+            expect(t.get()).toBe(20);
+        });
+
+        test("with no post in play, an updater that throws throws its own value, and writes nothing", () => {
+            const t = c.task(() => 1);
+            let caught;
+            try {
+                c.set(t, () => { throw "upd"; });
+            } catch (err) {
+                caught = err;
+            }
+            expect(caught).toBe("upd");
+            expect([t.get(), t.is(LOADING)]).toEqual([1, false]);
+            c.set(t, 2);
+            expect(t.get()).toBe(2);
+        });
+
+        test("while a post holds a write, an updater that throws is thrown by the flush, and writes nothing", () => {
+            const { request, take } = requests();
+            const t = c.task(() => 1);
+            c.post((pc) => { pc.set(t, 2); request(pc, "a"); });
+            let caught;
+            try {
+                c.set(t, () => { throw new Error("upd"); });
+            } catch (err) {
+                caught = err;
+            }
+            expect(caught.type).toBe(PANIC);
+            expect(caught.error.message).toBe("upd");
+            expect(t.get()).toBe(2);
+            take("a").ok();
+            expect([t.get(), t.is(LOADING)]).toEqual([2, false]);
+        });
+
+        test("in one tick with a post: the post's write, its answer and a plain updater all count", () => {
+            const t = c.task(() => "base");
+            let ok;
+            batch(() => {
+                c.post((pc) => {
+                    pc.set(t, (v) => v + "+post");
+                    pc.suspend((resolve) => { ok = resolve; });
+                });
+                c.set(t, (v) => v + "+plain");
+            });
+            expect(t.get()).toBe("base+post+plain");
+            ok();
+            expect(t.get()).toBe("base+post+plain");
+            const n = c.task(() => 1);
+            let answer;
+            c.post((pc) => {
+                pc.set(n, (v) => v + 1);
+                pc.suspend((resolve) => {
+                    answer = (server) => {
+                        pc.set(n, server);
+                        resolve();
+                    };
+                });
+            });
+            batch(() => {
+                answer(100);
+                c.set(n, (v) => v + 1);
+            });
+            expect(n.get()).toBe(101);
         });
 
         test("to a loading task takes the load's place, and its late answer is dropped", async () => {
@@ -1275,6 +1366,107 @@ describe("c.post()", () => {
             await tick();
             expect(got).toBe("loaded");
             r.dispose();
+        });
+    });
+
+    describe("nothing a post or a task write runs sees half a batch", () => {
+        const graph = () => {
+            const s = signal(1), s2 = signal(10);
+            const saw = [];
+            const x = c.compute((c) => { const v = c.val(s) + "," + c.val(s2); saw.push(v); return v; });
+            const rr = c.compute((c) => "rr(" + c.val(x) + ")");
+            saw.length = 0;
+            return { s, s2, saw, x, rr };
+        };
+
+        test("a request is sent once every write of its batch has landed", () => {
+            const { s, s2, saw, rr } = graph();
+            const t = c.task(() => "base");
+            let payload;
+            batch(() => {
+                c.set(s, 2);
+                c.post((pc) => {
+                    pc.set(t, "guess");
+                    pc.suspend(() => { payload = rr.get(); });
+                });
+                c.set(s2, 20);
+            });
+            expect(payload).toBe("rr(2,20)");
+            expect(saw).toEqual(["2,20"]);
+            expect(rr.get()).toBe("rr(2,20)");
+        });
+
+        test("a waiter resumed by a write to a loading task reads the whole batch", () => {
+            const { s, s2, saw, x, rr } = graph();
+            const t = c.task(() => new Promise(() => {}), "seed");
+            const w = c.task((c) => {
+                const r = c.val(rr);
+                c.suspend(t, (v) => v + "/" + r);
+            }, void 0, EAGER);
+            saw.length = 0;
+            batch(() => {
+                c.set(s, 2);
+                c.set(t, "written");
+                c.set(s2, 20);
+            });
+            expect(saw).toEqual(["2,20"]);
+            expect([x.get(), rr.get(), w.get()]).toEqual(["2,20", "rr(2,20)", "written/rr(2,20)"]);
+        });
+
+        test("the recover handler of a post that fails in a batch reads the whole batch", () => {
+            const { s, s2, saw, rr } = graph();
+            const t = c.task(() => "base");
+            let fail, seen;
+            const r = root((c) => {
+                c.recover(() => { seen = rr.get(); });
+                c.post((pc) => {
+                    pc.set(t, "guess");
+                    pc.suspend((_, reject) => { fail = reject; });
+                });
+            });
+            batch(() => {
+                c.set(s, 2);
+                fail(new Error("no"));
+                c.set(s2, 20);
+            });
+            expect(seen).toBe("rr(2,20)");
+            expect(saw).toEqual(["2,20"]);
+            expect(rr.get()).toBe("rr(2,20)");
+            r.dispose();
+        });
+
+        test("the cleanups of a load that a write takes the place of read the whole batch", () => {
+            const { s, s2 } = graph();
+            const seen = [];
+            const t = c.task((c) => {
+                c.cleanup(() => { seen.push(s.get() + "/" + s2.get()); });
+                return new Promise(() => {});
+            }, "seed");
+            batch(() => {
+                c.set(s, 2);
+                c.set(t, "written");
+                c.set(s2, 20);
+            });
+            expect(seen).toEqual(["2/20"]);
+        });
+
+        test("a request made before the post's write in one fn still takes its turn on that task", () => {
+            const t = c.task(() => "base");
+            const sent = [];
+            let first;
+            c.post((pc) => {
+                pc.set(t, (v) => v + "+e");
+                pc.suspend((resolve) => { sent.push("E"); first = resolve; });
+            });
+            c.post((pc) => {
+                pc.suspend((resolve) => { sent.push("P"); resolve(); });
+                pc.set(t, (v) => v + "+p");
+            });
+            expect(sent).toEqual(["E"]);
+            expect(t.get()).toBe("base+e+p");
+            first();
+            expect(sent).toEqual(["E", "P"]);
+            expect([t.get(), t.is(LOADING)]).toEqual(["base+e+p", false]);
         });
     });
 

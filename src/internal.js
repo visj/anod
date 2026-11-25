@@ -440,6 +440,20 @@ var SHIELDS = [];
  */
 var POSTS = 0;
 
+/**
+ * What waits for the tick's writes to land, as [fn, node] pairs, run in
+ * order as fn(node): a write to a task, and every step of a post (its
+ * writes, its request, its settle). These run user code, a request, an
+ * updater, a waiter's callback, a recover handler, which must see the
+ * whole tick, not the writes that happened to be queued before it. One
+ * entry on the write queue stands for all of them (LATER, runLater).
+ * @const @type {Array<Function | Compute | Post>}
+ */
+var LATERS = [];
+
+/** Whether LATER is on the write queue for what LATERS holds. */
+var LATER_QUEUED = false;
+
 /* Engine state: errors on their way out of anod. */
 
 /**
@@ -758,6 +772,13 @@ function Post(owner) {
 	/** @type {Function | null} */
 	this._reject = null;
 }
+
+/**
+ * The node that stands on the write queue for what LATERS holds: a
+ * signal, so that the drain sees no new kind of node.
+ * @const
+ */
+var LATER = new Signal(void 0);
 
 /** The prototypes, which the methods are assigned to. @const */
 var RootProto = Root.prototype;
@@ -2022,21 +2043,20 @@ function commit(node) {
 }
 
 /**
- * A write to a compute or a task. On a compute it overrides the value
- * the fn derived, until a dep changes: the fn then runs again, with the
- * written value as prev. On a task it is the value from now on, as a
- * server's push is. The value waits in _pending for the tick to commit
- * it, as a signal's does, and outside any run the write is a tick of
- * its own. An updater runs at once, on the value the writes queued
- * before it leave. A disposed node takes no writes.
+ * A write to a compute. It overrides the value the fn derived, until a
+ * dep changes: the fn then runs again, with the written value as prev.
+ * The value waits in _pending for the tick to commit it, as a signal's
+ * does, and outside any run the write is a tick of its own. An updater
+ * runs at once, on the value the writes queued before it leave. A
+ * disposed node takes no writes. A task has rules of its own
+ * (writeTask).
  *
  * A compute is brought up to date before it is written, as a read
  * would: the write overrides what the fn derives now, so a change of a
  * dep made before the write does not undo it later. Only running the fn
  * can do that: its deps are the ones its last run read, and a compute
  * marked fresh over them could miss a dep it reads now, or be left
- * waiting on one that waits on it. A task is not run for a write: one
- * that is stale loads on its next read, with the write as prev.
+ * waiting on one that waits on it.
  * @template T
  * @param {Compute<T>} node
  * @param {T | (function(T): T)} value
@@ -2047,10 +2067,11 @@ function writeCompute(node, value) {
 	if (flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
 		return;
 	}
-	if (
-		flag & (FLAG_STALE | FLAG_PENDING) &&
-		!(flag & (FLAG_SCHEDULED | FLAG_RUNNING | FLAG_ASYNC))
-	) {
+	if (flag & FLAG_ASYNC) {
+		writeTask(node, value);
+		return;
+	}
+	if (flag & (FLAG_STALE | FLAG_PENDING) && !(flag & (FLAG_SCHEDULED | FLAG_RUNNING))) {
 		if (IDLE) {
 			pull(node);
 		} else {
@@ -2081,27 +2102,117 @@ function writeCompute(node, value) {
 	node._pending = value;
 	if (!(flag & FLAG_SCHEDULED)) {
 		node._flag = flag | FLAG_SCHEDULED;
-		postSettle(node, null, commitCompute);
+		/** One that waits on a callback is written as a task is: the
+		 *  write ends that wait, which runs user code. */
+		if (flag & (FLAG_LOADING | FLAG_WAITER)) {
+			later(commitCompute, node);
+		} else {
+			postSettle(node, null, commitCompute);
+		}
 	}
-	/** Behind what a step queued, so that writes land in the order they
-	 *  were made. */
 	if (IDLE) {
 		flush();
 	}
 }
 
 /**
- * Drain handler for a write to a compute or a task: stores what its
- * queued writes left, and tells its readers if that changed. It runs no
- * fn: a dep that changed in the same tick left the node stale, and its
- * run then takes the written value as prev.
+ * A write to a task: its value from now on, as a server's push is. It
+ * never runs the task: one that is stale loads on its next read, with
+ * the write as prev.
  *
- * The write replaces an error. A load in flight started before the
- * write, so the write takes its place (supersede), and the task's
- * waiters resume with the value (settleTask). On a task that holds the
- * writes of posts, the write joins their order, settled already: it
- * shows at once, and is the task's value for good once the posts before
- * it have settled.
+ * An updater runs at the call, as a signal's does, on the value the
+ * task holds, or on what the writes queued before it leave. Unless a
+ * post is in play: while posts hold writes in the task's log, or a
+ * step of one waits for this tick's writes to land, the updater is
+ * kept instead. It then runs when the write lands, and in the log it is
+ * replayed with the posts' writes, so it is applied over the server's
+ * answer to a post, not over the post's guess.
+ * @template T
+ * @param {Compute<T>} node
+ * @param {T | (function(T): T)} value
+ * @returns {void}
+ */
+function writeTask(node, value) {
+	let flag = node._flag;
+	if (flag & FLAG_SCHEDULED) {
+		if (typeof value === "function") {
+			let first = node._pending;
+			let next = value;
+			value = typeof first === "function"
+				? function (current) {
+					return next(first(current));
+				}
+				: next(first);
+		}
+		node._pending = value;
+	} else {
+		if (typeof value === "function" && !(flag & FLAG_POSTED) && !LATER_QUEUED) {
+			let current = node._value;
+			value = value(current instanceof Fault ? current._val : current);
+		}
+		node._flag = flag | FLAG_SCHEDULED;
+		node._pending = value;
+		later(commitCompute, node);
+	}
+	if (IDLE) {
+		flush();
+	}
+}
+
+/**
+ * Queues fn(node) to run once the tick's writes have landed (LATERS).
+ * @param {function(?): void} fn
+ * @param {Compute | Post} node
+ * @returns {void}
+ */
+function later(fn, node) {
+	LATERS.push(fn, node);
+	if (!LATER_QUEUED) {
+		LATER_QUEUED = true;
+		postSettle(LATER, null, runLater);
+	}
+}
+
+/**
+ * Drain handler for LATER: runs what LATERS holds, in order, what they
+ * queue in turn included. A write queued behind it lands first: it
+ * moves to the end of the queue until it is the last entry. One that
+ * throws does not keep the rest from running.
+ * @param {Signal} node - LATER
+ * @returns {void}
+ */
+function runLater(node) {
+	if (SENDERS[SENDER_COUNT - 1] !== node) {
+		postSettle(node, null, runLater);
+		return;
+	}
+	let laters = LATERS;
+	for (let i = 0; i < laters.length; i += 2) {
+		try {
+			laters[i](laters[i + 1]);
+		} catch (err) {
+			collect(err);
+		}
+	}
+	laters.length = 0;
+	LATER_QUEUED = false;
+	/** What they ran, ran at this time: a write later in the drain
+	 *  comes after it. */
+	TIME++;
+}
+
+/**
+ * Stores what the queued writes to a compute or a task left, and tells
+ * its readers if that changed. For a compute it is the drain handler of
+ * the write, and runs no fn: a dep that changed in the same tick left
+ * the node stale, and its run then takes the written value as prev.
+ *
+ * A write to a task lands after the tick's other writes (later). It
+ * replaces an error. A load in flight started before the write, so the
+ * write takes its place (supersede), and the task's waiters resume with
+ * the value (settleTask). On a task that holds the writes of posts, the
+ * write joins their order, settled already: it shows at once, and is
+ * the task's value for good once the posts before it have settled.
  * @template T
  * @param {Compute<T>} node
  * @returns {void}
@@ -2118,6 +2229,12 @@ function commitCompute(node) {
 		log.push(null, value);
 		refold(node, log);
 		return;
+	}
+	/** An updater that was kept (writeTask), on the value the task
+	 *  holds: one that throws writes nothing. */
+	if (flag & FLAG_ASYNC && typeof value === "function") {
+		let current = node._value;
+		value = value(current instanceof Fault ? current._val : current);
 	}
 	let chan = node._chan;
 	let loading = (flag & FLAG_LOADING) !== 0 || (chan !== null && chan._stream === node._time);
@@ -2177,9 +2294,9 @@ function supersede(node) {
 	let chan = node._chan;
 	if (chan !== null) {
 		/** What it read with c.defer() is linked, as when it settles: it
-		 *  still runs again when one of them changes. */
-		if (chan._defers !== null) {
-			settleDeps(node);
+		 *  runs again when one of them changes, or has since. */
+		if (chan._defers !== null && settleDeps(node)) {
+			node._flag |= FLAG_STALE;
 		}
 		resetChannel(node);
 	}
@@ -2855,11 +2972,7 @@ ComputeProto._dispose = function () {
 		if (chan._log !== null) {
 			let log = chan._log;
 			chan._log = null;
-			for (let i = 1; i < log.length; i += 2) {
-				if (log[i] !== null) {
-					postSettle(/** @type {Post} */(log[i]), null, sendPost);
-				}
-			}
+			sendNext(log);
 		}
 	}
 	let error = this._hooks !== null ? clearHooks(this) : null;
@@ -3591,7 +3704,8 @@ function post(fn, arg) {
 
 /**
  * Runs a post's fn, inside the transaction that starts it: what it
- * writes lands when that tick commits, and its request is sent after.
+ * writes lands when that tick commits, and its request is sent once
+ * every write of the tick has landed.
  * @template A
  * @param {Post} node
  * @param {function(Post, A): *} fn
@@ -3627,7 +3741,7 @@ function runPost(node, fn, arg) {
 			return;
 		}
 	}
-	postSettle(node, null, settlePost);
+	later(settlePost, node);
 }
 
 /**
@@ -3656,7 +3770,7 @@ PostProto.set = function (sender, value) {
 		) {
 			if (this._pending === null) {
 				this._pending = [sender, value];
-				postSettle(this, null, landPost);
+				later(landPost, this);
 			} else {
 				this._pending.push(sender, value);
 			}
@@ -3704,7 +3818,7 @@ PostProto.suspend = function (request) {
 	/** Behind what the step wrote: its turn is taken on those tasks too.
 	 *  The step ends here, as a node's does at its suspend: what the
 	 *  flush throws is not the post's error (endTick). */
-	postSettle(this, null, sendPost);
+	later(sendPost, this);
 	if (IDLE) {
 		TICKING = true;
 		endTick();
@@ -3723,16 +3837,16 @@ PostProto._type = 0;
 ClockProto.post = EffectProto.post = PostProto.post = post;
 
 /**
- * Drain handler for what a post wrote to tasks in one tick: each write
- * enters its task's log, and the tasks show them. A post that failed
- * since writes nothing.
+ * Lands what a post wrote to tasks in one tick: each write enters its
+ * task's log, and the tasks show them. A post that failed since writes
+ * nothing.
  * @param {Post} node
  * @returns {void}
  */
 function landPost(node) {
 	let writes = node._pending;
 	node._pending = null;
-	if (node._flag & FLAG_ERROR) {
+	if (writes === null || node._flag & FLAG_ERROR) {
 		return;
 	}
 	let count = writes.length;
@@ -3884,12 +3998,16 @@ function canSend(node) {
  * Sends a post's request if it is the post's turn: calls it with its
  * resolve and reject, and adopts a promise it returns. A request that
  * throws has failed. Otherwise the request waits in _send, until a post
- * before it settles (settleLog). A post that failed sends nothing. Also
- * the drain handler for a request just made.
+ * before it settles (sendNext). A post that failed sends nothing. What
+ * the post wrote in the tick lands first, so its turn is taken on those
+ * tasks too.
  * @param {Post} node
  * @returns {void}
  */
 function sendPost(node) {
+	if (node._pending !== null) {
+		landPost(node);
+	}
 	let request = node._send;
 	if (request === null || node._flag & FLAG_ERROR || !canSend(node)) {
 		return;
@@ -3909,8 +4027,6 @@ function sendPost(node) {
 	} catch (err) {
 		reject(err);
 	}
-	/** What the request pulled ran at this time (see commitCompute). */
-	TIME++;
 }
 
 /**
@@ -3955,17 +4071,18 @@ function endPost(node, value, failed) {
 		node._value = value;
 	}
 	node._flag = flag;
-	postSettle(node, null, settlePost);
+	later(settlePost, node);
 	if (IDLE) {
 		flush();
 	}
 }
 
 /**
- * Drain handler for a post that ended. Its writes are settled in each
- * log (settleLog): kept, or removed if it failed. A request that still
- * waited is never sent. The error of a failed post goes to the handlers
- * of the owner that posted, and the flush throws what none takes.
+ * Settles a post that ended, once the tick's writes have landed. Its
+ * writes are settled in each log (settleLog): kept, or removed if it
+ * failed. A request that still waited is never sent. The error of a
+ * failed post goes to the handlers of the owner that posted, and the
+ * flush throws what none takes.
  * @param {Post} node
  * @returns {void}
  */
@@ -4048,15 +4165,16 @@ function settleLog(task, log, node, failed) {
 }
 
 /**
- * Sends the requests of the posts in a log that waited for one that
- * has settled, or for a task that is gone.
+ * Lets the posts in a log send their requests, if they waited for a
+ * post that has settled, or for a task that is gone.
  * @param {Array} log
  * @returns {void}
  */
 function sendNext(log) {
 	for (let i = 1; i < log.length; i += 2) {
-		if (log[i] !== null) {
-			sendPost(/** @type {Post} */(log[i]));
+		let node = /** @type {Post | null} */ (log[i]);
+		if (node !== null && node._send !== null) {
+			later(sendPost, node);
 		}
 	}
 }
@@ -7557,6 +7675,11 @@ function dropQueues() {
 		SENDERS[i]._flag &= ~FLAG_SCHEDULED;
 		SENDERS[i] = PAYLOADS[i] = UPDATES[i] = null;
 	}
+	for (let i = 1; i < LATERS.length; i += 2) {
+		LATERS[i]._flag &= ~FLAG_SCHEDULED;
+	}
+	LATERS.length = 0;
+	LATER_QUEUED = false;
 	DISPOSER_COUNT = SENDER_COUNT = COMPUTE_COUNT = SCOPE_COUNT = RECEIVER_COUNT = ACTION_COUNT = 0;
 	for (let i = 0; i < LEVELS.length; i++) {
 		LEVELS[i] = 0;
