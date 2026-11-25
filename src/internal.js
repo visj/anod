@@ -2114,6 +2114,15 @@ function writeCompute(node, value) {
 	}
 	node._pending = value;
 	if (!(flag & FLAG_SCHEDULED)) {
+		/** Outside any run, with nothing queued, it is committed as a
+		 *  tick of its own, and never enters the write queue: the drain
+		 *  then reads signals alone, as it does in a program that writes
+		 *  no computes. With a step's writes queued, it lands behind
+		 *  them, in the order the writes were made. */
+		if (IDLE && SENDER_COUNT === 0) {
+			transact(commitCompute, node);
+			return;
+		}
 		node._flag = flag | FLAG_SCHEDULED;
 		postSettle(node, null, commitCompute);
 	}
