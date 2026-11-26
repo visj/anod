@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { root, signal, c, DISPOSED } from "#anod";
-import { PANIC } from "#anod-internal";
+import { root, signal, c, Status } from "#anod";
+import { Defect } from "#anod-internal";
 import { spawnSync } from "node:child_process";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -36,7 +36,7 @@ function thrown(fn) {
  */
 function runIsolated(body) {
     const src = new URL("../../src/index.js", import.meta.url).href;
-    const script = `import { root, signal, c, DISPOSED } from ${JSON.stringify(src)};\n` + body;
+    const script = `import { root, signal, c, Status } from ${JSON.stringify(src)};\n` + body;
     const args = process.versions.bun !== void 0 ? ["-e", script] : ["--input-type=module", "-e", script];
     const out = spawnSync(process.execPath, args, { encoding: "utf8" });
     try {
@@ -79,7 +79,7 @@ describe("root() that throws leaves nothing behind", () => {
                 r.set(s, 1);
             })
         );
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("child");
         c.set(w, 1);
         expect(log).toEqual(["watch 0", "root cleanup"]);

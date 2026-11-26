@@ -1,12 +1,7 @@
 export {
-    REFUSE,
-    FATAL,
-    LAZY,
-    STABLE,
-    EAGER,
-    DISPOSED,
-    LOADING,
-    ERROR,
+    Mode,
+    Status,
+    Defect,
     c,
     signal,
     root

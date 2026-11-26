@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, ERROR } from "#anod";
-import { flush, PANIC } from "#anod-internal";
+import { signal, root, c, Status } from "#anod";
+import { flush, Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick).then(tick);
@@ -207,7 +207,7 @@ describe("throw mid-drain: engine state afterwards", () => {
         } catch (e) {
             caught = e;
         }
-        expect(caught.type).toBe(PANIC);
+        expect(caught.type).toBe(Defect.Panic);
         expect(caught.error.message).toBe("Cycle detected");
         expect(caught.inner).toBe(null);
         r.dispose();

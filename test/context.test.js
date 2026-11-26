@@ -1,5 +1,5 @@
 import { describe, test, expect, expectCollected } from "#test-runner";
-import { signal, root, c, EAGER } from "#anod";
+import { signal, root, c, Mode } from "#anod";
 
 /**
  * The context of a task or a spawn belongs to one activation. It ends
@@ -82,7 +82,7 @@ describe("a context belongs to one activation", () => {
 		const t = c.task(s, (val, c) => {
 			ctxs.push(c);
 			return val;
-		}, 0, EAGER);
+		}, 0, Mode.Eager);
 		const sp = c.spawn(s, (val, c) => {
 			ctxs.push(c);
 		});
@@ -167,7 +167,7 @@ describe("an ended context", () => {
 				taskCtx = c;
 			}
 			return 1;
-		}, 0, EAGER);
+		}, 0, Mode.Eager);
 		c.set(s, 1);
 		return { s, sp, t, spawnCtx, taskCtx };
 	}

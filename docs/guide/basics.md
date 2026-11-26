@@ -133,7 +133,7 @@ A few rules follow from this:
 A compute is a derived value. It subscribes to the signals and computes it reads, and is out of date when any of them changes.
 
 ```ts
-import { c, signal, LAZY } from "anod";
+import { c, signal, Mode } from "anod";
 
 const temp = signal(10);
 
@@ -146,8 +146,8 @@ const feelsCold = c.compute((c) => {
 	return c.get(temp) < 0;
 });
 
-/** LAZY skips the first run too: this one runs when it is first read. */
-const shiver = c.compute((c) => (c.get(feelsCold) ? "Brr" : ""), "", LAZY);
+/** Mode.Lazy skips the first run too: this one runs when it is first read. */
+const shiver = c.compute((c) => (c.get(feelsCold) ? "Brr" : ""), "", Mode.Lazy);
 
 c.set(temp, 15); // nothing reads feelsCold, so nothing prints
 

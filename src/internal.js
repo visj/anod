@@ -163,6 +163,13 @@ const TRACKING = FLAG_TRACKING;
 /** The bits is() answers for. Every other bit reads as unset. */
 const PUBLIC = EAGER | TRACKING | DISPOSED | LOADING | ERROR;
 
+/** The creation options by name, as the public API has them:
+ *  `Mode.Lazy | Mode.Stable`. The engine reads the bits. */
+var Mode = { Lazy: LAZY, Stable: STABLE, Eager: EAGER };
+
+/** The states is() answers for by name: `is(Status.Loading)`. */
+var Status = { Disposed: DISPOSED, Loading: LOADING, Error: ERROR };
+
 /**
  * A thenable that silently swallows .then() callbacks. When an async
  * node is disposed or re-run mid-flight, `await c.suspend(promise)`
@@ -558,6 +565,11 @@ function Defect(error, type) {
 	/** @type {Array<Defect> | null} */
 	this.inner = null;
 }
+
+/** A Defect's types by name, on the class: `err.type === Defect.Panic`. */
+Defect.Refuse = REFUSE;
+Defect.Panic = PANIC;
+Defect.Fatal = FATAL;
 
 /**
  * What a failed node holds as its value while FLAG_ERROR is set: the
@@ -8404,17 +8416,10 @@ export {
 	TYPE_SENDER,
 	TYPE_RECEIVER,
 	FLAG_VISIT,
-	REFUSE,
-	PANIC,
-	FATAL,
 	Defect,
-	LAZY,
-	STABLE,
+	Mode,
+	Status,
 	TRACKING,
-	EAGER,
-	DISPOSED,
-	LOADING,
-	ERROR,
 	c,
 
 	Clock,

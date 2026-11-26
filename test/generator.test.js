@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, ERROR, LOADING, DISPOSED } from "#anod";
+import { signal, root, c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 
 /**
@@ -37,7 +37,7 @@ describe("a generator task", () => {
 			return x + y + p + q;
 		});
 		c.peek(t);
-		expect(t.is(LOADING)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(true);
 		await settle();
 		expect(c.peek(t)).toBe(8);
 		t.dispose();
@@ -56,7 +56,7 @@ describe("a generator task", () => {
 			return sum + p + q;
 		});
 		expect(c.peek(t)).toBe(1 + 5 + 5 + 5);
-		expect(t.is(LOADING)).toBe(false);
+		expect(t.is(Status.Loading)).toBe(false);
 		t.dispose();
 	});
 
@@ -95,9 +95,9 @@ describe("a generator task", () => {
 			throw new Error("thrown");
 		});
 		c.peek(t);
-		expect(u.is(ERROR)).toBe(true);
+		expect(u.is(Status.Error)).toBe(true);
 		await settle();
-		expect(t.is(ERROR)).toBe(true);
+		expect(t.is(Status.Error)).toBe(true);
 		expect(c.peek(t).error.message).toBe("boom");
 		expect(c.peek(u).error.message).toBe("thrown");
 		t.dispose();
@@ -278,7 +278,7 @@ describe("a generator's finally", () => {
 			});
 		});
 		await settle();
-		expect(sp.is(DISPOSED)).toBe(true);
+		expect(sp.is(Status.Disposed)).toBe(true);
 		expect(log).toEqual(["disposed", "settled yield", "finally"]);
 		r.dispose();
 	});

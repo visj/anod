@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, LOADING, ERROR, c } from "#anod";
-import { PANIC } from "#anod-internal";
+import { signal, root, c, Status } from "#anod";
+import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = async (n = 10) => {
@@ -50,7 +50,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 				seen.push(v);
 			});
 		});
-		expect(t.is(LOADING)).toBe(false);
+		expect(t.is(Status.Loading)).toBe(false);
 		expect(c.peek(t)).toBe(3);
 		expect(seen).toEqual([3]);
 		r.dispose();
@@ -73,10 +73,10 @@ describe("steps: a suspend in a callback continues the run", () => {
 				}
 			});
 		});
-		expect(t.is(LOADING)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(true);
 		g.resolve(2);
 		await settle();
-		expect(t.is(LOADING)).toBe(false);
+		expect(t.is(Status.Loading)).toBe(false);
 		expect(c.peek(t)).toBe(3);
 		expect(seen).toEqual([3]);
 		r.dispose();
@@ -93,10 +93,10 @@ describe("steps: a suspend in a callback continues the run", () => {
 				});
 			});
 		});
-		expect(t.is(LOADING)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(true);
 		g.resolve(1);
 		await settle();
-		expect(t.is(ERROR)).toBe(false);
+		expect(t.is(Status.Error)).toBe(false);
 		expect(c.peek(t)).toBe(11);
 		r.dispose();
 	});
@@ -114,7 +114,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 		});
 		g.resolve(3);
 		await settle();
-		expect(t.is(LOADING)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(true);
 		h.resolve(4);
 		await settle();
 		expect(c.peek(t)).toBe(12);
@@ -227,7 +227,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 		});
 		g.reject("boom");
 		await settle();
-		expect(t.is(ERROR)).toBe(false);
+		expect(t.is(Status.Error)).toBe(false);
 		expect(c.peek(t)).toBe("fallback:boom");
 		r.dispose();
 	});
@@ -245,7 +245,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 		});
 		g.reject("boom");
 		await settle();
-		expect(t.is(ERROR)).toBe(true);
+		expect(t.is(Status.Error)).toBe(true);
 		expect(c.peek(t).error).toBe("boom");
 		r.dispose();
 	});
@@ -266,11 +266,11 @@ describe("steps: a suspend in a callback continues the run", () => {
 				});
 			});
 		});
-		expect(t.is(ERROR)).toBe(true);
+		expect(t.is(Status.Error)).toBe(true);
 		g.resolve(2);
 		await settle();
 		expect(ran).toBe(false);
-		expect(t.is(ERROR)).toBe(true);
+		expect(t.is(Status.Error)).toBe(true);
 		r.dispose();
 	});
 
@@ -354,10 +354,10 @@ describe("steps: a suspend in a callback continues the run", () => {
 		});
 		g.resolve(1);
 		await settle();
-		expect(sp.is(LOADING)).toBe(true);
+		expect(sp.is(Status.Loading)).toBe(true);
 		h.resolve(2);
 		await settle();
-		expect(sp.is(LOADING)).toBe(false);
+		expect(sp.is(Status.Loading)).toBe(false);
 		expect(log).toEqual(["saved 1", "receipt 2", "finalize"]);
 		r.dispose();
 	});
@@ -373,7 +373,7 @@ describe("steps: a promise a callback returns is adopted", () => {
 				cx.suspend(a, (x) => d.promise.then((y) => x + y));
 			});
 		});
-		expect(t.is(LOADING)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(true);
 		d.resolve(2);
 		await settle();
 		expect(c.peek(t)).toBe(3);
@@ -389,7 +389,7 @@ describe("steps: a promise a callback returns is adopted", () => {
 			});
 		});
 		await settle();
-		expect(t.is(ERROR)).toBe(true);
+		expect(t.is(Status.Error)).toBe(true);
 		expect(c.peek(t).error).toBe("boom");
 		r.dispose();
 	});
@@ -408,7 +408,7 @@ describe("steps: a promise a callback returns is adopted", () => {
 				cx.suspend(a, () => res);
 			});
 		});
-		expect(fromStep.is(LOADING)).toBe(false);
+		expect(fromStep.is(Status.Loading)).toBe(false);
 		expect(c.peek(fromStep)).toBe(a);
 		expect(c.peek(fromFn)).toBe(a);
 		expect(c.peek(fromRes)).toBe(res);
@@ -427,7 +427,7 @@ describe("steps: a promise a callback returns is adopted", () => {
 				});
 			});
 		});
-		expect(t.is(LOADING)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(true);
 		g.resolve("slow");
 		await settle();
 		expect(c.peek(t)).toBe("slow");
@@ -481,10 +481,10 @@ describe("steps: a promise a callback returns is adopted", () => {
 				cx.suspend(a, () => d.promise);
 			});
 		});
-		expect(sp.is(LOADING)).toBe(true);
+		expect(sp.is(Status.Loading)).toBe(true);
 		d.resolve();
 		await settle();
-		expect(sp.is(LOADING)).toBe(false);
+		expect(sp.is(Status.Loading)).toBe(false);
 		r.dispose();
 	});
 
@@ -521,8 +521,8 @@ describe("callbacks and a promise in one run fail it", () => {
 			});
 		});
 		await settle();
-		expect(t.is(ERROR)).toBe(true);
-		expect(c.peek(t).type).toBe(PANIC);
+		expect(t.is(Status.Error)).toBe(true);
+		expect(c.peek(t).type).toBe(Defect.Panic);
 		expect(log).toEqual(["after await"]);
 		r.dispose();
 	});
@@ -544,8 +544,8 @@ describe("callbacks and a promise in one run fail it", () => {
 			);
 		});
 		await settle();
-		expect(t.is(ERROR)).toBe(true);
-		expect(c.peek(t).type).toBe(PANIC);
+		expect(t.is(Status.Error)).toBe(true);
+		expect(c.peek(t).type).toBe(Defect.Panic);
 		expect(log).toEqual(["after await"]);
 		r.dispose();
 	});
@@ -588,12 +588,12 @@ describe("callbacks and a promise in one run fail it", () => {
 			c.suspend(ready, (v) => "cb:" + v);
 			return Promise.resolve("p");
 		});
-		expect(asyncFn.is(ERROR)).toBe(true);
-		expect(syncFn.is(ERROR)).toBe(true);
+		expect(asyncFn.is(Status.Error)).toBe(true);
+		expect(syncFn.is(Status.Error)).toBe(true);
 		d.resolve("x");
 		await settle();
 		expect(c.peek(asyncFn).error.message).toBe(MIX);
-		expect(c.peek(asyncFn).type).toBe(PANIC);
+		expect(c.peek(asyncFn).type).toBe(Defect.Panic);
 	});
 
 	test("a setup suspend after a plain await throws: the run fails once, and its setup's resolve never settles it", async () => {
@@ -627,7 +627,7 @@ describe("callbacks and a promise in one run fail it", () => {
 		});
 		await settle();
 		expect(seen).toEqual([void 0, "err"]);
-		expect(t.is(ERROR)).toBe(true);
+		expect(t.is(Status.Error)).toBe(true);
 		expect(log[0]).toBe("threw");
 		expect(log).not.toContain("after");
 		expect(errs.length).toBe(1);
@@ -643,7 +643,7 @@ describe("promises and plain values in suspend", () => {
 				cx.suspend(Promise.resolve(3), (x) => x * 2);
 			});
 		});
-		expect(t.is(LOADING)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(true);
 		await settle();
 		expect(c.peek(t)).toBe(6);
 		r.dispose();
@@ -660,7 +660,7 @@ describe("promises and plain values in suspend", () => {
 			});
 		});
 		await settle();
-		expect(seen.type).toBe(PANIC);
+		expect(seen.type).toBe(Defect.Panic);
 		expect(seen.error).toBe("boom");
 		expect(c.peek(t)).toBe("fallback");
 		r.dispose();
@@ -687,7 +687,7 @@ describe("promises and plain values in suspend", () => {
 			});
 		});
 		await settle();
-		expect(t.is(LOADING)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(true);
 		g.resolve(1);
 		await settle();
 		expect(c.peek(t)).toBe(6);
@@ -717,7 +717,7 @@ describe("promises and plain values in suspend", () => {
 			});
 		});
 		await settle();
-		expect(t.is(LOADING)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(true);
 		g.resolve(1);
 		await settle();
 		expect(c.peek(t)).toBe(3);
@@ -732,7 +732,7 @@ describe("promises and plain values in suspend", () => {
 			});
 		});
 		await settle();
-		expect(t.is(ERROR)).toBe(true);
+		expect(t.is(Status.Error)).toBe(true);
 		r.dispose();
 	});
 
@@ -763,7 +763,7 @@ describe("promises and plain values in suspend", () => {
 				cx.suspend([a, p], ([x, y]) => x + y);
 			});
 		});
-		expect(t.is(LOADING)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(true);
 		await settle();
 		expect(c.peek(t)).toBe(3);
 		r.dispose();
@@ -913,7 +913,7 @@ describe("a post tells readers the task is loading", () => {
 		c.post((cx) => {
 			cx.set(res, 2);
 		});
-		expect(res.is(LOADING)).toBe(false);
+		expect(res.is(Status.Loading)).toBe(false);
 		expect(c.peek(res)).toBe(2);
 		expect(runs).toBe(2);
 		r.dispose();
@@ -1078,7 +1078,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 		d.resolve(1);
 		await settle();
 		expect(runs).toEqual([0, 1]);
-		expect(t.is(LOADING)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(true);
 		expect(c.peek(t)).toBe("seed");
 	});
 
@@ -1120,7 +1120,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 			});
 		});
 		await settle();
-		expect(seen).toEqual([PANIC + ":Awaited task was disposed"]);
+		expect(seen).toEqual([Defect.Panic + ":Awaited task was disposed"]);
 	});
 
 	test("a shielded spawn force-disposed in a step callback runs its next settled step before it goes", async () => {
@@ -1217,7 +1217,7 @@ describe("more step forms", () => {
 			})
 		);
 		await new Promise((r) => setTimeout(r, 10));
-		expect(later.is(LOADING)).toBe(false);
+		expect(later.is(Status.Loading)).toBe(false);
 		expect(c.peek(later)).toBe(20);
 		expect(c.peek(now)).toBe(3);
 	});
@@ -1289,7 +1289,7 @@ describe("a loading task's re-run whose first step has settled", () => {
 		ds[0].resolve();
 		await settle();
 		c.set(s, 2);
-		expect(t.is(LOADING)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(true);
 		ds[1].resolve();
 		await settle();
 		expect(seen).toEqual([
@@ -1311,7 +1311,7 @@ describe("a loading task's re-run whose first step has settled", () => {
 		});
 		c.set(m, 1);
 		c.peek(t);
-		expect(t.is(LOADING)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(true);
 		const probe = c.compute((c) => {
 			try {
 				const v = c.get(t);

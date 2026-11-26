@@ -1,9 +1,9 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, REFUSE, LAZY, STABLE, EAGER, LOADING, ERROR } from "#anod";
-import { Defect, flush, PANIC } from "#anod-internal";
+import { signal, root, c, Mode, Status } from "#anod";
+import { Defect, flush } from "#anod-internal";
 
-const refuse = (error) => new Defect(error, REFUSE);
-const panic = (error) => new Defect(error, PANIC);
+const refuse = (error) => new Defect(error, Defect.Refuse);
+const panic = (error) => new Defect(error, Defect.Panic);
 
 const tick = () => Promise.resolve();
 const settle = async (n = 10) => {
@@ -42,13 +42,13 @@ describe("stale activations", () => {
         ds[3].resolve("v3");
         await settle();
         expect(c.peek(t)).toBe("v3");
-        expect(t.is(LOADING)).toBe(false);
+        expect(t.is(Status.Loading)).toBe(false);
         ds[2].resolve("v2");
         ds[1].resolve("v1");
         ds[0].resolve("v0");
         await settle();
         expect(c.peek(t)).toBe("v3");
-        expect(t.is(LOADING)).toBe(false);
+        expect(t.is(Status.Loading)).toBe(false);
         r.dispose();
     });
 
@@ -74,7 +74,7 @@ describe("stale activations", () => {
         }
         await settle();
         expect(done).toEqual([19]);
-        expect(sp.is(LOADING)).toBe(false);
+        expect(sp.is(Status.Loading)).toBe(false);
         r.dispose();
     });
 
@@ -131,7 +131,7 @@ describe("absorbed upstream change while awaiting", () => {
         });
         c.set(s, 2);
         /** Secondary symptom: the spawn already reports loading=false here. */
-        const loadingAfterChange = sp.is(LOADING);
+        const loadingAfterChange = sp.is(Status.Loading);
         d.resolve("ok");
         await settle();
         expect(got).toEqual(["ok"]);
@@ -170,7 +170,7 @@ describe("absorbed upstream change while awaiting", () => {
         expect(aborted).toBe(false);
         d.resolve(5);
         await settle();
-        expect(t.is(ERROR)).toBe(false);
+        expect(t.is(Status.Error)).toBe(false);
         expect(c.peek(t)).toBe(5);
         r.dispose();
     });
@@ -198,7 +198,7 @@ describe("absorbed upstream change while awaiting", () => {
         c.set(s, 2);
         d.resolve("done");
         await settle();
-        expect(t.is(LOADING)).toBe(false);
+        expect(t.is(Status.Loading)).toBe(false);
         expect(c.peek(t)).toBe("done");
         r.dispose();
     });
@@ -238,13 +238,13 @@ describe("settling to an unchanged value", () => {
         /** Re-run the task (pulled through the spawn's subscription). */
         c.set(s, 1);
         await settle();
-        expect(t.is(LOADING)).toBe(true);
+        expect(t.is(Status.Loading)).toBe(true);
         /** Re-run the spawn so it awaits the loading task. */
         c.set(x, 1);
         await settle();
         ds[1].resolve();
         await settle();
-        expect(t.is(LOADING)).toBe(false);
+        expect(t.is(Status.Loading)).toBe(false);
         expect(got).toEqual(["0:same", "1:same"]);
         r.dispose();
     });
@@ -271,10 +271,10 @@ describe("settling to an unchanged value", () => {
                 got.push(await c.suspend(t));
             });
         });
-        expect(t.is(LOADING)).toBe(true);
+        expect(t.is(Status.Loading)).toBe(true);
         resolveCb(0);
         await settle();
-        expect(t.is(LOADING)).toBe(false);
+        expect(t.is(Status.Loading)).toBe(false);
         expect(got).toEqual([0]);
         r.dispose();
     });
@@ -399,7 +399,7 @@ describe("callback suspend", () => {
                 c.suspend((res) => res(42));
             });
         });
-        expect(t.is(LOADING)).toBe(false);
+        expect(t.is(Status.Loading)).toBe(false);
         expect(c.peek(t)).toBe(42);
         r.dispose();
     });
@@ -416,7 +416,7 @@ describe("callback suspend", () => {
                 c.suspend((res, rej) => rej("bad"));
             });
         });
-        expect(t.is(ERROR)).toBe(true);
+        expect(t.is(Status.Error)).toBe(true);
         expect(c.peek(t)).toEqual(panic("bad"));
         r.dispose();
     });
@@ -470,7 +470,7 @@ describe("callback suspend", () => {
             });
         });
         c.set(s, 1);
-        expect(t.is(ERROR)).toBe(false);
+        expect(t.is(Status.Error)).toBe(false);
         expect(c.peek(t)).toBe(1);
         r.dispose();
     });
@@ -769,7 +769,7 @@ describe("async iterators", () => {
             });
         });
         await settle();
-        expect(t.is(LOADING)).toBe(false);
+        expect(t.is(Status.Loading)).toBe(false);
         r.dispose();
     });
 
@@ -785,12 +785,12 @@ describe("async iterators", () => {
         });
         await settle();
         expect(c.peek(t)).toBe(1);
-        expect(t.is(LOADING)).toBe(false);
+        expect(t.is(Status.Loading)).toBe(false);
         d.resolve();
         await settle();
-        expect(t.is(ERROR)).toBe(true);
-        expect(t.is(LOADING)).toBe(false);
-        expect(c.peek(t).type).toBe(PANIC);
+        expect(t.is(Status.Error)).toBe(true);
+        expect(t.is(Status.Loading)).toBe(false);
+        expect(c.peek(t).type).toBe(Defect.Panic);
         expect(c.peek(t).error.message).toBe("late");
         r.dispose();
     });
@@ -867,7 +867,7 @@ describe("c.suspend() inputs", () => {
             }, "seed");
         });
         await settle();
-        expect(t.is(LOADING)).toBe(false);
+        expect(t.is(Status.Loading)).toBe(false);
         expect(caught).not.toBeNull();
         r.dispose();
     });
@@ -891,7 +891,7 @@ describe("errors across await", () => {
             });
         });
         await settle();
-        expect(t.is(ERROR)).toBe(true);
+        expect(t.is(Status.Error)).toBe(true);
         expect(c.peek(t)).toEqual(panic("bad"));
         r.dispose();
     });
@@ -927,7 +927,7 @@ describe("errors across await", () => {
             });
         });
         await settle();
-        expect(t.is(ERROR)).toBe(true);
+        expect(t.is(Status.Error)).toBe(true);
         expect(c.peek(t)).toEqual(refuse("nope"));
         r.dispose();
     });
@@ -950,7 +950,7 @@ describe("errors across await", () => {
         t.dispose();
         await settle();
         expect(errors.length).toBe(1);
-        expect(errors[0].type).toBe(PANIC);
+        expect(errors[0].type).toBe(Defect.Panic);
         expect(errors[0].error.message).toBe("Awaited task was disposed");
         expect(after).toBe(false);
         r.dispose();

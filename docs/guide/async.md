@@ -213,7 +213,7 @@ The setup function runs right away, but `resolve` and `reject` never act in the 
 The callbacks are guarded with the same staleness protection as promises: if the node is disposed or re-run before `resolve` fires, the call is silently ignored. Like a promise, the pair settles once: the first call to `resolve` or `reject` wins, and later calls do nothing.
 
 ```ts
-import { root, signal, LAZY } from "anod";
+import { root, signal, Mode } from "anod";
 root((c) => {
 	const url = signal("ws://localhost");
 	const outgoing = signal("");
@@ -230,12 +230,12 @@ root((c) => {
 				});
 				/**
 				 * Socket is open. Create a child effect that forwards
-				 * outgoing messages. LAZY skips the initial run,
+				 * outgoing messages. Mode.Lazy skips the initial run,
 				 * so it only fires when outgoing actually changes.
 				 * Because anod passes context explicitly, you can freely
 				 * create owned effects beyond the async boundary.
 				 */
-				c.effect(outgoing, (msg) => ws.send(msg), LAZY);
+				c.effect(outgoing, (msg) => ws.send(msg), Mode.Lazy);
 				resolve();
 			});
 			ws.addEventListener("error", reject);
@@ -430,7 +430,7 @@ By default, when a spawn's dependencies change during async work, the spawn re-r
 
 - **Changes wait.** A change to a dependency still marks the node stale, but the re-run waits until the activation ends, then runs with the fresh values.
 - **Owners wait.** An owner above the shielded node that would re-run (a route change, say) re-runs once the activation ends, so the old and the new run never overlap. Everything else keeps updating as usual, siblings included.
-- **Disposal waits.** Disposing the node, or any owner above it, waits until the activation ends. Meanwhile, the disposed subtree is frozen: it is unlinked from what it read, so nothing in it starts a new run. A compute in it keeps its last value. One that has none, because it was stale or never ran (`LAZY`), computes once when it is read, on the values then, and keeps that value. Once the compute is disposed, reading it throws. The shielded activation keeps going, though. It can read and create children, but nothing it reads subscribes it again, and its controller is not aborted. Then the subtree is torn down, children first, so a cleanup on the root is the "shutdown finished" hook.
+- **Disposal waits.** Disposing the node, or any owner above it, waits until the activation ends. Meanwhile, the disposed subtree is frozen: it is unlinked from what it read, so nothing in it starts a new run. A compute in it keeps its last value. One that has none, because it was stale or never ran (`Mode.Lazy`), computes once when it is read, on the values then, and keeps that value. Once the compute is disposed, reading it throws. The shielded activation keeps going, though. It can read and create children, but nothing it reads subscribes it again, and its controller is not aborted. Then the subtree is torn down, children first, so a cleanup on the root is the "shutdown finished" hook.
 
 Only effects and spawns can shield, because they perform the side effects that must finish. A task only produces data, and a disposed task simply stops.
 

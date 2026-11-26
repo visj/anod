@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, EAGER } from "#anod";
+import { signal, root, c, Mode } from "#anod";
 
 describe("Signal.set", () => {
   describe("updater callback deferral", () => {
@@ -191,7 +191,7 @@ describe("Signal.set", () => {
           const v = cx.get(src) + cx.get(mirror);
           cx.set(mirror, cx.get(src) * 10);
           return v;
-        }, void 0, EAGER);
+        }, void 0, Mode.Eager);
         r.effect(mirror, (m) => { seen.push(m); });
       });
       c.set(src, 2);

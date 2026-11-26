@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, DISPOSED, STABLE } from "#anod";
-import { PANIC } from "#anod-internal";
+import { signal, root, c, Mode, Status } from "#anod";
+import { Defect } from "#anod-internal";
 
 /** Runs fn, and returns what it threw, or null. */
 function thrown(fn) {
@@ -482,9 +482,9 @@ describe("the handler walk", () => {
         });
         c.set(s, 1);
         expect(seen).toEqual(["leaf1:x", "leaf2:x", "mid:x", "root:x"]);
-        expect(leaf.is(DISPOSED)).toBe(true);
-        expect(mid.is(DISPOSED)).toBe(false);
-        expect(r1.is(DISPOSED)).toBe(false);
+        expect(leaf.is(Status.Disposed)).toBe(true);
+        expect(mid.is(Status.Disposed)).toBe(false);
+        expect(r1.is(Status.Disposed)).toBe(false);
     });
 
     test("a handler that declines with throw err passes the very same Defect on", () => {
@@ -548,7 +548,7 @@ describe("the handler walk", () => {
             });
         });
         c.set(s, 1);
-        expect(seen).toEqual([PANIC + ":ref"]);
+        expect(seen).toEqual([Defect.Panic + ":ref"]);
     });
 
     test("a handler that returns a promise has handled the error", () => {
@@ -568,7 +568,7 @@ describe("the handler walk", () => {
             });
         });
         expect(thrown(() => c.set(s, 1))).toBe(null);
-        expect(eff.is(DISPOSED)).toBe(false);
+        expect(eff.is(Status.Disposed)).toBe(false);
         c.set(s, 2);
         expect(log).toEqual(["run0", "run1", "async handler", "run2"]);
     });
@@ -591,7 +591,7 @@ describe("the handler walk", () => {
         });
         c.set(s, 1);
         expect(log).toEqual(["root second run"]);
-        expect(e.is(DISPOSED)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
     });
 
     test("a handler registered on the root handle after root() returned is asked", () => {
@@ -674,7 +674,7 @@ describe("surviving a failure", () => {
         });
         c.set(s, 1);
         expect(log).toEqual(["other:0", "parent:bad child", "other:1"]);
-        expect(other.is(DISPOSED)).toBe(false);
+        expect(other.is(Status.Disposed)).toBe(false);
     });
 
     test("two readers of a failing compute: the one that handles it lives, the other fails the writer", () => {
@@ -698,8 +698,8 @@ describe("surviving a failure", () => {
         });
         const err = thrown(() => c.set(s, 1));
         expect(err).toBe(c.peek(k));
-        expect(e1.is(DISPOSED)).toBe(true);
-        expect(e2.is(DISPOSED)).toBe(false);
+        expect(e1.is(Status.Disposed)).toBe(true);
+        expect(e2.is(Status.Disposed)).toBe(false);
         expect(log).toEqual(["h"]);
     });
 
@@ -720,7 +720,7 @@ describe("surviving a failure", () => {
         });
         c.set(s, 1);
         expect(log).toEqual([0, "root:bad"]);
-        expect(e.is(DISPOSED)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
     });
 
     test("a stable effect whose first run fails on its first read: once that recovers, it tracks the reads it never reached", () => {
@@ -732,7 +732,7 @@ describe("surviving a failure", () => {
             r.effect((cx) => {
                 cx.recover((err) => log.push("err " + err.error));
                 log.push(cx.get(a) + " " + cx.get(b));
-            }, STABLE);
+            }, Mode.Stable);
         });
         c.set(s, 1);
         c.set(b, "b1");
@@ -760,7 +760,7 @@ describe("handlers that act", () => {
         });
         c.set(s, 1);
         expect(log).toEqual([0, 1, "h", 0]);
-        expect(e.is(DISPOSED)).toBe(false);
+        expect(e.is(Status.Disposed)).toBe(false);
     });
 
     test("an own handler that refreshes the effect runs it again in the same write", () => {
@@ -829,7 +829,7 @@ describe("handlers that act", () => {
             });
         });
         expect(thrown(() => c.set(s, 1))).toBe(null);
-        expect(e.is(DISPOSED)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
         c.set(s, 2);
         expect(log).toEqual(["cleanup 0", "cleanup 1"]);
     });
@@ -853,8 +853,8 @@ describe("handlers that act", () => {
             });
         });
         expect(thrown(() => c.set(s, 1))).toBe(null);
-        expect(r1.is(DISPOSED)).toBe(true);
-        expect(e.is(DISPOSED)).toBe(true);
+        expect(r1.is(Status.Disposed)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
         expect(log).toContain("root cleanup");
         c.set(s, 2);
         expect(log).not.toContain("sib2");
@@ -921,7 +921,7 @@ describe("creation errors", () => {
         ).toBe(null);
         c.set(s, 1);
         expect(log).toEqual(["root first", "second 0", "second 1"]);
-        expect(e.is(DISPOSED)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
         r0.dispose();
     });
 
@@ -944,7 +944,7 @@ describe("creation errors", () => {
                 });
             });
         });
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("inner");
         expect(seen).toEqual(["outer"]);
         expect(cleaned).toBe(true);
@@ -977,7 +977,7 @@ describe("creation errors", () => {
         );
         expect(seen).toEqual(["first:child", "second:child"]);
         expect(err).toBe(null);
-        expect(parent.is(DISPOSED)).toBe(false);
+        expect(parent.is(Status.Disposed)).toBe(false);
     });
 
     test("a handler an owner further up registers after declining a creation error is asked on the rethrow", () => {
@@ -1007,7 +1007,7 @@ describe("creation errors", () => {
         const err = thrown(() => c.set(s, 1));
         expect(err).toBe(null);
         expect(log).toEqual(["h1:child", "h2:child"]);
-        expect(a.is(DISPOSED)).toBe(false);
+        expect(a.is(Status.Disposed)).toBe(false);
     });
 
     test("an owner that catches a child's creation error and then fails with its own: its handler sees both", () => {
@@ -1145,7 +1145,7 @@ describe("creation errors", () => {
         });
         expect(thrown(() => a.dispose())).toBe(null);
         expect(seen.length).toBe(1);
-        expect(seen[0].type).toBe(PANIC);
+        expect(seen[0].type).toBe(Defect.Panic);
         expect(seen[0].error).toBeInstanceOf(Error);
     });
 
@@ -1168,8 +1168,8 @@ describe("creation errors", () => {
             });
         });
         const err = thrown(() => c.set(s, 1));
-        expect(seen).toEqual([PANIC + ":inner"]);
-        expect(inner.is(DISPOSED)).toBe(true);
+        expect(seen).toEqual([Defect.Panic + ":inner"]);
+        expect(inner.is(Status.Disposed)).toBe(true);
         expect(err.error).toBe("inner-cleanup");
     });
 });

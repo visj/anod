@@ -21,7 +21,7 @@
  */
 import { describe, test, expect } from "#test-runner";
 import { c, signal } from "#anod";
-import { PANIC } from "#anod-internal";
+import { Defect } from "#anod-internal";
 import { spawnSync } from "node:child_process";
 
 const tick = () => Promise.resolve();
@@ -59,7 +59,7 @@ describe("c.set(): the same verb on a signal and on a task", () => {
 		} catch (e) {
 			err = e;
 		}
-		expect(err.type).toBe(PANIC);
+		expect(err.type).toBe(Defect.Panic);
 		expect(err.error).toBe("upd");
 		expect(c.peek(r)).toBe(0);
 	});

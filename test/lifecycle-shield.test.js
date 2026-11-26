@@ -1,5 +1,5 @@
 import { describe, test, expect, isFatal } from "#test-runner";
-import { signal, root, c, DISPOSED, EAGER, LAZY } from "#anod";
+import { signal, root, c, Mode, Status } from "#anod";
 import { TRACKING } from "#anod-internal";
 
 /**
@@ -305,11 +305,11 @@ describe("owners held by a shield", () => {
         });
         c.set(s, 1);
         owner.dispose();
-        expect(owner.is(DISPOSED)).toBe(false);
+        expect(owner.is(Status.Disposed)).toBe(false);
         d.resolve();
         await settle();
         expect(log).toEqual(["O0", "end:s", "clean:s", "Oclean"]);
-        expect(owner.is(DISPOSED)).toBe(true);
+        expect(owner.is(Status.Disposed)).toBe(true);
         c.set(s, 2);
         expect(log.length).toBe(4);
     });
@@ -332,7 +332,7 @@ describe("owners held by a shield", () => {
         await settle();
         c.set(s, 2);
         expect(log).toEqual(["owner0", "clean:s"]);
-        expect(owner.is(DISPOSED)).toBe(true);
+        expect(owner.is(Status.Disposed)).toBe(true);
     });
 
     test("dispose(true) of the shielded child releases the owner's deferred re-run at once", () => {
@@ -352,7 +352,7 @@ describe("owners held by a shield", () => {
         expect(log).toEqual(["owner0"]);
         sp.dispose(true);
         expect(log).toEqual(["owner0", "clean:s", "owner1"]);
-        expect(sp.is(DISPOSED)).toBe(true);
+        expect(sp.is(Status.Disposed)).toBe(true);
         c.set(route, 2);
         expect(log).toEqual(["owner0", "clean:s", "owner1", "owner2"]);
     });
@@ -528,7 +528,7 @@ describe("shields are never left locked", () => {
         c.set(s, 2);
         expect(log).toEqual([0, 1, "rec", 2]);
         r.dispose();
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
     test("c.shield() in a bound spawn's first run, before its first await, still holds", async () => {
@@ -541,11 +541,11 @@ describe("shields are never left locked", () => {
             log.push("end" + v);
         });
         sp.dispose();
-        expect(sp.is(DISPOSED)).toBe(false);
+        expect(sp.is(Status.Disposed)).toBe(false);
         d.resolve();
         await settle();
         expect(log).toEqual(["end0"]);
-        expect(sp.is(DISPOSED)).toBe(true);
+        expect(sp.is(Status.Disposed)).toBe(true);
     });
 
     test("a shielded callback suspend that delivers at once, or whose source throws, leaves nothing locked", () => {
@@ -570,7 +570,7 @@ describe("shields are never left locked", () => {
         c.set(s, 1);
         r.dispose();
         expect(log).toEqual(["owner0", "caught src", "owner1", "caught src"]);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
 });
@@ -649,7 +649,7 @@ describe("a disposal held by a shield", () => {
         d1.resolve();
         await settle();
         expect(log).toEqual(["outer-done"]);
-        expect(r.is(DISPOSED)).toBe(false);
+        expect(r.is(Status.Disposed)).toBe(false);
         d2.resolve();
         await settle();
         expect(log).toEqual(["outer-done", "end:inner", "clean:inner", "root"]);
@@ -673,7 +673,7 @@ describe("a disposal held by a shield", () => {
         r.dispose();
         d.resolve();
         await settle();
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
         expect(log).toEqual(["inner0", "inner1"]);
         c.set(s, 2);
         expect(log).toEqual(["inner0", "inner1", "inner2"]);
@@ -703,7 +703,7 @@ describe("a disposal held by a shield", () => {
         let E, K, sp;
         const r = root((r) => {
             E = r.effect(() => log.push("E"));
-            K = r.compute(() => log.push("K"), void 0, EAGER);
+            K = r.compute(() => log.push("K"), void 0, Mode.Eager);
             sp = r.spawn(async (cx) => {
                 log.push("S");
                 cx.shield();
@@ -718,7 +718,7 @@ describe("a disposal held by a shield", () => {
         d.resolve();
         await settle();
         expect(log).toEqual(["E", "K", "S"]);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
     test("an EAGER compute of a frozen subtree does not re-run on a change, keeps is(EAGER), and is torn down once", async () => {
@@ -730,13 +730,13 @@ describe("a disposal held by a shield", () => {
             k = r.compute((cx) => {
                 log.push("k" + cx.get(s));
                 cx.cleanup(() => log.push("cleanK"));
-            }, void 0, EAGER);
+            }, void 0, Mode.Eager);
             shielded(r, d.promise, log, "s");
         });
         r.dispose();
         c.set(s, 1);
         expect(log).toEqual(["k0"]);
-        expect(k.is(EAGER)).toBe(true);
+        expect(k.is(Mode.Eager)).toBe(true);
         d.resolve();
         await settle();
         expect(log).toEqual(["k0", "end:s", "clean:s", "cleanK"]);
@@ -748,7 +748,7 @@ describe("a disposal held by a shield", () => {
         const log = [];
         let comp;
         const r = root((r) => {
-            comp = r.compute((cx) => cx.get(s) * 10, void 0, EAGER);
+            comp = r.compute((cx) => cx.get(s) * 10, void 0, Mode.Eager);
             shielded(r, d.promise, null, "s");
         });
         const e = c.effect((cx) => log.push(cx.get(comp)));
@@ -774,8 +774,8 @@ describe("a disposal held by a shield", () => {
                 const k = cx.compute((cx2) => {
                     log.push("E" + cx2.get(s));
                     return 0;
-                }, void 0, EAGER);
-                eager = k.is(EAGER);
+                }, void 0, Mode.Eager);
+                eager = k.is(Mode.Eager);
                 await cx.suspend(d2.promise);
             });
         });
@@ -787,7 +787,7 @@ describe("a disposal held by a shield", () => {
         expect(eager).toBe(true);
         d2.resolve();
         await settle();
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
     test("an EAGER compute under a nested owner is frozen once another shield of the tree releases, and keeps its last value", async () => {
@@ -801,7 +801,7 @@ describe("a disposal held by a shield", () => {
                 k = cx.compute((cx2) => {
                     log.push("k" + cx2.get(s));
                     return cx2.get(s);
-                }, void 0, EAGER);
+                }, void 0, Mode.Eager);
                 shielded(cx, d1.promise, null, "s1");
             });
             shielded(r, d2.promise, null, "s2");
@@ -814,7 +814,7 @@ describe("a disposal held by a shield", () => {
         expect(c.peek(k)).toBe(0);
         d2.resolve();
         await settle();
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
     test("a LAZY compute the shielded continuation creates runs once, when the continuation reads it", async () => {
@@ -828,7 +828,7 @@ describe("a disposal held by a shield", () => {
                 const k = cx.compute(() => {
                     log.push("k");
                     return 5;
-                }, void 0, LAZY);
+                }, void 0, Mode.Lazy);
                 log.push("made");
                 value = cx.get(k);
             });
@@ -838,7 +838,7 @@ describe("a disposal held by a shield", () => {
         await settle();
         expect(log).toEqual(["made", "k"]);
         expect(value).toBe(5);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
     test("swept nodes are not tracking: those of the held tree, and those its continuation creates", async () => {
@@ -921,19 +921,19 @@ describe("computes of a held tree", () => {
         const bound = await heldRead((r, s, count) => r.compute(s, (v) => {
             count();
             return v * 10;
-        }, void 0, LAZY));
+        }, void 0, Mode.Lazy));
         bound.r.dispose();
         c.set(bound.s, 2);
         bound.release();
         await settle();
         expect(bound.seen).toEqual([20, 20]);
         expect(bound.runs()).toBe(1);
-        expect(bound.k().is(DISPOSED)).toBe(true);
+        expect(bound.k().is(Status.Disposed)).toBe(true);
 
         const unbound = await heldRead((r, s, count) => r.compute((cx) => {
             count();
             return cx.get(s) + 1;
-        }, void 0, LAZY));
+        }, void 0, Mode.Lazy));
         unbound.r.dispose();
         unbound.release();
         await settle();
@@ -1016,7 +1016,7 @@ describe("async work in a held tree", () => {
         dt.resolve(42);
         await settle();
         expect(seen).toEqual([42]);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
     test("the continuation awaits a task it creates, and one created LAZY that never ran: each runs once and settles", async () => {
@@ -1030,7 +1030,7 @@ describe("async work in a held tree", () => {
                 const v = cx.get(s);
                 await cx.suspend(tick());
                 return v * 2;
-            }, void 0, LAZY);
+            }, void 0, Mode.Lazy);
             r.spawn(async (cx) => {
                 cx.shield();
                 await cx.suspend(d.promise);
@@ -1050,7 +1050,7 @@ describe("async work in a held tree", () => {
         await settle(30);
         expect(seen).toEqual([8, 8, 5]);
         expect(runs).toBe(1);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
     /** Regression: refresh() marked the swept task stale, which dropped
@@ -1073,7 +1073,7 @@ describe("async work in a held tree", () => {
         d.resolve(5);
         await settle();
         expect(log).toEqual(["saved 5", "root"]);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
     test("c.loading() and c.error() of a swept task in flight, from the continuation", async () => {
@@ -1100,7 +1100,7 @@ describe("async work in a held tree", () => {
         dt.reject("nope");
         await settle();
         expect(seen).toEqual([true, null, "nope", false, true]);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
     test("a task of a frozen subtree that a node outside awaits does not re-run on its dep's change", async () => {
@@ -1197,7 +1197,7 @@ describe("errors in a held tree", () => {
         d.resolve();
         await settle();
         expect(log).toEqual(["root-recover:late", "spawn-clean", "root-clean"]);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
     test("a child the continuation creates that throws in its first run: the root's handler takes it, and the continuation goes on", async () => {
@@ -1223,8 +1223,8 @@ describe("errors in a held tree", () => {
         d.resolve();
         await settle();
         expect(log).toEqual(["root:child-fail", "child-clean", "root:action-fail", "goes-on"]);
-        expect(a.is(DISPOSED)).toBe(true);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(a.is(Status.Disposed)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
     test("a teardown error of a held tree goes to the root's own handler", async () => {
@@ -1293,7 +1293,7 @@ describe("errors in a held tree", () => {
         expect(isFatal(thrown(() => res()))).toBe(true);
         expect(log.slice().sort()).toEqual(["root-clean", "sib-clean", "sp-clean"]);
         expect(log[log.length - 1]).toBe("root-clean");
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
     test("an effect that fails while a shielded child holds it is disposed once the shield releases", () => {
@@ -1446,7 +1446,7 @@ describe("a held tree disposed from its own continuation", () => {
                 });
                 await cx.suspend(tick());
                 r.dispose();
-                log.push("step " + r.is(DISPOSED));
+                log.push("step " + r.is(Status.Disposed));
             });
         });
         await settle();
@@ -1481,7 +1481,7 @@ describe("c.fatal() ends a held disposal", () => {
             c.set(s, 1);
         }));
         expect(isFatal(err)).toBe(true);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
         expect(log).toEqual(["abort", "finalize", "row", "root"]);
     });
 
@@ -1508,7 +1508,7 @@ describe("c.fatal() ends a held disposal", () => {
             });
         });
         expect(isFatal(thrown(() => c.set(s, 1)))).toBe(true);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
         expect(log).toEqual(["saver", "root"]);
         d.resolve();
         await settle();

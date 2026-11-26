@@ -56,45 +56,48 @@ export declare const FLAG_VISIT: number;
 /* The brands are private: `export {}` keeps the declarations below
  * that are not exported out of the module. */
 export {};
-declare const OPTION: unique symbol;
-declare const EFFECT_OPTION: unique symbol;
-declare const STABLE_OPTION: unique symbol;
-declare const STATE: unique symbol;
-declare const FLAG: unique symbol;
-declare const DEFECT_TYPE: unique symbol;
+/**
+ * The creation options, fixed once the node is created. Pass one in a
+ * factory's `opts`, or several joined with `|`: `Mode.Lazy | Mode.Stable`.
+ * A joined set is typed as a number, so each factory checks a single
+ * option only.
+ */
+export declare enum Mode {
+	/**
+	 * Skips the node's first run: a compute or a task runs when it is
+	 * first read, and a bound effect when its dep first changes.
+	 */
+	Lazy = 1024,
+	/**
+	 * Tracks dependencies on the first run only. Later runs read through
+	 * `c.get()` without subscribing. A bound node is always stable.
+	 */
+	Stable = 2048,
+	/** A compute re-runs as soon as a dependency changes, instead of when it is read. */
+	Eager = 8388608
+}
 
 /**
- * A creation option: STABLE, EAGER or LAZY. Pass one in a
- * factory's `opts`; it is fixed once the node is created.
+ * The states `is()` answers for. An extension can also read TRACKING,
+ * from "anod/internal".
  */
-export type Option = number & { readonly [OPTION]: true };
-/**
- * What `is()` answers for: the states DISPOSED, LOADING and ERROR. An
- * extension can also read TRACKING, from "anod/internal".
- */
-export type Flag = number & { readonly [FLAG]: true };
-/** The options an effect or spawn takes too: STABLE and LAZY. */
-export type EffectOption = Option & { readonly [EFFECT_OPTION]: true };
-/**
- * The option an unbound effect or spawn takes: STABLE. LAZY
- * waits for a dep's first change, and an unbound node has none before
- * its first run.
- */
-export type StableOption = EffectOption & { readonly [STABLE_OPTION]: true };
-/** A node state, read with `is()`: DISPOSED, LOADING or ERROR, and TRACKING for an extension. */
-export type State = Flag & { readonly [STATE]: true };
-/** The type of a Defect, in order of severity: REFUSE, PANIC or FATAL. */
-export type DefectType = number & { readonly [DEFECT_TYPE]: true };
+export declare enum Status {
+	/** The node has been disposed. */
+	Disposed = 8,
+	/** The node waits on async work. */
+	Loading = 512,
+	/** The node's value is a Defect. */
+	Error = 16
+}
 
-export declare const REFUSE: DefectType;
-export declare const PANIC: DefectType;
-export declare const FATAL: DefectType;
+/** The type of a Defect, in order of severity: Defect.Refuse, Defect.Panic or Defect.Fatal. */
+export type DefectType = 1 | 2 | 4;
 
 /**
- * An error in the signal graph, tagged REFUSE, PANIC or FATAL. It holds
- * any value: pass an `Error` when you want a stack. The public package
- * exports it as a type only; fail a node by throwing, or through
- * `c.refuse()` and `c.fatal()`.
+ * An error in the signal graph, of type Defect.Refuse, Defect.Panic or
+ * Defect.Fatal. It holds any value: pass an `Error` when you want a
+ * stack. Check for one with `instanceof Defect`; fail a node by
+ * throwing, or through `c.refuse()` and `c.fatal()`.
  *
  * A node's Defect is single: `inner` is null. Where errors leave anod,
  * from a write, `dispose()`, `root()`, `c.batch()` or a flush, several are
@@ -102,6 +105,12 @@ export declare const FATAL: DefectType;
  * type, and `inner` holds the others, in order.
  */
 export declare class Defect<T = unknown> {
+	/** An expected failure: what `c.refuse()` makes. */
+	static readonly Refuse: 1;
+	/** Anything thrown that was not a Defect: a bug. */
+	static readonly Panic: 2;
+	/** Ends the tree: what `c.fatal()` makes. */
+	static readonly Fatal: 4;
 	constructor(error: T, type: DefectType);
 	type: DefectType;
 	error: T;
@@ -109,30 +118,10 @@ export declare class Defect<T = unknown> {
 }
 
 /**
- * Skips the node's first run: a compute or a task runs when it is first
- * read, and a bound effect when its dep first changes.
- */
-export declare const LAZY: EffectOption;
-/**
- * Tracks dependencies on the first run only. Later runs read through
- * `c.get()` without subscribing. A bound node is always stable. The node
- * reads back as not `is(TRACKING)`.
- */
-export declare const STABLE: StableOption;
-/** A compute re-runs as soon as a dependency changes, instead of when it is read. */
-export declare const EAGER: Option;
-
-/** The node has been disposed. */
-export declare const DISPOSED: State;
-/** The node waits on async work. */
-export declare const LOADING: State;
-/** The node's value is a Defect. */
-export declare const ERROR: State;
-/**
- * The node registers the deps it reads: not a STABLE or bound node, nor
+ * The node registers the deps it reads: not a Mode.Stable or bound node, nor
  * a disposed one. For extensions: "anod" doesn't export it.
  */
-export declare const TRACKING: State;
+export declare const TRACKING: Status;
 
 
 declare const VALUE: unique symbol;
@@ -142,7 +131,7 @@ export interface ReadonlySignal<T = any> {
 	/** For the type checker only: what c.get() gives. */
 	readonly [VALUE]: T;
 	/** Whether the node has `flag` set: a state. */
-	is(flag: Flag): boolean;
+	is(status: Status): boolean;
 }
 
 declare const WRITABLE: unique symbol;
@@ -222,7 +211,7 @@ export interface Task<T = any> extends Compute<T> {}
 
 export interface Root {
 	/** Whether the node has `flag` set: a creation option or a state. */
-	is(flag: Flag): boolean;
+	is(status: Status): boolean;
 	/**
 	 * A handler that returns has handled the error. One that throws passes
 	 * what it throws on, to the next handler and up the owners.
@@ -297,7 +286,7 @@ export interface Spawn extends Effect {}
  */
 export interface Action {
 	/** Whether the node has `flag` set: a state. */
-	is(flag: Flag): boolean;
+	is(status: Status): boolean;
 	/** Runs the action again, as if its dep had changed. */
 	refresh(): void;
 	dispose(): void;
@@ -456,7 +445,7 @@ export interface Context extends Toucher {
 	/** Runs before the next run, and on disposal. */
 	cleanup(fn: () => void): void;
 	/** Whether this node has `flag` set: a state. */
-	is(flag: Flag): boolean;
+	is(status: Status): boolean;
 	/**
 	 * Runs this node again, as if a dependency had changed: for a value
 	 * derived from outside the graph. Called during the run, it runs
@@ -486,7 +475,7 @@ export interface Reader {
 export interface ComputeContext extends Context {
 	equal(equal?: boolean): void;
 	/**
-	 * Fails the compute with a REFUSE without throwing: return what it
+	 * Fails the compute with a Defect.Refuse without throwing: return what it
 	 * returns. Given a Defect, it keeps it.
 	 */
 	refuse<E>(val: E): Defect<E>;
@@ -510,12 +499,12 @@ export interface RootContext extends Factory {
 	recover(fn: (error: Defect) => void): void;
 	/**
 	 * Ends this owner's tree at once: no handler is asked, nothing in it
-	 * runs again, and the flush disposes it and throws a `Defect` of type FATAL. Given
+	 * runs again, and the flush disposes it and throws a `Defect` of type Defect.Fatal. Given
 	 * a Defect, it escalates its error.
 	 */
 	fatal(val: unknown): never;
 	/** Whether this node has `flag` set: a state. */
-	is(flag: Flag): boolean;
+	is(status: Status): boolean;
 }
 
 /** Bound effect callback context. */
@@ -638,11 +627,11 @@ export interface SpawnReader extends SpawnContext, Reader {}
 export interface Factory extends Toucher, Poster {
 	// Unbound compute
 	compute<U>(fn: (c: ComputeReader) => U): Compute<U>;
-	compute<U>(fn: (c: ComputeReader, prev: U) => U, seed: U, opts?: Option): Compute<U>;
+	compute<U>(fn: (c: ComputeReader, prev: U) => U, seed: U, opts?: Mode): Compute<U>;
 	compute<U>(
 		fn: (c: ComputeReader, prev: U | undefined) => U,
 		seed?: U,
-		opts?: Option
+		opts?: Mode
 	): Compute<U>;
 	// Bound compute
 	compute<T, U>(
@@ -658,64 +647,64 @@ export interface Factory extends Toucher, Poster {
 		dep: ReadonlySignal<T>,
 		fn: (val: T, c: ComputeContext, prev: U | undefined) => U,
 		seed?: U,
-		opts?: Option
+		opts?: Mode
 	): Compute<U>;
 
 	// Unbound task
 	task<U>(
 		fn: (c: TaskReader, prev: Resolve<U>) => Promise<U> | Step<U>,
 		seed?: Resolve<U>,
-		opts?: Option
+		opts?: Mode
 	): Task<Resolve<U>>;
 	/** A fn that returns its value at once. */
-	task<U>(fn: (c: TaskReader, prev: U) => U, seed: U, opts?: Option): Task<U>;
+	task<U>(fn: (c: TaskReader, prev: U) => U, seed: U, opts?: Mode): Task<U>;
 	/** A generator fn: anod drives it (Waiter). */
 	task<U>(
 		fn: (c: TaskReader, prev: U | undefined) => Run<U>,
 		seed?: U,
-		opts?: Option
+		opts?: Mode
 	): Task<U>;
 	task<U>(
 		fn: (c: TaskReader, prev: U | undefined) => U,
 		seed?: U,
-		opts?: Option
+		opts?: Mode
 	): Task<U>;
 	/** A callback-form fn that doesn't return its step: name U. */
 	task<U>(
 		fn: (c: TaskReader, prev: U) => void,
 		seed?: U,
-		opts?: Option
+		opts?: Mode
 	): Task<U>;
 	// Bound task
 	task<T, U>(
 		dep: ReadonlySignal<T>,
 		fn: (val: T, c: TaskContext, prev: Resolve<U>) => Promise<U> | Step<U>,
 		seed?: Resolve<U>,
-		opts?: Option
+		opts?: Mode
 	): Task<Resolve<U>>;
 	task<T, U>(
 		dep: ReadonlySignal<T>,
 		fn: (val: T, c: TaskContext, prev: U) => U,
 		seed: U,
-		opts?: Option
+		opts?: Mode
 	): Task<U>;
 	task<T, U>(
 		dep: ReadonlySignal<T>,
 		fn: (val: T, c: TaskContext, prev: U | undefined) => Run<U>,
 		seed?: U,
-		opts?: Option
+		opts?: Mode
 	): Task<U>;
 	task<T, U>(
 		dep: ReadonlySignal<T>,
 		fn: (val: T, c: TaskContext, prev: U | undefined) => U,
 		seed?: U,
-		opts?: Option
+		opts?: Mode
 	): Task<U>;
 	task<T, U>(
 		dep: ReadonlySignal<T>,
 		fn: (val: T, c: TaskContext, prev: U) => void,
 		seed?: U,
-		opts?: Option
+		opts?: Mode
 	): Task<U>;
 	/**
 	 * A task made from a value, with no fn: only writes change it. A
@@ -726,34 +715,34 @@ export interface Factory extends Toucher, Poster {
 	task<T>(value: T extends Function | ReadonlySignal ? never : T): Task<T>;
 
 	// Unbound effect
-	effect(fn: (c: EffectReader) => void, opts?: StableOption): Effect;
+	effect(fn: (c: EffectReader) => void, opts?: Mode.Stable): Effect;
 	effect<W>(
 		fn: (c: EffectReader, args: W) => void,
-		opts?: StableOption,
+		opts?: Mode.Stable,
 		args?: W
 	): Effect;
 	// Bound effect
 	effect<T>(
 		dep: ReadonlySignal<T>,
 		fn: (val: T, c: EffectContext) => void,
-		opts?: EffectOption
+		opts?: Mode.Lazy | Mode.Stable
 	): Effect;
 
 	// Unbound spawn
 	spawn(
 		fn: (c: SpawnReader) => Promise<void> | Step<unknown> | Run<unknown> | void,
-		opts?: StableOption
+		opts?: Mode.Stable
 	): Spawn;
 	spawn<W>(
 		fn: (c: SpawnReader, args: W) => Promise<void> | Step<unknown> | Run<unknown> | void,
-		opts?: StableOption,
+		opts?: Mode.Stable,
 		args?: W
 	): Spawn;
 	// Bound spawn
 	spawn<T>(
 		dep: ReadonlySignal<T>,
 		fn: (val: T, c: SpawnContext) => Promise<void> | Step<unknown> | Run<unknown> | void,
-		opts?: EffectOption
+		opts?: Mode.Lazy | Mode.Stable
 	): Spawn;
 
 	/**

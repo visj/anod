@@ -1,6 +1,6 @@
 import { describe, test, expect, errorsOf } from "#test-runner";
-import { signal, root, c, DISPOSED, ERROR, LOADING } from "#anod";
-import { PANIC } from "#anod-internal";
+import { signal, root, c, Status } from "#anod";
+import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -150,7 +150,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
             caught = err;
         }
         expect(log).toEqual([3, 2, 1]);
-        expect(caught.type).toBe(PANIC);
+        expect(caught.type).toBe(Defect.Panic);
         expect(caught.error.message).toBe("first");
     });
 
@@ -169,8 +169,8 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
         });
         expect(c.peek(comp)).toBe(0);
         c.set(s, 1);
-        expect(c.peek(comp).type).toBe(PANIC);
-        expect(comp.is(ERROR)).toBe(true);
+        expect(c.peek(comp).type).toBe(Defect.Panic);
+        expect(comp.is(Status.Error)).toBe(true);
         expect(c.peek(comp).error.message).toBe("boom");
         expect(runs).toBe(1);
         c.set(s, 2);
@@ -205,9 +205,9 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
         }
         expect(runs).toBe(2);
         expect(caught).toEqual(["0: child 0"]);
-        expect(e.is(DISPOSED)).toBe(false);
+        expect(e.is(Status.Disposed)).toBe(false);
         /** The second error of the teardown asks no handler: the writer gets it. */
-        expect(thrown.type).toBe(PANIC);
+        expect(thrown.type).toBe(Defect.Panic);
         expect(thrown.error.message).toBe("own 0");
         expect(thrown.inner).toBe(null);
     });
@@ -236,7 +236,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
         c.set(s, 1);
         expect(caught).toEqual(["own: boom", "root: boom"]);
         expect(runs).toBe(1);
-        expect(e.is(DISPOSED)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
     });
 
     test("an unhandled one reaches the writer", () => {
@@ -268,8 +268,8 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
             caught = err;
         }
         expect(log).toEqual(["child", "root"]);
-        expect(r.is(DISPOSED)).toBe(true);
-        expect(caught.type).toBe(PANIC);
+        expect(r.is(Status.Disposed)).toBe(true);
+        expect(caught.type).toBe(Defect.Panic);
         expect(caught.error.message).toBe("boom");
     });
 
@@ -307,7 +307,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
         } catch (err) {
             caught = err;
         }
-        expect(caught.type).toBe(PANIC);
+        expect(caught.type).toBe(Defect.Panic);
         expect(caught.error.message).toBe("run");
     });
 
@@ -338,7 +338,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
         }
         expect(caught).toEqual(["run"]);
         /** The cleanup of a node that failed already asks no handler: the writer gets it. */
-        expect(thrown.type).toBe(PANIC);
+        expect(thrown.type).toBe(Defect.Panic);
         expect(thrown.error.message).toBe("cleanup");
         expect(thrown.inner).toBe(null);
     });
@@ -363,7 +363,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
         expect(caught).toEqual([]);
         c.set(s, 1);
         expect(caught).toEqual(["finalize"]);
-        expect(e.is(DISPOSED)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
     });
 });
 
@@ -549,7 +549,7 @@ describe("what a cleanup sees", () => {
         const r = root((r) => {
             kids.push(r.compute(() => 1), r.task(async () => 1), r.effect(() => {}), r.spawn(async () => {}), r.on(signal(0), () => {}));
             r.cleanup(() => {
-                seen = kids.map((k) => k.is(DISPOSED));
+                seen = kids.map((k) => k.is(Status.Disposed));
             });
         });
         r.dispose();
@@ -562,9 +562,9 @@ describe("what a cleanup sees", () => {
         root((r) => {
             r.effect((cx) => {
                 cx.get(s);
-                cx.cleanup(() => log.push("owner " + cx.is(DISPOSED)));
+                cx.cleanup(() => log.push("owner " + cx.is(Status.Disposed)));
                 cx.effect((cx2) => {
-                    cx2.cleanup(() => log.push("child " + cx2.is(DISPOSED)));
+                    cx2.cleanup(() => log.push("child " + cx2.is(Status.Disposed)));
                 });
             });
         });
@@ -578,7 +578,7 @@ describe("what a cleanup sees", () => {
         const r = root((r) => {
             r.spawn(async (cx) => {
                 const v = cx.get(s);
-                cx.cleanup(() => log.push(v + ":" + cx.is(DISPOSED) + ":" + cx.is(LOADING)));
+                cx.cleanup(() => log.push(v + ":" + cx.is(Status.Disposed) + ":" + cx.is(Status.Loading)));
                 await cx.suspend(new Promise(() => {}));
             });
         });
@@ -616,9 +616,9 @@ describe("what a cleanup sees", () => {
             err = e;
         }
         expect(log).toEqual(["other"]);
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error.message).toBe("Cannot read a disposed node or yourself");
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
     test("reads through c in a cleanup throw, for effects and computes; c.loading() with no argument does not", () => {
@@ -819,7 +819,7 @@ describe("nodes and registrations a teardown makes", () => {
                 const v = cx.get(s);
                 cx.effect((cx2) => {
                     cx2.cleanup(() => {
-                        if (O.is(DISPOSED)) {
+                        if (O.is(Status.Disposed)) {
                             return;
                         }
                         O.effect((n) => {
@@ -849,7 +849,7 @@ describe("nodes and registrations a teardown makes", () => {
                 const v = cx.get(s);
                 cx.cleanup(() => {
                     /** On dispose the owner is disposed already: creating would throw. */
-                    if (cx.is(DISPOSED)) {
+                    if (cx.is(Status.Disposed)) {
                         return;
                     }
                     cx.effect((cx2) => {
@@ -927,7 +927,7 @@ describe("nodes and registrations a teardown makes", () => {
         });
         r1.dispose();
         expect(log).toEqual(["r1", "r1-after", "r2-child", "r2"]);
-        expect(r2.is(DISPOSED)).toBe(true);
+        expect(r2.is(Status.Disposed)).toBe(true);
     });
 
     test("a child's cleanup that disposes its owner during the owner's re-run: the re-run happens, then one teardown", () => {
@@ -951,7 +951,7 @@ describe("nodes and registrations a teardown makes", () => {
         });
         c.set(s, 1);
         expect(log).toEqual(["run0", "aclean0", "oclean0", "run1", "aclean1", "oclean1"]);
-        expect(o.is(DISPOSED)).toBe(true);
+        expect(o.is(Status.Disposed)).toBe(true);
     });
 
     test("a late registration on a disposed node: c.cleanup() and c.finalize() run at once, creating a child throws", async () => {
@@ -1041,7 +1041,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
             }));
         });
         const err = thrown(() => r.dispose());
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(errorsOf(err)).toEqual(["row2", "row1", "root"]);
     });
 
@@ -1100,7 +1100,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
         });
         const err = thrown(() => r1.dispose());
         expect(errorsOf(err)).toEqual(["r1", "r2"]);
-        expect(r2.is(DISPOSED)).toBe(true);
+        expect(r2.is(Status.Disposed)).toBe(true);
     });
 
     test("each kind created from a root's cleanups during its disposal throws, and dispose() throws them all", () => {
@@ -1120,7 +1120,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
         });
         const err = thrown(() => r.dispose());
         expect(log).toEqual(["on", "spawn", "effect", "task", "compute"]);
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(errorsOf(err).map((e) => e.message)).toEqual(Array(5).fill("Cannot read a disposed node or yourself"));
     });
 
@@ -1138,7 +1138,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
         const err = thrown(() => r.dispose());
         expect(log).toEqual(["h:rc"]);
         expect(err.error.message).toBe("Cannot read a disposed node or yourself");
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
     test("an effect disposed on its own whose cleanup throws: its owner's handler takes it, and dispose() does not throw", () => {
@@ -1154,7 +1154,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
         });
         expect(thrown(() => a.dispose())).toBe(null);
         expect(errs).toEqual(["dz"]);
-        expect(a.is(DISPOSED)).toBe(true);
+        expect(a.is(Status.Disposed)).toBe(true);
     });
 
     test("an effect on the global c whose cleanup throws: dispose() throws it as a PANIC, and a second dispose() nothing", () => {
@@ -1164,10 +1164,10 @@ describe("teardown errors reach the caller in the order they happened", () => {
             });
         });
         const err = thrown(() => e.dispose());
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("g");
         expect(err.inner).toBe(null);
-        expect(e.is(DISPOSED)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
         expect(() => e.dispose()).not.toThrow();
     });
 
@@ -1220,7 +1220,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
         c.set(s, 2);
         expect(log).toEqual(["post0", "pre", "pre"]);
         expect(errs).toEqual(["kx"]);
-        expect(a.is(DISPOSED)).toBe(true);
+        expect(a.is(Status.Disposed)).toBe(true);
     });
 
     test("a throw inside a batch inside a cleanup: the teardown finishes, and the error surfaces once", () => {
@@ -1236,6 +1236,6 @@ describe("teardown errors reach the caller in the order they happened", () => {
         const err = thrown(() => r.dispose());
         expect(log).toEqual(["root"]);
         expect(errorsOf(err)).toEqual(["inner"]);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 });

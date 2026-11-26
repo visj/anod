@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, LAZY, DISPOSED } from "#anod";
+import { signal, root, c, Mode, Status } from "#anod";
 
 describe("effect", () => {
     describe("modifies signals", () => {
@@ -326,7 +326,7 @@ describe("effect", () => {
             }
             expect(thrown.error.message).toBe("bad");
             expect(log).toEqual([0, 1]);
-            expect(bad.is(DISPOSED)).toBe(true);
+            expect(bad.is(Status.Disposed)).toBe(true);
             c.set(s1, 2);
             expect(log).toEqual([0, 1, 2]);
         });
@@ -354,7 +354,7 @@ describe("effect", () => {
         test("is not run by an equal write, and runs on the first real change", () => {
             const s1 = signal(1);
             const seen = [];
-            c.effect(s1, v => { seen.push(v); }, LAZY);
+            c.effect(s1, v => { seen.push(v); }, Mode.Lazy);
             c.set(s1, 1);
             expect(seen).toEqual([]);
             c.set(s1, 2);
@@ -364,7 +364,7 @@ describe("effect", () => {
         test("refresh() runs it with its dep's value", () => {
             const s1 = signal(3);
             const seen = [];
-            const e1 = c.effect(s1, v => { seen.push(v); }, LAZY);
+            const e1 = c.effect(s1, v => { seen.push(v); }, Mode.Lazy);
             e1.refresh();
             c.set(s1, 4);
             expect(seen).toEqual([3, 4]);
@@ -376,7 +376,7 @@ describe("effect", () => {
             c.peek(parity);
             c.set(s1, 3);
             let runs = 0;
-            root(r => { r.effect(parity, () => { runs++; }, LAZY); });
+            root(r => { r.effect(parity, () => { runs++; }, Mode.Lazy); });
             expect(runs).toBe(0);
             c.set(s1, 5);
             expect(runs).toBe(0);
@@ -391,7 +391,7 @@ describe("effect", () => {
             let runs = 0;
             c.batch(() => {
                 c.set(s1, 3);
-                root(r => { r.effect(parity, () => { runs++; }, LAZY); });
+                root(r => { r.effect(parity, () => { runs++; }, Mode.Lazy); });
             });
             expect(runs).toBe(0);
             c.set(s1, 5);
@@ -406,7 +406,7 @@ describe("effect", () => {
             c.peek(tens);
             c.set(s1, 15);
             let runs = 0;
-            root(r => { r.effect(tens, () => { runs++; }, LAZY); });
+            root(r => { r.effect(tens, () => { runs++; }, Mode.Lazy); });
             c.set(s1, 16);
             expect(runs).toBe(0);
             c.set(s1, 25);

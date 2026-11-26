@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, LAZY, STABLE, EAGER, ERROR } from "#anod";
-import { PANIC } from "#anod-internal";
+import { signal, root, c, Mode, Status } from "#anod";
+import { Defect } from "#anod-internal";
 
 /**
  * Cycles are unsupported, but they must never hang or leave the graph
@@ -25,7 +25,7 @@ function isDefect(x) {
 
 /** Whether x is the Defect a cycle gives: a PANIC holding Error("Cycle detected"). */
 function isCycle(x) {
-    return isDefect(x) && x.type === PANIC && x.error instanceof Error && x.error.message === "Cycle detected";
+    return isDefect(x) && x.type === Defect.Panic && x.error instanceof Error && x.error.message === "Cycle detected";
 }
 
 describe("cycles between computes", () => {
@@ -42,10 +42,10 @@ describe("cycles between computes", () => {
                 c.error(b);
             }
             return 1;
-        }, void 0, LAZY);
+        }, void 0, Mode.Lazy);
         c.peek(b);
         b.refresh();
-        expect(b.is(ERROR)).toBe(true);
+        expect(b.is(Status.Error)).toBe(true);
         expect(c.peek(b).error.message).toBe("Cannot read a disposed node or yourself");
     });
 
@@ -61,7 +61,7 @@ describe("cycles between computes", () => {
             } catch (e) { }
         });
         c.set(flip, true);
-        expect(x.is(ERROR)).toBe(true);
+        expect(x.is(Status.Error)).toBe(true);
         expect(isCycle(c.peek(x))).toBe(true);
         expect(c.peek(x).inner).toBe(null);
     });
@@ -98,7 +98,7 @@ describe("cycles between computes", () => {
         c.effect((c) => { c.get(z); });
         expect(c.peek(y)).toBe(1);
         c.set(flip, true);
-        expect(x.is(ERROR)).toBe(true);
+        expect(x.is(Status.Error)).toBe(true);
         expect(isDefect(c.peek(p))).toBe(true);
         expect(isDefect(c.peek(y))).toBe(true);
     });
@@ -157,7 +157,7 @@ describe("cycles between computes", () => {
         const gate = signal(false);
         let y;
         const x = c.compute((c) => (c.get(gate) ? c.get(y) : 0));
-        y = c.compute((c) => c.get(x) + 1, void 0, STABLE);
+        y = c.compute((c) => c.get(x) + 1, void 0, Mode.Stable);
         c.effect((c) => {
             c.error(y);
             c.error(x);
@@ -178,7 +178,7 @@ describe("cycles between computes", () => {
             }
             return v * 10;
         });
-        b = c.compute(x, (v) => v + 1, void 0, LAZY);
+        b = c.compute(x, (v) => v + 1, void 0, Mode.Lazy);
         c.batch(() => {
             c.set(gate, true);
             c.set(s, 2);
@@ -195,7 +195,7 @@ describe("cycles between computes", () => {
             }
             return v * 10;
         });
-        u = c.compute((c) => c.get(w) + 1, void 0, LAZY);
+        u = c.compute((c) => c.get(w) + 1, void 0, Mode.Lazy);
         c.batch(() => {
             c.set(gate2, true);
             c.set(t, 2);
@@ -206,8 +206,8 @@ describe("cycles between computes", () => {
     test("a cycle between two EAGER computes fails them with Cycle detected", () => {
         const on = signal(false);
         let b;
-        const a = c.compute((c) => (c.get(on) ? c.get(b) + 1 : 0), void 0, EAGER);
-        b = c.compute((c) => c.get(a) + 1, void 0, EAGER);
+        const a = c.compute((c) => (c.get(on) ? c.get(b) + 1 : 0), void 0, Mode.Eager);
+        b = c.compute((c) => c.get(a) + 1, void 0, Mode.Eager);
         thrown(() => c.set(on, true));
         expect(isCycle(c.peek(a))).toBe(true);
         expect(isCycle(c.peek(b))).toBe(true);
@@ -234,7 +234,7 @@ describe("cycles between computes", () => {
                 });
             }
             return 10;
-        }, void 0, LAZY);
+        }, void 0, Mode.Lazy);
         c.peek(x);
         expect(log).toEqual(["Cycle detected", "Cycle detected"]);
         expect(c.peek(x)).toBe(10);
@@ -251,11 +251,11 @@ describe("cycles between computes", () => {
             seen.push(err !== null ? isCycle(err) : [c.get(a), c.get(b)]);
         });
         c.set(flip, true);
-        expect(a.is(ERROR)).toBe(true);
+        expect(a.is(Status.Error)).toBe(true);
         c.set(flip, false);
         c.set(s, 5);
         expect(seen).toEqual([[1, 2], true, [1, 2], [5, 6]]);
-        expect(a.is(ERROR)).toBe(false);
+        expect(a.is(Status.Error)).toBe(false);
     });
 });
 
@@ -315,7 +315,7 @@ describe("runaway effects", () => {
         const err = thrown(() => {
             c.effect((c) => { c.set(s, c.get(s) + 1); });
         });
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error.message).toBe("Cycle detected");
         expect(err.inner).toBe(null);
         const t = signal(0);
@@ -344,7 +344,7 @@ describe("runaway effects", () => {
             c.effect((c) => { log.push(c.get(z)); });
         });
         const err = thrown(() => c.set(x, 1));
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error.message).toBe("Cycle detected");
         expect(err.inner).toBe(null);
         c.set(z, 1);

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, LAZY, EAGER, STABLE } from "#anod";
+import { signal, root, c, Mode } from "#anod";
 import { TRACKING } from "#anod-internal";
 
 describe("compute", () => {
@@ -252,7 +252,7 @@ describe("compute", () => {
             c.peek(c2);
             c.set(s1, 2);
             c.peek(c2);
-            c.effect(c2, v => { seen.push(v); }, LAZY);
+            c.effect(c2, v => { seen.push(v); }, Mode.Lazy);
             c.set(s1, 3);
             c.set(s1, 5);
             c.set(s1, 4);
@@ -470,7 +470,7 @@ describe("compute", () => {
             const c1 = c.compute((c, prev) => {
                 prevs.push(prev);
                 return c.get(s1) + prev;
-            }, 100, LAZY);
+            }, 100, Mode.Lazy);
             for (let i = 2; i <= 5; i++) {
                 c.set(s1, i);
             }
@@ -489,7 +489,7 @@ describe("compute", () => {
                 runs++;
                 prev = p;
                 return v * 2;
-            }, "S", LAZY);
+            }, "S", Mode.Lazy);
             c.set(s1, 2);
             expect(runs).toBe(0);
             expect(c.peek(c1)).toBe(4);
@@ -499,7 +499,7 @@ describe("compute", () => {
         test("a bound compute created over a LAZY compute pulls it", () => {
             const s1 = signal(2);
             let runs = 0;
-            const c1 = c.compute(c => { runs++; return c.get(s1); }, void 0, LAZY);
+            const c1 = c.compute(c => { runs++; return c.get(s1); }, void 0, Mode.Lazy);
             const c2 = c.compute(c1, v => v * 10);
             expect(runs).toBe(1);
             expect(c.peek(c2)).toBe(20);
@@ -508,7 +508,7 @@ describe("compute", () => {
         test("refresh() of a LAZY compute never read leaves it for its first read", () => {
             const s1 = signal(3);
             let runs = 0;
-            const c1 = c.compute(c => { runs++; return c.get(s1); }, void 0, LAZY);
+            const c1 = c.compute(c => { runs++; return c.get(s1); }, void 0, Mode.Lazy);
             c1.refresh();
             expect(runs).toBe(0);
             expect(c.peek(c1)).toBe(3);
@@ -521,7 +521,7 @@ describe("compute", () => {
             const s1 = signal(1);
             const s2 = signal(2);
             let runs = 0;
-            const c1 = c.compute(c => { runs++; return c.get(s1) + c.get(s2); }, void 0, EAGER);
+            const c1 = c.compute(c => { runs++; return c.get(s1) + c.get(s2); }, void 0, Mode.Eager);
             c.set(s1, 2);
             expect(runs).toBe(2);
             c.batch(() => {
@@ -539,7 +539,7 @@ describe("compute", () => {
             const s1 = signal(1);
             const s2 = signal(2);
             let runs = 0;
-            const c1 = c.compute(c => { runs++; return c.get(flag) ? c.get(s1) : c.get(s2); }, void 0, EAGER);
+            const c1 = c.compute(c => { runs++; return c.get(flag) ? c.get(s1) : c.get(s2); }, void 0, Mode.Eager);
             c.set(s1, 10);
             expect(runs).toBe(2);
             c.set(flag, false);
@@ -555,7 +555,7 @@ describe("compute", () => {
             const s1 = signal(2);
             let runs = 0;
             const sign = c.compute(c => Math.sign(c.get(s1)));
-            c.compute(c => { runs++; return c.get(sign); }, void 0, EAGER);
+            c.compute(c => { runs++; return c.get(sign); }, void 0, Mode.Eager);
             c.set(s1, 3);
             c.set(s1, 4);
             expect(runs).toBe(1);
@@ -567,7 +567,7 @@ describe("compute", () => {
             const s1 = signal(1);
             let runs = 0;
             let effects = 0;
-            const parity = c.compute(c => { runs++; return c.get(s1) % 2; }, void 0, EAGER);
+            const parity = c.compute(c => { runs++; return c.get(s1) % 2; }, void 0, Mode.Eager);
             c.effect(parity, () => { effects++; });
             c.set(s1, 3);
             c.set(s1, 5);
@@ -579,7 +579,7 @@ describe("compute", () => {
         test("a diamond of an EAGER and a lazy branch: the joining effect runs once, with both new", () => {
             const s1 = signal(1);
             const seen = [];
-            const e = c.compute(c => c.get(s1) + 1, void 0, EAGER);
+            const e = c.compute(c => c.get(s1) + 1, void 0, Mode.Eager);
             const l = c.compute(c => c.get(s1) * 2);
             c.effect(c => { seen.push([c.get(s1), c.get(e), c.get(l)]); });
             c.set(s1, 5);
@@ -589,7 +589,7 @@ describe("compute", () => {
         test("a bound EAGER compute runs on each change of its dep, with no reader", () => {
             const s1 = signal(1);
             const seen = [];
-            c.compute(s1, v => { seen.push(v); return v; }, void 0, EAGER);
+            c.compute(s1, v => { seen.push(v); return v; }, void 0, Mode.Eager);
             c.set(s1, 2);
             c.set(s1, 2);
             c.set(s1, 3);
@@ -599,7 +599,7 @@ describe("compute", () => {
         test("refresh() runs it at once", () => {
             let ext = 1;
             let runs = 0;
-            const c1 = c.compute(() => { runs++; return ext; }, void 0, EAGER);
+            const c1 = c.compute(() => { runs++; return ext; }, void 0, Mode.Eager);
             ext = 2;
             c1.refresh();
             expect(runs).toBe(2);
@@ -613,7 +613,7 @@ describe("compute", () => {
         test("disposed, it no longer runs", () => {
             const s1 = signal(1);
             let runs = 0;
-            const c1 = c.compute(c => { runs++; return c.get(s1); }, void 0, EAGER);
+            const c1 = c.compute(c => { runs++; return c.get(s1); }, void 0, Mode.Eager);
             c1.dispose();
             c.set(s1, 2);
             expect(runs).toBe(1);
@@ -624,8 +624,8 @@ describe("compute", () => {
             const b = signal(10);
             const pick = signal(true);
             let runs = 0;
-            const c1 = c.compute(c => { runs++; return c.get(pick) ? c.get(a) : c.get(b); }, void 0, EAGER | LAZY | STABLE);
-            expect([runs, c1.is(EAGER), c1.is(TRACKING)]).toEqual([0, true, false]);
+            const c1 = c.compute(c => { runs++; return c.get(pick) ? c.get(a) : c.get(b); }, void 0, Mode.Eager | Mode.Lazy | Mode.Stable);
+            expect([runs, c1.is(Mode.Eager), c1.is(TRACKING)]).toEqual([0, true, false]);
             c.set(a, 2);
             expect(runs).toBe(0);
             expect(c.peek(c1)).toBe(2);

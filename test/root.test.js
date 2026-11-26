@@ -1,6 +1,6 @@
 import { describe, test, expect, errorsOf } from "#test-runner";
-import { signal, root, c, DISPOSED } from "#anod";
-import { PANIC } from "#anod-internal";
+import { signal, root, c, Status } from "#anod";
+import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -94,7 +94,7 @@ describe("a root is its own tree", () => {
         e.dispose();
         c.set(inner, 6);
         expect(log).toEqual([0, 5, 6]);
-        expect(made.is(DISPOSED)).toBe(false);
+        expect(made.is(Status.Disposed)).toBe(false);
         made.dispose();
         expect(log).toEqual([0, 5, 6, "inner-clean"]);
     });
@@ -108,7 +108,7 @@ describe("a root is its own tree", () => {
         });
         r.dispose();
         expect(log).toEqual(["outer"]);
-        expect(inner.is(DISPOSED)).toBe(false);
+        expect(inner.is(Status.Disposed)).toBe(false);
         inner.dispose();
         expect(log).toEqual(["outer", "inner"]);
     });
@@ -156,7 +156,7 @@ describe("a root is its own tree", () => {
         outer.dispose();
         c.set(s, 2);
         expect(log).toEqual(["g0", "g1", "g2"]);
-        expect(inner.is(DISPOSED)).toBe(false);
+        expect(inner.is(Status.Disposed)).toBe(false);
         inner.dispose();
     });
 
@@ -181,7 +181,7 @@ describe("a root is its own tree", () => {
         expect(log).toEqual(["made1", "made-clean", "made2"]);
         r.dispose();
         expect(log).toEqual(["made1", "made-clean", "made2", "made-clean"]);
-        expect(made.is(DISPOSED)).toBe(true);
+        expect(made.is(Status.Disposed)).toBe(true);
     });
 });
 
@@ -194,11 +194,11 @@ describe("a root fn that throws", () => {
             r.cleanup(() => log.push("root"));
             throw new Error("setup");
         }));
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error.message).toBe("setup");
         expect(err.inner).toBe(null);
         expect(log).toEqual(["e", "root"]);
-        expect(e.is(DISPOSED)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
     });
 
     test("with a child whose cleanup throws: root() throws the fn's error first, the cleanup's after", () => {
@@ -226,7 +226,7 @@ describe("a root fn that throws", () => {
             });
             throw "setup-fail";
         }));
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("setup-fail");
         expect(log).toEqual([]);
         release();
@@ -264,7 +264,7 @@ describe("a root fn that throws", () => {
         });
         expect(caught).toEqual(["bad row", "bad batch"]);
         expect(log).toEqual(["row cleanup", "batch goes on", "batch cleanup"]);
-        expect(made.map((r) => r.is(DISPOSED))).toEqual([true, true]);
+        expect(made.map((r) => r.is(Status.Disposed))).toEqual([true, true]);
     });
 });
 
@@ -275,10 +275,10 @@ describe("a root fn is a run: its disposals land when it returns", () => {
         root((r) => {
             child = r.effect(() => {});
             child.dispose();
-            seen = child.is(DISPOSED);
+            seen = child.is(Status.Disposed);
         });
         expect(seen).toBe(false);
-        expect(child.is(DISPOSED)).toBe(true);
+        expect(child.is(Status.Disposed)).toBe(true);
     });
 
     test("a root fn that disposes its own root can still create: the teardown lands when the fn returns, its cleanup once", () => {
@@ -288,12 +288,12 @@ describe("a root fn is a run: its disposals land when it returns", () => {
             r = root((r) => {
                 r.cleanup(() => log.push("rc"));
                 r.dispose();
-                log.push(r.is(DISPOSED));
+                log.push(r.is(Status.Disposed));
                 r.effect(() => log.push("child"));
             });
         });
         expect(err).toBe(null);
         expect(log).toEqual([false, "child", "rc"]);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 });

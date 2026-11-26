@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, c, STABLE } from "#anod";
+import { signal, c, Mode } from "#anod";
 import { TRACKING } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -50,7 +50,7 @@ describe("a node that is not tracking registers no deps", () => {
             const k = v === 0 ? c.defer(first) : c.defer(later);
             await c.suspend(Promise.resolve());
             return k + v;
-        }, void 0, STABLE);
+        }, void 0, Mode.Stable);
         await settle();
         expect(c.peek(t)).toBe("a0");
         c.set(first, "b");
@@ -85,7 +85,7 @@ describe("a node that is not tracking registers no deps", () => {
                 return;
             }
             seen.push(await c.suspend(task));
-        }, STABLE);
+        }, Mode.Stable);
         await settle();
         c.set(s, 1);
         d.resolve();
@@ -122,7 +122,7 @@ describe("a node that is not tracking registers no deps", () => {
             }
             await c.suspend(Promise.resolve());
             seen.push(await c.suspend([ta, tb]));
-        }, STABLE);
+        }, Mode.Stable);
         await settle();
         c.set(s, 1);
         await settle();
@@ -147,7 +147,7 @@ describe("a node that is not tracking registers no deps", () => {
         c.spawn(async (c) => {
             runs++;
             seen.push(await c.suspend(task));
-        }, STABLE);
+        }, Mode.Stable);
         d.resolve();
         await settle();
         expect(seen).toEqual([1]);

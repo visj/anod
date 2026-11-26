@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, DISPOSED, ERROR, c } from "#anod";
-import { Defect, PANIC } from "#anod-internal";
+import { signal, root, c, Status } from "#anod";
+import { Defect } from "#anod-internal";
 
 /**
  * Disposal and the nodes waiting on a task.
@@ -175,7 +175,7 @@ describe("an owner's teardown and the waiters inside it", () => {
                         await cx.suspend(task);
                         seen.push("resumed");
                     } catch (err) {
-                        seen.push("catch ran (spawn disposed: " + me().is(DISPOSED) + ")");
+                        seen.push("catch ran (spawn disposed: " + me().is(Status.Disposed) + ")");
                     }
                 });
             });
@@ -218,7 +218,7 @@ describe("an owner's teardown and the waiters inside it", () => {
                 try {
                     await cx.suspend(task);
                 } catch (err) {
-                    seen.push({ catchRan: true, spawnDisposed: me().is(DISPOSED) });
+                    seen.push({ catchRan: true, spawnDisposed: me().is(Status.Disposed) });
                 }
             });
         });
@@ -252,7 +252,7 @@ describe("an owner's teardown and the waiters inside it", () => {
         const r = root((r) => {
             waitOnTask(r, false, (cx, task, me) => {
                 cx.suspend(task, () => { }, (err) => {
-                    seen.push({ onRejectRan: true, spawnDisposed: me().is(DISPOSED), error: err.error.message });
+                    seen.push({ onRejectRan: true, spawnDisposed: me().is(Status.Disposed), error: err.error.message });
                 });
             });
         });
@@ -382,11 +382,11 @@ describe("an owner's teardown and the waiters inside it", () => {
         });
         await wait();
         spawnRoot.dispose();
-        expect(spawn.is(DISPOSED)).toBe(false);
+        expect(spawn.is(Status.Disposed)).toBe(false);
         taskRoot.dispose();
         await wait();
         expect(seen).toEqual(["catch: Awaited task was disposed", "body finished", "cleanup"]);
-        expect(spawn.is(DISPOSED)).toBe(true);
+        expect(spawn.is(Status.Disposed)).toBe(true);
     });
 
     /**
@@ -415,12 +415,12 @@ describe("an owner's teardown and the waiters inside it", () => {
         r.dispose();
         await wait();
         expect(seen).toEqual([]);
-        expect(task.is(DISPOSED)).toBe(false);
+        expect(task.is(Status.Disposed)).toBe(false);
         r.dispose(true);
         await wait();
         expect(seen).toEqual(["cleanup"]);
-        expect(spawn.is(DISPOSED)).toBe(true);
-        expect(task.is(DISPOSED)).toBe(true);
+        expect(spawn.is(Status.Disposed)).toBe(true);
+        expect(task.is(Status.Disposed)).toBe(true);
     });
 
     /**
@@ -453,13 +453,13 @@ describe("an owner's teardown and the waiters inside it", () => {
                 task = rt.task((cx) => cx.suspend(never()));
             });
             r.spawn((cx) => cx.suspend(task, () => { }, () => {
-                seen.push("onReject, teardown finished: " + sentinel.is(DISPOSED));
+                seen.push("onReject, teardown finished: " + sentinel.is(Status.Disposed));
             }));
             r.spawn(async (cx) => {
                 try {
                     await cx.suspend(task);
                 } catch (err) {
-                    seen.push("catch, teardown finished: " + sentinel.is(DISPOSED));
+                    seen.push("catch, teardown finished: " + sentinel.is(Status.Disposed));
                 }
             });
         });
@@ -545,7 +545,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
         resolve(1);
         await wait();
         expect(seen).toEqual([1]);
-        expect(second.is(DISPOSED)).toBe(true);
+        expect(second.is(Status.Disposed)).toBe(true);
         r.dispose();
     });
 
@@ -624,7 +624,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
             other = root((r2) => {
                 spawn2 = r2.spawn(async (cx) => {
                     const v = await cx.suspend(task);
-                    seen.push({ resumed: v, spawnDisposed: spawn2.is(DISPOSED) });
+                    seen.push({ resumed: v, spawnDisposed: spawn2.is(Status.Disposed) });
                 });
             });
         });
@@ -666,7 +666,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
             other = root((r2) => {
                 spawn2 = r2.spawn(async (cx) => {
                     const [v] = await cx.suspend([task]);
-                    seen.push({ resumed: v, spawnDisposed: spawn2.is(DISPOSED) });
+                    seen.push({ resumed: v, spawnDisposed: spawn2.is(Status.Disposed) });
                 });
             });
         });
@@ -715,7 +715,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
                         const v = form === "task"
                             ? await cx.suspend(task)
                             : (await cx.suspend([task]))[0];
-                        seen.push({ resumed: v, spawnDisposed: spawn2.is(DISPOSED) });
+                        seen.push({ resumed: v, spawnDisposed: spawn2.is(Status.Disposed) });
                     });
                 });
                 r.spawn((cx) => cx.suspend(task, () => other.dispose()));
@@ -925,7 +925,7 @@ describe("the error a disposed task hands its waiters", () => {
         expect(seen.length).toBe(2);
         expect(seen[0]).toBe(seen[1]);
         expect(seen[0]).toBeInstanceOf(Defect);
-        expect(seen[0].type).toBe(PANIC);
+        expect(seen[0].type).toBe(Defect.Panic);
         expect(seen[0].error.message).toBe("Awaited task was disposed");
         r.dispose();
     });
@@ -953,9 +953,9 @@ describe("the error a disposed task hands its waiters", () => {
         });
         taskRoot.dispose();
         await wait();
-        expect(waiter.is(ERROR)).toBe(true);
+        expect(waiter.is(Status.Error)).toBe(true);
         expect(c.peek(waiter)).toBeInstanceOf(Defect);
-        expect(c.peek(waiter).type).toBe(PANIC);
+        expect(c.peek(waiter).type).toBe(Defect.Panic);
         expect(c.peek(waiter).error.message).toBe("Awaited task was disposed");
         r.dispose();
     });

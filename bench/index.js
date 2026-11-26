@@ -6,11 +6,11 @@ import { signal as alienSignal, computed as alienComputed, effect as alienEffect
 import { createState as zeixState, createMemo as zeixMemo, createEffect as zeixEffect } from '@zeix/cause-effect';
 
 import {
-    batch as anodBatch,
-    effect as anodEffect,
-    compute as anodCompute,
-    signal as anodSignal,
-    STABLE,
+  batch as anodBatch,
+  effect as anodEffect,
+  compute as anodCompute,
+  signal as anodSignal,
+  Mode
 } from '../dist/index.mjs';
 
 /**
@@ -702,7 +702,7 @@ const anodStableBench = {
         /** Deps are always the same `width` branches; STABLE freezes after setup. */
         const sum = anodCompute(c =>
             branches.reduce((a, b) => a + c.read(b), 0),
-        0, STABLE);
+        0, Mode.Stable);
         sum.watch((_, val) => {
             counter += val;
             sink += counter;
@@ -726,7 +726,7 @@ const anodStableBench = {
         /** Deps are always the same `width` nodes in `list`; STABLE freezes after setup. */
         const sum = anodCompute(c =>
             list.reduce((a, b) => a + c.read(b), 0),
-        0, STABLE);
+        0, Mode.Stable);
         sum.watch((_, val) => {
             counter += val;
             sink += counter;
@@ -740,7 +740,7 @@ const anodStableBench = {
     setupMux() {
         const heads = new Array(100).fill(null).map(() => anodSignal(0));
         /** Deps are always the same 100 heads; STABLE freezes after setup. */
-        const mux = anodCompute(c => heads.map(h => c.read(h)), null, STABLE);
+        const mux = anodCompute(c => heads.map(h => c.read(h)), null, Mode.Stable);
         const split = heads
             .map((_, index) => mux.derive((_, val) => val[index]))
             .map(x => x.derive((_, val) => val + 1));
@@ -829,8 +829,8 @@ const anodStableBench = {
             const s = {
                 prop1: m.prop2.derive((_, val) => val),
                 /** Two deps; STABLE tracks them on first run then freezes. */
-                prop2: anodCompute(c => c.read(m.prop1) - c.read(m.prop3), 0, STABLE),
-                prop3: anodCompute(c => c.read(m.prop2) + c.read(m.prop4), 0, STABLE),
+                prop2: anodCompute(c => c.read(m.prop1) - c.read(m.prop3), 0, Mode.Stable),
+                prop3: anodCompute(c => c.read(m.prop2) + c.read(m.prop4), 0, Mode.Stable),
                 prop4: m.prop3.derive((_, val) => val),
             };
             s.prop1.watch((_, val) => { counter += val; sink += counter; });
@@ -870,11 +870,11 @@ const anodStableBench = {
         const A = anodSignal(0);
         const B = anodSignal(0);
         /** C and E always read the same deps; STABLE freezes after setup. */
-        const C = anodCompute(c => (c.read(A) % 2) + (c.read(B) % 2), 0, STABLE);
+        const C = anodCompute(c => (c.read(A) % 2) + (c.read(B) % 2), 0, Mode.Stable);
         const D = anodCompute(c =>
             numbers.map(i => ({ x: i + (c.read(A) % 2) - (c.read(B) % 2) })),
-        null, STABLE);
-        const E = anodCompute(c => hard(c.read(C) + c.read(A) + c.read(D)[0].x, 'E'), 0, STABLE);
+        null, Mode.Stable);
+        const E = anodCompute(c => hard(c.read(C) + c.read(A) + c.read(D)[0].x, 'E'), 0, Mode.Stable);
         /** F and G have conditional reads; dynamic tracking required. */
         const F = anodCompute(c => hard(c.read(D)[2].x || c.read(B), 'F'));
         const G = anodCompute(c =>

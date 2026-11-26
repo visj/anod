@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, LOADING, ERROR } from "#anod";
+import { signal, root, c, Status } from "#anod";
 
 /**
  * Async generators and async iterables a fn or a callback returns, and
@@ -82,7 +82,7 @@ describe("async generators and iterables", () => {
 		});
 		await settle(20);
 		expect(c.peek(t)).toBe(3);
-		expect(t.is(LOADING)).toBe(false);
+		expect(t.is(Status.Loading)).toBe(false);
 		expect(seen[seen.length - 1]).toEqual([false, 3]);
 		expect(seen.map((x) => x[1])).toContain(2);
 	});
@@ -104,7 +104,7 @@ describe("async generators and iterables", () => {
 			);
 		});
 		await settle();
-		expect(t.is(LOADING)).toBe(false);
+		expect(t.is(Status.Loading)).toBe(false);
 		expect(c.peek(t)).toBe(7);
 		r.dispose();
 	});
@@ -141,10 +141,10 @@ describe("async generators and iterables", () => {
 		const r = root((r) => {
 			s = r.spawn((c) => feeds[c.get(n) - 1].it);
 		});
-		expect(s.is(LOADING)).toBe(true);
+		expect(s.is(Status.Loading)).toBe(true);
 		feeds[0].push("a");
 		await settle();
-		expect(s.is(LOADING)).toBe(false);
+		expect(s.is(Status.Loading)).toBe(false);
 		c.set(n, 2);
 		expect(feeds[0].state.closed).toBe(true);
 		r.dispose();
@@ -251,12 +251,12 @@ describe("async generators and iterables", () => {
 			c.error(t);
 		});
 		await settle();
-		expect(t.is(ERROR)).toBe(true);
+		expect(t.is(Status.Error)).toBe(true);
 		c.set(mode, 1);
-		expect(t.is(LOADING)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(true);
 		await settle();
-		expect(t.is(LOADING)).toBe(false);
-		expect(t.is(ERROR)).toBe(false);
+		expect(t.is(Status.Loading)).toBe(false);
+		expect(t.is(Status.Error)).toBe(false);
 	});
 
 	test("a step callback that returns an async generator settles the task with each yield", async () => {
@@ -311,7 +311,7 @@ describe("thenables", () => {
 				got.push(await c.suspend([a, later("b"), "c"]));
 			});
 		});
-		expect(fromFn.is(LOADING)).toBe(true);
+		expect(fromFn.is(Status.Loading)).toBe(true);
 		resolve(Promise.resolve(5));
 		await new Promise((res) => setTimeout(res, 10));
 		expect(c.peek(fromFn)).toBe(9);
@@ -363,9 +363,9 @@ describe("thenables", () => {
 			);
 		});
 		await settle();
-		expect(both.is(ERROR)).toBe(false);
+		expect(both.is(Status.Error)).toBe(false);
 		expect(c.peek(both)).toBe(4);
-		expect(rejects.is(ERROR)).toBe(true);
+		expect(rejects.is(Status.Error)).toBe(true);
 		expect(msg(c.peek(rejects))).toBe("sync-reject");
 		expect(msg(got)).toBe("bad-then");
 		expect(typeof got.type).toBe("number");
@@ -409,7 +409,7 @@ describe("an iterator that breaks the protocol", () => {
 			}), 0);
 			c.peek(t);
 		});
-		expect(t.is(ERROR)).toBe(true);
+		expect(t.is(Status.Error)).toBe(true);
 		expect(msg(c.peek(t))).toBe("next threw");
 		expect(unhandled).toEqual([]);
 		t.dispose();
@@ -427,7 +427,7 @@ describe("an iterator that breaks the protocol", () => {
 		}), 0);
 		c.peek(t);
 		await settle();
-		expect(t.is(ERROR)).toBe(true);
+		expect(t.is(Status.Error)).toBe(true);
 		t.dispose();
 	});
 

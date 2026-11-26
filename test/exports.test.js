@@ -1,7 +1,7 @@
 import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
 import * as anod from "#anod";
 import * as internal from "#anod-internal";
-import { signal, c, REFUSE } from "#anod";
+import { signal, c } from "#anod";
 import { Defect } from "#anod-internal";
 import path from "node:path";
 import ts from "typescript";
@@ -107,34 +107,35 @@ describe("declarations", () => {
 
     test("options, states and Defect types type-check where they belong", () => {
         const { diagnostics } = compile(`
-            import { c, signal, root, STABLE, EAGER, LAZY, DISPOSED, LOADING, ERROR, REFUSE, FATAL } from "./index.js";
-            import type { Defect } from "./index.js";
+            import { c, signal, root, Mode, Status, Defect } from "./index.js";
             const s = signal(1);
-            const n = c.compute((cx) => cx.get(s), void 0, STABLE);
-            c.compute((cx) => cx.get(s), void 0, EAGER);
-            c.effect(s, (v, cx) => { cx.is(ERROR); cx.peek(n); }, LAZY);
-            c.spawn(async (cx) => { cx.is(LOADING); }, STABLE);
-            c.task(async (cx) => 1, void 0, EAGER);
+            const n = c.compute((cx) => cx.get(s), void 0, Mode.Stable);
+            c.compute((cx) => cx.get(s), void 0, Mode.Eager);
+            c.compute((cx) => cx.get(s), void 0, Mode.Lazy | Mode.Stable);
+            c.effect(s, (v, cx) => { cx.is(Status.Error); cx.peek(n); }, Mode.Lazy);
+            c.spawn(async (cx) => { cx.is(Status.Loading); }, Mode.Stable);
+            c.task(async (cx) => 1, void 0, Mode.Eager);
             const a = c.on(s, (v: number) => { c.set(s, v); });
             c.on(n, (v, args: string) => {}, "x");
             root((cx) => cx.on(s, (v) => {}));
             c.effect((cx) => { cx.on(s, (v) => {}); });
-            a.is(DISPOSED);
+            a.is(Status.Disposed);
             a.refresh();
             a.dispose();
             c.peek(n);
-            c.task(0).is(LOADING);
-            n.is(LOADING);
-            s.is(ERROR);
-            root((cx) => cx.is(DISPOSED));
+            c.task(0).is(Status.Loading);
+            n.is(Status.Loading);
+            s.is(Status.Error);
+            root((cx) => cx.is(Status.Disposed));
             const d = c.peek(c.compute((cx) => cx.error(n)));
-            if (d !== null && d.type === REFUSE) {}
+            if (d !== null && d.type === Defect.Refuse) {}
             c.compute((cx) => cx.refuse(new Error("x")));
             c.compute((cx) => { throw "x"; });
+            c.compute((cx) => { throw new Defect("x", Defect.Refuse); });
             c.task(async (cx) => { throw "x"; });
             root((cx) => {
                 cx.recover((e: Defect) => {
-                    if (e.type !== FATAL) {
+                    if (e.type !== Defect.Fatal) {
                         return;
                     }
                     cx.fatal(e);
@@ -143,8 +144,7 @@ describe("declarations", () => {
                 cx.spawn(async (cx) => { cx.fatal("x"); });
                 cx.peek(s);
             });
-            try { c.set(s, 2); } catch (e) { const d = e as Defect; if (d.type !== REFUSE && d.type !== FATAL) {} const inner: Defect[] | null = d.inner; }
-            if (REFUSE === FATAL) {}
+            try { c.set(s, 2); } catch (e) { if (e instanceof Defect && e.type !== Defect.Panic) { const inner: Defect[] | null = e.inner; } }
             const m = signal({ n: 0 });
             c.touch(m, (o) => { o.n++; });
             const k: number = c.batch((cx) => { cx.touch(m); return 1; });
@@ -154,21 +154,22 @@ describe("declarations", () => {
 
     test("misused options, states and Defect types are compile errors", () => {
         const cases = [
-            "c.compute(() => 1, void 0, ERROR);",
-            "c.effect(() => {}, LOADING);",
-            "c.effect(() => {}, EAGER);",
-            "c.spawn(async () => {}, EAGER);",
-            "c.compute(() => 1, void 0, STABLE | EAGER);",
-            "c.compute(() => 1, void 0, 2048);",
-            "n.is(REFUSE);",
-            "n.is(STABLE);",
-            "n.is(EAGER);",
-            "n.is(LOADING | ERROR);",
-            "if (d.type === ERROR) {}",
-            "new Defect('x', FATAL);",
+            "c.compute(() => 1, void 0, Status.Error);",
+            "c.effect(() => {}, Status.Loading);",
+            "c.effect(() => {}, Mode.Eager);",
+            "c.effect(() => {}, Mode.Lazy);",
+            "c.spawn(async () => {}, Mode.Eager);",
+            "c.compute(() => 1, void 0, 5);",
+            "c.compute(() => 1, void 0, Defect.Panic);",
+            "n.is(Defect.Refuse);",
+            "n.is(Mode.Stable);",
+            "n.is(Mode.Eager);",
+            "n.is(5);",
+            "if (d.type === Status.Error) {}",
+            "new Defect('x', 3);",
             "signal(1, false);",
             "c.post((pc) => { pc.touch(n, () => {}); });",
-            "n.is(FATAL);",
+            "n.is(Defect.Fatal);",
             "c.compute((cx) => { cx.panic('x'); });",
             "n.get();",
             "c.get(n);",
@@ -193,7 +194,7 @@ describe("declarations", () => {
             "c.on(n, () => {}).pause();"
         ];
         const header = [
-            `import { c, signal, STABLE, EAGER, LOADING, ERROR, REFUSE, FATAL, Defect } from "./index.js";`,
+            `import { c, signal, Mode, Status, Defect } from "./index.js";`,
             "const n = c.compute(() => 1);",
             `declare const d: import("./index.js").Defect;`
         ];
@@ -219,6 +220,6 @@ describe("declarations", () => {
         expect(err).toBe(null);
         c.set(s1, 20);
         c.peek(c2);
-        expect(err).toEqual(new Defect("too large", REFUSE));
+        expect(err).toEqual(new Defect("too large", Defect.Refuse));
     });
 });

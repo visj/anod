@@ -8,7 +8,7 @@
  * the unbound build, is an effect. Each row's root disposes its own.
  */
 import { bench, run } from 'mitata';
-import { signal, root, STABLE, c } from '../../dist/index.js';
+import { signal, root, c, Mode } from '../../dist/index.js';
 import { ROWS, REMOUNT, BATCH, FILTERS, LABELS_A, LABELS_B, makeEls, makeEl, initialDone, validate, measureAlloc, printAlloc } from './shared.js';
 import { saveRun } from '../reactivity/save-run.js';
 
@@ -124,7 +124,7 @@ function mountApp(r, store, footer) {
             }
         }
         return n;
-    }, void 0, BOUND ? STABLE : 0);
+    }, void 0, BOUND ? Mode.Stable : 0);
     if (BOUND) {
         r.on(doneCount, (v) => { effects++; footer.textContent = v + ' done'; });
         r.on(store.filter, (v) => { effects++; storage = v; });

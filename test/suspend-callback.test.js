@@ -1,6 +1,6 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
-import { signal, root, c, REFUSE, LOADING, ERROR } from "#anod";
-import { Defect, PANIC } from "#anod-internal";
+import { signal, root, c, Status } from "#anod";
+import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = async (n = 10) => {
@@ -90,10 +90,10 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 				cx.suspend(g.task, (v) => v * 2);
 			});
 		});
-		expect(doubled.is(LOADING)).toBe(true);
+		expect(doubled.is(Status.Loading)).toBe(true);
 		g.resolve(21);
 		await settle();
-		expect(doubled.is(LOADING)).toBe(false);
+		expect(doubled.is(Status.Loading)).toBe(false);
 		expect(c.peek(doubled)).toBe(42);
 		r.dispose();
 	});
@@ -106,7 +106,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 				cx.suspend(task, (v) => v * 2);
 			});
 		});
-		expect(doubled.is(LOADING)).toBe(false);
+		expect(doubled.is(Status.Loading)).toBe(false);
 		expect(c.peek(doubled)).toBe(10);
 		r.dispose();
 	});
@@ -128,9 +128,9 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		});
 		g.reject("boom");
 		await settle();
-		expect(seen.type).toBe(PANIC);
+		expect(seen.type).toBe(Defect.Panic);
 		expect(seen.error).toBe("boom");
-		expect(safe.is(ERROR)).toBe(false);
+		expect(safe.is(Status.Error)).toBe(false);
 		expect(c.peek(safe)).toBe("fallback");
 		r.dispose();
 	});
@@ -141,7 +141,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 			let d = deferred();
 			src = r.task(async (cx) => {
 				await cx.suspend(d.promise);
-				throw new Defect("bad", REFUSE);
+				throw new Defect("bad", Defect.Refuse);
 			});
 			dst = r.task((cx) => {
 				cx.suspend(src, (v) => v);
@@ -149,9 +149,9 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 			d.resolve();
 		});
 		await settle();
-		expect(dst.is(ERROR)).toBe(true);
+		expect(dst.is(Status.Error)).toBe(true);
 		expect(c.peek(dst)).toBe(c.peek(src));
-		expect(c.peek(dst).type).toBe(REFUSE);
+		expect(c.peek(dst).type).toBe(Defect.Refuse);
 		r.dispose();
 	});
 
@@ -186,8 +186,8 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		});
 		g.resolve(1);
 		await settle();
-		expect(dst.is(ERROR)).toBe(true);
-		expect(c.peek(dst).type).toBe(PANIC);
+		expect(dst.is(Status.Error)).toBe(true);
+		expect(c.peek(dst).type).toBe(Defect.Panic);
 		expect(c.peek(dst).error).toBeInstanceOf(TypeError);
 		r.dispose();
 	});
@@ -289,7 +289,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		});
 		inner.dispose();
 		await settle();
-		expect(errors).toEqual([[PANIC, "Awaited task was disposed"]]);
+		expect(errors).toEqual([[Defect.Panic, "Awaited task was disposed"]]);
 		r.dispose();
 	});
 
@@ -584,10 +584,10 @@ describe("a run that ends before its callbacks run", () => {
 		await settle();
 		expect(log).toEqual(["recover boom"]);
 		for (const t of [onTask, onPromise, onSetup]) {
-			expect(t.is(ERROR)).toBe(true);
+			expect(t.is(Status.Error)).toBe(true);
 			expect(c.peek(t).error.message).toBe("boom");
 		}
-		expect(sp.is(LOADING)).toBe(false);
+		expect(sp.is(Status.Loading)).toBe(false);
 	});
 
 	test("a throwing onResolve does not call onReject, and a throwing onReject fails the task with what it threw", async () => {
@@ -643,7 +643,7 @@ describe("a run that ends before its callbacks run", () => {
 		});
 		await settle();
 		expect(c.peek(t)).toBe("recovered:bad");
-		expect(t.is(LOADING)).toBe(false);
+		expect(t.is(Status.Loading)).toBe(false);
 		r.dispose();
 	});
 
@@ -668,7 +668,7 @@ describe("a run that ends before its callbacks run", () => {
 		const w = c.task(async (c) => await c.suspend(t));
 		d.resolve();
 		await settle();
-		expect(seen).toEqual([["onReject", REFUSE, "nope"], ["recover", PANIC, "nope"]]);
+		expect(seen).toEqual([["onReject", Defect.Refuse, "nope"], ["recover", Defect.Panic, "nope"]]);
 		expect(c.peek(w)).toBe(c.peek(t));
 	});
 });
@@ -701,7 +701,7 @@ describe("callback waiters across the task's re-runs", () => {
 		await settle();
 		expect(errs).toEqual([]);
 		expect(log).toEqual(["sync", "cb 7"]);
-		expect(t2.is(ERROR)).toBe(false);
+		expect(t2.is(Status.Error)).toBe(false);
 		expect(c.peek(t2)).toBe(8);
 		r.dispose();
 	});
@@ -734,7 +734,7 @@ describe("callback waiters across the task's re-runs", () => {
 		ds[0].resolve("x");
 		await settle();
 		expect(log).toEqual(["Bx"]);
-		expect(t.is(LOADING)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(true);
 		ds[1].resolve("y");
 		await settle();
 		expect(log.slice().sort()).toEqual(["Ay", "Bx", "By", "Cy"]);

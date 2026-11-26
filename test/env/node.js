@@ -1,5 +1,5 @@
 import { describe, test } from 'node:test';
-import { FATAL } from '#anod';
+import { Defect } from '#anod';
 import { strict as assert } from 'node:assert';
 
 export { describe, test };
@@ -16,7 +16,7 @@ export const describeSrc = SRC ? describe : describe.skip;
 
 /** Whether `err` is a Defect of type FATAL, what a c.fatal() throws. */
 export function isFatal(err) {
-    return err !== null && typeof err === 'object' && err.type === FATAL;
+    return err !== null && typeof err === 'object' && err.type === Defect.Fatal;
 }
 
 /** What each error a Defect holds was given: its own, then its inner ones. */

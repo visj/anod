@@ -1,6 +1,6 @@
 import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
-import { signal, root, c, REFUSE, DISPOSED, ERROR, LOADING } from "#anod";
-import { PANIC } from "#anod-internal";
+import { signal, root, c, Status, Defect } from "#anod";
+import {  } from "#anod-internal";
 import { spawnSync } from "node:child_process";
 
 const tick = () => Promise.resolve();
@@ -35,8 +35,8 @@ function deferred() {
  */
 function runIsolated(body) {
     const src = new URL("../src/index.js", import.meta.url).href;
-    const script = `import { root, signal, c, DISPOSED, FATAL } from ${JSON.stringify(src)};\n` +
-        `const isFatal = (e) => e !== null && typeof e === "object" && e.type === FATAL;\n` +
+    const script = `import { root, signal, c, Status, Defect } from ${JSON.stringify(src)};\n` +
+        `const isFatal = (e) => e !== null && typeof e === "object" && e.type === Defect.Fatal;\n` +
         `const errorsOf = (e) => [e.error].concat((e.inner || []).map((x) => x.error));\n` + body;
     const args = process.versions.bun !== void 0 ? ["-e", script] : ["--input-type=module", "-e", script];
     const out = spawnSync(process.execPath, args, { encoding: "utf8" });
@@ -86,8 +86,8 @@ describe("a spawn that fails after an await", () => {
         });
         await settle();
         expect(log).toEqual(["own:x", "root:rethrown", "cleanup"]);
-        expect(sp.is(DISPOSED)).toBe(true);
-        expect(r1.is(DISPOSED)).toBe(false);
+        expect(sp.is(Status.Disposed)).toBe(true);
+        expect(r1.is(Status.Disposed)).toBe(false);
     });
 
     test("no handler takes it: it is one unhandled rejection holding the PANIC", () => {
@@ -102,7 +102,7 @@ describe("a spawn that fails after an await", () => {
             });
             setTimeout(() => console.log(JSON.stringify(seen)), 20);
         `);
-        expect(out).toEqual([[PANIC, "late"]]);
+        expect(out).toEqual([[Defect.Panic, "late"]]);
     });
 
     test("a finalizer that writes: it runs before the handler, and the write lands after it", async () => {
@@ -145,7 +145,7 @@ describe("a spawn that fails after an await", () => {
         });
         await settle();
         expect(log).toEqual(["caught:rej", "after"]);
-        expect(sp.is(DISPOSED)).toBe(false);
+        expect(sp.is(Status.Disposed)).toBe(false);
     });
 
     test("a plain await continuation of a disposed spawn that throws is dropped: no handler, no unhandled rejection", () => {
@@ -181,7 +181,7 @@ describe("a spawn that fails after an await", () => {
         expect(err).toBe(null);
         await settle();
         expect(log).toEqual(["root:sync part"]);
-        expect(sp.is(DISPOSED)).toBe(true);
+        expect(sp.is(Status.Disposed)).toBe(true);
     });
 
     test("a held continuation that throws while a re-run waits for it: its own handler is asked", async () => {
@@ -286,12 +286,12 @@ describe("c.fatal() after an await", () => {
                     } catch (e) {
                         caught = e;
                     }
-                    disposedInStep = r.is(DISPOSED);
+                    disposedInStep = r.is(Status.Disposed);
                     after++;
                 });
             });
             setTimeout(() => {
-                console.log(JSON.stringify({ caught: caught !== null, fatal: isFatal(caught), after, disposedInStep, disposed: r.is(DISPOSED), rejected }));
+                console.log(JSON.stringify({ caught: caught !== null, fatal: isFatal(caught), after, disposedInStep, disposed: r.is(Status.Disposed), rejected }));
             }, 20);
         `);
         expect(res).toEqual({ caught: true, fatal: false, after: 1, disposedInStep: false, disposed: true, rejected: ["async"] });
@@ -315,7 +315,7 @@ describe("a child created after an await that fails at creation", () => {
         });
         await settle();
         expect(log).toEqual(["spawn took child", "continued"]);
-        expect(sp.is(DISPOSED)).toBe(false);
+        expect(sp.is(Status.Disposed)).toBe(false);
     });
 
     test("declined by every owner: the spawn's handler is asked once, and it is an unhandled rejection", () => {
@@ -355,7 +355,7 @@ describe("Defect identity through awaits", () => {
             return await cx.suspend(src);
         });
         await settle();
-        expect(c.peek(src).type).toBe(REFUSE);
+        expect(c.peek(src).type).toBe(Defect.Refuse);
         expect(c.peek(t)).toBe(c.peek(src));
     });
 
@@ -380,9 +380,9 @@ describe("Defect identity through awaits", () => {
         expect(seen.length).toBe(2);
         expect(seen[0][1]).toBe(c.peek(t));
         expect(seen[1][1]).toBe(c.peek(t));
-        expect(seen[0][1].type).toBe(PANIC);
-        expect(s1.is(DISPOSED)).toBe(false);
-        expect(s2.is(DISPOSED)).toBe(true);
+        expect(seen[0][1].type).toBe(Defect.Panic);
+        expect(s1.is(Status.Disposed)).toBe(false);
+        expect(s2.is(Status.Disposed)).toBe(true);
     });
 
     test("a spawn that catches an awaited task's refusal gets that very REFUSE and carries on", async () => {
@@ -405,8 +405,8 @@ describe("Defect identity through awaits", () => {
             });
         });
         await settle();
-        expect(log).toEqual(["same", REFUSE, "nope"]);
-        expect(sp.is(DISPOSED)).toBe(false);
+        expect(log).toEqual(["same", Defect.Refuse, "nope"]);
+        expect(sp.is(Status.Disposed)).toBe(false);
     });
 
     test("a promise's rejection reaches await c.suspend() as a PANIC holding the reason, as through an array or onReject", async () => {
@@ -430,7 +430,7 @@ describe("Defect identity through awaits", () => {
             });
         });
         await settle();
-        expect(got.map((e) => [e.type, e.error])).toEqual([[PANIC, "x"], [PANIC, "y"], [PANIC, "z"]]);
+        expect(got.map((e) => [e.type, e.error])).toEqual([[Defect.Panic, "x"], [Defect.Panic, "y"], [Defect.Panic, "z"]]);
     });
 
     test("a task's await of a promise that rejects throws a PANIC holding the reason", async () => {
@@ -444,7 +444,7 @@ describe("Defect identity through awaits", () => {
             return 1;
         }, 0);
         await settle();
-        expect([got.type, got.error]).toEqual([PANIC, "x"]);
+        expect([got.type, got.error]).toEqual([Defect.Panic, "x"]);
     });
 });
 
@@ -484,7 +484,7 @@ describe("a task that fails", () => {
             return v;
         });
         await settle();
-        expect(t.is(ERROR)).toBe(true);
+        expect(t.is(Status.Error)).toBe(true);
         c.set(s, 1);
         root((r) => {
             r.spawn(async (cx) => {
@@ -512,7 +512,7 @@ describe("a task that fails", () => {
             });
         });
         await settle();
-        expect(t.is(ERROR)).toBe(true);
+        expect(t.is(Status.Error)).toBe(true);
         expect(log).toEqual(["read:undefined", "rec:sync part"]);
     });
 
@@ -520,9 +520,9 @@ describe("a task that fails", () => {
         const t = c.task(() => {
             throw "now";
         });
-        expect(t.is(ERROR)).toBe(true);
-        expect(t.is(LOADING)).toBe(false);
-        expect(c.peek(t).type).toBe(PANIC);
+        expect(t.is(Status.Error)).toBe(true);
+        expect(t.is(Status.Loading)).toBe(false);
+        expect(c.peek(t).type).toBe(Defect.Panic);
         expect(c.peek(t).error).toBe("now");
     });
 });
@@ -547,7 +547,7 @@ describe("callback suspends that fail", () => {
         });
         c.set(s, 1);
         c.set(s, 2);
-        expect(log).toEqual(["after 0", "after 1", "rec " + PANIC + " sync reject", "after 2"]);
+        expect(log).toEqual(["after 0", "after 1", "rec " + Defect.Panic + " sync reject", "after 2"]);
     });
 
     test("a reject before the fn returns, at creation, with no handler: the creator gets it", () => {
@@ -560,7 +560,7 @@ describe("callback suspends that fail", () => {
                 });
             })
         );
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("early");
     });
 
@@ -571,8 +571,8 @@ describe("callback suspends that fail", () => {
         expect(c.peek(t)).toBe(1);
         c.set(s, -1);
         const v = c.peek(t);
-        expect(t.is(ERROR)).toBe(true);
-        expect(v.type).toBe(REFUSE);
+        expect(t.is(Status.Error)).toBe(true);
+        expect(v.type).toBe(Defect.Refuse);
         expect(v.error).toBe("negative");
         c.set(s, 2);
         expect(c.peek(t)).toBe(2);
@@ -585,7 +585,7 @@ describe("callback suspends that fail", () => {
         expect(c.peek(t)).toBe("good");
         c.set(s, 1);
         expect(c.peek(t)).toBe(c.peek(src));
-        expect(t.is(ERROR)).toBe(true);
+        expect(t.is(Status.Error)).toBe(true);
     });
 
     test("an array await stops at the first member that failed: a later member's failure runs nothing", async () => {
@@ -631,9 +631,9 @@ describe("whoever settled it gets what no handler took", () => {
             }
         });
         const err = thrown(() => res(1));
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("reader");
-        expect(e.is(DISPOSED)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
     });
 
     test("a spawn's reject() called at idle from outside, with no handler: reject() throws it", () => {
@@ -644,9 +644,9 @@ describe("whoever settled it gets what no handler took", () => {
             });
         });
         const err = thrown(() => rej("nope"));
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("nope");
-        expect(sp.is(DISPOSED)).toBe(true);
+        expect(sp.is(Status.Disposed)).toBe(true);
     });
 
     test("reject() at idle of a spawn whose finalizer throws: the run's error first, the finalizer's behind, nothing left over", () => {
@@ -694,10 +694,10 @@ describe("whoever settled it gets what no handler took", () => {
         });
         const err = thrown(() => reject("bad"));
         expect(log).toEqual(["w1:bad", "w2:bad"]);
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("bad");
-        expect(w1.is(DISPOSED)).toBe(true);
-        expect(w2.is(DISPOSED)).toBe(true);
+        expect(w1.is(Status.Disposed)).toBe(true);
+        expect(w2.is(Status.Disposed)).toBe(true);
     });
 
     test("c.set(task, v) at idle resumes a waiter whose onResolve throws: the write throws it", async () => {
@@ -715,8 +715,8 @@ describe("whoever settled it gets what no handler took", () => {
         });
         await settle();
         const err = thrown(() => c.set(res, 5));
-        expect(waiter.is(DISPOSED)).toBe(true);
-        expect(err.type).toBe(PANIC);
+        expect(waiter.is(Status.Disposed)).toBe(true);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("onResolve 5");
     });
 
@@ -736,9 +736,9 @@ describe("whoever settled it gets what no handler took", () => {
             r.cleanup(() => res(1));
         });
         const err = thrown(() => r.dispose());
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("continuation");
-        expect(w.is(DISPOSED)).toBe(true);
+        expect(w.is(Status.Disposed)).toBe(true);
     });
 
     test("a spawn rejected through its callback from another effect's run, with no handler: the writer gets it", () => {
@@ -760,9 +760,9 @@ describe("whoever settled it gets what no handler took", () => {
             });
         });
         const err = thrown(() => c.set(s, 1));
-        expect(sp.is(DISPOSED)).toBe(true);
+        expect(sp.is(Status.Disposed)).toBe(true);
         expect(err).not.toBe(null);
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("bad");
     });
 
@@ -780,9 +780,9 @@ describe("whoever settled it gets what no handler took", () => {
             });
         });
         const err = thrown(() => a.dispose());
-        expect(sp.is(DISPOSED)).toBe(true);
+        expect(sp.is(Status.Disposed)).toBe(true);
         expect(err).not.toBe(null);
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error.message).toBe("Awaited task was disposed");
     });
 
@@ -805,7 +805,7 @@ describe("whoever settled it gets what no handler took", () => {
         expect(seen).toEqual([]);
         await settle();
         expect(seen).toEqual(["Awaited task was disposed"]);
-        expect(sp.is(DISPOSED)).toBe(true);
+        expect(sp.is(Status.Disposed)).toBe(true);
     });
 
     test("a task's settle resumes every callback waiter, though a waiter task's reader throws in the settle's flush", () => {
@@ -834,7 +834,7 @@ describe("whoever settled it gets what no handler took", () => {
         expect(err).not.toBe(null);
         expect(err.error).toBe("boom");
         expect(log).toEqual(["S got 1"]);
-        expect(sp.is(LOADING)).toBe(false);
+        expect(sp.is(Status.Loading)).toBe(false);
     });
 
     test("two trees ended by the readers of two waiter tasks of one write: the Fatal holds both errors", async () => {
@@ -855,8 +855,8 @@ describe("whoever settled it gets what no handler took", () => {
         const b = make("B ends");
         await settle();
         const err = thrown(() => c.set(res, 5));
-        expect(a.is(DISPOSED)).toBe(true);
-        expect(b.is(DISPOSED)).toBe(true);
+        expect(a.is(Status.Disposed)).toBe(true);
+        expect(b.is(Status.Disposed)).toBe(true);
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["A ends", "B ends"]);
     });
@@ -882,7 +882,7 @@ describe("whoever settled it gets what no handler took", () => {
         );
         expect(log).toEqual(["reader fails"]);
         expect(errorsOf(err)).toEqual(["E fails", "reader"]);
-        expect(err.inner[0].type).toBe(PANIC);
+        expect(err.inner[0].type).toBe(Defect.Panic);
     });
 });
 
@@ -1059,7 +1059,7 @@ describe("prev after a failed task run", () => {
         c.set(s, 2);
         c.peek(t);
         await settle();
-        expect(t.is(ERROR)).toBe(true);
+        expect(t.is(Status.Error)).toBe(true);
         c.set(s, 3);
         c.peek(t);
         await settle();
@@ -1085,7 +1085,7 @@ describe("prev after a failed task run", () => {
         t.refresh();
         c.peek(t);
         await settle();
-        expect(t.is(ERROR)).toBe(true);
+        expect(t.is(Status.Error)).toBe(true);
         t.refresh();
         c.peek(t);
         await settle();
@@ -1108,7 +1108,7 @@ describe("prev after a failed task run", () => {
         expect(first.error.message).toBe("first");
         c.set(s, 2);
         expect(c.peek(t)).toBe(first);
-        expect(t.is(LOADING)).toBe(true);
+        expect(t.is(Status.Loading)).toBe(true);
         d.resolve(5);
         await settle();
         expect(c.peek(t)).toBe(5);

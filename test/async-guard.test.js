@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, DISPOSED, LOADING, ERROR, EAGER } from "#anod";
-import { PANIC } from "#anod-internal";
+import { signal, root, c, Mode, Status } from "#anod";
+import { Defect } from "#anod-internal";
 
 /**
  * The guard c.suspend() puts on an await: a run that re-runs or is
@@ -46,10 +46,10 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
 			t2 = r.task((c) => c.suspend(t));
 		});
 		expect(p instanceof Promise).toBe(true);
-		expect(t2.is(LOADING)).toBe(true);
+		expect(t2.is(Status.Loading)).toBe(true);
 		expect(await p).toBe(5);
 		await settle();
-		expect(t2.is(LOADING)).toBe(false);
+		expect(t2.is(Status.Loading)).toBe(false);
 		expect(c.peek(t2)).toBe(5);
 		r.dispose();
 	});
@@ -209,7 +209,7 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
 				await c.suspend(tick());
 				c.set(show, false);
 				/** Held: the step's own disposal waits until the step ends. */
-				log.push(["disposed", c.is(DISPOSED)]);
+				log.push(["disposed", c.is(Status.Disposed)]);
 				await c.suspend(settled);
 				log.push("resumed");
 			});
@@ -259,7 +259,7 @@ describe("the guard's microtask window", () => {
 		Promise.resolve().then(() => r.dispose());
 		await settle();
 		expect(log).toEqual(["continued a", "clean"]);
-		expect(sp.is(DISPOSED)).toBe(true);
+		expect(sp.is(Status.Disposed)).toBe(true);
 	});
 
 	test("a re-run in the window of a task await, whatever the microtask delay, never interleaves with the old run", async () => {
@@ -568,7 +568,7 @@ describe("the guard's microtask window", () => {
 		Promise.resolve().then(() => r.dispose());
 		await settle();
 		expect(log).toEqual(["clean", "continued a"]);
-		expect(t.is(DISPOSED)).toBe(true);
+		expect(t.is(Status.Disposed)).toBe(true);
 	});
 
 	test("a lazy task pulled in the window waits for its step, and with no readers re-runs on its next read", async () => {
@@ -592,7 +592,7 @@ describe("the guard's microtask window", () => {
 		});
 		await settle();
 		expect(runs).toBe(1);
-		expect(t.is(LOADING)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(true);
 		c.peek(t);
 		expect(runs).toBe(2);
 		ds[1].resolve(20);
@@ -664,7 +664,7 @@ describe("the guard's microtask window", () => {
 				const v = await cx.suspend(ds[n].promise);
 				log.push("step " + n);
 				return v + n;
-			}, void 0, EAGER);
+			}, void 0, Mode.Eager);
 		});
 		ds[0].resolve(10);
 		Promise.resolve().then(() => c.set(s, 1));
@@ -758,7 +758,7 @@ describe("writes from a continuation", () => {
 		});
 		await settle();
 		expect(runs).toEqual([0, 1]);
-		expect(t.is(LOADING)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(true);
 		expect(c.peek(t)).toBe("seed");
 	});
 
@@ -936,8 +936,8 @@ describe("stale results are dropped", () => {
 		c.set(query, "c");
 		reqs[1].reject(new Error("AbortError"));
 		await settle();
-		expect(results.is(ERROR)).toBe(false);
-		expect(results.is(LOADING)).toBe(true);
+		expect(results.is(Status.Error)).toBe(false);
+		expect(results.is(Status.Loading)).toBe(true);
 		reqs[2].resolve("C");
 		await settle();
 		expect(c.peek(results)).toBe("C");
@@ -998,7 +998,7 @@ describe("stale results are dropped", () => {
 		await settle();
 		expect(n).toBe(2);
 		expect(log).toEqual([]);
-		expect(W.is(LOADING)).toBe(true);
+		expect(W.is(Status.Loading)).toBe(true);
 	});
 
 	test("a stale array rejection does not drop the waiter's new array await", async () => {
@@ -1033,7 +1033,7 @@ describe("stale results are dropped", () => {
 		d2.resolve("T2");
 		await settle();
 		expect(log).toEqual(["resumed2:T2"]);
-		expect(W.is(LOADING)).toBe(false);
+		expect(W.is(Status.Loading)).toBe(false);
 	});
 
 	test("an abort listener that calls the old run's setup resolve does not settle the new run", () => {
@@ -1054,7 +1054,7 @@ describe("stale results are dropped", () => {
 			});
 		});
 		c.set(s, 1);
-		expect(t.is(LOADING)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(true);
 		expect(seen.includes("old")).toBe(false);
 		r.dispose();
 	});
@@ -1127,7 +1127,7 @@ describe("what a continuation registers belongs to its run", () => {
 		});
 		await settle();
 		expect(log).toEqual(["own second"]);
-		expect(sp.is(DISPOSED)).toBe(false);
+		expect(sp.is(Status.Disposed)).toBe(false);
 		c.set(s, 1);
 		await settle();
 		expect(log).toEqual(["own second", "root sync1"]);

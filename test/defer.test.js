@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, LAZY, STABLE, c } from "#anod";
+import { signal, root, c, Mode } from "#anod";
 
 const tick = () => Promise.resolve();
 /** Runs n microtasks: enough for a chain of awaits to settle. */
@@ -22,7 +22,7 @@ describe("LAZY", () => {
     describe("compute", () => {
         test("does not run fn until val() is read", () => {
             let runs = 0;
-            const c1 = c.compute(() => { runs++; return 1; }, void 0, LAZY);
+            const c1 = c.compute(() => { runs++; return 1; }, void 0, Mode.Lazy);
             expect(runs).toBe(0);
             expect(c.peek(c1)).toBe(1);
             expect(runs).toBe(1);
@@ -33,7 +33,7 @@ describe("LAZY", () => {
         test("defers initial run", () => {
             const s1 = signal(1);
             let runs = 0;
-            const c1 = c.compute(c => { runs++; return c.get(s1) * 2; }, void 0, LAZY | STABLE);
+            const c1 = c.compute(c => { runs++; return c.get(s1) * 2; }, void 0, Mode.Lazy | Mode.Stable);
             expect(runs).toBe(0);
             expect(c.peek(c1)).toBe(2);
             expect(runs).toBe(1);
@@ -44,7 +44,7 @@ describe("LAZY", () => {
         test("defers async compute until read", () => {
             const s1 = signal(3);
             let runs = 0;
-            const c1 = c.compute(c => { runs++; return c.get(s1); }, void 0, LAZY | STABLE);
+            const c1 = c.compute(c => { runs++; return c.get(s1); }, void 0, Mode.Lazy | Mode.Stable);
             expect(runs).toBe(0);
         });
     });
@@ -53,7 +53,7 @@ describe("LAZY", () => {
         test("ignores LAZY -- always runs initially", () => {
             let runs = 0;
             root(r => {
-                r.effect(c => { runs++; }, LAZY);
+                r.effect(c => { runs++; }, Mode.Lazy);
                 expect(runs).toBe(1);
             });
         });
@@ -64,7 +64,7 @@ describe("LAZY", () => {
             root(r => {
                 const s1 = signal(10);
                 let runs = 0;
-                const c1 = r.compute(c => { runs++; return c.get(s1) * 2; }, void 0, LAZY | STABLE);
+                const c1 = r.compute(c => { runs++; return c.get(s1) * 2; }, void 0, Mode.Lazy | Mode.Stable);
                 expect(runs).toBe(0);
                 expect(c.peek(c1)).toBe(20);
                 expect(runs).toBe(1);
@@ -82,7 +82,7 @@ describe("LAZY", () => {
                     return "lazy";
                 },
                 void 0,
-                LAZY
+                Mode.Lazy
             );
             expect(n).toBe(0);
             const got = [];
@@ -103,7 +103,7 @@ describe("LAZY", () => {
                         return "late";
                     },
                     void 0,
-                    LAZY
+                    Mode.Lazy
                 );
                 r.spawn((cx) => {
                     cx.suspend(t, (v) => log.push(v));
@@ -117,7 +117,7 @@ describe("LAZY", () => {
         test("a LAZY task awaited in an array starts then, and the spawn gets its value", async () => {
             let got;
             const r = root((r) => {
-                const t = r.task(async (cx) => cx.suspend(Promise.resolve(4)), void 0, LAZY);
+                const t = r.task(async (cx) => cx.suspend(Promise.resolve(4)), void 0, Mode.Lazy);
                 r.spawn(async (cx) => {
                     got = await cx.suspend([t, 1]);
                 });
@@ -136,7 +136,7 @@ describe("LAZY", () => {
                 const t = r.task(async (c) => {
                     runs++;
                     return await c.suspend(d.promise);
-                }, 0, LAZY);
+                }, 0, Mode.Lazy);
                 r.effect((c) => {
                     log.push(c.loading(t) + ":" + c.get(t));
                 });
@@ -156,7 +156,7 @@ describe("LAZY", () => {
                 const t = r.task(id, async (i, c) => await c.suspend(Promise.resolve("v" + i)));
                 r.spawn(t, (v) => {
                     got.push(v);
-                }, LAZY);
+                }, Mode.Lazy);
             });
             await flush();
             c.set(id, 2);

@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, STABLE, EAGER, LOADING, ERROR, DISPOSED } from "#anod";
-import { PANIC } from "#anod-internal";
+import { signal, root, c, Mode, Status } from "#anod";
+import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 /** suspend() adds one extra microtask layer; settle needs 2 ticks for
@@ -69,12 +69,12 @@ describe("async", () => {
         );
       });
 
-      expect(c1.is(LOADING)).toBe(true);
+      expect(c1.is(Status.Loading)).toBe(true);
 
       resolve(42);
       await settle();
 
-      expect(c1.is(LOADING)).toBe(false);
+      expect(c1.is(Status.Loading)).toBe(false);
     });
 
     test("returns seed value while loading", async () => {
@@ -88,13 +88,13 @@ describe("async", () => {
       }, 0);
 
       expect(c.peek(c1)).toBe(0);
-      expect(c1.is(LOADING)).toBe(true);
+      expect(c1.is(Status.Loading)).toBe(true);
 
       resolve(99);
       await settle();
 
       expect(c.peek(c1)).toBe(99);
-      expect(c1.is(LOADING)).toBe(false);
+      expect(c1.is(Status.Loading)).toBe(false);
     });
 
     test("settles to the resolved value", async () => {
@@ -102,12 +102,12 @@ describe("async", () => {
         return c.suspend(Promise.resolve(42));
       });
 
-      expect(c1.is(LOADING)).toBe(true);
+      expect(c1.is(Status.Loading)).toBe(true);
       await settle();
 
       expect(c.peek(c1)).toBe(42);
-      expect(c1.is(LOADING)).toBe(false);
-      expect(c1.is(ERROR)).toBe(false);
+      expect(c1.is(Status.Loading)).toBe(false);
+      expect(c1.is(Status.Error)).toBe(false);
     });
 
     test("sets error flag on rejection", async () => {
@@ -117,8 +117,8 @@ describe("async", () => {
 
       await settle();
 
-      expect(c1.is(ERROR)).toBe(true);
-      expect(c1.is(LOADING)).toBe(false);
+      expect(c1.is(Status.Error)).toBe(true);
+      expect(c1.is(Status.Loading)).toBe(false);
     });
 
     test("get() returns error POJO after rejection", async () => {
@@ -128,7 +128,7 @@ describe("async", () => {
 
       await settle();
 
-      expect(c1.is(ERROR)).toBe(true);
+      expect(c1.is(Status.Error)).toBe(true);
       expect(c.peek(c1).type).toBe(2);
       expect(c.peek(c1).error.message).toBe("async error");
     });
@@ -142,13 +142,13 @@ describe("async", () => {
       });
 
       await settle();
-      expect(c1.is(ERROR)).toBe(true);
+      expect(c1.is(Status.Error)).toBe(true);
 
       c.set(s1, false);
       c.peek(c1); // Pull to trigger re-evaluation
       await settle();
 
-      expect(c1.is(ERROR)).toBe(false);
+      expect(c1.is(Status.Error)).toBe(false);
       expect(c.peek(c1)).toBe(42);
     });
 
@@ -189,14 +189,14 @@ describe("async", () => {
       resolvers[0](100);
       await settle();
 
-      expect(c1.is(LOADING)).toBe(true); // still loading; second promise not yet resolved
+      expect(c1.is(Status.Loading)).toBe(true); // still loading; second promise not yet resolved
 
       // Resolve the current (second) promise
       resolvers[1](200);
       await settle();
 
       expect(c.peek(c1)).toBe(200);
-      expect(c1.is(LOADING)).toBe(false);
+      expect(c1.is(Status.Loading)).toBe(false);
     });
   });
 
@@ -218,7 +218,7 @@ describe("async", () => {
         return iter;
       });
 
-      expect(c1.is(LOADING)).toBe(true);
+      expect(c1.is(Status.Loading)).toBe(true);
       expect(c.peek(c1)).toBeUndefined();
 
       // prevent unhandled-rejection noise from a never-resolved promise
@@ -246,7 +246,7 @@ describe("async", () => {
 
       c.effect((c) => {
         const v = c.get(c1);
-        if (!c1.is(LOADING)) {
+        if (!c1.is(Status.Loading)) {
           values.push(v);
         }
       });
@@ -284,12 +284,12 @@ describe("async", () => {
         return iter;
       });
 
-      expect(c1.is(LOADING)).toBe(true);
+      expect(c1.is(Status.Loading)).toBe(true);
 
       resolver({ value: 42, done: false });
       await tick();
 
-      expect(c1.is(LOADING)).toBe(false);
+      expect(c1.is(Status.Loading)).toBe(false);
       expect(c.peek(c1)).toBe(42);
     });
 
@@ -304,7 +304,7 @@ describe("async", () => {
 
       await tick();
 
-      expect(c1.is(ERROR)).toBe(true);
+      expect(c1.is(Status.Error)).toBe(true);
       expect(c.peek(c1).type).toBe(2);
       expect(c.peek(c1).error.message).toBe("iterator error");
     });
@@ -377,8 +377,8 @@ describe("async", () => {
       c.set(s, 1);
       await settle();
       await settle();
-      expect(t.is(LOADING)).toBe(false);
-      expect(t.is(ERROR)).toBe(true);
+      expect(t.is(Status.Loading)).toBe(false);
+      expect(t.is(Status.Error)).toBe(true);
       /** The reader also runs when the task starts loading, keeping 1. */
       expect(seen).toEqual([1, 1, "boom"]);
     });
@@ -592,7 +592,7 @@ describe("async", () => {
         const v2 = c.get(s2);
         await c.suspend(tick());
         return v1 + v2;
-      }, void 0, STABLE);
+      }, void 0, Mode.Stable);
       await settle();
       expect(c.peek(c1)).toBe(11);
 
@@ -613,7 +613,7 @@ describe("async", () => {
         const v2 = v1 > 1 ? c.get(s2) : 0;
         await c.suspend(tick());
         return v1 + v2;
-      }, void 0, STABLE);
+      }, void 0, Mode.Stable);
       await settle();
       expect(c.peek(c1)).toBe(1);
 
@@ -657,7 +657,7 @@ describe("async", () => {
         if (v1 > 1) c.get(s3); // only read on run 2+
         await c.suspend(tick());
         observed = v1 + v2;
-      }, STABLE);
+      }, Mode.Stable);
       await settle();
       expect(observed).toBe(101);
       expect(runs).toBe(1);
@@ -729,7 +729,7 @@ describe("async", () => {
         return await c.suspend(Promise.resolve(v * 10));
       });
 
-      expect(c1.is(LOADING)).toBe(true);
+      expect(c1.is(Status.Loading)).toBe(true);
       expect(runs).toBe(1);
 
       c.set(s1, 2);
@@ -752,7 +752,7 @@ describe("async", () => {
       });
       await settle();
 
-      expect(c1.is(ERROR)).toBe(true);
+      expect(c1.is(Status.Error)).toBe(true);
       expect(c.peek(c1).type).toBe(2);
       expect(c.peek(c1).error.message).toBe("boom");
     });
@@ -1019,7 +1019,7 @@ describe("async", () => {
           })
         );
       });
-      expect(taskA.is(LOADING)).toBe(true);
+      expect(taskA.is(Status.Loading)).toBe(true);
 
       let observed = null;
       c.spawn(async (c) => {
@@ -1134,7 +1134,7 @@ describe("async", () => {
         return val * 2;
       });
 
-      expect(taskB.is(LOADING)).toBe(true);
+      expect(taskB.is(Status.Loading)).toBe(true);
 
       resolve(5);
       await settle();
@@ -1148,7 +1148,7 @@ describe("async", () => {
         return c.suspend(Promise.reject(new Error("fail")));
       });
       await settle();
-      expect(taskA.is(ERROR)).toBe(true);
+      expect(taskA.is(Status.Error)).toBe(true);
 
       let caught = null;
       c.spawn(async (c) => {
@@ -1221,7 +1221,7 @@ describe("async", () => {
       });
 
       expect(effectRuns).toBe(1);
-      expect(c1.is(LOADING)).toBe(true);
+      expect(c1.is(Status.Loading)).toBe(true);
       expect(taskRuns).toBe(1);
 
       /**
@@ -1609,7 +1609,7 @@ describe("async", () => {
       c.set(id, 2);
       /** While t loads, the effect stops reading it. */
       c.set(useTask, false);
-      expect(t.is(LOADING)).toBe(true);
+      expect(t.is(Status.Loading)).toBe(true);
       expect(seen).toEqual([false, true, false]);
     });
 
@@ -1626,7 +1626,7 @@ describe("async", () => {
       c.effect((c) => {
         c.get(t);
         stable.push(c.loading());
-      }, STABLE);
+      }, Mode.Stable);
       c.effect(t, (_, c) => {
         bound.push(c.loading());
       });
@@ -1779,7 +1779,7 @@ describe("EAGER tasks", () => {
     const t = c.task((c) => {
       const v = c.get(s);
       return v > 10 ? c.suspend(Promise.resolve(v)) : v * 2;
-    }, 0, EAGER);
+    }, 0, Mode.Eager);
     const seen = [];
     c.effect((c) => {
       seen.push(c.get(t));
@@ -1795,7 +1795,7 @@ describe("EAGER tasks", () => {
     const t = c.task((c) => {
       const v = c.get(s);
       return c.suspend(Promise.resolve(v));
-    }, 0, EAGER);
+    }, 0, Mode.Eager);
     await flush();
     const seen = [];
     c.effect((c) => {
@@ -1803,7 +1803,7 @@ describe("EAGER tasks", () => {
     });
     expect(seen).toEqual([[false, 1]]);
     c.set(s, 2);
-    expect(t.is(LOADING)).toBe(true);
+    expect(t.is(Status.Loading)).toBe(true);
     expect(seen).toEqual([[false, 1], [true, 1]]);
     await flush();
     expect(seen).toEqual([[false, 1], [true, 1], [false, 2]]);
@@ -1815,7 +1815,7 @@ describe("EAGER tasks", () => {
     const id = signal(1);
     let t;
     const r = root((r) => {
-      t = r.task(id, async (i, c) => await c.suspend(api(i, c.controller().signal)), void 0, EAGER);
+      t = r.task(id, async (i, c) => await c.suspend(api(i, c.controller().signal)), void 0, Mode.Eager);
     });
     c.set(id, 2);
     expect(api.calls.map((x) => x.arg)).toEqual([1, 2]);
@@ -1833,7 +1833,7 @@ describe("EAGER tasks", () => {
 
   test("an EAGER task whose sync re-run returns an equal value does not run its reader", () => {
     const s = signal(1);
-    const t = c.task((c) => c.get(s) % 2, void 0, EAGER);
+    const t = c.task((c) => c.get(s) % 2, void 0, Mode.Eager);
     let runs = 0;
     c.effect((c) => {
       runs++;
@@ -1857,7 +1857,7 @@ describe("EAGER tasks", () => {
       const v = await c.suspend(src);
       seen.push(v);
       return v;
-    }, void 0, EAGER);
+    }, void 0, Mode.Eager);
     await flush();
     c.set(s, 2);
     await flush();
@@ -1882,10 +1882,10 @@ describe("a loading task whose re-run ends synchronously", () => {
     });
     expect(seen).toEqual([false]);
     c.set(mode, 1);
-    expect(t.is(LOADING)).toBe(true);
+    expect(t.is(Status.Loading)).toBe(true);
     expect(seen).toEqual([false, true]);
     c.set(mode, 0);
-    expect(t.is(LOADING)).toBe(false);
+    expect(t.is(Status.Loading)).toBe(false);
     expect(seen).toEqual([false, true, false]);
   });
 
@@ -1899,7 +1899,7 @@ describe("a loading task whose re-run ends synchronously", () => {
     });
     c.set(mode, 0);
     expect(c.peek(t)).toBe("sync");
-    expect(t.is(LOADING)).toBe(false);
+    expect(t.is(Status.Loading)).toBe(false);
     await flush();
     expect(seen).toEqual(["sync"]);
   });
@@ -1925,7 +1925,7 @@ describe("a loading task whose re-run ends synchronously", () => {
     const u = c.task(async (c) => "u:" + (await c.suspend(t)), "");
     c.set(mode, 0);
     await flush();
-    expect(u.is(LOADING)).toBe(false);
+    expect(u.is(Status.Loading)).toBe(false);
     expect(c.peek(u)).toBe("u:sync");
   });
 
@@ -1951,8 +1951,8 @@ describe("a loading task whose re-run ends synchronously", () => {
     await flush();
     expect(got).toEqual([]);
     expect(errs).toEqual(["sync boom"]);
-    expect(t.is(LOADING)).toBe(false);
-    expect(t.is(ERROR)).toBe(true);
+    expect(t.is(Status.Loading)).toBe(false);
+    expect(t.is(Status.Error)).toBe(true);
   });
 
   test("a failed task that reloads and then re-runs to a sync value clears its error", async () => {
@@ -1973,9 +1973,9 @@ describe("a loading task whose re-run ends synchronously", () => {
     });
     expect(seen).toEqual([[false, "first"]]);
     c.set(mode, 1);
-    expect(t.is(LOADING)).toBe(true);
+    expect(t.is(Status.Loading)).toBe(true);
     c.set(mode, 2);
-    expect(t.is(ERROR)).toBe(false);
+    expect(t.is(Status.Error)).toBe(false);
     expect(c.peek(t)).toBe("fine");
     expect(seen[seen.length - 1]).toEqual([false, null]);
   });
@@ -2079,7 +2079,7 @@ describe("STABLE tasks over async first runs", () => {
     const t = c.task((c) => {
       runs++;
       return c.suspend(tick(), () => c.get(s) * 10);
-    }, 0, STABLE);
+    }, 0, Mode.Stable);
     await flush();
     expect(c.peek(t)).toBe(10);
     c.set(s, 2);
@@ -2095,7 +2095,7 @@ describe("STABLE tasks over async first runs", () => {
     const t = c.task((c) => {
       runs++;
       c.suspend((resolve) => resolve(0), () => c.get(s) * 10);
-    }, 0, STABLE);
+    }, 0, Mode.Stable);
     expect(c.peek(t)).toBe(10);
     c.set(s, 2);
     expect(c.peek(t)).toBe(20);
@@ -2116,9 +2116,9 @@ describe("STABLE tasks over async first runs", () => {
       }
       await c.suspend(v === 1 ? d.promise : tick());
       return v + c.get(b);
-    }, 0, STABLE);
+    }, 0, Mode.Stable);
     c.peek(t);
-    expect(t.is(LOADING)).toBe(true);
+    expect(t.is(Status.Loading)).toBe(true);
     c.set(a, 2);
     c.peek(t);
     await flush();
@@ -2155,7 +2155,7 @@ describe("STABLE tasks over async first runs", () => {
             };
           });
         },
-        STABLE
+        Mode.Stable
       );
     });
     fire();
@@ -2177,7 +2177,7 @@ describe("STABLE tasks over async first runs", () => {
         return v > 0 ? v + (await c.suspend(t2)) : v;
       },
       void 0,
-      STABLE
+      Mode.Stable
     );
     await flush();
     c.set(s, 1);
@@ -2396,7 +2396,7 @@ describe("c.defer() in async runs", () => {
     });
     await flush();
     expect(runs).toBe(2);
-    expect(t.is(LOADING)).toBe(false);
+    expect(t.is(Status.Loading)).toBe(false);
     expect(c.peek(t)).toBe("new");
     reader.dispose();
   });
@@ -2406,7 +2406,7 @@ describe("c.defer() in async runs", () => {
     src.dispose();
     const t = c.task(async (c) => c.defer(src));
     await flush();
-    expect(t.is(ERROR)).toBe(true);
+    expect(t.is(Status.Error)).toBe(true);
   });
 
   test("a reader sees a task start loading again when its deferred dep changed during the fetch", async () => {
@@ -2426,7 +2426,7 @@ describe("c.defer() in async runs", () => {
     c.set(tok, "b");
     ds[0].resolve();
     await flush();
-    expect(t.is(LOADING)).toBe(true);
+    expect(t.is(Status.Loading)).toBe(true);
     ds[1].resolve();
     await flush();
     expect(seen).toEqual([
@@ -2456,8 +2456,8 @@ describe("c.defer() in async runs", () => {
     c.set(s, 2);
     d.resolve("done");
     await flush();
-    expect(t.is(DISPOSED)).toBe(true);
-    expect(t.is(ERROR)).toBe(false);
+    expect(t.is(Status.Disposed)).toBe(true);
+    expect(t.is(Status.Error)).toBe(false);
     r.dispose();
   });
 
@@ -2756,8 +2756,8 @@ describe("await cycles", () => {
     c.set(go, true);
     c.peek(a);
     await flush(20);
-    expect(a.is(LOADING) || b.is(LOADING)).toBe(false);
-    const errs = [a, b].filter((t) => t.is(ERROR)).map((t) => String(c.peek(t).error.message));
+    expect(a.is(Status.Loading) || b.is(Status.Loading)).toBe(false);
+    const errs = [a, b].filter((t) => t.is(Status.Error)).map((t) => String(c.peek(t).error.message));
     expect(errs.some((m) => m.includes("Cycle detected"))).toBe(true);
   });
 
@@ -2788,8 +2788,8 @@ describe("await cycles", () => {
     c.set(go, true);
     gate.resolve();
     await flush(30);
-    expect(a.is(LOADING) || b.is(LOADING) || cc.is(LOADING)).toBe(false);
-    expect(cc.is(ERROR)).toBe(true);
+    expect(a.is(Status.Loading) || b.is(Status.Loading) || cc.is(Status.Loading)).toBe(false);
+    expect(cc.is(Status.Error)).toBe(true);
     expect(c.peek(c.task((c) => {
       const e = c.error(cc);
       return e && e.error.message;
@@ -2813,7 +2813,7 @@ describe("await cycles", () => {
     });
     await flush();
     expect(c.peek(x)).toBe(2);
-    expect(x.is(ERROR)).toBe(false);
+    expect(x.is(Status.Error)).toBe(false);
   });
 
   test("a cycle closed in a later step fails both tasks, and they recover once it is broken", async () => {
@@ -2827,9 +2827,9 @@ describe("await cycles", () => {
       return "b";
     });
     await flush();
-    expect(a.is(LOADING)).toBe(false);
-    expect(b.is(LOADING)).toBe(false);
-    expect(a.is(ERROR) && b.is(ERROR)).toBe(true);
+    expect(a.is(Status.Loading)).toBe(false);
+    expect(b.is(Status.Loading)).toBe(false);
+    expect(a.is(Status.Error) && b.is(Status.Error)).toBe(true);
     c.set(link, false);
     await flush();
     c.peek(a);
@@ -2855,7 +2855,7 @@ describe("await cycles", () => {
     c.set(s, 1);
     c.peek(t);
     await flush();
-    expect(t.is(ERROR)).toBe(true);
+    expect(t.is(Status.Error)).toBe(true);
     expect(c.peek(c.compute((c) => c.error(t))).error.message).toBe("Cycle detected");
   });
 
@@ -2869,8 +2869,8 @@ describe("await cycles", () => {
       });
     });
     await flush();
-    expect(t.is(LOADING)).toBe(false);
-    expect(t.is(ERROR)).toBe(true);
+    expect(t.is(Status.Loading)).toBe(false);
+    expect(t.is(Status.Error)).toBe(true);
     r.dispose();
   });
 });
@@ -2922,7 +2922,7 @@ describe("one wait at a time", () => {
     });
     await flush();
     expect(threw).toBe(true);
-    expect(t.is(ERROR)).toBe(true);
+    expect(t.is(Status.Error)).toBe(true);
     r.dispose();
   });
 
@@ -2938,7 +2938,7 @@ describe("one wait at a time", () => {
     });
     g.resolve(1);
     await flush();
-    expect(t.is(ERROR)).toBe(true);
+    expect(t.is(Status.Error)).toBe(true);
     r.dispose();
   });
 });
@@ -3090,7 +3090,7 @@ describe("a lazy task whose dep changes while it loads", () => {
       c.set(id, 2);
       expect(log).toEqual(["req 1", "abort 1"]);
       await new Promise((r) => setTimeout(r, 0));
-      expect(details.is(LOADING)).toBe(true);
+      expect(details.is(Status.Loading)).toBe(true);
       c.peek(details);
       expect(log).toEqual(["req 1", "abort 1", "cleanup 1 aborted:true", "req 2"]);
       expect(rejected).toEqual([]);

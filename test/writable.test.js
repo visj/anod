@@ -1,5 +1,5 @@
 import { describe, test, expect, describeSrc } from "#test-runner";
-import { signal, root, c, LAZY, EAGER, STABLE, ERROR } from "#anod";
+import { signal, root, c, Mode, Status } from "#anod";
 
 /* Writable computes: c.set(compute, value) overrides what the fn       */
 /* derived, until a dep changes and the fn runs again.                  */
@@ -85,8 +85,8 @@ describe("writable compute", () => {
         test("works on a STABLE and on an EAGER compute", () => {
             const s = signal(1);
             let eagerRuns = 0;
-            const stable = c.compute((c) => c.get(s) + 1, void 0, STABLE);
-            const eager = c.compute((c) => { eagerRuns++; return c.get(s) + 2; }, void 0, EAGER);
+            const stable = c.compute((c) => c.get(s) + 1, void 0, Mode.Stable);
+            const eager = c.compute((c) => { eagerRuns++; return c.get(s) + 2; }, void 0, Mode.Eager);
             c.set(stable, 50);
             c.set(eager, 60);
             expect([c.peek(stable), c.peek(eager), eagerRuns]).toEqual([50, 60, 1]);
@@ -252,7 +252,7 @@ describe("writable compute", () => {
             b = c.compute((c, prev) => { prevs.push(prev); return "b" + c.get(a); });
             c.set(s, 2);
             expect(c.peek(b)).toBe("from a2");
-            expect(a.is(ERROR)).toBe(false);
+            expect(a.is(Status.Error)).toBe(false);
         });
     });
 
@@ -463,7 +463,7 @@ describe("writable compute", () => {
         test("unbound and deferred: the write runs it once, which links its deps", () => {
             const s = signal(1);
             let runs = 0;
-            const d = c.compute((c) => { runs++; return c.get(s) * 10; }, void 0, LAZY);
+            const d = c.compute((c) => { runs++; return c.get(s) * 10; }, void 0, Mode.Lazy);
             expect(runs).toBe(0);
             c.set(d, 5);
             expect([c.peek(d), runs]).toEqual([5, 1]);
@@ -474,7 +474,7 @@ describe("writable compute", () => {
         test("bound and deferred: the write runs it once too, and the dep's change runs it again", () => {
             const s = signal(1);
             let runs = 0;
-            const d = c.compute(s, (v) => { runs++; return v * 10; }, void 0, LAZY);
+            const d = c.compute(s, (v) => { runs++; return v * 10; }, void 0, Mode.Lazy);
             c.set(d, 5);
             expect([c.peek(d), runs]).toEqual([5, 1]);
             c.set(s, 2);
@@ -484,7 +484,7 @@ describe("writable compute", () => {
         test("deferred, written in a batch", () => {
             const s = signal(1);
             let runs = 0;
-            const d = c.compute((c) => { runs++; return c.get(s) * 10; }, void 0, LAZY);
+            const d = c.compute((c) => { runs++; return c.get(s) * 10; }, void 0, Mode.Lazy);
             c.batch(() => { c.set(d, 5); });
             expect([c.peek(d), runs]).toEqual([5, 1]);
             c.set(s, 2);
@@ -503,9 +503,9 @@ describe("writable compute", () => {
             });
             c.set(s, 1);
             c.peek(d);
-            expect(d.is(ERROR)).toBe(true);
+            expect(d.is(Status.Error)).toBe(true);
             c.set(d, "fixed");
-            expect(d.is(ERROR)).toBe(false);
+            expect(d.is(Status.Error)).toBe(false);
             expect(c.peek(d)).toBe("fixed");
         });
 
@@ -555,7 +555,7 @@ describe("writable compute", () => {
             });
             c.set(s, 1);
             c.set(d, (v) => v + 1);
-            expect(d.is(ERROR)).toBe(false);
+            expect(d.is(Status.Error)).toBe(false);
             expect(c.peek(d)).toBe(11);
         });
     });
