@@ -462,7 +462,18 @@
       "$enter": "Pf",
       "$leave": "jf",
       "$deferOn": "Sf",
-      "$hookOf": "xf"
+      "$hookOf": "xf",
+      "$LOCKS": "gf",
+      "$isStale": "Lf",
+      "$releaseHold": "zf",
+      "$ownersMoved": "Df",
+      "$replayStep": "Of",
+      "$lock": "qf",
+      "$lockOf": "Bf",
+      "$unlock": "Ff",
+      "$freeLock": "Gf",
+      "$unlockPath": "Hf",
+      "$lockAll": "If"
     }
   },
   "props": {

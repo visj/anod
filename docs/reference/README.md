@@ -36,7 +36,7 @@ React and Svelte run in happy-dom. Solid runs headless, through its reactive cor
 
 **Versions:**
 
-- anod 1.0.0-rc.2
+- anod 1.0.0-rc.3
 - React 19.3.1 with @tanstack/react-query 5.107.1 and jotai 3.0.2
 - @solidjs/signals 2.0.0-beta.8 (Solid 2.0's reactive core; still a beta)
 - Svelte 5.57.3 with `experimental.async` (still experimental)
