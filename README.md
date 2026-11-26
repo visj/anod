@@ -213,7 +213,7 @@ The full tables and the method are in [Benchmarks](docs/guide/benchmarks.md).
 
 ## Status
 
-anod is a release candidate, `1.0.0-rc.1`. A few names may still change before 1.0.
+anod is a release candidate, `1.0.0-rc.2`. A few names may still change before 1.0.
 
 The test suite has about 1,900 tests. Its randomized tests check thousands of generated graphs and programs against a plain model of what each node should hold: the sync graph, writable computes, async settles, and posts against a fake server that answers in any order.
 
