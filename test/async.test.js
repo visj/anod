@@ -1,5 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, STABLE, EAGER, LOADING, ERROR, PANIC, DISPOSED } from "#anod";
+import { signal, root, c, STABLE, EAGER, LOADING, ERROR, DISPOSED } from "#anod";
+import { PANIC } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 /** suspend() adds one extra microtask layer; settle needs 2 ticks for

@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, LAZY, PANIC } from "#anod";
-import { flush } from "#anod-internal";
+import { signal, root, c, LAZY } from "#anod";
+import { flush, PANIC } from "#anod-internal";
 
 /** Runs fn, and returns what it threw, or null. */
 function thrown(fn) {
@@ -15,7 +15,7 @@ function thrown(fn) {
 describe("batch", () => {
     test("batches changes until end", () => {
         const s1 = signal(1);
-        batch(() => {
+        c.batch(() => {
             c.set(s1, 2);
             expect(c.peek(s1)).toBe(1);
         });
@@ -26,7 +26,7 @@ describe("batch", () => {
         const s1 = signal(1);
         const c1 = c.compute(c => c.get(s1));
 
-        batch(() => {
+        c.batch(() => {
             c.set(s1, 2);
             expect(c.peek(c1)).toBe(1);
         });
@@ -38,11 +38,11 @@ describe("batch", () => {
         const s2 = signal({ k: 1 });
         let runs = 0;
         c.effect(c => { c.get(s1); c.get(s2); runs++; });
-        batch(() => { });
-        batch(() => { c.set(s1, 1); });
-        batch(() => { c.set(s2, v => v); });
+        c.batch(() => { });
+        c.batch(() => { c.set(s1, 1); });
+        c.batch(() => { c.set(s2, v => v); });
         /** Changed 2026-11-23 (snapshot): the queued writes leave one pending value, compared once at the commit. */
-        batch(() => {
+        c.batch(() => {
             c.set(s1, 2);
             c.set(s1, 1);
         });
@@ -57,7 +57,7 @@ describe("batch", () => {
         const y = c.compute(c => { runs.y++; return c.get(a) * c.get(b); });
         const z = c.compute(c => { runs.z++; return c.get(x) + c.get(y); });
         c.effect(c => { runs.e++; c.get(z); c.get(a); });
-        batch(() => {
+        c.batch(() => {
             c.set(a, 2);
             c.set(b, 3);
         });
@@ -67,11 +67,11 @@ describe("batch", () => {
 
     test("a write, a notify() and refresh() calls on one effect's deps in one batch run it once", () => {
         const s1 = signal(1);
-        const m = signal({ n: 1 }, false);
+        const m = signal({ n: 1 });
         const c1 = c.compute(c => c.get(s1) + 1);
         let runs = 0;
         const e1 = c.effect(c => { c.get(c1); c.get(m); runs++; });
-        batch(() => {
+        c.batch(() => {
             c.set(s1, 2);
             c.touch(m);
             e1.refresh();
@@ -85,7 +85,7 @@ describe("batch", () => {
         const s1 = signal(1);
         const seen = [];
         let c1;
-        batch(() => {
+        c.batch(() => {
             c.set(s1, 2);
             c1 = c.compute(c => c.get(s1) * 10);
             seen.push(c.peek(c1));
@@ -104,7 +104,7 @@ describe("batch", () => {
         c.effect(c => { seen.push(c.get(out)); });
         c.effect(c => {
             const v = c.get(s1);
-            batch(() => {
+            c.batch(() => {
                 c.set(out, v * 2);
                 c.set(out, v * 3);
             });
@@ -117,7 +117,7 @@ describe("batch", () => {
         const s1 = signal(0);
         const seen = [];
         c.effect(c => { seen.push(c.get(s1)); });
-        batch(() => {
+        c.batch(() => {
             c.set(s1, 1);
             flush();
             seen.push("mid");
@@ -133,7 +133,7 @@ describe("batch", () => {
             const s2 = signal(0);
             const log = [];
             c.effect(c => { log.push([c.get(s1), c.get(s2)]); });
-            const err = thrown(() => batch(() => {
+            const err = thrown(() => c.batch(() => {
                 c.set(s1, 1);
                 throw new Error("x");
             }));
@@ -151,10 +151,10 @@ describe("batch", () => {
             const s3 = signal(0);
             const log = [];
             c.effect(c => { log.push([c.get(s1), c.get(s2), c.get(s3)]); });
-            batch(() => {
+            c.batch(() => {
                 c.set(s1, 1);
                 try {
-                    batch(() => {
+                    c.batch(() => {
                         c.set(s2, 1);
                         throw "x";
                     });
@@ -170,7 +170,7 @@ describe("batch", () => {
             const s2 = signal(0);
             const log = [];
             c.effect(c => { log.push([c.get(s1), c.get(s2)]); });
-            const err = thrown(() => batch(() => {
+            const err = thrown(() => c.batch(() => {
                 c.set(s1, () => { throw new Error("u"); });
                 c.set(s2, 1);
             }));

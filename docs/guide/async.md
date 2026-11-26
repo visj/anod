@@ -319,7 +319,7 @@ The node subscribes to the task, the same as with `await`. When the task settles
 
 Use one suspend per step: the fn makes the first, and each callback may make the next. A second suspend in the same fn or callback throws. Wait on several things at once with an array.
 
-Use callbacks or `await` in a fn, not both. Callbacks settle the run in the same tick; a promise settles it a microtask later at the earliest, so a run that has both would have two ends. A fn that suspends with callbacks and returns a promise, as an async fn always does, fails its run with a `PANIC`, and its callbacks never run. A callback may still return a promise: that is the run's next step, and it is adopted. The rule holds inside a callback too: one that suspends with callbacks and returns a promise fails the run.
+Use callbacks or `await` in a fn, not both. Callbacks settle the run in the same tick; a promise settles it a microtask later at the earliest, so a run that has both would have two ends. A fn that suspends with callbacks and returns a promise, as an async fn always does, fails its run with a panic, and its callbacks never run. A callback may still return a promise: that is the run's next step, and it is adopted. The rule holds inside a callback too: one that suspends with callbacks and returns a promise fails the run.
 
 ### 5. Generators: `yield`
 
@@ -505,7 +505,7 @@ Every call to `c.suspend()` captures the current activation timestamp. When the 
 
 This applies to both resolve and reject: if a promise rejects after the node was invalidated, the error is also discarded. You are never notified about errors from stale activations.
 
-The same holds for awaiting a task, and for the callback form: a node that has been disposed never resumes, whatever it waits on. When a task is disposed, the nodes waiting on it are rejected once the disposal has finished, with a `Defect` of type `PANIC` ("Awaited task was disposed"). Signals are not owned, so they are never disposed. It is a `PANIC`, which a handler can stop: what you waited on was ended by its owner, like an `AbortError` from `fetch`. Every waiter gets the same value, through `await` and `onReject` alike. A waiter that the same disposal tore down (a spawn and the task it awaits, owned by the same root) is not told; a waiter elsewhere is. A shielded node (`c.shield()`) is not disposed until its activation finishes, so it is told, and is disposed once it completes.
+The same holds for awaiting a task, and for the callback form: a node that has been disposed never resumes, whatever it waits on. When a task is disposed, the nodes waiting on it are rejected once the disposal has finished, with a `Defect` of type panic ("Awaited task was disposed"). Signals are not owned, so they are never disposed. It is a panic, which a handler can stop: what you waited on was ended by its owner, like an `AbortError` from `fetch`. Every waiter gets the same value, through `await` and `onReject` alike. A waiter that the same disposal tore down (a spawn and the task it awaits, owned by the same root) is not told; a waiter elsewhere is. A shielded node (`c.shield()`) is not disposed until its activation finishes, so it is told, and is disposed once it completes.
 
 A dropped continuation never runs, so it can't clean up after itself either. Register what a run acquires with `c.cleanup()`, which runs when the node runs again or is disposed, and call `c.shield()` when the run must finish.
 

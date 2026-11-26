@@ -1,6 +1,6 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
-import { signal, root, batch, c, REFUSE, PANIC, LAZY, STABLE, EAGER, DISPOSED, ERROR } from "#anod";
-import { flush } from "#anod-internal";
+import { signal, root, c, REFUSE, LAZY, STABLE, EAGER, DISPOSED, ERROR } from "#anod";
+import { flush, PANIC } from "#anod-internal";
 import { spawnSync } from "node:child_process";
 
 /**
@@ -404,7 +404,7 @@ describeSrc("version stamping across nesting", () => {
             seen.push([x, y, cx.get(a)]);
         });
         /** Make both a and the dep set change in one run, forcing patchDeps. */
-        batch(() => {
+        c.batch(() => {
             c.set(a, 2);
             c.set(gate, true);
         });
@@ -435,7 +435,7 @@ describeSrc("version stamping across nesting", () => {
         });
         c.set(flip, true);
         expect(seen[seen.length - 1]).toEqual([21, 1, -1, 2]);
-        batch(() => {
+        c.batch(() => {
             c.set(a, 5);
             c.set(flip, false);
         });
@@ -518,7 +518,7 @@ describeSrc("version stamping across nesting", () => {
                 c.peek(x);
             });
         });
-        batch(() => {
+        c.batch(() => {
             c.set(gate, true);
             c.set(a, 2);
         });

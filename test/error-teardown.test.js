@@ -1,5 +1,6 @@
 import { describe, test, expect, errorsOf } from "#test-runner";
-import { signal, root, batch, c, PANIC, DISPOSED } from "#anod";
+import { signal, root, c, DISPOSED } from "#anod";
+import { PANIC } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick).then(tick);
@@ -138,7 +139,7 @@ describe("a cleanup error on dispose", () => {
                 throw "c";
             }));
         });
-        batch(() => {
+        c.batch(() => {
             r.dispose();
             child.dispose();
         });
@@ -153,7 +154,7 @@ describe("a cleanup error on dispose", () => {
             });
         });
         const err = thrown(() =>
-            batch(() => {
+            c.batch(() => {
                 r.dispose();
                 log.push("after dispose");
             })

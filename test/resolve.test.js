@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, LOADING, c } from "#anod";
+import { signal, root, LOADING, c } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -37,7 +37,7 @@ describe("stale task activation", () => {
 
 		/** Re-run task within the same flush cycle by batching
 		 *  with another signal that triggers a pull. */
-		batch(() => {
+		c.batch(() => {
 			c.set(source, 2);
 		});
 		await settle();

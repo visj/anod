@@ -1,5 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, PANIC, ERROR, DISPOSED, c } from "#anod";
+import { signal, root, ERROR, DISPOSED, c } from "#anod";
+import { PANIC } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);

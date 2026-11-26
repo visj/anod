@@ -1,5 +1,5 @@
 import { describe, test, expect, isFatal } from "#test-runner";
-import { signal, root, batch, c, DISPOSED, EAGER, LAZY } from "#anod";
+import { signal, root, c, DISPOSED, EAGER, LAZY } from "#anod";
 import { TRACKING } from "#anod-internal";
 
 /**
@@ -467,7 +467,7 @@ describe("owners held by a shield", () => {
             });
         });
         c.set(s, 1);
-        batch(() => {
+        c.batch(() => {
             release(1);
             c.set(t, 1);
         });
@@ -1476,7 +1476,7 @@ describe("c.fatal() ends a held disposal", () => {
                 }
             });
         });
-        const err = thrown(() => batch(() => {
+        const err = thrown(() => c.batch(() => {
             row.dispose();
             c.set(s, 1);
         }));

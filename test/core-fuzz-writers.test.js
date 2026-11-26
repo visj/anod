@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, LAZY, STABLE, EAGER } from "#anod";
+import { signal, root, c, LAZY, STABLE, EAGER } from "#anod";
 
 /* Fuzz: layered graphs whose effects write signals the layers above   */
 /* read, with updaters that pull computes mid-drain.                   */
@@ -228,7 +228,7 @@ function writerFuzz(seed, steps, o = {}) {
                         else c.set(sink, () => v);
                     };
                     const all = () => { one(); if (w.twice) one(); };
-                    if (w.batched) batch(all);
+                    if (w.batched) c.batch(all);
                     else all();
                 };
                 const body = (c, boundVal) => {
@@ -392,7 +392,7 @@ function writerFuzz(seed, steps, o = {}) {
         };
         try {
             if (doBatch) {
-                batch(() => {
+                c.batch(() => {
                     inBatch = true;
                     batchBase.clear();
                     try {

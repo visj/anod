@@ -1,5 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, LAZY, STABLE, EAGER, ERROR, PANIC } from "#anod";
+import { signal, root, c, LAZY, STABLE, EAGER, ERROR } from "#anod";
+import { PANIC } from "#anod-internal";
 
 /**
  * Cycles are unsupported, but they must never hang or leave the graph
@@ -178,7 +179,7 @@ describe("cycles between computes", () => {
             return v * 10;
         });
         b = c.compute(x, (v) => v + 1, void 0, LAZY);
-        batch(() => {
+        c.batch(() => {
             c.set(gate, true);
             c.set(s, 2);
         });
@@ -195,7 +196,7 @@ describe("cycles between computes", () => {
             return v * 10;
         });
         u = c.compute((c) => c.get(w) + 1, void 0, LAZY);
-        batch(() => {
+        c.batch(() => {
             c.set(gate2, true);
             c.set(t, 2);
         });

@@ -6,7 +6,7 @@
  * actions: none of them owns nodes or registers cleanups.
  */
 import { EXPECTED } from './expected.js';
-import { signal, c, batch, root } from '../../dist/index.js';
+import { signal, c, root } from '../../dist/index.js';
 import { selectBenches, addBench, once, finish, fanSchedule, layeredSources, meshSources } from './shared.js';
 
 let sink = 0;
@@ -272,7 +272,7 @@ function setupCellx(layers) {
     let toggle = false;
     return () => {
         toggle = !toggle;
-        batch(() => {
+        c.batch(() => {
             start.prop1.set(toggle ? 4 : 1);
             start.prop2.set(toggle ? 3 : 2);
             start.prop3.set(toggle ? 2 : 3);
@@ -326,11 +326,11 @@ function setupMolWire() {
     let i = 0;
     return () => {
         i++;
-        batch(() => {
+        c.batch(() => {
             B.set(1);
             A.set(1 + i * 2);
         });
-        batch(() => {
+        c.batch(() => {
             A.set(2 + i * 2);
             B.set(2);
         });
@@ -475,7 +475,7 @@ function setupFanSources() {
     let step = 0;
     let value = 128;
     return () => {
-        batch(() => {
+        c.batch(() => {
             for (let i = 0; i < 8; i++) {
                 sources[writes[step++]].set(++value);
             }
@@ -632,7 +632,7 @@ function setupLayered(fanIn, mesh, burst) {
         if (burst === 1) {
             write();
         } else {
-            batch(write);
+            c.batch(write);
         }
         for (let r = 0; r < 512; r++) {
             sink += c.peek(leaves[r]);

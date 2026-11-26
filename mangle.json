@@ -449,7 +449,14 @@
       "$startGen": "wf",
       "$rethrow": "df",
       "$runGuards": "vf",
-      "$peek": "pf"
+      "$peek": "pf",
+      "$ENDED": "Ef",
+      "$isStep": "bf",
+      "$rootWrites": "kf",
+      "$batchOn": "mf",
+      "$inStep": "Cf",
+      "$liveOf": "_f",
+      "$onSettle": "Af"
     }
   },
   "props": {

@@ -5,7 +5,7 @@
  * same way as alien-signals, preact-signals, etc.
  */
 import { EXPECTED } from './expected.js';
-import { signal, c, batch, root } from '../../dist/index.js';
+import { signal, c, root } from '../../dist/index.js';
 import { selectBenches, addBench, once, finish, fanSchedule, layeredSources, meshSources } from './shared.js';
 
 let sink = 0;
@@ -271,7 +271,7 @@ function setupCellx(layers) {
     let toggle = false;
     return () => {
         toggle = !toggle;
-        batch(() => {
+        c.batch(() => {
             c.set(start.prop1, toggle ? 4 : 1);
             c.set(start.prop2, toggle ? 3 : 2);
             c.set(start.prop3, toggle ? 2 : 3);
@@ -325,11 +325,11 @@ function setupMolWire() {
     let i = 0;
     return () => {
         i++;
-        batch(() => {
+        c.batch(() => {
             c.set(B, 1);
             c.set(A, 1 + i * 2);
         });
-        batch(() => {
+        c.batch(() => {
             c.set(A, 2 + i * 2);
             c.set(B, 2);
         });
@@ -474,7 +474,7 @@ function setupFanSources() {
     let step = 0;
     let value = 128;
     return () => {
-        batch(() => {
+        c.batch(() => {
             for (let i = 0; i < 8; i++) {
                 c.set(sources[writes[step++]], ++value);
             }
@@ -631,7 +631,7 @@ function setupLayered(fanIn, mesh, burst) {
         if (burst === 1) {
             write();
         } else {
-            batch(write);
+            c.batch(write);
         }
         for (let r = 0; r < 512; r++) {
             sink += c.peek(leaves[r]);

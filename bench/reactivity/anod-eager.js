@@ -6,7 +6,7 @@
  */
 import { bench, run } from 'mitata';
 import { EXPECTED_EAGER } from './expected.js';
-import { signal, root, batch, c, EAGER } from '../../dist/index.js';
+import { signal, root, c, EAGER } from '../../dist/index.js';
 import { flush } from '../../dist/internal.js';
 import { saveRun } from './save-run.js';
 

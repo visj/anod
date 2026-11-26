@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, LAZY, DISPOSED } from "#anod";
+import { signal, root, c, LAZY, DISPOSED } from "#anod";
 
 describe("effect", () => {
     describe("modifies signals", () => {
@@ -57,7 +57,7 @@ describe("effect", () => {
             c.effect(c => { c.get(s2); });
 
             expect(() => {
-                batch(() => {
+                c.batch(() => {
                     c.set(s1, true);
                     c.set(s2, 2);
                 });
@@ -389,7 +389,7 @@ describe("effect", () => {
             const parity = c.compute(c => c.get(s1) % 2);
             c.peek(parity);
             let runs = 0;
-            batch(() => {
+            c.batch(() => {
                 c.set(s1, 3);
                 root(r => { r.effect(parity, () => { runs++; }, LAZY); });
             });

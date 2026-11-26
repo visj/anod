@@ -20,7 +20,8 @@
  *   doesn't compile under strict: U is inferred from the `null` seed.
  */
 import { describe, test, expect } from "#test-runner";
-import { c, signal, batch, PANIC } from "#anod";
+import { c, signal } from "#anod";
+import { PANIC } from "#anod-internal";
 import { spawnSync } from "node:child_process";
 
 const tick = () => Promise.resolve();
@@ -88,7 +89,7 @@ describe("c.set(): the same verb on a signal and on a task", () => {
 	test("c.set(task, updater) in a batch runs the updater when the write lands, after the batch fn", () => {
 		const r = c.task(() => 0);
 		const log = [];
-		batch(() => {
+		c.batch(() => {
 			c.set(r, (p) => {
 				log.push("updater");
 				return p + 1;

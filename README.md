@@ -181,7 +181,7 @@ const data = c.task(async (c) => {
 <!-- omit in toc -->
 ### And the rest
 
-* **One snapshot per run.** A run's writes land together when it ends, after an `await` too. Nothing reads half a change, and a run never needs `batch()`. A write from outside any run has landed, effects included, when `c.set()` returns.
+* **One snapshot per run.** A run's writes land together when it ends, after an `await` too. Nothing reads half a change, and a run never needs `c.batch()`. A write from outside any run has landed, effects included, when `c.set()` returns.
 * **Derived state you can write.** A compute can be written like a signal: a selection that survives while its item is still in the list, a form field that starts from a server value.
 * **Failure is part of the model.** One error shape, `Defect`. `c.recover()` and `c.finalize()` are `catch` and `finally` for a run, async ones included. An error nothing handles walks up the owners, and none is dropped.
 * **Teardown in a fixed order.** When a node runs again or is disposed, its controller is aborted, its children are disposed, and its cleanups run, in that order every time.

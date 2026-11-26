@@ -1,5 +1,5 @@
 import { describe, test, expect, describeSrc } from "#test-runner";
-import { signal, root, batch, c, LAZY, EAGER, STABLE, ERROR } from "#anod";
+import { signal, root, c, LAZY, EAGER, STABLE, ERROR } from "#anod";
 
 /* Writable computes: c.set(compute, value) overrides what the fn       */
 /* derived, until a dep changes and the fn runs again.                  */
@@ -100,7 +100,7 @@ describe("writable compute", () => {
             const d = c.compute((c) => c.get(s));
             d.dispose();
             c.set(d, 5);
-            batch(() => { c.set(d, 6); });
+            c.batch(() => { c.set(d, 6); });
             expect(() => c.peek(d)).toThrow();
         });
 
@@ -151,7 +151,7 @@ describe("writable compute", () => {
             const d = c.compute(() => 1);
             const s = signal(0);
             let caught;
-            batch(() => {
+            c.batch(() => {
                 try {
                     c.set(d, () => { throw "upd"; });
                 } catch (e) {
@@ -167,7 +167,7 @@ describe("writable compute", () => {
     describe("an updater in a tick that already writes the compute", () => {
         test("an updater that writes the compute it updates: its own result lands last", () => {
             const d = c.compute(() => 1);
-            batch(() => {
+            c.batch(() => {
                 c.set(d, (v) => {
                     c.set(d, 5);
                     return v + 1;
@@ -189,7 +189,7 @@ describe("writable compute", () => {
             target = c.compute((c) => c.get(writer) + 1);
             c.set(s, 2);
             const got = [];
-            batch(() => {
+            c.batch(() => {
                 c.set(target, (v) => { got.push(v); return v + 1; });
             });
             expect(got).toEqual([200]);
@@ -260,7 +260,7 @@ describe("writable compute", () => {
         test("the write lands when the batch ends: a read inside it sees the old value", () => {
             const d = c.compute(() => 1);
             let inside;
-            batch(() => {
+            c.batch(() => {
                 c.set(d, 2);
                 inside = c.peek(d);
             });
@@ -270,12 +270,12 @@ describe("writable compute", () => {
 
         test("two updaters both count, and a value then an updater builds on the value", () => {
             const d = c.compute(() => 1);
-            batch(() => {
+            c.batch(() => {
                 c.set(d, (v) => v + 1);
                 c.set(d, (v) => v + 1);
             });
             expect(c.peek(d)).toBe(3);
-            batch(() => {
+            c.batch(() => {
                 c.set(d, 10);
                 c.set(d, (v) => v * 2);
             });
@@ -286,7 +286,7 @@ describe("writable compute", () => {
             const d = c.compute(() => 1);
             const seen = [];
             c.effect((c) => { seen.push(c.get(d)); });
-            batch(() => {
+            c.batch(() => {
                 c.set(d, 2);
                 c.set(d, 3);
                 c.set(d, 4);
@@ -298,7 +298,7 @@ describe("writable compute", () => {
             const d = c.compute(() => 1);
             let runs = 0;
             c.effect((c) => { c.get(d); runs++; });
-            batch(() => {
+            c.batch(() => {
                 c.set(d, 2);
                 c.set(d, 1);
             });
@@ -385,12 +385,12 @@ describe("writable compute", () => {
             const s = signal(1);
             const prevs = [];
             const d = c.compute((c, prev) => { prevs.push(prev); return c.get(s) * 10; });
-            batch(() => {
+            c.batch(() => {
                 c.set(s, 2);
                 c.set(d, 99);
             });
             expect(c.peek(d)).toBe(20);
-            batch(() => {
+            c.batch(() => {
                 c.set(d, 98);
                 c.set(s, 3);
             });
@@ -402,12 +402,12 @@ describe("writable compute", () => {
             const s = signal(1);
             const inner = c.compute((c) => c.get(s) + 1);
             const outer = c.compute((c) => c.get(inner) * 2);
-            batch(() => {
+            c.batch(() => {
                 c.set(s, 2);
                 c.set(outer, 99);
             });
             expect(c.peek(outer)).toBe(6);
-            batch(() => {
+            c.batch(() => {
                 c.set(outer, 98);
                 c.set(s, 3);
             });
@@ -420,7 +420,7 @@ describe("writable compute", () => {
             const a = c.compute((c) => { const v = c.get(s) + "," + c.get(x); views.push(v); return v; });
             const b = c.compute((c) => "b(" + c.get(a) + ")");
             views.length = 0;
-            batch(() => {
+            c.batch(() => {
                 c.set(s, 2);
                 c.set(b, "w");
                 c.set(x, 20);
@@ -438,7 +438,7 @@ describe("writable compute", () => {
             });
             const label = c.compute((c) => "selected: " + c.get(selected));
             c.set(selected, "c");
-            batch(() => {
+            c.batch(() => {
                 c.set(items, ["a", "b"]);
                 c.set(label, "custom");
                 c.set(extra, ["c"]);
@@ -451,7 +451,7 @@ describe("writable compute", () => {
             const d = c.compute((c) => c.get(s) * 10);
             const seen = [];
             c.effect((c) => { seen.push(c.get(d)); });
-            batch(() => {
+            c.batch(() => {
                 c.set(d, 99);
                 c.set(s, 2);
             });
@@ -485,7 +485,7 @@ describe("writable compute", () => {
             const s = signal(1);
             let runs = 0;
             const d = c.compute((c) => { runs++; return c.get(s) * 10; }, void 0, LAZY);
-            batch(() => { c.set(d, 5); });
+            c.batch(() => { c.set(d, 5); });
             expect([c.peek(d), runs]).toEqual([5, 1]);
             c.set(s, 2);
             expect(c.peek(d)).toBe(20);
@@ -677,7 +677,7 @@ describe("writable compute", () => {
                     seen.push("gone");
                 }
             });
-            batch(() => {
+            c.batch(() => {
                 c.set(d, 2);
                 d.dispose();
             });
@@ -702,7 +702,7 @@ describe("writable compute", () => {
         test("the pending value is dropped once the write has landed", () => {
             const d = c.compute(() => 1);
             const big = { big: true };
-            batch(() => {
+            c.batch(() => {
                 c.set(d, big);
                 expect(d._pending).toBe(big);
             });

@@ -1,5 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { root, signal, c, PANIC, DISPOSED } from "#anod";
+import { root, signal, c, DISPOSED } from "#anod";
+import { PANIC } from "#anod-internal";
 import { spawnSync } from "node:child_process";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));

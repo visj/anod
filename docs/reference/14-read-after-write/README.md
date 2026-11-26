@@ -68,7 +68,7 @@ A `$derived` is computed when read, so it is up to date. Effects still run later
 - **Solid batches** so that a series of writes is applied as one, and an async transition can hold them.
 - **React snapshots** state per render.
 
-anod gets batching through an explicit `batch()` instead, and is the only one of the five where effects have also run when the write returns.
+anod gets batching through an explicit `c.batch()` instead, and is the only one of the five where effects have also run when the write returns.
 
 | | Derived fresh after write | Effects run by then |
 |---|---|---|

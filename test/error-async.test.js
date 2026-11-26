@@ -1,5 +1,6 @@
 import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
-import { signal, root, batch, c, REFUSE, PANIC, DISPOSED, ERROR, LOADING } from "#anod";
+import { signal, root, c, REFUSE, DISPOSED, ERROR, LOADING } from "#anod";
+import { PANIC } from "#anod-internal";
 import { spawnSync } from "node:child_process";
 
 const tick = () => Promise.resolve();

@@ -1,5 +1,6 @@
 import { describe, test, expect, collectAsync, expectCollected } from "#test-runner";
-import { signal, root, batch, c, LOADING, ERROR, PANIC, DISPOSED } from "#anod";
+import { signal, root, c, LOADING, ERROR, DISPOSED } from "#anod";
+import { PANIC } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -1220,7 +1221,7 @@ describe("suspend(setupFn): a resolve called while the engine is busy", () => {
 		c.effect((c) => {
 			seen.push([c.get(s), c.loading([a, b]), c.get(a), c.get(b)]);
 		});
-		batch(() => {
+		c.batch(() => {
 			ra(1);
 			rb(2);
 			c.set(s, 1);
@@ -1286,7 +1287,7 @@ describe("suspend(setupFn): a resolve called while the engine is busy", () => {
 				seen.push(cx.get(t));
 			});
 		});
-		batch(() => {
+		c.batch(() => {
 			resolve(5);
 			t.dispose();
 		});

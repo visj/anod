@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, EAGER } from "#anod";
+import { signal, root, c, EAGER } from "#anod";
 
 describe("Signal.set", () => {
   describe("updater callback deferral", () => {
@@ -295,7 +295,7 @@ describe("Signal.set", () => {
   describe("queued writes", () => {
     test("inside batch, updaters run in queue order", () => {
       const s1 = signal(0);
-      batch(() => {
+      c.batch(() => {
         c.set(s1, (v) => v + 1);
         c.set(s1, (v) => v * 10);
       });
@@ -304,7 +304,7 @@ describe("Signal.set", () => {
 
     test("inside batch, the last write wins even when it matches the current value", () => {
       const s1 = signal(0);
-      batch(() => {
+      c.batch(() => {
         c.set(s1, 1);
         c.set(s1, 0);
       });
@@ -317,7 +317,7 @@ describe("Signal.set", () => {
       c.effect(s1, () => { runs++; });
       runs = 0;
 
-      batch(() => {
+      c.batch(() => {
         c.set(s1, (v) => v);
         c.set(s1, (v) => v + 1);
       });
@@ -329,7 +329,7 @@ describe("Signal.set", () => {
       const a = signal(1), b = signal(10);
       const seen = [];
       c.effect((cx) => { seen.push([cx.get(a), cx.get(b)]); });
-      batch(() => {
+      c.batch(() => {
         c.set(a, (v) => {
           c.set(b, 20);
           return v + 1;
@@ -345,7 +345,7 @@ describe("Signal.set", () => {
       const total = c.compute((cx) => cx.get(price) * cx.get(qty));
       const label = c.compute((cx) => "$" + cx.get(total));
       c.effect(label, (v) => { seen.push(v); });
-      batch(() => {
+      c.batch(() => {
         c.set(qty, 2);
         c.set(history, (h) => h.concat([c.peek(label)]));
         c.set(price, 20);
@@ -360,7 +360,7 @@ describe("Signal.set", () => {
       const dbl = c.compute((cx) => cx.get(s) * 2);
       const seen = [];
       c.effect((cx) => { seen.push(cx.get(dbl)); });
-      batch(() => {
+      c.batch(() => {
         c.set(s, 7);
         c.set(log, (l) => l.concat([c.peek(dbl)]));
         c.set(s, 5);

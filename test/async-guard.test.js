@@ -1,5 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, PANIC, DISPOSED, LOADING, ERROR, EAGER } from "#anod";
+import { signal, root, c, DISPOSED, LOADING, ERROR, EAGER } from "#anod";
+import { PANIC } from "#anod-internal";
 
 /**
  * The guard c.suspend() puts on an await: a run that re-runs or is

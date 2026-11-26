@@ -1,5 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, PANIC, DISPOSED, STABLE } from "#anod";
+import { signal, root, c, DISPOSED, STABLE } from "#anod";
+import { PANIC } from "#anod-internal";
 
 /** Runs fn, and returns what it threw, or null. */
 function thrown(fn) {
@@ -250,7 +251,7 @@ describe("recover", () => {
                 });
             });
 
-            batch(() => {
+            c.batch(() => {
                 c.set(s1, true);
                 c.set(s2, 42);
             });

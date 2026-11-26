@@ -107,7 +107,7 @@ describe("declarations", () => {
 
     test("options, states and Defect types type-check where they belong", () => {
         const { diagnostics } = compile(`
-            import { c, signal, root, STABLE, EAGER, LAZY, DISPOSED, LOADING, ERROR, REFUSE, PANIC, FATAL } from "./index.js";
+            import { c, signal, root, STABLE, EAGER, LAZY, DISPOSED, LOADING, ERROR, REFUSE, FATAL } from "./index.js";
             import type { Defect } from "./index.js";
             const s = signal(1);
             const n = c.compute((cx) => cx.get(s), void 0, STABLE);
@@ -134,7 +134,7 @@ describe("declarations", () => {
             c.task(async (cx) => { throw "x"; });
             root((cx) => {
                 cx.recover((e: Defect) => {
-                    if (e.type === PANIC) {
+                    if (e.type !== FATAL) {
                         return;
                     }
                     cx.fatal(e);
@@ -143,8 +143,11 @@ describe("declarations", () => {
                 cx.spawn(async (cx) => { cx.fatal("x"); });
                 cx.peek(s);
             });
-            try { c.set(s, 2); } catch (e) { const d = e as Defect; if (d.type >= PANIC && d.type !== FATAL) {} const inner: Defect[] | null = d.inner; }
-            if (REFUSE === PANIC) {}
+            try { c.set(s, 2); } catch (e) { const d = e as Defect; if (d.type !== REFUSE && d.type !== FATAL) {} const inner: Defect[] | null = d.inner; }
+            if (REFUSE === FATAL) {}
+            const m = signal({ n: 0 });
+            c.touch(m, (o) => { o.n++; });
+            const k: number = c.batch((cx) => { cx.touch(m); return 1; });
         `);
         expect(diagnostics).toEqual([]);
     });
@@ -162,7 +165,9 @@ describe("declarations", () => {
             "n.is(EAGER);",
             "n.is(LOADING | ERROR);",
             "if (d.type === ERROR) {}",
-            "new Defect('x', PANIC);",
+            "new Defect('x', FATAL);",
+            "signal(1, false);",
+            "c.post((pc) => { pc.touch(n, () => {}); });",
             "n.is(FATAL);",
             "c.compute((cx) => { cx.panic('x'); });",
             "n.get();",
@@ -188,7 +193,7 @@ describe("declarations", () => {
             "c.on(n, () => {}).pause();"
         ];
         const header = [
-            `import { c, STABLE, EAGER, LOADING, ERROR, REFUSE, PANIC, FATAL, Defect } from "./index.js";`,
+            `import { c, signal, STABLE, EAGER, LOADING, ERROR, REFUSE, FATAL, Defect } from "./index.js";`,
             "const n = c.compute(() => 1);",
             `declare const d: import("./index.js").Defect;`
         ];

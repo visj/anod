@@ -1,19 +1,6 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
-import {
-    signal,
-    root,
-    batch,
-    c,
-    REFUSE,
-    PANIC,
-    LAZY,
-    EAGER,
-    STABLE,
-    DISPOSED,
-    LOADING,
-    ERROR,
-} from "#anod";
-import { Defect } from "#anod-internal";
+import { signal, root, c, REFUSE, LAZY, EAGER, STABLE, DISPOSED, LOADING, ERROR } from "#anod";
+import { Defect, PANIC } from "#anod-internal";
 
 /**
  * Second hardening round, on master after fix/all was merged. Every
@@ -1683,7 +1670,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
                 cx.get(C);
             });
         });
-        batch(() => resolveT(5));
+        c.batch(() => resolveT(5));
         expect(c.peek(C)).toBe(5);
         c.set(base, 2);
         resolveT(5);

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, STABLE } from "#anod";
+import { signal, root, c, STABLE } from "#anod";
 
 /**
  * Tests exploring whether _ptime is necessary when the library
@@ -39,7 +39,7 @@ describe("ptime guard: correct usage patterns", () => {
             expect(lastVal).toBe(1);
 
             /** Gate off + data change: effect drops comp as dep */
-            batch(() => {
+            c.batch(() => {
                 c.set(s_gate, false);
                 c.set(s_data, 1);
             });
@@ -328,7 +328,7 @@ describe("ptime guard: correct usage patterns", () => {
             });
             effectRuns = 0;
 
-            batch(() => {
+            c.batch(() => {
                 c.set(s1, 1);
                 c.set(s2, 1);
             });
@@ -348,7 +348,7 @@ describe("ptime guard: correct usage patterns", () => {
             });
             effectRuns = 0;
 
-            batch(() => {
+            c.batch(() => {
                 c.set(s, 1);
                 c.set(s, 2);
             });

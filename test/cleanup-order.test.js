@@ -1,5 +1,6 @@
 import { describe, test, expect, errorsOf } from "#test-runner";
-import { signal, root, batch, c, DISPOSED, ERROR, PANIC, LOADING } from "#anod";
+import { signal, root, c, DISPOSED, ERROR, LOADING } from "#anod";
+import { PANIC } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -1014,7 +1015,7 @@ describe("writes made by cleanups", () => {
         const b = signal(0);
         const log = [];
         const r = root((r) => {
-            r.cleanup(() => batch(() => {
+            r.cleanup(() => c.batch(() => {
                 c.set(a, 1);
                 c.set(b, 1);
             }));
@@ -1077,7 +1078,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
                 throw "b1";
             });
         });
-        const err = thrown(() => batch(() => {
+        const err = thrown(() => c.batch(() => {
             a.dispose();
             b.dispose();
         }));
@@ -1226,7 +1227,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
         const log = [];
         const r = root((r) => {
             r.effect((cx) => cx.cleanup(() => {
-                batch(() => {
+                c.batch(() => {
                     throw "inner";
                 });
             }));

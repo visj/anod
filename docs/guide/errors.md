@@ -2,9 +2,9 @@
 
 Every failure in anod is a `Defect`, and every one reaches someone: a handler, or the code that started the work. This page covers the error types, `c.recover()`, `c.finalize()`, and what the caller of a write gets.
 
-## c.recover(), REFUSE, PANIC, c.fatal()
+## c.recover(), REFUSE, FATAL, c.fatal()
 
-A node that can't produce a value, or can't finish its run, fails with a `Defect`: an object with an `error` field (the value, anything you like) and a `type` field, `REFUSE` or `PANIC`, and `FATAL` for a tree that ended. An owner can also end its whole tree with `c.fatal(x)`. What a node can do depends on its context, as everything else it does goes through `c`:
+A node that can't produce a value, or can't finish its run, fails with a `Defect`: an object with an `error` field (the value, anything you like) and a `type` field: `REFUSE` for a compute that can't produce a value, `FATAL` for a tree that ended, and a panic, for a run that failed, otherwise. An owner can also end its whole tree with `c.fatal(x)`. What a node can do depends on its context, as everything else it does goes through `c`:
 
 | Context | Can do |
 | --- | --- |
@@ -14,12 +14,12 @@ A node that can't produce a value, or can't finish its run, fails with a `Defect
 | the global `c` | nothing: wrap your app in a `root()` for error handling |
 
 * **`c.refuse(x)`**: a compute can't produce a value. It doesn't throw, so `return c.refuse(x)` costs no `try`/`catch`.
-* **`throw`**: the run fails with a `PANIC`. An engine error and a rejected promise are panics too.
+* **`throw`**: the run fails with a panic. An engine error and a rejected promise are panics too.
 * **`c.fatal(x)`**: the tree can't go on. It ends the tree at once: no handler is asked, the tree is torn down, and the flush throws a `Defect` with type `FATAL`.
 
 Expected errors that are part of your data are better as plain values, such as `{ ok: true, value } | { ok: false, error }`: anod never looks inside a returned value.
 
-Roots, effects and spawns take `c.recover()` handlers. A handler that returns has handled the error. One that throws passes what it throws on: `throw err` passes the same error to the next handler and up the owners, `throw x` a new one, and `c.fatal(err)` escalates it. An effect has no value to refuse, so a `REFUSE` that reaches it, by reading a refused compute, becomes a `PANIC` with the same error: a handler only ever sees `PANIC`.
+Roots, effects and spawns take `c.recover()` handlers. A handler that returns has handled the error. One that throws passes what it throws on: `throw err` passes the same error to the next handler and up the owners, `throw x` a new one, and `c.fatal(err)` escalates it. An effect has no value to refuse, so a `REFUSE` that reaches it, by reading a refused compute, becomes a panic with the same error: a handler only ever sees panic.
 
 ```ts
 import { root, signal } from "anod";
@@ -82,31 +82,31 @@ root((c) => {
 A few things to note:
 
 * Multiple `finalize` calls accumulate and run forward in registration order
-* A finalizer that throws fails the run with a `PANIC`, as a cleanup does (see [`c.cleanup()`](graph.md#ccleanup)), but it never replaces the run's own error, unlike a throw inside a JS `finally`: it reaches the caller after it (see [What the caller gets](#what-the-caller-gets))
+* A finalizer that throws fails the run with a panic, as a cleanup does (see [`c.cleanup()`](graph.md#ccleanup)), but it never replaces the run's own error, unlike a throw inside a JS `finally`: it reaches the caller after it (see [What the caller gets](#what-the-caller-gets))
 * `finalize` does not bubble to parent effects, it's scoped to the activation it was registered in
 * When a re-run or dispose interrupts an activation still in flight, its finalizers run right after its controller is aborted, before its children are disposed and its cleanups run. A run that completes has run them already, so they always come before the teardown of the same activation
-* A task's finalizers run when its run settles, before its readers see the value; one that throws fails the task with a `PANIC`. On a sync compute, they run when the fn returns
+* A task's finalizers run when its run settles, before its readers see the value; one that throws fails the task with a panic. On a sync compute, they run when the fn returns
 * This differs from `cleanup`, which runs in reverse order (stack unwinding). Finalize is sequential post-completion work, not resource teardown
 
 ## Error recovery in depth
 
 anod's error model is Go's, adapted to a graph. Errors that are data are plain values you return. Failures are a `Defect`, with the value in `error` and the category in `type`, and a tree that can't go on ends with `c.fatal(x)`:
 
-| Constant | Value | Meaning | How it's created |
-| -------- | ----- | ------- | ---------------- |
-| `REFUSE` | 1 | A compute can't produce a value | `return c.refuse(x)` |
-| `PANIC` | 2 | The run failed, a handler can stop it | `throw` |
-| `FATAL` | 4 | A tree ended, nothing can stop it | `c.fatal(x)` |
+| `type` | Meaning | How it's created |
+| ------ | ------- | ---------------- |
+| `REFUSE` | A compute can't produce a value | `return c.refuse(x)` |
+| a panic | The run failed, a handler can stop it | `throw` |
+| `FATAL` | A tree ended, nothing can stop it | `c.fatal(x)` |
 
-The values are in order of severity, so `err.type >= PANIC` reads "a panic or worse".
+A panic is what a Defect is unless it says otherwise, so anod exports no constant for it: check `err.type === REFUSE` or `err.type === FATAL`. A `c.recover()` handler only ever gets panics.
 
 **`c.refuse(x)`** is available on computes and tasks. It sets the compute into an error state without throwing, and returns the `Defect` for the fn to return. A task keeps its previous value until the activation settles. Given a `Defect`, it keeps it rather than wrapping it again, so a compute can pass a failure it checked on: `return c.refuse(c.error(input))`.
 
-**`throw`** fails the current run with a `PANIC`, holding what was thrown. A thrown `Defect` passes on as it is, so `throw c.error(x)` passes a `REFUSE` on as a `REFUSE`; `throw c.error(x).error` makes a `PANIC` of it. An engine error such as `"Cycle detected"` and a rejected promise are panics too. anod uses them as well: when a task is disposed while a node waits on it, the waiter is rejected with a `PANIC` (see [Stale activation safety](async.md#stale-activation-safety)).
+**`throw`** fails the current run with a panic, holding what was thrown. A thrown `Defect` passes on as it is, so `throw c.error(x)` passes a `REFUSE` on as a `REFUSE`; `throw c.error(x).error` makes a panic of it. An engine error such as `"Cycle detected"` and a rejected promise are panics too. anod uses them as well: when a task is disposed while a node waits on it, the waiter is rejected with a panic (see [Stale activation safety](async.md#stale-activation-safety)).
 
 **`c.fatal(x)`** is available on roots, effects and spawns. See [Fatal errors](#fatal-errors).
 
-A `Defect` holds any value: a string when a message is enough, `c.refuse(new Error("…"))` when you want a stack, or an object with fields. It keeps its identity wherever it travels: through reads, awaits, owner chains, and your own `try`/`catch` that rethrows it. A reader of a failed compute either checks it, with `c.error(x)`, which returns the `Defect` or `null` without throwing, or passes it on, with `c.get(x)`, which throws the same `Defect`. A helper without a context fails by throwing, which is a `PANIC`, or by returning a value its compute passes to `c.refuse()`:
+A `Defect` holds any value: a string when a message is enough, `c.refuse(new Error("…"))` when you want a stack, or an object with fields. It keeps its identity wherever it travels: through reads, awaits, owner chains, and your own `try`/`catch` that rethrows it. A reader of a failed compute either checks it, with `c.error(x)`, which returns the `Defect` or `null` without throwing, or passes it on, with `c.get(x)`, which throws the same `Defect`. A helper without a context fails by throwing, which is a panic, or by returning a value its compute passes to `c.refuse()`:
 
 ```ts
 import { c, signal } from "anod";
@@ -114,7 +114,7 @@ import { c, signal } from "anod";
 function parseAge(text: string): number | string {
 	const age = Number(text);
 	if (Number.isNaN(age)) return "not a number";
-	if (age < 0) throw new RangeError("negative age"); // a bug upstream: a PANIC
+	if (age < 0) throw new RangeError("negative age"); // a bug upstream: a panic
 	return age;
 }
 
@@ -123,7 +123,7 @@ const age = c.compute((c) => {
 	const result = parseAge(c.get(input));
 	return typeof result === "string" ? c.refuse(result) : result;
 });
-// c.peek(age) is 42, or a Defect with type REFUSE or PANIC
+// c.peek(age) is 42, or a Defect: a REFUSE, or a panic
 ```
 
 `Defect` is exported as a type, so `c.error()` narrows; there is no public constructor.
@@ -175,12 +175,12 @@ root((c) => {
 
 ### What the caller gets
 
-The code outside anod that started the flush, with a write, `root()`, `batch()`, `dispose()` or the creation of a node, gets one `Defect`, however many errors the flush had. You catch it and check `type` and `error`, as for a single error. When there were several, `inner` holds the others:
+The code outside anod that started the flush, with a write, `root()`, `c.batch()`, `dispose()` or the creation of a node, gets one `Defect`, however many errors the flush had. You catch it and check `type` and `error`, as for a single error. When there were several, `inner` holds the others:
 
-* **The main error is the first of the highest type.** A `FATAL` comes before any `PANIC`, and among errors of one type, the first one comes first.
+* **The main error is the first of the highest type.** A `FATAL` comes before any panic, and among errors of one type, the first one comes first.
 * **`inner` holds every other error, in order**, each a `Defect` of its own with `inner` set to `null`. It is `null` when there was only one error, and then the thrown `Defect` is that error itself, the same object a node failed with.
 * **Nothing is dropped.** Errors that happened while another was being handled reach the caller too, without asking a handler: a teardown's errors after its first, a cleanup or finalizer that throws in a node that has failed already, and the teardown errors of a tree a `c.fatal()` ended.
-* **Everything is a `Defect`.** A `batch()` or `root()` fn that throws, a `c.set()` updater that throws inside one, and `"Cycle detected"` reach the caller as a `PANIC` holding the value thrown, and a `REFUSE` thrown there becomes a `PANIC` with the same error, as in an effect. An updater that throws in a write from outside any run throws its own value, before anything is written. A task's updater is the exception, as it runs when its write lands: one that throws reaches the caller as a `PANIC`, and the task keeps its value. A `batch()` inside another batch, or a `root()` inside a run, is not where errors leave anod: what its fn throws passes to the code around it as it is.
+* **Everything is a `Defect`.** A `c.batch()` or `root()` fn that throws, a `c.set()` updater that throws inside one, and `"Cycle detected"` reach the caller as a panic holding the value thrown, and a `REFUSE` thrown there becomes a panic with the same error, as in an effect. An updater that throws in a write from outside any run throws its own value, before anything is written. A task's updater is the exception, as it runs when its write lands: one that throws reaches the caller as a panic, and the task keeps its value. A `c.batch()` inside another batch or a run, or a `root()` inside a run, is not where errors leave anod: what its fn throws passes to the code around it as it is.
 
 A `Defect` anod gives a node or a handler has `inner` set to `null`: the errors are joined only where they leave anod. A joined `Defect` you caught and throw back in, from a node or a handler, keeps its `inner`, and when it leaves anod again its errors are flattened into the one the caller gets. One `Defect` that failed several nodes, such as a compute's error read by two effects, is still one error there.
 
@@ -202,7 +202,7 @@ try {
 * **No handler is asked.** Nothing can handle it or stop it. It throws to stop the code that's running, but catching that changes nothing: the tree is ended already, and nothing in it runs again.
 * **Its tree is torn down**, once the code running in it has unwound: the outermost `root()` above it, or the effect made directly on the global `c`. As with `dispose(true)`, shields under it are ended rather than waited for, and the teardown runs in full, so listeners, timers, sockets and pending work are released. No handler is asked about errors the teardown throws: the caller gets them after the `FATAL`.
 * **Other trees are left alone.** An app that wants all of it to go puts itself in one `root()`.
-* **The flush throws a `Defect` with type `FATAL`** once it ends, whose `error` is what `c.fatal(x)` was given. It comes before any other error of the flush, which are in its `inner`, a second `c.fatal()` of the same flush included (see [What the caller gets](#what-the-caller-gets)). It goes to whoever started the flush: the write, `root()`, the creation of the node, `dispose()`, or the caller of `c.fatal()` itself when nothing was running. After an `await`, it is thrown into the async function, and if that doesn't catch it, it is an unhandled rejection. A `FATAL` thrown again inside a node is a `PANIC` with the same `error` and `inner`.
+* **The flush throws a `Defect` with type `FATAL`** once it ends, whose `error` is what `c.fatal(x)` was given. It comes before any other error of the flush, which are in its `inner`, a second `c.fatal()` of the same flush included (see [What the caller gets](#what-the-caller-gets)). It goes to whoever started the flush: the write, `root()`, the creation of the node, `dispose()`, or the caller of `c.fatal()` itself when nothing was running. After an `await`, it is thrown into the async function, and if that doesn't catch it, it is an unhandled rejection. A `FATAL` thrown again inside a node is a panic with the same `error` and `inner`.
 
 anod has no policy for what happens next. Catch it where your app starts its work, or listen for the unhandled rejection, and decide: show an error page, reload, report.
 

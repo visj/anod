@@ -8,7 +8,7 @@
  * the unbound build, is an effect. Each row's root disposes its own.
  */
 import { bench, run } from 'mitata';
-import { signal, root, batch, STABLE, c } from '../../dist/index.js';
+import { signal, root, STABLE, c } from '../../dist/index.js';
 import { ROWS, REMOUNT, BATCH, FILTERS, LABELS_A, LABELS_B, makeEls, makeEl, initialDone, validate, measureAlloc, printAlloc } from './shared.js';
 import { saveRun } from '../reactivity/save-run.js';
 
@@ -207,7 +207,7 @@ const scenarios = {
         let iter = 0;
         return () => {
             const base = (iter++ * BATCH) % ROWS;
-            batch(() => {
+            c.batch(() => {
                 for (let k = 0; k < BATCH; k++) {
                     const count = store.rows[base + k].count;
                     c.set(count, c.peek(count) + 1);

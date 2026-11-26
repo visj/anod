@@ -1,5 +1,6 @@
 import { describe, test, expect, describeSrc } from "#test-runner";
-import { signal, root, batch, c, LAZY, STABLE, LOADING, ERROR, PANIC } from "#anod";
+import { signal, root, c, LAZY, STABLE, LOADING, ERROR } from "#anod";
+import { PANIC } from "#anod-internal";
 
 /* A plain c.set() on a task: the value from now on. It takes the place */
 /* of a load in flight, as a write to a stale compute takes the place   */
@@ -21,7 +22,7 @@ describe("a plain write to a loading task", () => {
     test("in a batch: loading ends at the write, and the load's answer is dropped", async () => {
         const d = deferred();
         const t = c.task(() => d.promise, "a");
-        batch(() => {
+        c.batch(() => {
             c.set(t, "plain");
         });
         expect([c.peek(t), t.is(LOADING)]).toEqual(["plain", false]);
@@ -35,7 +36,7 @@ describe("a plain write to a loading task", () => {
         const t = c.task(() => d.promise, "a");
         const seen = [];
         c.effect((c) => { seen.push([c.get(t), c.loading(t)]); });
-        batch(() => {
+        c.batch(() => {
             c.set(t, "a");
         });
         expect(t.is(LOADING)).toBe(false);
@@ -46,7 +47,7 @@ describe("a plain write to a loading task", () => {
         const d = deferred();
         const t = c.task(() => d.promise, "a");
         const waiter = c.task(async (c) => await c.suspend(t));
-        batch(() => {
+        c.batch(() => {
             c.set(t, "plain");
         });
         await tick();
@@ -263,7 +264,7 @@ describe("a plain write to a stale task", () => {
                 c.set(s, 2);
                 c.set(t, "written");
             } else {
-                batch(() => {
+                c.batch(() => {
                     c.set(s, 2);
                     c.set(t, "written");
                 });
@@ -288,7 +289,7 @@ describe("a plain write to a stale task", () => {
                 c.spawn(async (c) => { got[1] = (await c.suspend([t]))[0]; });
                 c.spawn(async (c) => { got[2] = await c.suspend(t); });
             });
-            batch(() => {
+            c.batch(() => {
                 c.set(s, 2);
                 c.set(t, "written");
             });
@@ -393,7 +394,7 @@ describe("a plain write to a failed task", () => {
     test("in a batch too", async () => {
         const t = c.task(async () => { throw new Error("net"); }, 1);
         await tick();
-        batch(() => {
+        c.batch(() => {
             c.set(t, 7);
         });
         expect([c.peek(t), t.is(ERROR)]).toEqual([7, false]);

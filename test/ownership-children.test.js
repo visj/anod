@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, DISPOSED, STABLE, EAGER, LAZY } from "#anod";
+import { signal, root, c, DISPOSED, STABLE, EAGER, LAZY } from "#anod";
 
 /**
  * Children made in runs: which run owns them, when they are replaced, and
@@ -145,7 +145,7 @@ describe("children an owner's re-run replaces", () => {
                 cx.on(t, (tv) => log.push("a" + v + ":" + tv));
             });
         });
-        batch(() => {
+        c.batch(() => {
             c.set(s, 1);
             c.set(t, 1);
         });
@@ -671,7 +671,7 @@ describe("randomized owned trees", () => {
             });
             for (let step = 0; step < 40; step++) {
                 const nw = 1 + Math.floor(rand() * 3);
-                batch(() => {
+                c.batch(() => {
                     for (let w = 0; w < nw; w++) {
                         c.set(sigs[Math.floor(rand() * NS)], Math.floor(rand() * 4));
                     }

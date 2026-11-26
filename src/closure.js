@@ -6,7 +6,6 @@
  */
 import {
 	REFUSE,
-	PANIC,
 	FATAL,
 	LAZY,
 	STABLE,
@@ -16,13 +15,11 @@ import {
 	ERROR,
 	c,
 	signal,
-	root,
-	batch
+	root
 } from "./index.js";
 
 window["anod"] = {
 	"REFUSE": REFUSE,
-	"PANIC": PANIC,
 	"FATAL": FATAL,
 	"LAZY": LAZY,
 	"STABLE": STABLE,
@@ -32,6 +29,5 @@ window["anod"] = {
 	"ERROR": ERROR,
 	"c": c,
 	"signal": signal,
-	"root": root,
-	"batch": batch
+	"root": root
 };

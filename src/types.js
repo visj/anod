@@ -204,8 +204,6 @@ class Resolver {
  */
 class IChannel {
 	constructor() {
-		/** @type {AsyncSender | null} */
-		this._res1;
 		/** @type {Array<AsyncSender | null> | null} */
 		this._responds;
 		/** @type {AbortController | null} */

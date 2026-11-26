@@ -1,5 +1,6 @@
 import { describe, test, expect, errorsOf } from "#test-runner";
-import { signal, root, batch, c, DISPOSED, PANIC } from "#anod";
+import { signal, root, c, DISPOSED } from "#anod";
+import { PANIC } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -257,7 +258,7 @@ describe("a root fn that throws", () => {
             });
         });
         c.set(items, 1);
-        batch(() => {
+        c.batch(() => {
             attempt("batch");
             log.push("batch goes on");
         });

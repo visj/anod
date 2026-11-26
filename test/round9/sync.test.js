@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { c, signal, root, batch } from "#anod";
+import { c, signal, root } from "#anod";
 
 /**
  * Round 9, sync angle: README "Basic usage", "Sync reactivity", "The
@@ -68,7 +68,7 @@ describe("README sync promises vs the shipped API", () => {
 		const log = [];
 		const a = signal(1);
 		const b = signal(0);
-		batch(() => {
+		c.batch(() => {
 			c.set(a, 5);
 			c.set(b, () => { log.push("updater"); return c.peek(a) * 2; });
 			log.push("batch fn end");

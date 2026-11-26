@@ -1,5 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, STABLE, LAZY, LOADING, ERROR, PANIC } from "#anod";
+import { signal, root, c, STABLE, LAZY, LOADING, ERROR } from "#anod";
+import { PANIC } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 
@@ -581,7 +582,7 @@ describe("edge cases", () => {
             });
 
             expect(runs).toBe(1);
-            batch(() => {
+            c.batch(() => {
                 c.set(s1, 1);
                 c.set(s2, 2);
             });
@@ -595,8 +596,8 @@ describe("edge cases", () => {
             c.effect(c => { runs++; c.get(s1); });
 
             expect(runs).toBe(1);
-            batch(() => {
-                batch(() => {
+            c.batch(() => {
+                c.batch(() => {
                     c.set(s1, 1);
                 });
                 /** Still inside outer batch -- effect hasn't run yet */
@@ -608,7 +609,7 @@ describe("edge cases", () => {
             const s1 = signal(0);
             let mid = -1;
 
-            batch(() => {
+            c.batch(() => {
                 c.set(s1, 1);
                 mid = c.peek(s1);
             });

@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, REFUSE, PANIC, LAZY, STABLE, EAGER, LOADING, ERROR } from "#anod";
-import { Defect, flush } from "#anod-internal";
+import { signal, root, c, REFUSE, LAZY, STABLE, EAGER, LOADING, ERROR } from "#anod";
+import { Defect, flush, PANIC } from "#anod-internal";
 
 const refuse = (error) => new Defect(error, REFUSE);
 const panic = (error) => new Defect(error, PANIC);
@@ -433,7 +433,7 @@ describe("callback suspend", () => {
         const s = signal(0);
         let inside;
         const r = root((r) => {
-            batch(() => {
+            c.batch(() => {
                 r.task((c) => {
                     c.suspend((res) => res(1));
                 });
@@ -705,7 +705,7 @@ describe("c.suspend([...])", () => {
             });
         });
         await settle();
-        batch(() => {
+        c.batch(() => {
             c.set(mode, 1);
             c.set(tv, 2);
         });

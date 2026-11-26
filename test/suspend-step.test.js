@@ -1,5 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, PANIC, LOADING, ERROR, c } from "#anod";
+import { signal, root, LOADING, ERROR, c } from "#anod";
+import { PANIC } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = async (n = 10) => {
@@ -886,7 +887,7 @@ describe("a post tells readers the task is loading", () => {
 				seen.push(cx.loading(res));
 			});
 		});
-		batch(() => {
+		c.batch(() => {
 			c.post(async (cx) => {
 				cx.set(res, 1);
 				cx.set(res, await d.promise);

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, LAZY, EAGER, STABLE } from "#anod";
+import { signal, root, c, LAZY, EAGER, STABLE } from "#anod";
 import { TRACKING } from "#anod-internal";
 
 describe("compute", () => {
@@ -524,7 +524,7 @@ describe("compute", () => {
             const c1 = c.compute(c => { runs++; return c.get(s1) + c.get(s2); }, void 0, EAGER);
             c.set(s1, 2);
             expect(runs).toBe(2);
-            batch(() => {
+            c.batch(() => {
                 c.set(s1, 10);
                 c.set(s2, 20);
                 c.set(s1, 11);

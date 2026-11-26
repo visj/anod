@@ -1,6 +1,6 @@
 import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
-import { signal, root, batch, c, REFUSE, PANIC, FATAL, DISPOSED, ERROR } from "#anod";
-import { Defect } from "#anod-internal";
+import { signal, root, c, REFUSE, FATAL, DISPOSED, ERROR } from "#anod";
+import { Defect, PANIC } from "#anod-internal";
 import { spawnSync } from "node:child_process";
 
 const tick = () => Promise.resolve();
@@ -34,7 +34,7 @@ function healthy() {
         });
     });
     c.set(s, 2);
-    batch(() => {
+    c.batch(() => {
         c.set(s, 3);
         c.set(s, 4);
     });
@@ -1097,7 +1097,7 @@ describe("what the caller gets", () => {
             }
         });
         const err = thrown(() =>
-            batch(() => {
+            c.batch(() => {
                 c.set(s, 1);
                 throw "fn error";
             })
@@ -1120,7 +1120,7 @@ describe("what the caller gets", () => {
             });
         });
         const err = thrown(() =>
-            batch(() => {
+            c.batch(() => {
                 c.set(s, 1);
                 throw "fn error";
             })
@@ -1215,7 +1215,7 @@ describe("what the caller gets", () => {
     });
 
     test("notify() at idle throws what a reader failed with, and the other readers ran", () => {
-        const s = signal({ n: 0 }, false);
+        const s = signal({ n: 0 });
         const log = [];
         root((r) => {
             r.effect((cx) => {
@@ -1342,7 +1342,7 @@ describe("c.fatal() wherever it is called", () => {
             r.cleanup(() => log.push("cleanup"));
         });
         const err = thrown(() =>
-            batch(() => {
+            c.batch(() => {
                 c.set(s, 1);
                 r1.fatal("in batch");
             })
@@ -1608,7 +1608,7 @@ describe("c.fatal() while a root fn runs", () => {
         let after = false;
         let torn = false;
         const err = thrown(() =>
-            batch(() => {
+            c.batch(() => {
                 r1 = root((r) => {
                     r.cleanup(() => (torn = true));
                     r.effect((cx) => cx.fatal("rb"));

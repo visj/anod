@@ -92,7 +92,7 @@ async function setQuantity(c, n) {
 * **A plain updater written while posts are unsettled** is replayed like a post's, so a message the server pushes meanwhile is applied over a post's answer, not over its guess.
 * **Nothing sees half a tick.** A post's request is sent, and its failure handled, once every write of the tick that started it has landed.
 * **A post runs to completion.** Nothing re-runs or disposes it, not even the disposal of the owner that posted.
-* **A failed post** goes to the `c.recover()` handlers of the owner that posted, as a `PANIC`. With none, the flush throws it: to the caller of `reject()`, or as an unhandled rejection.
+* **A failed post** goes to the `c.recover()` handlers of the owner that posted, as a panic. With none, the flush throws it: to the caller of `reject()`, or as an unhandled rejection.
 * **Signals and computes** are written by a post as by any run: a plain write, which a failure doesn't undo.
 
 ## Guarded writes: `c.guard()`
@@ -125,7 +125,7 @@ Everything else that reads `draft` sees the new copy. Only the spawn that wrote 
 * **Every write `fn` makes is guarded**, through whichever `c`. Writes made outside `fn` are plain writes.
 * **A guard whose run has ended is dropped**, as a stale continuation is: if the spawn ran again or was disposed before the microtask, `fn` never runs. In the save above, an edit made while a save is in flight runs the spawn again, so that save's copy never overwrites the edit. A sync compute's or effect's `c` is the node itself, which only ends when it is disposed.
 * **`fn` gets the writer's context.** Its reads aren't tracked: the run is over. Read with `c.peek(x)`.
-* **A throw keeps the writes made before it**, as in `batch()`. The error goes to the writer's owners' `c.recover()` handlers, and what none takes is an unhandled rejection.
+* **A throw keeps the writes made before it**, as in `c.batch()`. The error goes to the writer's owners' `c.recover()` handlers, and what none takes is an unhandled rejection.
 * **Async derivations aren't covered.** If a task reads `draft`, it loads again, and its settle later reaches the spawn as a change of its own.
 * **A post inside `fn` is a plain post.** Its first write is made while `fn` runs, so it is guarded, but its answer and its rollback land later, unguarded. Guards are for sync writes.
 

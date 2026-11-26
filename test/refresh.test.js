@@ -1,5 +1,5 @@
 import { describe, test, expect, SRC } from "#test-runner";
-import { signal, root, c, batch } from "#anod";
+import { signal, root, c } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -130,7 +130,7 @@ describe("refresh()", () => {
 			let runs = 0;
 			const n = c.compute(() => ++runs);
 			c.effect(n, () => {});
-			batch(() => {
+			c.batch(() => {
 				n.refresh();
 				n.refresh();
 				expect(runs).toBe(1);
@@ -196,7 +196,7 @@ describe("refresh()", () => {
 		test("refreshes in a batch run it once, when it ends", () => {
 			let runs = 0;
 			const e = c.effect(() => { runs++; });
-			batch(() => {
+			c.batch(() => {
 				e.refresh();
 				e.refresh();
 			});

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, DISPOSED } from "#anod";
+import { signal, root, c, DISPOSED } from "#anod";
 import { Action, Effect } from "#anod-internal";
 
 describe("action", () => {
@@ -44,7 +44,7 @@ describe("action", () => {
     const s = signal(1);
     const seen = [];
     c.on(s, (v) => { seen.push(v); });
-    batch(() => {
+    c.batch(() => {
       c.set(s, 10);
       c.set(s, 20);
     });
@@ -156,7 +156,7 @@ describe("action order", () => {
     const log = [];
     c.on(b, (v) => { log.push("b" + v); });
     c.on(a, (v) => { log.push("a" + v); });
-    batch(() => {
+    c.batch(() => {
       c.set(a, 2);
       c.set(b, 2);
     });

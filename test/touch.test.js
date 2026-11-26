@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c } from "#anod";
+import { signal, root, c } from "#anod";
 
 describe("c.touch()", () => {
   test("notifies subscribers without changing the value", () => {
@@ -77,7 +77,7 @@ describe("c.touch()", () => {
     const s = signal({ n: 1 });
     let runs = 0;
     c.effect(s, () => { runs++; });
-    batch(() => {
+    c.batch(() => {
       c.peek(s).n = 2;
       c.touch(s);
       c.touch(s);
@@ -91,7 +91,7 @@ describe("c.touch()", () => {
     const d = c.compute((cx) => cx.get(s) * 2);
     const e = c.compute((cx) => cx.get(d) + 1);
     c.effect((cx) => { seen.push(cx.get(e)); });
-    batch(() => {
+    c.batch(() => {
       c.set(s, 5);
       c.touch(d);
     });
@@ -101,7 +101,7 @@ describe("c.touch()", () => {
   test("a compute pulled between two notify() calls in a batch catches the second", () => {
     const s = signal({ n: 0 }), log = signal([]), other = signal(0);
     const dbl = c.compute((cx) => cx.get(s).n * 2);
-    batch(() => {
+    c.batch(() => {
       c.touch(s);
       c.set(log, (l) => l.concat([c.peek(dbl)]));
       c.set(other, () => {

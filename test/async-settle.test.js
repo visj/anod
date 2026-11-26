@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, LOADING } from "#anod";
+import { signal, root, c, LOADING } from "#anod";
 
 /**
  * What readers and waiters see when a task settles: a settle inside a
@@ -196,7 +196,7 @@ describe("a step that settles a task whose dep changed in the same settle", () =
 		c.effect((c) => {
 			c.get(m);
 		});
-		batch(() => {
+		c.batch(() => {
 			c.set(s, 1);
 			resolveOther(5);
 		});
@@ -225,7 +225,7 @@ describe("a step that settles a task whose dep changed in the same settle", () =
 		c.effect((c) => {
 			c.get(m);
 		});
-		batch(() => {
+		c.batch(() => {
 			c.set(s, 1);
 			resolveOther(5);
 		});
@@ -407,7 +407,7 @@ describe("a write whose change is absorbed", () => {
 			});
 		});
 		reqs[0].resolve("R");
-		batch(() => {
+		c.batch(() => {
 			c.set(query, "abc ");
 		});
 		await settle();

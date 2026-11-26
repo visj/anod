@@ -6,7 +6,6 @@ import { c, root, LAZY, STABLE } from "../types/index.js";
 import type {
 	Defect,
 	Signal,
-	MutableSignal,
 	Task,
 	Post,
 	Spawn,
@@ -164,7 +163,7 @@ root((r) => {
 	}, { title: "" });
 	// An action's fn gets no context
 	// @ts-expect-error
-	r.on(count, (n, c) => c.get(count), void 0);
+	r.on(count, (n, c) => c.get(count));
 	// A compute takes a write of its own value type, or an updater of it
 	r.effect((c) => {
 		c.set(r.compute(count, (n) => n), 1);
@@ -271,11 +270,17 @@ root((r) => {
 c.task(async () => 1, 0, LAZY);
 
 // c.set() is the one way to write: on the global c, a root and every context
-declare const mut: MutableSignal<number[]>;
+declare const list: Signal<number[]>;
 c.set(plain, 1);
 c.set(plain, (n) => n + 1);
-c.set(mut, (list) => {
-	list.push(1);
+// c.touch(s, fn) changes a value in place, and fn gets it typed
+c.touch(list, (l) => {
+	l.push(1);
+});
+// An updater returns the next value
+// @ts-expect-error
+c.set(list, (l) => {
+	l.push(1);
 });
 root((r) => {
 	r.set(plain, 2);
@@ -397,9 +402,25 @@ c.get(count);
 // @ts-expect-error
 count.get();
 
-// batch returns what its fn returns
-import { batch } from "../types/index.js";
-expectType<number>()(batch(() => 1));
+// c.batch returns what its fn returns, and fn gets the context it was called on
+expectType<number>()(c.batch(() => 1));
+root((r) => {
+	expectType<string>()(r.batch((rc) => String(rc.peek(plain))));
+	r.effect((c) => {
+		c.batch((c) => {
+			c.set(plain, c.get(plain) + 1);
+		});
+	});
+	r.spawn(async (c) => {
+		c.batch((c) => c.touch(list, (l) => l.push(c.get(plain))));
+	});
+	r.post((c) => {
+		c.batch((c) => c.set(plain, 1));
+		// A post's touch takes no fn: a failed post can't undo a change made in place
+		// @ts-expect-error
+		c.touch(list, (l) => l.push(1));
+	});
+});
 
 // c.touch() takes any sender, on every context
 root((r) => {

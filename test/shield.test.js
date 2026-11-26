@@ -1,5 +1,6 @@
 import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
-import { signal, root, batch, c, DISPOSED, LOADING, PANIC } from "#anod";
+import { signal, root, c, DISPOSED, LOADING } from "#anod";
+import { PANIC } from "#anod-internal";
 import { spawnSync } from "node:child_process";
 
 const tick = () => Promise.resolve();
@@ -1134,7 +1135,7 @@ describe("dispose(true) errors", () => {
       throw "boom";
     });
     const err = thrown(() =>
-      batch(() => {
+      c.batch(() => {
         a.dispose(true);
         log.push("after dispose");
       })

@@ -23,6 +23,8 @@ Every callback that anod calls gets a context as `c`. Whatever depends on who is
 | `c.get(x)` | Reads `x`, and subscribes this node to it. |
 | `c.peek(x)` | Reads `x` without subscribing. |
 | `c.set(x, value)` | Writes `x`. |
+| `c.touch(x, fn)` | Changes `x` in place, and tells its subscribers. |
+| `c.batch(fn)` | Makes the writes in `fn` one tick. |
 | `c.guard(fn)` | Writes without running this node again ([Posts and guards](posts-and-guards.md#guarded-writes-cguard)). |
 | `c.compute()`, `c.task()`, `c.effect()`, `c.spawn()`, `c.on()` | Create a node. A root, effect or spawn owns the nodes it creates, and disposes them when it runs again or is disposed. |
 | `c.cleanup()`, `c.recover()`, `c.finalize()`, ... | Register what this run needs done later. |
@@ -53,7 +55,7 @@ app.dispose();
 
 A signal holds a value. `c.peek(signal)` returns it, `c.get(signal)` returns it and subscribes, and `c.set(signal, value)` writes it.
 
-A write notifies subscribers when the new value is not `===` the current one. Pass `false`, `signal(value, false)`, for an object that you change in place. Such a signal notifies on every write, without comparing, and its updater may return nothing to keep the same object.
+A write notifies subscribers when the new value is not `===` the current one. For an object you change in place, `c.touch(signal, fn)` changes it and notifies (see below).
 
 There is no custom equality function. To react only when part of an object changes, read that part through a compute: `c.compute(user, (u) => u.name)` re-runs its readers only when the name changes. Different readers can care about different parts, and `c.equal()` covers anything more custom.
 
@@ -61,7 +63,7 @@ There is no custom equality function. To react only when part of an object chang
 import { c, signal } from "anod";
 
 const name = signal("Vilhelm");
-const shape = signal({ job: "dev", hobby: "fidology" }, false);
+const shape = signal({ job: "dev", hobby: "fidology" });
 
 /** c.peek() returns the current value, and subscribes to nothing. */
 console.log(c.peek(name));
@@ -77,16 +79,15 @@ c.set(name, "Leif");
 /** An updater gets the current value. */
 c.set(name, (prev) => prev + " Eriksson");
 
-/**
- * A mutable signal is convenient for a structure you change in place.
- * Returning nothing keeps the same object, and still tells every subscriber.
- */
-c.set(shape, (s) => {
+/** c.touch() changes an object in place: the same object, and every subscriber is told. */
+c.touch(shape, (s) => {
 	s.job = "self-employed";
 });
 ```
 
-`c.touch(x)` tells the subscribers of a signal or a compute that it changed, without writing it: for a value changed in place. It lands as `c.set()` does.
+`c.touch(x, fn)` is for a value you change in place, such as an object or an array you keep. `fn` gets the value a read would give now, a write queued for it in this run included, and changes it; what it returns is ignored. Then the subscribers are told, as for a write that changed the value, and it lands as `c.set()` does. `c.touch(x)` without `fn` only tells them. A post's `c.touch()` takes no `fn`: a failed post takes its writes back, and a change made in place can't be taken back.
+
+A change made in place is seen at once by anything that holds the object, before the write lands. And a compute that returns the same object passes no change on: its readers aren't told, unless it calls `c.equal(false)`.
 
 ## Writing: `c.set()` and ticks
 
@@ -272,10 +273,10 @@ Use an effect for anything that reads more than one value, or needs cleanups, ch
 
 ## Batching
 
-`batch(fn)` makes the writes in `fn` one tick. Without it, each `c.set()` from outside a run is a tick of its own.
+`c.batch(fn)` makes the writes in `fn` one tick, and returns what `fn` returns. Without it, each `c.set()` from outside a run is a tick of its own.
 
 ```ts
-import { c, signal, batch } from "anod";
+import { c, signal } from "anod";
 
 const first = signal("Ada");
 const last = signal("Lovelace");
@@ -287,10 +288,10 @@ c.effect((c) => {
  * Without batch: two ticks, and the effect runs twice.
  * With batch: one tick, and the effect runs once, with both values.
  */
-batch(() => {
+c.batch(() => {
 	c.set(first, "Grace");
 	c.set(last, "Hopper");
 });
 ```
 
-A run never needs `batch()`: its writes are one tick already (see [Writing](#writing-cset-and-ticks)).
+Every context has it, and `fn` gets the context it was called on. A run never needs it: its writes are one tick already (see [Writing](#writing-cset-and-ticks)). It matters where a node's `c` is used from outside its run, as in a listener: there it is a transaction of its own. The context of a node that has run again or was disposed has ended, and its `c.batch()` throws without running `fn`, as its `c.set()` does.

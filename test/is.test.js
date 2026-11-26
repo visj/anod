@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, STABLE, EAGER, LAZY, DISPOSED, LOADING, ERROR, REFUSE, PANIC } from "#anod";
-import { FLAG_STALE, FLAG_SHIELD, FLAG_MUTABLE, TRACKING } from "#anod-internal";
+import { signal, root, c, STABLE, EAGER, LAZY, DISPOSED, LOADING, ERROR, REFUSE } from "#anod";
+import { FLAG_STALE, FLAG_SHIELD, TRACKING, PANIC } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -146,7 +146,6 @@ describe("is()", () => {
         expect(n.is(PANIC)).toBe(false);
         const r = root(() => {});
         expect(r.is(FLAG_SHIELD)).toBe(false);
-        expect(signal(1, false).is(FLAG_MUTABLE)).toBe(false);
     });
 
     test("nodes have no option setters and no state getters", () => {

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, LAZY, STABLE, EAGER, DISPOSED } from "#anod";
+import { signal, root, c, LAZY, STABLE, EAGER, DISPOSED } from "#anod";
 
 /**
  * Seeded random graphs, checked against a model of what anod promises:
@@ -76,7 +76,7 @@ function buildGraph(seed, opts) {
     const NE = 1 + ri(5);
     const nodes = [];
     for (let i = 0; i < NS; i++) {
-        nodes.push({ type: "signal", mutable: rnd() < 0.2 });
+        nodes.push({ type: "signal", touched: rnd() < 0.2 });
     }
     for (let j = 0; j < NC; j++) {
         const index = NS + j;
@@ -373,7 +373,7 @@ function fuzzOne(seed, steps, opts = {}) {
 
     const r = root((rc) => {
         for (let i = 0; i < NS; i++) {
-            A[i] = nodes[i].mutable ? signal(initial[i], false) : signal(initial[i]);
+            A[i] = signal(initial[i]);
         }
         for (let k = NS; k < N; k++) {
             const n = nodes[k];
@@ -456,7 +456,7 @@ function fuzzOne(seed, steps, opts = {}) {
                 if (used.has(i)) continue;
                 used.add(i);
                 const mode = rnd();
-                ops.push(["set", i, ri(5), mode < 0.25 ? "upd" : mode < 0.35 && nodes[i].mutable ? "void" : "plain"]);
+                ops.push(["set", i, ri(5), mode < 0.25 ? "upd" : mode < 0.35 && nodes[i].touched ? "touch" : "plain"]);
             }
         }
         /** A lazy compute that runs after a disposal reads the disposed node
@@ -474,9 +474,9 @@ function fuzzOne(seed, steps, opts = {}) {
         for (const op of ops) {
             if (op[0] === "set") {
                 const [, i, v, mode] = op;
-                if (mode === "void") {
+                if (mode === "touch") {
                     ref.ver[i]++;
-                } else if (nodes[i].mutable || ref.val[i] !== v) {
+                } else if (ref.val[i] !== v) {
                     ref.val[i] = v;
                     ref.ver[i]++;
                 }
@@ -496,7 +496,7 @@ function fuzzOne(seed, steps, opts = {}) {
                 if (op[0] === "set") {
                     const [, i, v, mode] = op;
                     if (mode === "upd") c.set(A[i], () => v);
-                    else if (mode === "void") c.set(A[i], () => {});
+                    else if (mode === "touch") c.touch(A[i], () => {});
                     else c.set(A[i], v);
                 } else if (op[0] === "notify") {
                     c.touch(A[op[1]]);
@@ -510,7 +510,7 @@ function fuzzOne(seed, steps, opts = {}) {
             }
         };
         try {
-            if (doBatch) batch(apply);
+            if (doBatch) c.batch(apply);
             else apply();
         } catch (e) {
             if (failure) throw failure;
@@ -731,7 +731,7 @@ function nestedFuzz(seed, steps) {
         }
         for (const [i, v] of writes) vals[i] = v;
         try {
-            if (writes.length > 1) batch(() => writes.forEach(([i, v]) => c.set(sigs[i], v)));
+            if (writes.length > 1) c.batch(() => writes.forEach(([i, v]) => c.set(sigs[i], v)));
             else c.set(sigs[writes[0][0]], writes[0][1]);
         } catch (err) {
             throw failure ?? err;
@@ -858,7 +858,7 @@ function cycleFuzz(seed, steps) {
             if (!writes.some((x) => x[0] === i)) writes.push([i, i === gate ? ri(4) : ri(4)]);
         }
         try {
-            if (writes.length > 1) batch(() => { for (const [i, v] of writes) c.set(A[i], v); });
+            if (writes.length > 1) c.batch(() => { for (const [i, v] of writes) c.set(A[i], v); });
             else c.set(A[writes[0][0]], writes[0][1]);
         } catch (e) {
             /** A cycle met by an eager compute's pre-run check reaches the writer. */

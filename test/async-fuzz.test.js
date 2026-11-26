@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, STABLE, EAGER, LOADING, ERROR } from "#anod";
+import { signal, root, c, STABLE, EAGER, LOADING, ERROR } from "#anod";
 
 /**
  * Seeded random async graphs: whatever order the writes, refreshes,
@@ -161,7 +161,7 @@ async function fuzz(seed) {
 				const v = ri(5);
 				const k = ri(NS);
 				const w = ri(5);
-				batch(() => {
+				c.batch(() => {
 					c.set(sigs[j], v);
 					c.set(sigs[k], w);
 				});

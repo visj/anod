@@ -1,6 +1,6 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
-import { signal, root, c, REFUSE, PANIC, LOADING, ERROR } from "#anod";
-import { Defect } from "#anod-internal";
+import { signal, root, c, REFUSE, LOADING, ERROR } from "#anod";
+import { Defect, PANIC } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = async (n = 10) => {

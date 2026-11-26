@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, LAZY, EAGER, STABLE } from "#anod";
+import { signal, root, c, LAZY, EAGER, STABLE } from "#anod";
 
 /* Fuzz: writes to computes, mixed with writes to their deps.           */
 /* -------------------------------------------------------------------- */
@@ -190,7 +190,7 @@ function runGraph(seed, steps) {
             }
             const values = picked.map((i) => freshFor(i));
             applyWrites(picked.map((i, k) => [i, values[k]]));
-            batch(() => {
+            c.batch(() => {
                 for (let k = 0; k < picked.length; k++) {
                     c.set(nodes[picked[k]], values[k]);
                 }

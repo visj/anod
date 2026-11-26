@@ -1,5 +1,6 @@
 import { describe, test, expect, expectCollected } from "#test-runner";
-import { signal, root, batch, c, LOADING, ERROR, DISPOSED, PANIC, LAZY } from "#anod";
+import { signal, root, c, LOADING, ERROR, DISPOSED, LAZY } from "#anod";
+import { PANIC } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -643,7 +644,7 @@ describe("a dispose made while busy is scheduled", () => {
         root((r) => {
             k = r.compute(() => 7);
         });
-        batch(() => {
+        c.batch(() => {
             k.dispose();
             seen.push(k.is(DISPOSED), c.peek(k));
         });
@@ -728,11 +729,11 @@ describe("a dispose made while busy is scheduled", () => {
             e1 = r.effect((cx) => log.push("a" + cx.get(s)));
             e2 = r.effect((cx) => log.push("b" + cx.get(s)));
         });
-        batch(() => {
+        c.batch(() => {
             c.set(s, 1);
             e1.dispose();
         });
-        batch(() => {
+        c.batch(() => {
             e2.dispose();
             c.set(s, 2);
         });
@@ -743,7 +744,7 @@ describe("a dispose made while busy is scheduled", () => {
         const s = signal(0);
         const log = [];
         const r = root(() => {});
-        batch(() => {
+        c.batch(() => {
             const e = r.effect((cx) => log.push("e" + cx.get(s)));
             c.set(s, 1);
             e.dispose();
@@ -759,7 +760,7 @@ describe("a dispose made while busy is scheduled", () => {
             e1 = r.effect(() => log.push("e1"));
             e2 = r.effect(() => log.push("e2"));
         });
-        batch(() => {
+        c.batch(() => {
             e1.dispose();
             e1.refresh();
             e2.refresh();
@@ -795,7 +796,7 @@ describe("a dispose made while busy is scheduled", () => {
         const s = signal(0);
         const log = [];
         const e = c.effect((cx) => log.push(cx.get(s)));
-        const err = thrown(() => batch(() => {
+        const err = thrown(() => c.batch(() => {
             e.dispose();
             c.set(s, 1);
             throw new Error("x");
@@ -1006,7 +1007,7 @@ describe("dispose(true)", () => {
                 await cx.suspend(new Promise(() => {}));
             });
         });
-        batch(() => {
+        c.batch(() => {
             c.set(s, 1);
             r.dispose(true);
             expect(r.is(DISPOSED)).toBe(false);
@@ -1024,7 +1025,7 @@ describe("dispose(true)", () => {
         });
         const r1 = make("a");
         const r2 = make("b");
-        batch(() => {
+        c.batch(() => {
             r1.dispose();
             r1.dispose(true);
             r2.dispose(true);
@@ -1227,7 +1228,7 @@ describe("dispose(true)", () => {
         const r = root((r) => {
             r.effect((cx) => log.push("in:" + cx.get(a)));
             r.effect((cx) => cx.cleanup(() => c.set(a, 1)));
-            r.effect((cx) => cx.cleanup(() => batch(() => c.set(b, 1))));
+            r.effect((cx) => cx.cleanup(() => c.batch(() => c.set(b, 1))));
             r.spawn(async (cx) => {
                 cx.shield();
                 await cx.suspend(new Promise(() => {}));

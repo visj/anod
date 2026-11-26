@@ -1,6 +1,6 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
-import { signal, root, batch, c, REFUSE, PANIC, FATAL, LAZY, STABLE, EAGER, DISPOSED, ERROR } from "#anod";
-import { Defect, flush } from "#anod-internal";
+import { signal, root, c, REFUSE, FATAL, LAZY, STABLE, EAGER, DISPOSED, ERROR } from "#anod";
+import { Defect, flush, PANIC } from "#anod-internal";
 
 const refuse = (error) => new Defect(error, REFUSE);
 const panic = (error) => new Defect(error, PANIC);
@@ -205,7 +205,7 @@ describe("disposal timing", () => {
                 log.push(cx.get(s));
             });
         });
-        batch(() => {
+        c.batch(() => {
             c.set(s, 1);
             e.dispose();
         });

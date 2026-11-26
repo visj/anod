@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, PANIC, DISPOSED, ERROR, c } from "#anod";
-import { Defect } from "#anod-internal";
+import { signal, root, DISPOSED, ERROR, c } from "#anod";
+import { Defect, PANIC } from "#anod-internal";
 
 /**
  * Disposal and the nodes waiting on a task.

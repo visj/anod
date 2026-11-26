@@ -1,6 +1,5 @@
 export {
 	REFUSE,
-	PANIC,
 	FATAL,
 	LAZY,
 	STABLE,
@@ -10,8 +9,7 @@ export {
 	ERROR,
 	c,
 	signal,
-	root,
-	batch
+	root
 } from "./internal.js";
 
 export type {
@@ -21,7 +19,6 @@ export type {
 	Defect,
 	ReadonlySignal,
 	Signal,
-	MutableSignal,
 	Compute,
 	Task,
 	Root,

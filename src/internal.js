@@ -766,7 +766,6 @@ function Action(fn, dep1, owner, args) {
  */
 function Channel() {
 	/** @type {Compute | null} The first responder the node waits on. */
-	this._res1 = null;
 	/** @type {Array<Compute> | null} Additional responders. */
 	this._responds = null;
 	/** @type {Array<AsyncReceiver | (function(*): void)> | null} 3-stride: [awaiter, resolve, reject]. */
@@ -923,20 +922,14 @@ ComputeProto._readAsync = EffectProto._readAsync = _readAsync;
 
 /**
  * Creates a signal. A write notifies when the value is not `===` the
- * current one. Passing `false` skips the check, so every write
- * notifies — for objects mutated in place, where an updater may return
- * void to keep the current value. Anything else is ignored.
+ * current one. For an object changed in place, c.touch(s, fn) changes
+ * it and notifies.
  * @template T
  * @param {T} value
- * @param {boolean=} mutable
  * @returns {Signal<T>}
  */
-function signal(value, mutable) {
-	let node = new Signal(value);
-	if (mutable === false) {
-		node._flag = FLAG_MUTABLE;
-	}
-	return node;
+function signal(value) {
+	return new Signal(value);
 }
 
 /**
@@ -985,7 +978,7 @@ function makeCompute(owner, async, depOrFn, fnOrSeed, optsOrSeed, opts) {
 	}
 	own(owner, node);
 	if (!(opts & LAZY)) {
-		startCompute(node);
+		pull(node);
 	}
 	return node;
 }
@@ -2033,15 +2026,15 @@ ComputeProto.refresh = EffectProto.refresh = ActionProto.refresh = refresh;
 function write(node, value) {
 	let flag = node._flag;
 	if (flag & FLAG_SCHEDULED) {
-		node._pending = resolveValue(node, node._pending, value);
+		node._pending = resolveValue(node._pending, value);
 		if (IDLE) {
 			flush();
 		}
 		return;
 	}
-	value = resolveValue(node, node._value, value);
+	value = resolveValue(node._value, value);
 	if (IDLE) {
-		if (flag & FLAG_MUTABLE || node._value !== value) {
+		if (node._value !== value) {
 			node._value = value;
 			/** With no subscribers there is nothing to notify or flush.
 			 *  _subs keeps an empty array once its last pair is removed. */
@@ -2059,20 +2052,14 @@ function write(node, value) {
 }
 
 /**
- * Resolves an updater against `current`. A mutable signal's updater
- * may change the value in place and return nothing, which keeps it.
+ * Resolves an updater against `current`.
  * @template T
- * @param {Sender<T>} node
  * @param {T} current
  * @param {T | (function(T): T)} value
  * @returns {T}
  */
-function resolveValue(node, current, value) {
-	if (typeof value !== "function") {
-		return value;
-	}
-	let next = value(current);
-	return next === void 0 && node._flag & FLAG_MUTABLE ? current : next;
+function resolveValue(current, value) {
+	return typeof value === "function" ? value(current) : value;
 }
 
 /**
@@ -2086,7 +2073,7 @@ function resolveValue(node, current, value) {
 function commit(node) {
 	let value = node._pending;
 	node._flag &= ~FLAG_SCHEDULED;
-	if (node._flag & FLAG_MUTABLE || node._value !== value) {
+	if (node._value !== value) {
 		node._value = value;
 		notify(node, FLAG_STALE);
 	}
@@ -2142,10 +2129,7 @@ function writeCompute(node, value) {
 		let current = flag & FLAG_SCHEDULED ? node._pending : node._value;
 		/** A failed compute, or one that runs after it failed, holds a
 		 *  Fault: the updater gets the value it had before. */
-		if (current instanceof Fault) {
-			current = current._val;
-		}
-		value = value(current);
+		value = value(current instanceof Fault ? current._val : current);
 		/** The updater may have written or disposed it: its write was
 		 *  first. */
 		flag = node._flag;
@@ -2457,15 +2441,26 @@ SignalProto._peek = function () {
 
 
 /**
- * c.touch() on the global `c` and on a root: a write without a new value,
- * for a value changed in place. Every subscriber runs again, as for a
- * write that changes the value. A run or a transaction queues it.
- * @param {Sender} sender
+ * c.touch() on the global `c`: a write without a new value, for a value
+ * changed in place. Every subscriber runs again, as for a write that
+ * changes the value. A run or a transaction queues it. Given fn, it
+ * changes the value first: fn gets what a read would now, the writes
+ * queued for it included, and what it returns is ignored.
+ * @template T
+ * @param {Sender<T>} sender
+ * @param {(function(T): void)=} fn
  * @returns {void}
  */
-function clockTouch(sender) {
+function clockTouch(sender, fn) {
 	if (sender._flag & FLAG_DISPOSED) {
 		throw new Error(ILLEGAL_READ);
+	}
+	if (typeof fn === "function") {
+		fn(sender._flag & FLAG_SCHEDULED ? sender._pending : sender._peek());
+		/** fn may have disposed it. */
+		if (sender._flag & FLAG_DISPOSED) {
+			return;
+		}
 	}
 	if (IDLE) {
 		notify(sender, FLAG_STALE);
@@ -2477,22 +2472,57 @@ function clockTouch(sender) {
 
 /**
  * c.touch() on a node's context: queued as c.set() is (contextSet).
+ * @throws
+ * @template T
  * @this {Receiver}
- * @param {Sender} sender
+ * @param {Sender<T>} sender
+ * @param {(function(T): void)=} fn
  * @returns {void}
  */
-function contextTouch(sender) {
-	if (IDLE && (this._flag & (FLAG_SUSPEND | FLAG_CALLBACK)) !== FLAG_SUSPEND && isActive(this)) {
+function contextTouch(sender, fn) {
+	inStep(IDLE && isStep(this), clockTouch, sender, fn);
+}
+
+/**
+ * Calls fn(a, b). In a step, its writes are queued, and land when the
+ * step ends.
+ * @template R
+ * @param {boolean} step
+ * @param {function(?, ?): R} fn
+ * @param {*} a
+ * @param {*} b
+ * @returns {R}
+ */
+function inStep(step, fn, a, b) {
+	if (step) {
 		IDLE = false;
 		try {
-			clockTouch(sender);
+			return fn(a, b);
 		} finally {
 			IDLE = true;
+			holdTick();
 		}
-		holdTick();
-	} else {
-		clockTouch(sender);
 	}
+	return fn(a, b);
+}
+
+/**
+ * At idle, whether a write through the node's context belongs to a step
+ * of its run, after an await: it is queued, and lands when the step
+ * ends. Parked at a suspend, the run has no step open: a write from its
+ * listener is one from outside. In a step's callback, a callback
+ * suspend sets the bit while the step still runs. A disposed node's
+ * context has ended: from outside a run, it throws.
+ * @throws
+ * @param {Receiver} node
+ * @returns {boolean}
+ */
+function isStep(node) {
+	let flag = node._flag;
+	if (flag & FLAG_DISPOSED) {
+		throw new Error(ENDED);
+	}
+	return (flag & (FLAG_SUSPEND | FLAG_CALLBACK)) !== FLAG_SUSPEND && isActive(node);
 }
 
 /**
@@ -2528,10 +2558,7 @@ function clockSet(sender, value) {
  * @returns {void}
  */
 function contextSet(sender, value) {
-	/** Parked at a suspend, the run has no step open: a write from its
-	 *  listener is one from outside. In a step's callback, a callback
-	 *  suspend sets the bit while the step still runs. */
-	if (IDLE && (this._flag & (FLAG_SUSPEND | FLAG_CALLBACK)) !== FLAG_SUSPEND && isActive(this)) {
+	if (IDLE && isStep(this)) {
 		IDLE = false;
 		try {
 			clockSet(sender, value);
@@ -2587,9 +2614,39 @@ function endTick() {
 }
 
 ClockProto.set = clockSet;
-ClockProto.touch = clockTouch;
-ComputeProto.set = EffectProto.set = contextSet;
-ComputeProto.touch = EffectProto.touch = contextTouch;
+/** A root's context writes as the global `c` does, until the root is
+ *  disposed: from outside a run, it has ended then, and throws (isStep:
+ *  a root has no run of its own). During the disposal, its cleanups
+ *  still write through it. */
+RootProto.set = ComputeProto.set = EffectProto.set = contextSet;
+ClockProto.touch = ComputeProto.touch = EffectProto.touch = contextTouch;
+
+/**
+ * c.batch(fn) on a node's context: fn(ctx) runs, and its writes land
+ * together. In a run, or in a step after an await, they do already, so
+ * fn just runs: a step's writes land when it ends. From outside, as in
+ * a listener, it is a transaction of its own. Returns what fn returns.
+ * @throws
+ * @template R
+ * @param {Receiver} node
+ * @param {!Object} ctx - the node, or its task's or spawn's context
+ * @param {function(?): R} fn
+ * @returns {R}
+ */
+function batchOn(node, ctx, fn) {
+	return inStep(IDLE && isStep(node), transact, fn, ctx);
+}
+
+/**
+ * @template R
+ * @this {Receiver}
+ * @param {function(Receiver): R} fn
+ * @returns {R}
+ */
+/** The global `c` and a live root have no step: a transaction. */
+ClockProto.batch = ComputeProto.batch = EffectProto.batch = TaskContextProto.batch = SpawnContextProto.batch = function (fn) {
+	return batchOn(nodeOf(this), this, fn);
+};
 
 /**
  * c.guard(fn): writes that never run their writer again. fn runs on a
@@ -2740,8 +2797,8 @@ function unguard() {
  * @param {function(Receiver): void} fn
  * @returns {void}
  */
-ComputeProto.guard = EffectProto.guard = function (fn) {
-	guard(this, this, fn);
+ComputeProto.guard = EffectProto.guard = TaskContextProto.guard = SpawnContextProto.guard = function (fn) {
+	guard(nodeOf(this), this, fn);
 };
 
 EffectProto.get = val;
@@ -3733,11 +3790,12 @@ EffectProto.finalize = ComputeProto.finalize = finalize;
  * @param {*} val
  * @returns {void}
  */
-EffectProto.fatal = RootProto.fatal = function (val) {
-	killTree(this, val instanceof Defect ? val.error : val);
+EffectProto.fatal = RootProto.fatal = SpawnContextProto.fatal = function (val) {
+	let node = nodeOf(this);
+	killTree(node, val instanceof Defect ? val.error : val);
 	/** After an await, the tree is torn down when the step ends. */
 	if (IDLE) {
-		if (this._type & TYPE_RECEIVER && isActive(/** @type {Receiver} */(this))) {
+		if (node._type & TYPE_RECEIVER && isActive(/** @type {Receiver} */(node))) {
 			holdTick();
 		} else {
 			flush();
@@ -3752,22 +3810,23 @@ EffectProto.fatal = RootProto.fatal = function (val) {
  * it ends; only dispose(true) ends it early.
  * @this {Effect}
  */
-EffectProto.shield = function () {
-	let flag = this._flag;
+EffectProto.shield = SpawnContextProto.shield = function () {
+	let node = nodeOf(this);
+	let flag = node._flag;
 	/** Outside an activation, from a context kept after its sync run
 	 *  ended or after its disposal, there is nothing to shield. A tree
 	 *  a c.fatal() ended is not locked again: its shields were ended,
 	 *  and it is torn down at once. */
-	if (!(flag & (FLAG_RUNNING | FLAG_LOADING)) || isKilled(this)) {
+	if (!(flag & (FLAG_RUNNING | FLAG_LOADING)) || isKilled(node)) {
 		return;
 	}
-	if (flag & FLAG_SHIELD && SHIELDS.indexOf(this) !== -1) {
+	if (flag & FLAG_SHIELD && SHIELDS.indexOf(node) !== -1) {
 		return;
 	}
 	/** Held for a step: the shield takes the hold over. */
-	this._flag &= ~FLAG_HOLD;
-	SHIELDS.push(this);
-	lockPath(this);
+	node._flag &= ~FLAG_HOLD;
+	SHIELDS.push(node);
+	lockPath(node);
 };
 
 /**
@@ -3795,14 +3854,19 @@ ComputeProto._channel = EffectProto._channel = _channel;
  * @returns {AbortController}
  */
 function controller() {
+	let node = liveOf(this);
+	/** An ended run's is aborted. */
+	if (node === null) {
+		return aborted();
+	}
 	/** In its own cleanup, after teardown aborted it, or disposed. The
 	 *  channel of a disposed node is not reallocated. */
-	if (this._flag & (FLAG_DISPOSED | FLAG_CLEANING)) {
-		let ctrl = this._chan !== null ? this._chan._controller : null;
+	if (node._flag & (FLAG_DISPOSED | FLAG_CLEANING)) {
+		let ctrl = node._chan !== null ? node._chan._controller : null;
 		/** One an abort listener asked for meanwhile is the next run's. */
 		return ctrl === null || !ctrl.signal.aborted ? aborted() : ctrl;
 	}
-	let channel = this._channel();
+	let channel = node._channel();
 	let ctrl = channel._controller;
 	if (ctrl === null || ctrl.signal.aborted) {
 		ctrl = channel._controller = new AbortController();
@@ -3810,7 +3874,7 @@ function controller() {
 	return ctrl;
 }
 
-ComputeProto.controller = EffectProto.controller = controller;
+ComputeProto.controller = EffectProto.controller = TaskContextProto.controller = SpawnContextProto.controller = controller;
 
 /**
  * A new AbortController, aborted: what a run that has ended gets.
@@ -3833,21 +3897,22 @@ function aborted() {
  * @returns {T}
  */
 function defer(sender) {
+	let node = nodeOf(this);
 	if (
-		!(this._flag & FLAG_ASYNC) ||
+		!(node._flag & FLAG_ASYNC) ||
 		sender._flag & FLAG_DISPOSED ||
-		sender === /** @type {Sender} */(this) ||
-		!isActive(this)
+		sender === /** @type {Sender} */(node) ||
+		!isActive(node)
 	) {
-		return this.get(sender);
+		return node.get(sender);
 	}
 	if (sender._flag & (FLAG_STALE | FLAG_PENDING)) {
 		pull(sender);
 	}
 	let value = sender._value;
 	/** A node that tracks nothing reads without the deferred dep. */
-	if (this._flag & (FLAG_TRACKING | FLAG_SETUP)) {
-		let channel = this._channel();
+	if (node._flag & (FLAG_TRACKING | FLAG_SETUP)) {
+		let channel = node._channel();
 		if (channel._defers === null) {
 			channel._defers = [sender, value];
 		} else {
@@ -3860,7 +3925,7 @@ function defer(sender) {
 	return value;
 }
 
-ComputeProto.defer = EffectProto.defer = defer;
+ComputeProto.defer = EffectProto.defer = TaskContextProto.defer = SpawnContextProto.defer = defer;
 
 /**
  * c.loading(): checks if one or more tasks are currently loading.
@@ -3880,14 +3945,11 @@ function loadingOf(tasks) {
 	if (tasks === void 0) {
 		return depsLoading(this);
 	}
-	if (!Array.isArray(tasks)) {
-		this.error(tasks);
-		return (tasks._flag & FLAG_LOADING) !== 0;
-	}
+	let list = Array.isArray(tasks);
+	let count = list ? tasks.length : 1;
 	let loading = false;
-	let count = tasks.length;
 	for (let i = 0; i < count; i++) {
-		let task = tasks[i];
+		let task = list ? /** @type {Array<Sender>} */(tasks)[i] : /** @type {Sender} */(tasks);
 		this.error(task);
 		if (task._flag & FLAG_LOADING) {
 			loading = true;
@@ -3921,7 +3983,7 @@ function errorOf(sender) {
 }
 
 ComputeProto.loading = EffectProto.loading = loadingOf;
-ComputeProto.error = EffectProto.error = errorOf;
+ComputeProto.error = EffectProto.error = TaskContextProto.error = SpawnContextProto.error = errorOf;
 
 /**
  * Returns the current activation's sequence number. It grows with
@@ -3933,8 +3995,9 @@ ComputeProto.error = EffectProto.error = errorOf;
  * @this {Receiver}
  * @returns {number}
  */
-ComputeProto.version = EffectProto.version = function () {
-	return this._flag & FLAG_DISPOSED ? -1 : this._time;
+ComputeProto.version = EffectProto.version = TaskContextProto.version = SpawnContextProto.version = function () {
+	let node = liveOf(this);
+	return node === null || node._flag & FLAG_DISPOSED ? -1 : node._time;
 };
 
 /* Activation contexts: the `c` of a task's or a spawn's run. */
@@ -3983,15 +4046,26 @@ function endContext(node) {
 
 /**
  * The node of a context whose activation lasts. Throws ENDED otherwise.
- * @param {TaskContext | SpawnContext} ctx
- * @returns {Compute | Effect}
+ * @param {*} ctx
+ * @returns {?}
  */
 function nodeOf(ctx) {
-	let node = ctx._node;
+	let node = liveOf(ctx);
 	if (node === null) {
 		throw new Error(ENDED);
 	}
 	return node;
+}
+
+/**
+ * The node of a context, or null once its activation has ended. A
+ * node, a root or the global `c` is its own.
+ * @param {*} ctx
+ * @returns {?}
+ */
+function liveOf(ctx) {
+	let node = ctx._node;
+	return node === void 0 ? ctx : node;
 }
 
 /*
@@ -4029,47 +4103,24 @@ TaskContextProto.get = SpawnContextProto.get = function (sender) {
 
 TaskContextProto.peek = SpawnContextProto.peek = peek;
 
+/* The methods a sync run calls too stay on the node, and its context
+ * forwards them: on a node they read `this`, with no context to check. */
+
 /**
- * @template T
  * @this {TaskContext | SpawnContext}
- * @param {Sender<T>} sender
- * @param {(function(T): T) | T} value
- * @returns {void}
+ * @param {number} flag
+ * @returns {boolean}
  */
-TaskContextProto.set = SpawnContextProto.set = function (sender, value) {
-	nodeOf(this).set(sender, value);
+TaskContextProto.is = SpawnContextProto.is = function (flag) {
+	return nodeOf(this).is(flag);
 };
 
 /**
  * @this {TaskContext | SpawnContext}
- * @param {Sender} sender
  * @returns {void}
  */
-TaskContextProto.touch = SpawnContextProto.touch = function (sender) {
-	nodeOf(this).touch(sender);
-};
-
-/**
- * @this {TaskContext | SpawnContext}
- * @param {function((TaskContext | SpawnContext)): void} fn
- * @returns {void}
- */
-TaskContextProto.guard = SpawnContextProto.guard = function (fn) {
-	guard(nodeOf(this), this, fn);
-};
-
-/**
- * @template T
- * @this {TaskContext | SpawnContext}
- * @param {IThenable<T> | Compute<T> | Array<Compute> | (function(Function, Function))} input
- * @param {function(*): *=} onResolve
- * @param {function(*): *=} onReject
- * @returns {*}
- */
-TaskContextProto.suspend = SpawnContextProto.suspend = function (input, onResolve, onReject) {
-	let node = this._node;
-	/** An ended run never resumes, as a stale await does not. */
-	return node === null ? REGRET : node.suspend(input, onResolve, onReject);
+TaskContextProto.refresh = SpawnContextProto.refresh = function () {
+	nodeOf(this).refresh();
 };
 
 /**
@@ -4083,39 +4134,69 @@ TaskContextProto.loading = SpawnContextProto.loading = function (tasks) {
 
 /**
  * @this {TaskContext | SpawnContext}
- * @param {Sender} sender
- * @returns {*}
+ * @param {function(): void} fn
+ * @returns {void}
  */
-TaskContextProto.error = SpawnContextProto.error = function (sender) {
-	return nodeOf(this).error(sender);
+TaskContextProto.cleanup = SpawnContextProto.cleanup = function (fn) {
+	addHook(this._node, fn, 0);
+};
+
+/**
+ * @this {TaskContext | SpawnContext}
+ * @param {function(): void} fn
+ * @returns {void}
+ */
+TaskContextProto.finalize = SpawnContextProto.finalize = function (fn) {
+	addHook(this._node, fn, FLAG_FINALIZE);
+};
+
+/**
+ * @this {TaskContext}
+ * @param {boolean=} eq
+ * @returns {void}
+ */
+TaskContextProto.equal = function (eq) {
+	nodeOf(this).equal(eq);
+};
+
+/**
+ * @this {TaskContext}
+ * @param {*} val
+ * @returns {Defect}
+ */
+TaskContextProto.refuse = function (val) {
+	return nodeOf(this).refuse(val);
+};
+
+/**
+ * @this {SpawnContext}
+ * @param {function(Defect): void} fn
+ * @returns {void}
+ */
+SpawnContextProto.recover = function (fn) {
+	nodeOf(this).recover(fn);
 };
 
 /**
  * @template T
  * @this {TaskContext | SpawnContext}
  * @param {Sender<T>} sender
- * @returns {T}
+ * @param {(function(T): T) | T} value
+ * @returns {void}
  */
-TaskContextProto.defer = SpawnContextProto.defer = function (sender) {
-	return nodeOf(this).defer(sender);
+TaskContextProto.set = SpawnContextProto.set = function (sender, value) {
+	nodeOf(this).set(sender, value);
 };
 
 /**
+ * @template T
  * @this {TaskContext | SpawnContext}
- * @returns {AbortController}
+ * @param {Sender<T>} sender
+ * @param {(function(T): void)=} fn
+ * @returns {void}
  */
-TaskContextProto.controller = SpawnContextProto.controller = function () {
-	let node = this._node;
-	return node === null ? aborted() : node.controller();
-};
-
-/**
- * @this {TaskContext | SpawnContext}
- * @returns {number}
- */
-TaskContextProto.version = SpawnContextProto.version = function () {
-	let node = this._node;
-	return node === null ? -1 : node.version();
+TaskContextProto.touch = SpawnContextProto.touch = function (sender, fn) {
+	nodeOf(this).touch(sender, fn);
 };
 
 /**
@@ -4160,97 +4241,6 @@ WAIT[Symbol.iterator] = function () {
 TaskContextProto.wait = SpawnContextProto.wait = function (input) {
 	WAIT._input = input;
 	return WAIT;
-};
-
-/**
- * @this {TaskContext | SpawnContext}
- * @param {number} flag
- * @returns {boolean}
- */
-TaskContextProto.is = SpawnContextProto.is = function (flag) {
-	return nodeOf(this).is(flag);
-};
-
-/**
- * @this {TaskContext | SpawnContext}
- * @param {function(): void} fn
- * @returns {void}
- */
-TaskContextProto.cleanup = SpawnContextProto.cleanup = function (fn) {
-	addHook(this._node, fn, 0);
-};
-
-/**
- * @this {TaskContext | SpawnContext}
- * @param {function(): void} fn
- * @returns {void}
- */
-TaskContextProto.finalize = SpawnContextProto.finalize = function (fn) {
-	addHook(this._node, fn, FLAG_FINALIZE);
-};
-
-/**
- * @this {TaskContext | SpawnContext}
- * @returns {void}
- */
-TaskContextProto.refresh = SpawnContextProto.refresh = function () {
-	nodeOf(this).refresh();
-};
-
-/**
- * @this {TaskContext}
- * @param {boolean=} eq
- * @returns {void}
- */
-TaskContextProto.equal = function (eq) {
-	nodeOf(this).equal(eq);
-};
-
-/**
- * @template T
- * @this {TaskContext}
- * @param {T} val
- * @returns {Defect}
- */
-TaskContextProto.refuse = function (val) {
-	return nodeOf(this).refuse(val);
-};
-
-/**
- * @template A
- * @this {SpawnContext}
- * @param {function(Post, A): *} fn
- * @param {A=} arg
- * @returns {void}
- */
-SpawnContextProto.post = function (fn, arg) {
-	nodeOf(this).post(fn, arg);
-};
-
-/**
- * @this {SpawnContext}
- * @param {*} val
- * @returns {void}
- */
-SpawnContextProto.fatal = function (val) {
-	nodeOf(this).fatal(val);
-};
-
-/**
- * @this {SpawnContext}
- * @param {function(Defect): void} fn
- * @returns {void}
- */
-SpawnContextProto.recover = function (fn) {
-	nodeOf(this).recover(fn);
-};
-
-/**
- * @this {SpawnContext}
- * @returns {void}
- */
-SpawnContextProto.shield = function () {
-	nodeOf(this).shield();
 };
 
 /**
@@ -4335,7 +4325,8 @@ SpawnContextProto.on = function (dep, fn, args) {
  * @returns {void}
  */
 function post(fn, arg) {
-	transact(runPost, new Post(/** @type {Owner | null} */(this._type & TYPE_OWNER ? this : this._owner)), fn, arg);
+	let node = nodeOf(this);
+	transact(runPost, new Post(/** @type {Owner | null} */(node._type & TYPE_OWNER ? node : node._owner)), fn, arg);
 }
 
 /**
@@ -4426,17 +4417,7 @@ PostProto.set = function (sender, value) {
  * @returns {void}
  */
 PostProto.touch = function (sender) {
-	if (!(this._flag & (FLAG_RUNNING | FLAG_LOADING)) || !IDLE) {
-		clockTouch(sender);
-		return;
-	}
-	IDLE = false;
-	try {
-		clockTouch(sender);
-	} finally {
-		IDLE = true;
-	}
-	holdTick();
+	inStep(IDLE && (this._flag & (FLAG_RUNNING | FLAG_LOADING)) !== 0, clockTouch, sender, void 0);
 };
 
 /**
@@ -4491,10 +4472,22 @@ PostProto.version = function () {
 
 PostProto.peek = peek;
 
+/**
+ * c.batch(fn) in a post: fn(c) runs, and its writes land together, as
+ * the step's do. Outside the post's run, it is a transaction of its own.
+ * @template R
+ * @this {Post}
+ * @param {function(Post): R} fn
+ * @returns {R}
+ */
+PostProto.batch = function (fn) {
+	return inStep(IDLE && (this._flag & (FLAG_RUNNING | FLAG_LOADING)) !== 0, transact, fn, this);
+};
+
 /** A post is no node: it owns nothing, and posts for its owner. */
 PostProto._type = 0;
 
-ClockProto.post = EffectProto.post = PostProto.post = post;
+ClockProto.post = EffectProto.post = PostProto.post = SpawnContextProto.post = post;
 
 /**
  * Lands what a post wrote to tasks in one tick: each write enters its
@@ -4927,30 +4920,32 @@ function suspend(promiseOrTask, onResolve, onReject) {
 	/** A disposed node never resumes, whatever it waits on: a
 	 *  continuation still running after its disposal stops at its
 	 *  next suspend. A locked one runs to its end. */
-	if ((this._flag & (FLAG_DISPOSED | FLAG_SHIELD)) === FLAG_DISPOSED) {
+	let node = liveOf(this);
+	/** An ended run never resumes, as a stale await does not. */
+	if (node === null || (node._flag & (FLAG_DISPOSED | FLAG_SHIELD)) === FLAG_DISPOSED) {
 		return REGRET;
 	}
 	/** The step after an await ends here: what it queued lands first. A
 	 *  run that re-ran or was disposed in that tick takes no further step. */
 	if (TICKING && IDLE) {
-		let time = this._time;
+		let time = node._time;
 		endTick();
-		if (this._time !== time || (this._flag & (FLAG_DISPOSED | FLAG_SHIELD)) === FLAG_DISPOSED) {
+		if (node._time !== time || (node._flag & (FLAG_DISPOSED | FLAG_SHIELD)) === FLAG_DISPOSED) {
 			return REGRET;
 		}
 	}
 	/** The step a guarded await let through ends here. If a re-run or
 	 *  a disposal waited for it, the stale run takes no further step. */
-	if (this._flag & FLAG_HOLD && endStep(this)) {
+	if (node._flag & FLAG_HOLD && endStep(node)) {
 		return REGRET;
 	}
-	if (!isActive(this)) {
+	if (!isActive(node)) {
 		throw new Error(INACTIVE);
 	}
-	let flag = this._flag;
+	let flag = node._flag;
 	let callbacks = onResolve !== void 0;
 	if (callbacks) {
-		/** Throws after another suspend in this run or step, of any form,
+		/** Throws after another suspend in node run or step, of any form,
 		 *  or after an await: only the fn and a step's callback may
 		 *  suspend with callbacks, once. */
 		if (flag & FLAG_SUSPEND) {
@@ -4968,7 +4963,7 @@ function suspend(promiseOrTask, onResolve, onReject) {
 			if ((flag & (FLAG_LOADING | FLAG_CALLBACK)) === FLAG_LOADING) {
 				throw new Error(SUSPEND_ASYNC);
 			}
-			suspendWith(this, promiseOrTask);
+			suspendWith(node, promiseOrTask);
 			return;
 		}
 		/** A node waits on one thing at a time: a suspend made before the
@@ -4980,7 +4975,7 @@ function suspend(promiseOrTask, onResolve, onReject) {
 			if (flag & FLAG_SUSPEND) {
 				throw new Error(SUSPEND_TWICE);
 			}
-			this._flag |= FLAG_SUSPEND;
+			node._flag |= FLAG_SUSPEND;
 		}
 	}
 	let array = Array.isArray(promiseOrTask);
@@ -4988,21 +4983,21 @@ function suspend(promiseOrTask, onResolve, onReject) {
 	/** After a callback suspend in a step's callback, a task or array
 	 *  await is a second suspend. A promise await is let through: the
 	 *  run fails once the callback returns its promise (SUSPEND_ASYNC). */
-	if (tasks && isHolding(this)) {
+	if (tasks && isHolding(node)) {
 		throw new Error(SUSPEND_TWICE);
 	}
 	let value = promiseOrTask;
 	let failed = false;
 	try {
 		if (array) {
-			value = suspendArray(this, /** @type {Array} */(promiseOrTask), onResolve, onReject);
+			value = suspendArray(node, /** @type {Array} */(promiseOrTask), onResolve, onReject);
 		} else if (tasks) {
-			value = suspendTask(this, /** @type {Compute<T>} */(promiseOrTask), onResolve, onReject);
+			value = suspendTask(node, /** @type {Compute<T>} */(promiseOrTask), onResolve, onReject);
 		} else if (callbacks && isThenable(promiseOrTask)) {
 			/** A promise with callbacks is waited on through a reaction.
 			 *  Any other value is its own result, as `await value` is: a
 			 *  promise without them is adopted (settled). */
-			waitPromise(this, /** @type {!IThenable<*>} */(promiseOrTask), stepOf(this, onResolve, onReject));
+			waitPromise(node, /** @type {!IThenable<*>} */(promiseOrTask), stepOf(node, onResolve, onReject));
 			value = REGRET;
 		}
 	} catch (err) {
@@ -5022,13 +5017,13 @@ function suspend(promiseOrTask, onResolve, onReject) {
 		return callbacks ? void 0 : value;
 	}
 	if (!callbacks) {
-		return settled(this, value, failed);
+		return settled(node, value, failed);
 	}
 	/** Settled: the callback still waits for the fn or the step's
 	 *  callback to return, as it would for a loading task, so the code
 	 *  after c.suspend() runs first either way. */
-	this._flag |= FLAG_SUSPEND | FLAG_CALLBACK;
-	hold(this, failed ? onReject : onResolve, value);
+	node._flag |= FLAG_SUSPEND | FLAG_CALLBACK;
+	hold(node, failed ? onReject : onResolve, value);
 }
 
 /**
@@ -5108,19 +5103,9 @@ function waiter(node, onResolve, onReject) {
  * @returns {Promise}
  */
 function settled(node, value, failed) {
-	/** A thenable is adopted, and guarded once it settles. */
-	if (!failed) {
-		return guardAwait(node, Promise.resolve(value));
-	}
-	/** A Defect is thrown as it is, one microtask from now, as a
-	 *  reaction to RESOLVED. */
-	let time = node._time;
-	return RESOLVED.then(function () {
-		if (!holdStep(node, time)) {
-			return REGRET;
-		}
-		throw value;
-	});
+	/** A thenable is adopted, and guarded once it settles. A Defect is
+	 *  thrown as it is. */
+	return guardAwait(node, failed ? Promise.reject(value) : Promise.resolve(value));
 }
 
 /**
@@ -5139,20 +5124,30 @@ function settled(node, value, failed) {
  */
 function guardAwait(node, promise) {
 	let time = node._time;
+	return onSettle(promise, function (value, isError) {
+		if (!holdStep(node, time)) {
+			return REGRET;
+		}
+		if (isError) {
+			throw defect(value);
+		}
+		return value;
+	});
+}
+
+/**
+ * Reacts to a promise with one fn(value, isError), for both its ends.
+ * @param {?} promise - a thenable
+ * @param {function(*, boolean): *} fn
+ * @returns {?}
+ */
+function onSettle(promise, fn) {
 	return promise.then(
-		/** @param {T} val */
-		function (val) {
-			if (holdStep(node, time)) {
-				return val;
-			}
-			return REGRET;
+		function (value) {
+			return fn(value, false);
 		},
-		/** @param {*} error */
-		function (error) {
-			if (holdStep(node, time)) {
-				throw defect(error);
-			}
-			return REGRET;
+		function (err) {
+			return fn(err, true);
 		}
 	);
 }
@@ -5181,15 +5176,7 @@ function guardAwait(node, promise) {
  */
 function suspendArray(node, input, onResolve, onReject) {
 	let count = input.length;
-	/** Without a node in it, it is Promise.all's: nothing in it reloads,
-	 *  and there is nothing to subscribe to. */
-	let i = 0;
-	while (i < count && !isNode(input[i])) {
-		i++;
-	}
-	if (i === count) {
-		return awaitAll(node, input, onResolve, onReject);
-	}
+	let i;
 	/** @type {Array<Compute | null>} */
 	let tasks = new Array(count);
 	let results = new Array(count);
@@ -5236,35 +5223,6 @@ function suspendArray(node, input, onResolve, onReject) {
 	}
 	node._flag |= FLAG_BLOCKED;
 	waitArray(node, tasks, results, blocked, all, slots, waiter(node, onResolve, onReject));
-	return REGRET;
-}
-
-/**
- * An array await of promises and plain values only. With no promise in
- * it, it is settled already. Otherwise it waits on Promise.all, and a
- * rejection reaches the await as a Defect, as it does from an array
- * with a node in it.
- * @param {AsyncReceiver} node
- * @param {Array<*>} values
- * @param {Function | undefined} onResolve
- * @param {Function | null | undefined} onReject
- * @returns {Array} the values, or REGRET while it waits
- */
-function awaitAll(node, values, onResolve, onReject) {
-	let count = values.length;
-	let i = 0;
-	while (i < count && !isThenable(values[i])) {
-		i++;
-	}
-	if (i === count) {
-		return values.slice();
-	}
-	let all = Promise.all(values);
-	if (onResolve === void 0) {
-		PROMISE = guardAwait(node, all);
-	} else {
-		waitPromise(node, all, stepOf(node, onResolve, onReject));
-	}
 	return REGRET;
 }
 
@@ -5431,18 +5389,15 @@ function waitArray(node, tasks, results, blocked, all, slots, fn) {
 		scan();
 	};
 	if (all !== null) {
-		all.then(
-			function (values) {
-				if (!done && isLive(node, time) && node._flag & FLAG_BLOCKED) {
-					transact(onValues, values);
-				}
-			},
-			function (error) {
-				if (!done && isLive(node, time) && node._flag & FLAG_BLOCKED) {
-					transact(end, defect(error), true, false);
+		onSettle(all, function (value, isError) {
+			if (!done && isLive(node, time) && node._flag & FLAG_BLOCKED) {
+				if (isError) {
+					transact(end, defect(value), true, false);
+				} else {
+					transact(onValues, value);
 				}
 			}
-		);
+		});
 	}
 	if (blocked !== -1) {
 		bind();
@@ -5504,21 +5459,14 @@ function subscribeArray(node, tasks, sync, failed) {
  * @returns {void}
  */
 function waitPromise(node, promise, step) {
-	promise.then(
-		function (val) {
-			if (node._flag & FLAG_SUSPEND) {
-				transact(step, val, false);
-			}
-		},
-		function (err) {
-			if (node._flag & FLAG_SUSPEND) {
-				transact(step, err, true);
-			}
+	onSettle(promise, function (value, isError) {
+		if (node._flag & FLAG_SUSPEND) {
+			transact(step, value, isError);
 		}
-	);
+	});
 }
 
-ComputeProto.suspend = EffectProto.suspend = suspend;
+ComputeProto.suspend = EffectProto.suspend = TaskContextProto.suspend = SpawnContextProto.suspend = suspend;
 
 /**
  * c.suspend(setup): the callback form, setup(resolve, reject). Sets
@@ -5848,40 +5796,36 @@ function resolvePromise(node, source, time) {
 	 *  that threw after it no longer does (dropStep). */
 	let done = false;
 	let setup = typeof source === "function";
-	/** @param {T} val */
-	let resolve = function (val) {
+	/** Settles with what an adopted promise gave, if the node still waits
+	 *  on the callback form then. */
+	let adopted = function (val, failed) {
+		if (node._flag & FLAG_SUSPEND) {
+			settleOrQueue(node, val, time, failed);
+		}
+	};
+	let settle = function (val, failed) {
 		if (!done && (!setup || node._flag & FLAG_SUSPEND)) {
 			done = true;
 			/** The callback form's resolve adopts a promise, as a promise's
 			 *  does: the node settles with what it gives. */
-			if (setup && isThenable(val)) {
-				val.then(adopted(false), adopted(true));
+			if (setup && !failed && isThenable(val)) {
+				onSettle(val, adopted);
 			} else {
-				settleOrQueue(node, val, time, false);
-			}
-		}
-	};
-	/** Settles with what an adopted promise gave, if the node still waits
-	 *  on the callback form then.
-	 *  @param {boolean} failed */
-	let adopted = function (failed) {
-		return function (val) {
-			if (node._flag & FLAG_SUSPEND) {
 				settleOrQueue(node, val, time, failed);
 			}
-		};
-	};
-	/** @param {*} err */
-	let reject = function (err) {
-		if (!done && (!setup || node._flag & FLAG_SUSPEND)) {
-			done = true;
-			settleOrQueue(node, err, time, true);
 		}
 	};
 	if (setup) {
-		/** @type {Function} */(source)(resolve, reject);
+		/** @type {Function} */(source)(
+			function (val) {
+				settle(val, false);
+			},
+			function (err) {
+				settle(err, true);
+			}
+		);
 	} else {
-		source.then(resolve, reject);
+		onSettle(source, settle);
 	}
 }
 
@@ -6565,20 +6509,7 @@ function send(awaiter, task, fn) {
 		responderCh._waiters.push(awaiter, fn);
 	}
 	task._flag |= FLAG_WAITER;
-	respond(awaiterCh, task);
-}
-
-/**
- * Records on an awaiter's channel what it waits on, for clearChannel
- * to drop the wait.
- * @param {IChannel} awaiterCh
- * @param {Compute} task
- * @returns {void}
- */
-function respond(awaiterCh, task) {
-	if (awaiterCh._res1 === null) {
-		awaiterCh._res1 = task;
-	} else if (awaiterCh._responds === null) {
+	if (awaiterCh._responds === null) {
 		awaiterCh._responds = [task];
 	} else {
 		awaiterCh._responds.push(task);
@@ -6602,7 +6533,7 @@ function awaits(task, node) {
 	if (
 		!(node._flag & FLAG_WAITER) ||
 		chan === null ||
-		(chan._res1 === null && chan._responds === null)
+		chan._responds === null
 	) {
 		return false;
 	}
@@ -6619,10 +6550,6 @@ function awaits(task, node) {
 			continue;
 		}
 		next._flag |= FLAG_VISIT;
-		let res = next._chan._res1;
-		if (res !== null) {
-			list.push(/** @type {Compute} */(res));
-		}
 		let responds = next._chan._responds;
 		if (responds !== null) {
 			for (let j = 0; j < responds.length; j++) {
@@ -6674,11 +6601,6 @@ function removeWaiter(responder, awaiter, fn) {
  * @returns {void}
  */
 function clearChannel(channel, awaiter) {
-	let res = channel._res1;
-	if (res !== null) {
-		channel._res1 = null;
-		removeWaiter(res, awaiter);
-	}
 	let responds = channel._responds;
 	if (responds !== null) {
 		channel._responds = null;
@@ -6689,8 +6611,8 @@ function clearChannel(channel, awaiter) {
 }
 
 /**
- * Clears an awaiter's back-reference to a responder: _res1, or its
- * entry in _responds, which the last entry takes the place of. Nothing
+ * Clears an awaiter's back-reference to a responder: its entry in
+ * _responds, which the last entry takes the place of. Nothing
  * depends on their order, and a run that awaits again and again in one
  * activation leaves no holes behind.
  * @param {AsyncReceiver} awaiter
@@ -6698,9 +6620,7 @@ function clearChannel(channel, awaiter) {
  */
 function clearRespond(awaiter, responder) {
 	let awaiterCh = awaiter._chan;
-	if (awaiterCh._res1 === responder) {
-		awaiterCh._res1 = null;
-	} else if (awaiterCh._responds !== null) {
+	if (awaiterCh._responds !== null) {
 		unlist(awaiterCh._responds, responder);
 	}
 }
@@ -7712,19 +7632,6 @@ function joinTwo(error, thrown) {
 }
 
 /**
- * Throws what the flush collected, as one Defect, and starts over.
- * @returns {void}
- */
-function throwCollected() {
-	if (ERRORS.length !== 0) {
-		let list = ERRORS;
-		ERRORS = [];
-		TAIL = 0;
-		throw joinAll(list);
-	}
-}
-
-/**
  * Asks one owner's recover handlers, in registration order. A handler
  * that returns has handled the error, whatever it returns. One that
  * throws passes its own error on, to the next handler and then up the
@@ -8052,17 +7959,6 @@ function startRoot(root, fn) {
 }
 
 /**
- * Brings a compute up to date: a new one's first run, or the dep of a
- * deferred effect (deferEffect). When idle, it also flushes what the
- * run queued.
- * @param {ICompute} node
- * @returns {void}
- */
-function startCompute(node) {
-	transact(refreshSender, node);
-}
-
-/**
  * Runs a new effect's first activation. When idle, it also flushes
  * what the run queued, writes it made before it failed included, and
  * the flush throws the run's error first. The flush sits outside the
@@ -8130,7 +8026,7 @@ function deferEffect(node) {
 	}
 	node._time = TIME;
 	if (dep._flag & (FLAG_STALE | FLAG_PENDING)) {
-		startCompute(/** @type {Compute} */(dep));
+		pull(/** @type {Compute} */(dep));
 	}
 }
 
@@ -8229,8 +8125,7 @@ function flushActions(count) {
 				node._flag &= ~(FLAG_STALE | FLAG_PENDING);
 			}
 		} catch (error) {
-			node._flag &= ~(FLAG_STALE | FLAG_PENDING);
-			let err = endRun(node, failure(error));
+			let err = abortRun(node, error, FLAG_STALE | FLAG_PENDING);
 			if (err !== null) {
 				collect(err);
 			}
@@ -8376,7 +8271,18 @@ function flush() {
 			}
 			if (cycle++ >= 1e5) {
 				collect(new Error(CYCLE));
-				dropQueues();
+				for (let i = 0; i < SENDER_COUNT; i++) {
+					SENDERS[i]._flag &= ~FLAG_SCHEDULED;
+				}
+				/** The slots let go of what they held: a dispose loop the guard
+				 *  stopped leaves nodes past its count. */
+				SENDERS.length = PAYLOADS.length = UPDATES.length = DISPOSES.length =
+					COMPUTES.length = RECEIVERS.length = ACTIONS.length = 0;
+				for (let i = 0; i < LEVELS.length; i++) {
+					LEVELS[i] = 0;
+					SCOPES[i].length = 0;
+				}
+				DISPOSER_COUNT = SENDER_COUNT = COMPUTE_COUNT = SCOPE_COUNT = RECEIVER_COUNT = ACTION_COUNT = 0;
 				break;
 			}
 		} while (
@@ -8394,33 +8300,13 @@ function flush() {
 		if (KILLED.length !== 0) {
 			KILLED = [];
 		}
-		throwCollected();
+		if (ERRORS.length !== 0) {
+			let list = ERRORS;
+			ERRORS = [];
+			TAIL = 0;
+			throw joinAll(list);
+		}
 	}
-}
-
-/**
- * Drops what a drain stopped by the runaway guard leaves behind, every
- * queue of it, the writes with their marker. The guard trips once a
- * pass has run its effects, so what is left is mostly what they
- * queued: writes, disposals and rejections. The compute and effect
- * queues fill from a write's notify, in the next pass; only a settle
- * made inside a run of the last pass can leave a node on them, and it
- * keeps its stale bit.
- * @returns {void}
- */
-function dropQueues() {
-	for (let i = 0; i < SENDER_COUNT; i++) {
-		SENDERS[i]._flag &= ~FLAG_SCHEDULED;
-	}
-	/** The slots let go of what they held: a dispose loop the guard
-	 *  stopped leaves nodes past its count. */
-	SENDERS.length = PAYLOADS.length = UPDATES.length = DISPOSES.length =
-		COMPUTES.length = RECEIVERS.length = ACTIONS.length = 0;
-	for (let i = 0; i < LEVELS.length; i++) {
-		LEVELS[i] = 0;
-		SCOPES[i].length = 0;
-	}
-	DISPOSER_COUNT = SENDER_COUNT = COMPUTE_COUNT = SCOPE_COUNT = RECEIVER_COUNT = ACTION_COUNT = 0;
 }
 
 /**
@@ -8542,11 +8428,10 @@ export {
 	connect,
 	addOwned,
 	startRoot,
-	startCompute,
+	pull as startCompute,
 	startEffect,
 
 	signal,
 	root,
-	transact as batch,
 	flush
 };

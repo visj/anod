@@ -97,7 +97,7 @@ export declare const FATAL: DefectType;
  * `c.refuse()` and `c.fatal()`.
  *
  * A node's Defect is single: `inner` is null. Where errors leave anod,
- * from a write, `dispose()`, `root()`, `batch()` or a flush, several are
+ * from a write, `dispose()`, `root()`, `c.batch()` or a flush, several are
  * joined into one Defect for the main error, the first of the highest
  * type, and `inner` holds the others, in order.
  */
@@ -146,7 +146,6 @@ export interface ReadonlySignal<T = any> {
 }
 
 declare const WRITABLE: unique symbol;
-declare const MUTABLE: unique symbol;
 
 /** A signal: c.set() writes it. */
 export interface Signal<T = any> extends ReadonlySignal<T> {
@@ -161,16 +160,6 @@ export interface SignalConstructor {
 }
 
 export declare var Signal: SignalConstructor;
-
-/**
- * The signal from signal(value, false): every write notifies, and an
- * updater may return void to keep the current value.
- */
-export interface MutableSignal<T = any> extends ReadonlySignal<T> {
-	/** For the type checker only: what c.set() takes. */
-	readonly [WRITABLE]: T;
-	readonly [MUTABLE]: true;
-}
 
 /**
  * A derived value. c.set() writes it too: the write overrides what the
@@ -344,9 +333,9 @@ export interface ChannelConstructor {
 
 export declare var Channel: ChannelConstructor;
 
-export type Sender<T = any> = Signal<T> | MutableSignal<T> | Compute<T> | Task<T>;
+export type Sender<T = any> = Signal<T> | Compute<T> | Task<T>;
 /** What a contextual set() writes to: a signal, a compute or a task. */
-export type Writable<T = any> = Signal<T> | MutableSignal<T> | Compute<T>;
+export type Writable<T = any> = Signal<T> | Compute<T>;
 export type AsyncSender<T = any> = Task<T>;
 /**
  * What suspend() gives for one of its inputs: a sender's or a promise's
@@ -394,13 +383,30 @@ export interface Writer {
 	 * has it, an ended one too.
 	 */
 	peek<T>(sender: ReadonlySignal<T>): T;
-	set<T>(sender: MutableSignal<T>, value: T | ((prev: T) => T | void)): void;
 	set<T>(sender: Writable<T>, value: T | ((prev: T) => T)): void;
 	/**
 	 * A write without a new value, for a value changed in place: every
 	 * subscriber runs again. It lands as c.set() does.
 	 */
 	touch(sender: ReadonlySignal): void;
+	/**
+	 * Runs fn, and its writes land together when it returns. In a run, or
+	 * in a step after an await, they do already; from outside one, as in
+	 * a listener, it is a transaction of its own. Returns what fn returns.
+	 * On an ended context it throws, and fn never runs.
+	 */
+	batch<R>(fn: (c: this) => R): R;
+}
+
+/**
+ * c.touch(sender, fn): changes the value in place, and notifies. fn
+ * gets what a read would now, the writes queued for it included, and
+ * runs at once. A post has none: a failed post can't take a change made
+ * in place back.
+ */
+export interface Toucher extends Writer {
+	touch(sender: ReadonlySignal): void;
+	touch<T>(sender: ReadonlySignal<T>, fn: (value: T) => void): void;
 }
 
 /**
@@ -440,7 +446,7 @@ export interface Post extends Writer, Poster {
 	version(): number;
 }
 
-export interface Context extends Writer {
+export interface Context extends Toucher {
 	/** Whether anything this node has read in its current run is loading. */
 	loading(): boolean;
 	/** Whether a sender, or any of several, is loading. Subscribes to them. */
@@ -629,7 +635,7 @@ export interface SpawnContext extends EffectContext, Waiter {
 export interface SpawnReader extends SpawnContext, Reader {}
 
 /** Base factory — unowned node creation. Root and Effect extend this. */
-export interface Factory extends Writer, Poster {
+export interface Factory extends Toucher, Poster {
 	// Unbound compute
 	compute<U>(fn: (c: ComputeReader) => U): Compute<U>;
 	compute<U>(fn: (c: ComputeReader, prev: U) => U, seed: U, opts?: Option): Compute<U>;
@@ -789,8 +795,5 @@ export declare function startCompute(node: Compute): void;
 export declare function startEffect(node: Effect | Action): void;
 
 export declare function signal<T>(value: T): Signal<T>;
-export declare function signal<T>(value: T, mutable: false): MutableSignal<T>;
 export declare function root(fn: (c: RootContext) => void): Root;
-/** Runs fn as one transaction: its writes land together when it returns. Returns what fn returns. */
-export declare function batch<T>(fn: () => T): T;
 export declare function flush(): void;

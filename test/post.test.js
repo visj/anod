@@ -1,5 +1,6 @@
 import { describe, test, expect, describeSrc } from "#test-runner";
-import { signal, root, batch, c, LAZY, EAGER, LOADING, ERROR, PANIC } from "#anod";
+import { signal, root, c, LAZY, EAGER, LOADING, ERROR } from "#anod";
+import { PANIC } from "#anod-internal";
 import { spawnSync } from "node:child_process";
 
 /* c.post(fn, arg): a write that takes time. What it writes to a task  */
@@ -518,7 +519,7 @@ describe("c.post()", () => {
         test("an updater runs when its write lands, on the value the task holds then", () => {
             const t = c.task(() => 1);
             const log = [];
-            batch(() => {
+            c.batch(() => {
                 c.set(t, (v) => { log.push("updater " + v); return v + 1; });
                 c.set(t, (v) => { log.push("updater " + v); return v * 10; });
                 log.push("after");
@@ -531,7 +532,7 @@ describe("c.post()", () => {
             const t = c.task(() => 1);
             const seen = [];
             c.effect((c) => { seen.push(c.get(t)); });
-            batch(() => {
+            c.batch(() => {
                 c.set(t, 5);
                 c.set(t, (v) => v + 1);
                 c.set(t, (v) => v * 2);
@@ -544,7 +545,7 @@ describe("c.post()", () => {
             const t = c.task(() => "base");
             let caught;
             try {
-                batch(() => {
+                c.batch(() => {
                     c.set(t, (v) => v + "+a");
                     c.set(t, () => { throw new Error("upd"); });
                     c.set(t, (v) => v + "+b");
@@ -592,7 +593,7 @@ describe("c.post()", () => {
         test("in one tick with a post: the post's write, its answer and a plain updater all count", () => {
             const t = c.task(() => "base");
             let ok;
-            batch(() => {
+            c.batch(() => {
                 c.post((pc) => {
                     pc.set(t, (v) => v + "+post");
                     pc.suspend((resolve) => { ok = resolve; });
@@ -613,7 +614,7 @@ describe("c.post()", () => {
                     };
                 });
             });
-            batch(() => {
+            c.batch(() => {
                 answer(100);
                 c.set(n, (v) => v + 1);
             });
@@ -1114,7 +1115,7 @@ describe("c.post()", () => {
                     };
                 });
             });
-            batch(() => { finish(); });
+            c.batch(() => { finish(); });
             expect([c.peek(t), t.is(LOADING)]).toEqual([3, false]);
         });
 
@@ -1130,7 +1131,7 @@ describe("c.post()", () => {
             const s = signal(1);
             const seen = [];
             c.effect((c) => { seen.push([c.get(t), c.get(s)]); });
-            batch(() => {
+            c.batch(() => {
                 c.set(s, 2);
                 c.post((c) => { c.set(t, 2); });
             });
@@ -1459,7 +1460,7 @@ describe("c.post()", () => {
             const { s, s2, saw, rr } = graph();
             const t = c.task(() => "base");
             let payload;
-            batch(() => {
+            c.batch(() => {
                 c.set(s, 2);
                 c.post((pc) => {
                     pc.set(t, "guess");
@@ -1480,7 +1481,7 @@ describe("c.post()", () => {
                 c.suspend(t, (v) => v + "/" + r);
             }, void 0, EAGER);
             saw.length = 0;
-            batch(() => {
+            c.batch(() => {
                 c.set(s, 2);
                 c.set(t, "written");
                 c.set(s2, 20);
@@ -1500,7 +1501,7 @@ describe("c.post()", () => {
                     pc.suspend((_, reject) => { fail = reject; });
                 });
             });
-            batch(() => {
+            c.batch(() => {
                 c.set(s, 2);
                 fail(new Error("no"));
                 c.set(s2, 20);
@@ -1518,7 +1519,7 @@ describe("c.post()", () => {
                 c.cleanup(() => { seen.push(c.peek(s) + "/" + c.peek(s2)); });
                 return new Promise(() => {});
             }, "seed");
-            batch(() => {
+            c.batch(() => {
                 c.set(s, 2);
                 c.set(t, "written");
                 c.set(s2, 20);
@@ -1554,7 +1555,7 @@ describe("c.post()", () => {
             const rr = c.compute((c) => "rr(" + c.get(x) + ")");
             const seen = [];
             const r = root((c) => { c.effect((c) => { seen.push(c.get(rr)); }); });
-            batch(() => {
+            c.batch(() => {
                 c.set(s, 2);
                 c.post((pc) => { pc.suspend((resolve) => { c.peek(rr); resolve(); }); });
                 c.set(b, "b1");
@@ -1583,7 +1584,7 @@ describe("c.post()", () => {
             const t = c.task((c) => { c.suspend((resolve) => { done = resolve; }); }, "seed");
             let got;
             const w = c.task((c) => { c.suspend(t, (v) => { got = v; return v; }); });
-            batch(() => {
+            c.batch(() => {
                 c.set(t, "written");
                 done("answer");
             });
@@ -1593,7 +1594,7 @@ describe("c.post()", () => {
         test("an answer made before a write, in one batch: the write's updater gets the answer", () => {
             let done;
             const t = c.task((c) => { c.suspend((resolve) => { done = resolve; }); }, "seed");
-            batch(() => {
+            c.batch(() => {
                 done("answer");
                 c.set(t, (v) => v + "+u");
             });
@@ -1653,7 +1654,7 @@ describe("c.post()", () => {
                 pc.set(u, "guess");
                 pc.suspend((resolve) => { ok = resolve; });
             });
-            batch(() => {
+            c.batch(() => {
                 for (let i = 0; i < 100001; i++) {
                     c.set(rows, (n) => n + 1);
                 }
@@ -1706,7 +1707,7 @@ describe("c.post()", () => {
             const w = c.task((c) => { c.suspend(t2, (v) => { c.peek(rr); return v; }); });
             c.peek(rr);
             armed = true;
-            batch(() => {
+            c.batch(() => {
                 c.set(s, 2);
                 ok();
             });
