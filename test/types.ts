@@ -340,3 +340,43 @@ c.spawn(async (c) => {
 c.compute((c) => c.alive());
 // @ts-expect-error
 c.effect((c) => { c.alive(); });
+
+// Generator runs: yield* c.wait(x) is typed by x, and the return value types the task
+root((r) => {
+	expectType<Task<User>>()(
+		r.task(function* (c) {
+			const id = yield* c.wait(userId);
+			expectType<number>()(id);
+			const [user, on] = yield* c.wait([fetchUser(id), flag]);
+			expectType<User>()(user);
+			expectType<boolean>()(on);
+			const n = yield* c.wait(5);
+			expectType<number>()(n);
+			return user;
+		})
+	);
+	// A returned promise is adopted
+	expectType<Task<User>>()(
+		r.task(function* (c) {
+			return fetchUser(yield* c.wait(userId));
+		})
+	);
+	// Bound
+	expectType<Task<string>>()(
+		r.task(plain, function* (val, c) {
+			const user = yield* c.wait(fetchUser(val));
+			return user.name;
+		})
+	);
+	r.spawn(function* (c) {
+		const user = yield* c.wait(fetchUser(c.val(userId)));
+		c.set(plain, user.orgId);
+	});
+	r.spawn(plain, function* (val, c) {
+		yield* c.wait(org(val));
+	});
+});
+
+// batch returns what its fn returns
+import { batch } from "../types/index.js";
+expectType<number>()(batch(() => 1));

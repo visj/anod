@@ -2786,6 +2786,10 @@ ComputeProto._update = function () {
 		if ((flag & (FLAG_TRACKING | FLAG_SETUP)) === FLAG_SETUP && !(state & FLAG_DISPOSING)) {
 			state = this._flag |= FLAG_SETUP;
 		}
+		/** A generator: its steps run as callback steps. */
+		if ((state & (FLAG_ASYNC | FLAG_CALLBACK)) === FLAG_ASYNC && startGen(this, value)) {
+			state = this._flag;
+		}
 		/** Callbacks and a promise give the run two ends: it fails, as a
 		 *  throw in the fn does. The promise is let go, settled or not. */
 		if (state & FLAG_CALLBACK && isThenable(value)) {
@@ -3217,6 +3221,10 @@ EffectProto._update = function () {
 		 *  unlinked again. A bound run links nothing. */
 		if ((flag & (FLAG_DISPOSING | FLAG_BOUND)) === FLAG_DISPOSING) {
 			clearDeps(this);
+		}
+		/** A generator: its steps run as callback steps. */
+		if ((flag & (FLAG_ASYNC | FLAG_CALLBACK)) === FLAG_ASYNC && startGen(this, value)) {
+			flag = this._flag;
 		}
 		if (flag & FLAG_CALLBACK) {
 			/** Callbacks and a promise give the run two ends: it fails, as
@@ -3897,6 +3905,50 @@ TaskContextProto.controller = SpawnContextProto.controller = function () {
 TaskContextProto.version = SpawnContextProto.version = function () {
 	let node = this._node;
 	return node === null ? -1 : node.version();
+};
+
+/**
+ * One iterable for every c.wait(): generators never interleave, and
+ * yield* asks it for its iterator and takes the first result in one go,
+ * so a wait allocates nothing. The first next() after [Symbol.iterator]
+ * yields the input; the next one gives back what was sent in, done. A
+ * throw() rethrows into the generator, at the yield*.
+ */
+var WAIT = {
+	_input: null,
+	_fresh: false,
+	/** @type {{ done: boolean, value: * }} */
+	_result: { done: false, value: void 0 },
+	/** @param {*} value */
+	next: function (value) {
+		let result = WAIT._result;
+		result.done = !WAIT._fresh;
+		result.value = WAIT._fresh ? WAIT._input : value;
+		WAIT._fresh = false;
+		WAIT._input = null;
+		return result;
+	},
+	/** @param {*} err */
+	throw: function (err) {
+		throw err;
+	}
+};
+WAIT[Symbol.iterator] = function () {
+	WAIT._fresh = true;
+	return WAIT;
+};
+
+/**
+ * For a generator run in TypeScript, which gives every bare yield one
+ * type: `yield* c.wait(x)` yields x, and evaluates to what it gives, as
+ * `yield x` does, typed by x.
+ * @this {TaskContext | SpawnContext}
+ * @param {*} input
+ * @returns {!Object}
+ */
+TaskContextProto.wait = SpawnContextProto.wait = function (input) {
+	WAIT._input = input;
+	return WAIT;
 };
 
 /**
@@ -5323,6 +5375,90 @@ function startAsync(node, value, time) {
 		}
 	}
 	return false;
+}
+
+/**
+ * Whether what a fn returned is a generator: it has next() and throw(),
+ * and is a sync iterable. An async generator is not, and keeps the
+ * stream path (startAsync).
+ * @param {*} value
+ * @returns {boolean}
+ */
+function isGenerator(value) {
+	return (
+		value !== null &&
+		typeof value === "object" &&
+		typeof value.next === "function" &&
+		typeof value.throw === "function" &&
+		typeof value[Symbol.iterator] === "function"
+	);
+}
+
+/**
+ * Drives the generator a task's or a spawn's fn returned: each value it
+ * yields is suspended on with callbacks, as c.suspend(x, onResolve,
+ * onReject) would be, and the callbacks send the result back in, with
+ * next(), or throw it in, with throw(), so a try/catch around a yield
+ * takes it. Each step is a callback step (runStep): it runs only while
+ * the run is current, a settled value continues in runStep's loop, and
+ * what the generator returns settles the run. The first step is held
+ * for the run's tail to take, as a callback suspend made in the fn is,
+ * so the body reads as after an await. A re-run or a disposal returns
+ * the generator, as a cleanup: its finally blocks run. Registered before
+ * the body starts, it runs after the cleanups the body adds.
+ * @param {AsyncReceiver} node
+ * @param {*} gen
+ * @returns {boolean} whether it was a generator
+ */
+function startGen(node, gen) {
+	if (!isGenerator(gen)) {
+		return false;
+	}
+	let it = /** @type {!Generator} */(gen);
+	/** 0 waits, 1 runs a step, 2 closed while it ran, 3 done. */
+	let state = 0;
+	/** @param {*} value @param {boolean} isError */
+	let step = function (value, isError) {
+		state = 1;
+		let result;
+		try {
+			result = isError ? it.throw(value) : it.next(value);
+		} catch (err) {
+			state = 3;
+			throw err;
+		}
+		/** Torn down while the step ran: it closes once it has yielded. */
+		if (state === 2) {
+			state = 3;
+			it.return(void 0);
+			return;
+		}
+		if (result.done) {
+			state = 3;
+			return result.value;
+		}
+		state = 0;
+		/** @type {Compute} */(node).suspend(result.value, resume, fail);
+	};
+	/** @param {*} value */
+	let resume = function (value) {
+		return step(value, false);
+	};
+	/** @param {*} err */
+	let fail = function (err) {
+		return step(err, true);
+	};
+	hook(node, function () {
+		if (state === 0) {
+			state = 3;
+			it.return(void 0);
+		} else if (state === 1) {
+			state = 2;
+		}
+	}, 0);
+	node._flag |= FLAG_SUSPEND | FLAG_CALLBACK;
+	hold(node, resume, void 0);
+	return true;
 }
 
 /**

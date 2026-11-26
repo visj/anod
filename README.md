@@ -280,11 +280,12 @@ The short version: the others are strongest where async produces a value to disp
 		- [What the caller gets](#what-the-caller-gets)
 		- [Fatal errors](#fatal-errors)
 - [Async reactivity in depth](#async-reactivity-in-depth)
-	- [The four delivery paths](#the-four-delivery-paths)
+	- [The five delivery paths](#the-five-delivery-paths)
 		- [1. Sync check with `c.pending()`](#1-sync-check-with-cpending)
 		- [2. Await with `c.suspend()`](#2-await-with-csuspend)
 		- [3. Callback (resolve, reject)](#3-callback-resolve-reject)
 		- [4. Task callbacks with `c.suspend(task, onResolve, onReject)`](#4-task-callbacks-with-csuspendtask-onresolve-onreject)
+		- [5. Generators: `yield`](#5-generators-yield)
 	- [Deferred dependencies with `c.defer()`](#deferred-dependencies-with-cdefer)
 	- [Abort controller with `c.controller()`](#abort-controller-with-ccontroller)
 	- [Running to completion with `c.shield()`](#running-to-completion-with-cshield)
@@ -1258,9 +1259,9 @@ try {
 
 ## Async reactivity in depth
 
-anod provides four ways to consume async values, each suited to a different use case.
+anod provides five ways to consume async values, each suited to a different use case.
 
-### The four delivery paths
+### The five delivery paths
 
 #### 1. Sync check with `c.pending()`
 
@@ -1467,6 +1468,52 @@ The node subscribes to the task, the same as with `await`. When the task settles
 Use one suspend per step: the fn makes the first, and each callback may make the next. A second suspend in the same fn or callback throws. Wait on several things at once with an array.
 
 Use callbacks or `await` in a fn, not both. Callbacks settle the run in the same tick; a promise settles it a microtask later at the earliest, so a run that has both would have two ends. A fn that suspends with callbacks and returns a promise, as an async fn always does, fails its run with a `PANIC`, and its callbacks never run. A callback may still return a promise: that is the run's next step, and it is adopted. The rule holds inside a callback too: one that suspends with callbacks and returns a promise fails the run.
+
+#### 5. Generators: `yield`
+
+A task or a spawn whose fn is a generator function is driven by anod. `yield x` waits on `x`, as `c.suspend(x)` would: a promise, a task, an array of them, or a plain value. The yield evaluates to what `x` gives, and a failure is thrown in at the yield, as a `Defect`, so a `try/catch` around it takes it. What the generator returns settles the run.
+
+```ts
+import { root, signal } from "anod";
+root((c) => {
+	const id = signal(1);
+	const last = signal(null);
+	const user = c.task(function* (c) {
+		const res = yield fetch(`/api/users/${c.val(id)}`);
+		return yield res.json();
+	});
+
+	c.spawn(function* (c) {
+		const socket = openSocket(yield user);
+		try {
+			while (true) {
+				c.set(last, yield socket.next());
+			}
+		} finally {
+			socket.close();
+		}
+	});
+});
+```
+
+Each step is a callback step (path 4), with the same guarantees and none of the nesting:
+
+* **No stale code**: a generator only runs when anod calls it, and anod only calls it while the run is current. If the node re-runs or is disposed, the code after the `yield` never runs, unlike the code after an `await`.
+* **`finally` runs**: a re-run or a disposal returns the generator, as part of the node's teardown, so its `finally` blocks run, after the cleanups the run added. What a `finally` throws is reported as a cleanup's error is.
+* **No microtask for settled values**: a yield of a settled task or a plain value continues at once, in a loop, so a long run of them takes no stack and no microtasks.
+* **Reads are tracked**, as after an `await`, before the first yield too.
+
+TypeScript gives every bare `yield` in a generator one type. `yield* c.wait(x)` is `yield x`, typed by `x`:
+
+```ts
+const user = c.task(function* (c) {
+	const id = yield* c.wait(userId);           // number
+	const [u, org] = yield* c.wait([fetchUser(id), orgOf(id)]);
+	return u;                                   // Task<User>
+});
+```
+
+`c.wait()` allocates nothing: every call returns the same object.
 
 ### Deferred dependencies with `c.defer()`
 

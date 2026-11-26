@@ -530,8 +530,29 @@ export interface EffectContext extends RootContext, Context {
 /** Unbound effect callback context. */
 export interface EffectReader extends EffectContext, Reader {}
 
+/**
+ * A generator run: anod drives the generator a task's or a spawn's fn
+ * returns. `yield x` waits on x, as c.suspend(x) does, and evaluates to
+ * what x gives; a failure is thrown in at the yield, as a Defect. What it
+ * returns settles the run. A re-run or a disposal returns the generator,
+ * so its finally blocks run.
+ */
+export interface Waiter {
+	/**
+	 * `yield* c.wait(x)` is `yield x`, typed by x: TypeScript gives every
+	 * bare yield in a generator one type.
+	 */
+	wait<T extends readonly unknown[]>(
+		inputs: [...T]
+	): Generator<unknown, { [K in keyof T]: Settled<T[K]> }, any>;
+	wait<T>(input: T): Generator<unknown, Settled<T>, any>;
+}
+
+/** What a generator fn may return: a value, or a promise to adopt. */
+export type Run<U> = Generator<unknown, U | PromiseLike<U>, any>;
+
 /** Bound task callback context. It belongs to one activation of the task. */
-export interface TaskContext extends ComputeContext {
+export interface TaskContext extends ComputeContext, Waiter {
 	/**
 	 * Whether this activation lasts: false once the node has run again, a
 	 * write took the place of its load, or it was disposed. Once it is
@@ -570,7 +591,7 @@ export interface TaskContext extends ComputeContext {
 export interface TaskReader extends TaskContext, Reader {}
 
 /** Bound spawn callback context. It belongs to one activation of the spawn. */
-export interface SpawnContext extends EffectContext {
+export interface SpawnContext extends EffectContext, Waiter {
 	/**
 	 * Whether this activation lasts: false once the node has run again, a
 	 * write took the place of its load, or it was disposed. Once it is
@@ -643,6 +664,12 @@ export interface Factory extends Writer, Poster {
 	): Task<Resolve<U>>;
 	/** A fn that returns its value at once. */
 	task<U>(fn: (c: TaskReader, prev: U) => U, seed: U, opts?: Option): Task<U>;
+	/** A generator fn: anod drives it (Waiter). */
+	task<U>(
+		fn: (c: TaskReader, prev: U | undefined) => Run<U>,
+		seed?: U,
+		opts?: Option
+	): Task<U>;
 	task<U>(
 		fn: (c: TaskReader, prev: U | undefined) => U,
 		seed?: U,
@@ -665,6 +692,12 @@ export interface Factory extends Writer, Poster {
 		dep: ReadonlySignal<T>,
 		fn: (val: T, c: TaskContext, prev: U) => U,
 		seed: U,
+		opts?: Option
+	): Task<U>;
+	task<T, U>(
+		dep: ReadonlySignal<T>,
+		fn: (val: T, c: TaskContext, prev: U | undefined) => Run<U>,
+		seed?: U,
 		opts?: Option
 	): Task<U>;
 	task<T, U>(
@@ -696,18 +729,18 @@ export interface Factory extends Writer, Poster {
 
 	// Unbound spawn
 	spawn(
-		fn: (c: SpawnReader) => Promise<void> | Step<unknown> | void,
+		fn: (c: SpawnReader) => Promise<void> | Step<unknown> | Run<unknown> | void,
 		opts?: StableOption
 	): Spawn;
 	spawn<W>(
-		fn: (c: SpawnReader, args: W) => Promise<void> | Step<unknown> | void,
+		fn: (c: SpawnReader, args: W) => Promise<void> | Step<unknown> | Run<unknown> | void,
 		opts?: StableOption,
 		args?: W
 	): Spawn;
 	// Bound spawn
 	spawn<T>(
 		dep: ReadonlySignal<T>,
-		fn: (val: T, c: SpawnContext) => Promise<void> | Step<unknown> | void,
+		fn: (val: T, c: SpawnContext) => Promise<void> | Step<unknown> | Run<unknown> | void,
 		opts?: EffectOption
 	): Spawn;
 
@@ -753,5 +786,6 @@ export declare function signal<T>(value: T): Signal<T>;
 export declare function signal<T>(value: T, mutable: false): MutableSignal<T>;
 export declare function optimistic<T>(value: T): Optimistic<T>;
 export declare function root(fn: (c: RootContext) => void): Root;
-export declare function batch(fn: () => void): void;
+/** Runs fn as one transaction: its writes land together when it returns. Returns what fn returns. */
+export declare function batch<T>(fn: () => T): T;
 export declare function flush(): void;

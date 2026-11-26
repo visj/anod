@@ -41,6 +41,8 @@ export type {
 	Settled,
 	Step,
 	Outcome,
+	Waiter,
+	Run,
 	Writer,
 	Poster,
 	Post,
