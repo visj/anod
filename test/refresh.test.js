@@ -380,7 +380,7 @@ describe("refresh() of async nodes", () => {
 		t.get();
 		if (SRC) {
 			/** Engine fields: renamed in dist. */
-			expect(a._chan._waiters.length).toBe(3);
+			expect(a._chan._waiters.length).toBe(2);
 		}
 		d.resolve(10);
 		await flush();

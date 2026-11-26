@@ -289,6 +289,7 @@ The short version: the others are strongest where async produces a value to disp
 	- [Abort controller with `c.controller()`](#abort-controller-with-ccontroller)
 	- [Running to completion with `c.shield()`](#running-to-completion-with-cshield)
 	- [Stale activation safety](#stale-activation-safety)
+	- [A task's or spawn's `c` belongs to one run](#a-tasks-or-spawns-c-belongs-to-one-run)
 	- [Manual versioning with `c.version()`](#manual-versioning-with-cversion)
 - [Limitations](#limitations)
 - [Benchmarks](#benchmarks)
@@ -791,6 +792,8 @@ c.set(url, "/b");
 ```
 
 The code between two suspends is a step, and a step is one run: what it writes lands when it ends, in one tick (see [Writing](#writing-cset-and-ticks)). A step ends at its next `c.suspend()`, or when the fn returns or throws. One that ends in a plain `await` instead has its writes land shortly after, from a microtask.
+
+While the run waits at `c.suspend()`, no step is open: a write through its `c` from a listener the run registered, such as a socket's message handler, is a write from outside, and has landed when `c.set()` returns. anod can't see a run wait at a plain `await`, so a listener's write then is taken for the step's, and lands from a microtask too. Wait with `c.suspend()` where a listener writes meanwhile.
 
 A continuation that the guard lets through runs as current. Between the guard's check and the continuation, other jobs already in the microtask queue run, such as a second fetch finishing in the same tick. A re-run or disposal of that node they cause waits until the step ends, and follows then. Only the node waits: its owners re-run or tear down at once. A raw `await` of an unguarded promise is no step end, so the node stays held across it. A step that ends the run, by returning or throwing, ends it first: its value settles, or its error reaches the run's handlers, before the re-run starts.
 
@@ -1609,6 +1612,27 @@ A dropped continuation never runs, so it can't clean up after itself either. Reg
 
 The point is that promises don't write state at unpredictable times. In the sync graph, every reader sees a consistent state the moment a write returns. The async guarantee is weaker, but of the same kind: an async run always sees a snapshot that was consistent at some point in time, though not necessarily the latest one. If a run suspends on 10 tasks, it continues once all 10 have settled, each with a valid value.
 
+### A task's or spawn's `c` belongs to one run
+
+A task and a spawn get a new `c` for each run. When the run ends, because the node runs again, a write takes the place of its load, or it is disposed, its `c` ends with it, once its cleanups have run: a cleanup may still write through it. Code that kept the old `c`, a continuation after a plain `await` or a listener nobody removed, can't reach the node's new run. `c.alive()` tells it so:
+
+```ts
+c.spawn(async (c) => {
+	const data = await fetch(c.val(url));
+	if (!c.alive()) return; // the node has run again, or was disposed
+	processData(data);
+});
+```
+
+Anything else it does with an ended `c` throws, `c.val()` and `c.set()` included, so stale code stops at its next use of it. In a continuation, that error goes nowhere: the run it belonged to has ended. A few methods do what stale code wants instead:
+
+* `c.suspend()` gives an await that never resumes, as a stale await does.
+* `c.controller()` gives an aborted controller.
+* `c.cleanup(fn)` and `c.finalize(fn)` run `fn` at once, so a socket the stale code opened is closed, not leaked.
+* `c.version()` gives `-1`.
+
+A listener still writes through `c` after the run has settled, until the node runs again: remove it in a `c.cleanup()`. A sync compute's or effect's `c` is the node itself: nothing of its run outlives it but its cleanups. The name `alive()` is a placeholder.
+
 ### Manual versioning with `c.version()`
 
 `c.version()` returns the current activation's sequence number. It increments every time the node re-runs, and a disposed node's is `-1`. A post's `c.version()` is the post's number: posts are numbered in the order they start, which is the order their requests are sent in.
@@ -1625,9 +1649,7 @@ c.spawn(async (c) => {
 });
 ```
 
-This is useful when you need the stale continuation to run (for cleanup, logging, or cancellation) rather than being silently dropped.
-
-Check before you use `c` again. After a plain `await`, anod can't tell a stale continuation from the current run when the node has run again since: `c` is the node, so a read links into the new run. When the node has been disposed, the continuation is dead code, and `c` refuses it: reads and creating a child throw, so the body stops there. `c.cleanup()` and `c.finalize()` run their fn at once instead, since the teardown that would have run it is over: a socket the dead body opened is closed, not leaked. `c.recover()` does nothing, as there is nothing left to recover.
+This is useful when you need the stale continuation to run (for cleanup, logging, or cancellation) rather than being silently dropped. `c.alive()` asks the same question without saving the number (see [above](#a-tasks-or-spawns-c-belongs-to-one-run)).
 
 ## Limitations
 

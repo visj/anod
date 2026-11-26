@@ -449,7 +449,7 @@ describe("uncovered guarantees (passing): interop", () => {
 	});
 });
 
-const waiters = (node) => (node._chan !== null && node._chan._waiters !== null ? node._chan._waiters.length / 3 : 0);
+const waiters = (node) => (node._chan !== null && node._chan._waiters !== null ? node._chan._waiters.length / 2 : 0);
 
 describeSrc("uncovered guarantees (passing): long sessions", () => {
 	test("1,000 re-runs or remounts of a waiter on a task stuck loading leave at most one waiter", async () => {

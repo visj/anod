@@ -373,3 +373,81 @@ describe("thenables", () => {
 		r.dispose();
 	});
 });
+
+describe("an iterator that breaks the protocol", () => {
+	/** Records unhandled rejections while fn and a few ticks run. */
+	async function unhandledDuring(fn) {
+		const seen = [];
+		const handler = (err) => {
+			seen.push(err);
+		};
+		process.on("unhandledRejection", handler);
+		try {
+			await fn();
+			await settle(20);
+		} finally {
+			process.off("unhandledRejection", handler);
+		}
+		return seen;
+	}
+
+	test("a next() that throws after a yield fails the task, and nothing is unhandled", async () => {
+		let n = 0;
+		let t;
+		const unhandled = await unhandledDuring(async () => {
+			t = c.task(() => ({
+				[Symbol.asyncIterator]() {
+					return {
+						next() {
+							if (n++ === 0) {
+								return Promise.resolve({ value: 1, done: false });
+							}
+							throw new Error("next threw");
+						}
+					};
+				}
+			}), 0);
+			t.get();
+		});
+		expect(t.is(ERROR)).toBe(true);
+		expect(msg(t.get())).toBe("next threw");
+		expect(unhandled).toEqual([]);
+		t.dispose();
+	});
+
+	test("a next() that gives no promise fails the task", async () => {
+		const t = c.task(() => ({
+			[Symbol.asyncIterator]() {
+				return {
+					next() {
+						return { value: 7, done: false };
+					}
+				};
+			}
+		}), 0);
+		t.get();
+		await settle();
+		expect(t.is(ERROR)).toBe(true);
+		t.dispose();
+	});
+
+	test("a return() that rejects when the stream is closed is let go", async () => {
+		const unhandled = await unhandledDuring(async () => {
+			const t = c.task(() => ({
+				[Symbol.asyncIterator]() {
+					return {
+						next() {
+							return new Promise(() => {});
+						},
+						return() {
+							return Promise.reject(new Error("return rejected"));
+						}
+					};
+				}
+			}), 0);
+			t.get();
+			t.dispose();
+		});
+		expect(unhandled).toEqual([]);
+	});
+});

@@ -1619,3 +1619,27 @@ describe("c.fatal() while a root fn runs", () => {
         expect(torn).toBe(true);
     });
 });
+
+describe("c.refuse() without returning its Defect", () => {
+    test("a compute and a task still fail with a REFUSE Defect: of what the fn returned", async () => {
+        const cm = c.compute((cx) => {
+            cx.refuse("x");
+            return 5;
+        });
+        const t = c.task(async (cx) => {
+            await cx.suspend(tick());
+            cx.refuse("y");
+            return 6;
+        });
+        t.get();
+        await settle();
+        for (const [node, value] of [[cm, 5], [t, 6]]) {
+            const err = node.get();
+            expect(err).toBeInstanceOf(Defect);
+            expect(err.type).toBe(REFUSE);
+            expect(err.error).toBe(value);
+            expect(node.is(ERROR)).toBe(true);
+        }
+        t.dispose();
+    });
+});

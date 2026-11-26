@@ -483,7 +483,7 @@ describeSrc("engine state after a write to a loading task", () => {
             c.spawn((c) => { c.suspend(t, () => {}); });
         });
         await tick();
-        expect(t._chan._waiters.length).toBe(6);
+        expect(t._chan._waiters.length).toBe(4);
         c.set(t, 1);
         expect(t._chan._waiters).toBe(null);
         r.dispose();

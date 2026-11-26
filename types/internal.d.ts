@@ -1,7 +1,7 @@
 /**
  * The full surface of anod, for libraries that build on its engine:
- * everything "anod" exports, plus the node constructors, flags, engine
- * state and the steps the factories take to start a node. "anod"
+ * everything "anod" exports, plus the node constructors, the flags an
+ * extension needs and the steps the factories take to start a node. "anod"
  * re-exports a selection of these.
  *
  * Nodes are ES5 constructors, so a derived type initializes itself with
@@ -32,30 +32,26 @@ export declare const FLAG_DISPOSED: number;
 export declare const FLAG_ERROR: number;
 export declare const FLAG_MUTABLE: number;
 
-/* Receiver flags (bits 7+) — only valid on Compute/Effect nodes. */
+/* Receiver flags (bits 7+): only those an extension needs. A node that
+ * registers its deps carries FLAG_TRACKING, and FLAG_SETUP while its
+ * first run links them; a task or a spawn carries FLAG_ASYNC. A node
+ * made by hand that is bound to one dep carries FLAG_BOUND, and
+ * FLAG_SINGLE while that dep is its only one. A locked effect carries
+ * FLAG_SHIELD, and a swept node, whose disposal is under way,
+ * FLAG_DISPOSING. The other bits are internal, and may move. */
 export declare const FLAG_SETUP: number;
-export declare const FLAG_LOADING: number;
 export declare const FLAG_TRACKING: number;
-export declare const FLAG_EQUAL: number;
 export declare const FLAG_ASYNC: number;
 export declare const FLAG_BOUND: number;
-export declare const FLAG_WAITER: number;
-export declare const FLAG_CLEANING: number;
-export declare const FLAG_BLOCKED: number;
 export declare const FLAG_SHIELD: number;
-export declare const FLAG_SUSPEND: number;
 export declare const FLAG_SINGLE: number;
-export declare const FLAG_EAGER: number;
-export declare const FLAG_PURGE: number;
 export declare const FLAG_DISPOSING: number;
 export declare const TYPE_OWNER: number;
 export declare const TYPE_SENDER: number;
 export declare const TYPE_RECEIVER: number;
-export declare const FLAG_CALLBACK: number;
 /** A scratch mark on any node, set and cleared within one engine call:
  *  cycle checks and the dedupe passes of an async settle. */
 export declare const FLAG_VISIT: number;
-export declare const FLAG_REFUSE: number;
 
 /* The brands are private: `export {}` keeps the declarations below
  * that are not exported out of the module. */
@@ -127,9 +123,6 @@ export declare const STABLE: StableOption;
 /** A compute re-runs as soon as a dependency changes, instead of when it is read. */
 export declare const EAGER: Option & Flag;
 
-/** Every option flag, for masking the opts a caller passes in. */
-export declare const OPTIONS: number;
-
 /** The node has been disposed. */
 export declare const DISPOSED: State;
 /** The node waits on async work. */
@@ -142,13 +135,6 @@ export declare const ERROR: State;
  */
 export declare const TRACKING: State;
 
-/** Every bit `is()` answers for; the rest are internal. */
-export declare const PUBLIC: number;
-
-/** A thenable that never resolves, so an awaiting continuation never resumes. */
-export declare const REGRET: { then(): void };
-export declare const NOOP: () => void;
-export declare const ILLEGAL_READ: string;
 
 export interface ReadonlySignal<T = any> {
 	get(): T;
@@ -544,8 +530,17 @@ export interface EffectContext extends RootContext, Context {
 /** Unbound effect callback context. */
 export interface EffectReader extends EffectContext, Reader {}
 
-/** Bound task callback context. */
+/** Bound task callback context. It belongs to one activation of the task. */
 export interface TaskContext extends ComputeContext {
+	/**
+	 * Whether this activation lasts: false once the node has run again, a
+	 * write took the place of its load, or it was disposed. Once it is
+	 * false, the context throws, except for alive(), suspend() (an await
+	 * that never resumes), controller() (an aborted one), cleanup() and
+	 * finalize() (their fn runs at once) and version() (-1). The name is
+	 * a placeholder.
+	 */
+	alive(): boolean;
 	suspend<T>(promise: PromiseLike<T>): Promise<T>;
 	suspend<T>(sender: AsyncSender<T>): Promise<T>;
 	/**
@@ -574,8 +569,17 @@ export interface TaskContext extends ComputeContext {
 /** Unbound task callback context. */
 export interface TaskReader extends TaskContext, Reader {}
 
-/** Bound spawn callback context. */
+/** Bound spawn callback context. It belongs to one activation of the spawn. */
 export interface SpawnContext extends EffectContext {
+	/**
+	 * Whether this activation lasts: false once the node has run again, a
+	 * write took the place of its load, or it was disposed. Once it is
+	 * false, the context throws, except for alive(), suspend() (an await
+	 * that never resumes), controller() (an aborted one), cleanup() and
+	 * finalize() (their fn runs at once) and version() (-1). The name is
+	 * a placeholder.
+	 */
+	alive(): boolean;
 	suspend<T>(promise: PromiseLike<T>): Promise<T>;
 	suspend<T>(sender: AsyncSender<T>): Promise<T>;
 	/**
@@ -733,8 +737,13 @@ export declare const c: Factory;
  * node to its dep, addOwned() it to an owning root or effect, then run it
  * with startCompute() or startEffect() (an action too). An effect also
  * takes its owner's level + 1. root() is startRoot() on
- * a new Root. */
-export declare function connect(send: Sender, receiver: Receiver): void;
+ * a new Root.
+ *
+ * connect() links receiver into send's subscribers and returns the slot
+ * the link took there. A bound node links its dep with depslot -1 and
+ * keeps the slot it gets back, so that the link can be undone:
+ * `node._dep1slot = connect(dep, node, -1)`. */
+export declare function connect(send: Sender, receiver: Receiver, depslot: number): number;
 export declare function addOwned(owner: Owner, child: Receiver): void;
 export declare function startRoot(root: Root, fn: (c: RootContext) => void): void;
 export declare function startCompute(node: Compute): void;

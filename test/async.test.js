@@ -510,7 +510,7 @@ describe("async", () => {
       expect(c2.get()).toBe(21);
     });
 
-    test("captured context is the node itself", async () => {
+    test("a captured context is the activation's, and ends when the task runs again", async () => {
       const s1 = signal(1);
       let captured;
       const c1 = c.task(async (c) => {
@@ -522,8 +522,15 @@ describe("async", () => {
       });
       await settle();
       expect(c1.get()).toBe(1);
-      /** Without Reader, captured context IS the node object. */
-      expect(captured).toBe(c1);
+      /** A task's context is its activation's, not the node. */
+      expect(captured).not.toBe(c1);
+      expect(captured.alive()).toBe(true);
+      /** A lazy task runs again on its next read. */
+      c.set(s1, 2);
+      c1.get();
+      expect(captured.alive()).toBe(false);
+      await settle();
+      expect(c1.get()).toBe(2);
     });
 
     test("task with bound signal dependency", async () => {

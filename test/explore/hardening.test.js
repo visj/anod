@@ -371,7 +371,7 @@ describeSrc("27: a callback that settles synchronously ends a spawn's activation
             root((r) => {
                 r.spawn((cx) => {
                     /** Taken from the context: the creation may throw. */
-                    sp = cx;
+                    sp = cx._node;
                     cx.val(a);
                     cx.val(b);
                     cx.suspend((res, rej) => rej(new Error("x")));
@@ -1160,8 +1160,7 @@ describeSrc("D9: a callback suspend waits for the fn to return", () => {
         let sp;
         root((r) => {
             const t = r.task((cx) => cx.suspend((res) => res(1)));
-            r.spawn((cx) => {
-                sp = cx;
+            sp = r.spawn((cx) => {
                 runs++;
                 cx.suspend(t, () => {
                     cx.val(s);

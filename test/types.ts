@@ -324,3 +324,19 @@ cart.dispose();
 // A signal is not waited on
 // @ts-expect-error
 c.task(async (c) => await c.suspend(plain));
+
+// A task's and a spawn's context belong to one activation
+c.task(async (c) => {
+	await c.suspend(Promise.resolve());
+	expectType<boolean>()(c.alive());
+	return 1;
+});
+c.spawn(async (c) => {
+	await c.suspend(Promise.resolve());
+	expectType<boolean>()(c.alive());
+});
+// A sync compute's and effect's context is the node itself: no alive()
+// @ts-expect-error
+c.compute((c) => c.alive());
+// @ts-expect-error
+c.effect((c) => { c.alive(); });

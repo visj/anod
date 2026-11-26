@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, describeSrc, test, expect } from "#test-runner";
 import { signal, root, c, REFUSE, PANIC, LOADING, ERROR } from "#anod";
 import { Defect } from "#anod-internal";
 
@@ -391,7 +391,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 			});
 		});
 		await settle();
-		expect(caught).toBeInstanceOf(Error);
+		expect(caught.message).toBe("Cannot suspend() with callbacks in an async fn");
 		g.resolve(1);
 		await settle();
 		r.dispose();
@@ -767,5 +767,37 @@ describe("callback waiters across the task's re-runs", () => {
 			await settle();
 			expect(log.length).toBe(1);
 		}
+	});
+});
+
+describeSrc("links a callback step leaves", () => {
+	/** How many links a sender's subscriber lists hold. */
+	const links = (s) => (s._sub1 !== null ? 1 : 0) + (s._subs !== null ? s._subs.length / 2 : 0);
+
+	test("a dep read by the fn and by its step's callback is linked once, however often the node runs", () => {
+		const s = signal(0);
+		const done = c.task(() => 5);
+		done.get();
+		const cm = c.compute((cx) => {
+			cx.val(s);
+			cx.suspend(done, (v) => cx.val(s) + v);
+		});
+		const t = c.task((cx) => {
+			cx.val(s);
+			return cx.suspend(done, (v) => cx.val(s) + v);
+		});
+		const ef = c.effect((cx) => {
+			cx.val(cm);
+			cx.val(t);
+		});
+		const first = links(s);
+		for (let i = 1; i <= 5; i++) {
+			c.set(s, i);
+		}
+		expect(cm.get()).toBe(10);
+		expect(t.get()).toBe(10);
+		expect(links(s)).toBe(first);
+		expect(first).toBe(2);
+		ef.dispose();
 	});
 });

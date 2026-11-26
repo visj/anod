@@ -1,78 +1,38 @@
 /**
- * Base for all disposable nodes.
+ * Interfaces for the closure compiler's type checks. Nothing here runs:
+ * each interface lists the fields and methods its node types share, so
+ * that code taking any of them type-checks. An interface lists only
+ * what every type that implements it has, on itself or on its
+ * prototype.
+ */
+
+/**
+ * A node that is disposed: Root, Compute, Effect and Action.
  * @interface
  */
 class Disposer {
 	constructor() {
 		/** @type {number} */
 		this._flag;
+		/** @type {number} */
+		this._type;
 		/** @type {Owner | null} */
 		this._owner;
 	}
-	/** @returns {void} */
+	/** @returns {Object | null} the teardown's first error: a Defect, or UNWIND */
 	_dispose() { }
 }
 
 /**
- * @interface
- * @template T
- * @extends {Disposer}
- */
-class AsyncDisposer {
-	constructor() {
-		/**
-		 * @type {number}
-		 */
-		this._time;
-	}
-	/**
-	 * @param {T} value
-	 * @returns {void}
-	 */
-	_settle(value) { }
-	/**
-	 * @param {?} err
-	 * @returns {void}
-	 */
-	_error(err) { }
-}
-
-/**
- * @interface
- */
-class Resolver {
-	constructor() {
-		/** @type {Array<AsyncReceiver | Function> | null} */
-		this._waiters = null;
-	}
-}
-
-/**
- * Async coordination context for task/spawn nodes.
- * @interface
- * @extends {Resolver}
- */
-class IChannel extends Resolver {
-	constructor() {
-		super();
-		/** @type {AsyncSender | null} */
-		this._res1 = null;
-		/** @type {Array<AsyncSender | null> | null} */
-		this._responds = null;
-		/** @type {AbortController | null} */
-		this._controller = null;
-		/** @type {Array<Sender | *> | null} */
-		this._defers = null;
-	}
-}
-
-/**
+ * What an owner needs to create nodes: Root, Effect and the global `c`.
  * @interface
  */
 class Factory {
 	constructor() {
 		/** @type {number} */
 		this._flag;
+		/** @type {number} */
+		this._type;
 		/** @type {number} */
 		this._level;
 		/** @type {Owner | null} */
@@ -81,34 +41,37 @@ class Factory {
 }
 
 /**
- * Ownership boundary — Root and Effect.
+ * Ownership boundary: Root and Effect.
  * @interface
  * @extends {Disposer}
  * @extends {Factory}
  */
-class Owner extends Disposer {
+class Owner {
 	constructor() {
-		super();
 		/** @type {Function | Array<Function | number> | null} */
-		this._hooks = null;
+		this._hooks;
 		/** @type {Array<Receiver> | null} */
-		this._owned = null;
+		this._owned;
+		/** @type {IChannel | null} */
+		this._chan;
 	}
-	/** @returns {void} */
-	_purge() { }
 }
 
 /**
- * Value-producing node — Signal and Compute.
+ * Value-producing node: Signal and Compute.
  * @interface
  * @template T
- * @extends {Disposer}
  */
-class Sender extends Disposer {
+class Sender {
 	constructor() {
-		super();
+		/** @type {number} */
+		this._flag;
+		/** @type {number} */
+		this._type;
 		/** @type {T} */
 		this._value;
+		/** @type {*} The value its queued writes leave. */
+		this._pending;
 		/** @type {number} */
 		this._stamp;
 		/** @type {Receiver | null} */
@@ -117,106 +80,26 @@ class Sender extends Disposer {
 		this._subs;
 		/** @type {number} */
 		this._ctime;
-		/** @type {number} */
-		this._time;
-		/** @type {(function(T, T): boolean) | null | undefined} */
-		this._equal;
-	}
-	/** @returns {void} */
-	_drop() { }
-	/**
-	 * @param {T} value
-	 * @returns {boolean}
-	 */
-	_changed(value) { }
-
-	/** @returns {void} */
-	_refresh() { }
-	/**
-	 * @param {number} time
-	 * @returns {void}
-	 */
-	_update(time) { }
-}
-
-/**
- * Async-capable sender — an async Compute (task).
- * Adds channel, settlement, and error handling on top of Sender.
- * @interface
- * @template T
- * @extends {Sender<T>}
- * @extends {AsyncDisposer}
- */
-class AsyncSender extends Sender {
-	constructor() {
-		super();
-		/** @type {Resolver | IChannel | null} */
+		/** @type {IChannel | null} */
 		this._chan;
 	}
-	/** @returns {Resolver | IChannel} */
-	_channel() { }
+	/** @returns {void} */
+	_refresh() { }
+	/** @returns {void} */
+	_update() { }
 }
 
 /**
- * Value-consuming node — Compute, Effect and Action.
+ * Async coordination for a task or a spawn: settles a run, and fails it.
  * @interface
  * @extends {Disposer}
  */
-class Receiver extends Disposer {
+class AsyncDisposer {
 	constructor() {
-		super();
-		/** @type {Sender | null} */
-		this._dep1;
-		/** @type {number} */
-		this._dep1slot;
-		/** @type {Array<Sender | number> | null} */
-		this._deps;
 		/** @type {number} */
 		this._time;
-		/** @type {Function | null} */
-		this._fn;
-		/** @type {*} */
-		this._args;
-	}
-	/**
-	 * @template T
-	 * @param {Sender<T>} sender 
-	 * @returns {T}
-	 */
-	val(sender) { }
-	/**
-	 * @param {number} time
-	 * @returns {void}
-	 */
-	_update(time) { }
-	/** @returns {void} */
-	_receive() { }
-	/**
-	 * @param {Sender} sender
-	 * @param {number} stamp
-	 * @returns {void}
-	 */
-	_read(sender, stamp) { }
-	/**
-	 * @param {Sender} sender
-	 * @param {boolean} safe
-	 * @returns {*}
-	 */
-	_readAsync(sender, safe) { }
-}
-
-/**
- * Async-capable receiver — async Compute (task) and async Effect (spawn).
- * Adds channel, settlement, and error handling on top of Receiver.
- * @interface
- * @extends {Receiver}
- * @extends {AsyncDisposer}
- */
-class AsyncReceiver extends Receiver {
-	constructor() {
-		super();
 		/** @type {IChannel | null} */
-		this._chan = null;
+		this._chan;
 	}
 	/** @returns {IChannel} */
 	_channel() { }
@@ -233,113 +116,61 @@ class AsyncReceiver extends Receiver {
 }
 
 /**
- * Public read-only signal interface.
+ * Async-capable sender: a task.
  * @interface
  * @template T
+ * @extends {Sender<T>}
+ * @extends {AsyncDisposer}
  */
-class ReadonlySignal {
-	/** @returns {T} */
-	val() { return /** @type {T} */ (/** @type {*} */ (void 0)); }
+class AsyncSender { }
+
+/**
+ * Value-consuming node: Compute, Effect and Action.
+ * @interface
+ * @extends {Disposer}
+ */
+class Receiver {
+	constructor() {
+		/** @type {Sender | null} */
+		this._dep1;
+		/** @type {number} */
+		this._dep1slot;
+		/** @type {Array<Sender | number> | null} */
+		this._deps;
+		/** @type {number} */
+		this._time;
+		/** @type {Function | null} */
+		this._fn;
+		/** @type {IChannel | null} */
+		this._chan;
+		/** @type {Function | Array<Function | number> | null} */
+		this._hooks;
+		/** @type {Array<Receiver> | null} */
+		this._owned;
+	}
 	/** @returns {void} */
-	dispose() { }
+	_update() { }
+	/** @returns {void} */
+	_receive() { }
 }
 
 /**
- * Compute interface — merges Sender and Receiver.
+ * Async-capable receiver: a task and a spawn.
  * @interface
- * @template T
- * @extends {AsyncReceiver}
- * @extends {AsyncSender<T>}
- * @extends {AsyncDisposer<T>}
+ * @extends {Receiver}
+ * @extends {AsyncDisposer}
  */
-class ICompute extends Sender {
-	constructor() {
-		super();
-		/* Receiver properties */
-		/** @type {Sender | null} */
-		this._dep1 = null;
-		/** @type {number} */
-		this._dep1slot = -1;
-		/** @type {Array<Sender | number> | null} */
-		this._deps = null;
-		/** @type {Function | null} */
-		this._fn = null;
-		/** @type {IChannel | null} */
-		this._chan = null;
-		/** @type {*} The value its queued writes leave. */
-		this._pending = void 0;
-		/** @type {Function | Array<Function | number> | null} */
-		this._hooks = null;
-	}
-	/* Receiver methods */
-	/**
-	 * @param {number} time
-	 * @returns {void}
-	 */
-	_update(time) { }
-	/** @returns {void} */
-	_receive() { }
-	/**
-	 * @param {Sender} sender
-	 * @param {number} stamp
-	 * @returns {void}
-	 */
-	_read(sender, stamp) { }
-	/**
-	 * @param {Sender} sender
-	 * @param {boolean} safe
-	 * @returns {*}
-	 */
-	_readAsync(sender, safe) { }
-	/** @returns {IChannel} */
-	_channel() { }
-	/* ICompute-specific */
-	/** @returns {void} */
-	_refresh() { }
+class AsyncReceiver {
 	/**
 	 * @param {Sender} sender
 	 * @returns {*}
 	 */
 	val(sender) { }
-}
-
-/**
- * Effect interface — merges Owner and Receiver.
- * @interface
- * @extends {Owner}
- * @extends {AsyncReceiver}
- * @extends {AsyncDisposer<void>}
- */
-class IEffect extends Owner {
-	constructor() {
-		super();
-		/* Receiver properties */
-		/** @type {Sender | null} */
-		this._dep1 = null;
-		/** @type {number} */
-		this._dep1slot = -1;
-		/** @type {Array<Sender | number> | null} */
-		this._deps = null;
-		/** @type {number} */
-		this._time = 0;
-		/** @type {Function | null} */
-		this._fn = null;
-		/** @type {IChannel | null} */
-		this._chan = null;
-		/** @type {*} */
-		this._args = void 0;
-		/* IEffect-specific */
-		/** @type {(function(): void) | Array<(function(): void)> | null} */
-		this._finalize = null;
-	}
-	/* Receiver methods */
 	/**
-	 * @param {number} time
-	 * @returns {void}
+	 * @param {Sender} sender
+	 * @returns {*}
 	 */
-	_update(time) { }
-	/** @returns {void} */
-	_receive() { }
+	rejected(sender) { }
 	/**
 	 * @param {Sender} sender
 	 * @param {number} stamp
@@ -348,46 +179,78 @@ class IEffect extends Owner {
 	_read(sender, stamp) { }
 	/**
 	 * @param {Sender} sender
-	 * @param {boolean} safe
 	 * @returns {*}
 	 */
-	_readAsync(sender, safe) { }
-	/** @returns {IChannel} */
-	_channel() { }
-	/** @returns {void} */
-	dispose() { }
+	_readAsync(sender) { }
 }
 
 /**
- * Action interface — the slimmest Receiver, bound to one dep at
- * creation. It keeps its owner for disposal and recovery, and has no
- * context, hooks, children or channel.
+ * Waiters on a task: what settles them.
+ * @interface
+ */
+class Resolver {
+	constructor() {
+		/** @type {Array<AsyncReceiver | Function> | null} */
+		this._waiters;
+	}
+}
+
+/**
+ * The async state of a task or spawn.
+ * @interface
+ * @extends {Resolver}
+ */
+class IChannel {
+	constructor() {
+		/** @type {AsyncSender | null} */
+		this._res1;
+		/** @type {Array<AsyncSender | null> | null} */
+		this._responds;
+		/** @type {AbortController | null} */
+		this._controller;
+		/** @type {Array<Sender | *> | null} */
+		this._defers;
+		/** @type {number} */
+		this._stream;
+		/** @type {Array | null} */
+		this._log;
+		/** @type {Object | null} The current activation's context. */
+		this._ctx;
+	}
+}
+
+/**
+ * A compute or a task: a sender and a receiver at once.
+ * @interface
+ * @template T
+ * @extends {AsyncSender<T>}
+ * @extends {AsyncReceiver}
+ */
+class ICompute { }
+
+/**
+ * An effect or a spawn: an owner and a receiver at once.
+ * @interface
+ * @extends {Owner}
+ * @extends {AsyncReceiver}
+ */
+class IEffect {
+	constructor() {
+		/** @type {*} */
+		this._args;
+	}
+}
+
+/**
+ * An action: the slimmest receiver, bound to one dep at creation.
  * @interface
  * @extends {Receiver}
  */
-class IAction extends Receiver {
+class IAction {
 	constructor() {
-		super();
-		/** @type {Sender} */
-		this._dep1;
-		/** @type {number} */
-		this._dep1slot = -1;
-		/** @type {number} */
-		this._time = 0;
-		/** @type {Function | null} */
-		this._fn = null;
 		/** @type {*} */
-		this._args = void 0;
+		this._args;
 	}
-	/**
-	 * @param {number} time
-	 * @returns {void}
-	 */
-	_update(time) { }
-	/** @returns {void} */
-	_receive() { }
-	/** @returns {void} */
-	dispose() { }
 }
 
 export {

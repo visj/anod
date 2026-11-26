@@ -43,15 +43,13 @@ function subCount(sender, receiver) {
 
 /** How many waiter entries a node holds. */
 function waiterCount(node) {
-	return node._chan === null || node._chan._waiters === null ? 0 : node._chan._waiters.length / 3;
+	return node._chan === null || node._chan._waiters === null ? 0 : node._chan._waiters.length / 2;
 }
 
 describeSrc("reads across awaits keep one link", () => {
 	test("a spawn reading a signal before and after its await keeps one link to it across runs", async () => {
 		const x = signal(0);
-		let sp;
-		c.spawn(async (c) => {
-			sp = c;
+		const sp = c.spawn(async (c) => {
 			c.val(x);
 			await c.suspend(tick());
 			c.val(x);
@@ -93,9 +91,7 @@ describeSrc("reads across awaits keep one link", () => {
 	test("a sync spawn reading a signal in its fn and in its step callback keeps one link to it", () => {
 		const x = signal(0);
 		const t = c.task(() => 1);
-		let sp;
-		c.spawn((c) => {
-			sp = c;
+		const sp = c.spawn((c) => {
 			c.val(x);
 			c.suspend(t, () => {
 				c.val(x);

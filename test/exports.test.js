@@ -80,7 +80,7 @@ describe("declarations", () => {
             const s = signal(1);
             const owner = new Root();
             const node = new Effect(0, (v: number, c) => {}, s, owner);
-            connect(s, node);
+            (node as any)._dep1slot = connect(s, node, -1);
             addOwned(owner, node);
             startEffect(node);
             const k: Compute<string> = new Compute((v: number, c) => String(v), 0, s);
@@ -89,7 +89,7 @@ describe("declarations", () => {
             }
             Derived.prototype = Object.create(Effect.prototype);
             const act = new Action((v: number, args: string) => {}, s, owner, "x");
-            connect(s, act);
+            (act as any)._dep1slot = connect(s, act, -1);
             addOwned(owner, act);
             startEffect(act);
         `);

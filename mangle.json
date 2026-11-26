@@ -415,7 +415,26 @@
       "$commitTask": "Sr",
       "$STEPPING": "Or",
       "$CHAIN": "gr",
-      "$keepPrev": "qr"
+      "$keepPrev": "qr",
+      "$abortStale": "zr",
+      "$PROMISE": "Br",
+      "$TAIL": "Dr",
+      "$TaskContext": "Fr",
+      "$SpawnContext": "Gr",
+      "$TaskContextProto": "Hr",
+      "$SpawnContextProto": "Ir",
+      "$addHook": "Jr",
+      "$aborted": "Kr",
+      "$enterTask": "Lr",
+      "$enterSpawn": "Mr",
+      "$endContext": "Nr",
+      "$nodeOf": "Qr",
+      "$wakeLog": "Rr",
+      "$waiter": "Tr",
+      "$queueSettle": "Ur",
+      "$abortCtrl": "Vr",
+      "$addAt": "Wr",
+      "$joinTwo": "Xr"
     }
   },
   "props": {
@@ -484,7 +503,8 @@
       "$_tasks": "Ct",
       "$_send": "jt",
       "$_resolve": "xt",
-      "$_reject": "St"
+      "$_reject": "St",
+      "$_ctx": "Ot"
     }
   }
 }

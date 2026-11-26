@@ -814,7 +814,7 @@ describe("writes from a continuation", () => {
 });
 
 describe("a body that goes on after its run was replaced", () => {
-	test("after a plain await in a replaced run, c.version() tells the stale body apart, and c.controller() is the new run's", async () => {
+	test("after a plain await in a replaced run, c.version() tells the stale body apart, and c.controller() is an aborted one, not the new run's", async () => {
 		const s = signal(0);
 		const ds = [deferred(), deferred()];
 		const log = [];
@@ -838,7 +838,11 @@ describe("a body that goes on after its run was replaced", () => {
 		ds[1].resolve();
 		await settle();
 		expect(log).toEqual(["0:stale", "1:current"]);
-		expect(ctrls[1]).toBe(ctrls[0]);
+		/** The stale body's context has ended: an aborted controller of
+		 *  its own, never the new run's. */
+		expect(ctrls[1]).not.toBe(ctrls[0]);
+		expect(ctrls[1].signal.aborted).toBe(true);
+		expect(ctrls[0].signal.aborted).toBe(false);
 		r.dispose();
 	});
 
