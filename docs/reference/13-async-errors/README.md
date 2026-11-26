@@ -26,11 +26,11 @@ c.spawn(async (c) => {
 retry: () => data.refresh()
 ```
 
-`data.refresh()` runs the task again with nothing it reads changed. Its readers are told it is loading, so the effect's `c.pending(data)` shows `loading`.
+`data.refresh()` runs the task again with nothing it reads changed. Its readers are told it is loading, so the effect's `c.loading(data)` shows `loading`.
 
 The analytics failure is a `PANIC` that travels up the owners to the root's `c.recover()`, with no code at the call site.
 
-There is no boundary: the effect checks `c.pending()` and `c.rejected()` itself. A boundary belongs in a UI layer built on these.
+There is no boundary: the effect checks `c.loading()` and `c.error()` itself. A boundary belongs in a UI layer built on these.
 
 ## React + TanStack Query
 

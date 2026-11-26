@@ -23,14 +23,14 @@ describe("ptime guard: correct usage patterns", () => {
              */
             const s_gate = signal(true);
             const s_data = signal(0);
-            const comp = c.compute(r => r.val(s_data) + 1);
+            const comp = c.compute(r => r.get(s_data) + 1);
 
             let effectRuns = 0;
             let lastVal = -1;
             c.effect(r => {
                 effectRuns++;
-                if (r.val(s_gate)) {
-                    lastVal = r.val(comp);
+                if (r.get(s_gate)) {
+                    lastVal = r.get(comp);
                 } else {
                     lastVal = -1;
                 }
@@ -62,13 +62,13 @@ describe("ptime guard: correct usage patterns", () => {
 
         test("dynamic effect always pulls compute when reading it", () => {
             const s = signal(0);
-            const comp = c.compute(r => r.val(s) + 1);
+            const comp = c.compute(r => r.get(s) + 1);
 
             let effectRuns = 0;
             let lastVal = 0;
             c.effect(r => {
                 effectRuns++;
-                lastVal = r.val(comp);
+                lastVal = r.get(comp);
             });
             expect(effectRuns).toBe(1);
             expect(lastVal).toBe(1);
@@ -87,13 +87,13 @@ describe("ptime guard: correct usage patterns", () => {
 
         test("stable effect always reads all deps -- compute is always pulled", () => {
             const s = signal(0);
-            const comp = c.compute(r => { return r.val(s) + 1; }, void 0, STABLE);
+            const comp = c.compute(r => { return r.get(s) + 1; }, void 0, STABLE);
 
             let effectRuns = 0;
             let lastVal = 0;
             c.effect(r => {
                 effectRuns++;
-                lastVal = r.val(comp);
+                lastVal = r.get(comp);
             }, STABLE);
             expect(effectRuns).toBe(1);
             expect(lastVal).toBe(1);
@@ -110,14 +110,14 @@ describe("ptime guard: correct usage patterns", () => {
         test("stable effect with two deps always pulls both", () => {
             const s1 = signal(0);
             const s2 = signal(10);
-            const c1 = c.compute(r => { return r.val(s1) + 1; }, void 0, STABLE);
-            const c2 = c.compute(r => { return r.val(s2) + 1; }, void 0, STABLE);
+            const c1 = c.compute(r => { return r.get(s1) + 1; }, void 0, STABLE);
+            const c2 = c.compute(r => { return r.get(s2) + 1; }, void 0, STABLE);
 
             let effectRuns = 0;
             let lastVal = 0;
             c.effect(r => {
                 effectRuns++;
-                lastVal = r.val(c1) + r.val(c2);
+                lastVal = r.get(c1) + r.get(c2);
             }, STABLE);
             expect(effectRuns).toBe(1);
             expect(lastVal).toBe(12);
@@ -136,48 +136,48 @@ describe("ptime guard: correct usage patterns", () => {
 
         test("diamond: both arms stale in same round", () => {
             const s = signal(0);
-            const left = c.compute(r => { return r.val(s) + 1; }, void 0, STABLE);
-            const right = c.compute(r => { return r.val(s) * 10; }, void 0, STABLE);
-            const join = c.compute(r => { return r.val(left) + r.val(right); }, void 0, STABLE);
+            const left = c.compute(r => { return r.get(s) + 1; }, void 0, STABLE);
+            const right = c.compute(r => { return r.get(s) * 10; }, void 0, STABLE);
+            const join = c.compute(r => { return r.get(left) + r.get(right); }, void 0, STABLE);
 
             let effectRuns = 0;
             c.effect(r => {
                 effectRuns++;
-                r.val(join);
+                r.get(join);
             });
             expect(effectRuns).toBe(1);
-            expect(join.get()).toBe(1);
+            expect(c.peek(join)).toBe(1);
 
             c.set(s, 1);
             expect(effectRuns).toBe(2);
-            expect(join.get()).toBe(12);
+            expect(c.peek(join)).toBe(12);
 
             c.set(s, 2);
             expect(effectRuns).toBe(3);
-            expect(join.get()).toBe(23);
+            expect(c.peek(join)).toBe(23);
         });
 
         test("deep diamond with pending/stale split", () => {
             const s = signal(0);
-            const a = c.compute(r => { return r.val(s) + 1; }, void 0, STABLE);
-            const b = c.compute(r => { return r.val(a) + 1; }, void 0, STABLE);
-            const d = c.compute(r => { return r.val(a) + r.val(b); }, void 0, STABLE);
+            const a = c.compute(r => { return r.get(s) + 1; }, void 0, STABLE);
+            const b = c.compute(r => { return r.get(a) + 1; }, void 0, STABLE);
+            const d = c.compute(r => { return r.get(a) + r.get(b); }, void 0, STABLE);
 
             let effectRuns = 0;
             c.effect(r => {
                 effectRuns++;
-                r.val(d);
+                r.get(d);
             });
             expect(effectRuns).toBe(1);
-            expect(d.get()).toBe(3);
+            expect(c.peek(d)).toBe(3);
 
             c.set(s, 1);
             expect(effectRuns).toBe(2);
-            expect(d.get()).toBe(5);
+            expect(c.peek(d)).toBe(5);
 
             c.set(s, 2);
             expect(effectRuns).toBe(3);
-            expect(d.get()).toBe(7);
+            expect(c.peek(d)).toBe(7);
         });
     });
 
@@ -193,14 +193,14 @@ describe("ptime guard: correct usage patterns", () => {
              */
             const s1 = signal(0);
             const s2 = signal(0);
-            const comp = c.compute(r => r.val(s1) + r.val(s2));
+            const comp = c.compute(r => r.get(s1) + r.get(s2));
 
             let effectRuns = 0;
             let lastVal = 0;
             c.effect(r => {
                 effectRuns++;
-                lastVal = r.val(comp);
-                if (lastVal === 1 && s2.get() === 0) {
+                lastVal = r.get(comp);
+                if (lastVal === 1 && c.peek(s2) === 0) {
                     c.set(s2, 10);
                 }
             });
@@ -218,16 +218,16 @@ describe("ptime guard: correct usage patterns", () => {
 
         test("chain: effect writes signal feeding another effect", () => {
             const s = signal(0);
-            const comp = c.compute(r => r.val(s) + 1);
+            const comp = c.compute(r => r.get(s) + 1);
             const s_out = signal(-1);
 
             c.effect(r => {
-                c.set(s_out, r.val(comp));
+                c.set(s_out, r.get(comp));
             });
 
             let lastOut = 0;
             c.effect(r => {
-                lastOut = r.val(s_out);
+                lastOut = r.get(s_out);
             });
             expect(lastOut).toBe(1);
 
@@ -247,18 +247,18 @@ describe("ptime guard: correct usage patterns", () => {
             let c2Runs = 0;
             const c1 = c.compute(r => {
                 c1Runs++;
-                r.val(s);
+                r.get(s);
                 return 0;
             });
             const c2 = c.compute(r => {
                 c2Runs++;
-                return r.val(c1) + 1;
+                return r.get(c1) + 1;
             });
 
             let effectRuns = 0;
             c.effect(r => {
                 effectRuns++;
-                r.val(c2);
+                r.get(c2);
             });
 
             c1Runs = 0;
@@ -282,20 +282,20 @@ describe("ptime guard: correct usage patterns", () => {
 
         test("compute with no subscribers: val() always returns correct value", () => {
             const s = signal(0);
-            const comp = c.compute(r => r.val(s) + 1);
-            expect(comp.get()).toBe(1);
+            const comp = c.compute(r => r.get(s) + 1);
+            expect(c.peek(comp)).toBe(1);
 
             c.set(s, 1);
             c.set(s, 2);
             c.set(s, 3);
             /** val() pulls regardless of flag state */
-            expect(comp.get()).toBe(4);
+            expect(c.peek(comp)).toBe(4);
         });
 
         test("compute gains subscriber after being stale -- subscriber sees current value", () => {
             const s = signal(0);
-            const comp = c.compute(r => r.val(s) + 1);
-            expect(comp.get()).toBe(1);
+            const comp = c.compute(r => r.get(s) + 1);
+            expect(c.peek(comp)).toBe(1);
 
             /** comp gets STALE, no subscriber to pull it */
             c.set(s, 1);
@@ -304,7 +304,7 @@ describe("ptime guard: correct usage patterns", () => {
             /** Now subscribe -- effect creation reads comp.get() -> clears flags */
             let lastVal = 0;
             c.effect(r => {
-                lastVal = r.val(comp);
+                lastVal = r.get(comp);
             });
             expect(lastVal).toBe(3);
 
@@ -319,12 +319,12 @@ describe("ptime guard: correct usage patterns", () => {
         test("batch: two signals feeding same compute", () => {
             const s1 = signal(0);
             const s2 = signal(0);
-            const comp = c.compute(r => r.val(s1) + r.val(s2));
+            const comp = c.compute(r => r.get(s1) + r.get(s2));
 
             let effectRuns = 0;
             c.effect(r => {
                 effectRuns++;
-                r.val(comp);
+                r.get(comp);
             });
             effectRuns = 0;
 
@@ -334,17 +334,17 @@ describe("ptime guard: correct usage patterns", () => {
             });
             /** Single run despite two signal changes */
             expect(effectRuns).toBe(1);
-            expect(comp.get()).toBe(2);
+            expect(c.peek(comp)).toBe(2);
         });
 
         test("batch: same signal set twice, compute runs once", () => {
             const s = signal(0);
-            const comp = c.compute(r => r.val(s) + 1);
+            const comp = c.compute(r => r.get(s) + 1);
 
             let effectRuns = 0;
             c.effect(r => {
                 effectRuns++;
-                r.val(comp);
+                r.get(comp);
             });
             effectRuns = 0;
 
@@ -353,7 +353,7 @@ describe("ptime guard: correct usage patterns", () => {
                 c.set(s, 2);
             });
             expect(effectRuns).toBe(1);
-            expect(comp.get()).toBe(3);
+            expect(c.peek(comp)).toBe(3);
         });
     });
 
@@ -370,17 +370,17 @@ describe("ptime guard: correct usage patterns", () => {
             let effectRuns = 0;
             c.effect(r => {
                 effectRuns++;
-                r.val(current);
+                r.get(current);
             });
             effectRuns = 0;
 
             c.set(head, 1);
             expect(effectRuns).toBe(1);
-            expect(current.get()).toBe(21);
+            expect(c.peek(current)).toBe(21);
 
             c.set(head, 2);
             expect(effectRuns).toBe(2);
-            expect(current.get()).toBe(22);
+            expect(c.peek(current)).toBe(22);
         });
 
         test("deep absorb chain: only first node runs", () => {
@@ -388,7 +388,7 @@ describe("ptime guard: correct usage patterns", () => {
             let c1Runs = 0;
             const c1 = c.compute(r => {
                 c1Runs++;
-                r.val(head);
+                r.get(head);
                 return 0;
             });
             const c2 = c.compute(c1, val => val + 1);
@@ -398,7 +398,7 @@ describe("ptime guard: correct usage patterns", () => {
             let effectRuns = 0;
             c.effect(r => {
                 effectRuns++;
-                r.val(c4);
+                r.get(c4);
             });
             c1Runs = 0;
             effectRuns = 0;

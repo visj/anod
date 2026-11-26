@@ -64,7 +64,7 @@ async function runServer(seed, steps) {
         for (let i = 0; i < NT; i++) {
             server.push("s" + i);
             tasks.push(cx.task((c) => {
-                c.val(rev);
+                c.get(rev);
                 return c.suspend(new Promise((resolve) => {
                     loads.push({ snapshot: server[i], resolve });
                 }));
@@ -74,7 +74,7 @@ async function runServer(seed, steps) {
     /** Watching effects, so loads start and settle as in an app. */
     const seen = [];
     for (let i = 0; i < NT; i++) {
-        c.effect((c) => { seen[i] = c.val(tasks[i]); });
+        c.effect((c) => { seen[i] = c.get(tasks[i]); });
     }
     /** Waiters of every form: each run must resume, with what the tasks hold. */
     const waiters = [];
@@ -194,7 +194,7 @@ async function runServer(seed, steps) {
 
     const check = (step) => {
         for (let i = 0; i < NT; i++) {
-            const value = tasks[i].get();
+            const value = c.peek(tasks[i]);
             const parts = value.split("+").slice(1);
             if (new Set(parts).size !== parts.length) {
                 fail(step, `task ${i} shows a token twice: ${value}`);
@@ -209,8 +209,8 @@ async function runServer(seed, steps) {
             tasks.every((t) => !t.is(LOADING));
         if (quiet) {
             for (let i = 0; i < NT; i++) {
-                if (tasks[i].get() !== server[i]) {
-                    fail(step, `task ${i} holds ${tasks[i].get()}, the server ${server[i]}`);
+                if (c.peek(tasks[i]) !== server[i]) {
+                    fail(step, `task ${i} holds ${c.peek(tasks[i])}, the server ${server[i]}`);
                 }
                 if (seen[i] !== server[i]) {
                     fail(step, `task ${i}'s reader saw ${seen[i]}, the server ${server[i]}`);
@@ -265,8 +265,8 @@ async function runServer(seed, steps) {
             fail(steps, "a post never settled");
         }
         for (let i = 0; i < NT; i++) {
-            if (tasks[i].is(LOADING) || tasks[i].get() !== server[i]) {
-                fail(steps, `in the end task ${i} holds ${tasks[i].get()} (loading ${tasks[i].is(LOADING)}), the server ${server[i]}`);
+            if (tasks[i].is(LOADING) || c.peek(tasks[i]) !== server[i]) {
+                fail(steps, `in the end task ${i} holds ${c.peek(tasks[i])} (loading ${tasks[i].is(LOADING)}), the server ${server[i]}`);
             }
         }
     }

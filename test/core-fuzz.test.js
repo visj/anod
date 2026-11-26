@@ -295,7 +295,7 @@ function fuzzOne(seed, steps, opts = {}) {
             read: (i, c) => {
                 let v;
                 try {
-                    v = c.val(A[i]);
+                    v = c.get(A[i]);
                 } catch (e) {
                     if (!isDefect(e)) {
                         if (ref.val[i] === DISP && e instanceof Error && /disposed/.test(e.message)) return -1;
@@ -312,7 +312,7 @@ function fuzzOne(seed, steps, opts = {}) {
             readU: (i) => {
                 let v;
                 try {
-                    v = A[i].get();
+                    v = c.peek(A[i]);
                 } catch (e) {
                     if (ref.val[i] === DISP) return -1;
                     fail(`${label} get() of ${i} threw ${e && e.message}`);
@@ -465,7 +465,7 @@ function fuzzOne(seed, steps, opts = {}) {
         if (ops.some((op) => op[0] === "dispose")) {
             step -= 0.5;
             for (let k = NS; k < N; k++) {
-                if (!ref.disposed.has(k)) A[k].get();
+                if (!ref.disposed.has(k)) c.peek(A[k]);
             }
             step += 0.5;
             if (failure) throw failure;
@@ -542,7 +542,7 @@ function fuzzOne(seed, steps, opts = {}) {
                     if (!A[k].is(DISPOSED)) fail(`compute ${k} is not DISPOSED after dispose()`);
                     continue;
                 }
-                const v = A[k].get();
+                const v = c.peek(A[k]);
                 const want = ref.val[k];
                 if (isDefect(v) ? want !== ERR : want === ERR || num(v) !== num(want)) {
                     fail(`compute ${k}.get() = ${isDefect(v) ? "ERR" : num(v)}, expected ${want === ERR ? "ERR" : num(want)} after step ${step}`);
@@ -689,7 +689,7 @@ function nestedFuzz(seed, steps) {
     function spawnEffect(owner, tpl, label) {
         const rec = { label, last: null, runs: 0, disposed: false, stable: tpl.stable };
         const body = (c) => {
-            const read = tracked(rec, (d) => c.val(nodeOf(d)));
+            const read = tracked(rec, (d) => c.get(nodeOf(d)));
             const cv = read(tpl.cond);
             if (tpl.stable) {
                 for (const d of tpl.a) read(d);
@@ -712,7 +712,7 @@ function nestedFuzz(seed, steps) {
             /** Lazy: a dep may change and change back between its runs. */
             const rec = { label: `C${j}`, last: null, runs: 0, lazy: true };
             shared[j] = c.compute((c) => {
-                const read = tracked(rec, (d) => c.val(nodeOf(d)));
+                const read = tracked(rec, (d) => c.get(nodeOf(d)));
                 return sharedSpec[j](read);
             });
         }
@@ -808,7 +808,7 @@ function cycleFuzz(seed, steps) {
      *  cycle met in this read, is not caught: it fails the node. */
     const safeRead = (c, i) => {
         try {
-            return c.val(A[i]);
+            return c.get(A[i]);
         } catch (e) {
             if (!isDefect(e)) throw e;
             return -1;
@@ -839,7 +839,7 @@ function cycleFuzz(seed, steps) {
     const NOVALUE = {};
     const pullValue = (i) => {
         try {
-            return A[i].get();
+            return c.peek(A[i]);
         } catch (e) {
             if (e instanceof Error && e.message === "Cycle detected") return NOVALUE;
             throw e;

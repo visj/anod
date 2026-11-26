@@ -19,7 +19,7 @@ describe("finalize", () => {
         const s = signal(0);
         root((r) => {
             r.effect((cx) => {
-                cx.val(s);
+                cx.get(s);
                 cx.finalize(() => log.push("finalize"));
                 log.push("run");
             });
@@ -59,7 +59,7 @@ describe("finalize", () => {
         let run = 0;
         root((r) => {
             r.effect((cx) => {
-                cx.val(s);
+                cx.get(s);
                 run++;
                 if (run === 1) {
                     cx.finalize(() => log.push("finalize-1"));
@@ -193,7 +193,7 @@ describe("finalizers and cleanups in one list", () => {
         const s = signal(0);
         root((r) => {
             r.effect((cx) => {
-                cx.val(s);
+                cx.get(s);
                 cx.cleanup(() => log.push("c1"));
                 cx.finalize(() => log.push("f1"));
                 cx.cleanup(() => log.push("c2"));
@@ -212,12 +212,12 @@ describe("finalizers and cleanups in one list", () => {
         const s = signal(0);
         root((r) => {
             r.effect((cx) => {
-                if (cx.val(s) === 0) {
+                if (cx.get(s) === 0) {
                     cx.cleanup(() => log.push("clean"));
                 } else {
                     cx.finalize(() => log.push("fin"));
                 }
-                log.push("run" + cx.val(s));
+                log.push("run" + cx.get(s));
             });
         });
         expect(log).toEqual(["run0"]);
@@ -237,7 +237,7 @@ describe("finalizers and cleanups in one list", () => {
             });
             r.effect((cx) => {
                 if (!cx.loading(t)) {
-                    log.push("value " + cx.val(t));
+                    log.push("value " + cx.get(t));
                 }
             });
         });
@@ -252,7 +252,7 @@ describe("finalizers and cleanups in one list", () => {
         const s = signal(0);
         root((r) => {
             const t = r.task(async (cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.cleanup(() => log.push("clean" + v));
                 cx.finalize(() => log.push("fin" + v + " aborted " + cx.controller().signal.aborted));
                 return await cx.suspend(new Promise(() => { }));
@@ -297,11 +297,11 @@ describe("finalizers and cleanups in one list", () => {
         root((r) => {
             const k = r.compute((cx) => {
                 cx.finalize(() => log.push("fin"));
-                const v = cx.val(s) * 2;
+                const v = cx.get(s) * 2;
                 log.push("run");
                 return v;
             });
-            expect(k.get()).toBe(2);
+            expect(c.peek(k)).toBe(2);
         });
         expect(log).toEqual(["run", "fin"]);
     });
@@ -312,7 +312,7 @@ describe("finalizers of an interrupted run", () => {
         const s = signal(0);
         const log = [];
         const sp = c.spawn(async (cx) => {
-            const v = cx.val(s);
+            const v = cx.get(s);
             cx.controller();
             cx.finalize(() => log.push("fin" + v + ":" + cx.controller().signal.aborted + ":" + cx.is(DISPOSED)));
             await cx.suspend(new Promise(() => {}));
@@ -327,7 +327,7 @@ describe("finalizers of an interrupted run", () => {
         const s = signal(0);
         const log = [];
         const sp = c.spawn(async (cx) => {
-            const v = cx.val(s);
+            const v = cx.get(s);
             cx.controller();
             cx.finalize(() => cx.controller());
             cx.cleanup(() => log.push("clean" + v + ":" + cx.controller().signal.aborted));
@@ -343,7 +343,7 @@ describe("finalizers of an interrupted run", () => {
         const ds = [deferred(), deferred()];
         const log = [];
         const sp = c.spawn(async (cx) => {
-            const v = cx.val(s);
+            const v = cx.get(s);
             cx.finalize(() => log.push("fin" + v));
             cx.cleanup(() => log.push("cl" + v));
             await cx.suspend(ds[v].promise);
@@ -366,7 +366,7 @@ describe("finalizers of an interrupted run", () => {
         const log = [];
         const r = root((r) => {
             r.spawn(async (cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.finalize(() => {
                     if (v !== 0) {
                         return;
@@ -415,7 +415,7 @@ describe("what a finalizer registers or disposes", () => {
         let e;
         root((r) => {
             e = r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.cleanup(() => log.push("clean" + v));
                 cx.finalize(() => {
                     log.push("fin" + v);
@@ -437,7 +437,7 @@ describe("what a finalizer registers or disposes", () => {
         const log = [];
         const r = root((r) => {
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.finalize(() => cx.cleanup(() => log.push("clean" + v)));
                 log.push("run" + v);
             });
@@ -452,7 +452,7 @@ describe("what a finalizer registers or disposes", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.finalize(() => {
                     cx.effect((cx2) => {
                         log.push("fchild" + v);
@@ -470,7 +470,7 @@ describe("what a finalizer registers or disposes", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 log.push("run" + v);
                 cx.cleanup(() => {
                     cx.finalize(() => log.push("fin-from-clean" + v));
@@ -510,7 +510,7 @@ describe("finalizers of a shielded run", () => {
         const d = deferred();
         const log = [];
         const sp = c.spawn(async (cx) => {
-            const v = cx.val(s);
+            const v = cx.get(s);
             cx.finalize(() => log.push("fin" + v));
             cx.cleanup(() => log.push("cl" + v));
             log.push("start" + v);

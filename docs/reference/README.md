@@ -141,7 +141,7 @@ Lines of code (each file in full, mount glue included; the React glue is about 1
   - `refresh()` on any compute or effect, for a retry or a value from outside the graph (13).
   - The shortest code in most examples.
 - **Weak:**
-  - No boundaries: loading and error UI is checked by hand with `c.pending()` and `c.rejected()` (13).
+  - No boundaries: loading and error UI is checked by hand with `c.loading()` and `c.error()` (13).
   - Consistency across tasks needs an explicit join (06).
 
 The honest summary: **anod isn't better at async in general; it covers a different part of it.** The others are strongest where async produces a value to display: queries, reloads, transitions and boundaries. anod is strongest where async *does* something, in effects, writes, transactions and shutdown, where the others leave you to write it by hand.
@@ -152,20 +152,20 @@ Changes to anod suggested by these examples, roughly from smallest to largest.
 
 ### 1. Tell readers when a task starts loading again (05, 12, 13): done
 
-A task that re-ran because a dependency changed didn't tell its readers it was loading, so `c.pending(task)` was never seen as `true` on a reload. Now:
+A task that re-ran because a dependency changed didn't tell its readers it was loading, so `c.loading(task)` was never seen as `true` on a reload. Now:
 
 - A task that starts loading, and wasn't loading already, tells its readers. Both the promise and the callback form of `c.suspend()` do.
 - Its settle always counts as a change, even to an equal value, so readers run again and see the loading end. `c.equal()` still applies to a sync result, but no longer hides an async settle.
 
 Readers run twice per reload: once when loading starts and once when it settles.
 
-`c.pending()` with no argument also answers "is anything this node has read so far loading?".
+`c.loading()` with no argument also answers "is anything this node has read so far loading?".
 
-Example 12 needed no engine change. Its task is still loading `"A"` when the user looks up `"B"`, so its readers aren't told again. The effect now reads the name it shows with `c.val()`, so it runs when the name changes.
+Example 12 needed no engine change. Its task is still loading `"A"` when the user looks up `"B"`, so its readers aren't told again. The effect now reads the name it shows with `c.get()`, so it runs when the name changes.
 
 ### 2. `refresh()` (13): done
 
-`node.refresh()`, or `c.refresh()` from inside a run, runs a compute, task, effect, spawn or action again as if a dependency had changed. Only that node runs; its readers run only if its value changes. This differs from `notify()` on a signal, which runs everything that reads the signal. A compute with no readers goes stale and runs on its next read. Called while the engine is busy, including during the node's own run, it is queued like a write.
+`node.refresh()`, or `c.refresh()` from inside a run, runs a compute, task, effect, spawn or action again as if a dependency had changed. Only that node runs; its readers run only if its value changes. This differs from `c.touch()` on a signal, which runs everything that reads the signal. A compute with no readers goes stale and runs on its next read. Called while the engine is busy, including during the node's own run, it is queued like a write.
 
 It covers a retry (13) and any value derived from outside the graph, such as `localStorage`, sync or async.
 
@@ -191,4 +191,4 @@ Both can be written in user code. If they come up often, an argument to `shield(
 ### Not proposed
 
 - **Global consistency (06):** Solid and Svelte hold updates until async work settles, which rules out tearing but costs read-after-write (14). anod's explicit join keeps writes synchronous. That's a trade-off, not a gap; document the join.
-- **Loading and error boundaries:** they belong in a UI layer (katode), built on `c.pending()` and `c.recover()`.
+- **Loading and error boundaries:** they belong in a UI layer (katode), built on `c.loading()` and `c.recover()`.

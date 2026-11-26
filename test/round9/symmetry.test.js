@@ -60,7 +60,7 @@ describe("c.set(): the same verb on a signal and on a task", () => {
 		}
 		expect(err.type).toBe(PANIC);
 		expect(err.error).toBe("upd");
-		expect(r.get()).toBe(0);
+		expect(c.peek(r)).toBe(0);
 	});
 
 	/** DECIDED DIFFERENCE (2026-11-25): as above. In a step the write lands when the step ends, so the updater's throw is not the step's to catch. Was U4, on a resource. Where it goes is not decided: it is unhandled today, though the spawn's root has a handler (see the round 9 summary). */
@@ -79,7 +79,7 @@ describe("c.set(): the same verb on a signal and on a task", () => {
 					}
 				});
 			});
-			setTimeout(() => console.log(JSON.stringify({ log, rejected, value: r.get() })), 30);
+			setTimeout(() => console.log(JSON.stringify({ log, rejected, value: c.peek(r) })), 30);
 		`);
 		expect(out).toEqual({ log: [], rejected: ["Defect:upd"], value: 0 });
 	});
@@ -96,6 +96,6 @@ describe("c.set(): the same verb on a signal and on a task", () => {
 			log.push("after");
 		});
 		expect(log).toEqual(["after", "updater"]);
-		expect(r.get()).toBe(1);
+		expect(c.peek(r)).toBe(1);
 	});
 });

@@ -28,14 +28,14 @@ describe("the controller is aborted before cleanups run", () => {
         const s = signal(0);
         const seen = [];
         const comp = c.compute((cx) => {
-            const v = cx.val(s);
+            const v = cx.get(s);
             const signal = cx.controller().signal;
             cx.cleanup(() => seen.push(signal.aborted));
             return v;
         });
-        comp.get();
+        c.peek(comp);
         c.set(s, 1);
-        comp.get();
+        c.peek(comp);
         expect(seen).toEqual([true]);
     });
 
@@ -46,7 +46,7 @@ describe("the controller is aborted before cleanups run", () => {
             cx.cleanup(() => seen.push(signal.aborted));
             return 1;
         });
-        comp.get();
+        c.peek(comp);
         comp.dispose();
         expect(seen).toEqual([true]);
     });
@@ -55,7 +55,7 @@ describe("the controller is aborted before cleanups run", () => {
         const s = signal(0);
         const seen = [];
         c.effect((cx) => {
-            cx.val(s);
+            cx.get(s);
             const signal = cx.controller().signal;
             cx.cleanup(() => seen.push(signal.aborted));
         });
@@ -82,7 +82,7 @@ describe("teardown runs abort, then finalize, then children, then cleanups", () 
         /** A callback suspend that never resolves keeps the run in
          *  flight, so its finalizers are still pending. */
         return c.spawn((cx) => {
-            const v = cx.val(s);
+            const v = cx.get(s);
             cx.controller().signal.addEventListener("abort", () => log.push("abort" + v));
             cx.cleanup(() => log.push("cleanup" + v));
             cx.finalize(() => log.push("finalize" + v));
@@ -113,14 +113,14 @@ describe("teardown runs abort, then finalize, then children, then cleanups", () 
         const s = signal(0);
         const log = [];
         const comp = c.compute((cx) => {
-            const v = cx.val(s);
+            const v = cx.get(s);
             cx.controller().signal.addEventListener("abort", () => log.push("abort" + v));
             cx.cleanup(() => log.push("cleanup" + v));
             return v;
         });
-        comp.get();
+        c.peek(comp);
         c.set(s, 1);
-        comp.get();
+        c.peek(comp);
         comp.dispose();
         expect(log).toEqual(["abort0", "cleanup0", "abort1", "cleanup1"]);
     });
@@ -131,7 +131,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
         const s = signal(0);
         const log = [];
         c.effect((cx) => {
-            cx.val(s);
+            cx.get(s);
             cx.cleanup(() => log.push(1));
             cx.cleanup(() => {
                 log.push(2);
@@ -158,7 +158,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
         let runs = 0;
         const comp = c.compute((cx) => {
             runs++;
-            const v = cx.val(s);
+            const v = cx.get(s);
             if (v === 0) {
                 cx.cleanup(() => {
                     throw new Error("boom");
@@ -166,14 +166,14 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
             }
             return v * 10;
         });
-        expect(comp.get()).toBe(0);
+        expect(c.peek(comp)).toBe(0);
         c.set(s, 1);
-        expect(comp.get().type).toBe(PANIC);
+        expect(c.peek(comp).type).toBe(PANIC);
         expect(comp.is(ERROR)).toBe(true);
-        expect(comp.get().error.message).toBe("boom");
+        expect(c.peek(comp).error.message).toBe("boom");
         expect(runs).toBe(1);
         c.set(s, 2);
-        expect(comp.get()).toBe(20);
+        expect(c.peek(comp)).toBe(20);
         expect(runs).toBe(2);
     });
 
@@ -183,7 +183,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
         let runs = 0;
         const e = c.effect((cx) => {
             runs++;
-            const v = cx.val(s);
+            const v = cx.get(s);
             cx.recover((err) => {
                 caught.push(v + ": " + err.error.message);
             });
@@ -222,7 +222,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
             });
             e = r.effect((cx) => {
                 runs++;
-                cx.val(s);
+                cx.get(s);
                 cx.recover((err) => {
                     caught.push("own: " + err.error.message);
                     throw err;
@@ -241,7 +241,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
     test("an unhandled one reaches the writer", () => {
         const s = signal(0);
         c.effect((cx) => {
-            cx.val(s);
+            cx.get(s);
             cx.cleanup(() => {
                 throw new Error("boom");
             });
@@ -318,7 +318,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
                 caught.push(err.error.message);
             });
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.cleanup(() => {
                     if (v === 1) {
                         throw new Error("cleanup");
@@ -351,7 +351,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
                 caught.push(err.error.message);
             });
             e = r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.finalize(() => {
                     if (v === 1) {
                         throw new Error("finalize");
@@ -373,7 +373,7 @@ describe("an async run is torn down by the next run", () => {
         const s = signal(0);
         const log = [];
         c.spawn(async (cx) => {
-            const v = cx.val(s);
+            const v = cx.get(s);
             cx.cleanup(() => log.push("cleanup" + v));
             cx.effect((cx2) => {
                 cx2.cleanup(() => log.push("child" + v));
@@ -392,7 +392,7 @@ describe("an async run is torn down by the next run", () => {
         const s = signal(0);
         const log = [];
         c.spawn(async (cx) => {
-            const v = cx.val(s);
+            const v = cx.get(s);
             cx.controller().signal.addEventListener("abort", () => log.push("abort" + v));
             cx.cleanup(() => log.push("cleanup" + v));
             cx.finalize(() => log.push("finalize" + v));
@@ -406,7 +406,7 @@ describe("an async run is torn down by the next run", () => {
         const s = signal(0);
         const log = [];
         const t = c.task(async (cx) => {
-            const v = cx.val(s);
+            const v = cx.get(s);
             cx.cleanup(() => log.push("cleanup" + v));
             return await cx.suspend(new Promise(() => {}));
         });
@@ -426,7 +426,7 @@ describe("teardown order across a tree", () => {
         const r = root((r) => {
             r.cleanup(() => log.push("root"));
             r.effect((cx) => {
-                cx.val(s);
+                cx.get(s);
                 cx.cleanup(() => log.push("A"));
                 cx.effect((cx2) => {
                     cx2.cleanup(() => log.push("A1"));
@@ -482,7 +482,7 @@ describe("teardown order across a tree", () => {
         const counts = { e: 0, k: 0, ch: 0, runs: 0 };
         const r = root((r) => {
             r.effect((cx) => {
-                cx.val(s);
+                cx.get(s);
                 counts.runs++;
                 cx.cleanup(() => counts.e++);
                 cx.compute((cx2) => {
@@ -525,7 +525,7 @@ describe("teardown order across a tree", () => {
         const route = signal(0);
         const log = [];
         const owner = c.effect((cx) => {
-            const v = cx.val(route);
+            const v = cx.get(route);
             cx.cleanup(() => log.push("owner-cl" + v));
             cx.spawn(async (cx2) => {
                 cx2.controller().signal.addEventListener("abort", () => log.push("abort" + v));
@@ -560,7 +560,7 @@ describe("what a cleanup sees", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                cx.val(s);
+                cx.get(s);
                 cx.cleanup(() => log.push("owner " + cx.is(DISPOSED)));
                 cx.effect((cx2) => {
                     cx2.cleanup(() => log.push("child " + cx2.is(DISPOSED)));
@@ -576,7 +576,7 @@ describe("what a cleanup sees", () => {
         const log = [];
         const r = root((r) => {
             r.spawn(async (cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.cleanup(() => log.push(v + ":" + cx.is(DISPOSED) + ":" + cx.is(LOADING)));
                 await cx.suspend(new Promise(() => {}));
             });
@@ -590,10 +590,10 @@ describe("what a cleanup sees", () => {
         const s = signal(5);
         let seen = null;
         const r = root((r) => {
-            const k = r.compute((cx) => cx.val(s) * 2);
+            const k = r.compute((cx) => cx.get(s) * 2);
             r.effect((cx) => {
                 cx.cleanup(() => {
-                    seen = k.get();
+                    seen = c.peek(k);
                 });
             });
         });
@@ -605,7 +605,7 @@ describe("what a cleanup sees", () => {
         const log = [];
         const r = root((r) => {
             const k = r.compute(() => 5);
-            r.cleanup(() => k.get());
+            r.cleanup(() => c.peek(k));
             r.cleanup(() => log.push("other"));
         });
         let err = null;
@@ -635,19 +635,19 @@ describe("what a cleanup sees", () => {
         root((r) => {
             const k = r.compute(() => 1);
             r.effect((cx) => {
-                cx.val(t);
+                cx.get(t);
                 cx.cleanup(() => {
-                    attempt("e.val", () => cx.val(s));
+                    attempt("e.val", () => cx.get(s));
                     attempt("e.rejected", () => cx.error(k));
                     attempt("e.pending0", () => cx.loading());
                 });
             });
             const kk = r.compute((cx) => {
-                cx.val(t);
-                cx.cleanup(() => attempt("k.val", () => cx.val(s)));
+                cx.get(t);
+                cx.cleanup(() => attempt("k.val", () => cx.get(s)));
                 return 1;
             });
-            r.effect((cx) => cx.val(kk));
+            r.effect((cx) => cx.get(kk));
         });
         c.set(t, 1);
         expect(out.slice().sort()).toEqual(["e.pending0:ok", "e.rejected:throws", "e.val:throws", "k.val:throws"]);
@@ -660,7 +660,7 @@ describe("the controller in a teardown", () => {
         const log = [];
         const r = root((r) => {
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.controller().signal.addEventListener("abort", () => {
                     log.push("listener" + v + ":" + cx.controller().signal.aborted);
                 });
@@ -668,14 +668,14 @@ describe("the controller in a teardown", () => {
             });
         });
         const k = c.compute((cx) => {
-            const v = cx.val(s);
+            const v = cx.get(s);
             cx.controller().signal.addEventListener("abort", () => cx.controller());
             cx.cleanup(() => log.push("k" + v + ":" + cx.controller().signal.aborted));
             return v;
         });
-        k.get();
+        c.peek(k);
         c.set(s, 1);
-        k.get();
+        c.peek(k);
         expect(log).toEqual(["listener0:true", "clean0:true", "k0:true"]);
         r.dispose();
         k.dispose();
@@ -686,7 +686,7 @@ describe("the controller in a teardown", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.controller();
                 cx.effect((cx2) => {
                     cx2.cleanup(() => cx.controller());
@@ -703,7 +703,7 @@ describe("the controller in a teardown", () => {
         const log = [];
         const r = root((r) => {
             r.effect((top) => {
-                const v = top.val(s);
+                const v = top.get(s);
                 top.controller();
                 top.effect((mid) => {
                     mid.effect((leaf) => {
@@ -728,7 +728,7 @@ describe("the controller in a teardown", () => {
             otherCtrl = cx.controller();
         });
         const e = c.effect((cx) => {
-            cx.val(s);
+            cx.get(s);
             cx.cleanup(() => seen.push(other.controller() === otherCtrl, other.controller().signal.aborted));
         });
         c.set(s, 1);
@@ -743,7 +743,7 @@ describe("the controller in a teardown", () => {
         let O;
         root((r) => {
             O = r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.effect((cx2) => {
                     cx2.cleanup(() => {
                         if (v === 0) {
@@ -764,7 +764,7 @@ describe("nodes and registrations a teardown makes", () => {
         const log = [];
         const r = root((r) => {
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.cleanup(() => {
                     log.push("c" + v);
                     cx.cleanup(() => log.push("cc" + v));
@@ -786,9 +786,9 @@ describe("nodes and registrations a teardown makes", () => {
         const log = [];
         const r = root((r) => {
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.effect((cx2) => {
-                    log.push("A" + v + ":" + cx2.val(t));
+                    log.push("A" + v + ":" + cx2.get(t));
                     cx2.cleanup(() => log.push("cleanA" + v));
                 });
                 cx.effect((cx2) => {
@@ -815,7 +815,7 @@ describe("nodes and registrations a teardown makes", () => {
         let O;
         const r = root((r) => {
             O = r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.effect((cx2) => {
                     cx2.cleanup(() => {
                         if (O.is(DISPOSED)) {
@@ -845,14 +845,14 @@ describe("nodes and registrations a teardown makes", () => {
         const log = [];
         const r = root((r) => {
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.cleanup(() => {
                     /** On dispose the owner is disposed already: creating would throw. */
                     if (cx.is(DISPOSED)) {
                         return;
                     }
                     cx.effect((cx2) => {
-                        log.push("N" + v + ":" + cx2.val(t));
+                        log.push("N" + v + ":" + cx2.get(t));
                         cx2.cleanup(() => log.push("cleanN" + v));
                     });
                 });
@@ -881,7 +881,7 @@ describe("nodes and registrations a teardown makes", () => {
                 cx.cleanup(() => {
                     log.push("B");
                     A.effect((cx2) => {
-                        log.push("N" + cx2.val(s));
+                        log.push("N" + cx2.get(s));
                         cx2.cleanup(() => log.push("Nclean"));
                     });
                 });
@@ -935,7 +935,7 @@ describe("nodes and registrations a teardown makes", () => {
         let o;
         root((r) => {
             o = r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 log.push("run" + v);
                 cx.cleanup(() => log.push("oclean" + v));
                 cx.effect((cx2) => {
@@ -981,12 +981,12 @@ describe("writes made by cleanups", () => {
         const s = signal(0);
         const log = [];
         const r = root((r) => {
-            r.effect((cx) => log.push("A" + cx.val(s)));
+            r.effect((cx) => log.push("A" + cx.get(s)));
             r.effect((cx) => {
                 cx.cleanup(() => cx.set(s, 1));
             });
         });
-        const out = c.effect((cx) => log.push("out" + cx.val(s)));
+        const out = c.effect((cx) => log.push("out" + cx.get(s)));
         r.dispose();
         expect(log).toEqual(["A0", "out0", "out1"]);
         out.dispose();
@@ -998,8 +998,8 @@ describe("writes made by cleanups", () => {
         const log = [];
         const r = root((r) => {
             r.effect((cx) => {
-                const a = cx.val(s);
-                const b = cx.val(s2);
+                const a = cx.get(s);
+                const b = cx.get(s2);
                 log.push(a + ":" + b);
                 cx.cleanup(() => cx.set(s2, a + 1));
             });
@@ -1019,7 +1019,7 @@ describe("writes made by cleanups", () => {
                 c.set(b, 1);
             }));
         });
-        const out = c.effect((cx) => log.push(cx.val(a) + cx.val(b)));
+        const out = c.effect((cx) => log.push(cx.get(a) + cx.get(b)));
         r.dispose();
         expect(log).toEqual([0, 2]);
         out.dispose();
@@ -1204,14 +1204,14 @@ describe("teardown errors reach the caller in the order they happened", () => {
         root((r) => {
             r.recover((e) => errs.push(e.error));
             const k = r.compute((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw "kx";
                 }
-                return cx.val(s);
+                return cx.get(s);
             });
             a = r.effect((cx) => {
                 cx.cleanup(() => log.push("pre"));
-                const v = cx.val(k);
+                const v = cx.get(k);
                 cx.cleanup(() => log.push("post" + v));
             });
         });

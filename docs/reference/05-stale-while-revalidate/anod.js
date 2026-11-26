@@ -10,12 +10,12 @@ export function mount({ api, show }) {
 		});
 
 		c.effect((c) => {
-			const data = c.val(list);
+			const data = c.get(list);
 			if (data === void 0) {
 				show("loading");
 			} else {
 				const text = `page ${data.n}: ${data.items.join(", ")}`;
-				show(c.pending(list) ? `${text} (updating)` : text);
+				show(c.loading(list) ? `${text} (updating)` : text);
 			}
 		});
 	});

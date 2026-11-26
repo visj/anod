@@ -15,10 +15,10 @@ export function mount({ api, show }) {
 		});
 
 		c.effect((c) => {
-			if (c.pending([user, projects])) {
+			if (c.loading([user, projects])) {
 				show("loading");
 			} else {
-				show(`${c.val(user).name}: ${c.val(projects).join(", ")}`);
+				show(`${c.get(user).name}: ${c.get(projects).join(", ")}`);
 			}
 		});
 	});

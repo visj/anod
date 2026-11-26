@@ -188,7 +188,7 @@ describe("findings", () => {
 		});
 		await idle();
 		onMessage("m1");
-		expect(incoming.get()).toBe("m1");
+		expect(c.peek(incoming)).toBe("m1");
 	});
 });
 
@@ -231,7 +231,7 @@ describe("uncovered guarantees (passing)", () => {
 			c.effect(route, (r, c) => {
 				const data = c.task(async (c) => await c.suspend(api.call(r, c.controller().signal)));
 				c.effect((c) => {
-					ui.push(c.loading(data) ? r + ": loading" : r + ": " + c.val(data));
+					ui.push(c.loading(data) ? r + ": loading" : r + ": " + c.get(data));
 				});
 				c.cleanup(() => api.log.push("unmount " + r));
 			});
@@ -259,7 +259,7 @@ describe("uncovered guarantees (passing)", () => {
 				});
 				c.effect((c) => {
 					const inner = c.task(async (c) => await c.suspend(api.call("inner", c.controller().signal)));
-					c.effect((c) => ui.push("inner " + (c.loading(inner) ? "…" : c.val(inner))));
+					c.effect((c) => ui.push("inner " + (c.loading(inner) ? "…" : c.get(inner))));
 				});
 			});
 			api.respond("user", "u1");
@@ -293,7 +293,7 @@ describe("uncovered guarantees (passing)", () => {
 				if (c.loading([user, projects, details])) {
 					ui.push("loading");
 				} else {
-					ui.push(c.val(user) + "/" + c.val(projects) + "/" + c.val(details));
+					ui.push(c.get(user) + "/" + c.get(projects) + "/" + c.get(details));
 				}
 			});
 		});
@@ -400,7 +400,7 @@ describe("uncovered guarantees (passing)", () => {
 					});
 				});
 			});
-			c.effect((c) => ui.push(c.loading(results) ? "…" : c.val(results)));
+			c.effect((c) => ui.push(c.loading(results) ? "…" : c.get(results)));
 		});
 		for (let i = 1; i <= 1000; i++) c.set(q, "q" + i);
 		expect(live).toBe(1);
@@ -420,26 +420,26 @@ describe("uncovered guarantees (passing): interop", () => {
 		const on = (key, c) => target.addEventListener("x", () => hits[key]++, { signal: c.controller().signal });
 		root((c) => {
 			c.effect((c) => {
-				c.val(tick);
+				c.get(tick);
 				on("effect", c);
 			});
 			c.effect(tick, (v, c) => on("bound", c));
 			c.spawn(async (c) => {
-				c.val(tick);
+				c.get(tick);
 				on("spawn", c);
 				await c.suspend(Promise.resolve());
 			});
 			const k = c.compute((c) => {
 				on("compute", c);
-				return c.val(tick);
+				return c.get(tick);
 			});
 			const t = c.task(async (c) => {
 				on("task", c);
-				return c.val(tick);
+				return c.get(tick);
 			});
 			c.effect((c) => {
-				c.val(k);
-				c.val(t);
+				c.get(k);
+				c.get(t);
 			});
 		});
 		for (let i = 1; i <= 1000; i++) c.set(tick, i);
@@ -463,15 +463,15 @@ describeSrc("uncovered guarantees (passing): long sessions", () => {
 			const viaMount = c.task(async (c) => await c.suspend(never()));
 			tasks.push(viaAwait, viaCallback, viaMount);
 			c.spawn(async (c) => {
-				c.val(tick);
+				c.get(tick);
 				await c.suspend(viaAwait);
 			});
 			c.spawn(async (c) => {
-				c.val(tick);
+				c.get(tick);
 				await c.suspend(r);
 			});
 			c.spawn((c) => {
-				c.val(tick);
+				c.get(tick);
 				c.suspend(viaCallback, () => {});
 			});
 			c.effect(show, (on, c) => {

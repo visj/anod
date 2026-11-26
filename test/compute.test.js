@@ -1,19 +1,20 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, LAZY, EAGER, STABLE, TRACKING } from "#anod";
+import { signal, root, batch, c, LAZY, EAGER, STABLE } from "#anod";
+import { TRACKING } from "#anod-internal";
 
 describe("compute", () => {
     test("returns initial value of wrapped function", () => {
         const c1 = c.compute(() => 1);
-        expect(c1.get()).toBe(1); // "Should compute initial value"
+        expect(c.peek(c1)).toBe(1); // "Should compute initial value"
     });
 
     test("does not re-occur when read multiple times", () => {
         let count = 0;
         const c1 = c.compute(() => { count++; });
 
-        c1.get();
-        c1.get();
-        c1.get();
+        c.peek(c1);
+        c.peek(c1);
+        c.peek(c1);
         expect(count).toBe(1);
     });
 
@@ -23,11 +24,11 @@ describe("compute", () => {
             let count = 0;
             const c1 = c.compute(c => {
                 count++;
-                return c.val(s1);
+                return c.get(s1);
             });
 
             c.set(s1, 2);
-            expect(c1.get()).toBe(2);
+            expect(c.peek(c1)).toBe(2);
             expect(count).toBe(2);
         });
 
@@ -36,10 +37,10 @@ describe("compute", () => {
             let count = 0;
             c.compute(c => {
                 count++;
-                return c.val(s1);
+                return c.get(s1);
             });
 
-            s1.get();
+            c.peek(s1);
             expect(count).toBe(1);
         });
     });
@@ -52,15 +53,15 @@ describe("compute", () => {
 
         const c1 = c.compute(c => {
             count++;
-            return c.val(s1) ? c.val(s2) : c.val(s3);
+            return c.get(s1) ? c.get(s2) : c.get(s3);
         });
 
-        c1.get();
+        c.peek(c1);
         count = 0;
 
         test("updates on active dependencies", () => {
             c.set(s2, 5);
-            expect(c1.get()).toBe(5);
+            expect(c.peek(c1)).toBe(5);
             expect(count).toBe(1);
             count = 0;
         });
@@ -68,7 +69,7 @@ describe("compute", () => {
         test("does not update on inactive dependencies", () => {
             c.set(s3, 5);
             expect(count).toBe(0);
-            expect(c1.get()).toBe(5);
+            expect(c.peek(c1)).toBe(5);
         });
 
         test("deactivates obsolete dependencies", () => {
@@ -80,7 +81,7 @@ describe("compute", () => {
 
         test("activates new dependencies", () => {
             c.set(s3, 7);
-            expect(c1.get()).toBe(7);
+            expect(c.peek(c1)).toBe(7);
             expect(count).toBe(1);
         });
     });
@@ -94,17 +95,17 @@ describe("compute", () => {
             s1 = signal(1);
         });
 
-        c1.get();
+        c.peek(c1);
         count = 0;
         c.set(s1, 2);
 
-        c1.get();
+        c.peek(c1);
         expect(count).toBe(0);
     });
 
     test("returns undefined from void function", () => {
         const c1 = c.compute(() => {});
-        expect(c1.get()).toBeUndefined();
+        expect(c.peek(c1)).toBeUndefined();
     });
 
     describe("with a dependency on a computation", () => {
@@ -114,22 +115,22 @@ describe("compute", () => {
 
         const c1 = c.compute(c => {
             countOne++;
-            return c.val(s1);
+            return c.get(s1);
         });
 
         const c2 = c.compute(c => {
             countTwo++;
-            return c.val(c1);
+            return c.get(c1);
         });
 
         test("does not cause re-evaluation prematurely", () => {
-            c2.get();
+            c.peek(c2);
             expect(countOne).toBe(1);
         });
 
         test("occurs when computation updates", () => {
             c.set(s1, 2);
-            expect(c2.get()).toBe(2);
+            expect(c.peek(c2)).toBe(2);
             expect(countOne).toBe(2);
             expect(countTwo).toBe(2);
         });
@@ -140,33 +141,33 @@ describe("compute", () => {
             let order = "";
             const s1 = signal(0);
 
-            const c1 = c.compute(c => { order += "c1"; return c.val(s1); });
-            const c2 = c.compute(c => { order += "c2"; return c.val(s1); });
-            const c3 = c.compute(c => { c.val(c1); c.val(c2); order += "c3"; });
+            const c1 = c.compute(c => { order += "c1"; return c.get(s1); });
+            const c2 = c.compute(c => { order += "c2"; return c.get(s1); });
+            const c3 = c.compute(c => { c.get(c1); c.get(c2); order += "c3"; });
 
             order = "";
             c.set(s1, 1);
-            c3.get();
+            c.peek(c3);
             expect(order).toBe("c1c2c3"); // "Should execute strictly left-to-right topological order"
         });
 
         test("only propagates once with linear convergences", () => {
             const s1 = signal(0);
-            const c1 = c.compute(c => c.val(s1));
-            const c2 = c.compute(c => c.val(s1));
-            const c3 = c.compute(c => c.val(s1));
-            const c4 = c.compute(c => c.val(s1));
-            const c5 = c.compute(c => c.val(s1));
+            const c1 = c.compute(c => c.get(s1));
+            const c2 = c.compute(c => c.get(s1));
+            const c3 = c.compute(c => c.get(s1));
+            const c4 = c.compute(c => c.get(s1));
+            const c5 = c.compute(c => c.get(s1));
 
             let count = 0;
             const c6 = c.compute(c => {
                 count++;
-                return (c.val(c1)) + (c.val(c2)) + (c.val(c3)) + (c.val(c4)) + (c.val(c5));
+                return (c.get(c1)) + (c.get(c2)) + (c.get(c3)) + (c.get(c4)) + (c.get(c5));
             });
 
             count = 0;
             c.set(s1, 1);
-            c6.get();
+            c.peek(c6);
             expect(count).toBe(1); // "Converging nodes should only trigger the sink once"
         });
     });
@@ -184,17 +185,17 @@ describe("compute", () => {
         const computes = [];
         const effects = [];
         const c1 = c.compute(c => {
-            c.val(s1);
+            c.get(s1);
             computes.push(c.version());
         });
         c.effect(c => {
-            c.val(s1);
+            c.get(s1);
             effects.push(c.version());
         });
         c.set(s1, 1);
-        c1.get();
+        c.peek(c1);
         c.set(s1, 2);
-        c1.get();
+        c.peek(c1);
         expect(computes.length).toBe(3);
         expect(effects.length).toBe(3);
         for (let i = 1; i < 3; i++) {
@@ -207,50 +208,50 @@ describe("compute", () => {
         test("a chain with no reader does no work on writes, then runs each link once on read", () => {
             const s1 = signal(0);
             const runs = [0, 0, 0];
-            const c1 = c.compute(c => { runs[0]++; return c.val(s1) + 1; });
-            const c2 = c.compute(c => { runs[1]++; return c.val(c1) * 2; });
-            const c3 = c.compute(c => { runs[2]++; return c.val(c2) - c.val(c1); });
+            const c1 = c.compute(c => { runs[0]++; return c.get(s1) + 1; });
+            const c2 = c.compute(c => { runs[1]++; return c.get(c1) * 2; });
+            const c3 = c.compute(c => { runs[2]++; return c.get(c2) - c.get(c1); });
             for (let i = 1; i <= 5; i++) {
                 c.set(s1, i);
             }
             expect(runs).toEqual([1, 1, 1]);
-            expect(c3.get()).toBe(6);
+            expect(c.peek(c3)).toBe(6);
             expect(runs).toEqual([2, 2, 2]);
-            expect(c3.get()).toBe(6);
+            expect(c.peek(c3)).toBe(6);
             expect(runs).toEqual([2, 2, 2]);
         });
 
         test("a source that changes and changes back re-runs only the first link on read", () => {
             const s1 = signal(1);
             const runs = [0, 0];
-            const c1 = c.compute(c => { runs[0]++; return c.val(s1) * 2; });
-            const c2 = c.compute(c => { runs[1]++; return c.val(c1) + 1; });
+            const c1 = c.compute(c => { runs[0]++; return c.get(s1) * 2; });
+            const c2 = c.compute(c => { runs[1]++; return c.get(c1) + 1; });
             c.set(s1, 2);
             c.set(s1, 1);
-            expect(c2.get()).toBe(3);
+            expect(c.peek(c2)).toBe(3);
             expect(runs).toEqual([2, 1]);
         });
 
         test("get() of a middle link leaves the links below it stale, and they catch up on their own read", () => {
             const s1 = signal(1);
             const runs = [0, 0];
-            const c1 = c.compute(c => { runs[0]++; return c.val(s1) + 1; });
-            const c2 = c.compute(c => { runs[1]++; return c.val(c1) * 10; });
+            const c1 = c.compute(c => { runs[0]++; return c.get(s1) + 1; });
+            const c2 = c.compute(c => { runs[1]++; return c.get(c1) * 10; });
             c.set(s1, 5);
-            expect(c1.get()).toBe(6);
+            expect(c.peek(c1)).toBe(6);
             expect(runs).toEqual([2, 1]);
-            expect(c2.get()).toBe(60);
+            expect(c.peek(c2)).toBe(60);
             expect(runs).toEqual([2, 2]);
         });
 
         test("a compute left pending by an unchanged pull still passes later changes on", () => {
             const s1 = signal(0);
             const seen = [];
-            const c1 = c.compute(c => c.val(s1) % 2);
-            const c2 = c.compute(c => c.val(c1) + 100);
-            c2.get();
+            const c1 = c.compute(c => c.get(s1) % 2);
+            const c2 = c.compute(c => c.get(c1) + 100);
+            c.peek(c2);
             c.set(s1, 2);
-            c2.get();
+            c.peek(c2);
             c.effect(c2, v => { seen.push(v); }, LAZY);
             c.set(s1, 3);
             c.set(s1, 5);
@@ -264,13 +265,13 @@ describe("compute", () => {
             const s1 = signal(1);
             const runs = { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0 };
             const seen = [];
-            const a = c.compute(c => { runs.a++; return c.val(s1) + 1; });
-            const b = c.compute(c => { runs.b++; return c.val(s1) * 2; });
-            const c1 = c.compute(c => { runs.c++; return c.val(s1) * 3; });
-            const d = c.compute(c => { runs.d++; return c.val(a) + c.val(b); });
-            const e = c.compute(c => { runs.e++; return c.val(b) + c.val(c1); });
-            const f = c.compute(c => { runs.f++; return [c.val(d), c.val(e), c.val(s1)]; });
-            c.effect(c => { seen.push(c.val(f)); });
+            const a = c.compute(c => { runs.a++; return c.get(s1) + 1; });
+            const b = c.compute(c => { runs.b++; return c.get(s1) * 2; });
+            const c1 = c.compute(c => { runs.c++; return c.get(s1) * 3; });
+            const d = c.compute(c => { runs.d++; return c.get(a) + c.get(b); });
+            const e = c.compute(c => { runs.e++; return c.get(b) + c.get(c1); });
+            const f = c.compute(c => { runs.f++; return [c.get(d), c.get(e), c.get(s1)]; });
+            c.effect(c => { seen.push(c.get(f)); });
             c.set(s1, 2);
             c.set(s1, 3);
             expect(seen).toEqual([[4, 5, 1], [7, 10, 2], [10, 15, 3]]);
@@ -279,14 +280,14 @@ describe("compute", () => {
 
         test("a deep diamond with a branch that cuts off: the reader runs once per write, with the other branch's new value", () => {
             const s1 = signal(0);
-            const parity = c.compute(c => c.val(s1) % 2);
-            const tens = c.compute(c => c.val(parity) * 10);
-            const direct = c.compute(c => c.val(s1));
+            const parity = c.compute(c => c.get(s1) % 2);
+            const tens = c.compute(c => c.get(parity) * 10);
+            const direct = c.compute(c => c.get(s1));
             let runs = 0;
             const seen = [];
             c.effect(c => {
                 runs++;
-                seen.push(c.val(tens) + c.val(direct));
+                seen.push(c.get(tens) + c.get(direct));
             });
             c.set(s1, 2);
             c.set(s1, 3);
@@ -297,16 +298,16 @@ describe("compute", () => {
         test("an effect over a signal and a compute of it never sees a stale compute, whichever it reads first", () => {
             const s1 = signal(1);
             const seen = [];
-            const sq = c.compute(c => c.val(s1) * c.val(s1));
-            c.effect(c => { seen.push([c.val(s1), c.val(sq)]); });
-            c.effect(c => { seen.push(["rev", c.val(sq), c.val(s1)]); });
+            const sq = c.compute(c => c.get(s1) * c.get(s1));
+            c.effect(c => { seen.push([c.get(s1), c.get(sq)]); });
+            c.effect(c => { seen.push(["rev", c.get(sq), c.get(s1)]); });
             c.set(s1, 3);
             expect(seen).toEqual([[1, 1], ["rev", 1, 1], [3, 9], ["rev", 9, 3]]);
         });
     });
 
     describe("dependency tracking", () => {
-        test("a dep read many times, or through c.val, c.pending and c.rejected, is one link", () => {
+        test("a dep read many times, or through c.get, c.loading and c.error, is one link", () => {
             const s1 = signal(1);
             let runs = 0;
             const c1 = c.compute(c => {
@@ -315,14 +316,14 @@ describe("compute", () => {
                 c.error(s1);
                 let sum = 0;
                 for (let i = 0; i < 50; i++) {
-                    sum += c.val(s1);
+                    sum += c.get(s1);
                 }
                 return sum;
             });
-            c.effect(c => { c.val(c1); });
+            c.effect(c => { c.get(c1); });
             c.set(s1, 2);
             expect(runs).toBe(2);
-            expect(c1.get()).toBe(100);
+            expect(c.peek(c1)).toBe(100);
         });
 
         test("deps read in a different order and number each run all keep notifying", () => {
@@ -332,8 +333,8 @@ describe("compute", () => {
             const sum = c.compute(c => {
                 runs++;
                 let t = 0;
-                for (const i of c.val(order)) {
-                    t += c.val(sigs[i]);
+                for (const i of c.get(order)) {
+                    t += c.get(sigs[i]);
                 }
                 return t;
             });
@@ -343,10 +344,10 @@ describe("compute", () => {
                 c.set(order, o);
                 for (let i = 0; i < 5; i++) {
                     const before = runs;
-                    c.set(sigs[i], sigs[i].get() + 1);
+                    c.set(sigs[i], c.peek(sigs[i]) + 1);
                     expect([o.join(","), i, runs - before]).toEqual([o.join(","), i, o.includes(i) ? 1 : 0]);
                 }
-                expect(sum.get()).toBe(o.reduce((t, i) => t + sigs[i].get(), 0));
+                expect(c.peek(sum)).toBe(o.reduce((t, i) => t + c.peek(sigs[i]), 0));
             }
         });
 
@@ -360,8 +361,8 @@ describe("compute", () => {
             const sum = c.compute(c => {
                 runs++;
                 let t = 0;
-                for (let i = 0; i < c.val(n); i++) {
-                    t += c.val(sigs[i]);
+                for (let i = 0; i < c.get(n); i++) {
+                    t += c.get(sigs[i]);
                 }
                 return t;
             });
@@ -370,14 +371,14 @@ describe("compute", () => {
                 c.set(n, size);
                 for (let i = 0; i < 60; i += 7) {
                     const before = runs;
-                    c.set(sigs[i], sigs[i].get() + 1);
+                    c.set(sigs[i], c.peek(sigs[i]) + 1);
                     expect([size, i, runs - before]).toEqual([size, i, i < size ? 1 : 0]);
                 }
                 let want = 0;
                 for (let i = 0; i < size; i++) {
-                    want += sigs[i].get();
+                    want += c.peek(sigs[i]);
                 }
-                expect(sum.get()).toBe(want);
+                expect(c.peek(sum)).toBe(want);
             }
         });
 
@@ -385,10 +386,10 @@ describe("compute", () => {
             const s1 = signal(1);
             const use = signal(true);
             const seen = [];
-            const shared = c.compute(c => c.val(s1) * 2);
+            const shared = c.compute(c => c.get(s1) * 2);
             c.effect(c => {
-                if (c.val(use)) {
-                    c.val(shared);
+                if (c.get(use)) {
+                    c.get(shared);
                 }
             });
             c.effect(shared, v => { seen.push(v); });
@@ -406,19 +407,19 @@ describe("compute", () => {
                 gates.push(signal(false));
                 runs.push(0);
                 c.effect(c => {
-                    if (c.val(gates[i])) {
-                        c.val(s1);
+                    if (c.get(gates[i])) {
+                        c.get(s1);
                     }
                     runs[i]++;
                 });
             }
             for (let step = 0; step < 200; step++) {
                 const i = (step * 7 + (step >> 3)) % 30;
-                c.set(gates[i], !gates[i].get());
+                c.set(gates[i], !c.peek(gates[i]));
                 const before = runs.slice();
-                c.set(s1, s1.get() + 1);
+                c.set(s1, c.peek(s1) + 1);
                 for (let k = 0; k < 30; k++) {
-                    expect(runs[k] - before[k]).toBe(gates[k].get() ? 1 : 0);
+                    expect(runs[k] - before[k]).toBe(c.peek(gates[k]) ? 1 : 0);
                 }
             }
         });
@@ -426,18 +427,18 @@ describe("compute", () => {
         test("get() of another compute inside a run brings it up to date without subscribing", () => {
             const s1 = signal(1);
             const s2 = signal(1);
-            const inner = c.compute(c => c.val(s2) * 100);
+            const inner = c.compute(c => c.get(s2) * 100);
             let runs = 0;
             const c1 = c.compute(c => {
                 runs++;
-                return c.val(s1) + inner.get();
+                return c.get(s1) + c.peek(inner);
             });
-            c.effect(c => { c.val(c1); });
+            c.effect(c => { c.get(c1); });
             c.set(s2, 2);
             expect(runs).toBe(1);
             c.set(s1, 2);
             expect(runs).toBe(2);
-            expect(c1.get()).toBe(202);
+            expect(c.peek(c1)).toBe(202);
         });
 
         test("a run that throws keeps only the deps read before the throw", () => {
@@ -446,10 +447,10 @@ describe("compute", () => {
             let runs = 0;
             const c1 = c.compute(c => {
                 runs++;
-                if (c.val(s1) === 1) {
+                if (c.get(s1) === 1) {
                     throw "x";
                 }
-                return c.val(s2);
+                return c.get(s2);
             });
             c.effect(c => { c.error(c1); });
             c.set(s1, 1);
@@ -458,7 +459,7 @@ describe("compute", () => {
             expect(runs).toBe(2);
             c.set(s1, 0);
             expect(runs).toBe(3);
-            expect(c1.get()).toBe(1);
+            expect(c.peek(c1)).toBe(1);
         });
     });
 
@@ -468,15 +469,15 @@ describe("compute", () => {
             const prevs = [];
             const c1 = c.compute((c, prev) => {
                 prevs.push(prev);
-                return c.val(s1) + prev;
+                return c.get(s1) + prev;
             }, 100, LAZY);
             for (let i = 2; i <= 5; i++) {
                 c.set(s1, i);
             }
             expect(prevs).toEqual([]);
-            expect(c1.get()).toBe(105);
+            expect(c.peek(c1)).toBe(105);
             c.set(s1, 6);
-            expect(c1.get()).toBe(111);
+            expect(c.peek(c1)).toBe(111);
             expect(prevs).toEqual([100, 105]);
         });
 
@@ -491,26 +492,26 @@ describe("compute", () => {
             }, "S", LAZY);
             c.set(s1, 2);
             expect(runs).toBe(0);
-            expect(c1.get()).toBe(4);
+            expect(c.peek(c1)).toBe(4);
             expect(prev).toBe("S");
         });
 
         test("a bound compute created over a LAZY compute pulls it", () => {
             const s1 = signal(2);
             let runs = 0;
-            const c1 = c.compute(c => { runs++; return c.val(s1); }, void 0, LAZY);
+            const c1 = c.compute(c => { runs++; return c.get(s1); }, void 0, LAZY);
             const c2 = c.compute(c1, v => v * 10);
             expect(runs).toBe(1);
-            expect(c2.get()).toBe(20);
+            expect(c.peek(c2)).toBe(20);
         });
 
         test("refresh() of a LAZY compute never read leaves it for its first read", () => {
             const s1 = signal(3);
             let runs = 0;
-            const c1 = c.compute(c => { runs++; return c.val(s1); }, void 0, LAZY);
+            const c1 = c.compute(c => { runs++; return c.get(s1); }, void 0, LAZY);
             c1.refresh();
             expect(runs).toBe(0);
-            expect(c1.get()).toBe(3);
+            expect(c.peek(c1)).toBe(3);
             expect(runs).toBe(1);
         });
     });
@@ -520,7 +521,7 @@ describe("compute", () => {
             const s1 = signal(1);
             const s2 = signal(2);
             let runs = 0;
-            const c1 = c.compute(c => { runs++; return c.val(s1) + c.val(s2); }, void 0, EAGER);
+            const c1 = c.compute(c => { runs++; return c.get(s1) + c.get(s2); }, void 0, EAGER);
             c.set(s1, 2);
             expect(runs).toBe(2);
             batch(() => {
@@ -529,7 +530,7 @@ describe("compute", () => {
                 c.set(s1, 11);
             });
             expect(runs).toBe(3);
-            expect(c1.get()).toBe(31);
+            expect(c.peek(c1)).toBe(31);
             expect(runs).toBe(3);
         });
 
@@ -538,7 +539,7 @@ describe("compute", () => {
             const s1 = signal(1);
             const s2 = signal(2);
             let runs = 0;
-            const c1 = c.compute(c => { runs++; return c.val(flag) ? c.val(s1) : c.val(s2); }, void 0, EAGER);
+            const c1 = c.compute(c => { runs++; return c.get(flag) ? c.get(s1) : c.get(s2); }, void 0, EAGER);
             c.set(s1, 10);
             expect(runs).toBe(2);
             c.set(flag, false);
@@ -547,14 +548,14 @@ describe("compute", () => {
             expect(runs).toBe(3);
             c.set(s2, 20);
             expect(runs).toBe(4);
-            expect(c1.get()).toBe(20);
+            expect(c.peek(c1)).toBe(20);
         });
 
         test("over a lazy compute, it runs only when that compute changes", () => {
             const s1 = signal(2);
             let runs = 0;
-            const sign = c.compute(c => Math.sign(c.val(s1)));
-            c.compute(c => { runs++; return c.val(sign); }, void 0, EAGER);
+            const sign = c.compute(c => Math.sign(c.get(s1)));
+            c.compute(c => { runs++; return c.get(sign); }, void 0, EAGER);
             c.set(s1, 3);
             c.set(s1, 4);
             expect(runs).toBe(1);
@@ -566,7 +567,7 @@ describe("compute", () => {
             const s1 = signal(1);
             let runs = 0;
             let effects = 0;
-            const parity = c.compute(c => { runs++; return c.val(s1) % 2; }, void 0, EAGER);
+            const parity = c.compute(c => { runs++; return c.get(s1) % 2; }, void 0, EAGER);
             c.effect(parity, () => { effects++; });
             c.set(s1, 3);
             c.set(s1, 5);
@@ -578,9 +579,9 @@ describe("compute", () => {
         test("a diamond of an EAGER and a lazy branch: the joining effect runs once, with both new", () => {
             const s1 = signal(1);
             const seen = [];
-            const e = c.compute(c => c.val(s1) + 1, void 0, EAGER);
-            const l = c.compute(c => c.val(s1) * 2);
-            c.effect(c => { seen.push([c.val(s1), c.val(e), c.val(l)]); });
+            const e = c.compute(c => c.get(s1) + 1, void 0, EAGER);
+            const l = c.compute(c => c.get(s1) * 2);
+            c.effect(c => { seen.push([c.get(s1), c.get(e), c.get(l)]); });
             c.set(s1, 5);
             expect(seen).toEqual([[1, 2, 2], [5, 6, 10]]);
         });
@@ -603,7 +604,7 @@ describe("compute", () => {
             c1.refresh();
             expect(runs).toBe(2);
             const seen = [];
-            c.effect(c => { seen.push(c.val(c1)); });
+            c.effect(c => { seen.push(c.get(c1)); });
             ext = 3;
             c1.refresh();
             expect(seen).toEqual([2, 3]);
@@ -612,7 +613,7 @@ describe("compute", () => {
         test("disposed, it no longer runs", () => {
             const s1 = signal(1);
             let runs = 0;
-            const c1 = c.compute(c => { runs++; return c.val(s1); }, void 0, EAGER);
+            const c1 = c.compute(c => { runs++; return c.get(s1); }, void 0, EAGER);
             c1.dispose();
             c.set(s1, 2);
             expect(runs).toBe(1);
@@ -623,11 +624,11 @@ describe("compute", () => {
             const b = signal(10);
             const pick = signal(true);
             let runs = 0;
-            const c1 = c.compute(c => { runs++; return c.val(pick) ? c.val(a) : c.val(b); }, void 0, EAGER | LAZY | STABLE);
+            const c1 = c.compute(c => { runs++; return c.get(pick) ? c.get(a) : c.get(b); }, void 0, EAGER | LAZY | STABLE);
             expect([runs, c1.is(EAGER), c1.is(TRACKING)]).toEqual([0, true, false]);
             c.set(a, 2);
             expect(runs).toBe(0);
-            expect(c1.get()).toBe(2);
+            expect(c.peek(c1)).toBe(2);
             c.set(a, 3);
             expect(runs).toBe(2);
             c.set(pick, false);
@@ -635,7 +636,7 @@ describe("compute", () => {
             /** b was not read in the first run: it is not tracked. */
             c.set(b, 20);
             expect(runs).toBe(3);
-            expect(c1.get()).toBe(10);
+            expect(c.peek(c1)).toBe(10);
         });
     });
 });
@@ -646,17 +647,17 @@ describe("prev after a failed run", () => {
         const prevs = [];
         const a = c.compute((c, prev) => {
             prevs.push(prev);
-            const v = c.val(s);
+            const v = c.get(s);
             if (v === 2) {
                 throw new Error("x");
             }
             return v * 10;
         }, 0);
-        a.get();
+        c.peek(a);
         c.set(s, 2);
-        a.get();
+        c.peek(a);
         c.set(s, 3);
-        expect(a.get()).toBe(30);
+        expect(c.peek(a)).toBe(30);
         expect(prevs).toEqual([0, 10, 10]);
     });
 
@@ -665,19 +666,19 @@ describe("prev after a failed run", () => {
         const prevs = [];
         const a = c.compute((c, prev) => {
             prevs.push(prev);
-            const v = c.val(s);
+            const v = c.get(s);
             if (v > 1 && v < 4) {
                 throw new Error("x" + v);
             }
             return v;
         });
-        a.get();
+        c.peek(a);
         c.set(s, 2);
-        a.get();
+        c.peek(a);
         c.set(s, 3);
-        a.get();
+        c.peek(a);
         c.set(s, 4);
-        a.get();
+        c.peek(a);
         expect(prevs).toEqual([void 0, 1, 1, 1]);
     });
 
@@ -691,11 +692,11 @@ describe("prev after a failed run", () => {
             }
             return v;
         });
-        a.get();
+        c.peek(a);
         c.set(s, 2);
-        a.get();
+        c.peek(a);
         c.set(s, 3);
-        a.get();
+        c.peek(a);
         expect(prevs).toEqual([void 0, 1, 1]);
     });
 
@@ -703,23 +704,23 @@ describe("prev after a failed run", () => {
         const a = c.compute(() => {
             throw new Error("x");
         });
-        const d = a.get();
+        const d = c.peek(a);
         expect(d.error.message).toBe("x");
         let caught;
-        c.compute((c) => {
+        c.peek(c.compute((c) => {
             try {
-                c.val(a);
+                c.get(a);
             } catch (e) {
                 caught = e;
             }
-        }).get();
+        }));
         expect(caught).toBe(d);
     });
 
     test("a compute that recovers to the value it had before failing tells its readers", () => {
         const s = signal(1);
         const a = c.compute((c) => {
-            if (c.val(s) === 2) {
+            if (c.get(s) === 2) {
                 throw new Error("x");
             }
             return "ok";
@@ -728,7 +729,7 @@ describe("prev after a failed run", () => {
         root((r) => {
             r.effect((c) => {
                 try {
-                    seen.push(c.val(a));
+                    seen.push(c.get(a));
                 } catch (e) {
                     seen.push("error");
                 }

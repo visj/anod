@@ -41,7 +41,7 @@ function lockedRoot(onCleanup) {
 function unrelatedWrite() {
   const x = signal(0);
   const e = c.effect((cx) => {
-    cx.val(x);
+    cx.get(x);
   });
   const err = thrown(() => c.set(x, 1));
   e.dispose();
@@ -62,7 +62,7 @@ describe("shield", () => {
 
       c.spawn(async (c) => {
         runs++;
-        let arr = c.val(s1);
+        let arr = c.get(s1);
         c.shield();
         for (let i = 0; i < arr.length; i++) {
           await c.suspend(tick());
@@ -86,7 +86,7 @@ describe("shield", () => {
       let resolve;
 
       c.spawn(async (c) => {
-        let val = c.val(s1);
+        let val = c.get(s1);
         c.shield();
         steps.push("start:" + val);
         await c.suspend(new Promise((r) => { resolve = r; }));
@@ -116,7 +116,7 @@ describe("shield", () => {
 
       c.spawn(async (cx) => {
         runs++;
-        let val = cx.val(s1);
+        let val = cx.get(s1);
         cx.shield();
         await cx.suspend(new Promise((r) => { resolve = r; }));
         values.push(val);
@@ -145,7 +145,7 @@ describe("shield", () => {
       let values = [];
 
       c.spawn(async (cx) => {
-        let val = cx.val(c1);
+        let val = cx.get(c1);
         cx.shield();
         await cx.suspend(new Promise((r) => { resolve = r; }));
         values.push(val);
@@ -169,7 +169,7 @@ describe("shield", () => {
       const d = deferred();
       c.spawn(async (cx) => {
         runs++;
-        cx.val(s);
+        cx.get(s);
         cx.shield();
         cx.shield();
         if (runs === 1) {
@@ -200,7 +200,7 @@ describe("shield", () => {
       const s = signal(0);
       let runs = 0;
       c.effect((cx) => {
-        cx.val(s);
+        cx.get(s);
         cx.shield();
         runs++;
       });
@@ -214,7 +214,7 @@ describe("shield", () => {
       let done;
       c.effect((cx) => {
         runs++;
-        cx.val(s);
+        cx.get(s);
         cx.shield();
         cx.suspend((resolve) => { done = resolve; });
       });
@@ -233,7 +233,7 @@ describe("shield", () => {
       const saves = [];
       root((r) => {
         r.effect((cx) => {
-          const page = cx.val(route);
+          const page = cx.get(route);
           log.push("page:" + page);
           cx.spawn(async (sc) => {
             sc.shield();
@@ -261,7 +261,7 @@ describe("shield", () => {
           await sc.suspend(d.promise);
         });
         r.effect((cx) => {
-          seen.push(cx.val(s));
+          seen.push(cx.get(s));
         });
       });
       c.set(s, 1);
@@ -278,14 +278,14 @@ describe("shield", () => {
       const d = deferred();
       root((r) => {
         r.effect((cx) => {
-          log.push("held:" + cx.val(a));
+          log.push("held:" + cx.get(a));
           cx.spawn(async (sc) => {
             sc.shield();
             await sc.suspend(d.promise);
           });
         });
         r.effect((cx) => {
-          log.push("free:" + cx.val(b));
+          log.push("free:" + cx.get(b));
         });
       });
       c.set(a, 1);
@@ -417,7 +417,7 @@ describe("shield", () => {
           await sc.suspend(d.promise);
         });
         r.effect((cx) => {
-          seen.push(cx.val(s));
+          seen.push(cx.get(s));
           cx.cleanup(() => { cleaned = true; });
         });
       });
@@ -439,7 +439,7 @@ describe("shield", () => {
       const r1 = root((r) => {
         r.spawn(async (sc) => {
           runs++;
-          sc.val(s);
+          sc.get(s);
           sc.shield();
           await sc.suspend(a.promise);
         });
@@ -468,7 +468,7 @@ describe("shield", () => {
         r.spawn(async (sc) => {
           sc.shield();
           await sc.suspend(d.promise);
-          log.push("read:" + sc.val(s));
+          log.push("read:" + sc.get(s));
           sc.effect((cx) => {
             log.push("child");
             cx.cleanup(() => log.push("child cleanup"));
@@ -535,7 +535,7 @@ describe("shield", () => {
           /** Created after the disposal froze the subtree: frozen with it. */
           sc.spawn(async (inner) => {
             runs++;
-            inner.val(s);
+            inner.get(s);
             inner.shield();
             await inner.suspend(b.promise);
           });
@@ -566,7 +566,7 @@ describe("shield", () => {
         r.recover(() => true);
         r.effect((cx) => {
           cx.cleanup(() => cleaned++);
-          if (cx.val(s) > 0) {
+          if (cx.get(s) > 0) {
             cx.shield();
             throw new Error("boom");
           }
@@ -686,7 +686,7 @@ describe("shield", () => {
         sc.shield();
         await sc.suspend(new Promise(() => {}));
       }));
-      root((r) => r.effect((cx) => { seen.push(cx.val(s)); }));
+      root((r) => r.effect((cx) => { seen.push(cx.get(s)); }));
       r1.dispose();
       r1.dispose(true);
       c.set(s, 1);
@@ -704,7 +704,7 @@ describe("shield", () => {
       /** Task depends on c1 (transitive dep of s1). */
       const t1 = c.task(async (cx) => {
         runs++;
-        let val = cx.val(c1);
+        let val = cx.get(c1);
         await cx.suspend(new Promise((r) => { resolve = r; }));
         return val;
       });
@@ -721,13 +721,13 @@ describe("shield", () => {
       /** Task is still loading (old activation discarded, FLAG_STALE set).
        *  Pulling triggers re-run → new activation with new promise. */
       expect(t1.is(LOADING)).toBe(true);
-      t1.get();
+      c.peek(t1);
       expect(runs).toBe(2);
 
       /** Resolve the new activation. */
       resolve(void 0);
       await settle();
-      expect(t1.get()).toBe(4);
+      expect(c.peek(t1)).toBe(4);
     });
 
     test("unshielded PENDING+needsUpdate with effect subscriber triggers re-run", async () => {
@@ -740,7 +740,7 @@ describe("shield", () => {
       /** Task depends on c1 (transitive dep of s1). */
       const t1 = c.task(async (cx) => {
         runs++;
-        let val = cx.val(c1);
+        let val = cx.get(c1);
         await cx.suspend(new Promise((r) => { resolve = r; }));
         return val;
       });
@@ -749,7 +749,7 @@ describe("shield", () => {
       /** Effect subscribes to the task — will trigger re-run. */
       c.effect((cx) => {
         if (!cx.loading(t1)) {
-          observed.push(cx.val(t1));
+          observed.push(cx.get(t1));
         }
       });
       resolve(void 0);
@@ -780,9 +780,9 @@ describe("errors under a shield", () => {
         seen.push("root:" + err.error);
       });
       const comp = r.compute((cx) => {
-        const v = cx.val(s);
+        const v = cx.get(s);
         if (v === 1) {
-          cx.panic("comp");
+          throw "comp";
         }
         return v;
       });
@@ -791,7 +791,7 @@ describe("errors under a shield", () => {
           seen.push("spawn:" + err.error);
         });
         child = cx.effect((cx2) => {
-          cx2.val(comp);
+          cx2.get(comp);
         });
         cx.shield();
         await cx.suspend(gate.promise);
@@ -810,7 +810,7 @@ describe("errors under a shield", () => {
     root((r) => {
       r.spawn(async (cx) => {
         cx.effect((cx2) => {
-          if (cx2.val(s) === 1) {
+          if (cx2.get(s) === 1) {
             throw new Error("under shield");
           }
         });
@@ -835,7 +835,7 @@ describe("errors under a shield", () => {
         seen.push(err.error);
       });
       eff = r.effect((cx) => {
-        if (cx.val(s) === 1) {
+        if (cx.get(s) === 1) {
           cx.shield();
           cx.cleanup(() => {
             throw "cleanup";
@@ -858,7 +858,7 @@ describe("errors under a shield", () => {
     root((r) => {
       r.spawn(async (cx) => {
         cx.shield();
-        const v = cx.val(s);
+        const v = cx.get(s);
         cx.recover((err) => log.push("rec " + err.error));
         await cx.suspend(ds[v].promise);
         log.push("done " + v);
@@ -879,8 +879,8 @@ describe("errors under a shield", () => {
     root((r) => {
       r.recover((err) => log.push("root:" + err.error));
       r.effect((cx) => {
-        log.push("P" + cx.val(s));
-        if (s.get() === 0) {
+        log.push("P" + cx.get(s));
+        if (c.peek(s) === 0) {
           cx.spawn(async (cx2) => {
             cx2.shield();
             cx2.recover((err) => {
@@ -925,11 +925,11 @@ describe("errors under a shield", () => {
     const log = [];
     root((r) => {
       r.effect((cx) => {
-        log.push("P" + cx.val(s));
+        log.push("P" + cx.get(s));
         cx.effect((cx2) => {
           cx2.recover((err) => log.push("C:" + err.error));
           cx2.shield();
-          throw "c" + s.get();
+          throw "c" + c.peek(s);
         });
       });
     });
@@ -944,7 +944,7 @@ describe("errors under a shield", () => {
     root((r) => {
       r.recover((err) => log.push("root:" + err.error));
       r.effect((cx) => {
-        log.push("P" + cx.val(s));
+        log.push("P" + cx.get(s));
         child = cx.effect((cx2) => {
           cx2.shield();
           cx2.finalize(() => {
@@ -965,7 +965,7 @@ describe("errors under a shield", () => {
     const log = [];
     root((r) => {
       r.effect((cx) => {
-        log.push("E" + cx.val(s));
+        log.push("E" + cx.get(s));
         cx.spawn((c2) => {
           c2.shield();
           c2.cleanup(() => {
@@ -1043,7 +1043,7 @@ describe("c.fatal() and shields", () => {
         log.push("resumed");
       });
       r.effect((cx) => {
-        if (cx.val(s) === 1) {
+        if (cx.get(s) === 1) {
           cx.fatal("sibling ends");
         }
       });
@@ -1085,7 +1085,7 @@ describe("c.fatal() and shields", () => {
     let eff;
     const a = root((r) => {
       eff = r.effect((cx) => {
-        const v = cx.val(s);
+        const v = cx.get(s);
         log.push("run" + v);
         if (v === 1) {
           cx.shield();
@@ -1218,7 +1218,7 @@ describe("dispose(true) errors", () => {
     });
     expect(thrown(() => R.dispose(true))).toBe(null);
     expect(R.is(DISPOSED)).toBe(true);
-    expect(W.get()).toBe("recovered");
+    expect(c.peek(W)).toBe("recovered");
   });
 
   test("a cleanup that resolves another node, then a cleanup that calls c.fatal(): dispose(true) throws the Fatal", () => {

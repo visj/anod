@@ -10,13 +10,13 @@ export function mount({ api, show }) {
 		data = c.task(async (c) => await c.suspend(api.load()));
 
 		c.effect((c) => {
-			const err = c.rejected(data);
-			if (c.pending(data)) {
+			const err = c.error(data);
+			if (c.loading(data)) {
 				show("loading");
 			} else if (err) {
 				show(`error: ${err.error.message}`);
 			} else {
-				show(`data: ${c.val(data)}`);
+				show(`data: ${c.get(data)}`);
 			}
 		});
 

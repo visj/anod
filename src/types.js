@@ -83,6 +83,8 @@ class Sender {
 		/** @type {IChannel | null} */
 		this._chan;
 	}
+	/** @returns {T} */
+	_peek() { }
 	/** @returns {void} */
 	_refresh() { }
 	/** @returns {void} */
@@ -165,7 +167,7 @@ class AsyncReceiver {
 	 * @param {Sender} sender
 	 * @returns {*}
 	 */
-	val(sender) { }
+	get(sender) { }
 	/**
 	 * @param {Sender} sender
 	 * @returns {*}

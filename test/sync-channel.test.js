@@ -8,28 +8,28 @@ describe("sync compute with channel", () => {
         let c1;
         root((r) => {
             c1 = r.compute((cx) => {
-                let v = cx.val(s);
+                let v = cx.get(s);
                 let ctrl = cx.controller();
                 ctrl.signal.addEventListener("abort", () => { aborted = true; });
                 return v * 10;
             });
             r.effect(c1, () => {});
         });
-        expect(c1.get()).toBe(0);
+        expect(c.peek(c1)).toBe(0);
         expect(aborted).toBe(false);
         c.set(s, 1);
-        expect(c1.get()).toBe(10);
+        expect(c.peek(c1)).toBe(10);
         expect(aborted).toBe(true);
     });
 
     test("controller is aborted on dispose", () => {
         let aborted = false;
         const r = root((r) => {
-            r.compute((cx) => {
+            c.peek(r.compute((cx) => {
                 let ctrl = cx.controller();
                 ctrl.signal.addEventListener("abort", () => { aborted = true; });
                 return 1;
-            }).get();
+            }));
         });
         expect(aborted).toBe(false);
         r.dispose();
@@ -42,7 +42,7 @@ describe("sync compute with channel", () => {
         let c1;
         root((r) => {
             c1 = r.compute((cx) => {
-                let v = cx.val(s);
+                let v = cx.get(s);
                 controllers.push(cx.controller());
                 return v;
             });
@@ -63,7 +63,7 @@ describe("sync compute with channel", () => {
         let first, second, prev, c1;
         root((r) => {
             c1 = r.compute((cx) => {
-                cx.val(s);
+                cx.get(s);
                 prev = first;
                 first = cx.controller();
                 second = cx.controller();
@@ -71,7 +71,7 @@ describe("sync compute with channel", () => {
         });
         expect(second).toBe(first);
         c.set(s, 1);
-        c1.get();
+        c.peek(c1);
         expect(second).toBe(first);
         expect(first).not.toBe(prev);
         expect(prev.signal.aborted).toBe(true);

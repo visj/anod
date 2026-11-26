@@ -11,8 +11,8 @@ A click handler changes the quantity in a cart, then sends the new total to anal
 
 ```js
 setQuantity(n) {
-	quantity.set(n);
-	api.track(total.get());
+	c.set(quantity, n);
+	api.track(c.peek(total));
 }
 ```
 

@@ -13,10 +13,10 @@ export function mount({ api, show }) {
 		});
 
 		c.effect((c) => {
-			if (c.pending(result)) {
-				show(`looking up ${c.val(name)}`);
+			if (c.loading(result)) {
+				show(`looking up ${c.get(name)}`);
 			} else {
-				const { name, id } = c.val(result);
+				const { name, id } = c.get(result);
 				show(`${name} is #${id}`);
 			}
 		});

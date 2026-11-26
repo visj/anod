@@ -9,7 +9,7 @@ describe("edge cases", () => {
         test("effect throwing during creation does not corrupt outer compute", () => {
             const s1 = signal(1);
             const c1 = c.compute(r => {
-                let val = r.val(s1);
+                let val = r.get(s1);
                 if (val > 1) {
                     try {
                         c.effect(c2 => { throw new Error("inner boom"); });
@@ -18,11 +18,11 @@ describe("edge cases", () => {
                 return val * 10;
             });
 
-            expect(c1.get()).toBe(10);
+            expect(c.peek(c1)).toBe(10);
             c.set(s1, 2);
-            expect(c1.get()).toBe(20);
+            expect(c.peek(c1)).toBe(20);
             c.set(s1, 3);
-            expect(c1.get()).toBe(30);
+            expect(c.peek(c1)).toBe(30);
         });
 
         test("effect throwing during creation does not corrupt outer effect deps (with try/catch)", () => {
@@ -35,13 +35,13 @@ describe("edge cases", () => {
 
                 r.effect(c => {
                     outerRuns++;
-                    c.val(s1);
-                    if (c.val(s1) === 1) {
+                    c.get(s1);
+                    if (c.get(s1) === 1) {
                         try {
                             c.effect(c2 => { throw new Error("inner"); });
                         } catch (_) { }
                     }
-                    c.val(s2);
+                    c.get(s2);
                 });
             });
 
@@ -63,8 +63,8 @@ describe("edge cases", () => {
 
                 r.effect(c => {
                     outerRuns++;
-                    c.val(s1);
-                    if (c.val(s1) === 1) {
+                    c.get(s1);
+                    if (c.get(s1) === 1) {
                         /** Auto-owned inner effect -- error walks up owner chain
                          *  to root's recover handler, which returns true. Inner
                          *  effect is disposed, outer effect survives. */
@@ -85,7 +85,7 @@ describe("edge cases", () => {
         test("effect throwing during creation inside compute does not corrupt compute", () => {
             const s1 = signal(1);
             const c1 = c.compute(r => {
-                let val = r.val(s1);
+                let val = r.get(s1);
                 if (val > 1) {
                     try {
                         c.effect(c2 => { throw new Error("boom"); });
@@ -94,11 +94,11 @@ describe("edge cases", () => {
                 return val + 100;
             });
 
-            expect(c1.get()).toBe(101);
+            expect(c.peek(c1)).toBe(101);
             c.set(s1, 2);
-            expect(c1.get()).toBe(102);
+            expect(c.peek(c1)).toBe(102);
             c.set(s1, 3);
-            expect(c1.get()).toBe(103);
+            expect(c.peek(c1)).toBe(103);
         });
 
         test("nested scope throwing does not corrupt parent scope", () => {
@@ -110,9 +110,9 @@ describe("edge cases", () => {
 
                 r.effect(c => {
                     parentRuns++;
-                    c.val(s1);
+                    c.get(s1);
 
-                    if (c.val(s1) === 1) {
+                    if (c.get(s1) === 1) {
                         c.effect(c2 => {
                             throw new Error("inner scope");
                         });
@@ -138,13 +138,13 @@ describe("edge cases", () => {
                 r.recover(() => true);
 
                 r.effect(c => {
-                    if (c.val(s1) > 0) {
+                    if (c.get(s1) > 0) {
                         throw new Error("first");
                     }
                 });
 
                 r.effect(c => {
-                    c.val(s1);
+                    c.get(s1);
                     secondRan = true;
                 });
             });
@@ -163,13 +163,13 @@ describe("edge cases", () => {
                 r.recover(() => true);
 
                 r.effect(c => {
-                    if (c.val(s1) > 0) {
+                    if (c.get(s1) > 0) {
                         throw new Error("scope boom");
                     }
                 });
 
                 r.effect(c => {
-                    c.val(s1);
+                    c.get(s1);
                     siblingRuns++;
                 });
             });
@@ -189,18 +189,18 @@ describe("edge cases", () => {
 
             const d = c.compute(c => {
                 runs++;
-                return c.val(s1) + c.val(s2);
+                return c.get(s1) + c.get(s2);
             }, void 0, STABLE);
 
-            expect(d.get()).toBe(11);
+            expect(c.peek(d)).toBe(11);
             expect(runs).toBe(1);
 
             c.set(s1, 2);
-            expect(d.get()).toBe(12);
+            expect(c.peek(d)).toBe(12);
             expect(runs).toBe(2);
 
             c.set(s2, 20);
-            expect(d.get()).toBe(22);
+            expect(c.peek(d)).toBe(22);
             expect(runs).toBe(3);
         });
 
@@ -210,16 +210,16 @@ describe("edge cases", () => {
 
             const d = c.compute(c => {
                 runs++;
-                c.val(s1);
+                c.get(s1);
                 return 42;
             }, void 0, STABLE);
 
-            expect(d.get()).toBe(42);
+            expect(c.peek(d)).toBe(42);
             expect(runs).toBe(1);
 
             c.set(s1, 2);
             /** compute runs because s1 changed, but value is still 42 */
-            expect(d.get()).toBe(42);
+            expect(c.peek(d)).toBe(42);
             expect(runs).toBe(2);
         });
     });
@@ -229,7 +229,7 @@ describe("edge cases", () => {
             const s1 = signal(1);
             let last = 0;
 
-            c.effect(c => { last = c.val(s1); }, STABLE);
+            c.effect(c => { last = c.get(s1); }, STABLE);
 
             expect(last).toBe(1);
             c.set(s1, 2);
@@ -241,7 +241,7 @@ describe("edge cases", () => {
             let cleanups = 0;
 
             c.effect(c => {
-                c.val(s1);
+                c.get(s1);
                 c.cleanup(() => { cleanups++; });
             });
 
@@ -259,7 +259,7 @@ describe("edge cases", () => {
 
             const t = c.task(c => {
                 runs++;
-                return c.suspend(Promise.resolve(c.val(s1) + c.val(s2)));
+                return c.suspend(Promise.resolve(c.get(s1) + c.get(s2)));
             }, 0);
 
             expect(runs).toBe(1);
@@ -269,13 +269,13 @@ describe("edge cases", () => {
         test("settles to resolved value", async () => {
             const t = c.task((c) => c.suspend(Promise.resolve(42)), 0);
 
-            expect(t.get()).toBe(0);
+            expect(c.peek(t)).toBe(0);
             expect(t.is(LOADING)).toBe(true);
 
             await tick();
             await tick();
 
-            expect(t.get()).toBe(42);
+            expect(c.peek(t)).toBe(42);
             expect(t.is(LOADING)).toBe(false);
         });
 
@@ -283,7 +283,7 @@ describe("edge cases", () => {
             const t = c.task((c) => c.suspend(Promise.resolve(42)), 0);
             let received = 0;
 
-            c.effect(c => { received = c.val(t); });
+            c.effect(c => { received = c.get(t); });
 
             expect(received).toBe(0);
             await tick();
@@ -298,24 +298,24 @@ describe("edge cases", () => {
             await tick();
 
             expect(t.is(ERROR)).toBe(true);
-            expect(t.get().type).toBe(2);
-            expect(t.get().error).toBeInstanceOf(Error);
-            expect(t.get().error.message).toBe("fail");
+            expect(c.peek(t).type).toBe(2);
+            expect(c.peek(t).error).toBeInstanceOf(Error);
+            expect(c.peek(t).error.message).toBe("fail");
         });
 
         test("re-evaluates when dep changes", async () => {
             const s1 = signal(1);
-            const t = c.task(c => c.suspend(Promise.resolve(c.val(s1) * 10)), 0);
+            const t = c.task(c => c.suspend(Promise.resolve(c.get(s1) * 10)), 0);
 
             await tick();
             await tick();
-            expect(t.get()).toBe(10);
+            expect(c.peek(t)).toBe(10);
 
             c.set(s1, 2);
-            t.get();
+            c.peek(t);
             await tick();
             await tick();
-            expect(t.get()).toBe(20);
+            expect(c.peek(t)).toBe(20);
         });
 
         test("async allows changing deps", async () => {
@@ -326,35 +326,35 @@ describe("edge cases", () => {
 
             const t = c.task(c => {
                 runs++;
-                return c.suspend(Promise.resolve(c.val(s1) ? c.val(s2) : c.val(s3)));
+                return c.suspend(Promise.resolve(c.get(s1) ? c.get(s2) : c.get(s3)));
             });
 
             await tick();
             await tick();
-            expect(t.get()).toBe("a");
+            expect(c.peek(t)).toBe("a");
             expect(runs).toBe(1);
 
             c.set(s1, false);
-            t.get();
+            c.peek(t);
             await tick();
             await tick();
-            expect(t.get()).toBe("b");
+            expect(c.peek(t)).toBe("b");
             expect(runs).toBe(2);
 
             /** s2 should no longer be tracked */
             c.set(s2, "x");
-            t.get();
+            c.peek(t);
             await tick();
             await tick();
-            expect(t.get()).toBe("b");
+            expect(c.peek(t)).toBe("b");
             expect(runs).toBe(2);
 
             /** s3 should be tracked */
             c.set(s3, "y");
-            t.get();
+            c.peek(t);
             await tick();
             await tick();
-            expect(t.get()).toBe("y");
+            expect(c.peek(t)).toBe("y");
             expect(runs).toBe(3);
         });
     });
@@ -381,7 +381,7 @@ describe("edge cases", () => {
 
             const r = root(r => {
                 r.spawn(c => {
-                    c.val(s1);
+                    c.get(s1);
                     return c.suspend(Promise.resolve(() => { cleaned = false; }));
                 });
             });
@@ -400,8 +400,8 @@ describe("edge cases", () => {
 
             c.spawn(c => {
                 runs++;
-                c.val(s1);
-                c.val(s2);
+                c.get(s1);
+                c.get(s2);
                 return c.suspend(Promise.resolve());
             });
 
@@ -415,7 +415,7 @@ describe("edge cases", () => {
             /** We can't easily check loading on Effect from outside,
              *  but we verify the effect doesn't crash */
             c.spawn(c => {
-                c.val(s1);
+                c.get(s1);
                 return c.suspend(new Promise((r) => setTimeout(r, 100)));
             });
         });
@@ -430,8 +430,8 @@ describe("edge cases", () => {
             root(r => {
                 r.effect(c => {
                     runs++;
-                    c.val(s1);
-                    c.val(s2);
+                    c.get(s1);
+                    c.get(s2);
                 });
             });
 
@@ -453,10 +453,10 @@ describe("edge cases", () => {
             root(r => {
                 r.effect(c => {
                     runs++;
-                    if (c.val(s1)) {
-                        c.val(s2);
+                    if (c.get(s1)) {
+                        c.get(s2);
                     } else {
-                        c.val(s3);
+                        c.get(s3);
                     }
                 });
             });
@@ -489,8 +489,8 @@ describe("edge cases", () => {
 
             c.effect(c => {
                 runs++;
-                c.val(c1);
-                c.val(c2);
+                c.get(c1);
+                c.get(c2);
             });
 
             expect(runs).toBe(1);
@@ -502,31 +502,31 @@ describe("edge cases", () => {
             const s1 = signal(1);
             const left = c.compute(s1, val => val * 2);
             const right = c.compute(s1, val => val * 3);
-            const sum = c.compute(c => { return c.val(left) + c.val(right); }, void 0, STABLE);
+            const sum = c.compute(c => { return c.get(left) + c.get(right); }, void 0, STABLE);
 
-            expect(sum.get()).toBe(5);
+            expect(c.peek(sum)).toBe(5);
             c.set(s1, 2);
-            expect(sum.get()).toBe(10);
+            expect(c.peek(sum)).toBe(10);
             c.set(s1, 3);
-            expect(sum.get()).toBe(15);
+            expect(c.peek(sum)).toBe(15);
         });
 
         test("deep diamond with pending/stale split", () => {
             const s1 = signal(0);
             const a = c.compute(s1, val => val + 1);
             const b = c.compute(a, val => val + 1);
-            const c1 = c.compute(c => { return c.val(a) + c.val(b); }, void 0, STABLE);
+            const c1 = c.compute(c => { return c.get(a) + c.get(b); }, void 0, STABLE);
             let runs = 0;
 
             c.effect(c => {
                 runs++;
-                c.val(c1);
+                c.get(c1);
             });
 
             expect(runs).toBe(1);
             c.set(s1, 1);
             expect(runs).toBe(2);
-            expect(c1.get()).toBe(5);
+            expect(c.peek(c1)).toBe(5);
         });
     });
 
@@ -576,8 +576,8 @@ describe("edge cases", () => {
 
             c.effect(c => {
                 runs++;
-                c.val(s1);
-                c.val(s2);
+                c.get(s1);
+                c.get(s2);
             });
 
             expect(runs).toBe(1);
@@ -592,7 +592,7 @@ describe("edge cases", () => {
             const s1 = signal(0);
             let runs = 0;
 
-            c.effect(c => { runs++; c.val(s1); });
+            c.effect(c => { runs++; c.get(s1); });
 
             expect(runs).toBe(1);
             batch(() => {
@@ -610,12 +610,12 @@ describe("edge cases", () => {
 
             batch(() => {
                 c.set(s1, 1);
-                mid = s1.get();
+                mid = c.peek(s1);
             });
 
             /** Inside batch, set is deferred, so val sees old value */
             expect(mid).toBe(0);
-            expect(s1.get()).toBe(1);
+            expect(c.peek(s1)).toBe(1);
         });
     });
 
@@ -624,7 +624,7 @@ describe("edge cases", () => {
             const s1 = signal(1);
             const c1 = c.compute(s1, val => val * 2);
 
-            expect(c1.get()).toBe(2);
+            expect(c.peek(c1)).toBe(2);
             c1.dispose();
             c.set(s1, 2);
             /** Disposed compute retains nothing usable */
@@ -634,7 +634,7 @@ describe("edge cases", () => {
             const s1 = signal(0);
             let runs = 0;
 
-            const e1 = c.effect(c => { runs++; c.val(s1); });
+            const e1 = c.effect(c => { runs++; c.get(s1); });
 
             expect(runs).toBe(1);
             e1.dispose();
@@ -647,8 +647,8 @@ describe("edge cases", () => {
             let runs = 0;
 
             const r = root(r => {
-                r.effect(c => { runs++; c.val(s1); });
-                r.effect(c => { runs++; c.val(s1); });
+                r.effect(c => { runs++; c.get(s1); });
+                r.effect(c => { runs++; c.get(s1); });
             });
 
             expect(runs).toBe(2);
@@ -673,17 +673,17 @@ describe("edge cases", () => {
 
             const c1 = c.compute(c => {
                 runs++;
-                return c.val(s1) ? c.val(s2) : c.val(s3);
+                return c.get(s1) ? c.get(s2) : c.get(s3);
             });
 
-            c.effect(c => { c.val(c1); });
+            c.effect(c => { c.get(c1); });
 
             expect(runs).toBe(1);
-            expect(c1.get()).toBe("a");
+            expect(c.peek(c1)).toBe("a");
 
             /** Switch branch */
             c.set(s1, false);
-            expect(c1.get()).toBe("b");
+            expect(c.peek(c1)).toBe("b");
             expect(runs).toBe(2);
 
             /** s2 should no longer trigger */
@@ -692,7 +692,7 @@ describe("edge cases", () => {
 
             /** s3 should trigger */
             c.set(s3, "y");
-            expect(c1.get()).toBe("y");
+            expect(c.peek(c1)).toBe("y");
             expect(runs).toBe(3);
         });
     });
@@ -704,10 +704,10 @@ describe("edge cases", () => {
 
             const c1 = c.compute(c => {
                 c.equal(true);
-                return c.val(s1);
+                return c.get(s1);
             });
 
-            c.effect(c => { runs++; c.val(c1); });
+            c.effect(c => { runs++; c.get(c1); });
 
             expect(runs).toBe(1);
             c.set(s1, 1);
@@ -721,11 +721,11 @@ describe("edge cases", () => {
 
             const c1 = c.compute(c => {
                 c.equal(false);
-                c.val(s1);
+                c.get(s1);
                 return 42;
             });
 
-            c.effect(c => { runs++; c.val(c1); });
+            c.effect(c => { runs++; c.get(c1); });
 
             expect(runs).toBe(1);
             c.set(s1, 1);
@@ -747,7 +747,7 @@ describe("edge cases", () => {
             const values = [];
 
             c.effect(c => {
-                const v = c.val(c1);
+                const v = c.get(c1);
                 if (!c1.is(LOADING)) {
                     values.push(v);
                 }
@@ -771,7 +771,7 @@ describe("edge cases", () => {
                 return prev + 1;
             }, 10);
 
-            expect(c1.get()).toBe(11);
+            expect(c.peek(c1)).toBe(11);
             expect(received).toBe(10);
         });
 
@@ -782,7 +782,7 @@ describe("edge cases", () => {
                 return 42;
             }, 99, STABLE);
 
-            expect(d.get()).toBe(42);
+            expect(c.peek(d)).toBe(42);
             expect(received).toBe(99);
         });
     });
@@ -794,11 +794,11 @@ describe("edge cases", () => {
             let s2val = 0;
 
             c.effect(c => {
-                c.set(s2, c.val(s1) * 10);
+                c.set(s2, c.get(s1) * 10);
             });
 
             c.effect(c => {
-                s2val = c.val(s2);
+                s2val = c.get(s2);
             });
 
             expect(s2val).toBe(0);
@@ -816,7 +816,7 @@ describe("edge cases", () => {
                 r.recover(err => { caught = err; return true; });
 
                 r.effect(c => {
-                    if (c.val(s1) > 0) {
+                    if (c.get(s1) > 0) {
                         throw new Error("effect err");
                     }
                 });
@@ -838,8 +838,8 @@ describe("edge cases", () => {
         test("compute.get() returns error POJO", () => {
             const c1 = c.compute(() => { throw new Error("rethrow me"); });
             expect(c1.is(ERROR)).toBe(true);
-            expect(c1.get().type).toBe(2);
-            expect(c1.get().error.message).toBe("rethrow me");
+            expect(c.peek(c1).type).toBe(2);
+            expect(c.peek(c1).error.message).toBe("rethrow me");
         });
     });
 
@@ -852,9 +852,9 @@ describe("edge cases", () => {
                 current = c.compute(prev, val => val + 1);
             }
 
-            expect(current.get()).toBe(50);
+            expect(c.peek(current)).toBe(50);
             c.set(head, 1);
-            expect(current.get()).toBe(51);
+            expect(c.peek(current)).toBe(51);
         });
     });
 
@@ -864,7 +864,7 @@ describe("edge cases", () => {
             let total = 0;
 
             for (let i = 0; i < 50; i++) {
-                c.effect(c => { total += c.val(s1); });
+                c.effect(c => { total += c.get(s1); });
             }
 
             expect(total).toBe(0);
@@ -879,13 +879,13 @@ describe("edge cases", () => {
             const s1 = signal(1);
             const s2 = signal(2);
 
-            const c1 = c.compute(c => { return c.val(s1) + c.val(s2); }, void 0, STABLE);
+            const c1 = c.compute(c => { return c.get(s1) + c.get(s2); }, void 0, STABLE);
             const c2 = c.compute(c1, val => val * 2);
-            const c3 = c.compute(c => { return c.val(c1) + c.val(c2); }, void 0, STABLE);
+            const c3 = c.compute(c => { return c.get(c1) + c.get(c2); }, void 0, STABLE);
 
-            expect(c3.get()).toBe(9);
+            expect(c.peek(c3)).toBe(9);
             c.set(s1, 3);
-            expect(c3.get()).toBe(15);
+            expect(c.peek(c3)).toBe(15);
         });
     });
 
@@ -893,10 +893,10 @@ describe("edge cases", () => {
         test("get() of a disposed compute throws", () => {
             const c1 = c.compute(() => 1);
             c1.dispose();
-            expect(() => c1.get()).toThrow();
+            expect(() => c.peek(c1)).toThrow();
         });
 
-        test("c.val() of a disposed compute in an effect reaches the owner's recover as a PANIC", () => {
+        test("c.get() of a disposed compute in an effect reaches the owner's recover as a PANIC", () => {
             let c1;
             const r1 = root(r => { c1 = r.compute(() => 1); });
             const s1 = signal(0);
@@ -904,8 +904,8 @@ describe("edge cases", () => {
             root(r => {
                 r.recover(err => { caught = err; });
                 r.effect(c => {
-                    if (c.val(s1)) {
-                        c.val(c1);
+                    if (c.get(s1)) {
+                        c.get(c1);
                     }
                 });
             });
@@ -932,9 +932,9 @@ describe("edge cases", () => {
         test("a compute that reads a disposed compute fails with a Defect", () => {
             const c1 = c.compute(() => 1);
             c1.dispose();
-            const c2 = c.compute(c => c.val(c1) + 1);
+            const c2 = c.compute(c => c.get(c1) + 1);
             expect(c2.is(ERROR)).toBe(true);
-            expect(c2.get().type).toBe(PANIC);
+            expect(c.peek(c2).type).toBe(PANIC);
         });
 
         test("a bound compute created over a disposed compute fails without calling its fn", () => {
@@ -966,16 +966,16 @@ describe("edge cases", () => {
             let runs = 0;
             const r = root(r => {
                 r.effect(c => {
-                    c.val(s1);
+                    c.get(s1);
                     c.post(() => {});
                 });
-                const x = r.compute(c => c.val(s1) * 2);
-                const y = r.compute(c => c.val(s2) > 100);
+                const x = r.compute(c => c.get(s1) * 2);
+                const y = r.compute(c => c.get(s2) > 100);
                 r.effect(c => {
                     runs++;
-                    c.val(s1);
-                    c.val(x);
-                    c.val(y);
+                    c.get(s1);
+                    c.get(x);
+                    c.get(y);
                 });
             });
             c.set(s1, 1);
@@ -989,17 +989,17 @@ describe("edge cases", () => {
             /** Every node the check runs, a compute pulled for the first time included, runs at one time. */
             const s1 = signal(0);
             const other = signal(10);
-            const f = c.compute(c => Math.floor(c.val(other) / 100), void 0, LAZY);
+            const f = c.compute(c => Math.floor(c.get(other) / 100), void 0, LAZY);
             let runs = 0;
             const d = c.compute(c => {
                 runs++;
-                const v = c.val(s1);
-                return v > 0 ? v + c.val(f) : v;
+                const v = c.get(s1);
+                return v > 0 ? v + c.get(f) : v;
             });
             let resolve;
             const p = new Promise(r => { resolve = r; });
             c.task(c => {
-                c.val(d);
+                c.get(d);
                 return (async function* () {
                     await p;
                     yield 1;
@@ -1011,7 +1011,7 @@ describe("edge cases", () => {
             await new Promise(r => setTimeout(r, 0));
             expect(runs).toBe(2);
             c.set(other, 20);
-            d.get();
+            c.peek(d);
             expect(runs).toBe(2);
         });
     });
@@ -1040,20 +1040,20 @@ describe("edge cases", () => {
             let runs = 0;
             const count = c.compute(c => {
                 runs++;
-                return c.val(items).filter(t => c.val(t)).length;
+                return c.get(items).filter(t => c.get(t)).length;
             });
             c.effect(count, () => { });
-            expect(count.get()).toBe(1);
-            const removed = items.get()[1];
+            expect(c.peek(count)).toBe(1);
+            const removed = c.peek(items)[1];
             const added = signal(true);
-            c.set(items, [items.get()[0], added]);
-            expect(count.get()).toBe(1);
+            c.set(items, [c.peek(items)[0], added]);
+            expect(c.peek(count)).toBe(1);
             runs = 0;
             c.set(removed, false);
             expect(runs).toBe(0);
             c.set(added, false);
-            c.set(items.get()[0], true);
-            expect(count.get()).toBe(1);
+            c.set(c.peek(items)[0], true);
+            expect(c.peek(count)).toBe(1);
             expect(runs).toBe(2);
         });
     });

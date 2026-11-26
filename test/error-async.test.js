@@ -52,7 +52,7 @@ describe("a spawn that fails after an await", () => {
         const log = [];
         root((r) => {
             r.spawn(async (cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.recover((err) => log.push("rec:" + err.error));
                 cx.cleanup(() => log.push("cleanup" + v));
                 await cx.suspend(tick());
@@ -109,7 +109,7 @@ describe("a spawn that fails after an await", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                log.push("s" + cx.val(s));
+                log.push("s" + cx.get(s));
             });
             r.spawn(async (cx) => {
                 cx.finalize(() => {
@@ -117,7 +117,7 @@ describe("a spawn that fails after an await", () => {
                     log.push("finalize");
                 });
                 cx.recover((err) => {
-                    log.push("recover:" + err.error + ":" + s.get());
+                    log.push("recover:" + err.error + ":" + c.peek(s));
                 });
                 await cx.suspend(tick());
                 throw "x";
@@ -193,7 +193,7 @@ describe("a spawn that fails after an await", () => {
         root((r) => {
             r.recover((err) => log.push("root " + err.error));
             r.spawn(async (cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.recover((err) => log.push("own" + v + " " + err.error));
                 if (v === 0) {
                     await cx.suspend(new Promise((r) => (res = r)));
@@ -219,7 +219,7 @@ describe("a spawn that fails after an await", () => {
         const app = root((r) => {
             r.recover((err) => log.push("root " + err.error));
             r.effect((cx) => {
-                const v = cx.val(route);
+                const v = cx.get(route);
                 cx.recover((err) => log.push("owner" + v + " " + err.error));
                 cx.spawn(async (cx) => {
                     cx.recover((err) => log.push("own" + v + " " + err.error));
@@ -251,7 +251,7 @@ describe("a spawn that fails after an await", () => {
             root((r) => {
                 r.recover((err) => log.push("root " + err.error));
                 r.effect((cx) => {
-                    const v = cx.val(route);
+                    const v = cx.get(route);
                     cx.recover((err) => log.push("owner" + v + " " + err.error));
                     cx.spawn(async (cx) => {
                         if (v === 0) {
@@ -337,12 +337,12 @@ describe("a child created after an await that fails at creation", () => {
 describe("Defect identity through awaits", () => {
     test("a Defect a promise rejects with passes on unchanged", async () => {
         const a = c.compute((cx) => cx.refuse("r"));
-        const d = a.get();
+        const d = c.peek(a);
         const t = c.task(async (cx) => {
             return await cx.suspend(Promise.reject(d));
         });
         await settle();
-        expect(t.get()).toBe(d);
+        expect(c.peek(t)).toBe(d);
     });
 
     test("a task awaiting a task that refuses holds the very same REFUSE", async () => {
@@ -354,8 +354,8 @@ describe("Defect identity through awaits", () => {
             return await cx.suspend(src);
         });
         await settle();
-        expect(src.get().type).toBe(REFUSE);
-        expect(t.get()).toBe(src.get());
+        expect(c.peek(src).type).toBe(REFUSE);
+        expect(c.peek(t)).toBe(c.peek(src));
     });
 
     test("two spawns awaiting a task that fails: both see its very Defect; the one that handles it lives, the other goes", async () => {
@@ -377,8 +377,8 @@ describe("Defect identity through awaits", () => {
         });
         await settle();
         expect(seen.length).toBe(2);
-        expect(seen[0][1]).toBe(t.get());
-        expect(seen[1][1]).toBe(t.get());
+        expect(seen[0][1]).toBe(c.peek(t));
+        expect(seen[1][1]).toBe(c.peek(t));
         expect(seen[0][1].type).toBe(PANIC);
         expect(s1.is(DISPOSED)).toBe(false);
         expect(s2.is(DISPOSED)).toBe(true);
@@ -397,7 +397,7 @@ describe("Defect identity through awaits", () => {
                 try {
                     await cx.suspend(t);
                 } catch (e) {
-                    log.push(e === t.get() ? "same" : "other", e.type, e.error);
+                    log.push(e === c.peek(t) ? "same" : "other", e.type, e.error);
                     return;
                 }
                 log.push("no throw");
@@ -454,13 +454,13 @@ describe("a task that fails", () => {
         const ds = [deferred(), deferred()];
         root((r) => {
             const data = r.task(async (cx) => {
-                const i = cx.val(id);
+                const i = cx.get(id);
                 return await cx.suspend(ds[i - 1].promise);
             });
             r.effect((cx) => {
                 const p = cx.loading(data);
                 const err = cx.error(data);
-                log.push((p ? "L" : "-") + (err ? "E:" + err.error : "") + (!p && !err ? "D:" + cx.val(data) : ""));
+                log.push((p ? "L" : "-") + (err ? "E:" + err.error : "") + (!p && !err ? "D:" + cx.get(data) : ""));
             });
         });
         ds[0].reject("x");
@@ -475,7 +475,7 @@ describe("a task that fails", () => {
         const s = signal(0);
         const log = [];
         const t = c.task(async (cx) => {
-            const v = cx.val(s);
+            const v = cx.get(s);
             await cx.suspend(tick());
             if (v === 0) {
                 throw "first";
@@ -507,7 +507,7 @@ describe("a task that fails", () => {
         root((r) => {
             r.effect((cx) => {
                 cx.recover((e) => log.push("rec:" + e.error));
-                log.push("read:" + cx.val(t));
+                log.push("read:" + cx.get(t));
             });
         });
         await settle();
@@ -521,8 +521,8 @@ describe("a task that fails", () => {
         });
         expect(t.is(ERROR)).toBe(true);
         expect(t.is(LOADING)).toBe(false);
-        expect(t.get().type).toBe(PANIC);
-        expect(t.get().error).toBe("now");
+        expect(c.peek(t).type).toBe(PANIC);
+        expect(c.peek(t).error).toBe("now");
     });
 });
 
@@ -532,7 +532,7 @@ describe("callback suspends that fail", () => {
         const log = [];
         root((r) => {
             r.spawn((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.recover((err) => log.push("rec " + err.type + " " + err.error));
                 cx.suspend((res, rej) => {
                     if (v === 1) {
@@ -565,25 +565,25 @@ describe("callback suspends that fail", () => {
 
     test("a task whose onResolve returns c.refuse(): the task is refused, and recovers on the next value", () => {
         const s = signal(1);
-        const src = c.compute((cx) => cx.val(s));
+        const src = c.compute((cx) => cx.get(s));
         const t = c.task((cx) => cx.suspend(src, (v) => (v < 0 ? cx.refuse("negative") : v)));
-        expect(t.get()).toBe(1);
+        expect(c.peek(t)).toBe(1);
         c.set(s, -1);
-        const v = t.get();
+        const v = c.peek(t);
         expect(t.is(ERROR)).toBe(true);
         expect(v.type).toBe(REFUSE);
         expect(v.error).toBe("negative");
         c.set(s, 2);
-        expect(t.get()).toBe(2);
+        expect(c.peek(t)).toBe(2);
     });
 
     test("a task whose onReject returns c.refuse(err): it holds the source's very Defect", () => {
         const s = signal(0);
-        const src = c.compute((cx) => (cx.val(s) === 1 ? cx.refuse("bad") : "good"));
+        const src = c.compute((cx) => (cx.get(s) === 1 ? cx.refuse("bad") : "good"));
         const t = c.task((cx) => cx.suspend(src, (v) => v, (e) => cx.refuse(e)));
-        expect(t.get()).toBe("good");
+        expect(c.peek(t)).toBe("good");
         c.set(s, 1);
-        expect(t.get()).toBe(src.get());
+        expect(c.peek(t)).toBe(c.peek(src));
         expect(t.is(ERROR)).toBe(true);
     });
 
@@ -625,7 +625,7 @@ describe("whoever settled it gets what no handler took", () => {
             });
         });
         const e = c.effect((cx) => {
-            if (cx.val(t) === 1) {
+            if (cx.get(t) === 1) {
                 throw "reader";
             }
         });
@@ -665,7 +665,7 @@ describe("whoever settled it gets what no handler took", () => {
         const s = signal(0);
         root((r) => {
             r.effect((cx) => {
-                cx.val(s);
+                cx.get(s);
             });
         });
         expect(thrown(() => c.set(s, 1))).toBe(null);
@@ -753,7 +753,7 @@ describe("whoever settled it gets what no handler took", () => {
         });
         root((r) => {
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     rej("bad");
                 }
             });
@@ -819,7 +819,7 @@ describe("whoever settled it gets what no handler took", () => {
             );
             const t2 = r.task((cx) => cx.suspend(t1, (v) => v * 2));
             r.effect((cx) => {
-                if (!cx.loading(t2) && cx.val(t2) === 2) {
+                if (!cx.loading(t2) && cx.get(t2) === 2) {
                     throw "boom";
                 }
             });
@@ -845,7 +845,7 @@ describe("whoever settled it gets what no handler took", () => {
             root((r) => {
                 const t = r.task((cx) => cx.suspend(res, (v) => v * 10));
                 r.effect((cx) => {
-                    if (cx.val(t) === 50) {
+                    if (cx.get(t) === 50) {
                         cx.fatal(name);
                     }
                 });
@@ -871,7 +871,7 @@ describe("whoever settled it gets what no handler took", () => {
                 });
                 const W1 = rB.task((cx) => cx.suspend(T, (v) => v, () => 1));
                 rB.effect((cx) => {
-                    if (cx.val(W1) === 1) {
+                    if (cx.get(W1) === 1) {
                         log.push("reader fails");
                         throw "reader";
                     }
@@ -893,7 +893,7 @@ describe("a write made after an await whose readers fail", () => {
         root((r) => {
             r.recover((err) => readerSeen.push(err.error));
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw "reader";
                 }
             });
@@ -927,7 +927,7 @@ describe("a write made after an await whose readers fail", () => {
                         throw err;
                     });
                     cx.effect((cx2) => {
-                        if (cx2.val(s) === 1) {
+                        if (cx2.get(s) === 1) {
                             throw "child";
                         }
                     });
@@ -962,7 +962,7 @@ describe("a write made after an await whose readers fail", () => {
             setTimeout(() => {
                 const s = signal(0);
                 const caught = [];
-                try { root((r) => { r.effect((cx) => { cx.val(s); }); }); } catch (e) { caught.push("root"); }
+                try { root((r) => { r.effect((cx) => { cx.get(s); }); }); } catch (e) { caught.push("root"); }
                 try { c.set(s, 1); } catch (e) { caught.push("set"); }
                 console.log(JSON.stringify({ log, caught }));
             }, 20);
@@ -1028,12 +1028,12 @@ describe("a failed run and its deferred deps", () => {
             });
             root((r) => {
                 r.effect((cx) => {
-                    if (cx.val(t) === "t1") throw "reader fails";
+                    if (cx.get(t) === "t1") throw "reader fails";
                 });
             });
             c.set(token, "t2");
             release();
-            setTimeout(() => { log.push("final " + t.get()); console.log(JSON.stringify(log)); }, 20);
+            setTimeout(() => { log.push("final " + c.peek(t)); console.log(JSON.stringify(log)); }, 20);
         `);
         /** Whether the re-run comes before or after the rejection is not the point. */
         expect(out.slice().sort()).toEqual(["final t2", "run t1", "run t2", "unhandled reader fails"]);
@@ -1046,23 +1046,23 @@ describe("prev after a failed task run", () => {
         const prevs = [];
         const t = c.task(async (cx, prev) => {
             prevs.push(prev);
-            const v = cx.val(s);
+            const v = cx.get(s);
             await cx.suspend(tick());
             if (v === 2) {
                 throw new Error("x");
             }
             return v * 10;
         }, 0);
-        t.get();
+        c.peek(t);
         await settle();
         c.set(s, 2);
-        t.get();
+        c.peek(t);
         await settle();
         expect(t.is(ERROR)).toBe(true);
         c.set(s, 3);
-        t.get();
+        c.peek(t);
         await settle();
-        expect(t.get()).toBe(30);
+        expect(c.peek(t)).toBe(30);
         expect(prevs).toEqual([0, 10, 10]);
     });
 
@@ -1079,37 +1079,37 @@ describe("prev after a failed task run", () => {
             }
             return prev.concat(["p" + n]);
         }, []);
-        t.get();
+        c.peek(t);
         await settle();
         t.refresh();
-        t.get();
+        c.peek(t);
         await settle();
         expect(t.is(ERROR)).toBe(true);
         t.refresh();
-        t.get();
+        c.peek(t);
         await settle();
-        expect(t.get()).toEqual(["p1", "p2"]);
+        expect(c.peek(t)).toEqual(["p1", "p2"]);
     });
 
     test("a task that failed and loads again keeps throwing that error until it settles", async () => {
         const s = signal(1);
         const d = deferred();
         const t = c.task(async (cx) => {
-            const v = cx.val(s);
+            const v = cx.get(s);
             if (v === 1) {
                 throw new Error("first");
             }
             return await cx.suspend(d.promise);
         });
-        t.get();
+        c.peek(t);
         await settle();
-        const first = t.get();
+        const first = c.peek(t);
         expect(first.error.message).toBe("first");
         c.set(s, 2);
-        expect(t.get()).toBe(first);
+        expect(c.peek(t)).toBe(first);
         expect(t.is(LOADING)).toBe(true);
         d.resolve(5);
         await settle();
-        expect(t.get()).toBe(5);
+        expect(c.peek(t)).toBe(5);
     });
 });

@@ -68,11 +68,11 @@ describe("refresh()", () => {
 			const s = signal(1);
 			let runsA = 0;
 			let runsB = 0;
-			const a = c.compute((c) => { runsA++; return c.val(s); });
-			const b = c.compute((c) => { runsB++; return c.val(s); });
+			const a = c.compute((c) => { runsA++; return c.get(s); });
+			const b = c.compute((c) => { runsB++; return c.get(s); });
 			a.refresh();
-			a.get();
-			b.get();
+			c.peek(a);
+			c.peek(b);
 			expect(runsA).toBe(2);
 			expect(runsB).toBe(1);
 		});
@@ -82,7 +82,7 @@ describe("refresh()", () => {
 			const n = c.compute(() => ++runs);
 			n.refresh();
 			expect(runs).toBe(1);
-			expect(n.get()).toBe(2);
+			expect(c.peek(n)).toBe(2);
 		});
 
 		test("c.refresh() during its own run runs it once more, after the run", () => {
@@ -157,7 +157,7 @@ describe("refresh()", () => {
 			});
 			const seen = [];
 			c.effect((c) => {
-				const v = c.val(t);
+				const v = c.get(t);
 				seen.push(c.loading() ? "loading" : v);
 			});
 			await settle();
@@ -324,7 +324,7 @@ describe("refresh() of async nodes", () => {
 		ds[1].resolve("new");
 		await flush();
 		expect(seen).toEqual([true, false]);
-		expect(t.get()).toBe("new");
+		expect(c.peek(t)).toBe("new");
 	});
 
 	test("refresh() of a loading task keeps its waiting spawn suspended until the new run settles", async () => {
@@ -359,11 +359,11 @@ describe("refresh() of async nodes", () => {
 		});
 		const seen = [];
 		c.effect((c) => {
-			seen.push(c.loading(t) ? "loading" : c.val(t));
+			seen.push(c.loading(t) ? "loading" : c.get(t));
 		});
 		await flush();
 		expect(n).toBe(2);
-		expect(t.get()).toBe("run2");
+		expect(c.peek(t)).toBe("run2");
 		expect(seen).toEqual(["loading", "run2"]);
 	});
 
@@ -377,14 +377,14 @@ describe("refresh() of async nodes", () => {
 			return c.suspend(a, (v) => v + n);
 		});
 		t.refresh();
-		t.get();
+		c.peek(t);
 		if (SRC) {
 			/** Engine fields: renamed in dist. */
 			expect(a._chan._waiters.length).toBe(2);
 		}
 		d.resolve(10);
 		await flush();
-		expect(t.get()).toBe(12);
+		expect(c.peek(t)).toBe(12);
 		expect(runs).toBe(2);
 	});
 
@@ -406,7 +406,7 @@ describe("refresh() of async nodes", () => {
 					log.push("loading");
 				} else {
 					const e = c.error(t);
-					log.push(e ? "error" : "ok:" + c.val(t));
+					log.push(e ? "error" : "ok:" + c.get(t));
 				}
 			});
 		});

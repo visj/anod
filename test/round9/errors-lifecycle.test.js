@@ -69,9 +69,9 @@ describe("root() that throws leaves nothing behind", () => {
         const err = thrown(() =>
             root((r) => {
                 r.cleanup(() => log.push("root cleanup"));
-                r.effect((cx) => log.push("watch " + cx.val(w)));
+                r.effect((cx) => log.push("watch " + cx.get(w)));
                 r.effect((cx) => {
-                    if (cx.val(s)) {
+                    if (cx.get(s)) {
                         throw "child";
                     }
                 });
@@ -91,7 +91,7 @@ describe("root() that throws leaves nothing behind", () => {
         const err = thrown(() =>
             root((r) => {
                 r.cleanup(() => log.push("root cleanup"));
-                r.effect((cx) => log.push("watch " + cx.val(w)));
+                r.effect((cx) => log.push("watch " + cx.get(w)));
                 r.effect((cx) => {
                     cx.finalize(() => {
                         throw "finalizer";
@@ -136,7 +136,7 @@ describe("unmounting in the guard's window", () => {
         const fetched = deferred();
         const app = root((r) => {
             r.effect((cx) => {
-                const v = cx.val(route);
+                const v = cx.get(route);
                 cx.recover((e) => log.push("owner" + v + " caught " + e.error));
                 cx.spawn(async (cx) => {
                     if (v === 0) {

@@ -36,10 +36,10 @@ describe("a generator task", () => {
 			const [p, q] = yield [a, b];
 			return x + y + p + q;
 		});
-		t.get();
+		c.peek(t);
 		expect(t.is(LOADING)).toBe(true);
 		await settle();
-		expect(t.get()).toBe(8);
+		expect(c.peek(t)).toBe(8);
 		t.dispose();
 		a.dispose();
 		b.dispose();
@@ -47,7 +47,7 @@ describe("a generator task", () => {
 
 	test("settled yields continue in one job, without a microtask, and settle the run as a sync one", () => {
 		const done = c.task(() => 5);
-		done.get();
+		c.peek(done);
 		const t = c.task(function* () {
 			let sum = 0;
 			sum += yield 1;
@@ -55,7 +55,7 @@ describe("a generator task", () => {
 			const [p, q] = yield [done, done];
 			return sum + p + q;
 		});
-		expect(t.get()).toBe(1 + 5 + 5 + 5);
+		expect(c.peek(t)).toBe(1 + 5 + 5 + 5);
 		expect(t.is(LOADING)).toBe(false);
 		t.dispose();
 	});
@@ -68,7 +68,7 @@ describe("a generator task", () => {
 			}
 			return n;
 		});
-		expect(t.get()).toBe(100000);
+		expect(c.peek(t)).toBe(100000);
 		t.dispose();
 	});
 
@@ -80,9 +80,9 @@ describe("a generator task", () => {
 				return err instanceof Defect ? "caught " + err.error.message : "raw";
 			}
 		});
-		t.get();
+		c.peek(t);
 		await settle();
-		expect(t.get()).toBe("caught boom");
+		expect(c.peek(t)).toBe("caught boom");
 		t.dispose();
 	});
 
@@ -94,12 +94,12 @@ describe("a generator task", () => {
 			yield 1;
 			throw new Error("thrown");
 		});
-		t.get();
+		c.peek(t);
 		expect(u.is(ERROR)).toBe(true);
 		await settle();
 		expect(t.is(ERROR)).toBe(true);
-		expect(t.get().error.message).toBe("boom");
-		expect(u.get().error.message).toBe("thrown");
+		expect(c.peek(t).error.message).toBe("boom");
+		expect(c.peek(u).error.message).toBe("thrown");
 		t.dispose();
 		u.dispose();
 	});
@@ -109,22 +109,22 @@ describe("a generator task", () => {
 		const page = signal(0);
 		const runs = [];
 		const t = c.task(function* (c) {
-			const n = c.val(id);
+			const n = c.get(id);
 			const user = yield Promise.resolve("user" + n);
 			runs.push(user);
-			return user + ":" + c.val(page);
+			return user + ":" + c.get(page);
 		});
-		t.get();
+		c.peek(t);
 		await settle();
-		expect(t.get()).toBe("user1:0");
+		expect(c.peek(t)).toBe("user1:0");
 		c.set(page, 1);
-		t.get();
+		c.peek(t);
 		await settle();
-		expect(t.get()).toBe("user1:1");
+		expect(c.peek(t)).toBe("user1:1");
 		c.set(id, 2);
-		t.get();
+		c.peek(t);
 		await settle();
-		expect(t.get()).toBe("user2:1");
+		expect(c.peek(t)).toBe("user2:1");
 		expect(runs).toEqual(["user1", "user1", "user2"]);
 		t.dispose();
 	});
@@ -134,20 +134,20 @@ describe("a generator task", () => {
 		const ds = [deferred(), deferred()];
 		const seen = [];
 		const t = c.task(function* (c) {
-			const n = c.val(s);
+			const n = c.get(s);
 			const v = yield ds[n].promise;
 			seen.push(n + ":" + v);
 			return v;
 		});
-		t.get();
+		c.peek(t);
 		c.set(s, 1);
-		t.get();
+		c.peek(t);
 		ds[0].resolve("old");
 		await settle();
 		ds[1].resolve("new");
 		await settle();
 		expect(seen).toEqual(["1:new"]);
-		expect(t.get()).toBe("new");
+		expect(c.peek(t)).toBe("new");
 		t.dispose();
 	});
 
@@ -157,10 +157,10 @@ describe("a generator task", () => {
 			return (yield d.promise) * 2;
 		});
 		const waiter = c.task(async (c) => (await c.suspend(gen)) + 1);
-		waiter.get();
+		c.peek(waiter);
 		d.resolve(5);
 		await settle();
-		expect(waiter.get()).toBe(11);
+		expect(c.peek(waiter)).toBe(11);
 		waiter.dispose();
 		gen.dispose();
 	});
@@ -171,13 +171,13 @@ describe("a generator task", () => {
 			const x = yield Promise.resolve(val);
 			return x * 10;
 		});
-		t.get();
+		c.peek(t);
 		await settle();
-		expect(t.get()).toBe(20);
+		expect(c.peek(t)).toBe(20);
 		c.set(s, 3);
-		t.get();
+		c.peek(t);
 		await settle();
-		expect(t.get()).toBe(30);
+		expect(c.peek(t)).toBe(30);
 		t.dispose();
 	});
 
@@ -188,8 +188,8 @@ describe("a generator task", () => {
 		const t = c.task(() => body());
 		const it = new Map([[1, 1]]).values();
 		const u = c.task(() => it);
-		expect(t.get()).toBe(3);
-		expect(u.get()).toBe(it);
+		expect(c.peek(t)).toBe(3);
+		expect(c.peek(u)).toBe(it);
 		t.dispose();
 		u.dispose();
 	});
@@ -200,7 +200,7 @@ describe("a generator's finally", () => {
 		const s = signal(0);
 		const log = [];
 		const sp = c.spawn(function* (c) {
-			const n = c.val(s);
+			const n = c.get(s);
 			c.cleanup(() => log.push("cleanup " + n));
 			try {
 				yield new Promise(() => {});
@@ -225,9 +225,9 @@ describe("a generator's finally", () => {
 				log.push("finally");
 			}
 		});
-		t.get();
+		c.peek(t);
 		await settle();
-		expect(t.get()).toBe(1);
+		expect(c.peek(t)).toBe(1);
 		t.dispose();
 		expect(log).toEqual(["finally"]);
 	});
@@ -293,7 +293,7 @@ describe("a generator spawn", () => {
 			c.set(out, a + b);
 		});
 		await settle();
-		expect(out.get()).toBe(3);
+		expect(c.peek(out)).toBe(3);
 		sp.dispose();
 	});
 
@@ -319,7 +319,7 @@ describe("a generator spawn", () => {
 		const d = deferred();
 		const log = [];
 		const sp = c.spawn(function* (c) {
-			const n = c.val(s);
+			const n = c.get(s);
 			if (n === 0) {
 				c.shield();
 			}
@@ -346,9 +346,9 @@ describe("c.wait()", () => {
 			const v = yield* c.wait(4);
 			return x + y + p + v;
 		});
-		t.get();
+		c.peek(t);
 		await settle();
-		expect(t.get()).toBe(9);
+		expect(c.peek(t)).toBe(9);
 		t.dispose();
 		a.dispose();
 	});
@@ -362,14 +362,14 @@ describe("c.wait()", () => {
 		const b = c.task(function* (c) {
 			return yield* c.wait(db.promise);
 		});
-		a.get();
-		b.get();
+		c.peek(a);
+		c.peek(b);
 		db.resolve("b");
 		await settle();
 		da.resolve("a");
 		await settle();
-		expect(a.get()).toBe("a");
-		expect(b.get()).toBe("b");
+		expect(c.peek(a)).toBe("a");
+		expect(c.peek(b)).toBe("b");
 		a.dispose();
 		b.dispose();
 	});
@@ -382,9 +382,9 @@ describe("c.wait()", () => {
 				return "caught " + err.error.message;
 			}
 		});
-		t.get();
+		c.peek(t);
 		await settle();
-		expect(t.get()).toBe("caught no");
+		expect(c.peek(t)).toBe("caught no");
 		t.dispose();
 	});
 });

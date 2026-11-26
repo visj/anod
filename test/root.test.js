@@ -22,10 +22,10 @@ describe("root", () => {
         let count = 0;
         root(r => {
             r.effect(c => {
-                c.val(s1);
+                c.get(s1);
                 root(r2 => {
                     r2.effect(c2 => {
-                        c2.val(s2);
+                        c2.get(s2);
                         count++;
                     });
                 });
@@ -47,14 +47,14 @@ describe("root", () => {
         const s1 = signal(1);
         let c1;
         root(r => {
-            c1 = r.compute(c => c.val(s1));
+            c1 = r.compute(c => c.get(s1));
         });
 
-        expect(c1.get()).toBe(1);
+        expect(c.peek(c1)).toBe(1);
         c.set(s1, 2);
-        expect(c1.get()).toBe(2);
+        expect(c.peek(c1)).toBe(2);
         c.set(s1, 3);
-        expect(c1.get()).toBe(3);
+        expect(c.peek(c1)).toBe(3);
     });
 
     test("writes in a root fn land once it returns, as one tick", () => {
@@ -63,13 +63,13 @@ describe("root", () => {
         let c1;
         let seen;
         root(r => {
-            c1 = r.compute(c => c.val(s1));
+            c1 = r.compute(c => c.get(s1));
             c.set(s1, 2);
             c.set(s1, 3);
-            seen = c1.get();
+            seen = c.peek(c1);
         });
         expect(seen).toBe(1);
-        expect(c1.get()).toBe(3);
+        expect(c.peek(c1)).toBe(3);
     });
 });
 
@@ -80,11 +80,11 @@ describe("a root is its own tree", () => {
         const log = [];
         let made = null;
         const e = c.effect((cx) => {
-            cx.val(s);
+            cx.get(s);
             if (made === null) {
                 made = root((r) => {
                     r.cleanup(() => log.push("inner-clean"));
-                    r.effect((cx2) => log.push(cx2.val(inner)));
+                    r.effect((cx2) => log.push(cx2.get(inner)));
                 });
             }
         });
@@ -121,9 +121,9 @@ describe("a root is its own tree", () => {
             r.effect((cx) => cx.cleanup(() => log.push("child")));
             r.cleanup(() => {
                 inner = root((r2) => {
-                    r2.effect((cx) => log.push("inner" + cx.val(s)));
+                    r2.effect((cx) => log.push("inner" + cx.get(s)));
                 });
-                free = c.effect((cx) => log.push("free" + cx.val(s)));
+                free = c.effect((cx) => log.push("free" + cx.get(s)));
             });
         });
         r.dispose();
@@ -143,10 +143,10 @@ describe("a root is its own tree", () => {
         let inner = null;
         root((r) => {
             outer = r.effect((cx) => {
-                cx.val(s);
+                cx.get(s);
                 if (inner === null) {
                     inner = c.effect((cx2) => {
-                        log.push("g" + cx2.val(s));
+                        log.push("g" + cx2.get(s));
                     });
                 }
             });
@@ -167,9 +167,9 @@ describe("a root is its own tree", () => {
         const r = root((r) => {
             keep = r;
             r.effect((cx) => {
-                if (cx.val(s) === 1 && made === null) {
+                if (cx.get(s) === 1 && made === null) {
                     made = keep.effect((cx2) => {
-                        log.push("made" + cx2.val(s));
+                        log.push("made" + cx2.get(s));
                         cx2.cleanup(() => log.push("made-clean"));
                     });
                 }
@@ -251,7 +251,7 @@ describe("a root fn that throws", () => {
         };
         root((r) => {
             r.effect((cx) => {
-                if (cx.val(items) === 1) {
+                if (cx.get(items) === 1) {
                     attempt("row");
                 }
             });

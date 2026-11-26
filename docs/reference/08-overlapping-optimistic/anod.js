@@ -1,4 +1,4 @@
-import { root } from "anod";
+import { root, c } from "anod";
 
 export function mount({ api, show }) {
 	let post;
@@ -6,10 +6,10 @@ export function mount({ api, show }) {
 	let likes;
 
 	const app = root((c) => {
-		likes = c.task(() => 0);
+		likes = c.task(0);
 		c.effect((c) => {
-			const n = c.val(likes);
-			show(c.pending(likes) ? `${n} (saving)` : String(n));
+			const n = c.get(likes);
+			show(c.loading(likes) ? `${n} (saving)` : String(n));
 		});
 		/** A failed like is dropped by anod: nothing to do here. */
 		c.recover(() => {});
@@ -30,7 +30,7 @@ export function mount({ api, show }) {
 	};
 
 	return {
-		like: () => post(like, likes.get() + 1),
+		like: () => post(like, c.peek(likes) + 1),
 		unmount: () => app.dispose()
 	};
 }

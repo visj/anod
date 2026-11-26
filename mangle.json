@@ -436,7 +436,20 @@
       "$addAt": "Wr",
       "$joinTwo": "Xr",
       "$readCompute": "Yr",
-      "$failRun": "Zr"
+      "$failRun": "Zr",
+      "$LAZY": "aa",
+      "$GUARDS": "$r",
+      "$GUARD_COUNT": "rf",
+      "$GUARD": "of",
+      "$clockTouch": "hf",
+      "$guard": "sf",
+      "$landGuards": "cf",
+      "$landGuard": "af",
+      "$WAIT": "yf",
+      "$startGen": "wf",
+      "$rethrow": "df",
+      "$runGuards": "vf",
+      "$peek": "pf"
     }
   },
   "props": {
@@ -506,7 +519,11 @@
       "$_send": "jt",
       "$_resolve": "xt",
       "$_reject": "St",
-      "$_ctx": "Ot"
+      "$_ctx": "Ot",
+      "$_input": "gt",
+      "$_fresh": "qt",
+      "$_result": "zt",
+      "$_peek": "Bt"
     }
   }
 }

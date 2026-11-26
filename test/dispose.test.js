@@ -46,15 +46,15 @@ describe("dispose", () => {
                 s1 = signal(0);
                 c1 = r.compute(c => {
                     count++;
-                    return c.val(s1);
+                    return c.get(s1);
                 });
 
-                expect(c1.get()).toBe(0);
+                expect(c.peek(c1)).toBe(0);
                 expect(count).toBe(1);
             });
 
             c.set(s1, 1);
-            expect(c1.get()).toBe(1);
+            expect(c.peek(c1)).toBe(1);
             expect(count).toBe(2);
 
             r1.dispose();
@@ -62,7 +62,7 @@ describe("dispose", () => {
 
             expect(count).toBe(2); // "Compute should not execute after disposal"
             /** A disposed compute has no value: reading it throws (D4). */
-            expect(() => c1.get()).toThrow("Cannot read a disposed node or yourself");
+            expect(() => c.peek(c1)).toThrow("Cannot read a disposed node or yourself");
         });
     });
 
@@ -71,22 +71,22 @@ describe("dispose", () => {
             let after;
             root(r => {
                 const s1 = signal(0);
-                const c1 = r.compute(c => c.val(s1));
+                const c1 = r.compute(c => c.get(s1));
                 let count = 0;
 
                 r.effect(c => {
                     c.effect(c2 => {
-                        if (c2.val(s1) > 0) {
+                        if (c2.get(s1) > 0) {
                             c1.dispose();
                         }
                     });
                     c.effect(c2 => {
-                        count += (c2.val(c1) || 0);
+                        count += (c2.get(c1) || 0);
                     });
                 });
 
-                c.set(s1, s1.get() + 1);
-                c.set(s1, s1.get() + 1);
+                c.set(s1, c.peek(s1) + 1);
+                c.set(s1, c.peek(s1) + 1);
                 /** Changed 2026-11-23 (snapshot): a root fn is a run, so its
                  *  writes are queued, as in the original scope-based test:
                  *  both read 0 and write 1, which lands when the fn returns.
@@ -102,46 +102,46 @@ describe("dispose", () => {
         test("bound compute throws when dep1 has FLAG_ERROR", () => {
             const s1 = signal(1);
             const bad = c.compute((cx) => {
-                if (cx.val(s1) > 1) {
+                if (cx.get(s1) > 1) {
                     throw new Error("boom");
                 }
-                return cx.val(s1);
+                return cx.get(s1);
             });
             const bound = c.compute(bad, (val) => val * 2);
-            expect(bound.get()).toBe(2);
+            expect(c.peek(bound)).toBe(2);
 
             // Make bad error
             c.set(s1, 2);
             // Pulling bound should propagate the error from bad
-            bound.get();
+            c.peek(bound);
             expect(bound.is(ERROR)).toBe(true);
         });
 
         test("bound compute keeps its value when dep1 is disposed", () => {
             const s1 = signal(1);
-            const dep = c.compute((cx) => cx.val(s1));
+            const dep = c.compute((cx) => cx.get(s1));
             const bound = c.compute(dep, (val) => val * 2);
-            expect(bound.get()).toBe(2);
+            expect(c.peek(bound)).toBe(2);
 
             // D4: a disposed dep never notifies, so bound has no reason to re-run
             dep.dispose();
-            expect(bound.get()).toBe(2);
+            expect(c.peek(bound)).toBe(2);
             expect(bound.is(ERROR)).toBe(false);
         });
 
         test("bound compute fails with ILLEGAL_READ when it re-runs after dep1 is disposed", () => {
             const s1 = signal(1);
-            const dep = c.compute((cx) => cx.val(s1));
+            const dep = c.compute((cx) => cx.get(s1));
             let calls = 0;
             const bound = c.compute(dep, (val) => {
                 calls++;
                 return val;
             });
-            expect(bound.get()).toBe(1);
+            expect(c.peek(bound)).toBe(1);
 
             dep.dispose();
             bound.refresh();
-            const v = bound.get();
+            const v = c.peek(bound);
             expect(bound.is(ERROR)).toBe(true);
             expect(v.error.message).toMatch(/disposed/);
             // the fn is skipped, so it never sees the disposed dep's null
@@ -329,7 +329,7 @@ describe("dispose from inside a run", () => {
         let e;
         root((r) => {
             e = r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 log.push("run" + v);
                 cx.cleanup(() => log.push("clean" + v));
                 if (v === 1) {
@@ -351,10 +351,10 @@ describe("dispose from inside a run", () => {
         let e, child;
         root((r) => {
             e = r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     e.dispose();
                     child = cx.effect((cx2) => {
-                        cx2.val(s);
+                        cx2.get(s);
                         log.push("child");
                         cx2.cleanup(() => log.push("child-clean"));
                     });
@@ -374,7 +374,7 @@ describe("dispose from inside a run", () => {
         let e;
         root((r) => {
             e = r.effect((cx) => {
-                log.push("run" + cx.val(s));
+                log.push("run" + cx.get(s));
                 cx.dispose();
                 cx.cleanup(() => log.push("clean"));
             });
@@ -393,14 +393,14 @@ describe("dispose from inside a run", () => {
             A = r.effect((cx) => {
                 cx.cleanup(() => log.push("cleanA"));
                 cx.effect((cx2) => {
-                    const v = cx2.val(s);
+                    const v = cx2.get(s);
                     if (v === 1) {
                         A.dispose();
                         log.push("asked, disposed: " + A.is(DISPOSED));
                     }
                     cx2.cleanup(() => log.push("cleanChild" + v));
                 });
-                cx.effect((cx2) => log.push("sib" + cx2.val(s)));
+                cx.effect((cx2) => log.push("sib" + cx2.get(s)));
             });
         });
         c.set(s, 1);
@@ -417,13 +417,13 @@ describe("dispose from inside a run", () => {
             r.cleanup(() => log.push("root"));
             r.effect((cx) => {
                 aRuns++;
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     r.dispose();
                 }
             });
             r.effect((cx) => {
                 bRuns++;
-                cx.val(s);
+                cx.get(s);
                 cx.cleanup(() => log.push("b"));
             });
         });
@@ -443,7 +443,7 @@ describe("dispose from inside a run", () => {
         const log = [];
         root((r) => {
             k = r.compute((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.cleanup(() => log.push("clean" + v));
                 if (v === 2) {
                     k.dispose();
@@ -451,12 +451,12 @@ describe("dispose from inside a run", () => {
                 return v * 10;
             }, void 0, LAZY);
         });
-        expect(k.get()).toBe(10);
+        expect(c.peek(k)).toBe(10);
         c.set(s, 2);
-        expect(k.get()).toBe(20);
+        expect(c.peek(k)).toBe(20);
         expect(k.is(DISPOSED)).toBe(true);
         expect(log).toEqual(["clean1", "clean2"]);
-        expect(() => k.get()).toThrow();
+        expect(() => c.peek(k)).toThrow();
     });
 
     test("a compute whose write wakes an effect that disposes it: get() returns its run's value", () => {
@@ -465,7 +465,7 @@ describe("dispose from inside a run", () => {
         let k;
         root((r) => {
             k = r.compute((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 if (v === 2) {
                     cx.set(flag, true);
                 }
@@ -478,7 +478,7 @@ describe("dispose from inside a run", () => {
             });
         });
         c.set(s, 2);
-        expect(k.get()).toBe(20);
+        expect(c.peek(k)).toBe(20);
         expect(k.is(DISPOSED)).toBe(true);
     });
 
@@ -489,7 +489,7 @@ describe("dispose from inside a run", () => {
         root((r) => {
             r.recover((err) => log.push("root:" + err.error));
             e = r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.cleanup(() => log.push("clean" + v));
                 if (v === 1) {
                     e.dispose();
@@ -509,7 +509,7 @@ describe("dispose from inside a run", () => {
         let e;
         root((r) => {
             e = r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.recover((err) => log.push("own:" + err.error));
                 cx.cleanup(() => log.push("clean" + v));
                 if (v === 1) {
@@ -529,7 +529,7 @@ describe("dispose from inside a run", () => {
         let e;
         root((r) => {
             e = r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 log.push("run" + v);
                 cx.cleanup(() => {
                     log.push("clean" + v);
@@ -574,7 +574,7 @@ describe("dispose from inside a run", () => {
                     log.push("recover");
                     e.dispose();
                 });
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw new Error("x");
                 }
             });
@@ -598,7 +598,7 @@ describe("dispose from inside a run", () => {
             });
             r.effect((cx) => {
                 cx.cleanup(() => log.push("e-clean"));
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw new Error("boom");
                 }
             });
@@ -623,12 +623,12 @@ describe("a dispose made while busy is scheduled", () => {
             a = r.on(signal(0), () => {});
             r2 = root(() => {});
             r.effect((cx) => {
-                if (cx.val(t) === 1) {
+                if (cx.get(t) === 1) {
                     k.dispose();
                     e2.dispose();
                     a.dispose();
                     r2.dispose();
-                    during = [k.is(DISPOSED), e2.is(DISPOSED), a.is(DISPOSED), r2.is(DISPOSED), cx.val(k)];
+                    during = [k.is(DISPOSED), e2.is(DISPOSED), a.is(DISPOSED), r2.is(DISPOSED), cx.get(k)];
                 }
             });
         });
@@ -645,11 +645,11 @@ describe("a dispose made while busy is scheduled", () => {
         });
         batch(() => {
             k.dispose();
-            seen.push(k.is(DISPOSED), k.get());
+            seen.push(k.is(DISPOSED), c.peek(k));
         });
         expect(seen).toEqual([false, 7]);
         expect(k.is(DISPOSED)).toBe(true);
-        expect(() => k.get()).toThrow();
+        expect(() => c.peek(k)).toThrow();
     });
 
     test("an effect disposed by an earlier sibling in the same pass: one more run, each cleanup once", () => {
@@ -658,12 +658,12 @@ describe("a dispose made while busy is scheduled", () => {
         let a;
         root((r) => {
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     a.dispose();
                 }
             });
             a = r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 log.push("run" + v);
                 cx.cleanup(() => log.push("clean" + v));
             });
@@ -680,12 +680,12 @@ describe("a dispose made while busy is scheduled", () => {
         let sp;
         root((r) => {
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     sp.dispose();
                 }
             });
             sp = r.spawn(async (cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 log.push("start" + v);
                 cx.controller().signal.addEventListener("abort", () => log.push("abort" + v));
                 await cx.suspend(tick());
@@ -704,12 +704,12 @@ describe("a dispose made while busy is scheduled", () => {
         const log = [];
         const other = root((r) => {
             r.effect((cx) => {
-                log.push("t" + cx.val(t));
+                log.push("t" + cx.get(t));
             });
         });
         root((r) => {
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     cx.set(t, 1);
                     other.dispose();
                 }
@@ -717,7 +717,7 @@ describe("a dispose made while busy is scheduled", () => {
         });
         c.set(s, 1);
         expect(log).toEqual(["t0"]);
-        expect(t.get()).toBe(1);
+        expect(c.peek(t)).toBe(1);
     });
 
     test("a write and a dispose in one batch, in either order: the disposed effect does not see the write", () => {
@@ -725,8 +725,8 @@ describe("a dispose made while busy is scheduled", () => {
         const log = [];
         let e1, e2;
         root((r) => {
-            e1 = r.effect((cx) => log.push("a" + cx.val(s)));
-            e2 = r.effect((cx) => log.push("b" + cx.val(s)));
+            e1 = r.effect((cx) => log.push("a" + cx.get(s)));
+            e2 = r.effect((cx) => log.push("b" + cx.get(s)));
         });
         batch(() => {
             c.set(s, 1);
@@ -744,7 +744,7 @@ describe("a dispose made while busy is scheduled", () => {
         const log = [];
         const r = root(() => {});
         batch(() => {
-            const e = r.effect((cx) => log.push("e" + cx.val(s)));
+            const e = r.effect((cx) => log.push("e" + cx.get(s)));
             c.set(s, 1);
             e.dispose();
         });
@@ -779,7 +779,7 @@ describe("a dispose made while busy is scheduled", () => {
                 log.push("o");
                 cx.cleanup(() => log.push("oc"));
                 cx.effect((cx2) => {
-                    if (cx2.val(s) === 1) {
+                    if (cx2.get(s) === 1) {
                         o.refresh();
                         o.dispose();
                     }
@@ -794,7 +794,7 @@ describe("a dispose made while busy is scheduled", () => {
     test("a batch fn that throws after a dispose call still disposes", () => {
         const s = signal(0);
         const log = [];
-        const e = c.effect((cx) => log.push(cx.val(s)));
+        const e = c.effect((cx) => log.push(cx.get(s)));
         const err = thrown(() => batch(() => {
             e.dispose();
             c.set(s, 1);
@@ -816,10 +816,10 @@ describe("disposing a node others read", () => {
         const seen = [];
         root((r) => {
             r.recover((e) => errs.push(e.error.message));
-            k = r.compute((cx) => cx.val(s) + 1);
+            k = r.compute((cx) => cx.get(s) + 1);
             r.effect((cx) => {
-                cx.val(t);
-                seen.push(cx.val(k));
+                cx.get(t);
+                seen.push(cx.get(k));
             });
         });
         k.dispose();
@@ -829,15 +829,15 @@ describe("disposing a node others read", () => {
         expect(errs).toEqual(["Cannot read a disposed node or yourself"]);
     });
 
-    test("c.val(), c.loading() and c.error() of a disposed compute throw ILLEGAL_READ into the reader", () => {
+    test("c.get(), c.loading() and c.error() of a disposed compute throw ILLEGAL_READ into the reader", () => {
         const t = signal(0);
         const out = [];
         let k;
         root((r) => {
             k = r.compute(() => 1);
             r.effect((cx) => {
-                if (cx.val(t) === 1) {
-                    for (const f of [() => cx.val(k), () => cx.loading(k), () => cx.error(k), () => cx.loading([k])]) {
+                if (cx.get(t) === 1) {
+                    for (const f of [() => cx.get(k), () => cx.loading(k), () => cx.error(k), () => cx.loading([k])]) {
                         try {
                             f();
                             out.push("ok");
@@ -940,7 +940,7 @@ describe("dispose(true)", () => {
             });
         });
         c.effect((cx) => {
-            if (cx.val(trig) === 1) {
+            if (cx.get(trig) === 1) {
                 r.dispose(true);
                 log.push("asked");
             }
@@ -975,8 +975,8 @@ describe("dispose(true)", () => {
         let S;
         root((r) => {
             r.effect((cx) => {
-                log.push("A" + cx.val(z));
-                if (cx.val(z) === 0) {
+                log.push("A" + cx.get(z));
+                if (cx.get(z) === 0) {
                     S = cx.spawn(async (cx2) => {
                         cx2.shield();
                         await cx2.suspend(new Promise(() => {}));
@@ -991,7 +991,7 @@ describe("dispose(true)", () => {
             log.push("k-end");
             return 1;
         }, void 0, LAZY);
-        k.get();
+        c.peek(k);
         expect(log).toEqual(["A0", "k-start", "k-end", "A1"]);
     });
 
@@ -999,7 +999,7 @@ describe("dispose(true)", () => {
         const s = signal(0);
         const log = [];
         const r = root((r) => {
-            r.effect((cx) => log.push("e" + cx.val(s)));
+            r.effect((cx) => log.push("e" + cx.get(s)));
             r.spawn(async (cx) => {
                 cx.shield();
                 cx.cleanup(() => log.push("clean"));
@@ -1225,7 +1225,7 @@ describe("dispose(true)", () => {
         const b = signal(0);
         const log = [];
         const r = root((r) => {
-            r.effect((cx) => log.push("in:" + cx.val(a)));
+            r.effect((cx) => log.push("in:" + cx.get(a)));
             r.effect((cx) => cx.cleanup(() => c.set(a, 1)));
             r.effect((cx) => cx.cleanup(() => batch(() => c.set(b, 1))));
             r.spawn(async (cx) => {
@@ -1233,7 +1233,7 @@ describe("dispose(true)", () => {
                 await cx.suspend(new Promise(() => {}));
             });
         });
-        const out = c.effect((cx) => log.push("out:" + cx.val(a) + ":" + cx.val(b)));
+        const out = c.effect((cx) => log.push("out:" + cx.get(a) + ":" + cx.get(b)));
         r.dispose(true);
         expect(log).toEqual(["in:0", "out:0:0", "out:1:1"]);
         out.dispose();

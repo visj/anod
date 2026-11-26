@@ -9,11 +9,11 @@ describe("garbage collection", () => {
         const s1 = signal(1);
         let ref;
         root((_c) => {
-            ref = new WeakRef(_c.compute(c => c.val(s1)));
+            ref = new WeakRef(_c.compute(c => c.get(s1)));
         });
 
         // Bind dependencies to ensure bidirectional link exists.
-        ref.deref()?.get();
+        c.peek(ref.deref());
 
         await new Promise((resolve) => {
             collect(() => {
@@ -27,10 +27,10 @@ describe("garbage collection", () => {
         const s1 = signal(1);
         let c1;
         const r = root((_c) => {
-            c1 = new WeakRef(_c.compute(c => c.val(s1)));
+            c1 = new WeakRef(_c.compute(c => c.get(s1)));
         });
 
-        c1.deref()?.get();
+        c.peek(c1.deref());
 
         // Disposing c1 unlinks it from s1, which then holds no reference to it.
         r.dispose();
@@ -49,10 +49,10 @@ describe("collection after disposal", () => {
         const refs = [];
         root((r) => {
             r.effect((cx) => {
-                cx.val(t);
-                refs.push(new WeakRef(cx.compute((cx2) => cx2.val(s))));
+                cx.get(t);
+                refs.push(new WeakRef(cx.compute((cx2) => cx2.get(s))));
                 refs.push(new WeakRef(cx.on(s, () => {})));
-                refs.push(new WeakRef(cx.effect((cx2) => cx2.val(s))));
+                refs.push(new WeakRef(cx.effect((cx2) => cx2.get(s))));
             });
         });
         for (let i = 1; i <= 5; i++) {
@@ -73,7 +73,7 @@ describe("collection after disposal", () => {
                 refs.push(new WeakRef(r.on(s, () => {})));
                 refs.push(new WeakRef(r.spawn(async (cx) => {
                     cx.shield();
-                    cx.val(s);
+                    cx.get(s);
                     await cx.suspend(new Promise((res) => (release = res)));
                 })));
             });
@@ -131,7 +131,7 @@ describe("collection after disposal", () => {
         (() => {
             const r = root((r) => {
                 refs.push(new WeakRef(r.effect((cx) => {
-                    if (cx.val(s) === 1) {
+                    if (cx.get(s) === 1) {
                         cx.fatal("x");
                     }
                 })));

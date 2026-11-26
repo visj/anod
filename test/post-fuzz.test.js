@@ -64,7 +64,7 @@ async function runPosts(seed, steps) {
             truth.push({ base: "t" + i, entries: [] });
             tasks.push(cx.task(() => "t" + i));
             seen.push(null);
-            cx.effect((c) => { seen[i] = c.val(tasks[i]); });
+            cx.effect((c) => { seen[i] = c.get(tasks[i]); });
         }
     });
 
@@ -191,7 +191,7 @@ async function runPosts(seed, steps) {
     const check = (step) => {
         for (let i = 0; i < NT; i++) {
             const want = shown(i);
-            const got = tasks[i].get();
+            const got = c.peek(tasks[i]);
             if (got !== want) {
                 fail(step, `task ${i} is ${got}, want ${want}`);
             }

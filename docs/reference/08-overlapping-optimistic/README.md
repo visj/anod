@@ -12,7 +12,7 @@ A like button shows +1 at once and saves in the background. With one click at a 
 ## anod
 
 ```js
-const likes = c.task(() => 0);
+const likes = c.task(0);
 
 const like = (c, count) => {
 	c.set(likes, count);
@@ -21,10 +21,10 @@ const like = (c, count) => {
 	}));
 };
 
-like: () => c.post(like, likes.get() + 1),
+like: () => c.post(like, c.peek(likes) + 1),
 ```
 
-Each click is a post. What a post writes to a task is shown at once, on top of the task's value, and is kept when the post settles or dropped if it fails. The server's count is written at its own post's place, under the clicks made since, so an answer never overwrites a newer click. Posts that write the same task send one at a time, in order. `(saving)` is `c.pending(likes)`, and a failed post's error goes to the owner's `recover()`.
+Each click is a post. What a post writes to a task is shown at once, on top of the task's value, and is kept when the post settles or dropped if it fails. The server's count is written at its own post's place, under the clicks made since, so an answer never overwrites a newer click. Posts that write the same task send one at a time, in order. `(saving)` is `c.loading(likes)`, and a failed post's error goes to the owner's `recover()`.
 
 - **Round 1:** the first like returns 1 while the second waits, so the task's value is 1 under the second click's 2. The second fails, its write is dropped, and the count is 1.
 - **Round 2:** both fail. Each takes back its own write, and the count is 1, not the first click's guess.

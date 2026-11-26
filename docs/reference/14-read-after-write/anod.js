@@ -6,7 +6,7 @@ export function mount({ api, show }) {
 	let total;
 
 	const app = root((c) => {
-		total = c.compute((c) => c.val(price) * c.val(quantity));
+		total = c.compute((c) => c.get(price) * c.get(quantity));
 		c.effect(total, (t) => show(`total ${t}`));
 	});
 
@@ -14,7 +14,7 @@ export function mount({ api, show }) {
 		setQuantity(n) {
 			c.set(quantity, n);
 			/** The graph is up to date when set() returns. */
-			api.track(total.get());
+			api.track(c.peek(total));
 		},
 		unmount: () => app.dispose()
 	};

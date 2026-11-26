@@ -9,26 +9,26 @@ describe("STABLE", () => {
 		let runs = 0;
 		const d = c.compute((cx) => {
 			runs++;
-			return cx.val(first) ? cx.val(a) : cx.val(b);
+			return cx.get(first) ? cx.get(a) : cx.get(b);
 		}, void 0, STABLE);
-		c.effect((cx) => { cx.val(d); });
+		c.effect((cx) => { cx.get(d); });
 		c.set(first, false);
-		expect(d.get()).toBe(10);
+		expect(c.peek(d)).toBe(10);
 		/** b was first read in a later run: not tracked. */
 		c.set(b, 20);
 		expect(runs).toBe(2);
-		expect(d.get()).toBe(10);
+		expect(c.peek(d)).toBe(10);
 		/** a is no longer read, but is still tracked. */
 		c.set(a, 2);
 		expect(runs).toBe(3);
-		expect(d.get()).toBe(20);
+		expect(c.peek(d)).toBe(20);
 	});
 
 	test("an effect keeps the deps of its first run, and later runs read the current value of the others", () => {
 		const flag = signal(false);
 		const a = signal(1);
 		const log = [];
-		c.effect((cx) => { log.push(cx.val(flag) ? cx.val(a) : -1); }, STABLE);
+		c.effect((cx) => { log.push(cx.get(flag) ? cx.get(a) : -1); }, STABLE);
 		c.set(flag, true);
 		c.set(a, 2);
 		c.set(flag, false);
@@ -42,24 +42,24 @@ describe("STABLE", () => {
 		let runs = 0;
 		const d = c.compute((cx) => {
 			runs++;
-			return on ? cx.val(s) : 0;
+			return on ? cx.get(s) : 0;
 		}, void 0, STABLE);
 		on = true;
 		c.set(s, 2);
-		expect(d.get()).toBe(0);
+		expect(c.peek(d)).toBe(0);
 		expect(runs).toBe(1);
 		d.refresh();
-		expect(d.get()).toBe(2);
+		expect(c.peek(d)).toBe(2);
 		c.set(s, 3);
-		expect(d.get()).toBe(2);
+		expect(c.peek(d)).toBe(2);
 	});
 
 	test("refresh() re-reads the deps it does not track too", () => {
 		const a = signal(1);
 		const b = signal(10);
-		const d = c.compute((cx) => cx.val(a) + (cx.val(a) > 1 ? cx.val(b) : 0), void 0, STABLE);
+		const d = c.compute((cx) => cx.get(a) + (cx.get(a) > 1 ? cx.get(b) : 0), void 0, STABLE);
 		const seen = [];
-		c.effect((cx) => { seen.push(cx.val(d)); });
+		c.effect((cx) => { seen.push(cx.get(d)); });
 		c.set(a, 2);
 		c.set(b, 20);
 		d.refresh();
@@ -85,21 +85,21 @@ describe("stable compute", () => {
 
 		// The "victim" compute: created but never pulled during setup.
 		// It reads trigger, so when trigger changes it becomes stale.
-		const victim = c.compute((cx) => cx.val(trigger) * 10);
+		const victim = c.compute((cx) => cx.get(trigger) * 10);
 		// Don't pull victim! Its _version stays at 0.
 
 		// Stable compute that conditionally reads victim
 		let branch = false;
 		const stable = c.compute((cx) => {
-			cx.val(stableTrigger); // setup dep
+			cx.get(stableTrigger); // setup dep
 			if (branch) {
-				return cx.val(victim); // new dep in stable mode
+				return cx.get(victim); // new dep in stable mode
 			}
 			return -1;
 		}, void 0, STABLE);
 
 		// Run setup
-		expect(stable.get()).toBe(-1);
+		expect(c.peek(stable)).toBe(-1);
 
 		// Now make victim stale
 		c.set(trigger, 2);
@@ -111,7 +111,7 @@ describe("stable compute", () => {
 		// stable re-runs in stable mode, reads victim for the first time.
 		// victim._version is 0, VERSION is 0 → collision!
 		// Should return 20 (trigger=2, 2*10), but might return undefined/0 (initial _value)
-		expect(stable.get()).toBe(20);
+		expect(c.peek(stable)).toBe(20);
 	});
 
 	test("val() returns stale value: victim was pulled once then went stale (setup stamps persist)", () => {
@@ -130,19 +130,19 @@ describe("stable compute", () => {
 		const s2 = signal(100);
 
 		// victim: never pulled
-		const victim = c.compute((cx) => cx.val(s1) + 1);
+		const victim = c.compute((cx) => cx.get(s1) + 1);
 
 		// stable outer: reads s2 in setup, conditionally reads victim later
 		let readVictim = false;
 		const outer = c.compute((cx) => {
-			const base = cx.val(s2);
+			const base = cx.get(s2);
 			if (readVictim) {
-				return base + cx.val(victim);
+				return base + cx.get(victim);
 			}
 			return base;
 		}, void 0, STABLE);
 
-		expect(outer.get()).toBe(100);
+		expect(c.peek(outer)).toBe(100);
 
 		// Make victim stale
 		c.set(s1, 5);
@@ -152,6 +152,6 @@ describe("stable compute", () => {
 		c.set(s2, 200);
 
 		// Should be 200 + (5+1) = 206
-		expect(outer.get()).toBe(206);
+		expect(c.peek(outer)).toBe(206);
 	});
 });

@@ -24,17 +24,17 @@ describe("a plain write to a loading task", () => {
         batch(() => {
             c.set(t, "plain");
         });
-        expect([t.get(), t.is(LOADING)]).toEqual(["plain", false]);
+        expect([c.peek(t), t.is(LOADING)]).toEqual(["plain", false]);
         d.resolve("server");
         await tick();
-        expect(t.get()).toBe("plain");
+        expect(c.peek(t)).toBe("plain");
     });
 
     test("of the value it already holds still ends loading, and tells its readers", () => {
         const d = deferred();
         const t = c.task(() => d.promise, "a");
         const seen = [];
-        c.effect((c) => { seen.push([c.val(t), c.loading(t)]); });
+        c.effect((c) => { seen.push([c.get(t), c.loading(t)]); });
         batch(() => {
             c.set(t, "a");
         });
@@ -50,10 +50,10 @@ describe("a plain write to a loading task", () => {
             c.set(t, "plain");
         });
         await tick();
-        expect(waiter.get()).toBe("plain");
+        expect(c.peek(waiter)).toBe("plain");
         d.resolve("server");
         await tick();
-        expect([t.get(), waiter.get()]).toEqual(["plain", "plain"]);
+        expect([c.peek(t), c.peek(waiter)]).toEqual(["plain", "plain"]);
     });
 
     test("a callback waiter resumes with the write, in the same tick", () => {
@@ -97,17 +97,17 @@ describe("a plain write to a loading task", () => {
         let runs = 0;
         c.effect((c) => {
             runs++;
-            c.val(t);
-            if (c.val(s) > 0) {
+            c.get(t);
+            if (c.get(s) > 0) {
                 c.set(t, "fx");
             }
         });
         c.set(s, 1);
         expect(runs).toBe(3);
-        expect([t.get(), t.is(LOADING)]).toEqual(["fx", false]);
+        expect([c.peek(t), t.is(LOADING)]).toEqual(["fx", false]);
         d.resolve("server");
         await tick();
-        expect(t.get()).toBe("fx");
+        expect(c.peek(t)).toBe("fx");
         expect(runs).toBe(3);
     });
 
@@ -123,10 +123,10 @@ describe("a plain write to a loading task", () => {
         });
         go.resolve();
         await tick();
-        expect([t.get(), t.is(LOADING)]).toEqual(["ctx", false]);
+        expect([c.peek(t), t.is(LOADING)]).toEqual(["ctx", false]);
         d.resolve("server");
         await tick();
-        expect(t.get()).toBe("ctx");
+        expect(c.peek(t)).toBe("ctx");
         r.dispose();
     });
 
@@ -136,7 +136,7 @@ describe("a plain write to a loading task", () => {
         let loads = 0;
         const t = c.task(async (c) => {
             loads++;
-            const key = c.val(id);
+            const key = c.get(id);
             await c.suspend(tick());
             return "loaded " + key;
         });
@@ -145,16 +145,16 @@ describe("a plain write to a loading task", () => {
         const seen = [];
         const r = root((c) => {
             c.effect((c) => {
-                if (c.loading(t) && cache[id.get()] !== void 0) {
-                    c.set(t, cache[id.get()]);
+                if (c.loading(t) && cache[c.peek(id)] !== void 0) {
+                    c.set(t, cache[c.peek(id)]);
                 }
-                seen.push(c.val(t));
+                seen.push(c.get(t));
             });
         });
         c.set(id, 2);
         await tick();
         await tick();
-        expect(t.get()).toBe("cached two");
+        expect(c.peek(t)).toBe("cached two");
         expect(t.is(LOADING)).toBe(false);
         expect(seen[seen.length - 1]).toBe("cached two");
         expect(loads).toBe(2);
@@ -165,12 +165,12 @@ describe("a plain write to a loading task", () => {
         const d = deferred();
         const t = c.task(() => d.promise, "a");
         const seen = [];
-        c.effect((c) => { seen.push(c.val(t)); });
+        c.effect((c) => { seen.push(c.get(t)); });
         const r = root((c) => {
             c.cleanup(() => { c.set(t, "left"); });
         });
         r.dispose();
-        expect(t.get()).toBe("left");
+        expect(c.peek(t)).toBe("left");
         d.resolve("server");
         await tick();
         expect(seen).toEqual(["a", "left"]);
@@ -180,14 +180,14 @@ describe("a plain write to a loading task", () => {
         const s = signal(1);
         const signals = [];
         const t = c.task((c) => {
-            c.val(s);
+            c.get(s);
             signals.push(c.controller().signal);
             return new Promise(() => {});
         }, 0);
         c.set(t, 5);
         expect(signals[0].aborted).toBe(true);
         c.set(s, 2);
-        t.get();
+        c.peek(t);
         expect(signals.length).toBe(2);
         expect(signals[1].aborted).toBe(false);
     });
@@ -218,12 +218,12 @@ describe("a plain write to a task with a stream", () => {
             }
         }, 0);
         await tick();
-        expect(t.get()).toBe(1);
+        expect(c.peek(t)).toBe(1);
         c.set(t, 100);
-        expect(t.get()).toBe(100);
+        expect(c.peek(t)).toBe(100);
         step.resolve();
         await tick();
-        expect(t.get()).toBe(100);
+        expect(c.peek(t)).toBe(100);
         expect(closed).toBe(true);
     });
 
@@ -236,11 +236,11 @@ describe("a plain write to a task with a stream", () => {
         }, "");
         await tick();
         c.set(t, "pushed");
-        expect(t.get()).toBe("pushed");
+        expect(c.peek(t)).toBe("pushed");
         t.refresh();
-        t.get();
+        c.peek(t);
         await tick();
-        expect([t.get(), opened]).toEqual(["feed 2", 2]);
+        expect([c.peek(t), opened]).toEqual(["feed 2", 2]);
     });
 });
 
@@ -250,7 +250,7 @@ describe("a plain write to a stale task", () => {
             const s = signal(1);
             const log = [];
             const t = c.task(async function* (c) {
-                c.val(s);
+                c.get(s);
                 c.controller().signal.addEventListener("abort", () => log.push("abort"));
                 c.cleanup(() => log.push("cleanup"));
                 yield "first";
@@ -279,7 +279,7 @@ describe("a plain write to a stale task", () => {
             const answers = [];
             const t = c.task((c) => {
                 loads++;
-                c.val(s);
+                c.get(s);
                 return c.suspend(new Promise((resolve) => { answers.push(resolve); }));
             }, "seed", opts);
             const got = ["never", "never", "never"];
@@ -293,13 +293,13 @@ describe("a plain write to a stale task", () => {
                 c.set(t, "written");
             });
             await tick();
-            expect([t.get(), t.is(LOADING), loads]).toEqual(["written", true, 2]);
+            expect([c.peek(t), t.is(LOADING), loads]).toEqual(["written", true, 2]);
             for (const answer of answers) {
                 answer("loaded");
             }
             await tick();
             expect(got).toEqual(["loaded", "loaded", "loaded"]);
-            expect(t.get()).toBe("loaded");
+            expect(c.peek(t)).toBe("loaded");
             r.dispose();
         }
     });
@@ -309,13 +309,13 @@ describe("a plain write to a stale task", () => {
             const dep = signal(1);
             let runs = 0, prevSeen = "none";
             const t = kind === "unbound"
-                ? c.task(async (cx, prev) => { runs++; prevSeen = prev; return "L" + cx.val(dep); }, "seed", LAZY)
+                ? c.task(async (cx, prev) => { runs++; prevSeen = prev; return "L" + cx.get(dep); }, "seed", LAZY)
                 : c.task(dep, async (v, cx, prev) => { runs++; prevSeen = prev; return "L" + v; }, "seed", LAZY);
             c.set(t, "written");
             expect(runs).toBe(0);
-            const first = t.get();
+            const first = c.peek(t);
             await tick();
-            expect([kind, first, t.get(), runs, prevSeen]).toEqual([kind, "written", "L1", 1, "written"]);
+            expect([kind, first, c.peek(t), runs, prevSeen]).toEqual([kind, "written", "L1", 1, "written"]);
         }
     });
 
@@ -331,10 +331,10 @@ describe("a plain write to a stale task", () => {
         }, "seed");
         c.set(t, "written");
         c.set(id, 2);
-        t.get();
+        c.peek(t);
         answers[answers.length - 1]();
         await tick();
-        expect([t.get(), loads]).toEqual(["L2", 2]);
+        expect([c.peek(t), loads]).toEqual(["L2", 2]);
     });
 });
 
@@ -351,11 +351,11 @@ describe("a plain write and c.defer()", () => {
         }, "seed");
         c.set(id, 2);
         c.set(t, "written");
-        expect(t.get()).toBe("written");
+        expect(c.peek(t)).toBe("written");
         expect(loads).toBe(2);
         answers[1]();
         await tick();
-        expect(t.get()).toBe("L2");
+        expect(c.peek(t)).toBe("L2");
     });
 });
 
@@ -368,7 +368,7 @@ describe("a plain write to a task that waits on a callback", () => {
         expect(t.is(LOADING)).toBe(true);
         c.set(t, 100);
         res(2);
-        expect([t.get(), t.is(LOADING)]).toEqual([100, false]);
+        expect([c.peek(t), t.is(LOADING)]).toEqual([100, false]);
     });
 });
 
@@ -381,7 +381,7 @@ describe("a plain write to a failed task", () => {
         const seen = [];
         c.effect((c) => {
             try {
-                seen.push(["value", c.val(t)]);
+                seen.push(["value", c.get(t)]);
             } catch (err) {
                 seen.push(["threw", err]);
             }
@@ -396,7 +396,7 @@ describe("a plain write to a failed task", () => {
         batch(() => {
             c.set(t, 7);
         });
-        expect([t.get(), t.is(ERROR)]).toEqual([7, false]);
+        expect([c.peek(t), t.is(ERROR)]).toEqual([7, false]);
     });
 
     test("a reader of c.error(t) alone runs when the write replaces the error", async () => {
@@ -411,18 +411,18 @@ describe("a plain write to a failed task", () => {
     test("an updater on a task that failed while loading again gets its last good value", async () => {
         const fail = signal(false);
         const t = c.task(async (c) => {
-            if (c.val(fail)) {
+            if (c.get(fail)) {
                 throw new Error("net");
             }
             return 10;
         });
         await tick();
         c.set(fail, true);
-        t.get();
+        c.peek(t);
         await tick();
         expect(t.is(ERROR)).toBe(true);
         c.set(t, (v) => v + 1);
-        expect([t.get(), t.is(ERROR)]).toEqual([11, false]);
+        expect([c.peek(t), t.is(ERROR)]).toEqual([11, false]);
     });
 });
 
@@ -436,16 +436,16 @@ describe("a task that fails twice in a row", () => {
         }, "seed");
         res("good");
         t.refresh();
-        t.get();
+        c.peek(t);
         rej(new Error("one"));
         t.refresh();
-        t.get();
+        c.peek(t);
         rej(new Error("two"));
         expect(t.is(ERROR)).toBe(true);
         let got;
         c.set(t, (v) => { got = v; return "written"; });
         expect(got).toBe("good");
-        expect(t.get()).toBe("written");
+        expect(c.peek(t)).toBe("written");
         expect(prevs).toEqual(["seed", "good", "good"]);
     });
 });
@@ -456,7 +456,7 @@ describe("readers that throw on a write to a task", () => {
         const t = c.task(() => d.promise, 0);
         const r = root((c) => {
             c.effect((c) => {
-                if (c.val(t) === 5) {
+                if (c.get(t) === 5) {
                     throw new Error("reader");
                 }
             });
@@ -469,7 +469,7 @@ describe("readers that throw on a write to a task", () => {
         }
         expect(caught.type).toBe(PANIC);
         expect(caught.error.message).toBe("reader");
-        expect(t.get()).toBe(5);
+        expect(c.peek(t)).toBe(5);
         r.dispose();
     });
 });

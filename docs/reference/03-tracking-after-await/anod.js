@@ -7,7 +7,7 @@ export function mount({ api, show }) {
 		const view = c.task(async (c) => {
 			const doc = await c.suspend(api.doc(1));
 			/** Read after the await, and still tracked. */
-			return doc.translatable ? api.translate(doc.text, c.val(language)) : doc.text;
+			return doc.translatable ? api.translate(doc.text, c.get(language)) : doc.text;
 		});
 
 		c.effect(view, (text) => show(text ?? "loading"));

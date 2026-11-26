@@ -1,6 +1,6 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
-import { signal, root, batch, flush, c, REFUSE, PANIC, FATAL, LAZY, STABLE, EAGER, DISPOSED, ERROR } from "#anod";
-import { Defect } from "#anod-internal";
+import { signal, root, batch, c, REFUSE, PANIC, FATAL, LAZY, STABLE, EAGER, DISPOSED, ERROR } from "#anod";
+import { Defect, flush } from "#anod-internal";
 
 const refuse = (error) => new Defect(error, REFUSE);
 const panic = (error) => new Defect(error, PANIC);
@@ -21,11 +21,11 @@ describeSrc("ownership", () => {
         let childCompute;
         root((r) => {
             r.effect((cx) => {
-                const v = cx.val(s);
-                childCompute = cx.compute((cc) => cc.val(inner) + v);
+                const v = cx.get(s);
+                childCompute = cx.compute((cc) => cc.get(inner) + v);
                 cx.cleanup(() => log.push("parent-cleanup:" + v));
                 childEffect = cx.effect((c2) => {
-                    log.push("child:" + v + ":" + c2.val(inner));
+                    log.push("child:" + v + ":" + c2.get(inner));
                     c2.cleanup(() => log.push("child-cleanup:" + v));
                 });
             });
@@ -40,7 +40,7 @@ describeSrc("ownership", () => {
         c.set(inner, 5);
         /** Only the new child reacts; the old one is gone for good. */
         expect(log).toEqual(["child-cleanup:1", "child:1:5"]);
-        expect(childCompute.get()).toBe(6);
+        expect(c.peek(childCompute)).toBe(6);
     });
 
     test("owned siblings are disposed in reverse creation order", () => {
@@ -64,7 +64,7 @@ describeSrc("ownership", () => {
             const nest = (owner, depth) => {
                 owner.effect((cx) => {
                     if (depth === 6) {
-                        runs.push(cx.val(s));
+                        runs.push(cx.get(s));
                         leaf = cx;
                         return;
                     }
@@ -88,11 +88,11 @@ describeSrc("ownership", () => {
         let inner;
         const outer = root((r) => {
             r.effect((cx) => {
-                cx.val(s);
+                cx.get(s);
                 if (inner === void 0) {
                     inner = root((r2) => {
                         r2.effect((c2) => {
-                            log.push(c2.val(s));
+                            log.push(c2.get(s));
                         });
                     });
                 }
@@ -135,7 +135,7 @@ describe("disposal timing", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.cleanup(() => log.push("cleanup:" + v));
                 if (v === 1) {
                     cx.dispose();
@@ -156,12 +156,12 @@ describe("disposal timing", () => {
         let r1;
         r1 = root((r) => {
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     r1.dispose();
                 }
             });
             r.effect((cx) => {
-                log.push("b:" + cx.val(s));
+                log.push("b:" + cx.get(s));
             });
         });
         c.set(s, 1);
@@ -202,7 +202,7 @@ describe("disposal timing", () => {
         let e;
         root((r) => {
             e = r.effect((cx) => {
-                log.push(cx.val(s));
+                log.push(cx.get(s));
             });
         });
         batch(() => {
@@ -243,7 +243,7 @@ describe("disposal timing", () => {
         const log = [];
         const r1 = root((r) => {
             r.effect((cx) => {
-                log.push("e1:" + cx.val(s));
+                log.push("e1:" + cx.get(s));
             });
             r.effect((cx) => {
                 cx.cleanup(() => cx.set(s, 1));
@@ -267,7 +267,7 @@ describe("disposal timing", () => {
         try {
             root((r) => {
                 r.effect((cx) => {
-                    log.push(cx.val(s));
+                    log.push(cx.get(s));
                 });
                 throw new Error("setup failed");
             });
@@ -284,7 +284,7 @@ describe("cleanup and finalize", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.cleanup(() => log.push("c1:" + v));
                 cx.cleanup(() => log.push("c2:" + v));
                 cx.finalize(() => log.push("f1:" + v));
@@ -306,17 +306,17 @@ describe("cleanup and finalize", () => {
         const seen = [];
         root((r) => {
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.cleanup(() => cx.set(cleaned, v + 100));
                 cx.finalize(() => cx.set(finalized, v + 200));
             });
             r.effect((cx) => {
-                seen.push([cx.val(cleaned), cx.val(finalized)]);
+                seen.push([cx.get(cleaned), cx.get(finalized)]);
             });
         });
         c.set(s, 1);
-        expect(cleaned.get()).toBe(100);
-        expect(finalized.get()).toBe(201);
+        expect(c.peek(cleaned)).toBe(100);
+        expect(c.peek(finalized)).toBe(201);
         expect(seen[seen.length - 1]).toEqual([100, 201]);
     });
 
@@ -325,12 +325,12 @@ describe("cleanup and finalize", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 const comp = cx.compute((cc) => {
                     cc.cleanup(() => log.push("compute-cleanup:" + v));
                     return v;
                 });
-                comp.get();
+                c.peek(comp);
             });
         });
         c.set(s, 1);
@@ -355,7 +355,7 @@ describe("cleanup and finalize", () => {
         root((r) => {
             r.effect((cx) => {
                 cx.recover(() => true);
-                const v = cx.val(s);
+                const v = cx.get(s);
                 log.push(v);
                 if (v === 0) {
                     cx.cleanup(() => {
@@ -379,7 +379,7 @@ describe("cleanup and finalize", () => {
         let e;
         root((r) => {
             e = r.effect((cx) => {
-                if (cx.val(s) === 0) {
+                if (cx.get(s) === 0) {
                     cx.cleanup(() => {
                         calls++;
                         throw new Error("cleanup boom");
@@ -410,7 +410,7 @@ describe("cleanup and finalize", () => {
                 throw new Error("root cleanup boom");
             });
             r.effect((cx) => {
-                log.push(cx.val(s));
+                log.push(cx.get(s));
             });
         });
         try {
@@ -457,7 +457,7 @@ describe("error propagation", () => {
     test("an unowned effect that throws on re-run is disposed", () => {
         const s = signal(0);
         const e = c.effect((cx) => {
-            if (cx.val(s) === 1) {
+            if (cx.get(s) === 1) {
                 throw new Error("boom");
             }
         });
@@ -523,7 +523,7 @@ describe("error propagation", () => {
             root((r) => {
                 r.effect((cx) => {
                     cx.effect((c2) => {
-                        c2.panic("nope");
+                        throw "nope";
                     });
                 });
             });
@@ -535,7 +535,7 @@ describe("error propagation", () => {
 
     /**
      * BUG (high). Expected: an unbound compute that reads an errored dep via
-     * c.val() ends up with the same error value as a bound compute on that
+     * c.get() ends up with the same error value as a bound compute on that
      * dep. The bound path passes the dep's `{ error, type }` through
      * unchanged. Actual: the unbound compute stores
      * `{ error: { error: "neg", type: REFUSE }, type: FATAL }`, and each extra
@@ -548,13 +548,13 @@ describe("error propagation", () => {
     test("an unbound compute propagates a dep's error like a bound compute does", () => {
         const s = signal(-1);
         const a = c.compute((cx) => {
-            const v = cx.val(s);
+            const v = cx.get(s);
             return v < 0 ? cx.refuse("neg") : v;
         });
         const bound = c.compute(a, (v) => v * 2);
-        const unbound = c.compute((cx) => cx.val(a) * 2);
-        expect(bound.get()).toEqual(refuse("neg"));
-        expect(unbound.get()).toEqual(refuse("neg"));
+        const unbound = c.compute((cx) => cx.get(a) * 2);
+        expect(c.peek(bound)).toEqual(refuse("neg"));
+        expect(c.peek(unbound)).toEqual(refuse("neg"));
     });
 
     /**
@@ -577,7 +577,7 @@ describe("error propagation", () => {
         let bound = null;
         root((r) => {
             const a = r.compute((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 return v < 0 ? cx.refuse("neg") : v;
             });
             r.effect((cx) => {
@@ -585,7 +585,7 @@ describe("error propagation", () => {
                     unbound = e;
                     return true;
                 });
-                cx.val(a);
+                cx.get(a);
             });
             r.effect((cx) => {
                 cx.recover((e) => {
@@ -634,7 +634,7 @@ describe("error propagation", () => {
         r1.dispose();
     });
 
-    test("a disposed compute is not re-run by get() and c.val() reports ILLEGAL_READ as PANIC", () => {
+    test("a disposed compute is not re-run by get() and c.get() reports ILLEGAL_READ as PANIC", () => {
         let calls = 0;
         let got = "unset";
         let seen = null;
@@ -646,12 +646,12 @@ describe("error propagation", () => {
                 calls++;
                 return 1;
             });
-            comp.get();
+            c.peek(comp);
         });
         comp.dispose();
         /** A disposed compute has no value: get() throws (D4). */
         try {
-            comp.get();
+            c.peek(comp);
         } catch (err) {
             got = err.message;
         }
@@ -660,7 +660,7 @@ describe("error propagation", () => {
                 seen = e;
                 return true;
             });
-            cx.val(comp);
+            cx.get(comp);
         });
         expect(calls).toBe(1);
         expect(got).toBe("Cannot read a disposed node or yourself");
@@ -689,10 +689,10 @@ describe("error propagation", () => {
                     seen.push(e);
                     return true;
                 });
-                const v = cx.val(s);
+                const v = cx.get(s);
                 if (v === 0) {
                     try {
-                        cx.panic("handled locally");
+                        throw "handled locally";
                     } catch (_) { }
                 }
                 if (v === 1) {
@@ -726,7 +726,7 @@ describe("error propagation", () => {
         const runs = [];
         root((r) => {
             r.effect((cx) => {
-                if (cx.val(trigger) === 1) {
+                if (cx.get(trigger) === 1) {
                     throw new Error("downstream");
                 }
             });
@@ -743,7 +743,7 @@ describe("error propagation", () => {
             /** The downstream error escapes this call, so capture the node from its context. */
             r2.effect((cx) => {
                 creator = cx;
-                runs.push(cx.val(s));
+                runs.push(cx.get(s));
                 cx.set(trigger, 1);
             });
         } catch (e) { }
@@ -785,10 +785,10 @@ describe("error propagation", () => {
             r.effect((cx) => {
                 mid = cx.effect((c2) => {
                     leaf = c2.effect((c3) => {
-                        if (c3.val(s) === 1) {
+                        if (c3.get(s) === 1) {
                             throw new Error("leaf");
                         }
-                        log.push("leaf:" + c3.val(s));
+                        log.push("leaf:" + c3.get(s));
                     });
                 });
             });
@@ -804,7 +804,7 @@ describe("error propagation", () => {
         const log = [];
         root((r) => {
             const a = r.compute((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 if (v < 0) {
                     throw new Error("bad:" + v);
                 }
@@ -815,7 +815,7 @@ describe("error propagation", () => {
                     log.push("recover");
                     return true;
                 });
-                log.push("val:" + cx.val(a));
+                log.push("val:" + cx.get(a));
             });
         });
         expect(log).toEqual(["recover"]);
@@ -831,12 +831,12 @@ describe("error propagation", () => {
         const states = [];
         root((r) => {
             const a = r.compute((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 return v > 10 ? cx.refuse("too large") : v;
             });
             r.effect((cx) => {
                 const err = cx.error(a);
-                states.push(err === null ? "ok:" + a.get() : "err:" + err.error + ":" + err.type);
+                states.push(err === null ? "ok:" + c.peek(a) : "err:" + err.error + ":" + err.type);
             });
         });
         c.set(s, 20);
@@ -847,7 +847,7 @@ describe("error propagation", () => {
     test("stable and plain computes recover once their dep stops throwing", () => {
         const s = signal(-1);
         const make = (opts) => c.compute((cx) => {
-            const v = cx.val(s);
+            const v = cx.get(s);
             if (v < 0) {
                 throw new Error("neg");
             }
@@ -858,17 +858,17 @@ describe("error propagation", () => {
         expect(stable.is(ERROR)).toBe(true);
         expect(plain.is(ERROR)).toBe(true);
         c.set(s, 2);
-        expect(stable.get()).toBe(20);
+        expect(c.peek(stable)).toBe(20);
         expect(stable.is(ERROR)).toBe(false);
-        expect(plain.get()).toBe(20);
+        expect(c.peek(plain)).toBe(20);
         const seen = [];
         const e = c.effect(plain, (v) => seen.push(v));
         e.dispose();
         /** Unobserved again, it re-derives the error on read, then heals. */
         c.set(s, -1);
-        expect(plain.get().error.message).toBe("neg");
+        expect(c.peek(plain).error.message).toBe("neg");
         c.set(s, 3);
-        expect(plain.get()).toBe(30);
+        expect(c.peek(plain)).toBe(30);
         expect(seen).toEqual([20]);
     });
 
@@ -877,7 +877,7 @@ describe("error propagation", () => {
         const seen = [];
         root((r) => {
             const a = r.compute((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.equal(true);
                 if (v === 1) {
                     throw new Error("x");
@@ -900,12 +900,12 @@ describe("engine state after errors", () => {
         let bad;
         root((r) => {
             bad = r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw new Error("bad");
                 }
             });
             r.effect((cx) => {
-                log.push(cx.val(s));
+                log.push(cx.get(s));
             });
         });
         let caught = null;
@@ -935,18 +935,18 @@ describe("engine state after errors", () => {
         let victim;
         root((r) => {
             victim = r.effect((cx) => {
-                cx.val(other);
+                cx.get(other);
                 runs++;
             });
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.effect(() => { });
                 if (v === 1) {
                     victim.dispose();
                 }
             });
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw new Error("boom");
                 }
             });
@@ -980,12 +980,12 @@ describe("engine state after errors", () => {
                 throw new Error("handler boom");
             });
             bad = r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw new Error("boom");
                 }
             });
             r.effect((cx) => {
-                log.push(cx.val(s));
+                log.push(cx.get(s));
             });
         });
         try {

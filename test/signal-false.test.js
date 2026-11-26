@@ -33,7 +33,7 @@ describe("signal(value, false)", () => {
     });
     expect(observed).toEqual([0]);
 
-    let arr = items.get();
+    let arr = c.peek(items);
     arr.push("a");
     c.set(items, arr);
     expect(observed).toEqual([0, 1]);
@@ -71,7 +71,7 @@ describe("signal(value, false)", () => {
     expect(runs).toBe(2);
     expect(lastVal).toBe(obj);
     expect(lastVal.x).toBe(42);
-    expect(m.get()).toBe(obj);
+    expect(c.peek(m)).toBe(obj);
   });
 
   test("void updater works inside batch (scheduled path)", () => {
@@ -93,14 +93,14 @@ describe("signal(value, false)", () => {
     /** s.set triggers the effect again → m.set → runs=3. */
     c.set(s, 1);
     expect(runs).toBe(3);
-    expect(m.get()).toBe(obj);
-    expect(m.get().a).toBe(99);
+    expect(c.peek(m)).toBe(obj);
+    expect(c.peek(m).a).toBe(99);
   });
 
   test("regular signal updater returning undefined sets value to undefined", () => {
     const s = signal(1);
     c.set(s, () => void 0);
-    expect(s.get()).toBe(void 0);
+    expect(c.peek(s)).toBe(void 0);
   });
 
   test("same value inside batch always schedules", () => {
@@ -122,15 +122,15 @@ describe("signal(value, false)", () => {
   test("propagates through compute chain", () => {
     const r = signal(1, false);
     const c1 = c.compute(r, (val) => val * 10);
-    expect(c1.get()).toBe(10);
+    expect(c.peek(c1)).toBe(10);
 
     c.set(r, 1);
-    expect(c1.get()).toBe(10);
+    expect(c.peek(c1)).toBe(10);
   });
 
   test("get() returns the value", () => {
     const r = signal({ x: 1 }, false);
-    expect(r.get().x).toBe(1);
+    expect(c.peek(r).x).toBe(1);
   });
 
   test("writes in a batch both apply, and readers run once", () => {
@@ -148,11 +148,11 @@ describe("signal(value, false)", () => {
     });
     expect(runs).toBe(2);
     expect(seen).toBe(2);
-    expect(m.get()).toBe(obj);
+    expect(c.peek(m)).toBe(obj);
 
     batch(() => {
-      c.set(m, m.get());
-      c.set(m, m.get());
+      c.set(m, c.peek(m));
+      c.set(m, c.peek(m));
     });
     expect(runs).toBe(3);
   });

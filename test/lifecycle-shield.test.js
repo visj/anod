@@ -1,5 +1,6 @@
 import { describe, test, expect, isFatal } from "#test-runner";
-import { signal, root, batch, c, DISPOSED, EAGER, LAZY, TRACKING } from "#anod";
+import { signal, root, batch, c, DISPOSED, EAGER, LAZY } from "#anod";
+import { TRACKING } from "#anod-internal";
 
 /**
  * How c.shield() holds the lifecycle of the nodes around it: an owner
@@ -56,7 +57,7 @@ describe("owners held by a shield", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                const v = cx.val(route);
+                const v = cx.get(route);
                 log.push("owner" + v);
                 if (v === 0) {
                     shielded(cx, d1.promise, log, "s1");
@@ -80,7 +81,7 @@ describe("owners held by a shield", () => {
         let s1;
         root((r) => {
             r.effect((cx) => {
-                const v = cx.val(route);
+                const v = cx.get(route);
                 log.push("owner" + v);
                 if (v === 0) {
                     s1 = shielded(cx, new Promise(() => {}), null, "s1");
@@ -104,7 +105,7 @@ describe("owners held by a shield", () => {
             const log = [];
             root((r) => {
                 r.effect((cx) => {
-                    const v = cx.val(s);
+                    const v = cx.get(s);
                     log.push("A" + v);
                     if (v === 0) {
                         cx.spawn(async (cx2) => {
@@ -137,10 +138,10 @@ describe("owners held by a shield", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                const va = cx.val(a);
+                const va = cx.get(a);
                 log.push("A" + va);
                 cx.effect((cx2) => {
-                    const vb = cx2.val(b);
+                    const vb = cx2.get(b);
                     log.push("B" + va + vb);
                     if (va === 0 && vb === 0) {
                         shielded(cx2, d.promise, null, "s");
@@ -163,9 +164,9 @@ describe("owners held by a shield", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                log.push("A" + cx.val(a));
+                log.push("A" + cx.get(a));
                 cx.effect((cx2) => {
-                    const vb = cx2.val(b);
+                    const vb = cx2.get(b);
                     log.push("B" + vb);
                     if (vb === 0) {
                         shielded(cx2, d.promise, null, "s");
@@ -188,11 +189,11 @@ describe("owners held by a shield", () => {
         const d = deferred();
         const log = [];
         root((r) => {
-            const parity = r.compute((cx) => cx.val(s2) % 2);
+            const parity = r.compute((cx) => cx.get(s2) % 2);
             r.effect((cx) => {
-                log.push("O" + cx.val(parity));
+                log.push("O" + cx.get(parity));
                 cx.spawn(async (cx2) => {
-                    const v = cx2.val(s1);
+                    const v = cx2.get(s1);
                     log.push("S" + v);
                     if (v === 0) {
                         cx2.shield();
@@ -217,11 +218,11 @@ describe("owners held by a shield", () => {
         const d = deferred();
         const log = [];
         root((r) => {
-            const parity = r.compute((cx) => cx.val(s2) % 2);
+            const parity = r.compute((cx) => cx.get(s2) % 2);
             r.effect((cx) => {
-                cx.val(parity);
+                cx.get(parity);
                 cx.effect((cx2) => {
-                    const v = cx2.val(s1);
+                    const v = cx2.get(s1);
                     log.push("M" + v);
                     if (v === 0) {
                         shielded(cx2, d.promise, null, "s");
@@ -243,10 +244,10 @@ describe("owners held by a shield", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                const v = cx.val(route);
+                const v = cx.get(route);
                 log.push("owner" + v);
                 cx.spawn(async (cx2) => {
-                    const x = cx2.val(dep);
+                    const x = cx2.get(dep);
                     log.push("spawn" + v + ":" + x);
                     if (v === 0 && x === 0) {
                         cx2.shield();
@@ -270,7 +271,7 @@ describe("owners held by a shield", () => {
         let B;
         const r = root((r) => {
             r.effect((cx) => {
-                const va = cx.val(a);
+                const va = cx.get(a);
                 log.push("A" + va);
                 B = cx.effect((cx2) => {
                     cx2.cleanup(() => log.push("cleanB" + va));
@@ -297,7 +298,7 @@ describe("owners held by a shield", () => {
         let owner;
         root((r) => {
             owner = r.effect((cx) => {
-                log.push("O" + cx.val(s));
+                log.push("O" + cx.get(s));
                 cx.cleanup(() => log.push("Oclean"));
                 shielded(cx, d.promise, log, "s");
             });
@@ -320,7 +321,7 @@ describe("owners held by a shield", () => {
         let owner;
         root((r) => {
             owner = r.effect((cx) => {
-                log.push("owner" + cx.val(s));
+                log.push("owner" + cx.get(s));
                 shielded(cx, d.promise, log, "s");
             });
         });
@@ -340,7 +341,7 @@ describe("owners held by a shield", () => {
         let sp;
         root((r) => {
             r.effect((cx) => {
-                const v = cx.val(route);
+                const v = cx.get(route);
                 log.push("owner" + v);
                 if (v === 0) {
                     sp = shielded(cx, new Promise(() => {}), log, "s");
@@ -363,8 +364,8 @@ describe("owners held by a shield", () => {
         let M;
         root((r) => {
             r.effect((cx) => {
-                log.push("top" + cx.val(s));
-                if (cx.val(s) > 0) {
+                log.push("top" + cx.get(s));
+                if (cx.get(s) > 0) {
                     return;
                 }
                 M = cx.effect((cx2) => {
@@ -412,7 +413,7 @@ describe("owners held by a shield", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 log.push("O" + v);
                 cx.effect((cx2) => {
                     cx2.shield();
@@ -432,7 +433,7 @@ describe("owners held by a shield", () => {
         let release;
         root((r) => {
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 log.push("A" + v);
                 if (v === 0) {
                     cx.spawn((cx2) => {
@@ -458,7 +459,7 @@ describe("owners held by a shield", () => {
         let release;
         root((r) => {
             r.effect((cx) => {
-                log.push("A" + cx.val(s) + ":" + cx.val(t));
+                log.push("A" + cx.get(s) + ":" + cx.get(t));
                 cx.spawn((cx2) => {
                     cx2.shield();
                     return cx2.suspend((res) => (release = res));
@@ -479,7 +480,7 @@ describe("owners held by a shield", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 log.push("A" + v);
                 cx.recover((e) => log.push("rec:" + e.error));
                 if (v === 0) {
@@ -508,7 +509,7 @@ describe("shields are never left locked", () => {
         const r = root((r) => {
             r.effect((cx) => {
                 saved = cx;
-                const v = cx.val(s);
+                const v = cx.get(s);
                 log.push(v);
                 cx.cleanup(() => cx.shield());
                 cx.finalize(() => cx.shield());
@@ -553,7 +554,7 @@ describe("shields are never left locked", () => {
         const r = root((r) => {
             r.recover((e) => log.push("caught " + e.error));
             r.effect((cx) => {
-                log.push("owner" + cx.val(s));
+                log.push("owner" + cx.get(s));
                 cx.spawn((cx2) => {
                     cx2.shield();
                     cx2.suspend((resolve) => resolve(1));
@@ -613,7 +614,7 @@ describe("a disposal held by a shield", () => {
                 cx.cleanup(() => log.push("spawn"));
                 await cx.suspend(d1.promise);
                 cx.effect((cx2) => {
-                    log.push("child" + cx2.val(s));
+                    log.push("child" + cx2.get(s));
                     cx2.cleanup(() => log.push("child-clean"));
                 });
                 cx.set(s, 1);
@@ -664,7 +665,7 @@ describe("a disposal held by a shield", () => {
                 cx.shield();
                 await cx.suspend(d.promise);
                 inner = root((r2) => {
-                    r2.effect((cx2) => log.push("inner" + cx2.val(s)));
+                    r2.effect((cx2) => log.push("inner" + cx2.get(s)));
                 });
                 cx.set(s, 1);
             });
@@ -727,7 +728,7 @@ describe("a disposal held by a shield", () => {
         let k;
         const r = root((r) => {
             k = r.compute((cx) => {
-                log.push("k" + cx.val(s));
+                log.push("k" + cx.get(s));
                 cx.cleanup(() => log.push("cleanK"));
             }, void 0, EAGER);
             shielded(r, d.promise, log, "s");
@@ -747,14 +748,14 @@ describe("a disposal held by a shield", () => {
         const log = [];
         let comp;
         const r = root((r) => {
-            comp = r.compute((cx) => cx.val(s) * 10, void 0, EAGER);
+            comp = r.compute((cx) => cx.get(s) * 10, void 0, EAGER);
             shielded(r, d.promise, null, "s");
         });
-        const e = c.effect((cx) => log.push(cx.val(comp)));
+        const e = c.effect((cx) => log.push(cx.get(comp)));
         r.dispose();
         c.set(s, 1);
         expect(log).toEqual([0]);
-        expect(comp.get()).toBe(0);
+        expect(c.peek(comp)).toBe(0);
         d.resolve();
         await settle();
         e.dispose();
@@ -771,7 +772,7 @@ describe("a disposal held by a shield", () => {
                 cx.shield();
                 await cx.suspend(d1.promise);
                 const k = cx.compute((cx2) => {
-                    log.push("E" + cx2.val(s));
+                    log.push("E" + cx2.get(s));
                     return 0;
                 }, void 0, EAGER);
                 eager = k.is(EAGER);
@@ -798,8 +799,8 @@ describe("a disposal held by a shield", () => {
         const r = root((r) => {
             r.effect((cx) => {
                 k = cx.compute((cx2) => {
-                    log.push("k" + cx2.val(s));
-                    return cx2.val(s);
+                    log.push("k" + cx2.get(s));
+                    return cx2.get(s);
                 }, void 0, EAGER);
                 shielded(cx, d1.promise, null, "s1");
             });
@@ -810,7 +811,7 @@ describe("a disposal held by a shield", () => {
         await settle();
         c.set(s, 1);
         expect(log).toEqual(["k0"]);
-        expect(k.get()).toBe(0);
+        expect(c.peek(k)).toBe(0);
         d2.resolve();
         await settle();
         expect(r.is(DISPOSED)).toBe(true);
@@ -829,7 +830,7 @@ describe("a disposal held by a shield", () => {
                     return 5;
                 }, void 0, LAZY);
                 log.push("made");
-                value = cx.val(k);
+                value = cx.get(k);
             });
         });
         r.dispose();
@@ -846,14 +847,14 @@ describe("a disposal held by a shield", () => {
         const nodes = {};
         const seen = {};
         const r = root((r) => {
-            nodes.eff = r.effect((cx) => cx.val(s));
-            nodes.k = r.compute((cx) => cx.val(s));
+            nodes.eff = r.effect((cx) => cx.get(s));
+            nodes.k = r.compute((cx) => cx.get(s));
             r.spawn(async (cx) => {
                 seen.before = cx.is(TRACKING);
                 cx.shield();
                 await cx.suspend(d.promise);
                 seen.held = cx.is(TRACKING);
-                const born = cx.compute((cx2) => cx2.val(s));
+                const born = cx.compute((cx2) => cx2.get(s));
                 const task = cx.task(async () => 1);
                 seen.born = [born.is(TRACKING), task.is(TRACKING)];
             });
@@ -879,7 +880,7 @@ describe("computes of a held tree", () => {
             r.spawn(async (cx) => {
                 cx.shield();
                 await cx.suspend(new Promise((res) => (release = res)));
-                seen.push(cx.val(k), cx.val(k));
+                seen.push(cx.get(k), cx.get(k));
             });
         });
         return { s, k: () => k, r, seen, runs: () => runs, release: () => release() };
@@ -888,25 +889,25 @@ describe("computes of a held tree", () => {
     test("one up to date when swept keeps its value", async () => {
         const h = await heldRead((r, s, count) => r.compute((cx) => {
             count();
-            return cx.val(s) * 100;
+            return cx.get(s) * 100;
         }));
-        h.k().get();
+        c.peek(h.k());
         h.r.dispose();
         c.set(h.s, 3);
-        expect(h.k().get()).toBe(100);
+        expect(c.peek(h.k())).toBe(100);
         h.release();
         await settle();
         expect(h.seen).toEqual([100, 100]);
         expect(h.runs()).toBe(1);
-        expect(() => h.k().get()).toThrow();
+        expect(() => c.peek(h.k())).toThrow();
     });
 
     test("one stale when swept computes once when read, on the values then, and keeps that value", async () => {
         const h = await heldRead((r, s, count) => r.compute((cx) => {
             count();
-            return cx.val(s) * 100;
+            return cx.get(s) * 100;
         }));
-        h.k().get();
+        c.peek(h.k());
         c.set(h.s, 2);
         h.r.dispose();
         c.set(h.s, 3);
@@ -931,7 +932,7 @@ describe("computes of a held tree", () => {
 
         const unbound = await heldRead((r, s, count) => r.compute((cx) => {
             count();
-            return cx.val(s) + 1;
+            return cx.get(s) + 1;
         }, void 0, LAZY));
         unbound.r.dispose();
         unbound.release();
@@ -946,7 +947,7 @@ describe("computes of a held tree", () => {
         const seen = [];
         const r = root((r) => {
             const k = r.compute((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 return v < 0 ? cx.refuse("neg") : v;
             });
             r.spawn(async (cx) => {
@@ -954,7 +955,7 @@ describe("computes of a held tree", () => {
                 await cx.suspend(d.promise);
                 seen.push(cx.error(k).error);
                 try {
-                    cx.val(k);
+                    cx.get(k);
                 } catch (e) {
                     seen.push("threw:" + e.error);
                 }
@@ -974,14 +975,14 @@ describe("computes of a held tree", () => {
         let k;
         const log = [];
         const r = root((r) => {
-            k = r.compute((cx) => cx.val(s) * 10);
+            k = r.compute((cx) => cx.get(s) * 10);
             shielded(r, d.promise, null, "s");
         });
         const other = root((r) => {
             r.recover(() => log.push("err"));
             r.effect((cx) => {
-                cx.val(t);
-                log.push(cx.val(k));
+                cx.get(t);
+                log.push(cx.get(k));
             });
         });
         r.dispose();
@@ -1026,7 +1027,7 @@ describe("async work in a held tree", () => {
         const r = root((r) => {
             const t = r.task(async (cx) => {
                 runs++;
-                const v = cx.val(s);
+                const v = cx.get(s);
                 await cx.suspend(tick());
                 return v * 2;
             }, void 0, LAZY);
@@ -1036,7 +1037,7 @@ describe("async work in a held tree", () => {
                 seen.push(await cx.suspend(t));
                 seen.push(await cx.suspend(t));
                 const born = cx.task(async (cx2) => {
-                    const v = cx2.val(s);
+                    const v = cx2.get(s);
                     await cx2.suspend(tick());
                     return v + 1;
                 });
@@ -1109,7 +1110,7 @@ describe("async work in a held tree", () => {
         let k;
         const r = root((r) => {
             k = r.task(async (cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 log.push("k" + v);
                 await cx.suspend(tick());
                 return v;
@@ -1353,8 +1354,8 @@ describe("a held tree disposed from its own continuation", () => {
                 cx.shield();
                 await cx.suspend(d.promise);
                 r.dispose();
-                log.push("read" + cx.val(s));
-                cx.effect((cx2) => log.push("child" + cx2.val(s)));
+                log.push("read" + cx.get(s));
+                cx.effect((cx2) => log.push("child" + cx2.get(s)));
                 cx.set(out, 1);
                 log.push("end");
             });
@@ -1391,7 +1392,7 @@ describe("a held tree disposed from its own continuation", () => {
         let r;
         root((r) => {
             r.effect((cx) => {
-                const v = cx.val(w);
+                const v = cx.get(w);
                 if (v !== 0) {
                     log.push("outside" + v);
                 }
@@ -1426,7 +1427,7 @@ describe("a held tree disposed from its own continuation", () => {
         let r;
         root((r) => {
             r.effect((cx) => {
-                const v = cx.val(w);
+                const v = cx.get(w);
                 if (v !== 0) {
                     log.push("outside" + v);
                 }
@@ -1470,7 +1471,7 @@ describe("c.fatal() ends a held disposal", () => {
                 await cx.suspend(new Promise(() => {}));
             });
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     cx.fatal("F");
                 }
             });
@@ -1493,7 +1494,7 @@ describe("c.fatal() ends a held disposal", () => {
         const r = root((r) => {
             r.cleanup(() => log.push("root"));
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     cx.spawn(async (cx2) => {
                         cx2.fatal("no session");
                     });

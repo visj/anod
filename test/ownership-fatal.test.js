@@ -24,11 +24,11 @@ describe("the tree a c.fatal() ends", () => {
         let inner = null;
         root((r) => {
             outer = r.effect((cx) => {
-                log.push("outer" + cx.val(s));
+                log.push("outer" + cx.get(s));
                 if (inner === null) {
                     inner = root((r2) => {
                         r2.effect((cx2) => {
-                            if (cx2.val(s) === 1) {
+                            if (cx2.get(s) === 1) {
                                 cx2.fatal("IF");
                             }
                         });
@@ -51,13 +51,13 @@ describe("the tree a c.fatal() ends", () => {
             cx.cleanup(() => log.push("top"));
             cx.effect((cx2) => {
                 cx2.cleanup(() => log.push("child"));
-                if (cx2.val(s) === 1) {
+                if (cx2.get(s) === 1) {
                     cx2.fatal("F");
                 }
             });
         });
         const other = c.effect((cx) => {
-            log.push("other" + cx.val(s));
+            log.push("other" + cx.get(s));
         });
         const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
@@ -78,7 +78,7 @@ describe("the tree a c.fatal() ends", () => {
                     log.push("own");
                     cx.fatal("esc:" + e.error);
                 });
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw "boom";
                 }
             });
@@ -96,7 +96,7 @@ describe("the tree a c.fatal() ends", () => {
         const r = root((r) => {
             r.cleanup(() => log.push("rc"));
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.finalize(() => {
                     log.push("fin" + v);
                     if (v === 1) {
@@ -120,7 +120,7 @@ describe("the tree a c.fatal() ends", () => {
             root((r) => {
                 r.cleanup(() => log.push("root cleanup"));
                 r.effect((cx) => {
-                    if (cx.val(s) === 1) {
+                    if (cx.get(s) === 1) {
                         cx.fatal("F");
                     }
                 });

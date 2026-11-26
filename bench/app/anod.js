@@ -41,7 +41,7 @@ function createStore(n) {
  */
 function createSelector(r, source) {
     const keys = new Map();
-    let prev = source.get();
+    let prev = c.peek(source);
     r.on(source, (id) => {
         const old = keys.get(prev);
         if (old !== void 0) {
@@ -71,12 +71,12 @@ function createSelector(r, source) {
 function mountRow(r, store, row, el, isSelected) {
     const text = r.compute((cx) => {
         computes++;
-        return cx.val(row.label) + ' (' + cx.val(row.count) + ')';
+        return cx.get(row.label) + ' (' + cx.get(row.count) + ')';
     });
     const visible = r.compute((cx) => {
         computes++;
-        const f = cx.val(store.filter);
-        return f === 'all' || (f === 'done') === cx.val(row.done);
+        const f = cx.get(store.filter);
+        return f === 'all' || (f === 'done') === cx.get(row.done);
     });
     const id = row.id;
     const selected = isSelected !== null
@@ -88,11 +88,11 @@ function mountRow(r, store, row, el, isSelected) {
             })
             : r.compute((cx) => {
                 computes++;
-                return cx.val(store.selected) === id;
+                return cx.get(store.selected) === id;
             });
     const cls = r.compute((cx) => {
         computes++;
-        return (cx.val(selected) ? 'row selected ' : 'row ') + cx.val(store.theme);
+        return (cx.get(selected) ? 'row selected ' : 'row ') + cx.get(store.theme);
     });
     if (BOUND) {
         r.on(text, (v) => { effects++; el.textContent = v; });
@@ -100,14 +100,14 @@ function mountRow(r, store, row, el, isSelected) {
         r.on(cls, (v) => { effects++; el.className = v; });
         r.on(row.done, (v) => { effects++; el.checked = v; });
     } else {
-        r.effect((cx) => { effects++; el.textContent = cx.val(text); });
-        r.effect((cx) => { effects++; el.hidden = !cx.val(visible); });
-        r.effect((cx) => { effects++; el.className = cx.val(cls); });
-        r.effect((cx) => { effects++; el.checked = cx.val(row.done); });
+        r.effect((cx) => { effects++; el.textContent = cx.get(text); });
+        r.effect((cx) => { effects++; el.hidden = !cx.get(visible); });
+        r.effect((cx) => { effects++; el.className = cx.get(cls); });
+        r.effect((cx) => { effects++; el.checked = cx.get(row.done); });
     }
     r.effect((cx) => {
         effects++;
-        el.title = cx.val(selected) ? cx.val(text) + ' *' : cx.val(text);
+        el.title = cx.get(selected) ? cx.get(text) + ' *' : cx.get(text);
     });
 }
 
@@ -119,7 +119,7 @@ function mountApp(r, store, footer) {
         computes++;
         let n = 0;
         for (let i = 0; i < rows.length; i++) {
-            if (cx.val(rows[i].done)) {
+            if (cx.get(rows[i].done)) {
                 n++;
             }
         }
@@ -129,8 +129,8 @@ function mountApp(r, store, footer) {
         r.on(doneCount, (v) => { effects++; footer.textContent = v + ' done'; });
         r.on(store.filter, (v) => { effects++; storage = v; });
     } else {
-        r.effect((cx) => { effects++; footer.textContent = cx.val(doneCount) + ' done'; });
-        r.effect((cx) => { effects++; storage = cx.val(store.filter); });
+        r.effect((cx) => { effects++; footer.textContent = cx.get(doneCount) + ' done'; });
+        r.effect((cx) => { effects++; storage = cx.get(store.filter); });
     }
 }
 
@@ -177,7 +177,7 @@ const scenarios = {
         return () => {
             const i = iter++ % ROWS;
             const row = store.rows[i];
-            c.set(row.label, row.label.get() === LABELS_A[i] ? LABELS_B[i] : LABELS_A[i]);
+            c.set(row.label, c.peek(row.label) === LABELS_A[i] ? LABELS_B[i] : LABELS_A[i]);
         };
     })(),
     'Toggle one row': (() => {
@@ -185,7 +185,7 @@ const scenarios = {
         let iter = 0;
         return () => {
             const row = store.rows[(iter++ * 7) % ROWS];
-            c.set(row.done, !row.done.get());
+            c.set(row.done, !c.peek(row.done));
         };
     })(),
     'Select a row': (() => {
@@ -210,7 +210,7 @@ const scenarios = {
             batch(() => {
                 for (let k = 0; k < BATCH; k++) {
                     const count = store.rows[base + k].count;
-                    c.set(count, count.get() + 1);
+                    c.set(count, c.peek(count) + 1);
                 }
             });
         };
@@ -225,7 +225,7 @@ const scenarios = {
     'Change theme': (() => {
         const { store } = createApp(ROWS);
         return () => {
-            c.set(store.theme, store.theme.get() === 'light' ? 'dark' : 'light');
+            c.set(store.theme, c.peek(store.theme) === 'light' ? 'dark' : 'light');
         };
     })(),
     'Remount 100 rows': (() => {

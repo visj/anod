@@ -12,7 +12,7 @@ describe("update", () => {
                 outerCount++;
                 c.effect(c2 => {
                     innerCount++;
-                    c2.val(s1);
+                    c2.get(s1);
                 });
             });
         });
@@ -30,21 +30,21 @@ describe("update", () => {
             let order = "";
             const c1 = c.compute(c => {
                 order += "c1";
-                return c.val(s1) > 0;
+                return c.get(s1) > 0;
             });
             const c2 = c.compute(c => {
                 order += "c2";
-                return c.val(c1);
+                return c.get(c1);
             });
 
             order = "";
             c.set(s1, 2);
-            c2.get();
+            c.peek(c2);
             expect(order).toBe("c1"); // "c1 runs, but c2 should be skipped as value is same"
 
             order = "";
             c.set(s1, -1);
-            c2.get();
+            c.peek(c2);
             expect(order).toBe("c1c2"); // "c2 runs because value changed"
         });
 
@@ -55,16 +55,16 @@ describe("update", () => {
 
             const c1 = c.compute(c => {
                 order += "c1";
-                return c.val(s1) === 0;
+                return c.get(s1) === 0;
             });
 
             root(r => {
                 r.effect(c => {
-                    c.val(c1);
+                    c.get(c1);
                     order += "e1";
                     c.effect(c2 => {
                         order += "e2";
-                        c2.val(s2);
+                        c2.get(s2);
                         c2.cleanup(() => { order += "cl1"; });
                     });
                 });

@@ -25,7 +25,7 @@ describe("channel cleanup", () => {
 
     c.spawn(async (cx) => {
       runs++;
-      cx.val(s1);
+      cx.get(s1);
       /** Array suspend: taskA → _res1, taskB → _responds. */
       let results = await cx.suspend([taskA, taskB]);
     });
@@ -135,7 +135,7 @@ describe("channel cleanup", () => {
     let runs = 0;
     c.spawn(async (cx) => {
       runs++;
-      cx.val(s1);
+      cx.get(s1);
       let a = await cx.suspend(taskA);
       let b = await cx.suspend(taskB);
       observed.push(a + ":" + b);
@@ -176,7 +176,7 @@ describe("channel cleanup", () => {
     let runs = 0;
     c.spawn(async (cx) => {
       runs++;
-      cx.val(s1);
+      cx.get(s1);
       let results = await cx.suspend([taskA, taskB]);
       observed.push(results[0] + ":" + results[1]);
     });
@@ -224,7 +224,7 @@ describe("waiters of a disposed task", () => {
     root((r) => {
       r.recover((e) => log.push("root caught " + e.error));
       r.effect((cx) => {
-        for (const it of cx.val(items)) {
+        for (const it of cx.get(items)) {
           cx.effect((cx2) => {
             const t = cx2.task(async (cx3) => {
               cx3.controller().signal.addEventListener("abort", () => log.push("task abort " + it));
@@ -286,7 +286,7 @@ describe("waiters of a disposed task", () => {
     root((r) => {
       const task = r.task(async (cx) => await cx.suspend(new Promise((res) => (release = res))));
       sp = r.spawn((cx) => {
-        cx.val(t);
+        cx.get(t);
         cx.cleanup(() => log.push("clean"));
         cx.suspend(task, (v) => {
           log.push("got" + v);

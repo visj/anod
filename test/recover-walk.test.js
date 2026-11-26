@@ -27,7 +27,7 @@ describe("the recover walk", () => {
           }
         });
         r.effect((cx) => {
-          if (cx.val(s) === 1) {
+          if (cx.get(s) === 1) {
             throw "boom";
           }
           cx.spawn(async (cy) => {
@@ -129,7 +129,7 @@ describe("the recover walk", () => {
               });
               throw err;
             });
-            if (cx.val(s) === 1) {
+            if (cx.get(s) === 1) {
               throw "run";
             }
           });

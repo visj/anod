@@ -13,7 +13,7 @@ describe("c.touch()", () => {
     obj.x = 2;
     c.touch(s);
     expect(runs).toBe(2);
-    expect(s.get().x).toBe(2);
+    expect(c.peek(s).x).toBe(2);
   });
 
   test("notify from inside effect schedules to drain queue", () => {
@@ -22,13 +22,13 @@ describe("c.touch()", () => {
     let observed = [];
 
     c.effect((cx) => {
-      observed.push(cx.val(s2).count);
+      observed.push(cx.get(s2).count);
     });
 
     /** Another effect mutates s2 when s1 changes. */
     c.effect(s1, (val) => {
       if (val > 0) {
-        s2.get().count++;
+        c.peek(s2).count++;
         c.touch(s2);
       }
     });
@@ -43,7 +43,7 @@ describe("c.touch()", () => {
   test("notify on compute triggers downstream", () => {
     const s1 = signal(1);
     const c1 = c.compute((cx) => {
-      return { value: cx.val(s1) };
+      return { value: cx.get(s1) };
     });
     let runs = 0;
     c.effect(c1, () => { runs++; });
@@ -78,7 +78,7 @@ describe("c.touch()", () => {
     let runs = 0;
     c.effect(s, () => { runs++; });
     batch(() => {
-      s.get().n = 2;
+      c.peek(s).n = 2;
       c.touch(s);
       c.touch(s);
     });
@@ -88,9 +88,9 @@ describe("c.touch()", () => {
   test("notify() of a stale compute in a batch: readers see its new value once", () => {
     const s = signal(1);
     const seen = [];
-    const d = c.compute((cx) => cx.val(s) * 2);
-    const e = c.compute((cx) => cx.val(d) + 1);
-    c.effect((cx) => { seen.push(cx.val(e)); });
+    const d = c.compute((cx) => cx.get(s) * 2);
+    const e = c.compute((cx) => cx.get(d) + 1);
+    c.effect((cx) => { seen.push(cx.get(e)); });
     batch(() => {
       c.set(s, 5);
       c.touch(d);
@@ -100,17 +100,17 @@ describe("c.touch()", () => {
 
   test("a compute pulled between two notify() calls in a batch catches the second", () => {
     const s = signal({ n: 0 }), log = signal([]), other = signal(0);
-    const dbl = c.compute((cx) => cx.val(s).n * 2);
+    const dbl = c.compute((cx) => cx.get(s).n * 2);
     batch(() => {
       c.touch(s);
-      c.set(log, (l) => l.concat([dbl.get()]));
+      c.set(log, (l) => l.concat([c.peek(dbl)]));
       c.set(other, () => {
-        s.get().n = 5;
+        c.peek(s).n = 5;
         return 1;
       });
       c.touch(s);
     });
-    expect(log.get()).toEqual([0]);
-    expect(dbl.get()).toBe(10);
+    expect(c.peek(log)).toEqual([0]);
+    expect(c.peek(dbl)).toBe(10);
   });
 });

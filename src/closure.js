@@ -10,17 +10,14 @@ import {
 	FATAL,
 	LAZY,
 	STABLE,
-	TRACKING,
 	EAGER,
 	DISPOSED,
 	LOADING,
 	ERROR,
 	c,
 	signal,
-	optimistic,
 	root,
-	batch,
-	flush
+	batch
 } from "./index.js";
 
 window["anod"] = {
@@ -29,15 +26,12 @@ window["anod"] = {
 	"FATAL": FATAL,
 	"LAZY": LAZY,
 	"STABLE": STABLE,
-	"TRACKING": TRACKING,
 	"EAGER": EAGER,
 	"DISPOSED": DISPOSED,
 	"LOADING": LOADING,
 	"ERROR": ERROR,
 	"c": c,
 	"signal": signal,
-	"optimistic": optimistic,
 	"root": root,
-	"batch": batch,
-	"flush": flush
+	"batch": batch
 };

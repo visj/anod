@@ -24,7 +24,7 @@ describe("LAZY", () => {
             let runs = 0;
             const c1 = c.compute(() => { runs++; return 1; }, void 0, LAZY);
             expect(runs).toBe(0);
-            expect(c1.get()).toBe(1);
+            expect(c.peek(c1)).toBe(1);
             expect(runs).toBe(1);
         });
     });
@@ -33,9 +33,9 @@ describe("LAZY", () => {
         test("defers initial run", () => {
             const s1 = signal(1);
             let runs = 0;
-            const c1 = c.compute(c => { runs++; return c.val(s1) * 2; }, void 0, LAZY | STABLE);
+            const c1 = c.compute(c => { runs++; return c.get(s1) * 2; }, void 0, LAZY | STABLE);
             expect(runs).toBe(0);
-            expect(c1.get()).toBe(2);
+            expect(c.peek(c1)).toBe(2);
             expect(runs).toBe(1);
         });
     });
@@ -44,7 +44,7 @@ describe("LAZY", () => {
         test("defers async compute until read", () => {
             const s1 = signal(3);
             let runs = 0;
-            const c1 = c.compute(c => { runs++; return c.val(s1); }, void 0, LAZY | STABLE);
+            const c1 = c.compute(c => { runs++; return c.get(s1); }, void 0, LAZY | STABLE);
             expect(runs).toBe(0);
         });
     });
@@ -64,9 +64,9 @@ describe("LAZY", () => {
             root(r => {
                 const s1 = signal(10);
                 let runs = 0;
-                const c1 = r.compute(c => { runs++; return c.val(s1) * 2; }, void 0, LAZY | STABLE);
+                const c1 = r.compute(c => { runs++; return c.get(s1) * 2; }, void 0, LAZY | STABLE);
                 expect(runs).toBe(0);
-                expect(c1.get()).toBe(20);
+                expect(c.peek(c1)).toBe(20);
                 expect(runs).toBe(1);
             });
         });
@@ -138,7 +138,7 @@ describe("LAZY", () => {
                     return await c.suspend(d.promise);
                 }, 0, LAZY);
                 r.effect((c) => {
-                    log.push(c.loading(t) + ":" + c.val(t));
+                    log.push(c.loading(t) + ":" + c.get(t));
                 });
             });
             expect(runs).toBe(1);

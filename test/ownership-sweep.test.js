@@ -174,21 +174,21 @@ async function scenario(seed) {
             const a = pick(senders());
             const b = pick(senders());
             if (kind === 0) {
-                computes.push(reg(cx.compute((c) => c.val(a) + c.val(b), void 0, opt() | (rand() < 0.2 ? EAGER : 0)), "k"));
+                computes.push(reg(cx.compute((c) => c.get(a) + c.get(b), void 0, opt() | (rand() < 0.2 ? EAGER : 0)), "k"));
             } else if (kind === 1) {
                 computes.push(reg(cx.compute(a, (v) => v + 1), "kb"));
             } else if (kind === 2) {
                 computes.push(reg(cx.task(async (c) => {
-                    const v = c.val(a);
+                    const v = c.get(a);
                     const k = c.defer(b);
                     await c.suspend(wait());
-                    return v + k + c.val(a);
+                    return v + k + c.get(a);
                 }, 0, opt()), "t"));
             } else if (kind === 3 && depth < 2) {
                 owners.push(reg(cx.effect((c) => {
-                    c.val(a);
+                    c.get(a);
                     if (rand() < 0.5) {
-                        c.val(b);
+                        c.get(b);
                     }
                     build(c, depth + 1);
                 }, opt()), "e"));
@@ -201,11 +201,11 @@ async function scenario(seed) {
                 const task = tasks.length > 0 && rand() < 0.5 ? pick(tasks) : null;
                 const late = rand() < 0.5;
                 owners.push(reg(cx.spawn(async (c) => {
-                    c.val(a);
+                    c.get(a);
                     c.shield();
                     const k = c.defer(b);
                     await c.suspend(task !== null ? task : wait());
-                    c.val(pick(senders()));
+                    c.get(pick(senders()));
                     /** Children made by the continuation: in a held
                      *  subtree, they are born swept. */
                     if (late) {
@@ -215,8 +215,8 @@ async function scenario(seed) {
                 }, opt()), "sp"));
             } else if (kind === 6) {
                 reg(cx.effect((c) => {
-                    c.val(a);
-                    c.val(b);
+                    c.get(a);
+                    c.get(b);
                 }, opt()), "a");
             } else if (kind === 7) {
                 reg(cx.on(a, () => {}), "ab");
@@ -239,7 +239,7 @@ async function scenario(seed) {
         for (let i = 0; i < 3; i++) {
             const k = pick(senders());
             reg(c.effect((c) => {
-                c.val(k);
+                c.get(k);
             }), "out");
         }
     }), "r");
@@ -258,7 +258,7 @@ async function scenario(seed) {
         try {
             if (action === 0 || action === 1) {
                 const s = pick(signals);
-                c.set(s, s.get() + 1);
+                c.set(s, c.peek(s) + 1);
             } else if (action === 2) {
                 if (pending.length > 0) {
                     pending.splice(Math.floor(rand() * pending.length), 1)[0]();
@@ -266,7 +266,7 @@ async function scenario(seed) {
             } else if (action === 3) {
                 const k = pick(computes);
                 if (k !== void 0 && !(k._flag & FLAG_DISPOSED)) {
-                    k.get();
+                    c.peek(k);
                 }
             } else if (action === 6 || action === 7) {
                 /** A new reader from outside: it links to senders that
@@ -275,7 +275,7 @@ async function scenario(seed) {
                     const k = pick(senders());
                     reg(r1.effect(k, () => {}), "out");
                     reg(r1.effect((c) => {
-                        c.val(k);
+                        c.get(k);
                     }), "out");
                 }
             } else {
@@ -340,7 +340,7 @@ describeSrc("a swept node is unlinked exactly once", () => {
                 seen.push(v);
             });
             c.effect((c) => {
-                seen.push(`u${c.val(s)}`);
+                seen.push(`u${c.get(s)}`);
             });
         });
         release();
@@ -364,7 +364,7 @@ describeSrc("a swept node is unlinked exactly once", () => {
                 made.push(c.effect(s, (v) => {
                     seen.push(v);
                 }));
-                made.push(c.compute((c) => c.val(s) + 1));
+                made.push(c.compute((c) => c.get(s) + 1));
             });
         });
         r.dispose();

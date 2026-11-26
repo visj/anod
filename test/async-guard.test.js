@@ -49,7 +49,7 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
 		expect(await p).toBe(5);
 		await settle();
 		expect(t2.is(LOADING)).toBe(false);
-		expect(t2.get()).toBe(5);
+		expect(c.peek(t2)).toBe(5);
 		r.dispose();
 	});
 
@@ -61,11 +61,11 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
 			const t = r.task(n, (v) => "T" + v);
 			const a = r.task(() => 1);
 			r.spawn(async (c) => {
-				const i = c.val(n);
+				const i = c.get(n);
 				got.push(i + ":" + (await c.suspend(t)));
 			});
 			r.spawn(async (c) => {
-				const i = c.val(n);
+				const i = c.get(n);
 				const [x] = await c.suspend([a, 3]);
 				got.push(i + ":" + x);
 			});
@@ -94,7 +94,7 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
 				throw new Error("bad");
 			});
 			r.spawn(async (c) => {
-				const i = c.val(n);
+				const i = c.get(n);
 				c.recover((e) => {
 					log.push("recover " + i + " " + msg(e));
 				});
@@ -157,7 +157,7 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
 		});
 		const r2 = root((r) => {
 			r.spawn(async (c) => {
-				const n = c.val(s);
+				const n = c.get(s);
 				const v = await c.suspend(ds[n].promise).then((x) => x + 1);
 				log.push(n + ":" + v);
 			});
@@ -201,7 +201,7 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
 		const log = [];
 		const settled = c.task(() => 1, 0);
 		c.effect((c) => {
-			if (!c.val(show)) {
+			if (!c.get(show)) {
 				return;
 			}
 			c.spawn(async (c) => {
@@ -225,11 +225,11 @@ describe("the guard's microtask window", () => {
 		const log = [];
 		const r = root((r) => {
 			r.spawn(async (cx) => {
-				const n = cx.val(s);
+				const n = cx.get(s);
 				log.push("start " + n);
 				cx.cleanup(() => log.push("clean " + n));
 				await cx.suspend(ds[n].promise);
-				log.push("run " + n + " at s=" + cx.val(s));
+				log.push("run " + n + " at s=" + cx.get(s));
 			});
 		});
 		ds[0].resolve("a");
@@ -269,7 +269,7 @@ describe("the guard's microtask window", () => {
 			const r = root((r) => {
 				const t = r.task(async (cx) => await cx.suspend(g.promise));
 				r.spawn(async (cx) => {
-					const n = cx.val(s);
+					const n = cx.get(s);
 					log.push("start " + n);
 					await cx.suspend(t);
 					log.push("run " + n);
@@ -295,7 +295,7 @@ describe("the guard's microtask window", () => {
 		const log = [];
 		const r = root((r) => {
 			r.spawn(async (cx) => {
-				const n = cx.val(s);
+				const n = cx.get(s);
 				log.push("start " + n);
 				await cx.suspend(ds[n].promise).then((x) => x).then((x) => x);
 				log.push("run " + n);
@@ -314,7 +314,7 @@ describe("the guard's microtask window", () => {
 		const log = [];
 		const r = root((r) => {
 			r.spawn(async (cx) => {
-				const n = cx.val(s);
+				const n = cx.get(s);
 				await cx.suspend(ds[n].promise);
 				cx.shield();
 				await cx.suspend(tick());
@@ -335,7 +335,7 @@ describe("the guard's microtask window", () => {
 		const log = [];
 		root((r) => {
 			r.spawn(async (c) => {
-				const run = c.val(s);
+				const run = c.get(s);
 				log.push(run + " start");
 				await c.suspend(Promise.resolve(1));
 				const p = c.suspend(Promise.resolve(2));
@@ -357,7 +357,7 @@ describe("the guard's microtask window", () => {
 		const log = [];
 		root((r) => {
 			r.spawn(async (c) => {
-				const run = c.val(s);
+				const run = c.get(s);
 				for (let k = 0; k < 4; k++) {
 					const p = c.suspend(Promise.resolve(k));
 					if (run === 0 && k === 2) {
@@ -414,7 +414,7 @@ describe("the guard's microtask window", () => {
 		const log = [];
 		const r = root((r) => {
 			r.spawn(async (c) => {
-				const v = c.val(n);
+				const v = c.get(n);
 				log.push("start " + v);
 				if (v === 1) {
 					c.spawn(async (c) => {
@@ -447,7 +447,7 @@ describe("the guard's microtask window", () => {
 				log.push("root " + msg(e));
 			});
 			r.spawn(async (c) => {
-				const v = c.val(n);
+				const v = c.get(n);
 				c.recover((e) => {
 					log.push("recover " + v + " " + msg(e));
 				});
@@ -471,12 +471,12 @@ describe("the guard's microtask window", () => {
 		let t;
 		const r = root((r) => {
 			t = r.task(async (cx) => {
-				const n = cx.val(s);
+				const n = cx.get(s);
 				const v = await cx.suspend(ds[n].promise);
 				return v + n;
 			});
 			r.effect((cx) => {
-				seen.push(cx.val(t));
+				seen.push(cx.get(t));
 			});
 		});
 		ds[0].resolve(10);
@@ -485,7 +485,7 @@ describe("the guard's microtask window", () => {
 		ds[1].resolve(20);
 		await settle();
 		expect(seen).not.toContain(10);
-		expect(t.get()).toBe(21);
+		expect(c.peek(t)).toBe(21);
 		r.dispose();
 	});
 
@@ -500,15 +500,15 @@ describe("the guard's microtask window", () => {
 		const r = root((r) => {
 			const t = r.task(async (c) => {
 				runs++;
-				if (c.val(id) === 1) {
+				if (c.get(id) === 1) {
 					await c.suspend(gate);
-					c.val(extra);
+					c.get(extra);
 					return "one";
 				}
 				return await c.suspend(new Promise(() => { }));
 			});
 			r.effect((c) => {
-				c.val(t);
+				c.get(t);
 			});
 		});
 		release();
@@ -540,13 +540,13 @@ describe("the guard's microtask window", () => {
 				return n;
 			});
 			r.effect((cx) => {
-				cx.val(t);
+				cx.get(t);
 			});
 		});
 		g.resolve();
 		await settle();
 		expect(log).toEqual(["start 1", "step 1", "start 2"]);
-		expect(t.get()).toBe(2);
+		expect(c.peek(t)).toBe(2);
 		r.dispose();
 	});
 
@@ -578,25 +578,25 @@ describe("the guard's microtask window", () => {
 		const r = root((r) => {
 			t = r.task(async (cx) => {
 				runs++;
-				const n = cx.val(s);
+				const n = cx.get(s);
 				const v = await cx.suspend(ds[n].promise);
 				return v + n;
 			});
 		});
-		t.get();
+		c.peek(t);
 		ds[0].resolve(10);
 		Promise.resolve().then(() => {
 			c.set(s, 1);
-			t.get();
+			c.peek(t);
 		});
 		await settle();
 		expect(runs).toBe(1);
 		expect(t.is(LOADING)).toBe(true);
-		t.get();
+		c.peek(t);
 		expect(runs).toBe(2);
 		ds[1].resolve(20);
 		await settle();
-		expect(t.get()).toBe(21);
+		expect(c.peek(t)).toBe(21);
 		r.dispose();
 	});
 
@@ -614,13 +614,13 @@ describe("the guard's microtask window", () => {
 				return v;
 			});
 			r.effect((cx) => {
-				cx.val(t);
+				cx.get(t);
 			});
 		});
 		g.resolve(5);
 		await settle();
 		expect(log).toEqual(["step", "after"]);
-		expect(t.get()).toBe(5);
+		expect(c.peek(t)).toBe(5);
 		r.dispose();
 	});
 
@@ -631,7 +631,7 @@ describe("the guard's microtask window", () => {
 		const got = [];
 		const r = root((r) => {
 			const t = r.task(async (cx) => {
-				const n = cx.val(s);
+				const n = cx.get(s);
 				log.push("start " + n);
 				const v = await cx.suspend(ds[n].promise);
 				log.push("step " + n);
@@ -658,7 +658,7 @@ describe("the guard's microtask window", () => {
 		let t;
 		const r = root((r) => {
 			t = r.task(async (cx) => {
-				const n = cx.val(s);
+				const n = cx.get(s);
 				log.push("start " + n);
 				const v = await cx.suspend(ds[n].promise);
 				log.push("step " + n);
@@ -671,7 +671,7 @@ describe("the guard's microtask window", () => {
 		expect(log).toEqual(["start 0", "step 0", "start 1"]);
 		ds[1].resolve(20);
 		await settle();
-		expect(t.get()).toBe(21);
+		expect(c.peek(t)).toBe(21);
 		r.dispose();
 	});
 });
@@ -682,7 +682,7 @@ describe("writes from a continuation", () => {
 		const log = [];
 		const r = root((r) => {
 			r.effect((c) => {
-				log.push("render " + c.val(user));
+				log.push("render " + c.get(user));
 			});
 			r.spawn(async (c) => {
 				const u = await c.suspend(Promise.resolve("ada"));
@@ -700,7 +700,7 @@ describe("writes from a continuation", () => {
 		const log = [];
 		const r = root((r) => {
 			r.spawn(async (c) => {
-				const v = c.val(n);
+				const v = c.get(n);
 				log.push("start " + v);
 				await c.suspend(Promise.resolve());
 				if (v === 0) {
@@ -722,7 +722,7 @@ describe("writes from a continuation", () => {
 		let r;
 		r = root((r) => {
 			r.effect((cx) => {
-				if (cx.val(kill)) {
+				if (cx.get(kill)) {
 					r.dispose();
 				}
 			});
@@ -742,7 +742,7 @@ describe("writes from a continuation", () => {
 		const s = signal(0);
 		const runs = [];
 		const t = c.task(async (c) => {
-			const v = c.val(s);
+			const v = c.get(s);
 			runs.push(v);
 			if (v > 0) {
 				return await c.suspend(new Promise(() => {}));
@@ -753,12 +753,12 @@ describe("writes from a continuation", () => {
 		}, "seed");
 		c.effect((c) => {
 			c.loading(t);
-			c.val(t);
+			c.get(t);
 		});
 		await settle();
 		expect(runs).toEqual([0, 1]);
 		expect(t.is(LOADING)).toBe(true);
-		expect(t.get()).toBe("seed");
+		expect(c.peek(t)).toBe("seed");
 	});
 
 	test("a setup's resolve called from a continuation settles the waiting task at once", async () => {
@@ -774,7 +774,7 @@ describe("writes from a continuation", () => {
 			r.spawn(async (cx) => {
 				await cx.suspend(Promise.resolve());
 				resolve(9);
-				seenAfter = t.get();
+				seenAfter = c.peek(t);
 			});
 		});
 		await settle();
@@ -789,19 +789,19 @@ describe("writes from a continuation", () => {
 		const g = deferred();
 		const r = root((r) => {
 			const X = r.compute((cx) => {
-				const v = cx.val(s);
+				const v = cx.get(s);
 				cx.set(other, v);
 				return v * 10;
 			});
 			r.effect((cx) => {
-				const o = cx.val(other);
+				const o = cx.get(other);
 				if (o === 2) {
-					log.push("E other=" + o + " X=" + cx.val(X));
+					log.push("E other=" + o + " X=" + cx.get(X));
 				}
 			});
 			r.spawn(async (cx) => {
 				await cx.suspend(g.promise);
-				log.push("W X=" + cx.val(X));
+				log.push("W X=" + cx.get(X));
 			});
 		});
 		/** X has no reader that pulls it now: it stays stale. */
@@ -821,7 +821,7 @@ describe("a body that goes on after its run was replaced", () => {
 		const ctrls = [];
 		const r = root((r) => {
 			r.spawn(async (cx) => {
-				const n = cx.val(s);
+				const n = cx.get(s);
 				const v = cx.version();
 				if (n === 1) {
 					ctrls.push(cx.controller());
@@ -852,7 +852,7 @@ describe("a body that goes on after its run was replaced", () => {
 		const log = [];
 		const r = root((r) => {
 			const t = r.task((cx) => {
-				if (cx.val(s) === 0) {
+				if (cx.get(s) === 0) {
 					throw new Error("first");
 				}
 				return "ok";
@@ -880,10 +880,10 @@ describe("a body that goes on after its run was replaced", () => {
 		const res = [];
 		const r = root((r) => {
 			r.effect((cx) => {
-				cx.val(s);
+				cx.get(s);
 			});
 			r.spawn(async (cx) => {
-				cx.val(s2);
+				cx.get(s2);
 				ctx = cx;
 				cx.cleanup(() => {
 					try {
@@ -905,7 +905,7 @@ describe("a body that goes on after its run was replaced", () => {
 			});
 		});
 		await settle();
-		expect(() => ctx.val(s)).toThrow("Cannot use a context outside its run");
+		expect(() => ctx.get(s)).toThrow("Cannot use a context outside its run");
 		/** The kept read left no half-linked dep: the re-run does not crash. */
 		expect(() => c.set(s2, 2)).not.toThrow();
 		expect(res).toEqual(["finalize threw", "cleanup threw"]);
@@ -939,7 +939,7 @@ describe("stale results are dropped", () => {
 		expect(results.is(LOADING)).toBe(true);
 		reqs[2].resolve("C");
 		await settle();
-		expect(results.get()).toBe("C");
+		expect(c.peek(results)).toBe("C");
 		r.dispose();
 	});
 
@@ -955,7 +955,7 @@ describe("stale results are dropped", () => {
 					cx.recover((e) => {
 						log.push("recover:" + e.error.message);
 					});
-					if (cx.val(X) === "failed") {
+					if (cx.get(X) === "failed") {
 						log.push("fallback");
 						return;
 					}
@@ -978,7 +978,7 @@ describe("stale results are dropped", () => {
 		let t;
 		const log = [];
 		c.effect((c) => {
-			c.val(go);
+			c.get(go);
 			t = c.task((c) => c.suspend(new Promise(() => {})));
 		});
 		const t2 = c.task((c) => c.suspend(new Promise(() => {})));
@@ -986,7 +986,7 @@ describe("stale results are dropped", () => {
 		let n = 0;
 		const W = c.spawn((c) => {
 			const k = ++n;
-			c.val(go);
+			c.get(go);
 			if (k === 1) {
 				c.suspend(firstT, () => log.push("onRes1"), () => log.push("onRej1"));
 			} else {
@@ -1005,7 +1005,7 @@ describe("stale results are dropped", () => {
 		let t;
 		const log = [];
 		c.effect((c) => {
-			c.val(go);
+			c.get(go);
 			t = c.task((c) => c.suspend(new Promise(() => {})));
 		});
 		const d2 = deferred();
@@ -1014,7 +1014,7 @@ describe("stale results are dropped", () => {
 		let n = 0;
 		const W = c.spawn(async (c) => {
 			const k = ++n;
-			c.val(go);
+			c.get(go);
 			c.recover((e) => {
 				log.push("recover" + k);
 				return true;
@@ -1041,7 +1041,7 @@ describe("stale results are dropped", () => {
 		let t;
 		const r = root((r) => {
 			t = r.task((cx) => {
-				const n = cx.val(s);
+				const n = cx.get(s);
 				cx.suspend((res) => {
 					if (n === 0) {
 						cx.controller().signal.addEventListener("abort", () => res("old"));
@@ -1049,7 +1049,7 @@ describe("stale results are dropped", () => {
 				});
 			});
 			r.effect((cx) => {
-				seen.push(cx.val(t));
+				seen.push(cx.get(t));
 			});
 		});
 		c.set(s, 1);
@@ -1066,12 +1066,12 @@ describe("what a continuation registers belongs to its run", () => {
 		const log = [];
 		const r = root((r) => {
 			r.spawn(async (c) => {
-				const u = c.val(url);
+				const u = c.get(url);
 				await c.suspend(Promise.resolve());
 				log.push("open " + u);
 				c.cleanup(() => log.push("close " + u));
 				c.effect((c) => {
-					log.push(u + ":" + c.val(msgIn));
+					log.push(u + ":" + c.get(msgIn));
 				});
 			});
 		});
@@ -1113,7 +1113,7 @@ describe("what a continuation registers belongs to its run", () => {
 				log.push("root " + msg(e));
 			});
 			sp = c.spawn(async (c) => {
-				const v = c.val(s);
+				const v = c.get(s);
 				if (v === 1) {
 					throw "sync" + v;
 				}

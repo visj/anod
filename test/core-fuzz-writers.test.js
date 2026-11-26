@@ -131,7 +131,7 @@ function writerFuzz(seed, steps, o = {}) {
         if (memo.has(i)) return memo.get(i);
         const n = nodes[i];
         let v;
-        if (n.type !== "cmp") v = A[i].get();
+        if (n.type !== "cmp") v = c.peek(A[i]);
         else v = evalSpec(n.sp, (d) => cur(d, memo));
         memo.set(i, v);
         return v;
@@ -141,7 +141,7 @@ function writerFuzz(seed, steps, o = {}) {
         if (memo.has(i)) return memo.get(i);
         const n = nodes[i];
         let v;
-        if (n.type === "src") v = A[i].get();
+        if (n.type === "src") v = c.peek(A[i]);
         else if (n.type === "sink") v = evalSpec(writers[n.writer].sp, (d) => truth(d, memo));
         else v = evalSpec(n.sp, (d) => truth(d, memo));
         memo.set(i, v);
@@ -162,12 +162,12 @@ function writerFuzz(seed, steps, o = {}) {
         if (n.type === "src") {
             const vals = srcVals[i];
             const k = inBatch && batchBase.has(i) ? batchBase.get(i) : vals.length - 1;
-            if (vals[k] !== A[i].get()) fail(`source ${i} holds ${A[i].get()}, not its last write ${vals[k]}`);
+            if (vals[k] !== c.peek(A[i])) fail(`source ${i} holds ${c.peek(A[i])}, not its last write ${vals[k]}`);
             return "v" + k + "/" + (notifies[i] || 0);
         }
         if (n.type === "sink") {
             const vals = sinkVals[i];
-            const v = A[i].get();
+            const v = c.peek(A[i]);
             if (v === vals[vals.length - 1]) return "w" + (vals.length - 1);
             if (vals.length > 1 && v === vals[vals.length - 2]) return "w" + (vals.length - 2);
             fail(`sink ${i} holds ${v}, which its writer did not write last (${JSON.stringify(vals.slice(-3))})`);
@@ -212,7 +212,7 @@ function writerFuzz(seed, steps, o = {}) {
             const n = nodes[i];
             if (n.type === "src") {
                 A[i] = signal(ri(5));
-                srcVals[i] = [A[i].get()];
+                srcVals[i] = [c.peek(A[i])];
             } else if (n.type === "sink") {
                 A[i] = signal(-1);
                 sinkVals[i] = [-1];
@@ -236,7 +236,7 @@ function writerFuzz(seed, steps, o = {}) {
                     const h = begin(key, label);
                     let v;
                     try {
-                        v = evalSpec(w.sp, (d) => (w.sp.kind === "bound" ? h.read(d, boundVal) : h.read(d, c.val(A[d]))));
+                        v = evalSpec(w.sp, (d) => (w.sp.kind === "bound" ? h.read(d, boundVal) : h.read(d, c.get(A[d]))));
                     } finally {
                         h.done(w.sp.kind !== "dynamic");
                     }
@@ -284,7 +284,7 @@ function writerFuzz(seed, steps, o = {}) {
                         runs[i] = (runs[i] || 0) + 1;
                         const h = begin(i, label);
                         try {
-                            return finish(evalSpec(sp, (d) => h.read(d, c.val(A[d]))), c, prev);
+                            return finish(evalSpec(sp, (d) => h.read(d, c.get(A[d]))), c, prev);
                         } finally {
                             h.done(sp.kind === "stable");
                         }
@@ -299,7 +299,7 @@ function writerFuzz(seed, steps, o = {}) {
                 runs[key] = (runs[key] || 0) + 1;
                 const h = begin(key, label);
                 try {
-                    seenObs[e] = evalSpec(ob.sp, (d) => (ob.sp.kind === "bound" ? h.read(d, boundVal) : h.read(d, c.val(A[d]))));
+                    seenObs[e] = evalSpec(ob.sp, (d) => (ob.sp.kind === "bound" ? h.read(d, boundVal) : h.read(d, c.get(A[d]))));
                 } finally {
                     h.done(ob.sp.kind !== "dynamic");
                 }
@@ -317,7 +317,7 @@ function writerFuzz(seed, steps, o = {}) {
         const memo = new Map();
         for (let i = NS; i < N; i++) {
             const want = truth(i, memo);
-            const got = num(A[i].get());
+            const got = num(c.peek(A[i]));
             if (got !== want) fail(`node ${i} (${nodes[i].type}) holds ${got}, truth ${want}`);
         }
         observers.forEach((ob, e) => {
@@ -381,7 +381,7 @@ function writerFuzz(seed, steps, o = {}) {
                     c.set(dummy, (v) => {
                         const memo = new Map();
                         for (const k of op[1]) {
-                            const got = num(A[k].get());
+                            const got = num(c.peek(A[k]));
                             const want = cur(k, memo);
                             if (got !== want) fail(`an updater's get() of compute ${k} = ${got}, but its inputs give ${want}`);
                         }
@@ -415,7 +415,7 @@ function writerFuzz(seed, steps, o = {}) {
         }
         /** Handler-time pulls of a few lazy computes. */
         if (rnd() < 0.3) {
-            for (let k = 0, n = ri(3); k < n && computeIdx.length > 0; k++) A[computeIdx[ri(computeIdx.length)]].get();
+            for (let k = 0, n = ri(3); k < n && computeIdx.length > 0; k++) c.peek(A[computeIdx[ri(computeIdx.length)]]);
         }
         if (failure) throw failure;
     }

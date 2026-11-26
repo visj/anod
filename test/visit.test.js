@@ -27,19 +27,19 @@ describeSrc("FLAG_VISIT", () => {
   test("a task settling to subscribers and waiters leaves no mark", async () => {
     const gate = later();
     const s = signal(1);
-    const t = c.task(async (cx) => cx.val(s) + (await cx.suspend(gate.promise)), 0);
+    const t = c.task(async (cx) => cx.get(s) + (await cx.suspend(gate.promise)), 0);
     const nodes = [s, t];
     const seen = [];
     root((cx) => {
       nodes.push(cx.effect(t, (v) => { seen.push(v); }));
       nodes.push(cx.on(t, (v) => { seen.push(v); }));
-      nodes.push(cx.compute((cx) => cx.val(t) * 2));
+      nodes.push(cx.compute((cx) => cx.get(t) * 2));
       /** A waiter only, and one that is a subscriber too. */
       nodes.push(cx.spawn(async (cx) => { seen.push(await cx.suspend(t)); }));
       nodes.push(cx.spawn(async (cx) => {
-        cx.val(s);
+        cx.get(s);
         seen.push(await cx.suspend(t));
-        cx.val(t);
+        cx.get(t);
       }));
       nodes.push(cx.task(async (cx) => (await cx.suspend(t)) + 1, 0));
     });
@@ -53,7 +53,7 @@ describeSrc("FLAG_VISIT", () => {
     let gate = later();
     const s = signal(1);
     const t = c.task(async (cx) => {
-      cx.val(s);
+      cx.get(s);
       return cx.suspend(gate.promise);
     }, 0);
     const nodes = [s, t];
@@ -120,7 +120,7 @@ describeSrc("FLAG_VISIT", () => {
       }));
     });
     c.set(k, 1);
-    expect(t.get()).toBe(3);
+    expect(c.peek(t)).toBe(3);
     expect(marked(nodes)).toEqual([]);
   });
 
@@ -130,19 +130,19 @@ describeSrc("FLAG_VISIT", () => {
     const d1 = signal("a");
     const d2 = signal("b");
     const t = c.task(async (cx) => {
-      let v = cx.val(s);
+      let v = cx.get(s);
       const x = cx.defer(d1);
       const y = cx.defer(s);
       await cx.suspend(gate.promise);
       /** Read again after the await: a duplicate in _deps. */
-      v += cx.val(s);
+      v += cx.get(s);
       return v + x + y + cx.defer(d2);
     }, 0);
     const nodes = [s, d1, d2, t];
     root((cx) => { nodes.push(cx.effect(t, () => { })); });
     gate.resolve();
     await tick();
-    expect(t.get()).toBe("2a1b");
+    expect(c.peek(t)).toBe("2a1b");
     expect(marked(nodes)).toEqual([]);
     /** The deferred deps were subscribed, and still notify. */
     c.set(d1, "z");
@@ -152,13 +152,13 @@ describeSrc("FLAG_VISIT", () => {
   test("a sync result with defers leaves no mark", () => {
     const s = signal(1);
     const d = signal(2);
-    const t = c.task((cx) => cx.val(s) + cx.defer(d) + cx.defer(s), 0);
+    const t = c.task((cx) => cx.get(s) + cx.defer(d) + cx.defer(s), 0);
     const nodes = [s, d, t];
     root((cx) => { nodes.push(cx.effect(t, () => { })); });
-    expect(t.get()).toBe(4);
+    expect(c.peek(t)).toBe(4);
     expect(marked(nodes)).toEqual([]);
     c.set(d, 3);
-    expect(t.get()).toBe(5);
+    expect(c.peek(t)).toBe(5);
     expect(marked(nodes)).toEqual([]);
   });
 

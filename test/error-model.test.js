@@ -25,12 +25,12 @@ function healthy() {
     const s = signal(1);
     const log = [];
     const r = root((r) => {
-        const d = r.compute((cx) => cx.val(s) * 2);
+        const d = r.compute((cx) => cx.get(s) * 2);
         r.effect((cx) => {
-            log.push("a" + cx.val(d));
+            log.push("a" + cx.get(d));
         });
         r.effect((cx) => {
-            log.push("b" + cx.val(s));
+            log.push("b" + cx.get(s));
         });
     });
     c.set(s, 2);
@@ -72,7 +72,7 @@ describe("recover: handled unless the handler throws", () => {
                     seen.push("own");
                     return false;
                 });
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw new Error("boom");
                 }
             });
@@ -91,7 +91,7 @@ describe("recover: handled unless the handler throws", () => {
             r.effect((cx) => {
                 cx.recover((err) => {
                     seen.push("first: " + err.error.message);
-                    cx.panic("replaced");
+                    throw "replaced";
                 });
                 cx.recover((err) => {
                     seen.push("second: " + err.error);
@@ -124,7 +124,7 @@ describe("recover: handled unless the handler throws", () => {
         const err = thrown(() => {
             root((r) => {
                 r.recover((e) => {
-                    r.panic("from root");
+                    throw "from root";
                 });
                 r.effect(() => {
                     throw new Error("original");
@@ -140,36 +140,40 @@ describe("failing goes through c", () => {
     test("c.refuse keeps a Defect instead of wrapping it again", () => {
         const s = signal(-1);
         const a = c.compute((cx) => {
-            const v = cx.val(s);
+            const v = cx.get(s);
             return v < 0 ? cx.refuse("neg") : v;
         });
         const b = c.compute((cx) => {
             const err = cx.error(a);
             return err !== null ? cx.refuse(err) : 1;
         });
-        expect(b.get()).toBe(a.get());
-        expect(b.get().type).toBe(REFUSE);
-        expect(b.get().error).toBe("neg");
+        expect(c.peek(b)).toBe(c.peek(a));
+        expect(c.peek(b).type).toBe(REFUSE);
+        expect(c.peek(b).error).toBe("neg");
     });
 
     test("c.refuse holds any value, an Error with its stack included", () => {
         const e = new Error("oh no");
         const a = c.compute((cx) => cx.refuse(e));
-        expect(a.get().error).toBe(e);
-        expect(typeof a.get().error.stack).toBe("string");
+        expect(c.peek(a).error).toBe(e);
+        expect(typeof c.peek(a).error.stack).toBe("string");
     });
 
-    test("c.panic turns a REFUSE into a PANIC with the same error, and passes a PANIC on", () => {
+    test("a thrown REFUSE passes on as it is, throwing its error makes a PANIC of it, and a PANIC passes on", () => {
         const a = c.compute((cx) => cx.refuse("neg"));
+        const r = c.compute((cx) => {
+            throw cx.error(a);
+        });
+        expect(c.peek(r)).toBe(c.peek(a));
         const b = c.compute((cx) => {
-            cx.panic(cx.error(a));
+            throw cx.error(a).error;
         });
         const d = c.compute((cx) => {
-            cx.panic(cx.error(b));
+            throw cx.error(b);
         });
-        expect(b.get().type).toBe(PANIC);
-        expect(b.get().error).toBe("neg");
-        expect(d.get()).toBe(b.get());
+        expect(c.peek(b).type).toBe(PANIC);
+        expect(c.peek(b).error).toBe("neg");
+        expect(c.peek(d)).toBe(c.peek(b));
     });
 
     test("roots and effects panic, and an action's throw is a panic", () => {
@@ -182,7 +186,7 @@ describe("failing goes through c", () => {
                 throw "action";
             });
             r.effect((cx) => {
-                cx.panic("effect");
+                throw "effect";
             });
         });
         expect(seen).toEqual([PANIC + ":action", PANIC + ":effect"]);
@@ -212,7 +216,7 @@ describe("failing goes through c", () => {
         let after = 0;
         const r1 = root((r) => {
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     try {
                         cx.fatal("caught");
                     } catch (e) {
@@ -259,14 +263,14 @@ describe("a REFUSE that reaches an effect is a PANIC", () => {
         let seen = null;
         root((r) => {
             const a = r.compute((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 return v < 0 ? cx.refuse("neg") : v;
             });
             r.recover((err) => {
                 seen = err;
             });
             r.effect((cx) => {
-                cx.val(a);
+                cx.get(a);
             });
         });
         c.set(s, -1);
@@ -304,13 +308,13 @@ describe("FATAL tears its tree down", () => {
                         seen.push("inner");
                     });
                     cx2.cleanup(() => seen.push("inner cleanup"));
-                    if (cx2.val(s) === 1) {
+                    if (cx2.get(s) === 1) {
                         cx2.fatal("give up");
                     }
                 });
             });
             sibling = r.effect((cx) => {
-                cx.val(s);
+                cx.get(s);
                 seen.push("sibling ran");
             });
         });
@@ -334,14 +338,14 @@ describe("FATAL tears its tree down", () => {
         let r1, r2;
         r1 = root((r) => {
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     cx.fatal("one tree");
                 }
             });
         });
         r2 = root((r) => {
             r.effect((cx) => {
-                cx.val(s);
+                cx.get(s);
                 other++;
             });
         });
@@ -356,7 +360,7 @@ describe("FATAL tears its tree down", () => {
     test("an effect made on the global c is its own tree", () => {
         const s = signal(0);
         const e = c.effect((cx) => {
-            if (cx.val(s) === 1) {
+            if (cx.get(s) === 1) {
                 cx.fatal("alone");
             }
         });
@@ -369,19 +373,19 @@ describe("FATAL tears its tree down", () => {
         const s = signal(0);
         root((r) => {
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     cx.fatal("first");
                 }
             });
         });
         c.effect((cx) => {
-            if (cx.val(s) === 1) {
+            if (cx.get(s) === 1) {
                 throw new Error("a panic");
             }
         });
         root((r) => {
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     cx.fatal("second");
                 }
             });
@@ -427,7 +431,7 @@ describe("FATAL tears its tree down", () => {
         let child;
         const outer = root((r) => {
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     child = c.effect((cx2) => {
                         cx2.fatal("child tree");
                     });
@@ -452,7 +456,7 @@ describe("FATAL tears its tree down", () => {
             });
             r.cleanup(() => seen.push("root cleanup"));
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     cx.cleanup(() => {
                         seen.push("cleanup");
                         throw new Error("cleanup");
@@ -490,7 +494,7 @@ describe("FATAL tears its tree down", () => {
                 await cx.suspend(gate);
             });
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     cx.fatal("now");
                 }
             });
@@ -515,7 +519,7 @@ describe("FATAL tears its tree down", () => {
             let after = false;
             const r1 = root((r) => {
                 r.spawn(async (cx) => {
-                    cx.val(s);
+                    cx.get(s);
                     cx.shield();
                     await cx.suspend(Promise.resolve());
                     cx.fatal("shielded");
@@ -541,7 +545,7 @@ describe("FATAL tears its tree down", () => {
         let caught = null;
         root((r) => {
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     cx.fatal("first");
                 }
             });
@@ -559,7 +563,7 @@ describe("FATAL tears its tree down", () => {
                 seen.push(err);
             });
             r.effect((cx) => {
-                if (cx.val(t) === 1) {
+                if (cx.get(t) === 1) {
                     throw caught;
                 }
             });
@@ -640,7 +644,7 @@ describe("FATAL tears its tree down", () => {
                 seen = err;
             });
             r.effect((cx) => {
-                cx.val(s);
+                cx.get(s);
                 cx.cleanup(() => {
                     r.fatal("from a cleanup");
                 });
@@ -714,28 +718,28 @@ describe("the error methods each context has", () => {
         expect(c.recover).toBe(void 0);
     });
 
-    test("a root and an effect panic and end trees, a compute refuses and panics, an action has no context", () => {
+    test("a root and an effect end trees, a compute refuses, none has panic, an action has no context", () => {
         let rc, ec, cc, args;
         root((r) => {
             rc = r;
             r.effect((cx) => {
                 ec = cx;
             });
-            r.compute((cx) => {
+            c.peek(r.compute((cx) => {
                 cc = cx;
-            }).get();
+            }));
             r.on(signal(0), (v, a) => {
                 args = a;
             }, "args");
         });
-        expect(typeof rc.panic).toBe("function");
+        expect(rc.panic).toBe(void 0);
         expect(typeof rc.fatal).toBe("function");
         expect(rc.refuse).toBe(void 0);
-        expect(typeof ec.panic).toBe("function");
+        expect(ec.panic).toBe(void 0);
         expect(typeof ec.fatal).toBe("function");
         expect(ec.refuse).toBe(void 0);
         expect(typeof cc.refuse).toBe("function");
-        expect(typeof cc.panic).toBe("function");
+        expect(cc.panic).toBe(void 0);
         expect(cc.fatal).toBe(void 0);
         expect(cc.recover).toBe(void 0);
         expect(args).toBe("args");
@@ -746,7 +750,7 @@ describe("the engine keeps working after a throwing flush", () => {
     test("after an unhandled panic, and after a Fatal, whose next Fatal holds only its own errors", () => {
         const s = signal(0);
         c.effect((cx) => {
-            if (cx.val(s) === 1) {
+            if (cx.get(s) === 1) {
                 throw new Error("boom");
             }
         });
@@ -755,7 +759,7 @@ describe("the engine keeps working after a throwing flush", () => {
         const t = signal(0);
         root((r) => {
             r.effect((cx) => {
-                if (cx.val(t) === 1) {
+                if (cx.get(t) === 1) {
                     cx.fatal("one");
                 }
             });
@@ -765,7 +769,7 @@ describe("the engine keeps working after a throwing flush", () => {
         const u = signal(0);
         root((r) => {
             r.effect((cx) => {
-                if (cx.val(u) === 1) {
+                if (cx.get(u) === 1) {
                     cx.fatal("two");
                 }
             });
@@ -777,13 +781,13 @@ describe("the engine keeps working after a throwing flush", () => {
         const a = signal(0);
         const b = signal(0);
         const writer = c.effect((cx) => {
-            const v = cx.val(a);
+            const v = cx.get(a);
             if (v > 0) {
                 cx.set(b, v);
             }
         });
         c.effect((cx) => {
-            if (cx.val(b) === 1) {
+            if (cx.get(b) === 1) {
                 throw new Error("downstream");
             }
         });
@@ -792,7 +796,7 @@ describe("the engine keeps working after a throwing flush", () => {
         expect(err.error.message).toBe("downstream");
         expect(writer.is(DISPOSED)).toBe(false);
         c.set(a, 2);
-        expect(b.get()).toBe(2);
+        expect(c.peek(b)).toBe(2);
         expect(healthy()).toEqual(HEALTHY);
     });
 
@@ -802,15 +806,15 @@ describe("the engine keeps working after a throwing flush", () => {
         let bad;
         root((r) => {
             r.effect((cx) => {
-                log.push("first" + cx.val(s));
+                log.push("first" + cx.get(s));
             });
             bad = r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw new Error("middle");
                 }
             });
             r.effect((cx) => {
-                log.push("last" + cx.val(s));
+                log.push("last" + cx.get(s));
             });
         });
         log.length = 0;
@@ -833,12 +837,12 @@ describe("the engine keeps working after a throwing flush", () => {
             /** Scoped: it owns a child. */
             r.effect((cx) => {
                 cx.effect(() => {});
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw new Error("scoped");
                 }
             });
             r.effect((cx) => {
-                log.push("flat" + cx.val(s));
+                log.push("flat" + cx.get(s));
             });
         });
         log.length = 0;
@@ -852,7 +856,7 @@ describe("the engine keeps working after a throwing flush", () => {
         const u = signal(0);
         const log = [];
         c.effect((cx) => {
-            log.push("t" + cx.val(t));
+            log.push("t" + cx.get(t));
         });
         const err = thrown(() =>
             c.effect(() => {
@@ -861,13 +865,13 @@ describe("the engine keeps working after a throwing flush", () => {
             })
         );
         expect(err.error).toBe("after write");
-        const value = t.get();
+        const value = c.peek(t);
         const before = log.slice();
         c.set(u, 1);
-        expect(t.get()).toBe(value);
+        expect(c.peek(t)).toBe(value);
         expect(log).toEqual(before);
         c.set(t, 5);
-        expect(t.get()).toBe(5);
+        expect(c.peek(t)).toBe(5);
     });
 });
 
@@ -875,18 +879,18 @@ describe("what the caller gets", () => {
     test("one effect failing on a panicking compute: the writer gets the compute's very Defect", () => {
         const s = signal(0);
         const comp = c.compute((cx) => {
-            if (cx.val(s) === 1) {
-                cx.panic("p");
+            if (cx.get(s) === 1) {
+                throw "p";
             }
             return 0;
         });
         root((r) => {
             r.effect((cx) => {
-                cx.val(comp);
+                cx.get(comp);
             });
         });
         const err = thrown(() => c.set(s, 1));
-        expect(err).toBe(comp.get());
+        expect(err).toBe(c.peek(comp));
         expect(err.inner).toBe(null);
         expect(err.type).toBe(PANIC);
     });
@@ -894,24 +898,24 @@ describe("what the caller gets", () => {
     test("two effects failing: the main error is a new Defect, the compute's own value keeps inner null", () => {
         const s = signal(0);
         const comp = c.compute((cx) => {
-            if (cx.val(s) === 1) {
-                cx.panic("p");
+            if (cx.get(s) === 1) {
+                throw "p";
             }
             return 0;
         });
         root((r) => {
             r.effect((cx) => {
-                cx.val(comp);
+                cx.get(comp);
             });
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw "second";
                 }
             });
         });
         const err = thrown(() => c.set(s, 1));
-        expect(err).not.toBe(comp.get());
-        expect(comp.get().inner).toBe(null);
+        expect(err).not.toBe(c.peek(comp));
+        expect(c.peek(comp).inner).toBe(null);
         expect(errorsOf(err)).toEqual(["p", "second"]);
         expect(err.type).toBe(PANIC);
         expect(flatInner(err)).toBe(true);
@@ -920,40 +924,40 @@ describe("what the caller gets", () => {
     test("the inner entries are the very Defects the nodes failed with", () => {
         const s = signal(0);
         const a = c.compute((cx) => {
-            if (cx.val(s) === 1) {
-                cx.panic("a");
+            if (cx.get(s) === 1) {
+                throw "a";
             }
             return 0;
         });
         const b = c.compute((cx) => {
-            if (cx.val(s) === 1) {
-                cx.panic("b");
+            if (cx.get(s) === 1) {
+                throw "b";
             }
             return 0;
         });
         root((r) => {
             r.effect((cx) => {
-                cx.val(a);
+                cx.get(a);
             });
             r.effect((cx) => {
-                cx.val(b);
+                cx.get(b);
             });
         });
         const err = thrown(() => c.set(s, 1));
         expect(err.inner.length).toBe(1);
-        expect(err.inner[0]).toBe(b.get());
+        expect(err.inner[0]).toBe(c.peek(b));
     });
 
     test("a panic first and a fatal second in one flush: the FATAL is the main error, the panic follows", () => {
         const s = signal(0);
         c.effect((cx) => {
-            if (cx.val(s) === 1) {
+            if (cx.get(s) === 1) {
                 throw "panic first";
             }
         });
         root((r) => {
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     cx.fatal("fatal second");
                 }
             });
@@ -969,21 +973,21 @@ describe("what the caller gets", () => {
     test("two effects failing on the same compute's Defect: it appears once in what the writer gets", () => {
         const s = signal(0);
         const comp = c.compute((cx) => {
-            if (cx.val(s) === 1) {
-                cx.panic("p");
+            if (cx.get(s) === 1) {
+                throw "p";
             }
             return 0;
         });
         root((r) => {
             r.effect((cx) => {
-                cx.val(comp);
+                cx.get(comp);
             });
             r.effect((cx) => {
-                cx.val(comp);
+                cx.get(comp);
             });
         });
         const err = thrown(() => c.set(s, 1));
-        expect(err).toBe(comp.get());
+        expect(err).toBe(c.peek(comp));
         expect(err.inner).toBe(null);
     });
 
@@ -991,12 +995,12 @@ describe("what the caller gets", () => {
         const s = signal(0);
         root((r) => {
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw "a";
                 }
             });
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw "b";
                 }
             });
@@ -1005,12 +1009,12 @@ describe("what the caller gets", () => {
         const t = signal(0);
         root((r) => {
             r.effect((cx) => {
-                if (cx.val(t) === 1) {
+                if (cx.get(t) === 1) {
                     throw joined;
                 }
             });
             r.effect((cx) => {
-                if (cx.val(t) === 1) {
+                if (cx.get(t) === 1) {
                     throw "c";
                 }
             });
@@ -1024,12 +1028,12 @@ describe("what the caller gets", () => {
         const s = signal(0);
         root((r) => {
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw void 0;
                 }
             });
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw void 0;
                 }
             });
@@ -1046,7 +1050,7 @@ describe("what the caller gets", () => {
         const comp = c.compute((cx) => cx.refuse("r"));
         const err = thrown(() =>
             root(() => {
-                throw comp.get();
+                throw c.peek(comp);
             })
         );
         expect(err.type).toBe(PANIC);
@@ -1087,8 +1091,8 @@ describe("what the caller gets", () => {
         const s = signal(0);
         const log = [];
         const e = c.effect((cx) => {
-            log.push(cx.val(s));
-            if (cx.val(s) === 1) {
+            log.push(cx.get(s));
+            if (cx.get(s) === 1) {
                 throw "flush error";
             }
         });
@@ -1102,7 +1106,7 @@ describe("what the caller gets", () => {
         expect(errorsOf(err)).toEqual(["fn error", "flush error"]);
         expect(err.inner[0].type).toBe(PANIC);
         expect(log).toEqual([0, 1]);
-        expect(s.get()).toBe(1);
+        expect(c.peek(s)).toBe(1);
         expect(e.is(DISPOSED)).toBe(true);
     });
 
@@ -1110,7 +1114,7 @@ describe("what the caller gets", () => {
         const s = signal(0);
         const r = root((rt) => {
             rt.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     cx.fatal("tree ends");
                 }
             });
@@ -1130,7 +1134,7 @@ describe("what the caller gets", () => {
     test("a new effect that writes and throws: its own error comes first, its write's flush error behind it", () => {
         const s = signal(0);
         c.effect((cx) => {
-            if (cx.val(s) === 1) {
+            if (cx.get(s) === 1) {
                 throw "flush error";
             }
         });
@@ -1142,7 +1146,7 @@ describe("what the caller gets", () => {
         );
         expect(err.type).toBe(PANIC);
         expect(errorsOf(err)).toEqual(["creation error", "flush error"]);
-        expect(s.get()).toBe(1);
+        expect(c.peek(s)).toBe(1);
     });
 
     test("two effects writing each other forever: the writer gets a PANIC holding Error('Cycle detected')", () => {
@@ -1150,13 +1154,13 @@ describe("what the caller gets", () => {
         const b = signal(0);
         const r = root((r) => {
             r.effect((cx) => {
-                const v = cx.val(a);
+                const v = cx.get(a);
                 if (v > 0) {
                     cx.set(b, v + 1);
                 }
             });
             r.effect((cx) => {
-                const v = cx.val(b);
+                const v = cx.get(b);
                 if (v > 0) {
                     cx.set(a, v + 1);
                 }
@@ -1176,14 +1180,14 @@ describe("what the caller gets", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                log.push(cx.val(s));
+                log.push(cx.get(s));
             });
         });
         const err = thrown(() => c.set(s, () => {
             throw "u";
         }));
         expect(err).toBe("u");
-        expect(s.get()).toBe(1);
+        expect(c.peek(s)).toBe(1);
         expect(log).toEqual([1]);
         expect(healthy()).toEqual(HEALTHY);
     });
@@ -1194,7 +1198,7 @@ describe("what the caller gets", () => {
         const u = signal(0);
         root((r) => {
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     cx.set(t, () => {
                         throw "updater";
                     });
@@ -1206,8 +1210,8 @@ describe("what the caller gets", () => {
         expect(err.type).toBe(PANIC);
         expect(err.error).toBe("updater");
         expect(err.inner).toBe(null);
-        expect(t.get()).toBe(0);
-        expect(u.get()).toBe(0);
+        expect(c.peek(t)).toBe(0);
+        expect(c.peek(u)).toBe(0);
     });
 
     test("notify() at idle throws what a reader failed with, and the other readers ran", () => {
@@ -1215,15 +1219,15 @@ describe("what the caller gets", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                if (cx.val(s).n === 1) {
+                if (cx.get(s).n === 1) {
                     throw "n1";
                 }
             });
             r.effect((cx) => {
-                log.push(cx.val(s).n);
+                log.push(cx.get(s).n);
             });
         });
-        s.get().n = 1;
+        c.peek(s).n = 1;
         const err = thrown(() => c.touch(s));
         expect(err.error).toBe("n1");
         expect(log).toEqual([0, 1]);
@@ -1242,7 +1246,7 @@ describe("c.fatal() wherever it is called", () => {
                 cx.recover(() => {
                     seen.push("own");
                 });
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     cx.finalize(() => {
                         cx.fatal("from finalize");
                     });
@@ -1271,7 +1275,7 @@ describe("c.fatal() wherever it is called", () => {
                 cx.recover(() => {
                     seen.push("second");
                 });
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw "boom";
                 }
             });
@@ -1288,7 +1292,7 @@ describe("c.fatal() wherever it is called", () => {
         const log = [];
         const a = root((r) => {
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 log.push("run" + v);
                 cx.recover((err) => {
                     log.push("handler:" + err.error);
@@ -1331,7 +1335,7 @@ describe("c.fatal() wherever it is called", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                log.push("other " + cx.val(s));
+                log.push("other " + cx.get(s));
             });
         });
         const r1 = root((r) => {
@@ -1355,14 +1359,14 @@ describe("c.fatal() wherever it is called", () => {
         let comp;
         const a = root((r) => {
             comp = r.compute((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     r.fatal("from compute");
                 }
-                return cx.val(s);
+                return cx.get(s);
             });
         });
         c.set(s, 1);
-        const err = thrown(() => comp.get());
+        const err = thrown(() => c.peek(comp));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["from compute"]);
         expect(a.is(DISPOSED)).toBe(true);
@@ -1373,12 +1377,12 @@ describe("c.fatal() wherever it is called", () => {
         const log = [];
         const b = root((r) => {
             r.effect((cx) => {
-                log.push("b" + cx.val(s));
+                log.push("b" + cx.get(s));
             });
         });
         const a = root((r) => {
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 log.push("a" + v);
                 if (v === 1) {
                     b.fatal("B ends");
@@ -1419,21 +1423,21 @@ describe("c.fatal() wherever it is called", () => {
         const log = [];
         const t1 = root((r) => {
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     cx.fatal("one");
                 }
             });
         });
         const t2 = root((r) => {
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     cx.fatal("two");
                 }
             });
         });
         const t3 = root((r) => {
             r.effect((cx) => {
-                log.push(cx.val(s));
+                log.push(cx.get(s));
             });
         });
         const err = thrown(() => c.set(s, 1));
@@ -1453,7 +1457,7 @@ describe("c.fatal() wherever it is called", () => {
                 r.fatal("second");
             });
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     cx.fatal("first");
                 }
             });
@@ -1471,10 +1475,10 @@ describe("c.fatal() wherever it is called", () => {
         let comp;
         const a = root((r) => {
             comp = r.compute((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     r.fatal("A");
                 }
-                return cx.val(s);
+                return cx.get(s);
             });
         });
         const b = root((r) => {
@@ -1482,7 +1486,7 @@ describe("c.fatal() wherever it is called", () => {
                 seen.push(err);
             });
             r.effect((cx) => {
-                cx.val(comp);
+                cx.get(comp);
             });
         });
         const err = thrown(() => c.set(s, 1));
@@ -1501,7 +1505,7 @@ describe("c.fatal() wherever it is called", () => {
         const seen = [];
         root((r) => {
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     cx.fatal("C");
                 }
             });
@@ -1511,7 +1515,7 @@ describe("c.fatal() wherever it is called", () => {
                 seen.push(err.error);
             });
             r.effect((cx) => {
-                cx.val(s);
+                cx.get(s);
                 cx.cleanup(() => {
                     throw "d cleanup";
                 });
@@ -1631,10 +1635,10 @@ describe("c.refuse() without returning its Defect", () => {
             cx.refuse("y");
             return 6;
         });
-        t.get();
+        c.peek(t);
         await settle();
         for (const [node, value] of [[cm, 5], [t, 6]]) {
-            const err = node.get();
+            const err = c.peek(node);
             expect(err).toBeInstanceOf(Defect);
             expect(err.type).toBe(REFUSE);
             expect(err.error).toBe(value);

@@ -9,15 +9,15 @@ describe("effect", () => {
             let v1;
 
             c.effect(c => {
-                if (c.val(s1)) {
+                if (c.get(s1)) {
                     c.set(s2, 1);
-                    v1 = s2.get();
+                    v1 = c.peek(s2);
                     c.set(s1, false);
                 }
             });
 
             c.set(s1, true);
-            expect(s2.get()).toBe(1); // "Outer state should update"
+            expect(c.peek(s2)).toBe(1); // "Outer state should update"
             expect(v1).toBe(0); // "Inner state should read previous value until batch ends"
         });
 
@@ -25,22 +25,22 @@ describe("effect", () => {
             const s1 = signal(1);
             expect(() => {
                 c.effect(c => {
-                    c.val(s1);
-                    c.set(s1, s1.get() + 1); // Triggers runaway cycle
+                    c.get(s1);
+                    c.set(s1, c.peek(s1) + 1); // Triggers runaway cycle
                 });
             }).toThrow(); // "Should throw runaway cycle"
         });
 
         test("throws when continually setting an indirect dependency", () => {
             const s1 = signal(1);
-            const c1 = c.compute(c => c.val(s1));
-            const c2 = c.compute(c => c.val(c1));
-            const c3 = c.compute(c => c.val(c2));
+            const c1 = c.compute(c => c.get(s1));
+            const c2 = c.compute(c => c.get(c1));
+            const c3 = c.compute(c => c.get(c2));
 
             expect(() => {
                 c.effect(c => {
-                    c.val(c3);
-                    c.set(s1, s1.get() + 1); // Triggers runaway cycle
+                    c.get(c3);
+                    c.set(s1, c.peek(s1) + 1); // Triggers runaway cycle
                 });
             }).toThrow(); // "Should throw runaway cycle through computes"
         });
@@ -50,11 +50,11 @@ describe("effect", () => {
             const s2 = signal(1);
 
             c.effect(c => {
-                if (c.val(s1)) {
+                if (c.get(s1)) {
                     throw new Error("Intentional Error");
                 }
             });
-            c.effect(c => { c.val(s2); });
+            c.effect(c => { c.get(s2); });
 
             expect(() => {
                 batch(() => {
@@ -63,7 +63,7 @@ describe("effect", () => {
                 });
             }).toThrow(); // "Batch should surface the thrown error"
 
-            expect(s2.get()).toBe(2); // "Other mutations in batch should still apply"
+            expect(c.peek(s2)).toBe(2); // "Other mutations in batch should still apply"
         });
     });
 
@@ -71,23 +71,23 @@ describe("effect", () => {
         let seq = "";
         const s1 = signal(0);
         const s2 = signal(0);
-        const c1 = c.compute(c => { seq += "c1"; return c.val(s1); });
+        const c1 = c.compute(c => { seq += "c1"; return c.get(s1); });
 
         c.effect(c => {
             seq += "e1";
-            c.set(s2, c.val(s1));
+            c.set(s2, c.get(s1));
         });
 
-        const c2 = c.compute(c => { seq += "c2"; return c.val(s2); });
+        const c2 = c.compute(c => { seq += "c2"; return c.get(s2); });
 
         c.effect(c => {
-            seq += "e2s2{" + c.val(s2) + "}";
-            c.val(c1);
+            seq += "e2s2{" + c.get(s2) + "}";
+            c.get(c1);
         });
 
         c.effect(c => {
-            seq += "e3s2{" + c.val(s2) + "}";
-            c.val(c2);
+            seq += "e3s2{" + c.get(s2) + "}";
+            c.get(c2);
         });
         seq = "";
         c.set(s1, 1);
@@ -100,7 +100,7 @@ describe("effect", () => {
             let count = 0;
 
             c.effect(c => {
-                c.val(s1);
+                c.get(s1);
                 c.cleanup(() => { count++; });
             });
 
@@ -115,7 +115,7 @@ describe("effect", () => {
 
             root(r => {
                 r.effect(c => {
-                    c.val(s1);
+                    c.get(s1);
                     c.effect(c2 => {
                         c2.cleanup(() => { calls++; });
                     });
@@ -133,7 +133,7 @@ describe("effect", () => {
 
             const r1 = root(r => {
                 r.effect(c => {
-                    c.val(s1);
+                    c.get(s1);
                     c.cleanup(() => { calls++; });
                 });
 
@@ -141,13 +141,13 @@ describe("effect", () => {
             });
 
             /** Changed 2026-11-23 (snapshot): a root fn is a run, so the write is made after it returns. */
-            c.set(s1, s1.get() + 1);
+            c.set(s1, c.peek(s1) + 1);
             expect(calls).toBe(1); // "Update causes 1 cleanup"
 
             r1.dispose();
             expect(calls).toBe(2); // "Dispose triggers final cleanup"
 
-            c.set(s1, s1.get() + 1);
+            c.set(s1, c.peek(s1) + 1);
             expect(calls).toBe(2); // "Subsequent sets do nothing because node is dead"
         });
     });
@@ -166,10 +166,10 @@ describe("effect", () => {
         const log = [];
         let made = false;
         c.effect(cx => {
-            cx.val(s1);
+            cx.get(s1);
             if (!made) {
                 made = true;
-                c.effect(c => { log.push(c.val(s2)); });
+                c.effect(c => { log.push(c.get(s2)); });
             }
         });
         c.set(s1, 1);
@@ -181,11 +181,11 @@ describe("effect", () => {
         const on = signal(true);
         const s1 = signal(0);
         let runs = 0;
-        const gate = c.compute(c => c.val(on));
+        const gate = c.compute(c => c.get(on));
         c.effect(c => {
             runs++;
-            if (c.val(gate)) {
-                c.val(s1);
+            if (c.get(gate)) {
+                c.get(s1);
             }
         });
         c.set(on, false);
@@ -201,8 +201,8 @@ describe("effect", () => {
             const s1 = signal(0);
             const log = [];
             root(r => {
-                r.effect(c => { c.val(s1); log.push("A"); });
-                r.effect(c => { c.val(s1); log.push("B"); c.effect(() => { }); });
+                r.effect(c => { c.get(s1); log.push("A"); });
+                r.effect(c => { c.get(s1); log.push("B"); c.effect(() => { }); });
                 r.on(s1, () => { log.push("C"); });
             });
             log.length = 0;
@@ -215,9 +215,9 @@ describe("effect", () => {
             const log = [];
             root(r => {
                 r.effect(c => {
-                    const v = c.val(s1);
+                    const v = c.get(s1);
                     log.push("parent " + v);
-                    c.effect(c => { log.push("child " + v + " sees " + c.val(s1)); });
+                    c.effect(c => { log.push("child " + v + " sees " + c.get(s1)); });
                 });
             });
             c.set(s1, 1);
@@ -229,9 +229,9 @@ describe("effect", () => {
             const log = [];
             root(r => {
                 r.effect(c => {
-                    const v = c.val(s1);
+                    const v = c.get(s1);
                     c.effect(c => {
-                        c.effect(c => { log.push("gc " + v + " " + c.val(s1)); });
+                        c.effect(c => { log.push("gc " + v + " " + c.get(s1)); });
                         c.effect(() => { });
                     });
                 });
@@ -248,9 +248,9 @@ describe("effect", () => {
             root(r => {
                 r.effect(c => {
                     parent++;
-                    c.val(s1);
-                    c.effect(c => { child++; c.val(s1); });
-                    c.val(s1);
+                    c.get(s1);
+                    c.effect(c => { child++; c.get(s1); });
+                    c.get(s1);
                 });
             });
             c.set(s1, 2);
@@ -265,7 +265,7 @@ describe("effect", () => {
             root(r => {
                 const make = (c, depth) => {
                     c.effect(c => {
-                        c.val(s1);
+                        c.get(s1);
                         order.push(depth);
                         if (depth < 6) {
                             make(c, depth + 1);
@@ -285,13 +285,13 @@ describe("effect", () => {
             const order = [];
             root(r => {
                 r.effect(c => {
-                    c.val(a);
+                    c.get(a);
                     order.push("p");
                     c.effect(c => {
                         order.push("m");
                         c.effect(c => {
                             c.effect(c => {
-                                c.effect(c => { c.val(b); order.push("leaf"); });
+                                c.effect(c => { c.get(b); order.push("leaf"); });
                             });
                         });
                     });
@@ -312,11 +312,11 @@ describe("effect", () => {
             let bad;
             root(r => {
                 bad = r.effect(c => {
-                    if (c.val(s1) === 1) {
+                    if (c.get(s1) === 1) {
                         throw new Error("bad");
                     }
                 });
-                r.effect(c => { log.push(c.val(s1)); });
+                r.effect(c => { log.push(c.get(s1)); });
             });
             let thrown;
             try {
@@ -335,10 +335,10 @@ describe("effect", () => {
             const s1 = signal(1);
             const log = [];
             const c1 = c.compute(c => {
-                if (c.val(s1) < 0) {
+                if (c.get(s1) < 0) {
                     throw "neg";
                 }
-                return c.val(s1);
+                return c.get(s1);
             });
             root(r => {
                 r.recover(err => { log.push("recover " + err.error); });
@@ -372,8 +372,8 @@ describe("effect", () => {
 
         test("over a stale compute, a recompute to the same value does not run it", () => {
             const s1 = signal(1);
-            const parity = c.compute(c => c.val(s1) % 2);
-            parity.get();
+            const parity = c.compute(c => c.get(s1) % 2);
+            c.peek(parity);
             c.set(s1, 3);
             let runs = 0;
             root(r => { r.effect(parity, () => { runs++; }, LAZY); });
@@ -386,8 +386,8 @@ describe("effect", () => {
 
         test("created in a batch over a compute the batch makes stale, a recompute to the same value does not run it", () => {
             const s1 = signal(1);
-            const parity = c.compute(c => c.val(s1) % 2);
-            parity.get();
+            const parity = c.compute(c => c.get(s1) % 2);
+            c.peek(parity);
             let runs = 0;
             batch(() => {
                 c.set(s1, 3);
@@ -402,8 +402,8 @@ describe("effect", () => {
 
         test("the change its creation's pull made to its dep is not one it missed", () => {
             const s1 = signal(1);
-            const tens = c.compute(c => Math.floor(c.val(s1) / 10));
-            tens.get();
+            const tens = c.compute(c => Math.floor(c.get(s1) / 10));
+            c.peek(tens);
             c.set(s1, 15);
             let runs = 0;
             root(r => { r.effect(tens, () => { runs++; }, LAZY); });

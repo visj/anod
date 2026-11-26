@@ -60,7 +60,7 @@ describe("search as you type", () => {
         let s;
         const r = root((r) => {
             s = r.spawn(async (c) => {
-                const q = c.val(query);
+                const q = c.get(query);
                 const res = await c.suspend(api(q, c.controller().signal));
                 rendered.push(res);
             });
@@ -87,7 +87,7 @@ describe("search as you type", () => {
         const r = root((r) => {
             results = r.task(query, async (q, c) => await c.suspend(api(q, c.controller().signal)), "none");
             r.effect((c) => {
-                log.push(c.loading(results) ? "loading:" + c.val(results) : "show:" + c.val(results));
+                log.push(c.loading(results) ? "loading:" + c.get(results) : "show:" + c.get(results));
             });
         });
         api.last().resolve("R:a");
@@ -125,7 +125,7 @@ describe("loading and error state in the UI", () => {
                     return;
                 }
                 const err = c.error(user);
-                log.push(err ? "error:" + msg(err) : "user:" + c.val(user));
+                log.push(err ? "error:" + msg(err) : "user:" + c.get(user));
             });
         });
         reqs[0].resolve("ada");
@@ -178,11 +178,11 @@ describe("README examples", () => {
         const out = [];
         const r = root((r) => {
             r.spawn(async (c) => {
-                const data = await load(c.val(url));
+                const data = await load(c.get(url));
                 out.push("await: " + data);
             });
             r.spawn(async (c) => {
-                const data = await c.suspend(load(c.val(url)));
+                const data = await c.suspend(load(c.get(url)));
                 out.push("suspend: " + data);
             });
         });
@@ -213,13 +213,13 @@ describe("README examples", () => {
         let total;
         const r = root((r) => {
             total = r.task((c) =>
-                c.suspend(getShipping(c.val(order).address), (quotes) => {
+                c.suspend(getShipping(c.get(order).address), (quotes) => {
                     const quote = quotes[0];
-                    return c.suspend([getTax(quote.id), getDiscount(quote.id, c.val(order).coupon)], ([tax, discount]) => quote.price + tax - discount);
+                    return c.suspend([getTax(quote.id), getDiscount(quote.id, c.get(order).coupon)], ([tax, discount]) => quote.price + tax - discount);
                 })
             );
             r.effect((c) => {
-                c.val(total);
+                c.get(total);
             });
         });
         c.set(order, { address: "Elm St 2", coupon: "SPRING" });
@@ -228,7 +228,7 @@ describe("README examples", () => {
         expect(taxCalls).toBe(0);
         shipping[1][1].resolve([{ id: "q2", price: 20 }]);
         await settle();
-        expect(total.get()).toBe(21);
+        expect(c.peek(total)).toBe(21);
         expect(taxCalls).toBe(1);
         r.dispose();
     });
@@ -258,7 +258,7 @@ describe("README examples", () => {
         let s;
         const r = root((r) => {
             s = r.spawn((c) => {
-                const ws = new FakeSocket(c.val(url));
+                const ws = new FakeSocket(c.get(url));
                 c.cleanup(() => ws.close());
                 c.suspend((resolve, reject) => {
                     ws.addEventListener("open", () => {
@@ -299,7 +299,7 @@ describe("README examples", () => {
         const log = [];
         const app = root((c) => {
             c.spawn(async (c) => {
-                const items = c.val(todoList);
+                const items = c.get(todoList);
                 c.shield();
                 for (const item of items) {
                     await c.suspend(saveToDb(item));

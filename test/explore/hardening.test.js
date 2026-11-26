@@ -95,24 +95,24 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
         const b = signal(0);
         const log = [];
         c.effect((cx) => {
-            cx.val(a2);
+            cx.get(a2);
             log.push("r1");
         });
         c.effect((cx) => {
-            cx.val(a2);
+            cx.get(a2);
             log.push("r2");
         });
         c.effect((cx) => {
-            cx.val(b);
+            cx.get(b);
         });
         const o2 = c.effect((cx) => {
-            cx.val(b);
+            cx.get(b);
         });
         const e = c.spawn((cx) => {
-            cx.val(a);
-            cx.val(a2);
+            cx.get(a);
+            cx.get(a2);
             cx.suspend(t, () => {});
-            cx.val(b);
+            cx.get(b);
         });
         o2.dispose();
         e.dispose();
@@ -128,24 +128,24 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
         const b = signal(0);
         const log = [];
         c.effect((cx) => {
-            cx.val(a2);
+            cx.get(a2);
             log.push("r1");
         });
         c.effect((cx) => {
-            cx.val(a2);
+            cx.get(a2);
             log.push("r2");
         });
         c.effect((cx) => {
-            cx.val(b);
+            cx.get(b);
         });
         const o2 = c.effect((cx) => {
-            cx.val(b);
+            cx.get(b);
         });
         const e = c.effect((cx) => {
-            cx.val(a);
-            cx.val(a2);
+            cx.get(a);
+            cx.get(a2);
             cx.suspend(() => {});
-            cx.val(b);
+            cx.get(b);
         });
         o2.dispose();
         e.dispose();
@@ -161,22 +161,22 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
         const b = signal(0);
         const log = [];
         c.effect((cx) => {
-            cx.val(a2);
+            cx.get(a2);
             log.push("r1");
         });
         c.effect((cx) => {
-            cx.val(a2);
+            cx.get(a2);
             log.push("r2");
         });
         c.effect((cx) => {
-            cx.val(b);
+            cx.get(b);
         });
         const o2 = c.effect((cx) => {
-            cx.val(b);
+            cx.get(b);
         });
         const t = c.task((cx) => {
-            cx.val(a);
-            cx.val(a2);
+            cx.get(a);
+            cx.get(a2);
             cx.suspend(() => {});
             cx.loading(b);
         });
@@ -198,21 +198,21 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
     test("a task re-runs when a compute it read after a loading callback suspend changes", async () => {
         const a = signal(1);
         const s = signal(1);
-        const cmp = c.compute((cx) => cx.val(s) * 10);
+        const cmp = c.compute((cx) => cx.get(s) * 10);
         let runs = 0;
         let resolve;
         const t = c.task((cx) => {
             runs++;
-            cx.val(a);
+            cx.get(a);
             cx.suspend((res) => {
                 resolve = res;
             });
-            cx.val(cmp);
+            cx.get(cmp);
         });
         resolve("v1");
         await settle();
         c.effect((cx) => {
-            cx.val(t);
+            cx.get(t);
         });
         expect(runs).toBe(1);
         c.set(s, 2);
@@ -231,10 +231,10 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
         const b = signal(2);
         const x = signal(3);
         const e = c.spawn((cx) => {
-            cx.val(a);
-            cx.val(b);
+            cx.get(a);
+            cx.get(b);
             cx.suspend(t, () => {});
-            cx.val(x);
+            cx.get(x);
         });
         expect(depsOf(e).includes(x)).toBe(true);
         e.dispose();
@@ -250,12 +250,12 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
         const a = signal(0);
         const b = signal(0);
         c.effect((cx) => {
-            cx.val(b);
+            cx.get(b);
         });
         const e = c.spawn((cx) => {
-            cx.val(a);
+            cx.get(a);
             cx.suspend(t, () => {});
-            cx.val(b);
+            cx.get(b);
         });
         for (let i = 1; i <= 3; i++) {
             c.set(a, i);
@@ -276,7 +276,7 @@ describe("25: c.lock() is never released when an activation finishes synchronous
         const s = signal(0);
         let runs = 0;
         c.effect((cx) => {
-            cx.val(s);
+            cx.get(s);
             cx.shield();
             runs++;
         });
@@ -310,7 +310,7 @@ describe("25: c.lock() is never released when an activation finishes synchronous
         const s = signal(0);
         let runs = 0;
         c.spawn((cx) => {
-            cx.val(s);
+            cx.get(s);
             cx.shield();
             runs++;
         });
@@ -372,8 +372,8 @@ describeSrc("27: a callback that settles synchronously ends a spawn's activation
                 r.spawn((cx) => {
                     /** Taken from the context: the creation may throw. */
                     sp = cx._node;
-                    cx.val(a);
-                    cx.val(b);
+                    cx.get(a);
+                    cx.get(b);
                     cx.suspend((res, rej) => rej(new Error("x")));
                 });
             });
@@ -415,8 +415,8 @@ describeSrc("27: a callback that settles synchronously ends a spawn's activation
                 return true;
             });
             r.spawn((cx) => {
-                if (cx.val(s) > 0) {
-                    cx.suspend((res, rej) => rej(new Error("r" + s.get())));
+                if (cx.get(s) > 0) {
+                    cx.suspend((res, rej) => rej(new Error("r" + c.peek(s))));
                 }
             });
         });
@@ -435,7 +435,7 @@ describeSrc("27: a callback that settles synchronously ends a spawn's activation
         const order = [];
         root((r) => {
             r.spawn((cx) => {
-                let v = cx.val(s);
+                let v = cx.get(s);
                 cx.finalize(() => order.push("finalize " + v));
                 cx.suspend((res) => res());
                 order.push("body " + v);
@@ -457,7 +457,7 @@ describe("30: an async settle notifies, whatever c.equal() says", () => {
     test("c.equal(true) after an await still ends the loading its readers saw", async () => {
         const id = signal(1);
         const t = c.task(async (cx, prev) => {
-            cx.val(id);
+            cx.get(id);
             const data = await cx.suspend(Promise.resolve({ name: "same" }));
             cx.equal(prev !== void 0 && prev.name === data.name);
             return data;
@@ -468,7 +468,7 @@ describe("30: an async settle notifies, whatever c.equal() says", () => {
             seen.push(cx.loading(t));
         });
         c.set(id, 2);
-        t.get();
+        c.peek(t);
         await settle();
         expect(seen).toEqual([false, true, false]);
     });
@@ -477,7 +477,7 @@ describe("30: an async settle notifies, whatever c.equal() says", () => {
         const shared = { n: 0 };
         const s = signal(0);
         const t = c.task(async (cx) => {
-            cx.val(s);
+            cx.get(s);
             await cx.suspend(Promise.resolve());
             shared.n++;
             cx.equal(false);
@@ -486,10 +486,10 @@ describe("30: an async settle notifies, whatever c.equal() says", () => {
         await settle();
         const seen = [];
         c.effect((cx) => {
-            seen.push(cx.val(t).n);
+            seen.push(cx.get(t).n);
         });
         c.set(s, 1);
-        t.get();
+        c.peek(t);
         await settle();
         expect(seen).toEqual([1, 1, 2]);
     });
@@ -501,12 +501,12 @@ describe("31: c.refuse() in an async task exposes the previous value as its erro
      * only reaches _settle a microtask later. Until then the task is
      * flagged errored while `_value` is still the previous result.
      * Expected: whatever a reader sees, an error is a Defect.
-     * Actual: c.val(t) throws 10 and c.error(t) returns 10.
+     * Actual: c.get(t) throws 10 and c.error(t) returns 10.
      */
     test("a reader in the same flush never sees the previous value as the error", async () => {
         const s = signal(5);
         const t = c.task(async (cx) => {
-            const v = cx.val(s);
+            const v = cx.get(s);
             if (v < 0) {
                 return cx.refuse("negative");
             }
@@ -516,9 +516,9 @@ describe("31: c.refuse() in an async task exposes the previous value as its erro
         const thrown = [];
         const rejected = [];
         c.effect((cx) => {
-            cx.val(s);
+            cx.get(s);
             try {
-                cx.val(t);
+                cx.get(t);
             } catch (err) {
                 thrown.push(err);
             }
@@ -532,11 +532,11 @@ describe("31: c.refuse() in an async task exposes the previous value as its erro
             expect(err === null || err instanceof Defect).toBe(true);
         }
         if (t.is(ERROR)) {
-            expect(t.get() instanceof Defect).toBe(true);
+            expect(c.peek(t) instanceof Defect).toBe(true);
         }
         await settle();
         expect(t.is(ERROR)).toBe(true);
-        expect(t.get().type).toBe(REFUSE);
+        expect(c.peek(t).type).toBe(REFUSE);
     });
 });
 
@@ -544,9 +544,9 @@ describeSrc("32: disposed senders are accepted by c.defer() and the bound factor
     /**
      * Signals are not disposable (D8), so a compute owned by another root
      * plays the disposed sender. Expected: throws ILLEGAL_READ like
-     * c.val(). Actual: returns the stale value.
+     * c.get(). Actual: returns the stale value.
      */
-    test("c.defer() of a disposed sender throws like c.val()", async () => {
+    test("c.defer() of a disposed sender throws like c.get()", async () => {
         let s;
         const other = root((r) => {
             s = r.compute(() => 1);
@@ -596,7 +596,7 @@ describeSrc("32: disposed senders are accepted by c.defer() and the bound factor
         const other = root((r) => {
             s = r.compute(() => 1);
         });
-        s.get();
+        c.peek(s);
         other.dispose();
         const seen = [];
         let e = null;
@@ -605,7 +605,7 @@ describeSrc("32: disposed senders are accepted by c.defer() and the bound factor
                 seen.push(v);
             });
         } catch (err) {
-            /* throwing ILLEGAL_READ, like c.val(), is the expected outcome */
+            /* throwing ILLEGAL_READ, like c.get(), is the expected outcome */
         }
         expect(seen).toEqual([]);
         expect(s._sub1).toBe(null);
@@ -615,7 +615,7 @@ describeSrc("32: disposed senders are accepted by c.defer() and the bound factor
 describeSrc("D4: a bound node whose dep was disposed", () => {
     /**
      * The bound check in _update skips the fn and fails the run, as a
-     * c.val() of the disposed dep would.
+     * c.get() of the disposed dep would.
      */
     test("a bound effect fails with ILLEGAL_READ when it re-runs, without calling its fn", () => {
         let dep;
@@ -647,7 +647,7 @@ describeSrc("D4: a bound node whose dep was disposed", () => {
         const other = root((r) => {
             s = r.compute(() => 1);
         });
-        s.get();
+        c.peek(s);
         other.dispose();
         let thrown = null;
         try {
@@ -664,7 +664,7 @@ describeSrc("D4: a bound node whose dep was disposed", () => {
         const other = root((r) => {
             s = r.compute(() => 1);
         });
-        s.get();
+        c.peek(s);
         other.dispose();
         let calls = 0;
         const b = c.compute(s, (v) => {
@@ -672,7 +672,7 @@ describeSrc("D4: a bound node whose dep was disposed", () => {
             return v;
         });
         expect(b.is(ERROR)).toBe(true);
-        expect(b.get().error.message).toMatch(/disposed/);
+        expect(c.peek(b).error.message).toMatch(/disposed/);
         expect(calls).toBe(0);
         expect(s._sub1).toBe(null);
     });
@@ -683,7 +683,7 @@ describe("D2: an owner's children are disposed before its cleanups run", () => {
         const s = signal(0);
         const log = [];
         c.effect((cx) => {
-            const v = cx.val(s);
+            const v = cx.get(s);
             cx.cleanup(() => log.push("parent" + v));
             cx.effect((cx2) => {
                 cx2.cleanup(() => log.push("child" + v));
@@ -724,7 +724,7 @@ describe("D2: an owner's children are disposed before its cleanups run", () => {
         const log = [];
         c.effect((cx) => {
             cx.recover(() => true);
-            const v = cx.val(s);
+            const v = cx.get(s);
             cx.cleanup(() => log.push("parent" + v));
             cx.effect((cx2) => {
                 cx2.cleanup(() => {
@@ -749,7 +749,7 @@ describe("D2: an owner's children are disposed before its cleanups run", () => {
         let runs = 0;
         const parent = c.effect((cx) => {
             runs++;
-            const v = cx.val(s);
+            const v = cx.get(s);
             cx.recover((err) => {
                 caught.push(v + ":" + err.error.message);
                 return true;
@@ -784,33 +784,33 @@ describe("33: an error escaping a flush's pre-run check deafens queued effects",
     test("a cycle error from an effect's pre-run check does not deafen an unrelated effect", () => {
         const s = signal(0);
         const s2 = signal(0);
-        const x = c.compute((cx) => cx.val(s));
-        const y = c.compute((cx) => cx.val(s2));
+        const x = c.compute((cx) => cx.get(s));
+        const y = c.compute((cx) => cx.get(s2));
         let b = null;
         let mode = 0;
-        const a = c.compute((cx) => (mode === 0 ? cx.val(x) : cx.val(b) + cx.val(y)));
-        b = c.compute((cx) => cx.val(a) + 1);
-        a.get();
-        b.get();
+        const a = c.compute((cx) => (mode === 0 ? cx.get(x) : cx.get(b) + cx.get(y)));
+        b = c.compute((cx) => cx.get(a) + 1);
+        c.peek(a);
+        c.peek(b);
         mode = 1;
         c.set(s, 1);
         try {
-            a.get();
+            c.peek(a);
         } catch (err) {}
         try {
-            b.get();
+            c.peek(b);
         } catch (err) {}
         const log = [];
         c.effect((cx) => {
             try {
-                cx.val(a);
+                cx.get(a);
             } catch (err) {}
             log.push("E1");
         });
         const other = signal(0);
         c.effect((cx) => {
-            cx.val(s2);
-            cx.val(other);
+            cx.get(s2);
+            cx.get(other);
             log.push("E2");
         });
         log.length = 0;
@@ -833,26 +833,26 @@ describe("33: an error escaping a flush's pre-run check deafens queued effects",
     test("a cycle error from an eager compute's pre-run check does not deafen an unrelated effect", () => {
         const s = signal(0);
         const s2 = signal(0);
-        const x = c.compute((cx) => cx.val(s));
-        const y = c.compute((cx) => cx.val(s2));
+        const x = c.compute((cx) => cx.get(s));
+        const y = c.compute((cx) => cx.get(s2));
         let b = null;
         let mode = 0;
-        const a = c.compute((cx) => (mode === 0 ? cx.val(x) : cx.val(b) + cx.val(y)));
-        b = c.compute((cx) => cx.val(a) + 1);
-        a.get();
-        b.get();
+        const a = c.compute((cx) => (mode === 0 ? cx.get(x) : cx.get(b) + cx.get(y)));
+        b = c.compute((cx) => cx.get(a) + 1);
+        c.peek(a);
+        c.peek(b);
         mode = 1;
         c.set(s, 1);
         try {
-            a.get();
+            c.peek(a);
         } catch (err) {}
         try {
-            b.get();
+            c.peek(b);
         } catch (err) {}
         c.compute(
             (cx) => {
                 try {
-                    return cx.val(a);
+                    return cx.get(a);
                 } catch (err) {
                     return -1;
                 }
@@ -863,8 +863,8 @@ describe("33: an error escaping a flush's pre-run check deafens queued effects",
         const log = [];
         const other = signal(0);
         c.effect((cx) => {
-            cx.val(s2);
-            cx.val(other);
+            cx.get(s2);
+            cx.get(other);
             log.push("E2");
         });
         log.length = 0;
@@ -899,17 +899,17 @@ describeSrc("34: node functions that run while the engine is idle", () => {
         let runs = 0;
         const sp = c.spawn(async (cx) => {
             runs++;
-            cx.val(s);
+            cx.get(s);
             cx.shield();
             cx.set(busy, runs);
-            if (cx.val(mode)) {
-                cx.val(extra);
+            if (cx.get(mode)) {
+                cx.get(extra);
             }
             await cx.suspend(new Promise((r) => resolvers.push(r)));
         });
         c.effect((cx) => {
-            cx.val(busy);
-            cx.val(s);
+            cx.get(busy);
+            cx.get(s);
         });
         resolvers.shift()(1);
         await settle();
@@ -937,23 +937,23 @@ describeSrc("34: node functions that run while the engine is idle", () => {
         let runs = 0;
         const t = c.task(async (cx) => {
             runs++;
-            const v = cx.val(s);
+            const v = cx.get(s);
             const tok = cx.defer(token);
             cx.set(busy, runs);
-            if (cx.val(mode)) {
-                cx.val(extra);
+            if (cx.get(mode)) {
+                cx.get(extra);
             }
             await cx.suspend(new Promise((r) => resolvers.push(r)));
             return v + tok;
         });
         c.effect((cx) => {
-            cx.val(busy);
-            cx.val(s);
+            cx.get(busy);
+            cx.get(s);
         });
         resolvers.shift()(1);
         await settle();
         c.set(mode, true);
-        t.get();
+        c.peek(t);
         c.set(token, "b");
         resolvers.shift()(2);
         await settle();
@@ -976,8 +976,8 @@ describeSrc("34: node functions that run while the engine is idle", () => {
         let nested = 0;
         const k = c.compute((cx) => {
             kRuns++;
-            const v = cx.val(s);
-            cx.val(trig);
+            const v = cx.get(s);
+            cx.get(trig);
             const before = eRuns;
             cx.set(busy, kRuns);
             if (eRuns !== before) {
@@ -987,20 +987,20 @@ describeSrc("34: node functions that run while the engine is idle", () => {
         });
         c.effect((cx) => {
             eRuns++;
-            cx.val(busy);
-            cx.val(s);
+            cx.get(busy);
+            cx.get(s);
         });
         const t = c.task(async (cx) => {
-            cx.val(k);
+            cx.get(k);
             await tick();
             cx.set(trig, 1);
         });
-        t.get();
+        c.peek(t);
         await settle();
         /** Changed 2026-11-23 (snapshot): the step's write lands before its
          *  settle, which checks k (unchanged), so the task settles current. */
         expect(kRuns).toBe(2);
-        t.get();
+        c.peek(t);
         expect(kRuns).toBe(2);
         expect(nested).toBe(0);
         expect(depsOf(k).includes(s)).toBe(true);
@@ -1023,14 +1023,14 @@ describe("35: a throwing cleanup on re-run leaves the previous run's children al
         let child = null;
         c.effect((cx) => {
             cx.recover(() => true);
-            const v = cx.val(s);
+            const v = cx.get(s);
             cx.cleanup(() => {
                 if (v === 0) {
                     throw new Error("cleanup");
                 }
             });
             child = cx.effect((cx2) => {
-                cx2.val(other);
+                cx2.get(other);
                 log.push("child" + v);
             });
         });
@@ -1057,23 +1057,23 @@ describeSrc("36: c.suspend(task) in a stable task drops the task", () => {
      */
     test("a STABLE task keeps the task it suspends on", async () => {
         const s = signal(1);
-        const t = c.task((cx) => cx.val(s) * 10);
+        const t = c.task((cx) => cx.get(s) * 10);
         let runs = 0;
         const outer = c.task(async (cx) => {
             runs++;
             return await cx.suspend(t);
         }, void 0, STABLE);
         c.effect((cx) => {
-            cx.val(outer);
+            cx.get(outer);
         });
         await settle();
         expect(depsOf(outer).includes(t)).toBe(true);
         const before = runs;
         c.set(s, 2);
-        outer.get();
+        c.peek(outer);
         await settle();
         expect(runs).toBe(before + 1);
-        expect(outer.get()).toBe(20);
+        expect(c.peek(outer)).toBe(20);
     });
 });
 
@@ -1086,22 +1086,22 @@ describe("37: a cleanup error that is already a Defect is wrapped again", () => 
     test("a compute whose cleanup panics fails its re-run with that Defect", () => {
         const s = signal(0);
         const comp = c.compute((cx) => {
-            const v = cx.val(s);
+            const v = cx.get(s);
             cx.cleanup(() => {
                 if (v === 0) {
-                    cx.panic("bye");
+                    throw "bye";
                 }
             });
             return v;
         });
-        comp.get();
+        c.peek(comp);
         c.set(s, 1);
-        const err = comp.get();
+        const err = c.peek(comp);
         expect(comp.is(ERROR)).toBe(true);
         expect(err.type).toBe(PANIC);
         expect(err.error).toBe("bye");
         c.set(s, 2);
-        expect(comp.get()).toBe(2);
+        expect(c.peek(comp)).toBe(2);
     });
 });
 
@@ -1116,7 +1116,7 @@ describe("D1: an effect's controller is aborted on every re-run", () => {
         const s = signal(0);
         const ctrls = [];
         c.effect((cx) => {
-            cx.val(s);
+            cx.get(s);
             ctrls.push(cx.controller());
         });
         c.set(s, 1);
@@ -1163,7 +1163,7 @@ describeSrc("D9: a callback suspend waits for the fn to return", () => {
             sp = r.spawn((cx) => {
                 runs++;
                 cx.suspend(t, () => {
-                    cx.val(s);
+                    cx.get(s);
                 });
             });
         });
@@ -1181,7 +1181,7 @@ describeSrc("D9: a callback suspend waits for the fn to return", () => {
     test("a throw after a synchronous resolve drops the held resolve", () => {
         const s = signal(0);
         const t = c.task((cx) => {
-            if (cx.val(s) === 0) {
+            if (cx.get(s) === 0) {
                 cx.suspend((res) => res(1));
                 throw new Error("x");
             }
@@ -1189,7 +1189,7 @@ describeSrc("D9: a callback suspend waits for the fn to return", () => {
         });
         expect(t.is(ERROR)).toBe(true);
         c.set(s, 1);
-        t.get();
+        c.peek(t);
         expect(t.is(LOADING)).toBe(true);
     });
 
@@ -1240,8 +1240,8 @@ describe("D10: an await that closes a wait cycle is rejected", () => {
         expect(b.is(LOADING)).toBe(false);
         expect(a.is(ERROR)).toBe(true);
         expect(b.is(ERROR)).toBe(true);
-        expect(b.get().error.message).toBe("Cycle detected");
-        expect(a.get().error.message).toBe("Cycle detected");
+        expect(c.peek(b).error.message).toBe("Cycle detected");
+        expect(c.peek(a).error.message).toBe("Cycle detected");
     });
 
     test("a cycle through a third task is found", async () => {
@@ -1309,7 +1309,7 @@ describe("D10: an await that closes a wait cycle is rejected", () => {
         });
         gate.resolve();
         await settle();
-        expect(top.get()).toBe(5);
+        expect(c.peek(top)).toBe(5);
     });
 });
 
@@ -1353,7 +1353,7 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
         const k = signal(0);
         let resolveT = null;
         const t = c.task((cx) => {
-            const v = cx.val(s) + cx.val(u);
+            const v = cx.get(s) + cx.get(u);
             cx.suspend((resolve) => {
                 resolveT = () => resolve(v * 10);
             });
@@ -1361,24 +1361,24 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
         let runs = 0;
         const outer = c.compute((cx) => {
             runs++;
-            if (cx.val(k) > 0 && resolveT !== null) {
+            if (cx.get(k) > 0 && resolveT !== null) {
                 const resolve = resolveT;
                 resolveT = null;
                 resolve();
             }
-            return cx.val(s);
+            return cx.get(s);
         });
         root((r) => {
             r.effect((cx) => {
-                cx.val(outer);
+                cx.get(outer);
             });
         });
         c.set(k, 1);
-        expect(t.get()).toBe(1010);
+        expect(c.peek(t)).toBe(1010);
         expect(subCount(s, outer)).toBe(1);
         runs = 0;
         c.set(s, 2);
-        expect(outer.get()).toBe(2);
+        expect(c.peek(outer)).toBe(2);
         expect(runs).toBe(1);
     });
 
@@ -1397,30 +1397,30 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
         const w = signal(7);
         let resolveT = null;
         c.task((cx) => {
-            const v = cx.val(s) + cx.val(u);
+            const v = cx.get(s) + cx.get(u);
             cx.suspend((resolve) => {
                 resolveT = () => resolve(v * 10);
             });
         });
         const outer = c.compute((cx) => {
-            const kv = cx.val(k);
-            const sv = cx.val(s);
+            const kv = cx.get(k);
+            const sv = cx.get(s);
             if (kv > 0 && resolveT !== null) {
                 const resolve = resolveT;
                 resolveT = null;
                 resolve();
             }
-            return sv + (kv > 0 ? cx.val(w) : 0);
+            return sv + (kv > 0 ? cx.get(w) : 0);
         });
         root((r) => {
             r.effect((cx) => {
-                cx.val(outer);
+                cx.get(outer);
             });
         });
         c.set(k, 1);
         expect(depsOf(outer)).toEqual([k, s, w]);
         c.set(s, 2);
-        expect(outer.get()).toBe(9);
+        expect(c.peek(outer)).toBe(9);
     });
 
     /** Same in an effect, as when a transport's send() answers at once. */
@@ -1431,7 +1431,7 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
         const w = signal(7);
         let resolveT = null;
         c.task((cx) => {
-            const v = cx.val(s) + cx.val(u);
+            const v = cx.get(s) + cx.get(u);
             cx.suspend((resolve) => {
                 resolveT = () => resolve(v * 10);
             });
@@ -1448,12 +1448,12 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
         const seen = [];
         root((r) => {
             r.effect((cx) => {
-                const kv = cx.val(k);
-                const sv = cx.val(s);
+                const kv = cx.get(k);
+                const sv = cx.get(s);
                 if (kv > 0) {
                     transport.send();
                 }
-                seen.push(sv + (kv > 0 ? cx.val(w) : 0));
+                seen.push(sv + (kv > 0 ? cx.get(w) : 0));
             });
         });
         c.set(k, 1);
@@ -1478,24 +1478,24 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
                 resolveT = resolve;
             });
         });
-        const C = c.compute((cx) => (cx.loading(t) ? -1 : cx.val(t)));
+        const C = c.compute((cx) => (cx.loading(t) ? -1 : cx.get(t)));
         let outer;
         root((r) => {
             r.spawn(async (cx) => {
                 await cx.suspend(t);
             });
             outer = r.compute((cx) => {
-                const kv = cx.val(k);
-                const cv = cx.val(C);
+                const kv = cx.get(k);
+                const cv = cx.get(C);
                 if (kv > 0 && resolveT !== null) {
                     const resolve = resolveT;
                     resolveT = null;
                     resolve(5);
                 }
-                return cv + (kv > 0 ? cx.val(w) : 0);
+                return cv + (kv > 0 ? cx.get(w) : 0);
             });
             r.effect((cx) => {
-                cx.val(outer);
+                cx.get(outer);
             });
         });
         c.set(k, 1);
@@ -1515,20 +1515,20 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
         const w = signal(7);
         const q = signal(0);
         const t = c.task((cx) => {
-            const kv = cx.val(k);
+            const kv = cx.get(k);
             const sv = cx.defer(s);
             const qv = cx.defer(q);
             cx.suspend((resolve) => resolve(kv + sv + qv));
         });
         const outer = c.compute((cx) => {
-            const kv = cx.val(k);
-            const sv = cx.val(s);
-            const tv = cx.loading(t) ? -1 : cx.val(t);
-            return sv + tv + (kv > 0 ? cx.val(w) : 0);
+            const kv = cx.get(k);
+            const sv = cx.get(s);
+            const tv = cx.loading(t) ? -1 : cx.get(t);
+            return sv + tv + (kv > 0 ? cx.get(w) : 0);
         });
         root((r) => {
             r.effect((cx) => {
-                cx.val(outer);
+                cx.get(outer);
             });
         });
         c.set(k, 1);
@@ -1536,7 +1536,7 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
         expect(depsOf(t)).toEqual([k, s, q]);
         expect(subCount(s, t)).toBe(1);
         c.set(s, 2);
-        expect(outer.get()).toBe(2 + (1 + 2 + 0) + 7);
+        expect(c.peek(outer)).toBe(2 + (1 + 2 + 0) + 7);
     });
 });
 
@@ -1560,8 +1560,8 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
         });
         const loading = [];
         const outer = c.compute((cx) => {
-            const kv = cx.val(k);
-            const v = cx.loading(t) ? -1 : cx.val(t);
+            const kv = cx.get(k);
+            const v = cx.loading(t) ? -1 : cx.get(t);
             if (kv > 0 && resolveT !== null) {
                 const resolve = resolveT;
                 resolveT = null;
@@ -1572,13 +1572,13 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
         });
         root((r) => {
             r.effect((cx) => {
-                cx.val(outer);
+                cx.get(outer);
             });
         });
         c.set(k, 1);
         expect(loading).toEqual([true]);
-        expect(t.get()).toBe(50);
-        expect(outer.get()).toBe(50);
+        expect(c.peek(t)).toBe(50);
+        expect(c.peek(outer)).toBe(50);
     });
 
     /** Same for a reject. */
@@ -1593,7 +1593,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
         const seen = [];
         root((r) => {
             r.effect((cx) => {
-                const kv = cx.val(k);
+                const kv = cx.get(k);
                 seen.push(cx.loading(t) ? "loading" : t.is(ERROR) ? "error" : "value");
                 if (kv > 0 && rejectT !== null) {
                     const reject = rejectT;
@@ -1622,39 +1622,39 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
         const base = signal(1);
         let resolveT = null;
         const t = c.task((cx) => {
-            cx.val(base);
+            cx.get(base);
             cx.suspend((resolve) => {
                 resolveT = resolve;
             });
         });
-        const C = c.compute((cx) => (cx.loading(t) ? -1 : cx.val(t)));
+        const C = c.compute((cx) => (cx.loading(t) ? -1 : cx.get(t)));
         let outer;
         root((r) => {
             r.spawn(async (cx) => {
                 await cx.suspend(t);
             });
             outer = r.compute((cx) => {
-                const kv = cx.val(k);
-                const cv = cx.val(C);
+                const kv = cx.get(k);
+                const cv = cx.get(C);
                 if (kv > 0 && resolveT !== null) {
                     const resolve = resolveT;
                     resolveT = null;
                     resolve(5);
                 }
-                return cv + (kv > 0 ? cx.val(w) : 0);
+                return cv + (kv > 0 ? cx.get(w) : 0);
             });
             r.effect((cx) => {
-                cx.val(outer);
+                cx.get(outer);
             });
         });
         c.set(k, 1);
         await settle();
-        expect(outer.get()).toBe(12);
+        expect(c.peek(outer)).toBe(12);
         c.set(k, 0);
         c.set(base, 2);
         resolveT(9);
         await settle();
-        expect(outer.get()).toBe(9);
+        expect(c.peek(outer)).toBe(9);
     });
 
     /**
@@ -1672,23 +1672,23 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
         const base = signal(1);
         let resolveT = null;
         const t = c.task((cx) => {
-            cx.val(base);
+            cx.get(base);
             cx.suspend((resolve) => {
                 resolveT = resolve;
             });
         });
-        const C = c.compute((cx) => (cx.loading(t) ? -1 : cx.val(t)));
+        const C = c.compute((cx) => (cx.loading(t) ? -1 : cx.get(t)));
         root((r) => {
             r.effect((cx) => {
-                cx.val(C);
+                cx.get(C);
             });
         });
         batch(() => resolveT(5));
-        expect(C.get()).toBe(5);
+        expect(c.peek(C)).toBe(5);
         c.set(base, 2);
         resolveT(5);
         await settle();
-        expect(C.get()).toBe(5);
+        expect(c.peek(C)).toBe(5);
     });
 
     /** Guard, same, with the resolve made in an effect's run. */
@@ -1697,18 +1697,18 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
         const go = signal(0);
         let resolveT = null;
         const t = c.task((cx) => {
-            cx.val(base);
+            cx.get(base);
             cx.suspend((resolve) => {
                 resolveT = resolve;
             });
         });
-        const C = c.compute((cx) => (cx.loading(t) ? -1 : cx.val(t)));
+        const C = c.compute((cx) => (cx.loading(t) ? -1 : cx.get(t)));
         root((r) => {
             r.effect((cx) => {
-                cx.val(C);
+                cx.get(C);
             });
             r.effect((cx) => {
-                if (cx.val(go) > 0 && resolveT !== null) {
+                if (cx.get(go) > 0 && resolveT !== null) {
                     const resolve = resolveT;
                     resolveT = null;
                     resolve(5);
@@ -1716,10 +1716,10 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
             });
         });
         c.set(go, 1);
-        expect(C.get()).toBe(5);
+        expect(c.peek(C)).toBe(5);
         c.set(base, 2);
         resolveT(5);
         await settle();
-        expect(C.get()).toBe(5);
+        expect(c.peek(C)).toBe(5);
     });
 });

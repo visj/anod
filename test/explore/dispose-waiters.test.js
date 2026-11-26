@@ -120,7 +120,7 @@ function waitOnTask(r, taskFirst, body) {
         task = r.task((cx) => cx.suspend(never()));
     }
     spawn = r.spawn((cx) => {
-        cx.val(go);
+        cx.get(go);
         if (task !== null) {
             return body(cx, task, () => spawn);
         }
@@ -954,9 +954,9 @@ describe("the error a disposed task hands its waiters", () => {
         taskRoot.dispose();
         await wait();
         expect(waiter.is(ERROR)).toBe(true);
-        expect(waiter.get()).toBeInstanceOf(Defect);
-        expect(waiter.get().type).toBe(PANIC);
-        expect(waiter.get().error.message).toBe("Awaited task was disposed");
+        expect(c.peek(waiter)).toBeInstanceOf(Defect);
+        expect(c.peek(waiter).type).toBe(PANIC);
+        expect(c.peek(waiter).error.message).toBe("Awaited task was disposed");
         r.dispose();
     });
 });

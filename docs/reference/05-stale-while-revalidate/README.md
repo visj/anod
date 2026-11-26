@@ -13,14 +13,14 @@ const list = c.task(page, async (n, c) => {
 	return await c.suspend(api.page(n, c.controller().signal));
 });
 c.effect((c) => {
-	const data = c.val(list);
+	const data = c.get(list);
 	if (data === void 0) return show("loading");
 	const text = `page ${data.n}: ${data.items.join(", ")}`;
-	show(c.pending(list) ? `${text} (updating)` : text);
+	show(c.loading(list) ? `${text} (updating)` : text);
 });
 ```
 
-A task keeps its value while it loads the next one, so `c.val(list)` still gives page 1. When the task starts loading again, its readers run, so `c.pending(list)` adds `(updating)`; they run again when it settles.
+A task keeps its value while it loads the next one, so `c.get(list)` still gives page 1. When the task starts loading again, its readers run, so `c.loading(list)` adds `(updating)`; they run again when it settles.
 
 ## React + TanStack Query
 
@@ -74,7 +74,7 @@ This is Svelte's default too: an update keeps the old UI, and `$effect.pending()
 
 | | Keeps old value | Knows it is reloading |
 |---|---|---|
-| anod | ✓ default | `c.pending(list)` |
+| anod | ✓ default | `c.loading(list)` |
 | React + TanStack Query | `keepPreviousData` | `isPlaceholderData` |
 | Solid 2.0 | ✓ default | `isPending` |
 | Jotai | `unwrap(atom, prev => …)` | through the fallback |

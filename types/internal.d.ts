@@ -69,9 +69,8 @@ declare const DEFECT_TYPE: unique symbol;
  */
 export type Option = number & { readonly [OPTION]: true };
 /**
- * What `is()` answers for: the option EAGER, and the states. STABLE is
- * not one: read `is(TRACKING)`, its inverse. Nor is LAZY, which only
- * applies when the node is created.
+ * What `is()` answers for: the states DISPOSED, LOADING and ERROR. An
+ * extension can also read TRACKING, from "anod/internal".
  */
 export type Flag = number & { readonly [FLAG]: true };
 /** The options an effect or spawn takes too: STABLE and LAZY. */
@@ -82,7 +81,7 @@ export type EffectOption = Option & { readonly [EFFECT_OPTION]: true };
  * its first run.
  */
 export type StableOption = EffectOption & { readonly [STABLE_OPTION]: true };
-/** A node state, read with `is()`: DISPOSED, LOADING, ERROR or TRACKING. */
+/** A node state, read with `is()`: DISPOSED, LOADING or ERROR, and TRACKING for an extension. */
 export type State = Flag & { readonly [STATE]: true };
 /** The type of a Defect, in order of severity: REFUSE, PANIC or FATAL. */
 export type DefectType = number & { readonly [DEFECT_TYPE]: true };
@@ -94,8 +93,8 @@ export declare const FATAL: DefectType;
 /**
  * An error in the signal graph, tagged REFUSE, PANIC or FATAL. It holds
  * any value: pass an `Error` when you want a stack. The public package
- * exports it as a type only; fail a node through `c.refuse()`,
- * `c.panic()` and `c.fatal()`.
+ * exports it as a type only; fail a node by throwing, or through
+ * `c.refuse()` and `c.fatal()`.
  *
  * A node's Defect is single: `inner` is null. Where errors leave anod,
  * from a write, `dispose()`, `root()`, `batch()` or a flush, several are
@@ -116,12 +115,12 @@ export declare class Defect<T = unknown> {
 export declare const LAZY: EffectOption;
 /**
  * Tracks dependencies on the first run only. Later runs read through
- * `c.val()` without subscribing. A bound node is always stable. The node
+ * `c.get()` without subscribing. A bound node is always stable. The node
  * reads back as not `is(TRACKING)`.
  */
 export declare const STABLE: StableOption;
 /** A compute re-runs as soon as a dependency changes, instead of when it is read. */
-export declare const EAGER: Option & Flag;
+export declare const EAGER: Option;
 
 /** The node has been disposed. */
 export declare const DISPOSED: State;
@@ -131,14 +130,18 @@ export declare const LOADING: State;
 export declare const ERROR: State;
 /**
  * The node registers the deps it reads: not a STABLE or bound node, nor
- * a disposed one.
+ * a disposed one. For extensions: "anod" doesn't export it.
  */
 export declare const TRACKING: State;
 
 
+declare const VALUE: unique symbol;
+
+/** A node that holds a value: read it with c.get() or c.peek(). */
 export interface ReadonlySignal<T = any> {
-	get(): T;
-	/** Whether the node has `flag` set: a creation option or a state. */
+	/** For the type checker only: what c.get() gives. */
+	readonly [VALUE]: T;
+	/** Whether the node has `flag` set: a state. */
 	is(flag: Flag): boolean;
 }
 
@@ -227,21 +230,6 @@ export declare var Compute: ComputeConstructor;
  * wrote it has settled.
  */
 export interface Task<T = any> extends Compute<T> {}
-
-declare const OPTIMISTIC: unique symbol;
-
-/**
- * A value that changes only by writes, from optimistic(value). A post's
- * c.set() is shown on top of it until the post settles, and is dropped
- * if the post fails; it is loading meanwhile, and c.suspend() waits for
- * the settled value. A plain c.set() is its value from now on. It never
- * runs anything, so it has nothing to refresh, clean up or dispose.
- */
-export interface Optimistic<T = any> extends ReadonlySignal<T> {
-	/** For the type checker only: what c.set() takes. */
-	readonly [WRITABLE]: T;
-	readonly [OPTIMISTIC]: true;
-}
 
 export interface Root {
 	/** Whether the node has `flag` set: a creation option or a state. */
@@ -356,15 +344,10 @@ export interface ChannelConstructor {
 
 export declare var Channel: ChannelConstructor;
 
-export type Sender<T = any> =
-	| Signal<T>
-	| MutableSignal<T>
-	| Compute<T>
-	| Task<T>
-	| Optimistic<T>;
-/** What a contextual set() writes to: a signal, a compute, a task or an optimistic value. */
-export type Writable<T = any> = Signal<T> | MutableSignal<T> | Compute<T> | Optimistic<T>;
-export type AsyncSender<T = any> = Task<T> | Optimistic<T>;
+export type Sender<T = any> = Signal<T> | MutableSignal<T> | Compute<T> | Task<T>;
+/** What a contextual set() writes to: a signal, a compute or a task. */
+export type Writable<T = any> = Signal<T> | MutableSignal<T> | Compute<T>;
+export type AsyncSender<T = any> = Task<T>;
 /**
  * What suspend() gives for one of its inputs: a sender's or a promise's
  * value, or a plain value as it is.
@@ -405,6 +388,12 @@ export type Disposer = Sender | Receiver | Root;
  * the writes queued before it leave.
  */
 export interface Writer {
+	/**
+	 * Reads a sender without subscribing to it. A compute that is out of
+	 * date runs first, and a failed one gives its Defect. Every context
+	 * has it, an ended one too.
+	 */
+	peek<T>(sender: ReadonlySignal<T>): T;
 	set<T>(sender: MutableSignal<T>, value: T | ((prev: T) => T | void)): void;
 	set<T>(sender: Writable<T>, value: T | ((prev: T) => T)): void;
 	/**
@@ -460,9 +449,7 @@ export interface Context extends Writer {
 	error(sender: ReadonlySignal): Defect | null;
 	/** Runs before the next run, and on disposal. */
 	cleanup(fn: () => void): void;
-	/** Fails the run with a PANIC. A REFUSE becomes a PANIC with its error. */
-	panic(val: unknown): never;
-	/** Whether this node has `flag` set: a creation option or a state. */
+	/** Whether this node has `flag` set: a state. */
 	is(flag: Flag): boolean;
 	/**
 	 * Runs this node again, as if a dependency had changed: for a value
@@ -473,11 +460,20 @@ export interface Context extends Writer {
 	version(): number;
 	controller(): AbortController;
 	defer<R>(sender: ReadonlySignal<R>): R;
+	/**
+	 * Writes that never run this node again. fn runs on a microtask, in
+	 * a transaction of its own, and what it writes lands together: the
+	 * change reaches every other reader, but not this node, whether it
+	 * reads what was written or a compute over it. A change from
+	 * anywhere else runs it, and it then reads its own writes. Dropped
+	 * if this run has ended by then. Reads in fn are not tracked.
+	 */
+	guard(fn: (c: this) => void): void;
 }
 
-/** Dependency tracking — adds val() for reading and subscribing. */
+/** Dependency tracking: get() reads and subscribes. */
 export interface Reader {
-	val<T>(sender: ReadonlySignal<T>): T;
+	get<T>(sender: ReadonlySignal<T>): T;
 }
 
 /** Bound compute callback context. */
@@ -506,15 +502,13 @@ export interface RootContext extends Factory {
 	 * what it throws on, to the next handler and up the owners.
 	 */
 	recover(fn: (error: Defect) => void): void;
-	/** Fails the run with a PANIC. A REFUSE becomes a PANIC with its error. */
-	panic(val: unknown): never;
 	/**
 	 * Ends this owner's tree at once: no handler is asked, nothing in it
 	 * runs again, and the flush disposes it and throws a `Defect` of type FATAL. Given
 	 * a Defect, it escalates its error.
 	 */
 	fatal(val: unknown): never;
-	/** Whether this node has `flag` set: a creation option or a state. */
+	/** Whether this node has `flag` set: a state. */
 	is(flag: Flag): boolean;
 }
 
@@ -559,14 +553,14 @@ export type Run<U> = Generator<unknown, U | PromiseLike<U>, any>;
 /** Bound task callback context. It belongs to one activation of the task. */
 export interface TaskContext extends ComputeContext, Waiter {
 	/**
-	 * Whether this activation lasts: false once the node has run again, a
-	 * write took the place of its load, or it was disposed. Once it is
-	 * false, the context throws, except for alive(), suspend() (an await
-	 * that never resumes), controller() (an aborted one), cleanup() and
-	 * finalize() (their fn runs at once) and version() (-1). The name is
-	 * a placeholder.
+	 * Whether this run is still the node's current one: false once the
+	 * node has run again, a write took the place of its load, or it was
+	 * disposed. Once it is false, the context throws, except for
+	 * current(), peek(), suspend() (an await that never resumes),
+	 * controller() (an aborted one), cleanup() and finalize() (their fn
+	 * runs at once) and version() (-1).
 	 */
-	alive(): boolean;
+	current(): boolean;
 	suspend<T>(promise: PromiseLike<T>): Promise<T>;
 	suspend<T>(sender: AsyncSender<T>): Promise<T>;
 	/**
@@ -598,14 +592,14 @@ export interface TaskReader extends TaskContext, Reader {}
 /** Bound spawn callback context. It belongs to one activation of the spawn. */
 export interface SpawnContext extends EffectContext, Waiter {
 	/**
-	 * Whether this activation lasts: false once the node has run again, a
-	 * write took the place of its load, or it was disposed. Once it is
-	 * false, the context throws, except for alive(), suspend() (an await
-	 * that never resumes), controller() (an aborted one), cleanup() and
-	 * finalize() (their fn runs at once) and version() (-1). The name is
-	 * a placeholder.
+	 * Whether this run is still the node's current one: false once the
+	 * node has run again, a write took the place of its load, or it was
+	 * disposed. Once it is false, the context throws, except for
+	 * current(), peek(), suspend() (an await that never resumes),
+	 * controller() (an aborted one), cleanup() and finalize() (their fn
+	 * runs at once) and version() (-1).
 	 */
-	alive(): boolean;
+	current(): boolean;
 	suspend<T>(promise: PromiseLike<T>): Promise<T>;
 	suspend<T>(sender: AsyncSender<T>): Promise<T>;
 	/**
@@ -717,6 +711,13 @@ export interface Factory extends Writer, Poster {
 		seed?: U,
 		opts?: Option
 	): Task<U>;
+	/**
+	 * A task made from a value, with no fn: only writes change it. A
+	 * post's write is shown on top of it until the post settles, and is
+	 * dropped if the post fails. A function or a node can't be the value:
+	 * wrap it, `c.task(() => fn)`.
+	 */
+	task<T>(value: T extends Function | ReadonlySignal ? never : T): Task<T>;
 
 	// Unbound effect
 	effect(fn: (c: EffectReader) => void, opts?: StableOption): Effect;
@@ -789,7 +790,6 @@ export declare function startEffect(node: Effect | Action): void;
 
 export declare function signal<T>(value: T): Signal<T>;
 export declare function signal<T>(value: T, mutable: false): MutableSignal<T>;
-export declare function optimistic<T>(value: T): Optimistic<T>;
 export declare function root(fn: (c: RootContext) => void): Root;
 /** Runs fn as one transaction: its writes land together when it returns. Returns what fn returns. */
 export declare function batch<T>(fn: () => T): T;

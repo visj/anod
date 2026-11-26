@@ -127,7 +127,7 @@ function runGraph(seed, steps) {
                 nodes.push(cx.compute((c) => {
                     const parts = [];
                     for (let k = 0; k < deps.length; k++) {
-                        parts.push(c.val(deps[k]));
+                        parts.push(c.get(deps[k]));
                     }
                     return derived("c" + j + "(" + parts.join(",") + ")");
                 }, void 0, sp.opt | (sp.kind === "stable" ? STABLE : 0)));
@@ -143,7 +143,7 @@ function runGraph(seed, steps) {
         const w = { a, b, last: null, count: 0, node: null };
         w.node = c.effect((c) => {
             w.count++;
-            w.last = [c.val(nodes[a]), c.val(nodes[b])];
+            w.last = [c.get(nodes[a]), c.get(nodes[b])];
         });
         watchers.push(w);
     };
@@ -203,7 +203,7 @@ function runGraph(seed, steps) {
                 w.node.dispose();
             }
         } else {
-            nodes[NS + ri(NC)].get();
+            c.peek(nodes[NS + ri(NC)]);
         }
 
         for (let w = 0; w < watchers.length; w++) {
@@ -219,7 +219,7 @@ function runGraph(seed, steps) {
         /** Read a few computes, not all: the rest stay stale for the next step. */
         for (let k = 0; k < 2; k++) {
             const i = NS + ri(NC);
-            const got = nodes[i].get();
+            const got = c.peek(nodes[i]);
             if (got !== truth(i)) {
                 failures.push(`seed ${seed} step ${step}: compute ${i - NS} is ${got}, want ${truth(i)}`);
             }
@@ -230,7 +230,7 @@ function runGraph(seed, steps) {
     }
     if (failures.length === 0) {
         for (let i = NS; i < NS + NC; i++) {
-            const got = nodes[i].get();
+            const got = c.peek(nodes[i]);
             if (got !== truth(i)) {
                 failures.push(`seed ${seed} end: compute ${i - NS} is ${got}, want ${truth(i)}`);
             }

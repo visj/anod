@@ -6,7 +6,7 @@ import { signal, root, c, EAGER } from "#anod";
  * when the node runs again, when a write takes the place of its load, or
  * when the node is disposed: once its teardown is done. An ended context
  * throws, except for the methods whose fallback is what stale code
- * wants: alive(), suspend(), controller(), cleanup(), finalize() and
+ * wants: current(), peek(), suspend(), controller(), cleanup(), finalize() and
  * version(). A sync compute or effect gets the node itself.
  */
 
@@ -49,17 +49,17 @@ describe("a context belongs to one activation", () => {
 		const s = signal(0);
 		const ctxs = [];
 		const sp = c.spawn((c) => {
-			c.val(s);
+			c.get(s);
 			ctxs.push(c);
 		});
 		expect(ctxs[0]).not.toBe(sp);
-		expect(ctxs[0].alive()).toBe(true);
+		expect(ctxs[0].current()).toBe(true);
 		c.set(s, 1);
 		expect(ctxs.length).toBe(2);
-		expect(ctxs[0].alive()).toBe(false);
-		expect(ctxs[1].alive()).toBe(true);
+		expect(ctxs[0].current()).toBe(false);
+		expect(ctxs[1].current()).toBe(true);
 		sp.dispose();
-		expect(ctxs[1].alive()).toBe(false);
+		expect(ctxs[1].current()).toBe(false);
 	});
 
 	test("a task's context ends when a write takes the place of its load", () => {
@@ -69,11 +69,11 @@ describe("a context belongs to one activation", () => {
 			ctx = c;
 			return c.suspend(d.promise);
 		}, 0);
-		t.get();
-		expect(ctx.alive()).toBe(true);
+		c.peek(t);
+		expect(ctx.current()).toBe(true);
 		c.set(t, 5);
-		expect(t.get()).toBe(5);
-		expect(ctx.alive()).toBe(false);
+		expect(c.peek(t)).toBe(5);
+		expect(ctx.current()).toBe(false);
 	});
 
 	test("a bound task's and a bound spawn's context end too", () => {
@@ -89,9 +89,9 @@ describe("a context belongs to one activation", () => {
 		expect(ctxs.length).toBe(2);
 		c.set(s, 1);
 		expect(ctxs.length).toBe(4);
-		expect(ctxs[0].alive()).toBe(false);
-		expect(ctxs[1].alive()).toBe(false);
-		expect(ctxs[2].alive() && ctxs[3].alive()).toBe(true);
+		expect(ctxs[0].current()).toBe(false);
+		expect(ctxs[1].current()).toBe(false);
+		expect(ctxs[2].current() && ctxs[3].current()).toBe(true);
 		t.dispose();
 		sp.dispose();
 	});
@@ -102,7 +102,7 @@ describe("a context belongs to one activation", () => {
 			fromCompute = c;
 			return 1;
 		});
-		cm.get();
+		c.peek(cm);
 		const ef = c.effect((c) => {
 			fromEffect = c;
 		});
@@ -115,17 +115,17 @@ describe("a context belongs to one activation", () => {
 		const s = signal(0);
 		const open = signal(false);
 		const sp = c.spawn((c) => {
-			c.val(s);
+			c.get(s);
 			c.set(open, true);
 			c.cleanup(() => {
 				c.set(open, false);
 			});
 		});
-		expect(open.get()).toBe(true);
+		expect(c.peek(open)).toBe(true);
 		c.set(s, 1);
-		expect(open.get()).toBe(true);
+		expect(c.peek(open)).toBe(true);
 		sp.dispose();
-		expect(open.get()).toBe(false);
+		expect(c.peek(open)).toBe(false);
 	});
 
 	test("a shielded spawn's context lasts until its teardown", async () => {
@@ -133,7 +133,7 @@ describe("a context belongs to one activation", () => {
 		const d = deferred();
 		const ctxs = [];
 		const ef = c.effect((c) => {
-			c.val(s);
+			c.get(s);
 			c.spawn(async (cx) => {
 				cx.shield();
 				ctxs.push(cx);
@@ -143,11 +143,11 @@ describe("a context belongs to one activation", () => {
 			});
 		});
 		c.set(s, 1);
-		expect(ctxs[0].alive()).toBe(true);
+		expect(ctxs[0].current()).toBe(true);
 		d.resolve();
 		await settle();
-		expect(ctxs[0].alive()).toBe(false);
-		expect(ctxs[ctxs.length - 1].alive()).toBe(true);
+		expect(ctxs[0].current()).toBe(false);
+		expect(ctxs[ctxs.length - 1].current()).toBe(true);
 		ef.dispose();
 	});
 });
@@ -158,12 +158,12 @@ describe("an ended context", () => {
 		const s = signal(0);
 		let spawnCtx, taskCtx;
 		const sp = c.spawn((c) => {
-			if (c.val(s) === 0) {
+			if (c.get(s) === 0) {
 				spawnCtx = c;
 			}
 		});
 		const t = c.task((c) => {
-			if (c.val(s) === 0) {
+			if (c.get(s) === 0) {
 				taskCtx = c;
 			}
 			return 1;
@@ -172,10 +172,10 @@ describe("an ended context", () => {
 		return { s, sp, t, spawnCtx, taskCtx };
 	}
 
-	test("alive() is false, and version() is -1", () => {
+	test("current() is false, and version() is -1", () => {
 		const { sp, t, spawnCtx, taskCtx } = ended();
-		expect(spawnCtx.alive()).toBe(false);
-		expect(taskCtx.alive()).toBe(false);
+		expect(spawnCtx.current()).toBe(false);
+		expect(taskCtx.current()).toBe(false);
 		expect(spawnCtx.version()).toBe(-1);
 		expect(taskCtx.version()).toBe(-1);
 		sp.dispose();
@@ -185,16 +185,16 @@ describe("an ended context", () => {
 	test("reads, writes, checks and refresh() throw", () => {
 		const { s, sp, t, spawnCtx, taskCtx } = ended();
 		for (const ctx of [spawnCtx, taskCtx]) {
-			expect(() => ctx.val(s)).toThrow(ENDED);
+			expect(() => ctx.get(s)).toThrow(ENDED);
 			expect(() => ctx.set(s, 5)).toThrow(ENDED);
 			expect(() => ctx.loading(s)).toThrow(ENDED);
 			expect(() => ctx.error(s)).toThrow(ENDED);
 			expect(() => ctx.defer(s)).toThrow(ENDED);
 			expect(() => ctx.is(1)).toThrow(ENDED);
 			expect(() => ctx.refresh()).toThrow(ENDED);
-			expect(() => ctx.panic("x")).toThrow(ENDED);
+			expect(ctx.peek(s)).toBe(1);
 		}
-		expect(s.get()).toBe(1);
+		expect(c.peek(s)).toBe(1);
 		expect(() => taskCtx.equal()).toThrow(ENDED);
 		expect(() => taskCtx.refuse("x")).toThrow(ENDED);
 		sp.dispose();
@@ -261,7 +261,7 @@ describe("code that outlives its activation", () => {
 					handled.push(err);
 				});
 				r.spawn(async (c) => {
-					const n = c.val(s);
+					const n = c.get(s);
 					await ds[n].promise;
 					c.set(x, "run " + n);
 				});
@@ -269,23 +269,23 @@ describe("code that outlives its activation", () => {
 			c.set(s, 1);
 			ds[0].resolve();
 			await settle();
-			expect(x.get()).toBe("none");
+			expect(c.peek(x)).toBe("none");
 			ds[1].resolve();
 		});
-		expect(x.get()).toBe("run 1");
+		expect(c.peek(x)).toBe("run 1");
 		expect(handled).toEqual([]);
 		expect(unhandled).toEqual([]);
 		r.dispose();
 	});
 
-	test("c.alive() after an await tells a stale body to stop", async () => {
+	test("c.current() after an await tells a stale body to stop", async () => {
 		const s = signal(0);
 		const ds = [deferred(), deferred()];
 		const log = [];
 		const sp = c.spawn(async (c) => {
-			const n = c.val(s);
+			const n = c.get(s);
 			await ds[n].promise;
-			log.push(n + (c.alive() ? ":alive" : ":ended"));
+			log.push(n + (c.current() ? ":alive" : ":ended"));
 		});
 		c.set(s, 1);
 		ds[0].resolve();
@@ -299,7 +299,7 @@ describe("code that outlives its activation", () => {
 		const listeners = [];
 		const ref = (() => {
 			const sp = c.spawn((c) => {
-				listeners.push(() => c.alive());
+				listeners.push(() => c.current());
 			});
 			sp.dispose();
 			return new WeakRef(sp);
@@ -318,7 +318,7 @@ describe("a write through the context of a run that waits", () => {
 		const sp = c.spawn(async (c) => {
 			listener = (value) => {
 				c.set(x, value);
-				return x.get();
+				return c.peek(x);
 			};
 			await c.suspend(d.promise);
 		});
@@ -334,14 +334,14 @@ describe("a write through the context of a run that waits", () => {
 		const b = signal(0);
 		const seen = [];
 		c.effect((c) => {
-			seen.push(c.val(a) + ":" + c.val(b));
+			seen.push(c.get(a) + ":" + c.get(b));
 		});
 		let read;
 		const sp = c.spawn(async (c) => {
 			await c.suspend(tick());
 			c.set(a, 1);
 			c.set(b, 1);
-			read = a.get();
+			read = c.peek(a);
 		});
 		await settle();
 		expect(read).toBe(0);
@@ -356,14 +356,14 @@ describe("a write through the context of a run that waits", () => {
 		const sp = c.spawn(async (c) => {
 			listener = (value) => {
 				c.set(x, value);
-				return x.get();
+				return c.peek(x);
 			};
 			await d.promise;
 		});
 		await settle();
 		expect(listener(1)).toBe(0);
 		await settle();
-		expect(x.get()).toBe(1);
+		expect(c.peek(x)).toBe(1);
 		d.resolve();
 		await settle();
 		sp.dispose();
@@ -375,7 +375,7 @@ describe("a write through the context of a run that waits", () => {
 		const sp = c.spawn(async (c) => {
 			listener = (value) => {
 				c.set(x, value);
-				return x.get();
+				return c.peek(x);
 			};
 			await c.suspend(tick());
 		});

@@ -2,19 +2,18 @@
  * Type tests, checked by `tsc -p .`: each line fails to compile if a
  * type is wrong. Nothing here runs.
  */
-import { c, root, optimistic, LAZY, STABLE } from "../types/index.js";
+import { c, root, LAZY, STABLE } from "../types/index.js";
 import type {
 	Defect,
 	Signal,
 	MutableSignal,
 	Task,
-	Optimistic,
 	Post,
 	Spawn,
 	Compute,
 	ReadonlySignal,
 	Context,
-	Reader,
+	ComputeReader,
 } from "../types/index.js";
 
 type Equal<A, B> =
@@ -136,8 +135,8 @@ root((r) => {
 
 // A ReadonlySignal is read wherever a node is read (bug 42)
 declare const count: ReadonlySignal<number>;
-function watch(c: Context & Reader) {
-	expectType<number>()(c.val(count));
+function watch(c: ComputeReader) {
+	expectType<number>()(c.get(count));
 	expectType<number>()(c.defer(count));
 	expectType<boolean>()(c.loading(count));
 	expectType<boolean>()(c.loading([count, flag]));
@@ -165,7 +164,7 @@ root((r) => {
 	}, { title: "" });
 	// An action's fn gets no context
 	// @ts-expect-error
-	r.on(count, (n, c) => c.val(count), void 0);
+	r.on(count, (n, c) => c.get(count), void 0);
 	// A compute takes a write of its own value type, or an updater of it
 	r.effect((c) => {
 		c.set(r.compute(count, (n) => n), 1);
@@ -295,10 +294,13 @@ c.set(c.compute(() => 1), "two");
 // @ts-expect-error
 c.compute((c, prev, args) => 1, 0, void 0, {});
 
-// An optimistic value: written like a signal, waited on like a task
-const cart = optimistic([] as User[]);
-expectType<Optimistic<User[]>>()(cart);
-expectType<Optimistic<number>>()(optimistic(1));
+// A task made from a value: written like a signal, waited on like a task
+const cart = c.task([] as User[]);
+expectType<Task<User[]>>()(cart);
+expectType<Task<number>>()(c.task(1));
+// A function or a node is not a value
+// @ts-expect-error
+c.task(plain);
 c.set(cart, (list) => [...list, { name: "Ada", orgId: 1 }]);
 // @ts-expect-error
 c.set(cart, 1);
@@ -310,16 +312,11 @@ root((r) => {
 	expectType<Compute<number>>()(r.compute(cart, (list) => list.length));
 	expectType<Task<number>>()(r.task(async (c) => (await c.suspend(cart)).length));
 	r.effect((c) => {
-		expectType<User[]>()(c.val(cart));
+		expectType<User[]>()(c.get(cart));
 		expectType<boolean>()(c.loading(cart));
 	});
 });
-// It never runs, so it has nothing to refresh, clean up or dispose
-// @ts-expect-error
-cart.refresh();
-// @ts-expect-error
-cart.cleanup(() => {});
-// @ts-expect-error
+// It is a task: its owner disposes it, or it is disposed by hand
 cart.dispose();
 // A signal is not waited on
 // @ts-expect-error
@@ -328,18 +325,18 @@ c.task(async (c) => await c.suspend(plain));
 // A task's and a spawn's context belong to one activation
 c.task(async (c) => {
 	await c.suspend(Promise.resolve());
-	expectType<boolean>()(c.alive());
+	expectType<boolean>()(c.current());
 	return 1;
 });
 c.spawn(async (c) => {
 	await c.suspend(Promise.resolve());
-	expectType<boolean>()(c.alive());
+	expectType<boolean>()(c.current());
 });
-// A sync compute's and effect's context is the node itself: no alive()
+// A sync compute's and effect's context is the node itself: no current()
 // @ts-expect-error
-c.compute((c) => c.alive());
+c.compute((c) => c.current());
 // @ts-expect-error
-c.effect((c) => { c.alive(); });
+c.effect((c) => { c.current(); });
 
 // Generator runs: yield* c.wait(x) is typed by x, and the return value types the task
 root((r) => {
@@ -369,13 +366,36 @@ root((r) => {
 		})
 	);
 	r.spawn(function* (c) {
-		const user = yield* c.wait(fetchUser(c.val(userId)));
+		const user = yield* c.wait(fetchUser(c.get(userId)));
 		c.set(plain, user.orgId);
 	});
 	r.spawn(plain, function* (val, c) {
 		yield* c.wait(org(val));
 	});
 });
+
+// c.get() reads and subscribes where a node tracks; c.peek() reads anywhere
+expectType<number>()(c.peek(count));
+expectType<number>()(c.peek(plain));
+root((r) => {
+	expectType<number>()(r.peek(count));
+	r.compute(count, (n, c) => c.peek(plain) + n);
+	// A bound node tracks its one dep: its context has no get()
+	// @ts-expect-error
+	r.compute(count, (n, c) => c.get(plain));
+	r.effect((c) => {
+		expectType<number>()(c.get(count));
+		expectType<number>()(c.peek(count));
+	});
+	r.post((c) => {
+		expectType<number>()(c.peek(count));
+	});
+});
+// The global c and a root track nothing, and a node has no get() of its own
+// @ts-expect-error
+c.get(count);
+// @ts-expect-error
+count.get();
 
 // batch returns what its fn returns
 import { batch } from "../types/index.js";
@@ -392,3 +412,26 @@ root((r) => {
 	});
 });
 c.touch(plain);
+
+// c.guard(fn) is on the contexts of nodes that read, and fn gets that context
+root((r) => {
+	r.effect((c) => {
+		c.guard((g) => {
+			expectType<number>()(g.get(plain));
+			g.set(plain, 1);
+		});
+	});
+	r.compute((c) => {
+		c.guard((g) => g.set(plain, c.get(plain)));
+		return 0;
+	});
+	r.spawn(async (c) => {
+		c.guard((g) => {
+			expectType<number>()(g.get(plain));
+		});
+	});
+	// @ts-expect-error: a root reads nothing, so it has no guard
+	r.guard(() => {});
+});
+// @ts-expect-error: nor does the global c
+c.guard(() => {});

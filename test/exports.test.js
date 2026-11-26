@@ -85,7 +85,7 @@ describe("declarations", () => {
             startEffect(node);
             const k: Compute<string> = new Compute((v: number, c) => String(v), 0, s);
             function Derived(this: Effect) {
-                Effect.call(this, 0, (c) => { c.val(s); }, null, null);
+                Effect.call(this, 0, (c) => { c.get(s); }, null, null);
             }
             Derived.prototype = Object.create(Effect.prototype);
             const act = new Action((v: number, args: string) => {}, s, owner, "x");
@@ -107,12 +107,12 @@ describe("declarations", () => {
 
     test("options, states and Defect types type-check where they belong", () => {
         const { diagnostics } = compile(`
-            import { c, signal, root, STABLE, EAGER, LAZY, DISPOSED, LOADING, ERROR, TRACKING, REFUSE, PANIC, FATAL } from "./index.js";
+            import { c, signal, root, STABLE, EAGER, LAZY, DISPOSED, LOADING, ERROR, REFUSE, PANIC, FATAL } from "./index.js";
             import type { Defect } from "./index.js";
             const s = signal(1);
-            const n = c.compute((cx) => cx.val(s), void 0, STABLE);
-            c.compute((cx) => cx.val(s), void 0, EAGER);
-            c.effect(s, (v, cx) => { cx.is(TRACKING); }, LAZY);
+            const n = c.compute((cx) => cx.get(s), void 0, STABLE);
+            c.compute((cx) => cx.get(s), void 0, EAGER);
+            c.effect(s, (v, cx) => { cx.is(ERROR); cx.peek(n); }, LAZY);
             c.spawn(async (cx) => { cx.is(LOADING); }, STABLE);
             c.task(async (cx) => 1, void 0, EAGER);
             const a = c.on(s, (v: number) => { c.set(s, v); });
@@ -122,15 +122,16 @@ describe("declarations", () => {
             a.is(DISPOSED);
             a.refresh();
             a.dispose();
-            n.is(TRACKING);
+            c.peek(n);
+            c.task(0).is(LOADING);
             n.is(LOADING);
             s.is(ERROR);
             root((cx) => cx.is(DISPOSED));
-            const d = c.compute((cx) => cx.error(n)).get();
+            const d = c.peek(c.compute((cx) => cx.error(n)));
             if (d !== null && d.type === REFUSE) {}
             c.compute((cx) => cx.refuse(new Error("x")));
-            c.compute((cx) => { cx.panic("x"); });
-            c.task(async (cx) => { cx.panic("x"); });
+            c.compute((cx) => { throw "x"; });
+            c.task(async (cx) => { throw "x"; });
             root((cx) => {
                 cx.recover((e: Defect) => {
                     if (e.type === PANIC) {
@@ -138,9 +139,9 @@ describe("declarations", () => {
                     }
                     cx.fatal(e);
                 });
-                cx.effect((cx) => { cx.panic("x"); });
+                cx.effect((cx) => { throw "x"; });
                 cx.spawn(async (cx) => { cx.fatal("x"); });
-                cx.panic("x");
+                cx.peek(s);
             });
             try { c.set(s, 2); } catch (e) { const d = e as Defect; if (d.type >= PANIC && d.type !== FATAL) {} const inner: Defect[] | null = d.inner; }
             if (REFUSE === PANIC) {}
@@ -158,12 +159,17 @@ describe("declarations", () => {
             "c.compute(() => 1, void 0, 2048);",
             "n.is(REFUSE);",
             "n.is(STABLE);",
-            "c.compute(() => 1, void 0, TRACKING);",
+            "n.is(EAGER);",
             "n.is(LOADING | ERROR);",
             "if (d.type === ERROR) {}",
             "new Defect('x', PANIC);",
             "n.is(FATAL);",
-            "c.panic('x');",
+            "c.compute((cx) => { cx.panic('x'); });",
+            "n.get();",
+            "c.get(n);",
+            "c.compute(n, (v, cx) => cx.get(n));",
+            "c.compute((cx) => cx.val(n));",
+            "c.task(async (cx) => { cx.alive(); });",
             "c.recover(() => {});",
             "c.compute((cx) => { cx.fatal('x'); });",
             "c.compute((cx) => { cx.recover(() => {}); });",
@@ -178,11 +184,11 @@ describe("declarations", () => {
             "c.on(() => {});",
             "c.on(n, (v: string) => {});",
             "c.on(n, () => {}).cleanup(() => {});",
-            "c.on(n, () => {}).val(n);",
+            "c.on(n, () => {}).get(n);",
             "c.on(n, () => {}).pause();"
         ];
         const header = [
-            `import { c, STABLE, EAGER, LOADING, ERROR, TRACKING, REFUSE, PANIC, FATAL, Defect } from "./index.js";`,
+            `import { c, STABLE, EAGER, LOADING, ERROR, REFUSE, PANIC, FATAL, Defect } from "./index.js";`,
             "const n = c.compute(() => 1);",
             `declare const d: import("./index.js").Defect;`
         ];
@@ -196,7 +202,7 @@ describe("declarations", () => {
     test("rejected() returns the error at runtime", () => {
         const s1 = signal(1);
         const c1 = c.compute((cx) => {
-            const v = cx.val(s1);
+            const v = cx.get(s1);
             return v > 10 ? cx.refuse("too large") : v;
         });
         let err;
@@ -204,10 +210,10 @@ describe("declarations", () => {
             err = cx.error(c1);
             return 0;
         });
-        c2.get();
+        c.peek(c2);
         expect(err).toBe(null);
         c.set(s1, 20);
-        c2.get();
+        c.peek(c2);
         expect(err).toEqual(new Defect("too large", REFUSE));
     });
 });

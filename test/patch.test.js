@@ -98,14 +98,14 @@ function harness(kind, pattern, n = 10) {
     const fn = cx => {
         const idx = pattern(modeVar, signals);
         for (const i of idx) {
-            cx.val(signals[i]);
+            cx.get(signals[i]);
         }
     };
     const r = root(r => {
         node = kind === 'compute' ? c.compute(fn) : r.effect(fn);
     });
     if (kind === 'compute') {
-        node.get();
+        c.peek(node);
     }
     return {
         signals,
@@ -122,7 +122,7 @@ function harness(kind, pattern, n = 10) {
             }
             c.set(trigger, trigger._value + 1);
             if (kind === 'compute') {
-                node.get();
+                c.peek(node);
             }
         },
     };
@@ -456,20 +456,20 @@ describe("patchDeps -- post-drop notify (checkRun must tolerate state)", () => {
          */
         const sX = signal(1);
         const sY = signal(2);
-        const cX = c.compute(cx => cx.val(sX));
-        const cY = c.compute(cx => cx.val(sY));
+        const cX = c.compute(cx => cx.get(sX));
+        const cY = c.compute(cx => cx.get(sY));
 
         let mode = 'A';
         let test2;
         const r = root(r => {
             test2 = c.compute(cx => {
                 if (mode === 'A') {
-                    cx.val(sX);
+                    cx.get(sX);
                 }
-                cx.val(cX);
-                cx.val(cY);
+                cx.get(cX);
+                cx.get(cY);
             });
-            r.effect(cx => cx.val(test2));
+            r.effect(cx => cx.get(test2));
         });
 
         mode = 'B';
@@ -482,17 +482,17 @@ describe("patchDeps -- post-drop notify (checkRun must tolerate state)", () => {
     test("effect: re-notify after dep1 drop with multi-dep array", () => {
         const sX = signal(1);
         const sY = signal(2);
-        const cX = c.compute(cx => cx.val(sX));
-        const cY = c.compute(cx => cx.val(sY));
+        const cX = c.compute(cx => cx.get(sX));
+        const cY = c.compute(cx => cx.get(sY));
 
         let mode = 'A';
         const r = root(r => {
             r.effect(cx => {
                 if (mode === 'A') {
-                    cx.val(sX);
+                    cx.get(sX);
                 }
-                cx.val(cX);
-                cx.val(cY);
+                cx.get(cX);
+                cx.get(cY);
             });
         });
 

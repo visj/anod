@@ -14,7 +14,7 @@ describe("README sync promises vs the shipped API", () => {
 		const name = signal("Vilhelm");
 		expect(name.set).toBe(void 0);
 		c.set(name, "Leif");
-		expect(name.get()).toBe("Leif");
+		expect(c.peek(name)).toBe("Leif");
 	});
 
 	/** Was DOC: README §Effect's counter loop ran in a root's fn. It now runs outside any run, where each write is a tick of its own. */
@@ -25,7 +25,7 @@ describe("README sync promises vs the shipped API", () => {
 		for (let i = 0; i < 10; i++) {
 			c.set(counter, (n) => n + 1);
 		}
-		expect(counter.get()).toBe(10);
+		expect(c.peek(counter)).toBe(10);
 		expect(seen).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 	});
 
@@ -39,12 +39,12 @@ describe("README sync promises vs the shipped API", () => {
 			c.effect(read, (val) => { seen.push("read " + val); });
 			c.effect(stacked, (val) => { seen.push("stacked " + val); });
 			for (let i = 0; i < 10; i++) {
-				c.set(read, read.get() + 1);
+				c.set(read, c.peek(read) + 1);
 				c.set(stacked, (n) => n + 1);
 			}
 		});
-		expect(read.get()).toBe(1);
-		expect(stacked.get()).toBe(10);
+		expect(c.peek(read)).toBe(1);
+		expect(c.peek(stacked)).toBe(10);
 		expect(seen).toEqual(["read 0", "stacked 0", "read 1", "stacked 10"]);
 	});
 
@@ -54,12 +54,12 @@ describe("README sync promises vs the shipped API", () => {
 		let runs = 0;
 		c.effect((c) => {
 			runs++;
-			if (c.val(name) === "") {
+			if (c.get(name) === "") {
 				c.set(name, "anonymous");
 			}
 		});
 		c.set(name, "");
-		expect(name.get()).toBe("anonymous");
+		expect(c.peek(name)).toBe("anonymous");
 		expect(runs).toBe(3);
 	});
 
@@ -70,12 +70,12 @@ describe("README sync promises vs the shipped API", () => {
 		const b = signal(0);
 		batch(() => {
 			c.set(a, 5);
-			c.set(b, () => { log.push("updater"); return a.get() * 2; });
+			c.set(b, () => { log.push("updater"); return c.peek(a) * 2; });
 			log.push("batch fn end");
 		});
 		expect(log).toEqual(["updater", "batch fn end"]);
-		expect(b.get()).toBe(2);
-		expect(a.get()).toBe(5);
+		expect(c.peek(b)).toBe(2);
+		expect(c.peek(a)).toBe(5);
 	});
 
 	/** Was DOC: README §Limitations said reading any deep chain is iterative. It is only through computes that are pending; the README now says so. 3,000 stays under the write's own limit under V8. */
@@ -84,11 +84,11 @@ describe("README sync promises vs the shipped API", () => {
 		let prev = head;
 		for (let i = 0; i < 3000; i++) {
 			const p = prev;
-			prev = c.compute((c) => c.val(p) + 1);
+			prev = c.compute((c) => c.get(p) + 1);
 		}
 		const tail = prev;
-		expect(tail.get()).toBe(3000);
+		expect(c.peek(tail)).toBe(3000);
 		c.set(head, 1);
-		expect(tail.get()).toBe(3001);
+		expect(c.peek(tail)).toBe(3001);
 	});
 });

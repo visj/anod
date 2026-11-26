@@ -31,7 +31,7 @@ describe("action", () => {
 
   test("it does not run when a compute dep settles to the same value", () => {
     const s = signal(1);
-    const parity = c.compute((cx) => cx.val(s) % 2);
+    const parity = c.compute((cx) => cx.get(s) % 2);
     let runs = 0;
     c.on(parity, () => { runs++; });
     c.set(s, 3);
@@ -55,7 +55,7 @@ describe("action", () => {
     const s = signal(1);
     const other = signal("a");
     const seen = [];
-    c.on(s, (v) => { seen.push(v + other.get()); });
+    c.on(s, (v) => { seen.push(v + c.peek(other)); });
     c.set(other, "b");
     expect(seen).toEqual(["1a"]);
     c.set(s, 2);
@@ -75,8 +75,8 @@ describe("action", () => {
     const s = signal(1);
     const a = c.on(s, () => { });
     for (const name of [
-      "val", "get", "set", "pending", "rejected", "cleanup", "recover",
-      "finalize", "panic", "fatal", "suspend", "controller", "defer",
+      "get", "peek", "set", "touch", "loading", "error", "cleanup", "recover",
+      "finalize", "fatal", "suspend", "controller", "defer", "guard",
       "compute", "task", "effect", "spawn", "on", "action"
     ]) {
       expect(typeof a[name]).toBe("undefined");
@@ -323,10 +323,10 @@ describe("action errors", () => {
   test("a compute dep that throws reaches the owner's recover, and fn is not called", () => {
     const s = signal(1);
     const k = c.compute((cx) => {
-      if (cx.val(s) === 2) {
+      if (cx.get(s) === 2) {
         throw new Error("bad");
       }
-      return cx.val(s);
+      return cx.get(s);
     });
     const seen = [];
     let caught = null;

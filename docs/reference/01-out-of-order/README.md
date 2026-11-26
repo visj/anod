@@ -14,10 +14,10 @@ const results = c.task(query, async (q, c) => {
 });
 
 c.effect((c) => {
-	if (c.pending(results)) {
+	if (c.loading(results)) {
 		show("searching");
 	} else {
-		const { q, items } = c.val(results);
+		const { q, items } = c.get(results);
 		show(`${items.length} results for ${q}`);
 	}
 });

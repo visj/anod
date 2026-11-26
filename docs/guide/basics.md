@@ -1,0 +1,296 @@
+# Basics
+
+The sync half of anod: the context `c`, signals, computes, effects and actions, and when a write lands. Async nodes build on all of it ([Async](async.md)).
+
+anod has these primitives:
+
+| Sync | Async | Role |
+| --- | --- | --- |
+| Signal | | A value you write. |
+| Compute | Task | A derived value. It runs when created, then only when read after a dependency changed. Both can be written too. |
+| Effect | Spawn | A side effect. It runs again whenever what it reads changes, and owns the nodes it creates. |
+| Action | | The slimmest node: it passes one dependency's value to a function, for small writes like setting a DOM property. |
+| `c.set()` | `c.post()` | A write. A post is a write that takes time: what it writes to a task is shown at once, and confirmed or dropped later. |
+
+A **root** owns the nodes created inside it and disposes them together.
+
+## The context `c`
+
+Every callback that anod calls gets a context as `c`. Whatever depends on who is asking goes through it:
+
+| | |
+| --- | --- |
+| `c.get(x)` | Reads `x`, and subscribes this node to it. |
+| `c.peek(x)` | Reads `x` without subscribing. |
+| `c.set(x, value)` | Writes `x`. |
+| `c.guard(fn)` | Writes without running this node again ([Posts and guards](posts-and-guards.md#guarded-writes-cguard)). |
+| `c.compute()`, `c.task()`, `c.effect()`, `c.spawn()`, `c.on()` | Create a node. A root, effect or spawn owns the nodes it creates, and disposes them when it runs again or is disposed. |
+| `c.cleanup()`, `c.recover()`, `c.finalize()`, ... | Register what this run needs done later. |
+
+Every read and write goes through a `c`; a node has no `get()` of its own. `c.get()` is on the contexts of nodes that track what they read. `c.peek()` is on every context, and reads the same value without subscribing.
+
+anod also exports a global `c`, for code that runs outside any callback: top-level code, event handlers, timers. It reads with `c.peek()`, writes with `c.set()` and posts with `c.post()`. It can create nodes too, but nothing owns them: they live until they are garbage collected, or until you dispose them.
+
+Inside a callback, use the callback's own `c`. Naming the parameter `c` in every callback, as the examples here do, shadows the outer one, so the nearest context is always the one in reach.
+
+The examples below use the global `c` where they can, to stay short. An app creates its nodes inside a `root()`.
+
+## Root
+
+A root owns everything created through its `c`, and handles the errors that nothing below it handled.
+
+```ts
+import { root, type RootContext } from "anod";
+
+const app = root((c: RootContext) => {
+	// Create signals, computes and effects here
+});
+// Later, when you're done with it
+app.dispose();
+```
+
+## Signal
+
+A signal holds a value. `c.peek(signal)` returns it, `c.get(signal)` returns it and subscribes, and `c.set(signal, value)` writes it.
+
+A write notifies subscribers when the new value is not `===` the current one. Pass `false`, `signal(value, false)`, for an object that you change in place. Such a signal notifies on every write, without comparing, and its updater may return nothing to keep the same object.
+
+There is no custom equality function. To react only when part of an object changes, read that part through a compute: `c.compute(user, (u) => u.name)` re-runs its readers only when the name changes. Different readers can care about different parts, and `c.equal()` covers anything more custom.
+
+```ts
+import { c, signal } from "anod";
+
+const name = signal("Vilhelm");
+const shape = signal({ job: "dev", hobby: "fidology" }, false);
+
+/** c.peek() returns the current value, and subscribes to nothing. */
+console.log(c.peek(name));
+
+c.effect((c) => {
+	/** c.get() reads and subscribes: the effect runs again when either changes. */
+	console.log(c.get(name), c.get(shape));
+});
+
+/** Written from outside any run: the effect has run again when c.set() returns. */
+c.set(name, "Leif");
+
+/** An updater gets the current value. */
+c.set(name, (prev) => prev + " Eriksson");
+
+/**
+ * A mutable signal is convenient for a structure you change in place.
+ * Returning nothing keeps the same object, and still tells every subscriber.
+ */
+c.set(shape, (s) => {
+	s.job = "self-employed";
+});
+```
+
+`c.touch(x)` tells the subscribers of a signal or a compute that it changed, without writing it: for a value changed in place. It lands as `c.set()` does.
+
+## Writing: `c.set()` and ticks
+
+`c.set(x, value)` is the only way to write, and it writes a signal, a compute or a task. `value` can be an updater, `(prev) => next`.
+
+When the write lands depends on where it is made:
+
+* **From outside any run**, such as an event handler, a timer or top-level code, the write is a tick of its own. Everything that depends on it is up to date when `c.set()` returns, effects included.
+* **From a run**, the write is queued. It lands when the run ends, in one tick with every other write queued by then. A run is any code that anod calls: the fn of a compute, an effect, a root or a `batch()`, a cleanup, a handler. Until the run ends the graph holds still, so a read after your own write still gives the old value.
+
+```ts
+import { c, signal } from "anod";
+
+const celsius = signal(20);
+const fahrenheit = signal(68);
+
+c.effect(fahrenheit, (f) => console.log("fahrenheit:", f));
+c.effect((c) => {
+	c.set(fahrenheit, c.get(celsius) * 1.8 + 32);
+	/** Not landed yet: this run still sees the graph it started with. */
+	console.log("during the run:", c.peek(fahrenheit));
+});
+
+c.set(celsius, 30);
+console.log("after the write:", c.peek(fahrenheit));
+// fahrenheit: 68
+// during the run: 68
+// during the run: 68
+// fahrenheit: 86
+// after the write: 86
+```
+
+A few rules follow from this:
+
+* **Nothing reads half of a change.** Computes and effects run only once a tick's writes have all landed.
+* **An updater runs at the call**, on the value that the writes queued before it will leave. Two updaters in one tick both count. A task's updater is the exception: it runs when its write lands (see [Writing to a task](posts-and-guards.md#writing-to-a-task-cpost)).
+* **A node that writes what it reads runs again** in the next tick. One that never stops is stopped with a `"Cycle detected"` error. A write made with [`c.guard()`](posts-and-guards.md#guarded-writes-cguard) doesn't run its writer again.
+* **After an `await`, the code up to the next `c.suspend()` is one run.** Its writes land together when it ends. Write through the node's own `c` there: the global `c` can't know that it is inside a run after an `await`, so each of its writes would be a tick of its own.
+* **`dispose()` and `refresh()` follow the same rule**: called from a run, they take effect when the run ends.
+
+## Compute
+
+A compute is a derived value. It subscribes to the signals and computes it reads, and is out of date when any of them changes.
+
+```ts
+import { c, signal, LAZY } from "anod";
+
+const temp = signal(10);
+
+/**
+ * A compute runs when it is created: this prints at once. After
+ * that, it runs only when it is read after a dependency changed.
+ */
+const feelsCold = c.compute((c) => {
+	console.log("Evaluating weather");
+	return c.get(temp) < 0;
+});
+
+/** LAZY skips the first run too: this one runs when it is first read. */
+const shiver = c.compute((c) => (c.get(feelsCold) ? "Brr" : ""), "", LAZY);
+
+c.set(temp, 15); // nothing reads feelsCold, so nothing prints
+
+c.effect((c) => {
+	/**
+	 * feelsCold is out of date here, so reading it runs it first:
+	 * the console prints 'Evaluating weather', then 'Not too bad'.
+	 */
+	console.log(c.get(feelsCold) ? "Feels cold" : "Not too bad", c.get(shiver));
+});
+
+c.set(temp, 5); // evaluates, but it is still not cold: the effect doesn't run
+c.set(temp, -10); // from warm to cold: the effect prints 'Feels cold Brr'
+```
+
+Every node also has a single-dependency form: `c.compute(dep, (value, c) => ...)`. It is bound to that one dependency for good and tracks nothing else, which makes it both faster and simpler. Prefer it whenever a node reads one thing.
+
+```ts
+import { c, signal } from "anod";
+
+const name = signal("Vilhelm");
+const isSelf = c.compute(name, (val) => val === "Vilhelm");
+c.effect(isSelf, (self) => console.log(`Is it me? ${self}`));
+```
+
+A compute can be written with `c.set()`, as a signal can. The write overrides what the fn derived, until a dependency changes: the fn then runs again, and gets the written value as `prev`, so it can keep it. This is derived state that the user can also edit, such as an input that starts from a server value, or a selection that survives while its item is still in the list:
+
+```ts
+import { c, signal } from "anod";
+
+const items = signal(["a", "b", "c"]);
+const selected = c.compute((c, prev) => {
+	const list = c.get(items);
+	return list.includes(prev) ? prev : list[0];
+});
+
+c.set(selected, "c"); // the user picks "c"
+c.set(items, ["b", "c", "d"]); // still "c"
+c.set(items, ["x", "y"]); // "c" is gone: "x"
+```
+
+* A compute is brought up to date before it is written, as for a read: one that is out of date runs once, and the write then overrides it. A compute with a reader is always up to date, so nothing runs.
+* A dependency that changes after the write runs the fn again. So does one that changes in the same tick, whichever was written first.
+* The write replaces an error. An updater, `c.set(node, (value) => next)`, runs at the call, as a signal's does.
+
+## Effect
+
+An effect is a side effect that runs again when what it reads changes.
+
+```ts
+import { c, signal } from "anod";
+
+const counter = signal(0);
+c.effect(counter, (val) => {
+	console.log(`Val is ${val}`);
+});
+
+/**
+ * Each write from outside a run is a tick of its own,
+ * so this prints 10 more times, once for each write.
+ */
+for (let i = 0; i < 10; i++) {
+	c.set(counter, (n) => n + 1);
+}
+```
+
+An effect owns the nodes it creates. When it runs again or is disposed, they are disposed first.
+
+```ts
+import { c, root, signal } from "anod";
+
+const allow = signal(false);
+const message = signal("hello");
+
+root((c) => {
+	c.effect(allow, (allowed, c) => {
+		if (allowed) {
+			c.cleanup(() => {
+				console.log("disposing logger");
+			});
+			c.effect(message, (mess) => {
+				console.log(mess);
+			});
+		}
+	});
+});
+
+c.set(allow, true); // inner effect created, prints "hello"
+c.set(message, "world"); // inner effect runs again, prints "world"
+c.set(allow, false); // prints "disposing logger", inner effect disposed
+c.set(message, "ignored"); // nothing happens: no inner effect exists
+```
+
+## Action
+
+An action is the slimmest node, for the most common job in a UI: passing one value to the DOM. `c.on(dep, fn, args)` calls `fn(value, args)` with the dependency's value now, and again each time it changes. That's all it does.
+
+```ts
+import { root, signal } from "anod";
+root((c) => {
+	const name = signal("anod");
+	const el = document.createElement("span");
+	c.on(name, (val) => {
+		el.textContent = val;
+	});
+});
+```
+
+`fn` gets no context, and its reads aren't tracked: the action is bound to its one dependency for good. `args` is passed as `fn`'s second argument, so one shared function can serve many actions without a closure for each:
+
+```ts
+function setTitle(val, el) {
+	el.title = val;
+}
+for (const el of rows) {
+	c.on(title, setTitle, el);
+}
+```
+
+An action has no cleanups, children or async variant, and takes no options. That makes it much smaller than an effect: 7 fields instead of 12. The root or effect that creates it disposes it and recovers its errors: an error in its function, or in a compute it is bound to, goes to its owner's `c.recover()` handlers, and the action is disposed, as an effect would be. In each pass of the flush, actions run after the effects. The node has `dispose()`, `is()` and `refresh()`.
+
+Use an effect for anything that reads more than one value, or needs cleanups, children of its own or async work.
+
+## Batching
+
+`batch(fn)` makes the writes in `fn` one tick. Without it, each `c.set()` from outside a run is a tick of its own.
+
+```ts
+import { c, signal, batch } from "anod";
+
+const first = signal("Ada");
+const last = signal("Lovelace");
+c.effect((c) => {
+	console.log(`${c.get(first)} ${c.get(last)}`);
+});
+
+/**
+ * Without batch: two ticks, and the effect runs twice.
+ * With batch: one tick, and the effect runs once, with both values.
+ */
+batch(() => {
+	c.set(first, "Grace");
+	c.set(last, "Hopper");
+});
+```
+
+A run never needs `batch()`: its writes are one tick already (see [Writing](#writing-cset-and-ticks)).

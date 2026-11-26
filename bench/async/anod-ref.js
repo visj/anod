@@ -17,7 +17,7 @@ function setupTaskUpdate() {
     const gate = new Gate();
     const s = signal(0);
     root((r) => {
-        const t = r.task(async (c) => await c.suspend(io(c.val(s) * 2)));
+        const t = r.task(async (c) => await c.suspend(io(c.get(s) * 2)));
         r.spawn(async (c) => {
             gate.hit(await c.suspend(t));
         });
@@ -40,7 +40,7 @@ function setupSettledAwait() {
     root((r) => {
         const t = r.task(async (c) => await c.suspend(io(10)));
         r.spawn(async (c) => {
-            const x = c.val(s);
+            const x = c.get(s);
             gate.hit(x + (await c.suspend(t)));
         });
     });
@@ -61,7 +61,7 @@ function setupSpawnUpdate() {
     const s = signal(0);
     root((r) => {
         r.spawn(async (c) => {
-            gate.hit(await c.suspend(io(c.val(s))));
+            gate.hit(await c.suspend(io(c.get(s))));
         });
     });
     let i = 0;
@@ -81,7 +81,7 @@ function setupSpawnAwaits() {
     const s = signal(0);
     root((r) => {
         r.spawn(async (c) => {
-            let v = c.val(s);
+            let v = c.get(s);
             for (let k = 0; k < 100; k++) {
                 v = await c.suspend(io(v + 1));
             }
@@ -106,7 +106,7 @@ function setupChain() {
     const gate = new Gate();
     const s = signal(0);
     root((r) => {
-        let prev = r.task(async (c) => await c.suspend(io(c.val(s))));
+        let prev = r.task(async (c) => await c.suspend(io(c.get(s))));
         for (let k = 1; k < 10; k++) {
             const dep = prev;
             prev = r.task(async (c) => {
@@ -136,7 +136,7 @@ function setupWaterfall() {
     const s = signal(0);
     root((r) => {
         const t = r.task(async (c) => {
-            let v = c.val(s);
+            let v = c.get(s);
             for (let k = 0; k < 5; k++) {
                 v = await c.suspend(io(v + 1));
             }
@@ -164,7 +164,7 @@ function setupFanIn() {
     root((r) => {
         const tasks = [];
         for (let k = 0; k < 10; k++) {
-            tasks.push(r.task(async (c) => await c.suspend(io(c.val(s) + k))));
+            tasks.push(r.task(async (c) => await c.suspend(io(c.get(s) + k))));
         }
         r.spawn(async (c) => {
             gate.hit(sum(await c.suspend(tasks)));
@@ -186,7 +186,7 @@ function setupFanOut() {
     const gate = new Gate();
     const s = signal(0);
     root((r) => {
-        const t = r.task(async (c) => await c.suspend(io(c.val(s))));
+        const t = r.task(async (c) => await c.suspend(io(c.get(s))));
         for (let k = 0; k < 50; k++) {
             r.spawn(async (c) => {
                 gate.hit(await c.suspend(t));
@@ -209,7 +209,7 @@ function setupDiamond() {
     const gate = new Gate();
     const s = signal(0);
     root((r) => {
-        const a = r.task(async (c) => await c.suspend(io(c.val(s))));
+        const a = r.task(async (c) => await c.suspend(io(c.get(s))));
         const b = r.task(async (c) => await c.suspend(io((await c.suspend(a)) + 1)));
         const d2 = r.task(async (c) => await c.suspend(io((await c.suspend(a)) * 2)));
         const d = r.task(async (c) => {
@@ -238,7 +238,7 @@ function setupTypeahead() {
     const gate = new Gate();
     const query = signal(0);
     root((r) => {
-        const results = r.task(async (c) => await c.suspend(io(c.val(query) * 2)));
+        const results = r.task(async (c) => await c.suspend(io(c.get(query) * 2)));
         r.spawn(async (c) => {
             gate.hit(await c.suspend(results));
         });
@@ -263,7 +263,7 @@ function setupDashboard() {
     const filter = signal(0);
     root((r) => {
         for (let k = 0; k < 20; k++) {
-            const data = r.task(async (c) => await c.suspend(io(c.val(filter) + k)));
+            const data = r.task(async (c) => await c.suspend(io(c.get(filter) + k)));
             r.spawn(async (c) => {
                 gate.hit((await c.suspend(data)) - k);
             });
@@ -309,7 +309,7 @@ function setupErrors() {
     const s = signal(0);
     root((r) => {
         const t = r.task(async (c) => {
-            const v = await c.suspend(io(c.val(s)));
+            const v = await c.suspend(io(c.get(s)));
             if (v % 2) {
                 throw new LoadError(v);
             }
