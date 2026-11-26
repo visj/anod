@@ -1694,16 +1694,10 @@ function needsUpdate(node) {
 	let dep = node._dep1;
 	if (dep !== null) {
 		let flag = dep._flag;
-		if (flag & FLAG_STALE) {
+		/** Only a compute is ever stale or pending. */
+		if (flag & (FLAG_STALE | FLAG_PENDING)) {
 			FENCE = SEED;
-			dep._update();
-		} else if (flag & FLAG_PENDING) {
-			FENCE = SEED;
-			if (flag & FLAG_SINGLE) {
-				checkSingle(/** @type {Receiver} */(dep));
-			} else {
-				checkRun(/** @type {Receiver} */(dep));
-			}
+			dep._refresh();
 		} else if (flag & FLAG_RUNNING) {
 			throw new Error(CYCLE);
 		}
@@ -1717,16 +1711,9 @@ function needsUpdate(node) {
 		for (let i = 0; i < len; i += 2) {
 			dep = deps[i];
 			let flag = dep._flag;
-			if (flag & FLAG_STALE) {
+			if (flag & (FLAG_STALE | FLAG_PENDING)) {
 				FENCE = SEED;
-				dep._update();
-			} else if (flag & FLAG_PENDING) {
-				FENCE = SEED;
-				if (flag & FLAG_SINGLE) {
-					checkSingle(/** @type {Receiver} */(dep));
-				} else {
-					checkRun(/** @type {Receiver} */(dep));
-				}
+				dep._refresh();
 			} else if (flag & FLAG_RUNNING) {
 				throw new Error(CYCLE);
 			}
@@ -1838,20 +1825,10 @@ function checkRun(node) {
 					}
 				}
 				i = 0;
-			} else if (resumeFrom === -1) {
-				/** Returned from processing dep1 — check if it changed */
-				if (node._dep1._ctime > lastRun) {
-					node._update();
-					break scan;
-				}
-				i = 0;
 			} else {
-				/** Returned from processing _deps[resumeFrom] — check ctime */
-				if (node._deps[resumeFrom]._ctime > lastRun) {
-					node._update();
-					break scan;
-				}
-				i = resumeFrom + 2;
+				/** Resumed after dep1 (-1) or _deps[resumeFrom]: the ascend
+				 *  found that child unchanged already. */
+				i = resumeFrom === -1 ? 0 : resumeFrom + 2;
 			}
 
 			let deps = node._deps;
@@ -2599,23 +2576,11 @@ ComputeProto.get = function () {
 			throw new Error(ILLEGAL_READ);
 		}
 		if (IDLE) {
-			IDLE = false;
-			try {
-				if (flag & FLAG_STALE || needsUpdate(this)) {
-					FENCE = SEED;
-					this._update();
-				}
-				if (queued()) {
-					/** The flush may dispose it, which drops its value: the
-					 *  read still gets what its own run computed. */
-					let value = this._flag & FLAG_ERROR ? this._value._err : this._value;
-					flush();
-					if (this._flag & FLAG_DISPOSED) {
-						return value;
-					}
-				}
-			} finally {
-				IDLE = true;
+			/** The flush may dispose it, which drops its value: the
+			 *  read still gets what its own run computed. */
+			let value = transact(readCompute, this);
+			if (this._flag & FLAG_DISPOSED) {
+				return value;
 			}
 		} else {
 			this._refresh();
@@ -2623,6 +2588,22 @@ ComputeProto.get = function () {
 	}
 	return this._flag & FLAG_ERROR ? this._value._err : this._value;
 };
+
+/**
+ * get()'s transaction body at idle: brings the compute up to date, and
+ * reads it before the flush that follows. A pending compute checks its
+ * deps with needsUpdate(), lighter than checkRun() for the common case
+ * of a read from outside the graph.
+ * @param {Compute} node
+ * @returns {*}
+ */
+function readCompute(node) {
+	if (node._flag & FLAG_STALE || needsUpdate(node)) {
+		FENCE = SEED;
+		node._update();
+	}
+	return node._flag & FLAG_ERROR ? node._value._err : node._value;
+}
 
 ComputeProto.val = val;
 
@@ -2698,6 +2679,7 @@ ComputeProto._update = function () {
 		this._flag |= FLAG_ERROR;
 	} else if (!(flag & (FLAG_TRACKING | FLAG_SETUP))) {
 		try {
+			let ctx = flag & FLAG_ASYNC ? enterTask(this) : this;
 			if (flag & FLAG_BOUND) {
 				let dep = this._dep1;
 				if (dep._flag & (FLAG_STALE | FLAG_PENDING)) {
@@ -2706,17 +2688,12 @@ ComputeProto._update = function () {
 				if (dep._flag & (FLAG_ERROR | FLAG_DISPOSED | FLAG_RUNNING)) {
 					throw boundError(this, dep);
 				}
-				value = this._fn(dep._value, flag & FLAG_ASYNC ? enterTask(this) : this, prev);
+				value = this._fn(dep._value, ctx, prev);
 			} else {
-				value = this._fn(flag & FLAG_ASYNC ? enterTask(this) : this, prev);
+				value = this._fn(ctx, prev);
 			}
 		} catch (error) {
-			value = defect(error);
-			/** A throw wins over a callback, settled or not. */
-			if (this._flag & FLAG_CALLBACK) {
-				dropStep(this);
-			}
-			this._flag = (this._flag | FLAG_ERROR) & ~FLAG_CALLBACK;
+			value = failRun(this, error);
 		}
 	} else {
 		/** Setup or dynamic, so unbound: bump STAMP for dep tracking */
@@ -2749,13 +2726,8 @@ ComputeProto._update = function () {
 		try {
 			value = this._fn(flag & FLAG_ASYNC ? enterTask(this) : this, prev);
 		} catch (error) {
-			value = defect(error);
+			value = failRun(this, error);
 			threw = true;
-			/** A throw wins over a callback, settled or not. */
-			if (this._flag & FLAG_CALLBACK) {
-				dropStep(this);
-			}
-			this._flag = (this._flag | FLAG_ERROR) & ~FLAG_CALLBACK;
 		}
 
 		if (flag & FLAG_SETUP) {
@@ -2817,9 +2789,8 @@ ComputeProto._update = function () {
 		/** Callbacks and a promise give the run two ends: it fails, as a
 		 *  throw in the fn does. The promise is let go, settled or not. */
 		if (state & FLAG_CALLBACK && isThenable(value)) {
-			dropStep(this);
-			value = defect(twoEnds(value));
-			state = this._flag = (this._flag | FLAG_ERROR) & ~FLAG_CALLBACK;
+			value = failRun(this, twoEnds(value));
+			state = this._flag;
 		}
 		if (state & FLAG_CALLBACK) {
 			/** What a callback delivered while the fn ran ends the run,
@@ -2829,9 +2800,7 @@ ComputeProto._update = function () {
 			try {
 				value = runStep(this);
 			} catch (err) {
-				dropStep(this);
-				value = defect(err);
-				this._flag |= FLAG_ERROR;
+				value = failRun(this, err);
 			}
 			/** Nothing delivered yet, or a step waits: loading from here
 			 *  on. Like the promise path, the settle that ends loading
@@ -3147,6 +3116,7 @@ EffectProto._update = function () {
 
 	if (!(flag & (FLAG_TRACKING | FLAG_SETUP))) {
 		try {
+			let ctx = flag & FLAG_ASYNC ? enterSpawn(this) : this;
 			if (flag & FLAG_BOUND) {
 				let dep = this._dep1;
 				if (dep._flag & (FLAG_STALE | FLAG_PENDING)) {
@@ -3155,9 +3125,9 @@ EffectProto._update = function () {
 				if (dep._flag & (FLAG_ERROR | FLAG_DISPOSED | FLAG_RUNNING)) {
 					throw boundError(this, dep);
 				}
-				value = this._fn(dep._value, flag & FLAG_ASYNC ? enterSpawn(this) : this, args);
+				value = this._fn(dep._value, ctx, args);
 			} else {
-				value = this._fn(flag & FLAG_ASYNC ? enterSpawn(this) : this, args);
+				value = this._fn(ctx, args);
 			}
 		} finally {
 			/** Kept in flag for the tail, which needs the bits the fn set. */
@@ -7186,6 +7156,22 @@ function boundError(node, dep) {
 }
 
 /**
+ * Fails a compute's run with what it threw. A throw wins over a
+ * callback, settled or not: the step is dropped. Kept out of _update,
+ * where it would only add bytecode.
+ * @param {Compute} node
+ * @param {*} error
+ * @returns {Defect}
+ */
+function failRun(node, error) {
+	if (node._flag & FLAG_CALLBACK) {
+		dropStep(node);
+	}
+	node._flag = (node._flag | FLAG_ERROR) & ~FLAG_CALLBACK;
+	return defect(error);
+}
+
+/**
  * Classifies a caught value as a Defect of a type `keep` allows: a
  * Defect of such a type keeps its identity, one of another type is a
  * PANIC with the same error and inner errors, and anything else, thrown
@@ -8027,6 +8013,7 @@ function flush() {
 			}
 			if (cycle++ >= 1e5) {
 				collect(new Error(CYCLE));
+				dropQueues();
 				break;
 			}
 		} while (
@@ -8041,17 +8028,6 @@ function flush() {
 		/** Only the outermost transaction goes back to idle. */
 		FLUSHING = false;
 		IDLE = idle;
-		/** A drain that ran to the end left every queue empty. */
-		if (
-			SENDER_COUNT > 0 ||
-			DISPOSER_COUNT > 0 ||
-			COMPUTE_COUNT > 0 ||
-			SCOPE_COUNT > 0 ||
-			RECEIVER_COUNT > 0 ||
-			ACTION_COUNT > 0
-		) {
-			dropQueues();
-		}
 		if (KILLED.length !== 0) {
 			KILLED = [];
 		}
@@ -8072,12 +8048,16 @@ function flush() {
 function dropQueues() {
 	for (let i = 0; i < SENDER_COUNT; i++) {
 		SENDERS[i]._flag &= ~FLAG_SCHEDULED;
-		SENDERS[i] = PAYLOADS[i] = UPDATES[i] = null;
 	}
-	DISPOSER_COUNT = SENDER_COUNT = COMPUTE_COUNT = SCOPE_COUNT = RECEIVER_COUNT = ACTION_COUNT = 0;
+	/** The slots let go of what they held: a dispose loop the guard
+	 *  stopped leaves nodes past its count. */
+	SENDERS.length = PAYLOADS.length = UPDATES.length = DISPOSES.length =
+		COMPUTES.length = RECEIVERS.length = ACTIONS.length = 0;
 	for (let i = 0; i < LEVELS.length; i++) {
 		LEVELS[i] = 0;
+		SCOPES[i].length = 0;
 	}
+	DISPOSER_COUNT = SENDER_COUNT = COMPUTE_COUNT = SCOPE_COUNT = RECEIVER_COUNT = ACTION_COUNT = 0;
 }
 
 /**

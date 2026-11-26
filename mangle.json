@@ -434,7 +434,9 @@
       "$queueSettle": "Ur",
       "$abortCtrl": "Vr",
       "$addAt": "Wr",
-      "$joinTwo": "Xr"
+      "$joinTwo": "Xr",
+      "$readCompute": "Yr",
+      "$failRun": "Zr"
     }
   },
   "props": {
