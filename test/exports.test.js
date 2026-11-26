@@ -172,7 +172,6 @@ describe("declarations", () => {
             "n.is(Defect.Fatal);",
             "c.compute((cx) => { cx.panic('x'); });",
             "n.get();",
-            "c.get(n);",
             "c.compute(n, (v, cx) => cx.get(n));",
             "c.compute((cx) => cx.val(n));",
             "c.task(async (cx) => { cx.alive(); });",

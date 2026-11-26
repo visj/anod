@@ -109,8 +109,10 @@ describe("root() that throws leaves nothing behind", () => {
 });
 
 describe("unmounting in the guard's window", () => {
-    /** DECIDED (2026-11-25, was U3): a continuation the guard let through after its owner moved on (here, the root was unmounted in the window) is a stale run, so its error is dropped, as its result would be: no handler is asked and nothing rejects unhandled. With c.shield() the root waits, and its handler is asked (pinned, test/lifecycle-shield.test.js). */
-    test("a held child's error after an unmount in the window is dropped", () => {
+    /** Changed 2026-11-26 (was DECIDED 2026-11-25, U3): a continuation the
+     *  guard let through locks its owners as c.shield() does, so the
+     *  unmount waits for it, and the root's handler is asked. */
+    test("a held child's error after an unmount in the window reaches the root, whose disposal waits", () => {
         const out = runIsolated(`
             const log = [];
             process.on("unhandledRejection", (e) => log.push("unhandled " + e.error));
@@ -127,11 +129,12 @@ describe("unmounting in the guard's window", () => {
             Promise.resolve().then(() => app.dispose());
             setTimeout(() => console.log(JSON.stringify(log)), 20);
         `);
-        expect(out).toEqual([]);
+        expect(out).toEqual(["root late"]);
     });
 
-    /** DECIDED (2026-11-25, was U3): as above. The owner re-ran at once, so the old run's child is stale, and its error is dropped instead of landing in the handler the owner's new run registered. */
-    test("a held child of an owner's old run does not fail into the owner's new run's handler", async () => {
+    /** Changed 2026-11-26: the owner's re-run waits for the continuation,
+     *  so the error lands in the run it belongs to, never the new one. */
+    test("a held child of an owner's old run fails into that run's handler, not the new run's", async () => {
         const log = [];
         const route = signal(0);
         const fetched = deferred();
@@ -151,7 +154,7 @@ describe("unmounting in the guard's window", () => {
         /** Queued after the guard's check, before the continuation. */
         Promise.resolve().then(() => c.set(route, 1));
         await settle();
-        expect(log).toEqual([]);
+        expect(log).toEqual(["owner0 caught old request failed"]);
         app.dispose();
     });
 });

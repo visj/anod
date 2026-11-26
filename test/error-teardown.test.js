@@ -103,7 +103,9 @@ describe("a cleanup error on dispose", () => {
         expect(err.inner).toBe(null);
     });
 
-    test("a compute disposed with its root goes to the root's handler; disposed on its own, dispose() throws it", () => {
+    /** Changed 2026-11-26: a compute knows its owner, so disposed on its
+     *  own, its teardown's error goes to the owner's handler too. */
+    test("a compute's teardown error goes to its root's handler, disposed with the root or on its own", () => {
         const log = [];
         let d1, d2;
         const r = root((r) => {
@@ -123,11 +125,10 @@ describe("a cleanup error on dispose", () => {
             c.peek(d1);
             c.peek(d2);
         });
-        const err = thrown(() => d2.dispose());
-        expect(err.error).toBe("alone");
-        expect(log).toEqual([]);
+        expect(thrown(() => d2.dispose())).toBe(null);
+        expect(log).toEqual(["root alone"]);
         expect(thrown(() => r.dispose())).toBe(null);
-        expect(log).toEqual(["root with root"]);
+        expect(log).toEqual(["root alone", "root with root"]);
     });
 
     test("a child and then its root disposed in one batch: the root's handler is asked once", () => {

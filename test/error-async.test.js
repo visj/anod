@@ -240,7 +240,10 @@ describe("a spawn that fails after an await", () => {
         app.dispose();
     });
 
-    test("a held continuation that throws after its owner re-ran, with no handler of its own: the error is dropped", async () => {
+    /** Changed 2026-11-26: a continuation the guard let through locks its
+     *  owners, as a shield does, so the owner re-runs after it: the error
+     *  belongs to the owner's run 0, whose handler is asked. */
+    test("a held continuation that throws while its owner's re-run waits: the owner's run is asked", async () => {
         const res = runIsolated(`
             const rejected = [];
             process.on("unhandledRejection", (r) => rejected.push(String(r.error)));
@@ -266,7 +269,7 @@ describe("a spawn that fails after an await", () => {
             go();
             setTimeout(() => console.log(JSON.stringify({ log, rejected })), 20);
         `);
-        expect(res).toEqual({ log: [], rejected: [] });
+        expect(res).toEqual({ log: ["owner0 continuation failed"], rejected: [] });
     });
 });
 

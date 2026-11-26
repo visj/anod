@@ -419,9 +419,12 @@ root((r) => {
 		expectType<number>()(c.peek(count));
 	});
 });
-// The global c and a root track nothing, and a node has no get() of its own
-// @ts-expect-error
-c.get(count);
+// The global c and a root track nothing: their get() reads as peek() does
+expectType<number>()(c.get(count));
+root((r) => {
+	expectType<number>()(r.get(count));
+});
+// A node has no get() of its own
 // @ts-expect-error
 count.get();
 

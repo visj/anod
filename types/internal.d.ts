@@ -159,7 +159,8 @@ export declare var Signal: SignalConstructor;
 export interface Compute<T = any> extends ReadonlySignal<T> {
 	/** For the type checker only: what c.set() takes. */
 	readonly [WRITABLE]: T;
-	dispose(): void;
+	/** Disposes the compute. The promise resolves once it is torn down. */
+	dispose(): Promise<void>;
 	cleanup(fn: () => void): void;
 	/** Runs the compute again, as if a dependency had changed. */
 	refresh(): void;
@@ -220,10 +221,13 @@ export interface Root {
 	cleanup(fn: () => void): void;
 	/**
 	 * Disposes the root and everything it owns. A shielded effect under it
-	 * (`c.shield()`) makes the disposal wait until its activation ends;
-	 * `force` ends the shields and disposes now.
+	 * (`c.shield()`), or a continuation that a suspend let through, makes
+	 * the disposal wait until that ends; `force` ends them and disposes
+	 * now. The promise resolves once the teardown has run, its last
+	 * cleanup included: await it before reusing what the tree held. It
+	 * never rejects.
 	 */
-	dispose(force?: boolean): void;
+	dispose(force?: boolean): Promise<void>;
 }
 
 export interface RootConstructor {
@@ -289,7 +293,8 @@ export interface Action {
 	is(status: Status): boolean;
 	/** Runs the action again, as if its dep had changed. */
 	refresh(): void;
-	dispose(): void;
+	/** Disposes the action. The promise resolves once it is torn down. */
+	dispose(): Promise<void>;
 }
 
 export interface ActionConstructor {
@@ -625,6 +630,12 @@ export interface SpawnReader extends SpawnContext, Reader {}
 
 /** Base factory — unowned node creation. Root and Effect extend this. */
 export interface Factory extends Toucher, Poster {
+	/**
+	 * Reads a sender. In a run it subscribes; on the global `c` and on a
+	 * root, which track nothing, it reads as `c.peek()` does. Code that
+	 * takes a context can read through `c.get()` whichever it is given.
+	 */
+	get<T>(sender: ReadonlySignal<T>): T;
 	// Unbound compute
 	compute<U>(fn: (c: ComputeReader) => U): Compute<U>;
 	compute<U>(fn: (c: ComputeReader, prev: U) => U, seed: U, opts?: Mode): Compute<U>;

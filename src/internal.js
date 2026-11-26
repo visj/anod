@@ -1,5 +1,5 @@
 import {
-	IChannel,
+	Context,
 	Disposer,
 	Factory,
 	Owner,
@@ -84,16 +84,15 @@ const FLAG_CLEANING = 1 << 17;
 /** Walking an array await (waitArray): settleNotify neither subscribes
  *  it as a waiter nor wakes it as one: its walk rescans instead. */
 const FLAG_BLOCKED = 1 << 18;
-/** Held by a shield, its own or one below it: its re-run and its
- *  disposal wait until the shield releases. */
+/** Locked, by a shield or a step's hold, its own or one below it: its
+ *  re-run and its disposal wait until the lock ends (LOCKS). */
 const FLAG_SHIELD = 1 << 19;
 /** c.suspend() was called in this activation. With the callback form,
  *  the callback settles it. */
 const FLAG_SUSPEND = 1 << 20;
 /** On a task or an effect whose guarded await let its continuation
- *  through: its re-run, and an effect's disposal, wait until that step
- *  ends, at its next suspend or its settle (holdStep). Nothing above it
- *  is held. */
+ *  through, until that step ends (holdStep). Its owners, and an effect
+ *  itself, are locked meanwhile. */
 const FLAG_HOLD = 1 << 21;
 /** Has _dep1 and no _deps, so a pull checks it with checkSingle. */
 const FLAG_SINGLE = 1 << 22;
@@ -434,7 +433,7 @@ var ACTION_COUNT = 0;
  * The guarded writes, as triples [writer, context, fn, ...], landed by a
  * microtask (landGuards). The array is replaced when they land, so a
  * guard made while they land waits for the next microtask.
- * @type {Array<Receiver | TaskContext | SpawnContext | Function | null>}
+ * @type {Array<Receiver | Context | Function | null>}
  */
 var GUARDS = [];
 
@@ -464,14 +463,18 @@ var HELD = [];
 
 
 /**
- * The effects whose activation is shielded. An owner is
- * FLAG_SHIELD while a shield is on it or below it: shield() sets the
- * flag up the path, and countOff() clears the released path and sets it
- * again from the shields that remain. Only a few are ever active.
- * @const @type {Array<Effect>}
+ * The locks on owner paths, [node, start, time] each: an effect's
+ * shield, and the hold of a step a guard let through. An owner is
+ * FLAG_SHIELD while a lock starts at it or below it: lock() sets the
+ * flag up the path, and a lock that ends clears its path and sets
+ * again what the others lock (lockAll). A shield locks its effect, and
+ * lasts until the activation ends; its time is -1. A hold locks an
+ * effect, or a task's owners, until the step ends (endStep): a re-run
+ * or a disposal waits for it to run. A task's own re-run waits through
+ * FLAG_HOLD. Only a few are ever active.
+ * @const @type {Array<Array<*>>}
  */
-var SHIELDS = [];
-
+var LOCKS = [];
 
 /**
  * How many posts have started: a post's number is its _time.
@@ -604,7 +607,7 @@ Clock.prototype._flag = 0;
 Clock.prototype._type = 0;
 /** @type {number} */
 Clock.prototype._level = -1;
-/** @type {IChannel | null} */
+/** @type {Channel | null} */
 Clock.prototype._chan = null;
 /** @type {Owner | null} */
 Clock.prototype._owner = null;
@@ -696,8 +699,10 @@ function Compute(fn, flag, dep1, seed) {
 	this._ctime = 0;
 	/** @type {Hooks} */
 	this._hooks = null;
-	/** @type {IChannel | null} */
+	/** @type {Channel | null} */
 	this._chan = null;
+	/** @type {Owner | null} The owner that adopted it (addOwned), or null. */
+	this._owner = null;
 }
 
 /**
@@ -731,7 +736,7 @@ function Effect(flag, fn, dep1, owner, args) {
 	this._level = 0;
 	/** @type {Owner | null} */
 	this._owner = owner;
-	/** @type {IChannel | null} */
+	/** @type {Channel | null} */
 	this._chan = null;
 	/** @type {W | undefined} */
 	this._args = args;
@@ -774,13 +779,12 @@ function Action(fn, dep1, owner, args) {
  * for its context (enterTask), and so does a sync node's callback
  * suspend.
  * @constructor
- * @implements {IChannel}
+ * @implements {Resolver}
  */
 function Channel() {
-	/** @type {Compute | null} The first responder the node waits on. */
-	/** @type {Array<Compute> | null} Additional responders. */
+	/** @type {Array<Compute> | null} The tasks the node waits on. */
 	this._responds = null;
-	/** @type {Array<AsyncReceiver | (function(*): void)> | null} 3-stride: [awaiter, resolve, reject]. */
+	/** @type {Array<AsyncReceiver | function(*, boolean): void> | null} The nodes waiting on this task, in pairs: [awaiter, fn(value, isError)]. */
 	this._waiters = null;
 	/** @type {AbortController | null} */
 	this._controller = null;
@@ -794,7 +798,7 @@ function Channel() {
 	 *  not yet part of it, in order. The post is null once it has settled.
 	 */
 	this._log = null;
-	/** @type {TaskContext | SpawnContext | null} The current activation's context. */
+	/** @type {Context | null} The current activation's context. */
 	this._ctx = null;
 }
 
@@ -808,6 +812,7 @@ function Channel() {
  * Only a task and a spawn get one. A sync compute or effect gets the
  * node itself, as nothing of its run outlives it but its cleanups.
  * @constructor
+ * @implements {Context}
  * @param {Compute} node
  */
 function TaskContext(node) {
@@ -818,6 +823,7 @@ function TaskContext(node) {
 /**
  * The `c` of one activation of a spawn, as TaskContext is a task's.
  * @constructor
+ * @implements {Context}
  * @param {Effect} node
  */
 function SpawnContext(node) {
@@ -894,7 +900,7 @@ SignalProto._ctime = 0;
  * keeps no reference back to its owner. It owns nothing either:
  * sweepTree() walks it as a leaf.
  */
-ComputeProto._owner = ComputeProto._owned = null;
+ComputeProto._owned = null;
 
 /**
  * The Effect fields an Action does not have, for the shared paths
@@ -2873,6 +2879,11 @@ function peek(sender) {
 
 ClockProto.peek = ComputeProto.peek = EffectProto.peek = peek;
 
+/** On the global `c` and a root, which track nothing, c.get() is
+ *  c.peek(): code that takes a context reads through c.get() whichever
+ *  it is given. */
+ClockProto.get = peek;
+
 /* Computes and tasks. */
 
 /**
@@ -3352,7 +3363,7 @@ ComputeProto._dispose = function () {
 	}
 	let error = this._hooks !== null ? clearHooks(this) : null;
 	endContext(this);
-	this._fn = this._value = this._pending = this._chan = null;
+	this._fn = this._value = this._pending = this._chan = this._owner = null;
 	return error;
 };
 
@@ -3590,12 +3601,11 @@ EffectProto._settle = function (err) {
 	/** The activation ends: a stable spawn's first one ends its setup,
 	 *  unless it failed, and a held step ends with it. */
 	this._flag &= ~(FLAG_LOADING | FLAG_SUSPEND | FLAG_HOLD | (flag & FLAG_ERROR ? 0 : FLAG_SETUP));
-	/** A step a guarded await let through failed after its owner moved
-	 *  on: the owner re-ran or was disposed, and the node's disposal
-	 *  waited for the step. The run is stale, so its error goes to its
-	 *  own handlers, as a catch in the continuation would take it, and
-	 *  no further: the owner's handlers are now those of a run it does
-	 *  not belong to, or gone. */
+	/** A step a guarded await let through failed after the node was
+	 *  disposed in the window, a disposal that waited for the step: its
+	 *  owners wait no longer once its lock ends. The run is stale, so its
+	 *  error goes to its own handlers, as a catch in the continuation
+	 *  would take it, and no further. */
 	let orphan = (flag & (FLAG_ERROR | FLAG_HOLD | FLAG_HELD)) === (FLAG_ERROR | FLAG_HOLD | FLAG_HELD);
 
 	/** A disposed node never settles. One whose disposal waits for
@@ -3639,11 +3649,10 @@ EffectProto._settle = function (err) {
 			collect(err);
 		}
 		/** Its own handler took it: a deferred dep that changed during
-		 *  the run re-runs it, and so does what waited for its step. */
-		if ((stale || flag & FLAG_HOLD) && !(this._flag & FLAG_DISPOSED)) {
-			if (stale) {
-				this._flag |= FLAG_STALE;
-			}
+		 *  the run re-runs it. What waited for its step was replayed as
+		 *  its lock ended (endRun). */
+		if (stale && !(this._flag & FLAG_DISPOSED)) {
+			this._flag |= FLAG_STALE;
 			replayHold(this);
 			flush();
 		}
@@ -3652,11 +3661,11 @@ EffectProto._settle = function (err) {
 	if (stale) {
 		this._flag |= FLAG_STALE;
 	}
-	/** A change that arrived while shielded is replayed when the
-	 *  shield releases, and one that waited for the step now. */
+	/** A change that arrived while locked, by a shield or the hold of
+	 *  a step, is replayed when the lock ends. */
 	if (flag & FLAG_SHIELD) {
 		unshield(this);
-	} else if (stale || flag & FLAG_HOLD) {
+	} else if (stale) {
 		replayHold(this);
 		flush();
 	}
@@ -3684,13 +3693,6 @@ EffectProto._receive = function () {
  */
 EffectProto._dispose = function () {
 	if (this._flag & (FLAG_SHIELD | FLAG_HOLD)) {
-		/** Its owner's teardown let it go: the owner runs again or is
-		 *  gone by the time it is torn down, so its teardown's error has
-		 *  no run to go to (disposeHeld), as a stale run's has not. */
-		let owner = this._owner;
-		if (owner !== null && owner._flag & FLAG_CLEANING) {
-			this._flag |= FLAG_FAILED;
-		}
 		deferDispose(this);
 		return null;
 	}
@@ -3885,20 +3887,17 @@ EffectProto.shield = SpawnContextProto.shield = function () {
 	if (!(flag & (FLAG_RUNNING | FLAG_LOADING)) || isKilled(node)) {
 		return;
 	}
-	if (flag & FLAG_SHIELD && SHIELDS.indexOf(node) !== -1) {
-		return;
-	}
-	/** Held for a step: the shield takes the hold over. */
+	/** A hold of its own, or the shield it has, gives way to it. */
 	node._flag &= ~FLAG_HOLD;
-	SHIELDS.push(node);
-	lockPath(node);
+	freeLock(node);
+	lock(node, node, -1);
 };
 
 /**
  * Returns this node's Channel, allocating it into _chan on first use
  * (see Channel). A sync node that never uses one keeps _chan null.
  * @this {AsyncReceiver}
- * @returns {IChannel}
+ * @returns {Channel}
  */
 function _channel() {
 	let channel = this._chan;
@@ -4165,7 +4164,7 @@ function liveOf(ctx) {
  * one: false once the node has run again, a write took the place of its
  * load, or it was disposed. A body checks it after an await to stop
  * early.
- * @this {TaskContext | SpawnContext}
+ * @this {Context}
  * @returns {boolean}
  */
 TaskContextProto.current = SpawnContextProto.current = function () {
@@ -4174,7 +4173,7 @@ TaskContextProto.current = SpawnContextProto.current = function () {
 
 /**
  * @template T
- * @this {TaskContext | SpawnContext}
+ * @this {Context}
  * @param {Sender<T>} sender
  * @returns {T}
  */
@@ -4192,7 +4191,7 @@ TaskContextProto.get = SpawnContextProto.get = function (sender) {
  * Reads as peek() does anywhere, an ended context's too; in a step, a
  * pull doesn't land the step's writes (enter).
  * @template T
- * @this {TaskContext | SpawnContext}
+ * @this {Context}
  * @param {Sender<T>} sender
  * @returns {T}
  */
@@ -4209,7 +4208,7 @@ TaskContextProto.peek = SpawnContextProto.peek = function (sender) {
  * forwards them: on a node they read `this`, with no context to check. */
 
 /**
- * @this {TaskContext | SpawnContext}
+ * @this {Context}
  * @param {number} flag
  * @returns {boolean}
  */
@@ -4218,7 +4217,7 @@ TaskContextProto.is = SpawnContextProto.is = function (flag) {
 };
 
 /**
- * @this {TaskContext | SpawnContext}
+ * @this {Context}
  * @returns {void}
  */
 TaskContextProto.refresh = SpawnContextProto.refresh = function () {
@@ -4232,7 +4231,7 @@ TaskContextProto.refresh = SpawnContextProto.refresh = function () {
 };
 
 /**
- * @this {TaskContext | SpawnContext}
+ * @this {Context}
  * @param {(Sender | Array<Sender>)=} tasks
  * @returns {boolean}
  */
@@ -4247,7 +4246,7 @@ TaskContextProto.loading = SpawnContextProto.loading = function (tasks) {
 };
 
 /**
- * @this {TaskContext | SpawnContext}
+ * @this {Context}
  * @param {function(): void} fn
  * @returns {void}
  */
@@ -4256,7 +4255,7 @@ TaskContextProto.cleanup = SpawnContextProto.cleanup = function (fn) {
 };
 
 /**
- * @this {TaskContext | SpawnContext}
+ * @this {Context}
  * @param {function(): void} fn
  * @returns {void}
  */
@@ -4293,7 +4292,7 @@ SpawnContextProto.recover = function (fn) {
 
 /**
  * @template T
- * @this {TaskContext | SpawnContext}
+ * @this {Context}
  * @param {Sender<T>} sender
  * @param {(function(T): T) | T} value
  * @returns {void}
@@ -4304,7 +4303,7 @@ TaskContextProto.set = SpawnContextProto.set = function (sender, value) {
 
 /**
  * @template T
- * @this {TaskContext | SpawnContext}
+ * @this {Context}
  * @param {Sender<T>} sender
  * @param {(function(T): void)=} fn
  * @returns {void}
@@ -4348,7 +4347,7 @@ WAIT[Symbol.iterator] = function () {
  * For a generator run in TypeScript, which gives every bare yield one
  * type: `yield* c.wait(x)` yields x, and evaluates to what it gives, as
  * `yield x` does, typed by x.
- * @this {TaskContext | SpawnContext}
+ * @this {Context}
  * @param {*} input
  * @returns {!Object}
  */
@@ -5852,16 +5851,27 @@ function isCurrent(node, time) {
 	if (flag & FLAG_HOLD) {
 		return node._type & TYPE_OWNER ? true : !endStep(node);
 	}
-	/** A swept node is stale only for a read to run it again, which
-	 *  replaces the run in flight: until then, that run is its own. */
+	return !isStale(node);
+}
+
+/**
+ * Whether `node`'s run is stale: it is marked so, or a pending dep has
+ * changed, which marks it. A swept node is stale only for a read to run
+ * it again, which replaces the run in flight: until then, that run is
+ * its own.
+ * @param {AsyncReceiver} node
+ * @returns {boolean}
+ */
+function isStale(node) {
+	let flag = node._flag;
 	if ((flag & (FLAG_STALE | FLAG_DISPOSING)) === FLAG_STALE) {
-		return false;
+		return true;
 	}
 	if (flag & FLAG_PENDING && transact(needsUpdate, node)) {
 		node._flag |= FLAG_STALE;
-		return false;
+		return true;
 	}
-	return true;
+	return false;
 }
 
 /**
@@ -6759,7 +6769,7 @@ function removeWaiter(responder, awaiter, fn) {
 
 /**
  * Removes this awaiter from all responders it's waiting on.
- * @param {IChannel} channel
+ * @param {Channel} channel
  * @param {AsyncReceiver} awaiter
  * @returns {void}
  */
@@ -6836,10 +6846,13 @@ function rejectLater(awaiter, payload) {
  * disposed, so nothing being torn down re-runs. An effect's live owner
  * then drops it from `_owned`. A locked node waits for the shields under
  * it; `force` ends them and disposes it now, also after a plain
- * dispose() it is waiting on.
+ * dispose() it is waiting on. The promise resolves once the node is
+ * torn down: at once, once the running drain has disposed it, or once
+ * the locks it waits for end. It never rejects: a teardown's error goes
+ * where it goes without it.
  * @this {Disposer}
  * @param {boolean=} force
- * @returns {void}
+ * @returns {Promise<void>}
  */
 function dispose(force) {
 	if (force === true) {
@@ -6853,6 +6866,15 @@ function dispose(force) {
 			flush();
 		}
 	}
+	let node = this;
+	/** Not gone yet: the drain takes it after the current work, a hop
+	 *  away, and a node that waits for its locks then has a cleanup
+	 *  that resolves, or runs it at once if gone (addHook). */
+	return node._flag & FLAG_DISPOSED ? RESOLVED : RESOLVED.then(function () {
+		return new Promise(function (resolve) {
+			addHook(/** @type {Owner | Receiver} */(node), resolve, 0);
+		});
+	});
 }
 
 /**
@@ -6874,12 +6896,17 @@ RootProto._dispose = function () {
 };
 
 /**
- * Appends `child` to `owner._owned`, lazily allocating the array.
+ * Appends `child` to `owner._owned`, lazily allocating the array, and
+ * points the child back at it: a compute learns its owner here, an
+ * effect has it already. Set here rather than in the constructor or
+ * own(): there, the store cost creating computes up to 17% (measured
+ * 2026-11-26), even where it never ran.
  * @param {Owner} owner
  * @param {Receiver} child
  * @returns {void}
  */
 function addOwned(owner, child) {
+	child._owner = owner;
 	if (owner._owned === null) {
 		owner._owned = [child];
 	} else {
@@ -7274,13 +7301,15 @@ function deferDispose(node) {
  * next suspend (endStep), or at the run's settle. Between the guard and
  * the continuation, jobs already queued run, and a re-run or a disposal
  * of the node one of them causes would let the old run's continuation
- * resume stale, or link its reads into the new run. Held, the node is
- * marked instead, and what waited runs when the step ends. Only the
- * node is held: an owner re-runs or tears down at once, and an effect's
- * own teardown follows its step. A task's disposal is not held: its
- * continuation stops at its next suspend. Neither is a run that has
- * ended, or one with a shield of its own, which waits anyway. A run
- * re-run or disposed since `time` never resumes.
+ * resume stale, or link its reads into the new run. So the hold locks
+ * the path above, as a shield does: from an effect itself, from a
+ * task's owner. A re-run or a disposal there waits, and runs when the
+ * step ends: at its next suspend, its settle, or at the latest when its
+ * first stretch has run (releaseHold). A task's own re-run waits on
+ * FLAG_HOLD; its disposal is not held: its continuation stops at its
+ * next suspend. A run that has ended is not held, nor one with a shield
+ * of its own, which waits anyway. A run re-run or disposed since `time`
+ * never resumes.
  * @param {AsyncReceiver} node
  * @param {number} time - the activation that awaited
  * @returns {boolean} Whether the step runs.
@@ -7296,20 +7325,56 @@ function holdStep(node, time) {
 		return false;
 	}
 	/** The await resumes: the node may suspend again. */
-	flag &= ~FLAG_SUSPEND;
-	if (
-		flag & FLAG_LOADING &&
-		!(flag & FLAG_SHIELD && SHIELDS.indexOf(/** @type {Effect} */(node)) !== -1)
-	) {
-		flag |= FLAG_HOLD;
+	node._flag = flag & ~FLAG_SUSPEND;
+	if (flag & FLAG_LOADING && !(flag & FLAG_SHIELD && lockOf(node) !== -1)) {
+		node._flag |= FLAG_HOLD;
+		let hold = lock(node, /** @type {Owner | null} */(node._type & TYPE_OWNER ? node : node._owner), time);
+		/** The continuation runs a hop after the guard. A step that ends
+		 *  the run, by returning or throwing, settles a hop later, a
+		 *  reaction it queues, and the release follows, as holdTick
+		 *  waits. */
+		RESOLVED.then().then().then(function () {
+			releaseHold(hold);
+		});
 	}
-	node._flag = flag;
 	return true;
 }
 
 /**
- * Ends the step `node` was held for, at its next suspend, or at a
- * task's settle. Whether a re-run or a disposal waited for it: then the
+ * Ends a hold whose continuation has had its turn: it has run its first
+ * stretch, up to a raw await. A step still held ends (endStep). One
+ * that ended otherwise, by its run's settle or a write that replaced
+ * it, has its lock taken off, and what waited for it is replayed.
+ * @param {Array<*>} hold
+ * @returns {void}
+ */
+function releaseHold(hold) {
+	/** A step's writes are pending: they land with its settle when its
+	 *  tick ends, and the release follows, so that the owners run again
+	 *  on the step's whole change. */
+	if (TICKING) {
+		RESOLVED.then(function () {
+			releaseHold(hold);
+		});
+		return;
+	}
+	let i = LOCKS.indexOf(hold);
+	if (i !== -1) {
+		let node = /** @type {AsyncReceiver} */(hold[0]);
+		if (node._flag & FLAG_HOLD && node._time === hold[2]) {
+			transact(endStep, node, void 0);
+		} else {
+			let start = unlock(i);
+			lockAll();
+			transact(replay, start, void 0);
+		}
+	}
+}
+
+/**
+ * Ends the step `node` was held for, at its next suspend, at a task's
+ * settle, or at its release. Whether a re-run or a disposal waited for
+ * it, of the node or an owner: then the
  * suspend gives REGRET, so the stale run takes no further step, a
  * task's settle is dropped, and what waited is scheduled after the job,
  * so that the old run's code before its await finishes first. An effect
@@ -7319,22 +7384,58 @@ function holdStep(node, time) {
  * @returns {boolean} Whether the run is stale.
  */
 function endStep(node) {
-	let flag = (node._flag &= ~FLAG_HOLD);
-	/** On a task, FLAG_HELD is FLAG_EQUAL. */
-	let owner = node._type & TYPE_OWNER;
-	if (!owner && flag & FLAG_DISPOSING) {
-		return false;
+	node._flag &= ~FLAG_HOLD;
+	/** Its first stretch is over: the lock comes off. An effect's starts
+	 *  at itself, so the walk asks it too. A task's own re-run is asked
+	 *  apart, and a swept task's run stays its own until a read
+	 *  replaces it. */
+	let start = freeLock(node);
+	let task = !(node._type & TYPE_OWNER);
+	let stale = task && isStale(node);
+	let moved = ownersMoved(start);
+	if (stale || start !== null) {
+		RESOLVED.then(function () {
+			transact(replayStep, stale ? node : null, start);
+		});
 	}
-	if (!(flag & (owner ? FLAG_STALE | FLAG_HELD | FLAG_DISPOSING : FLAG_STALE))) {
-		if (!(flag & FLAG_PENDING && transact(needsUpdate, node))) {
-			return false;
+	return stale || (moved && !(task && node._flag & FLAG_DISPOSING));
+}
+
+/**
+ * Whether an owner on the path from `node` up runs again or is torn
+ * down, which ends the held run: one marked so while it was locked, or
+ * one whose pending check finds a change.
+ * @param {Owner | null} node
+ * @returns {boolean}
+ */
+function ownersMoved(node) {
+	for (let next = node; next !== null && isOwner(next); next = next._owner) {
+		let flag = next._flag;
+		if (flag & (FLAG_STALE | FLAG_HELD | FLAG_DISPOSING)) {
+			return true;
 		}
-		node._flag |= FLAG_STALE;
+		if (flag & FLAG_PENDING && transact(needsUpdate, next)) {
+			next._flag |= FLAG_STALE;
+			return true;
+		}
 	}
-	RESOLVED.then(function () {
-		transact(replayHold, node);
-	});
-	return true;
+	return false;
+}
+
+/**
+ * Runs what waited for a held step, after the job: a task's re-run,
+ * and what its owners deferred (replay).
+ * @param {Compute | null} task - a held task gone stale
+ * @param {Owner | null} start - where its lock started
+ * @returns {void}
+ */
+function replayStep(task, start) {
+	if (task !== null) {
+		replayHold(task);
+	}
+	if (start !== null) {
+		replay(start);
+	}
 }
 
 /**
@@ -7362,23 +7463,6 @@ function replayHold(node) {
 }
 
 /**
- * Ends every hold in the subtree of `node`, for a disposal that waits
- * for nothing: dispose(true), or a c.fatal() that ends the tree.
- * @param {Owner | Receiver} node
- * @returns {void}
- */
-function endHolds(node) {
-	node._flag &= ~FLAG_HOLD;
-	let owned = node._owned;
-	if (owned !== null) {
-		let count = owned.length;
-		for (let i = 0; i < count; i++) {
-			endHolds(owned[i]);
-		}
-	}
-}
-
-/**
  * Removes `item` from an unordered list without allocating: the last
  * item takes its place.
  * @template T
@@ -7399,14 +7483,15 @@ function unlist(list, item) {
 }
 
 /**
- * Ends the shield of `node`'s activation, which has completed,
- * and replays what it deferred. Does nothing if the node is not
- * shielded itself.
+ * Ends the lock of `node`'s activation, which has completed: its shield
+ * or the hold of its step. A node on the path that is left unlocked is
+ * freed, and what it deferred is replayed. Does nothing if the node has
+ * no lock of its own.
  * @param {Effect | Action} node
  * @returns {void}
  */
 function unshield(node) {
-	if (countOff(node)) {
+	if (freeLock(node) !== null) {
 		replay(node);
 	}
 }
@@ -7424,27 +7509,80 @@ function lockPath(node) {
 }
 
 /**
- * Takes the shield of `node` off SHIELDS, unlocks its path and locks
- * again what the remaining shields hold. A node on the path that is
- * left unlocked is freed: one whose disposal waited (FLAG_HELD) is torn
- * down by replay(), or by the disposal that ended the shields. Does
- * nothing if `node` has no shield.
- * @param {Effect | Action} node
- * @returns {boolean} Whether it had one.
+ * Locks the path from `start` up for `node`.
+ * @param {AsyncReceiver | Action} node
+ * @param {Owner | null} start
+ * @param {number} time - the activation a hold is for, or -1
+ * @returns {Array<*>} the lock
  */
-function countOff(node) {
-	if (!unlist(SHIELDS, node)) {
-		return false;
+function lock(node, start, time) {
+	let entry = [node, start, time];
+	LOCKS.push(entry);
+	lockPath(start);
+	return entry;
+}
+
+/**
+ * Where `node`'s lock is in LOCKS, or -1.
+ * @param {AsyncReceiver | Action} node
+ * @returns {number}
+ */
+function lockOf(node) {
+	for (let i = 0; i < LOCKS.length; i++) {
+		if (LOCKS[i][0] === node) {
+			return i;
+		}
 	}
-	for (let next = /** @type {Owner | null} */(node); next !== null && isOwner(next); next = next._owner) {
+	return -1;
+}
+
+/**
+ * Takes the lock at `i` off LOCKS, and off its path. The caller locks
+ * again what the others lock (lockAll).
+ * @param {number} i
+ * @returns {Owner | null} where it started
+ */
+function unlock(i) {
+	let start = /** @type {Owner | null} */(LOCKS.splice(i, 1)[0][1]);
+	unlockPath(start);
+	return start;
+}
+
+/**
+ * Takes `node`'s lock off, if it has one.
+ * @param {AsyncReceiver | Action} node
+ * @returns {Owner | null} where it started, or null if it had none
+ */
+function freeLock(node) {
+	let i = lockOf(node);
+	if (i === -1) {
+		return null;
+	}
+	let start = unlock(i);
+	lockAll();
+	return start;
+}
+
+/**
+ * Unlocks `node` and every owner above it.
+ * @param {Owner | null} node
+ * @returns {void}
+ */
+function unlockPath(node) {
+	for (let next = node; next !== null && isOwner(next); next = next._owner) {
 		next._flag &= ~FLAG_SHIELD;
 	}
-	/** What the other shields hold is locked again: off the path, that
-	 *  changes nothing. Only a few are ever active. */
-	for (let i = 0; i < SHIELDS.length; i++) {
-		lockPath(SHIELDS[i]);
+}
+
+/**
+ * Locks again what the shields and the holds that remain hold: off the
+ * path just unlocked, that changes nothing. Only a few are ever active.
+ * @returns {void}
+ */
+function lockAll() {
+	for (let i = 0; i < LOCKS.length; i++) {
+		lockPath(/** @type {Owner | null} */(LOCKS[i][1]));
 	}
-	return true;
 }
 
 /**
@@ -7542,7 +7680,6 @@ function disposeHeld(node) {
  * @returns {void}
  */
 function forceDispose(node) {
-	endHolds(node);
 	if (node._flag & FLAG_SHIELD) {
 		let owner = node._owner;
 		endShields(node);
@@ -7563,16 +7700,17 @@ function forceDispose(node) {
  * @returns {void}
  */
 function endShields(node) {
-	/** Backwards: countOff() moves the last shield into the slot it
-	 *  frees, and that one has been looked at already. */
-	for (let i = SHIELDS.length - 1; i >= 0; i--) {
-		for (let next = SHIELDS[i]; next !== null; next = next._owner) {
-			if (next === node) {
-				countOff(SHIELDS[i]);
-				break;
-			}
+	for (let i = LOCKS.length - 1; i >= 0; i--) {
+		let next = LOCKS[i][1];
+		while (next !== null && next !== node) {
+			next = next._owner;
+		}
+		if (next === node) {
+			/** @type {AsyncReceiver} */(LOCKS[i][0])._flag &= ~FLAG_HOLD;
+			unlock(i);
 		}
 	}
+	lockAll();
 }
 
 /* Errors: classifying, collecting, recovering. */
@@ -7926,7 +8064,6 @@ function killTree(node, error) {
 	if (top._flag & FLAG_SHIELD) {
 		endShields(top);
 	}
-	endHolds(top);
 	sweepTree(top);
 	/** Queued even when disposed already, so that a flush runs and
 	 *  throws the FATAL. */
@@ -8027,7 +8164,7 @@ function endRun(node, error) {
 	/** Its own shield ends first, so that its disposal does not wait for
 	 *  it, and the teardown's error is suppressed here. */
 	let owner = node._owner;
-	let shielded = countOff(node);
+	let shielded = freeLock(node) !== null;
 	/** Its handlers declined the run's error: not asked about it again. */
 	if (node._flag & FLAG_RECOVER) {
 		takeHooks(node, FLAG_RECOVER);

@@ -62,7 +62,17 @@ are green apart from the open items; dist gzip went from 14,450 to 14,653
   B6 helper `hookOf` is gone. Two pinned tests flipped (cleanup-order,
   finalize). -7 bytes.
 
-Open: D2–D5, D6 (keep, document?), D7, D12–D14. The guard (B2, B3, D8–D10) is on hold.
+- D14, and the hole behind B14 (feat/implicit-shield, 2026-11-26): a
+  continuation the guard lets through locks its owners, as `c.shield()`
+  does: an effect from itself, a task from its owner, which a compute now
+  knows (`_owner`, set in `addOwned`). A re-run or disposal of the node
+  or an owner waits until the first stretch has run: the next suspend,
+  the settle, or three microtasks after the guard (a raw await). Then the
+  old run takes no further step. `dispose()` returns a promise that
+  resolves after the teardown. Shields and holds share one lock list.
+  Tests: test/implicit-shield.test.js, test/owner-dispose.test.js.
+
+Open: D2–D5, D6 (keep, document?), D7, D12, D13. The guard (B2, B3, D8–D10) is on hold.
 
 ## Confirmed bugs (14)
 

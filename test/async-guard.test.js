@@ -290,7 +290,10 @@ describe("the guard's microtask window", () => {
 		}
 	});
 
-	test("reactions chained after the guard still run inside the step, before the re-run", async () => {
+	/** Changed 2026-11-26: the hold lasts for the continuation's first
+	 *  stretch, which a raw promise chain after c.suspend() is past: the
+	 *  re-run goes first, and the chained code runs as stale code. */
+	test("reactions chained after the guard are past the window: the re-run goes first", async () => {
 		const s = signal(0);
 		const ds = [deferred(), deferred()];
 		const log = [];
@@ -298,14 +301,19 @@ describe("the guard's microtask window", () => {
 			r.spawn(async (cx) => {
 				const n = cx.get(s);
 				log.push("start " + n);
-				await cx.suspend(ds[n].promise).then((x) => x).then((x) => x);
+				/** A raw chain longer than the window. */
+				let p = cx.suspend(ds[n].promise);
+				for (let i = 0; i < 8; i++) {
+					p = p.then((x) => x);
+				}
+				await p;
 				log.push("run " + n);
 			});
 		});
 		ds[0].resolve("a");
 		Promise.resolve().then(() => c.set(s, 1));
 		await settle();
-		expect(log).toEqual(["start 0", "run 0", "start 1"]);
+		expect(log).toEqual(["start 0", "start 1", "run 0"]);
 		r.dispose();
 	});
 
@@ -551,7 +559,10 @@ describe("the guard's microtask window", () => {
 		r.dispose();
 	});
 
-	test("a task disposed in the window is not held: its continuation stops at its next suspend", async () => {
+	/** Changed 2026-11-26: a task knows its owner, so its hold locks the
+	 *  owner as a spawn's does: the root's disposal waits for the
+	 *  continuation's first stretch, and its next suspend stops the run. */
+	test("a task's owner disposed in the window waits for its continuation, whose next suspend stops the run", async () => {
 		const g = deferred();
 		const log = [];
 		let t;
@@ -567,7 +578,7 @@ describe("the guard's microtask window", () => {
 		g.resolve("a");
 		Promise.resolve().then(() => r.dispose());
 		await settle();
-		expect(log).toEqual(["clean", "continued a"]);
+		expect(log).toEqual(["continued a", "clean"]);
 		expect(t.is(Status.Disposed)).toBe(true);
 	});
 

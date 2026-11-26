@@ -1418,10 +1418,11 @@ describe("a held tree disposed from its own continuation", () => {
         expect(log).toEqual(["sp-write", "root-write", "root-last", "outside1"]);
     });
 
-    /** Changed 2026-11-22: a hold is the node's alone. The root tears down
-     *  at once, inside dispose(), and the spawn's own teardown follows its
-     *  step, as a disposal of its own. */
-    test("an unshielded step that disposes its root: the root tears down at once, and the spawn after its step", async () => {
+    /** Changed 2026-11-26 (was 2026-11-22, a hold is the node's alone): a
+     *  continuation the guard let through locks its owners, as a shield
+     *  does, so the root's disposal waits for the step, then tears down
+     *  children first. */
+    test("an unshielded step that disposes its root: the disposal waits for the step, as a shield's does", async () => {
         const w = signal(0);
         const log = [];
         let r;
@@ -1450,7 +1451,7 @@ describe("a held tree disposed from its own continuation", () => {
             });
         });
         await settle();
-        expect(log).toEqual(["root-write", "root-last", "outside1", "step true", "sp-write", "outside2"]);
+        expect(log).toEqual(["step false", "sp-write", "root-write", "root-last", "outside1"]);
     });
 });
 

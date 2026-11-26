@@ -309,6 +309,8 @@ describe("findings", () => {
 	 * caller (collect); (b) accept and document. Hot path? no.
 	 * SKEPTIC: CONFIRMED — reproduced both paths (no hold: "owner0 cleanup0"; held: "owner1 cleanup0"); the U3 rule is exactly "an error must not land in the handler of a run it does not belong to", and disposeHeld's raise(owner) ignores it. Low severity (teardown errors only); relies on the documented guard-to-continuation window, so it is deterministic.
 	 */
+	/** Since 2026-11-26 the owner waits for the continuation, so the spawn
+	 *  is disposed in the owner's own teardown: run 0's handler is asked. */
 	test("a held spawn disposed by its owner's re-run: its cleanup's error does not reach the owner's new run's handler", () => {
 		const res = runIsolated(`
 			const route = signal(0);
@@ -339,9 +341,8 @@ describe("findings", () => {
 			go();
 			setTimeout(() => console.log(JSON.stringify({ log, rejected })), 20);
 		`);
-		/** As a stale run's error: no handler of a run it doesn't belong to, nor above. */
-		expect(res.log).toEqual(["continued"]);
-		expect(res.rejected).toEqual(["cleanup0"]);
+		expect(res.log).toEqual(["continued", "owner0 cleanup0"]);
+		expect(res.rejected).toEqual([]);
 	});
 
 	/**
