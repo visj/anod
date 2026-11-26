@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, LOADING } from "#anod";
+import { signal, root, c, Status } from "#anod";
 
 /**
  * What readers and waiters see when a task settles: a settle inside a
@@ -167,10 +167,10 @@ describe("a step that settles a task whose dep changed in the same settle", () =
 		});
 		seen.length = 0;
 		c.set(go, 1);
-		expect(t.is(LOADING)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(true);
 		resolvers[resolvers.length - 1]();
 		expect(c.peek(t)).toBe(1);
-		expect(t.is(LOADING)).toBe(false);
+		expect(t.is(Status.Loading)).toBe(false);
 		expect(seen[seen.length - 1]).toEqual([false, 1]);
 		expect(seen.some(([p, v]) => !p && v === 0)).toBe(false);
 	});
@@ -203,7 +203,7 @@ describe("a step that settles a task whose dep changed in the same settle", () =
 		await settle();
 		/** The batch made the run stale before other settled: its step is dropped. */
 		expect(runs).toEqual([0, 1]);
-		expect(t.is(LOADING)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(true);
 		expect(c.peek(t)).toBe("seed");
 	});
 
@@ -230,7 +230,7 @@ describe("a step that settles a task whose dep changed in the same settle", () =
 			resolveOther(5);
 		});
 		await settle();
-		expect(t.is(LOADING)).toBe(false);
+		expect(t.is(Status.Loading)).toBe(false);
 		expect(c.peek(t)).toBe(7);
 	});
 });
@@ -297,7 +297,7 @@ describe("a node re-run inside an idle settle", () => {
 		c.set(s, 1);
 		d("b");
 		await settle();
-		expect(sp.is(LOADING)).toBe(false);
+		expect(sp.is(Status.Loading)).toBe(false);
 		expect(log).toEqual(["a0", "b0"]);
 	});
 

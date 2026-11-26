@@ -1,5 +1,5 @@
 import { describe, test, expect, isFatal } from "#test-runner";
-import { signal, root, c, FATAL, DISPOSED } from "#anod";
+import { signal, root, c, Status, Defect } from "#anod";
 
 /**
  * Which tree a c.fatal() ends, from where it is called. The error shape
@@ -38,8 +38,8 @@ describe("the tree a c.fatal() ends", () => {
         });
         const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
-        expect(inner.is(DISPOSED)).toBe(true);
-        expect(outer.is(DISPOSED)).toBe(false);
+        expect(inner.is(Status.Disposed)).toBe(true);
+        expect(outer.is(Status.Disposed)).toBe(false);
         c.set(s, 2);
         expect(log).toEqual(["outer0", "outer1", "outer2"]);
     });
@@ -63,8 +63,8 @@ describe("the tree a c.fatal() ends", () => {
         expect(isFatal(err)).toBe(true);
         /** The child re-ran first, so its old run's cleanup ran then. */
         expect(log).toEqual(["other0", "child", "other1", "child", "top"]);
-        expect(top.is(DISPOSED)).toBe(true);
-        expect(other.is(DISPOSED)).toBe(false);
+        expect(top.is(Status.Disposed)).toBe(true);
+        expect(other.is(Status.Disposed)).toBe(false);
         other.dispose();
     });
 
@@ -84,10 +84,10 @@ describe("the tree a c.fatal() ends", () => {
             });
         });
         const err = thrown(() => c.set(s, 1));
-        expect(err.type).toBe(FATAL);
+        expect(err.type).toBe(Defect.Fatal);
         expect(err.error).toBe("esc:boom");
         expect(log).toEqual(["own"]);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
     test("c.fatal() in a finalizer of a completed run ends the tree", () => {
@@ -106,9 +106,9 @@ describe("the tree a c.fatal() ends", () => {
             });
         });
         const err = thrown(() => c.set(s, 1));
-        expect(err.type).toBe(FATAL);
+        expect(err.type).toBe(Defect.Fatal);
         expect(log).toEqual(["fin0", "fin1", "rc"]);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
     /** A root fn is a run: its write is flushed when the fn returns, so the

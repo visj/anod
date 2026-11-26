@@ -1,6 +1,6 @@
 import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
-import { signal, root, c, DISPOSED, LOADING } from "#anod";
-import { PANIC } from "#anod-internal";
+import { signal, root, c, Status } from "#anod";
+import { Defect } from "#anod-internal";
 import { spawnSync } from "node:child_process";
 
 const tick = () => Promise.resolve();
@@ -314,11 +314,11 @@ describe("shield", () => {
       });
       r1.dispose();
       expect(order).toEqual(["start"]);
-      expect(r1.is(DISPOSED)).toBe(false);
+      expect(r1.is(Status.Disposed)).toBe(false);
       d.resolve();
       await settle();
       expect(order).toEqual(["start", "end", "spawn cleanup", "root cleanup"]);
-      expect(r1.is(DISPOSED)).toBe(true);
+      expect(r1.is(Status.Disposed)).toBe(true);
     });
 
     test("disposal waits for every shield under the owner", async () => {
@@ -342,11 +342,11 @@ describe("shield", () => {
       a.resolve();
       await settle();
       expect(order).toEqual(["a"]);
-      expect(r1.is(DISPOSED)).toBe(false);
+      expect(r1.is(Status.Disposed)).toBe(false);
       b.resolve();
       await settle();
       expect(order).toEqual(["a", "b", "root cleanup"]);
-      expect(r1.is(DISPOSED)).toBe(true);
+      expect(r1.is(Status.Disposed)).toBe(true);
     });
 
     test("a shielded owner whose run ends first stays held by a shielded child", async () => {
@@ -371,11 +371,11 @@ describe("shield", () => {
       outer.resolve();
       await settle();
       expect(order).toEqual(["outer"]);
-      expect(r1.is(DISPOSED)).toBe(false);
+      expect(r1.is(Status.Disposed)).toBe(false);
       inner.resolve();
       await settle();
       expect(order).toEqual(["outer", "inner", "outer cleanup", "root cleanup"]);
-      expect(r1.is(DISPOSED)).toBe(true);
+      expect(r1.is(Status.Disposed)).toBe(true);
     });
 
     test("a shielded child whose run ends first leaves its shielded owner held", async () => {
@@ -400,11 +400,11 @@ describe("shield", () => {
       inner.resolve();
       await settle();
       expect(order).toEqual(["inner"]);
-      expect(r1.is(DISPOSED)).toBe(false);
+      expect(r1.is(Status.Disposed)).toBe(false);
       outer.resolve();
       await settle();
       expect(order).toEqual(["inner", "outer", "outer cleanup", "root cleanup"]);
-      expect(r1.is(DISPOSED)).toBe(true);
+      expect(r1.is(Status.Disposed)).toBe(true);
     });
 
     test("the subtree is frozen while the disposal waits", async () => {
@@ -454,11 +454,11 @@ describe("shield", () => {
       a.resolve();
       await settle();
       expect(runs).toBe(1);
-      expect(r1.is(DISPOSED)).toBe(false);
+      expect(r1.is(Status.Disposed)).toBe(false);
       b.resolve();
       await settle();
       expect(runs).toBe(1);
-      expect(r1.is(DISPOSED)).toBe(true);
+      expect(r1.is(Status.Disposed)).toBe(true);
     });
 
     test("the shielded continuation reads and creates children after its owner is disposed", async () => {
@@ -480,7 +480,7 @@ describe("shield", () => {
       d.resolve();
       await settle();
       expect(log).toEqual(["read:1", "child", "child cleanup"]);
-      expect(r1.is(DISPOSED)).toBe(true);
+      expect(r1.is(Status.Disposed)).toBe(true);
     });
 
     test("disposing the shielded spawn itself waits for its activation", async () => {
@@ -495,11 +495,11 @@ describe("shield", () => {
         });
       });
       spawn.dispose();
-      expect(spawn.is(DISPOSED)).toBe(false);
+      expect(spawn.is(Status.Disposed)).toBe(false);
       expect(cleaned).toBe(0);
       d.resolve();
       await settle();
-      expect(spawn.is(DISPOSED)).toBe(true);
+      expect(spawn.is(Status.Disposed)).toBe(true);
       expect(cleaned).toBe(1);
       /** The root lives on, and its own teardown doesn't reach the spawn again. */
       r1.dispose();
@@ -554,10 +554,10 @@ describe("shield", () => {
       b.resolve();
       await settle();
       expect(runs).toBe(1);
-      expect(r1.is(DISPOSED)).toBe(false);
+      expect(r1.is(Status.Disposed)).toBe(false);
       hold.resolve();
       await settle();
-      expect(r1.is(DISPOSED)).toBe(true);
+      expect(r1.is(Status.Disposed)).toBe(true);
     });
 
     test("an effect that shields and throws on a re-run is still disposed", () => {
@@ -610,7 +610,7 @@ describe("shield", () => {
       r1.dispose(true);
       expect(ctrl.signal.aborted).toBe(true);
       expect(cleaned).toBe(true);
-      expect(r1.is(DISPOSED)).toBe(true);
+      expect(r1.is(Status.Disposed)).toBe(true);
       d.resolve();
       await settle();
       expect(resumed).toBe(false);
@@ -653,9 +653,9 @@ describe("shield", () => {
       r1.dispose();
       expect(rootCleaned).toBe(false);
       spawn.dispose(true);
-      expect(spawn.is(DISPOSED)).toBe(true);
+      expect(spawn.is(Status.Disposed)).toBe(true);
       expect(rootCleaned).toBe(true);
-      expect(r1.is(DISPOSED)).toBe(true);
+      expect(r1.is(Status.Disposed)).toBe(true);
     });
 
     test("breaks a cycle through a child's cleanup", async () => {
@@ -721,7 +721,7 @@ describe("shield", () => {
 
       /** Task is still loading (old activation discarded, FLAG_STALE set).
        *  Pulling triggers re-run → new activation with new promise. */
-      expect(t1.is(LOADING)).toBe(true);
+      expect(t1.is(Status.Loading)).toBe(true);
       c.peek(t1);
       expect(runs).toBe(2);
 
@@ -800,7 +800,7 @@ describe("errors under a shield", () => {
     });
     c.set(s, 1);
     expect(seen).toEqual(["spawn:comp"]);
-    expect(child.is(DISPOSED)).toBe(true);
+    expect(child.is(Status.Disposed)).toBe(true);
     gate.resolve();
     await settle();
   });
@@ -821,7 +821,7 @@ describe("errors under a shield", () => {
     });
     const err = thrown(() => c.set(s, 1));
     expect(err).not.toBe(null);
-    expect(err.type).toBe(PANIC);
+    expect(err.type).toBe(Defect.Panic);
     expect(err.error.message).toBe("under shield");
     gate.resolve();
     await settle();
@@ -846,10 +846,10 @@ describe("errors under a shield", () => {
       });
     });
     const err = thrown(() => c.set(s, 1));
-    expect(err.type).toBe(PANIC);
+    expect(err.type).toBe(Defect.Panic);
     expect(errorsOf(err)).toEqual(["cleanup"]);
     expect(seen).toEqual(["run"]);
-    expect(eff.is(DISPOSED)).toBe(true);
+    expect(eff.is(Status.Disposed)).toBe(true);
   });
 
   test("a shielded spawn whose own handler takes its error replays the change that waited", async () => {
@@ -914,11 +914,11 @@ describe("errors under a shield", () => {
       });
     });
     r.dispose();
-    expect(r.is(DISPOSED)).toBe(false);
+    expect(r.is(Status.Disposed)).toBe(false);
     d.reject("dup key");
     await settle();
     expect(log).toEqual(["fin", "rolled back dup key", "root cleanup"]);
-    expect(r.is(DISPOSED)).toBe(true);
+    expect(r.is(Status.Disposed)).toBe(true);
   });
 
   test("a shielded child that fails at creation, taken by its own handler, does not hold its owner", () => {
@@ -955,7 +955,7 @@ describe("errors under a shield", () => {
       });
     });
     const first = child;
-    expect(first.is(DISPOSED)).toBe(true);
+    expect(first.is(Status.Disposed)).toBe(true);
     c.set(s, 1);
     expect(log).toEqual(["P0", "root:fin", "P1", "root:fin"]);
   });
@@ -991,7 +991,7 @@ describe("errors under a shield", () => {
   test("a node that fails while a child shields: its cleanup's error reaches the platform once the shield ends", () => {
     const src = new URL("../src/index.js", import.meta.url).href;
     const script = `
-      import { root, DISPOSED } from ${JSON.stringify(src)};
+      import { root, Status } from ${JSON.stringify(src)};
       let rejected = null;
       process.on("unhandledRejection", (r) => { rejected = r && r.error !== undefined ? r.error : String(r); });
       const log = [];
@@ -1014,10 +1014,10 @@ describe("errors under a shield", () => {
           throw "fails";
         });
       });
-      const held = eff.is(DISPOSED);
+      const held = eff.is(Status.Disposed);
       release();
       setTimeout(() => {
-        console.log(JSON.stringify({ log, rejected, held, disposed: eff.is(DISPOSED) }));
+        console.log(JSON.stringify({ log, rejected, held, disposed: eff.is(Status.Disposed) }));
       }, 20);
     `;
     const args = process.versions.bun !== void 0 ? ["-e", script] : ["--input-type=module", "-e", script];
@@ -1051,7 +1051,7 @@ describe("c.fatal() and shields", () => {
     });
     const err = thrown(() => c.set(s, 1));
     expect(errorsOf(err)).toEqual(["sibling ends"]);
-    expect(a.is(DISPOSED)).toBe(true);
+    expect(a.is(Status.Disposed)).toBe(true);
     gate.resolve();
     await settle();
     expect(log).toEqual(["cleanup aborted=true"]);
@@ -1069,10 +1069,10 @@ describe("c.fatal() and shields", () => {
       });
     });
     a.dispose();
-    expect(a.is(DISPOSED)).toBe(false);
+    expect(a.is(Status.Disposed)).toBe(false);
     const err = thrown(() => a.fatal("now"));
     expect(isFatal(err)).toBe(true);
-    expect(a.is(DISPOSED)).toBe(true);
+    expect(a.is(Status.Disposed)).toBe(true);
     expect(log).toEqual(["root cleanup"]);
     gate.resolve();
     await settle();
@@ -1096,12 +1096,12 @@ describe("c.fatal() and shields", () => {
     });
     const err = thrown(() => c.set(s, 1));
     expect(isFatal(err)).toBe(true);
-    expect(other.is(DISPOSED)).toBe(true);
+    expect(other.is(Status.Disposed)).toBe(true);
     c.set(s, 2);
     expect(log).toEqual(["run0", "run1", "run2"]);
     a.dispose();
-    expect(a.is(DISPOSED)).toBe(true);
-    expect(eff.is(DISPOSED)).toBe(true);
+    expect(a.is(Status.Disposed)).toBe(true);
+    expect(eff.is(Status.Disposed)).toBe(true);
   });
 });
 
@@ -1123,9 +1123,9 @@ describe("dispose(true) errors", () => {
       });
     });
     const err = thrown(() => r.dispose(true));
-    expect(err.type).toBe(PANIC);
+    expect(err.type).toBe(Defect.Panic);
     expect(errorsOf(err)).toEqual(["fin", "spc", "rootc"]);
-    expect(r.is(DISPOSED)).toBe(true);
+    expect(r.is(Status.Disposed)).toBe(true);
     expect(unrelatedWrite()).toBe(null);
   });
 
@@ -1142,7 +1142,7 @@ describe("dispose(true) errors", () => {
     );
     expect(log).toEqual(["after dispose"]);
     expect(err.error).toBe("boom");
-    expect(a.is(DISPOSED)).toBe(true);
+    expect(a.is(Status.Disposed)).toBe(true);
   });
 
   test("after a plain dispose() that waited: the teardown error reaches the handler once", () => {
@@ -1158,10 +1158,10 @@ describe("dispose(true) errors", () => {
       });
     });
     expect(thrown(() => a.dispose())).toBe(null);
-    expect(a.is(DISPOSED)).toBe(false);
+    expect(a.is(Status.Disposed)).toBe(false);
     expect(thrown(() => a.dispose(true))).toBe(null);
     expect(seen).toEqual(["boom"]);
-    expect(a.is(DISPOSED)).toBe(true);
+    expect(a.is(Status.Disposed)).toBe(true);
   });
 
   test("called from a new effect's first run at idle: the creation throws it, and nothing leaks into the next write", () => {
@@ -1173,8 +1173,8 @@ describe("dispose(true) errors", () => {
         locked.dispose(true);
       })
     );
-    expect(locked.is(DISPOSED)).toBe(true);
-    expect(err.type).toBe(PANIC);
+    expect(locked.is(Status.Disposed)).toBe(true);
+    expect(err.type).toBe(Defect.Panic);
     expect(err.error).toBe("root cleanup");
     expect(unrelatedWrite()).toBe(null);
   });
@@ -1199,8 +1199,8 @@ describe("dispose(true) errors", () => {
     });
     await settle();
     const err = thrown(() => owner.dispose(true));
-    expect(waiter.is(DISPOSED)).toBe(true);
-    expect(err.type).toBe(PANIC);
+    expect(waiter.is(Status.Disposed)).toBe(true);
+    expect(err.type).toBe(Defect.Panic);
     expect(err.error.message).toBe("Awaited task was disposed");
   });
 
@@ -1218,7 +1218,7 @@ describe("dispose(true) errors", () => {
       });
     });
     expect(thrown(() => R.dispose(true))).toBe(null);
-    expect(R.is(DISPOSED)).toBe(true);
+    expect(R.is(Status.Disposed)).toBe(true);
     expect(c.peek(W)).toBe("recovered");
   });
 
@@ -1251,8 +1251,8 @@ describe("dispose(true) errors", () => {
     expect(log).toEqual(["resolve", "fatal"]);
     expect(isFatal(err)).toBe(true);
     expect(errorsOf(err)).toEqual(["x"]);
-    expect(a.is(DISPOSED)).toBe(true);
-    expect(b.is(DISPOSED)).toBe(false);
+    expect(a.is(Status.Disposed)).toBe(true);
+    expect(b.is(Status.Disposed)).toBe(false);
     expect(unrelatedWrite()).toBe(null);
   });
 });

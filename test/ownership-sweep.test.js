@@ -8,19 +8,17 @@ import { c } from "#anod";
 import { describe, describeSrc, test, expect } from "#test-runner";
 /** Flag bits come from the internal entry. */
 import {
-    signal,
-    root,
-    STABLE,
-    EAGER,
-    FLAG_DISPOSING,
-    FLAG_DISPOSED,
-    FLAG_BOUND,
-    FLAG_TRACKING,
-    FLAG_SETUP,
-    FLAG_STALE,
-    FLAG_PENDING,
-    LAZY,
-    FLAG_ASYNC
+  signal,
+  root,
+  FLAG_DISPOSING,
+  FLAG_DISPOSED,
+  FLAG_BOUND,
+  FLAG_TRACKING,
+  FLAG_SETUP,
+  FLAG_STALE,
+  FLAG_PENDING,
+  FLAG_ASYNC,
+  Mode
 } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -165,7 +163,7 @@ async function scenario(seed) {
         pending.push(resolve);
         return promise;
     };
-    const opt = () => (rand() < 0.3 ? STABLE : 0);
+    const opt = () => (rand() < 0.3 ? Mode.Stable : 0);
 
     function build(cx, depth) {
         const count = 1 + Math.floor(rand() * 3);
@@ -174,7 +172,7 @@ async function scenario(seed) {
             const a = pick(senders());
             const b = pick(senders());
             if (kind === 0) {
-                computes.push(reg(cx.compute((c) => c.get(a) + c.get(b), void 0, opt() | (rand() < 0.2 ? EAGER : 0)), "k"));
+                computes.push(reg(cx.compute((c) => c.get(a) + c.get(b), void 0, opt() | (rand() < 0.2 ? Mode.Eager : 0)), "k"));
             } else if (kind === 1) {
                 computes.push(reg(cx.compute(a, (v) => v + 1), "kb"));
             } else if (kind === 2) {

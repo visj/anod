@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, STABLE, EAGER, LOADING, ERROR } from "#anod";
+import { signal, root, c, Mode, Status } from "#anod";
 
 /**
  * Seeded random async graphs: whatever order the writes, refreshes,
@@ -71,7 +71,7 @@ async function fuzz(seed) {
 				}
 			}
 			const kind = KINDS[ri(KINDS.length)];
-			const opt = R() < 0.2 ? STABLE : R() < 0.2 ? EAGER : 0;
+			const opt = R() < 0.2 ? Mode.Stable : R() < 0.2 ? Mode.Eager : 0;
 			const id = i + 1;
 			let fn;
 			if (kind === 0) {
@@ -189,7 +189,7 @@ async function fuzz(seed) {
 			errors.push(e);
 		}
 		await macro();
-		if (pending.length === 0 && specs.every((s) => !s.node.is(LOADING))) {
+		if (pending.length === 0 && specs.every((s) => !s.node.is(Status.Loading))) {
 			break;
 		}
 		while (pending.length) {
@@ -203,7 +203,7 @@ async function fuzz(seed) {
 	}
 	const problems = [];
 	specs.forEach((s, i) => {
-		if (s.node.is(LOADING) || s.node.is(ERROR) || c.peek(s.node) !== exp[i]) {
+		if (s.node.is(Status.Loading) || s.node.is(Status.Error) || c.peek(s.node) !== exp[i]) {
 			problems.push(`T${i}`);
 		}
 	});

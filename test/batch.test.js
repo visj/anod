@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, LAZY } from "#anod";
-import { flush, PANIC } from "#anod-internal";
+import { signal, root, c, Mode } from "#anod";
+import { flush, Defect } from "#anod-internal";
 
 /** Runs fn, and returns what it threw, or null. */
 function thrown(fn) {
@@ -90,7 +90,7 @@ describe("batch", () => {
             c1 = c.compute(c => c.get(s1) * 10);
             seen.push(c.peek(c1));
             c.effect(s1, v => { seen.push("effect " + v); });
-            c.effect(s1, v => { seen.push("defer " + v); }, LAZY);
+            c.effect(s1, v => { seen.push("defer " + v); }, Mode.Lazy);
             root(r => { r.effect(s1, v => { seen.push("root " + v); }); });
         });
         expect(seen).toEqual([10, "effect 1", "root 1", "effect 2", "defer 2", "root 2"]);
@@ -137,7 +137,7 @@ describe("batch", () => {
                 c.set(s1, 1);
                 throw new Error("x");
             }));
-            expect(err.type).toBe(PANIC);
+            expect(err.type).toBe(Defect.Panic);
             expect(err.error.message).toBe("x");
             expect(err.inner).toBe(null);
             expect(log).toEqual([[0, 0], [1, 0]]);
@@ -174,7 +174,7 @@ describe("batch", () => {
                 c.set(s1, () => { throw new Error("u"); });
                 c.set(s2, 1);
             }));
-            expect(err.type).toBe(PANIC);
+            expect(err.type).toBe(Defect.Panic);
             expect(err.error.message).toBe("u");
             expect(err.inner).toBe(null);
             expect(log).toEqual([[0, 0]]);

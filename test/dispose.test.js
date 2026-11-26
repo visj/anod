@@ -1,6 +1,6 @@
 import { describe, test, expect, expectCollected } from "#test-runner";
-import { signal, root, c, LOADING, ERROR, DISPOSED, LAZY } from "#anod";
-import { PANIC } from "#anod-internal";
+import { signal, root, c, Mode, Status } from "#anod";
+import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -115,7 +115,7 @@ describe("dispose", () => {
             c.set(s1, 2);
             // Pulling bound should propagate the error from bad
             c.peek(bound);
-            expect(bound.is(ERROR)).toBe(true);
+            expect(bound.is(Status.Error)).toBe(true);
         });
 
         test("bound compute keeps its value when dep1 is disposed", () => {
@@ -127,7 +127,7 @@ describe("dispose", () => {
             // D4: a disposed dep never notifies, so bound has no reason to re-run
             dep.dispose();
             expect(c.peek(bound)).toBe(2);
-            expect(bound.is(ERROR)).toBe(false);
+            expect(bound.is(Status.Error)).toBe(false);
         });
 
         test("bound compute fails with ILLEGAL_READ when it re-runs after dep1 is disposed", () => {
@@ -143,7 +143,7 @@ describe("dispose", () => {
             dep.dispose();
             bound.refresh();
             const v = c.peek(bound);
-            expect(bound.is(ERROR)).toBe(true);
+            expect(bound.is(Status.Error)).toBe(true);
             expect(v.error.message).toMatch(/disposed/);
             // the fn is skipped, so it never sees the disposed dep's null
             expect(calls).toBe(1);
@@ -191,16 +191,16 @@ describe("dispose", () => {
             });
 
             await settle();
-            expect(taskA.is(LOADING)).toBe(true);
-            expect(taskB.is(LOADING)).toBe(true);
+            expect(taskA.is(Status.Loading)).toBe(true);
+            expect(taskB.is(Status.Loading)).toBe(true);
 
             // Dispose taskB while taskA is awaiting it
             taskB.dispose();
             await settle();
 
             // taskA should now be in error state
-            expect(taskA.is(ERROR)).toBe(true);
-            expect(taskA.is(LOADING)).toBe(false);
+            expect(taskA.is(Status.Error)).toBe(true);
+            expect(taskA.is(Status.Loading)).toBe(false);
         });
 
         test("task dispose panics awaiting spawn (self-recover keeps alive)", async () => {
@@ -341,7 +341,7 @@ describe("dispose from inside a run", () => {
         });
         c.set(s, 1);
         expect(log).toEqual(["run0", "clean0", "run1", "after-dispose", "clean1"]);
-        expect(e.is(DISPOSED)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
         c.set(s, 2);
         expect(log.length).toBe(5);
     });
@@ -364,7 +364,7 @@ describe("dispose from inside a run", () => {
         });
         c.set(s, 1);
         expect(log).toEqual(["child", "child-clean"]);
-        expect(child.is(DISPOSED)).toBe(true);
+        expect(child.is(Status.Disposed)).toBe(true);
         c.set(s, 2);
         expect(log).toEqual(["child", "child-clean"]);
     });
@@ -381,7 +381,7 @@ describe("dispose from inside a run", () => {
             });
         });
         expect(log).toEqual(["run0", "clean"]);
-        expect(e.is(DISPOSED)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
         c.set(s, 1);
         expect(log).toEqual(["run0", "clean"]);
     });
@@ -397,7 +397,7 @@ describe("dispose from inside a run", () => {
                     const v = cx2.get(s);
                     if (v === 1) {
                         A.dispose();
-                        log.push("asked, disposed: " + A.is(DISPOSED));
+                        log.push("asked, disposed: " + A.is(Status.Disposed));
                     }
                     cx2.cleanup(() => log.push("cleanChild" + v));
                 });
@@ -406,7 +406,7 @@ describe("dispose from inside a run", () => {
         });
         c.set(s, 1);
         expect(log).toEqual(["sib0", "cleanChild0", "asked, disposed: false", "sib1", "cleanChild1", "cleanA"]);
-        expect(A.is(DISPOSED)).toBe(true);
+        expect(A.is(Status.Disposed)).toBe(true);
     });
 
     test("an effect that disposes its root: the root's cleanup runs once, last, and nothing re-runs", () => {
@@ -429,7 +429,7 @@ describe("dispose from inside a run", () => {
             });
         });
         c.set(s, 1);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
         expect(log.filter((x) => x === "root").length).toBe(1);
         expect(log[log.length - 1]).toBe("root");
         const a = aRuns;
@@ -450,12 +450,12 @@ describe("dispose from inside a run", () => {
                     k.dispose();
                 }
                 return v * 10;
-            }, void 0, LAZY);
+            }, void 0, Mode.Lazy);
         });
         expect(c.peek(k)).toBe(10);
         c.set(s, 2);
         expect(c.peek(k)).toBe(20);
-        expect(k.is(DISPOSED)).toBe(true);
+        expect(k.is(Status.Disposed)).toBe(true);
         expect(log).toEqual(["clean1", "clean2"]);
         expect(() => c.peek(k)).toThrow();
     });
@@ -480,7 +480,7 @@ describe("dispose from inside a run", () => {
         });
         c.set(s, 2);
         expect(c.peek(k)).toBe(20);
-        expect(k.is(DISPOSED)).toBe(true);
+        expect(k.is(Status.Disposed)).toBe(true);
     });
 
     test("an effect that disposes itself and throws: torn down once, the error goes to its owner", () => {
@@ -521,7 +521,7 @@ describe("dispose from inside a run", () => {
         });
         c.set(s, 1);
         expect(log).toEqual(["clean0", "own:x", "clean1"]);
-        expect(e.is(DISPOSED)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
     });
 
     test("an effect's cleanup that disposes it on a re-run: the run happens, then one teardown", () => {
@@ -542,7 +542,7 @@ describe("dispose from inside a run", () => {
         });
         c.set(s, 1);
         expect(log).toEqual(["run0", "clean0", "run1", "clean1"]);
-        expect(e.is(DISPOSED)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
         c.set(s, 2);
         expect(log.length).toBe(4);
     });
@@ -582,7 +582,7 @@ describe("dispose from inside a run", () => {
         });
         c.set(s, 1);
         expect(log).toEqual(["clean", "recover", "clean"]);
-        expect(e.is(DISPOSED)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
         c.set(s, 2);
         c.set(s, 1);
         expect(log.length).toBe(3);
@@ -609,7 +609,7 @@ describe("dispose from inside a run", () => {
         /** One per run: the re-run's teardown, then the failed run's. */
         expect(log.filter((x) => x === "e-clean").length).toBe(2);
         expect(log[log.length - 1]).toBe("root-clean");
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 });
 
@@ -629,13 +629,13 @@ describe("a dispose made while busy is scheduled", () => {
                     e2.dispose();
                     a.dispose();
                     r2.dispose();
-                    during = [k.is(DISPOSED), e2.is(DISPOSED), a.is(DISPOSED), r2.is(DISPOSED), cx.get(k)];
+                    during = [k.is(Status.Disposed), e2.is(Status.Disposed), a.is(Status.Disposed), r2.is(Status.Disposed), cx.get(k)];
                 }
             });
         });
         c.set(t, 1);
         expect(during).toEqual([false, false, false, false, 1]);
-        expect([k.is(DISPOSED), e2.is(DISPOSED), a.is(DISPOSED), r2.is(DISPOSED)]).toEqual([true, true, true, true]);
+        expect([k.is(Status.Disposed), e2.is(Status.Disposed), a.is(Status.Disposed), r2.is(Status.Disposed)]).toEqual([true, true, true, true]);
     });
 
     test("a compute disposed inside a batch still reads its value until the batch ends, then throws", () => {
@@ -646,10 +646,10 @@ describe("a dispose made while busy is scheduled", () => {
         });
         c.batch(() => {
             k.dispose();
-            seen.push(k.is(DISPOSED), c.peek(k));
+            seen.push(k.is(Status.Disposed), c.peek(k));
         });
         expect(seen).toEqual([false, 7]);
-        expect(k.is(DISPOSED)).toBe(true);
+        expect(k.is(Status.Disposed)).toBe(true);
         expect(() => c.peek(k)).toThrow();
     });
 
@@ -672,7 +672,7 @@ describe("a dispose made while busy is scheduled", () => {
         c.set(s, 1);
         c.set(s, 2);
         expect(log).toEqual(["run0", "clean0", "run1", "clean1"]);
-        expect(a.is(DISPOSED)).toBe(true);
+        expect(a.is(Status.Disposed)).toBe(true);
     });
 
     test("a spawn disposed by an earlier sibling in the same pass: it starts once more, is aborted, never continues", async () => {
@@ -696,7 +696,7 @@ describe("a dispose made while busy is scheduled", () => {
         c.set(s, 1);
         await settle();
         expect(log).toEqual(["start0", "abort0", "start1", "abort1"]);
-        expect(sp.is(DISPOSED)).toBe(true);
+        expect(sp.is(Status.Disposed)).toBe(true);
     });
 
     test("an effect that writes a signal and disposes the root that reads it, in one run: the root never sees the write", () => {
@@ -767,8 +767,8 @@ describe("a dispose made while busy is scheduled", () => {
             e2.dispose();
         });
         expect(log).toEqual(["e1", "e2"]);
-        expect(e1.is(DISPOSED)).toBe(true);
-        expect(e2.is(DISPOSED)).toBe(true);
+        expect(e1.is(Status.Disposed)).toBe(true);
+        expect(e2.is(Status.Disposed)).toBe(true);
     });
 
     test("an owner refreshed and then disposed by its child's run is torn down and never re-runs", () => {
@@ -789,7 +789,7 @@ describe("a dispose made while busy is scheduled", () => {
         });
         c.set(s, 1);
         expect(log).toEqual(["o", "oc"]);
-        expect(o.is(DISPOSED)).toBe(true);
+        expect(o.is(Status.Disposed)).toBe(true);
     });
 
     test("a batch fn that throws after a dispose call still disposes", () => {
@@ -801,9 +801,9 @@ describe("a dispose made while busy is scheduled", () => {
             c.set(s, 1);
             throw new Error("x");
         }));
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error.message).toBe("x");
-        expect(e.is(DISPOSED)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
         expect(log).toEqual([0]);
     });
 });
@@ -889,7 +889,7 @@ describe("dispose(true)", () => {
             n.dispose();
             n.dispose(true);
         }
-        expect(nodes.map((n) => n.is(DISPOSED))).toEqual([true, true, true, true, true]);
+        expect(nodes.map((n) => n.is(Status.Disposed))).toEqual([true, true, true, true, true]);
         expect(log).toEqual(["compute", "task", "effect", "spawn"]);
         r.dispose(true);
         r.dispose();
@@ -922,7 +922,7 @@ describe("dispose(true)", () => {
         expect(log).toEqual([]);
         r.dispose(true);
         expect(log).toEqual(["A-abort", "A-fin", "B-abort", "B-fin", "B-clean", "A-clean", "root-clean"]);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
         await settle();
         expect(log.length).toBe(7);
     });
@@ -967,7 +967,7 @@ describe("dispose(true)", () => {
         });
         other.dispose();
         expect(log).toEqual(["other", "clean:s", "held"]);
-        expect(held.is(DISPOSED)).toBe(true);
+        expect(held.is(Status.Disposed)).toBe(true);
     });
 
     test("made in a compute pulled by get() at idle, it frees the waiting owner, which re-runs after the compute's run", () => {
@@ -991,7 +991,7 @@ describe("dispose(true)", () => {
             S.dispose(true);
             log.push("k-end");
             return 1;
-        }, void 0, LAZY);
+        }, void 0, Mode.Lazy);
         c.peek(k);
         expect(log).toEqual(["A0", "k-start", "k-end", "A1"]);
     });
@@ -1010,9 +1010,9 @@ describe("dispose(true)", () => {
         c.batch(() => {
             c.set(s, 1);
             r.dispose(true);
-            expect(r.is(DISPOSED)).toBe(false);
+            expect(r.is(Status.Disposed)).toBe(false);
         });
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
         expect(log).toEqual(["e0", "clean"]);
     });
 
@@ -1050,14 +1050,14 @@ describe("dispose(true)", () => {
         r.dispose();
         s1.dispose(true);
         expect(log).toEqual(["clean:s1"]);
-        expect(r.is(DISPOSED)).toBe(false);
+        expect(r.is(Status.Disposed)).toBe(false);
         d1.resolve();
         await settle();
         expect(log).toEqual(["clean:s1"]);
         d2.resolve();
         await settle();
         expect(log).toEqual(["clean:s1", "end:s2", "clean:s2", "root"]);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
     test("of the only held child of a waiting root, it tears the whole root down now, in order", () => {
@@ -1075,7 +1075,7 @@ describe("dispose(true)", () => {
         r.dispose();
         expect(log).toEqual([]);
         mid.dispose(true);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
         expect(log).toEqual(["clean:s", "mid", "last", "first", "root"]);
     });
 
@@ -1091,7 +1091,7 @@ describe("dispose(true)", () => {
         r.dispose();
         sib.dispose(true);
         expect(log).toEqual(["sib"]);
-        expect(r.is(DISPOSED)).toBe(false);
+        expect(r.is(Status.Disposed)).toBe(false);
         d.resolve();
         await settle();
         expect(log).toEqual(["sib", "end:s", "clean:s", "root"]);
@@ -1152,7 +1152,7 @@ describe("dispose(true)", () => {
         d.resolve();
         await settle();
         expect(log).toEqual(["fin", "clean", "root", "after:true"]);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
     test("after it, the continuation's c.cleanup() runs at once and c.effect() throws", async () => {
@@ -1195,11 +1195,11 @@ describe("dispose(true)", () => {
             });
         });
         r.dispose();
-        expect(r.is(DISPOSED)).toBe(false);
+        expect(r.is(Status.Disposed)).toBe(false);
         d.resolve();
         await settle();
         expect(log).toEqual(["end", "fin", "spawn", "root"]);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
     test("of a root from its own cleanup during a plain teardown is a no-op", () => {
@@ -1262,6 +1262,6 @@ describe("dispose(true)", () => {
         const err = thrown(() => r2.dispose(true));
         expect(log).toEqual(["root"]);
         expect(err.error).toBe("bad");
-        expect(r2.is(DISPOSED)).toBe(true);
+        expect(r2.is(Status.Disposed)).toBe(true);
     });
 });

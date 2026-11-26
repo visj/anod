@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, LOADING, c } from "#anod";
+import { signal, root, c, Status } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -167,12 +167,12 @@ describe("stale spawn activation", () => {
 		});
 
 		await settle();
-		expect(spawnRef.is(LOADING)).toBe(false);
+		expect(spawnRef.is(Status.Loading)).toBe(false);
 
 		c.set(trigger, 1);
 		await settle();
 		/** After re-run and settle, should not be loading. */
-		expect(spawnRef.is(LOADING)).toBe(false);
+		expect(spawnRef.is(Status.Loading)).toBe(false);
 		r.dispose();
 	});
 

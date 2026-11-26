@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, ERROR, LOADING } from "#anod";
-import { PANIC } from "#anod-internal";
+import { signal, root, c, Status } from "#anod";
+import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = async (n = 5) => {
@@ -226,7 +226,7 @@ describe("suspend([tasks]) cycles", () => {
     t2 = c.task(async (c) => c.suspend(t1), 0);
     gate.resolve();
     await settle();
-    expect(t1.is(ERROR)).toBe(true);
+    expect(t1.is(Status.Error)).toBe(true);
     expect(String(c.peek(t1).error.message)).toBe("Cycle detected");
   });
 
@@ -278,7 +278,7 @@ describe("suspend([tasks]) cycles", () => {
       await settle(10);
       c.set(go, true);
       await settle(200);
-      const loading = a.is(LOADING) || b.is(LOADING);
+      const loading = a.is(Status.Loading) || b.is(Status.Loading);
       e.dispose();
       a.dispose();
       b.dispose();
@@ -454,9 +454,9 @@ describe("suspend([tasks]) disposed members", () => {
       });
       holder.dispose();
       await settle(10);
-      expect(caught !== null && caught.type).toBe(PANIC);
+      expect(caught !== null && caught.type).toBe(Defect.Panic);
       expect(caught.error.message).toBe("Awaited task was disposed");
-      expect(cb !== null && cb.type).toBe(PANIC);
+      expect(cb !== null && cb.type).toBe(Defect.Panic);
       r.dispose();
       other.dispose();
     }
@@ -483,7 +483,7 @@ describe("suspend([tasks]) disposed members", () => {
     });
     owner.dispose();
     await settle(10);
-    expect(calls).toEqual([PANIC, "twice Awaited task was disposed"]);
+    expect(calls).toEqual([Defect.Panic, "twice Awaited task was disposed"]);
   });
 });
 

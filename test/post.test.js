@@ -1,6 +1,6 @@
 import { describe, test, expect, describeSrc } from "#test-runner";
-import { signal, root, c, LAZY, EAGER, LOADING, ERROR } from "#anod";
-import { PANIC } from "#anod-internal";
+import { signal, root, c, Mode, Status } from "#anod";
+import { Defect } from "#anod-internal";
 import { spawnSync } from "node:child_process";
 
 /* c.post(fn, arg): a write that takes time. What it writes to a task  */
@@ -77,7 +77,7 @@ describe("c.post()", () => {
                 c.set(b, n + 1);
             }, 10);
             expect(seen).toEqual([[1, 2], [10, 11]]);
-            expect([a.is(LOADING), b.is(LOADING)]).toEqual([false, false]);
+            expect([a.is(Status.Loading), b.is(Status.Loading)]).toEqual([false, false]);
         });
 
         test("passes its arg, and a context with set, suspend, post and version", () => {
@@ -99,10 +99,10 @@ describe("c.post()", () => {
             } catch (err) {
                 caught = err;
             }
-            expect(caught.type).toBe(PANIC);
+            expect(caught.type).toBe(Defect.Panic);
             expect(caught.error.message).toBe("boom");
             expect(c.peek(a)).toBe(1);
-            expect(a.is(LOADING)).toBe(false);
+            expect(a.is(Status.Loading)).toBe(false);
         });
 
         test("writes a signal and a compute as any run does", () => {
@@ -125,11 +125,11 @@ describe("c.post()", () => {
                 request(c, n);
             }, 2);
             expect(c.peek(qty)).toBe(2);
-            expect(qty.is(LOADING)).toBe(true);
+            expect(qty.is(Status.Loading)).toBe(true);
             expect(sent).toEqual([2]);
             take(2).ok();
             expect(c.peek(qty)).toBe(2);
-            expect(qty.is(LOADING)).toBe(false);
+            expect(qty.is(Status.Loading)).toBe(false);
         });
 
         test("does not run the task's fn, before or after", () => {
@@ -175,7 +175,7 @@ describe("c.post()", () => {
             }
             expect(caught.error.message).toBe("offline");
             expect(c.peek(qty)).toBe(1);
-            expect(qty.is(LOADING)).toBe(false);
+            expect(qty.is(Status.Loading)).toBe(false);
             expect(seen[seen.length - 1]).toBe(1);
         });
 
@@ -220,10 +220,10 @@ describe("c.post()", () => {
                 c.suspend(() => api(n));
             }, 2);
             expect(api.args()).toEqual([2]);
-            expect(qty.is(LOADING)).toBe(true);
+            expect(qty.is(Status.Loading)).toBe(true);
             api.calls[0].resolve();
             await tick();
-            expect([c.peek(qty), qty.is(LOADING)]).toEqual([2, false]);
+            expect([c.peek(qty), qty.is(Status.Loading)]).toEqual([2, false]);
         });
 
         test("resolves once: a second resolve or a late reject is ignored", () => {
@@ -278,7 +278,7 @@ describe("c.post()", () => {
             expect(sent).toEqual([2, 3, 4]);
             take(4).ok(3);
             expect(c.peek(qty)).toBe(3);
-            expect(qty.is(LOADING)).toBe(false);
+            expect(qty.is(Status.Loading)).toBe(false);
             /** The shown value never went back, until the server's own correction. */
             expect(seen).toEqual([1, 2, 3, 4, 3]);
         });
@@ -405,7 +405,7 @@ describe("c.post()", () => {
             expect(c.peek(from) + "|" + c.peek(to)).toBe("x|y");
             take("y").ok();
             expect(c.peek(from) + "|" + c.peek(to)).toBe("x|y");
-            expect([from.is(LOADING), to.is(LOADING)]).toEqual([false, false]);
+            expect([from.is(Status.Loading), to.is(Status.Loading)]).toEqual([false, false]);
         });
 
         test("it waits for the older posts on each of its tasks", () => {
@@ -451,7 +451,7 @@ describe("c.post()", () => {
             expect(sent).toEqual(["old", "new"]);
             open.new();
             await tick();
-            expect([a.is(LOADING), b.is(LOADING)]).toEqual([false, false]);
+            expect([a.is(Status.Loading), b.is(Status.Loading)]).toEqual([false, false]);
         });
     });
 
@@ -477,13 +477,13 @@ describe("c.post()", () => {
             c.post(setQty, 3);
             c.set(qty, 10);
             expect(c.peek(qty)).toBe(10);
-            expect(qty.is(LOADING)).toBe(true);
+            expect(qty.is(Status.Loading)).toBe(true);
             take(2).ok(2);
             expect(c.peek(qty)).toBe(10);
             expect(sent).toEqual([2, 3]);
             take(3).ok(3);
             expect(c.peek(qty)).toBe(10);
-            expect(qty.is(LOADING)).toBe(false);
+            expect(qty.is(Status.Loading)).toBe(false);
         });
 
         test("an updater while posts are unsettled is replayed: it is applied over what the posts leave", () => {
@@ -496,7 +496,7 @@ describe("c.post()", () => {
                 take("a").fail(new Error("no"));
             } catch (err) { /* thrown to the caller of reject */ }
             expect(c.peek(qty)).toBe(11);
-            expect(qty.is(LOADING)).toBe(false);
+            expect(qty.is(Status.Loading)).toBe(false);
         });
 
         test("an updater is applied over the server's answer to a post, not over its guess", () => {
@@ -553,9 +553,9 @@ describe("c.post()", () => {
             } catch (err) {
                 caught = err;
             }
-            expect(caught.type).toBe(PANIC);
+            expect(caught.type).toBe(Defect.Panic);
             expect(caught.error.message).toBe("upd");
-            expect([c.peek(t), t.is(LOADING)]).toEqual(["base+a+b", false]);
+            expect([c.peek(t), t.is(Status.Loading)]).toEqual(["base+a+b", false]);
         });
 
         test("an updater that writes its own task: the write it makes lands after its own", () => {
@@ -583,11 +583,11 @@ describe("c.post()", () => {
             } catch (err) {
                 caught = err;
             }
-            expect(caught.type).toBe(PANIC);
+            expect(caught.type).toBe(Defect.Panic);
             expect(caught.error.message).toBe("upd");
             expect(c.peek(t)).toBe(2);
             take("a").ok();
-            expect([c.peek(t), t.is(LOADING)]).toEqual([2, false]);
+            expect([c.peek(t), t.is(Status.Loading)]).toEqual([2, false]);
         });
 
         test("in one tick with a post: the post's write, its answer and a plain updater all count", () => {
@@ -628,9 +628,9 @@ describe("c.post()", () => {
                 c.controller().signal.addEventListener("abort", () => { aborted = true; });
                 return new Promise((resolve) => { answer = resolve; });
             }, 0);
-            expect(t.is(LOADING)).toBe(true);
+            expect(t.is(Status.Loading)).toBe(true);
             c.set(t, 5);
-            expect([c.peek(t), t.is(LOADING), aborted]).toEqual([5, false, true]);
+            expect([c.peek(t), t.is(Status.Loading), aborted]).toEqual([5, false, true]);
             answer(9);
             await tick();
             expect(c.peek(t)).toBe(5);
@@ -661,7 +661,7 @@ describe("c.post()", () => {
             c.set(t, 5);
             expect(prevs.length).toBe(1);
             expect(c.peek(t)).toBe(5);
-            expect(t.is(LOADING)).toBe(true);
+            expect(t.is(Status.Loading)).toBe(true);
             await tick();
             expect(c.peek(t)).toBe(20);
             expect(prevs).toEqual([void 0, 5]);
@@ -669,7 +669,7 @@ describe("c.post()", () => {
 
         test("to a task that has never run seeds it: its first run gets the write as prev", async () => {
             const prevs = [];
-            const t = c.task(async (c, prev) => { prevs.push(prev); return "loaded"; }, "seed", LAZY);
+            const t = c.task(async (c, prev) => { prevs.push(prev); return "loaded"; }, "seed", Mode.Lazy);
             c.set(t, "written");
             expect(prevs).toEqual([]);
             expect(c.peek(t)).toBe("written");
@@ -681,9 +681,9 @@ describe("c.post()", () => {
         test("to a failed task replaces the error", async () => {
             const t = c.task(async () => { throw new Error("boom"); });
             await tick();
-            expect(t.is(ERROR)).toBe(true);
+            expect(t.is(Status.Error)).toBe(true);
             c.set(t, "fine");
-            expect([t.is(ERROR), c.peek(t)]).toEqual([false, "fine"]);
+            expect([t.is(Status.Error), c.peek(t)]).toEqual([false, "fine"]);
         });
     });
 
@@ -710,10 +710,10 @@ describe("c.post()", () => {
             take("a").ok();
             c.peek(t);
             expect(loads).toBe(2);
-            expect(t.is(LOADING)).toBe(true);
+            expect(t.is(Status.Loading)).toBe(true);
             answers[1]("fresh");
             await tick();
-            expect([c.peek(t), t.is(LOADING)]).toEqual(["fresh", false]);
+            expect([c.peek(t), t.is(Status.Loading)]).toEqual(["fresh", false]);
         });
 
         test("a dep that changes while posts are unsettled loads again once they settle", async () => {
@@ -767,14 +767,14 @@ describe("c.post()", () => {
             c.set(fail, true);
             c.peek(t);
             await tick();
-            expect(t.is(ERROR)).toBe(true);
+            expect(t.is(Status.Error)).toBe(true);
             c.post((c) => {
                 c.set(t, (v) => v + "+a");
                 request(c, "a");
             });
-            expect([t.is(ERROR), c.peek(t)]).toEqual([false, "ok+a"]);
+            expect([t.is(Status.Error), c.peek(t)]).toEqual([false, "ok+a"]);
             take("a").ok();
-            expect([t.is(ERROR), c.peek(t)]).toEqual([false, "ok+a"]);
+            expect([t.is(Status.Error), c.peek(t)]).toEqual([false, "ok+a"]);
         });
 
         test("a spawn that awaits a task whose dep changed meanwhile gets the reloaded value", async () => {
@@ -805,7 +805,7 @@ describe("c.post()", () => {
             const { request, take } = requests();
             const id = signal(1);
             let loads = 0;
-            const t = c.task(async (c) => { loads++; return "list" + c.get(id); }, void 0, EAGER);
+            const t = c.task(async (c) => { loads++; return "list" + c.get(id); }, void 0, Mode.Eager);
             await tick();
             c.post((c) => {
                 c.set(t, "guess");
@@ -861,7 +861,7 @@ describe("c.post()", () => {
             expect(c.peek(qty)).toBe(3);
             api.calls[1].resolve(30);
             await tick();
-            expect([c.peek(qty), qty.is(LOADING)]).toEqual([30, false]);
+            expect([c.peek(qty), qty.is(Status.Loading)]).toEqual([30, false]);
         });
 
         test("that rejects takes its writes back", async () => {
@@ -896,10 +896,10 @@ describe("c.post()", () => {
             api.calls[1].resolve();
             await tick();
             expect(c.peek(list)).toBe("ab");
-            expect(list.is(LOADING)).toBe(true);
+            expect(list.is(Status.Loading)).toBe(true);
             api.calls[0].resolve();
             await tick();
-            expect([c.peek(list), list.is(LOADING)]).toEqual(["ab", false]);
+            expect([c.peek(list), list.is(Status.Loading)]).toEqual(["ab", false]);
         });
 
         test("a fn that returns a promise ends with it", async () => {
@@ -912,7 +912,7 @@ describe("c.post()", () => {
             expect(c.peek(qty)).toBe(2);
             api.calls[0].resolve(7);
             await tick();
-            expect([c.peek(qty), qty.is(LOADING)]).toEqual([7, false]);
+            expect([c.peek(qty), qty.is(Status.Loading)]).toEqual([7, false]);
         });
 
         test("writes after an await land together", async () => {
@@ -967,10 +967,10 @@ describe("c.post()", () => {
             first.calls[0].resolve();
             await tick();
             expect(second.calls.length).toBe(1);
-            expect([c.peek(t), t.is(LOADING)]).toEqual(["guess", true]);
+            expect([c.peek(t), t.is(Status.Loading)]).toEqual(["guess", true]);
             second.calls[0].resolve();
             await tick();
-            expect([c.peek(t), t.is(LOADING)]).toEqual(["guess", false]);
+            expect([c.peek(t), t.is(Status.Loading)]).toEqual(["guess", false]);
         });
     });
 
@@ -987,7 +987,7 @@ describe("c.post()", () => {
                 });
             });
             take("a").fail(new Error("offline"));
-            expect(errors).toEqual([[PANIC, "offline"]]);
+            expect(errors).toEqual([[Defect.Panic, "offline"]]);
             expect(c.peek(qty)).toBe(1);
             r.dispose();
         });
@@ -1078,7 +1078,7 @@ describe("c.post()", () => {
             });
             r.dispose();
             take("a").ok(3);
-            expect([c.peek(t), t.is(LOADING)]).toEqual([3, false]);
+            expect([c.peek(t), t.is(Status.Loading)]).toEqual([3, false]);
         });
 
         test("a task disposed while a post is unsettled is left alone", () => {
@@ -1092,7 +1092,7 @@ describe("c.post()", () => {
             });
             t.dispose();
             take("a").ok();
-            expect([c.peek(other), other.is(LOADING)]).toEqual([2, false]);
+            expect([c.peek(other), other.is(Status.Loading)]).toEqual([2, false]);
         });
 
         test("once a post is over, its context writes as from outside", () => {
@@ -1100,7 +1100,7 @@ describe("c.post()", () => {
             let kept;
             c.post((c) => { kept = c; });
             kept.set(t, 5);
-            expect([c.peek(t), t.is(LOADING)]).toEqual([5, false]);
+            expect([c.peek(t), t.is(Status.Loading)]).toEqual([5, false]);
         });
 
         test("a write its context makes after resolve(), in the same batch, is a plain write", () => {
@@ -1116,7 +1116,7 @@ describe("c.post()", () => {
                 });
             });
             c.batch(() => { finish(); });
-            expect([c.peek(t), t.is(LOADING)]).toEqual([3, false]);
+            expect([c.peek(t), t.is(Status.Loading)]).toEqual([3, false]);
         });
 
         test("version() numbers the posts in the order they start", () => {
@@ -1177,7 +1177,7 @@ describe("c.post()", () => {
             expect(sent).toEqual(["a"]);
             t.dispose();
             expect(sent).toEqual(["a", "b"]);
-            expect([c.peek(u), u.is(LOADING)]).toEqual([11, false]);
+            expect([c.peek(u), u.is(Status.Loading)]).toEqual([11, false]);
             answerA();
         });
 
@@ -1202,7 +1202,7 @@ describe("c.post()", () => {
             answer(3);
             await tick();
             expect(got).toBe("L1");
-            expect(t.is(LOADING)).toBe(false);
+            expect(t.is(Status.Loading)).toBe(false);
             r.dispose();
         });
 
@@ -1228,7 +1228,7 @@ describe("c.post()", () => {
             await tick();
             parsed("fresh");
             await tick();
-            expect([c.peek(t), t.is(LOADING)]).toEqual(["fresh", false]);
+            expect([c.peek(t), t.is(Status.Loading)]).toEqual(["fresh", false]);
         });
 
         test("a failed task written by a post that fails loads again, and is not left looking healthy", async () => {
@@ -1241,7 +1241,7 @@ describe("c.post()", () => {
                 return "loaded";
             }, "seed");
             await tick();
-            expect(t.is(ERROR)).toBe(true);
+            expect(t.is(Status.Error)).toBe(true);
             const r = root((c) => {
                 c.recover(() => {});
                 c.post((pc) => {
@@ -1393,7 +1393,7 @@ describe("c.post()", () => {
             await tick();
             c.post((pc) => { pc.set(t, "x"); });
             await tick();
-            expect([c.peek(t), t.is(LOADING), loads, got]).toEqual(["x", true, 2, "never"]);
+            expect([c.peek(t), t.is(Status.Loading), loads, got]).toEqual(["x", true, 2, "never"]);
             answers[1]("loaded");
             await tick();
             expect(got).toBe("loaded");
@@ -1436,12 +1436,12 @@ describe("c.post()", () => {
             expect(got).toEqual([]);
             take("x").ok();
             await tick();
-            expect([b.is(LOADING), loads]).toEqual([true, 2]);
+            expect([b.is(Status.Loading), loads]).toEqual([true, 2]);
             expect(got).toEqual([]);
             answers[1]("b2");
             await tick();
             expect(got.slice().sort()).toEqual(["a+|b2", "cb:b2"]);
-            expect([a.is(LOADING), b.is(LOADING)]).toEqual([false, false]);
+            expect([a.is(Status.Loading), b.is(Status.Loading)]).toEqual([false, false]);
             r.dispose();
         });
     });
@@ -1479,7 +1479,7 @@ describe("c.post()", () => {
             const w = c.task((c) => {
                 const r = c.get(rr);
                 c.suspend(t, (v) => v + "/" + r);
-            }, void 0, EAGER);
+            }, void 0, Mode.Eager);
             saw.length = 0;
             c.batch(() => {
                 c.set(s, 2);
@@ -1543,7 +1543,7 @@ describe("c.post()", () => {
             expect(c.peek(t)).toBe("base+e+p");
             first();
             expect(sent).toEqual(["E", "P"]);
-            expect([c.peek(t), t.is(LOADING)]).toEqual(["base+e+p", false]);
+            expect([c.peek(t), t.is(Status.Loading)]).toEqual(["base+e+p", false]);
         });
     });
 
@@ -1642,7 +1642,7 @@ describe("c.post()", () => {
                 pc.set(t, 3);
                 pc.suspend((resolve) => { sent = true; resolve(); });
             });
-            expect([c.peek(t), sent, t.is(LOADING)]).toEqual([3, true, false]);
+            expect([c.peek(t), sent, t.is(Status.Loading)]).toEqual([3, true, false]);
         });
 
         test("a batch may hold any number of task writes: only steps that queue steps count as a cycle", () => {
@@ -1663,7 +1663,7 @@ describe("c.post()", () => {
                 c.set(rows, (n) => n + 1);
             });
             expect(c.peek(rows)).toBe(100002);
-            expect([c.peek(u), u.is(LOADING), c.peek(l), l.is(LOADING)]).toEqual(["guess", false, "answer", false]);
+            expect([c.peek(u), u.is(Status.Loading), c.peek(l), l.is(Status.Loading)]).toEqual(["guess", false, "answer", false]);
         });
 
         test("a long chain of posts that each start the next is no cycle", () => {
@@ -1679,7 +1679,7 @@ describe("c.post()", () => {
                 });
             };
             c.post(next);
-            expect([c.peek(t), t.is(LOADING)]).toEqual([20000, false]);
+            expect([c.peek(t), t.is(Status.Loading)]).toEqual([20000, false]);
         });
 
         test("an updater of a settling post and a waiter of another of its tasks: a compute both pull ends up right", () => {
@@ -1742,7 +1742,7 @@ describe("c.post()", () => {
                 pc.set(other, "g");
                 pc.suspend((resolve) => { sent = true; resolve(); });
             });
-            expect([c.peek(other), sent, other.is(LOADING)]).toEqual(["g", true, false]);
+            expect([c.peek(other), sent, other.is(Status.Loading)]).toEqual(["g", true, false]);
         });
     });
 

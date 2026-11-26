@@ -1,22 +1,14 @@
 export {
-	REFUSE,
-	FATAL,
-	LAZY,
-	STABLE,
-	EAGER,
-	DISPOSED,
-	LOADING,
-	ERROR,
+	Mode,
+	Status,
+	Defect,
 	c,
 	signal,
 	root
 } from "./internal.js";
 
 export type {
-	Option,
-	Flag,
 	DefectType,
-	Defect,
 	ReadonlySignal,
 	Signal,
 	Compute,

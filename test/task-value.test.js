@@ -1,5 +1,5 @@
 import { describe, test, expect, expectCollected } from "#test-runner";
-import { root, c, LOADING, DISPOSED } from "#anod";
+import { root, c, Status } from "#anod";
 
 /* c.task(value): a task with no fn, which changes only by writes. A   */
 /* post's write is shown on top of it until the post settles.          */
@@ -46,7 +46,7 @@ describe("c.task(value)", () => {
     test("holds its value, and is not loading", () => {
         const cart = c.task(["a"]);
         expect(c.peek(cart)).toEqual(["a"]);
-        expect(cart.is(LOADING)).toBe(false);
+        expect(cart.is(Status.Loading)).toBe(false);
     });
 
     test("a plain write is its value, and an updater gets the current one", () => {
@@ -68,10 +68,10 @@ describe("c.task(value)", () => {
             request(c, "b");
         });
         expect(c.peek(cart)).toEqual(["a", "b"]);
-        expect(cart.is(LOADING)).toBe(true);
+        expect(cart.is(Status.Loading)).toBe(true);
         take("b").ok();
         expect(c.peek(cart)).toEqual(["a", "b"]);
-        expect(cart.is(LOADING)).toBe(false);
+        expect(cart.is(Status.Loading)).toBe(false);
         /** The settle notifies too, so a reader sees the loading end. */
         expect(seen).toEqual(["a", "a,b", "a,b"]);
     });
@@ -85,7 +85,7 @@ describe("c.task(value)", () => {
         });
         expect(failed(take("b")).error.message).toBe("offline");
         expect(c.peek(cart)).toEqual(["a"]);
-        expect(cart.is(LOADING)).toBe(false);
+        expect(cart.is(Status.Loading)).toBe(false);
     });
 
     test("the server's answer takes the place of the post's guess", async () => {
@@ -100,7 +100,7 @@ describe("c.task(value)", () => {
         answer({ id: 7, name: "pen" });
         await tick();
         expect(c.peek(cart)).toEqual([{ id: 7, name: "pen" }]);
-        expect(cart.is(LOADING)).toBe(false);
+        expect(cart.is(Status.Loading)).toBe(false);
     });
 
     test("of two posts, the one that fails is taken back and the other kept", () => {
@@ -120,7 +120,7 @@ describe("c.task(value)", () => {
         expect(shown()).toBe(3);
         failed(take("B"));
         expect(shown()).toBe(2);
-        expect(qty.is(LOADING)).toBe(false);
+        expect(qty.is(Status.Loading)).toBe(false);
     });
 
     test("a plain write while a post is unsettled joins its order, and outlives the post", () => {
@@ -134,7 +134,7 @@ describe("c.task(value)", () => {
         expect(c.peek(qty)).toBe(10);
         failed(take("A"));
         expect(c.peek(qty)).toBe(10);
-        expect(qty.is(LOADING)).toBe(false);
+        expect(qty.is(Status.Loading)).toBe(false);
     });
 
     test("a refresh does not reset it, during a post or after", () => {
@@ -156,7 +156,7 @@ describe("c.task(value)", () => {
         const cart = c.task(["a"]);
         const size = c.task(async (c) => (await c.suspend(cart)).length);
         const seen = [];
-        c.effect((c) => { seen.push([c.get(size), size.is(LOADING)]); });
+        c.effect((c) => { seen.push([c.get(size), size.is(Status.Loading)]); });
         await tick();
         c.post((c) => {
             c.set(cart, (l) => [...l, "b"]);
@@ -188,7 +188,7 @@ describe("c.task(value)", () => {
         c.set(count, 2);
         expect(seen).toEqual([1, 2]);
         app.dispose();
-        expect(count.is(DISPOSED)).toBe(true);
+        expect(count.is(Status.Disposed)).toBe(true);
     });
 
     test("one made on the global c has no owner, and outlives a root that reads it", () => {
@@ -200,7 +200,7 @@ describe("c.task(value)", () => {
         app.dispose();
         c.set(count, 2);
         expect(c.peek(count)).toBe(2);
-        expect(count.is(DISPOSED)).toBe(false);
+        expect(count.is(Status.Disposed)).toBe(false);
         expect(seen).toEqual([1]);
     });
 

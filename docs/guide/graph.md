@@ -1,6 +1,6 @@
 # The reactive graph
 
-How the graph evaluates, and the helpers and options that control it: `c.equal()`, `c.cleanup()`, `c.refresh()`, `c.loading()` and `c.error()`, `STABLE`, `EAGER`, `LAZY` and `is()`.
+How the graph evaluates, and the helpers and options that control it: `c.equal()`, `c.cleanup()`, `c.refresh()`, `c.loading()` and `c.error()`, the `Mode` options and `is()`.
 
 ## Eager creation, lazy pull
 
@@ -47,13 +47,13 @@ Runs a cleanup method every time the node updates, and finally when it disposes.
 
 The nodes an effect or root created are disposed before its own cleanups run, both on re-run and on dispose. A child was created after the parent acquired what it uses, so it lets go of it first. A cleanup that needs the value of a compute the node created keeps that value in a plain variable: by the time the cleanup runs, the compute is disposed, and reading it throws.
 
-Teardown always runs in the same order, on re-run and on dispose: the node's controller is aborted, the finalizers of a run still in flight run, the children are disposed, and then the node's own cleanups run. A cleanup always sees `c.controller().signal.aborted` as `true`. A compute has no children, so it aborts, runs the finalizers of a task's run still in flight, and then its cleanups.
+Teardown always runs in the same order, on re-run and on dispose: the node's controller is aborted, the finalizers of a run still in flight run, the children are disposed, and then the node's own cleanups run. A cleanup always sees `c.controller().signal.aborted` as `true`. A compute has no children, so it aborts, runs the finalizers of a task's run still in flight, and then its cleanups. A cleanup or finalizer registered during the teardown, by a cleanup for example, runs at once: it belongs to the run that is ending, never to the next one.
 
 A cleanup that throws doesn't stop the rest: every other cleanup still runs, and every child is still disposed. Once the teardown has finished, the first error is a panic, handled like any other, and the caller gets the others after it (see [What the caller gets](errors.md#what-the-caller-gets)):
 
 * On a re-run, it goes to the `recover` handlers of the run the cleanup belonged to, which are dropped only after the cleanups. Handled there, the node re-runs. Otherwise it goes up the owners, and the node is disposed, as for any unhandled panic.
 * On dispose, it goes to the node's own handlers, then to the owners above it. Unhandled, `dispose()` or the write that caused it throws it, once the disposal has finished.
-* A compute has no handlers: its re-run fails with the error before its fn is called, and keeps its dependencies, so the next change runs it again. Disposed with its owner, the error goes to the owner's handlers, as a child's would. A compute doesn't know its owner, so disposed on its own, `dispose()` throws the error.
+* A compute has no handlers: its re-run fails with the error before its fn is called, and keeps its dependencies, so the next change runs it again. Disposed, with its owner or on its own, the error goes to the owner's handlers, as a child's would. One made outside any owner, on the global `c`, has none: `dispose()` throws the error.
 
 It never replaces an error: if the node is failing already, the first error is the one handled, and no handler is asked about the cleanup's, which the caller gets after it. A bug in a cleanup can't hide the failure that caused the teardown, and isn't lost either. A `c.fatal()` in a cleanup ends the tree, as it does anywhere else.
 
@@ -153,14 +153,14 @@ c.compute(dep, fn, seed, opts); // bound
 c.effect(dep, fn, opts); // bound
 ```
 
-The options are `STABLE` and `EAGER` below, and `LAZY`, which skips a node's first run: a compute or task then runs when it is first read (see [Compute](basics.md#compute)), and a bound effect or spawn when its dependency first changes. `EAGER` only applies to computes and tasks, and `LAZY` doesn't apply to an unbound effect or spawn, which has no dependency before its first run. In TypeScript, `opts` takes one option. JavaScript can combine options with `|`.
+The options are the members of `Mode`: `Mode.Stable` and `Mode.Eager` below, and `Mode.Lazy`, which skips a node's first run: a compute or task then runs when it is first read (see [Compute](basics.md#compute)), and a bound effect or spawn when its dependency first changes. `Mode.Eager` only applies to computes and tasks, and `Mode.Lazy` doesn't apply to an unbound effect or spawn, which has no dependency before its first run. Combine options with `|`: `Mode.Lazy | Mode.Stable`. TypeScript checks a single option against the factory, and types a combination as a number.
 
-### `STABLE`
+### `Mode.Stable`
 
 A stable node tracks its dependencies on its first run, and freezes them in place. Later runs read through `c.get()` without subscribing, so they skip the reconcile machinery that handles dynamic dependencies. For an async node, the first run is its whole first activation: what it reads, awaits or defers until that settles. After it, nothing links it again, not an `await` of a task, nor `c.defer()`. A first run that throws, or an activation that fails, doesn't count: the node stays in setup, and its next run tracks from scratch, so a read the failed run never reached is still linked. This is useful for a compute or effect that reads a long array of signals that never changes. A bound node (`c.compute(dep, fn)`) is always stable.
 
 ```ts
-import { c, signal, STABLE } from "anod";
+import { c, signal, Mode } from "anod";
 
 const signals = [];
 for (let i = 0; i < 100; i++) {
@@ -174,7 +174,7 @@ for (let i = 0; i < 100; i++) {
 const formatted = c.compute(
 	(c) => signals.map((i) => `Item: ${c.get(i)}`),
 	void 0,
-	STABLE
+	Mode.Stable
 );
 
 const first = signal(false);
@@ -186,7 +186,7 @@ const wrong = c.compute(
 		}
 	},
 	void 0,
-	STABLE
+	Mode.Stable
 );
 
 /**
@@ -200,22 +200,22 @@ c.set(second, 3);
 console.log(c.peek(wrong)); // still 2
 ```
 
-### `EAGER`
+### `Mode.Eager`
 
 Makes a compute push-based instead of pull-based. An eager compute re-evaluates immediately when notified, rather than waiting to be pulled. Use sparingly: this removes the laziness optimization but guarantees the value is always fresh.
 
 ### `is()`
 
-`node.is(flag)` tells whether a node is in a state: `DISPOSED`, `LOADING` or `ERROR`. It works on every node, and on `c` inside a node's callback. The creation options aren't states, so `is()` doesn't read them back.
+`node.is(status)` tells whether a node is in a state: `Status.Disposed`, `Status.Loading` or `Status.Error`. It works on every node, and on `c` inside a node's callback. The creation options aren't states, so `is()` doesn't read them back.
 
 ```ts
-import { c, LOADING, ERROR, DISPOSED } from "anod";
+import { c, Status } from "anod";
 
 const user = c.task(async (c) => fetchUser());
-user.is(LOADING); // true while the fetch is in flight
-user.is(ERROR); // true if the fetch failed
+user.is(Status.Loading); // true while the fetch is in flight
+user.is(Status.Error); // true if the fetch failed
 user.dispose();
-user.is(DISPOSED); // true
+user.is(Status.Disposed); // true
 ```
 
-Any flag that is not an option or a state reads as `false`. In TypeScript, each group of constants has its own type, so `is(REFUSE)`, or comparing `defect.type === ERROR`, is a compile error.
+Any value that is not a state reads as `false`. In TypeScript, `Mode`, `Status` and the Defect types each have their own type, so `is(Mode.Lazy)`, or comparing `defect.type === Status.Error`, is a compile error.

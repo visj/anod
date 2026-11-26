@@ -2,9 +2,8 @@
  * Type tests, checked by `tsc -p .`: each line fails to compile if a
  * type is wrong. Nothing here runs.
  */
-import { c, root, LAZY, STABLE } from "../types/index.js";
+import { c, root, Mode, Status, Defect } from "../types/index.js";
 import type {
-	Defect,
 	Signal,
 	Task,
 	Post,
@@ -254,20 +253,44 @@ root((r) => {
 	});
 });
 
-// An unbound effect or spawn takes STABLE, not LAZY: it has no
-// dep to wait on
+// An unbound effect or spawn takes Mode.Stable, not Mode.Lazy: it has
+// no dep to wait on
 root((r) => {
-	r.effect((c) => {}, STABLE);
+	r.effect((c) => {}, Mode.Stable);
 	// @ts-expect-error
-	r.effect((c) => {}, LAZY);
+	r.effect((c) => {}, Mode.Lazy);
 	// @ts-expect-error
-	r.spawn((c) => {}, LAZY);
+	r.spawn((c) => {}, Mode.Lazy);
 	const s = r.compute(() => 1);
-	r.effect(s, () => {}, LAZY);
+	r.effect(s, () => {}, Mode.Lazy);
+	// @ts-expect-error: Eager is a compute's
+	r.effect(s, () => {}, Mode.Eager);
 });
 
-// A task takes LAZY
-c.task(async () => 1, 0, LAZY);
+// A task takes Mode.Lazy, and options combine with |
+c.task(async () => 1, 0, Mode.Lazy);
+c.compute(() => 1, 0, Mode.Lazy | Mode.Stable);
+// @ts-expect-error: a raw number is not a Mode
+c.compute(() => 1, 0, 5);
+
+// is() takes a Status, and nothing else
+declare const n: Task<number>;
+expectType<boolean>()(n.is(Status.Loading));
+// @ts-expect-error
+n.is(Mode.Lazy);
+// @ts-expect-error
+n.is(Defect.Panic);
+
+// A Defect's type is one of its statics, and narrows
+declare const err: unknown;
+if (err instanceof Defect) {
+	expectType<1 | 2 | 4>()(err.type);
+	if (err.type === Defect.Fatal) {
+		expectType<4>()(err.type);
+	}
+	// @ts-expect-error: no overlap
+	if (err.type === Status.Error) {}
+}
 
 // c.set() is the one way to write: on the global c, a root and every context
 declare const list: Signal<number[]>;
@@ -396,9 +419,12 @@ root((r) => {
 		expectType<number>()(c.peek(count));
 	});
 });
-// The global c and a root track nothing, and a node has no get() of its own
-// @ts-expect-error
-c.get(count);
+// The global c and a root track nothing: their get() reads as peek() does
+expectType<number>()(c.get(count));
+root((r) => {
+	expectType<number>()(r.get(count));
+});
+// A node has no get() of its own
 // @ts-expect-error
 count.get();
 

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, LAZY, EAGER, STABLE } from "#anod";
+import { signal, root, c, Mode } from "#anod";
 
 /* Fuzz: writes to computes, mixed with writes to their deps.           */
 /* -------------------------------------------------------------------- */
@@ -56,7 +56,7 @@ function runGraph(seed, steps) {
                 deps.push(d);
             }
         }
-        specs.push({ deps, kind, opt: [0, 0, EAGER, LAZY][ri(4)] });
+        specs.push({ deps, kind, opt: [0, 0, Mode.Eager, Mode.Lazy][ri(4)] });
     }
 
     /** The truth: signal values, each compute's written value, and how
@@ -130,7 +130,7 @@ function runGraph(seed, steps) {
                         parts.push(c.get(deps[k]));
                     }
                     return derived("c" + j + "(" + parts.join(",") + ")");
-                }, void 0, sp.opt | (sp.kind === "stable" ? STABLE : 0)));
+                }, void 0, sp.opt | (sp.kind === "stable" ? Mode.Stable : 0)));
             }
         }
     });

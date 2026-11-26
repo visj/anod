@@ -29,9 +29,9 @@ Every callback that anod calls gets a context as `c`. Whatever depends on who is
 | `c.compute()`, `c.task()`, `c.effect()`, `c.spawn()`, `c.on()` | Create a node. A root, effect or spawn owns the nodes it creates, and disposes them when it runs again or is disposed. |
 | `c.cleanup()`, `c.recover()`, `c.finalize()`, ... | Register what this run needs done later. |
 
-Every read and write goes through a `c`; a node has no `get()` of its own. `c.get()` is on the contexts of nodes that track what they read. `c.peek()` is on every context, and reads the same value without subscribing.
+Every read and write goes through a `c`; a node has no `get()` of its own. `c.get()` subscribes on the contexts of nodes that track what they read. `c.peek()` is on every context, and reads the same value without subscribing.
 
-anod also exports a global `c`, for code that runs outside any callback: top-level code, event handlers, timers. It reads with `c.peek()`, writes with `c.set()` and posts with `c.post()`. It can create nodes too, but nothing owns them: they live until they are garbage collected, or until you dispose them.
+anod also exports a global `c`, for code that runs outside any callback: top-level code, event handlers, timers. It reads with `c.peek()`, writes with `c.set()` and posts with `c.post()`. The global `c` and a root's `c` track nothing, so on them `c.get()` reads as `c.peek()` does: code that takes a context, such as a component, can read through `c.get()` whether it is given an effect's `c`, a root's or the global one. It can create nodes too, but nothing owns them: they live until they are garbage collected, or until you dispose them.
 
 Inside a callback, use the callback's own `c`. Naming the parameter `c` in every callback, as the examples here do, shadows the outer one, so the nearest context is always the one in reach.
 
@@ -133,7 +133,7 @@ A few rules follow from this:
 A compute is a derived value. It subscribes to the signals and computes it reads, and is out of date when any of them changes.
 
 ```ts
-import { c, signal, LAZY } from "anod";
+import { c, signal, Mode } from "anod";
 
 const temp = signal(10);
 
@@ -146,8 +146,8 @@ const feelsCold = c.compute((c) => {
 	return c.get(temp) < 0;
 });
 
-/** LAZY skips the first run too: this one runs when it is first read. */
-const shiver = c.compute((c) => (c.get(feelsCold) ? "Brr" : ""), "", LAZY);
+/** Mode.Lazy skips the first run too: this one runs when it is first read. */
+const shiver = c.compute((c) => (c.get(feelsCold) ? "Brr" : ""), "", Mode.Lazy);
 
 c.set(temp, 15); // nothing reads feelsCold, so nothing prints
 

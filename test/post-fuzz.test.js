@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { root, c, LOADING } from "#anod";
+import { root, c, Status } from "#anod";
 
 /* Fuzz: posts and plain writes on a few tasks, settled in any order.  */
 /* -------------------------------------------------------------------- */
@@ -198,8 +198,8 @@ async function runPosts(seed, steps) {
             if (seen[i] !== want) {
                 fail(step, `task ${i}'s reader saw ${seen[i]}, want ${want}`);
             }
-            if (tasks[i].is(LOADING) !== loading(i)) {
-                fail(step, `task ${i} loading is ${tasks[i].is(LOADING)}, want ${loading(i)}`);
+            if (tasks[i].is(Status.Loading) !== loading(i)) {
+                fail(step, `task ${i} loading is ${tasks[i].is(Status.Loading)}, want ${loading(i)}`);
             }
         }
     };

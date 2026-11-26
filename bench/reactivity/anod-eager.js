@@ -6,7 +6,7 @@
  */
 import { bench, run } from 'mitata';
 import { EXPECTED_EAGER } from './expected.js';
-import { signal, root, c, EAGER } from '../../dist/index.js';
+import { signal, root, c, Mode } from '../../dist/index.js';
 import { flush } from '../../dist/internal.js';
 import { saveRun } from './save-run.js';
 
@@ -14,7 +14,7 @@ let sink = 0;
 let counter = 0;
 
 /** Every compute in this file is eager. */
-const eager = (r, fn, seed) => r.compute(fn, seed, EAGER);
+const eager = (r, fn, seed) => r.compute(fn, seed, Mode.Eager);
 
 
 const fib = (n) => {

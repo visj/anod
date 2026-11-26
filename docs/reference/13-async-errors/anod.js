@@ -20,7 +20,7 @@ export function mount({ api, show }) {
 			}
 		});
 
-		/** Fails after an await: a PANIC, which goes up to the root. */
+		/** Fails after an await: a panic, which goes up to the root. */
 		c.spawn(async (c) => {
 			await c.suspend(api.sendAnalytics());
 		});

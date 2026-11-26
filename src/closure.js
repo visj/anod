@@ -5,28 +5,23 @@
  * into an ES export afterwards.
  */
 import {
-	REFUSE,
-	FATAL,
-	LAZY,
-	STABLE,
-	EAGER,
-	DISPOSED,
-	LOADING,
-	ERROR,
+	Mode,
+	Status,
+	Defect,
 	c,
 	signal,
 	root
 } from "./index.js";
 
+/** Defect's statics, under the names the outside reads. */
+Defect["Refuse"] = Defect.Refuse;
+Defect["Panic"] = Defect.Panic;
+Defect["Fatal"] = Defect.Fatal;
+
 window["anod"] = {
-	"REFUSE": REFUSE,
-	"FATAL": FATAL,
-	"LAZY": LAZY,
-	"STABLE": STABLE,
-	"EAGER": EAGER,
-	"DISPOSED": DISPOSED,
-	"LOADING": LOADING,
-	"ERROR": ERROR,
+	"Mode": { "Lazy": Mode.Lazy, "Stable": Mode.Stable, "Eager": Mode.Eager },
+	"Status": { "Disposed": Status.Disposed, "Loading": Status.Loading, "Error": Status.Error },
+	"Defect": Defect,
 	"c": c,
 	"signal": signal,
 	"root": root

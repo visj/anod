@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, STABLE, LAZY, LOADING, ERROR } from "#anod";
-import { PANIC } from "#anod-internal";
+import { signal, root, c, Mode, Status } from "#anod";
+import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 
@@ -191,7 +191,7 @@ describe("edge cases", () => {
             const d = c.compute(c => {
                 runs++;
                 return c.get(s1) + c.get(s2);
-            }, void 0, STABLE);
+            }, void 0, Mode.Stable);
 
             expect(c.peek(d)).toBe(11);
             expect(runs).toBe(1);
@@ -213,7 +213,7 @@ describe("edge cases", () => {
                 runs++;
                 c.get(s1);
                 return 42;
-            }, void 0, STABLE);
+            }, void 0, Mode.Stable);
 
             expect(c.peek(d)).toBe(42);
             expect(runs).toBe(1);
@@ -230,7 +230,7 @@ describe("edge cases", () => {
             const s1 = signal(1);
             let last = 0;
 
-            c.effect(c => { last = c.get(s1); }, STABLE);
+            c.effect(c => { last = c.get(s1); }, Mode.Stable);
 
             expect(last).toBe(1);
             c.set(s1, 2);
@@ -264,20 +264,20 @@ describe("edge cases", () => {
             }, 0);
 
             expect(runs).toBe(1);
-            expect(t.is(LOADING)).toBe(true);
+            expect(t.is(Status.Loading)).toBe(true);
         });
 
         test("settles to resolved value", async () => {
             const t = c.task((c) => c.suspend(Promise.resolve(42)), 0);
 
             expect(c.peek(t)).toBe(0);
-            expect(t.is(LOADING)).toBe(true);
+            expect(t.is(Status.Loading)).toBe(true);
 
             await tick();
             await tick();
 
             expect(c.peek(t)).toBe(42);
-            expect(t.is(LOADING)).toBe(false);
+            expect(t.is(Status.Loading)).toBe(false);
         });
 
         test("notifies downstream on settle", async () => {
@@ -298,7 +298,7 @@ describe("edge cases", () => {
             await tick();
             await tick();
 
-            expect(t.is(ERROR)).toBe(true);
+            expect(t.is(Status.Error)).toBe(true);
             expect(c.peek(t).type).toBe(2);
             expect(c.peek(t).error).toBeInstanceOf(Error);
             expect(c.peek(t).error.message).toBe("fail");
@@ -503,7 +503,7 @@ describe("edge cases", () => {
             const s1 = signal(1);
             const left = c.compute(s1, val => val * 2);
             const right = c.compute(s1, val => val * 3);
-            const sum = c.compute(c => { return c.get(left) + c.get(right); }, void 0, STABLE);
+            const sum = c.compute(c => { return c.get(left) + c.get(right); }, void 0, Mode.Stable);
 
             expect(c.peek(sum)).toBe(5);
             c.set(s1, 2);
@@ -516,7 +516,7 @@ describe("edge cases", () => {
             const s1 = signal(0);
             const a = c.compute(s1, val => val + 1);
             const b = c.compute(a, val => val + 1);
-            const c1 = c.compute(c => { return c.get(a) + c.get(b); }, void 0, STABLE);
+            const c1 = c.compute(c => { return c.get(a) + c.get(b); }, void 0, Mode.Stable);
             let runs = 0;
 
             c.effect(c => {
@@ -749,7 +749,7 @@ describe("edge cases", () => {
 
             c.effect(c => {
                 const v = c.get(c1);
-                if (!c1.is(LOADING)) {
+                if (!c1.is(Status.Loading)) {
                     values.push(v);
                 }
             });
@@ -781,7 +781,7 @@ describe("edge cases", () => {
             const d = c.compute((c, prev) => {
                 received = prev;
                 return 42;
-            }, 99, STABLE);
+            }, 99, Mode.Stable);
 
             expect(c.peek(d)).toBe(42);
             expect(received).toBe(99);
@@ -833,12 +833,12 @@ describe("edge cases", () => {
 
         test("compute.error() returns true after throw", () => {
             const c1 = c.compute(() => { throw new Error("fail"); });
-            expect(c1.is(ERROR)).toBe(true);
+            expect(c1.is(Status.Error)).toBe(true);
         });
 
         test("compute.get() returns error POJO", () => {
             const c1 = c.compute(() => { throw new Error("rethrow me"); });
-            expect(c1.is(ERROR)).toBe(true);
+            expect(c1.is(Status.Error)).toBe(true);
             expect(c.peek(c1).type).toBe(2);
             expect(c.peek(c1).error.message).toBe("rethrow me");
         });
@@ -880,9 +880,9 @@ describe("edge cases", () => {
             const s1 = signal(1);
             const s2 = signal(2);
 
-            const c1 = c.compute(c => { return c.get(s1) + c.get(s2); }, void 0, STABLE);
+            const c1 = c.compute(c => { return c.get(s1) + c.get(s2); }, void 0, Mode.Stable);
             const c2 = c.compute(c1, val => val * 2);
-            const c3 = c.compute(c => { return c.get(c1) + c.get(c2); }, void 0, STABLE);
+            const c3 = c.compute(c => { return c.get(c1) + c.get(c2); }, void 0, Mode.Stable);
 
             expect(c.peek(c3)).toBe(9);
             c.set(s1, 3);
@@ -912,7 +912,7 @@ describe("edge cases", () => {
             });
             r1.dispose();
             c.set(s1, 1);
-            expect(caught.type).toBe(PANIC);
+            expect(caught.type).toBe(Defect.Panic);
             expect(caught.error.message).toBe("Cannot read a disposed node or yourself");
         });
 
@@ -934,8 +934,8 @@ describe("edge cases", () => {
             const c1 = c.compute(() => 1);
             c1.dispose();
             const c2 = c.compute(c => c.get(c1) + 1);
-            expect(c2.is(ERROR)).toBe(true);
-            expect(c.peek(c2).type).toBe(PANIC);
+            expect(c2.is(Status.Error)).toBe(true);
+            expect(c.peek(c2).type).toBe(Defect.Panic);
         });
 
         test("a bound compute created over a disposed compute fails without calling its fn", () => {
@@ -944,7 +944,7 @@ describe("edge cases", () => {
             let runs = 0;
             const c2 = c.compute(c1, v => { runs++; return v; });
             expect(runs).toBe(0);
-            expect(c2.is(ERROR)).toBe(true);
+            expect(c2.is(Status.Error)).toBe(true);
         });
 
         test("disposing a compute twice runs its cleanups once", () => {
@@ -990,7 +990,7 @@ describe("edge cases", () => {
             /** Every node the check runs, a compute pulled for the first time included, runs at one time. */
             const s1 = signal(0);
             const other = signal(10);
-            const f = c.compute(c => Math.floor(c.get(other) / 100), void 0, LAZY);
+            const f = c.compute(c => Math.floor(c.get(other) / 100), void 0, Mode.Lazy);
             let runs = 0;
             const d = c.compute(c => {
                 runs++;

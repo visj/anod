@@ -1,6 +1,6 @@
 import { c } from "#anod";
 import { describe, describeSrc, test, expect, isFatal, errorsOf } from "#test-runner";
-import { Effect, Root, signal, root, connect, addOwned, startRoot, startEffect, FLAG_BOUND, FLAG_SINGLE, TYPE_OWNER, FLAG_SHIELD, DISPOSED } from "#anod-internal";
+import { Effect, Root, signal, root, connect, addOwned, startRoot, startEffect, FLAG_BOUND, FLAG_SINGLE, TYPE_OWNER, FLAG_SHIELD, Status } from "#anod-internal";
 
 /**
  * Spike: a keyed list in the style of Solid's <For>, built the way
@@ -197,7 +197,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
         });
         r.dispose();
         expect(log).toEqual(["item 2", "item 1", "list", "root"]);
-        expect(list.is(DISPOSED)).toBe(true);
+        expect(list.is(Status.Disposed)).toBe(true);
     });
 
     test("a re-run of the outer owner disposes the list and its items", () => {
@@ -280,7 +280,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
         }
         expect(isFatal(caught)).toBe(true);
         expect(errorsOf(caught)).toEqual(["item"]);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
     test("a shielded item holds the list's re-run until it ends", async () => {

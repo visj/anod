@@ -1,5 +1,5 @@
 import { describe, test, expect, collect, expectCollected } from "#test-runner";
-import { signal, root, c, DISPOSED } from "#anod";
+import { signal, root, c, Status } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -120,7 +120,7 @@ describe("collection after disposal", () => {
             }));
         });
         r.dispose(true);
-        expect(ref.deref().is(DISPOSED)).toBe(true);
+        expect(ref.deref().is(Status.Disposed)).toBe(true);
         await expectCollected([ref]);
         expect(ref.deref()).toBe(void 0);
     });

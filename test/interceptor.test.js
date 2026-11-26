@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, ERROR, LOADING, c } from "#anod";
+import { signal, root, c, Status } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -313,11 +313,11 @@ describe("a post made from a node's context", () => {
             });
         });
         await settle();
-        expect(r.is(LOADING)).toBe(true);
+        expect(r.is(Status.Loading)).toBe(true);
         expect(runs).toBe(2);
         await settle();
         await settle();
-        expect(r.is(LOADING)).toBe(false);
+        expect(r.is(Status.Loading)).toBe(false);
     });
 
     test("inside a flush, a post's updater sees the value the task shows", async () => {
@@ -333,6 +333,6 @@ describe("a post made from a node's context", () => {
         c.set(trigger, 1);
         await settle();
         expect(c.peek(r).n).toBe(2);
-        expect(r.is(LOADING)).toBe(false);
+        expect(r.is(Status.Loading)).toBe(false);
     });
 });

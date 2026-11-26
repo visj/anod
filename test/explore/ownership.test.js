@@ -1,9 +1,9 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
-import { signal, root, c, REFUSE, FATAL, LAZY, STABLE, EAGER, DISPOSED, ERROR } from "#anod";
-import { Defect, flush, PANIC } from "#anod-internal";
+import { signal, root, c, Mode, Status } from "#anod";
+import { Defect, flush } from "#anod-internal";
 
-const refuse = (error) => new Defect(error, REFUSE);
-const panic = (error) => new Defect(error, PANIC);
+const refuse = (error) => new Defect(error, Defect.Refuse);
+const panic = (error) => new Defect(error, Defect.Panic);
 
 /**
  * Exploratory tests: ownership, disposal, cleanup/finalize and error
@@ -33,9 +33,9 @@ describeSrc("ownership", () => {
         const oldEffect = childEffect;
         const oldCompute = childCompute;
         c.set(s, 1);
-        expect(oldEffect.is(DISPOSED)).toBe(true);
-        expect(oldCompute.is(DISPOSED)).toBe(true);
-        expect(childEffect.is(DISPOSED)).toBe(false);
+        expect(oldEffect.is(Status.Disposed)).toBe(true);
+        expect(oldCompute.is(Status.Disposed)).toBe(true);
+        expect(childEffect.is(Status.Disposed)).toBe(false);
         log.length = 0;
         c.set(inner, 5);
         /** Only the new child reacts; the old one is gone for good. */
@@ -77,7 +77,7 @@ describeSrc("ownership", () => {
         c.set(s, 2);
         expect(runs).toEqual([0, 1, 2]);
         r1.dispose();
-        expect(leaf.is(DISPOSED)).toBe(true);
+        expect(leaf.is(Status.Disposed)).toBe(true);
         c.set(s, 3);
         expect(runs).toEqual([0, 1, 2]);
     });
@@ -99,7 +99,7 @@ describeSrc("ownership", () => {
             });
         });
         outer.dispose();
-        expect(inner.is(DISPOSED)).toBe(false);
+        expect(inner.is(Status.Disposed)).toBe(false);
         c.set(s, 1);
         expect(log).toEqual([0, 1]);
         inner.dispose();
@@ -165,7 +165,7 @@ describe("disposal timing", () => {
             });
         });
         c.set(s, 1);
-        expect(r1.is(DISPOSED)).toBe(true);
+        expect(r1.is(Status.Disposed)).toBe(true);
         const settled = log.length;
         c.set(s, 2);
         c.set(s, 3);
@@ -183,7 +183,7 @@ describe("disposal timing", () => {
             r.effect(() => {
                 r.dispose();
             });
-            disposedAfterEffect = r.is(DISPOSED);
+            disposedAfterEffect = r.is(Status.Disposed);
             try {
                 child = r.effect(() => { });
             } catch (e) {
@@ -192,8 +192,8 @@ describe("disposal timing", () => {
         });
         expect(disposedAfterEffect).toBe(false);
         expect(threw).toBe(false);
-        expect(r1.is(DISPOSED)).toBe(true);
-        expect(child.is(DISPOSED)).toBe(true);
+        expect(r1.is(Status.Disposed)).toBe(true);
+        expect(child.is(Status.Disposed)).toBe(true);
     });
 
     test("dispose inside a batch wins over a write in the same batch", () => {
@@ -210,7 +210,7 @@ describe("disposal timing", () => {
             e.dispose();
         });
         expect(log).toEqual([0]);
-        expect(e.is(DISPOSED)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
     });
 
     test("disposing twice runs cleanup once", () => {
@@ -389,7 +389,7 @@ describe("cleanup and finalize", () => {
         });
         expect(() => c.set(s, 1)).toThrow();
         expect(calls).toBe(1);
-        expect(e.is(DISPOSED)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
     });
 
     /**
@@ -416,7 +416,7 @@ describe("cleanup and finalize", () => {
         try {
             r1.dispose();
         } catch (e) { }
-        expect(r1.is(DISPOSED)).toBe(true);
+        expect(r1.is(Status.Disposed)).toBe(true);
         c.set(s, 1);
         expect(log).toEqual([0]);
     });
@@ -443,7 +443,7 @@ describe("error propagation", () => {
             caught = e;
         }
         expect(caught instanceof TypeError).toBe(false);
-        expect(caught.type).toBe(PANIC);
+        expect(caught.type).toBe(Defect.Panic);
         expect(caught.error.message).toBe("boom");
     });
 
@@ -468,7 +468,7 @@ describe("error propagation", () => {
             caught = err;
         }
         expect(caught instanceof TypeError).toBe(false);
-        expect(e.is(DISPOSED)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
     });
 
     /**
@@ -505,8 +505,8 @@ describe("error propagation", () => {
         } catch (e) {
             caught = e;
         }
-        expect(calls).toEqual([["outer", PANIC, true], ["root", PANIC, true]]);
-        expect(caught.type).toBe(PANIC);
+        expect(calls).toEqual([["outer", Defect.Panic, true], ["root", Defect.Panic, true]]);
+        expect(caught.type).toBe(Defect.Panic);
         expect(caught.error.message).toBe("inner");
     });
 
@@ -628,7 +628,7 @@ describe("error propagation", () => {
             await Promise.resolve();
         }
         await new Promise((resolve) => setTimeout(resolve, 5));
-        expect(seen.type).toBe(PANIC);
+        expect(seen.type).toBe(Defect.Panic);
         expect(seen.error instanceof Error).toBe(true);
         expect(seen.error.message).toBe("task fail");
         r1.dispose();
@@ -664,7 +664,7 @@ describe("error propagation", () => {
         });
         expect(calls).toBe(1);
         expect(got).toBe("Cannot read a disposed node or yourself");
-        expect(seen.type).toBe(PANIC);
+        expect(seen.type).toBe(Defect.Panic);
         expect(seen.error.message).toBe("Cannot read a disposed node or yourself");
         r1.dispose();
     });
@@ -703,7 +703,7 @@ describe("error propagation", () => {
         c.set(s, 1);
         expect(seen.length).toBe(1);
         expect(seen[0] instanceof Error).toBe(false);
-        expect(seen[0].type).toBe(PANIC);
+        expect(seen[0].type).toBe(Defect.Panic);
         expect(seen[0].error.message).toBe("real");
     });
 
@@ -747,7 +747,7 @@ describe("error propagation", () => {
                 cx.set(trigger, 1);
             });
         } catch (e) { }
-        expect(creator.is(DISPOSED)).toBe(false);
+        expect(creator.is(Status.Disposed)).toBe(false);
         c.set(s, 1);
         expect(runs).toEqual([0, 1]);
     });
@@ -768,7 +768,7 @@ describe("error propagation", () => {
             });
         });
         expect(log).toEqual(["recovered:init", "second"]);
-        expect(failed.is(DISPOSED)).toBe(true);
+        expect(failed.is(Status.Disposed)).toBe(true);
         r1.dispose();
     });
 
@@ -795,8 +795,8 @@ describe("error propagation", () => {
         });
         c.set(s, 1);
         expect(log).toEqual(["leaf:0", "root:leaf"]);
-        expect(leaf.is(DISPOSED)).toBe(true);
-        expect(mid.is(DISPOSED)).toBe(false);
+        expect(leaf.is(Status.Disposed)).toBe(true);
+        expect(mid.is(Status.Disposed)).toBe(false);
     });
 
     test("an effect that recovers itself re-runs once the errored compute heals", () => {
@@ -841,7 +841,7 @@ describe("error propagation", () => {
         });
         c.set(s, 20);
         c.set(s, 2);
-        expect(states).toEqual(["ok:1", "err:too large:" + REFUSE, "ok:2"]);
+        expect(states).toEqual(["ok:1", "err:too large:" + Defect.Refuse, "ok:2"]);
     });
 
     test("stable and plain computes recover once their dep stops throwing", () => {
@@ -853,13 +853,13 @@ describe("error propagation", () => {
             }
             return v * 10;
         }, void 0, opts);
-        const stable = make(STABLE);
+        const stable = make(Mode.Stable);
         const plain = make(0);
-        expect(stable.is(ERROR)).toBe(true);
-        expect(plain.is(ERROR)).toBe(true);
+        expect(stable.is(Status.Error)).toBe(true);
+        expect(plain.is(Status.Error)).toBe(true);
         c.set(s, 2);
         expect(c.peek(stable)).toBe(20);
-        expect(stable.is(ERROR)).toBe(false);
+        expect(stable.is(Status.Error)).toBe(false);
         expect(c.peek(plain)).toBe(20);
         const seen = [];
         const e = c.effect(plain, (v) => seen.push(v));
@@ -915,7 +915,7 @@ describe("engine state after errors", () => {
             caught = e;
         }
         expect(caught.error.message).toBe("bad");
-        expect(bad.is(DISPOSED)).toBe(true);
+        expect(bad.is(Status.Disposed)).toBe(true);
         c.set(s, 2);
         expect(log).toEqual([0, 1, 2]);
     });
@@ -955,7 +955,7 @@ describe("engine state after errors", () => {
             c.set(s, 1);
         } catch (e) { }
         c.set(other, 1);
-        expect(victim.is(DISPOSED)).toBe(true);
+        expect(victim.is(Status.Disposed)).toBe(true);
         expect(runs).toBe(1);
     });
 
@@ -991,7 +991,7 @@ describe("engine state after errors", () => {
         try {
             c.set(s, 1);
         } catch (e) { }
-        expect(bad.is(DISPOSED)).toBe(true);
+        expect(bad.is(Status.Disposed)).toBe(true);
         c.set(s, 2);
         expect(log).toEqual([0, 1, 2]);
     });

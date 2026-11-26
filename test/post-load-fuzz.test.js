@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, LOADING } from "#anod";
+import { signal, root, c, Status } from "#anod";
 
 /* Fuzz: posts on tasks that load from a server, with loads, reloads,  */
 /* pushes and posts answered in any order.                             */
@@ -206,7 +206,7 @@ async function runServer(seed, steps) {
             }
         }
         const quiet = loads.length === 0 && posts.every((p) => p.state !== "open") &&
-            tasks.every((t) => !t.is(LOADING));
+            tasks.every((t) => !t.is(Status.Loading));
         if (quiet) {
             for (let i = 0; i < NT; i++) {
                 if (c.peek(tasks[i]) !== server[i]) {
@@ -265,8 +265,8 @@ async function runServer(seed, steps) {
             fail(steps, "a post never settled");
         }
         for (let i = 0; i < NT; i++) {
-            if (tasks[i].is(LOADING) || c.peek(tasks[i]) !== server[i]) {
-                fail(steps, `in the end task ${i} holds ${c.peek(tasks[i])} (loading ${tasks[i].is(LOADING)}), the server ${server[i]}`);
+            if (tasks[i].is(Status.Loading) || c.peek(tasks[i]) !== server[i]) {
+                fail(steps, `in the end task ${i} holds ${c.peek(tasks[i])} (loading ${tasks[i].is(Status.Loading)}), the server ${server[i]}`);
             }
         }
     }

@@ -107,7 +107,7 @@ The code between two suspends is a step, and a step is one run: what it writes l
 
 While the run waits at `c.suspend()`, no step is open: a write through its `c` from a listener the run registered, such as a socket's message handler, is a write from outside, and has landed when `c.set()` returns. anod can't see a run wait at a plain `await`, so a listener's write then is taken for the step's, and lands from a microtask too. Wait with `c.suspend()` where a listener writes meanwhile.
 
-A continuation that the guard lets through runs as current. Between the guard's check and the continuation, other jobs already in the microtask queue run, such as a second fetch finishing in the same tick. A re-run or disposal of that node they cause waits until the step ends, and follows then. Only the node waits: its owners re-run or tear down at once. A raw `await` of an unguarded promise is no step end, so the node stays held across it. A step that ends the run, by returning or throwing, ends it first: its value settles, or its error reaches the run's handlers, before the re-run starts.
+A continuation that the guard lets through runs as current: it runs before anything that would make it stale takes effect. Between the guard's check and the continuation, other jobs already in the microtask queue run, such as a second fetch finishing in the same tick. A re-run or disposal they cause, of the node or of any owner above it, waits as it would for `c.shield()`, until the continuation's first stretch has run: up to its next `c.suspend()`, its return or throw, or a raw `await`. It follows then, and the old run takes no further step: its next `c.suspend()` never resumes, and a task's result is dropped. Siblings don't wait, and neither do `dispose(true)` and `c.fatal()`. Code after a raw `await` is past the stretch: if the owner has moved on by then, it runs as dead code, and its `c` has ended. A step that ends the run, by returning or throwing, ends it first: its value settles, or its error reaches the run's handlers, before the re-run starts.
 
 This holds for `await c.suspend(x)`. Chaining after the guard, as `await c.suspend(p).then(f)` or `await Promise.all([c.suspend(a), c.suspend(b)])`, is not supported: the step ends before the continuation resumes. Chain inside it instead: `c.suspend(p.then(f))`, `c.suspend([a, b])`.
 
@@ -213,7 +213,7 @@ The setup function runs right away, but `resolve` and `reject` never act in the 
 The callbacks are guarded with the same staleness protection as promises: if the node is disposed or re-run before `resolve` fires, the call is silently ignored. Like a promise, the pair settles once: the first call to `resolve` or `reject` wins, and later calls do nothing.
 
 ```ts
-import { root, signal, LAZY } from "anod";
+import { root, signal, Mode } from "anod";
 root((c) => {
 	const url = signal("ws://localhost");
 	const outgoing = signal("");
@@ -230,12 +230,12 @@ root((c) => {
 				});
 				/**
 				 * Socket is open. Create a child effect that forwards
-				 * outgoing messages. LAZY skips the initial run,
+				 * outgoing messages. Mode.Lazy skips the initial run,
 				 * so it only fires when outgoing actually changes.
 				 * Because anod passes context explicitly, you can freely
 				 * create owned effects beyond the async boundary.
 				 */
-				c.effect(outgoing, (msg) => ws.send(msg), LAZY);
+				c.effect(outgoing, (msg) => ws.send(msg), Mode.Lazy);
 				resolve();
 			});
 			ws.addEventListener("error", reject);
@@ -323,7 +323,7 @@ Use callbacks or `await` in a fn, not both. Callbacks settle the run in the same
 
 ### 5. Generators: `yield`
 
-A task or a spawn whose fn is a generator function is driven by anod. `yield x` waits on `x`, as `c.suspend(x)` would: a promise, a task, an array of them, or a plain value. The yield evaluates to what `x` gives, and a failure is thrown in at the yield, as a `Defect`, so a `try/catch` around it takes it. What the generator returns settles the run.
+A task or a spawn whose fn is a generator function is driven by anod. `yield x` waits on `x`, as `c.suspend(x)` would: a promise, a task, an array of them, or a plain value. The yield evaluates to what `x` gives, and a failure is thrown in at the yield, as a `Defect`, so a `try/catch` around it takes it. What the generator returns settles the run. Wait with `yield`, not `c.suspend()`: a yield after a suspend is a second suspend, and throws.
 
 ```ts
 import { root, signal } from "anod";
@@ -430,7 +430,7 @@ By default, when a spawn's dependencies change during async work, the spawn re-r
 
 - **Changes wait.** A change to a dependency still marks the node stale, but the re-run waits until the activation ends, then runs with the fresh values.
 - **Owners wait.** An owner above the shielded node that would re-run (a route change, say) re-runs once the activation ends, so the old and the new run never overlap. Everything else keeps updating as usual, siblings included.
-- **Disposal waits.** Disposing the node, or any owner above it, waits until the activation ends. Meanwhile, the disposed subtree is frozen: it is unlinked from what it read, so nothing in it starts a new run. A compute in it keeps its last value. One that has none, because it was stale or never ran (`LAZY`), computes once when it is read, on the values then, and keeps that value. Once the compute is disposed, reading it throws. The shielded activation keeps going, though. It can read and create children, but nothing it reads subscribes it again, and its controller is not aborted. Then the subtree is torn down, children first, so a cleanup on the root is the "shutdown finished" hook.
+- **Disposal waits.** Disposing the node, or any owner above it, waits until the activation ends. Meanwhile, the disposed subtree is frozen: it is unlinked from what it read, so nothing in it starts a new run. A compute in it keeps its last value. One that has none, because it was stale or never ran (`Mode.Lazy`), computes once when it is read, on the values then, and keeps that value. Once the compute is disposed, reading it throws. The shielded activation keeps going, though. It can read and create children, but nothing it reads subscribes it again, and its controller is not aborted. Then the subtree is torn down, children first, so a cleanup on the root is the "shutdown finished" hook.
 
 Only effects and spawns can shield, because they perform the side effects that must finish. A task only produces data, and a disposed task simply stops.
 
@@ -487,6 +487,8 @@ setTimeout(() => {
 A search box is the other common case: a request in flight should finish and show its results, and one more search should follow for what was typed meanwhile. The spawn reads the query, shields, fetches, and writes the results to a signal.
 
 `dispose(true)` doesn't wait. It ends every shield under the node, aborts their controllers, runs the cleanups, and drops each shielded continuation at its next `c.suspend()`. It also works on a disposal that is already waiting. Called while anod is busy, inside a run, a cleanup or a `batch()`, it is scheduled as `dispose()` is: the run that called it finishes first. You need it when a shielded activation waits on something that only its own teardown would deliver, such as its controller's abort, or a cleanup of its owner or of one of its children. Those waits never end on their own.
+
+A disposal that waits is not done when `dispose()` returns. The promise `dispose()` returns resolves once the teardown has run, its last cleanup included, so await it before reusing what the tree held, such as mounting a new tree into the same element: `await app.dispose()`. It resolves at once when nothing waits, and never rejects: a teardown's error goes where it would without it.
 
 A shield waits for whatever the activation awaits, so a promise that never settles holds the node and every owner above it until `dispose(true)`. Put a timeout on the operation itself. The run then fails at the `await`, where it can roll back, and the shield ends with it:
 

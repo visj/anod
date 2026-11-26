@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, LAZY, LOADING } from "#anod";
+import { signal, root, c, Mode, Status } from "#anod";
 
 /**
  * Async nodes in ordinary app code, with the network faked: searches
@@ -74,7 +74,7 @@ describe("search as you type", () => {
         api.calls[1].resolve("R:ab");
         await settle();
         expect(rendered).toEqual(["R:abc"]);
-        expect(s.is(LOADING)).toBe(false);
+        expect(s.is(Status.Loading)).toBe(false);
         r.dispose();
     });
 
@@ -102,7 +102,7 @@ describe("search as you type", () => {
         api.calls[2].resolve("R:abc");
         await settle();
         expect(log).toEqual(["loading:none", "show:R:a", "loading:R:a", "show:R:abc"]);
-        expect(results.is(LOADING)).toBe(false);
+        expect(results.is(Status.Loading)).toBe(false);
         r.dispose();
     });
 });
@@ -262,16 +262,16 @@ describe("README examples", () => {
                 c.cleanup(() => ws.close());
                 c.suspend((resolve, reject) => {
                     ws.addEventListener("open", () => {
-                        c.effect(outgoing, (m) => ws.send(m), LAZY);
+                        c.effect(outgoing, (m) => ws.send(m), Mode.Lazy);
                         resolve();
                     });
                     ws.addEventListener("error", reject);
                 });
             });
         });
-        expect(s.is(LOADING)).toBe(true);
+        expect(s.is(Status.Loading)).toBe(true);
         sockets[0].listeners.open();
-        expect(s.is(LOADING)).toBe(false);
+        expect(s.is(Status.Loading)).toBe(false);
         c.set(outgoing, "hello");
         c.set(url, "ws://b");
         expect(sockets[0].closed).toBe(true);

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, LAZY, STABLE, EAGER, DISPOSED } from "#anod";
+import { signal, root, c, Mode, Status } from "#anod";
 
 /**
  * Seeded random graphs, checked against a model of what anod promises:
@@ -378,7 +378,7 @@ function fuzzOne(seed, steps, opts = {}) {
         for (let k = NS; k < N; k++) {
             const n = nodes[k];
             const label = `compute ${k} (${n.kind}${n.eager ? " eager" : ""}${n.defer ? " defer" : ""} ${n.eq})`;
-            const opts = (n.kind === "stable" ? STABLE : 0) | (n.eager ? EAGER : 0) | (n.defer ? LAZY : 0);
+            const opts = (n.kind === "stable" ? Mode.Stable : 0) | (n.eager ? Mode.Eager : 0) | (n.defer ? Mode.Lazy : 0);
             const fn = body(k, n, label, n.eq);
             const wrapped = n.kind === "bound"
                 ? (v, c, prev) => { try { return fn(v, c, prev); } catch (e) { if (e === BOOM) throw e; throw e; } }
@@ -400,12 +400,12 @@ function fuzzOne(seed, steps, opts = {}) {
                     } catch (err) {
                         if (err !== BOOM) throw err;
                     }
-                }, ef.defer ? LAZY : 0);
+                }, ef.defer ? Mode.Lazy : 0);
                 if (ef.defer) snaps[k] = [[ef.sp.cond, ref.ver[ef.sp.cond]]];
             } else {
                 H[e] = factory.call(rc, (c) => {
                     seen[e] = fn(c, void 0);
-                }, ef.kind === "stable" ? STABLE : 0);
+                }, ef.kind === "stable" ? Mode.Stable : 0);
             }
         }
     });
@@ -539,7 +539,7 @@ function fuzzOne(seed, steps, opts = {}) {
         if (rnd() < 0.3 || ref.disposed.size > 0) {
             for (let k = NS; k < N; k++) {
                 if (ref.disposed.has(k)) {
-                    if (!A[k].is(DISPOSED)) fail(`compute ${k} is not DISPOSED after dispose()`);
+                    if (!A[k].is(Status.Disposed)) fail(`compute ${k} is not DISPOSED after dispose()`);
                     continue;
                 }
                 const v = c.peek(A[k]);
@@ -553,7 +553,7 @@ function fuzzOne(seed, steps, opts = {}) {
     }
     r.dispose();
     for (let k = NS; k < N; k++) {
-        if (!A[k].is(DISPOSED)) fail(`compute ${k} not disposed with its root`);
+        if (!A[k].is(Status.Disposed)) fail(`compute ${k} not disposed with its root`);
     }
 }
 
@@ -702,7 +702,7 @@ function nestedFuzz(seed, steps) {
                 c.cleanup(() => {});
             }
         };
-        const node = owner.effect(body, tpl.stable ? STABLE : 0);
+        const node = owner.effect(body, tpl.stable ? Mode.Stable : 0);
         rec.node = node;
         live.add(rec);
         return rec;
@@ -738,7 +738,7 @@ function nestedFuzz(seed, steps) {
         }
         if (failure) throw failure;
         for (const rec of live) {
-            if (rec.node.is(DISPOSED)) {
+            if (rec.node.is(Status.Disposed)) {
                 live.delete(rec);
                 continue;
             }
@@ -821,13 +821,13 @@ function cycleFuzz(seed, steps) {
             const k = NS + 1 + j;
             if (sp.bound) {
                 /** Bound to a lower node: no edge back. */
-                A[k] = rc.compute(A[sp.cond], (v) => evalC(j, () => (isDefect(v) ? -1 : v)), void 0, sp.eager ? EAGER : 0);
+                A[k] = rc.compute(A[sp.cond], (v) => evalC(j, () => (isDefect(v) ? -1 : v)), void 0, sp.eager ? Mode.Eager : 0);
             } else {
                 A[k] = rc.compute((c) => evalC(j, (i) => {
                     /** A back edge to a node not made yet reads -1. */
                     if (A[i] === void 0) return -1;
                     return safeRead(c, i);
-                }), void 0, sp.eager ? EAGER : 0);
+                }), void 0, sp.eager ? Mode.Eager : 0);
             }
         }
         for (let e = 0, n = 1 + ri(3); e < n; e++) {

@@ -1,6 +1,6 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
-import { signal, root, c, REFUSE, LAZY, STABLE, EAGER, DISPOSED, ERROR } from "#anod";
-import { flush, PANIC } from "#anod-internal";
+import { signal, root, c, Mode, Status, Defect } from "#anod";
+import { flush } from "#anod-internal";
 import { spawnSync } from "node:child_process";
 
 /**
@@ -454,7 +454,7 @@ describeSrc("version stamping across nesting", () => {
         const lazy = c.compute((cx) => {
             lazyRuns++;
             return cx.get(a) + cx.get(b);
-        }, void 0, LAZY);
+        }, void 0, Mode.Lazy);
         expect(lazyRuns).toBe(0);
         const seen = [];
         const e = c.effect((cx) => {
@@ -724,8 +724,8 @@ describe("cycles", () => {
         expect(c.peek(self)).toBe(1);
         c.set(s, 1);
         const v = c.peek(self);
-        expect(self.is(ERROR)).toBe(true);
-        expect(v.type).toBe(PANIC);
+        expect(self.is(Status.Error)).toBe(true);
+        expect(v.type).toBe(Defect.Panic);
         expect(v.error.message).toBe("Cannot read a disposed node or yourself");
     });
 
@@ -772,7 +772,7 @@ describeSrc("options", () => {
         const x = c.compute((cx) => {
             runs++;
             return cx.get(flag) ? cx.get(a) : -1;
-        }, void 0, STABLE);
+        }, void 0, Mode.Stable);
         const seen = [];
         c.effect((cx) => {
             seen.push(cx.get(x));
@@ -811,7 +811,7 @@ describeSrc("options", () => {
         const seen = [];
         c.effect(s, (v) => {
             seen.push(v);
-        }, LAZY);
+        }, Mode.Lazy);
         expect(seen).toEqual([]);
         c.set(s, 2);
         expect(seen).toEqual([2]);
@@ -823,7 +823,7 @@ describeSrc("options", () => {
         const x = c.compute(s, (v) => {
             runs++;
             return v * 2;
-        }, void 0, LAZY);
+        }, void 0, Mode.Lazy);
         c.set(s, 2);
         expect(runs).toBe(0);
         const seen = [];
@@ -851,7 +851,7 @@ describeSrc("options", () => {
      */
     test("EAGER: recomputing to the same value does not re-run downstream effects", () => {
         const s = signal(1);
-        const parity = c.compute((cx) => cx.get(s) % 2, void 0, EAGER);
+        const parity = c.compute((cx) => cx.get(s) % 2, void 0, Mode.Eager);
         let runs = 0;
         c.effect((cx) => {
             cx.get(parity);
@@ -876,7 +876,7 @@ describeSrc("options", () => {
         const eg = c.compute((cx) => {
             egRuns++;
             return cx.get(par) * 10;
-        }, void 0, EAGER);
+        }, void 0, Mode.Eager);
         let runs = 0;
         c.effect((cx) => {
             cx.get(eg);
@@ -893,16 +893,16 @@ describeSrc("options", () => {
         const eg = c.compute((cx) => {
             runs++;
             return cx.get(s);
-        }, void 0, EAGER);
+        }, void 0, Mode.Eager);
         c.set(s, 2);
         c.set(s, 3);
         expect(runs).toBe(3);
-        const lazy = c.compute((cx) => cx.get(s), void 0, EAGER);
+        const lazy = c.compute((cx) => cx.get(s), void 0, Mode.Eager);
         let runs2 = 0;
         const eg2 = c.compute((cx) => {
             runs2++;
             return cx.get(lazy) * 2;
-        }, void 0, EAGER);
+        }, void 0, Mode.Eager);
         c.set(s, 4);
         expect(runs).toBe(4);
         expect(runs2).toBe(2);
@@ -954,7 +954,7 @@ describe("nested creation and disposed deps", () => {
         });
         c.set(s, 2);
         expect(computes.length).toBe(2);
-        expect(computes[0].is(DISPOSED)).toBe(true);
+        expect(computes[0].is(Status.Disposed)).toBe(true);
         expect(c.peek(computes[1])).toBe(21);
         let caught = null;
         const reader = c.compute((cx) => {
@@ -1120,7 +1120,7 @@ describeSrc("subscriber bookkeeping", () => {
         });
         c.set(s, 1);
         const after = victimRuns;
-        expect(victim.is(DISPOSED)).toBe(true);
+        expect(victim.is(Status.Disposed)).toBe(true);
         c.set(s, 2);
         expect(victimRuns).toBe(after);
     });
@@ -1138,7 +1138,7 @@ describeSrc("subscriber bookkeeping", () => {
         c.set(s, 1);
         c.set(s, 2);
         expect(runs).toBe(2);
-        expect(self.is(DISPOSED)).toBe(true);
+        expect(self.is(Status.Disposed)).toBe(true);
     });
 
     test("subscriber dropped from _sub1 by dynamic switch gets the slot back cleanly", () => {

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, DISPOSED } from "#anod";
+import { signal, root, c, Status } from "#anod";
 import { Action, Effect } from "#anod-internal";
 
 describe("action", () => {
@@ -99,7 +99,7 @@ describe("action", () => {
     let runs = 0;
     const a = c.on(s, () => { runs++; });
     a.dispose();
-    expect(a.is(DISPOSED)).toBe(true);
+    expect(a.is(Status.Disposed)).toBe(true);
     c.set(s, 2);
     expect(runs).toBe(1);
   });
@@ -171,7 +171,7 @@ describe("action ownership", () => {
     let a;
     const r = root((cx) => { a = cx.on(s, () => { runs++; }); });
     r.dispose();
-    expect(a.is(DISPOSED)).toBe(true);
+    expect(a.is(Status.Disposed)).toBe(true);
     c.set(s, 2);
     expect(runs).toBe(1);
   });
@@ -185,8 +185,8 @@ describe("action ownership", () => {
       actions.push(cx.on(inner, (v, o) => { seen.push([o, v]); }, o));
     });
     c.set(outer, 1);
-    expect(actions[0].is(DISPOSED)).toBe(true);
-    expect(actions[1].is(DISPOSED)).toBe(false);
+    expect(actions[0].is(Status.Disposed)).toBe(true);
+    expect(actions[1].is(Status.Disposed)).toBe(false);
     c.set(inner, "y");
     expect(seen).toEqual([[0, "x"], [1, "x"], [1, "y"]]);
   });
@@ -218,7 +218,7 @@ describe("action ownership", () => {
       }
     });
     c.set(outer, 1);
-    expect(a.is(DISPOSED)).toBe(false);
+    expect(a.is(Status.Disposed)).toBe(false);
     expect(a instanceof Effect).toBe(false);
   });
 
@@ -277,7 +277,7 @@ describe("action errors", () => {
     });
     c.set(s, 2);
     expect(caught.error.message).toBe("boom");
-    expect(a.is(DISPOSED)).toBe(true);
+    expect(a.is(Status.Disposed)).toBe(true);
   });
 
   test("the error bubbles past owners that decline it", () => {
@@ -317,7 +317,7 @@ describe("action errors", () => {
       thrown = err;
     }
     expect(thrown.error.message).toBe("boom");
-    expect(a.is(DISPOSED)).toBe(true);
+    expect(a.is(Status.Disposed)).toBe(true);
   });
 
   test("a compute dep that throws reaches the owner's recover, and fn is not called", () => {
@@ -339,7 +339,7 @@ describe("action errors", () => {
     });
     c.set(s, 2);
     expect(caught.error.message).toBe("bad");
-    expect(a.is(DISPOSED)).toBe(true);
+    expect(a.is(Status.Disposed)).toBe(true);
     expect(seen).toEqual([1]);
   });
 

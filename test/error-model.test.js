@@ -1,6 +1,6 @@
 import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
-import { signal, root, c, REFUSE, FATAL, DISPOSED, ERROR } from "#anod";
-import { Defect, PANIC } from "#anod-internal";
+import { signal, root, c, Status } from "#anod";
+import { Defect } from "#anod-internal";
 import { spawnSync } from "node:child_process";
 
 const tick = () => Promise.resolve();
@@ -79,7 +79,7 @@ describe("recover: handled unless the handler throws", () => {
         });
         c.set(s, 1);
         expect(seen).toEqual(["own"]);
-        expect(e.is(DISPOSED)).toBe(false);
+        expect(e.is(Status.Disposed)).toBe(false);
     });
 
     test("a handler that throws replaces the error for the next handler and the owners", () => {
@@ -116,7 +116,7 @@ describe("recover: handled unless the handler throws", () => {
                 throw new Error("original");
             });
         });
-        expect(seen.type).toBe(PANIC);
+        expect(seen.type).toBe(Defect.Panic);
         expect(seen.error).toBe("from handler");
     });
 
@@ -131,7 +131,7 @@ describe("recover: handled unless the handler throws", () => {
                 });
             });
         });
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("from root");
     });
 });
@@ -148,7 +148,7 @@ describe("failing goes through c", () => {
             return err !== null ? cx.refuse(err) : 1;
         });
         expect(c.peek(b)).toBe(c.peek(a));
-        expect(c.peek(b).type).toBe(REFUSE);
+        expect(c.peek(b).type).toBe(Defect.Refuse);
         expect(c.peek(b).error).toBe("neg");
     });
 
@@ -171,7 +171,7 @@ describe("failing goes through c", () => {
         const d = c.compute((cx) => {
             throw cx.error(b);
         });
-        expect(c.peek(b).type).toBe(PANIC);
+        expect(c.peek(b).type).toBe(Defect.Panic);
         expect(c.peek(b).error).toBe("neg");
         expect(c.peek(d)).toBe(c.peek(b));
     });
@@ -189,7 +189,7 @@ describe("failing goes through c", () => {
                 throw "effect";
             });
         });
-        expect(seen).toEqual([PANIC + ":action", PANIC + ":effect"]);
+        expect(seen).toEqual([Defect.Panic + ":action", Defect.Panic + ":effect"]);
     });
 
     test("an owner's c.fatal() ends its tree wherever it is called from", () => {
@@ -208,7 +208,7 @@ describe("failing goes through c", () => {
         }
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["through a closure"]);
-        expect(r1.is(DISPOSED)).toBe(true);
+        expect(r1.is(Status.Disposed)).toBe(true);
     });
 
     test("catching what c.fatal() throws does not save the tree", () => {
@@ -234,7 +234,7 @@ describe("failing goes through c", () => {
         expect(after).toBe(1);
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["caught"]);
-        expect(r1.is(DISPOSED)).toBe(true);
+        expect(r1.is(Status.Disposed)).toBe(true);
     });
 
     test("c.fatal escalates a Defect's error", () => {
@@ -274,17 +274,17 @@ describe("a REFUSE that reaches an effect is a PANIC", () => {
             });
         });
         c.set(s, -1);
-        expect(seen.type).toBe(PANIC);
+        expect(seen.type).toBe(Defect.Panic);
         expect(seen.error).toBe("neg");
     });
 
     test("an effect's thrown REFUSE reaches its creator as a PANIC", () => {
         const err = thrown(() => {
             c.effect(() => {
-                throw new Defect("expected", REFUSE);
+                throw new Defect("expected", Defect.Refuse);
             });
         });
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("expected");
     });
 });
@@ -327,9 +327,9 @@ describe("FATAL tears its tree down", () => {
         expect(seen).not.toContain("inner");
         expect(seen).toContain("inner cleanup");
         expect(seen).toContain("root cleanup");
-        expect(r1.is(DISPOSED)).toBe(true);
-        expect(inner.is(DISPOSED)).toBe(true);
-        expect(sibling.is(DISPOSED)).toBe(true);
+        expect(r1.is(Status.Disposed)).toBe(true);
+        expect(inner.is(Status.Disposed)).toBe(true);
+        expect(sibling.is(Status.Disposed)).toBe(true);
     });
 
     test("other trees are left alone", () => {
@@ -350,8 +350,8 @@ describe("FATAL tears its tree down", () => {
             });
         });
         expect(() => c.set(s, 1)).toThrow();
-        expect(r1.is(DISPOSED)).toBe(true);
-        expect(r2.is(DISPOSED)).toBe(false);
+        expect(r1.is(Status.Disposed)).toBe(true);
+        expect(r2.is(Status.Disposed)).toBe(false);
         expect(other).toBe(2);
         c.set(s, 2);
         expect(other).toBe(3);
@@ -366,7 +366,7 @@ describe("FATAL tears its tree down", () => {
         });
         const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
-        expect(e.is(DISPOSED)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
     });
 
     test("every error of a flush is in one Defect: the first FATAL is the main error, the rest follow in order", () => {
@@ -393,9 +393,9 @@ describe("FATAL tears its tree down", () => {
         const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["first", err.inner[0].error, "second"]);
-        expect(err.inner[0].type).toBe(PANIC);
+        expect(err.inner[0].type).toBe(Defect.Panic);
         expect(err.inner[0].error.message).toBe("a panic");
-        expect(err.inner[1].type).toBe(FATAL);
+        expect(err.inner[1].type).toBe(Defect.Fatal);
         /** The next flush starts clean. */
         expect(() => c.set(s, 2)).not.toThrow();
     });
@@ -442,8 +442,8 @@ describe("FATAL tears its tree down", () => {
         const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(after).toBe(true);
-        expect(child.is(DISPOSED)).toBe(true);
-        expect(outer.is(DISPOSED)).toBe(false);
+        expect(child.is(Status.Disposed)).toBe(true);
+        expect(outer.is(Status.Disposed)).toBe(false);
     });
 
     test("a cleanup that throws during the teardown reaches the writer behind the FATAL, and asks no handler", () => {
@@ -475,12 +475,12 @@ describe("FATAL tears its tree down", () => {
         expect(isFatal(err)).toBe(true);
         expect(err.error).toBe("fatal");
         expect(err.inner.length).toBe(2);
-        expect(err.inner[0].type).toBe(PANIC);
+        expect(err.inner[0].type).toBe(Defect.Panic);
         expect(err.inner[0].error.message).toBe("sibling cleanup");
-        expect(err.inner[1].type).toBe(PANIC);
+        expect(err.inner[1].type).toBe(Defect.Panic);
         expect(err.inner[1].error.message).toBe("cleanup");
         expect(seen).toEqual(["sibling cleanup", "cleanup", "root cleanup"]);
-        expect(r1.is(DISPOSED)).toBe(true);
+        expect(r1.is(Status.Disposed)).toBe(true);
     });
 
     test("a shielded tree is ended rather than waited for", async () => {
@@ -501,7 +501,7 @@ describe("FATAL tears its tree down", () => {
         });
         const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
-        expect(r1.is(DISPOSED)).toBe(true);
+        expect(r1.is(Status.Disposed)).toBe(true);
         release();
         await settle();
     });
@@ -509,8 +509,8 @@ describe("FATAL tears its tree down", () => {
     test("the shielded effect itself can end its tree mid-run", () => {
         const src = new URL("../src/index.js", import.meta.url).href;
         const script = `
-            import { root, signal, c, DISPOSED, FATAL } from ${JSON.stringify(src)};
-            const isFatal = (e) => e !== null && typeof e === "object" && e.type === FATAL; const errorsOf = (e) => [e.error].concat((e.inner || []).map((x) => x.error));
+            import { root, signal, c, Status, Defect } from ${JSON.stringify(src)};
+            const isFatal = (e) => e !== null && typeof e === "object" && e.type === Defect.Fatal; const errorsOf = (e) => [e.error].concat((e.inner || []).map((x) => x.error));
             let seen = null;
             process.on("unhandledRejection", (reason) => {
                 seen = { fatal: isFatal(reason), errors: errorsOf(reason) };
@@ -528,7 +528,7 @@ describe("FATAL tears its tree down", () => {
             });
             setTimeout(() => {
                 c.set(s, 1);
-                console.log(JSON.stringify({ disposed: r1.is(DISPOSED), after, seen }));
+                console.log(JSON.stringify({ disposed: r1.is(Status.Disposed), after, seen }));
             }, 20);
         `;
         const args = process.versions.bun !== void 0 ? ["-e", script] : ["--input-type=module", "-e", script];
@@ -571,10 +571,10 @@ describe("FATAL tears its tree down", () => {
         c.set(t, 1);
         expect(seen.length).toBe(1);
         expect(seen[0]).not.toBe(caught);
-        expect(seen[0].type).toBe(PANIC);
+        expect(seen[0].type).toBe(Defect.Panic);
         expect(seen[0].error).toBe("first");
         expect(seen[0].inner).toBe(null);
-        expect(r2.is(DISPOSED)).toBe(false);
+        expect(r2.is(Status.Disposed)).toBe(false);
     });
 
     /** Nothing can catch it there, so it is an unhandled rejection: a test
@@ -582,8 +582,8 @@ describe("FATAL tears its tree down", () => {
     test("a FATAL in a spawn after an await disposes its tree and is an unhandled rejection", () => {
         const src = new URL("../src/index.js", import.meta.url).href;
         const script = `
-            import { root, DISPOSED, FATAL } from ${JSON.stringify(src)};
-            const isFatal = (e) => e !== null && typeof e === "object" && e.type === FATAL; const errorsOf = (e) => [e.error].concat((e.inner || []).map((x) => x.error));
+            import { root, Status, Defect } from ${JSON.stringify(src)};
+            const isFatal = (e) => e !== null && typeof e === "object" && e.type === Defect.Fatal; const errorsOf = (e) => [e.error].concat((e.inner || []).map((x) => x.error));
             let seen = null;
             process.on("unhandledRejection", (reason) => {
                 seen = { fatal: isFatal(reason), errors: errorsOf(reason) };
@@ -595,7 +595,7 @@ describe("FATAL tears its tree down", () => {
                 });
             });
             setTimeout(() => {
-                console.log(JSON.stringify({ disposed: r1.is(DISPOSED), seen }));
+                console.log(JSON.stringify({ disposed: r1.is(Status.Disposed), seen }));
             }, 20);
         `;
         const args = process.versions.bun !== void 0 ? ["-e", script] : ["--input-type=module", "-e", script];
@@ -609,8 +609,8 @@ describe("FATAL tears its tree down", () => {
     test("a handler that escalates an async failure ends the tree, as an unhandled rejection", () => {
         const src = new URL("../src/index.js", import.meta.url).href;
         const script = `
-            import { root, DISPOSED, FATAL } from ${JSON.stringify(src)};
-            const isFatal = (e) => e !== null && typeof e === "object" && e.type === FATAL; const errorsOf = (e) => [e.error].concat((e.inner || []).map((x) => x.error));
+            import { root, Status, Defect } from ${JSON.stringify(src)};
+            const isFatal = (e) => e !== null && typeof e === "object" && e.type === Defect.Fatal; const errorsOf = (e) => [e.error].concat((e.inner || []).map((x) => x.error));
             let seen = null;
             process.on("unhandledRejection", (reason) => {
                 seen = { fatal: isFatal(reason), errors: errorsOf(reason) };
@@ -625,7 +625,7 @@ describe("FATAL tears its tree down", () => {
                 });
             });
             setTimeout(() => {
-                console.log(JSON.stringify({ disposed: r1.is(DISPOSED), seen }));
+                console.log(JSON.stringify({ disposed: r1.is(Status.Disposed), seen }));
             }, 20);
         `;
         const args = process.versions.bun !== void 0 ? ["-e", script] : ["--input-type=module", "-e", script];
@@ -659,7 +659,7 @@ describe("FATAL tears its tree down", () => {
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["from a cleanup"]);
         expect(seen).toBe(null);
-        expect(r1.is(DISPOSED)).toBe(true);
+        expect(r1.is(Status.Disposed)).toBe(true);
     });
 });
 
@@ -684,7 +684,7 @@ describe("a FATAL a handler escalates to during a disposal", () => {
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err).map((e) => e.message)).toEqual(["cleanup"]);
         expect(seen).toEqual(["own: cleanup"]);
-        expect(r1.is(DISPOSED)).toBe(true);
+        expect(r1.is(Status.Disposed)).toBe(true);
     });
 });
 
@@ -702,9 +702,9 @@ describe("a teardown released by a shield", () => {
             });
         });
         const err = thrown(() => r1.dispose(true));
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error.message).toBe("root cleanup");
-        expect(r1.is(DISPOSED)).toBe(true);
+        expect(r1.is(Status.Disposed)).toBe(true);
         release();
         await settle();
     });
@@ -754,7 +754,7 @@ describe("the engine keeps working after a throwing flush", () => {
                 throw new Error("boom");
             }
         });
-        expect(thrown(() => c.set(s, 1)).type).toBe(PANIC);
+        expect(thrown(() => c.set(s, 1)).type).toBe(Defect.Panic);
         expect(healthy()).toEqual(HEALTHY);
         const t = signal(0);
         root((r) => {
@@ -792,9 +792,9 @@ describe("the engine keeps working after a throwing flush", () => {
             }
         });
         const err = thrown(() => c.set(a, 1));
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error.message).toBe("downstream");
-        expect(writer.is(DISPOSED)).toBe(false);
+        expect(writer.is(Status.Disposed)).toBe(false);
         c.set(a, 2);
         expect(c.peek(b)).toBe(2);
         expect(healthy()).toEqual(HEALTHY);
@@ -821,7 +821,7 @@ describe("the engine keeps working after a throwing flush", () => {
         const err = thrown(() => c.set(s, 1));
         expect(err.error.message).toBe("middle");
         expect(log).toEqual(["first1", "last1"]);
-        expect(bad.is(DISPOSED)).toBe(true);
+        expect(bad.is(Status.Disposed)).toBe(true);
         log.length = 0;
         expect(() => c.set(s, 2)).not.toThrow();
         expect(log).toEqual(["first2", "last2"]);
@@ -892,7 +892,7 @@ describe("what the caller gets", () => {
         const err = thrown(() => c.set(s, 1));
         expect(err).toBe(c.peek(comp));
         expect(err.inner).toBe(null);
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
     });
 
     test("two effects failing: the main error is a new Defect, the compute's own value keeps inner null", () => {
@@ -917,7 +917,7 @@ describe("what the caller gets", () => {
         expect(err).not.toBe(c.peek(comp));
         expect(c.peek(comp).inner).toBe(null);
         expect(errorsOf(err)).toEqual(["p", "second"]);
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(flatInner(err)).toBe(true);
     });
 
@@ -965,7 +965,7 @@ describe("what the caller gets", () => {
         const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["fatal second", "panic first"]);
-        expect(err.inner[0].type).toBe(PANIC);
+        expect(err.inner[0].type).toBe(Defect.Panic);
         expect(flatInner(err)).toBe(true);
         expect(() => c.set(s, 2)).not.toThrow();
     });
@@ -1040,7 +1040,7 @@ describe("what the caller gets", () => {
         });
         const err = thrown(() => c.set(s, 1));
         expect(err).not.toBe(null);
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe(void 0);
         expect(err.inner.length).toBe(1);
         expect(err.inner[0].error).toBe(void 0);
@@ -1053,7 +1053,7 @@ describe("what the caller gets", () => {
                 throw c.peek(comp);
             })
         );
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("r");
     });
 
@@ -1066,9 +1066,9 @@ describe("what the caller gets", () => {
                 throw "setup";
             })
         );
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(errorsOf(err)).toEqual(["setup", "cleanup"]);
-        expect(err.inner[0].type).toBe(PANIC);
+        expect(err.inner[0].type).toBe(Defect.Panic);
     });
 
     test("a root fn that throws, whose cleanup ends another tree: the FATAL is main, the setup error behind it", () => {
@@ -1081,10 +1081,10 @@ describe("what the caller gets", () => {
                 throw "setup";
             })
         );
-        expect(b.is(DISPOSED)).toBe(true);
+        expect(b.is(Status.Disposed)).toBe(true);
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["b ends", "setup"]);
-        expect(err.inner[0].type).toBe(PANIC);
+        expect(err.inner[0].type).toBe(Defect.Panic);
     });
 
     test("batch(): when the fn and its flush both throw, the fn's error comes first and the writes land", () => {
@@ -1102,12 +1102,12 @@ describe("what the caller gets", () => {
                 throw "fn error";
             })
         );
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(errorsOf(err)).toEqual(["fn error", "flush error"]);
-        expect(err.inner[0].type).toBe(PANIC);
+        expect(err.inner[0].type).toBe(Defect.Panic);
         expect(log).toEqual([0, 1]);
         expect(c.peek(s)).toBe(1);
-        expect(e.is(DISPOSED)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
     });
 
     test("batch(): a FATAL from the flush goes before the fn's error", () => {
@@ -1127,8 +1127,8 @@ describe("what the caller gets", () => {
         );
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["tree ends", "fn error"]);
-        expect(err.inner[0].type).toBe(PANIC);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(err.inner[0].type).toBe(Defect.Panic);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
     test("a new effect that writes and throws: its own error comes first, its write's flush error behind it", () => {
@@ -1144,7 +1144,7 @@ describe("what the caller gets", () => {
                 throw "creation error";
             })
         );
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(errorsOf(err)).toEqual(["creation error", "flush error"]);
         expect(c.peek(s)).toBe(1);
     });
@@ -1167,7 +1167,7 @@ describe("what the caller gets", () => {
             });
         });
         const err = thrown(() => c.set(a, 1));
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBeInstanceOf(Error);
         expect(err.error.message).toBe("Cycle detected");
         expect(err.inner).toBe(null);
@@ -1207,7 +1207,7 @@ describe("what the caller gets", () => {
             });
         });
         const err = thrown(() => c.set(s, 1));
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("updater");
         expect(err.inner).toBe(null);
         expect(c.peek(t)).toBe(0);
@@ -1257,7 +1257,7 @@ describe("c.fatal() wherever it is called", () => {
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["from finalize"]);
         expect(seen).toEqual([]);
-        expect(r1.is(DISPOSED)).toBe(true);
+        expect(r1.is(Status.Disposed)).toBe(true);
     });
 
     test("in a recover handler: the walk ends there, no further handler is asked", () => {
@@ -1284,7 +1284,7 @@ describe("c.fatal() wherever it is called", () => {
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["boom"]);
         expect(seen).toEqual(["first"]);
-        expect(r1.is(DISPOSED)).toBe(true);
+        expect(r1.is(Status.Disposed)).toBe(true);
     });
 
     test("in a handler asked about a re-run's cleanup error: the fn does not run again", () => {
@@ -1308,7 +1308,7 @@ describe("c.fatal() wherever it is called", () => {
         const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["ended by handler"]);
-        expect(a.is(DISPOSED)).toBe(true);
+        expect(a.is(Status.Disposed)).toBe(true);
         expect(log).toEqual(["run0", "handler:cleanup"]);
     });
 
@@ -1320,7 +1320,7 @@ describe("c.fatal() wherever it is called", () => {
         const err = thrown(() => r1.fatal("idle"));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["idle"]);
-        expect(r1.is(DISPOSED)).toBe(true);
+        expect(r1.is(Status.Disposed)).toBe(true);
         expect(log).toEqual(["cleanup"]);
         const r2 = root(() => {});
         r2.dispose();
@@ -1349,7 +1349,7 @@ describe("c.fatal() wherever it is called", () => {
         );
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["in batch"]);
-        expect(r1.is(DISPOSED)).toBe(true);
+        expect(r1.is(Status.Disposed)).toBe(true);
         expect(log).toEqual(["other 0", "cleanup", "other 1"]);
         expect(healthy()).toEqual(HEALTHY);
     });
@@ -1369,7 +1369,7 @@ describe("c.fatal() wherever it is called", () => {
         const err = thrown(() => c.peek(comp));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["from compute"]);
-        expect(a.is(DISPOSED)).toBe(true);
+        expect(a.is(Status.Disposed)).toBe(true);
     });
 
     test("an effect of one tree that ends another: the effect's tree is left alone and keeps reacting", () => {
@@ -1392,8 +1392,8 @@ describe("c.fatal() wherever it is called", () => {
         const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["B ends"]);
-        expect(b.is(DISPOSED)).toBe(true);
-        expect(a.is(DISPOSED)).toBe(false);
+        expect(b.is(Status.Disposed)).toBe(true);
+        expect(a.is(Status.Disposed)).toBe(false);
         c.set(s, 2);
         expect(log.slice(-1)).toEqual(["a2"]);
     });
@@ -1412,8 +1412,8 @@ describe("c.fatal() wherever it is called", () => {
         });
         const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
-        expect(other.is(DISPOSED)).toBe(true);
-        expect(a.is(DISPOSED)).toBe(false);
+        expect(other.is(Status.Disposed)).toBe(true);
+        expect(a.is(Status.Disposed)).toBe(false);
         c.set(s, 2);
         expect(log).toEqual(["act0", "act1", "act2"]);
     });
@@ -1443,9 +1443,9 @@ describe("c.fatal() wherever it is called", () => {
         const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err).slice().sort()).toEqual(["one", "two"]);
-        expect(t1.is(DISPOSED)).toBe(true);
-        expect(t2.is(DISPOSED)).toBe(true);
-        expect(t3.is(DISPOSED)).toBe(false);
+        expect(t1.is(Status.Disposed)).toBe(true);
+        expect(t2.is(Status.Disposed)).toBe(true);
+        expect(t3.is(Status.Disposed)).toBe(false);
         c.set(s, 2);
         expect(log).toEqual([0, 1, 2]);
     });
@@ -1465,7 +1465,7 @@ describe("c.fatal() wherever it is called", () => {
         const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["first", "second"]);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
         expect(healthy()).toEqual(HEALTHY);
     });
 
@@ -1493,11 +1493,11 @@ describe("c.fatal() wherever it is called", () => {
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["A"]);
         expect(seen.length).toBe(1);
-        expect(seen[0].type).toBe(PANIC);
+        expect(seen[0].type).toBe(Defect.Panic);
         expect(seen[0].error).toBeInstanceOf(Error);
         expect(seen[0].error.message).toBe("Cannot read a disposed node or yourself");
-        expect(a.is(DISPOSED)).toBe(true);
-        expect(b.is(DISPOSED)).toBe(false);
+        expect(a.is(Status.Disposed)).toBe(true);
+        expect(b.is(Status.Disposed)).toBe(false);
     });
 
     test("a c.fatal() in one tree does not drop a teardown error of another tree", () => {
@@ -1525,7 +1525,7 @@ describe("c.fatal() wherever it is called", () => {
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["C"]);
         expect(seen).toEqual(["d cleanup"]);
-        expect(d.is(DISPOSED)).toBe(false);
+        expect(d.is(Status.Disposed)).toBe(false);
     });
 });
 
@@ -1600,7 +1600,7 @@ describe("c.fatal() while a root fn runs", () => {
         });
         expect(err).toBe(null);
         expect(log).toEqual(["fatal:inner", "goes on"]);
-        expect(outer.is(DISPOSED)).toBe(false);
+        expect(outer.is(Status.Disposed)).toBe(false);
     });
 
     test("a root made in a batch whose effect ends it: root() throws the Fatal into the batch fn, which passes it on", () => {
@@ -1640,9 +1640,9 @@ describe("c.refuse() without returning its Defect", () => {
         for (const [node, value] of [[cm, 5], [t, 6]]) {
             const err = c.peek(node);
             expect(err).toBeInstanceOf(Defect);
-            expect(err.type).toBe(REFUSE);
+            expect(err.type).toBe(Defect.Refuse);
             expect(err.error).toBe(value);
-            expect(node.is(ERROR)).toBe(true);
+            expect(node.is(Status.Error)).toBe(true);
         }
         t.dispose();
     });

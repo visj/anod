@@ -1,6 +1,6 @@
 import { describe, test, expect, describeSrc } from "#test-runner";
-import { signal, root, c, LAZY, STABLE, LOADING, ERROR } from "#anod";
-import { PANIC } from "#anod-internal";
+import { signal, root, c, Mode, Status } from "#anod";
+import { Defect } from "#anod-internal";
 
 /* A plain c.set() on a task: the value from now on. It takes the place */
 /* of a load in flight, as a write to a stale compute takes the place   */
@@ -25,7 +25,7 @@ describe("a plain write to a loading task", () => {
         c.batch(() => {
             c.set(t, "plain");
         });
-        expect([c.peek(t), t.is(LOADING)]).toEqual(["plain", false]);
+        expect([c.peek(t), t.is(Status.Loading)]).toEqual(["plain", false]);
         d.resolve("server");
         await tick();
         expect(c.peek(t)).toBe("plain");
@@ -39,7 +39,7 @@ describe("a plain write to a loading task", () => {
         c.batch(() => {
             c.set(t, "a");
         });
-        expect(t.is(LOADING)).toBe(false);
+        expect(t.is(Status.Loading)).toBe(false);
         expect(seen).toEqual([["a", true], ["a", false]]);
     });
 
@@ -105,7 +105,7 @@ describe("a plain write to a loading task", () => {
         });
         c.set(s, 1);
         expect(runs).toBe(3);
-        expect([c.peek(t), t.is(LOADING)]).toEqual(["fx", false]);
+        expect([c.peek(t), t.is(Status.Loading)]).toEqual(["fx", false]);
         d.resolve("server");
         await tick();
         expect(c.peek(t)).toBe("fx");
@@ -124,7 +124,7 @@ describe("a plain write to a loading task", () => {
         });
         go.resolve();
         await tick();
-        expect([c.peek(t), t.is(LOADING)]).toEqual(["ctx", false]);
+        expect([c.peek(t), t.is(Status.Loading)]).toEqual(["ctx", false]);
         d.resolve("server");
         await tick();
         expect(c.peek(t)).toBe("ctx");
@@ -156,7 +156,7 @@ describe("a plain write to a loading task", () => {
         await tick();
         await tick();
         expect(c.peek(t)).toBe("cached two");
-        expect(t.is(LOADING)).toBe(false);
+        expect(t.is(Status.Loading)).toBe(false);
         expect(seen[seen.length - 1]).toBe("cached two");
         expect(loads).toBe(2);
         r.dispose();
@@ -274,7 +274,7 @@ describe("a plain write to a stale task", () => {
     });
 
     test("with waiters: they wait for the run that the dep's change asks for, as after any change", async () => {
-        for (const opts of [void 0, STABLE]) {
+        for (const opts of [void 0, Mode.Stable]) {
             const s = signal(1);
             let loads = 0;
             const answers = [];
@@ -294,7 +294,7 @@ describe("a plain write to a stale task", () => {
                 c.set(t, "written");
             });
             await tick();
-            expect([c.peek(t), t.is(LOADING), loads]).toEqual(["written", true, 2]);
+            expect([c.peek(t), t.is(Status.Loading), loads]).toEqual(["written", true, 2]);
             for (const answer of answers) {
                 answer("loaded");
             }
@@ -310,8 +310,8 @@ describe("a plain write to a stale task", () => {
             const dep = signal(1);
             let runs = 0, prevSeen = "none";
             const t = kind === "unbound"
-                ? c.task(async (cx, prev) => { runs++; prevSeen = prev; return "L" + cx.get(dep); }, "seed", LAZY)
-                : c.task(dep, async (v, cx, prev) => { runs++; prevSeen = prev; return "L" + v; }, "seed", LAZY);
+                ? c.task(async (cx, prev) => { runs++; prevSeen = prev; return "L" + cx.get(dep); }, "seed", Mode.Lazy)
+                : c.task(dep, async (v, cx, prev) => { runs++; prevSeen = prev; return "L" + v; }, "seed", Mode.Lazy);
             c.set(t, "written");
             expect(runs).toBe(0);
             const first = c.peek(t);
@@ -366,10 +366,10 @@ describe("a plain write to a task that waits on a callback", () => {
         const t = c.task((c) => {
             c.suspend((resolve) => { res = resolve; });
         }, 0);
-        expect(t.is(LOADING)).toBe(true);
+        expect(t.is(Status.Loading)).toBe(true);
         c.set(t, 100);
         res(2);
-        expect([c.peek(t), t.is(LOADING)]).toEqual([100, false]);
+        expect([c.peek(t), t.is(Status.Loading)]).toEqual([100, false]);
     });
 });
 
@@ -377,7 +377,7 @@ describe("a plain write to a failed task", () => {
     test("replaces the error: readers get the value, not a throw", async () => {
         const t = c.task(async () => { throw new Error("net"); }, 1);
         await tick();
-        expect(t.is(ERROR)).toBe(true);
+        expect(t.is(Status.Error)).toBe(true);
         c.set(t, 5);
         const seen = [];
         c.effect((c) => {
@@ -388,7 +388,7 @@ describe("a plain write to a failed task", () => {
             }
         });
         expect(seen).toEqual([["value", 5]]);
-        expect(t.is(ERROR)).toBe(false);
+        expect(t.is(Status.Error)).toBe(false);
     });
 
     test("in a batch too", async () => {
@@ -397,7 +397,7 @@ describe("a plain write to a failed task", () => {
         c.batch(() => {
             c.set(t, 7);
         });
-        expect([c.peek(t), t.is(ERROR)]).toEqual([7, false]);
+        expect([c.peek(t), t.is(Status.Error)]).toEqual([7, false]);
     });
 
     test("a reader of c.error(t) alone runs when the write replaces the error", async () => {
@@ -421,9 +421,9 @@ describe("a plain write to a failed task", () => {
         c.set(fail, true);
         c.peek(t);
         await tick();
-        expect(t.is(ERROR)).toBe(true);
+        expect(t.is(Status.Error)).toBe(true);
         c.set(t, (v) => v + 1);
-        expect([c.peek(t), t.is(ERROR)]).toEqual([11, false]);
+        expect([c.peek(t), t.is(Status.Error)]).toEqual([11, false]);
     });
 });
 
@@ -442,7 +442,7 @@ describe("a task that fails twice in a row", () => {
         t.refresh();
         c.peek(t);
         rej(new Error("two"));
-        expect(t.is(ERROR)).toBe(true);
+        expect(t.is(Status.Error)).toBe(true);
         let got;
         c.set(t, (v) => { got = v; return "written"; });
         expect(got).toBe("good");
@@ -468,7 +468,7 @@ describe("readers that throw on a write to a task", () => {
         } catch (err) {
             caught = err;
         }
-        expect(caught.type).toBe(PANIC);
+        expect(caught.type).toBe(Defect.Panic);
         expect(caught.error.message).toBe("reader");
         expect(c.peek(t)).toBe(5);
         r.dispose();

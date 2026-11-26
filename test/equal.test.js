@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, EAGER } from "#anod";
+import { signal, root, c, Mode } from "#anod";
 
 describe("c.equal()", () => {
   describe("c.equal() / c.equal(true) — suppress notification", () => {
@@ -250,7 +250,7 @@ describe("c.equal()", () => {
         eruns++;
         cx.equal(true);
         return cx.get(s1);
-      }, void 0, EAGER);
+      }, void 0, Mode.Eager);
       c.effect((cx) => { cx.get(c1); runs++; });
       c.set(s1, 2);
       c.set(s1, 3);

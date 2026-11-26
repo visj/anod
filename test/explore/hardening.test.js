@@ -1,6 +1,6 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
-import { signal, root, c, REFUSE, LAZY, EAGER, STABLE, DISPOSED, LOADING, ERROR } from "#anod";
-import { Defect, PANIC } from "#anod-internal";
+import { signal, root, c, Mode, Status } from "#anod";
+import { Defect } from "#anod-internal";
 
 /**
  * Second hardening round, on master after fix/all was merged. Every
@@ -204,7 +204,7 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
         expect(runs).toBe(1);
         c.set(s, 2);
         expect(runs).toBe(2);
-        expect(t.is(LOADING)).toBe(true);
+        expect(t.is(Status.Loading)).toBe(true);
     });
 
     /**
@@ -367,7 +367,7 @@ describeSrc("27: a callback that settles synchronously ends a spawn's activation
         } catch (err) {
             /* whether the reject reaches the creator is a design question */
         }
-        expect(sp.is(DISPOSED)).toBe(true);
+        expect(sp.is(Status.Disposed)).toBe(true);
         expect(subCount(b, sp)).toBe(0);
         expect(depsOf(sp)).toEqual([]);
     });
@@ -518,12 +518,12 @@ describe("31: c.refuse() in an async task exposes the previous value as its erro
         for (const err of rejected) {
             expect(err === null || err instanceof Defect).toBe(true);
         }
-        if (t.is(ERROR)) {
+        if (t.is(Status.Error)) {
             expect(c.peek(t) instanceof Defect).toBe(true);
         }
         await settle();
-        expect(t.is(ERROR)).toBe(true);
-        expect(c.peek(t).type).toBe(REFUSE);
+        expect(t.is(Status.Error)).toBe(true);
+        expect(c.peek(t).type).toBe(Defect.Refuse);
     });
 });
 
@@ -638,7 +638,7 @@ describeSrc("D4: a bound node whose dep was disposed", () => {
         other.dispose();
         let thrown = null;
         try {
-            c.effect(s, () => {}, LAZY);
+            c.effect(s, () => {}, Mode.Lazy);
         } catch (err) {
             thrown = err;
         }
@@ -658,7 +658,7 @@ describeSrc("D4: a bound node whose dep was disposed", () => {
             calls++;
             return v;
         });
-        expect(b.is(ERROR)).toBe(true);
+        expect(b.is(Status.Error)).toBe(true);
         expect(c.peek(b).error.message).toMatch(/disposed/);
         expect(calls).toBe(0);
         expect(s._sub1).toBe(null);
@@ -751,7 +751,7 @@ describe("D2: an owner's children are disposed before its cleanups run", () => {
         });
         c.set(s, 1);
         expect(caught).toEqual(["0:child cleanup"]);
-        expect(parent.is(DISPOSED)).toBe(false);
+        expect(parent.is(Status.Disposed)).toBe(false);
         expect(runs).toBe(2);
         c.set(s, 2);
         expect(runs).toBe(3);
@@ -845,7 +845,7 @@ describe("33: an error escaping a flush's pre-run check deafens queued effects",
                 }
             },
             void 0,
-            EAGER
+            Mode.Eager
         );
         const log = [];
         const other = signal(0);
@@ -1027,7 +1027,7 @@ describe("35: a throwing cleanup on re-run leaves the previous run's children al
         } catch (err) {
             /* the cleanup error may surface; the child must still go */
         }
-        expect(first.is(DISPOSED)).toBe(true);
+        expect(first.is(Status.Disposed)).toBe(true);
         log.length = 0;
         c.set(other, 1);
         expect(log.includes("child0")).toBe(false);
@@ -1049,7 +1049,7 @@ describeSrc("36: c.suspend(task) in a stable task drops the task", () => {
         const outer = c.task(async (cx) => {
             runs++;
             return await cx.suspend(t);
-        }, void 0, STABLE);
+        }, void 0, Mode.Stable);
         c.effect((cx) => {
             cx.get(outer);
         });
@@ -1084,8 +1084,8 @@ describe("37: a cleanup error that is already a Defect is wrapped again", () => 
         c.peek(comp);
         c.set(s, 1);
         const err = c.peek(comp);
-        expect(comp.is(ERROR)).toBe(true);
-        expect(err.type).toBe(PANIC);
+        expect(comp.is(Status.Error)).toBe(true);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("bye");
         c.set(s, 2);
         expect(c.peek(comp)).toBe(2);
@@ -1174,10 +1174,10 @@ describeSrc("D9: a callback suspend waits for the fn to return", () => {
             }
             cx.suspend(() => {});
         });
-        expect(t.is(ERROR)).toBe(true);
+        expect(t.is(Status.Error)).toBe(true);
         c.set(s, 1);
         c.peek(t);
-        expect(t.is(LOADING)).toBe(true);
+        expect(t.is(Status.Loading)).toBe(true);
     });
 
     /**
@@ -1223,10 +1223,10 @@ describe("D10: an await that closes a wait cycle is rejected", () => {
         });
         gate.resolve();
         await settle();
-        expect(a.is(LOADING)).toBe(false);
-        expect(b.is(LOADING)).toBe(false);
-        expect(a.is(ERROR)).toBe(true);
-        expect(b.is(ERROR)).toBe(true);
+        expect(a.is(Status.Loading)).toBe(false);
+        expect(b.is(Status.Loading)).toBe(false);
+        expect(a.is(Status.Error)).toBe(true);
+        expect(b.is(Status.Error)).toBe(true);
         expect(c.peek(b).error.message).toBe("Cycle detected");
         expect(c.peek(a).error.message).toBe("Cycle detected");
     });
@@ -1250,8 +1250,8 @@ describe("D10: an await that closes a wait cycle is rejected", () => {
         });
         gate.resolve();
         await settle();
-        expect([a.is(LOADING), b.is(LOADING), d.is(LOADING)]).toEqual([false, false, false]);
-        expect([a.is(ERROR), b.is(ERROR), d.is(ERROR)]).toEqual([true, true, true]);
+        expect([a.is(Status.Loading), b.is(Status.Loading), d.is(Status.Loading)]).toEqual([false, false, false]);
+        expect([a.is(Status.Error), b.is(Status.Error), d.is(Status.Error)]).toEqual([true, true, true]);
     });
 
     test("an array await that closes a cycle fails", async () => {
@@ -1273,9 +1273,9 @@ describe("D10: an await that closes a wait cycle is rejected", () => {
         await settle();
         other.resolve(1);
         await settle();
-        expect(a.is(LOADING)).toBe(false);
-        expect(b.is(LOADING)).toBe(false);
-        expect(b.is(ERROR)).toBe(true);
+        expect(a.is(Status.Loading)).toBe(false);
+        expect(b.is(Status.Loading)).toBe(false);
+        expect(b.is(Status.Error)).toBe(true);
     });
 
     /** Control: waits that share a task without a cycle still settle. */
@@ -1317,7 +1317,7 @@ describeSrc("D10: shield bookkeeping", () => {
         expect(r1._owned.includes(spawn)).toBe(true);
         d.resolve();
         await settle();
-        expect(spawn.is(DISPOSED)).toBe(true);
+        expect(spawn.is(Status.Disposed)).toBe(true);
         expect(r1._owned.includes(spawn)).toBe(false);
         r1.dispose();
     });
@@ -1553,7 +1553,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
                 const resolve = resolveT;
                 resolveT = null;
                 resolve(50);
-                loading.push(t.is(LOADING));
+                loading.push(t.is(Status.Loading));
             }
             return v;
         });
@@ -1581,12 +1581,12 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
         root((r) => {
             r.effect((cx) => {
                 const kv = cx.get(k);
-                seen.push(cx.loading(t) ? "loading" : t.is(ERROR) ? "error" : "value");
+                seen.push(cx.loading(t) ? "loading" : t.is(Status.Error) ? "error" : "value");
                 if (kv > 0 && rejectT !== null) {
                     const reject = rejectT;
                     rejectT = null;
                     reject(new Error("boom"));
-                    seen.push(t.is(LOADING));
+                    seen.push(t.is(Status.Loading));
                 }
             });
         });

@@ -1,5 +1,5 @@
 import { describe, describeSrc, test, expect, expectCollected, isFatal } from "#test-runner";
-import { signal, root, c, DISPOSED, STABLE } from "#anod";
+import { signal, root, c, Mode, Status } from "#anod";
 import { inspect } from "node:util";
 
 /**
@@ -280,7 +280,7 @@ describeSrc("subscriptions left after disposal", () => {
 		expect(subs(s)).toBe(0);
 		release();
 		await settle();
-		expect(r.is(DISPOSED)).toBe(true);
+		expect(r.is(Status.Disposed)).toBe(true);
 		expect(subs(s)).toBe(0);
 	});
 
@@ -332,7 +332,7 @@ describeSrc("subscriptions left after disposal", () => {
 				const gate = new Promise((res) => gates.push(res));
 				await cx.suspend(gate);
 				log.push("run" + va + ":" + cx.get(b));
-			}, STABLE);
+			}, Mode.Stable);
 		});
 		c.set(a, 1);
 		gates[0]();
@@ -373,7 +373,7 @@ describeSrc("a node disposed by dispose(true) in its own run", () => {
 				r.dispose(true);
 			});
 		});
-		expect(r.is(DISPOSED)).toBe(true);
+		expect(r.is(Status.Disposed)).toBe(true);
 		expect([subs(a), subs(b)]).toEqual([0, 0]);
 	});
 
@@ -397,7 +397,7 @@ describeSrc("a node disposed by dispose(true) in its own run", () => {
 		});
 		c.set(s, 1);
 		expect(log).toEqual(["clean0", "after", "late", "clean1"]);
-		expect(r.is(DISPOSED)).toBe(true);
+		expect(r.is(Status.Disposed)).toBe(true);
 		expect([subs(s), subs(a)]).toEqual([0, 0]);
 	});
 
@@ -512,7 +512,7 @@ describeSrc("a node that calls c.fatal() in its own run", () => {
 			caught = e;
 		}
 		expect(isFatal(caught)).toBe(true);
-		expect(r.is(DISPOSED)).toBe(true);
+		expect(r.is(Status.Disposed)).toBe(true);
 		expect(log).toEqual(["sib0", "sib-clean", "root-clean"]);
 		expect([subs(a), subs(b), subs(n)]).toEqual([0, 0, 0]);
 	});
@@ -540,7 +540,7 @@ describeSrc("a node that calls c.fatal() in its own run", () => {
 			caught = e;
 		}
 		expect(isFatal(caught)).toBe(true);
-		expect(r.is(DISPOSED)).toBe(true);
+		expect(r.is(Status.Disposed)).toBe(true);
 		expect([subs(a), subs(b)]).toEqual([0, 0]);
 	});
 });
@@ -594,7 +594,7 @@ describe("a node that calls c.fatal() in a re-run after reading a new dep", () =
 			caught = e;
 		}
 		expect(isFatal(caught)).toBe(true);
-		expect(r.is(DISPOSED)).toBe(true);
+		expect(r.is(Status.Disposed)).toBe(true);
 		expect(log).toEqual(["root-clean"]);
 	});
 });

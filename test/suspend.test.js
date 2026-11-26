@@ -1,6 +1,6 @@
 import { describe, test, expect, collectAsync, expectCollected } from "#test-runner";
-import { signal, root, c, LOADING, ERROR, DISPOSED } from "#anod";
-import { PANIC } from "#anod-internal";
+import { signal, root, c, Status } from "#anod";
+import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -271,7 +271,7 @@ describe("suspend(promise): memory safety", () => {
 		});
 
 		await tick();
-		expect(taskA.is(LOADING)).toBe(true);
+		expect(taskA.is(Status.Loading)).toBe(true);
 		expect(resolvers.length).toBe(1);
 
 		// Re-run the task by changing dep (task is eager due to awaiter)
@@ -283,7 +283,7 @@ describe("suspend(promise): memory safety", () => {
 		resolvers[1].resolve(222);
 		await settle();
 
-		expect(taskA.is(LOADING)).toBe(false);
+		expect(taskA.is(Status.Loading)).toBe(false);
 		expect(c.peek(taskA)).toBe(222);
 
 		// Resolving the first (stale) promise should be a no-op
@@ -1105,7 +1105,7 @@ describe("suspend(setupFn): resolve and reject", () => {
 		rej(new Error("x"));
 		res(5);
 		await settle();
-		expect(t.is(ERROR)).toBe(true);
+		expect(t.is(Status.Error)).toBe(true);
 
 		const log = [];
 		let resolve;
@@ -1132,10 +1132,10 @@ describe("suspend(setupFn): resolve and reject", () => {
 				rej = reject;
 			})
 		);
-		expect(t.is(LOADING)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(true);
 		rej("bad");
-		expect(t.is(ERROR)).toBe(true);
-		expect(c.peek(t).type).toBe(PANIC);
+		expect(t.is(Status.Error)).toBe(true);
+		expect(c.peek(t).type).toBe(Defect.Panic);
 		expect(c.peek(t).error).toBe("bad");
 
 		const s = signal(0);
@@ -1153,7 +1153,7 @@ describe("suspend(setupFn): resolve and reject", () => {
 			});
 		});
 		c.set(s, 1);
-		expect(caught).toEqual([[PANIC, "boom"]]);
+		expect(caught).toEqual([[Defect.Panic, "boom"]]);
 	});
 
 	test("a setup function that throws fails the task with its error instead of leaving it loading", () => {
@@ -1163,8 +1163,8 @@ describe("suspend(setupFn): resolve and reject", () => {
 			});
 			return 1;
 		});
-		expect(t.is(LOADING)).toBe(false);
-		expect(t.is(ERROR)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(false);
+		expect(t.is(Status.Error)).toBe(true);
 		expect(c.peek(t).error.message).toBe("setup");
 	});
 
@@ -1175,8 +1175,8 @@ describe("suspend(setupFn): resolve and reject", () => {
 				res(2);
 			});
 		});
-		expect(t.is(ERROR)).toBe(true);
-		expect(t.is(LOADING)).toBe(false);
+		expect(t.is(Status.Error)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(false);
 	});
 });
 
@@ -1193,7 +1193,7 @@ describe("suspend(setupFn): a resolve called while the engine is busy", () => {
 		c.effect((c) => {
 			if (c.get(trigger) === 1) {
 				res(7);
-				log.push(["during", t.is(LOADING), c.peek(t)]);
+				log.push(["during", t.is(Status.Loading), c.peek(t)]);
 			}
 		});
 		c.effect((c) => {
@@ -1245,7 +1245,7 @@ describe("suspend(setupFn): a resolve called while the engine is busy", () => {
 			if (!done) {
 				done = true;
 				res(3);
-				log.push(["after", t.is(LOADING)]);
+				log.push(["after", t.is(Status.Loading)]);
 			}
 		});
 		expect(log).toEqual([[true, 0], ["after", true], [false, 3]]);
@@ -1268,7 +1268,7 @@ describe("suspend(setupFn): a resolve called while the engine is busy", () => {
 			seen.push([c.loading(t), c.get(t)]);
 		});
 		r.dispose();
-		expect(t.is(LOADING)).toBe(false);
+		expect(t.is(Status.Loading)).toBe(false);
 		expect(c.peek(t)).toBe(9);
 		expect(seen).toEqual([[true, 0], [false, 9]]);
 	});
@@ -1293,7 +1293,7 @@ describe("suspend(setupFn): a resolve called while the engine is busy", () => {
 		});
 		await settle();
 		expect(seen).not.toContain(5);
-		expect(t.is(DISPOSED)).toBe(true);
+		expect(t.is(Status.Disposed)).toBe(true);
 		r.dispose();
 	});
 });

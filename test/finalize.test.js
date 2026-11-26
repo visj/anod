@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, ERROR, DISPOSED, c } from "#anod";
-import { PANIC } from "#anod-internal";
+import { signal, root, c, Status } from "#anod";
+import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -127,7 +127,7 @@ describe("finalize", () => {
             thrown = err;
         }
         expect(log).toEqual(["original"]);
-        expect(thrown.type).toBe(PANIC);
+        expect(thrown.type).toBe(Defect.Panic);
         expect(thrown.error.message).toBe("finalizer-boom");
         expect(thrown.inner).toBe(null);
     });
@@ -273,10 +273,10 @@ describe("finalizers and cleanups in one list", () => {
             });
         });
         await settle();
-        expect(t.is(ERROR)).toBe(true);
+        expect(t.is(Status.Error)).toBe(true);
         let failed;
         root((r) => r.effect((cx) => { failed = cx.error(t); }));
-        expect([failed.error, failed.type]).toEqual(["fin", PANIC]);
+        expect([failed.error, failed.type]).toEqual(["fin", Defect.Panic]);
     });
 
     test("a disposed task runs the finalizers of its run in flight, then its cleanups", () => {
@@ -315,7 +315,7 @@ describe("finalizers of an interrupted run", () => {
         const sp = c.spawn(async (cx) => {
             const v = cx.get(s);
             cx.controller();
-            cx.finalize(() => log.push("fin" + v + ":" + cx.controller().signal.aborted + ":" + cx.is(DISPOSED)));
+            cx.finalize(() => log.push("fin" + v + ":" + cx.controller().signal.aborted + ":" + cx.is(Status.Disposed)));
             await cx.suspend(new Promise(() => {}));
         });
         c.set(s, 1);
@@ -405,7 +405,7 @@ describe("finalizers of an interrupted run", () => {
         }
         expect(log).toEqual(["clean"]);
         expect(err.error.message).toBe("Cannot read a disposed node or yourself");
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 });
 
@@ -428,7 +428,7 @@ describe("what a finalizer registers or disposes", () => {
         });
         c.set(s, 1);
         expect(log).toEqual(["fin0", "clean0", "fin1", "clean1"]);
-        expect(e.is(DISPOSED)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
         c.set(s, 2);
         expect(log.length).toBe(4);
     });
@@ -466,7 +466,8 @@ describe("what a finalizer registers or disposes", () => {
         expect(log).toEqual(["fchild0", "fclean0", "fchild1"]);
     });
 
-    test("a finalizer a cleanup registers during a re-run belongs to the next run", () => {
+    /** It runs at once, as on a disposal: never a run late (round 10, D11). */
+    test("a finalizer a cleanup registers during a re-run runs at once", () => {
         const s = signal(0);
         const log = [];
         root((r) => {
@@ -479,7 +480,7 @@ describe("what a finalizer registers or disposes", () => {
             });
         });
         c.set(s, 1);
-        expect(log).toEqual(["run0", "run1", "fin-from-clean0"]);
+        expect(log).toEqual(["run0", "fin-from-clean0", "run1"]);
     });
 });
 

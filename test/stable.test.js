@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, STABLE } from "#anod";
+import { signal, root, c, Mode } from "#anod";
 
 describe("STABLE", () => {
 	test("a compute keeps the deps of its first run, and a dep first read later is read but not tracked", () => {
@@ -10,7 +10,7 @@ describe("STABLE", () => {
 		const d = c.compute((cx) => {
 			runs++;
 			return cx.get(first) ? cx.get(a) : cx.get(b);
-		}, void 0, STABLE);
+		}, void 0, Mode.Stable);
 		c.effect((cx) => { cx.get(d); });
 		c.set(first, false);
 		expect(c.peek(d)).toBe(10);
@@ -28,7 +28,7 @@ describe("STABLE", () => {
 		const flag = signal(false);
 		const a = signal(1);
 		const log = [];
-		c.effect((cx) => { log.push(cx.get(flag) ? cx.get(a) : -1); }, STABLE);
+		c.effect((cx) => { log.push(cx.get(flag) ? cx.get(a) : -1); }, Mode.Stable);
 		c.set(flag, true);
 		c.set(a, 2);
 		c.set(flag, false);
@@ -43,7 +43,7 @@ describe("STABLE", () => {
 		const d = c.compute((cx) => {
 			runs++;
 			return on ? cx.get(s) : 0;
-		}, void 0, STABLE);
+		}, void 0, Mode.Stable);
 		on = true;
 		c.set(s, 2);
 		expect(c.peek(d)).toBe(0);
@@ -57,7 +57,7 @@ describe("STABLE", () => {
 	test("refresh() re-reads the deps it does not track too", () => {
 		const a = signal(1);
 		const b = signal(10);
-		const d = c.compute((cx) => cx.get(a) + (cx.get(a) > 1 ? cx.get(b) : 0), void 0, STABLE);
+		const d = c.compute((cx) => cx.get(a) + (cx.get(a) > 1 ? cx.get(b) : 0), void 0, Mode.Stable);
 		const seen = [];
 		c.effect((cx) => { seen.push(cx.get(d)); });
 		c.set(a, 2);
@@ -96,7 +96,7 @@ describe("stable compute", () => {
 				return cx.get(victim); // new dep in stable mode
 			}
 			return -1;
-		}, void 0, STABLE);
+		}, void 0, Mode.Stable);
 
 		// Run setup
 		expect(c.peek(stable)).toBe(-1);
@@ -140,7 +140,7 @@ describe("stable compute", () => {
 				return base + cx.get(victim);
 			}
 			return base;
-		}, void 0, STABLE);
+		}, void 0, Mode.Stable);
 
 		expect(c.peek(outer)).toBe(100);
 

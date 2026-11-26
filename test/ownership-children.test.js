@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, DISPOSED, STABLE, EAGER, LAZY } from "#anod";
+import { signal, root, c, Mode, Status } from "#anod";
 
 /**
  * Children made in runs: which run owns them, when they are replaced, and
@@ -84,7 +84,7 @@ describe("children an owner's re-run replaces", () => {
                 cx.compute((cx2) => {
                     log.push("k" + gen + ":" + cx2.get(s));
                     cx2.cleanup(() => log.push("clean" + gen));
-                }, void 0, EAGER);
+                }, void 0, Mode.Eager);
             });
         });
         c.set(s, 1);
@@ -107,7 +107,7 @@ describe("children an owner's re-run replaces", () => {
                 const w = cx.get(which);
                 cx.effect((cx2) => {
                     log.push(w === 0 ? "a" + cx2.get(a) : "b" + cx2.get(b));
-                }, STABLE);
+                }, Mode.Stable);
             });
         });
         c.set(which, 1);
@@ -124,7 +124,7 @@ describe("children an owner's re-run replaces", () => {
         const r = root((r) => {
             r.effect((cx) => {
                 cx.get(s);
-                cx.effect(t, (v) => log.push("child" + v), LAZY);
+                cx.effect(t, (v) => log.push("child" + v), Mode.Lazy);
             });
         });
         c.set(s, 1);
@@ -195,7 +195,7 @@ describe("children an owner's re-run replaces", () => {
             });
         });
         c.set(s, 1);
-        expect(e.is(DISPOSED)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
         expect(log).toEqual(["kid-cl0", "e-cl0", "root:boom", "kid-cl1", "e-cl1"]);
         const k = kidRuns;
         c.set(kid, 1);
@@ -640,8 +640,8 @@ describe("randomized owned trees", () => {
                     read: Math.floor(rand() * NS),
                     cond: Math.floor(rand() * NS),
                     kids: depth < 3 ? 1 + Math.floor(rand() * 2) : 0,
-                    copt: [0, 0, 0, EAGER][Math.floor(rand() * 4)],
-                    eopt: rand() < 0.3 ? STABLE : 0,
+                    copt: [0, 0, 0, Mode.Eager][Math.floor(rand() * 4)],
+                    eopt: rand() < 0.3 ? Mode.Stable : 0,
                     last: null
                 };
                 info.e = cx.effect((cx2) => {
@@ -678,7 +678,7 @@ describe("randomized owned trees", () => {
                 });
                 expect(violation).toBe(null);
                 for (const info of infos) {
-                    if (!info.e.is(DISPOSED)) {
+                    if (!info.e.is(Status.Disposed)) {
                         expect(info.last).toBe(c.peek(sigs[info.read]));
                     }
                 }

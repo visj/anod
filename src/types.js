@@ -6,6 +6,8 @@
  * prototype.
  */
 
+import { Channel } from "./internal.js";
+
 /**
  * A node that is disposed: Root, Compute, Effect and Action.
  * @interface
@@ -52,7 +54,7 @@ class Owner {
 		this._hooks;
 		/** @type {Array<Receiver> | null} */
 		this._owned;
-		/** @type {IChannel | null} */
+		/** @type {Channel | null} */
 		this._chan;
 	}
 }
@@ -80,7 +82,7 @@ class Sender {
 		this._subs;
 		/** @type {number} */
 		this._ctime;
-		/** @type {IChannel | null} */
+		/** @type {Channel | null} */
 		this._chan;
 	}
 	/** @returns {T} */
@@ -100,10 +102,10 @@ class AsyncDisposer {
 	constructor() {
 		/** @type {number} */
 		this._time;
-		/** @type {IChannel | null} */
+		/** @type {Channel | null} */
 		this._chan;
 	}
-	/** @returns {IChannel} */
+	/** @returns {Channel} */
 	_channel() { }
 	/**
 	 * @param {*} value
@@ -143,7 +145,7 @@ class Receiver {
 		this._time;
 		/** @type {Function | null} */
 		this._fn;
-		/** @type {IChannel | null} */
+		/** @type {Channel | null} */
 		this._chan;
 		/** @type {Function | Array<Function | number> | null} */
 		this._hooks;
@@ -192,30 +194,20 @@ class AsyncReceiver {
  */
 class Resolver {
 	constructor() {
-		/** @type {Array<AsyncReceiver | Function> | null} */
+		/** @type {Array<AsyncReceiver | function(*, boolean): void> | null} */
 		this._waiters;
 	}
 }
 
 /**
- * The async state of a task or spawn.
+ * The `c` of one activation of a task or a spawn: TaskContext and
+ * SpawnContext. Its methods call the node's while the activation lasts.
  * @interface
- * @extends {Resolver}
  */
-class IChannel {
+class Context {
 	constructor() {
-		/** @type {Array<AsyncSender | null> | null} */
-		this._responds;
-		/** @type {AbortController | null} */
-		this._controller;
-		/** @type {Array<Sender | *> | null} */
-		this._defers;
-		/** @type {number} */
-		this._stream;
-		/** @type {Array | null} */
-		this._log;
-		/** @type {Object | null} The current activation's context. */
-		this._ctx;
+		/** @type {AsyncReceiver | null} Null once the activation has ended. */
+		this._node;
 	}
 }
 
@@ -258,6 +250,6 @@ export {
 	AsyncDisposer, Factory,
 	Sender, AsyncSender,
 	Receiver, AsyncReceiver,
-	IChannel, Resolver,
+	Context, Resolver,
 	ICompute, IEffect, IAction
 };

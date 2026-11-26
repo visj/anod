@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, REFUSE, c, ERROR, EAGER } from "#anod";
-import { PANIC } from "#anod-internal";
+import { signal, root, c, Mode, Status, Defect } from "#anod";
+import {  } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -18,8 +18,8 @@ function thrown(fn) {
 describe("error types", () => {
   describe("constants", () => {
     test("REFUSE is 1, PANIC is 2", () => {
-      expect(REFUSE).toBe(1);
-      expect(PANIC).toBe(2);
+      expect(Defect.Refuse).toBe(1);
+      expect(Defect.Panic).toBe(2);
     });
   });
 
@@ -34,7 +34,7 @@ describe("error types", () => {
         return v;
       });
       expect(c.peek(c1)).toBe(1);
-      expect(c1.is(ERROR)).toBe(false);
+      expect(c1.is(Status.Error)).toBe(false);
 
       c.set(s1, 20);
       /** Compute is lazy — must pull to trigger re-run. */
@@ -44,8 +44,8 @@ describe("error types", () => {
       } catch (e) {
         caught = e;
       }
-      expect(c1.is(ERROR)).toBe(true);
-      expect(c.peek(c1).type).toBe(REFUSE);
+      expect(c1.is(Status.Error)).toBe(true);
+      expect(c.peek(c1).type).toBe(Defect.Refuse);
       expect(c.peek(c1).error).toBe("too large");
     });
 
@@ -53,8 +53,8 @@ describe("error types", () => {
       const c1 = c.compute((cx) => {
         return cx.refuse("nope");
       });
-      expect(c1.is(ERROR)).toBe(true);
-      expect(c.peek(c1).type).toBe(REFUSE);
+      expect(c1.is(Status.Error)).toBe(true);
+      expect(c.peek(c1).type).toBe(Defect.Refuse);
       expect(c.peek(c1).error).toBe("nope");
     });
 
@@ -78,8 +78,8 @@ describe("error types", () => {
       } catch (e) {
         caught = e;
       }
-      expect(c2.is(ERROR)).toBe(true);
-      expect(c.peek(c2).type).toBe(REFUSE);
+      expect(c2.is(Status.Error)).toBe(true);
+      expect(c.peek(c2).type).toBe(Defect.Refuse);
     });
 
     test("refuse recovers and compute re-runs on next change", () => {
@@ -95,12 +95,12 @@ describe("error types", () => {
 
       c.set(s1, 20);
       try { c.peek(c1); } catch (e) { }
-      expect(c1.is(ERROR)).toBe(true);
+      expect(c1.is(Status.Error)).toBe(true);
 
       /** Fix the input — error clears, value updates. */
       c.set(s1, 5);
       expect(c.peek(c1)).toBe(5);
-      expect(c1.is(ERROR)).toBe(false);
+      expect(c1.is(Status.Error)).toBe(false);
     });
   });
 
@@ -109,8 +109,8 @@ describe("error types", () => {
       const c1 = c.compute((cx) => {
         throw "critical";
       });
-      expect(c1.is(ERROR)).toBe(true);
-      expect(c.peek(c1).type).toBe(PANIC);
+      expect(c1.is(Status.Error)).toBe(true);
+      expect(c.peek(c1).type).toBe(Defect.Panic);
       expect(c.peek(c1).error).toBe("critical");
     });
 
@@ -131,7 +131,7 @@ describe("error types", () => {
 
       c.set(s1, 1);
       expect(recovered).not.toBeNull();
-      expect(recovered.type).toBe(PANIC);
+      expect(recovered.type).toBe(Defect.Panic);
       expect(recovered.error).toBe("effect panic");
     });
 
@@ -156,15 +156,15 @@ describe("error types", () => {
       c.set(s1, 1);
       c.set(s1, 0);
       c.set(s1, 2);
-      expect(types).toEqual([PANIC, PANIC]);
+      expect(types).toEqual([Defect.Panic, Defect.Panic]);
     });
 
     test("panic in sync compute produces PANIC type", () => {
       const c1 = c.compute((cx) => {
         throw "sync panic";
       });
-      expect(c1.is(ERROR)).toBe(true);
-      expect(c.peek(c1).type).toBe(PANIC);
+      expect(c1.is(Status.Error)).toBe(true);
+      expect(c.peek(c1).type).toBe(Defect.Panic);
       expect(c.peek(c1).error).toBe("sync panic");
     });
   });
@@ -174,7 +174,7 @@ describe("error types", () => {
       const c1 = c.compute(() => {
         throw new Error("oops");
       });
-      expect(c.peek(c1).type).toBe(PANIC);
+      expect(c.peek(c1).type).toBe(Defect.Panic);
       expect(c.peek(c1).error.message).toBe("oops");
     });
 
@@ -182,7 +182,7 @@ describe("error types", () => {
       const c1 = c.compute(() => {
         throw "string error";
       });
-      expect(c.peek(c1).type).toBe(PANIC);
+      expect(c.peek(c1).type).toBe(Defect.Panic);
       expect(c.peek(c1).error).toBe("string error");
     });
 
@@ -201,7 +201,7 @@ describe("error types", () => {
       });
 
       c.set(s1, 1);
-      expect(recovered.type).toBe(PANIC);
+      expect(recovered.type).toBe(Defect.Panic);
       expect(recovered.error.message).toBe("crash");
     });
   });
@@ -212,7 +212,7 @@ describe("Defect identity", () => {
     const a = c.compute((cx) => { throw "p"; });
     const b = c.compute((cx) => cx.refuse(cx.error(a)));
     expect(c.peek(b)).toBe(c.peek(a));
-    expect(c.peek(b).type).toBe(PANIC);
+    expect(c.peek(b).type).toBe(Defect.Panic);
   });
 
   test("a PANIC keeps its identity through a compute chain to an effect's handler", () => {
@@ -236,7 +236,7 @@ describe("Defect identity", () => {
       });
     });
     c.set(s, 1);
-    expect(c.peek(a).type).toBe(PANIC);
+    expect(c.peek(a).type).toBe(Defect.Panic);
     expect(seen).toBe(c.peek(a));
   });
 
@@ -254,9 +254,9 @@ describe("Defect identity", () => {
     });
     c.set(s, 1);
     expect(c.peek(d)).toBe(c.peek(a));
-    expect(c.peek(d).type).toBe(REFUSE);
+    expect(c.peek(d).type).toBe(Defect.Refuse);
     expect(seen.length).toBe(1);
-    expect(seen[0].type).toBe(PANIC);
+    expect(seen[0].type).toBe(Defect.Panic);
     expect(seen[0].error).toBe("deep");
   });
 
@@ -293,7 +293,7 @@ describe("c.error()", () => {
     c.set(s, 1);
     c.set(s, -2);
     expect(seen.length).toBe(3);
-    expect(seen[0].type).toBe(REFUSE);
+    expect(seen[0].type).toBe(Defect.Refuse);
     expect(seen[1]).toBe(null);
     expect(seen[2].error).toBe("neg");
     expect(seen[2]).not.toBe(seen[0]);
@@ -317,8 +317,8 @@ describe("c.error()", () => {
         seen.push(d === thrownVal, d.type, d.error);
       });
     });
-    expect(seen).toEqual([true, PANIC, "boom"]);
-    expect(e.is(ERROR)).toBe(false);
+    expect(seen).toEqual([true, Defect.Panic, "boom"]);
+    expect(e.is(Status.Error)).toBe(false);
   });
 
   test("is a read: on a disposed sender it fails the reader", () => {
@@ -326,8 +326,8 @@ describe("c.error()", () => {
     const a = c.compute((cx) => cx.get(s));
     a.dispose();
     const b = c.compute((cx) => cx.error(a));
-    expect(b.is(ERROR)).toBe(true);
-    expect(c.peek(b).type).toBe(PANIC);
+    expect(b.is(Status.Error)).toBe(true);
+    expect(c.peek(b).type).toBe(Defect.Panic);
   });
 });
 
@@ -375,7 +375,7 @@ describe("reading a failed compute", () => {
     c.set(s, 1);
     c.set(s, 2);
     expect(log).toEqual([0, "fallback:a", 2]);
-    expect(safe.is(ERROR)).toBe(false);
+    expect(safe.is(Status.Error)).toBe(false);
   });
 
   test("a bound compute on a failed dep is not called, holds the dep's Defect, and recovers with it", () => {
@@ -405,7 +405,7 @@ describe("reading a failed compute", () => {
           throw "eager";
         }
         return cx.get(s);
-      }, void 0, EAGER);
+      }, void 0, Mode.Eager);
       r.effect((cx) => {
         cx.recover((err) => seen.push(err));
         cx.get(comp);
@@ -430,7 +430,7 @@ describe("reading a failed compute", () => {
       });
     });
     expect(thrown(() => c.set(s, 1))).toBe(null);
-    expect(log).toEqual([PANIC + " Cycle detected"]);
+    expect(log).toEqual([Defect.Panic + " Cycle detected"]);
   });
 
   test("a compute created in root() that fails does not make root() throw", () => {
@@ -441,7 +441,7 @@ describe("reading a failed compute", () => {
       })
     );
     expect(err).toBe(null);
-    expect(comp.is(ERROR)).toBe(true);
+    expect(comp.is(Status.Error)).toBe(true);
     expect(c.peek(comp).error).toBe("x");
   });
 });
@@ -505,14 +505,14 @@ describe("refuse and panic edge cases", () => {
       cx.refuse("first");
       throw "second";
     });
-    expect(c.peek(comp).type).toBe(PANIC);
+    expect(c.peek(comp).type).toBe(Defect.Panic);
     expect(c.peek(comp).error).toBe("second");
   });
 
   test("a compute that returns a Defect without refusing holds it as a plain value", () => {
     const bad = c.compute((cx) => cx.refuse("x"));
     const plain = c.compute(() => c.peek(bad));
-    expect(plain.is(ERROR)).toBe(false);
+    expect(plain.is(Status.Error)).toBe(false);
     let read;
     c.effect((cx) => {
       read = cx.get(plain);

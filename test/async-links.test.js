@@ -1,5 +1,5 @@
 import { describeSrc, test, expect } from "#test-runner";
-import { signal, root, c, LOADING } from "#anod";
+import { signal, root, c, Status } from "#anod";
 
 /**
  * The links and waiter entries async nodes leave behind: reads across
@@ -224,7 +224,7 @@ describeSrc("waiter entries", () => {
 		ds[ds.length - 1].resolve("done");
 		await settle();
 		expect(waiterCount(t)).toBe(0);
-		expect(t.is(LOADING)).toBe(false);
+		expect(t.is(Status.Loading)).toBe(false);
 		r.dispose();
 	});
 
@@ -266,7 +266,7 @@ describeSrc("waiter entries", () => {
 		r1.dispose();
 		r2.dispose(true);
 		expect(waiterCount(t)).toBe(0);
-		expect(t.is(LOADING)).toBe(true);
+		expect(t.is(Status.Loading)).toBe(true);
 		d.resolve(1);
 		await settle();
 		expect(log).toEqual([]);

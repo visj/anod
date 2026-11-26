@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { signal, root, c } from "#anod";
-import { PANIC } from "#anod-internal";
+import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -261,7 +261,7 @@ describe("waiters of a disposed task", () => {
     });
     t.dispose();
     await settle();
-    expect(log).toEqual(["task cleanup", "spawn " + PANIC + " Awaited task was disposed"]);
+    expect(log).toEqual(["task cleanup", "spawn " + Defect.Panic + " Awaited task was disposed"]);
   });
 
   test("a task awaiting a task of another root: disposing the awaiter, then the awaited, throws nowhere", async () => {

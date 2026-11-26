@@ -1,6 +1,6 @@
 import { describe, test, expect, errorsOf } from "#test-runner";
-import { signal, root, c, DISPOSED } from "#anod";
-import { PANIC } from "#anod-internal";
+import { signal, root, c, Status } from "#anod";
+import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick).then(tick);
@@ -53,7 +53,7 @@ describe("a cleanup error on dispose", () => {
         expect(thrown(() => r.dispose())).toBe(null);
         expect(seen.length).toBe(2);
         expect(seen[1]).toBe(seen[0]);
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
     test("unhandled, the errors reach dispose() in the order they happened: children last made first, then the own cleanups", () => {
@@ -82,7 +82,7 @@ describe("a cleanup error on dispose", () => {
         });
         const err = thrown(() => r.dispose());
         expect(log).toEqual(["B", "A", "rc2", "rc1"]);
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(errorsOf(err)).toEqual(["B", "A", "rc2", "rc1"]);
     });
 
@@ -103,7 +103,9 @@ describe("a cleanup error on dispose", () => {
         expect(err.inner).toBe(null);
     });
 
-    test("a compute disposed with its root goes to the root's handler; disposed on its own, dispose() throws it", () => {
+    /** Changed 2026-11-26: a compute knows its owner, so disposed on its
+     *  own, its teardown's error goes to the owner's handler too. */
+    test("a compute's teardown error goes to its root's handler, disposed with the root or on its own", () => {
         const log = [];
         let d1, d2;
         const r = root((r) => {
@@ -123,11 +125,10 @@ describe("a cleanup error on dispose", () => {
             c.peek(d1);
             c.peek(d2);
         });
-        const err = thrown(() => d2.dispose());
-        expect(err.error).toBe("alone");
-        expect(log).toEqual([]);
+        expect(thrown(() => d2.dispose())).toBe(null);
+        expect(log).toEqual(["root alone"]);
         expect(thrown(() => r.dispose())).toBe(null);
-        expect(log).toEqual(["root with root"]);
+        expect(log).toEqual(["root alone", "root with root"]);
     });
 
     test("a child and then its root disposed in one batch: the root's handler is asked once", () => {
@@ -160,9 +161,9 @@ describe("a cleanup error on dispose", () => {
             })
         );
         expect(log).toEqual(["after dispose"]);
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("cleanup");
-        expect(r.is(DISPOSED)).toBe(true);
+        expect(r.is(Status.Disposed)).toBe(true);
     });
 
     test("a cleanup that disposes another root whose cleanup throws unhandled: the writer gets it", () => {
@@ -186,8 +187,8 @@ describe("a cleanup error on dispose", () => {
         const err = thrown(() => c.set(s, 1));
         expect(err.error).toBe("b cleanup");
         expect(log).toEqual(["a", "b"]);
-        expect(b.is(DISPOSED)).toBe(true);
-        expect(a.is(DISPOSED)).toBe(false);
+        expect(b.is(Status.Disposed)).toBe(true);
+        expect(a.is(Status.Disposed)).toBe(false);
     });
 
     test("a cleanup that writes what fails another tree's effect: dispose() throws that effect's error", () => {
@@ -204,10 +205,10 @@ describe("a cleanup error on dispose", () => {
             r.cleanup(() => c.set(s, 1));
         });
         const err = thrown(() => a.dispose());
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("B");
-        expect(eb.is(DISPOSED)).toBe(true);
-        expect(a.is(DISPOSED)).toBe(true);
+        expect(eb.is(Status.Disposed)).toBe(true);
+        expect(a.is(Status.Disposed)).toBe(true);
     });
 
     test("a root whose cleanup throws and whose task a waiter elsewhere awaits: the cleanup's error first, the waiter's PANIC behind", () => {
@@ -228,7 +229,7 @@ describe("a cleanup error on dispose", () => {
         const err = thrown(() => r.dispose());
         expect(err.error).toBe("rc");
         expect(err.inner.length).toBe(1);
-        expect(err.inner[0].type).toBe(PANIC);
+        expect(err.inner[0].type).toBe(Defect.Panic);
         expect(err.inner[0].error.message).toBe("Awaited task was disposed");
     });
 
@@ -290,8 +291,8 @@ describe("a cleanup error on a re-run", () => {
         log.length = 0;
         c.set(s, 1);
         expect(log).toEqual(["kid cleanup", "cleanup", "root", "kid cleanup", "cleanup"]);
-        expect(e.is(DISPOSED)).toBe(true);
-        expect(kid.is(DISPOSED)).toBe(true);
+        expect(e.is(Status.Disposed)).toBe(true);
+        expect(kid.is(Status.Disposed)).toBe(true);
     });
 
     test("a cleanup that throws a REFUSE fails a compute's re-run with a PANIC, before its fn", () => {
@@ -311,7 +312,7 @@ describe("a cleanup error on a re-run", () => {
         expect(c.peek(a)).toBe(0);
         c.set(s, 1);
         const v = c.peek(a);
-        expect(v.type).toBe(PANIC);
+        expect(v.type).toBe(Defect.Panic);
         expect(v.error).toBe("refused");
         expect(calls).toBe(1);
         c.set(s, 2);
@@ -362,7 +363,7 @@ describe("a finalizer error", () => {
         c.set(s, 1);
         c.set(s, 2);
         expect(log).toEqual(["run0", "run1", "own:fin", "run2"]);
-        expect(eff.is(DISPOSED)).toBe(false);
+        expect(eff.is(Status.Disposed)).toBe(false);
     });
 
     test("every finalizer runs in registration order: the first error goes to the handler, the second to the writer", () => {
@@ -391,7 +392,7 @@ describe("a finalizer error", () => {
         });
         const err = thrown(() => c.set(s, 1));
         expect(log).toEqual(["f1", "f2", "f3", "recover:e1"]);
-        expect(err.type).toBe(PANIC);
+        expect(err.type).toBe(Defect.Panic);
         expect(errorsOf(err)).toEqual(["e2"]);
     });
 
@@ -454,6 +455,6 @@ describe("a finalizer error", () => {
         });
         c.set(s, 1);
         expect(log).toEqual(["run0", "root:finalizer"]);
-        expect(sp.is(DISPOSED)).toBe(true);
+        expect(sp.is(Status.Disposed)).toBe(true);
     });
 });

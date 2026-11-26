@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, LAZY, STABLE, EAGER } from "#anod";
+import { signal, root, c, Mode } from "#anod";
 
 /* Fuzz: layered graphs whose effects write signals the layers above   */
 /* read, with updaters that pull computes mid-drain.                   */
@@ -247,14 +247,14 @@ function writerFuzz(seed, steps, o = {}) {
                 };
                 if (w.kind === "compute") {
                     const k = w.sp.kind === "bound"
-                        ? rc.compute(A[w.sp.cond], (v, c) => body(c, v), void 0, w.eager ? EAGER : 0)
-                        : rc.compute((c) => body(c), void 0, (w.sp.kind === "stable" ? STABLE : 0) | (w.eager ? EAGER : 0));
+                        ? rc.compute(A[w.sp.cond], (v, c) => body(c, v), void 0, w.eager ? Mode.Eager : 0)
+                        : rc.compute((c) => body(c), void 0, (w.sp.kind === "stable" ? Mode.Stable : 0) | (w.eager ? Mode.Eager : 0));
                     rc.effect(k, () => {});
                 } else {
                     if (w.sp.kind === "bound") {
                         if (w.kind === "action" && (w.mode === "plain" || w.mode === "pupd")) rc.on(A[w.sp.cond], (v) => { body(null, v); });
                         else rc.effect(A[w.sp.cond], (v, c) => { body(c, v); });
-                    } else rc.effect((c) => { body(c); }, w.sp.kind === "stable" ? STABLE : 0);
+                    } else rc.effect((c) => { body(c); }, w.sp.kind === "stable" ? Mode.Stable : 0);
                 }
             } else {
                 const label = `compute ${i} (${n.sp.kind}${n.eager ? " eager" : ""}${n.defer ? " defer" : ""} ${n.eq})`;
@@ -268,7 +268,7 @@ function writerFuzz(seed, steps, o = {}) {
                     if (n.eq === "always") c.equal(false);
                     return out;
                 };
-                const opts = (sp.kind === "stable" ? STABLE : 0) | (n.eager ? EAGER : 0) | (n.defer ? LAZY : 0);
+                const opts = (sp.kind === "stable" ? Mode.Stable : 0) | (n.eager ? Mode.Eager : 0) | (n.defer ? Mode.Lazy : 0);
                 if (sp.kind === "bound") {
                     A[i] = rc.compute(A[sp.cond], (v, c, prev) => {
                         runs[i] = (runs[i] || 0) + 1;
@@ -308,7 +308,7 @@ function writerFuzz(seed, steps, o = {}) {
             if (ob.sp.kind === "bound") {
                 if (ob.action) rc.on(A[ob.sp.cond], (v) => body(null, v));
                 else rc.effect(A[ob.sp.cond], (v, c) => body(c, v));
-            } else rc.effect((c) => body(c), ob.sp.kind === "stable" ? STABLE : 0);
+            } else rc.effect((c) => body(c), ob.sp.kind === "stable" ? Mode.Stable : 0);
         });
     });
     if (failure) throw failure;
