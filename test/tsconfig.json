@@ -1,0 +1,18 @@
+{
+  /* For the editor: the test files are JavaScript, typed through the
+   * "types" condition of "#anod", "#anod-internal" and "#test-runner" in
+   * package.json. Not type-checked: add // @ts-check to a file to check it.
+   * Strict as the root config is, which checks types.ts: without
+   * strictNullChecks, null widens to any and its expectations fail. */
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "allowJs": true,
+    "checkJs": false,
+    "strict": true,
+    "noEmit": true
+  },
+  "include": ["**/*.js", "types.ts", "../global.d.ts"]
+}

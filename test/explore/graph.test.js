@@ -1,19 +1,6 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
-import {
-    signal,
-    resource,
-    root,
-    batch,
-    flush,
-    c,
-    REFUSE,
-    PANIC,
-    DEFER,
-    STABLE,
-    EAGER,
-    DISPOSED,
-    ERROR,
-} from "#anod";
+import { signal, root, c, REFUSE, LAZY, STABLE, EAGER, DISPOSED, ERROR } from "#anod";
+import { flush, PANIC } from "#anod-internal";
 import { spawnSync } from "node:child_process";
 
 /**
@@ -72,11 +59,11 @@ describeSrc("dynamic dependencies", () => {
         let runs = 0;
         const pick = c.compute((cx) => {
             runs++;
-            return cx.val(cond) ? cx.val(a) : cx.val(b);
+            return cx.get(cond) ? cx.get(a) : cx.get(b);
         });
         const seen = [];
         c.effect((cx) => {
-            seen.push(cx.val(pick));
+            seen.push(cx.get(pick));
         });
         c.set(b, "b2");
         expect(runs).toBe(1);
@@ -106,20 +93,20 @@ describeSrc("dynamic dependencies", () => {
         const t = signal(0);
         /** Occupy `_sub1` so the dynamic effect lands in `s._subs`. */
         c.effect((cx) => {
-            cx.val(s);
+            cx.get(s);
         });
         let runs = 0;
         c.effect((cx) => {
             runs++;
-            if (cx.val(mode)) {
-                cx.val(s);
+            if (cx.get(mode)) {
+                cx.get(s);
             } else {
-                cx.val(t);
+                cx.get(t);
             }
         });
         for (let i = 0; i < 4; i++) {
             c.effect((cx) => {
-                cx.val(s);
+                cx.get(s);
             });
         }
         c.set(mode, false);
@@ -143,13 +130,13 @@ describeSrc("dynamic dependencies", () => {
         const s = signal(0);
         for (let i = 0; i < 4; i++) {
             c.effect((cx) => {
-                cx.val(s);
+                cx.get(s);
             });
         }
         const mode = signal(true);
         const e = c.effect((cx) => {
-            if (cx.val(mode)) {
-                cx.val(s);
+            if (cx.get(mode)) {
+                cx.get(s);
             }
         });
         for (let i = 0; i < 20; i++) {
@@ -161,15 +148,15 @@ describeSrc("dynamic dependencies", () => {
 
     test("reading the same sender several times in one run subscribes once", () => {
         const s = signal(1);
-        const x = c.compute((cx) => cx.val(s) * 2);
+        const x = c.compute((cx) => cx.get(s) * 2);
         let runs = 0;
         const e = c.effect((cx) => {
             runs++;
-            cx.val(s);
-            cx.val(x);
-            cx.val(s);
-            cx.val(x);
-            cx.val(s);
+            cx.get(s);
+            cx.get(x);
+            cx.get(s);
+            cx.get(x);
+            cx.get(s);
         });
         expect(depsOf(e).length).toBe(2);
         expectIntegrity(e);
@@ -185,12 +172,12 @@ describeSrc("dynamic dependencies", () => {
         let runs = 0;
         const e = c.effect((cx) => {
             runs++;
-            const n = cx.val(width);
+            const n = cx.get(width);
             for (let i = 0; i < n; i++) {
-                cx.val(sigs[i]);
+                cx.get(sigs[i]);
             }
         });
-        const bump = (i) => c.set(sigs[i], sigs[i].get() + 1);
+        const bump = (i) => c.set(sigs[i], c.peek(sigs[i]) + 1);
         /** width 1: sigs[0] is read */
         bump(0);
         expect(runs).toBe(2);
@@ -221,34 +208,34 @@ describeSrc("dynamic dependencies", () => {
         let runs = 0;
         const sum = c.compute((cx) => {
             runs++;
-            const m = cx.val(mode);
+            const m = cx.get(mode);
             let total = 0;
             if (m === "forward") {
                 for (let i = 0; i < N; i++) {
-                    total += cx.val(sigs[i]);
+                    total += cx.get(sigs[i]);
                 }
             } else if (m === "reverse") {
                 for (let i = N - 1; i >= 0; i--) {
-                    total += cx.val(sigs[i]);
+                    total += cx.get(sigs[i]);
                 }
             } else {
                 for (let i = 0; i < N; i += 2) {
-                    total += cx.val(sigs[i]);
+                    total += cx.get(sigs[i]);
                 }
             }
             return total;
         });
         const seen = [];
         c.effect((cx) => {
-            seen.push(cx.val(sum));
+            seen.push(cx.get(sum));
         });
         const full = (N * (N - 1)) / 2;
-        expect(sum.get()).toBe(full);
+        expect(c.peek(sum)).toBe(full);
         c.set(mode, "reverse");
-        expect(sum.get()).toBe(full);
+        expect(c.peek(sum)).toBe(full);
         expectIntegrity(sum);
         c.set(sigs[N - 1], N - 1 + 10);
-        expect(sum.get()).toBe(full + 10);
+        expect(c.peek(sum)).toBe(full + 10);
         c.set(mode, "even");
         expectIntegrity(sum);
         expect(depsOf(sum).length).toBe(N / 2 + 1);
@@ -260,7 +247,7 @@ describeSrc("dynamic dependencies", () => {
         expect(runs).toBe(before + 1);
         let even = 0;
         for (let i = 0; i < N; i += 2) {
-            even += sigs[i].get();
+            even += c.peek(sigs[i]);
         }
         expect(seen[seen.length - 1]).toBe(even);
     });
@@ -280,8 +267,8 @@ describeSrc("dynamic dependencies", () => {
         let runs = 0;
         const e = c.effect((cx) => {
             runs++;
-            for (const s of orders[cx.val(order)]) {
-                cx.val(s);
+            for (const s of orders[cx.get(order)]) {
+                cx.get(s);
             }
         });
         for (let i = 1; i < orders.length; i++) {
@@ -311,21 +298,21 @@ describeSrc("dynamic dependencies", () => {
      */
     test("compute that stops reading its only shared compute dep survives later writes", () => {
         const s = signal(1);
-        const y = c.compute((cx) => cx.val(s) * 2);
+        const y = c.compute((cx) => cx.get(s) * 2);
         /** Two other readers so `x` lands in `y._subs`, not `y._sub1`. */
         c.effect((cx) => {
-            cx.val(y);
+            cx.get(y);
         });
         c.effect((cx) => {
-            cx.val(y);
+            cx.get(y);
         });
         let use = true;
-        const x = c.compute((cx) => (use ? cx.val(y) : -1));
+        const x = c.compute((cx) => (use ? cx.get(y) : -1));
         const trig = signal(0);
         const seen = [];
         c.effect((cx) => {
-            cx.val(trig);
-            seen.push(cx.val(x));
+            cx.get(trig);
+            seen.push(cx.get(x));
         });
         use = false;
         c.set(s, 2);
@@ -347,16 +334,16 @@ describeSrc("dynamic dependencies", () => {
     test("task re-runs when a compute it read after an await changes", async () => {
         const a = signal(1);
         const s = signal(1);
-        const xc = c.compute((cx) => cx.val(s) * 100);
+        const xc = c.compute((cx) => cx.get(s) * 100);
         const t = c.task(async (cx) => {
-            const v = cx.val(a);
+            const v = cx.get(a);
             await cx.suspend(Promise.resolve());
-            return v + cx.val(xc);
+            return v + cx.get(xc);
         });
         const seen = [];
         const app = root((r) => {
             r.effect((cx) => {
-                seen.push(cx.pending(t) ? "loading" : cx.val(t));
+                seen.push(cx.loading(t) ? "loading" : cx.get(t));
             });
         });
         await new Promise((r) => setTimeout(r, 10));
@@ -375,9 +362,9 @@ describeSrc("dynamic dependencies", () => {
         const tripled = c.compute(b, (v) => v * 3);
         const seen = [];
         const e = c.effect((cx) => {
-            let v = cx.val(doubled);
-            if (cx.val(useB)) {
-                v += cx.val(tripled);
+            let v = cx.get(doubled);
+            if (cx.get(useB)) {
+                v += cx.get(tripled);
             }
             seen.push(v);
         });
@@ -403,21 +390,21 @@ describeSrc("version stamping across nesting", () => {
         let innerRuns = 0;
         const inner = c.compute((cx) => {
             innerRuns++;
-            return cx.val(a) + 100;
+            return cx.get(a) + 100;
         });
         let runs = 0;
         const seen = [];
         const e = c.effect((cx) => {
             runs++;
-            const x = cx.val(a);
-            if (cx.val(gate)) {
-                cx.val(extra);
+            const x = cx.get(a);
+            if (cx.get(gate)) {
+                cx.get(extra);
             }
-            const y = cx.val(inner);
-            seen.push([x, y, cx.val(a)]);
+            const y = cx.get(inner);
+            seen.push([x, y, cx.get(a)]);
         });
         /** Make both a and the dep set change in one run, forcing patchDeps. */
-        batch(() => {
+        c.batch(() => {
             c.set(a, 2);
             c.set(gate, true);
         });
@@ -437,18 +424,18 @@ describeSrc("version stamping across nesting", () => {
         const a = signal(1);
         const b = signal(2);
         const flip = signal(false);
-        const left = c.compute((cx) => (cx.val(flip) ? cx.val(b) * 10 + cx.val(a) : cx.val(a) * 10 + cx.val(b)));
-        const right = c.compute((cx) => (cx.val(flip) ? cx.val(a) - cx.val(b) : cx.val(b) - cx.val(a)));
+        const left = c.compute((cx) => (cx.get(flip) ? cx.get(b) * 10 + cx.get(a) : cx.get(a) * 10 + cx.get(b)));
+        const right = c.compute((cx) => (cx.get(flip) ? cx.get(a) - cx.get(b) : cx.get(b) - cx.get(a)));
         const seen = [];
         const e = c.effect((cx) => {
-            const l = cx.val(left);
-            const x = cx.val(a);
-            const r = cx.val(right);
-            seen.push([l, x, r, cx.val(b)]);
+            const l = cx.get(left);
+            const x = cx.get(a);
+            const r = cx.get(right);
+            seen.push([l, x, r, cx.get(b)]);
         });
         c.set(flip, true);
         expect(seen[seen.length - 1]).toEqual([21, 1, -1, 2]);
-        batch(() => {
+        c.batch(() => {
             c.set(a, 5);
             c.set(flip, false);
         });
@@ -466,13 +453,13 @@ describeSrc("version stamping across nesting", () => {
         let lazyRuns = 0;
         const lazy = c.compute((cx) => {
             lazyRuns++;
-            return cx.val(a) + cx.val(b);
-        }, void 0, DEFER);
+            return cx.get(a) + cx.get(b);
+        }, void 0, LAZY);
         expect(lazyRuns).toBe(0);
         const seen = [];
         const e = c.effect((cx) => {
-            const x = cx.val(a);
-            seen.push(x + cx.val(lazy));
+            const x = cx.get(a);
+            seen.push(x + cx.get(lazy));
         });
         expect(seen).toEqual([4]);
         c.set(b, 3);
@@ -491,9 +478,9 @@ describeSrc("version stamping across nesting", () => {
         let made = null;
         const r = root((r) => {
             r.effect((cx) => {
-                const x = cx.val(a);
-                made = cx.compute((c2) => c2.val(a) + c2.val(b));
-                seen.push([x, cx.val(made), cx.val(a)]);
+                const x = cx.get(a);
+                made = cx.compute((c2) => c2.get(a) + c2.get(b));
+                seen.push([x, cx.get(made), cx.get(a)]);
             });
         });
         c.set(a, 2);
@@ -519,19 +506,19 @@ describeSrc("version stamping across nesting", () => {
         const gate = signal(false);
         const a = signal(1);
         const extra = signal(0);
-        const x = c.compute((cx) => cx.val(a) * 10);
+        const x = c.compute((cx) => cx.get(a) * 10);
         let runs = 0;
         c.effect((cx) => {
             runs++;
-            if (cx.val(gate)) {
-                cx.val(extra);
+            if (cx.get(gate)) {
+                cx.get(extra);
             }
-            cx.val(a);
+            cx.get(a);
             root(() => {
-                x.get();
+                c.peek(x);
             });
         });
-        batch(() => {
+        c.batch(() => {
             c.set(gate, true);
             c.set(a, 2);
         });
@@ -553,7 +540,7 @@ describe("glitch freedom", () => {
                 next.push(c.compute((cx) => {
                     let t = 0;
                     for (const u of ups) {
-                        t += cx.val(u);
+                        t += cx.get(u);
                     }
                     return t;
                 }));
@@ -563,7 +550,7 @@ describe("glitch freedom", () => {
         const seen = [];
         const tops = layer;
         c.effect((cx) => {
-            seen.push(tops.map((t) => cx.val(t)));
+            seen.push(tops.map((t) => cx.get(t)));
         });
         /** Each layer multiplies by 3 (first by 1 since one upstream). */
         const expected = (v) => v * Math.pow(3, 5);
@@ -577,11 +564,11 @@ describe("glitch freedom", () => {
 
     test("wide fan-out/fan-in of 100 computes: effect runs once with a consistent sum", () => {
         const s = signal(1);
-        const mids = Array.from({ length: 100 }, (_, i) => c.compute((cx) => cx.val(s) + i));
-        const total = c.compute((cx) => mids.reduce((acc, m) => acc + cx.val(m), 0));
+        const mids = Array.from({ length: 100 }, (_, i) => c.compute((cx) => cx.get(s) + i));
+        const total = c.compute((cx) => mids.reduce((acc, m) => acc + cx.get(m), 0));
         const seen = [];
         c.effect((cx) => {
-            seen.push([cx.val(s), cx.val(total)]);
+            seen.push([cx.get(s), cx.get(total)]);
         });
         c.set(s, 2);
         c.set(s, 5);
@@ -591,13 +578,13 @@ describe("glitch freedom", () => {
 
     test("diamond where one branch absorbs the change runs the effect once", () => {
         const s = signal(1);
-        const parity = c.compute((cx) => cx.val(s) % 2);
-        const half = c.compute((cx) => Math.floor(cx.val(s) / 2));
+        const parity = c.compute((cx) => cx.get(s) % 2);
+        const half = c.compute((cx) => Math.floor(cx.get(s) / 2));
         let runs = 0;
         const seen = [];
         c.effect((cx) => {
             runs++;
-            seen.push([cx.val(parity), cx.val(half)]);
+            seen.push([cx.get(parity), cx.get(half)]);
         });
         c.set(s, 3);
         expect(runs).toBe(2);
@@ -606,10 +593,10 @@ describe("glitch freedom", () => {
         let parityRuns = 0;
         const p2 = c.compute((cx) => {
             parityRuns++;
-            return cx.val(parity) * 10;
+            return cx.get(parity) * 10;
         });
         c.effect((cx) => {
-            cx.val(p2);
+            cx.get(p2);
         });
         c.set(s, 7);
         expect(parityRuns).toBe(1);
@@ -618,15 +605,15 @@ describe("glitch freedom", () => {
     test("multi-dep pending scan resumes correctly when only the last dep changed", () => {
         const s = signal(0);
         const thresholds = [100, 200, 300, 400, 5];
-        const flags = thresholds.map((t) => c.compute((cx) => cx.val(s) >= t));
+        const flags = thresholds.map((t) => c.compute((cx) => cx.get(s) >= t));
         let topRuns = 0;
         const top = c.compute((cx) => {
             topRuns++;
-            return flags.map((f) => (cx.val(f) ? 1 : 0)).join("");
+            return flags.map((f) => (cx.get(f) ? 1 : 0)).join("");
         });
         const seen = [];
         c.effect((cx) => {
-            seen.push(cx.val(top));
+            seen.push(cx.get(top));
         });
         c.set(s, 1);
         expect(topRuns).toBe(1);
@@ -645,15 +632,15 @@ describe("glitch freedom", () => {
      */
     test("2000-deep pending chain propagates through the iterative checkRun", () => {
         const s = signal(0);
-        let prev = c.compute((cx) => cx.val(s) % 2);
+        let prev = c.compute((cx) => cx.get(s) % 2);
         for (let i = 0; i < 2000; i++) {
             const up = prev;
-            prev = c.compute((cx) => cx.val(up) + 1);
+            prev = c.compute((cx) => cx.get(up) + 1);
         }
         const last = prev;
         const seen = [];
         c.effect((cx) => {
-            seen.push(cx.val(last));
+            seen.push(cx.get(last));
         });
         c.set(s, 2);
         expect(seen).toEqual([2000]);
@@ -668,11 +655,11 @@ describe("lazy pull", () => {
         let runs = 0;
         const x = c.compute((cx) => {
             runs++;
-            return cx.val(s) + 1;
+            return cx.get(s) + 1;
         });
         const seen = [];
         const e = c.effect((cx) => {
-            seen.push(cx.val(x));
+            seen.push(cx.get(x));
         });
         c.set(s, 2);
         expect(seen).toEqual([2, 3]);
@@ -681,9 +668,9 @@ describe("lazy pull", () => {
         c.set(s, 3);
         c.set(s, 4);
         expect(runs).toBe(r);
-        expect(x.get()).toBe(5);
+        expect(c.peek(x)).toBe(5);
         const e2 = c.effect((cx) => {
-            seen.push(cx.val(x));
+            seen.push(cx.get(x));
         });
         c.set(s, 5);
         expect(seen).toEqual([2, 3, 5, 6]);
@@ -692,29 +679,29 @@ describe("lazy pull", () => {
 
     test("pulling a pending compute whose upstream absorbed the change does not re-run it", () => {
         const s = signal(2);
-        const isEven = c.compute((cx) => cx.val(s) % 2 === 0);
+        const isEven = c.compute((cx) => cx.get(s) % 2 === 0);
         let runs = 0;
         const label = c.compute((cx) => {
             runs++;
-            return cx.val(isEven) ? "even" : "odd";
+            return cx.get(isEven) ? "even" : "odd";
         });
-        expect(label.get()).toBe("even");
+        expect(c.peek(label)).toBe("even");
         c.set(s, 4);
         c.set(s, 6);
-        expect(label.get()).toBe("even");
+        expect(c.peek(label)).toBe("even");
         expect(runs).toBe(1);
         c.set(s, 7);
-        expect(label.get()).toBe("odd");
+        expect(c.peek(label)).toBe("odd");
         expect(runs).toBe(2);
     });
 
     test("compute stale since it lost its observer is refreshed when an effect re-reads it", () => {
         const s = signal(1);
-        const x = c.compute((cx) => cx.val(s) * 3);
+        const x = c.compute((cx) => cx.get(s) * 3);
         const show = signal(true);
         const seen = [];
         c.effect((cx) => {
-            seen.push(cx.val(show) ? cx.val(x) : null);
+            seen.push(cx.get(show) ? cx.get(x) : null);
         });
         c.set(show, false);
         c.set(s, 2);
@@ -729,14 +716,14 @@ describe("cycles", () => {
         let self = null;
         const s = signal(0);
         self = c.compute((cx) => {
-            if (cx.val(s) > 0) {
-                return cx.val(self);
+            if (cx.get(s) > 0) {
+                return cx.get(self);
             }
             return 1;
         });
-        expect(self.get()).toBe(1);
+        expect(c.peek(self)).toBe(1);
         c.set(s, 1);
-        const v = self.get();
+        const v = c.peek(self);
         expect(self.is(ERROR)).toBe(true);
         expect(v.type).toBe(PANIC);
         expect(v.error.message).toBe("Cannot read a disposed node or yourself");
@@ -756,18 +743,18 @@ describe("cycles", () => {
             import { signal, c } from ${JSON.stringify(url)};
             const s = signal(0);
             const s2 = signal(0);
-            const x = c.compute((cx) => cx.val(s));
-            const y = c.compute((cx) => cx.val(s2));
+            const x = c.compute((cx) => cx.get(s));
+            const y = c.compute((cx) => cx.get(s2));
             let b = null;
             let mode = 0;
-            const a = c.compute((cx) => mode === 0 ? cx.val(x) : cx.val(b) + cx.val(y));
-            b = c.compute((cx) => cx.val(a) + 1);
-            a.get(); b.get();
+            const a = c.compute((cx) => mode === 0 ? cx.get(x) : cx.get(b) + cx.get(y));
+            b = c.compute((cx) => cx.get(a) + 1);
+            c.peek(a); c.peek(b);
             mode = 1;
             c.set(s, 1);
-            a.get(); b.get();
+            c.peek(a); c.peek(b);
             c.set(s2, 1);
-            a.get();
+            c.peek(a);
             console.log("terminated");
         `;
         const args = typeof Bun !== "undefined" ? ["-e", code] : ["--input-type=module", "-e", code];
@@ -784,11 +771,11 @@ describeSrc("options", () => {
         let runs = 0;
         const x = c.compute((cx) => {
             runs++;
-            return cx.val(flag) ? cx.val(a) : -1;
+            return cx.get(flag) ? cx.get(a) : -1;
         }, void 0, STABLE);
         const seen = [];
         c.effect((cx) => {
-            seen.push(cx.val(x));
+            seen.push(cx.get(x));
         });
         c.set(flag, true);
         expect(seen).toEqual([-1, 1]);
@@ -812,36 +799,36 @@ describeSrc("options", () => {
      */
     /**
      * BUG. Expected (README "Callback (resolve, reject)" example:
-     * `c.effect(outgoing, (msg) => ws.send(msg), DEFER)` "DEFER
+     * `c.effect(outgoing, (msg) => ws.send(msg), LAZY)` "LAZY
      * skips the initial run, so it only fires when outgoing actually
-     * changes"): a bound effect with DEFER does not run on creation.
+     * changes"): a bound effect with LAZY does not run on creation.
      * Actual: it runs immediately ([1, 2]). Root cause: effect() calls
      * startEffect(node) unconditionally (src/internal.js:2890), unlike
      * compute() which checks FLAG_DEFER (src/internal.js:2809).
      */
-    test("bound effect with DEFER skips its initial run", () => {
+    test("bound effect with LAZY skips its initial run", () => {
         const s = signal(1);
         const seen = [];
         c.effect(s, (v) => {
             seen.push(v);
-        }, DEFER);
+        }, LAZY);
         expect(seen).toEqual([]);
         c.set(s, 2);
         expect(seen).toEqual([2]);
     });
 
-    test("DEFER compute pulled first by an effect then tracks updates", () => {
+    test("LAZY compute pulled first by an effect then tracks updates", () => {
         const s = signal(1);
         let runs = 0;
         const x = c.compute(s, (v) => {
             runs++;
             return v * 2;
-        }, void 0, DEFER);
+        }, void 0, LAZY);
         c.set(s, 2);
         expect(runs).toBe(0);
         const seen = [];
         c.effect((cx) => {
-            seen.push(cx.val(x));
+            seen.push(cx.get(x));
         });
         c.set(s, 3);
         expect(seen).toEqual([4, 6]);
@@ -864,10 +851,10 @@ describeSrc("options", () => {
      */
     test("EAGER: recomputing to the same value does not re-run downstream effects", () => {
         const s = signal(1);
-        const parity = c.compute((cx) => cx.val(s) % 2, void 0, EAGER);
+        const parity = c.compute((cx) => cx.get(s) % 2, void 0, EAGER);
         let runs = 0;
         c.effect((cx) => {
-            cx.val(parity);
+            cx.get(parity);
             runs++;
         });
         c.set(s, 3);
@@ -884,15 +871,15 @@ describeSrc("options", () => {
      */
     test("EAGER: upstream compute absorbs the change, downstream effect stays idle", () => {
         const s = signal(1);
-        const par = c.compute((cx) => cx.val(s) % 2);
+        const par = c.compute((cx) => cx.get(s) % 2);
         let egRuns = 0;
         const eg = c.compute((cx) => {
             egRuns++;
-            return cx.val(par) * 10;
+            return cx.get(par) * 10;
         }, void 0, EAGER);
         let runs = 0;
         c.effect((cx) => {
-            cx.val(eg);
+            cx.get(eg);
             runs++;
         });
         c.set(s, 3);
@@ -905,16 +892,16 @@ describeSrc("options", () => {
         let runs = 0;
         const eg = c.compute((cx) => {
             runs++;
-            return cx.val(s);
+            return cx.get(s);
         }, void 0, EAGER);
         c.set(s, 2);
         c.set(s, 3);
         expect(runs).toBe(3);
-        const lazy = c.compute((cx) => cx.val(s), void 0, EAGER);
+        const lazy = c.compute((cx) => cx.get(s), void 0, EAGER);
         let runs2 = 0;
         const eg2 = c.compute((cx) => {
             runs2++;
-            return cx.val(lazy) * 2;
+            return cx.get(lazy) * 2;
         }, void 0, EAGER);
         c.set(s, 4);
         expect(runs).toBe(4);
@@ -926,23 +913,23 @@ describeSrc("options", () => {
     test("c.equal(false) forces a re-check downstream, but an unchanged middle stops it", () => {
         const s = signal(1);
         const top = c.compute((cx) => {
-            cx.val(s);
+            cx.get(s);
             cx.equal(false);
             return 42;
         });
         let midRuns = 0;
         const mid = c.compute((cx) => {
             midRuns++;
-            return cx.val(top) > 0;
+            return cx.get(top) > 0;
         });
         let direct = 0;
         let viaMid = 0;
         c.effect((cx) => {
-            cx.val(top);
+            cx.get(top);
             direct++;
         });
         c.effect((cx) => {
-            cx.val(mid);
+            cx.get(mid);
             viaMid++;
         });
         c.set(s, 2);
@@ -959,26 +946,26 @@ describe("nested creation and disposed deps", () => {
         const computes = [];
         const app = root((r) => {
             r.effect((cx) => {
-                const local = signal(cx.val(s) * 10);
-                const x = cx.compute((c2) => c2.val(local) + 1);
+                const local = signal(cx.get(s) * 10);
+                const x = cx.compute((c2) => c2.get(local) + 1);
                 computes.push(x);
-                cx.val(x);
+                cx.get(x);
             });
         });
         c.set(s, 2);
         expect(computes.length).toBe(2);
         expect(computes[0].is(DISPOSED)).toBe(true);
-        expect(computes[1].get()).toBe(21);
+        expect(c.peek(computes[1])).toBe(21);
         let caught = null;
         const reader = c.compute((cx) => {
             try {
-                cx.val(computes[0]);
+                cx.get(computes[0]);
             } catch (e) {
                 caught = e.message;
             }
             return 0;
         });
-        reader.get();
+        c.peek(reader);
         expect(caught).toBe("Cannot read a disposed node or yourself");
         app.dispose();
     });
@@ -998,8 +985,8 @@ describe("nested creation and disposed deps", () => {
             });
             r.effect((cx) => {
                 runs++;
-                cx.val(a);
-                cx.val(b);
+                cx.get(a);
+                cx.get(b);
             });
         });
         other.dispose();
@@ -1011,7 +998,7 @@ describe("nested creation and disposed deps", () => {
     });
 
     /**
-     * BUG. Expected: every c.val() of a compute in error state throws.
+     * BUG. Expected: every c.get() of a compute in error state throws.
      * Actual: the first read throws, the second read in the same run
      * returns the { error, type } POJO as if it were a value. Root
      * cause: the "already read this run" fast path in val()
@@ -1026,7 +1013,7 @@ describe("nested creation and disposed deps", () => {
             const out = [];
             for (let i = 0; i < 2; i++) {
                 try {
-                    cx.val(bad);
+                    cx.get(bad);
                     out.push("value");
                 } catch (e) {
                     out.push("threw");
@@ -1034,15 +1021,15 @@ describe("nested creation and disposed deps", () => {
             }
             return out;
         });
-        expect(r.get()).toEqual(["threw", "threw"]);
+        expect(c.peek(r)).toEqual(["threw", "threw"]);
     });
 
     test("effect that recovered from a compute error re-runs when the compute recovers", () => {
         const s = signal(1);
         const x = c.compute((cx) => {
-            const v = cx.val(s);
+            const v = cx.get(s);
             if (v < 0) {
-                cx.panic("negative");
+                throw "negative";
             }
             return v;
         });
@@ -1054,7 +1041,7 @@ describe("nested creation and disposed deps", () => {
                     errors.push(err.type);
                     return true;
                 });
-                seen.push(cx.val(x));
+                seen.push(cx.get(x));
             });
         });
         c.set(s, -1);
@@ -1072,10 +1059,10 @@ describe("nested creation and disposed deps", () => {
         let local = null;
         const app = root((r) => {
             r.effect((cx) => {
-                const n = cx.val(outer);
+                const n = cx.get(outer);
                 local = signal(n * 100);
                 cx.effect((c2) => {
-                    seen.push(c2.val(local));
+                    seen.push(c2.get(local));
                 });
             });
         });
@@ -1094,7 +1081,7 @@ describeSrc("subscriber bookkeeping", () => {
         const effects = [];
         for (let i = 0; i < 50; i++) {
             effects.push(c.effect((cx) => {
-                cx.val(s);
+                cx.get(s);
                 runs[i]++;
             }));
         }
@@ -1123,12 +1110,12 @@ describeSrc("subscriber bookkeeping", () => {
         let victim = null;
         let victimRuns = 0;
         c.effect((cx) => {
-            if (cx.val(s) > 0) {
+            if (cx.get(s) > 0) {
                 victim.dispose();
             }
         });
         victim = c.effect((cx) => {
-            cx.val(s);
+            cx.get(s);
             victimRuns++;
         });
         c.set(s, 1);
@@ -1144,7 +1131,7 @@ describeSrc("subscriber bookkeeping", () => {
         let self = null;
         self = c.effect((cx) => {
             runs++;
-            if (cx.val(s) === 1) {
+            if (cx.get(s) === 1) {
                 self.dispose();
             }
         });
@@ -1160,12 +1147,12 @@ describeSrc("subscriber bookkeeping", () => {
         let runs = 0;
         const e = c.effect((cx) => {
             runs++;
-            if (cx.val(mode)) {
-                cx.val(s);
+            if (cx.get(mode)) {
+                cx.get(s);
             }
         });
         const other = c.effect((cx) => {
-            cx.val(s);
+            cx.get(s);
         });
         c.set(mode, false);
         c.set(mode, true);

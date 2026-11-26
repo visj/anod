@@ -35,16 +35,16 @@ describe("equal()", () => {
         let runs = 0;
         const c1 = c.compute(c => {
             c.equal(true);
-            return c.val(s1);
+            return c.get(s1);
         });
         const c2 = c.compute(c => {
             runs++;
-            return c.val(c1);
+            return c.get(c1);
         });
 
         runs = 0;
         c.set(s1, 2);
-        expect(c1.get()).toBe(2);
+        expect(c.peek(c1)).toBe(2);
         /** c2 should not have re-run because c1 declared itself equal */
         expect(runs).toBe(0);
     });
@@ -54,19 +54,19 @@ describe("equal()", () => {
         let runs = 0;
         const c1 = c.compute(c => {
             c.equal(false);
-            c.val(s1);
+            c.get(s1);
             return 42;
         });
         const c2 = c.compute(c => {
             runs++;
-            return c.val(c1);
+            return c.get(c1);
         });
 
-        expect(c1.get()).toBe(42);
+        expect(c.peek(c1)).toBe(42);
         runs = 0;
         /** Value stays 42, but equal(false) forces notification */
         c.set(s1, 2);
-        c2.get();
+        c.peek(c2);
         expect(runs).toBe(1);
     });
 
@@ -75,12 +75,12 @@ describe("equal()", () => {
         let runs = 0;
         const c1 = c.compute(c => {
             c.equal(false);
-            c.val(s1);
+            c.get(s1);
             return 42;
         });
         c.effect(c => {
             runs++;
-            c.val(c1);
+            c.get(c1);
         });
 
         runs = 0;
@@ -92,17 +92,17 @@ describe("equal()", () => {
         const s1 = signal(1);
         let runs = 0;
         const c1 = c.compute(c => {
-            c.val(s1);
+            c.get(s1);
             return 42;
         });
         const c2 = c.compute(c => {
             runs++;
-            return c.val(c1);
+            return c.get(c1);
         });
 
         runs = 0;
         c.set(s1, 2);
-        c2.get();
+        c.peek(c2);
         /** c1 returns 42 both times, so c2 should not re-run */
         expect(runs).toBe(0);
     });
@@ -111,18 +111,18 @@ describe("equal()", () => {
         const s1 = signal(1);
         let runs = 0;
         const c1 = c.compute(c => {
-            return c.val(s1) * 2;
+            return c.get(s1) * 2;
         });
         const c2 = c.compute(c => {
             runs++;
-            return c.val(c1);
+            return c.get(c1);
         });
 
         runs = 0;
         c.set(s1, 2);
-        c2.get();
+        c.peek(c2);
         expect(runs).toBe(1);
-        expect(c2.get()).toBe(4);
+        expect(c.peek(c2)).toBe(4);
 		});
 
  //    test("dynamic re-run sweepDeps doesn't retain old deps via VSTACK", async () => {
@@ -141,13 +141,13 @@ describe("equal()", () => {
 	// 			sOther = signal("other");
 
 	// 			outer = r.compute((c) => {
-	// 				if (c.val(sGate)) {
-	// 					c.val(sShared);
+	// 				if (c.get(sGate)) {
+	// 					c.get(sShared);
 	// 				} else {
-	// 					c.val(sOther);
+	// 					c.get(sOther);
 	// 				}
 	// 			});
-	// 			r.compute((c2) => c2.val(sShared)).get();
+	// 			r.compute((c2) => c2.get(sShared)).get();
 
 	// 			outer.get();
 	// 			sGate.set(false); // outer re-runs dynamically; sShared dropped
@@ -168,17 +168,17 @@ describe("equal()", () => {
         const c1 = c.compute(c => {
             c.equal(true);
             c.equal(false);
-            c.val(s1);
+            c.get(s1);
             return 42;
         });
         const c2 = c.compute(c => {
             runs++;
-            return c.val(c1);
+            return c.get(c1);
         });
 
         runs = 0;
         c.set(s1, 2);
-        c2.get();
+        c.peek(c2);
         /** Last call was equal(false), so c2 should re-run */
         expect(runs).toBe(1);
     });
@@ -189,16 +189,16 @@ describe("equal()", () => {
         const c1 = c.compute(c => {
             c.equal(false);
             c.equal(true);
-            return c.val(s1);
+            return c.get(s1);
         });
         const c2 = c.compute(c => {
             runs++;
-            return c.val(c1);
+            return c.get(c1);
         });
 
         runs = 0;
         c.set(s1, 2);
-        c2.get();
+        c.peek(c2);
         /** Last call was equal(true), so c2 should not re-run */
         expect(runs).toBe(0);
     });
@@ -211,32 +211,32 @@ describe("equal()", () => {
             if (forceNotify) {
                 c.equal(false);
             }
-            c.val(s1);
+            c.get(s1);
             return 42;
         });
         const c2 = c.compute(c => {
             runs++;
-            return c.val(c1);
+            return c.get(c1);
         });
 
         runs = 0;
         /** First run: no equal(false), value stays 42 → no notification */
         c.set(s1, 2);
-        c2.get();
+        c.peek(c2);
         expect(runs).toBe(0);
 
         /** Second run: equal(false) → force notification */
         forceNotify = true;
         runs = 0;
         c.set(s1, 3);
-        c2.get();
+        c.peek(c2);
         expect(runs).toBe(1);
 
         /** Third run: no equal(false) again → no notification */
         forceNotify = false;
         runs = 0;
         c.set(s1, 4);
-        c2.get();
+        c.peek(c2);
         expect(runs).toBe(0);
     });
 });
@@ -245,7 +245,7 @@ describe("c.equal() on a task", () => {
     test("c.equal(true) on a task that settles after an await still notifies", async () => {
         const s = signal(0);
         const t = c.task(async (c) => {
-            const v = c.val(s);
+            const v = c.get(s);
             await c.suspend(tick());
             c.equal(true);
             return v;
@@ -253,7 +253,7 @@ describe("c.equal() on a task", () => {
         await flush();
         const seen = [];
         c.effect((c) => {
-            seen.push([c.pending(t), t.get()]);
+            seen.push([c.loading(t), c.peek(t)]);
         });
         c.set(s, 1);
         await flush();
@@ -263,23 +263,23 @@ describe("c.equal() on a task", () => {
     test("c.equal(true) on a task returning a sync value suppresses its readers", () => {
         const s = signal(0);
         const t = c.task((c) => {
-            const v = c.val(s);
+            const v = c.get(s);
             c.equal(true);
             return v;
         }, 0);
         let runs = 0;
         c.effect((c) => {
-            c.val(t);
+            c.get(t);
             runs++;
         });
         c.set(s, 5);
         expect(runs).toBe(1);
-        expect(t.get()).toBe(5);
+        expect(c.peek(t)).toBe(5);
     });
 
     test("c.equal(true) with a step callback over a settled task suppresses readers", () => {
         const s = signal(1);
-        const src = c.task((c) => c.val(s));
+        const src = c.task((c) => c.get(s));
         const t = c.task((c) => {
             c.equal(true);
             return c.suspend(src, () => "same");
@@ -287,7 +287,7 @@ describe("c.equal() on a task", () => {
         let runs = 0;
         c.effect((c) => {
             runs++;
-            c.val(t);
+            c.get(t);
         });
         c.set(s, 2);
         expect(runs).toBe(1);
@@ -297,23 +297,23 @@ describe("c.equal() on a task", () => {
         const s = signal(1);
         const obj = {};
         const t = c.task((c) => {
-            c.val(s);
+            c.get(s);
             c.equal(false);
             return obj;
         });
         let runs = 0;
         c.effect((c) => {
             runs++;
-            c.val(t);
+            c.get(t);
         });
         c.set(s, 2);
         expect(runs).toBe(2);
     });
 
-    test("c.equal(true) on a loading task's sync re-run still tells its c.pending() reader it ended", () => {
+    test("c.equal(true) on a loading task's sync re-run still tells its c.loading() reader it ended", () => {
         const s = signal(0);
         const t = c.task((c) => {
-            if (c.val(s) === 0) {
+            if (c.get(s) === 0) {
                 return c.suspend(new Promise(() => {}));
             }
             c.equal(true);
@@ -321,7 +321,7 @@ describe("c.equal() on a task", () => {
         });
         const seen = [];
         c.effect((c) => {
-            seen.push(c.pending(t));
+            seen.push(c.loading(t));
         });
         c.set(s, 1);
         expect(seen).toEqual([true, false]);
@@ -339,7 +339,7 @@ describe("c.equal() on a task", () => {
         );
         const seen = [];
         c.effect((c) => {
-            seen.push([c.pending(t), c.val(t)]);
+            seen.push([c.loading(t), c.get(t)]);
         });
         d.resolve("seed");
         await flush();

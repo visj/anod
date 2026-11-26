@@ -1,5 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, flush, c, DEFER, PANIC } from "#anod";
+import { signal, root, c, LAZY } from "#anod";
+import { flush, PANIC } from "#anod-internal";
 
 /** Runs fn, and returns what it threw, or null. */
 function thrown(fn) {
@@ -14,34 +15,34 @@ function thrown(fn) {
 describe("batch", () => {
     test("batches changes until end", () => {
         const s1 = signal(1);
-        batch(() => {
+        c.batch(() => {
             c.set(s1, 2);
-            expect(s1.get()).toBe(1);
+            expect(c.peek(s1)).toBe(1);
         });
-        expect(s1.get()).toBe(2);
+        expect(c.peek(s1)).toBe(2);
     });
 
     test("stops propagation within batch scope", () => {
         const s1 = signal(1);
-        const c1 = c.compute(c => c.val(s1));
+        const c1 = c.compute(c => c.get(s1));
 
-        batch(() => {
+        c.batch(() => {
             c.set(s1, 2);
-            expect(c1.get()).toBe(1);
+            expect(c.peek(c1)).toBe(1);
         });
-        expect(c1.get()).toBe(2);
+        expect(c.peek(c1)).toBe(2);
     });
 
     test("a batch that writes nothing new runs nothing", () => {
         const s1 = signal(1);
         const s2 = signal({ k: 1 });
         let runs = 0;
-        c.effect(c => { c.val(s1); c.val(s2); runs++; });
-        batch(() => { });
-        batch(() => { c.set(s1, 1); });
-        batch(() => { c.set(s2, v => v); });
+        c.effect(c => { c.get(s1); c.get(s2); runs++; });
+        c.batch(() => { });
+        c.batch(() => { c.set(s1, 1); });
+        c.batch(() => { c.set(s2, v => v); });
         /** Changed 2026-11-23 (snapshot): the queued writes leave one pending value, compared once at the commit. */
-        batch(() => {
+        c.batch(() => {
             c.set(s1, 2);
             c.set(s1, 1);
         });
@@ -52,27 +53,27 @@ describe("batch", () => {
         const a = signal(1);
         const b = signal(1);
         const runs = { x: 0, y: 0, z: 0, e: 0 };
-        const x = c.compute(c => { runs.x++; return c.val(a) + c.val(b); });
-        const y = c.compute(c => { runs.y++; return c.val(a) * c.val(b); });
-        const z = c.compute(c => { runs.z++; return c.val(x) + c.val(y); });
-        c.effect(c => { runs.e++; c.val(z); c.val(a); });
-        batch(() => {
+        const x = c.compute(c => { runs.x++; return c.get(a) + c.get(b); });
+        const y = c.compute(c => { runs.y++; return c.get(a) * c.get(b); });
+        const z = c.compute(c => { runs.z++; return c.get(x) + c.get(y); });
+        c.effect(c => { runs.e++; c.get(z); c.get(a); });
+        c.batch(() => {
             c.set(a, 2);
             c.set(b, 3);
         });
         expect(runs).toEqual({ x: 2, y: 2, z: 2, e: 2 });
-        expect(z.get()).toBe(11);
+        expect(c.peek(z)).toBe(11);
     });
 
     test("a write, a notify() and refresh() calls on one effect's deps in one batch run it once", () => {
         const s1 = signal(1);
-        const m = signal({ n: 1 }, false);
-        const c1 = c.compute(c => c.val(s1) + 1);
+        const m = signal({ n: 1 });
+        const c1 = c.compute(c => c.get(s1) + 1);
         let runs = 0;
-        const e1 = c.effect(c => { c.val(c1); c.val(m); runs++; });
-        batch(() => {
+        const e1 = c.effect(c => { c.get(c1); c.get(m); runs++; });
+        c.batch(() => {
             c.set(s1, 2);
-            m.notify();
+            c.touch(m);
             e1.refresh();
             e1.refresh();
             c1.refresh();
@@ -84,26 +85,26 @@ describe("batch", () => {
         const s1 = signal(1);
         const seen = [];
         let c1;
-        batch(() => {
+        c.batch(() => {
             c.set(s1, 2);
-            c1 = c.compute(c => c.val(s1) * 10);
-            seen.push(c1.get());
+            c1 = c.compute(c => c.get(s1) * 10);
+            seen.push(c.peek(c1));
             c.effect(s1, v => { seen.push("effect " + v); });
-            c.effect(s1, v => { seen.push("defer " + v); }, DEFER);
+            c.effect(s1, v => { seen.push("defer " + v); }, LAZY);
             root(r => { r.effect(s1, v => { seen.push("root " + v); }); });
         });
         expect(seen).toEqual([10, "effect 1", "root 1", "effect 2", "defer 2", "root 2"]);
-        expect(c1.get()).toBe(20);
+        expect(c.peek(c1)).toBe(20);
     });
 
     test("batch() inside an effect's run queues its writes like the run's own", () => {
         const s1 = signal(0);
         const out = signal(0);
         const seen = [];
-        c.effect(c => { seen.push(c.val(out)); });
+        c.effect(c => { seen.push(c.get(out)); });
         c.effect(c => {
-            const v = c.val(s1);
-            batch(() => {
+            const v = c.get(s1);
+            c.batch(() => {
                 c.set(out, v * 2);
                 c.set(out, v * 3);
             });
@@ -115,8 +116,8 @@ describe("batch", () => {
     test("flush() inside a batch drains what was queued, and the batch goes on", () => {
         const s1 = signal(0);
         const seen = [];
-        c.effect(c => { seen.push(c.val(s1)); });
-        batch(() => {
+        c.effect(c => { seen.push(c.get(s1)); });
+        c.batch(() => {
             c.set(s1, 1);
             flush();
             seen.push("mid");
@@ -131,8 +132,8 @@ describe("batch", () => {
             const s1 = signal(0);
             const s2 = signal(0);
             const log = [];
-            c.effect(c => { log.push([c.val(s1), c.val(s2)]); });
-            const err = thrown(() => batch(() => {
+            c.effect(c => { log.push([c.get(s1), c.get(s2)]); });
+            const err = thrown(() => c.batch(() => {
                 c.set(s1, 1);
                 throw new Error("x");
             }));
@@ -149,11 +150,11 @@ describe("batch", () => {
             const s2 = signal(0);
             const s3 = signal(0);
             const log = [];
-            c.effect(c => { log.push([c.val(s1), c.val(s2), c.val(s3)]); });
-            batch(() => {
+            c.effect(c => { log.push([c.get(s1), c.get(s2), c.get(s3)]); });
+            c.batch(() => {
                 c.set(s1, 1);
                 try {
-                    batch(() => {
+                    c.batch(() => {
                         c.set(s2, 1);
                         throw "x";
                     });
@@ -168,8 +169,8 @@ describe("batch", () => {
             const s1 = signal(0);
             const s2 = signal(0);
             const log = [];
-            c.effect(c => { log.push([c.val(s1), c.val(s2)]); });
-            const err = thrown(() => batch(() => {
+            c.effect(c => { log.push([c.get(s1), c.get(s2)]); });
+            const err = thrown(() => c.batch(() => {
                 c.set(s1, () => { throw new Error("u"); });
                 c.set(s2, 1);
             }));
@@ -177,7 +178,7 @@ describe("batch", () => {
             expect(err.error.message).toBe("u");
             expect(err.inner).toBe(null);
             expect(log).toEqual([[0, 0]]);
-            expect(s1.get()).toBe(0);
+            expect(c.peek(s1)).toBe(0);
         });
     });
 });

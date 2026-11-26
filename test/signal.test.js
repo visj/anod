@@ -4,13 +4,13 @@ import { signal, root, c } from "#anod";
 describe("signal", () => {
     test("takes and returns an initial value", () => {
         const s1 = signal(1);
-        expect(s1.get()).toBe(1); // "Initial value should match"
+        expect(c.peek(s1)).toBe(1); // "Initial value should match"
     });
 
     test("can be set by passing in a new value", () => {
         const s1 = signal(1);
         c.set(s1, 2);
-        expect(s1.get()).toBe(2); // "Value should update"
+        expect(c.peek(s1)).toBe(2); // "Value should update"
     });
 
     test("does not propagate if set to equal value", () => {
@@ -18,13 +18,13 @@ describe("signal", () => {
         let count = 0;
 
         const c1 = c.compute(c => {
-            c.val(s1);
+            c.get(s1);
             return ++count;
         });
 
-        expect(c1.get()).toBe(1);
+        expect(c.peek(c1)).toBe(1);
         c.set(s1, 1);
-        expect(c1.get()).toBe(1); // "Compute count should remain 1"
+        expect(c.peek(c1)).toBe(1); // "Compute count should remain 1"
     });
 
     test("propagates if set to unequal value", () => {
@@ -32,19 +32,19 @@ describe("signal", () => {
         let count = 0;
 
         const c1 = c.compute(c => {
-            c.val(s1);
+            c.get(s1);
             return ++count;
         });
 
-        expect(c1.get()).toBe(1);
+        expect(c.peek(c1)).toBe(1);
         c.set(s1, 2);
-        expect(c1.get()).toBe(2); // "Compute count should increment"
+        expect(c.peek(c1)).toBe(2); // "Compute count should increment"
     });
 
     describe("val", () => {
         test("returns the value of a signal", () => {
             const s1 = signal(1);
-            expect(s1.get()).toBe(1); // "val should return current value"
+            expect(c.peek(s1)).toBe(1); // "val should return current value"
         });
 
         test("tracks all val() calls as dependencies", () => {
@@ -55,23 +55,23 @@ describe("signal", () => {
 
             const c1 = c.compute(c => {
                 count++;
-                c.val(s1);
-                c.val(s2);
-                c.val(s3);
+                c.get(s1);
+                c.get(s2);
+                c.get(s3);
             });
 
             expect(count).toBe(1, "initial"); // "Initial execution"
 
             c.set(s1, 5);
-            c1.get();
+            c.peek(c1);
             expect(count).toBe(2, "s1"); // "Propagates on s1 change"
 
             c.set(s2, 4);
-            c1.get();
+            c.peek(c1);
             expect(count).toBe(3, "s2"); // "Propagates on s2 change"
 
             c.set(s3, 6);
-            c1.get();
+            c.peek(c1);
             expect(count).toBe(4, "s3"); // "Propagates on s3 change"
         });
     });
@@ -104,19 +104,19 @@ describe("signal", () => {
                 return o;
             });
             expect(runs).toBe(1);
-            expect(s1.get().n).toBe(2);
+            expect(c.peek(s1).n).toBe(2);
         });
     });
 
     test("a function passed to set() is called as an updater, so a function value must be wrapped", () => {
         const f = () => 42;
         const s1 = signal(f);
-        expect(s1.get()).toBe(f);
+        expect(c.peek(s1)).toBe(f);
         const g = () => 7;
         c.set(s1, () => g);
-        expect(s1.get()).toBe(g);
+        expect(c.peek(s1)).toBe(g);
         c.set(s1, (prev) => prev);
-        expect(s1.get()).toBe(g);
+        expect(c.peek(s1)).toBe(g);
     });
 
     test("a signal outlives the root that created it, and still drives other readers", () => {

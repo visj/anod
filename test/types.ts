@@ -2,18 +2,17 @@
  * Type tests, checked by `tsc -p .`: each line fails to compile if a
  * type is wrong. Nothing here runs.
  */
-import { c, root, resource, DEFER, STABLE } from "../types/index.js";
+import { c, root, LAZY, STABLE } from "../types/index.js";
 import type {
 	Defect,
 	Signal,
-	MutableSignal,
 	Task,
-	Resource,
+	Post,
 	Spawn,
 	Compute,
 	ReadonlySignal,
 	Context,
-	Reader,
+	ComputeReader,
 } from "../types/index.js";
 
 type Equal<A, B> =
@@ -26,7 +25,7 @@ function expectType<A>() {
 
 type User = { name: string; orgId: number };
 declare const userId: Task<number>;
-declare const flag: Resource<boolean>;
+declare const flag: Task<boolean>;
 declare const plain: Signal<number>;
 declare function fetchUser(id: number): Promise<User>;
 declare function org(id: number): Task<{ title: string }>;
@@ -119,16 +118,28 @@ root((r) => {
 	// A wrong value is caught
 	// @ts-expect-error
 	expectType<Task<string>>()(r.task((c) => c.suspend(userId, (id) => id)));
+
+	// A fn that returns its value at once
+	expectType<Task<number>>()(r.task(() => 1));
+	expectType<Task<User[]>>()(r.task((c, prev) => prev, [] as User[]));
+	expectType<Task<string>>()(r.task(userId, (id) => String(id)));
+	expectType<Task<number>>()(r.task(userId, (id, c, prev) => id + prev, 0));
+	// A callback-form fn that names U still types
+	expectType<Task<number>>()(
+		r.task<number>((c) => {
+			c.suspend(userId, (id) => id);
+		})
+	);
 });
 
 // A ReadonlySignal is read wherever a node is read (bug 42)
 declare const count: ReadonlySignal<number>;
-function watch(c: Context & Reader) {
-	expectType<number>()(c.val(count));
+function watch(c: ComputeReader) {
+	expectType<number>()(c.get(count));
 	expectType<number>()(c.defer(count));
-	expectType<boolean>()(c.pending(count));
-	expectType<boolean>()(c.pending([count, flag]));
-	c.rejected(count);
+	expectType<boolean>()(c.loading(count));
+	expectType<boolean>()(c.loading([count, flag]));
+	c.error(count);
 	// A write still wants a writable node
 	// @ts-expect-error
 	c.set(count, 1);
@@ -152,12 +163,13 @@ root((r) => {
 	}, { title: "" });
 	// An action's fn gets no context
 	// @ts-expect-error
-	r.on(count, (n, c) => c.val(count), void 0);
-	// A compute or task can't be written to
+	r.on(count, (n, c) => c.get(count));
+	// A compute takes a write of its own value type, or an updater of it
 	r.effect((c) => {
-		// @ts-expect-error
 		c.set(r.compute(count, (n) => n), 1);
+		c.set(r.compute(count, (n) => n), (n) => n + 1);
 		// @ts-expect-error
+		c.set(r.compute(count, (n) => n), "one");
 		c.set(userId, 1);
 		c.set(flag, true);
 	});
@@ -166,21 +178,21 @@ root((r) => {
 	expectType<Compute<number>>()(r.compute(userId, (id) => id * 2));
 });
 
-// pending() with no argument, and refresh() on computes, effects and actions
+// loading() with no argument, and refresh() on computes, effects and actions
 root((r) => {
 	r.effect((c) => {
-		expectType<boolean>()(c.pending());
+		expectType<boolean>()(c.loading());
 		c.refresh();
 	});
 	r.compute((c) => {
 		c.refresh();
-		return c.pending();
+		return c.loading();
 	});
 	r.compute(count, (n) => n).refresh();
 	userId.refresh();
 	r.effect(() => {}).refresh();
 	r.spawn(async () => {}).refresh();
-	// A signal is written, not refreshed (a resource refreshes its loader)
+	// A signal is written, not refreshed (a task runs its fn again)
 	// @ts-expect-error
 	plain.refresh();
 	flag.refresh();
@@ -190,54 +202,85 @@ root((r) => {
 	r.on(count, () => {}).refresh();
 });
 
-// A resource with a loader, saves and refresh()
+// A task, written by posts and by plain writes
 root((r) => {
-	const count = resource(0, async (c) => {
+	const count = r.task(async (c) => {
 		const signal = c.controller().signal;
 		return await c.suspend(fetch("/count", { signal }).then((res) => res.json() as Promise<number>));
-	});
-	expectType<Resource<number>>()(count);
+	}, 0);
+	expectType<Task<number>>()(count);
 	count.refresh();
-	count.set((n) => n + 1, async (c) => {
-		await c.suspend(fetch("/like", { method: "POST" }));
+	// A plain write, as a server's push
+	c.set(count, 5);
+	// A post: the arg's type comes from the fn's parameter, or from the arg
+	const like = async (c: Post, by: number) => {
+		c.set(count, (n) => n + by);
+		const answer = await c.suspend(() => fetch("/like", { method: "POST" }).then((res) => res.json() as Promise<number>));
+		expectType<number>()(answer);
+		c.set(count, answer);
+	};
+	r.post(like, 1);
+	// @ts-expect-error
+	r.post(like, "one");
+	c.post((c, id) => {
+		expectType<string>()(id);
+		c.set(count, 1);
+	}, "id");
+	// The callback form: the request ends the post
+	c.post((c) => {
+		c.set(count, 2);
+		c.suspend((resolve, reject) => {
+			fetch("/like").then(() => resolve(), reject);
+		});
 	});
-	count.set(1, (c, n) => n);
-	// A save has no controller: it runs to completion
-	count.set(2, async (c) => {
+	// A post writes a task with its own value type
+	c.post((c) => {
+		// @ts-expect-error
+		c.set(count, "two");
+	});
+	// A post has no controller: it runs to completion
+	c.post((c) => {
 		// @ts-expect-error
 		c.controller();
+		expectType<number>()(c.version());
 	});
-	// A loader gives the resource's value type
-	// @ts-expect-error
-	resource(0, () => "x");
+	// A post can post
+	c.post((c) => {
+		c.post(like, 2);
+	});
 	r.effect((c) => {
-		expectType<Defect | null>()(c.rejected(count));
+		expectType<Defect | null>()(c.error(count));
+		c.post(like, 3);
 	});
 });
 
-// An unbound effect or spawn takes STABLE, not DEFER: it has no
+// An unbound effect or spawn takes STABLE, not LAZY: it has no
 // dep to wait on
 root((r) => {
 	r.effect((c) => {}, STABLE);
 	// @ts-expect-error
-	r.effect((c) => {}, DEFER);
+	r.effect((c) => {}, LAZY);
 	// @ts-expect-error
-	r.spawn((c) => {}, DEFER);
+	r.spawn((c) => {}, LAZY);
 	const s = r.compute(() => 1);
-	r.effect(s, () => {}, DEFER);
+	r.effect(s, () => {}, LAZY);
 });
 
-// A resource takes DEFER, and no other option
-resource(0, () => 1, DEFER);
-// @ts-expect-error
-resource(0, () => 1, STABLE);
+// A task takes LAZY
+c.task(async () => 1, 0, LAZY);
 
 // c.set() is the one way to write: on the global c, a root and every context
-declare const mut: MutableSignal<number[]>;
+declare const list: Signal<number[]>;
 c.set(plain, 1);
 c.set(plain, (n) => n + 1);
-c.set(mut, (list) => {
-	list.push(1);
+// c.touch(s, fn) changes a value in place, and fn gets it typed
+c.touch(list, (l) => {
+	l.push(1);
+});
+// An updater returns the next value
+// @ts-expect-error
+c.set(list, (l) => {
+	l.push(1);
 });
 root((r) => {
 	r.set(plain, 2);
@@ -248,6 +291,168 @@ plain.set(1);
 // An updater of a signal that isn't mutable returns the value
 // @ts-expect-error
 c.set(plain, (n) => {});
-// A compute can't be written
+// A compute can be written, with its own value type
+c.set(c.compute(() => 1), 2);
 // @ts-expect-error
-c.set(c.compute(() => 1), 1);
+c.set(c.compute(() => 1), "two");
+// A compute's fn gets no args
+// @ts-expect-error
+c.compute((c, prev, args) => 1, 0, void 0, {});
+
+// A task made from a value: written like a signal, waited on like a task
+const cart = c.task([] as User[]);
+expectType<Task<User[]>>()(cart);
+expectType<Task<number>>()(c.task(1));
+// A function or a node is not a value
+// @ts-expect-error
+c.task(plain);
+c.set(cart, (list) => [...list, { name: "Ada", orgId: 1 }]);
+// @ts-expect-error
+c.set(cart, 1);
+c.post(async (c) => {
+	c.set(cart, []);
+	await c.suspend(Promise.resolve());
+});
+root((r) => {
+	expectType<Compute<number>>()(r.compute(cart, (list) => list.length));
+	expectType<Task<number>>()(r.task(async (c) => (await c.suspend(cart)).length));
+	r.effect((c) => {
+		expectType<User[]>()(c.get(cart));
+		expectType<boolean>()(c.loading(cart));
+	});
+});
+// It is a task: its owner disposes it, or it is disposed by hand
+cart.dispose();
+// A signal is not waited on
+// @ts-expect-error
+c.task(async (c) => await c.suspend(plain));
+
+// A task's and a spawn's context belong to one activation
+c.task(async (c) => {
+	await c.suspend(Promise.resolve());
+	expectType<boolean>()(c.current());
+	return 1;
+});
+c.spawn(async (c) => {
+	await c.suspend(Promise.resolve());
+	expectType<boolean>()(c.current());
+});
+// A sync compute's and effect's context is the node itself: no current()
+// @ts-expect-error
+c.compute((c) => c.current());
+// @ts-expect-error
+c.effect((c) => { c.current(); });
+
+// Generator runs: yield* c.wait(x) is typed by x, and the return value types the task
+root((r) => {
+	expectType<Task<User>>()(
+		r.task(function* (c) {
+			const id = yield* c.wait(userId);
+			expectType<number>()(id);
+			const [user, on] = yield* c.wait([fetchUser(id), flag]);
+			expectType<User>()(user);
+			expectType<boolean>()(on);
+			const n = yield* c.wait(5);
+			expectType<number>()(n);
+			return user;
+		})
+	);
+	// A returned promise is adopted
+	expectType<Task<User>>()(
+		r.task(function* (c) {
+			return fetchUser(yield* c.wait(userId));
+		})
+	);
+	// Bound
+	expectType<Task<string>>()(
+		r.task(plain, function* (val, c) {
+			const user = yield* c.wait(fetchUser(val));
+			return user.name;
+		})
+	);
+	r.spawn(function* (c) {
+		const user = yield* c.wait(fetchUser(c.get(userId)));
+		c.set(plain, user.orgId);
+	});
+	r.spawn(plain, function* (val, c) {
+		yield* c.wait(org(val));
+	});
+});
+
+// c.get() reads and subscribes where a node tracks; c.peek() reads anywhere
+expectType<number>()(c.peek(count));
+expectType<number>()(c.peek(plain));
+root((r) => {
+	expectType<number>()(r.peek(count));
+	r.compute(count, (n, c) => c.peek(plain) + n);
+	// A bound node tracks its one dep: its context has no get()
+	// @ts-expect-error
+	r.compute(count, (n, c) => c.get(plain));
+	r.effect((c) => {
+		expectType<number>()(c.get(count));
+		expectType<number>()(c.peek(count));
+	});
+	r.post((c) => {
+		expectType<number>()(c.peek(count));
+	});
+});
+// The global c and a root track nothing, and a node has no get() of its own
+// @ts-expect-error
+c.get(count);
+// @ts-expect-error
+count.get();
+
+// c.batch returns what its fn returns, and fn gets the context it was called on
+expectType<number>()(c.batch(() => 1));
+root((r) => {
+	expectType<string>()(r.batch((rc) => String(rc.peek(plain))));
+	r.effect((c) => {
+		c.batch((c) => {
+			c.set(plain, c.get(plain) + 1);
+		});
+	});
+	r.spawn(async (c) => {
+		c.batch((c) => c.touch(list, (l) => l.push(c.get(plain))));
+	});
+	r.post((c) => {
+		c.batch((c) => c.set(plain, 1));
+		// A post's touch takes no fn: a failed post can't undo a change made in place
+		// @ts-expect-error
+		c.touch(list, (l) => l.push(1));
+	});
+});
+
+// c.touch() takes any sender, on every context
+root((r) => {
+	r.touch(plain);
+	r.effect((c) => {
+		c.touch(plain);
+	});
+	r.spawn(async (c) => {
+		c.touch(userId);
+	});
+});
+c.touch(plain);
+
+// c.guard(fn) is on the contexts of nodes that read, and fn gets that context
+root((r) => {
+	r.effect((c) => {
+		c.guard((g) => {
+			expectType<number>()(g.get(plain));
+			g.set(plain, 1);
+		});
+	});
+	r.compute((c) => {
+		c.guard((g) => g.set(plain, c.get(plain)));
+		return 0;
+	});
+	r.spawn(async (c) => {
+		c.guard((g) => {
+			expectType<number>()(g.get(plain));
+		});
+	});
+	// @ts-expect-error: a root reads nothing, so it has no guard
+	r.guard(() => {});
+});
+// @ts-expect-error: nor does the global c
+c.guard(() => {});

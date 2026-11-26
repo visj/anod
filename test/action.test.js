@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, DISPOSED } from "#anod";
+import { signal, root, c, DISPOSED } from "#anod";
 import { Action, Effect } from "#anod-internal";
 
 describe("action", () => {
@@ -31,7 +31,7 @@ describe("action", () => {
 
   test("it does not run when a compute dep settles to the same value", () => {
     const s = signal(1);
-    const parity = c.compute((cx) => cx.val(s) % 2);
+    const parity = c.compute((cx) => cx.get(s) % 2);
     let runs = 0;
     c.on(parity, () => { runs++; });
     c.set(s, 3);
@@ -44,7 +44,7 @@ describe("action", () => {
     const s = signal(1);
     const seen = [];
     c.on(s, (v) => { seen.push(v); });
-    batch(() => {
+    c.batch(() => {
       c.set(s, 10);
       c.set(s, 20);
     });
@@ -55,7 +55,7 @@ describe("action", () => {
     const s = signal(1);
     const other = signal("a");
     const seen = [];
-    c.on(s, (v) => { seen.push(v + other.get()); });
+    c.on(s, (v) => { seen.push(v + c.peek(other)); });
     c.set(other, "b");
     expect(seen).toEqual(["1a"]);
     c.set(s, 2);
@@ -75,8 +75,8 @@ describe("action", () => {
     const s = signal(1);
     const a = c.on(s, () => { });
     for (const name of [
-      "val", "get", "set", "pending", "rejected", "cleanup", "recover",
-      "finalize", "panic", "fatal", "suspend", "controller", "defer",
+      "get", "peek", "set", "touch", "loading", "error", "cleanup", "recover",
+      "finalize", "fatal", "suspend", "controller", "defer", "guard",
       "compute", "task", "effect", "spawn", "on", "action"
     ]) {
       expect(typeof a[name]).toBe("undefined");
@@ -156,7 +156,7 @@ describe("action order", () => {
     const log = [];
     c.on(b, (v) => { log.push("b" + v); });
     c.on(a, (v) => { log.push("a" + v); });
-    batch(() => {
+    c.batch(() => {
       c.set(a, 2);
       c.set(b, 2);
     });
@@ -323,10 +323,10 @@ describe("action errors", () => {
   test("a compute dep that throws reaches the owner's recover, and fn is not called", () => {
     const s = signal(1);
     const k = c.compute((cx) => {
-      if (cx.val(s) === 2) {
+      if (cx.get(s) === 2) {
         throw new Error("bad");
       }
-      return cx.val(s);
+      return cx.get(s);
     });
     const seen = [];
     let caught = null;

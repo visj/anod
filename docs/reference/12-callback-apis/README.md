@@ -18,13 +18,13 @@ The callback form of `c.suspend()` needs no promise. The task settles when `reso
 
 ```js
 c.effect((c) => {
-	if (c.pending(result)) {
-		show(`looking up ${c.val(name)}`);
+	if (c.loading(result)) {
+		show(`looking up ${c.get(name)}`);
 	} else { … }
 });
 ```
 
-The effect reads `name` with `c.val()`, not `name.get()`. When the user looks up `"B"`, the task is still loading `"A"`, so it is loading already and its readers aren't told again. The effect shows `looking up B` because it depends on `name` itself.
+The effect reads `name` with `c.get()`, not `c.peek()`. When the user looks up `"B"`, the task is still loading `"A"`, so it is loading already and its readers aren't told again. The effect shows `looking up B` because it depends on `name` itself.
 
 ## React + TanStack Query
 

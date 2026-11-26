@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, batch, ERROR, LOADING, c } from "#anod";
+import { signal, root, ERROR, LOADING, c } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -15,13 +15,13 @@ describe("a context outside its run", () => {
         let onclick;
         const r = root((c) => {
             c.effect((c) => {
-                seen.push(c.val(count));
+                seen.push(c.get(count));
                 onclick = () => c.set(count, (n) => n + 1);
             });
         });
         onclick();
         onclick();
-        expect(count.get()).toBe(2);
+        expect(c.peek(count)).toBe(2);
         expect(seen).toEqual([0, 1, 2]);
         r.dispose();
     });
@@ -33,13 +33,13 @@ describe("a context outside its run", () => {
         let kept;
         const r = root((c) => {
             c.effect((c) => {
-                c.val(a);
+                c.get(a);
                 kept = c;
             });
             c.effect((c) => {
                 /** A helper that closes over the other context. */
-                expect(() => kept.val(b)).toThrow();
-                seen.push(c.val(b));
+                expect(() => kept.get(b)).toThrow();
+                seen.push(c.get(b));
             });
         });
         c.set(b, 1);
@@ -53,10 +53,10 @@ describe("a context outside its run", () => {
         const errors = [];
         const r = root((c) => {
             c.effect((c) => {
-                c.val(s);
+                c.get(s);
                 c.cleanup(() => {
                     try {
-                        c.val(s);
+                        c.get(s);
                     } catch (err) {
                         errors.push(err.message);
                     }
@@ -77,7 +77,7 @@ describe("optimistic update interceptor (async)", () => {
                 let serverLog = [];
 
                 c.spawn(async (c) => {
-                    let val = c.val(name);
+                    let val = c.get(name);
                     let snapshot = val;
                     try {
                         /** Fake server call that echoes the value back. */
@@ -96,13 +96,13 @@ describe("optimistic update interceptor (async)", () => {
 
                 /** Let the initial spawn settle. */
                 settle().then(() => {
-                    expect(name.get()).toBe("alice");
+                    expect(c.peek(name)).toBe("alice");
                     expect(serverLog).toEqual(["saved:alice"]);
 
                     /** User writes optimistically. */
                     c.set(name, "bob");
                     settle().then(() => {
-                        expect(name.get()).toBe("bob");
+                        expect(c.peek(name)).toBe("bob");
                         expect(serverLog).toEqual(["saved:alice", "saved:bob"]);
                         done();
                     });
@@ -118,7 +118,7 @@ describe("optimistic update interceptor (async)", () => {
                 let log = [];
 
                 c.spawn(async (c) => {
-                    let val = c.val(count);
+                    let val = c.get(count);
                     let snapshot = val;
                     try {
                         await c.suspend(
@@ -133,7 +133,7 @@ describe("optimistic update interceptor (async)", () => {
 
                 settle().then(() => {
                     /** Initial save rejected, rolled back to 0. */
-                    expect(count.get()).toBe(0);
+                    expect(c.peek(count)).toBe(0);
                     expect(log).toEqual(["rollback:0"]);
 
                     /** User writes optimistically. */
@@ -141,7 +141,7 @@ describe("optimistic update interceptor (async)", () => {
                     settle().then(() => {
                         /** Server rejects again, rolls back to 5 (the
                          *  snapshot at the time of the spawn re-run). */
-                        expect(count.get()).toBe(5);
+                        expect(c.peek(count)).toBe(5);
                         expect(log).toEqual(["rollback:0", "rollback:5"]);
                         done();
                     });
@@ -156,7 +156,7 @@ describe("optimistic update interceptor (async)", () => {
                 const price = signal(100);
 
                 c.spawn(async (c) => {
-                    let val = c.val(price);
+                    let val = c.get(price);
                     let snapshot = val;
                     try {
                         /** Server always clamps to max 50. */
@@ -174,15 +174,15 @@ describe("optimistic update interceptor (async)", () => {
 
                 settle().then(() => {
                     /** Server clamped 100 → 50. */
-                    expect(price.get()).toBe(50);
+                    expect(c.peek(price)).toBe(50);
 
                     /** User writes 200 optimistically. */
                     c.set(price, 200);
-                    expect(price.get()).toBe(200);
+                    expect(c.peek(price)).toBe(200);
 
                     settle().then(() => {
                         /** Server clamped 200 → 50 again. */
-                        expect(price.get()).toBe(50);
+                        expect(c.peek(price)).toBe(50);
                         done();
                     });
                 });
@@ -197,7 +197,7 @@ describe("optimistic update interceptor (async)", () => {
                 let saves = [];
 
                 c.spawn(async (c) => {
-                    let val = c.val(value);
+                    let val = c.get(value);
                     let snapshot = val;
                     try {
                         /** Simulate server latency. */
@@ -222,7 +222,7 @@ describe("optimistic update interceptor (async)", () => {
                 /** Only "d" should actually reach the server. */
                 setTimeout(() => {
                     expect(saves).toEqual(["d"]);
-                    expect(value.get()).toBe("d");
+                    expect(c.peek(value)).toBe("d");
                     done();
                 }, 50);
             });
@@ -237,7 +237,7 @@ describe("optimistic update interceptor (async)", () => {
 
                 c.spawn(async (c) => {
                     spawnRuns++;
-                    let val = c.val(s);
+                    let val = c.get(s);
                     let snapshot = val;
                     try {
                         await c.suspend(
@@ -252,13 +252,13 @@ describe("optimistic update interceptor (async)", () => {
 
                 settle().then(() => {
                     expect(spawnRuns).toBe(1);
-                    expect(s.get()).toBe("init");
+                    expect(c.peek(s)).toBe("init");
 
                     /** External write does trigger re-run. */
                     c.set(s, "changed");
                     settle().then(() => {
                         expect(spawnRuns).toBe(2);
-                        expect(s.get()).toBe("changed");
+                        expect(c.peek(s)).toBe("changed");
                         done();
                     });
                 });
@@ -268,7 +268,7 @@ describe("optimistic update interceptor (async)", () => {
 });
 
 
-describe("contextual write to a resource with an async fn", () => {
+describe("a post made from a node's context", () => {
     /** Runs fn(c) from a spawn after an await, when the engine is idle. */
     function whenIdle(fn) {
         root((c) => {
@@ -280,35 +280,35 @@ describe("contextual write to a resource with an async fn", () => {
         return settle();
     }
 
-    test("readers see the optimistic value already loading, as with resource.set", async () => {
-        const viaSet = resource(0);
-        const viaCtx = resource(0);
-        const log = { set: [], ctx: [] };
+    test("readers see the write already loading, as with a post made from outside", async () => {
+        const viaTop = c.task(() => 0);
+        const viaCtx = c.task(() => 0);
+        const log = { top: [], ctx: [] };
         root((c) => {
-            c.effect((c) => { log.set.push(c.val(viaSet) + ":" + c.pending(viaSet)); });
-            c.effect((c) => { log.ctx.push(c.val(viaCtx) + ":" + c.pending(viaCtx)); });
+            c.effect((c) => { log.top.push(c.get(viaTop) + ":" + c.loading(viaTop)); });
+            c.effect((c) => { log.ctx.push(c.get(viaCtx) + ":" + c.loading(viaCtx)); });
         });
-        const slow = async (c, v) => { await c.suspend(settle()); return v; };
-        viaSet.set(5, slow);
+        const slow = async (c, t) => { c.set(t, 5); await settle(); };
+        c.post(slow, viaTop);
         await whenIdle((c) => {
-            c.set(viaCtx, 5, slow);
+            c.post(slow, viaCtx);
         });
         await settle();
-        expect(log.ctx).toEqual(log.set);
-        expect(log.set).toEqual(["0:false", "5:true", "5:false"]);
+        expect(log.ctx).toEqual(log.top);
+        expect(log.top).toEqual(["0:false", "5:true", "5:false"]);
     });
 
-    test("the writer runs again because its own write started loading", async () => {
+    test("the writer runs again because its own post started loading", async () => {
         /** Changed 2026-11-23 (snapshot): the contextual-write guard is dropped. */
-        const r = resource(0);
+        const r = c.task(() => 0);
         let runs = 0;
         root((c) => {
             c.spawn(async (c) => {
                 runs++;
-                c.pending(r);
+                c.loading(r);
                 await c.suspend(tick());
                 if (runs === 1) {
-                    c.set(r, 1, async (c, v) => { await c.suspend(settle()); return v; });
+                    c.post(async (c) => { c.set(r, 1); await settle(); });
                 }
             });
         });
@@ -320,20 +320,19 @@ describe("contextual write to a resource with an async fn", () => {
         expect(r.is(LOADING)).toBe(false);
     });
 
-    test("inside a flush, it matches resource.set too", async () => {
-        const r = resource({ n: 1 });
+    test("inside a flush, a post's updater sees the value the task shows", async () => {
+        const r = c.task(() => ({ n: 1 }));
         const trigger = signal(0);
-        let prev = null;
         root((c) => {
             c.effect(trigger, (t, c) => {
                 if (t === 1) {
-                    c.set(r, (v) => ({ n: v.n + 1 }), (c, p) => { prev = p; return p; });
+                    c.post((c) => { c.set(r, (v) => ({ n: v.n + 1 })); });
                 }
             });
         });
         c.set(trigger, 1);
         await settle();
-        expect(prev).toBe(r.get());
-        expect(r.get().n).toBe(2);
+        expect(c.peek(r).n).toBe(2);
+        expect(r.is(LOADING)).toBe(false);
     });
 });

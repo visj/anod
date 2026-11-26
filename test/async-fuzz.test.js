@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, STABLE, EAGER, LOADING, ERROR } from "#anod";
+import { signal, root, c, STABLE, EAGER, LOADING, ERROR } from "#anod";
 
 /**
  * Seeded random async graphs: whatever order the writes, refreshes,
@@ -78,13 +78,13 @@ async function fuzz(seed) {
 				fn = async (c) => {
 					const vals = [];
 					for (const d of deps) {
-						vals.push(d.sig ? c.val(d.n) : await c.suspend(d.n));
+						vals.push(d.sig ? c.get(d.n) : await c.suspend(d.n));
 					}
 					await c.suspend(delay());
 					return comb(vals, id);
 				};
 			} else if (kind === 2) {
-				fn = (c) => comb(deps.map((d) => c.val(d.n)), id);
+				fn = (c) => comb(deps.map((d) => c.get(d.n)), id);
 			} else if (kind === 3) {
 				fn = async (c) => {
 					await c.suspend(delay());
@@ -100,7 +100,7 @@ async function fuzz(seed) {
 				};
 			} else if (kind === 6) {
 				fn = (c) => {
-					const vals = deps.map((d) => c.val(d.n));
+					const vals = deps.map((d) => c.get(d.n));
 					c.suspend((res) => {
 						pending.push(() => res(comb(vals, id)));
 					});
@@ -109,7 +109,7 @@ async function fuzz(seed) {
 				fn = async function* (c) {
 					const vals = [];
 					for (const d of deps) {
-						vals.push(d.sig ? c.val(d.n) : await c.suspend(d.n));
+						vals.push(d.sig ? c.get(d.n) : await c.suspend(d.n));
 					}
 					yield -1;
 					await c.suspend(delay());
@@ -131,7 +131,7 @@ async function fuzz(seed) {
 				});
 			} else if (ek === 1) {
 				rc.effect((c) => {
-					rec.last = c.pending([a.node, b.node]) ? "pending" : [c.val(a.node), c.val(b.node)];
+					rec.last = c.loading([a.node, b.node]) ? "pending" : [c.get(a.node), c.get(b.node)];
 				});
 			} else if (ek === 2) {
 				rc.spawn((c) => {
@@ -145,7 +145,7 @@ async function fuzz(seed) {
 					await c.suspend(a.node);
 					await c.suspend(delay());
 					const bv = await c.suspend(b.node);
-					rec.last = [c.val(a.node), bv];
+					rec.last = [c.get(a.node), bv];
 				});
 			}
 		}
@@ -161,14 +161,14 @@ async function fuzz(seed) {
 				const v = ri(5);
 				const k = ri(NS);
 				const w = ri(5);
-				batch(() => {
+				c.batch(() => {
 					c.set(sigs[j], v);
 					c.set(sigs[k], w);
 				});
 			} else if (a < 5) {
 				specs[ri(NT)].node.refresh();
 			} else if (a < 6) {
-				specs[ri(NT)].node.get();
+				c.peek(specs[ri(NT)].node);
 			} else if (pending.length) {
 				pending.splice(ri(pending.length), 1)[0]();
 			}
@@ -183,7 +183,7 @@ async function fuzz(seed) {
 		await macro();
 		try {
 			for (const s of specs) {
-				s.node.get();
+				c.peek(s.node);
 			}
 		} catch (e) {
 			errors.push(e);
@@ -199,11 +199,11 @@ async function fuzz(seed) {
 	}
 	const exp = [];
 	for (const s of specs) {
-		exp.push(comb(s.deps.map((d) => (d.sig ? sigs[d.idx].get() : exp[d.idx - NS])), s.id));
+		exp.push(comb(s.deps.map((d) => (d.sig ? c.peek(sigs[d.idx]) : exp[d.idx - NS])), s.id));
 	}
 	const problems = [];
 	specs.forEach((s, i) => {
-		if (s.node.is(LOADING) || s.node.is(ERROR) || s.node.get() !== exp[i]) {
+		if (s.node.is(LOADING) || s.node.is(ERROR) || c.peek(s.node) !== exp[i]) {
 			problems.push(`T${i}`);
 		}
 	});
@@ -257,13 +257,13 @@ describe("randomized: every activation ends exactly once", () => {
 				const r = root((r) => {
 					/** One gated task per run, so the task form re-runs too. */
 					const src = r.task(async (cx) => {
-						const n = cx.val(s);
+						const n = cx.get(s);
 						const d = deferred();
 						pending.push({ n, d, kind: "task" });
 						return await cx.suspend(d.promise);
 					});
 					r.spawn((cx) => {
-						const n = cx.val(s);
+						const n = cx.get(s);
 						latest = n;
 						cx.finalize(() => finals.set(n, (finals.get(n) || 0) + 1));
 						if (form === "promise") {
@@ -305,7 +305,7 @@ describe("randomized: every activation ends exactly once", () => {
 				for (let step = 0; step < 12; step++) {
 					const roll = rand();
 					if (roll < 0.35) {
-						c.set(s, s.get() + 1);
+						c.set(s, c.peek(s) + 1);
 					} else if (pending.length > 0) {
 						const i = Math.floor(rand() * pending.length);
 						const p = pending.splice(i, 1)[0];

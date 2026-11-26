@@ -5,7 +5,7 @@
  * requests ran, which were aborted, and what the UI showed.
  */
 import { describe, test, expect, describeSrc } from "#test-runner";
-import { signal, resource, root, c } from "#anod";
+import { signal, root, c } from "#anod";
 
 /* ------------------------------------------------------------------ */
 /* Harness                                                             */
@@ -188,65 +188,7 @@ describe("findings", () => {
 		});
 		await idle();
 		onMessage("m1");
-		expect(incoming.get()).toBe("m1");
-	});
-
-	/**
-	 * DOC (verifier: confirmed; same root as round9/sync.test.js "a correction
-	 * written back with c.set()…", the one to keep: guard dropped, snapshot-plan
-	 * rule 3, pinned by test/assign.test.js:75).
-	 * Hunter's note: README §Contextual writes still promises the write guard ("c.set()
-	 * writes back without re-triggering the spawn, which would otherwise cause an
-	 * infinite loop"), but the guard is dropped (snapshot model; pinned by
-	 * test/assign.test.js "the writer is re-run by its own write"). Following the
-	 * README's own persistence interceptor, a rejected save's rollback is saved
-	 * to the server again: an extra request the README says can't happen.
-	 */
-	test("README persistence interceptor: a rollback does not re-trigger the save", async () => {
-		const api = makeApi();
-		const name = signal("alice");
-		root((c) => {
-			c.spawn(async (c) => {
-				const optimistic = c.val(name);
-				const res = await c.suspend(api.call("save " + optimistic));
-				if (!res.ok) {
-					c.set(name, res.rollback);
-				}
-			});
-		});
-		c.set(name, "bob");
-		api.respond("save alice", { ok: true });
-		api.respond("save bob", { ok: false, rollback: "alice" });
-		await idle();
-		expect(api.log).toEqual(["req save alice", "req save bob"]);
-	});
-
-	/**
-	 * DOC (verifier: confirmed; README line ~798 vs test/interceptor.test.js:301
-	 * "the writer runs again because its own write started loading"; same
-	 * dropped guard as round9/sync.test.js "a correction written back…").
-	 * Hunter's note: README §Contextual writes: "c.set(resource, value, asyncFn) ... the
-	 * node that writes is not run again by its own write, including the resource
-	 * starting to load." The runtime re-runs it (pinned by test/interceptor.test.js
-	 * "the writer runs again because its own write started loading"), so an
-	 * autosave effect that also shows the saving state sends every save twice.
-	 */
-	test("an autosave effect that shows its own saving state saves each draft once", async () => {
-		const api = makeApi();
-		const draft = signal("a");
-		const doc = resource("");
-		const ui = [];
-		root((c) => {
-			c.effect((c) => {
-				const d = c.val(draft);
-				c.set(doc, d, async (c) => {
-					await c.suspend(api.call("save " + d));
-				});
-				ui.push(c.pending(doc) ? "saving" : "saved");
-			});
-		});
-		await idle();
-		expect(api.log).toEqual(["req save a"]);
+		expect(c.peek(incoming)).toBe("m1");
 	});
 });
 
@@ -255,6 +197,32 @@ describe("findings", () => {
 /* ------------------------------------------------------------------ */
 
 describe("uncovered guarantees (passing)", () => {
+	/** Replaces the round's autosave finding, whose effect posted to doc and read c.loading(doc) in one run: a loop of its own making. The effect that posts is bound to its input, and the saving state is read beside it. */
+	test("an autosave bound to the draft saves each draft once, and a sibling shows the saving state", async () => {
+		const api = makeApi();
+		const draft = signal("a");
+		const doc = c.task(() => "");
+		const ui = [];
+		root((c) => {
+			c.effect(draft, (d, c) => {
+				c.post(async (c) => {
+					c.set(doc, d);
+					await c.suspend(api.call("save " + d));
+				});
+			});
+			c.effect((c) => { ui.push(c.loading(doc) ? "saving" : "saved"); });
+		});
+		await idle();
+		api.respond("save a", "a");
+		await idle();
+		c.set(draft, "ab");
+		await idle();
+		api.respond("save ab", "ab");
+		await idle();
+		expect(api.log).toEqual(["req save a", "req save ab"]);
+		expect(ui).toEqual(["saved", "saving", "saved", "saving", "saved"]);
+	});
+
 	test("old route's request is aborted, its late response never shows, and the new route renders", async () => {
 		const api = makeApi();
 		const ui = [];
@@ -263,7 +231,7 @@ describe("uncovered guarantees (passing)", () => {
 			c.effect(route, (r, c) => {
 				const data = c.task(async (c) => await c.suspend(api.call(r, c.controller().signal)));
 				c.effect((c) => {
-					ui.push(c.pending(data) ? r + ": loading" : r + ": " + c.val(data));
+					ui.push(c.loading(data) ? r + ": loading" : r + ": " + c.get(data));
 				});
 				c.cleanup(() => api.log.push("unmount " + r));
 			});
@@ -291,7 +259,7 @@ describe("uncovered guarantees (passing)", () => {
 				});
 				c.effect((c) => {
 					const inner = c.task(async (c) => await c.suspend(api.call("inner", c.controller().signal)));
-					c.effect((c) => ui.push("inner " + (c.pending(inner) ? "…" : c.val(inner))));
+					c.effect((c) => ui.push("inner " + (c.loading(inner) ? "…" : c.get(inner))));
 				});
 			});
 			api.respond("user", "u1");
@@ -322,10 +290,10 @@ describe("uncovered guarantees (passing)", () => {
 				return await c.suspend(api.call("details:" + p, c.controller().signal));
 			});
 			c.effect((c) => {
-				if (c.pending([user, projects, details])) {
+				if (c.loading([user, projects, details])) {
 					ui.push("loading");
 				} else {
-					ui.push(c.val(user) + "/" + c.val(projects) + "/" + c.val(details));
+					ui.push(c.get(user) + "/" + c.get(projects) + "/" + c.get(details));
 				}
 			});
 		});
@@ -432,7 +400,7 @@ describe("uncovered guarantees (passing)", () => {
 					});
 				});
 			});
-			c.effect((c) => ui.push(c.pending(results) ? "…" : c.val(results)));
+			c.effect((c) => ui.push(c.loading(results) ? "…" : c.get(results)));
 		});
 		for (let i = 1; i <= 1000; i++) c.set(q, "q" + i);
 		expect(live).toBe(1);
@@ -452,26 +420,26 @@ describe("uncovered guarantees (passing): interop", () => {
 		const on = (key, c) => target.addEventListener("x", () => hits[key]++, { signal: c.controller().signal });
 		root((c) => {
 			c.effect((c) => {
-				c.val(tick);
+				c.get(tick);
 				on("effect", c);
 			});
 			c.effect(tick, (v, c) => on("bound", c));
 			c.spawn(async (c) => {
-				c.val(tick);
+				c.get(tick);
 				on("spawn", c);
 				await c.suspend(Promise.resolve());
 			});
 			const k = c.compute((c) => {
 				on("compute", c);
-				return c.val(tick);
+				return c.get(tick);
 			});
 			const t = c.task(async (c) => {
 				on("task", c);
-				return c.val(tick);
+				return c.get(tick);
 			});
 			c.effect((c) => {
-				c.val(k);
-				c.val(t);
+				c.get(k);
+				c.get(t);
 			});
 		});
 		for (let i = 1; i <= 1000; i++) c.set(tick, i);
@@ -481,13 +449,13 @@ describe("uncovered guarantees (passing): interop", () => {
 	});
 });
 
-const waiters = (node) => (node._chan !== null && node._chan._waiters !== null ? node._chan._waiters.length / 3 : 0);
+const waiters = (node) => (node._chan !== null && node._chan._waiters !== null ? node._chan._waiters.length / 2 : 0);
 
 describeSrc("uncovered guarantees (passing): long sessions", () => {
-	test("1,000 re-runs or remounts of a waiter on a task or resource stuck loading leave at most one waiter", async () => {
+	test("1,000 re-runs or remounts of a waiter on a task stuck loading leave at most one waiter", async () => {
 		const tick = signal(0);
 		const show = signal(true);
-		const r = resource(0, (c) => c.suspend(never()));
+		const r = c.task((c) => c.suspend(never()), 0);
 		const tasks = [];
 		root((c) => {
 			const viaAwait = c.task(async (c) => await c.suspend(never()));
@@ -495,15 +463,15 @@ describeSrc("uncovered guarantees (passing): long sessions", () => {
 			const viaMount = c.task(async (c) => await c.suspend(never()));
 			tasks.push(viaAwait, viaCallback, viaMount);
 			c.spawn(async (c) => {
-				c.val(tick);
+				c.get(tick);
 				await c.suspend(viaAwait);
 			});
 			c.spawn(async (c) => {
-				c.val(tick);
+				c.get(tick);
 				await c.suspend(r);
 			});
 			c.spawn((c) => {
-				c.val(tick);
+				c.get(tick);
 				c.suspend(viaCallback, () => {});
 			});
 			c.effect(show, (on, c) => {

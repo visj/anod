@@ -7,7 +7,7 @@ describe("c.equal()", () => {
       const s1 = signal(5);
       let runs = 0;
       const c1 = c.compute((cx, prev) => {
-        let val = cx.val(s1);
+        let val = cx.get(s1);
         let clamped = Math.min(val, 10);
         /** Tell anod: treat as equal if clamped didn't change. */
         cx.equal(clamped === prev);
@@ -15,26 +15,26 @@ describe("c.equal()", () => {
       }, 5);
       c.effect(c1, () => { runs++; });
       expect(runs).toBe(1);
-      expect(c1.get()).toBe(5);
+      expect(c.peek(c1)).toBe(5);
 
       /** 5 → 8: clamped changes → effect runs. */
       c.set(s1, 8);
-      expect(c1.get()).toBe(8);
+      expect(c.peek(c1)).toBe(8);
       expect(runs).toBe(2);
 
       /** 8 → 15: clamped becomes 10, different from 8 → runs. */
       c.set(s1, 15);
-      expect(c1.get()).toBe(10);
+      expect(c.peek(c1)).toBe(10);
       expect(runs).toBe(3);
 
       /** 15 → 20: clamped stays 10, equal(true) → suppressed. */
       c.set(s1, 20);
-      expect(c1.get()).toBe(10);
+      expect(c.peek(c1)).toBe(10);
       expect(runs).toBe(3);
 
       /** 20 → 3: clamped becomes 3, different → runs. */
       c.set(s1, 3);
-      expect(c1.get()).toBe(3);
+      expect(c.peek(c1)).toBe(3);
       expect(runs).toBe(4);
     });
 
@@ -42,7 +42,7 @@ describe("c.equal()", () => {
       const s1 = signal(1);
       let runs = 0;
       const c1 = c.compute((cx) => {
-        let val = cx.val(s1);
+        let val = cx.get(s1);
         /** Always declare equal — downstream never re-runs. */
         cx.equal();
         return val;
@@ -51,12 +51,12 @@ describe("c.equal()", () => {
       expect(runs).toBe(1);
 
       c.set(s1, 2);
-      expect(c1.get()).toBe(2);
+      expect(c.peek(c1)).toBe(2);
       /** Effect did NOT re-run: equal() suppressed notification. */
       expect(runs).toBe(1);
 
       c.set(s1, 3);
-      expect(c1.get()).toBe(3);
+      expect(c.peek(c1)).toBe(3);
       expect(runs).toBe(1);
     });
 
@@ -64,7 +64,7 @@ describe("c.equal()", () => {
       const s1 = signal({ x: 1, y: 2 });
       let runs = 0;
       const c1 = c.compute((cx, prev) => {
-        let obj = cx.val(s1);
+        let obj = cx.get(s1);
         if (prev !== void 0) {
           cx.equal(prev.x === obj.x && prev.y === obj.y);
         }
@@ -75,12 +75,12 @@ describe("c.equal()", () => {
 
       /** Same shape, different reference → equal(true) suppresses. */
       c.set(s1, { x: 1, y: 2 });
-      c1.get();
+      c.peek(c1);
       expect(runs).toBe(1);
 
       /** Different shape → equal(false) → effect runs. */
       c.set(s1, { x: 1, y: 3 });
-      c1.get();
+      c.peek(c1);
       expect(runs).toBe(2);
     });
 
@@ -96,12 +96,12 @@ describe("c.equal()", () => {
       expect(runs).toBe(1);
 
       c.set(s1, 15);
-      expect(c1.get()).toBe(10);
+      expect(c.peek(c1)).toBe(10);
       expect(runs).toBe(2);
 
       /** Stays clamped at 10 → suppressed. */
       c.set(s1, 20);
-      expect(c1.get()).toBe(10);
+      expect(c.peek(c1)).toBe(10);
       expect(runs).toBe(2);
     });
   });
@@ -111,7 +111,7 @@ describe("c.equal()", () => {
       const s1 = signal(1);
       let runs = 0;
       const c1 = c.compute((cx) => {
-        cx.val(s1);
+        cx.get(s1);
         /** Always force — downstream re-runs on every evaluation. */
         cx.equal(false);
         return 42;
@@ -121,11 +121,11 @@ describe("c.equal()", () => {
 
       /** Value stays 42 but equal(false) forces notification. */
       c.set(s1, 2);
-      expect(c1.get()).toBe(42);
+      expect(c.peek(c1)).toBe(42);
       expect(runs).toBe(2);
 
       c.set(s1, 3);
-      expect(c1.get()).toBe(42);
+      expect(c.peek(c1)).toBe(42);
       expect(runs).toBe(3);
     });
   });
@@ -135,7 +135,7 @@ describe("c.equal()", () => {
       const s1 = signal(1);
       let runs = 0;
       const c1 = c.compute((cx, prev) => {
-        let val = cx.val(s1);
+        let val = cx.get(s1);
         /** Only suppress when value is even. */
         if (val % 2 === 0) {
           cx.equal();
@@ -147,17 +147,17 @@ describe("c.equal()", () => {
 
       /** 1 → 2: even, equal() called → suppressed. */
       c.set(s1, 2);
-      expect(c1.get()).toBe(2);
+      expect(c.peek(c1)).toBe(2);
       expect(runs).toBe(1);
 
       /** 2 → 3: odd, no equal() → notifies. */
       c.set(s1, 3);
-      expect(c1.get()).toBe(3);
+      expect(c.peek(c1)).toBe(3);
       expect(runs).toBe(2);
 
       /** 3 → 4: even, equal() called → suppressed. */
       c.set(s1, 4);
-      expect(c1.get()).toBe(4);
+      expect(c.peek(c1)).toBe(4);
       expect(runs).toBe(2);
     });
 
@@ -166,7 +166,7 @@ describe("c.equal()", () => {
       let runs = 0;
       const c1 = c.compute((cx) => {
         /** Only force when the input is odd. */
-        if (cx.val(s1) % 2 === 1) {
+        if (cx.get(s1) % 2 === 1) {
           cx.equal(false);
         }
         return 42;
@@ -176,16 +176,16 @@ describe("c.equal()", () => {
 
       /** Even, no equal(false), 42 again → suppressed. */
       c.set(s1, 2);
-      expect(c1.get()).toBe(42);
+      expect(c.peek(c1)).toBe(42);
       expect(runs).toBe(1);
 
       /** Odd: equal(false) forces it. */
       c.set(s1, 3);
-      expect(c1.get()).toBe(42);
+      expect(c.peek(c1)).toBe(42);
       expect(runs).toBe(2);
 
       c.set(s1, 4);
-      expect(c1.get()).toBe(42);
+      expect(c.peek(c1)).toBe(42);
       expect(runs).toBe(2);
     });
 
@@ -198,7 +198,7 @@ describe("c.equal()", () => {
        * readers saw), so the leak would show on the sync run after it.
        */
       const t = c.task((cx) => {
-        if (cx.val(s1) % 2 === 1) {
+        if (cx.get(s1) % 2 === 1) {
           return cx.suspend(Promise.resolve()).then(() => {
             cx.equal(false);
             return 42;
@@ -209,20 +209,20 @@ describe("c.equal()", () => {
       await settle();
       let runs = 0;
       c.effect((cx) => {
-        cx.val(t);
+        cx.get(t);
         runs++;
       });
       expect(runs).toBe(1);
 
       c.set(s1, 3);
-      t.get();
+      c.peek(t);
       await settle();
       /** Told when it started loading, and when it settled. */
       expect(runs).toBe(3);
 
       /** Sync, and 42 again: equal(false) from the last run is gone. */
       c.set(s1, 4);
-      t.get();
+      c.peek(t);
       expect(runs).toBe(3);
     });
 
@@ -249,14 +249,14 @@ describe("c.equal()", () => {
       const c1 = c.compute((cx) => {
         eruns++;
         cx.equal(true);
-        return cx.val(s1);
+        return cx.get(s1);
       }, void 0, EAGER);
-      c.effect((cx) => { cx.val(c1); runs++; });
+      c.effect((cx) => { cx.get(c1); runs++; });
       c.set(s1, 2);
       c.set(s1, 3);
       expect(eruns).toBe(3);
       expect(runs).toBe(1);
-      expect(c1.get()).toBe(3);
+      expect(c.peek(c1)).toBe(3);
     });
   });
 
@@ -265,17 +265,17 @@ describe("c.equal()", () => {
       const s1 = signal(1);
       const log = [];
       const c1 = c.compute((cx) => {
-        const v = cx.val(s1);
+        const v = cx.get(s1);
         if (v < 0) {
           throw "neg";
         }
         cx.equal(v < 10);
         return v;
       });
-      c.effect((cx) => { log.push(cx.rejected(c1) ? "err" : cx.val(c1)); });
+      c.effect((cx) => { log.push(cx.error(c1) ? "err" : cx.get(c1)); });
       c.set(s1, -1);
       c.set(s1, 5);
-      expect(c1.get()).toBe(5);
+      expect(c.peek(c1)).toBe(5);
       expect(log).toEqual([1, "err", 5]);
     });
 
@@ -284,13 +284,13 @@ describe("c.equal()", () => {
       const log = [];
       const c1 = c.compute((cx) => {
         cx.equal(true);
-        const v = cx.val(s1);
+        const v = cx.get(s1);
         if (v < 0) {
           throw "neg";
         }
         return v;
       });
-      c.effect((cx) => { log.push(cx.rejected(c1) ? "err" : cx.val(c1)); });
+      c.effect((cx) => { log.push(cx.error(c1) ? "err" : cx.get(c1)); });
       c.set(s1, -1);
       expect(log).toEqual([1, "err"]);
     });

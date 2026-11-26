@@ -38,8 +38,8 @@ describe("an array await of tasks, promises and plain values", () => {
 		const p2 = deferred();
 		let got = null;
 		root((r) => {
-			const t1 = r.task(async (c) => c.val(a) * 10);
-			const t2 = r.task(async (c) => c.val(b) * 10);
+			const t1 = r.task(async (c) => c.get(a) * 10);
+			const t2 = r.task(async (c) => c.get(b) * 10);
 			r.spawn(async (c) => {
 				got = await c.suspend([t1, p1.promise, "x", t2, p2.promise]);
 			});
@@ -56,7 +56,7 @@ describe("an array await of tasks, promises and plain values", () => {
 		const a = signal(1);
 		let got = null;
 		root((r) => {
-			const t = r.task(async (c) => c.val(a) + 1);
+			const t = r.task(async (c) => c.get(a) + 1);
 			r.spawn((c) => {
 				c.suspend([Promise.resolve("p"), t, 3], (v) => {
 					got = v;
@@ -94,8 +94,8 @@ describe("an array await of tasks, promises and plain values", () => {
 		const b = signal(1);
 		let runs = 0;
 		root((r) => {
-			const t1 = r.task(async (c) => c.val(a));
-			const t2 = r.task(async (c) => c.val(b));
+			const t1 = r.task(async (c) => c.get(a));
+			const t2 = r.task(async (c) => c.get(b));
 			r.spawn(async (c) => {
 				runs++;
 				const p = runs === 1 ? Promise.reject("bad") : Promise.resolve(0);
@@ -120,10 +120,10 @@ describe("an array await of tasks, promises and plain values", () => {
 		let node = null;
 		root((r) => {
 			const bad = r.task(async (c) => {
-				c.val(a);
+				c.get(a);
 				throw new Error("task");
 			});
-			const after = r.task(async (c) => c.val(late));
+			const after = r.task(async (c) => c.get(late));
 			node = r.spawn(async (c) => {
 				runs++;
 				try {
@@ -151,9 +151,9 @@ describe("an array await of tasks, promises and plain values", () => {
 		const first = deferred();
 		const seen = [];
 		root((r) => {
-			const t = r.task(async (c) => c.val(s));
+			const t = r.task(async (c) => c.get(s));
 			r.spawn(async (c) => {
-				const v = c.val(s);
+				const v = c.get(s);
 				const p = v === 0 ? first.promise : Promise.resolve("second");
 				const got = await c.suspend([t, p]);
 				seen.push(got[1]);
@@ -173,7 +173,7 @@ describeSrc("an array await's promises link nothing", () => {
 		const a = signal(1);
 		let node = null;
 		root((r) => {
-			const t = r.task(async (c) => c.val(a));
+			const t = r.task(async (c) => c.get(a));
 			node = r.spawn(async (c) => {
 				await c.suspend([t, Promise.resolve(1), 2]);
 			});

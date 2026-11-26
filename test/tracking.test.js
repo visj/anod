@@ -1,5 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, c, STABLE, TRACKING } from "#anod";
+import { signal, c, STABLE } from "#anod";
+import { TRACKING } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = async (n = 10) => {
@@ -15,7 +16,7 @@ function deferred() {
 }
 
 describe("a node that is not tracking registers no deps", () => {
-    test("a bound task's c.defer() reads without subscribing, as its c.val() does", async () => {
+    test("a bound task's c.defer() reads without subscribing, as its c.get() does", async () => {
         const s = signal(0);
         const tok = signal("a");
         let runs = 0;
@@ -27,15 +28,15 @@ describe("a node that is not tracking registers no deps", () => {
         });
         expect(t.is(TRACKING)).toBe(false);
         await settle();
-        expect(t.get()).toBe("a0");
+        expect(c.peek(t)).toBe("a0");
         c.set(tok, "b");
-        t.get();
+        c.peek(t);
         await settle();
         expect(runs).toBe(1);
         c.set(s, 1);
-        t.get();
+        c.peek(t);
         await settle();
-        expect(t.get()).toBe("b1");
+        expect(c.peek(t)).toBe("b1");
     });
 
     test("a STABLE task subscribes the deferred deps of its first activation only", async () => {
@@ -45,24 +46,24 @@ describe("a node that is not tracking registers no deps", () => {
         let runs = 0;
         const t = c.task(async (c) => {
             runs++;
-            const v = c.val(s);
+            const v = c.get(s);
             const k = v === 0 ? c.defer(first) : c.defer(later);
             await c.suspend(Promise.resolve());
             return k + v;
         }, void 0, STABLE);
         await settle();
-        expect(t.get()).toBe("a0");
+        expect(c.peek(t)).toBe("a0");
         c.set(first, "b");
-        t.get();
+        c.peek(t);
         await settle();
         expect(runs).toBe(2);
         c.set(s, 1);
-        t.get();
+        c.peek(t);
         await settle();
-        expect(t.get()).toBe("x1");
+        expect(c.peek(t)).toBe("x1");
         expect(runs).toBe(3);
         c.set(later, "y");
-        t.get();
+        c.peek(t);
         await settle();
         expect(runs).toBe(3);
     });
@@ -72,7 +73,7 @@ describe("a node that is not tracking registers no deps", () => {
         const d = deferred();
         const src = signal(1);
         const task = c.task(async (c) => {
-            const v = c.val(src);
+            const v = c.get(src);
             await c.suspend(d.promise);
             return v;
         });
@@ -80,7 +81,7 @@ describe("a node that is not tracking registers no deps", () => {
         const seen = [];
         c.spawn(async (c) => {
             runs++;
-            if (c.val(s) === 0) {
+            if (c.get(s) === 0) {
                 return;
             }
             seen.push(await c.suspend(task));
@@ -92,9 +93,9 @@ describe("a node that is not tracking registers no deps", () => {
         expect(seen).toEqual([1]);
         expect(runs).toBe(2);
         c.set(src, 2);
-        task.get();
+        c.peek(task);
         await settle();
-        expect(task.get()).toBe(2);
+        expect(c.peek(task)).toBe(2);
         expect(runs).toBe(2);
     });
 
@@ -103,12 +104,12 @@ describe("a node that is not tracking registers no deps", () => {
         const a = signal(1);
         const b = signal(2);
         const ta = c.task(async (c) => {
-            const v = c.val(a);
+            const v = c.get(a);
             await c.suspend(Promise.resolve());
             return v;
         });
         const tb = c.task(async (c) => {
-            const v = c.val(b);
+            const v = c.get(b);
             await c.suspend(Promise.resolve());
             return v;
         });
@@ -116,7 +117,7 @@ describe("a node that is not tracking registers no deps", () => {
         const seen = [];
         c.spawn(async (c) => {
             runs++;
-            if (c.val(s) === 0) {
+            if (c.get(s) === 0) {
                 return;
             }
             await c.suspend(Promise.resolve());
@@ -137,7 +138,7 @@ describe("a node that is not tracking registers no deps", () => {
         const d = deferred();
         const src = signal(1);
         const task = c.task(async (c) => {
-            const v = c.val(src);
+            const v = c.get(src);
             await c.suspend(d.promise);
             return v;
         });
@@ -156,18 +157,18 @@ describe("a node that is not tracking registers no deps", () => {
         expect(seen).toEqual([1, 2]);
     });
 
-    test("c.val() inside a bound compute reads without subscribing", () => {
+    test("c.get() inside a bound compute reads without subscribing", () => {
         const s = signal(1);
         const t = signal(10);
         let runs = 0;
         const d = c.compute(s, (v, c) => {
             runs++;
-            return v + c.val(t);
+            return v + c.get(t);
         });
-        c.effect((c) => { c.val(d); });
+        c.effect((c) => { c.get(d); });
         c.set(t, 20);
         expect(runs).toBe(1);
         c.set(s, 2);
-        expect(d.get()).toBe(22);
+        expect(c.peek(d)).toBe(22);
     });
 });

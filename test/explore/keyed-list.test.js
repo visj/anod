@@ -1,6 +1,6 @@
 import { c } from "#anod";
 import { describe, describeSrc, test, expect, isFatal, errorsOf } from "#test-runner";
-import { Effect, Root, signal, root, batch, connect, addOwned, startRoot, startEffect, FLAG_BOUND, FLAG_SINGLE, TYPE_OWNER, FLAG_SHIELD, DISPOSED } from "#anod-internal";
+import { Effect, Root, signal, root, connect, addOwned, startRoot, startEffect, FLAG_BOUND, FLAG_SINGLE, TYPE_OWNER, FLAG_SHIELD, DISPOSED } from "#anod-internal";
 
 /**
  * Spike: a keyed list in the style of Solid's <For>, built the way
@@ -229,7 +229,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
                 rc.effect(value, (v) => { seen.push(x + ":" + v); });
             });
         });
-        batch(() => {
+        c.batch(() => {
             c.set(items, [1]);
             c.set(value, 1);
         });
@@ -252,7 +252,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
                 rc.effect(value, (v) => { seen.push(x + ":" + v); });
             });
         });
-        batch(() => {
+        c.batch(() => {
             c.set(value, 1);
             c.set(items, [1]);
         });

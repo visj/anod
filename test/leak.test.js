@@ -1,4 +1,4 @@
-import { describe, describeSrc, test, expect, collectAsync, expectCollected, isFatal } from "#test-runner";
+import { describe, describeSrc, test, expect, expectCollected, isFatal } from "#test-runner";
 import { signal, root, c, DISPOSED, STABLE } from "#anod";
 import { inspect } from "node:util";
 
@@ -31,17 +31,17 @@ describe("stack retention after disposal", () => {
 			let cx;
 			const r = root((_c) => {
 				cx = _c.compute(
-					(c) => c.val(s1) + c.val(s2) + c.val(s3) + c.val(s4) + c.val(s5)
+					(c) => c.get(s1) + c.get(s2) + c.get(s3) + c.get(s4) + c.get(s5)
 				);
 			});
 			// Trigger setup.
-			cx.get();
+			c.peek(cx);
 			cx.dispose();
 			r.dispose();
 			return [s1, s2, s3, s4, s5, cx];
 		});
 
-		await collectAsync();
+		await expectCollected(refs);
 		// Everything disposed and unreferenced -- nothing should be retained.
 		for (const r of refs) {
 			expect(r.deref()).toBeUndefined();
@@ -67,16 +67,16 @@ describe("stack retention after disposal", () => {
 
 				r.effect((r2) => {
 					// Outer reads -- tag each signal with outer's RVER.
-					r2.val(s1);
-					r2.val(s2);
-					r2.val(s3);
+					r2.get(s1);
+					r2.get(s2);
+					r2.get(s3);
 
 					// Nested compute re-reads each signal. For every
 					// nested read `stamp = sN._version = outer.RVER`
 					// and `stamp > TRANSACTION`, so each pushes onto
 					// VSTACK. Created via root owner so it is properly
 					// disposed when the root is disposed.
-					r2.compute((c2) => c2.val(s1) + c2.val(s2) + c2.val(s3)).get();
+					c.peek(r2.compute((c2) => c2.get(s1) + c2.get(s2) + c2.get(s3)));
 				});
 
 				holders.push(r);
@@ -90,7 +90,7 @@ describe("stack retention after disposal", () => {
 			return holders;
 		});
 
-		await collectAsync();
+		await expectCollected(refs);
 		for (const r of refs) {
 			expect(r.deref()).toBeUndefined();
 		}
@@ -119,18 +119,18 @@ describe("stack retention after disposal", () => {
 			const r = root((r) => {
 				s1 = signal(1);
 				s2 = signal(10);
-				c1 = r.compute((c) => c.val(s1));
-				c2 = r.compute((c) => c.val(c1));
-				c3 = r.compute((c) => c.val(s2));
-				c4 = r.compute((c) => c.val(c2) + c.val(c3));
-				r.effect((c) => c.val(c4));
+				c1 = r.compute((c) => c.get(s1));
+				c2 = r.compute((c) => c.get(c1));
+				c3 = r.compute((c) => c.get(s2));
+				c4 = r.compute((c) => c.get(c2) + c.get(c3));
+				r.effect((c) => c.get(c4));
 				c.set(s1, 2); // effect re-runs in transaction, drives checkRun
 			});
 			r.dispose();
 			return [s1, s2, c1, c2, c3, c4, r];
 		});
 
-		await collectAsync();
+		await expectCollected(holders);
 		for (const ref of holders) {
 			expect(ref.deref()).toBeUndefined();
 		}
@@ -152,22 +152,22 @@ describe("stack retention after disposal", () => {
 				sOther = signal("other");
 
 				outer = r.compute((c) => {
-					if (c.val(sGate)) {
-						c.val(sShared);
+					if (c.get(sGate)) {
+						c.get(sShared);
 					} else {
-						c.val(sOther);
+						c.get(sOther);
 					}
 				});
-				r.compute((c2) => c2.val(sShared)).get();
+				c.peek(r.compute((c2) => c2.get(sShared)));
 
-				outer.get();
+				c.peek(outer);
 				c.set(sGate, false); // outer re-runs dynamically; sShared dropped
-				outer.get();
+				c.peek(outer);
 			});
 			r.dispose();
 			return [outer, sGate, sShared, sOther];
 		});
-		await collectAsync();
+		await expectCollected(refs);
 		for (const r of refs) {
 			expect(r.deref()).toBeUndefined();
 		}
@@ -188,11 +188,11 @@ describeSrc("subscriptions left after disposal", () => {
 		const r = root((r) => {
 			for (let i = 0; i < 10000; i++) {
 				if (i % 3 === 0) {
-					r.effect((cx) => cx.val(s));
+					r.effect((cx) => cx.get(s));
 				} else if (i % 3 === 1) {
 					r.on(s, () => {});
 				} else {
-					r.compute((cx) => cx.val(s));
+					r.compute((cx) => cx.get(s));
 				}
 			}
 		});
@@ -207,10 +207,10 @@ describeSrc("subscriptions left after disposal", () => {
 		let owner;
 		root((r) => {
 			owner = r.effect((cx) => {
-				cx.val(t);
-				cx.compute((cx2) => cx2.val(s));
+				cx.get(t);
+				cx.compute((cx2) => cx2.get(s));
 				cx.on(s, () => {});
-				cx.effect((cx2) => cx2.val(s));
+				cx.effect((cx2) => cx2.get(s));
 			});
 		});
 		for (let i = 1; i <= 1000; i++) {
@@ -223,9 +223,9 @@ describeSrc("subscriptions left after disposal", () => {
 
 	test("an effect, an action and a compute on the global c leave no subscription once disposed", () => {
 		const s = signal(0);
-		const e = c.effect((cx) => cx.val(s));
+		const e = c.effect((cx) => cx.get(s));
 		const a = c.on(s, () => {});
-		const k = c.compute((cx) => cx.val(s));
+		const k = c.compute((cx) => cx.get(s));
 		expect(subs(s)).toBe(3);
 		e.dispose();
 		a.dispose();
@@ -265,14 +265,14 @@ describeSrc("subscriptions left after disposal", () => {
 		const s = signal(0);
 		let release;
 		const r = root((r) => {
-			r.effect((cx) => cx.val(s));
+			r.effect((cx) => cx.get(s));
 			r.on(s, () => {});
 			r.spawn(async (cx) => {
-				cx.val(s);
+				cx.get(s);
 				cx.shield();
 				await cx.suspend(new Promise((res) => (release = res)));
-				cx.val(s);
-				cx.effect((cx2) => cx2.val(s));
+				cx.get(s);
+				cx.effect((cx2) => cx2.get(s));
 			});
 		});
 		expect(subs(s)).toBe(3);
@@ -306,9 +306,9 @@ describeSrc("subscriptions left after disposal", () => {
 		let sp;
 		root((r) => {
 			sp = r.spawn(async (cx) => {
-				cx.val(q);
+				cx.get(q);
 				await cx.suspend(new Promise(() => {}));
-				cx.val(page);
+				cx.get(page);
 			});
 		});
 		for (let i = 0; i < 50; i++) {
@@ -328,10 +328,10 @@ describeSrc("subscriptions left after disposal", () => {
 		const gates = [];
 		const r = root((r) => {
 			r.spawn(async (cx) => {
-				const va = cx.val(a);
+				const va = cx.get(a);
 				const gate = new Promise((res) => gates.push(res));
 				await cx.suspend(gate);
-				log.push("run" + va + ":" + cx.val(b));
+				log.push("run" + va + ":" + cx.get(b));
 			}, STABLE);
 		});
 		c.set(a, 1);
@@ -368,8 +368,8 @@ describeSrc("a node disposed by dispose(true) in its own run", () => {
 		const r = root((r) => {
 			held(r);
 			r.effect((cx) => {
-				cx.val(a);
-				cx.val(b);
+				cx.get(a);
+				cx.get(b);
 				r.dispose(true);
 			});
 		});
@@ -385,11 +385,11 @@ describeSrc("a node disposed by dispose(true) in its own run", () => {
 		r = root((r) => {
 			held(r);
 			r.effect((cx) => {
-				const v = cx.val(s);
+				const v = cx.get(s);
 				cx.cleanup(() => log.push("clean" + v));
 				if (v === 1) {
 					r.dispose(true);
-					cx.val(a);
+					cx.get(a);
 					log.push("after");
 					cx.cleanup(() => log.push("late"));
 				}
@@ -409,14 +409,14 @@ describeSrc("a node disposed by dispose(true) in its own run", () => {
 		r = root((r) => {
 			held(r);
 			const k = r.compute((cx) => {
-				const v = cx.val(s);
+				const v = cx.get(s);
 				if (v === 1) {
 					r.dispose(true);
-					cx.val(a);
+					cx.get(a);
 				}
 				return v;
 			});
-			r.effect((cx) => log.push("E" + cx.val(k)));
+			r.effect((cx) => log.push("E" + cx.get(k)));
 		});
 		c.set(s, 1);
 		expect(log).toEqual(["E0", "E1"]);
@@ -433,9 +433,9 @@ describeSrc("a node that calls c.fatal() in its own run", () => {
 		try {
 			root((r) => {
 				r.effect((cx) => {
-					cx.val(a);
-					cx.val(b);
-					cx.val(d);
+					cx.get(a);
+					cx.get(b);
+					cx.get(d);
 					cx.fatal("x");
 				});
 			});
@@ -453,8 +453,8 @@ describeSrc("a node that calls c.fatal() in its own run", () => {
 		try {
 			root((r) => {
 				r.compute((cx) => {
-					cx.val(a);
-					cx.val(b);
+					cx.get(a);
+					cx.get(b);
 					r.fatal("z");
 				});
 			});
@@ -496,12 +496,12 @@ describeSrc("a node that calls c.fatal() in its own run", () => {
 			r.cleanup(() => log.push("root-clean"));
 			r.effect((cx) => {
 				cx.cleanup(() => log.push("sib-clean"));
-				log.push("sib" + cx.val(a));
+				log.push("sib" + cx.get(a));
 			});
 			r.effect((cx) => {
-				cx.val(a);
-				if (cx.val(n) === 1) {
-					cx.val(b);
+				cx.get(a);
+				if (cx.get(n) === 1) {
+					cx.get(b);
 					cx.fatal("w");
 				}
 			});
@@ -527,9 +527,9 @@ describeSrc("a node that calls c.fatal() in its own run", () => {
 				res = resolve;
 			}));
 			r.spawn((cx) => {
-				cx.val(a);
+				cx.get(a);
 				return cx.suspend(t, () => {
-					cx.val(b);
+					cx.get(b);
 					cx.fatal("v");
 				});
 			});
@@ -554,14 +554,14 @@ describe("a node that calls c.fatal() in a re-run after reading a new dep", () =
 		const n = signal(0);
 		const log = [];
 		root((r) => {
-			r.effect((cx) => log.push("Y" + cx.val(b)));
-			r.effect((cx) => log.push("Z" + cx.val(b)));
+			r.effect((cx) => log.push("Y" + cx.get(b)));
+			r.effect((cx) => log.push("Z" + cx.get(b)));
 		});
 		root((r) => {
 			r.effect((cx) => {
-				cx.val(a);
-				if (cx.val(n) === 1) {
-					cx.val(b);
+				cx.get(a);
+				if (cx.get(n) === 1) {
+					cx.get(b);
 					cx.fatal("w");
 				}
 			});
@@ -579,17 +579,17 @@ describe("a node that calls c.fatal() in a re-run after reading a new dep", () =
 		const r = root((r) => {
 			r.cleanup(() => log.push("root-clean"));
 			k = r.compute((cx) => {
-				if (cx.val(n) === 1) {
-					cx.val(b);
+				if (cx.get(n) === 1) {
+					cx.get(b);
 					r.fatal("u");
 				}
-				return cx.val(n);
+				return cx.get(n);
 			});
 		});
 		let caught = null;
 		try {
 			c.set(n, 1);
-			k.get();
+			c.peek(k);
 		} catch (e) {
 			caught = e;
 		}
@@ -605,7 +605,7 @@ describeSrc("owner lists are compacted", () => {
 		const list = [];
 		const r = root((r) => {
 			for (let i = 0; i < 50; i++) {
-				list.push(r.on(s, () => {}), r.effect((cx) => cx.val(s)));
+				list.push(r.on(s, () => {}), r.effect((cx) => cx.get(s)));
 			}
 		});
 		for (const n of list) {
@@ -620,7 +620,7 @@ describeSrc("owner lists are compacted", () => {
 		const r = root((r) => {
 			for (let i = 0; i < 10; i++) {
 				r.effect((cx) => {
-					if (cx.val(s) >= i) {
+					if (cx.get(s) >= i) {
 						cx.dispose();
 					}
 				});
@@ -639,7 +639,7 @@ describeSrc("owner lists are compacted", () => {
 		const r = root((r) => {
 			const rows = new Map();
 			r.effect((cx) => {
-				const next = cx.val(keys);
+				const next = cx.get(keys);
 				for (const [k, row] of rows) {
 					if (!next.includes(k)) {
 						row.dispose();
@@ -649,7 +649,7 @@ describeSrc("owner lists are compacted", () => {
 				for (const k of next) {
 					if (!rows.has(k)) {
 						rows.set(k, r.effect((cx2) => {
-							cx2.val(sel);
+							cx2.get(sel);
 						}));
 					}
 				}
@@ -674,12 +674,12 @@ describeSrc("owner lists are compacted", () => {
 			/** Owns a child, so it sits at level 1 and is subscribed first: it runs before A. */
 			r.effect((cx) => {
 				cx.effect(() => {});
-				if (cx.val(s) === 1) {
+				if (cx.get(s) === 1) {
 					kid.dispose();
 				}
 			});
 			A = r.effect((cx) => {
-				const v = cx.val(s);
+				const v = cx.get(s);
 				kid = cx.effect((cx2) => cx2.cleanup(() => log.push("kid" + v)));
 			});
 		});

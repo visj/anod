@@ -1,23 +1,39 @@
-import { root, resource, DEFER } from "anod";
+import { root } from "anod";
 
 export function mount({ api, show }) {
-	/**
-	 * Seeded with the list the page was rendered with. DEFER: the loader
-	 * waits for refresh(), the refetch.
-	 */
-	const todos = resource(["a"], async (c) => await c.suspend(api.list(c.controller().signal)), DEFER);
-
+	let todos, post;
 	const app = root((c) => {
+		/**
+		 * The list starts as the one the page was rendered with: the first
+		 * run gives it back, and every later run is a refetch.
+		 */
+		let rendered = false;
+		todos = c.task((c, list) => {
+			if (!rendered) {
+				rendered = true;
+				return list;
+			}
+			return c.suspend(api.list(c.controller().signal));
+		}, ["a"]);
 		c.effect(todos, (list) => show(list.join(", ")));
+		post = (fn, arg) => c.post(fn, arg);
 	});
+
+	/**
+	 * A post: its write is shown at once, on top of the list. It drops
+	 * the load in flight, whose old snapshot is never shown, and the
+	 * server's list replaces the guess when the save answers.
+	 */
+	const add = (c, text) => {
+		c.set(todos, (list) => [...list, text]);
+		c.suspend(() => api.add(text).then((list) => {
+			c.set(todos, list);
+		}));
+	};
 
 	return {
 		refetch: () => todos.refresh(),
-		/**
-		 * An optimistic write, then a save. A write supersedes the load in
-		 * flight and aborts it, so its old snapshot is never shown.
-		 */
-		add: (text) => todos.set((list) => [...list, text], () => api.add(text)),
+		add: (text) => post(add, text),
 		unmount: () => app.dispose()
 	};
 }

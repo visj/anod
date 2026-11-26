@@ -1,12 +1,12 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, batch, c, DEFER, STABLE, EAGER } from "#anod";
+import { signal, root, c, LAZY, STABLE, EAGER } from "#anod";
 
 /* Fuzz: layered graphs whose effects write signals the layers above   */
 /* read, with updaters that pull computes mid-drain.                   */
 /* ------------------------------------------------------------------ */
 
 /**
- * Each graph has sources, computes (dynamic, STABLE or bound; EAGER, DEFER;
+ * Each graph has sources, computes (dynamic, STABLE or bound; EAGER, LAZY;
  * plain, c.equal() on an object, or c.equal(false)), and writers (effects,
  * actions or computes, some EAGER) that read the layer below them and write
  * a sink signal with c.set(), set() or an updater, sometimes twice or inside
@@ -131,7 +131,7 @@ function writerFuzz(seed, steps, o = {}) {
         if (memo.has(i)) return memo.get(i);
         const n = nodes[i];
         let v;
-        if (n.type !== "cmp") v = A[i].get();
+        if (n.type !== "cmp") v = c.peek(A[i]);
         else v = evalSpec(n.sp, (d) => cur(d, memo));
         memo.set(i, v);
         return v;
@@ -141,7 +141,7 @@ function writerFuzz(seed, steps, o = {}) {
         if (memo.has(i)) return memo.get(i);
         const n = nodes[i];
         let v;
-        if (n.type === "src") v = A[i].get();
+        if (n.type === "src") v = c.peek(A[i]);
         else if (n.type === "sink") v = evalSpec(writers[n.writer].sp, (d) => truth(d, memo));
         else v = evalSpec(n.sp, (d) => truth(d, memo));
         memo.set(i, v);
@@ -162,12 +162,12 @@ function writerFuzz(seed, steps, o = {}) {
         if (n.type === "src") {
             const vals = srcVals[i];
             const k = inBatch && batchBase.has(i) ? batchBase.get(i) : vals.length - 1;
-            if (vals[k] !== A[i].get()) fail(`source ${i} holds ${A[i].get()}, not its last write ${vals[k]}`);
+            if (vals[k] !== c.peek(A[i])) fail(`source ${i} holds ${c.peek(A[i])}, not its last write ${vals[k]}`);
             return "v" + k + "/" + (notifies[i] || 0);
         }
         if (n.type === "sink") {
             const vals = sinkVals[i];
-            const v = A[i].get();
+            const v = c.peek(A[i]);
             if (v === vals[vals.length - 1]) return "w" + (vals.length - 1);
             if (vals.length > 1 && v === vals[vals.length - 2]) return "w" + (vals.length - 2);
             fail(`sink ${i} holds ${v}, which its writer did not write last (${JSON.stringify(vals.slice(-3))})`);
@@ -212,7 +212,7 @@ function writerFuzz(seed, steps, o = {}) {
             const n = nodes[i];
             if (n.type === "src") {
                 A[i] = signal(ri(5));
-                srcVals[i] = [A[i].get()];
+                srcVals[i] = [c.peek(A[i])];
             } else if (n.type === "sink") {
                 A[i] = signal(-1);
                 sinkVals[i] = [-1];
@@ -228,7 +228,7 @@ function writerFuzz(seed, steps, o = {}) {
                         else c.set(sink, () => v);
                     };
                     const all = () => { one(); if (w.twice) one(); };
-                    if (w.batched) batch(all);
+                    if (w.batched) c.batch(all);
                     else all();
                 };
                 const body = (c, boundVal) => {
@@ -236,7 +236,7 @@ function writerFuzz(seed, steps, o = {}) {
                     const h = begin(key, label);
                     let v;
                     try {
-                        v = evalSpec(w.sp, (d) => (w.sp.kind === "bound" ? h.read(d, boundVal) : h.read(d, c.val(A[d]))));
+                        v = evalSpec(w.sp, (d) => (w.sp.kind === "bound" ? h.read(d, boundVal) : h.read(d, c.get(A[d]))));
                     } finally {
                         h.done(w.sp.kind !== "dynamic");
                     }
@@ -268,7 +268,7 @@ function writerFuzz(seed, steps, o = {}) {
                     if (n.eq === "always") c.equal(false);
                     return out;
                 };
-                const opts = (sp.kind === "stable" ? STABLE : 0) | (n.eager ? EAGER : 0) | (n.defer ? DEFER : 0);
+                const opts = (sp.kind === "stable" ? STABLE : 0) | (n.eager ? EAGER : 0) | (n.defer ? LAZY : 0);
                 if (sp.kind === "bound") {
                     A[i] = rc.compute(A[sp.cond], (v, c, prev) => {
                         runs[i] = (runs[i] || 0) + 1;
@@ -284,7 +284,7 @@ function writerFuzz(seed, steps, o = {}) {
                         runs[i] = (runs[i] || 0) + 1;
                         const h = begin(i, label);
                         try {
-                            return finish(evalSpec(sp, (d) => h.read(d, c.val(A[d]))), c, prev);
+                            return finish(evalSpec(sp, (d) => h.read(d, c.get(A[d]))), c, prev);
                         } finally {
                             h.done(sp.kind === "stable");
                         }
@@ -299,7 +299,7 @@ function writerFuzz(seed, steps, o = {}) {
                 runs[key] = (runs[key] || 0) + 1;
                 const h = begin(key, label);
                 try {
-                    seenObs[e] = evalSpec(ob.sp, (d) => (ob.sp.kind === "bound" ? h.read(d, boundVal) : h.read(d, c.val(A[d]))));
+                    seenObs[e] = evalSpec(ob.sp, (d) => (ob.sp.kind === "bound" ? h.read(d, boundVal) : h.read(d, c.get(A[d]))));
                 } finally {
                     h.done(ob.sp.kind !== "dynamic");
                 }
@@ -317,7 +317,7 @@ function writerFuzz(seed, steps, o = {}) {
         const memo = new Map();
         for (let i = NS; i < N; i++) {
             const want = truth(i, memo);
-            const got = num(A[i].get());
+            const got = num(c.peek(A[i]));
             if (got !== want) fail(`node ${i} (${nodes[i].type}) holds ${got}, truth ${want}`);
         }
         observers.forEach((ob, e) => {
@@ -326,7 +326,7 @@ function writerFuzz(seed, steps, o = {}) {
         });
     };
     const computeIdx = [];
-    const drainRes = resource(0);
+    const drainTask = c.task(() => 0);
     for (let i = NS; i < N; i++) if (nodes[i].type === "cmp") computeIdx.push(i);
     for (let step = 0; step < steps; step++) {
         const doBatch = rnd() < 0.5;
@@ -358,8 +358,8 @@ function writerFuzz(seed, steps, o = {}) {
         }
         where = `step ${step} ${doBatch ? "batch " : ""}${JSON.stringify(ops)}`;
         /** Changed 2026-11-23 (snapshot): a signal's updater runs at the c.set call, so "when the drain reaches the op" is
-         *  a resource's updater now, which still runs in the drain, in queue order. */
-        const atDrain = (fn) => c.set(drainRes, (v) => { fn(); return v + 1; });
+         *  the updater of a post's write to a task, which runs in the drain, in queue order. */
+        const atDrain = (fn) => c.post((cx) => { cx.set(drainTask, (v) => { fn(); return v + 1; }); });
         const before = Object.assign({}, runs);
         const apply = () => {
             for (const op of ops) {
@@ -373,15 +373,15 @@ function writerFuzz(seed, steps, o = {}) {
                     else c.set(A[i], () => v);
                 }
                 /** The marks go in when the drain reaches the op, as a queued updater, not when it is queued. */
-                else if (op[0] === "notify") { atDrain(() => { notifies[op[1]] = (notifies[op[1]] || 0) + 1; }); A[op[1]].notify(); }
+                else if (op[0] === "notify") { atDrain(() => { notifies[op[1]] = (notifies[op[1]] || 0) + 1; }); c.touch(A[op[1]]); }
                 else if (op[0] === "refresh") { atDrain(() => refreshed.add(op[1])); A[op[1]].refresh(); }
                 /** notify() of a compute tells its readers it changed: a change for the no-change rule. */
-                else if (op[0] === "cnotify") { atDrain(() => { kver[op[1]] = (kver[op[1]] || 0) + 1; }); A[op[1]].notify(); }
+                else if (op[0] === "cnotify") { atDrain(() => { kver[op[1]] = (kver[op[1]] || 0) + 1; }); c.touch(A[op[1]]); }
                 else {
                     c.set(dummy, (v) => {
                         const memo = new Map();
                         for (const k of op[1]) {
-                            const got = num(A[k].get());
+                            const got = num(c.peek(A[k]));
                             const want = cur(k, memo);
                             if (got !== want) fail(`an updater's get() of compute ${k} = ${got}, but its inputs give ${want}`);
                         }
@@ -392,7 +392,7 @@ function writerFuzz(seed, steps, o = {}) {
         };
         try {
             if (doBatch) {
-                batch(() => {
+                c.batch(() => {
                     inBatch = true;
                     batchBase.clear();
                     try {
@@ -415,7 +415,7 @@ function writerFuzz(seed, steps, o = {}) {
         }
         /** Handler-time pulls of a few lazy computes. */
         if (rnd() < 0.3) {
-            for (let k = 0, n = ri(3); k < n && computeIdx.length > 0; k++) A[computeIdx[ri(computeIdx.length)]].get();
+            for (let k = 0, n = ri(3); k < n && computeIdx.length > 0; k++) c.peek(A[computeIdx[ri(computeIdx.length)]]);
         }
         if (failure) throw failure;
     }

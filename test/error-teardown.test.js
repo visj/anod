@@ -1,5 +1,6 @@
 import { describe, test, expect, errorsOf } from "#test-runner";
-import { signal, root, batch, c, PANIC, DISPOSED } from "#anod";
+import { signal, root, c, DISPOSED } from "#anod";
+import { PANIC } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick).then(tick);
@@ -119,8 +120,8 @@ describe("a cleanup error on dispose", () => {
                 });
                 return 2;
             });
-            d1.get();
-            d2.get();
+            c.peek(d1);
+            c.peek(d2);
         });
         const err = thrown(() => d2.dispose());
         expect(err.error).toBe("alone");
@@ -138,7 +139,7 @@ describe("a cleanup error on dispose", () => {
                 throw "c";
             }));
         });
-        batch(() => {
+        c.batch(() => {
             r.dispose();
             child.dispose();
         });
@@ -153,7 +154,7 @@ describe("a cleanup error on dispose", () => {
             });
         });
         const err = thrown(() =>
-            batch(() => {
+            c.batch(() => {
                 r.dispose();
                 log.push("after dispose");
             })
@@ -175,7 +176,7 @@ describe("a cleanup error on dispose", () => {
         });
         const a = root((r) => {
             r.effect((cx) => {
-                cx.val(s);
+                cx.get(s);
                 cx.cleanup(() => {
                     log.push("a");
                     b.dispose();
@@ -194,7 +195,7 @@ describe("a cleanup error on dispose", () => {
         let eb;
         root((b) => {
             eb = b.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw "B";
                 }
             });
@@ -253,7 +254,7 @@ describe("a cleanup error on a re-run", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.recover((err) => log.push("parent " + err.error));
                 cx.effect((cx2) => {
                     cx2.recover((err) => log.push("child " + err.error));
@@ -281,7 +282,7 @@ describe("a cleanup error on a re-run", () => {
                 kid = cx.effect((c2) => {
                     c2.cleanup(() => log.push("kid cleanup"));
                 });
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw "x";
                 }
             });
@@ -299,22 +300,22 @@ describe("a cleanup error on a re-run", () => {
         let calls = 0;
         const a = c.compute((cx) => {
             calls++;
-            const v = cx.val(s);
+            const v = cx.get(s);
             if (v === 0) {
                 cx.cleanup(() => {
-                    throw bad.get();
+                    throw c.peek(bad);
                 });
             }
             return v;
         });
-        expect(a.get()).toBe(0);
+        expect(c.peek(a)).toBe(0);
         c.set(s, 1);
-        const v = a.get();
+        const v = c.peek(a);
         expect(v.type).toBe(PANIC);
         expect(v.error).toBe("refused");
         expect(calls).toBe(1);
         c.set(s, 2);
-        expect(a.get()).toBe(2);
+        expect(c.peek(a)).toBe(2);
         expect(calls).toBe(2);
     });
 
@@ -327,7 +328,7 @@ describe("a cleanup error on a re-run", () => {
                 throw e;
             });
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     cx.cleanup(() => {
                         throw "cleanup";
                     });
@@ -348,7 +349,7 @@ describe("a finalizer error", () => {
         let eff;
         root((r) => {
             eff = r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 log.push("run" + v);
                 cx.recover((err) => log.push("own:" + err.error));
                 cx.finalize(() => {
@@ -369,7 +370,7 @@ describe("a finalizer error", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                if (cx.val(s) === 0) {
+                if (cx.get(s) === 0) {
                     return;
                 }
                 cx.recover((err) => {
@@ -398,7 +399,7 @@ describe("a finalizer error", () => {
         const s = signal(0);
         root((r) => {
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     cx.finalize(() => {
                         throw "fin";
                     });
@@ -415,7 +416,7 @@ describe("a finalizer error", () => {
         root((r) => {
             r.recover((err) => log.push("root " + err.error));
             r.spawn(async (cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.recover((err) => log.push("rec" + v + " " + err.error));
                 cx.finalize(() => {
                     log.push("fin " + v);
@@ -441,7 +442,7 @@ describe("a finalizer error", () => {
                 log.push("root:" + err.error);
             });
             sp = r.spawn(async (cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 log.push("run" + v);
                 cx.finalize(() => {
                     if (v === 0) {

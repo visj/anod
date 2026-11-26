@@ -43,18 +43,16 @@ function subCount(sender, receiver) {
 
 /** How many waiter entries a node holds. */
 function waiterCount(node) {
-	return node._chan === null || node._chan._waiters === null ? 0 : node._chan._waiters.length / 3;
+	return node._chan === null || node._chan._waiters === null ? 0 : node._chan._waiters.length / 2;
 }
 
 describeSrc("reads across awaits keep one link", () => {
 	test("a spawn reading a signal before and after its await keeps one link to it across runs", async () => {
 		const x = signal(0);
-		let sp;
-		c.spawn(async (c) => {
-			sp = c;
-			c.val(x);
+		const sp = c.spawn(async (c) => {
+			c.get(x);
 			await c.suspend(tick());
-			c.val(x);
+			c.get(x);
 		});
 		for (let i = 1; i <= 5; i++) {
 			await settle();
@@ -70,9 +68,9 @@ describeSrc("reads across awaits keep one link", () => {
 		let sp;
 		const r = root((r) => {
 			sp = r.spawn(async (c) => {
-				const v = c.val(x);
+				const v = c.get(x);
 				await c.suspend(Promise.resolve(v));
-				c.val(x);
+				c.get(x);
 			});
 		});
 		/** Each write lands after the continuation's read, before the
@@ -93,12 +91,10 @@ describeSrc("reads across awaits keep one link", () => {
 	test("a sync spawn reading a signal in its fn and in its step callback keeps one link to it", () => {
 		const x = signal(0);
 		const t = c.task(() => 1);
-		let sp;
-		c.spawn((c) => {
-			sp = c;
-			c.val(x);
+		const sp = c.spawn((c) => {
+			c.get(x);
 			c.suspend(t, () => {
-				c.val(x);
+				c.get(x);
 			});
 		});
 		for (let i = 1; i <= 5; i++) {
@@ -114,7 +110,7 @@ describeSrc("reads across awaits keep one link", () => {
 				await c.suspend(t);
 			},
 			async (c, t) => {
-				if (c.pending(t)) {
+				if (c.loading(t)) {
 					await c.suspend(t);
 				}
 				await c.suspend(t);
@@ -156,14 +152,14 @@ describeSrc("reads across awaits keep one link", () => {
 		}
 		root((r) => {
 			node = r.spawn((c) => {
-				steps(c, c.val(s), 100);
+				steps(c, c.get(s), 100);
 			});
-			task = r.task((c) => c.suspend(Promise.resolve(c.val(s)), (v) => c.suspend(Promise.resolve(v * 10), (w) => w + 1)));
+			task = r.task((c) => c.suspend(Promise.resolve(c.get(s)), (v) => c.suspend(Promise.resolve(v * 10), (w) => w + 1)));
 		});
 		await settle(400);
 		expect(done).toBe(true);
 		expect(depCount(node)).toBe(1);
-		expect(task.get()).toBe(1);
+		expect(c.peek(task)).toBe(1);
 		expect(depCount(task)).toBe(1);
 	});
 
@@ -190,15 +186,15 @@ describeSrc("waiter entries", () => {
 		const s = signal(0);
 		const t = c.task((c) => c.suspend(new Promise(() => {})), 0);
 		c.spawn((c) => {
-			c.val(s);
+			c.get(s);
 			c.suspend(t, () => {});
 		});
 		c.spawn(async (c) => {
-			c.val(s);
+			c.get(s);
 			await c.suspend([t, 1]);
 		});
 		c.spawn(async (c) => {
-			c.val(s);
+			c.get(s);
 			await c.suspend(t);
 		});
 		for (let i = 1; i < 50; i++) {
@@ -237,7 +233,7 @@ describeSrc("waiter entries", () => {
 		const a = c.task((c) => c.suspend(new Promise(() => {})));
 		const b = c.task((c) => c.suspend(new Promise(() => {})));
 		c.spawn(async (c) => {
-			if (c.val(s) === 0) {
+			if (c.get(s) === 0) {
 				await c.suspend([a, b]);
 			}
 		});

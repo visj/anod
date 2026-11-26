@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, DEFER, STABLE, EAGER, DISPOSED } from "#anod";
+import { signal, root, c, LAZY, STABLE, EAGER, DISPOSED } from "#anod";
 
 /**
  * Seeded random graphs, checked against a model of what anod promises:
@@ -76,7 +76,7 @@ function buildGraph(seed, opts) {
     const NE = 1 + ri(5);
     const nodes = [];
     for (let i = 0; i < NS; i++) {
-        nodes.push({ type: "signal", mutable: rnd() < 0.2 });
+        nodes.push({ type: "signal", touched: rnd() < 0.2 });
     }
     for (let j = 0; j < NC; j++) {
         const index = NS + j;
@@ -295,7 +295,7 @@ function fuzzOne(seed, steps, opts = {}) {
             read: (i, c) => {
                 let v;
                 try {
-                    v = c.val(A[i]);
+                    v = c.get(A[i]);
                 } catch (e) {
                     if (!isDefect(e)) {
                         if (ref.val[i] === DISP && e instanceof Error && /disposed/.test(e.message)) return -1;
@@ -312,7 +312,7 @@ function fuzzOne(seed, steps, opts = {}) {
             readU: (i) => {
                 let v;
                 try {
-                    v = A[i].get();
+                    v = c.peek(A[i]);
                 } catch (e) {
                     if (ref.val[i] === DISP) return -1;
                     fail(`${label} get() of ${i} threw ${e && e.message}`);
@@ -373,12 +373,12 @@ function fuzzOne(seed, steps, opts = {}) {
 
     const r = root((rc) => {
         for (let i = 0; i < NS; i++) {
-            A[i] = nodes[i].mutable ? signal(initial[i], false) : signal(initial[i]);
+            A[i] = signal(initial[i]);
         }
         for (let k = NS; k < N; k++) {
             const n = nodes[k];
             const label = `compute ${k} (${n.kind}${n.eager ? " eager" : ""}${n.defer ? " defer" : ""} ${n.eq})`;
-            const opts = (n.kind === "stable" ? STABLE : 0) | (n.eager ? EAGER : 0) | (n.defer ? DEFER : 0);
+            const opts = (n.kind === "stable" ? STABLE : 0) | (n.eager ? EAGER : 0) | (n.defer ? LAZY : 0);
             const fn = body(k, n, label, n.eq);
             const wrapped = n.kind === "bound"
                 ? (v, c, prev) => { try { return fn(v, c, prev); } catch (e) { if (e === BOOM) throw e; throw e; } }
@@ -400,7 +400,7 @@ function fuzzOne(seed, steps, opts = {}) {
                     } catch (err) {
                         if (err !== BOOM) throw err;
                     }
-                }, ef.defer ? DEFER : 0);
+                }, ef.defer ? LAZY : 0);
                 if (ef.defer) snaps[k] = [[ef.sp.cond, ref.ver[ef.sp.cond]]];
             } else {
                 H[e] = factory.call(rc, (c) => {
@@ -456,7 +456,7 @@ function fuzzOne(seed, steps, opts = {}) {
                 if (used.has(i)) continue;
                 used.add(i);
                 const mode = rnd();
-                ops.push(["set", i, ri(5), mode < 0.25 ? "upd" : mode < 0.35 && nodes[i].mutable ? "void" : "plain"]);
+                ops.push(["set", i, ri(5), mode < 0.25 ? "upd" : mode < 0.35 && nodes[i].touched ? "touch" : "plain"]);
             }
         }
         /** A lazy compute that runs after a disposal reads the disposed node
@@ -465,7 +465,7 @@ function fuzzOne(seed, steps, opts = {}) {
         if (ops.some((op) => op[0] === "dispose")) {
             step -= 0.5;
             for (let k = NS; k < N; k++) {
-                if (!ref.disposed.has(k)) A[k].get();
+                if (!ref.disposed.has(k)) c.peek(A[k]);
             }
             step += 0.5;
             if (failure) throw failure;
@@ -474,9 +474,9 @@ function fuzzOne(seed, steps, opts = {}) {
         for (const op of ops) {
             if (op[0] === "set") {
                 const [, i, v, mode] = op;
-                if (mode === "void") {
+                if (mode === "touch") {
                     ref.ver[i]++;
-                } else if (nodes[i].mutable || ref.val[i] !== v) {
+                } else if (ref.val[i] !== v) {
                     ref.val[i] = v;
                     ref.ver[i]++;
                 }
@@ -496,10 +496,10 @@ function fuzzOne(seed, steps, opts = {}) {
                 if (op[0] === "set") {
                     const [, i, v, mode] = op;
                     if (mode === "upd") c.set(A[i], () => v);
-                    else if (mode === "void") c.set(A[i], () => {});
+                    else if (mode === "touch") c.touch(A[i], () => {});
                     else c.set(A[i], v);
                 } else if (op[0] === "notify") {
-                    A[op[1]].notify();
+                    c.touch(A[op[1]]);
                 } else if (op[0] === "dispose") {
                     const k = op[1];
                     (k < N ? A[k] : H[k - N]).dispose();
@@ -510,7 +510,7 @@ function fuzzOne(seed, steps, opts = {}) {
             }
         };
         try {
-            if (doBatch) batch(apply);
+            if (doBatch) c.batch(apply);
             else apply();
         } catch (e) {
             if (failure) throw failure;
@@ -542,7 +542,7 @@ function fuzzOne(seed, steps, opts = {}) {
                     if (!A[k].is(DISPOSED)) fail(`compute ${k} is not DISPOSED after dispose()`);
                     continue;
                 }
-                const v = A[k].get();
+                const v = c.peek(A[k]);
                 const want = ref.val[k];
                 if (isDefect(v) ? want !== ERR : want === ERR || num(v) !== num(want)) {
                     fail(`compute ${k}.get() = ${isDefect(v) ? "ERR" : num(v)}, expected ${want === ERR ? "ERR" : num(want)} after step ${step}`);
@@ -689,7 +689,7 @@ function nestedFuzz(seed, steps) {
     function spawnEffect(owner, tpl, label) {
         const rec = { label, last: null, runs: 0, disposed: false, stable: tpl.stable };
         const body = (c) => {
-            const read = tracked(rec, (d) => c.val(nodeOf(d)));
+            const read = tracked(rec, (d) => c.get(nodeOf(d)));
             const cv = read(tpl.cond);
             if (tpl.stable) {
                 for (const d of tpl.a) read(d);
@@ -712,7 +712,7 @@ function nestedFuzz(seed, steps) {
             /** Lazy: a dep may change and change back between its runs. */
             const rec = { label: `C${j}`, last: null, runs: 0, lazy: true };
             shared[j] = c.compute((c) => {
-                const read = tracked(rec, (d) => c.val(nodeOf(d)));
+                const read = tracked(rec, (d) => c.get(nodeOf(d)));
                 return sharedSpec[j](read);
             });
         }
@@ -731,7 +731,7 @@ function nestedFuzz(seed, steps) {
         }
         for (const [i, v] of writes) vals[i] = v;
         try {
-            if (writes.length > 1) batch(() => writes.forEach(([i, v]) => c.set(sigs[i], v)));
+            if (writes.length > 1) c.batch(() => writes.forEach(([i, v]) => c.set(sigs[i], v)));
             else c.set(sigs[writes[0][0]], writes[0][1]);
         } catch (err) {
             throw failure ?? err;
@@ -808,7 +808,7 @@ function cycleFuzz(seed, steps) {
      *  cycle met in this read, is not caught: it fails the node. */
     const safeRead = (c, i) => {
         try {
-            return c.val(A[i]);
+            return c.get(A[i]);
         } catch (e) {
             if (!isDefect(e)) throw e;
             return -1;
@@ -839,7 +839,7 @@ function cycleFuzz(seed, steps) {
     const NOVALUE = {};
     const pullValue = (i) => {
         try {
-            return A[i].get();
+            return c.peek(A[i]);
         } catch (e) {
             if (e instanceof Error && e.message === "Cycle detected") return NOVALUE;
             throw e;
@@ -858,7 +858,7 @@ function cycleFuzz(seed, steps) {
             if (!writes.some((x) => x[0] === i)) writes.push([i, i === gate ? ri(4) : ri(4)]);
         }
         try {
-            if (writes.length > 1) batch(() => { for (const [i, v] of writes) c.set(A[i], v); });
+            if (writes.length > 1) c.batch(() => { for (const [i, v] of writes) c.set(A[i], v); });
             else c.set(A[writes[0][0]], writes[0][1]);
         } catch (e) {
             /** A cycle met by an eager compute's pre-run check reaches the writer. */

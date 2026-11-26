@@ -22,8 +22,8 @@ const projects = c.task(async (c) => {
 	return await c.suspend(api.projects(team, c.controller().signal));
 });
 c.effect((c) => {
-	if (c.pending([user, projects])) show("loading");
-	else show(`${c.val(user).name}: ${c.val(projects).join(", ")}`);
+	if (c.loading([user, projects])) show("loading");
+	else show(`${c.get(user).name}: ${c.get(projects).join(", ")}`);
 });
 ```
 
@@ -93,7 +93,7 @@ This is the tersest of the five: the second derived waits for the first just by 
 
 | | Chains by | Flag needed | Pending UI |
 |---|---|---|---|
-| anod | `await c.suspend(user)` | no | `c.pending([user, projects])` |
+| anod | `await c.suspend(user)` | no | `c.loading([user, projects])` |
 | React + TanStack Query | `enabled` + key | yes | `isPending` |
 | Solid 2.0 | reading `user()` | no | `isPending` (beta bug, see above) |
 | Jotai | `await get(user)` | no | `unwrap` → `undefined` |

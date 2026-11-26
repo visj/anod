@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, EAGER } from "#anod";
+import { signal, root, c, EAGER } from "#anod";
 
 describe("Signal.set", () => {
   describe("updater callback deferral", () => {
@@ -23,7 +23,7 @@ describe("Signal.set", () => {
       });
 
       c.set(s1, 1);
-      expect(s2.get()).toBe(2);
+      expect(c.peek(s2)).toBe(2);
     });
 
     test("set with updater resolves against drain-time value", () => {
@@ -41,7 +41,7 @@ describe("Signal.set", () => {
       });
 
       c.set(s1, 1);
-      expect(s2.get()).toBe(25);
+      expect(c.peek(s2)).toBe(25);
     });
   });
 
@@ -54,7 +54,7 @@ describe("Signal.set", () => {
       /** This effect reads both signals. It must see a consistent
        *  snapshot within each run — s2 should not change mid-cycle. */
       c.effect((cx) => {
-        observed.push(cx.val(s1) + ":" + cx.val(s2));
+        observed.push(cx.get(s1) + ":" + cx.get(s2));
       });
 
       /** This effect writes to s2 when s1 changes. */
@@ -76,8 +76,8 @@ describe("Signal.set", () => {
       const s = signal(0), t = signal(0);
       const log = [];
       c.effect((cx) => {
-        const tv = cx.val(t);
-        const sv = cx.val(s);
+        const tv = cx.get(t);
+        const sv = cx.get(s);
         log.push([tv, sv]);
         if (tv > 0 && sv !== tv * 10) {
           cx.set(s, tv * 10);
@@ -87,18 +87,18 @@ describe("Signal.set", () => {
       expect(log).toEqual([[0, 0], [1, 0], [1, 10]]);
       c.set(s, 3);
       expect(log).toEqual([[0, 0], [1, 0], [1, 10], [1, 3], [1, 10]]);
-      expect(s.get()).toBe(10);
+      expect(c.peek(s)).toBe(10);
 
       const u = signal(0);
       let runs = 0;
       c.effect((cx) => {
         runs++;
-        const v = cx.val(u);
+        const v = cx.get(u);
         if (v < 5) {
           cx.set(u, v + 1);
         }
       });
-      expect(u.get()).toBe(5);
+      expect(c.peek(u)).toBe(5);
       expect(runs).toBe(6);
     });
 
@@ -106,32 +106,32 @@ describe("Signal.set", () => {
       const s = signal(0), go = signal(0);
       const log = [];
       c.effect((cx) => {
-        log.push("A " + cx.val(s));
-        if (cx.val(go) === 1) {
+        log.push("A " + cx.get(s));
+        if (cx.get(go) === 1) {
           cx.set(s, 1);
         }
       });
       c.effect((cx) => {
-        if (cx.val(go) === 1) {
+        if (cx.get(go) === 1) {
           cx.set(s, 2);
         }
       });
       c.set(go, 1);
       /** B's 2 wins the tick and re-runs A, whose 1 re-runs it once more; its next 1 is no change. */
       expect(log).toEqual(["A 0", "A 0", "A 2", "A 1"]);
-      expect(s.get()).toBe(1);
+      expect(c.peek(s)).toBe(1);
     });
 
     test("a writer that reads the signal it writes through a compute re-runs once on its own write", () => {
       const s = signal(1), go = signal(0);
       let runs = 0;
       const seen = [];
-      const k = c.compute((cx) => cx.val(s) * 10);
+      const k = c.compute((cx) => cx.get(s) * 10);
       c.effect((cx) => {
         runs++;
-        cx.val(k);
-        if (cx.val(go)) {
-          cx.set(s, cx.val(go));
+        cx.get(k);
+        if (cx.get(go)) {
+          cx.set(s, cx.get(go));
         }
       });
       c.effect(k, (v) => { seen.push(v); });
@@ -145,18 +145,18 @@ describe("Signal.set", () => {
 
     test("a compute writer re-runs once on its own write, and not on a later no-op change", () => {
       const t = signal(0), s = signal(0), w = signal(0);
-      const d = c.compute((cx) => cx.val(s) + (cx.val(w) > 100 ? 1 : 0));
+      const d = c.compute((cx) => cx.get(s) + (cx.get(w) > 100 ? 1 : 0));
       let runs = 0;
       const writer = c.compute((cx) => {
         runs++;
-        const tv = cx.val(t);
-        cx.val(d);
+        const tv = cx.get(t);
+        cx.get(d);
         if (tv > 0) {
           cx.set(s, tv * 10);
         }
         return tv;
       });
-      c.effect((cx) => { cx.val(writer); });
+      c.effect((cx) => { cx.get(writer); });
       c.set(t, 1);
       expect(runs).toBe(3);
       /** d stays 10. */
@@ -166,7 +166,7 @@ describe("Signal.set", () => {
 
     test("a bound effect is re-run once by the write it made through its dep, and not by a later no-op change", () => {
       const s = signal(0), w = signal(0);
-      const d = c.compute((cx) => cx.val(s) + (cx.val(w) > 100 ? 1 : 0));
+      const d = c.compute((cx) => cx.get(s) + (cx.get(w) > 100 ? 1 : 0));
       const log = [];
       let n = 0;
       c.effect(d, (v, cx) => {
@@ -188,8 +188,8 @@ describe("Signal.set", () => {
       root((r) => {
         r.compute((cx) => {
           runs++;
-          const v = cx.val(src) + cx.val(mirror);
-          cx.set(mirror, cx.val(src) * 10);
+          const v = cx.get(src) + cx.get(mirror);
+          cx.set(mirror, cx.get(src) * 10);
           return v;
         }, void 0, EAGER);
         r.effect(mirror, (m) => { seen.push(m); });
@@ -204,51 +204,51 @@ describe("Signal.set", () => {
       const s = signal(0), t = signal(0);
       const log = [];
       c.effect((cx) => {
-        const tv = cx.val(t);
-        const sv = cx.val(s);
+        const tv = cx.get(t);
+        const sv = cx.get(s);
         log.push([tv, sv]);
         cx.cleanup(() => { cx.set(s, sv + 1); });
       });
       c.set(t, 1);
       expect(log).toEqual([[0, 0], [1, 0], [1, 1]]);
-      expect(s.get()).toBe(1);
+      expect(c.peek(s)).toBe(1);
     });
 
     test("a lazy compute's write lands when a read pulls it, not before", () => {
       const s = signal(1), out = signal(0);
       const d = c.compute((cx) => {
-        cx.set(out, cx.val(s) * 2);
+        cx.set(out, cx.get(s) * 2);
         return 1;
       });
-      expect(out.get()).toBe(2);
+      expect(c.peek(out)).toBe(2);
       c.set(s, 5);
-      expect(out.get()).toBe(2);
-      d.get();
-      expect(out.get()).toBe(10);
+      expect(c.peek(out)).toBe(2);
+      c.peek(d);
+      expect(c.peek(out)).toBe(10);
     });
 
     test("get() of a compute whose dep writes a signal it reads returns the value from before that write", () => {
       /** Changed 2026-11-23 (snapshot): D's write lands in the next tick; the pull returns K on the values it read. */
       const s = signal(0), src = signal(1);
       const d = c.compute((cx) => {
-        const v = cx.val(src);
+        const v = cx.get(src);
         cx.set(s, v * 100);
         return v;
       });
-      const k = c.compute((cx) => cx.val(d) + cx.val(s));
+      const k = c.compute((cx) => cx.get(d) + cx.get(s));
       c.set(src, 2);
-      expect(k.get()).toBe(102);
-      expect(k.get()).toBe(202);
+      expect(c.peek(k)).toBe(102);
+      expect(c.peek(k)).toBe(202);
     });
 
     test("writes from cleanups during a root's disposal reach readers outside the root, not inside", () => {
       const s = signal(0);
       const log = [];
       const r = root((r) => {
-        r.effect((cx) => { log.push("in " + cx.val(s)); });
+        r.effect((cx) => { log.push("in " + cx.get(s)); });
         r.effect((cx) => { cx.cleanup(() => { cx.set(s, 1); }); });
       });
-      c.effect((cx) => { log.push("out " + cx.val(s)); });
+      c.effect((cx) => { log.push("out " + cx.get(s)); });
       r.dispose();
       expect(log).toEqual(["in 0", "out 0", "out 1"]);
     });
@@ -258,23 +258,23 @@ describe("Signal.set", () => {
     test("three chained writers settle after one write, and the end's reader runs once", () => {
       const a = signal(0), b = signal(0), d = signal(0), e = signal(0);
       const seen = [];
-      c.effect((cx) => { seen.push(cx.val(e)); });
-      c.effect((cx) => { cx.set(e, cx.val(d) + 1); });
-      c.effect((cx) => { cx.set(d, cx.val(b) + 1); });
-      c.effect((cx) => { cx.set(b, cx.val(a) + 1); });
-      expect(e.get()).toBe(3);
+      c.effect((cx) => { seen.push(cx.get(e)); });
+      c.effect((cx) => { cx.set(e, cx.get(d) + 1); });
+      c.effect((cx) => { cx.set(d, cx.get(b) + 1); });
+      c.effect((cx) => { cx.set(b, cx.get(a) + 1); });
+      expect(c.peek(e)).toBe(3);
       seen.length = 0;
       c.set(a, 10);
-      expect([b.get(), d.get(), e.get()]).toEqual([11, 12, 13]);
+      expect([c.peek(b), c.peek(d), c.peek(e)]).toEqual([11, 12, 13]);
       expect(seen).toEqual([13]);
     });
 
     test("two effects writing one signal in the same flush: the later write wins, and readers run once", () => {
       const go = signal(0), s = signal("init");
       const seen = [];
-      c.effect((cx) => { seen.push(cx.val(s)); });
-      c.effect((cx) => { if (cx.val(go)) { cx.set(s, "first"); } });
-      c.effect((cx) => { if (cx.val(go)) { cx.set(s, "second"); } });
+      c.effect((cx) => { seen.push(cx.get(s)); });
+      c.effect((cx) => { if (cx.get(go)) { cx.set(s, "first"); } });
+      c.effect((cx) => { if (cx.get(go)) { cx.set(s, "second"); } });
       c.set(go, 1);
       expect(seen).toEqual(["init", "second"]);
     });
@@ -283,9 +283,9 @@ describe("Signal.set", () => {
       const src = signal(1), mid = signal(0);
       const seen = [];
       root((r) => {
-        const view = r.compute((cx) => "v" + cx.val(mid));
+        const view = r.compute((cx) => "v" + cx.get(mid));
         r.effect(view, (v) => { seen.push(v); });
-        r.effect((cx) => { cx.set(mid, cx.val(src) + 1); });
+        r.effect((cx) => { cx.set(mid, cx.get(src) + 1); });
       });
       c.set(src, 5);
       expect(seen).toEqual(["v0", "v2", "v6"]);
@@ -295,20 +295,20 @@ describe("Signal.set", () => {
   describe("queued writes", () => {
     test("inside batch, updaters run in queue order", () => {
       const s1 = signal(0);
-      batch(() => {
+      c.batch(() => {
         c.set(s1, (v) => v + 1);
         c.set(s1, (v) => v * 10);
       });
-      expect(s1.get()).toBe(10);
+      expect(c.peek(s1)).toBe(10);
     });
 
     test("inside batch, the last write wins even when it matches the current value", () => {
       const s1 = signal(0);
-      batch(() => {
+      c.batch(() => {
         c.set(s1, 1);
         c.set(s1, 0);
       });
-      expect(s1.get()).toBe(0);
+      expect(c.peek(s1)).toBe(0);
     });
 
     test("an unchanged write does not hide a later change from subscribers", () => {
@@ -317,19 +317,19 @@ describe("Signal.set", () => {
       c.effect(s1, () => { runs++; });
       runs = 0;
 
-      batch(() => {
+      c.batch(() => {
         c.set(s1, (v) => v);
         c.set(s1, (v) => v + 1);
       });
-      expect(s1.get()).toBe(1);
+      expect(c.peek(s1)).toBe(1);
       expect(runs).toBe(1);
     });
 
     test("an updater that writes another signal: both land in one flush, and readers run once", () => {
       const a = signal(1), b = signal(10);
       const seen = [];
-      c.effect((cx) => { seen.push([cx.val(a), cx.val(b)]); });
-      batch(() => {
+      c.effect((cx) => { seen.push([cx.get(a), cx.get(b)]); });
+      c.batch(() => {
         c.set(a, (v) => {
           c.set(b, 20);
           return v + 1;
@@ -342,31 +342,31 @@ describe("Signal.set", () => {
     test("an updater that reads a derived value mid-batch sees the snapshot, and leaves it fresh for the writes after it", () => {
       const price = signal(10), qty = signal(1), history = signal([]);
       const seen = [];
-      const total = c.compute((cx) => cx.val(price) * cx.val(qty));
-      const label = c.compute((cx) => "$" + cx.val(total));
+      const total = c.compute((cx) => cx.get(price) * cx.get(qty));
+      const label = c.compute((cx) => "$" + cx.get(total));
       c.effect(label, (v) => { seen.push(v); });
-      batch(() => {
+      c.batch(() => {
         c.set(qty, 2);
-        c.set(history, (h) => h.concat([label.get()]));
+        c.set(history, (h) => h.concat([c.peek(label)]));
         c.set(price, 20);
       });
-      expect(history.get()).toEqual(["$10"]);
-      expect(label.get()).toBe("$40");
+      expect(c.peek(history)).toEqual(["$10"]);
+      expect(c.peek(label)).toBe("$40");
       expect(seen).toEqual(["$10", "$40"]);
     });
 
     test("a compute an updater pulls between two writes of one signal catches the second write", () => {
       const s = signal(0), log = signal([]);
-      const dbl = c.compute((cx) => cx.val(s) * 2);
+      const dbl = c.compute((cx) => cx.get(s) * 2);
       const seen = [];
-      c.effect((cx) => { seen.push(cx.val(dbl)); });
-      batch(() => {
+      c.effect((cx) => { seen.push(cx.get(dbl)); });
+      c.batch(() => {
         c.set(s, 7);
-        c.set(log, (l) => l.concat([dbl.get()]));
+        c.set(log, (l) => l.concat([c.peek(dbl)]));
         c.set(s, 5);
       });
-      expect(log.get()).toEqual([0]);
-      expect(dbl.get()).toBe(10);
+      expect(c.peek(log)).toEqual([0]);
+      expect(c.peek(dbl)).toBe(10);
       expect(seen).toEqual([0, 10]);
     });
   });

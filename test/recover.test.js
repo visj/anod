@@ -1,5 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, PANIC, DISPOSED, STABLE } from "#anod";
+import { signal, root, c, DISPOSED, STABLE } from "#anod";
+import { PANIC } from "#anod-internal";
 
 /** Runs fn, and returns what it threw, or null. */
 function thrown(fn) {
@@ -129,7 +130,7 @@ describe("recover", () => {
                 });
 
                 r.effect(c => {
-                    if (c.val(s1) > 0) {
+                    if (c.get(s1) > 0) {
                         throw new Error("compute error");
                     }
                 });
@@ -210,7 +211,7 @@ describe("recover", () => {
 
                 r.effect(c => {
                     runs++;
-                    if (c.val(s1) > 0) {
+                    if (c.get(s1) > 0) {
                         throw new Error("boom");
                     }
                 });
@@ -240,17 +241,17 @@ describe("recover", () => {
                 });
 
                 r.effect(c => {
-                    if (c.val(s1)) {
+                    if (c.get(s1)) {
                         throw new Error("batch error");
                     }
                 });
 
                 r.effect(c => {
-                    s2val = c.val(s2);
+                    s2val = c.get(s2);
                 });
             });
 
-            batch(() => {
+            c.batch(() => {
                 c.set(s1, true);
                 c.set(s2, 42);
             });
@@ -275,7 +276,7 @@ describe("recover", () => {
                 });
 
                 r.effect(c => {
-                    if (c.val(s1)) {
+                    if (c.get(s1)) {
                         throw new Error("triggered");
                     }
                 });
@@ -298,7 +299,7 @@ describe("recover", () => {
 
             const r1 = root(r => {
                 r.effect(c => {
-                    let version = c.val(s1);
+                    let version = c.get(s1);
                     handlerVersion = version;
 
                     c.recover(err => {
@@ -361,7 +362,7 @@ describe("recover", () => {
             const log = [];
             root(r => {
                 r.effect(c => {
-                    const v = c.val(s);
+                    const v = c.get(s);
                     c.cleanup(() => {
                         if (v === 0) {
                             throw "c0";
@@ -382,7 +383,7 @@ describe("recover", () => {
             const log = [];
             root(r => {
                 r.effect(c => {
-                    const v = c.val(s);
+                    const v = c.get(s);
                     c.recover(err => { log.push("rec" + v + ":" + err.error); });
                     c.cleanup(() => {
                         log.push("clean" + v);
@@ -408,7 +409,7 @@ describe("recover", () => {
             let calls = 0;
             root(r => {
                 r.effect(c => {
-                    c.val(s);
+                    c.get(s);
                     c.recover(() => { calls++; });
                 });
             });
@@ -473,8 +474,8 @@ describe("the handler walk", () => {
                         seen.push("leaf2:" + err.error);
                         throw err;
                     });
-                    if (cx2.val(s) === 1) {
-                        cx2.panic("x");
+                    if (cx2.get(s) === 1) {
+                        throw "x";
                     }
                 });
             });
@@ -500,8 +501,8 @@ describe("the handler walk", () => {
                     seen.push(err);
                     throw err;
                 });
-                if (cx.val(s) === 1) {
-                    cx.panic("p");
+                if (cx.get(s) === 1) {
+                    throw "p";
                 }
             });
         });
@@ -522,7 +523,7 @@ describe("the handler walk", () => {
             r.effect((cx) => {
                 cx.recover((err) => {
                     first = err;
-                    cx.panic(err);
+                    throw err;
                 });
                 throw "x";
             });
@@ -539,9 +540,9 @@ describe("the handler walk", () => {
             r.recover((err) => seen.push(err.type + ":" + err.error));
             r.effect((cx) => {
                 cx.recover(() => {
-                    throw bad.get();
+                    throw c.peek(bad);
                 });
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw "orig";
                 }
             });
@@ -556,7 +557,7 @@ describe("the handler walk", () => {
         let eff;
         root((r) => {
             eff = r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 log.push("run" + v);
                 cx.recover(async () => {
                     log.push("async handler");
@@ -579,7 +580,7 @@ describe("the handler walk", () => {
         root((r) => {
             r.recover((err) => log.push("root " + err.error));
             e = r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 if (v === 0) {
                     cx.recover(() => log.push("stale handler"));
                 }
@@ -598,7 +599,7 @@ describe("the handler walk", () => {
         const log = [];
         const a = root((r) => {
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw "later";
                 }
             });
@@ -618,7 +619,7 @@ describe("surviving a failure", () => {
                 cx.recover(() => {
                     asked++;
                 });
-                if (cx.val(s) % 2 === 1) {
+                if (cx.get(s) % 2 === 1) {
                     throw "odd";
                 }
             });
@@ -635,10 +636,10 @@ describe("surviving a failure", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                cx.val(show);
+                cx.get(show);
                 cx.recover((err) => log.push("parent took " + err.error));
                 cx.effect((cx2) => {
-                    const v = cx2.val(s);
+                    const v = cx2.get(s);
                     if (v === 1) {
                         throw "child";
                     }
@@ -662,12 +663,12 @@ describe("surviving a failure", () => {
                 cx.cleanup(() => log.push("parent cleanup"));
                 cx.recover((err) => log.push("parent:" + err.error));
                 cx.effect((cx2) => {
-                    if (cx2.val(s) === 1) {
+                    if (cx2.get(s) === 1) {
                         throw "bad child";
                     }
                 });
                 other = cx.effect((cx2) => {
-                    log.push("other:" + cx2.val(s));
+                    log.push("other:" + cx2.get(s));
                 });
             });
         });
@@ -680,23 +681,23 @@ describe("surviving a failure", () => {
         const s = signal(0);
         const log = [];
         const k = c.compute((cc) => {
-            if (cc.val(s) === 1) {
-                cc.panic("k");
+            if (cc.get(s) === 1) {
+                throw "k";
             }
-            return cc.val(s);
+            return cc.get(s);
         });
         const e1 = c.effect((cx) => {
-            cx.val(k);
+            cx.get(k);
         });
         let e2;
         root((r) => {
             e2 = r.effect((cx) => {
                 cx.recover(() => log.push("h"));
-                cx.val(k);
+                cx.get(k);
             });
         });
         const err = thrown(() => c.set(s, 1));
-        expect(err).toBe(k.get());
+        expect(err).toBe(c.peek(k));
         expect(e1.is(DISPOSED)).toBe(true);
         expect(e2.is(DISPOSED)).toBe(false);
         expect(log).toEqual(["h"]);
@@ -704,7 +705,10 @@ describe("surviving a failure", () => {
 
     test("a bound effect on a compute that panics: its fn is skipped, so its last run's handler is gone and the root takes it", () => {
         const s = signal(0);
-        const comp = c.compute(s, (v, cx) => (v === 1 ? cx.panic("bad") : v));
+        const comp = c.compute(s, (v) => {
+            if (v === 1) throw "bad";
+            return v;
+        });
         const log = [];
         let e;
         root((r) => {
@@ -724,10 +728,10 @@ describe("surviving a failure", () => {
         const b = signal("b0");
         const log = [];
         root((r) => {
-            const a = r.compute((cx) => (cx.val(s) === 0 ? cx.refuse("not yet") : cx.val(s)));
+            const a = r.compute((cx) => (cx.get(s) === 0 ? cx.refuse("not yet") : cx.get(s)));
             r.effect((cx) => {
                 cx.recover((err) => log.push("err " + err.error));
-                log.push(cx.val(a) + " " + cx.val(b));
+                log.push(cx.get(a) + " " + cx.get(b));
             }, STABLE);
         });
         c.set(s, 1);
@@ -747,7 +751,7 @@ describe("handlers that act", () => {
                     log.push("h");
                     cx.set(s, 0);
                 });
-                const v = cx.val(s);
+                const v = cx.get(s);
                 log.push(v);
                 if (v === 1) {
                     throw "x";
@@ -765,7 +769,7 @@ describe("handlers that act", () => {
         let failedOnce = false;
         root((r) => {
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.recover(() => {
                     log.push("retry");
                     cx.refresh();
@@ -791,7 +795,7 @@ describe("handlers that act", () => {
                 cx.recover(() => {
                     eff.refresh();
                 });
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw "again";
                 }
             });
@@ -803,7 +807,7 @@ describe("handlers that act", () => {
         const seen = [];
         root((r) => {
             r.effect((cx) => {
-                seen.push(cx.val(t));
+                seen.push(cx.get(t));
             });
         });
         c.set(t, 1);
@@ -816,7 +820,7 @@ describe("handlers that act", () => {
         let e;
         root((r) => {
             e = r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.cleanup(() => log.push("cleanup " + v));
                 cx.recover(() => cx.dispose());
                 if (v === 1) {
@@ -840,12 +844,12 @@ describe("handlers that act", () => {
                 cx.recover(() => {
                     r1.dispose();
                 });
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw "x";
                 }
             });
             r.effect((cx) => {
-                log.push("sib" + cx.val(s));
+                log.push("sib" + cx.get(s));
             });
         });
         expect(thrown(() => c.set(s, 1))).toBe(null);
@@ -862,7 +866,7 @@ describe("handlers that act", () => {
         root((r) => {
             r.recover((err) => log.push("root:" + err.error));
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     cx.recover((err) => {
                         cx.cleanup(() => log.push("late cleanup"));
                         throw err;
@@ -881,11 +885,11 @@ describe("handlers that act", () => {
         root((r) => {
             r.recover((err) => {
                 r.effect((cx) => {
-                    log.push("banner " + err.error + " " + cx.val(s));
+                    log.push("banner " + err.error + " " + cx.get(s));
                 });
             });
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     throw "bad";
                 }
             });
@@ -910,7 +914,7 @@ describe("creation errors", () => {
                         throw "first";
                     });
                     r.effect((cx) => {
-                        log.push("second " + cx.val(s));
+                        log.push("second " + cx.get(s));
                     });
                 });
             })
@@ -985,7 +989,7 @@ describe("creation errors", () => {
                 throw err;
             });
             r.effect((cx) => {
-                if (cx.val(s) === 0) {
+                if (cx.get(s) === 0) {
                     return;
                 }
                 try {
@@ -1031,8 +1035,8 @@ describe("creation errors", () => {
         const s = signal(0);
         const t = signal(0);
         const bad = c.compute((cx) => {
-            cx.val(s);
-            cx.panic("boom");
+            cx.get(s);
+            throw "boom";
         });
         const log = [];
         root((r) => {
@@ -1042,14 +1046,14 @@ describe("creation errors", () => {
             });
             try {
                 r.effect((cx) => {
-                    cx.val(bad);
+                    cx.get(bad);
                 });
             } catch (e) {
                 log.push("caught");
             }
             r.effect((cx) => {
-                if (cx.val(t) === 1) {
-                    cx.val(bad);
+                if (cx.get(t) === 1) {
+                    cx.get(bad);
                 }
             });
         });
@@ -1070,10 +1074,10 @@ describe("creation errors", () => {
                 throw err;
             });
             r.effect((cx) => {
-                if (cx.val(t) === 1) {
+                if (cx.get(t) === 1) {
                     try {
                         cx.effect((c2) => {
-                            c2.val(bad);
+                            c2.get(bad);
                         });
                     } catch (e) {
                         log.push("caught");
@@ -1081,8 +1085,8 @@ describe("creation errors", () => {
                 }
             });
             r.effect((cx) => {
-                if (cx.val(t) === 1) {
-                    cx.val(bad);
+                if (cx.get(t) === 1) {
+                    cx.get(bad);
                 }
             });
         });
@@ -1100,7 +1104,7 @@ describe("creation errors", () => {
                 throw err;
             });
             r.effect((cx) => {
-                cx.val(s);
+                cx.get(s);
                 cx.recover((err) => {
                     log.push("owner:" + err.error);
                     throw err;
@@ -1152,7 +1156,7 @@ describe("creation errors", () => {
         root((r) => {
             r.recover((e) => seen.push(e.type + ":" + e.error));
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     root((r2) => {
                         inner = r2;
                         r2.cleanup(() => {

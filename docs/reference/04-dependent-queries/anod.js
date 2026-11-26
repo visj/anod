@@ -1,4 +1,4 @@
-import { root, signal } from "anod";
+import { c, root, signal } from "anod";
 
 export function mount({ api, show }) {
 	const userId = signal(1);
@@ -15,16 +15,16 @@ export function mount({ api, show }) {
 		});
 
 		c.effect((c) => {
-			if (c.pending([user, projects])) {
+			if (c.loading([user, projects])) {
 				show("loading");
 			} else {
-				show(`${c.val(user).name}: ${c.val(projects).join(", ")}`);
+				show(`${c.get(user).name}: ${c.get(projects).join(", ")}`);
 			}
 		});
 	});
 
 	return {
-		selectUser: (id) => userId.set(id),
+		selectUser: (id) => c.set(userId, id),
 		unmount: () => app.dispose()
 	};
 }

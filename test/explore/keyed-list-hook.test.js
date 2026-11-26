@@ -1,5 +1,5 @@
 import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
-import { Effect, Root, signal, root, batch, connect, addOwned, startRoot, startEffect, FLAG_BOUND, FLAG_SINGLE, TYPE_OWNER, FLAG_DISPOSED, DISPOSED } from "#anod-internal";
+import { Effect, Root, signal, root, connect, addOwned, startRoot, startEffect, FLAG_BOUND, FLAG_SINGLE, TYPE_OWNER, FLAG_DISPOSED, DISPOSED } from "#anod-internal";
 
 /**
  * Spike, design C: the keyed list of keyed-list.test.js, with its items
@@ -228,7 +228,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
                 rc.effect(value, (v) => { seen.push(x + ":" + v); });
             });
         });
-        batch(() => {
+        c.batch(() => {
             items.set([1]);
             value.set(1);
         });
@@ -245,7 +245,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
                 rc.effect(value, (v) => { seen.push(x + ":" + v); });
             });
         });
-        batch(() => {
+        c.batch(() => {
             value.set(1);
             items.set([1]);
         });

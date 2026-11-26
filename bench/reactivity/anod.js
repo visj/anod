@@ -1,5 +1,5 @@
 import { EXPECTED } from './expected.js';
-import { signal, c, batch, root } from '../../dist/index.js';
+import { signal, c, root } from '../../dist/index.js';
 import { selectBenches, addBench, once, finish, fanSchedule, layeredSources, meshSources } from './shared.js';
 
 let sink = 0;
@@ -71,7 +71,7 @@ function setupDiamond() {
     }
     const sum = c.compute(cx => {
         counter++;
-        return branches.reduce((a, b) => a + cx.val(b), 0);
+        return branches.reduce((a, b) => a + cx.get(b), 0);
     });
     c.on(sum, val => {
         counter++;
@@ -99,7 +99,7 @@ function setupTriangle() {
     list.push(current);
     const sum = c.compute(cx => {
         counter++;
-        return list.reduce((a, b) => a + cx.val(b), 0);
+        return list.reduce((a, b) => a + cx.get(b), 0);
     });
     c.on(sum, val => {
         counter++;
@@ -115,7 +115,7 @@ function setupMux() {
     const heads = new Array(100).fill(null).map(() => signal(0));
     const mux = c.compute(cx => {
         counter++;
-        return heads.map(h => cx.val(h));
+        return heads.map(h => cx.get(h));
     });
     const split = heads
         .map((_, index) => c.compute(mux, val => {
@@ -153,7 +153,7 @@ function setupUnstable() {
         counter++;
         let result = 0;
         for (let i = 0; i < 20; i++) {
-            result += cx.val(head) % 2 ? cx.val(double) : cx.val(inverse);
+            result += cx.get(head) % 2 ? cx.get(double) : cx.get(inverse);
         }
         return result;
     });
@@ -239,11 +239,11 @@ function setupCellx(layers) {
             }),
             prop2: c.compute(cx => {
                 counter++;
-                return cx.val(m.prop1) - cx.val(m.prop3);
+                return cx.get(m.prop1) - cx.get(m.prop3);
             }),
             prop3: c.compute(cx => {
                 counter++;
-                return cx.val(m.prop2) + cx.val(m.prop4);
+                return cx.get(m.prop2) + cx.get(m.prop4);
             }),
             prop4: c.compute(m.prop3, val => {
                 counter++;
@@ -264,16 +264,16 @@ function setupCellx(layers) {
     let toggle = false;
     return () => {
         toggle = !toggle;
-        batch(() => {
+        c.batch(() => {
             c.set(start.prop1, toggle ? 4 : 1);
             c.set(start.prop2, toggle ? 3 : 2);
             c.set(start.prop3, toggle ? 2 : 3);
             c.set(start.prop4, toggle ? 1 : 4);
         });
-        end.prop1.get();
-        end.prop2.get();
-        end.prop3.get();
-        end.prop4.get();
+        c.peek(end.prop1);
+        c.peek(end.prop2);
+        c.peek(end.prop3);
+        c.peek(end.prop4);
     };
 }
 
@@ -285,23 +285,23 @@ function setupMolWire() {
     const B = signal(0);
     const C = c.compute(cx => {
         counter++;
-        return (cx.val(A) % 2) + (cx.val(B) % 2);
+        return (cx.get(A) % 2) + (cx.get(B) % 2);
     });
     const D = c.compute(cx => {
         counter++;
-        return numbers.map(i => ({ x: i + (cx.val(A) % 2) - (cx.val(B) % 2) }));
+        return numbers.map(i => ({ x: i + (cx.get(A) % 2) - (cx.get(B) % 2) }));
     });
     const E = c.compute(cx => {
         counter++;
-        return hard(cx.val(C) + cx.val(A) + cx.val(D)[0].x, 'E');
+        return hard(cx.get(C) + cx.get(A) + cx.get(D)[0].x, 'E');
     });
     const F = c.compute(cx => {
         counter++;
-        return hard(cx.val(D)[2].x || cx.val(B), 'F');
+        return hard(cx.get(D)[2].x || cx.get(B), 'F');
     });
     const G = c.compute(cx => {
         counter++;
-        return cx.val(C) + (cx.val(C) || cx.val(E) % 2) + cx.val(D)[4].x + cx.val(F);
+        return cx.get(C) + (cx.get(C) || cx.get(E) % 2) + cx.get(D)[4].x + cx.get(F);
     });
     c.on(G, val => {
         counter++;
@@ -318,11 +318,11 @@ function setupMolWire() {
     let i = 0;
     return () => {
         i++;
-        batch(() => {
+        c.batch(() => {
             c.set(B, 1);
             c.set(A, 1 + i * 2);
         });
-        batch(() => {
+        c.batch(() => {
             c.set(A, 2 + i * 2);
             c.set(B, 2);
         });
@@ -391,13 +391,13 @@ function setupCreateFan(nodes, fanIn, fanOut) {
                         counter++;
                         let sum = 0;
                         for (let j = 0; j < fanIn; j++) {
-                            sum += cx.val(sources[offset + j]);
+                            sum += cx.get(sources[offset + j]);
                         }
                         return sum;
                     });
                 }
                 list[i] = node;
-                sink += node.get();
+                sink += c.peek(node);
             }
             return list;
         },
@@ -445,7 +445,7 @@ function setupFanSources() {
         counter++;
         let sum = 0;
         for (let i = 0; i < 128; i++) {
-            sum += cx.val(sources[i]);
+            sum += cx.get(sources[i]);
         }
         return sum;
     });
@@ -457,7 +457,7 @@ function setupFanSources() {
         counter++;
         let sum = 0;
         for (let i = 0; i < 128; i += 16) {
-            sum += cx.val(sources[i]);
+            sum += cx.get(sources[i]);
         }
         sink += sum;
     });
@@ -466,7 +466,7 @@ function setupFanSources() {
     let step = 0;
     let value = 128;
     return () => {
-        batch(() => {
+        c.batch(() => {
             for (let i = 0; i < 8; i++) {
                 c.set(sources[writes[step++]], ++value);
             }
@@ -532,8 +532,8 @@ function setupObjectVersioned() {
     const version = signal(0);
     const derived = c.compute(cx => {
         counter++;
-        cx.val(version);
-        return cx.val(payload).count * 2;
+        cx.get(version);
+        return cx.get(payload).count * 2;
     });
     c.on(derived, val => {
         counter++;
@@ -589,7 +589,7 @@ function makeLayeredGraph(fanIn, mesh) {
                 counter++;
                 let sum = 0;
                 for (let s = 0; s < mySources.length; s++) {
-                    sum += cx.val(mySources[s]);
+                    sum += cx.get(mySources[s]);
                 }
                 return sum;
             });
@@ -609,7 +609,7 @@ function makeLayeredGraph(fanIn, mesh) {
 function setupLayered(fanIn, mesh, burst) {
     const { sources, leaves } = makeLayeredGraph(fanIn, mesh);
     for (let r = 0; r < 512; r++) {
-        sink += leaves[r].get();
+        sink += c.peek(leaves[r]);
     }
     let tick = 256;
     const write = () => {
@@ -623,10 +623,10 @@ function setupLayered(fanIn, mesh, burst) {
         if (burst === 1) {
             write();
         } else {
-            batch(write);
+            c.batch(write);
         }
         for (let r = 0; r < 512; r++) {
-            sink += leaves[r].get();
+            sink += c.peek(leaves[r]);
         }
     };
 }
@@ -709,7 +709,7 @@ function makeDynGraph(width, totalLayers, staticFraction, nSources) {
                     counter++;
                     let sum = 0;
                     for (let s = 0; s < mySources.length; s++) {
-                        sum += cx.val(mySources[s]);
+                        sum += cx.get(mySources[s]);
                     }
                     return sum;
                 });
@@ -718,14 +718,14 @@ function makeDynGraph(width, totalLayers, staticFraction, nSources) {
                 const tail = mySources.slice(1);
                 row[myDex] = c.compute(cx => {
                     counter++;
-                    let sum = cx.val(first);
+                    let sum = cx.get(first);
                     const shouldDrop = sum & 0x1;
                     const dropDex = sum % tail.length;
                     for (let i = 0; i < tail.length; i++) {
                         if (shouldDrop && i === dropDex) {
                             continue;
                         }
-                        sum += cx.val(tail[i]);
+                        sum += cx.get(tail[i]);
                     }
                     return sum;
                 });
@@ -747,7 +747,7 @@ function setupDynBuild(width, totalLayers, staticFraction, nSources) {
         const { layers } = makeDynGraph(width, totalLayers, staticFraction, nSources);
         const leaves = layers[layers.length - 1];
         for (let r = 0; r < leaves.length; r++) {
-            sink += leaves[r].get();
+            sink += c.peek(leaves[r]);
         }
     };
 }
@@ -762,7 +762,7 @@ function setupDynUpdate(width, totalLayers, staticFraction, nSources, readFracti
     const leaves = layers[layers.length - 1];
     /** Force-read ALL leaves so lazy frameworks fully materialize the graph. */
     for (let r = 0; r < leaves.length; r++) {
-        sink += leaves[r].get();
+        sink += c.peek(leaves[r]);
     }
     const rand = pseudoRandom('seed');
     const skipCount = Math.round(leaves.length * (1 - readFraction));
@@ -776,7 +776,7 @@ function setupDynUpdate(width, totalLayers, staticFraction, nSources, readFracti
         const sourceDex = iter % srcLen;
         c.set(sources[sourceDex], iter + sourceDex);
         for (let r = 0; r < readLen; r++) {
-            sink += readLeaves[r].get();
+            sink += c.peek(readLeaves[r]);
         }
     };
 }

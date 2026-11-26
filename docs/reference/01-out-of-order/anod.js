@@ -1,4 +1,4 @@
-import { root, signal } from "anod";
+import { c, root, signal } from "anod";
 
 export function mount({ api, show }) {
 	const query = signal("a");
@@ -10,17 +10,17 @@ export function mount({ api, show }) {
 		});
 
 		c.effect((c) => {
-			if (c.pending(results)) {
+			if (c.loading(results)) {
 				show("searching");
 			} else {
-				const { q, items } = c.val(results);
+				const { q, items } = c.get(results);
 				show(`${items.length} results for ${q}`);
 			}
 		});
 	});
 
 	return {
-		type: (q) => query.set(q),
+		type: (q) => c.set(query, q),
 		unmount: () => app.dispose()
 	};
 }

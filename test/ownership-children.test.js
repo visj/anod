@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, DISPOSED, STABLE, EAGER, DEFER } from "#anod";
+import { signal, root, c, DISPOSED, STABLE, EAGER, LAZY } from "#anod";
 
 /**
  * Children made in runs: which run owns them, when they are replaced, and
@@ -55,14 +55,14 @@ describe("children an owner's re-run replaces", () => {
         const log = [];
         const r = root((r) => {
             r.effect((cx) => {
-                if (!cx.val(go)) {
+                if (!cx.get(go)) {
                     return;
                 }
                 const chain = (cx, d) => cx.effect((cx2) => {
                     if (d < 12) {
                         chain(cx2, d + 1);
                     } else {
-                        log.push("deep" + cx2.val(s));
+                        log.push("deep" + cx2.get(s));
                     }
                 });
                 chain(cx, 0);
@@ -80,9 +80,9 @@ describe("children an owner's re-run replaces", () => {
         const log = [];
         const r = root((r) => {
             r.effect((cx) => {
-                const gen = cx.val(s);
+                const gen = cx.get(s);
                 cx.compute((cx2) => {
-                    log.push("k" + gen + ":" + cx2.val(s));
+                    log.push("k" + gen + ":" + cx2.get(s));
                     cx2.cleanup(() => log.push("clean" + gen));
                 }, void 0, EAGER);
             });
@@ -104,9 +104,9 @@ describe("children an owner's re-run replaces", () => {
         const log = [];
         const r = root((r) => {
             r.effect((cx) => {
-                const w = cx.val(which);
+                const w = cx.get(which);
                 cx.effect((cx2) => {
-                    log.push(w === 0 ? "a" + cx2.val(a) : "b" + cx2.val(b));
+                    log.push(w === 0 ? "a" + cx2.get(a) : "b" + cx2.get(b));
                 }, STABLE);
             });
         });
@@ -117,14 +117,14 @@ describe("children an owner's re-run replaces", () => {
         r.dispose();
     });
 
-    test("a DEFER bound child is replaced by each owner re-run before its dep changes: it never runs", () => {
+    test("a LAZY bound child is replaced by each owner re-run before its dep changes: it never runs", () => {
         const s = signal(0);
         const t = signal(0);
         const log = [];
         const r = root((r) => {
             r.effect((cx) => {
-                cx.val(s);
-                cx.effect(t, (v) => log.push("child" + v), DEFER);
+                cx.get(s);
+                cx.effect(t, (v) => log.push("child" + v), LAZY);
             });
         });
         c.set(s, 1);
@@ -141,11 +141,11 @@ describe("children an owner's re-run replaces", () => {
         const log = [];
         const r = root((r) => {
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.on(t, (tv) => log.push("a" + v + ":" + tv));
             });
         });
-        batch(() => {
+        c.batch(() => {
             c.set(s, 1);
             c.set(t, 1);
         });
@@ -158,7 +158,7 @@ describe("children an owner's re-run replaces", () => {
         const log = [];
         const r = root((r) => {
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 log.push("O" + v);
                 cx.effect((cx2) => {
                     log.push("C" + v);
@@ -182,10 +182,10 @@ describe("children an owner's re-run replaces", () => {
         const r = root((r) => {
             r.recover((err) => log.push("root:" + err.error));
             e = r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.cleanup(() => log.push("e-cl" + v));
                 cx.effect((cx2) => {
-                    cx2.val(kid);
+                    cx2.get(kid);
                     kidRuns++;
                     cx2.cleanup(() => log.push("kid-cl" + v));
                 });
@@ -211,7 +211,7 @@ describe("children an owner's re-run replaces", () => {
         const r = root((r) => {
             r.recover(() => log.push("root-handled"));
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.effect(() => {
                     throw new Error("first");
                 });
@@ -228,7 +228,7 @@ describe("children an owner's re-run replaces", () => {
         const log = [];
         const r = root((r) => {
             r.spawn(async (cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.cleanup(() => log.push("sp-clean" + v));
                 await cx.suspend(tick());
                 cx.effect((cx2) => {
@@ -253,7 +253,7 @@ describe("children an owner's re-run replaces", () => {
         let runs = 0;
         const build = (cx, d) => {
             cx.effect((cx2) => {
-                cx2.val(s);
+                cx2.get(s);
                 runs++;
                 cx2.cleanup(() => cleans++);
                 if (d < 400) {
@@ -275,7 +275,7 @@ describe("which run owns a child made outside the run's body", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                const v = cx.val(s);
+                const v = cx.get(s);
                 cx.recover(() => {
                     cx.effect((cx2) => {
                         log.push("hchild" + v);
@@ -300,7 +300,7 @@ describe("which run owns a child made outside the run's body", () => {
         root((r) => {
             r.effect((cx) => {
                 keep = cx;
-                log.push("run" + cx.val(s));
+                log.push("run" + cx.get(s));
             });
         });
         keep.cleanup(() => log.push("late-clean"));
@@ -318,7 +318,7 @@ describe("which run owns a child made outside the run's body", () => {
         let keepB;
         root((r) => {
             r.effect((cx) => {
-                if (cx.val(s) === 1) {
+                if (cx.get(s) === 1) {
                     keepB.effect((cx2) => {
                         log.push("child");
                         cx2.cleanup(() => log.push("child-clean"));
@@ -327,7 +327,7 @@ describe("which run owns a child made outside the run's body", () => {
             });
             r.effect((cx) => {
                 keepB = cx;
-                log.push("b" + cx.val(s));
+                log.push("b" + cx.get(s));
             });
         });
         c.set(s, 1);
@@ -341,7 +341,7 @@ describe("lists of item effects", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                for (const it of cx.val(items)) {
+                for (const it of cx.get(items)) {
                     cx.effect((cx2) => {
                         log.push("run" + it);
                         cx2.cleanup(() => log.push("clean" + it));
@@ -363,7 +363,7 @@ describe("lists of item effects", () => {
         const seen = [];
         const app = root((r) => {
             r.effect((cx) => {
-                for (const it of cx.val(items)) {
+                for (const it of cx.get(items)) {
                     cx.effect((cx2) => {
                         const fn = (v) => seen.push(it + ":" + v);
                         src.add(fn);
@@ -390,11 +390,11 @@ describe("lists of item effects", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                for (const it of cx.val(items)) {
+                for (const it of cx.get(items)) {
                     cx.effect((cx2) => {
-                        const scaled = cx2.compute((cx3) => it * cx3.val(factor));
+                        const scaled = cx2.compute((cx3) => it * cx3.get(factor));
                         cx2.effect((cx3) => {
-                            out[it] = cx3.val(scaled);
+                            out[it] = cx3.get(scaled);
                             cx3.cleanup(() => log.push("action" + it));
                         });
                         cx2.cleanup(() => log.push("item" + it));
@@ -418,7 +418,7 @@ describe("lists of item effects", () => {
         const rows = new Map();
         const app = root((r) => {
             r.effect((cx) => {
-                const next = cx.val(keys);
+                const next = cx.get(keys);
                 for (const [k, row] of rows) {
                     if (!next.includes(k)) {
                         row.dispose();
@@ -459,7 +459,7 @@ describe("lists of item effects", () => {
                 }
             });
             r.effect((cx) => {
-                const next = cx.val(keys);
+                const next = cx.get(keys);
                 for (const [k, row] of rows) {
                     if (!next.includes(k)) {
                         row.dispose();
@@ -470,7 +470,7 @@ describe("lists of item effects", () => {
                     if (!rows.has(k)) {
                         rows.set(k, root((r2) => {
                             r2.effect((cx2) => {
-                                log.push("run" + k + ":" + cx2.val(beat));
+                                log.push("run" + k + ":" + cx2.get(beat));
                                 cx2.cleanup(() => log.push("clean" + k));
                             });
                         }));
@@ -497,9 +497,9 @@ describe("lists of item effects", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                for (const it of cx.val(items)) {
+                for (const it of cx.get(items)) {
                     cx.effect((cx2) => {
-                        if (cx2.val(kill) === it) {
+                        if (cx2.get(kill) === it) {
                             cx2.dispose();
                         }
                         cx2.cleanup(() => log.push("clean" + it));
@@ -524,7 +524,7 @@ describe("lists of item effects", () => {
                     log.push("caught " + e.error);
                     cx.set(failed, true);
                 });
-                if (cx.val(failed)) {
+                if (cx.get(failed)) {
                     log.push("fallback");
                     cx.cleanup(() => log.push("leave fallback"));
                     return;
@@ -534,7 +534,7 @@ describe("lists of item effects", () => {
                 });
                 cx.effect((cx2) => {
                     cx2.cleanup(() => log.push("leave bad"));
-                    if (cx2.val(s) === 1) {
+                    if (cx2.get(s) === 1) {
                         throw "boom";
                     }
                 });
@@ -558,7 +558,7 @@ describe("lists of item effects", () => {
         const log = [];
         root((r) => {
             r.effect((cx) => {
-                for (const it of cx.val(items)) {
+                for (const it of cx.get(items)) {
                     cx.spawn(async (cx2) => {
                         cx2.cleanup(() => log.push("row" + it));
                         await cx2.suspend(d.promise);
@@ -645,17 +645,17 @@ describe("randomized owned trees", () => {
                     last: null
                 };
                 info.e = cx.effect((cx2) => {
-                    const v = cx2.val(sigs[info.read]);
-                    const pv = parentComp ? cx2.val(parentComp) : 0;
-                    const want = parentRead === null ? 0 : sigs[parentRead].get() + 1;
+                    const v = cx2.get(sigs[info.read]);
+                    const pv = parentComp ? cx2.get(parentComp) : 0;
+                    const want = parentRead === null ? 0 : c.peek(sigs[parentRead]) + 1;
                     if (pv !== want && violation === null) {
                         violation = "seed " + seed + ": parent compute " + pv + " vs " + want;
                     }
                     info.last = v;
                     registered++;
                     cx2.cleanup(() => ran++);
-                    const comp = cx2.compute((cx3) => cx3.val(sigs[info.read]) + 1, void 0, info.copt);
-                    if (cx2.val(sigs[info.cond]) % 2 === 0) {
+                    const comp = cx2.compute((cx3) => cx3.get(sigs[info.read]) + 1, void 0, info.copt);
+                    if (cx2.get(sigs[info.cond]) % 2 === 0) {
                         for (let k = 0; k < info.kids; k++) {
                             makeEffect(cx2, depth + 1, comp, info.read);
                         }
@@ -671,7 +671,7 @@ describe("randomized owned trees", () => {
             });
             for (let step = 0; step < 40; step++) {
                 const nw = 1 + Math.floor(rand() * 3);
-                batch(() => {
+                c.batch(() => {
                     for (let w = 0; w < nw; w++) {
                         c.set(sigs[Math.floor(rand() * NS)], Math.floor(rand() * 4));
                     }
@@ -679,7 +679,7 @@ describe("randomized owned trees", () => {
                 expect(violation).toBe(null);
                 for (const info of infos) {
                     if (!info.e.is(DISPOSED)) {
-                        expect(info.last).toBe(sigs[info.read].get());
+                        expect(info.last).toBe(c.peek(sigs[info.read]));
                     }
                 }
             }

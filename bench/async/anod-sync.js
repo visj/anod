@@ -1,7 +1,7 @@
 /**
  * anod's sync form, written line for line like reflex.js and solid.js.
  * Tasks read their inputs before their first await and then await plain
- * promises, and consumers are sync effects that check c.pending() and
+ * promises, and consumers are sync effects that check c.loading() and
  * return, as the README's first delivery path shows. A task re-run
  * meanwhile still has its stale result dropped, as reflex and Solid drop
  * a stale commit, but a stale continuation runs on, as theirs do.
@@ -38,10 +38,10 @@ function wait() {
  */
 function report(r, task, gate, offset = 0) {
     r.effect((c) => {
-        if (c.pending(task)) {
+        if (c.loading(task)) {
             return;
         }
-        gate.hit(c.val(task) - offset);
+        gate.hit(c.get(task) - offset);
     });
 }
 
@@ -52,7 +52,7 @@ function setupTaskUpdate() {
     const s = signal(0);
     root((r) => {
         const t = r.task(async (c) => {
-            const x = c.val(s);
+            const x = c.get(s);
             return await io(x * 2);
         });
         report(r, t, gate);
@@ -74,11 +74,11 @@ function setupSettledAwait() {
     root((r) => {
         const t = r.task(async () => await io(10));
         r.effect((c) => {
-            const x = c.val(s);
-            if (c.pending(t)) {
+            const x = c.get(s);
+            if (c.loading(t)) {
                 return;
             }
-            gate.hit(x + c.val(t));
+            gate.hit(x + c.get(t));
         });
     });
     let i = 0;
@@ -97,7 +97,7 @@ function setupSpawnUpdate() {
     const s = signal(0);
     root((r) => {
         const job = r.task(async (c) => {
-            const x = c.val(s);
+            const x = c.get(s);
             return await io(x);
         });
         report(r, job, gate);
@@ -118,7 +118,7 @@ function setupSpawnAwaits() {
     const s = signal(0);
     root((r) => {
         const job = r.task(async (c) => {
-            let v = c.val(s);
+            let v = c.get(s);
             for (let k = 0; k < 100; k++) {
                 v = await io(v + 1);
             }
@@ -144,14 +144,14 @@ function setupChain() {
     const s = signal(0);
     root((r) => {
         let prev = r.task(async (c) => {
-            const x = c.val(s);
+            const x = c.get(s);
             return await io(x);
         });
         for (let k = 1; k < 10; k++) {
             const dep = prev;
             prev = r.task(async (c) => {
-                const v = c.val(dep);
-                if (c.pending(dep)) {
+                const v = c.get(dep);
+                if (c.loading(dep)) {
                     return wait();
                 }
                 return await io(v + 1);
@@ -175,7 +175,7 @@ function setupWaterfall() {
     const s = signal(0);
     root((r) => {
         const t = r.task(async (c) => {
-            let v = c.val(s);
+            let v = c.get(s);
             for (let k = 0; k < 5; k++) {
                 v = await io(v + 1);
             }
@@ -201,15 +201,15 @@ function setupFanIn() {
         const tasks = [];
         for (let k = 0; k < 10; k++) {
             tasks.push(r.task(async (c) => {
-                const x = c.val(s);
+                const x = c.get(s);
                 return await io(x + k);
             }));
         }
         const all = r.task((c) => {
             const values = [];
             for (let k = 0; k < 10; k++) {
-                values.push(c.val(tasks[k]));
-                if (c.pending(tasks[k])) {
+                values.push(c.get(tasks[k]));
+                if (c.loading(tasks[k])) {
                     return wait();
                 }
             }
@@ -233,7 +233,7 @@ function setupFanOut() {
     const s = signal(0);
     root((r) => {
         const t = r.task(async (c) => {
-            const x = c.val(s);
+            const x = c.get(s);
             return await io(x);
         });
         for (let k = 0; k < 50; k++) {
@@ -256,30 +256,30 @@ function setupDiamond() {
     const s = signal(0);
     root((r) => {
         const a = r.task(async (c) => {
-            const x = c.val(s);
+            const x = c.get(s);
             return await io(x);
         });
         const b = r.task(async (c) => {
-            const v = c.val(a);
-            if (c.pending(a)) {
+            const v = c.get(a);
+            if (c.loading(a)) {
                 return wait();
             }
             return await io(v + 1);
         });
         const d2 = r.task(async (c) => {
-            const v = c.val(a);
-            if (c.pending(a)) {
+            const v = c.get(a);
+            if (c.loading(a)) {
                 return wait();
             }
             return await io(v * 2);
         });
         const d = r.task((c) => {
-            const x = c.val(b);
-            if (c.pending(b)) {
+            const x = c.get(b);
+            if (c.loading(b)) {
                 return wait();
             }
-            const y = c.val(d2);
-            if (c.pending(d2)) {
+            const y = c.get(d2);
+            if (c.loading(d2)) {
                 return wait();
             }
             return x + y;
@@ -304,7 +304,7 @@ function setupTypeahead() {
     const query = signal(0);
     root((r) => {
         const results = r.task(async (c) => {
-            const q = c.val(query);
+            const q = c.get(query);
             return await io(q * 2);
         });
         report(r, results, gate);
@@ -329,7 +329,7 @@ function setupDashboard() {
     root((r) => {
         for (let k = 0; k < 20; k++) {
             const data = r.task(async (c) => {
-                const f = c.val(filter);
+                const f = c.get(filter);
                 return await io(f + k);
             });
             report(r, data, gate, k);
@@ -371,7 +371,7 @@ function setupErrors() {
     const s = signal(0);
     root((r) => {
         const t = r.task(async (c) => {
-            const x = c.val(s);
+            const x = c.get(s);
             const v = await io(x);
             if (v % 2) {
                 throw new LoadError(v);
@@ -379,15 +379,15 @@ function setupErrors() {
             return v * 2;
         });
         r.effect((c) => {
-            if (c.pending(t)) {
+            if (c.loading(t)) {
                 return;
             }
-            const err = c.rejected(t);
+            const err = c.error(t);
             if (err) {
                 gate.hit(-err.error.v);
                 return;
             }
-            gate.hit(c.val(t));
+            gate.hit(c.get(t));
         });
     });
     let i = 0;

@@ -22,14 +22,6 @@ function deferred() {
     return { promise, resolve, reject };
 }
 
-describe("README async examples as written", () => {
-    /** DOC (verifier: confirmed; no set() on a Signal in src/internal.js, README line 49 and on use it; duplicate of round9/sync.test.js "a signal can be written with signal.set()…", which is the one to keep). Hunter's note: the Quick example (and the Task, Spawn, c.suspend(), c.controller() and c.shield() examples) write with `query.set("ant")`, but since the snapshot refactor a signal has no set(): writes go through c.set(signal, value). The examples throw a TypeError as written. */
-    test("the quick example's query.set() exists on a signal", () => {
-        const query = signal("an");
-        expect(typeof query.set).toBe("function");
-    });
-});
-
 describe("abort on a dependency change", () => {
     /** UNCLEAR (verifier): ComputeProto._receive only forwards PENDING for a lazy task (no EAGER or WAITER), and its comment records why: "In-flight async work is left alone: the notice may resolve to no change, so it is only torn down when the node actually re-runs (_update) or is disposed". That reason holds for a PENDING notice, not for a direct dep change: the task is STALE, isCurrent() already drops its late result (checked: value stays, loading), yet c.controller() stays live until a read or disposal. The intro promises the abort; §c.controller() ("aborted when the node re-runs or is disposed") and §Eager creation, lazy pull (re-run on read) allow the narrow reading. Options: (a) abort the run of a loading task when it is marked STALE (route FLAG_LOADING to the COMPUTES branch of _receive, a mask change with no cost for other computes on the sync propagation path, and abort without re-running in the cold drain); a PENDING-marked one is only known dead at its settle (needsUpdate), so it would need a pull in the drain; (b) narrow the intro: aborted when the task re-runs, on its next read, or at once when EAGER or awaited. Recommend (a) for STALE, plus (b)'s wording for indirect deps. Hunter's note: a task loading with no readers whose dep changes leaves its request running. Why: the intro says "When a dependency changes while one is in flight, the old run is dropped: its late response never lands, and its AbortController is aborted"; README §Eager creation, lazy pull says a task is lazy after its first run, so it re-runs (and aborts) only on its next read, or at once with EAGER. The run is already dead (its late response is dropped), so aborting when it goes stale would keep laziness and the intro's promise. Actual: the controller stays live until the next read or disposal: a leaked request. */
     test("a loading task with no readers aborts its request when its dep changes", async () => {
@@ -97,7 +89,7 @@ describe("uncovered guarantees (passing)", () => {
                 return await c.suspend(d.promise);
             });
             c.effect((c) => {
-                c.rejected(data);
+                c.error(data);
             });
         });
         c.set(token, "t2");

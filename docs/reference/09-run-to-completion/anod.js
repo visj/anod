@@ -1,4 +1,4 @@
-import { root, signal } from "anod";
+import { c, root, signal } from "anod";
 
 export function mount({ api }) {
 	const items = signal(["a", "b"]);
@@ -21,7 +21,7 @@ export function mount({ api }) {
 	});
 
 	return {
-		setItems: (list) => items.set(list),
+		setItems: (list) => c.set(items, list),
 		unmount: () => app.dispose()
 	};
 }

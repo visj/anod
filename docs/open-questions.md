@@ -7,7 +7,7 @@ has what happens, why, and the fix I propose.
 
 | # | Test | State |
 |---|---|---|
-| 1 | Two saves, the newer fails: is(ERROR) depends on order | proposal below (was 3.8, held) |
+| 1 | Two saves, the newer fails: is(ERROR) depends on order | **gone** (2026-11-25): the Resource and its saves are replaced by tasks and posts, where a failed post drops its own writes and its error goes to its owner (docs/1.0-api.md §10) |
 | 2 | A task continuation let through before its re-run links its reads into the new run | **fixed** (2026-11-24): tasks are held for their step as effects are; a re-run that waited drops the step's result (docs/1.0-api.md §2) |
 | 3 | resolve(promise) in the callback form | **fixed**: resolve() adopts a promise |
 | 4 | A stream task re-run while its old stream is idle | **fixed**: the old iterator's return() runs at the re-run or disposal |
@@ -81,6 +81,8 @@ both before and after. No regression.
 Size: +139 B gzip for all three (12830 → 12969).
 
 ## 1. Two saves, the newer one fails
+
+**Gone with the Resource (2026-11-25).** Kept for the record: with posts, each click is a post, the first one's answer is written under the second's guess, and the second's failure removes only its own write. The order the answers arrive in can't matter, since the requests are sent one at a time.
 
 **The case.** A like button clicked twice: `r.set(1, save)`, then
 `r.set(2, save)`. The first save succeeds with 1, the second fails.

@@ -1,6 +1,6 @@
-import { describe, test, expect } from "#test-runner";
-import { signal, root, c, REFUSE, PANIC, LOADING, ERROR } from "#anod";
-import { Defect } from "#anod-internal";
+import { describe, describeSrc, test, expect } from "#test-runner";
+import { signal, root, c, REFUSE, LOADING, ERROR } from "#anod";
+import { Defect, PANIC } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = async (n = 10) => {
@@ -94,7 +94,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		g.resolve(21);
 		await settle();
 		expect(doubled.is(LOADING)).toBe(false);
-		expect(doubled.get()).toBe(42);
+		expect(c.peek(doubled)).toBe(42);
 		r.dispose();
 	});
 
@@ -107,7 +107,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 			});
 		});
 		expect(doubled.is(LOADING)).toBe(false);
-		expect(doubled.get()).toBe(10);
+		expect(c.peek(doubled)).toBe(10);
 		r.dispose();
 	});
 
@@ -131,7 +131,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		expect(seen.type).toBe(PANIC);
 		expect(seen.error).toBe("boom");
 		expect(safe.is(ERROR)).toBe(false);
-		expect(safe.get()).toBe("fallback");
+		expect(c.peek(safe)).toBe("fallback");
 		r.dispose();
 	});
 
@@ -150,8 +150,8 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		});
 		await settle();
 		expect(dst.is(ERROR)).toBe(true);
-		expect(dst.get()).toBe(src.get());
-		expect(dst.get().type).toBe(REFUSE);
+		expect(c.peek(dst)).toBe(c.peek(src));
+		expect(c.peek(dst).type).toBe(REFUSE);
 		r.dispose();
 	});
 
@@ -187,8 +187,8 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		g.resolve(1);
 		await settle();
 		expect(dst.is(ERROR)).toBe(true);
-		expect(dst.get().type).toBe(PANIC);
-		expect(dst.get().error).toBeInstanceOf(TypeError);
+		expect(c.peek(dst).type).toBe(PANIC);
+		expect(c.peek(dst).error).toBeInstanceOf(TypeError);
 		r.dispose();
 	});
 
@@ -197,7 +197,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		const got = [];
 		const r = root((r) => {
 			const task = r.task(async (cx) => {
-				const v = cx.val(s);
+				const v = cx.get(s);
 				await cx.suspend(tick());
 				return v;
 			});
@@ -222,7 +222,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		const r = root((r) => {
 			g = gate(r);
 			r.spawn((cx) => {
-				const tag = cx.val(s);
+				const tag = cx.get(s);
 				cx.suspend(g.task, (v) => {
 					got.push(tag + v);
 				});
@@ -301,7 +301,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 			g = gate(r);
 			r.spawn((cx) => {
 				cx.suspend(g.task, (v) => {
-					got.push(v + cx.val(s));
+					got.push(v + cx.get(s));
 				});
 			});
 		});
@@ -319,14 +319,14 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		const got = [];
 		const r = root((r) => {
 			const task = r.task(async (cx) => {
-				const v = cx.val(s);
+				const v = cx.get(s);
 				await cx.suspend(tick());
 				return v;
 			});
 			const tenfold = r.compute(task, (v) => v * 10);
 			r.spawn((cx) => {
 				cx.suspend(task, (v) => {
-					got.push([v, cx.val(tenfold)]);
+					got.push([v, cx.get(tenfold)]);
 				});
 			});
 		});
@@ -391,7 +391,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 			});
 		});
 		await settle();
-		expect(caught).toBeInstanceOf(Error);
+		expect(caught.message).toBe("Cannot suspend() with callbacks in an async fn");
 		g.resolve(1);
 		await settle();
 		r.dispose();
@@ -448,7 +448,7 @@ describe("c.suspend(tasks, onResolve, onReject)", () => {
 		a.resolve(2);
 		b.resolve(3);
 		await settle();
-		expect(sum.get()).toBe(5);
+		expect(c.peek(sum)).toBe(5);
 		r.dispose();
 	});
 
@@ -500,11 +500,11 @@ describe("settle order", () => {
 		const seen = [];
 		const r = root((r) => {
 			const t = r.task(async (cx) => {
-				const v = cx.val(s);
+				const v = cx.get(s);
 				await cx.suspend(new Promise((res) => setTimeout(res, 1)));
 				return v;
 			});
-			const d = r.task(async (cx) => cx.val(t) * 10);
+			const d = r.task(async (cx) => cx.get(t) * 10);
 			r.spawn(async (cx) => {
 				const [a, b] = await cx.suspend([t, d]);
 				seen.push([a, b]);
@@ -523,11 +523,11 @@ describe("settle order", () => {
 		const seen = [];
 		const r = root((r) => {
 			const t = r.task(async (cx) => {
-				const v = cx.val(s);
+				const v = cx.get(s);
 				await cx.suspend(new Promise((res) => setTimeout(res, 1)));
 				return v;
 			});
-			const d = r.task(async (cx) => cx.val(t) * 10);
+			const d = r.task(async (cx) => cx.get(t) * 10);
 			r.spawn((cx) => {
 				cx.suspend([t, d], (values) => {
 					seen.push(values);
@@ -585,7 +585,7 @@ describe("a run that ends before its callbacks run", () => {
 		expect(log).toEqual(["recover boom"]);
 		for (const t of [onTask, onPromise, onSetup]) {
 			expect(t.is(ERROR)).toBe(true);
-			expect(t.get().error.message).toBe("boom");
+			expect(c.peek(t).error.message).toBe("boom");
 		}
 		expect(sp.is(LOADING)).toBe(false);
 	});
@@ -619,8 +619,8 @@ describe("a run that ends before its callbacks run", () => {
 				)
 			);
 			expect(calls).toEqual([]);
-			expect(a.get().error.message).toBe("in resolve");
-			expect(b.get().error.message).toBe("second");
+			expect(c.peek(a).error.message).toBe("in resolve");
+			expect(c.peek(b).error.message).toBe("second");
 		});
 		r.dispose();
 	});
@@ -639,10 +639,10 @@ describe("a run that ends before its callbacks run", () => {
 					(e) => Promise.resolve("recovered:" + e.error.message)
 				)
 			);
-			r.effect((cx) => cx.val(t));
+			r.effect((cx) => cx.get(t));
 		});
 		await settle();
-		expect(t.get()).toBe("recovered:bad");
+		expect(c.peek(t)).toBe("recovered:bad");
 		expect(t.is(LOADING)).toBe(false);
 		r.dispose();
 	});
@@ -669,7 +669,7 @@ describe("a run that ends before its callbacks run", () => {
 		d.resolve();
 		await settle();
 		expect(seen).toEqual([["onReject", REFUSE, "nope"], ["recover", PANIC, "nope"]]);
-		expect(w.get()).toBe(t.get());
+		expect(c.peek(w)).toBe(c.peek(t));
 	});
 });
 
@@ -685,7 +685,7 @@ describe("callback waiters across the task's re-runs", () => {
 				cx.recover((e) => {
 					errs.push(e.error);
 				});
-				if (cx.val(s) === 0) {
+				if (cx.get(s) === 0) {
 					cx.suspend(t);
 					log.push("sync");
 				} else {
@@ -694,15 +694,15 @@ describe("callback waiters across the task's re-runs", () => {
 					});
 				}
 			});
-			t2 = r.task((cx) => (cx.val(s) === 0 ? cx.suspend(t) : cx.suspend(t, (v) => v + 1)));
-			r.effect((cx) => cx.val(t2));
+			t2 = r.task((cx) => (cx.get(s) === 0 ? cx.suspend(t) : cx.suspend(t, (v) => v + 1)));
+			r.effect((cx) => cx.get(t2));
 		});
 		c.set(s, 1);
 		await settle();
 		expect(errs).toEqual([]);
 		expect(log).toEqual(["sync", "cb 7"]);
 		expect(t2.is(ERROR)).toBe(false);
-		expect(t2.get()).toBe(8);
+		expect(c.peek(t2)).toBe(8);
 		r.dispose();
 	});
 
@@ -713,7 +713,7 @@ describe("callback waiters across the task's re-runs", () => {
 		let t;
 		const r = root((r) => {
 			t = r.task(async (cx) => {
-				const n = cx.val(s);
+				const n = cx.get(s);
 				return await cx.suspend(ds[n].promise);
 			});
 			r.spawn(async (cx) => {
@@ -750,7 +750,7 @@ describe("callback waiters across the task's re-runs", () => {
 			const s = signal(0);
 			const src = c.task(() => "src");
 			const t = c.task((c) => {
-				const v = c.val(s);
+				const v = c.get(s);
 				if (v === 0) {
 					return c.suspend(new Promise(() => {}));
 				}
@@ -758,7 +758,7 @@ describe("callback waiters across the task's re-runs", () => {
 			}, "seed");
 			const log = [];
 			c.spawn((c) => {
-				const p = c.pending(t);
+				const p = c.loading(t);
 				c.suspend(t, (v) => {
 					log.push([p, v]);
 				});
@@ -767,5 +767,37 @@ describe("callback waiters across the task's re-runs", () => {
 			await settle();
 			expect(log.length).toBe(1);
 		}
+	});
+});
+
+describeSrc("links a callback step leaves", () => {
+	/** How many links a sender's subscriber lists hold. */
+	const links = (s) => (s._sub1 !== null ? 1 : 0) + (s._subs !== null ? s._subs.length / 2 : 0);
+
+	test("a dep read by the fn and by its step's callback is linked once, however often the node runs", () => {
+		const s = signal(0);
+		const done = c.task(() => 5);
+		c.peek(done);
+		const cm = c.compute((cx) => {
+			cx.get(s);
+			cx.suspend(done, (v) => cx.get(s) + v);
+		});
+		const t = c.task((cx) => {
+			cx.get(s);
+			return cx.suspend(done, (v) => cx.get(s) + v);
+		});
+		const ef = c.effect((cx) => {
+			cx.get(cm);
+			cx.get(t);
+		});
+		const first = links(s);
+		for (let i = 1; i <= 5; i++) {
+			c.set(s, i);
+		}
+		expect(c.peek(cm)).toBe(10);
+		expect(c.peek(t)).toBe(10);
+		expect(links(s)).toBe(first);
+		expect(first).toBe(2);
+		ef.dispose();
 	});
 });

@@ -1,5 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, resource, root, batch, flush, c, ERROR, PANIC } from "#anod";
+import { signal, root, c, ERROR } from "#anod";
+import { flush, PANIC } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick).then(tick);
@@ -24,7 +25,7 @@ describe("throw mid-drain: engine state afterwards", () => {
             r.effect(a, () => { runs++; });
         });
         expect(() => {
-            batch(() => {
+            c.batch(() => {
                 c.set(a, 1);
                 c.set(b, () => { throw new Error("updater"); });
             });
@@ -48,18 +49,18 @@ describe("throw mid-drain: engine state afterwards", () => {
         const b = signal(0);
         const c2 = signal(0);
         expect(() => {
-            batch(() => {
+            c.batch(() => {
                 c.set(a, 1);
                 c.set(b, () => { throw new Error("updater"); });
                 c.set(c2, 5);
             });
         }).toThrow();
-        expect(a.get()).toBe(1);
+        expect(c.peek(a)).toBe(1);
         await settle();
         /** Changed 2026-11-23 (snapshot): an updater runs at the call, so it
          *  throws inside the batch's fn, which stops before it writes c2. */
-        expect(c2.get()).toBe(0);
-        expect(b.get()).toBe(0);
+        expect(c.peek(c2)).toBe(0);
+        expect(c.peek(b)).toBe(0);
     });
 
     /**
@@ -75,7 +76,7 @@ describe("throw mid-drain: engine state afterwards", () => {
         const a = signal(0);
         const b = signal(0);
         expect(() => {
-            batch(() => {
+            c.batch(() => {
                 c.set(a, () => { throw new Error("updater"); });
                 c.set(b, 1);
             });
@@ -83,8 +84,8 @@ describe("throw mid-drain: engine state afterwards", () => {
         /** Changed 2026-11-23 (snapshot): c.set() returns nothing. A
          *  phantom marker would now lose the next queued write, which goes
          *  to _pending without a queue entry: the write must land. */
-        batch(() => { c.set(a, 7); });
-        expect(a.get()).toBe(7);
+        c.batch(() => { c.set(a, 7); });
+        expect(c.peek(a)).toBe(7);
 
         const s = signal(0);
         const r = root((r) => {
@@ -92,8 +93,8 @@ describe("throw mid-drain: engine state afterwards", () => {
         });
         expect(() => c.set(s, 1)).toThrow();
         r.dispose();
-        batch(() => { c.set(s, 100); });
-        expect(s.get()).toBe(100);
+        c.batch(() => { c.set(s, 100); });
+        expect(c.peek(s)).toBe(100);
     });
 
     /**
@@ -143,7 +144,7 @@ describe("throw mid-drain: engine state afterwards", () => {
             r.effect(s, (v) => { if (v === 1) throw new Error("boom"); });
         });
         expect(() => c.set(s, 1)).toThrow();
-        expect(out.get()).toBe(1);
+        expect(c.peek(out)).toBe(1);
         r.dispose();
     });
 
@@ -164,14 +165,14 @@ describe("throw mid-drain: engine state afterwards", () => {
             r.effect(a, () => { runs++; });
         });
         expect(() => {
-            batch(() => {
+            c.batch(() => {
                 c.set(a, 1);
                 throw new Error("abort");
             });
         }).toThrow();
-        const before = a.get();
+        const before = c.peek(a);
         c.set(b, 1);
-        expect(a.get()).toBe(before);
+        expect(c.peek(a)).toBe(before);
         expect(runs).toBe(before === 0 ? 1 : 2);
         r.dispose();
     });
@@ -187,9 +188,9 @@ describe("throw mid-drain: engine state afterwards", () => {
         });
         c.set(s, 1);
         expect(recovered).toBe(1);
-        expect(out.get()).toBe(10);
+        expect(c.peek(out)).toBe(10);
         c.set(s, 2);
-        expect(out.get()).toBe(20);
+        expect(c.peek(out)).toBe(20);
         r.dispose();
     });
 
@@ -215,12 +216,12 @@ describe("throw mid-drain: engine state afterwards", () => {
             r.effect(other, (v) => { seen.push(v); });
         });
         c.set(other, 1);
-        batch(() => {
+        c.batch(() => {
             c.set(other, 2);
             c.set(other, 3);
         });
         c.set(s, -1);
-        expect(s.get()).toBe(-1);
+        expect(c.peek(s)).toBe(-1);
         expect(seen).toEqual([0, 1, 3]);
         r2.dispose();
     });
@@ -265,12 +266,12 @@ describe("re-entrant flush", () => {
         let comp;
         const r = root((r) => {
             r.recover(() => true);
-            comp = r.compute((cx) => { const v = cx.val(s); flush(); return v; });
-            r.effect((cx) => { cx.val(comp); });
+            comp = r.compute((cx) => { const v = cx.get(s); flush(); return v; });
+            r.effect((cx) => { cx.get(comp); });
             r.effect(s, () => {});
         });
         c.set(s, 1);
-        expect(comp.get()).toBe(1);
+        expect(c.peek(comp)).toBe(1);
         r.dispose();
     });
 
@@ -297,7 +298,7 @@ describe("re-entrant flush", () => {
         });
         c.set(s, 1);
         expect(errors).toBe(0);
-        expect(x.get()).toBe(1);
+        expect(c.peek(x)).toBe(1);
         inner.dispose();
         r.dispose();
     });
@@ -315,9 +316,9 @@ describe("re-entrant flush", () => {
         const b = signal(0);
         const seen = [];
         const r = root((r) => {
-            r.effect((cx) => { seen.push(cx.val(a) + ":" + cx.val(b)); });
+            r.effect((cx) => { seen.push(cx.get(a) + ":" + cx.get(b)); });
         });
-        batch(() => {
+        c.batch(() => {
             c.set(a, 1);
             flush();
             c.set(b, 2);
@@ -333,14 +334,14 @@ describe("re-entrant flush", () => {
         const d = signal(0);
         const seen = [];
         const r = root((r) => {
-            r.effect((cx) => { seen.push([cx.val(a), cx.val(b), cx.val(d)].join(",")); });
+            r.effect((cx) => { seen.push([cx.get(a), cx.get(b), cx.get(d)].join(",")); });
         });
         c.set(a, (v) => {
             c.set(b, 1);
-            batch(() => { c.set(d, 2); });
+            c.batch(() => { c.set(d, 2); });
             return v + 1;
         });
-        expect([a.get(), b.get(), d.get()]).toEqual([1, 1, 2]);
+        expect([c.peek(a), c.peek(b), c.peek(d)]).toEqual([1, 1, 2]);
         expect(seen[seen.length - 1]).toBe("1,1,2");
         r.dispose();
     });
@@ -350,21 +351,21 @@ describe("re-entrant flush", () => {
         const b = signal(0);
         let runs = 0;
         const r = root((r) => {
-            r.effect((cx) => { cx.val(a); cx.val(b); runs++; });
+            r.effect((cx) => { cx.get(a); cx.get(b); runs++; });
         });
         runs = 0;
-        batch(() => {
+        c.batch(() => {
             c.set(a, 1);
             try {
-                batch(() => {
+                c.batch(() => {
                     c.set(b, 2);
                     throw new Error("inner");
                 });
             } catch (e) { }
-            expect(a.get()).toBe(0);
+            expect(c.peek(a)).toBe(0);
         });
-        expect(a.get()).toBe(1);
-        expect(b.get()).toBe(2);
+        expect(c.peek(a)).toBe(1);
+        expect(c.peek(b)).toBe(2);
         expect(runs).toBe(1);
         r.dispose();
     });
@@ -382,36 +383,33 @@ describe("writes scheduled while the sender queue drains", () => {
     test("set() from an updater running at drain time is applied", () => {
         const a = signal(0);
         const b = signal(0);
-        batch(() => {
+        c.batch(() => {
             c.set(a, (v) => {
                 c.set(b, 5);
                 return v + 1;
             });
         });
-        expect(a.get()).toBe(1);
-        expect(b.get()).toBe(5);
+        expect(c.peek(a)).toBe(1);
+        expect(c.peek(b)).toBe(5);
     });
 
     /**
-     * The same root cause, reached naturally: the synchronous prefix of a
-     * resource's async callback runs at drain time (asyncAssign -> _runAsync,
-     * src/internal.js:664-667). A write it makes before its first await is
-     * appended past `count` and dropped.
-     * Expected: saving === true, as on the idle r.set(value, fn) path.
-     * Actual: saving stays false.
+     * The same, from a post made in a batch: a write its fn makes before
+     * its first await lands with the batch.
      */
-    test("a write made synchronously by a batched resource callback is applied", async () => {
-        const r = resource("a");
+    test("a write made synchronously by a post in a batch is applied", async () => {
+        const r = c.task(() => "a");
         const saving = signal(false);
-        batch(() => {
-            r.set("b", async (rc) => {
+        c.batch(() => {
+            c.post(async (cx) => {
+                cx.set(r, "b");
                 c.set(saving, true);
-                await rc.suspend(new Promise(() => {}));
+                await new Promise(() => {});
             });
         });
         await settle();
-        expect(r.get()).toBe("b");
-        expect(saving.get()).toBe(true);
+        expect(c.peek(r)).toBe("b");
+        expect(c.peek(saving)).toBe(true);
     });
 
     /**
@@ -427,94 +425,16 @@ describe("writes scheduled while the sender queue drains", () => {
             r.effect(b, () => { runs++; });
         });
         runs = 0;
-        batch(() => {
+        c.batch(() => {
             c.set(a, (v) => {
-                b.get().n = 1;
-                b.notify();
+                c.peek(b).n = 1;
+                c.touch(b);
                 return v + 1;
             });
         });
         expect(runs).toBe(1);
         r.dispose();
     });
-});
-
-describe("resource writes in queued paths", () => {
-    /**
-     * Expected: the batched set(fn) settles synchronously with 11
-     * (README: "If the callback returns a sync value, it settles immediately").
-     * Actual: RangeError "Maximum call stack size exceeded".
-     * Root cause: asyncAssign (src/internal.js:664-667) calls _runAsync at
-     * drain time, and its sync-result branch calls flush() (src/internal.js:611).
-     * The nested flush re-drains SENDERS from index 0, which still holds
-     * this entry. That re-runs assign + asyncFn, which flushes again, and so on.
-     */
-    test("batched resource set(fn) with a sync result settles without overflowing the stack", () => {
-        const r = resource(0);
-        batch(() => {
-            r.set((rr, cur) => cur + 11);
-        });
-        expect(r.get()).toBe(11);
-    });
-
-    /**
-     * Same root cause, reached naturally: an effect writes a resource with
-     * a sync updater-style async callback (queued since the effect runs
-     * inside a flush). Actual: RangeError.
-     */
-    test("resource set(value, fn) with a sync result from inside an effect does not overflow the stack", () => {
-        const s = signal(0);
-        const r = resource(0);
-        const owner = root((o) => {
-            o.effect(s, (v) => {
-                if (v) {
-                    r.set(v, (rr, optimistic) => optimistic * 2);
-                }
-            });
-        });
-        c.set(s, 3);
-        expect(r.get()).toBe(6);
-        owner.dispose();
-    });
-
-    /**
-     * Same root cause through the error path: a queued asyncFn that throws
-     * synchronously goes to _error -> _settle -> flush() (src/internal.js:1790)
-     * during the drain. Actual: RangeError instead of an errored resource.
-     */
-    test("batched resource set(value, fn) whose fn throws synchronously sets the error state", () => {
-        const r = resource(0);
-        batch(() => {
-            r.set(1, () => { throw new Error("sync fail"); });
-        });
-        expect(r.is(ERROR)).toBe(true);
-    });
-
-    /**
-     * Expected: inside a batch, r.set(5) then r.set(asyncFn) keeps 5 visible
-     * and passes current = 5 to the callback ("keep current value visible,
-     * replace when done"; queued writes apply in order).
-     * Actual: r.get() is 0 and the callback sees 0. The single-arg resource
-     * form snapshots `this._value` when queued, and asyncAssign writes that
-     * snapshot back at drain time, reverting 5.
-     * Root cause: src/internal.js:516 (set) captures
-     * { _value: this._value } eagerly, and assign(node, payload._value)
-     * (src/internal.js:665) re-applies it.
-     */
-    test("queued resource set(asyncFn) does not revert an earlier queued write", () => {
-        const r = resource(0);
-        let current = null;
-        batch(() => {
-            r.set(5);
-            r.set((rr, cur) => {
-                current = cur;
-                return new Promise(() => {});
-            });
-        });
-        expect(r.get()).toBe(5);
-        expect(current).toBe(5);
-    });
-
 });
 
 describe("contextual writes (c.set)", () => {
@@ -535,16 +455,16 @@ describe("contextual writes (c.set)", () => {
         const r = root((r) => {
             r.effect(trigger, (t) => { if (t) c.set(a, t); });
             comp = r.compute((cx) => {
-                cx.val(trigger);
-                const v = cx.val(a);
+                cx.get(trigger);
+                const v = cx.get(a);
                 cx.set(b, v);
                 return v;
             });
-            r.effect((cx) => { cx.val(comp); });
+            r.effect((cx) => { cx.get(comp); });
         });
         c.set(trigger, 5);
-        expect(a.get()).toBe(5);
-        expect(comp.get()).toBe(5);
+        expect(c.peek(a)).toBe(5);
+        expect(c.peek(comp)).toBe(5);
         r.dispose();
     });
 
@@ -562,8 +482,8 @@ describe("contextual writes (c.set)", () => {
         const r = root((r) => {
             r.effect(trigger, (t) => { if (t) c.set(a, t); });
             r.effect((cx) => {
-                cx.val(trigger);
-                seen.push(cx.val(a));
+                cx.get(trigger);
+                seen.push(cx.get(a));
                 cx.set(b, seen.length);
             });
         });
@@ -590,7 +510,7 @@ describe("contextual writes (c.set)", () => {
         const seen = [];
         const r = root((r) => {
             r.effect((cx) => {
-                const v = cx.val(name);
+                const v = cx.get(name);
                 seen.push(v);
                 const low = v.toLowerCase();
                 if (low !== v) {
@@ -599,7 +519,7 @@ describe("contextual writes (c.set)", () => {
             });
             r.effect(trigger, (t) => { if (t) c.set(name, "CAROL"); });
         });
-        batch(() => {
+        c.batch(() => {
             c.set(name, "BOB");
             c.set(trigger, 1);
         });
@@ -607,7 +527,7 @@ describe("contextual writes (c.set)", () => {
          *  dropped: "bob" and "CAROL" land in one tick, the last wins, and
          *  the interceptor runs again on its own "carol", which it keeps. */
         expect(seen).toEqual(["alice", "BOB", "CAROL", "carol"]);
-        expect(name.get()).toBe("carol");
+        expect(c.peek(name)).toBe("carol");
         r.dispose();
     });
 
@@ -625,14 +545,14 @@ describe("contextual writes (c.set)", () => {
         const r = root((r) => {
             const x = r.compute(s, (v) => v * 10);
             r.effect((cx) => {
-                const v = cx.val(x);
+                const v = cx.get(x);
                 seen.push(v);
                 if (v === 0) {
                     cx.set(s, 1);
                 }
             });
         });
-        expect(s.get()).toBe(1);
+        expect(c.peek(s)).toBe(1);
         c.set(s, 2);
         /** Changed 2026-11-23 (snapshot): the guard is dropped, so its own write runs it again (10). */
         expect(seen).toEqual([0, 10, 20]);
@@ -647,7 +567,7 @@ describe("contextual writes (c.set)", () => {
         const r = root((r) => {
             const x = r.compute(name, (v) => v);
             r.effect((cx) => {
-                const v = cx.val(x);
+                const v = cx.get(x);
                 seen.push(v);
                 const low = v.toLowerCase();
                 if (low !== v) {
@@ -656,7 +576,7 @@ describe("contextual writes (c.set)", () => {
             });
             r.effect(trigger, (t) => { if (t) c.set(name, "CAROL"); });
         });
-        batch(() => {
+        c.batch(() => {
             c.set(name, "BOB");
             c.set(trigger, 1);
         });
@@ -664,7 +584,7 @@ describe("contextual writes (c.set)", () => {
          *  dropped: "bob" and "CAROL" land in one tick, the last wins, and
          *  the interceptor runs again on its own "carol", which it keeps. */
         expect(seen).toEqual(["alice", "BOB", "CAROL", "carol"]);
-        expect(name.get()).toBe("carol");
+        expect(c.peek(name)).toBe("carol");
         r.dispose();
     });
 
@@ -676,18 +596,18 @@ describe("contextual writes (c.set)", () => {
      * and writes it unconditionally (src/internal.js:2054, 2067). It lacks
      * the `write = false` handling for FLAG_MUTABLE in set()/assign().
      */
-    test("idle c.set with a void updater on signal(v, false) keeps the mutated value", async () => {
-        const list = signal([], false);
+    test("c.touch(s, fn) in a step after an await keeps the changed value", async () => {
+        const list = signal([]);
         let runs = 0;
         const r = root((r) => {
             r.effect(list, () => { runs++; });
             r.spawn(async (cx) => {
                 await cx.suspend(Promise.resolve());
-                cx.set(list, (arr) => { arr.push(1); });
+                cx.touch(list, (arr) => { arr.push(1); });
             });
         });
         await settle();
-        expect(list.get()).toEqual([1]);
+        expect(c.peek(list)).toEqual([1]);
         expect(runs).toBe(2);
         r.dispose();
     });
@@ -699,16 +619,16 @@ describe("contextual writes (c.set)", () => {
         const r = root((r) => {
             r.effect((cx) => {
                 runs++;
-                const v = cx.val(a);
-                cx.val(b);
+                const v = cx.get(a);
+                cx.get(b);
                 cx.set(b, v * 2);
             });
         });
         runs = 0;
-        batch(() => {
+        c.batch(() => {
             c.set(a, 3);
         });
-        expect(b.get()).toBe(6);
+        expect(c.peek(b)).toBe(6);
         /** Changed 2026-11-23 (snapshot): the guard is dropped, so its own
          *  write of b runs it once more, which writes 6 again: no change. */
         expect(runs).toBe(2);
@@ -724,13 +644,13 @@ describe("notify() interplay", () => {
             r.effect(s, () => { runs++; });
         });
         runs = 0;
-        batch(() => {
-            s.notify();
+        c.batch(() => {
+            c.touch(s);
             c.set(s, 1);
-            s.notify();
+            c.touch(s);
         });
         expect(runs).toBe(1);
-        expect(s.get()).toBe(1);
+        expect(c.peek(s)).toBe(1);
         r.dispose();
     });
 });
@@ -741,12 +661,12 @@ describe("ordering and glitch-freedom", () => {
         const b = signal(2);
         const seen = [];
         const r = root((r) => {
-            const sum = r.compute((cx) => cx.val(a) + cx.val(b));
+            const sum = r.compute((cx) => cx.get(a) + cx.get(b));
             r.effect((cx) => {
-                seen.push([cx.val(a), cx.val(b), cx.val(sum)].join(","));
+                seen.push([cx.get(a), cx.get(b), cx.get(sum)].join(","));
             });
         });
-        batch(() => {
+        c.batch(() => {
             c.set(a, 10);
             c.set(b, 20);
             c.set(a, (v) => v + 1);
@@ -755,15 +675,15 @@ describe("ordering and glitch-freedom", () => {
         r.dispose();
     });
 
-    test("signal(v, false) updaters queued in one batch notify once with both mutations", () => {
-        const obj = signal({ n: 0 }, false);
+    test("two c.touch(s, fn) in one batch notify once with both changes", () => {
+        const obj = signal({ n: 0 });
         const seen = [];
         const r = root((r) => {
             r.effect(obj, (o) => { seen.push(o.n); });
         });
-        batch(() => {
-            c.set(obj, (o) => { o.n++; });
-            c.set(obj, (o) => { o.n++; });
+        c.batch(() => {
+            c.touch(obj, (o) => { o.n++; });
+            c.touch(obj, (o) => { o.n++; });
         });
         expect(seen).toEqual([0, 2]);
         r.dispose();

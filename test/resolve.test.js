@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, LOADING, c } from "#anod";
+import { signal, root, LOADING, c } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -37,7 +37,7 @@ describe("stale task activation", () => {
 
 		/** Re-run task within the same flush cycle by batching
 		 *  with another signal that triggers a pull. */
-		batch(() => {
+		c.batch(() => {
 			c.set(source, 2);
 		});
 		await settle();
@@ -123,7 +123,7 @@ describe("stale spawn activation", () => {
 
 		const r = root((c) => {
 			c.spawn(async (c) => {
-				let val = c.val(trigger);
+				let val = c.get(trigger);
 				if (val === 0) {
 					await c.suspend(new Promise((r) => { resolveOld = r; }));
 					observed.push("old:" + val);
@@ -160,7 +160,7 @@ describe("stale spawn activation", () => {
 
 		const r = root((c) => {
 			c.spawn(async (c) => {
-				c.val(trigger);
+				c.get(trigger);
 				spawnRef = c;
 				await c.suspend(tick());
 			});
@@ -187,7 +187,7 @@ describe("stale spawn activation", () => {
 					errors.push(err.message);
 					return true;
 				});
-				let val = c.val(trigger);
+				let val = c.get(trigger);
 				if (val === 0) {
 					await c.suspend(new Promise((_, rej) => { rejectOld = rej; }));
 				} else {

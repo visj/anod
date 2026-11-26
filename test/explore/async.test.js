@@ -1,20 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import {
-    signal,
-    resource,
-    root,
-    batch,
-    flush,
-    c,
-    REFUSE,
-    PANIC,
-    DEFER,
-    STABLE,
-    EAGER,
-    LOADING,
-    ERROR,
-} from "#anod";
-import { Defect } from "#anod-internal";
+import { signal, root, c, REFUSE, LAZY, STABLE, EAGER, LOADING, ERROR } from "#anod";
+import { Defect, flush, PANIC } from "#anod-internal";
 
 const refuse = (error) => new Defect(error, REFUSE);
 const panic = (error) => new Defect(error, PANIC);
@@ -50,18 +36,18 @@ describe("stale activations", () => {
         });
         for (let i = 1; i <= 3; i++) {
             c.set(s, i);
-            t.get();
+            c.peek(t);
         }
         expect(ds.length).toBe(4);
         ds[3].resolve("v3");
         await settle();
-        expect(t.get()).toBe("v3");
+        expect(c.peek(t)).toBe("v3");
         expect(t.is(LOADING)).toBe(false);
         ds[2].resolve("v2");
         ds[1].resolve("v1");
         ds[0].resolve("v0");
         await settle();
-        expect(t.get()).toBe("v3");
+        expect(c.peek(t)).toBe("v3");
         expect(t.is(LOADING)).toBe(false);
         r.dispose();
     });
@@ -73,7 +59,7 @@ describe("stale activations", () => {
         let sp;
         const r = root((r) => {
             sp = r.spawn(async (c) => {
-                const v = c.val(s);
+                const v = c.get(s);
                 const d = deferred();
                 ds[v] = d;
                 await c.suspend(d.promise);
@@ -100,7 +86,7 @@ describe("stale activations", () => {
         const r = root((r) => {
             r.spawn(async (c) => {
                 const version = c.version();
-                const u = c.val(url);
+                const u = c.get(url);
                 const d = deferred();
                 ds[u] = d;
                 await d.promise;
@@ -139,7 +125,7 @@ describe("absorbed upstream change while awaiting", () => {
             const sign = r.compute(s, (v) => v > 0);
             const t = r.task(async (c) => await c.suspend(d.promise));
             sp = r.spawn(async (c) => {
-                c.val(sign);
+                c.get(sign);
                 got.push(await c.suspend(t));
             });
         });
@@ -171,7 +157,7 @@ describe("absorbed upstream change while awaiting", () => {
         const r = root((r) => {
             const sign = r.compute(s, (v) => v > 0);
             t = r.task(async (c) => {
-                c.val(sign);
+                c.get(sign);
                 const ctrl = c.controller();
                 ctrl.signal.addEventListener("abort", () => {
                     aborted = true;
@@ -185,7 +171,7 @@ describe("absorbed upstream change while awaiting", () => {
         d.resolve(5);
         await settle();
         expect(t.is(ERROR)).toBe(false);
-        expect(t.get()).toBe(5);
+        expect(c.peek(t)).toBe(5);
         r.dispose();
     });
 
@@ -206,14 +192,14 @@ describe("absorbed upstream change while awaiting", () => {
             const sign = r.compute(s, (v) => v > 0);
             t = r.task(sign, async (v, c) => await c.suspend(d.promise));
             r.effect((c) => {
-                c.val(t);
+                c.get(t);
             });
         });
         c.set(s, 2);
         d.resolve("done");
         await settle();
         expect(t.is(LOADING)).toBe(false);
-        expect(t.get()).toBe("done");
+        expect(c.peek(t)).toBe("done");
         r.dispose();
     });
 });
@@ -241,7 +227,7 @@ describe("settling to an unchanged value", () => {
                 return "same";
             });
             r.spawn(async (c) => {
-                const tag = c.val(x);
+                const tag = c.get(x);
                 const v = await c.suspend(t);
                 got.push(tag + ":" + v);
             });
@@ -316,7 +302,7 @@ describe("settling to an unchanged value", () => {
                 return "ok";
             });
             r.effect((c) => {
-                c.val(t);
+                c.get(t);
             });
         });
         ds[0].resolve();
@@ -348,9 +334,9 @@ describe("settling to an unchanged value", () => {
         const r = root((r) => {
             t = r.task((c) => c.defer(s) * 2);
         });
-        expect(t.get()).toBe(2);
+        expect(c.peek(t)).toBe(2);
         c.set(s, 5);
-        expect(t.get()).toBe(10);
+        expect(c.peek(t)).toBe(10);
         r.dispose();
     });
 });
@@ -358,13 +344,13 @@ describe("settling to an unchanged value", () => {
 describe("c.pending / c.rejected", () => {
     /**
      * BUG. Expected (README "Async state checks"): the documented
-     * `if (c.pending(t)) ...; const err = c.rejected(t); ...` pattern reaches
-     * the error branch. Actual: c.pending() throws the task's error, so the
+     * `if (c.loading(t)) ...; const err = c.error(t); ...` pattern reaches
+     * the error branch. Actual: c.loading() throws the task's error, so the
      * effect crashes (here into the root's recover) and "error:boom" is never
-     * logged. pending() reads through this.val(task) (src/internal.js:1626 and
+     * logged. pending() reads through this.get(task) (src/internal.js:1626 and
      * :1633), and val() rethrows FLAG_ERROR senders.
      */
-    test("c.pending() on a rejected task returns false instead of throwing", async () => {
+    test("c.loading() on a rejected task returns false instead of throwing", async () => {
         const log = [];
         const errors = [];
         const r = root((r) => {
@@ -377,11 +363,11 @@ describe("c.pending / c.rejected", () => {
                 throw new Error("boom");
             });
             r.effect((c) => {
-                if (c.pending(t)) {
+                if (c.loading(t)) {
                     log.push("loading");
                     return;
                 }
-                const err = c.rejected(t);
+                const err = c.error(t);
                 if (err) {
                     log.push("error:" + err.error.message);
                     return;
@@ -395,107 +381,6 @@ describe("c.pending / c.rejected", () => {
         r.dispose();
     });
 
-});
-
-describe("resource", () => {
-    /**
-     * BUG (medium). Expected: a plain set() is a newer write than the in-flight
-     * async write, so last-write-wins keeps "plain" and the resource stops
-     * loading (README: when a new set() fires, the old callback "doesn't yield
-     * back" and only the latest activation settles). Actual: loading stays true
-     * and the stale server result "server" later overwrites "plain". The plain
-     * path of set() (src/internal.js:520-551) neither bumps node._time nor
-     * clears FLAG_LOADING, so the old activation still passes the time guards in
-     * CellProto.suspend (src/internal.js:1752) and resolvePromise (src/internal.js:3666).
-     */
-    test("plain set() during an in-flight async write is not overwritten by the stale result", async () => {
-        const r = resource("a");
-        const d = deferred();
-        r.set("b", async (c) => await c.suspend(d.promise));
-        expect(r.is(LOADING)).toBe(true);
-        r.set("plain");
-        const loadingAfterPlainSet = r.is(LOADING);
-        d.resolve("server");
-        await settle();
-        expect(r.get()).toBe("plain");
-        expect(loadingAfterPlainSet).toBe(false);
-        expect(r.is(LOADING)).toBe(false);
-    });
-
-    /**
-     * BUG. Expected: a spawn awaiting a loading resource resumes once the
-     * resource settles, however it settles. Actual: got stays [] forever.
-     * A sync-returning asyncFn takes the ASYNC_SYNC branch of _runAsync
-     * (src/internal.js:603-612), which bumps _time (orphaning the in-flight
-     * activation), clears FLAG_LOADING and writes the value, but never resolves
-     * the Cell's _waiters the way CellProto._settle does (src/internal.js:1780-1787).
-     */
-    test("sync asyncFn superseding an in-flight write resolves the resource's waiters", async () => {
-        const r = resource(0);
-        const d = deferred();
-        const got = [];
-        r.set(async (c) => await c.suspend(d.promise));
-        const rt = root((rt) => {
-            rt.spawn(async (c) => {
-                got.push(await c.suspend(r));
-            });
-        });
-        r.set(() => 7);
-        await settle();
-        expect(r.is(LOADING)).toBe(false);
-        expect(r.get()).toBe(7);
-        expect(got).toEqual([7]);
-        rt.dispose();
-    });
-
-    /**
-     * BUG (medium). Expected: effects that check c.pending(r) see the optimistic
-     * value as loading: ["a:false", "b:true", "c:false"]. Actual:
-     * ["a:false", "b:false", "c:false"]: the effect never observes the loading
-     * state, although r.is(LOADING) is true right after set() returns. set() notifies
-     * and flushes the optimistic write (src/internal.js:545-546) before
-     * _runAsync sets FLAG_LOADING (src/internal.js:596), and setting
-     * FLAG_LOADING notifies nobody. An effect like the README's resource
-     * example (`console.log(val, name.is(LOADING) ? "(loading)" : "")`), if created
-     * before the optimistic write, prints "charlie" without "(loading)".
-     */
-    test("effect checking c.pending(resource) sees the optimistic value as loading", async () => {
-        const r = resource("a");
-        const d = deferred();
-        const log = [];
-        const rt = root((rt) => {
-            rt.effect((c) => {
-                log.push(c.val(r) + ":" + c.pending(r));
-            });
-        });
-        r.set("b", async (c) => await c.suspend(d.promise));
-        expect(r.is(LOADING)).toBe(true);
-        d.resolve("c");
-        await settle();
-        expect(log).toEqual(["a:false", "b:true", "c:false"]);
-        rt.dispose();
-    });
-
-    test("LWW without c.suspend: out-of-order raw promises keep the latest write", async () => {
-        const r = resource(0);
-        const d1 = deferred();
-        const d2 = deferred();
-        r.set(1, async () => {
-            await d1.promise;
-            return "old";
-        });
-        r.set(2, async () => {
-            await d2.promise;
-            return "new";
-        });
-        d2.resolve();
-        await settle();
-        expect(r.get()).toBe("new");
-        d1.resolve();
-        await settle();
-        expect(r.get()).toBe("new");
-        expect(r.is(LOADING)).toBe(false);
-    });
 });
 
 describe("callback suspend", () => {
@@ -515,7 +400,7 @@ describe("callback suspend", () => {
             });
         });
         expect(t.is(LOADING)).toBe(false);
-        expect(t.get()).toBe(42);
+        expect(c.peek(t)).toBe(42);
         r.dispose();
     });
 
@@ -532,7 +417,7 @@ describe("callback suspend", () => {
             });
         });
         expect(t.is(ERROR)).toBe(true);
-        expect(t.get()).toEqual(panic("bad"));
+        expect(c.peek(t)).toEqual(panic("bad"));
         r.dispose();
     });
 
@@ -548,16 +433,16 @@ describe("callback suspend", () => {
         const s = signal(0);
         let inside;
         const r = root((r) => {
-            batch(() => {
+            c.batch(() => {
                 r.task((c) => {
                     c.suspend((res) => res(1));
                 });
                 c.set(s, 1);
-                inside = s.get();
+                inside = c.peek(s);
             });
         });
         expect(inside).toBe(0);
-        expect(s.get()).toBe(1);
+        expect(c.peek(s)).toBe(1);
         r.dispose();
     });
 
@@ -574,10 +459,10 @@ describe("callback suspend", () => {
         let t;
         const r = root((r) => {
             r.effect((c) => {
-                c.val(s);
+                c.get(s);
             });
             r.effect((c) => {
-                if (c.val(s) === 1) {
+                if (c.get(s) === 1) {
                     t = c.task((tc) => {
                         tc.suspend((res) => res(1));
                     });
@@ -586,7 +471,7 @@ describe("callback suspend", () => {
         });
         c.set(s, 1);
         expect(t.is(ERROR)).toBe(false);
-        expect(t.get()).toBe(1);
+        expect(c.peek(t)).toBe(1);
         r.dispose();
     });
 });
@@ -609,7 +494,7 @@ describe("shield", () => {
         const ds = [];
         const r = root((r) => {
             r.spawn(async (c) => {
-                const v = c.val(list);
+                const v = c.get(list);
                 runs.push(v);
                 c.shield();
                 const d = deferred();
@@ -621,7 +506,7 @@ describe("shield", () => {
         c.set(list, "b");
         ds[0].resolve();
         await settle();
-        expect(status.get()).toBe("saved:a");
+        expect(c.peek(status)).toBe("saved:a");
         expect(runs).toEqual(["a", "b"]);
         r.dispose(true);
     });
@@ -640,7 +525,7 @@ describe("c.controller()", () => {
         const ctrls = [];
         const r = root((r) => {
             r.spawn(async (c) => {
-                c.val(s);
+                c.get(s);
                 ctrls.push(c.controller(), c.controller());
                 await c.suspend(new Promise(() => {}));
             });
@@ -653,11 +538,14 @@ describe("c.controller()", () => {
 });
 
 describe("c.suspend([...])", () => {
-    test("mixed array of a loading resource and a loading task resolves once both settle", async () => {
-        const res = resource("r0");
+    test("mixed array of a task a post has written and a loading task resolves once both settle", async () => {
+        const res = c.task(() => "r0");
         const dr = deferred();
         let out = null;
-        res.set(async (c) => await c.suspend(dr.promise));
+        c.post(async (cx) => {
+            cx.set(res, "r0");
+            cx.set(res, await dr.promise);
+        });
         const r = root((r) => {
             const t = r.task(async (c) => {
                 await c.suspend(delay(5));
@@ -680,7 +568,7 @@ describe("c.suspend([...])", () => {
         const log = [];
         const r = root((r) => {
             const b = r.task(async (c) => {
-                const v = c.val(ok);
+                const v = c.get(ok);
                 await c.suspend(delay(5));
                 if (!v) {
                     throw new Error("nope");
@@ -721,7 +609,7 @@ describe("c.suspend([...])", () => {
                 return "A";
             });
             const b = r.task(async (c) => {
-                const v = c.val(ok);
+                const v = c.get(ok);
                 await c.suspend(delay(5));
                 if (!v) {
                     throw new Error("nope");
@@ -762,7 +650,7 @@ describe("c.suspend([...])", () => {
                 return "A";
             });
             const b = r.task(async (c) => {
-                const v = c.val(ok);
+                const v = c.get(ok);
                 await c.suspend(tick());
                 if (!v) {
                     throw new Error("nope");
@@ -804,12 +692,12 @@ describe("c.suspend([...])", () => {
         const r = root((r) => {
             const slow = r.task(async (c) => await c.suspend(new Promise(() => {})));
             const t = r.task(async (c) => {
-                const v = c.val(tv);
+                const v = c.get(tv);
                 await c.suspend(tick());
                 return v;
             });
             r.spawn(async (c) => {
-                if (c.val(mode) === 0) {
+                if (c.get(mode) === 0) {
                     await c.suspend([slow]);
                     return;
                 }
@@ -817,7 +705,7 @@ describe("c.suspend([...])", () => {
             });
         });
         await settle();
-        batch(() => {
+        c.batch(() => {
             c.set(mode, 1);
             c.set(tv, 2);
         });
@@ -896,14 +784,14 @@ describe("async iterators", () => {
             });
         });
         await settle();
-        expect(t.get()).toBe(1);
+        expect(c.peek(t)).toBe(1);
         expect(t.is(LOADING)).toBe(false);
         d.resolve();
         await settle();
         expect(t.is(ERROR)).toBe(true);
         expect(t.is(LOADING)).toBe(false);
-        expect(t.get().type).toBe(PANIC);
-        expect(t.get().error.message).toBe("late");
+        expect(c.peek(t).type).toBe(PANIC);
+        expect(c.peek(t).error.message).toBe("late");
         r.dispose();
     });
 });
@@ -959,7 +847,7 @@ describe("c.suspend() inputs", () => {
 
     /**
      * BUG (medium). Expected: awaiting yourself is rejected like
-     * c.val(self) ("Cannot read a disposed node or yourself"). Actual: the task
+     * c.get(self) ("Cannot read a disposed node or yourself"). Actual: the task
      * registers itself as its own waiter and deadlocks, loading forever with no
      * error. _suspendTask (src/internal.js:1368-1372) only checks FLAG_DISPOSED,
      * not `taskNode === node`.
@@ -999,12 +887,12 @@ describe("errors across await", () => {
         const r = root((r) => {
             t = r.task(async (c) => {
                 await c.suspend(tick());
-                c.panic("bad");
+                throw "bad";
             });
         });
         await settle();
         expect(t.is(ERROR)).toBe(true);
-        expect(t.get()).toEqual(panic("bad"));
+        expect(c.peek(t)).toEqual(panic("bad"));
         r.dispose();
     });
 
@@ -1022,7 +910,7 @@ describe("errors across await", () => {
                     return true;
                 });
                 await c.suspend(tick());
-                c.panic("bad");
+                throw "bad";
             });
         });
         await settle();
@@ -1040,7 +928,7 @@ describe("errors across await", () => {
         });
         await settle();
         expect(t.is(ERROR)).toBe(true);
-        expect(t.get()).toEqual(refuse("nope"));
+        expect(c.peek(t)).toEqual(refuse("nope"));
         r.dispose();
     });
 

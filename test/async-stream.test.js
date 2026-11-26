@@ -78,10 +78,10 @@ describe("async generators and iterables", () => {
 			return 3;
 		}, 0);
 		c.effect((c) => {
-			seen.push([c.pending(t), c.val(t)]);
+			seen.push([c.loading(t), c.get(t)]);
 		});
 		await settle(20);
-		expect(t.get()).toBe(3);
+		expect(c.peek(t)).toBe(3);
 		expect(t.is(LOADING)).toBe(false);
 		expect(seen[seen.length - 1]).toEqual([false, 3]);
 		expect(seen.map((x) => x[1])).toContain(2);
@@ -105,7 +105,7 @@ describe("async generators and iterables", () => {
 		});
 		await settle();
 		expect(t.is(LOADING)).toBe(false);
-		expect(t.get()).toBe(7);
+		expect(c.peek(t)).toBe(7);
 		r.dispose();
 	});
 
@@ -116,8 +116,8 @@ describe("async generators and iterables", () => {
 		const r = root((r) => {
 			const prices = r.task(sym, (s) => feeds[s].it);
 			r.effect((c) => {
-				if (!c.pending(prices)) {
-					log.push(c.val(prices));
+				if (!c.loading(prices)) {
+					log.push(c.get(prices));
 				}
 			});
 		});
@@ -139,7 +139,7 @@ describe("async generators and iterables", () => {
 		const feeds = [feed(), feed()];
 		let s;
 		const r = root((r) => {
-			s = r.spawn((c) => feeds[c.val(n) - 1].it);
+			s = r.spawn((c) => feeds[c.get(n) - 1].it);
 		});
 		expect(s.is(LOADING)).toBe(true);
 		feeds[0].push("a");
@@ -163,7 +163,7 @@ describe("async generators and iterables", () => {
 			}
 		});
 		await settle();
-		expect(t.get()).toBe(1);
+		expect(c.peek(t)).toBe(1);
 		t.dispose();
 		d.resolve();
 		await settle();
@@ -178,22 +178,22 @@ describe("async generators and iterables", () => {
 		const r = root((r) => {
 			/** Gives unit a stamp from another node's run. */
 			r.effect((c) => {
-				c.val(unit);
+				c.get(unit);
 			});
 			t = r.task(async function* (c) {
 				runs++;
 				yield "first";
 				await d.promise;
-				yield "price " + c.val(unit);
+				yield "price " + c.get(unit);
 			});
 			r.effect((c) => {
-				c.val(t);
+				c.get(t);
 			});
 		});
 		await settle();
 		d.resolve();
 		await settle();
-		expect(t.get()).toBe("price €");
+		expect(c.peek(t)).toBe("price €");
 		expect(() => c.set(unit, "$")).not.toThrow();
 		await settle();
 		expect(runs).toBe(2);
@@ -227,8 +227,8 @@ describe("async generators and iterables", () => {
 		});
 		let runs = 0;
 		c.effect((c) => {
-			if (!c.pending(t)) {
-				c.val(t);
+			if (!c.loading(t)) {
+				c.get(t);
 				runs++;
 			}
 		});
@@ -242,13 +242,13 @@ describe("async generators and iterables", () => {
 	test("a generator task that failed and reloads, then ends without a yield, does not keep the old error", async () => {
 		const mode = signal(0);
 		const t = c.task(async function* (c) {
-			if (c.val(mode) === 0) {
+			if (c.get(mode) === 0) {
 				throw new Error("first");
 			}
 			await tick();
 		});
 		c.effect((c) => {
-			c.rejected(t);
+			c.error(t);
 		});
 		await settle();
 		expect(t.is(ERROR)).toBe(true);
@@ -271,8 +271,8 @@ describe("async generators and iterables", () => {
 			)
 		);
 		c.effect((c) => {
-			if (!c.pending(t)) {
-				seen.push(c.val(t));
+			if (!c.loading(t)) {
+				seen.push(c.get(t));
 			}
 		});
 		await settle();
@@ -314,9 +314,9 @@ describe("thenables", () => {
 		expect(fromFn.is(LOADING)).toBe(true);
 		resolve(Promise.resolve(5));
 		await new Promise((res) => setTimeout(res, 10));
-		expect(fromFn.get()).toBe(9);
-		expect(fromStep.get()).toBe(42);
-		expect(fromSetup.get()).toBe(5);
+		expect(c.peek(fromFn)).toBe(9);
+		expect(c.peek(fromStep)).toBe(42);
+		expect(c.peek(fromSetup)).toBe(5);
 		expect(got).toEqual([5, [2, "b", "c"]]);
 		r.dispose();
 	});
@@ -364,12 +364,90 @@ describe("thenables", () => {
 		});
 		await settle();
 		expect(both.is(ERROR)).toBe(false);
-		expect(both.get()).toBe(4);
+		expect(c.peek(both)).toBe(4);
 		expect(rejects.is(ERROR)).toBe(true);
-		expect(msg(rejects.get())).toBe("sync-reject");
+		expect(msg(c.peek(rejects))).toBe("sync-reject");
 		expect(msg(got)).toBe("bad-then");
 		expect(typeof got.type).toBe("number");
-		expect(throws.get()).toBe("recovered");
+		expect(c.peek(throws)).toBe("recovered");
 		r.dispose();
+	});
+});
+
+describe("an iterator that breaks the protocol", () => {
+	/** Records unhandled rejections while fn and a few ticks run. */
+	async function unhandledDuring(fn) {
+		const seen = [];
+		const handler = (err) => {
+			seen.push(err);
+		};
+		process.on("unhandledRejection", handler);
+		try {
+			await fn();
+			await settle(20);
+		} finally {
+			process.off("unhandledRejection", handler);
+		}
+		return seen;
+	}
+
+	test("a next() that throws after a yield fails the task, and nothing is unhandled", async () => {
+		let n = 0;
+		let t;
+		const unhandled = await unhandledDuring(async () => {
+			t = c.task(() => ({
+				[Symbol.asyncIterator]() {
+					return {
+						next() {
+							if (n++ === 0) {
+								return Promise.resolve({ value: 1, done: false });
+							}
+							throw new Error("next threw");
+						}
+					};
+				}
+			}), 0);
+			c.peek(t);
+		});
+		expect(t.is(ERROR)).toBe(true);
+		expect(msg(c.peek(t))).toBe("next threw");
+		expect(unhandled).toEqual([]);
+		t.dispose();
+	});
+
+	test("a next() that gives no promise fails the task", async () => {
+		const t = c.task(() => ({
+			[Symbol.asyncIterator]() {
+				return {
+					next() {
+						return { value: 7, done: false };
+					}
+				};
+			}
+		}), 0);
+		c.peek(t);
+		await settle();
+		expect(t.is(ERROR)).toBe(true);
+		t.dispose();
+	});
+
+	test("a return() that rejects when the stream is closed is let go", async () => {
+		const unhandled = await unhandledDuring(async () => {
+			const t = c.task(() => ({
+				[Symbol.asyncIterator]() {
+					return {
+						next() {
+							return new Promise(() => {});
+						},
+						return() {
+							return Promise.reject(new Error("return rejected"));
+						}
+					};
+				}
+			}), 0);
+			c.peek(t);
+			t.dispose();
+		});
+		expect(unhandled).toEqual([]);
 	});
 });

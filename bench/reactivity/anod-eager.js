@@ -6,7 +6,8 @@
  */
 import { bench, run } from 'mitata';
 import { EXPECTED_EAGER } from './expected.js';
-import { signal, root, batch, flush, c, EAGER } from '../../dist/index.js';
+import { signal, root, c, EAGER } from '../../dist/index.js';
+import { flush } from '../../dist/internal.js';
 import { saveRun } from './save-run.js';
 
 let sink = 0;
@@ -32,10 +33,10 @@ function setupDeep() {
         let current = head;
         for (let i = 0; i < len; i++) {
             const prev = current;
-            current = eager(r, cx => { counter++; return cx.val(prev) + 1; });
+            current = eager(r, cx => { counter++; return cx.get(prev) + 1; });
         }
         const tail = current;
-        r.effect(cx => { counter++; sink += cx.val(tail); });
+        r.effect(cx => { counter++; sink += cx.get(tail); });
         let i = 0;
         run = () => { head.post(++i); flush(); };
     });
@@ -47,9 +48,9 @@ function setupBroad() {
     root((r) => {
         const head = signal(0);
         for (let i = 0; i < 50; i++) {
-            const current = eager(r, cx => { counter++; return cx.val(head) + i; });
-            const current2 = eager(r, cx => { counter++; return cx.val(current) + 1; });
-            r.effect(cx => { counter++; sink += cx.val(current2); });
+            const current = eager(r, cx => { counter++; return cx.get(head) + i; });
+            const current2 = eager(r, cx => { counter++; return cx.get(current) + 1; });
+            r.effect(cx => { counter++; sink += cx.get(current2); });
         }
         let i = 0;
         run = () => { head.post(++i); flush(); };
@@ -64,11 +65,11 @@ function setupDiamond() {
         const head = signal(0);
         const branches = [];
         for (let i = 0; i < width; i++) {
-            const b = eager(r, cx => { counter++; return cx.val(head) + 1; });
+            const b = eager(r, cx => { counter++; return cx.get(head) + 1; });
             branches.push(b);
         }
-        const sum = eager(r, cx => { counter++; return branches.reduce((a, b) => a + cx.val(b), 0); });
-        r.effect(cx => { counter++; sink += cx.val(sum); });
+        const sum = eager(r, cx => { counter++; return branches.reduce((a, b) => a + cx.get(b), 0); });
+        r.effect(cx => { counter++; sink += cx.get(sum); });
         let i = 0;
         run = () => { head.post(++i); flush(); };
     });
@@ -85,11 +86,11 @@ function setupTriangle() {
         for (let i = 0; i < width - 1; i++) {
             const prev = current;
             list.push(current);
-            current = eager(r, cx => { counter++; return cx.val(prev) + 1; });
+            current = eager(r, cx => { counter++; return cx.get(prev) + 1; });
         }
         list.push(current);
-        const sum = eager(r, cx => { counter++; return list.reduce((a, b) => a + cx.val(b), 0); });
-        r.effect(cx => { counter++; sink += cx.val(sum); });
+        const sum = eager(r, cx => { counter++; return list.reduce((a, b) => a + cx.get(b), 0); });
+        r.effect(cx => { counter++; sink += cx.get(sum); });
         let i = 0;
         run = () => { head.post(++i); flush(); };
     });
@@ -100,12 +101,12 @@ function setupMux() {
     let run;
     root((r) => {
         const heads = new Array(100).fill(null).map(() => signal(0));
-        const mux = eager(r, cx => { counter++; return heads.map(h => cx.val(h)); });
+        const mux = eager(r, cx => { counter++; return heads.map(h => cx.get(h)); });
         const split = heads
-            .map((_, index) => { const n = eager(r, cx => { counter++; return cx.val(mux)[index]; }); return n; })
-            .map(x => { const n = eager(r, cx => { counter++; return cx.val(x) + 1; }); return n; });
+            .map((_, index) => { const n = eager(r, cx => { counter++; return cx.get(mux)[index]; }); return n; })
+            .map(x => { const n = eager(r, cx => { counter++; return cx.get(x) + 1; }); return n; });
         for (const x of split) {
-            r.effect(cx => { counter++; sink += cx.val(x); });
+            r.effect(cx => { counter++; sink += cx.get(x); });
         }
         let i = 0;
         run = () => { const idx = i % heads.length; heads[idx].post(++i); flush(); };
@@ -117,17 +118,17 @@ function setupUnstable() {
     let run;
     root((r) => {
         const head = signal(0);
-        const double = eager(r, cx => { counter++; return cx.val(head) * 2; });
-        const inverse = eager(r, cx => { counter++; return -cx.val(head); });
+        const double = eager(r, cx => { counter++; return cx.get(head) * 2; });
+        const inverse = eager(r, cx => { counter++; return -cx.get(head); });
         const current = eager(r, cx => {
             counter++;
             let result = 0;
             for (let i = 0; i < 20; i++) {
-                result += cx.val(head) % 2 ? cx.val(double) : cx.val(inverse);
+                result += cx.get(head) % 2 ? cx.get(double) : cx.get(inverse);
             }
             return result;
         });
-        r.effect(cx => { counter++; sink += cx.val(current); });
+        r.effect(cx => { counter++; sink += cx.get(current); });
         let i = 0;
         run = () => { head.post(++i); flush(); };
     });
@@ -138,12 +139,12 @@ function setupAvoidable() {
     let run;
     root((r) => {
         const head = signal(0);
-        const computed1 = eager(r, cx => { counter++; return cx.val(head); });
-        const computed2 = eager(r, cx => { counter++; cx.val(computed1); return 0; });
-        const computed3 = eager(r, cx => { counter++; return cx.val(computed2) + 1; });
-        const computed4 = eager(r, cx => { counter++; return cx.val(computed3) + 2; });
-        const computed5 = eager(r, cx => { counter++; return cx.val(computed4) + 3; });
-        r.effect(cx => { counter++; sink += cx.val(computed5); });
+        const computed1 = eager(r, cx => { counter++; return cx.get(head); });
+        const computed2 = eager(r, cx => { counter++; cx.get(computed1); return 0; });
+        const computed3 = eager(r, cx => { counter++; return cx.get(computed2) + 1; });
+        const computed4 = eager(r, cx => { counter++; return cx.get(computed3) + 2; });
+        const computed5 = eager(r, cx => { counter++; return cx.get(computed4) + 3; });
+        r.effect(cx => { counter++; sink += cx.get(computed5); });
         let i = 0;
         run = () => { head.post(++i); flush(); };
     });
@@ -158,10 +159,10 @@ function setupRepeatedObservers() {
         const current = eager(r, cx => {
             counter++;
             let result = 0;
-            for (let i = 0; i < size; i++) result += cx.val(head);
+            for (let i = 0; i < size; i++) result += cx.get(head);
             return result;
         });
-        r.effect(cx => { counter++; sink += cx.val(current); });
+        r.effect(cx => { counter++; sink += cx.get(current); });
         let i = 0;
         run = () => { head.post(++i); flush(); };
     });
@@ -182,19 +183,19 @@ function setupCellx(layers) {
         let layer = start;
         for (let i = layers; i > 0; i--) {
             const m = layer;
-            const p1 = eager(r, cx => { counter++; return cx.val(m.prop2); });
-            const p2 = eager(r, cx => { counter++; return cx.val(m.prop1) - cx.val(m.prop3); });
-            const p3 = eager(r, cx => { counter++; return cx.val(m.prop2) + cx.val(m.prop4); });
-            const p4 = eager(r, cx => { counter++; return cx.val(m.prop3); });
+            const p1 = eager(r, cx => { counter++; return cx.get(m.prop2); });
+            const p2 = eager(r, cx => { counter++; return cx.get(m.prop1) - cx.get(m.prop3); });
+            const p3 = eager(r, cx => { counter++; return cx.get(m.prop2) + cx.get(m.prop4); });
+            const p4 = eager(r, cx => { counter++; return cx.get(m.prop3); });
             const s = { prop1: p1, prop2: p2, prop3: p3, prop4: p4 };
-            r.effect(cx => { counter++; sink += cx.val(s.prop1); });
-            r.effect(cx => { counter++; sink += cx.val(s.prop2); });
-            r.effect(cx => { counter++; sink += cx.val(s.prop3); });
-            r.effect(cx => { counter++; sink += cx.val(s.prop4); });
-            r.effect(cx => { counter++; sink += cx.val(s.prop1); });
-            r.effect(cx => { counter++; sink += cx.val(s.prop2); });
-            r.effect(cx => { counter++; sink += cx.val(s.prop3); });
-            r.effect(cx => { counter++; sink += cx.val(s.prop4); });
+            r.effect(cx => { counter++; sink += cx.get(s.prop1); });
+            r.effect(cx => { counter++; sink += cx.get(s.prop2); });
+            r.effect(cx => { counter++; sink += cx.get(s.prop3); });
+            r.effect(cx => { counter++; sink += cx.get(s.prop4); });
+            r.effect(cx => { counter++; sink += cx.get(s.prop1); });
+            r.effect(cx => { counter++; sink += cx.get(s.prop2); });
+            r.effect(cx => { counter++; sink += cx.get(s.prop3); });
+            r.effect(cx => { counter++; sink += cx.get(s.prop4); });
             layer = s;
         }
         const end = layer;
@@ -206,10 +207,10 @@ function setupCellx(layers) {
             start.prop3.post(toggle ? 2 : 3);
             start.prop4.post(toggle ? 1 : 4);
             flush();
-            end.prop1.get();
-            end.prop2.get();
-            end.prop3.get();
-            end.prop4.get();
+            c.peek(end.prop1);
+            c.peek(end.prop2);
+            c.peek(end.prop3);
+            c.peek(end.prop4);
         };
     });
     return run;
@@ -223,14 +224,14 @@ function setupMolWire() {
         const numbers = Array.from({ length: 5 }, (_, i) => i);
         const A = signal(0);
         const B = signal(0);
-        const C = eager(r, cx => { counter++; return (cx.val(A) % 2) + (cx.val(B) % 2); });
-        const D = eager(r, cx => { counter++; return numbers.map(i => ({ x: i + (cx.val(A) % 2) - (cx.val(B) % 2) })); });
-        const E = eager(r, cx => { counter++; return hard(cx.val(C) + cx.val(A) + cx.val(D)[0].x, 'E'); });
-        const F = eager(r, cx => { counter++; return hard(cx.val(D)[2].x || cx.val(B), 'F'); });
-        const G = eager(r, cx => { counter++; return cx.val(C) + (cx.val(C) || cx.val(E) % 2) + cx.val(D)[4].x + cx.val(F); });
-        r.effect(cx => { counter++; sink += hard(cx.val(G), 'H'); });
-        r.effect(cx => { counter++; sink += cx.val(G); });
-        r.effect(cx => { counter++; sink += hard(cx.val(F), 'J'); });
+        const C = eager(r, cx => { counter++; return (cx.get(A) % 2) + (cx.get(B) % 2); });
+        const D = eager(r, cx => { counter++; return numbers.map(i => ({ x: i + (cx.get(A) % 2) - (cx.get(B) % 2) })); });
+        const E = eager(r, cx => { counter++; return hard(cx.get(C) + cx.get(A) + cx.get(D)[0].x, 'E'); });
+        const F = eager(r, cx => { counter++; return hard(cx.get(D)[2].x || cx.get(B), 'F'); });
+        const G = eager(r, cx => { counter++; return cx.get(C) + (cx.get(C) || cx.get(E) % 2) + cx.get(D)[4].x + cx.get(F); });
+        r.effect(cx => { counter++; sink += hard(cx.get(G), 'H'); });
+        r.effect(cx => { counter++; sink += cx.get(G); });
+        r.effect(cx => { counter++; sink += hard(cx.get(F), 'J'); });
         let i = 0;
         run = () => {
             i++;
@@ -259,8 +260,8 @@ function benchCreateComputations(count) {
         run = () => {
             const src = signal(0);
             for (let i = 0; i < count; i++) {
-                const comp = eager(r, cx => { counter++; return cx.val(src); });
-                r.effect(cx => { counter++; sink += cx.val(comp); });
+                const comp = eager(r, cx => { counter++; return cx.get(src); });
+                r.effect(cx => { counter++; sink += cx.get(comp); });
             }
         };
     });
@@ -330,7 +331,7 @@ function makeDynGraph(r, width, totalLayers, staticFraction, nSources) {
                     counter++;
                     let sum = 0;
                     for (let s = 0; s < mySources.length; s++) {
-                        sum += cx.val(mySources[s]);
+                        sum += cx.get(mySources[s]);
                     }
                     return sum;
                 });
@@ -340,12 +341,12 @@ function makeDynGraph(r, width, totalLayers, staticFraction, nSources) {
                 const tail = mySources.slice(1);
                 const node = eager(r, cx => {
                     counter++;
-                    let sum = cx.val(first);
+                    let sum = cx.get(first);
                     const shouldDrop = sum & 0x1;
                     const dropDex = sum % tail.length;
                     for (let i = 0; i < tail.length; i++) {
                         if (shouldDrop && i === dropDex) continue;
-                        sum += cx.val(tail[i]);
+                        sum += cx.get(tail[i]);
                     }
                     return sum;
                 });
@@ -365,7 +366,7 @@ function setupDynBuild(width, totalLayers, staticFraction, nSources) {
             const { layers } = makeDynGraph(r, width, totalLayers, staticFraction, nSources);
             const leaves = layers[layers.length - 1];
             for (let i = 0; i < leaves.length; i++) {
-                sink += leaves[i].get();
+                sink += c.peek(leaves[i]);
             }
             return layers;
         };
@@ -379,7 +380,7 @@ function setupDynUpdate(width, totalLayers, staticFraction, nSources, readFracti
         const { sources, layers } = makeDynGraph(r, width, totalLayers, staticFraction, nSources);
         const leaves = layers[layers.length - 1];
         for (let i = 0; i < leaves.length; i++) {
-            sink += leaves[i].get();
+            sink += c.peek(leaves[i]);
         }
         const rand = pseudoRandom('seed');
         const skipCount = Math.round(leaves.length * (1 - readFraction));
@@ -393,7 +394,7 @@ function setupDynUpdate(width, totalLayers, staticFraction, nSources, readFracti
             sources[sourceDex].post(iter + sourceDex);
             flush();
             for (let i = 0; i < readLen; i++) {
-                sink += readLeaves[i].get();
+                sink += c.peek(readLeaves[i]);
             }
         };
     });

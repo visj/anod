@@ -12,19 +12,27 @@ A like button shows +1 at once and saves in the background. With one click at a 
 ## anod
 
 ```js
-const likes = resource(0);
+const likes = c.task(0);
 
-like: () => likes.set((n) => n + 1, () => api.like()),
+const like = (c, count) => {
+	c.set(likes, count);
+	c.suspend(() => api.like().then((server) => {
+		c.set(likes, server);
+	}));
+};
+
+like: () => c.post(like, c.peek(likes) + 1),
 ```
 
-A resource keeps the server's value next to its own. Each save that succeeds confirms what it returned, even one a newer click superseded, and only the newest save sets the value. When the newest save fails, the value falls back to the server's value. `(saving)` is `c.pending(likes)`, and `c.rejected(likes)` would give the error.
+Each click is a post. What a post writes to a task is shown at once, on top of the task's value, and is kept when the post settles or dropped if it fails. The server's count is written at its own post's place, under the clicks made since, so an answer never overwrites a newer click. Posts that write the same task send one at a time, in order. `(saving)` is `c.loading(likes)`, and a failed post's error goes to the owner's `recover()`.
 
-- **Round 1:** the first save returns 1 while the second is in flight, so the server's value is 1. The second fails, and the count falls back to 1.
-- **Round 2:** both fail, and the count falls back to 1, not to the first click's guess.
+- **Round 1:** the first like returns 1 while the second waits, so the task's value is 1 under the second click's 2. The second fails, its write is dropped, and the count is 1.
+- **Round 2:** both fail. Each takes back its own write, and the count is 1, not the first click's guess.
 
 There is no rollback code and no extra request.
 
-- **The caveat:** the server's value is only as good as what a save returns. Here `api.like()` returns the count. A save that returns nothing confirms its optimistic value, which is right for one writer but not when other users change the count too. For those, `refresh()` with a loader gets the real value, as Solid's `refresh(server)` does.
+- **Values and updaters:** the clicks write the count they expect, so a failed click's number stays hidden under the next click's until that one settles too. Written as an updater, `(n) => n + 1`, each failure would take its own +1 back at once: `3 (saving)`, `2 (saving)`, `1`.
+- **The caveat:** the count is only as good as what a save returns. Here `api.like()` returns the count. A post that writes no answer keeps its guess, which is right for one writer but not when other users change the count too. For those, `likes.refresh()` gets the real value, as Solid's `refresh(server)` does.
 
 ## React + TanStack Query
 
@@ -79,7 +87,7 @@ A `saving` counter and a `confirmed` value in `$state`. When the last save settl
 
 **anod and Solid:** a failed write reverts by itself, with no code.
 
-- **anod** keeps the server's value next to the value, and falls back to it. It needs no extra request.
+- **anod** keeps each post's writes apart from the task's value, and drops the ones of a post that fails. It needs no extra request.
 - **Solid** layers the optimistic writes over the server value, and drops them when the actions end; it refetches the server value with `refresh`.
 - **TanStack Query's** official recipe is wrong under overlap. The correct one is a non-obvious pattern from a blog post.
 - **Jotai and Svelte** need hand-written bookkeeping.

@@ -651,3 +651,90 @@ Unverified hunches, offered as starting points:
   sync hot path.
 - Where you think the designs in §5 went wrong, if you see a pattern we
   don't.
+
+---
+
+## 10. What was decided (2026-11-24) and built (2026-11-25)
+
+The resource is gone. Its two halves were different things, and each
+already had a home:
+
+- **The value** is a task. A task can be written: a plain `c.set(task,
+  value)` is its value from now on, and takes the place of a load in
+  flight.
+- **The write** is a post: `c.post(fn, arg)` runs `fn(c, arg)` as a
+  write that takes time.
+
+One rule covers both verbs: **a write is committed when the run that
+made it ends.** For any run but a post that is the tick, which
+feat/snapshot built. For a post it is the post's settle: until then
+what it wrote to a task is shown, then kept if the post succeeded or
+dropped if it failed.
+
+The spec is `docs/1.0-api.md`, section 10. The tests are
+`test/writable*.test.js`, `test/task-write.test.js` and
+`test/post*.test.js`.
+
+### Where designs A to P went wrong
+
+Each put the endpoint inside the value. Values and endpoints are
+many-to-many: a todo list has three endpoints (add, remove, toggle),
+and "move card" is one endpoint over two lists. A fused node then needs
+a union arg (F, G, H) or a box around several resources (C, L, M, N).
+Tensions 1 and 2 of §7 are that fusion. Tension 3 goes too: the
+replayable half of a write is the updater passed to `c.set()`, which
+the engine keeps, and the fn's body is the half that runs once.
+
+### How the tensions of §7 ended
+
+1. **One resource vs composition:** a post writes as many tasks as it
+   likes. One mechanism.
+2. **Who owns the update:** the post's fn: one function per endpoint,
+   with its guess, its request and its answer. Call sites pass one arg.
+3. **Run once vs replay:** updaters are kept in the log and replayed;
+   the fn runs once.
+4. **Serial vs parallel:** a request passed to `c.suspend()` as a
+   function is unsent, and anod calls it in turn: one at a time per
+   task, in the order the posts started. A promise is already sent.
+5. **New primitive vs the core:** computes and tasks became writable
+   (a `_pending` field in place of `_args`), and the post is a run, not
+   a node.
+6. **Status:** a task that posts have written is `LOADING`. Status as
+   its own edge is still open, and still costs a reader run when
+   loading ends with the same value.
+7. **Feels like anod:** the log is one strided array on the Channel,
+   the order of sends is the posts' own numbers, and nothing
+   coordinates.
+
+### Decisions made along the way
+
+- **The cart is the model case.** Three clicks send three requests,
+  one after the other, while the count shows the last click. An answer
+  is written at its own post's place, under the later clicks.
+- **A compute is brought up to date before it is written.** The plan
+  was to clear the stale mark without running the fn. The break-it
+  round showed that isn't safe: the compute keeps the deps of its last
+  run, so it can miss a dep it reads now, or end in a cycle with a
+  compute that now reads it. So a stale compute runs once at the call,
+  as for a read, and a dep that changes in the same tick wins. A task
+  is never run for a write: a stale one loads when next read.
+- **A plain `c.set()` while posts are unsettled joins their order.**
+  The earlier variant, under the guesses, made a write that read back
+  as something else.
+- **Guesses only on tasks.** A post's write to a signal or a sync
+  compute is a plain write.
+- **No node for the post.** Status and waiting go through the task. An
+  error goes to the owner that posted.
+- **Nothing a post runs sees half a tick.** Three break-it rounds
+  found twenty-two bugs. Most came from running user code where a write
+  landed: a request built its payload from half a batch, and a compute
+  pulled there kept a value from a state that never was. A write to a
+  task, every step of a post and a queued settle now run after the
+  tick's writes have landed, in order, each at a time of its own.
+- **Each write to a task is a step, and its updater runs when it
+  lands.** It is replayed while posts hold writes, so a pushed message
+  lands over a post's answer, not over its guess. This is the one place
+  where a task differs from a signal: a signal's updater runs at the
+  call.
+- **Not built:** an explicit abort, parallel requests on one task,
+  batching, and a task seeded until its first `refresh()`.

@@ -11,11 +11,11 @@ Most signal libraries track dependencies through a global "current listener". An
 ```js
 const view = c.task(async (c) => {
 	const doc = await c.suspend(api.doc(1));
-	return doc.translatable ? api.translate(doc.text, c.val(language)) : doc.text;
+	return doc.translatable ? api.translate(doc.text, c.get(language)) : doc.text;
 });
 ```
 
-Reads go through the context `c`, not a global, so `c.val(language)` after the await subscribes like any other read. The naive version is correct.
+Reads go through the context `c`, not a global, so `c.get(language)` after the await subscribes like any other read. The naive version is correct.
 
 It isn't free, though: a language change re-runs the whole task, fetch included. Splitting it into a task for the document and a compute for the translation is better here, in anod as everywhere else. What anod adds is that the unsplit version is right, not silently wrong.
 

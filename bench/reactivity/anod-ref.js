@@ -5,7 +5,7 @@
  * same way as alien-signals, preact-signals, etc.
  */
 import { EXPECTED } from './expected.js';
-import { signal, c, batch, root } from '../../dist/index.js';
+import { signal, c, root } from '../../dist/index.js';
 import { selectBenches, addBench, once, finish, fanSchedule, layeredSources, meshSources } from './shared.js';
 
 let sink = 0;
@@ -29,13 +29,13 @@ function setupDeep() {
         const prev = current;
         current = c.compute(cx => {
             counter++;
-            return cx.val(prev) + 1;
+            return cx.get(prev) + 1;
         });
     }
     const tail = current;
     c.effect(cx => {
         counter++;
-        sink += cx.val(tail);
+        sink += cx.get(tail);
     });
     let i = 0;
     return () => {
@@ -48,15 +48,15 @@ function setupBroad() {
     for (let i = 0; i < 50; i++) {
         const current = c.compute(cx => {
             counter++;
-            return cx.val(head) + i;
+            return cx.get(head) + i;
         });
         const current2 = c.compute(cx => {
             counter++;
-            return cx.val(current) + 1;
+            return cx.get(current) + 1;
         });
         c.effect(cx => {
             counter++;
-            sink += cx.val(current2);
+            sink += cx.get(current2);
         });
     }
     let i = 0;
@@ -72,16 +72,16 @@ function setupDiamond() {
     for (let i = 0; i < width; i++) {
         branches.push(c.compute(cx => {
             counter++;
-            return cx.val(head) + 1;
+            return cx.get(head) + 1;
         }));
     }
     const sum = c.compute(cx => {
         counter++;
-        return branches.reduce((a, b) => a + cx.val(b), 0);
+        return branches.reduce((a, b) => a + cx.get(b), 0);
     });
     c.effect(cx => {
         counter++;
-        sink += cx.val(sum);
+        sink += cx.get(sum);
     });
     let i = 0;
     return () => {
@@ -99,17 +99,17 @@ function setupTriangle() {
         list.push(current);
         current = c.compute(cx => {
             counter++;
-            return cx.val(prev) + 1;
+            return cx.get(prev) + 1;
         });
     }
     list.push(current);
     const sum = c.compute(cx => {
         counter++;
-        return list.reduce((a, b) => a + cx.val(b), 0);
+        return list.reduce((a, b) => a + cx.get(b), 0);
     });
     c.effect(cx => {
         counter++;
-        sink += cx.val(sum);
+        sink += cx.get(sum);
     });
     let i = 0;
     return () => {
@@ -121,21 +121,21 @@ function setupMux() {
     const heads = new Array(100).fill(null).map(() => signal(0));
     const mux = c.compute(cx => {
         counter++;
-        return heads.map(h => cx.val(h));
+        return heads.map(h => cx.get(h));
     });
     const split = heads
         .map((_, index) => c.compute(cx => {
             counter++;
-            return cx.val(mux)[index];
+            return cx.get(mux)[index];
         }))
         .map(x => c.compute(cx => {
             counter++;
-            return cx.val(x) + 1;
+            return cx.get(x) + 1;
         }));
     for (const x of split) {
         c.effect(cx => {
             counter++;
-            sink += cx.val(x);
+            sink += cx.get(x);
         });
     }
     let i = 0;
@@ -149,23 +149,23 @@ function setupUnstable() {
     const head = signal(0);
     const double = c.compute(cx => {
         counter++;
-        return cx.val(head) * 2;
+        return cx.get(head) * 2;
     });
     const inverse = c.compute(cx => {
         counter++;
-        return -cx.val(head);
+        return -cx.get(head);
     });
     const current = c.compute(cx => {
         counter++;
         let result = 0;
         for (let i = 0; i < 20; i++) {
-            result += cx.val(head) % 2 ? cx.val(double) : cx.val(inverse);
+            result += cx.get(head) % 2 ? cx.get(double) : cx.get(inverse);
         }
         return result;
     });
     c.effect(cx => {
         counter++;
-        sink += cx.val(current);
+        sink += cx.get(current);
     });
     let i = 0;
     return () => {
@@ -177,28 +177,28 @@ function setupAvoidable() {
     const head = signal(0);
     const computed1 = c.compute(cx => {
         counter++;
-        return cx.val(head);
+        return cx.get(head);
     });
     const computed2 = c.compute(cx => {
         counter++;
-        cx.val(computed1);
+        cx.get(computed1);
         return 0;
     });
     const computed3 = c.compute(cx => {
         counter++;
-        return cx.val(computed2) + 1;
+        return cx.get(computed2) + 1;
     });
     const computed4 = c.compute(cx => {
         counter++;
-        return cx.val(computed3) + 2;
+        return cx.get(computed3) + 2;
     });
     const computed5 = c.compute(cx => {
         counter++;
-        return cx.val(computed4) + 3;
+        return cx.get(computed4) + 3;
     });
     c.effect(cx => {
         counter++;
-        sink += cx.val(computed5);
+        sink += cx.get(computed5);
     });
     let i = 0;
     return () => {
@@ -213,13 +213,13 @@ function setupRepeatedObservers() {
         counter++;
         let result = 0;
         for (let i = 0; i < size; i++) {
-            result += cx.val(head);
+            result += cx.get(head);
         }
         return result;
     });
     c.effect(cx => {
         counter++;
-        sink += cx.val(current);
+        sink += cx.get(current);
     });
     let i = 0;
     return () => {
@@ -242,45 +242,45 @@ function setupCellx(layers) {
         const s = {
             prop1: c.compute(cx => {
                 counter++;
-                return cx.val(m.prop2);
+                return cx.get(m.prop2);
             }),
             prop2: c.compute(cx => {
                 counter++;
-                return cx.val(m.prop1) - cx.val(m.prop3);
+                return cx.get(m.prop1) - cx.get(m.prop3);
             }),
             prop3: c.compute(cx => {
                 counter++;
-                return cx.val(m.prop2) + cx.val(m.prop4);
+                return cx.get(m.prop2) + cx.get(m.prop4);
             }),
             prop4: c.compute(cx => {
                 counter++;
-                return cx.val(m.prop3);
+                return cx.get(m.prop3);
             }),
         };
-        c.effect(cx => { counter++; sink += cx.val(s.prop1); });
-        c.effect(cx => { counter++; sink += cx.val(s.prop2); });
-        c.effect(cx => { counter++; sink += cx.val(s.prop3); });
-        c.effect(cx => { counter++; sink += cx.val(s.prop4); });
-        c.effect(cx => { counter++; sink += cx.val(s.prop1); });
-        c.effect(cx => { counter++; sink += cx.val(s.prop2); });
-        c.effect(cx => { counter++; sink += cx.val(s.prop3); });
-        c.effect(cx => { counter++; sink += cx.val(s.prop4); });
+        c.effect(cx => { counter++; sink += cx.get(s.prop1); });
+        c.effect(cx => { counter++; sink += cx.get(s.prop2); });
+        c.effect(cx => { counter++; sink += cx.get(s.prop3); });
+        c.effect(cx => { counter++; sink += cx.get(s.prop4); });
+        c.effect(cx => { counter++; sink += cx.get(s.prop1); });
+        c.effect(cx => { counter++; sink += cx.get(s.prop2); });
+        c.effect(cx => { counter++; sink += cx.get(s.prop3); });
+        c.effect(cx => { counter++; sink += cx.get(s.prop4); });
         layer = s;
     }
     const end = layer;
     let toggle = false;
     return () => {
         toggle = !toggle;
-        batch(() => {
+        c.batch(() => {
             c.set(start.prop1, toggle ? 4 : 1);
             c.set(start.prop2, toggle ? 3 : 2);
             c.set(start.prop3, toggle ? 2 : 3);
             c.set(start.prop4, toggle ? 1 : 4);
         });
-        end.prop1.get();
-        end.prop2.get();
-        end.prop3.get();
-        end.prop4.get();
+        c.peek(end.prop1);
+        c.peek(end.prop2);
+        c.peek(end.prop3);
+        c.peek(end.prop4);
     };
 }
 
@@ -292,44 +292,44 @@ function setupMolWire() {
     const B = signal(0);
     const C = c.compute(cx => {
         counter++;
-        return (cx.val(A) % 2) + (cx.val(B) % 2);
+        return (cx.get(A) % 2) + (cx.get(B) % 2);
     });
     const D = c.compute(cx => {
         counter++;
-        return numbers.map(i => ({ x: i + (cx.val(A) % 2) - (cx.val(B) % 2) }));
+        return numbers.map(i => ({ x: i + (cx.get(A) % 2) - (cx.get(B) % 2) }));
     });
     const E = c.compute(cx => {
         counter++;
-        return hard(cx.val(C) + cx.val(A) + cx.val(D)[0].x, 'E');
+        return hard(cx.get(C) + cx.get(A) + cx.get(D)[0].x, 'E');
     });
     const F = c.compute(cx => {
         counter++;
-        return hard(cx.val(D)[2].x || cx.val(B), 'F');
+        return hard(cx.get(D)[2].x || cx.get(B), 'F');
     });
     const G = c.compute(cx => {
         counter++;
-        return cx.val(C) + (cx.val(C) || cx.val(E) % 2) + cx.val(D)[4].x + cx.val(F);
+        return cx.get(C) + (cx.get(C) || cx.get(E) % 2) + cx.get(D)[4].x + cx.get(F);
     });
     c.effect(cx => {
         counter++;
-        sink += hard(cx.val(G), 'H');
+        sink += hard(cx.get(G), 'H');
     });
     c.effect(cx => {
         counter++;
-        sink += cx.val(G);
+        sink += cx.get(G);
     });
     c.effect(cx => {
         counter++;
-        sink += hard(cx.val(F), 'J');
+        sink += hard(cx.get(F), 'J');
     });
     let i = 0;
     return () => {
         i++;
-        batch(() => {
+        c.batch(() => {
             c.set(B, 1);
             c.set(A, 1 + i * 2);
         });
-        batch(() => {
+        c.batch(() => {
             c.set(A, 2 + i * 2);
             c.set(B, 2);
         });
@@ -354,11 +354,11 @@ function benchCreateComputations(count) {
         for (let i = 0; i < count; i++) {
             const comp = c.compute(cx => {
                 counter++;
-                return cx.val(src);
+                return cx.get(src);
             });
             c.effect(cx => {
                 counter++;
-                sink += cx.val(comp);
+                sink += cx.get(comp);
             });
         }
     };
@@ -392,20 +392,20 @@ function setupCreateFan(nodes, fanIn, fanOut) {
                     const source = sources[offset];
                     node = c.compute(cx => {
                         counter++;
-                        return cx.val(source);
+                        return cx.get(source);
                     });
                 } else {
                     node = c.compute(cx => {
                         counter++;
                         let sum = 0;
                         for (let j = 0; j < fanIn; j++) {
-                            sum += cx.val(sources[offset + j]);
+                            sum += cx.get(sources[offset + j]);
                         }
                         return sum;
                     });
                 }
                 list[i] = node;
-                sink += node.get();
+                sink += c.peek(node);
             }
             return list;
         },
@@ -419,18 +419,18 @@ function setupFanEffects() {
     const head = signal(0);
     const doubled = c.compute(cx => {
         counter++;
-        return cx.val(head) * 2;
+        return cx.get(head) * 2;
     });
     for (let i = 0; i < 48; i++) {
         c.effect(cx => {
             counter++;
-            sink += cx.val(head);
+            sink += cx.get(head);
         });
     }
     for (let i = 0; i < 48; i++) {
         c.effect(cx => {
             counter++;
-            sink += cx.val(doubled);
+            sink += cx.get(doubled);
         });
     }
     let i = 0;
@@ -453,19 +453,19 @@ function setupFanSources() {
         counter++;
         let sum = 0;
         for (let i = 0; i < 128; i++) {
-            sum += cx.val(sources[i]);
+            sum += cx.get(sources[i]);
         }
         return sum;
     });
     c.effect(cx => {
         counter++;
-        sink += cx.val(total);
+        sink += cx.get(total);
     });
     c.effect(cx => {
         counter++;
         let sum = 0;
         for (let i = 0; i < 128; i += 16) {
-            sum += cx.val(sources[i]);
+            sum += cx.get(sources[i]);
         }
         sink += sum;
     });
@@ -474,7 +474,7 @@ function setupFanSources() {
     let step = 0;
     let value = 128;
     return () => {
-        batch(() => {
+        c.batch(() => {
             for (let i = 0; i < 8; i++) {
                 c.set(sources[writes[step++]], ++value);
             }
@@ -500,11 +500,11 @@ function setupLifecycle() {
             for (let i = 0; i < width; i++) {
                 const node = r.compute(cx => {
                     counter++;
-                    return cx.val(head) + i;
+                    return cx.get(head) + i;
                 });
                 r.effect(cx => {
                     counter++;
-                    sink += cx.val(node);
+                    sink += cx.get(node);
                 });
             }
         });
@@ -521,11 +521,11 @@ function setupObjectReplace() {
     const payload = signal({ count: 0 });
     const derived = c.compute(cx => {
         counter++;
-        return cx.val(payload).count * 2;
+        return cx.get(payload).count * 2;
     });
     c.effect(cx => {
         counter++;
-        sink += cx.val(derived);
+        sink += cx.get(derived);
     });
     let i = 0;
     return () => {
@@ -540,12 +540,12 @@ function setupObjectVersioned() {
     const version = signal(0);
     const derived = c.compute(cx => {
         counter++;
-        cx.val(version);
-        return cx.val(payload).count * 2;
+        cx.get(version);
+        return cx.get(payload).count * 2;
     });
     c.effect(cx => {
         counter++;
-        sink += cx.val(derived);
+        sink += cx.get(derived);
     });
     let i = 0;
     return () => {
@@ -564,7 +564,7 @@ function setupPushRect() {
         const leaf = leaves[r];
         c.effect(cx => {
             counter++;
-            sink += cx.val(leaf);
+            sink += cx.get(leaf);
         });
     }
     let iter = 0;
@@ -597,7 +597,7 @@ function makeLayeredGraph(fanIn, mesh) {
                 counter++;
                 let sum = 0;
                 for (let s = 0; s < mySources.length; s++) {
-                    sum += cx.val(mySources[s]);
+                    sum += cx.get(mySources[s]);
                 }
                 return sum;
             });
@@ -617,7 +617,7 @@ function makeLayeredGraph(fanIn, mesh) {
 function setupLayered(fanIn, mesh, burst) {
     const { sources, leaves } = makeLayeredGraph(fanIn, mesh);
     for (let r = 0; r < 512; r++) {
-        sink += leaves[r].get();
+        sink += c.peek(leaves[r]);
     }
     let tick = 256;
     const write = () => {
@@ -631,10 +631,10 @@ function setupLayered(fanIn, mesh, burst) {
         if (burst === 1) {
             write();
         } else {
-            batch(write);
+            c.batch(write);
         }
         for (let r = 0; r < 512; r++) {
-            sink += leaves[r].get();
+            sink += c.peek(leaves[r]);
         }
     };
 }
@@ -717,7 +717,7 @@ function makeDynGraph(width, totalLayers, staticFraction, nSources) {
                     counter++;
                     let sum = 0;
                     for (let s = 0; s < mySources.length; s++) {
-                        sum += cx.val(mySources[s]);
+                        sum += cx.get(mySources[s]);
                     }
                     return sum;
                 });
@@ -726,14 +726,14 @@ function makeDynGraph(width, totalLayers, staticFraction, nSources) {
                 const tail = mySources.slice(1);
                 row[myDex] = c.compute(cx => {
                     counter++;
-                    let sum = cx.val(first);
+                    let sum = cx.get(first);
                     const shouldDrop = sum & 0x1;
                     const dropDex = sum % tail.length;
                     for (let i = 0; i < tail.length; i++) {
                         if (shouldDrop && i === dropDex) {
                             continue;
                         }
-                        sum += cx.val(tail[i]);
+                        sum += cx.get(tail[i]);
                     }
                     return sum;
                 });
@@ -755,7 +755,7 @@ function setupDynBuild(width, totalLayers, staticFraction, nSources) {
         const { layers } = makeDynGraph(width, totalLayers, staticFraction, nSources);
         const leaves = layers[layers.length - 1];
         for (let r = 0; r < leaves.length; r++) {
-            sink += leaves[r].get();
+            sink += c.peek(leaves[r]);
         }
         return layers;
     };
@@ -771,7 +771,7 @@ function setupDynUpdate(width, totalLayers, staticFraction, nSources, readFracti
     const leaves = layers[layers.length - 1];
     /** Force-read ALL leaves so lazy frameworks fully materialize the graph. */
     for (let r = 0; r < leaves.length; r++) {
-        sink += leaves[r].get();
+        sink += c.peek(leaves[r]);
     }
     const rand = pseudoRandom('seed');
     const skipCount = Math.round(leaves.length * (1 - readFraction));
@@ -785,7 +785,7 @@ function setupDynUpdate(width, totalLayers, staticFraction, nSources, readFracti
         const sourceDex = iter % srcLen;
         c.set(sources[sourceDex], iter + sourceDex);
         for (let r = 0; r < readLen; r++) {
-            sink += readLeaves[r].get();
+            sink += c.peek(readLeaves[r]);
         }
     };
 }

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, DEFER, LOADING } from "#anod";
+import { signal, root, c, LAZY, LOADING } from "#anod";
 
 /**
  * Async nodes in ordinary app code, with the network faked: searches
@@ -60,7 +60,7 @@ describe("search as you type", () => {
         let s;
         const r = root((r) => {
             s = r.spawn(async (c) => {
-                const q = c.val(query);
+                const q = c.get(query);
                 const res = await c.suspend(api(q, c.controller().signal));
                 rendered.push(res);
             });
@@ -78,7 +78,7 @@ describe("search as you type", () => {
         r.dispose();
     });
 
-    test("a task derived from the query, shown with c.pending(), shows loading once per burst and only the last result", async () => {
+    test("a task derived from the query, shown with c.loading(), shows loading once per burst and only the last result", async () => {
         /** README Task: "Readers of a task run when it starts loading again ... A task that re-runs while it is still loading doesn't tell them twice." */
         const api = fakeApi();
         const query = signal("a");
@@ -87,7 +87,7 @@ describe("search as you type", () => {
         const r = root((r) => {
             results = r.task(query, async (q, c) => await c.suspend(api(q, c.controller().signal)), "none");
             r.effect((c) => {
-                log.push(c.pending(results) ? "loading:" + c.val(results) : "show:" + c.val(results));
+                log.push(c.loading(results) ? "loading:" + c.get(results) : "show:" + c.get(results));
             });
         });
         api.last().resolve("R:a");
@@ -108,7 +108,7 @@ describe("search as you type", () => {
 });
 
 describe("loading and error state in the UI", () => {
-    test("c.pending() and c.rejected() follow a task through settle, reload, fail, and recover", async () => {
+    test("c.loading() and c.error() follow a task through settle, reload, fail, and recover", async () => {
         /** README "Async state checks": pending true while loading; rejected gives the error or null; a failed task keeps its failure while it reloads (src doc startedLoading). */
         const id = signal(1);
         const reqs = [];
@@ -120,12 +120,12 @@ describe("loading and error state in the UI", () => {
                 return await c.suspend(d.promise);
             });
             r.effect((c) => {
-                if (c.pending(user)) {
+                if (c.loading(user)) {
                     log.push("loading");
                     return;
                 }
-                const err = c.rejected(user);
-                log.push(err ? "error:" + msg(err) : "user:" + c.val(user));
+                const err = c.error(user);
+                log.push(err ? "error:" + msg(err) : "user:" + c.get(user));
             });
         });
         reqs[0].resolve("ada");
@@ -141,7 +141,7 @@ describe("loading and error state in the UI", () => {
     });
 
     test("a reader of a failed task that reloads sees the old error and pending together, then the new value", async () => {
-        /** src startedLoading: "A task that failed keeps its failure while it loads again ... c.rejected() returns it." */
+        /** src startedLoading: "A task that failed keeps its failure while it loads again ... c.error() returns it." */
         const id = signal(1);
         const reqs = [];
         const log = [];
@@ -152,7 +152,7 @@ describe("loading and error state in the UI", () => {
                 return await c.suspend(d.promise);
             });
             r.effect((c) => {
-                log.push([c.pending(user), msg(c.rejected(user))]);
+                log.push([c.loading(user), msg(c.error(user))]);
             });
         });
         reqs[0].reject(new Error("down"));
@@ -178,11 +178,11 @@ describe("README examples", () => {
         const out = [];
         const r = root((r) => {
             r.spawn(async (c) => {
-                const data = await load(c.val(url));
+                const data = await load(c.get(url));
                 out.push("await: " + data);
             });
             r.spawn(async (c) => {
-                const data = await c.suspend(load(c.val(url)));
+                const data = await c.suspend(load(c.get(url)));
                 out.push("suspend: " + data);
             });
         });
@@ -213,13 +213,13 @@ describe("README examples", () => {
         let total;
         const r = root((r) => {
             total = r.task((c) =>
-                c.suspend(getShipping(c.val(order).address), (quotes) => {
+                c.suspend(getShipping(c.get(order).address), (quotes) => {
                     const quote = quotes[0];
-                    return c.suspend([getTax(quote.id), getDiscount(quote.id, c.val(order).coupon)], ([tax, discount]) => quote.price + tax - discount);
+                    return c.suspend([getTax(quote.id), getDiscount(quote.id, c.get(order).coupon)], ([tax, discount]) => quote.price + tax - discount);
                 })
             );
             r.effect((c) => {
-                c.val(total);
+                c.get(total);
             });
         });
         c.set(order, { address: "Elm St 2", coupon: "SPRING" });
@@ -228,7 +228,7 @@ describe("README examples", () => {
         expect(taxCalls).toBe(0);
         shipping[1][1].resolve([{ id: "q2", price: 20 }]);
         await settle();
-        expect(total.get()).toBe(21);
+        expect(c.peek(total)).toBe(21);
         expect(taxCalls).toBe(1);
         r.dispose();
     });
@@ -258,11 +258,11 @@ describe("README examples", () => {
         let s;
         const r = root((r) => {
             s = r.spawn((c) => {
-                const ws = new FakeSocket(c.val(url));
+                const ws = new FakeSocket(c.get(url));
                 c.cleanup(() => ws.close());
                 c.suspend((resolve, reject) => {
                     ws.addEventListener("open", () => {
-                        c.effect(outgoing, (m) => ws.send(m), DEFER);
+                        c.effect(outgoing, (m) => ws.send(m), LAZY);
                         resolve();
                     });
                     ws.addEventListener("error", reject);
@@ -299,7 +299,7 @@ describe("README examples", () => {
         const log = [];
         const app = root((c) => {
             c.spawn(async (c) => {
-                const items = c.val(todoList);
+                const items = c.get(todoList);
                 c.shield();
                 for (const item of items) {
                     await c.suspend(saveToDb(item));
