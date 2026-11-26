@@ -1,5 +1,5 @@
 import { describe, test, expect, describeSrc } from "#test-runner";
-import { signal, root, batch, c, DEFER, EAGER, STABLE, ERROR } from "#anod";
+import { signal, root, batch, c, LAZY, EAGER, STABLE, ERROR } from "#anod";
 
 /* Writable computes: c.set(compute, value) overrides what the fn       */
 /* derived, until a dep changes and the fn runs again.                  */
@@ -463,7 +463,7 @@ describe("writable compute", () => {
         test("unbound and deferred: the write runs it once, which links its deps", () => {
             const s = signal(1);
             let runs = 0;
-            const d = c.compute((c) => { runs++; return c.val(s) * 10; }, void 0, DEFER);
+            const d = c.compute((c) => { runs++; return c.val(s) * 10; }, void 0, LAZY);
             expect(runs).toBe(0);
             c.set(d, 5);
             expect([d.get(), runs]).toEqual([5, 1]);
@@ -474,7 +474,7 @@ describe("writable compute", () => {
         test("bound and deferred: the write runs it once too, and the dep's change runs it again", () => {
             const s = signal(1);
             let runs = 0;
-            const d = c.compute(s, (v) => { runs++; return v * 10; }, void 0, DEFER);
+            const d = c.compute(s, (v) => { runs++; return v * 10; }, void 0, LAZY);
             c.set(d, 5);
             expect([d.get(), runs]).toEqual([5, 1]);
             c.set(s, 2);
@@ -484,7 +484,7 @@ describe("writable compute", () => {
         test("deferred, written in a batch", () => {
             const s = signal(1);
             let runs = 0;
-            const d = c.compute((c) => { runs++; return c.val(s) * 10; }, void 0, DEFER);
+            const d = c.compute((c) => { runs++; return c.val(s) * 10; }, void 0, LAZY);
             batch(() => { c.set(d, 5); });
             expect([d.get(), runs]).toEqual([5, 1]);
             c.set(s, 2);
@@ -519,7 +519,7 @@ describe("writable compute", () => {
             });
             const seen = [];
             c.effect((c) => {
-                const err = c.rejected(d);
+                const err = c.error(d);
                 seen.push(err ? "error" : c.val(d));
             });
             c.set(s, 1);

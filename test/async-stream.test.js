@@ -78,7 +78,7 @@ describe("async generators and iterables", () => {
 			return 3;
 		}, 0);
 		c.effect((c) => {
-			seen.push([c.pending(t), c.val(t)]);
+			seen.push([c.loading(t), c.val(t)]);
 		});
 		await settle(20);
 		expect(t.get()).toBe(3);
@@ -116,7 +116,7 @@ describe("async generators and iterables", () => {
 		const r = root((r) => {
 			const prices = r.task(sym, (s) => feeds[s].it);
 			r.effect((c) => {
-				if (!c.pending(prices)) {
+				if (!c.loading(prices)) {
 					log.push(c.val(prices));
 				}
 			});
@@ -227,7 +227,7 @@ describe("async generators and iterables", () => {
 		});
 		let runs = 0;
 		c.effect((c) => {
-			if (!c.pending(t)) {
+			if (!c.loading(t)) {
 				c.val(t);
 				runs++;
 			}
@@ -248,7 +248,7 @@ describe("async generators and iterables", () => {
 			await tick();
 		});
 		c.effect((c) => {
-			c.rejected(t);
+			c.error(t);
 		});
 		await settle();
 		expect(t.is(ERROR)).toBe(true);
@@ -271,7 +271,7 @@ describe("async generators and iterables", () => {
 			)
 		);
 		c.effect((c) => {
-			if (!c.pending(t)) {
+			if (!c.loading(t)) {
 				seen.push(c.val(t));
 			}
 		});

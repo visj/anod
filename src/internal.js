@@ -56,7 +56,7 @@ const FLAG_SETUP = 1 << 8;
 const FLAG_LOADING = 1 << 9;
 /** On a task whose channel holds the writes of posts that have not
  *  settled (its _log): it is loading, and does not run until they have.
- *  The bit is DEFER's, which is read at creation alone and not kept. */
+ *  The bit is LAZY's, which is read at creation alone and not kept. */
 const FLAG_POSTED = 1 << 10;
 /** The node registers the deps it reads. Set on a new node unless it is
  *  STABLE or bound: those register deps in setup alone (FLAG_SETUP). A
@@ -148,7 +148,7 @@ const FATAL = 4;
 /** A compute waits for its first read before it runs, and a bound
  *  effect for its dep's first change. Read at creation alone: its bit
  *  is FLAG_POSTED in a node's flags. */
-const DEFER = 1 << 10;
+const LAZY = 1 << 10;
 /** Clears FLAG_TRACKING: a new node takes its options flipped onto the
  *  default (creation XORs them in), so the deps are fixed after setup. */
 const STABLE = FLAG_TRACKING;
@@ -896,7 +896,7 @@ RootProto.dispose =
 	ActionProto.dispose =
 	dispose;
 
-// Receiver#_read — internal dep tracking, called from val(), rejected() and track()
+// Receiver#_read — internal dep tracking, called from val(), c.error() and track()
 ComputeProto._read = EffectProto._read = _read;
 
 ComputeProto._readAsync = EffectProto._readAsync = _readAsync;
@@ -979,7 +979,7 @@ function makeCompute(owner, async, depOrFn, fnOrSeed, optsOrSeed, opts) {
 		node = new Compute(/** @type {!Function} */(fnOrSeed), async | FLAG_BOUND | FLAG_SINGLE | (opts & EAGER), depOrFn, optsOrSeed);
 	}
 	own(owner, node);
-	if (!(opts & DEFER)) {
+	if (!(opts & LAZY)) {
 		startCompute(node);
 	}
 	return node;
@@ -999,14 +999,14 @@ function makeCompute(owner, async, depOrFn, fnOrSeed, optsOrSeed, opts) {
  * @returns {Effect<U, W>}
  */
 function makeEffect(owner, async, depOrFn, fnOrOpts, optsOrArgs, args) {
-	/* An effect is eager, and only a bound one defers: DEFER waits for
+	/* An effect is eager, and only a bound one defers: LAZY waits for
 	 * a dep's first change, and an unbound effect has none before its
 	 * first run. A bound node is stable, so it takes no options. */
 	let defer = false, node;
 	if (typeof depOrFn === "function") {
 		node = new Effect((async | FLAG_SETUP | FLAG_TRACKING) ^ ((0 | fnOrOpts) & STABLE), depOrFn, null, owner, optsOrArgs);
 	} else {
-		defer = ((0 | optsOrArgs) & DEFER) !== 0;
+		defer = ((0 | optsOrArgs) & LAZY) !== 0;
 		node = new Effect(async | FLAG_BOUND | FLAG_SINGLE, /** @type {!Function} */(fnOrOpts), depOrFn, owner, args);
 	}
 	own(owner, node);
@@ -1593,7 +1593,7 @@ function sweepDeps(stamp, dep1, deps) {
 
 /**
  * Whether any dep the node has read in its current run is loading:
- * c.pending() with no argument. The reads already subscribed, so this
+ * c.loading() with no argument. The reads already subscribed, so this
  * only scans. In the sync part of a first run, the deps read so far
  * are _dep1 and the run's DSTACK slice; in a dynamic re-run, the deps
  * stamped with its version, since the others may be dropped after it.
@@ -1981,7 +1981,7 @@ function markStale(node) {
 /**
  * Runs the node again, as if one of its dependencies had changed:
  * for a value it derives from outside the graph, such as storage or
- * a server, that the graph can't see change. notify() tells a node's
+ * a server, that the graph can't see change. c.touch() tells a node's
  * readers that its value changed; refresh() asks the node itself to
  * derive it again, and only its readers that see a new value run.
  * A compute with no readers goes stale, and runs on its next read.
@@ -1999,7 +1999,7 @@ function refresh() {
 
 ComputeProto.refresh = EffectProto.refresh = ActionProto.refresh = refresh;
 
-/* Writes: c.set(), notify(), and the write queue. */
+/* Writes: c.set(), c.touch(), and the write queue. */
 
 /**
  * A write to a signal. Outside any run, with no write queued for it,
@@ -2382,8 +2382,8 @@ function supersede(node) {
 }
 
 /**
- * Batch-drain handler for notify(). No value write: every one notifies,
- * as every changing write does (see commit).
+ * Batch-drain handler for c.touch(). No value write: every one notifies,
+ * as every changing write does.
  * @template T
  * @param {Sender<T>} node
  */
@@ -2394,7 +2394,7 @@ function poke(node) {
 /**
  * Queues `fn(node, payload)` on the write queue, which the drain
  * runs in order: a write (write, writeCompute, which mark it
- * FLAG_SCHEDULED), a notify(), a refresh(), or a settle made while the
+ * FLAG_SCHEDULED), a c.touch(), a refresh(), or a settle made while the
  * engine is busy, such as a callback resolved from inside another
  * node's fn. Each brings its own handler, so the drain loop does not
  * branch. A queued settle leaves the node loading until the drain
@@ -2442,24 +2442,43 @@ SignalProto.get = function () {
 
 
 /**
- * Notifies subscribers without changing the value. Useful after
- * mutating an object held by the signal in place.
- * @this {Sender}
+ * c.touch() on the global `c` and on a root: a write without a new value,
+ * for a value changed in place. Every subscriber runs again, as for a
+ * write that changes the value. A run or a transaction queues it.
+ * @param {Sender} sender
+ * @returns {void}
  */
-function _notify() {
-	if (this._flag & FLAG_DISPOSED) {
+function clockTouch(sender) {
+	if (sender._flag & FLAG_DISPOSED) {
 		throw new Error(ILLEGAL_READ);
 	}
 	if (IDLE) {
-		notify(this, FLAG_STALE);
+		notify(sender, FLAG_STALE);
 		flush();
 	} else {
-		postSettle(this, null, poke);
+		postSettle(sender, null, poke);
 	}
 }
 
-SignalProto.notify =
-	ComputeProto.notify = _notify;
+/**
+ * c.touch() on a node's context: queued as c.set() is (contextSet).
+ * @this {Receiver}
+ * @param {Sender} sender
+ * @returns {void}
+ */
+function contextTouch(sender) {
+	if (IDLE && (this._flag & (FLAG_SUSPEND | FLAG_CALLBACK)) !== FLAG_SUSPEND && isActive(this)) {
+		IDLE = false;
+		try {
+			clockTouch(sender);
+		} finally {
+			IDLE = true;
+		}
+		holdTick();
+	} else {
+		clockTouch(sender);
+	}
+}
 
 /**
  * c.set() on the global `c` and on a root: a write as from outside any
@@ -2553,10 +2572,11 @@ function endTick() {
 }
 
 ClockProto.set = clockSet;
-ComputeProto.set = contextSet;
+ClockProto.touch = clockTouch;
+ComputeProto.set = EffectProto.set = contextSet;
+ComputeProto.touch = EffectProto.touch = contextTouch;
 
 EffectProto.val = val;
-EffectProto.set = contextSet;
 
 /* Computes and tasks. */
 
@@ -2916,7 +2936,7 @@ ComputeProto._settle = function (value) {
 	/** A new value is stored even when c.equal(true) says it is no
 	 *  change, as in the sync tail. A settle that ends loading is a
 	 *  change whatever the value: its readers were told it started
-	 *  (startedLoading), and a reader of c.pending() must see it end. */
+	 *  (startedLoading), and a reader of c.loading() must see it end. */
 	let changed =
 		flag & (FLAG_ERROR | FLAG_LOADING)
 			? true
@@ -3437,7 +3457,7 @@ ActionProto._dispose = function () {
 /**
  * Whether the node has any of the bits in `flag` set: the creation
  * option EAGER, or a state (DISPOSED, LOADING, ERROR, TRACKING). Any
- * other bit reads as unset, DEFER too: it only applies at creation.
+ * other bit reads as unset, LAZY too: it only applies at creation.
  * @this {Disposer}
  * @param {number} flag
  * @returns {boolean}
@@ -3674,32 +3694,32 @@ function defer(sender) {
 ComputeProto.defer = EffectProto.defer = defer;
 
 /**
- * Checks if one or more tasks are currently loading. Subscribes to
- * each task as a dep (so the caller re-runs when they settle).
- * Accepts a single task or an array of tasks. Subscribes through
- * rejected(), which tracks like val() but never throws for an
- * errored task: checking errors is rejected()'s job. With no
- * argument, checks what the node has read so far in its run.
+ * c.loading(): checks if one or more tasks are currently loading.
+ * Subscribes to each task as a dep (so the caller re-runs when they
+ * settle). Accepts a single task or an array of tasks. Subscribes
+ * through c.error(), which tracks like val() but never throws for an
+ * errored task: checking errors is c.error()'s job. With no argument,
+ * checks what the node has read so far in its run.
  *
- * Usage: `if (c.pending([taskA, taskB])) return;`
+ * Usage: `if (c.loading([taskA, taskB])) return;`
  *
  * @this {AsyncReceiver}
  * @param {(Sender | Array<Sender>)=} tasks
  * @returns {boolean} true if any task has FLAG_LOADING set
  */
-function pending(tasks) {
+function loadingOf(tasks) {
 	if (tasks === void 0) {
 		return depsLoading(this);
 	}
 	if (!Array.isArray(tasks)) {
-		this.rejected(tasks);
+		this.error(tasks);
 		return (tasks._flag & FLAG_LOADING) !== 0;
 	}
 	let loading = false;
 	let count = tasks.length;
 	for (let i = 0; i < count; i++) {
 		let task = tasks[i];
-		this.rejected(task);
+		this.error(task);
 		if (task._flag & FLAG_LOADING) {
 			loading = true;
 		}
@@ -3708,16 +3728,17 @@ function pending(tasks) {
 }
 
 /**
- * Subscribes to a sender and returns its error value if FLAG_ERROR
- * is set, or null otherwise. Unlike val(), does not throw on error —
- * this is the safe way to check and consume errors reactively.
+ * c.error(): subscribes to a sender and returns its Defect if
+ * FLAG_ERROR is set, or null otherwise. Unlike val(), does not throw
+ * on error: this is the safe way to check and consume errors
+ * reactively.
  *
- * Usage: `let err = c.rejected(task); if (err) handleError(err);`
+ * Usage: `let err = c.error(task); if (err) handleError(err);`
  * @this {AsyncReceiver}
  * @param {Sender} sender
  * @returns {{ error: *, type: number } | null}
  */
-function rejected(sender) {
+function errorOf(sender) {
 	try {
 		this.val(sender);
 	} catch (err) {
@@ -3730,8 +3751,8 @@ function rejected(sender) {
 	return null;
 }
 
-ComputeProto.pending = EffectProto.pending = pending;
-ComputeProto.rejected = EffectProto.rejected = rejected;
+ComputeProto.loading = EffectProto.loading = loadingOf;
+ComputeProto.error = EffectProto.error = errorOf;
 
 /**
  * Returns the current activation's sequence number. It grows with
@@ -3848,6 +3869,15 @@ TaskContextProto.set = SpawnContextProto.set = function (sender, value) {
 };
 
 /**
+ * @this {TaskContext | SpawnContext}
+ * @param {Sender} sender
+ * @returns {void}
+ */
+TaskContextProto.touch = SpawnContextProto.touch = function (sender) {
+	nodeOf(this).touch(sender);
+};
+
+/**
  * @template T
  * @this {TaskContext | SpawnContext}
  * @param {IThenable<T> | Compute<T> | Array<Compute> | (function(Function, Function))} input
@@ -3866,8 +3896,8 @@ TaskContextProto.suspend = SpawnContextProto.suspend = function (input, onResolv
  * @param {(Sender | Array<Sender>)=} tasks
  * @returns {boolean}
  */
-TaskContextProto.pending = SpawnContextProto.pending = function (tasks) {
-	return nodeOf(this).pending(tasks);
+TaskContextProto.loading = SpawnContextProto.loading = function (tasks) {
+	return nodeOf(this).loading(tasks);
 };
 
 /**
@@ -3875,8 +3905,8 @@ TaskContextProto.pending = SpawnContextProto.pending = function (tasks) {
  * @param {Sender} sender
  * @returns {*}
  */
-TaskContextProto.rejected = SpawnContextProto.rejected = function (sender) {
-	return nodeOf(this).rejected(sender);
+TaskContextProto.error = SpawnContextProto.error = function (sender) {
+	return nodeOf(this).error(sender);
 };
 
 /**
@@ -4215,6 +4245,26 @@ PostProto.set = function (sender, value) {
 	if (idle) {
 		holdTick();
 	}
+};
+
+/**
+ * c.touch() in a post: queued for the tick, as a plain write is.
+ * @this {Post}
+ * @param {Sender} sender
+ * @returns {void}
+ */
+PostProto.touch = function (sender) {
+	if (!(this._flag & (FLAG_RUNNING | FLAG_LOADING)) || !IDLE) {
+		clockTouch(sender);
+		return;
+	}
+	IDLE = false;
+	try {
+		clockTouch(sender);
+	} finally {
+		IDLE = true;
+	}
+	holdTick();
 };
 
 /**
@@ -5107,7 +5157,7 @@ function scanArray(node, tasks, results) {
  * rescans from the start: a task that had settled may be loading again.
  * Only a full scan that finds nothing loading, once the promises have
  * resolved, resolves it, so the values are a consistent snapshot, as
- * c.pending() would see them. A task that rejected fails it, and so
+ * c.loading() would see them. A task that rejected fails it, and so
  * does a promise that rejected, at once. A settle of a later task is
  * picked up by that scan. Either way the awaiter leaves the tasks it
  * still waits on, and subscribes to them (subscribeArray).
@@ -5464,12 +5514,12 @@ function startGen(node, gen) {
 /**
  * A task that starts loading tells its readers: its value is
  * unchanged, but a reader of
- * c.pending() must run again to see it. The reader checking it, and
+ * c.loading() must run again to see it. The reader checking it, and
  * the others it marked pending, see the change time. Already loading,
  * its readers know. On a first run no reader has run before it, so the
  * stamp is no news to anyone. A task that failed keeps its failure while
  * it loads again, as it keeps an old value: c.val() throws the same
- * Defect and c.rejected() returns it. FLAG_REJECTED marks the error as
+ * Defect and c.error() returns it. FLAG_REJECTED marks the error as
  * the last run's, which the settle replaces.
  * @param {Compute} node
  * @param {number} flag the state before the run
@@ -6926,7 +6976,7 @@ function sweepTree(node) {
  * effect or action loses its stale bits, so a queued run is skipped. A
  * compute is fixed at the graph as it is now: up to date, a read gets
  * its value; stale, pending (its deps can no longer be checked) or never
- * run (DEFER), it is stale, and runs once when read, linking nothing. A
+ * run (LAZY), it is stale, and runs once when read, linking nothing. A
  * bound node keeps _dep1 to read, unlinked. Its teardown leaves its deps
  * alone (FLAG_DISPOSING).
  * @param {Receiver} node
@@ -7889,7 +7939,7 @@ function runStart(node) {
 }
 
 /**
- * Starts a bound effect created with DEFER without running it.
+ * Starts a bound effect created with LAZY without running it.
  * A stale or pending compute does not pass notifications on, so the
  * dep is brought up to date first: its next change then reaches the
  * effect. The effect counts as having run now, so a dep that does not
@@ -8295,7 +8345,7 @@ export {
 	PANIC,
 	FATAL,
 	Defect,
-	DEFER,
+	LAZY,
 	STABLE,
 	TRACKING,
 	EAGER,

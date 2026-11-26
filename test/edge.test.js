@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, STABLE, DEFER, LOADING, ERROR, PANIC } from "#anod";
+import { signal, root, batch, c, STABLE, LAZY, LOADING, ERROR, PANIC } from "#anod";
 
 const tick = () => Promise.resolve();
 
@@ -915,13 +915,13 @@ describe("edge cases", () => {
             expect(caught.error.message).toBe("Cannot read a disposed node or yourself");
         });
 
-        test("c.rejected() of a disposed compute throws: it is an illegal read, not an error", () => {
+        test("c.error() of a disposed compute throws: it is an illegal read, not an error", () => {
             const c1 = c.compute(() => 1);
             c1.dispose();
             let threw = false;
             c.effect(c => {
                 try {
-                    c.rejected(c1);
+                    c.error(c1);
                 } catch (err) {
                     threw = true;
                 }
@@ -989,7 +989,7 @@ describe("edge cases", () => {
             /** Every node the check runs, a compute pulled for the first time included, runs at one time. */
             const s1 = signal(0);
             const other = signal(10);
-            const f = c.compute(c => Math.floor(c.val(other) / 100), void 0, DEFER);
+            const f = c.compute(c => Math.floor(c.val(other) / 100), void 0, LAZY);
             let runs = 0;
             const d = c.compute(c => {
                 runs++;

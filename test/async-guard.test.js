@@ -752,7 +752,7 @@ describe("writes from a continuation", () => {
 			return "old";
 		}, "seed");
 		c.effect((c) => {
-			c.pending(t);
+			c.loading(t);
 			c.val(t);
 		});
 		await settle();
@@ -928,7 +928,7 @@ describe("stale results are dropped", () => {
 				return await c.suspend(d.promise);
 			});
 			r.effect((c) => {
-				c.rejected(results);
+				c.error(results);
 			});
 		});
 		c.set(query, "b");
@@ -950,7 +950,7 @@ describe("stale results are dropped", () => {
 			const r = root((r) => {
 				const T = r.task(async (cx) => await cx.suspend(g.promise));
 				const U = r.task(() => 1);
-				const X = r.compute((cx) => (cx.rejected(T) ? "failed" : "ok"));
+				const X = r.compute((cx) => (cx.error(T) ? "failed" : "ok"));
 				r.spawn((cx) => {
 					cx.recover((e) => {
 						log.push("recover:" + e.error.message);

@@ -1,12 +1,12 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, DEFER, STABLE, EAGER } from "#anod";
+import { signal, root, batch, c, LAZY, STABLE, EAGER } from "#anod";
 
 /* Fuzz: layered graphs whose effects write signals the layers above   */
 /* read, with updaters that pull computes mid-drain.                   */
 /* ------------------------------------------------------------------ */
 
 /**
- * Each graph has sources, computes (dynamic, STABLE or bound; EAGER, DEFER;
+ * Each graph has sources, computes (dynamic, STABLE or bound; EAGER, LAZY;
  * plain, c.equal() on an object, or c.equal(false)), and writers (effects,
  * actions or computes, some EAGER) that read the layer below them and write
  * a sink signal with c.set(), set() or an updater, sometimes twice or inside
@@ -268,7 +268,7 @@ function writerFuzz(seed, steps, o = {}) {
                     if (n.eq === "always") c.equal(false);
                     return out;
                 };
-                const opts = (sp.kind === "stable" ? STABLE : 0) | (n.eager ? EAGER : 0) | (n.defer ? DEFER : 0);
+                const opts = (sp.kind === "stable" ? STABLE : 0) | (n.eager ? EAGER : 0) | (n.defer ? LAZY : 0);
                 if (sp.kind === "bound") {
                     A[i] = rc.compute(A[sp.cond], (v, c, prev) => {
                         runs[i] = (runs[i] || 0) + 1;
@@ -373,10 +373,10 @@ function writerFuzz(seed, steps, o = {}) {
                     else c.set(A[i], () => v);
                 }
                 /** The marks go in when the drain reaches the op, as a queued updater, not when it is queued. */
-                else if (op[0] === "notify") { atDrain(() => { notifies[op[1]] = (notifies[op[1]] || 0) + 1; }); A[op[1]].notify(); }
+                else if (op[0] === "notify") { atDrain(() => { notifies[op[1]] = (notifies[op[1]] || 0) + 1; }); c.touch(A[op[1]]); }
                 else if (op[0] === "refresh") { atDrain(() => refreshed.add(op[1])); A[op[1]].refresh(); }
                 /** notify() of a compute tells its readers it changed: a change for the no-change rule. */
-                else if (op[0] === "cnotify") { atDrain(() => { kver[op[1]] = (kver[op[1]] || 0) + 1; }); A[op[1]].notify(); }
+                else if (op[0] === "cnotify") { atDrain(() => { kver[op[1]] = (kver[op[1]] || 0) + 1; }); c.touch(A[op[1]]); }
                 else {
                     c.set(dummy, (v) => {
                         const memo = new Map();

@@ -7,7 +7,7 @@ import {
     c,
     REFUSE,
     PANIC,
-    DEFER,
+    LAZY,
     STABLE,
     EAGER,
     DISPOSED,
@@ -355,7 +355,7 @@ describeSrc("dynamic dependencies", () => {
         const seen = [];
         const app = root((r) => {
             r.effect((cx) => {
-                seen.push(cx.pending(t) ? "loading" : cx.val(t));
+                seen.push(cx.loading(t) ? "loading" : cx.val(t));
             });
         });
         await new Promise((r) => setTimeout(r, 10));
@@ -466,7 +466,7 @@ describeSrc("version stamping across nesting", () => {
         const lazy = c.compute((cx) => {
             lazyRuns++;
             return cx.val(a) + cx.val(b);
-        }, void 0, DEFER);
+        }, void 0, LAZY);
         expect(lazyRuns).toBe(0);
         const seen = [];
         const e = c.effect((cx) => {
@@ -811,31 +811,31 @@ describeSrc("options", () => {
      */
     /**
      * BUG. Expected (README "Callback (resolve, reject)" example:
-     * `c.effect(outgoing, (msg) => ws.send(msg), DEFER)` "DEFER
+     * `c.effect(outgoing, (msg) => ws.send(msg), LAZY)` "LAZY
      * skips the initial run, so it only fires when outgoing actually
-     * changes"): a bound effect with DEFER does not run on creation.
+     * changes"): a bound effect with LAZY does not run on creation.
      * Actual: it runs immediately ([1, 2]). Root cause: effect() calls
      * startEffect(node) unconditionally (src/internal.js:2890), unlike
      * compute() which checks FLAG_DEFER (src/internal.js:2809).
      */
-    test("bound effect with DEFER skips its initial run", () => {
+    test("bound effect with LAZY skips its initial run", () => {
         const s = signal(1);
         const seen = [];
         c.effect(s, (v) => {
             seen.push(v);
-        }, DEFER);
+        }, LAZY);
         expect(seen).toEqual([]);
         c.set(s, 2);
         expect(seen).toEqual([2]);
     });
 
-    test("DEFER compute pulled first by an effect then tracks updates", () => {
+    test("LAZY compute pulled first by an effect then tracks updates", () => {
         const s = signal(1);
         let runs = 0;
         const x = c.compute(s, (v) => {
             runs++;
             return v * 2;
-        }, void 0, DEFER);
+        }, void 0, LAZY);
         c.set(s, 2);
         expect(runs).toBe(0);
         const seen = [];

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, DEFER, STABLE, EAGER, ERROR, PANIC } from "#anod";
+import { signal, root, batch, c, LAZY, STABLE, EAGER, ERROR, PANIC } from "#anod";
 
 /**
  * Cycles are unsupported, but they must never hang or leave the graph
@@ -28,7 +28,7 @@ function isCycle(x) {
 }
 
 describe("cycles between computes", () => {
-    test("a compute that reads itself fails with ILLEGAL_READ, through c.val() or c.rejected()", () => {
+    test("a compute that reads itself fails with ILLEGAL_READ, through c.val() or c.error()", () => {
         const s = signal(0);
         let a;
         a = c.compute((c) => (c.val(s) > 0 ? c.val(a) : 0));
@@ -38,10 +38,10 @@ describe("cycles between computes", () => {
         let b;
         b = c.compute((c) => {
             if (b !== void 0) {
-                c.rejected(b);
+                c.error(b);
             }
             return 1;
-        }, void 0, DEFER);
+        }, void 0, LAZY);
         b.get();
         b.refresh();
         expect(b.is(ERROR)).toBe(true);
@@ -90,7 +90,7 @@ describe("cycles between computes", () => {
         const p = c.compute((c) => c.val(x) + 1);
         y = c.compute((c) => c.val(p) + c.val(s2));
         const q = c.compute((c) => {
-            c.rejected(x);
+            c.error(x);
             return 7;
         });
         const z = c.compute((c) => c.val(q) + c.val(s3));
@@ -111,8 +111,8 @@ describe("cycles between computes", () => {
         const c3 = c.compute((c) => c.val(c2) + 1);
         c4 = c.compute((c) => c.val(c3) + 1);
         c.effect((c) => {
-            c.rejected(c4);
-            c.rejected(x);
+            c.error(c4);
+            c.error(x);
         });
         c.set(gate, true);
         expect(isCycle(x.get())).toBe(true);
@@ -131,8 +131,8 @@ describe("cycles between computes", () => {
         const m = c.compute((c) => c.val(z) + c.val(x));
         y = c.compute((c) => c.val(z) + c.val(m));
         c.effect((c) => {
-            c.rejected(y);
-            c.rejected(x);
+            c.error(y);
+            c.error(x);
         });
         c.set(gate, true);
         expect([isCycle(x.get()), isCycle(m.get()), isCycle(y.get())]).toEqual([true, true, true]);
@@ -146,7 +146,7 @@ describe("cycles between computes", () => {
         let y;
         const x = c.compute((c) => (c.val(gate) ? y.get() + 1 : 0));
         y = c.compute((c) => c.val(x) + 1);
-        c.effect((c) => { c.rejected(y); });
+        c.effect((c) => { c.error(y); });
         c.set(gate, true);
         expect(isCycle(x.get())).toBe(true);
         expect(isCycle(y.get())).toBe(true);
@@ -158,8 +158,8 @@ describe("cycles between computes", () => {
         const x = c.compute((c) => (c.val(gate) ? c.val(y) : 0));
         y = c.compute((c) => c.val(x) + 1, void 0, STABLE);
         c.effect((c) => {
-            c.rejected(y);
-            c.rejected(x);
+            c.error(y);
+            c.error(x);
         });
         c.set(gate, true);
         expect([isCycle(x.get()), isCycle(y.get())]).toEqual([true, true]);
@@ -177,7 +177,7 @@ describe("cycles between computes", () => {
             }
             return v * 10;
         });
-        b = c.compute(x, (v) => v + 1, void 0, DEFER);
+        b = c.compute(x, (v) => v + 1, void 0, LAZY);
         batch(() => {
             c.set(gate, true);
             c.set(s, 2);
@@ -194,7 +194,7 @@ describe("cycles between computes", () => {
             }
             return v * 10;
         });
-        u = c.compute((c) => c.val(w) + 1, void 0, DEFER);
+        u = c.compute((c) => c.val(w) + 1, void 0, LAZY);
         batch(() => {
             c.set(gate2, true);
             c.set(t, 2);
@@ -212,7 +212,7 @@ describe("cycles between computes", () => {
         expect(isCycle(b.get())).toBe(true);
     });
 
-    test("c.pending() and c.rejected() of a compute that is running throw Cycle detected, as c.val() does", () => {
+    test("c.loading() and c.error() of a compute that is running throw Cycle detected, as c.val() does", () => {
         let x;
         let made = false;
         const log = [];
@@ -221,19 +221,19 @@ describe("cycles between computes", () => {
                 made = true;
                 c.effect((c) => {
                     try {
-                        log.push(c.pending(x));
+                        log.push(c.loading(x));
                     } catch (e) {
                         log.push(e.message);
                     }
                     try {
-                        log.push(c.rejected(x));
+                        log.push(c.error(x));
                     } catch (e) {
                         log.push(e.message);
                     }
                 });
             }
             return 10;
-        }, void 0, DEFER);
+        }, void 0, LAZY);
         x.get();
         expect(log).toEqual(["Cycle detected", "Cycle detected"]);
         expect(x.get()).toBe(10);
@@ -246,7 +246,7 @@ describe("cycles between computes", () => {
         b = c.compute((c) => c.val(a) + 1);
         const seen = [];
         c.effect((c) => {
-            const err = c.rejected(a);
+            const err = c.error(a);
             seen.push(err !== null ? isCycle(err) : [c.val(a), c.val(b)]);
         });
         c.set(flip, true);
@@ -296,7 +296,7 @@ describe("deep chains", () => {
         top = chain[600];
         const seen = [];
         c.effect((c) => {
-            const err = c.rejected(top);
+            const err = c.error(top);
             seen.push(err !== null ? isCycle(err) : c.val(top));
         });
         c.set(gate, true);

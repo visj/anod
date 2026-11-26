@@ -1,12 +1,12 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, DEFER, EAGER, STABLE } from "#anod";
+import { signal, root, batch, c, LAZY, EAGER, STABLE } from "#anod";
 
 /* Fuzz: writes to computes, mixed with writes to their deps.           */
 /* -------------------------------------------------------------------- */
 
 /**
  * Each graph has signals and computes over them and over earlier
- * computes: dynamic, STABLE or bound; plain, EAGER or DEFER. Every value
+ * computes: dynamic, STABLE or bound; plain, EAGER or LAZY. Every value
  * is a string that no other write or run can produce again: a write
  * gives a fresh one, and a compute's fn joins the values it read. So a
  * change of a dep always changes the compute, and no change is hidden by
@@ -56,7 +56,7 @@ function runGraph(seed, steps) {
                 deps.push(d);
             }
         }
-        specs.push({ deps, kind, opt: [0, 0, EAGER, DEFER][ri(4)] });
+        specs.push({ deps, kind, opt: [0, 0, EAGER, LAZY][ri(4)] });
     }
 
     /** The truth: signal values, each compute's written value, and how

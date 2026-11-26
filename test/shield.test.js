@@ -748,7 +748,7 @@ describe("shield", () => {
 
       /** Effect subscribes to the task — will trigger re-run. */
       c.effect((cx) => {
-        if (!cx.pending(t1)) {
+        if (!cx.loading(t1)) {
           observed.push(cx.val(t1));
         }
       });

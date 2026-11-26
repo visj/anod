@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, DEFER, STABLE, EAGER, DISPOSED } from "#anod";
+import { signal, root, batch, c, LAZY, STABLE, EAGER, DISPOSED } from "#anod";
 
 /**
  * Seeded random graphs, checked against a model of what anod promises:
@@ -378,7 +378,7 @@ function fuzzOne(seed, steps, opts = {}) {
         for (let k = NS; k < N; k++) {
             const n = nodes[k];
             const label = `compute ${k} (${n.kind}${n.eager ? " eager" : ""}${n.defer ? " defer" : ""} ${n.eq})`;
-            const opts = (n.kind === "stable" ? STABLE : 0) | (n.eager ? EAGER : 0) | (n.defer ? DEFER : 0);
+            const opts = (n.kind === "stable" ? STABLE : 0) | (n.eager ? EAGER : 0) | (n.defer ? LAZY : 0);
             const fn = body(k, n, label, n.eq);
             const wrapped = n.kind === "bound"
                 ? (v, c, prev) => { try { return fn(v, c, prev); } catch (e) { if (e === BOOM) throw e; throw e; } }
@@ -400,7 +400,7 @@ function fuzzOne(seed, steps, opts = {}) {
                     } catch (err) {
                         if (err !== BOOM) throw err;
                     }
-                }, ef.defer ? DEFER : 0);
+                }, ef.defer ? LAZY : 0);
                 if (ef.defer) snaps[k] = [[ef.sp.cond, ref.ver[ef.sp.cond]]];
             } else {
                 H[e] = factory.call(rc, (c) => {
@@ -499,7 +499,7 @@ function fuzzOne(seed, steps, opts = {}) {
                     else if (mode === "void") c.set(A[i], () => {});
                     else c.set(A[i], v);
                 } else if (op[0] === "notify") {
-                    A[op[1]].notify();
+                    c.touch(A[op[1]]);
                 } else if (op[0] === "dispose") {
                     const k = op[1];
                     (k < N ? A[k] : H[k - N]).dispose();

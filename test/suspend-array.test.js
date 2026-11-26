@@ -272,7 +272,7 @@ describe("suspend([tasks]) cycles", () => {
         return array ? (await c.suspend([a]))[0] : await c.suspend(a);
       }, 0);
       const e = c.effect((c) => {
-        c.pending([a, b]);
+        c.loading([a, b]);
       });
       await settle(10);
       c.set(go, true);

@@ -197,7 +197,7 @@ describe("findings", () => {
 /* ------------------------------------------------------------------ */
 
 describe("uncovered guarantees (passing)", () => {
-	/** Replaces the round's autosave finding, whose effect posted to doc and read c.pending(doc) in one run: a loop of its own making. The effect that posts is bound to its input, and the saving state is read beside it. */
+	/** Replaces the round's autosave finding, whose effect posted to doc and read c.loading(doc) in one run: a loop of its own making. The effect that posts is bound to its input, and the saving state is read beside it. */
 	test("an autosave bound to the draft saves each draft once, and a sibling shows the saving state", async () => {
 		const api = makeApi();
 		const draft = signal("a");
@@ -210,7 +210,7 @@ describe("uncovered guarantees (passing)", () => {
 					await c.suspend(api.call("save " + d));
 				});
 			});
-			c.effect((c) => { ui.push(c.pending(doc) ? "saving" : "saved"); });
+			c.effect((c) => { ui.push(c.loading(doc) ? "saving" : "saved"); });
 		});
 		await idle();
 		api.respond("save a", "a");
@@ -231,7 +231,7 @@ describe("uncovered guarantees (passing)", () => {
 			c.effect(route, (r, c) => {
 				const data = c.task(async (c) => await c.suspend(api.call(r, c.controller().signal)));
 				c.effect((c) => {
-					ui.push(c.pending(data) ? r + ": loading" : r + ": " + c.val(data));
+					ui.push(c.loading(data) ? r + ": loading" : r + ": " + c.val(data));
 				});
 				c.cleanup(() => api.log.push("unmount " + r));
 			});
@@ -259,7 +259,7 @@ describe("uncovered guarantees (passing)", () => {
 				});
 				c.effect((c) => {
 					const inner = c.task(async (c) => await c.suspend(api.call("inner", c.controller().signal)));
-					c.effect((c) => ui.push("inner " + (c.pending(inner) ? "…" : c.val(inner))));
+					c.effect((c) => ui.push("inner " + (c.loading(inner) ? "…" : c.val(inner))));
 				});
 			});
 			api.respond("user", "u1");
@@ -290,7 +290,7 @@ describe("uncovered guarantees (passing)", () => {
 				return await c.suspend(api.call("details:" + p, c.controller().signal));
 			});
 			c.effect((c) => {
-				if (c.pending([user, projects, details])) {
+				if (c.loading([user, projects, details])) {
 					ui.push("loading");
 				} else {
 					ui.push(c.val(user) + "/" + c.val(projects) + "/" + c.val(details));
@@ -400,7 +400,7 @@ describe("uncovered guarantees (passing)", () => {
 					});
 				});
 			});
-			c.effect((c) => ui.push(c.pending(results) ? "…" : c.val(results)));
+			c.effect((c) => ui.push(c.loading(results) ? "…" : c.val(results)));
 		});
 		for (let i = 1; i <= 1000; i++) c.set(q, "q" + i);
 		expect(live).toBe(1);

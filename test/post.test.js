@@ -1,5 +1,5 @@
 import { describe, test, expect, describeSrc } from "#test-runner";
-import { signal, root, batch, c, DEFER, EAGER, LOADING, ERROR, PANIC } from "#anod";
+import { signal, root, batch, c, LAZY, EAGER, LOADING, ERROR, PANIC } from "#anod";
 import { spawnSync } from "node:child_process";
 
 /* c.post(fn, arg): a write that takes time. What it writes to a task  */
@@ -147,7 +147,7 @@ describe("c.post()", () => {
             const { request, take } = requests();
             const qty = c.task(() => 1);
             const seen = [];
-            c.effect((c) => { seen.push([c.val(qty), c.pending(qty)]); });
+            c.effect((c) => { seen.push([c.val(qty), c.loading(qty)]); });
             c.post((c) => {
                 c.set(qty, 2);
                 request(c, "a");
@@ -668,7 +668,7 @@ describe("c.post()", () => {
 
         test("to a task that has never run seeds it: its first run gets the write as prev", async () => {
             const prevs = [];
-            const t = c.task(async (c, prev) => { prevs.push(prev); return "loaded"; }, "seed", DEFER);
+            const t = c.task(async (c, prev) => { prevs.push(prev); return "loaded"; }, "seed", LAZY);
             c.set(t, "written");
             expect(prevs).toEqual([]);
             expect(t.get()).toBe("written");
@@ -1685,7 +1685,7 @@ describe("c.post()", () => {
             const s = signal(1);
             const t1 = c.task(() => "b1");
             const t2 = c.task(() => "b2");
-            const m = c.compute((c) => c.val(t2) + (c.pending(t2) ? "(loading)" : ""));
+            const m = c.compute((c) => c.val(t2) + (c.loading(t2) ? "(loading)" : ""));
             const rr = c.compute((c) => "rr(" + c.val(s) + "," + c.val(m) + ")");
             let armed = false, ok;
             c.post((pc) => {

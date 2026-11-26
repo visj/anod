@@ -64,20 +64,20 @@ declare const FLAG: unique symbol;
 declare const DEFECT_TYPE: unique symbol;
 
 /**
- * A creation option: STABLE, EAGER or DEFER. Pass one in a
+ * A creation option: STABLE, EAGER or LAZY. Pass one in a
  * factory's `opts`; it is fixed once the node is created.
  */
 export type Option = number & { readonly [OPTION]: true };
 /**
  * What `is()` answers for: the option EAGER, and the states. STABLE is
- * not one: read `is(TRACKING)`, its inverse. Nor is DEFER, which only
+ * not one: read `is(TRACKING)`, its inverse. Nor is LAZY, which only
  * applies when the node is created.
  */
 export type Flag = number & { readonly [FLAG]: true };
-/** The options an effect or spawn takes too: STABLE and DEFER. */
+/** The options an effect or spawn takes too: STABLE and LAZY. */
 export type EffectOption = Option & { readonly [EFFECT_OPTION]: true };
 /**
- * The option an unbound effect or spawn takes: STABLE. DEFER
+ * The option an unbound effect or spawn takes: STABLE. LAZY
  * waits for a dep's first change, and an unbound node has none before
  * its first run.
  */
@@ -113,7 +113,7 @@ export declare class Defect<T = unknown> {
  * Skips the node's first run: a compute or a task runs when it is first
  * read, and a bound effect when its dep first changes.
  */
-export declare const DEFER: EffectOption;
+export declare const LAZY: EffectOption;
 /**
  * Tracks dependencies on the first run only. Later runs read through
  * `c.val()` without subscribing. A bound node is always stable. The node
@@ -138,7 +138,6 @@ export declare const TRACKING: State;
 
 export interface ReadonlySignal<T = any> {
 	get(): T;
-	notify(): void;
 	/** Whether the node has `flag` set: a creation option or a state. */
 	is(flag: Flag): boolean;
 }
@@ -396,7 +395,7 @@ export type Disposer = Sender | Receiver | Root;
 
 /**
  * Base context available on compute, task, effect and spawn callbacks:
- * contextual set, cleanups, pending/rejected checks, is(), and the
+ * contextual set, cleanups, loading/error checks, is(), and the
  * activation's version, controller and defer.
  */
 /**
@@ -408,6 +407,11 @@ export type Disposer = Sender | Receiver | Root;
 export interface Writer {
 	set<T>(sender: MutableSignal<T>, value: T | ((prev: T) => T | void)): void;
 	set<T>(sender: Writable<T>, value: T | ((prev: T) => T)): void;
+	/**
+	 * A write without a new value, for a value changed in place: every
+	 * subscriber runs again. It lands as c.set() does.
+	 */
+	touch(sender: ReadonlySignal): void;
 }
 
 /**
@@ -449,10 +453,11 @@ export interface Post extends Writer, Poster {
 
 export interface Context extends Writer {
 	/** Whether anything this node has read in its current run is loading. */
-	pending(): boolean;
+	loading(): boolean;
 	/** Whether a sender, or any of several, is loading. Subscribes to them. */
-	pending(senders: ReadonlySignal | ReadonlySignal[]): boolean;
-	rejected(sender: ReadonlySignal): Defect | null;
+	loading(senders: ReadonlySignal | ReadonlySignal[]): boolean;
+	/** The sender's Defect, or null. Subscribes to it, and never throws for it. */
+	error(sender: ReadonlySignal): Defect | null;
 	/** Runs before the next run, and on disposal. */
 	cleanup(fn: () => void): void;
 	/** Fails the run with a PANIC. A REFUSE becomes a PANIC with its error. */

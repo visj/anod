@@ -2,7 +2,7 @@ export {
     REFUSE,
     PANIC,
     FATAL,
-    DEFER,
+    LAZY,
     STABLE,
     TRACKING,
     EAGER,

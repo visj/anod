@@ -620,7 +620,7 @@ describe("what a cleanup sees", () => {
         expect(r.is(DISPOSED)).toBe(true);
     });
 
-    test("reads through c in a cleanup throw, for effects and computes; c.pending() with no argument does not", () => {
+    test("reads through c in a cleanup throw, for effects and computes; c.loading() with no argument does not", () => {
         const s = signal(0);
         const t = signal(0);
         const out = [];
@@ -638,8 +638,8 @@ describe("what a cleanup sees", () => {
                 cx.val(t);
                 cx.cleanup(() => {
                     attempt("e.val", () => cx.val(s));
-                    attempt("e.rejected", () => cx.rejected(k));
-                    attempt("e.pending0", () => cx.pending());
+                    attempt("e.rejected", () => cx.error(k));
+                    attempt("e.pending0", () => cx.loading());
                 });
             });
             const kk = r.compute((cx) => {

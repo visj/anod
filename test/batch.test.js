@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, flush, c, DEFER, PANIC } from "#anod";
+import { signal, root, batch, flush, c, LAZY, PANIC } from "#anod";
 
 /** Runs fn, and returns what it threw, or null. */
 function thrown(fn) {
@@ -72,7 +72,7 @@ describe("batch", () => {
         const e1 = c.effect(c => { c.val(c1); c.val(m); runs++; });
         batch(() => {
             c.set(s1, 2);
-            m.notify();
+            c.touch(m);
             e1.refresh();
             e1.refresh();
             c1.refresh();
@@ -89,7 +89,7 @@ describe("batch", () => {
             c1 = c.compute(c => c.val(s1) * 10);
             seen.push(c1.get());
             c.effect(s1, v => { seen.push("effect " + v); });
-            c.effect(s1, v => { seen.push("defer " + v); }, DEFER);
+            c.effect(s1, v => { seen.push("defer " + v); }, LAZY);
             root(r => { r.effect(s1, v => { seen.push("root " + v); }); });
         });
         expect(seen).toEqual([10, "effect 1", "root 1", "effect 2", "defer 2", "root 2"]);

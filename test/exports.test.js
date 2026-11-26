@@ -96,23 +96,23 @@ describe("declarations", () => {
         expect(diagnostics).toEqual([]);
     });
 
-    test("rejected() is typed as returning the error", () => {
+    test("error() is typed as returning the error", () => {
         const { diagnostics } = compile(`
             import type { Context, Defect } from "./index.js";
             type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
-            const ok: Equal<ReturnType<Context["rejected"]>, Defect | null> = true;
+            const ok: Equal<ReturnType<Context["error"]>, Defect | null> = true;
         `);
         expect(diagnostics).toEqual([]);
     });
 
     test("options, states and Defect types type-check where they belong", () => {
         const { diagnostics } = compile(`
-            import { c, signal, root, STABLE, EAGER, DEFER, DISPOSED, LOADING, ERROR, TRACKING, REFUSE, PANIC, FATAL } from "./index.js";
+            import { c, signal, root, STABLE, EAGER, LAZY, DISPOSED, LOADING, ERROR, TRACKING, REFUSE, PANIC, FATAL } from "./index.js";
             import type { Defect } from "./index.js";
             const s = signal(1);
             const n = c.compute((cx) => cx.val(s), void 0, STABLE);
             c.compute((cx) => cx.val(s), void 0, EAGER);
-            c.effect(s, (v, cx) => { cx.is(TRACKING); }, DEFER);
+            c.effect(s, (v, cx) => { cx.is(TRACKING); }, LAZY);
             c.spawn(async (cx) => { cx.is(LOADING); }, STABLE);
             c.task(async (cx) => 1, void 0, EAGER);
             const a = c.on(s, (v: number) => { c.set(s, v); });
@@ -126,7 +126,7 @@ describe("declarations", () => {
             n.is(LOADING);
             s.is(ERROR);
             root((cx) => cx.is(DISPOSED));
-            const d = c.compute((cx) => cx.rejected(n)).get();
+            const d = c.compute((cx) => cx.error(n)).get();
             if (d !== null && d.type === REFUSE) {}
             c.compute((cx) => cx.refuse(new Error("x")));
             c.compute((cx) => { cx.panic("x"); });
@@ -201,7 +201,7 @@ describe("declarations", () => {
         });
         let err;
         const c2 = c.compute((cx) => {
-            err = cx.rejected(c1);
+            err = cx.error(c1);
             return 0;
         });
         c2.get();

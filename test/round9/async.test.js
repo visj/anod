@@ -89,7 +89,7 @@ describe("uncovered guarantees (passing)", () => {
                 return await c.suspend(d.promise);
             });
             c.effect((c) => {
-                c.rejected(data);
+                c.error(data);
             });
         });
         c.set(token, "t2");

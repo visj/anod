@@ -1,7 +1,7 @@
 import { describe, test, expect } from "#test-runner";
 import { signal, root, batch, c } from "#anod";
 
-describe("signal.notify()", () => {
+describe("c.touch()", () => {
   test("notifies subscribers without changing the value", () => {
     const obj = { x: 1 };
     const s = signal(obj);
@@ -11,7 +11,7 @@ describe("signal.notify()", () => {
 
     /** Mutate in place, then notify. */
     obj.x = 2;
-    s.notify();
+    c.touch(s);
     expect(runs).toBe(2);
     expect(s.get().x).toBe(2);
   });
@@ -29,7 +29,7 @@ describe("signal.notify()", () => {
     c.effect(s1, (val) => {
       if (val > 0) {
         s2.get().count++;
-        s2.notify();
+        c.touch(s2);
       }
     });
 
@@ -50,7 +50,7 @@ describe("signal.notify()", () => {
     expect(runs).toBe(1);
 
     /** Notify manually — downstream re-evaluates. */
-    c1.notify();
+    c.touch(c1);
     expect(runs).toBe(2);
   });
 
@@ -60,7 +60,7 @@ describe("signal.notify()", () => {
       cm = r.compute(() => 1);
     });
     r.dispose();
-    expect(() => cm.notify()).toThrow();
+    expect(() => c.touch(cm)).toThrow();
   });
 
   test("every reader of the signal runs; a compute over it tells its readers only if its value changes", () => {
@@ -69,7 +69,7 @@ describe("signal.notify()", () => {
     const d = c.compute(s, (v) => { cruns++; return v > 0; });
     c.effect(s, () => { direct++; });
     c.effect(d, () => { behind++; });
-    s.notify();
+    c.touch(s);
     expect([direct, cruns, behind]).toEqual([2, 2, 1]);
   });
 
@@ -79,8 +79,8 @@ describe("signal.notify()", () => {
     c.effect(s, () => { runs++; });
     batch(() => {
       s.get().n = 2;
-      s.notify();
-      s.notify();
+      c.touch(s);
+      c.touch(s);
     });
     expect(runs).toBe(2);
   });
@@ -93,7 +93,7 @@ describe("signal.notify()", () => {
     c.effect((cx) => { seen.push(cx.val(e)); });
     batch(() => {
       c.set(s, 5);
-      d.notify();
+      c.touch(d);
     });
     expect(seen).toEqual([3, 11]);
   });
@@ -102,13 +102,13 @@ describe("signal.notify()", () => {
     const s = signal({ n: 0 }), log = signal([]), other = signal(0);
     const dbl = c.compute((cx) => cx.val(s).n * 2);
     batch(() => {
-      s.notify();
+      c.touch(s);
       c.set(log, (l) => l.concat([dbl.get()]));
       c.set(other, () => {
         s.get().n = 5;
         return 1;
       });
-      s.notify();
+      c.touch(s);
     });
     expect(log.get()).toEqual([0]);
     expect(dbl.get()).toBe(10);

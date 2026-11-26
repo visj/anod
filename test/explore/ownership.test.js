@@ -1,5 +1,5 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
-import { signal, root, batch, flush, c, REFUSE, PANIC, FATAL, DEFER, STABLE, EAGER, DISPOSED, ERROR } from "#anod";
+import { signal, root, batch, flush, c, REFUSE, PANIC, FATAL, LAZY, STABLE, EAGER, DISPOSED, ERROR } from "#anod";
 import { Defect } from "#anod-internal";
 
 const refuse = (error) => new Defect(error, REFUSE);
@@ -826,7 +826,7 @@ describe("error propagation", () => {
         expect(log).toEqual(["recover", "val:4", "recover", "val:5"]);
     });
 
-    test("c.rejected() tracks error state reactively without throwing", () => {
+    test("c.error() tracks error state reactively without throwing", () => {
         const s = signal(1);
         const states = [];
         root((r) => {
@@ -835,7 +835,7 @@ describe("error propagation", () => {
                 return v > 10 ? cx.refuse("too large") : v;
             });
             r.effect((cx) => {
-                const err = cx.rejected(a);
+                const err = cx.error(a);
                 states.push(err === null ? "ok:" + a.get() : "err:" + err.error + ":" + err.type);
             });
         });
@@ -885,7 +885,7 @@ describe("error propagation", () => {
                 return 0;
             });
             r.effect((cx) => {
-                seen.push(cx.rejected(a) === null ? "ok" : "err");
+                seen.push(cx.error(a) === null ? "ok" : "err");
             });
         });
         c.set(s, 1);

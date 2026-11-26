@@ -2,7 +2,7 @@
  * Type tests, checked by `tsc -p .`: each line fails to compile if a
  * type is wrong. Nothing here runs.
  */
-import { c, root, optimistic, DEFER, STABLE } from "../types/index.js";
+import { c, root, optimistic, LAZY, STABLE } from "../types/index.js";
 import type {
 	Defect,
 	Signal,
@@ -139,9 +139,9 @@ declare const count: ReadonlySignal<number>;
 function watch(c: Context & Reader) {
 	expectType<number>()(c.val(count));
 	expectType<number>()(c.defer(count));
-	expectType<boolean>()(c.pending(count));
-	expectType<boolean>()(c.pending([count, flag]));
-	c.rejected(count);
+	expectType<boolean>()(c.loading(count));
+	expectType<boolean>()(c.loading([count, flag]));
+	c.error(count);
 	// A write still wants a writable node
 	// @ts-expect-error
 	c.set(count, 1);
@@ -180,15 +180,15 @@ root((r) => {
 	expectType<Compute<number>>()(r.compute(userId, (id) => id * 2));
 });
 
-// pending() with no argument, and refresh() on computes, effects and actions
+// loading() with no argument, and refresh() on computes, effects and actions
 root((r) => {
 	r.effect((c) => {
-		expectType<boolean>()(c.pending());
+		expectType<boolean>()(c.loading());
 		c.refresh();
 	});
 	r.compute((c) => {
 		c.refresh();
-		return c.pending();
+		return c.loading();
 	});
 	r.compute(count, (n) => n).refresh();
 	userId.refresh();
@@ -251,25 +251,25 @@ root((r) => {
 		c.post(like, 2);
 	});
 	r.effect((c) => {
-		expectType<Defect | null>()(c.rejected(count));
+		expectType<Defect | null>()(c.error(count));
 		c.post(like, 3);
 	});
 });
 
-// An unbound effect or spawn takes STABLE, not DEFER: it has no
+// An unbound effect or spawn takes STABLE, not LAZY: it has no
 // dep to wait on
 root((r) => {
 	r.effect((c) => {}, STABLE);
 	// @ts-expect-error
-	r.effect((c) => {}, DEFER);
+	r.effect((c) => {}, LAZY);
 	// @ts-expect-error
-	r.spawn((c) => {}, DEFER);
+	r.spawn((c) => {}, LAZY);
 	const s = r.compute(() => 1);
-	r.effect(s, () => {}, DEFER);
+	r.effect(s, () => {}, LAZY);
 });
 
-// A task takes DEFER
-c.task(async () => 1, 0, DEFER);
+// A task takes LAZY
+c.task(async () => 1, 0, LAZY);
 
 // c.set() is the one way to write: on the global c, a root and every context
 declare const mut: MutableSignal<number[]>;
@@ -311,7 +311,7 @@ root((r) => {
 	expectType<Task<number>>()(r.task(async (c) => (await c.suspend(cart)).length));
 	r.effect((c) => {
 		expectType<User[]>()(c.val(cart));
-		expectType<boolean>()(c.pending(cart));
+		expectType<boolean>()(c.loading(cart));
 	});
 });
 // It never runs, so it has nothing to refresh, clean up or dispose
@@ -380,3 +380,15 @@ root((r) => {
 // batch returns what its fn returns
 import { batch } from "../types/index.js";
 expectType<number>()(batch(() => 1));
+
+// c.touch() takes any sender, on every context
+root((r) => {
+	r.touch(plain);
+	r.effect((c) => {
+		c.touch(plain);
+	});
+	r.spawn(async (c) => {
+		c.touch(userId);
+	});
+});
+c.touch(plain);

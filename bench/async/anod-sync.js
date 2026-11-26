@@ -1,7 +1,7 @@
 /**
  * anod's sync form, written line for line like reflex.js and solid.js.
  * Tasks read their inputs before their first await and then await plain
- * promises, and consumers are sync effects that check c.pending() and
+ * promises, and consumers are sync effects that check c.loading() and
  * return, as the README's first delivery path shows. A task re-run
  * meanwhile still has its stale result dropped, as reflex and Solid drop
  * a stale commit, but a stale continuation runs on, as theirs do.
@@ -38,7 +38,7 @@ function wait() {
  */
 function report(r, task, gate, offset = 0) {
     r.effect((c) => {
-        if (c.pending(task)) {
+        if (c.loading(task)) {
             return;
         }
         gate.hit(c.val(task) - offset);
@@ -75,7 +75,7 @@ function setupSettledAwait() {
         const t = r.task(async () => await io(10));
         r.effect((c) => {
             const x = c.val(s);
-            if (c.pending(t)) {
+            if (c.loading(t)) {
                 return;
             }
             gate.hit(x + c.val(t));
@@ -151,7 +151,7 @@ function setupChain() {
             const dep = prev;
             prev = r.task(async (c) => {
                 const v = c.val(dep);
-                if (c.pending(dep)) {
+                if (c.loading(dep)) {
                     return wait();
                 }
                 return await io(v + 1);
@@ -209,7 +209,7 @@ function setupFanIn() {
             const values = [];
             for (let k = 0; k < 10; k++) {
                 values.push(c.val(tasks[k]));
-                if (c.pending(tasks[k])) {
+                if (c.loading(tasks[k])) {
                     return wait();
                 }
             }
@@ -261,25 +261,25 @@ function setupDiamond() {
         });
         const b = r.task(async (c) => {
             const v = c.val(a);
-            if (c.pending(a)) {
+            if (c.loading(a)) {
                 return wait();
             }
             return await io(v + 1);
         });
         const d2 = r.task(async (c) => {
             const v = c.val(a);
-            if (c.pending(a)) {
+            if (c.loading(a)) {
                 return wait();
             }
             return await io(v * 2);
         });
         const d = r.task((c) => {
             const x = c.val(b);
-            if (c.pending(b)) {
+            if (c.loading(b)) {
                 return wait();
             }
             const y = c.val(d2);
-            if (c.pending(d2)) {
+            if (c.loading(d2)) {
                 return wait();
             }
             return x + y;
@@ -379,10 +379,10 @@ function setupErrors() {
             return v * 2;
         });
         r.effect((c) => {
-            if (c.pending(t)) {
+            if (c.loading(t)) {
                 return;
             }
-            const err = c.rejected(t);
+            const err = c.error(t);
             if (err) {
                 gate.hit(-err.error.v);
                 return;

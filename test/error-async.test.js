@@ -448,7 +448,7 @@ describe("Defect identity through awaits", () => {
 });
 
 describe("a task that fails", () => {
-    test("reloading, it is pending while c.rejected() still has the old error, then it has the data", async () => {
+    test("reloading, it is pending while c.error() still has the old error, then it has the data", async () => {
         const id = signal(1);
         const log = [];
         const ds = [deferred(), deferred()];
@@ -458,8 +458,8 @@ describe("a task that fails", () => {
                 return await cx.suspend(ds[i - 1].promise);
             });
             r.effect((cx) => {
-                const p = cx.pending(data);
-                const err = cx.rejected(data);
+                const p = cx.loading(data);
+                const err = cx.error(data);
                 log.push((p ? "L" : "-") + (err ? "E:" + err.error : "") + (!p && !err ? "D:" + cx.val(data) : ""));
             });
         });
@@ -819,7 +819,7 @@ describe("whoever settled it gets what no handler took", () => {
             );
             const t2 = r.task((cx) => cx.suspend(t1, (v) => v * 2));
             r.effect((cx) => {
-                if (!cx.pending(t2) && cx.val(t2) === 2) {
+                if (!cx.loading(t2) && cx.val(t2) === 2) {
                     throw "boom";
                 }
             });

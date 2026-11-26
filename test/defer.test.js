@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, DEFER, STABLE, c } from "#anod";
+import { signal, root, LAZY, STABLE, c } from "#anod";
 
 const tick = () => Promise.resolve();
 /** Runs n microtasks: enough for a chain of awaits to settle. */
@@ -18,11 +18,11 @@ function deferred() {
     return { promise, resolve, reject };
 }
 
-describe("DEFER", () => {
+describe("LAZY", () => {
     describe("compute", () => {
         test("does not run fn until val() is read", () => {
             let runs = 0;
-            const c1 = c.compute(() => { runs++; return 1; }, void 0, DEFER);
+            const c1 = c.compute(() => { runs++; return 1; }, void 0, LAZY);
             expect(runs).toBe(0);
             expect(c1.get()).toBe(1);
             expect(runs).toBe(1);
@@ -33,7 +33,7 @@ describe("DEFER", () => {
         test("defers initial run", () => {
             const s1 = signal(1);
             let runs = 0;
-            const c1 = c.compute(c => { runs++; return c.val(s1) * 2; }, void 0, DEFER | STABLE);
+            const c1 = c.compute(c => { runs++; return c.val(s1) * 2; }, void 0, LAZY | STABLE);
             expect(runs).toBe(0);
             expect(c1.get()).toBe(2);
             expect(runs).toBe(1);
@@ -44,27 +44,27 @@ describe("DEFER", () => {
         test("defers async compute until read", () => {
             const s1 = signal(3);
             let runs = 0;
-            const c1 = c.compute(c => { runs++; return c.val(s1); }, void 0, DEFER | STABLE);
+            const c1 = c.compute(c => { runs++; return c.val(s1); }, void 0, LAZY | STABLE);
             expect(runs).toBe(0);
         });
     });
 
     describe("unbound effect", () => {
-        test("ignores DEFER -- always runs initially", () => {
+        test("ignores LAZY -- always runs initially", () => {
             let runs = 0;
             root(r => {
-                r.effect(c => { runs++; }, DEFER);
+                r.effect(c => { runs++; }, LAZY);
                 expect(runs).toBe(1);
             });
         });
     });
 
     describe("owned variants via root", () => {
-        test("compute(fn, seed, DEFER) defers", () => {
+        test("compute(fn, seed, LAZY) defers", () => {
             root(r => {
                 const s1 = signal(10);
                 let runs = 0;
-                const c1 = r.compute(c => { runs++; return c.val(s1) * 2; }, void 0, DEFER | STABLE);
+                const c1 = r.compute(c => { runs++; return c.val(s1) * 2; }, void 0, LAZY | STABLE);
                 expect(runs).toBe(0);
                 expect(c1.get()).toBe(20);
                 expect(runs).toBe(1);
@@ -73,7 +73,7 @@ describe("DEFER", () => {
     });
 
     describe("task awaited before it ran", () => {
-        test("a DEFER task awaited by a spawn runs then, and the spawn resumes with its value", async () => {
+        test("a LAZY task awaited by a spawn runs then, and the spawn resumes with its value", async () => {
             let n = 0;
             const t = c.task(
                 async (c) => {
@@ -82,7 +82,7 @@ describe("DEFER", () => {
                     return "lazy";
                 },
                 void 0,
-                DEFER
+                LAZY
             );
             expect(n).toBe(0);
             const got = [];
@@ -94,7 +94,7 @@ describe("DEFER", () => {
             expect(got).toEqual(["lazy"]);
         });
 
-        test("a DEFER task awaited through the callback form runs then, and the callback gets its value", async () => {
+        test("a LAZY task awaited through the callback form runs then, and the callback gets its value", async () => {
             const log = [];
             const r = root((r) => {
                 const t = r.task(
@@ -103,7 +103,7 @@ describe("DEFER", () => {
                         return "late";
                     },
                     void 0,
-                    DEFER
+                    LAZY
                 );
                 r.spawn((cx) => {
                     cx.suspend(t, (v) => log.push(v));
@@ -114,10 +114,10 @@ describe("DEFER", () => {
             r.dispose();
         });
 
-        test("a DEFER task awaited in an array starts then, and the spawn gets its value", async () => {
+        test("a LAZY task awaited in an array starts then, and the spawn gets its value", async () => {
             let got;
             const r = root((r) => {
-                const t = r.task(async (cx) => cx.suspend(Promise.resolve(4)), void 0, DEFER);
+                const t = r.task(async (cx) => cx.suspend(Promise.resolve(4)), void 0, LAZY);
                 r.spawn(async (cx) => {
                     got = await cx.suspend([t, 1]);
                 });
@@ -127,8 +127,8 @@ describe("DEFER", () => {
             r.dispose();
         });
 
-        test("c.pending() on a DEFER task starts it, and is true until it settles", async () => {
-            /** README Evaluation helpers: DEFER skips a node's first run; a read runs it (Compute). c.pending subscribes to the sender. */
+        test("c.loading() on a LAZY task starts it, and is true until it settles", async () => {
+            /** README Evaluation helpers: LAZY skips a node's first run; a read runs it (Compute). c.pending subscribes to the sender. */
             const d = deferred();
             let runs = 0;
             const log = [];
@@ -136,9 +136,9 @@ describe("DEFER", () => {
                 const t = r.task(async (c) => {
                     runs++;
                     return await c.suspend(d.promise);
-                }, 0, DEFER);
+                }, 0, LAZY);
                 r.effect((c) => {
-                    log.push(c.pending(t) + ":" + c.val(t));
+                    log.push(c.loading(t) + ":" + c.val(t));
                 });
             });
             expect(runs).toBe(1);
@@ -148,15 +148,15 @@ describe("DEFER", () => {
             r.dispose();
         });
 
-        test("a DEFER spawn bound to a loading task skips its first run, then runs on each settle and reload start", async () => {
-            /** README Evaluation helpers: DEFER skips a node's first run; README Task: "Readers of a task run when it starts loading again, while it keeps its old value". */
+        test("a LAZY spawn bound to a loading task skips its first run, then runs on each settle and reload start", async () => {
+            /** README Evaluation helpers: LAZY skips a node's first run; README Task: "Readers of a task run when it starts loading again, while it keeps its old value". */
             const id = signal(1);
             const got = [];
             const r = root((r) => {
                 const t = r.task(id, async (i, c) => await c.suspend(Promise.resolve("v" + i)));
                 r.spawn(t, (v) => {
                     got.push(v);
-                }, DEFER);
+                }, LAZY);
             });
             await flush();
             c.set(id, 2);

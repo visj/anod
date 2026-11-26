@@ -272,7 +272,7 @@ describe("c.equal()", () => {
         cx.equal(v < 10);
         return v;
       });
-      c.effect((cx) => { log.push(cx.rejected(c1) ? "err" : cx.val(c1)); });
+      c.effect((cx) => { log.push(cx.error(c1) ? "err" : cx.val(c1)); });
       c.set(s1, -1);
       c.set(s1, 5);
       expect(c1.get()).toBe(5);
@@ -290,7 +290,7 @@ describe("c.equal()", () => {
         }
         return v;
       });
-      c.effect((cx) => { log.push(cx.rejected(c1) ? "err" : cx.val(c1)); });
+      c.effect((cx) => { log.push(cx.error(c1) ? "err" : cx.val(c1)); });
       c.set(s1, -1);
       expect(log).toEqual([1, "err"]);
     });

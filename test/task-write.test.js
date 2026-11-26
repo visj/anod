@@ -1,5 +1,5 @@
 import { describe, test, expect, describeSrc } from "#test-runner";
-import { signal, root, batch, c, DEFER, STABLE, LOADING, ERROR, PANIC } from "#anod";
+import { signal, root, batch, c, LAZY, STABLE, LOADING, ERROR, PANIC } from "#anod";
 
 /* A plain c.set() on a task: the value from now on. It takes the place */
 /* of a load in flight, as a write to a stale compute takes the place   */
@@ -34,7 +34,7 @@ describe("a plain write to a loading task", () => {
         const d = deferred();
         const t = c.task(() => d.promise, "a");
         const seen = [];
-        c.effect((c) => { seen.push([c.val(t), c.pending(t)]); });
+        c.effect((c) => { seen.push([c.val(t), c.loading(t)]); });
         batch(() => {
             c.set(t, "a");
         });
@@ -145,7 +145,7 @@ describe("a plain write to a loading task", () => {
         const seen = [];
         const r = root((c) => {
             c.effect((c) => {
-                if (c.pending(t) && cache[id.get()] !== void 0) {
+                if (c.loading(t) && cache[id.get()] !== void 0) {
                     c.set(t, cache[id.get()]);
                 }
                 seen.push(c.val(t));
@@ -309,8 +309,8 @@ describe("a plain write to a stale task", () => {
             const dep = signal(1);
             let runs = 0, prevSeen = "none";
             const t = kind === "unbound"
-                ? c.task(async (cx, prev) => { runs++; prevSeen = prev; return "L" + cx.val(dep); }, "seed", DEFER)
-                : c.task(dep, async (v, cx, prev) => { runs++; prevSeen = prev; return "L" + v; }, "seed", DEFER);
+                ? c.task(async (cx, prev) => { runs++; prevSeen = prev; return "L" + cx.val(dep); }, "seed", LAZY)
+                : c.task(dep, async (v, cx, prev) => { runs++; prevSeen = prev; return "L" + v; }, "seed", LAZY);
             c.set(t, "written");
             expect(runs).toBe(0);
             const first = t.get();
@@ -399,11 +399,11 @@ describe("a plain write to a failed task", () => {
         expect([t.get(), t.is(ERROR)]).toEqual([7, false]);
     });
 
-    test("a reader of c.rejected(t) alone runs when the write replaces the error", async () => {
+    test("a reader of c.error(t) alone runs when the write replaces the error", async () => {
         const t = c.task(async () => { throw new Error("net"); }, 1);
         await tick();
         const seen = [];
-        c.effect((c) => { seen.push(c.rejected(t) !== null); });
+        c.effect((c) => { seen.push(c.error(t) !== null); });
         c.set(t, 5);
         expect(seen).toEqual([true, false]);
     });

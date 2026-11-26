@@ -144,7 +144,7 @@ describe("failing goes through c", () => {
             return v < 0 ? cx.refuse("neg") : v;
         });
         const b = c.compute((cx) => {
-            const err = cx.rejected(a);
+            const err = cx.error(a);
             return err !== null ? cx.refuse(err) : 1;
         });
         expect(b.get()).toBe(a.get());
@@ -162,10 +162,10 @@ describe("failing goes through c", () => {
     test("c.panic turns a REFUSE into a PANIC with the same error, and passes a PANIC on", () => {
         const a = c.compute((cx) => cx.refuse("neg"));
         const b = c.compute((cx) => {
-            cx.panic(cx.rejected(a));
+            cx.panic(cx.error(a));
         });
         const d = c.compute((cx) => {
-            cx.panic(cx.rejected(b));
+            cx.panic(cx.error(b));
         });
         expect(b.get().type).toBe(PANIC);
         expect(b.get().error).toBe("neg");
@@ -1224,7 +1224,7 @@ describe("what the caller gets", () => {
             });
         });
         s.get().n = 1;
-        const err = thrown(() => s.notify());
+        const err = thrown(() => c.touch(s));
         expect(err.error).toBe("n1");
         expect(log).toEqual([0, 1]);
     });

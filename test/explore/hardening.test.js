@@ -6,7 +6,7 @@ import {
     c,
     REFUSE,
     PANIC,
-    DEFER,
+    LAZY,
     EAGER,
     STABLE,
     DISPOSED,
@@ -154,8 +154,8 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
         expect(log).toEqual(["r1", "r2"]);
     });
 
-    /** Same, with c.pending() as the read after the suspend, in a task. */
-    test("c.pending() after c.suspend(setupFn) in a task does not deafen an unrelated effect", () => {
+    /** Same, with c.loading() as the read after the suspend, in a task. */
+    test("c.loading() after c.suspend(setupFn) in a task does not deafen an unrelated effect", () => {
         const a = signal(0);
         const a2 = signal(0);
         const b = signal(0);
@@ -178,7 +178,7 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
             cx.val(a);
             cx.val(a2);
             cx.suspend(() => {});
-            cx.pending(b);
+            cx.loading(b);
         });
         o2.dispose();
         t.dispose();
@@ -450,7 +450,7 @@ describe("30: an async settle notifies, whatever c.equal() says", () => {
     /**
      * Bug 30 asked c.equal() to control the notification of an async
      * settle. A task that starts loading tells its readers, so that a
-     * reader of c.pending() sees it, and its settle ends that, so it
+     * reader of c.loading() sees it, and its settle ends that, so it
      * tells them again even when the value is the same: the readers
      * run when it starts loading and when it settles, as a resource's do.
      */
@@ -465,7 +465,7 @@ describe("30: an async settle notifies, whatever c.equal() says", () => {
         await settle();
         const seen = [];
         c.effect((cx) => {
-            seen.push(cx.pending(t));
+            seen.push(cx.loading(t));
         });
         c.set(id, 2);
         t.get();
@@ -501,7 +501,7 @@ describe("31: c.refuse() in an async task exposes the previous value as its erro
      * only reaches _settle a microtask later. Until then the task is
      * flagged errored while `_value` is still the previous result.
      * Expected: whatever a reader sees, an error is a Defect.
-     * Actual: c.val(t) throws 10 and c.rejected(t) returns 10.
+     * Actual: c.val(t) throws 10 and c.error(t) returns 10.
      */
     test("a reader in the same flush never sees the previous value as the error", async () => {
         const s = signal(5);
@@ -522,7 +522,7 @@ describe("31: c.refuse() in an async task exposes the previous value as its erro
             } catch (err) {
                 thrown.push(err);
             }
-            rejected.push(cx.rejected(t));
+            rejected.push(cx.error(t));
         });
         c.set(s, -1);
         for (const err of thrown) {
@@ -641,7 +641,7 @@ describeSrc("D4: a bound node whose dep was disposed", () => {
         expect(errors[0]).toMatch(/disposed/);
     });
 
-    /** DEFER skips the first run, so deferEffect needs the check too. */
+    /** LAZY skips the first run, so deferEffect needs the check too. */
     test("a deferred bound effect over a disposed compute throws, and is not linked", () => {
         let s;
         const other = root((r) => {
@@ -651,7 +651,7 @@ describeSrc("D4: a bound node whose dep was disposed", () => {
         other.dispose();
         let thrown = null;
         try {
-            c.effect(s, () => {}, DEFER);
+            c.effect(s, () => {}, LAZY);
         } catch (err) {
             thrown = err;
         }
@@ -1478,7 +1478,7 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
                 resolveT = resolve;
             });
         });
-        const C = c.compute((cx) => (cx.pending(t) ? -1 : cx.val(t)));
+        const C = c.compute((cx) => (cx.loading(t) ? -1 : cx.val(t)));
         let outer;
         root((r) => {
             r.spawn(async (cx) => {
@@ -1523,7 +1523,7 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
         const outer = c.compute((cx) => {
             const kv = cx.val(k);
             const sv = cx.val(s);
-            const tv = cx.pending(t) ? -1 : cx.val(t);
+            const tv = cx.loading(t) ? -1 : cx.val(t);
             return sv + tv + (kv > 0 ? cx.val(w) : 0);
         });
         root((r) => {
@@ -1561,7 +1561,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
         const loading = [];
         const outer = c.compute((cx) => {
             const kv = cx.val(k);
-            const v = cx.pending(t) ? -1 : cx.val(t);
+            const v = cx.loading(t) ? -1 : cx.val(t);
             if (kv > 0 && resolveT !== null) {
                 const resolve = resolveT;
                 resolveT = null;
@@ -1594,7 +1594,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
         root((r) => {
             r.effect((cx) => {
                 const kv = cx.val(k);
-                seen.push(cx.pending(t) ? "loading" : t.is(ERROR) ? "error" : "value");
+                seen.push(cx.loading(t) ? "loading" : t.is(ERROR) ? "error" : "value");
                 if (kv > 0 && rejectT !== null) {
                     const reject = rejectT;
                     rejectT = null;
@@ -1627,7 +1627,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
                 resolveT = resolve;
             });
         });
-        const C = c.compute((cx) => (cx.pending(t) ? -1 : cx.val(t)));
+        const C = c.compute((cx) => (cx.loading(t) ? -1 : cx.val(t)));
         let outer;
         root((r) => {
             r.spawn(async (cx) => {
@@ -1677,7 +1677,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
                 resolveT = resolve;
             });
         });
-        const C = c.compute((cx) => (cx.pending(t) ? -1 : cx.val(t)));
+        const C = c.compute((cx) => (cx.loading(t) ? -1 : cx.val(t)));
         root((r) => {
             r.effect((cx) => {
                 cx.val(C);
@@ -1702,7 +1702,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
                 resolveT = resolve;
             });
         });
-        const C = c.compute((cx) => (cx.pending(t) ? -1 : cx.val(t)));
+        const C = c.compute((cx) => (cx.loading(t) ? -1 : cx.val(t)));
         root((r) => {
             r.effect((cx) => {
                 cx.val(C);

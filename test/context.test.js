@@ -187,8 +187,8 @@ describe("an ended context", () => {
 		for (const ctx of [spawnCtx, taskCtx]) {
 			expect(() => ctx.val(s)).toThrow(ENDED);
 			expect(() => ctx.set(s, 5)).toThrow(ENDED);
-			expect(() => ctx.pending(s)).toThrow(ENDED);
-			expect(() => ctx.rejected(s)).toThrow(ENDED);
+			expect(() => ctx.loading(s)).toThrow(ENDED);
+			expect(() => ctx.error(s)).toThrow(ENDED);
 			expect(() => ctx.defer(s)).toThrow(ENDED);
 			expect(() => ctx.is(1)).toThrow(ENDED);
 			expect(() => ctx.refresh()).toThrow(ENDED);

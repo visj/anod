@@ -253,7 +253,7 @@ describe("c.equal() on a task", () => {
         await flush();
         const seen = [];
         c.effect((c) => {
-            seen.push([c.pending(t), t.get()]);
+            seen.push([c.loading(t), t.get()]);
         });
         c.set(s, 1);
         await flush();
@@ -310,7 +310,7 @@ describe("c.equal() on a task", () => {
         expect(runs).toBe(2);
     });
 
-    test("c.equal(true) on a loading task's sync re-run still tells its c.pending() reader it ended", () => {
+    test("c.equal(true) on a loading task's sync re-run still tells its c.loading() reader it ended", () => {
         const s = signal(0);
         const t = c.task((c) => {
             if (c.val(s) === 0) {
@@ -321,7 +321,7 @@ describe("c.equal() on a task", () => {
         });
         const seen = [];
         c.effect((c) => {
-            seen.push(c.pending(t));
+            seen.push(c.loading(t));
         });
         c.set(s, 1);
         expect(seen).toEqual([true, false]);
@@ -339,7 +339,7 @@ describe("c.equal() on a task", () => {
         );
         const seen = [];
         c.effect((c) => {
-            seen.push([c.pending(t), c.val(t)]);
+            seen.push([c.loading(t), c.val(t)]);
         });
         d.resolve("seed");
         await flush();

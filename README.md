@@ -46,7 +46,7 @@ root((c) => {
 	});
 
 	c.effect((c) => {
-		if (c.pending(user)) {
+		if (c.loading(user)) {
 			console.log("Loading...");
 		} else {
 			console.log("Showing user", c.val(user).id);
@@ -111,7 +111,7 @@ root((c) => {
 	}
 
 	c.effect((c) => {
-		console.log(`Quantity: ${c.val(quantity)}${c.pending(quantity) ? " (saving)" : ""}`);
+		console.log(`Quantity: ${c.val(quantity)}${c.loading(quantity) ? " (saving)" : ""}`);
 	});
 
 	plus = () => c.post(add, 1);
@@ -239,7 +239,7 @@ The short version: the others are strongest where async produces a value to disp
 | A save that must finish before the next starts, or before teardown | `c.shield()` | a hand-written queue |
 | A value read for a request, without restarting on its change | `c.defer()` | shadow the value by hand |
 | Two async values shown from the same moment | an explicit join, `c.suspend([a, b])` | Solid and Svelte do it by default |
-| Loading and error boundaries | none: check `c.pending()` and `c.rejected()` | Solid and Svelte have them |
+| Loading and error boundaries | none: check `c.loading()` and `c.error()` | Solid and Svelte have them |
 
 <!-- omit in toc -->
 ## Table of contents
@@ -270,7 +270,7 @@ The short version: the others are strongest where async produces a value to disp
 		- [`c.equal()`](#cequal)
 		- [`c.cleanup()`](#ccleanup)
 		- [`c.refresh()`](#crefresh)
-	- [Async state checks: `c.pending()` / `c.rejected()`](#async-state-checks-cpending--crejected)
+	- [Async state checks: `c.loading()` / `c.error()`](#async-state-checks-cloading--cerror)
 	- [Evaluation helpers](#evaluation-helpers)
 		- [`STABLE`](#stable)
 		- [`EAGER`](#eager)
@@ -281,7 +281,7 @@ The short version: the others are strongest where async produces a value to disp
 		- [Fatal errors](#fatal-errors)
 - [Async reactivity in depth](#async-reactivity-in-depth)
 	- [The five delivery paths](#the-five-delivery-paths)
-		- [1. Sync check with `c.pending()`](#1-sync-check-with-cpending)
+		- [1. Sync check with `c.loading()`](#1-sync-check-with-cloading)
 		- [2. Await with `c.suspend()`](#2-await-with-csuspend)
 		- [3. Callback (resolve, reject)](#3-callback-resolve-reject)
 		- [4. Task callbacks with `c.suspend(task, onResolve, onReject)`](#4-task-callbacks-with-csuspendtask-onresolve-onreject)
@@ -387,7 +387,7 @@ c.set(shape, (s) => {
 });
 ```
 
-`signal.notify()` tells a signal's subscribers that it changed, without writing it.
+`c.touch(x)` tells the subscribers of a signal or a compute that it changed, without writing it: for a value changed in place. It lands as `c.set()` does.
 
 #### Writing: `c.set()` and ticks
 
@@ -433,7 +433,7 @@ A few rules follow from this:
 A compute is a derived value. It subscribes to the signals and computes it reads, and is out of date when any of them changes.
 
 ```ts
-import { c, signal, DEFER } from "anod";
+import { c, signal, LAZY } from "anod";
 
 const temp = signal(10);
 
@@ -446,8 +446,8 @@ const feelsCold = c.compute((c) => {
 	return c.val(temp) < 0;
 });
 
-/** DEFER skips the first run too: this one runs when it is first read. */
-const shiver = c.compute((c) => (c.val(feelsCold) ? "Brr" : ""), "", DEFER);
+/** LAZY skips the first run too: this one runs when it is first read. */
+const shiver = c.compute((c) => (c.val(feelsCold) ? "Brr" : ""), "", LAZY);
 
 c.set(temp, 15); // nothing reads feelsCold, so nothing prints
 
@@ -638,7 +638,7 @@ root((c) => {
 c.set(userId, 2);
 ```
 
-Readers of a task run when it starts loading again, while it keeps its old value, so `c.pending(task)` sees the reload. They run again when it settles, even to an equal value. A task that re-runs while it is still loading doesn't tell them twice.
+Readers of a task run when it starts loading again, while it keeps its old value, so `c.loading(task)` sees the reload. They run again when it settles, even to an equal value. A task that re-runs while it is still loading doesn't tell them twice.
 
 #### Spawn
 
@@ -726,7 +726,7 @@ root((c) => {
 	}
 
 	c.effect((c) => {
-		console.log(c.val(todos).map((t) => t.text).join(", "), c.pending(todos) ? "(saving)" : "");
+		console.log(c.val(todos).map((t) => t.text).join(", "), c.loading(todos) ? "(saving)" : "");
 	});
 
 	document.querySelector("#add").onclick = () => c.post(add, { id: crypto.randomUUID(), text: "Milk" });
@@ -753,7 +753,7 @@ async function setQuantity(c, n) {
 * **An answer lands in its own post's place.** A write a post makes when its request is answered goes where its first write went: under the writes that other posts made since. The answer to the first click never overwrites the third.
 * **Values and updaters.** A value, `c.set(task, 4)`, is what the task shows until a later write. An updater, `c.set(task, (v) => v + 1)`, is kept and replayed when the writes before it change: when an earlier post fails, or its answer differs from its guess.
 * **One request, several tasks.** A post can write any number of tasks. Its writes land in one tick, and are kept or dropped together. A post that makes two requests in sequence keeps its writes shown until both are done.
-* **The task is loading meanwhile.** While a post that wrote a task is unsettled, `is(LOADING)` is true, `c.pending(task)` sees it, and a node that awaits the task waits for the value the posts leave. The task doesn't run its own fn until they have settled: a load in flight when the first write lands is dropped, since nothing can tell whether it read the server before or after the post, and the task loads again afterwards. So do a dependency that changed and a `refresh()` made meanwhile.
+* **The task is loading meanwhile.** While a post that wrote a task is unsettled, `is(LOADING)` is true, `c.loading(task)` sees it, and a node that awaits the task waits for the value the posts leave. The task doesn't run its own fn until they have settled: a load in flight when the first write lands is dropped, since nothing can tell whether it read the server before or after the post, and the task loads again afterwards. So do a dependency that changed and a `refresh()` made meanwhile.
 * **A plain updater written while posts are unsettled** is replayed like a post's, so a message the server pushes meanwhile is applied over a post's answer, not over its guess.
 * **Nothing sees half a tick.** A post's request is sent, and its failure handled, once every write of the tick that started it has landed.
 * **A post runs to completion.** Nothing re-runs or disposes it, not even the disposal of the owner that posted.
@@ -983,7 +983,7 @@ c.set(url, "ws://localhost:9090");
 
 Runs a compute, task, effect, spawn or action again, as if one of its dependencies had changed. Call it on the node, `node.refresh()`, or as `c.refresh()` from inside its run (an action has no `c`: call it on the node). It is for a value the node derives from outside the graph, such as storage or a server, which the graph can't see change.
 
-* Only the node runs. Its readers run only if its value changes. `notify()` on a signal is different: everything that reads the signal runs.
+* Only the node runs. Its readers run only if its value changes. `c.touch()` is different: everything that reads the signal runs.
 * A compute with no readers goes stale and runs on its next read.
 * While the engine is busy, the node's own run included, the refresh is queued like a write, and runs once the current work is done.
 * A task or spawn in flight is replaced, as on any re-run: its controller is aborted and its result dropped. A shielded one runs again once its run ends.
@@ -1007,22 +1007,22 @@ root((c) => {
 });
 ```
 
-### Async state checks: `c.pending()` / `c.rejected()`
+### Async state checks: `c.loading()` / `c.error()`
 
-`c.pending(sender)` subscribes to a sender and returns `true` if it is loading. It works with tasks, or any sender, and accepts an array of senders, returning `true` if any of them is loading.
+`c.loading(sender)` subscribes to a sender and returns `true` if it is loading. It works with tasks, or any sender, and accepts an array of senders, returning `true` if any of them is loading.
 
-`c.pending()` with no argument asks "am I pending?": whether anything the node has read so far in this run is loading, a read through `c.defer()` included. It doesn't subscribe to anything new. Read first, then ask:
+`c.loading()` with no argument asks "am I pending?": whether anything the node has read so far in this run is loading, a read through `c.defer()` included. It doesn't subscribe to anything new. Read first, then ask:
 
 ```ts
 c.effect((c) => {
 	const u = c.val(user);
 	const p = c.val(posts);
-	if (c.pending()) return console.log("Loading...");
+	if (c.loading()) return console.log("Loading...");
 	console.log(u.name, p.length);
 });
 ```
 
-`c.rejected(sender)` subscribes to a sender and returns its error if it has failed, or `null` otherwise. Unlike `c.val()` , it does not throw on error — this is the safe way to check error state reactively.
+`c.error(sender)` subscribes to a sender and returns its error if it has failed, or `null` otherwise. Unlike `c.val()` , it does not throw on error — this is the safe way to check error state reactively.
 
 ```ts
 import { root } from "anod";
@@ -1031,8 +1031,8 @@ root((c) => {
 		return await c.suspend(fetch("/api/data").then((r) => r.json()));
 	});
 	c.effect((c) => {
-		if (c.pending(data)) return console.log("Loading...");
-		const err = c.rejected(data);
+		if (c.loading(data)) return console.log("Loading...");
+		const err = c.error(data);
 		if (err) return console.log("Error:", err.error);
 		console.log("Data:", c.val(data));
 	});
@@ -1052,7 +1052,7 @@ c.compute(dep, fn, seed, opts); // bound
 c.effect(dep, fn, opts); // bound
 ```
 
-The options are `STABLE` and `EAGER` below, and `DEFER`, which skips a node's first run: a compute or task then runs when it is first read (see [Compute](#compute)), and a bound effect or spawn when its dependency first changes. `EAGER` only applies to computes and tasks, and `DEFER` doesn't apply to an unbound effect or spawn, which has no dependency before its first run. In TypeScript, `opts` takes one option. JavaScript can combine options with `|`.
+The options are `STABLE` and `EAGER` below, and `LAZY`, which skips a node's first run: a compute or task then runs when it is first read (see [Compute](#compute)), and a bound effect or spawn when its dependency first changes. `EAGER` only applies to computes and tasks, and `LAZY` doesn't apply to an unbound effect or spawn, which has no dependency before its first run. In TypeScript, `opts` takes one option. JavaScript can combine options with `|`.
 
 #### `STABLE`
 
@@ -1105,7 +1105,7 @@ Makes a compute push-based instead of pull-based. An eager compute re-evaluates 
 
 #### `is()`
 
-`node.is(flag)` tells whether a node has an option or a state set. The option it reads is `EAGER`. The states are `DISPOSED`, `LOADING`, `ERROR` and `TRACKING`. It works on every node, and on `c` inside a node's callback. `DEFER` only applies when the node is created, so `is()` doesn't read it back.
+`node.is(flag)` tells whether a node has an option or a state set. The option it reads is `EAGER`. The states are `DISPOSED`, `LOADING`, `ERROR` and `TRACKING`. It works on every node, and on `c` inside a node's callback. `LAZY` only applies when the node is created, so `is()` doesn't read it back.
 
 `TRACKING` means the node registers the dependencies it reads. A node created with `STABLE` is not tracking, nor is a bound node, which only listens to its one dependency, nor a disposed one. `STABLE` is the creation option, `TRACKING` the state you read back: the two share a bit, so `is(STABLE)` is a compile error in TypeScript, and reads as `is(TRACKING)` in JavaScript.
 
@@ -1134,13 +1134,13 @@ anod's error model is Go's, adapted to a graph. Errors that are data are plain v
 
 The values are in order of severity, so `err.type >= PANIC` reads "a panic or worse".
 
-**`c.refuse(x)`** is available on computes and tasks. It sets the compute into an error state without throwing, and returns the `Defect` for the fn to return. A task keeps its previous value until the activation settles. Given a `Defect`, it keeps it rather than wrapping it again, so a compute can pass a failure it checked on: `return c.refuse(c.rejected(input))`.
+**`c.refuse(x)`** is available on computes and tasks. It sets the compute into an error state without throwing, and returns the `Defect` for the fn to return. A task keeps its previous value until the activation settles. Given a `Defect`, it keeps it rather than wrapping it again, so a compute can pass a failure it checked on: `return c.refuse(c.error(input))`.
 
 **`c.panic(x)`** is available on computes, tasks, roots and effects. It throws, failing the current run. Given a `REFUSE`, it throws a `PANIC` with the same error. Anything else thrown, an engine error such as `"Cycle detected"`, and a rejected promise are panics too. anod uses it as well: when a task is disposed while a node waits on it, the waiter is rejected with a `PANIC` (see [Stale activation safety](#stale-activation-safety)).
 
 **`c.fatal(x)`** is available on roots, effects and spawns. See [Fatal errors](#fatal-errors).
 
-A `Defect` holds any value: a string when a message is enough, `c.refuse(new Error("…"))` when you want a stack, or an object with fields. It keeps its identity wherever it travels: through reads, awaits, owner chains, and your own `try`/`catch` that rethrows it. A reader of a failed compute either checks it, with `c.rejected(x)`, which returns the `Defect` or `null` without throwing, or passes it on, with `c.val(x)`, which throws the same `Defect`. A helper without a context fails by throwing, which is a `PANIC`, or by returning a value its compute passes to `c.refuse()`:
+A `Defect` holds any value: a string when a message is enough, `c.refuse(new Error("…"))` when you want a stack, or an object with fields. It keeps its identity wherever it travels: through reads, awaits, owner chains, and your own `try`/`catch` that rethrows it. A reader of a failed compute either checks it, with `c.error(x)`, which returns the `Defect` or `null` without throwing, or passes it on, with `c.val(x)`, which throws the same `Defect`. A helper without a context fails by throwing, which is a `PANIC`, or by returning a value its compute passes to `c.refuse()`:
 
 ```ts
 import { c, signal } from "anod";
@@ -1160,7 +1160,7 @@ const age = c.compute((c) => {
 // age.get() is 42, or a Defect with type REFUSE or PANIC
 ```
 
-`Defect` is exported as a type, so `c.rejected()` narrows; there is no public constructor.
+`Defect` is exported as a type, so `c.error()` narrows; there is no public constructor.
 
 #### Recovery
 
@@ -1263,9 +1263,9 @@ anod provides five ways to consume async values, each suited to a different use 
 
 ### The five delivery paths
 
-#### 1. Sync check with `c.pending()`
+#### 1. Sync check with `c.loading()`
 
-`c.pending(task)` returns `true` if the task is still loading. This lets you branch synchronously without awaiting. The current node subscribes to the task for future updates but does not block.
+`c.loading(task)` returns `true` if the task is still loading. This lets you branch synchronously without awaiting. The current node subscribes to the task for future updates but does not block.
 
 ```ts
 import { root, signal } from "anod";
@@ -1277,7 +1277,7 @@ root((c) => {
 		return await c.suspend(fetchData());
 	});
 	c.effect((c) => {
-		if (c.pending(data)) {
+		if (c.loading(data)) {
 			console.log("Loading...");
 			return;
 		}
@@ -1361,7 +1361,7 @@ The setup function runs right away, but `resolve` and `reject` never act in the 
 The callbacks are guarded with the same staleness protection as promises: if the node is disposed or re-run before `resolve` fires, the call is silently ignored. Like a promise, the pair settles once: the first call to `resolve` or `reject` wins, and later calls do nothing.
 
 ```ts
-import { root, signal, DEFER } from "anod";
+import { root, signal, LAZY } from "anod";
 root((c) => {
 	const url = signal("ws://localhost");
 	const outgoing = signal("");
@@ -1378,12 +1378,12 @@ root((c) => {
 				});
 				/**
 				 * Socket is open. Create a child effect that forwards
-				 * outgoing messages. DEFER skips the initial run,
+				 * outgoing messages. LAZY skips the initial run,
 				 * so it only fires when outgoing actually changes.
 				 * Because anod passes context explicitly, you can freely
 				 * create owned effects beyond the async boundary.
 				 */
-				c.effect(outgoing, (msg) => ws.send(msg), DEFER);
+				c.effect(outgoing, (msg) => ws.send(msg), LAZY);
 				resolve();
 			});
 			ws.addEventListener("error", reject);
@@ -1578,7 +1578,7 @@ By default, when a spawn's dependencies change during async work, the spawn re-r
 
 - **Changes wait.** A change to a dependency still marks the node stale, but the re-run waits until the activation ends, then runs with the fresh values.
 - **Owners wait.** An owner above the shielded node that would re-run (a route change, say) re-runs once the activation ends, so the old and the new run never overlap. Everything else keeps updating as usual, siblings included.
-- **Disposal waits.** Disposing the node, or any owner above it, waits until the activation ends. Meanwhile, the disposed subtree is frozen: it is unlinked from what it read, so nothing in it starts a new run. A compute in it keeps its last value. One that has none, because it was stale or never ran (`DEFER`), computes once when it is read, on the values then, and keeps that value. Once the compute is disposed, reading it throws. The shielded activation keeps going, though. It can read and create children, but nothing it reads subscribes it again, and its controller is not aborted. Then the subtree is torn down, children first, so a cleanup on the root is the "shutdown finished" hook.
+- **Disposal waits.** Disposing the node, or any owner above it, waits until the activation ends. Meanwhile, the disposed subtree is frozen: it is unlinked from what it read, so nothing in it starts a new run. A compute in it keeps its last value. One that has none, because it was stale or never ran (`LAZY`), computes once when it is read, on the values then, and keeps that value. Once the compute is disposed, reading it throws. The shielded activation keeps going, though. It can read and create children, but nothing it reads subscribes it again, and its controller is not aborted. Then the subtree is torn down, children first, so a cleanup on the root is the "shutdown finished" hook.
 
 Only effects and spawns can shield, because they perform the side effects that must finish. A task only produces data, and a disposed task simply stops.
 

@@ -1327,7 +1327,7 @@ describe("async", () => {
       let result = null;
 
       c.effect((c) => {
-        result = c.pending(taskA);
+        result = c.loading(taskA);
       });
 
       expect(result).toBe(true);
@@ -1344,7 +1344,7 @@ describe("async", () => {
 
       let result = null;
       c.effect((c) => {
-        result = c.pending(taskA);
+        result = c.loading(taskA);
       });
       expect(result).toBe(false);
     });
@@ -1359,7 +1359,7 @@ describe("async", () => {
 
       c.effect((c) => {
         runs++;
-        if (c.pending(taskA)) {
+        if (c.loading(taskA)) {
           return;
         }
         observed = c.val(taskA);
@@ -1385,7 +1385,7 @@ describe("async", () => {
 
       c.effect((c) => {
         runs++;
-        if (c.pending([taskA, taskB])) {
+        if (c.loading([taskA, taskB])) {
           return;
         }
         observed = c.val(taskA) + c.val(taskB);
@@ -1416,14 +1416,14 @@ describe("async", () => {
       const seen = [];
       c.effect((c) => {
         const n = c.val(t);
-        seen.push(c.pending(t) ? `${n} loading` : `${n}`);
+        seen.push(c.loading(t) ? `${n} loading` : `${n}`);
       });
       c.set(page, 2);
       await settle();
       expect(seen).toEqual(["1", "1 loading", "2"]);
     });
 
-    test("an unbound task read only through c.pending() is seen loading again", async () => {
+    test("an unbound task read only through c.loading() is seen loading again", async () => {
       const page = signal(1);
       const t = c.task(async (c) => {
         const n = c.val(page);
@@ -1433,7 +1433,7 @@ describe("async", () => {
       await settle();
       const seen = [];
       c.effect((c) => {
-        seen.push(c.pending(t));
+        seen.push(c.loading(t));
       });
       c.set(page, 2);
       await settle();
@@ -1449,7 +1449,7 @@ describe("async", () => {
       resolve();
       const seen = [];
       c.effect((c) => {
-        seen.push(c.pending(t) ? "loading" : c.val(t));
+        seen.push(c.loading(t) ? "loading" : c.val(t));
       });
       c.set(name, "b");
       resolve();
@@ -1465,7 +1465,7 @@ describe("async", () => {
       await settle();
       const seen = [];
       c.effect((c) => {
-        seen.push(c.pending(t));
+        seen.push(c.loading(t));
       });
       c.set(page, 2);
       await settle();
@@ -1480,7 +1480,7 @@ describe("async", () => {
       await settle();
       let runs = 0;
       c.effect((c) => {
-        c.pending(t);
+        c.loading(t);
         runs++;
       });
       c.set(page, 2);
@@ -1511,7 +1511,7 @@ describe("async", () => {
       expect(runs).toBe(1);
     });
 
-    test("c.pending() with no argument: is anything read so far loading", async () => {
+    test("c.loading() with no argument: is anything read so far loading", async () => {
       const id = signal(1);
       const user = c.task(id, async (n, c) => {
         await c.suspend(Promise.resolve());
@@ -1526,7 +1526,7 @@ describe("async", () => {
       c.effect((c) => {
         const u = c.val(user);
         const p = c.val(posts);
-        seen.push(c.pending() ? "loading" : `${u} ${p}`);
+        seen.push(c.loading() ? "loading" : `${u} ${p}`);
       });
       await settle();
       await settle();
@@ -1540,14 +1540,14 @@ describe("async", () => {
       ]);
     });
 
-    test("c.pending() only counts what was read before it", async () => {
+    test("c.loading() only counts what was read before it", async () => {
       let resolve;
       const t = c.task((c) => c.suspend(new Promise((r) => { resolve = r; })));
       const seen = [];
       c.effect((c) => {
-        const before = c.pending();
+        const before = c.loading();
         c.val(t);
-        seen.push([before, c.pending()]);
+        seen.push([before, c.loading()]);
       });
       expect(seen).toEqual([[false, true]]);
       resolve(1);
@@ -1555,16 +1555,16 @@ describe("async", () => {
       expect(seen[seen.length - 1]).toEqual([false, false]);
     });
 
-    test("c.pending() counts a read through c.defer(), before and after an await", async () => {
+    test("c.loading() counts a read through c.defer(), before and after an await", async () => {
       let resolve;
       const t = c.task((c) => c.suspend(new Promise((r) => { resolve = r; })));
       const seen = [];
       c.spawn(async (c) => {
-        const before = c.pending();
+        const before = c.loading();
         c.defer(t);
-        seen.push(before, c.pending());
+        seen.push(before, c.loading());
         await c.suspend(tick());
-        seen.push(c.pending());
+        seen.push(c.loading());
       });
       await settle();
       expect(seen).toEqual([false, true, true]);
@@ -1574,7 +1574,7 @@ describe("async", () => {
       expect(seen).toEqual([false, true, true, false, false, false]);
     });
 
-    test("c.pending() in a first run sees a loading dep that isn't the first read", async () => {
+    test("c.loading() in a first run sees a loading dep that isn't the first read", async () => {
       const ready = signal("ready");
       let resolve;
       const t = c.task((c) => c.suspend(new Promise((r) => { resolve = r; })));
@@ -1582,7 +1582,7 @@ describe("async", () => {
       c.effect((c) => {
         c.val(ready);
         c.val(t);
-        seen = c.pending();
+        seen = c.loading();
       });
       expect(seen).toBe(true);
       resolve(1);
@@ -1590,7 +1590,7 @@ describe("async", () => {
       expect(seen).toBe(false);
     });
 
-    test("c.pending() ignores a dep of the last run that this run didn't read", async () => {
+    test("c.loading() ignores a dep of the last run that this run didn't read", async () => {
       const id = signal(1);
       const useTask = signal(true);
       const t = c.task(id, async (n, c) => {
@@ -1602,7 +1602,7 @@ describe("async", () => {
       const seen = [];
       c.effect((c) => {
         c.val(c.val(useTask) ? t : s);
-        seen.push(c.pending());
+        seen.push(c.loading());
       });
       /** t loads again, and the effect sees it. */
       c.set(id, 2);
@@ -1613,7 +1613,7 @@ describe("async", () => {
     });
 
 
-    test("c.pending() in a stable node and in a bound one", async () => {
+    test("c.loading() in a stable node and in a bound one", async () => {
       const id = signal(1);
       const t = c.task(id, async (n, c) => {
         await c.suspend(Promise.resolve());
@@ -1624,10 +1624,10 @@ describe("async", () => {
       const bound = [];
       c.effect((c) => {
         c.val(t);
-        stable.push(c.pending());
+        stable.push(c.loading());
       }, STABLE);
       c.effect(t, (_, c) => {
-        bound.push(c.pending());
+        bound.push(c.loading());
       });
       c.set(id, 2);
       await settle();
@@ -1635,14 +1635,14 @@ describe("async", () => {
       expect(bound).toEqual([false, true, false]);
     });
 
-    test("c.pending() after an await sees the deps read since", async () => {
+    test("c.loading() after an await sees the deps read since", async () => {
       let resolve;
       const t = c.task((c) => c.suspend(new Promise((r) => { resolve = r; })));
       let seen = null;
       c.spawn(async (c) => {
         await c.suspend(Promise.resolve());
         c.val(t);
-        seen = c.pending();
+        seen = c.loading();
       });
       await settle();
       expect(seen).toBe(true);
@@ -1789,7 +1789,7 @@ describe("EAGER tasks", () => {
     expect(seen).toEqual([2, 4]);
   });
 
-  test("an EAGER task that starts loading tells its c.pending() readers", async () => {
+  test("an EAGER task that starts loading tells its c.loading() readers", async () => {
     const s = signal(1);
     const t = c.task((c) => {
       const v = c.val(s);
@@ -1798,7 +1798,7 @@ describe("EAGER tasks", () => {
     await flush();
     const seen = [];
     c.effect((c) => {
-      seen.push([c.pending(t), t.get()]);
+      seen.push([c.loading(t), t.get()]);
     });
     expect(seen).toEqual([[false, 1]]);
     c.set(s, 2);
@@ -1866,7 +1866,7 @@ describe("EAGER tasks", () => {
 });
 
 describe("a loading task whose re-run ends synchronously", () => {
-  test("a loading task whose re-run settles synchronously to an equal value tells its c.pending() readers", async () => {
+  test("a loading task whose re-run settles synchronously to an equal value tells its c.loading() readers", async () => {
     const mode = signal(0);
     const d = deferred();
     const t = c.task((c) => {
@@ -1877,7 +1877,7 @@ describe("a loading task whose re-run ends synchronously", () => {
     }, 0);
     const seen = [];
     c.effect((c) => {
-      seen.push(c.pending(t));
+      seen.push(c.loading(t));
     });
     expect(seen).toEqual([false]);
     c.set(mode, 1);
@@ -1968,7 +1968,7 @@ describe("a loading task whose re-run ends synchronously", () => {
     });
     const seen = [];
     c.effect((c) => {
-      seen.push([c.pending(t), c.rejected(t) ? c.rejected(t).error.message : null]);
+      seen.push([c.loading(t), c.error(t) ? c.error(t).error.message : null]);
     });
     expect(seen).toEqual([[false, "first"]]);
     c.set(mode, 1);
@@ -1979,7 +1979,7 @@ describe("a loading task whose re-run ends synchronously", () => {
     expect(seen[seen.length - 1]).toEqual([false, null]);
   });
 
-  test("a c.pending() reader does not run again when a loading task re-runs into another wait", async () => {
+  test("a c.loading() reader does not run again when a loading task re-runs into another wait", async () => {
     const s = signal(1);
     const a = c.task(() => "a");
     const d = deferred();
@@ -1990,7 +1990,7 @@ describe("a loading task whose re-run ends synchronously", () => {
     });
     const seen = [];
     c.effect((c) => {
-      seen.push(c.pending(t));
+      seen.push(c.loading(t));
     });
     expect(seen).toEqual([true]);
     c.set(s, 2);
@@ -2002,29 +2002,29 @@ describe("a loading task whose re-run ends synchronously", () => {
   });
 });
 
-describe("c.pending() and c.rejected() over tasks", () => {
-  test("zero-arg c.pending() does not subscribe to anything", async () => {
+describe("c.loading() and c.error() over tasks", () => {
+  test("zero-arg c.loading() does not subscribe to anything", async () => {
     const d = deferred();
     const t = c.task((c) => c.suspend(d.promise), 0);
     let runs = 0;
     c.effect((c) => {
       runs++;
-      c.pending();
+      c.loading();
     });
     d.resolve(1);
     await flush();
     expect(runs).toBe(1);
   });
 
-  test("c.pending([]) is false", () => {
+  test("c.loading([]) is false", () => {
     let got;
     c.effect((c) => {
-      got = c.pending([]);
+      got = c.loading([]);
     });
     expect(got).toBe(false);
   });
 
-  test("c.pending([failed, loading]) is true and does not throw", () => {
+  test("c.loading([failed, loading]) is true and does not throw", () => {
     let got;
     let g;
     const r = root((r) => {
@@ -2033,33 +2033,33 @@ describe("c.pending() and c.rejected() over tasks", () => {
       });
       g = gate(r);
       r.effect((cx) => {
-        got = cx.pending([bad, g.task]);
+        got = cx.loading([bad, g.task]);
       });
     });
     expect(got).toBe(true);
     r.dispose();
   });
 
-  test("zero-arg c.pending() after a callback suspend on a loading task is false: the wait is not a read", () => {
+  test("zero-arg c.loading() after a callback suspend on a loading task is false: the wait is not a read", () => {
     const d = deferred();
     const t = c.task((c) => c.suspend(d.promise));
     let before;
     c.spawn((c) => {
       c.suspend(t, () => {});
-      before = c.pending();
+      before = c.loading();
     });
     expect(before).toBe(false);
   });
 
-  test("c.pending(task) after an await subscribes: the spawn runs again when the task settles", async () => {
-    /** README: "c.pending(sender) subscribes to a sender and returns true if it is loading." */
+  test("c.loading(task) after an await subscribes: the spawn runs again when the task settles", async () => {
+    /** README: "c.loading(sender) subscribes to a sender and returns true if it is loading." */
     const log = [];
     let g;
     const r = root((r) => {
       g = gate(r);
       r.spawn(async (cx) => {
         await cx.suspend(Promise.resolve());
-        log.push(cx.pending(g.task) ? "loading" : "ready");
+        log.push(cx.loading(g.task) ? "loading" : "ready");
       });
     });
     await flush();
@@ -2219,7 +2219,7 @@ describe("controller across a run", () => {
       });
     });
     c.effect((c) => {
-      c.pending(t);
+      c.loading(t);
     });
     await flush();
     expect(ctrls[0][0]).toBe(ctrls[0][1]);
@@ -2240,7 +2240,7 @@ describe("controller across a run", () => {
         });
       });
       r.effect((cx) => {
-        cx.pending(t);
+        cx.loading(t);
       });
     });
     c.set(s, 1);
@@ -2420,7 +2420,7 @@ describe("c.defer() in async runs", () => {
     });
     const seen = [];
     c.effect((c) => {
-      seen.push([c.pending(t), c.val(t)]);
+      seen.push([c.loading(t), c.val(t)]);
     });
     c.set(tok, "b");
     ds[0].resolve();
@@ -2495,10 +2495,10 @@ describe("c.defer() in async runs", () => {
         return "ok";
       });
       r.effect((c) => {
-        if (c.pending(data)) {
+        if (c.loading(data)) {
           return;
         }
-        const e = c.rejected(data);
+        const e = c.error(data);
         log.push(e ? "err" : c.val(data));
       });
     });
@@ -2782,7 +2782,7 @@ describe("await cycles", () => {
       return await c.suspend(a);
     });
     c.effect((c) => {
-      c.pending([a, b, cc]);
+      c.loading([a, b, cc]);
     });
     c.set(go, true);
     gate.resolve();
@@ -2790,7 +2790,7 @@ describe("await cycles", () => {
     expect(a.is(LOADING) || b.is(LOADING) || cc.is(LOADING)).toBe(false);
     expect(cc.is(ERROR)).toBe(true);
     expect(c.task((c) => {
-      const e = c.rejected(cc);
+      const e = c.error(cc);
       return e && e.error.message;
     }).get()).toBe("Cycle detected");
   });
@@ -2855,7 +2855,7 @@ describe("await cycles", () => {
     t.get();
     await flush();
     expect(t.is(ERROR)).toBe(true);
-    expect(c.compute((c) => c.rejected(t)).get().error.message).toBe("Cycle detected");
+    expect(c.compute((c) => c.error(t)).get().error.message).toBe("Cycle detected");
   });
 
   test("a task that awaits itself after an await fails instead of loading forever", async () => {
@@ -3113,7 +3113,7 @@ describe("a lazy task whose dep changes while it loads", () => {
     const fetch = fakeFetch(log);
     const id = signal(1);
     const details = c.task(id, async (v, c) => await c.suspend(fetch(v, c.controller().signal)));
-    c.effect((c) => { c.pending(details); });
+    c.effect((c) => { c.loading(details); });
     c.set(id, 2);
     expect(log).toEqual(["req 1", "abort 1", "req 2"]);
   });

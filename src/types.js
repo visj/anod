@@ -170,7 +170,7 @@ class AsyncReceiver {
 	 * @param {Sender} sender
 	 * @returns {*}
 	 */
-	rejected(sender) { }
+	error(sender) { }
 	/**
 	 * @param {Sender} sender
 	 * @param {number} stamp

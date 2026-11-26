@@ -236,7 +236,7 @@ describe("finalizers and cleanups in one list", () => {
                 return await cx.suspend(new Promise((res) => (resolve = res)));
             });
             r.effect((cx) => {
-                if (!cx.pending(t)) {
+                if (!cx.loading(t)) {
                     log.push("value " + cx.val(t));
                 }
             });
@@ -257,7 +257,7 @@ describe("finalizers and cleanups in one list", () => {
                 cx.finalize(() => log.push("fin" + v + " aborted " + cx.controller().signal.aborted));
                 return await cx.suspend(new Promise(() => { }));
             });
-            r.effect((cx) => { cx.pending(t); });
+            r.effect((cx) => { cx.loading(t); });
         });
         c.set(s, 1);
         expect(log).toEqual(["fin0 aborted true", "clean0"]);
@@ -274,7 +274,7 @@ describe("finalizers and cleanups in one list", () => {
         await settle();
         expect(t.is(ERROR)).toBe(true);
         let failed;
-        root((r) => r.effect((cx) => { failed = cx.rejected(t); }));
+        root((r) => r.effect((cx) => { failed = cx.error(t); }));
         expect([failed.error, failed.type]).toEqual(["fin", PANIC]);
     });
 

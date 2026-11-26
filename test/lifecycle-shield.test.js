@@ -1,5 +1,5 @@
 import { describe, test, expect, isFatal } from "#test-runner";
-import { signal, root, batch, c, DISPOSED, EAGER, DEFER, TRACKING } from "#anod";
+import { signal, root, batch, c, DISPOSED, EAGER, LAZY, TRACKING } from "#anod";
 
 /**
  * How c.shield() holds the lifecycle of the nodes around it: an owner
@@ -816,7 +816,7 @@ describe("a disposal held by a shield", () => {
         expect(r.is(DISPOSED)).toBe(true);
     });
 
-    test("a DEFER compute the shielded continuation creates runs once, when the continuation reads it", async () => {
+    test("a LAZY compute the shielded continuation creates runs once, when the continuation reads it", async () => {
         const d = deferred();
         const log = [];
         let value = null;
@@ -827,7 +827,7 @@ describe("a disposal held by a shield", () => {
                 const k = cx.compute(() => {
                     log.push("k");
                     return 5;
-                }, void 0, DEFER);
+                }, void 0, LAZY);
                 log.push("made");
                 value = cx.val(k);
             });
@@ -916,11 +916,11 @@ describe("computes of a held tree", () => {
         expect(h.runs()).toBe(2);
     });
 
-    test("a DEFER compute never read, bound or not, computes once when read", async () => {
+    test("a LAZY compute never read, bound or not, computes once when read", async () => {
         const bound = await heldRead((r, s, count) => r.compute(s, (v) => {
             count();
             return v * 10;
-        }, void 0, DEFER));
+        }, void 0, LAZY));
         bound.r.dispose();
         c.set(bound.s, 2);
         bound.release();
@@ -932,7 +932,7 @@ describe("computes of a held tree", () => {
         const unbound = await heldRead((r, s, count) => r.compute((cx) => {
             count();
             return cx.val(s) + 1;
-        }, void 0, DEFER));
+        }, void 0, LAZY));
         unbound.r.dispose();
         unbound.release();
         await settle();
@@ -952,7 +952,7 @@ describe("computes of a held tree", () => {
             r.spawn(async (cx) => {
                 cx.shield();
                 await cx.suspend(d.promise);
-                seen.push(cx.rejected(k).error);
+                seen.push(cx.error(k).error);
                 try {
                     cx.val(k);
                 } catch (e) {
@@ -1018,7 +1018,7 @@ describe("async work in a held tree", () => {
         expect(r.is(DISPOSED)).toBe(true);
     });
 
-    test("the continuation awaits a task it creates, and one created DEFER that never ran: each runs once and settles", async () => {
+    test("the continuation awaits a task it creates, and one created LAZY that never ran: each runs once and settles", async () => {
         const d = deferred();
         const s = signal(3);
         let runs = 0;
@@ -1029,7 +1029,7 @@ describe("async work in a held tree", () => {
                 const v = cx.val(s);
                 await cx.suspend(tick());
                 return v * 2;
-            }, void 0, DEFER);
+            }, void 0, LAZY);
             r.spawn(async (cx) => {
                 cx.shield();
                 await cx.suspend(d.promise);
@@ -1075,7 +1075,7 @@ describe("async work in a held tree", () => {
         expect(r.is(DISPOSED)).toBe(true);
     });
 
-    test("c.pending() and c.rejected() of a swept task in flight, from the continuation", async () => {
+    test("c.loading() and c.error() of a swept task in flight, from the continuation", async () => {
         const d = deferred();
         const dt = deferred();
         const seen = [];
@@ -1084,13 +1084,13 @@ describe("async work in a held tree", () => {
             r.spawn(async (cx) => {
                 cx.shield();
                 await cx.suspend(d.promise);
-                seen.push(cx.pending(t), cx.rejected(t));
+                seen.push(cx.loading(t), cx.error(t));
                 try {
                     await cx.suspend(t);
                 } catch (e) {
                     seen.push(e.error);
                 }
-                seen.push(cx.pending(t), cx.rejected(t) !== null);
+                seen.push(cx.loading(t), cx.error(t) !== null);
             });
         });
         r.dispose();

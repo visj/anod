@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, DEFER, EAGER, STABLE, TRACKING } from "#anod";
+import { signal, root, batch, c, LAZY, EAGER, STABLE, TRACKING } from "#anod";
 
 describe("compute", () => {
     test("returns initial value of wrapped function", () => {
@@ -251,7 +251,7 @@ describe("compute", () => {
             c2.get();
             c.set(s1, 2);
             c2.get();
-            c.effect(c2, v => { seen.push(v); }, DEFER);
+            c.effect(c2, v => { seen.push(v); }, LAZY);
             c.set(s1, 3);
             c.set(s1, 5);
             c.set(s1, 4);
@@ -311,8 +311,8 @@ describe("compute", () => {
             let runs = 0;
             const c1 = c.compute(c => {
                 runs++;
-                c.pending(s1);
-                c.rejected(s1);
+                c.loading(s1);
+                c.error(s1);
                 let sum = 0;
                 for (let i = 0; i < 50; i++) {
                     sum += c.val(s1);
@@ -451,7 +451,7 @@ describe("compute", () => {
                 }
                 return c.val(s2);
             });
-            c.effect(c => { c.rejected(c1); });
+            c.effect(c => { c.error(c1); });
             c.set(s1, 1);
             expect(runs).toBe(2);
             c.set(s2, 1);
@@ -462,14 +462,14 @@ describe("compute", () => {
         });
     });
 
-    describe("DEFER", () => {
+    describe("LAZY", () => {
         test("runs on its first read, however often its deps changed before, with the seed as prev", () => {
             const s1 = signal(1);
             const prevs = [];
             const c1 = c.compute((c, prev) => {
                 prevs.push(prev);
                 return c.val(s1) + prev;
-            }, 100, DEFER);
+            }, 100, LAZY);
             for (let i = 2; i <= 5; i++) {
                 c.set(s1, i);
             }
@@ -480,7 +480,7 @@ describe("compute", () => {
             expect(prevs).toEqual([100, 105]);
         });
 
-        test("a bound DEFER compute runs on its first read, with the seed as prev", () => {
+        test("a bound LAZY compute runs on its first read, with the seed as prev", () => {
             const s1 = signal(1);
             let prev = "unset";
             let runs = 0;
@@ -488,26 +488,26 @@ describe("compute", () => {
                 runs++;
                 prev = p;
                 return v * 2;
-            }, "S", DEFER);
+            }, "S", LAZY);
             c.set(s1, 2);
             expect(runs).toBe(0);
             expect(c1.get()).toBe(4);
             expect(prev).toBe("S");
         });
 
-        test("a bound compute created over a DEFER compute pulls it", () => {
+        test("a bound compute created over a LAZY compute pulls it", () => {
             const s1 = signal(2);
             let runs = 0;
-            const c1 = c.compute(c => { runs++; return c.val(s1); }, void 0, DEFER);
+            const c1 = c.compute(c => { runs++; return c.val(s1); }, void 0, LAZY);
             const c2 = c.compute(c1, v => v * 10);
             expect(runs).toBe(1);
             expect(c2.get()).toBe(20);
         });
 
-        test("refresh() of a DEFER compute never read leaves it for its first read", () => {
+        test("refresh() of a LAZY compute never read leaves it for its first read", () => {
             const s1 = signal(3);
             let runs = 0;
-            const c1 = c.compute(c => { runs++; return c.val(s1); }, void 0, DEFER);
+            const c1 = c.compute(c => { runs++; return c.val(s1); }, void 0, LAZY);
             c1.refresh();
             expect(runs).toBe(0);
             expect(c1.get()).toBe(3);
@@ -618,12 +618,12 @@ describe("compute", () => {
             expect(runs).toBe(1);
         });
 
-        test("EAGER | DEFER | STABLE: no first run, then eager and stable after its first read", () => {
+        test("EAGER | LAZY | STABLE: no first run, then eager and stable after its first read", () => {
             const a = signal(1);
             const b = signal(10);
             const pick = signal(true);
             let runs = 0;
-            const c1 = c.compute(c => { runs++; return c.val(pick) ? c.val(a) : c.val(b); }, void 0, EAGER | DEFER | STABLE);
+            const c1 = c.compute(c => { runs++; return c.val(pick) ? c.val(a) : c.val(b); }, void 0, EAGER | LAZY | STABLE);
             expect([runs, c1.is(EAGER), c1.is(TRACKING)]).toEqual([0, true, false]);
             c.set(a, 2);
             expect(runs).toBe(0);

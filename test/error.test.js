@@ -209,7 +209,7 @@ describe("error types", () => {
 describe("Defect identity", () => {
   test("c.refuse() of a PANIC keeps the PANIC as it is", () => {
     const a = c.compute((cx) => cx.panic("p"));
-    const b = c.compute((cx) => cx.refuse(cx.rejected(a)));
+    const b = c.compute((cx) => cx.refuse(cx.error(a)));
     expect(b.get()).toBe(a.get());
     expect(b.get().type).toBe(PANIC);
   });
@@ -278,7 +278,7 @@ describe("Defect identity", () => {
   });
 });
 
-describe("c.rejected()", () => {
+describe("c.error()", () => {
   test("null while healthy, the Defect once failed, null again once recovered, a new Defect at the next failure", () => {
     const s = signal(-1);
     const a = c.compute((cx) => {
@@ -287,7 +287,7 @@ describe("c.rejected()", () => {
     });
     const seen = [];
     c.effect((cx) => {
-      seen.push(cx.rejected(a));
+      seen.push(cx.error(a));
     });
     c.set(s, 1);
     c.set(s, -2);
@@ -306,7 +306,7 @@ describe("c.rejected()", () => {
         throw "boom";
       });
       e = r.effect((cx) => {
-        const d = cx.rejected(bad);
+        const d = cx.error(bad);
         let thrownVal = null;
         try {
           cx.val(bad);
@@ -324,7 +324,7 @@ describe("c.rejected()", () => {
     const s = signal(0);
     const a = c.compute((cx) => cx.val(s));
     a.dispose();
-    const b = c.compute((cx) => cx.rejected(a));
+    const b = c.compute((cx) => cx.error(a));
     expect(b.is(ERROR)).toBe(true);
     expect(b.get().type).toBe(PANIC);
   });

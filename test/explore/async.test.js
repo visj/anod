@@ -7,7 +7,7 @@ import {
     c,
     REFUSE,
     PANIC,
-    DEFER,
+    LAZY,
     STABLE,
     EAGER,
     LOADING,
@@ -357,13 +357,13 @@ describe("settling to an unchanged value", () => {
 describe("c.pending / c.rejected", () => {
     /**
      * BUG. Expected (README "Async state checks"): the documented
-     * `if (c.pending(t)) ...; const err = c.rejected(t); ...` pattern reaches
-     * the error branch. Actual: c.pending() throws the task's error, so the
+     * `if (c.loading(t)) ...; const err = c.error(t); ...` pattern reaches
+     * the error branch. Actual: c.loading() throws the task's error, so the
      * effect crashes (here into the root's recover) and "error:boom" is never
      * logged. pending() reads through this.val(task) (src/internal.js:1626 and
      * :1633), and val() rethrows FLAG_ERROR senders.
      */
-    test("c.pending() on a rejected task returns false instead of throwing", async () => {
+    test("c.loading() on a rejected task returns false instead of throwing", async () => {
         const log = [];
         const errors = [];
         const r = root((r) => {
@@ -376,11 +376,11 @@ describe("c.pending / c.rejected", () => {
                 throw new Error("boom");
             });
             r.effect((c) => {
-                if (c.pending(t)) {
+                if (c.loading(t)) {
                     log.push("loading");
                     return;
                 }
-                const err = c.rejected(t);
+                const err = c.error(t);
                 if (err) {
                     log.push("error:" + err.error.message);
                     return;

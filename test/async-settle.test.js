@@ -156,7 +156,7 @@ describe("a step that settles a task whose dep changed in the same settle", () =
 		}, -1);
 		const seen = [];
 		c.effect((c) => {
-			seen.push([c.pending(t), c.val(t)]);
+			seen.push([c.loading(t), c.val(t)]);
 		});
 		const go = signal(0);
 		c.effect((c) => {
@@ -192,7 +192,7 @@ describe("a step that settles a task whose dep changed in the same settle", () =
 				return "old";
 			});
 		}, "seed");
-		m = c.compute((c) => (c.pending(t) ? "loading" : c.val(t)));
+		m = c.compute((c) => (c.loading(t) ? "loading" : c.val(t)));
 		c.effect((c) => {
 			c.val(m);
 		});
@@ -221,7 +221,7 @@ describe("a step that settles a task whose dep changed in the same settle", () =
 				return "old";
 			});
 		}, "seed");
-		m = c.compute((c) => (c.pending(t) ? "loading" : c.val(t)));
+		m = c.compute((c) => (c.loading(t) ? "loading" : c.val(t)));
 		c.effect((c) => {
 			c.val(m);
 		});
@@ -247,14 +247,14 @@ describe("a node re-run inside an idle settle", () => {
 		});
 		const u0 = c.task((c) => {
 			const v = c.val(t1);
-			if (c.pending()) {
+			if (c.loading()) {
 				return c.suspend(new Promise(() => {}));
 			}
 			return v + "0";
 		});
 		const seen = [];
 		c.effect((c) => {
-			seen.push(c.pending(u0) ? "loading" : c.val(u0));
+			seen.push(c.loading(u0) ? "loading" : c.val(u0));
 		});
 		const got = [];
 		c.spawn(async (c) => {
@@ -279,7 +279,7 @@ describe("a node re-run inside an idle settle", () => {
 		});
 		const u0 = c.task((c) => {
 			const v = c.val(t1);
-			if (c.pending()) {
+			if (c.loading()) {
 				return c.suspend(new Promise(() => {}));
 			}
 			return v + "0";
@@ -317,7 +317,7 @@ describe("a node re-run inside an idle settle", () => {
 		});
 		const seen = [];
 		c.effect((c) => {
-			seen.push(c.pending(X) ? "loading" : c.val(X));
+			seen.push(c.loading(X) ? "loading" : c.val(X));
 		});
 		c.spawn((c) => {
 			c.suspend(u, () => {
@@ -401,7 +401,7 @@ describe("a write whose change is absorbed", () => {
 				return await c.suspend(d.promise);
 			});
 			r.effect((c) => {
-				if (!c.pending(t)) {
+				if (!c.loading(t)) {
 					shown.push(c.val(t));
 				}
 			});

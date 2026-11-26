@@ -158,7 +158,7 @@ describe("refresh()", () => {
 			const seen = [];
 			c.effect((c) => {
 				const v = c.val(t);
-				seen.push(c.pending() ? "loading" : v);
+				seen.push(c.loading() ? "loading" : v);
 			});
 			await settle();
 			t.refresh();
@@ -301,7 +301,7 @@ describe("refresh()", () => {
 });
 
 describe("refresh() of async nodes", () => {
-	test("refresh() on a loading task with a c.pending() reader does not tell the reader twice", async () => {
+	test("refresh() on a loading task with a c.loading() reader does not tell the reader twice", async () => {
 		let n = 0;
 		const ds = [];
 		const t = c.task((c) => {
@@ -312,7 +312,7 @@ describe("refresh() of async nodes", () => {
 		});
 		const seen = [];
 		c.effect((c) => {
-			seen.push(c.pending(t));
+			seen.push(c.loading(t));
 		});
 		expect(seen).toEqual([true]);
 		t.refresh();
@@ -359,7 +359,7 @@ describe("refresh() of async nodes", () => {
 		});
 		const seen = [];
 		c.effect((c) => {
-			seen.push(c.pending(t) ? "loading" : c.val(t));
+			seen.push(c.loading(t) ? "loading" : c.val(t));
 		});
 		await flush();
 		expect(n).toBe(2);
@@ -402,10 +402,10 @@ describe("refresh() of async nodes", () => {
 				return await c.suspend(d.promise);
 			});
 			r.effect((c) => {
-				if (c.pending(t)) {
+				if (c.loading(t)) {
 					log.push("loading");
 				} else {
-					const e = c.rejected(t);
+					const e = c.error(t);
 					log.push(e ? "error" : "ok:" + c.val(t));
 				}
 			});

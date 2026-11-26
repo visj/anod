@@ -19,7 +19,7 @@ import {
     FLAG_SETUP,
     FLAG_STALE,
     FLAG_PENDING,
-    DEFER,
+    LAZY,
     FLAG_ASYNC
 } from "#anod-internal";
 

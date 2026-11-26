@@ -131,7 +131,7 @@ async function fuzz(seed) {
 				});
 			} else if (ek === 1) {
 				rc.effect((c) => {
-					rec.last = c.pending([a.node, b.node]) ? "pending" : [c.val(a.node), c.val(b.node)];
+					rec.last = c.loading([a.node, b.node]) ? "pending" : [c.val(a.node), c.val(b.node)];
 				});
 			} else if (ek === 2) {
 				rc.spawn((c) => {

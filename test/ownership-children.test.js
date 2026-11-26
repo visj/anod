@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, batch, c, DISPOSED, STABLE, EAGER, DEFER } from "#anod";
+import { signal, root, batch, c, DISPOSED, STABLE, EAGER, LAZY } from "#anod";
 
 /**
  * Children made in runs: which run owns them, when they are replaced, and
@@ -117,14 +117,14 @@ describe("children an owner's re-run replaces", () => {
         r.dispose();
     });
 
-    test("a DEFER bound child is replaced by each owner re-run before its dep changes: it never runs", () => {
+    test("a LAZY bound child is replaced by each owner re-run before its dep changes: it never runs", () => {
         const s = signal(0);
         const t = signal(0);
         const log = [];
         const r = root((r) => {
             r.effect((cx) => {
                 cx.val(s);
-                cx.effect(t, (v) => log.push("child" + v), DEFER);
+                cx.effect(t, (v) => log.push("child" + v), LAZY);
             });
         });
         c.set(s, 1);

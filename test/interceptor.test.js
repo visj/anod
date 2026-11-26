@@ -285,8 +285,8 @@ describe("a post made from a node's context", () => {
         const viaCtx = c.task(() => 0);
         const log = { top: [], ctx: [] };
         root((c) => {
-            c.effect((c) => { log.top.push(c.val(viaTop) + ":" + c.pending(viaTop)); });
-            c.effect((c) => { log.ctx.push(c.val(viaCtx) + ":" + c.pending(viaCtx)); });
+            c.effect((c) => { log.top.push(c.val(viaTop) + ":" + c.loading(viaTop)); });
+            c.effect((c) => { log.ctx.push(c.val(viaCtx) + ":" + c.loading(viaCtx)); });
         });
         const slow = async (c, t) => { c.set(t, 5); await settle(); };
         c.post(slow, viaTop);
@@ -305,7 +305,7 @@ describe("a post made from a node's context", () => {
         root((c) => {
             c.spawn(async (c) => {
                 runs++;
-                c.pending(r);
+                c.loading(r);
                 await c.suspend(tick());
                 if (runs === 1) {
                     c.post(async (c) => { c.set(r, 1); await settle(); });

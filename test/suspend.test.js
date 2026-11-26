@@ -9,9 +9,9 @@ function capture(fn) {
 	return nodes.map((n) => new WeakRef(n));
 }
 
-// ─── 1. Pull-flow: c.pending() + c.val() ────────────────────────────────────
+// ─── 1. Pull-flow: c.loading() + c.val() ────────────────────────────────────
 
-describe("pull-flow: c.pending() with tasks", () => {
+describe("pull-flow: c.loading() with tasks", () => {
 	test("effect waits for single task then reads value", async () => {
 		let resolve;
 		const taskA = c.task((cx) => cx.suspend(new Promise((r) => { resolve = r; })));
@@ -20,7 +20,7 @@ describe("pull-flow: c.pending() with tasks", () => {
 
 		c.effect((cx) => {
 			runs++;
-			if (cx.pending(taskA)) {
+			if (cx.loading(taskA)) {
 				return;
 			}
 			observed = cx.val(taskA);
@@ -46,7 +46,7 @@ describe("pull-flow: c.pending() with tasks", () => {
 
 		c.effect((cx) => {
 			runs++;
-			if (cx.pending([taskA, taskB, taskC])) {
+			if (cx.loading([taskA, taskB, taskC])) {
 				return;
 			}
 			observed = cx.val(taskA) + cx.val(taskB) + cx.val(taskC);
@@ -82,7 +82,7 @@ describe("pull-flow: c.pending() with tasks", () => {
 
 		c.effect((cx) => {
 			effectRuns++;
-			if (cx.pending(taskA)) {
+			if (cx.loading(taskA)) {
 				return;
 			}
 			observed = cx.val(taskA);
@@ -106,7 +106,7 @@ describe("pull-flow: c.pending() with tasks", () => {
 		let runs = 0;
 		c.effect((cx) => {
 			runs++;
-			if (cx.pending(taskA)) {
+			if (cx.loading(taskA)) {
 				return;
 			}
 			observed = cx.val(taskA);
@@ -123,7 +123,7 @@ describe("pull-flow: c.pending() with tasks", () => {
 
 		c.effect((cx) => {
 			runs++;
-			if (cx.pending(taskA)) {
+			if (cx.loading(taskA)) {
 				observed = "loading";
 				return;
 			}
@@ -143,7 +143,7 @@ describe("pull-flow: c.pending() with tasks", () => {
 		const taskA = c.task((cx) => cx.suspend(new Promise((r) => { resolve = r; })));
 
 		const status = c.compute((cx) => {
-			if (cx.pending(taskA)) {
+			if (cx.loading(taskA)) {
 				return "loading";
 			}
 			return "value:" + cx.val(taskA);
@@ -167,7 +167,7 @@ describe("pull-flow: c.pending() with tasks", () => {
 
 		c.effect((cx) => {
 			effectRuns++;
-			if (cx.pending(taskA)) {
+			if (cx.loading(taskA)) {
 				return;
 			}
 			cx.val(taskA);
@@ -1196,7 +1196,7 @@ describe("suspend(setupFn): a resolve called while the engine is busy", () => {
 			}
 		});
 		c.effect((c) => {
-			log.push(["reader", c.pending(t), c.val(t)]);
+			log.push(["reader", c.loading(t), c.val(t)]);
 		});
 		log.length = 0;
 		c.set(trigger, 1);
@@ -1218,7 +1218,7 @@ describe("suspend(setupFn): a resolve called while the engine is busy", () => {
 		const s = signal(0);
 		const seen = [];
 		c.effect((c) => {
-			seen.push([c.val(s), c.pending([a, b]), c.val(a), c.val(b)]);
+			seen.push([c.val(s), c.loading([a, b]), c.val(a), c.val(b)]);
 		});
 		batch(() => {
 			ra(1);
@@ -1238,7 +1238,7 @@ describe("suspend(setupFn): a resolve called while the engine is busy", () => {
 		const log = [];
 		let done = false;
 		c.effect((c) => {
-			const loading = c.pending(t);
+			const loading = c.loading(t);
 			const v = c.val(t);
 			log.push([loading, v]);
 			if (!done) {
@@ -1264,7 +1264,7 @@ describe("suspend(setupFn): a resolve called while the engine is busy", () => {
 		});
 		const seen = [];
 		c.effect((c) => {
-			seen.push([c.pending(t), c.val(t)]);
+			seen.push([c.loading(t), c.val(t)]);
 		});
 		r.dispose();
 		expect(t.is(LOADING)).toBe(false);

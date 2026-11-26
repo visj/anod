@@ -67,7 +67,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 				});
 			});
 			r.effect((cx) => {
-				if (!cx.pending(t)) {
+				if (!cx.loading(t)) {
 					seen.push(cx.val(t));
 				}
 			});
@@ -607,7 +607,7 @@ describe("callbacks and a promise in one run fail it", () => {
 				return 1;
 			});
 			r.effect((cx) => {
-				seen.push(cx.rejected(t) ? "err" : cx.val(t));
+				seen.push(cx.error(t) ? "err" : cx.val(t));
 			});
 			r.spawn(async (cx) => {
 				cx.recover((e) => {
@@ -804,13 +804,13 @@ describe("promises and plain values in suspend", () => {
 });
 
 describe("a post tells readers the task is loading", () => {
-	test("a post that awaits a promise makes c.pending(t) true for its readers", async () => {
+	test("a post that awaits a promise makes c.loading(t) true for its readers", async () => {
 		const res = c.task(() => 1);
 		const d = deferred();
 		const seen = [];
 		const r = root((r) => {
 			r.effect((cx) => {
-				seen.push(cx.pending(res));
+				seen.push(cx.loading(res));
 			});
 		});
 		c.post(async (cx) => {
@@ -825,13 +825,13 @@ describe("a post tells readers the task is loading", () => {
 		r.dispose();
 	});
 
-	test("a post with a callback request makes c.pending(t) true for its readers", async () => {
+	test("a post with a callback request makes c.loading(t) true for its readers", async () => {
 		const res = c.task(() => 1);
 		let finish;
 		const seen = [];
 		const r = root((r) => {
 			r.effect((cx) => {
-				seen.push(cx.pending(res));
+				seen.push(cx.loading(res));
 			});
 		});
 		c.post((cx) => {
@@ -858,7 +858,7 @@ describe("a post tells readers the task is loading", () => {
 		let runs = 0;
 		const r = root((r) => {
 			r.effect((cx) => {
-				cx.pending(res);
+				cx.loading(res);
 				runs++;
 			});
 		});
@@ -883,7 +883,7 @@ describe("a post tells readers the task is loading", () => {
 		const seen = [];
 		const r = root((r) => {
 			r.effect((cx) => {
-				seen.push(cx.pending(res));
+				seen.push(cx.loading(res));
 			});
 		});
 		batch(() => {
@@ -904,7 +904,7 @@ describe("a post tells readers the task is loading", () => {
 		let runs = 0;
 		const r = root((r) => {
 			r.effect((cx) => {
-				cx.pending(res);
+				cx.loading(res);
 				cx.val(res);
 				runs++;
 			});
@@ -986,7 +986,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 			});
 		}, "seed");
 		c.effect((c) => {
-			if (!c.pending(t)) {
+			if (!c.loading(t)) {
 				log.push("read " + c.val(t));
 			}
 		});
@@ -1071,7 +1071,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 			});
 		}, "seed");
 		c.effect((c) => {
-			c.pending(t);
+			c.loading(t);
 			c.val(t);
 		});
 		d.resolve(1);
@@ -1229,7 +1229,7 @@ describe("more step forms", () => {
 });
 
 describe("a loading task's re-run whose first step has settled", () => {
-	test("a c.pending() reader runs once more only when the run ends loading, wherever the chain stops", async () => {
+	test("a c.loading() reader runs once more only when the run ends loading, wherever the chain stops", async () => {
 		const s = signal(1);
 		const a = c.task(() => "a");
 		const d = deferred();
@@ -1252,13 +1252,13 @@ describe("a loading task's re-run whose first step has settled", () => {
 		);
 		const seen = { waits: [], adopts: [], ends: [] };
 		c.effect((c) => {
-			seen.waits.push(c.pending(waits));
+			seen.waits.push(c.loading(waits));
 		});
 		c.effect((c) => {
-			seen.adopts.push(c.pending(adopts));
+			seen.adopts.push(c.loading(adopts));
 		});
 		c.effect((c) => {
-			seen.ends.push(c.pending(ends));
+			seen.ends.push(c.loading(ends));
 		});
 		c.set(s, 2);
 		expect(seen).toEqual({ waits: [true], adopts: [true], ends: [true, false] });
@@ -1283,7 +1283,7 @@ describe("a loading task's re-run whose first step has settled", () => {
 		);
 		const seen = [];
 		c.effect((c) => {
-			seen.push([c.pending(t), c.val(t)]);
+			seen.push([c.loading(t), c.val(t)]);
 		});
 		ds[0].resolve();
 		await settle();

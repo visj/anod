@@ -1,5 +1,5 @@
 import { describe, test, expect, expectCollected } from "#test-runner";
-import { signal, root, batch, c, LOADING, ERROR, DISPOSED, PANIC, DEFER } from "#anod";
+import { signal, root, batch, c, LOADING, ERROR, DISPOSED, PANIC, LAZY } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -449,7 +449,7 @@ describe("dispose from inside a run", () => {
                     k.dispose();
                 }
                 return v * 10;
-            }, void 0, DEFER);
+            }, void 0, LAZY);
         });
         expect(k.get()).toBe(10);
         c.set(s, 2);
@@ -829,7 +829,7 @@ describe("disposing a node others read", () => {
         expect(errs).toEqual(["Cannot read a disposed node or yourself"]);
     });
 
-    test("c.val(), c.pending() and c.rejected() of a disposed compute throw ILLEGAL_READ into the reader", () => {
+    test("c.val(), c.loading() and c.error() of a disposed compute throw ILLEGAL_READ into the reader", () => {
         const t = signal(0);
         const out = [];
         let k;
@@ -837,7 +837,7 @@ describe("disposing a node others read", () => {
             k = r.compute(() => 1);
             r.effect((cx) => {
                 if (cx.val(t) === 1) {
-                    for (const f of [() => cx.val(k), () => cx.pending(k), () => cx.rejected(k), () => cx.pending([k])]) {
+                    for (const f of [() => cx.val(k), () => cx.loading(k), () => cx.error(k), () => cx.loading([k])]) {
                         try {
                             f();
                             out.push("ok");
@@ -990,7 +990,7 @@ describe("dispose(true)", () => {
             S.dispose(true);
             log.push("k-end");
             return 1;
-        }, void 0, DEFER);
+        }, void 0, LAZY);
         k.get();
         expect(log).toEqual(["A0", "k-start", "k-end", "A1"]);
     });

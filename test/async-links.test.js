@@ -110,7 +110,7 @@ describeSrc("reads across awaits keep one link", () => {
 				await c.suspend(t);
 			},
 			async (c, t) => {
-				if (c.pending(t)) {
+				if (c.loading(t)) {
 					await c.suspend(t);
 				}
 				await c.suspend(t);

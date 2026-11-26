@@ -758,7 +758,7 @@ describe("callback waiters across the task's re-runs", () => {
 			}, "seed");
 			const log = [];
 			c.spawn((c) => {
-				const p = c.pending(t);
+				const p = c.loading(t);
 				c.suspend(t, (v) => {
 					log.push([p, v]);
 				});

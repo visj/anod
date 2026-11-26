@@ -427,7 +427,7 @@ describe("writes scheduled while the sender queue drains", () => {
         batch(() => {
             c.set(a, (v) => {
                 b.get().n = 1;
-                b.notify();
+                c.touch(b);
                 return v + 1;
             });
         });
@@ -644,9 +644,9 @@ describe("notify() interplay", () => {
         });
         runs = 0;
         batch(() => {
-            s.notify();
+            c.touch(s);
             c.set(s, 1);
-            s.notify();
+            c.touch(s);
         });
         expect(runs).toBe(1);
         expect(s.get()).toBe(1);

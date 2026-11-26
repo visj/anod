@@ -6,7 +6,7 @@ import {
     STABLE,
     TRACKING,
     EAGER,
-    DEFER,
+    LAZY,
     DISPOSED,
     LOADING,
     ERROR,
@@ -19,15 +19,15 @@ const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
 
 describe("is()", () => {
-    test("reads back EAGER; DEFER only applies at creation, and reads as false", () => {
+    test("reads back EAGER; LAZY only applies at creation, and reads as false", () => {
         const s = signal(1);
         const plain = c.compute((cx) => cx.val(s));
         const eager = c.compute((cx) => cx.val(s), void 0, EAGER);
-        const deferred = c.compute((cx) => cx.val(s), void 0, DEFER);
-        expect([plain.is(EAGER), plain.is(DEFER)]).toEqual([false, false]);
+        const deferred = c.compute((cx) => cx.val(s), void 0, LAZY);
+        expect([plain.is(EAGER), plain.is(LAZY)]).toEqual([false, false]);
         expect(eager.is(EAGER)).toBe(true);
-        expect(deferred.is(DEFER)).toBe(false);
-        expect(eager.is(DEFER)).toBe(false);
+        expect(deferred.is(LAZY)).toBe(false);
+        expect(eager.is(LAZY)).toBe(false);
     });
 
     test("TRACKING: a node tracks its deps unless it is STABLE", () => {
@@ -41,7 +41,7 @@ describe("is()", () => {
     test("JavaScript can pass several options at creation", () => {
         const s = signal(1);
         const n = c.compute((cx) => cx.val(s), void 0, STABLE | EAGER);
-        expect([n.is(TRACKING), n.is(EAGER), n.is(DEFER)]).toEqual([false, true, false]);
+        expect([n.is(TRACKING), n.is(EAGER), n.is(LAZY)]).toEqual([false, true, false]);
     });
 
     test("a bound node never tracks", () => {
@@ -170,9 +170,14 @@ describe("is()", () => {
             expect(n[name]).toBeUndefined();
             expect(e[name]).toBeUndefined();
         }
-        for (const name of ["disposed", "loading", "error"]) {
-            expect(name in n).toBe(false);
-            expect(name in e).toBe(false);
+        expect("disposed" in n).toBe(false);
+        expect("disposed" in e).toBe(false);
+        expect("disposed" in r).toBe(false);
+        /** c.loading() and c.error() are a context's checks of a sender,
+         *  which a compute and an effect are; a root has neither. */
+        for (const name of ["loading", "error"]) {
+            expect(typeof n[name]).toBe("function");
+            expect(typeof e[name]).toBe("function");
             expect(name in r).toBe(false);
         }
     });
@@ -214,14 +219,14 @@ describe("is()", () => {
         let pending;
         const e = c.effect((cx) => {
             cx.val(n);
-            pending = cx.pending();
+            pending = cx.loading();
         });
         const a = c.on(s, () => {});
         for (const node of [n, e, a]) {
             expect([node.is(LOADING), node.is(ERROR), node.is(DISPOSED)]).toEqual([false, false, false]);
         }
         expect(s.is(LOADING)).toBe(false);
-        /** c.pending() with no argument asks whether any dep is loading. */
+        /** c.loading() with no argument asks whether any dep is loading. */
         expect(pending).toBe(false);
     });
 
