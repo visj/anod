@@ -68,14 +68,17 @@
   },
   "imports": {
     "#anod": {
+      "types": "./types/index.d.ts",
       "dist": "./dist/index.js",
       "default": "./src/index.js"
     },
     "#anod-internal": {
+      "types": "./types/internal.d.ts",
       "dist": "./dist/internal.js",
       "default": "./src/internal.js"
     },
     "#test-runner": {
+      "types": "./test/env/runner.d.ts",
       "bun": "./test/env/bun.js",
       "node": "./test/env/node.js",
       "default": "./test/env/node.js"
