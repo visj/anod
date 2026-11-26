@@ -2379,6 +2379,9 @@ function supersede(node) {
 		}
 		resetChannel(node);
 	}
+	/** It waits no more before its cleanups run, as for a re-run (_update):
+	 *  a callback one of them answers never resumes it. */
+	node._flag &= ~(FLAG_SUSPEND | FLAG_CALLBACK);
 	if (node._hooks !== null) {
 		let error = clearHooks(node);
 		if (error !== null) {
@@ -2386,7 +2389,7 @@ function supersede(node) {
 		}
 	}
 	endContext(node);
-	node._flag &= ~(FLAG_LOADING | FLAG_SUSPEND | FLAG_CALLBACK | FLAG_HOLD | FLAG_REFUSE);
+	node._flag &= ~(FLAG_LOADING | FLAG_HOLD | FLAG_REFUSE);
 	/** The cleanups ran at this time, and the activation it replaces may
 	 *  have started at it. */
 	node._time = ++TIME;
@@ -2519,6 +2522,36 @@ function inStep(step, fn, a, b) {
 }
 
 /**
+ * Opens a step's run for a call through a task's or a spawn's context
+ * that may start a transaction of its own: a pull, a creation, a post.
+ * At idle, a transaction lands what is queued when it ends, and the
+ * step's writes would land with it, in the middle of the step. Inside,
+ * they wait for the step to end, as its c.set() does (inStep). Returns
+ * whether it opened one, for leave().
+ * @param {?} node
+ * @returns {boolean}
+ */
+function enter(node) {
+	if (IDLE && node !== null && !(node._flag & FLAG_DISPOSED) && isStep(node)) {
+		IDLE = false;
+		return true;
+	}
+	return false;
+}
+
+/**
+ * Closes what enter() opened.
+ * @param {boolean} open
+ * @returns {void}
+ */
+function leave(open) {
+	if (open) {
+		IDLE = true;
+		holdTick();
+	}
+}
+
+/**
  * At idle, whether a write through the node's context belongs to a step
  * of its run, after an await: it is queued, and lands when the step
  * ends. Parked at a suspend, the run has no step open: a write from its
@@ -2531,7 +2564,9 @@ function inStep(step, fn, a, b) {
  */
 function isStep(node) {
 	let flag = node._flag;
-	if (flag & FLAG_DISPOSED) {
+	/** A tree a c.fatal() ended is torn down at the tick's end: a
+	 *  continuation it let through before can't write past it. */
+	if (flag & FLAG_DISPOSED || (flag & FLAG_DISPOSING && isKilled(node))) {
 		throw new Error(ENDED);
 	}
 	return (flag & (FLAG_SUSPEND | FLAG_CALLBACK)) !== FLAG_SUSPEND && isActive(node);
@@ -2726,11 +2761,20 @@ function landGuards() {
  * @returns {void}
  */
 function landGuard(node, guards, start, end) {
+	let error = null;
 	if (queued()) {
-		flush();
+		/** Their failure is theirs: the guards still land, then it throws. */
+		try {
+			flush();
+		} catch (err) {
+			error = err;
+		}
 	}
 	try {
 		transact(runGuards, node, guards, start, end);
+		if (error !== null) {
+			throw error;
+		}
 	} finally {
 		/** A flush that stopped before its writes leaves it marked. */
 		if (GUARD !== null) {
@@ -2763,7 +2807,8 @@ function runGuards(node, guards, start, end) {
 			}
 		}
 	}
-	if (SENDER_COUNT > 0 && !(node._flag & (FLAG_STALE | FLAG_PENDING | FLAG_DISPOSED))) {
+	/** A disposal's cleanups write once the flush runs: they are fn's too. */
+	if (SENDER_COUNT + DISPOSER_COUNT > 0 && !(node._flag & (FLAG_STALE | FLAG_PENDING | FLAG_DISPOSED))) {
 		node._flag |= FLAG_STALE;
 		GUARD = node;
 	}
@@ -3639,6 +3684,13 @@ EffectProto._receive = function () {
  */
 EffectProto._dispose = function () {
 	if (this._flag & (FLAG_SHIELD | FLAG_HOLD)) {
+		/** Its owner's teardown let it go: the owner runs again or is
+		 *  gone by the time it is torn down, so its teardown's error has
+		 *  no run to go to (disposeHeld), as a stale run's has not. */
+		let owner = this._owner;
+		if (owner !== null && owner._flag & FLAG_CLEANING) {
+			this._flag |= FLAG_FAILED;
+		}
 		deferDispose(this);
 		return null;
 	}
@@ -3743,17 +3795,18 @@ function cleanup(fn) {
 }
 
 /**
- * Adds a cleanup or a finalizer to the node's hooks. Disposed, or a
- * context that ended, its hooks have run or run now: one added after
- * them, in a hook of the teardown or in dead code after a plain await,
- * runs at once, and what it throws goes to the caller.
+ * Adds a cleanup or a finalizer to the node's hooks. Disposed, in its
+ * teardown, on a re-run too, or a context that ended, its hooks have
+ * run or run now: one added then, in a hook of the teardown or in dead
+ * code after a plain await, runs at once, and what it throws goes to
+ * the caller. It never joins the next run.
  * @param {Owner | Receiver | null} node
  * @param {function(): void} fn
  * @param {number} kind - 0 for a cleanup, or FLAG_FINALIZE
  * @returns {void}
  */
 function addHook(node, fn, kind) {
-	if (node === null || node._flag & FLAG_DISPOSED) {
+	if (node === null || node._flag & (FLAG_DISPOSED | FLAG_CLEANING)) {
 		fn();
 	} else {
 		hook(node, fn, kind);
@@ -3910,6 +3963,22 @@ function aborted() {
  */
 function defer(sender) {
 	let node = nodeOf(this);
+	let open = this !== node && enter(node);
+	try {
+		return deferOn(node, sender);
+	} finally {
+		leave(open);
+	}
+}
+
+/**
+ * c.defer()'s read, for `node`.
+ * @template T
+ * @param {AsyncReceiver} node
+ * @param {Sender<T>} sender
+ * @returns {T}
+ */
+function deferOn(node, sender) {
 	if (
 		!(node._flag & FLAG_ASYNC) ||
 		sender._flag & FLAG_DISPOSED ||
@@ -4110,10 +4179,31 @@ TaskContextProto.current = SpawnContextProto.current = function () {
  * @returns {T}
  */
 TaskContextProto.get = SpawnContextProto.get = function (sender) {
-	return nodeOf(this).get(sender);
+	let node = nodeOf(this);
+	let open = enter(node);
+	try {
+		return node.get(sender);
+	} finally {
+		leave(open);
+	}
 };
 
-TaskContextProto.peek = SpawnContextProto.peek = peek;
+/**
+ * Reads as peek() does anywhere, an ended context's too; in a step, a
+ * pull doesn't land the step's writes (enter).
+ * @template T
+ * @this {TaskContext | SpawnContext}
+ * @param {Sender<T>} sender
+ * @returns {T}
+ */
+TaskContextProto.peek = SpawnContextProto.peek = function (sender) {
+	let open = enter(this._node);
+	try {
+		return sender._peek();
+	} finally {
+		leave(open);
+	}
+};
 
 /* The methods a sync run calls too stay on the node, and its context
  * forwards them: on a node they read `this`, with no context to check. */
@@ -4132,7 +4222,13 @@ TaskContextProto.is = SpawnContextProto.is = function (flag) {
  * @returns {void}
  */
 TaskContextProto.refresh = SpawnContextProto.refresh = function () {
-	nodeOf(this).refresh();
+	let node = nodeOf(this);
+	let open = enter(node);
+	try {
+		node.refresh();
+	} finally {
+		leave(open);
+	}
 };
 
 /**
@@ -4141,7 +4237,13 @@ TaskContextProto.refresh = SpawnContextProto.refresh = function () {
  * @returns {boolean}
  */
 TaskContextProto.loading = SpawnContextProto.loading = function (tasks) {
-	return nodeOf(this).loading(tasks);
+	let node = nodeOf(this);
+	let open = enter(node);
+	try {
+		return node.loading(tasks);
+	} finally {
+		leave(open);
+	}
 };
 
 /**
@@ -4264,7 +4366,13 @@ TaskContextProto.wait = SpawnContextProto.wait = function (input) {
  * @returns {Compute}
  */
 SpawnContextProto.compute = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
-	return nodeOf(this).compute(depOrFn, fnOrSeed, optsOrSeed, opts);
+	let node = nodeOf(this);
+	let open = enter(node);
+	try {
+		return node.compute(depOrFn, fnOrSeed, optsOrSeed, opts);
+	} finally {
+		leave(open);
+	}
 };
 
 /**
@@ -4276,7 +4384,13 @@ SpawnContextProto.compute = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
  * @returns {Compute}
  */
 SpawnContextProto.task = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
-	return nodeOf(this).task(depOrFn, fnOrSeed, optsOrSeed, opts);
+	let node = nodeOf(this);
+	let open = enter(node);
+	try {
+		return node.task(depOrFn, fnOrSeed, optsOrSeed, opts);
+	} finally {
+		leave(open);
+	}
 };
 
 /**
@@ -4288,7 +4402,13 @@ SpawnContextProto.task = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
  * @returns {Effect}
  */
 SpawnContextProto.effect = function (depOrFn, fnOrOpts, optsOrArgs, args) {
-	return nodeOf(this).effect(depOrFn, fnOrOpts, optsOrArgs, args);
+	let node = nodeOf(this);
+	let open = enter(node);
+	try {
+		return node.effect(depOrFn, fnOrOpts, optsOrArgs, args);
+	} finally {
+		leave(open);
+	}
 };
 
 /**
@@ -4300,7 +4420,13 @@ SpawnContextProto.effect = function (depOrFn, fnOrOpts, optsOrArgs, args) {
  * @returns {Effect}
  */
 SpawnContextProto.spawn = function (depOrFn, fnOrOpts, optsOrArgs, args) {
-	return nodeOf(this).spawn(depOrFn, fnOrOpts, optsOrArgs, args);
+	let node = nodeOf(this);
+	let open = enter(node);
+	try {
+		return node.spawn(depOrFn, fnOrOpts, optsOrArgs, args);
+	} finally {
+		leave(open);
+	}
 };
 
 /**
@@ -4312,7 +4438,13 @@ SpawnContextProto.spawn = function (depOrFn, fnOrOpts, optsOrArgs, args) {
  * @returns {Action}
  */
 SpawnContextProto.on = function (dep, fn, args) {
-	return nodeOf(this).on(dep, fn, args);
+	let node = nodeOf(this);
+	let open = enter(node);
+	try {
+		return node.on(dep, fn, args);
+	} finally {
+		leave(open);
+	}
 };
 
 /* Posts: writes that take time. */
@@ -4338,7 +4470,17 @@ SpawnContextProto.on = function (dep, fn, args) {
  */
 function post(fn, arg) {
 	let node = nodeOf(this);
-	transact(runPost, new Post(/** @type {Owner | null} */(node._type & TYPE_OWNER ? node : node._owner)), fn, arg);
+	/** A disposed node's context has ended, as for c.set() (isStep). */
+	if (IDLE && node._flag & FLAG_DISPOSED) {
+		throw new Error(ENDED);
+	}
+	/** Through a spawn's context, in a step: the post joins its tick. */
+	let open = this !== node && enter(node);
+	try {
+		transact(runPost, new Post(/** @type {Owner | null} */(node._type & TYPE_OWNER ? node : node._owner)), fn, arg);
+	} finally {
+		leave(open);
+	}
 }
 
 /**
@@ -4979,16 +5121,14 @@ function suspend(promiseOrTask, onResolve, onReject) {
 			return;
 		}
 		/** A node waits on one thing at a time: a suspend made before the
-		 *  previous one resumed throws, of any form. The guard that lets
-		 *  an await resume clears the bit (holdStep). In a step's callback,
-		 *  an await is the callback's own: the promise it returns is
-		 *  adopted, so it isn't the step's suspend. */
-		if ((flag & (FLAG_LOADING | FLAG_CALLBACK)) !== (FLAG_LOADING | FLAG_CALLBACK)) {
-			if (flag & FLAG_SUSPEND) {
-				throw new Error(SUSPEND_TWICE);
-			}
-			node._flag |= FLAG_SUSPEND;
+		 *  previous one resumed throws, of any form, in a step's callback
+		 *  too. The guard that lets an await resume clears the bit
+		 *  (holdStep). In a callback, it waits as after an await: the
+		 *  promise the callback returns is adopted, not held (runStep). */
+		if (flag & FLAG_SUSPEND) {
+			throw new Error(SUSPEND_TWICE);
 		}
+		node._flag = (flag | FLAG_SUSPEND) & ~FLAG_CALLBACK;
 	}
 	let array = Array.isArray(promiseOrTask);
 	let tasks = array || isNode(promiseOrTask);
@@ -5471,9 +5611,14 @@ function subscribeArray(node, tasks, sync, failed) {
  * @returns {void}
  */
 function waitPromise(node, promise, step) {
+	/** A thenable that calls back again is answered once, as by await. */
+	let done = false;
 	onSettle(promise, function (value, isError) {
-		if (node._flag & FLAG_SUSPEND) {
-			transact(step, value, isError);
+		if (!done) {
+			done = true;
+			if (node._flag & FLAG_SUSPEND) {
+				transact(step, value, isError);
+			}
 		}
 	});
 }
@@ -5541,7 +5686,9 @@ function isThenable(value) {
  * @returns {boolean}
  */
 function startAsync(node, value, time) {
-	if (value !== null && typeof value === "object") {
+	/** A value task (c.task(value)) holds what it is given, a promise or
+	 *  a stream too: only writes change it. */
+	if (value !== null && typeof value === "object" && node._fn !== keepPrev) {
 		if (typeof value.then === "function") {
 			node._flag |= FLAG_LOADING;
 			resolvePromise(node, /** @type {!IThenable<*>} */(value), time);
@@ -5595,7 +5742,7 @@ function isGenerator(value) {
  * @returns {boolean} whether it was a generator
  */
 function startGen(node, gen) {
-	if (!isGenerator(gen)) {
+	if (!isGenerator(gen) || node._fn === keepPrev) {
 		return false;
 	}
 	let it = /** @type {!Generator} */(gen);
@@ -5821,7 +5968,7 @@ function resolvePromise(node, source, time) {
 			/** The callback form's resolve adopts a promise, as a promise's
 			 *  does: the node settles with what it gives. */
 			if (setup && !failed && isThenable(val)) {
-				onSettle(val, adopted);
+				onSettle(Promise.resolve(val), adopted);
 			} else {
 				settleOrQueue(node, val, time, failed);
 			}
@@ -5837,7 +5984,8 @@ function resolvePromise(node, source, time) {
 			}
 		);
 	} else {
-		onSettle(source, settle);
+		/** Adopted all the way, and a then() that throws rejects. */
+		onSettle(Promise.resolve(source), settle);
 	}
 }
 
@@ -6260,8 +6408,9 @@ function unhold(node) {
  * @returns {void}
  */
 function deliver(awaiter, fn, value, isError) {
-	/** A disposed node never resumes. A locked one runs to the end. */
-	if ((awaiter._flag & (FLAG_DISPOSED | FLAG_SHIELD)) !== FLAG_DISPOSED) {
+	/** A disposed node never resumes, nor one in a tree a c.fatal()
+	 *  ended. A locked one runs to the end. */
+	if ((awaiter._flag & (FLAG_DISPOSED | FLAG_SHIELD)) !== FLAG_DISPOSED && !isKilled(awaiter)) {
 		fn(value, isError);
 	}
 }
@@ -6422,7 +6571,9 @@ function runStep(node) {
 			unhold(node);
 			return REGRET;
 		}
-		if (!(node._flag & FLAG_SUSPEND)) {
+		/** No next step with callbacks: a suspend without them, made in
+		 *  the callback, clears FLAG_CALLBACK, and it waits as an await. */
+		if (!isHolding(node)) {
 			return node._flag & FLAG_ASYNC && startAsync(node, value, time) ? REGRET : value;
 		}
 		/** Callbacks and a promise give the step two ends: it fails, as
@@ -6691,10 +6842,10 @@ function rejectLater(awaiter, payload) {
  * @returns {void}
  */
 function dispose(force) {
-	if (force === true && this._flag & (FLAG_SHIELD | FLAG_HOLD)) {
-		/** Inside a run or a transaction, it is scheduled as any disposal
-		 *  is: the node that asked may be in the subtree, and finishes its
-		 *  run first. */
+	if (force === true) {
+		/** A hold or a shield anywhere under it locks it. Inside a run or
+		 *  a transaction, it is scheduled as any disposal is: the node
+		 *  that asked may be in the subtree, and finishes its run first. */
 		runOrPost(this, null, forceDispose);
 	} else if (!(this._flag & FLAG_DISPOSED)) {
 		DISPOSES[DISPOSER_COUNT++] = this;
@@ -7139,6 +7290,11 @@ function holdStep(node, time) {
 		return false;
 	}
 	let flag = node._flag;
+	/** A task gone stale with no reader to run it again: its run was
+	 *  dropped, its controller aborted, and it never resumes. */
+	if ((flag & (FLAG_STALE | FLAG_DISPOSING | FLAG_SHIELD)) === FLAG_STALE && !(node._type & TYPE_OWNER)) {
+		return false;
+	}
 	/** The await resumes: the node may suspend again. */
 	flag &= ~FLAG_SUSPEND;
 	if (
@@ -7783,7 +7939,7 @@ function killTree(node, error) {
  * that disposes it. The walk follows `_owner` alone: the tree may be
  * disposed already, which ends isOwner(), and it stops at a root or
  * at the global `c`.
- * @param {Owner | Action} node
+ * @param {Owner | Action | Receiver} node
  * @returns {boolean}
  */
 function isKilled(node) {

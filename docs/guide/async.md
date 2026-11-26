@@ -323,7 +323,7 @@ Use callbacks or `await` in a fn, not both. Callbacks settle the run in the same
 
 ### 5. Generators: `yield`
 
-A task or a spawn whose fn is a generator function is driven by anod. `yield x` waits on `x`, as `c.suspend(x)` would: a promise, a task, an array of them, or a plain value. The yield evaluates to what `x` gives, and a failure is thrown in at the yield, as a `Defect`, so a `try/catch` around it takes it. What the generator returns settles the run.
+A task or a spawn whose fn is a generator function is driven by anod. `yield x` waits on `x`, as `c.suspend(x)` would: a promise, a task, an array of them, or a plain value. The yield evaluates to what `x` gives, and a failure is thrown in at the yield, as a `Defect`, so a `try/catch` around it takes it. What the generator returns settles the run. Wait with `yield`, not `c.suspend()`: a yield after a suspend is a second suspend, and throws.
 
 ```ts
 import { root, signal } from "anod";

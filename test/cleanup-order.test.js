@@ -760,7 +760,9 @@ describe("the controller in a teardown", () => {
 });
 
 describe("nodes and registrations a teardown makes", () => {
-    test("a cleanup that registers a cleanup: on dispose it runs at once, on a re-run it waits for the next teardown", () => {
+    /** A hook added in a teardown runs at once, on a re-run as on a
+     *  disposal: it never joins the next run (round 10, D11). */
+    test("a cleanup that registers a cleanup: it runs at once, on a re-run as on dispose", () => {
         const s = signal(0);
         const log = [];
         const r = root((r) => {
@@ -773,10 +775,9 @@ describe("nodes and registrations a teardown makes", () => {
             });
         });
         c.set(s, 1);
-        expect(log).toEqual(["c0"]);
+        expect(log).toEqual(["c0", "cc0"]);
         r.dispose();
-        /** On the re-run, cc0 was registered before run 1's own cleanup, so it runs after it. */
-        expect(log).toEqual(["c0", "c1", "cc1", "cc0"]);
+        expect(log).toEqual(["c0", "cc0", "c1", "cc1"]);
     });
 
     /** Regression: the teardown popped the node a cleanup added instead

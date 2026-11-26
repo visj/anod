@@ -458,7 +458,11 @@
       "$liveOf": "_f",
       "$onSettle": "Af",
       "$Mode": "ro",
-      "$Status": "oo"
+      "$Status": "oo",
+      "$enter": "Pf",
+      "$leave": "jf",
+      "$deferOn": "Sf",
+      "$hookOf": "xf"
     }
   },
   "props": {

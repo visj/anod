@@ -783,7 +783,9 @@ describe("writes from a continuation", () => {
 		r.dispose();
 	});
 
-	test("a stale compute pulled after an await queues the writes its fn makes until it returns", async () => {
+	/** A step is one run: the writes a pull makes in it land with the
+	 *  step's, when it ends, as in a sync run (round 10, B1). */
+	test("a stale compute pulled after an await queues the writes its fn makes until the step ends", async () => {
 		const s = signal(1);
 		const other = signal(0);
 		const log = [];
@@ -809,7 +811,7 @@ describe("writes from a continuation", () => {
 		c.set(s, 2);
 		g.resolve();
 		await settle();
-		expect(log).toEqual(["E other=2 X=20", "W X=20"]);
+		expect(log).toEqual(["W X=20", "E other=2 X=20"]);
 		r.dispose();
 	});
 });

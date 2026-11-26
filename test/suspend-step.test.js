@@ -920,14 +920,18 @@ describe("a post tells readers the task is loading", () => {
 	});
 });
 
+/** One suspend per callback, as per fn (round 10, B10): a callback
+ *  suspend after a promise await in the same callback throws. */
 describe("a step that awaits a task as a promise before its callback suspend", () => {
-	/** The promise waiter is the callback's own: it is not relayed as the
-	 *  step's callback, so the run ends with its real next step. */
-	test("the run ends with the callback's next step, not the promise await", async () => {
+	test("the callback suspend throws, and the run fails", async () => {
 		const log = [];
 		const da = deferred();
 		const db = deferred();
 		root((r) => {
+			r.recover((err) => {
+				log.push(err.error.message);
+				return true;
+			});
 			const settled = r.task(() => 1);
 			const t1 = r.task((cx) => cx.suspend(da.promise));
 			const t2 = r.task((cx) => cx.suspend(db.promise));
@@ -943,12 +947,10 @@ describe("a step that awaits a task as a promise before its callback suspend", (
 		await settle();
 		db.resolve("b");
 		await settle();
-		expect(log).toEqual(["await a", "step b", "end"]);
+		expect(log).toEqual(["end", "Cannot call suspend() on a node that is already suspended"]);
 	});
 
-	/** In a task, the step settles it with the callback's value, not
-	 *  with what the promise waiter's resolve returns. */
-	test("a task's step settles with the callback's value", async () => {
+	test("a task's step fails with SUSPEND_TWICE", async () => {
 		const da = deferred();
 		const db = deferred();
 		let t;
@@ -965,7 +967,8 @@ describe("a step that awaits a task as a promise before its callback suspend", (
 		await settle();
 		db.resolve("b");
 		await settle();
-		expect(c.peek(t)).toBe("got b");
+		expect(t.is(Status.Error)).toBe(true);
+		expect(c.peek(c.compute((cx) => cx.error(t))).error.message).toBe("Cannot call suspend() on a node that is already suspended");
 	});
 });
 

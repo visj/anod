@@ -466,7 +466,8 @@ describe("what a finalizer registers or disposes", () => {
         expect(log).toEqual(["fchild0", "fclean0", "fchild1"]);
     });
 
-    test("a finalizer a cleanup registers during a re-run belongs to the next run", () => {
+    /** It runs at once, as on a disposal: never a run late (round 10, D11). */
+    test("a finalizer a cleanup registers during a re-run runs at once", () => {
         const s = signal(0);
         const log = [];
         root((r) => {
@@ -479,7 +480,7 @@ describe("what a finalizer registers or disposes", () => {
             });
         });
         c.set(s, 1);
-        expect(log).toEqual(["run0", "run1", "fin-from-clean0"]);
+        expect(log).toEqual(["run0", "fin-from-clean0", "run1"]);
     });
 });
 
