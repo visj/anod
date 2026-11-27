@@ -118,3 +118,29 @@ export const EXPECTED_SOLID = {
     // flush() recomputes the whole dirty cone (50 memos, as when every leaf is read), not just the 12% of leaves read
     dynUpdateDashboard: 50,
 };
+
+/**
+ * thane 0.2.0 has no glitch-free propagation: a computed with subscribers
+ * evaluates and notifies as soon as a source notifies it, so a node is
+ * reached once per path from the write, not once per write. Each diamond on
+ * the way doubles the work below it (a chain of 16 diamonds runs 131,072
+ * evaluations and its effect 32,768 times for one write). Shallow graphs
+ * finish with a few extra evaluations; the deep ones (CellX 1000/2500,
+ * Layered, Diamond mesh, Dynamic update: deep and very dynamic) don't finish
+ * at all and are left out of thane.js. Keys missing here use the shared
+ * EXPECTED value.
+ */
+export const EXPECTED_THANE = {
+    diamond: 15,
+    triangle: 20,
+    unstable: 5,
+    cellx10: 1822,
+    molWire: 29,
+    fanSources: 10,
+    pushRect: 16739,
+    dynUpdateSimple: 14,
+    dynUpdateDynamic: 492115,
+    dynUpdateLargeWebApp: 595528,
+    dynUpdateWideDense: 1996,
+    dynUpdateDashboard: 164,
+};
