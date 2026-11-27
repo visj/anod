@@ -109,7 +109,7 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
     });
 
     /** Same, with the setup-function form in a sync effect (ComputeContext declares it). */
-    test("reading after c.suspend(setupFn) in a sync effect does not deafen an unrelated effect", () => {
+    test("reading after c.suspend(setupFn) in a spawn does not deafen an unrelated effect", () => {
         const a = signal(0);
         const a2 = signal(0);
         const b = signal(0);
@@ -128,7 +128,7 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
         const o2 = c.effect((cx) => {
             cx.get(b);
         });
-        const e = c.effect((cx) => {
+        const e = c.spawn((cx) => {
             cx.get(a);
             cx.get(a2);
             cx.suspend(() => {});

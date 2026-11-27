@@ -119,13 +119,13 @@ c.spawn(async (c) => {
 
 Everything else that reads `draft` sees the new copy. Only the spawn that wrote it doesn't run.
 
-* **It lands on a microtask**, in a transaction of its own, after the writes the run queued before it. What `fn` writes lands together, in one tick, and a writer's guards made one after another land as one.
+* **It lands when the flush its writer ran in has drained**, before the write that started that flush returns: everything else that flush runs has run, and only then do the writer's guards land, together, in a commit of their own. A guard made after an `await` lands when that step ends, with the step's writes. What `fn` writes lands together, a guard made inside `fn` joins it, and all of a writer's guards land as one.
 * **It guards the writer through computes too.** A compute over `draft` that the spawn reads doesn't run it again either. That compute is brought up to date as the guard lands, so a later change to it from anywhere else still reaches the spawn.
 * **A change from anywhere else runs the writer**, and it then reads its own writes as they are. If the writer has been marked by another change by the time the guard lands, it runs again as usual.
 * **Every write `fn` makes is guarded**, through whichever `c`. Writes made outside `fn` are plain writes.
-* **A guard whose run has ended is dropped**, as a stale continuation is: if the spawn ran again or was disposed before the microtask, `fn` never runs. In the save above, an edit made while a save is in flight runs the spawn again, so that save's copy never overwrites the edit. A sync compute's or effect's `c` is the node itself, which only ends when it is disposed.
-* **`fn` gets the writer's context.** Its reads aren't tracked: the run is over. Read with `c.peek(x)`.
-* **A throw keeps the writes made before it**, as in `c.batch()`. The error goes to the writer's owners' `c.recover()` handlers, and what none takes is an unhandled rejection.
+* **A guard whose run has ended is dropped**, as a stale continuation is: if the writer ran again or was disposed before the guard lands, `fn` never runs, and the new run decides for itself. In the save above, an edit made while a save is in flight runs the spawn again, so that save's copy never overwrites the edit. An effect that clamps what it reads works the same way: if the same flush changes the value again before its guard lands, the effect runs again, and the old clamp is dropped.
+* **`fn` gets the writer's context**, after its run: read with `c.peek(x)`. On a compute or an effect, `c.get()` throws there. On a task or a spawn that is waiting, it tracks, as any read through its `c` after an `await` does.
+* **A throw keeps the writes made before it**, as in `c.batch()`. The error goes to the writer's owners' `c.recover()` handlers, and what none takes the flush throws, as it does an effect's error.
 * **Async derivations aren't covered.** If a task reads `draft`, it loads again, and its settle later reaches the spawn as a change of its own.
 * **A post inside `fn` is a plain post.** Its first write is made while `fn` runs, so it is guarded, but its answer and its rollback land later, unguarded. Guards are for sync writes.
 

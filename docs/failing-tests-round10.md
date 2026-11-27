@@ -72,7 +72,29 @@ are green apart from the open items; dist gzip went from 14,450 to 14,653
   resolves after the teardown. Shields and holds share one lock list.
   Tests: test/implicit-shield.test.js, test/owner-dispose.test.js.
 
-Open: D2–D5, D6 (keep, document?), D7, D12, D13. The guard (B2, B3, D8–D10) is on hold.
+Open: D2–D5, D6 (keep, document?), D7, D12, D13.
+
+**The guard, settled (2026-11-27, uncommitted on fix/guard-time):**
+- **B2 fixed.** `_time` means what a node has seen its deps up to, and
+  `unguard()` moves it to now. The activation moved to `Channel._run`,
+  read through `runOf(node)`, which every continuation check uses.
+- **B3 fixed.** A callback step that the guard's write resumes during its
+  commit waits in `GUARD_STEPS` and runs after `unguard()`, as an await
+  does.
+- **D8 fixed by a redesign:** guards land on the flush, not a microtask.
+  Once a flush has drained, each writer's guards land in turn, in a
+  commit of their own, before the write that started the flush returns.
+  A guard is dropped when its writer has run again since (`_time`
+  recorded at `c.guard()`) or its task's or spawn's context has ended. A
+  guard made in a guard fn joins it. At idle a guard lands at once; in a
+  step, when the step's tick ends.
+- **D9:** passes now (its guard lands before anything can leave the
+  writer pending); the behaviour for a writer that is pending when its
+  guard lands is kept.
+- **D10:** the guide changed: fn reads through the writer's c, which on a
+  waiting task or spawn tracks, as after an await. The test pins that.
+- Also: `c.suspend()` in a compute or an effect throws; only tasks and
+  spawns wait.
 
 ## Confirmed bugs (14)
 

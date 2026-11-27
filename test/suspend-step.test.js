@@ -487,22 +487,6 @@ describe("steps: a promise a callback returns is adopted", () => {
 		expect(sp.is(Status.Loading)).toBe(false);
 		r.dispose();
 	});
-
-	test("a sync compute keeps a returned promise as its value, as its fn would", async () => {
-		let cmp;
-		const p = Promise.resolve(1);
-		const g = deferred();
-		const r = root((r) => {
-			const t = r.task((cx) => cx.suspend(g.promise));
-			cmp = r.compute((cx) => {
-				cx.suspend(t, () => p);
-			});
-		});
-		g.resolve(0);
-		await settle();
-		expect(c.peek(cmp)).toBe(p);
-		r.dispose();
-	});
 });
 
 describe("callbacks and a promise in one run fail it", () => {

@@ -190,7 +190,9 @@ describe("declarations", () => {
             "c.on(n, (v: string) => {});",
             "c.on(n, () => {}).cleanup(() => {});",
             "c.on(n, () => {}).get(n);",
-            "c.on(n, () => {}).pause();"
+            "c.on(n, () => {}).pause();",
+            "c.compute((cx) => { cx.suspend((res: (v: number) => void) => res(1)); });",
+            "c.effect((cx) => { cx.suspend(() => {}); });"
         ];
         const header = [
             `import { c, signal, Mode, Status, Defect } from "./index.js";`,

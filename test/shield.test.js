@@ -196,6 +196,25 @@ describe("shield", () => {
     });
   });
 
+  describe("spawn with a callback", () => {
+    test("a callback suspend holds the shield until it delivers", async () => {
+      const s = signal(0);
+      let runs = 0;
+      let done;
+      c.spawn((cx) => {
+        runs++;
+        cx.get(s);
+        cx.shield();
+        cx.suspend((resolve) => { done = resolve; });
+      });
+      c.set(s, 1);
+      expect(runs).toBe(1);
+      done();
+      await settle();
+      expect(runs).toBe(2);
+    });
+  });
+
   describe("sync effect", () => {
     test("the shield ends when the fn returns", () => {
       const s = signal(0);
@@ -206,23 +225,6 @@ describe("shield", () => {
         runs++;
       });
       c.set(s, 1);
-      expect(runs).toBe(2);
-    });
-
-    test("a callback suspend holds the shield until it delivers", async () => {
-      const s = signal(0);
-      let runs = 0;
-      let done;
-      c.effect((cx) => {
-        runs++;
-        cx.get(s);
-        cx.shield();
-        cx.suspend((resolve) => { done = resolve; });
-      });
-      c.set(s, 1);
-      expect(runs).toBe(1);
-      done();
-      await settle();
       expect(runs).toBe(2);
     });
   });
@@ -1193,7 +1195,7 @@ describe("dispose(true) errors", () => {
     });
     let waiter;
     root((r) => {
-      waiter = r.effect((cx) => {
+      waiter = r.spawn((cx) => {
         cx.suspend(task, () => {});
       });
     });

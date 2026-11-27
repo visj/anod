@@ -473,7 +473,10 @@
       "$unlock": "Ff",
       "$freeLock": "Gf",
       "$unlockPath": "Hf",
-      "$lockAll": "If"
+      "$lockAll": "If",
+      "$runOf": "Jf",
+      "$GUARD_STEPS": "Kf",
+      "$runGuardSteps": "Mf"
     }
   },
   "props": {
@@ -547,7 +550,8 @@
       "$_input": "gt",
       "$_fresh": "qt",
       "$_result": "zt",
-      "$_peek": "Bt"
+      "$_peek": "Bt",
+      "$_run": "Lt"
     }
   }
 }

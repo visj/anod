@@ -145,3 +145,32 @@ describe("collection after disposal", () => {
         expect(refs.every((r) => r.deref() === void 0)).toBe(true);
     });
 });
+
+describe("a signal's old values", () => {
+    test("the initial value is collected once a write at idle replaces it", async () => {
+        let ref;
+        const s = (() => {
+            const value = { big: true };
+            ref = new WeakRef(value);
+            return signal(value);
+        })();
+        c.set(s, { big: false });
+        await expectCollected([ref]);
+        expect(ref.deref()).toBe(void 0);
+        expect(c.peek(s).big).toBe(false);
+    });
+
+    test("a value a batch committed is collected once a write at idle replaces it", async () => {
+        const s = signal(null);
+        let ref;
+        (() => {
+            const value = { big: true };
+            ref = new WeakRef(value);
+            c.batch(() => c.set(s, value));
+        })();
+        c.set(s, { big: false });
+        await expectCollected([ref]);
+        expect(ref.deref()).toBe(void 0);
+        expect(c.peek(s).big).toBe(false);
+    });
+});

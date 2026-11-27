@@ -778,26 +778,29 @@ describeSrc("links a callback step leaves", () => {
 		const s = signal(0);
 		const done = c.task(() => 5);
 		c.peek(done);
-		const cm = c.compute((cx) => {
+		let seen = 0;
+		const sp = c.spawn((cx) => {
 			cx.get(s);
-			cx.suspend(done, (v) => cx.get(s) + v);
+			cx.suspend(done, (v) => {
+				seen = cx.get(s) + v;
+			});
 		});
 		const t = c.task((cx) => {
 			cx.get(s);
 			return cx.suspend(done, (v) => cx.get(s) + v);
 		});
 		const ef = c.effect((cx) => {
-			cx.get(cm);
 			cx.get(t);
 		});
 		const first = links(s);
 		for (let i = 1; i <= 5; i++) {
 			c.set(s, i);
 		}
-		expect(c.peek(cm)).toBe(10);
+		expect(seen).toBe(10);
 		expect(c.peek(t)).toBe(10);
 		expect(links(s)).toBe(first);
 		expect(first).toBe(2);
 		ef.dispose();
+		sp.dispose();
 	});
 });

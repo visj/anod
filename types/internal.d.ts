@@ -461,12 +461,13 @@ export interface Context extends Toucher {
 	controller(): AbortController;
 	defer<R>(sender: ReadonlySignal<R>): R;
 	/**
-	 * Writes that never run this node again. fn runs on a microtask, in
-	 * a transaction of its own, and what it writes lands together: the
-	 * change reaches every other reader, but not this node, whether it
-	 * reads what was written or a compute over it. A change from
-	 * anywhere else runs it, and it then reads its own writes. Dropped
-	 * if this run has ended by then. Reads in fn are not tracked.
+	 * Writes that never run this node again. fn runs once the flush this
+	 * node ran in has drained, before the write that started it returns,
+	 * and what it writes lands together: the change reaches every other
+	 * reader, but not this node, whether it reads what was written or a
+	 * compute over it. A change from anywhere else runs it, and it then
+	 * reads its own writes. Dropped if this node has run again or was
+	 * disposed by then. Read with c.peek() in fn.
 	 */
 	guard(fn: (c: this) => void): void;
 }
@@ -486,9 +487,6 @@ export interface ComputeContext extends Context {
 	refuse<E>(val: E): Defect<E>;
 	/** Runs fn at the end of this run, as an effect's finalize does. */
 	finalize(fn: () => void): void;
-	suspend(
-		fn: (resolve: (value?: any) => void, reject: (error?: any) => void) => void
-	): void;
 }
 
 /** Unbound compute callback context. */
@@ -521,9 +519,6 @@ export interface EffectContext extends RootContext, Context {
 	 * Only `dispose(true)` ends it early.
 	 */
 	shield(): void;
-	suspend(
-		fn: (resolve: (value?: any) => void, reject: (error?: any) => void) => void
-	): void;
 }
 
 /** Unbound effect callback context. */

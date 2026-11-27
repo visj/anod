@@ -336,6 +336,25 @@ describe("a child created after an await that fails at creation", () => {
         `);
         expect(out).toEqual(["spawn child", "unhandled child"]);
     });
+
+    test("the same once a guard of the spawn has landed", () => {
+        const out = runIsolated(`
+            const seen = [];
+            process.on("unhandledRejection", (e) => seen.push("unhandled " + e.error));
+            const s = signal(0);
+            root((r) => {
+                r.spawn(async (cx) => {
+                    cx.get(s);
+                    cx.recover((err) => { seen.push("spawn " + err.error); throw err; });
+                    cx.guard((g) => g.set(s, 1));
+                    await cx.suspend(new Promise((res) => setTimeout(res, 1)));
+                    cx.effect(() => { throw "child"; });
+                });
+            });
+            setTimeout(() => console.log(JSON.stringify(seen)), 30);
+        `);
+        expect(out).toEqual(["spawn child", "unhandled child"]);
+    });
 });
 
 describe("Defect identity through awaits", () => {
@@ -710,7 +729,7 @@ describe("whoever settled it gets what no handler took", () => {
         }, 0);
         let waiter;
         root((r) => {
-            waiter = r.effect((cx) => {
+            waiter = r.spawn((cx) => {
                 cx.suspend(res, (v) => {
                     throw "onResolve " + v;
                 });

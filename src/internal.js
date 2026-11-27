@@ -262,6 +262,13 @@ var SUSPEND_TWICE = "Cannot call suspend() on a node that is already suspended";
  */
 var SUSPEND_ASYNC = "Cannot suspend() with callbacks in an async fn";
 
+/**
+ * Thrown by suspend() in a compute or an effect: only a task and a spawn
+ * wait, the callback form included.
+ * @const
+ */
+var SUSPEND_SYNC = "Cannot suspend() in a compute or an effect: use a task or a spawn";
+
 /* Engine state: the transaction, the drain and the clock. */
 
 /**
@@ -430,10 +437,10 @@ var ACTIONS = [];
 var ACTION_COUNT = 0;
 
 /**
- * The guarded writes, as triples [writer, context, fn, ...], landed by a
- * microtask (landGuards). The array is replaced when they land, so a
- * guard made while they land waits for the next microtask.
- * @type {Array<Receiver | Context | Function | null>}
+ * The guarded writes, as quads [writer, context, fn, time, ...], where
+ * time is the writer's _time when the guard was made. The flush lands
+ * them once it has drained, one writer's at a time (landGuard).
+ * @type {Array<Receiver | Context | Function | number | null>}
  */
 var GUARDS = [];
 
@@ -442,10 +449,21 @@ var GUARD_COUNT = 0;
 /**
  * The writer whose guarded writes the drain commits: it is marked stale
  * while they commit, so that they never reach it, and the drain releases
- * it once they have (unguard).
+ * it once they have (unguard). It is set while its guard fns run too: a
+ * guard made in one joins them.
  * @type {Receiver | null}
  */
 var GUARD = null;
+
+/**
+ * The callback steps that the guarded writes resumed while they
+ * committed, as pairs [node, time, ...]. They run once the writer is
+ * released (unguard), as an await resumed by those writes does: their
+ * writes are a change from elsewhere, which reaches the writer, and the
+ * writer's own step is not taken for a stale run's.
+ * @type {Array<AsyncReceiver | number>}
+ */
+var GUARD_STEPS = [];
 
 /* Engine state: callback suspends and shields. */
 
@@ -659,8 +677,8 @@ function Signal(value) {
 	this._sub1 = null;
 	/** @type {Array<Receiver | number> | null} */
 	this._subs = null;
-	/** @type {T} The value its queued writes leave, while FLAG_SCHEDULED. */
-	this._pending = value;
+	/** @type {T | undefined} The value its queued writes leave, while FLAG_SCHEDULED. */
+	this._pending = void 0;
 }
 
 /**
@@ -693,7 +711,7 @@ function Compute(fn, flag, dep1, seed) {
 	this._dep1slot = -1;
 	/** @type {Array<Sender | number> | null} */
 	this._deps = null;
-	/** @type {number} */
+	/** @type {number} What it has seen its deps up to: when it last ran, or when a guard moved it on (unguard). Its activation is runOf(). */
 	this._time = 0;
 	/** @type {number} */
 	this._ctime = 0;
@@ -726,7 +744,7 @@ function Effect(flag, fn, dep1, owner, args) {
 	this._dep1slot = -1;
 	/** @type {Array<Sender | number> | null} */
 	this._deps = null;
-	/** @type {number} */
+	/** @type {number} What it has seen its deps up to: when it last ran, or when a guard moved it on (unguard). Its activation is runOf(). */
 	this._time = 0;
 	/** @type {Hooks} */
 	this._hooks = null;
@@ -776,8 +794,7 @@ function Action(fn, dep1, owner, args) {
 /**
  * The async state of a task or spawn, held in its _chan field. Created
  * by _channel() on first use: every run of a task or spawn makes one,
- * for its context (enterTask), and so does a sync node's callback
- * suspend.
+ * for its context (enterTask), and so does a sync node's controller().
  * @constructor
  * @implements {Resolver}
  */
@@ -792,6 +809,8 @@ function Channel() {
 	this._defers = null;
 	/** @type {number} The activation whose returned async iterable is still open, or -1. */
 	this._stream = -1;
+	/** @type {number} The node's activation, as runOf() reads it: the time its run started, or a write took its place. */
+	this._run = 0;
 	/**
 	 * @type {Array | null} On a task that posts have written to: the
 	 *  value it holds for good, then a [post, write] pair for each write
@@ -2083,13 +2102,15 @@ function resolveValue(current, value) {
 /**
  * Drain handler for a signal's queued writes: stores what they left,
  * and notifies if it changed. The signal takes writes for the next tick
- * from here on.
+ * from here on. _pending is cleared: a write at idle sets only _value,
+ * and would leave it holding a value the signal no longer has.
  * @template T
  * @param {Signal<T>} node
  * @returns {void}
  */
 function commit(node) {
 	let value = node._pending;
+	node._pending = void 0;
 	node._flag &= ~FLAG_SCHEDULED;
 	if (node._value !== value) {
 		node._value = value;
@@ -2122,7 +2143,7 @@ function writeCompute(node, value) {
 	if (flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
 		return;
 	}
-	if (flag & (FLAG_ASYNC | FLAG_LOADING | FLAG_WAITER)) {
+	if (flag & FLAG_ASYNC) {
 		writeTask(node, value);
 		return;
 	}
@@ -2326,7 +2347,7 @@ function commitTask(node, value) {
 		}
 	}
 	let chan = node._chan;
-	let loading = (flag & FLAG_LOADING) !== 0 || (chan !== null && chan._stream === node._time);
+	let loading = (flag & FLAG_LOADING) !== 0 || (chan !== null && chan._stream === chan._run);
 	if (loading) {
 		supersede(node);
 		flag = node._flag;
@@ -2398,7 +2419,10 @@ function supersede(node) {
 	node._flag &= ~(FLAG_LOADING | FLAG_HOLD | FLAG_REFUSE);
 	/** The cleanups ran at this time, and the activation it replaces may
 	 *  have started at it. */
-	node._time = ++TIME;
+	let time = (node._time = ++TIME);
+	if (node._chan !== null) {
+		node._chan._run = time;
+	}
 }
 
 /**
@@ -2702,12 +2726,14 @@ ClockProto.batch = ComputeProto.batch = EffectProto.batch = TaskContextProto.bat
 };
 
 /**
- * c.guard(fn): writes that never run their writer again. fn runs on a
- * microtask, in a transaction of its own, and the writes it makes land
+ * c.guard(fn): writes that never run their writer again. fn runs when
+ * the flush the writer ran in has drained, and the writes it makes land
  * together. While they commit, the writer is marked stale, which the
  * walk skips, so a change they make never reaches it: not by the
  * senders it reads, and not by the computes over them. A change from
  * anywhere else does, and it then runs again and reads its own writes.
+ * A guard made at idle lands at once, and one made in a step when the
+ * step's tick ends, as a write does.
  * @template C
  * @param {Receiver} node - the writer
  * @param {C} ctx - its context, which fn is called with
@@ -2715,96 +2741,64 @@ ClockProto.batch = ComputeProto.batch = EffectProto.batch = TaskContextProto.bat
  * @returns {void}
  */
 function guard(node, ctx, fn) {
-	if (GUARD_COUNT === 0) {
-		RESOLVED.then(landGuards);
+	/** Made in a guard fn of the same writer: it joins it. */
+	if (GUARD === node) {
+		fn(ctx);
+		return;
 	}
 	GUARDS[GUARD_COUNT++] = node;
 	GUARDS[GUARD_COUNT++] = ctx;
 	GUARDS[GUARD_COUNT++] = fn;
-}
-
-/**
- * Lands the queued guards, in order, each writer's on its own, so that
- * the writes of one never hide those of another. A writer's guards
- * queued one after another land as one. What fails goes to the writer's
- * owners, and what none takes is an unhandled rejection, as a step's
- * writes do (endTick).
- * @returns {void}
- */
-function landGuards() {
-	let guards = GUARDS;
-	let count = GUARD_COUNT;
-	GUARDS = [];
-	GUARD_COUNT = 0;
-	for (let i = 0; i < count;) {
-		let node = /** @type {Receiver} */(guards[i]);
-		let start = i;
-		do {
-			i += 3;
-		} while (i < count && guards[i] === node);
-		try {
-			landGuard(node, guards, start, i);
-		} catch (err) {
-			RESOLVED.then(function () {
-				throw err;
-			});
-		}
-	}
-}
-
-/**
- * Lands one writer's guards, from `start` to `end` in `guards`. The
- * writes a step queued before them land first, in their own flush. A
- * guard whose context has ended, a run's that has run again or a
- * disposed node's, is dropped, as a stale continuation is. A writer
- * that is stale or pending already runs again, and reads its writes:
- * it is not marked. A fn that throws keeps the writes it made before,
- * as batch() does.
- * @param {Receiver} node
- * @param {Array} guards
- * @param {number} start
- * @param {number} end
- * @returns {void}
- */
-function landGuard(node, guards, start, end) {
-	let error = null;
-	if (queued()) {
-		/** Their failure is theirs: the guards still land, then it throws. */
-		try {
+	GUARDS[GUARD_COUNT++] = node._time;
+	if (IDLE) {
+		if (isStep(node)) {
+			holdTick();
+		} else {
 			flush();
-		} catch (err) {
-			error = err;
-		}
-	}
-	try {
-		transact(runGuards, node, guards, start, end);
-		if (error !== null) {
-			throw error;
-		}
-	} finally {
-		/** A flush that stopped before its writes leaves it marked. */
-		if (GUARD !== null) {
-			GUARD = null;
-			node._flag &= ~(FLAG_STALE | FLAG_PENDING);
 		}
 	}
 }
 
 /**
- * landGuard()'s transaction body: runs the fns, and marks the writer if
- * they wrote anything.
- * @param {Receiver} node
- * @param {Array} guards
- * @param {number} start
- * @param {number} end
+ * Lands the guards of the first writer in GUARDS, every one it has made,
+ * in order: the flush has drained, and they commit in the pass it runs
+ * next. The other writers' wait for their turn, so that the writes of
+ * one never hide those of another. A guard is dropped when its writer
+ * has run since it was made, or was disposed: a re-run made its own
+ * guards, or chose not to. For a task or a spawn, that is when its
+ * context has ended. A writer that is stale or pending already runs
+ * again, and reads its writes: it is not marked. A fn that throws keeps
+ * the writes it made before, as batch() does, and its error goes to the
+ * writer's owners.
  * @returns {void}
  */
-function runGuards(node, guards, start, end) {
-	for (let i = start; i < end; i += 3) {
-		let ctx = guards[i + 1];
-		if (!(node._flag & FLAG_DISPOSED) && (ctx === node || ctx._node === node)) {
+function landGuard() {
+	let node = /** @type {Receiver} */(GUARDS[0]);
+	let count = GUARD_COUNT;
+	let fns = [];
+	let rest = 0;
+	for (let i = 0; i < count; i += 4) {
+		if (GUARDS[i] === node) {
+			fns.push(GUARDS[i + 1], GUARDS[i + 2], GUARDS[i + 3]);
+		} else {
+			for (let j = 0; j < 4; j++) {
+				GUARDS[rest++] = GUARDS[i + j];
+			}
+		}
+	}
+	for (let i = rest; i < count; i++) {
+		GUARDS[i] = null;
+	}
+	GUARD_COUNT = rest;
+	GUARD = node;
+	for (let i = 0; i < fns.length; i += 3) {
+		let ctx = fns[i];
+		if (
+			!(node._flag & FLAG_DISPOSED) &&
+			(ctx === node ? node._time === fns[i + 2] : ctx._node === node)
+		) {
 			try {
-				guards[i + 2](ctx);
+				fns[i + 1](ctx);
 			} catch (err) {
 				/** UNWIND, from a c.fatal() in fn, is no error. */
 				if (err !== UNWIND) {
@@ -2816,7 +2810,12 @@ function runGuards(node, guards, start, end) {
 	/** A disposal's cleanups write once the flush runs: they are fn's too. */
 	if (SENDER_COUNT + DISPOSER_COUNT > 0 && !(node._flag & (FLAG_STALE | FLAG_PENDING | FLAG_DISPOSED))) {
 		node._flag |= FLAG_STALE;
-		GUARD = node;
+	} else {
+		GUARD = null;
+		/** A task fn pulled may have settled and resumed a step. */
+		if (GUARD_STEPS.length > 0) {
+			runGuardSteps();
+		}
 	}
 }
 
@@ -2826,7 +2825,10 @@ function runGuards(node, guards, start, end) {
  * stale, with no mark on it: they are brought up to date now, while the
  * writes are the only change, or a later change to them would stop
  * there, and never reach it. Its marks go, those the walk left on it
- * included.
+ * included. It has seen the writes then: _time moves on to now, so a
+ * later notice through those computes that changes nothing does not run
+ * it either. The activation stays as it was, on its channel (runOf).
+ * The callback steps the writes resumed run then (GUARD_STEPS).
  * @returns {void}
  */
 function unguard() {
@@ -2852,7 +2854,29 @@ function unguard() {
 	} catch (err) {
 		collect(err);
 	}
+	node._time = TIME;
 	node._flag &= ~(FLAG_STALE | FLAG_PENDING);
+	if (GUARD_STEPS.length > 0) {
+		runGuardSteps();
+	}
+}
+
+/**
+ * Runs the callback steps that the guarded writes resumed (GUARD_STEPS),
+ * now that the writer is released. Each still checks that its run is
+ * current (relay). Their writes land in the same drain.
+ * @returns {void}
+ */
+function runGuardSteps() {
+	let steps = GUARD_STEPS;
+	GUARD_STEPS = [];
+	for (let i = 0; i < steps.length; i += 2) {
+		try {
+			relay(/** @type {AsyncReceiver} */(steps[i]), /** @type {number} */(steps[i + 1]));
+		} catch (err) {
+			collect(err);
+		}
+	}
 }
 
 /**
@@ -2984,9 +3008,10 @@ ComputeProto._update = function () {
 		FLAG_RUNNING;
 
 	/** Reset channel state from previous activation. Handles both
-	 *  async nodes and sync nodes using controller/callback suspend.
+	 *  async nodes and sync nodes using controller().
 	 *  The controller is aborted before the cleanups run. */
 	if (this._chan !== null) {
+		this._chan._run = time;
 		resetChannel(this);
 	}
 
@@ -3098,10 +3123,10 @@ ComputeProto._update = function () {
 	 *  ended in the setup branch, unless the run threw. */
 	let state = (this._flag &= ~(FLAG_STALE | FLAG_PENDING | FLAG_RUNNING));
 
-	/** Async, a callback suspend made in the fn, swept in it, or with
-	 *  finalizers to run. A disposal waits for the run to end (dispose).
-	 *  The masks fold to one constant: a sync compute pays a single test. */
-	if (state & (FLAG_ASYNC | FLAG_CALLBACK | FLAG_DISPOSING | FLAG_FINALIZE)) {
+	/** Async, swept in its run, or with finalizers to run. A disposal
+	 *  waits for the run to end (dispose). The masks fold to one
+	 *  constant: a sync compute pays a single test. */
+	if (state & (FLAG_ASYNC | FLAG_DISPOSING | FLAG_FINALIZE)) {
 		/** Swept in its run: what the run linked after the sweep is
 		 *  unlinked again. A bound run links nothing. */
 		if ((state & (FLAG_DISPOSING | FLAG_BOUND)) === FLAG_DISPOSING) {
@@ -3258,8 +3283,8 @@ ComputeProto._settle = function (value) {
 		this._ctime = FLUSHING ? TIME : TIME + 1;
 	}
 
-	/** A sync compute settles here too, when a callback step ends it:
-	 *  its steps read as after an await, and may link a dep twice. */
+	/** A callback step that ends the run settles it here too: its
+	 *  steps read as after an await, and may link a dep twice. */
 	let stale = false;
 	if (this._deps !== null || (this._chan !== null && this._chan._defers !== null)) {
 		stale = settleDeps(this);
@@ -3270,7 +3295,7 @@ ComputeProto._settle = function (value) {
 	} else if (changed) {
 		notify(this, FLAG_STALE);
 	}
-	let time = this._time;
+	let time = runOf(this);
 	if (changed) {
 		try {
 			flush();
@@ -3288,7 +3313,7 @@ ComputeProto._settle = function (value) {
 	 *  are told, as by _receive: they see it start loading again.
 	 *  Unless the flush disposed it, or ran it again already. */
 	if (stale) {
-		if (this._time === time && !(this._flag & FLAG_DISPOSED)) {
+		if (runOf(this) === time && !(this._flag & FLAG_DISPOSED)) {
 			this._flag |= FLAG_STALE;
 			COMPUTES[COMPUTE_COUNT++] = this;
 			notify(this, FLAG_PENDING);
@@ -3419,6 +3444,7 @@ EffectProto._update = function () {
 	 *  and controller alone. */
 	if (this._chan !== null) {
 		resetChannel(this);
+		this._chan._run = time;
 	}
 
 	this._time = time;
@@ -3538,11 +3564,10 @@ EffectProto._update = function () {
 		}
 	}
 
-	/** Async, a callback suspend made in the fn, swept in it,
-	 *  shielded, or with finalizers. A disposal waits for the run to end
-	 *  (dispose). The
-	 *  masks fold to one constant: a sync effect pays a single test. */
-	if (flag & (FLAG_ASYNC | FLAG_CALLBACK | FLAG_SHIELD | FLAG_DISPOSING | FLAG_FINALIZE)) {
+	/** Async, swept in its run, shielded, or with finalizers. A
+	 *  disposal waits for the run to end (dispose). The masks fold to
+	 *  one constant: a sync effect pays a single test. */
+	if (flag & (FLAG_ASYNC | FLAG_SHIELD | FLAG_DISPOSING | FLAG_FINALIZE)) {
 		/** Swept in its run: what the run linked after the sweep is
 		 *  unlinked again. A bound run links nothing. */
 		if ((flag & (FLAG_DISPOSING | FLAG_BOUND)) === FLAG_DISPOSING) {
@@ -3783,7 +3808,7 @@ function isActive(node) {
 	let flag = node._flag;
 	/** A task that is loading for the writes of posts has no run. */
 	return (flag & FLAG_RUNNING) !== 0 || (flag & (FLAG_LOADING | FLAG_POSTED)) === FLAG_LOADING ||
-		(node._chan !== null && node._chan._stream === node._time);
+		(node._chan !== null && node._chan._stream === node._chan._run);
 }
 
 /**
@@ -3903,6 +3928,10 @@ function _channel() {
 	let channel = this._chan;
 	if (channel === null) {
 		channel = this._chan = new Channel();
+		/** A task's or a spawn's first run makes it (enterTask), before
+		 *  a guard can move _time on: _time is the activation. A sync
+		 *  node's has no continuation to keep. */
+		channel._run = this._time;
 	}
 	return channel;
 }
@@ -4077,7 +4106,7 @@ ComputeProto.error = EffectProto.error = TaskContextProto.error = SpawnContextPr
  */
 ComputeProto.version = EffectProto.version = TaskContextProto.version = SpawnContextProto.version = function () {
 	let node = liveOf(this);
-	return node === null || node._flag & FLAG_DISPOSED ? -1 : node._time;
+	return node === null || node._flag & FLAG_DISPOSED ? -1 : runOf(node);
 };
 
 /* Activation contexts: the `c` of a task's or a spawn's run. */
@@ -4686,7 +4715,7 @@ function guess(node, task, write) {
 	let log = chan._log;
 	if (log === null) {
 		let flag = task._flag;
-		if (flag & FLAG_LOADING || chan._stream === task._time) {
+		if (flag & FLAG_LOADING || chan._stream === chan._run) {
 			supersede(task);
 			flag = task._flag | FLAG_STALE;
 		}
@@ -5078,12 +5107,17 @@ function suspend(promiseOrTask, onResolve, onReject) {
 	if (node === null || (node._flag & (FLAG_DISPOSED | FLAG_SHIELD)) === FLAG_DISPOSED) {
 		return REGRET;
 	}
+	/** Only a task and a spawn wait: they have a channel, which keeps
+	 *  their activation (runOf). */
+	if (!(node._flag & FLAG_ASYNC)) {
+		throw new Error(SUSPEND_SYNC);
+	}
 	/** The step after an await ends here: what it queued lands first. A
 	 *  run that re-ran or was disposed in that tick takes no further step. */
 	if (TICKING && IDLE) {
-		let time = node._time;
+		let time = runOf(node);
 		endTick();
-		if (node._time !== time || (node._flag & (FLAG_DISPOSED | FLAG_SHIELD)) === FLAG_DISPOSED) {
+		if (runOf(node) !== time || (node._flag & (FLAG_DISPOSED | FLAG_SHIELD)) === FLAG_DISPOSED) {
 			return REGRET;
 		}
 	}
@@ -5274,7 +5308,7 @@ function settled(node, value, failed) {
  * @returns {Promise<T>}
  */
 function guardAwait(node, promise) {
-	let time = node._time;
+	let time = runOf(node);
 	return onSettle(promise, function (value, isError) {
 		if (!holdStep(node, time)) {
 			return REGRET;
@@ -5459,7 +5493,7 @@ function scanArray(node, tasks, results) {
  */
 function waitArray(node, tasks, results, blocked, all, slots, fn) {
 	let count = tasks.length;
-	let time = node._time;
+	let time = runOf(node);
 	/** bound[i]: the waiter of task i, while it is one. A task drops its
 	 *  waiters when it settles or is disposed, and calls it. */
 	let bound = new Array(count);
@@ -5638,7 +5672,7 @@ function suspendWith(node, setup) {
 		throw new Error(SUSPEND_TWICE);
 	}
 	node._flag |= callbackFlags(node);
-	resolvePromise(node, setup, node._time);
+	resolvePromise(node, setup, runOf(node));
 }
 
 /**
@@ -5823,7 +5857,22 @@ function startedLoading(node, flag, time) {
  * @returns {boolean}
  */
 function isLive(node, time) {
-	return node._time === time && (node._flag & (FLAG_DISPOSED | FLAG_SHIELD)) !== FLAG_DISPOSED;
+	return runOf(node) === time && (node._flag & (FLAG_DISPOSED | FLAG_SHIELD)) !== FLAG_DISPOSED;
+}
+
+/**
+ * The node's activation: the time its run started, or a write took its
+ * run's place. A continuation records it, and steps only while it is
+ * the same. _time is that too until a guard moves it on (unguard): it
+ * is what the node has seen its deps up to. Only a task and a spawn
+ * wait, and each has a channel from its first run (enterTask): a node
+ * without one has no continuation, and _time serves.
+ * @param {Owner | Receiver} node
+ * @returns {number}
+ */
+function runOf(node) {
+	let chan = node._chan;
+	return chan !== null ? chan._run : node._time;
 }
 
 /**
@@ -6437,7 +6486,7 @@ function deliver(awaiter, fn, value, isError) {
  * @returns {function(*, boolean): void}
  */
 function stepOf(node, onResolve, onReject) {
-	let time = node._time;
+	let time = runOf(node);
 	node._flag |= callbackFlags(node);
 	return function (value, isError) {
 		let fn = isError ? onReject : onResolve;
@@ -6461,7 +6510,11 @@ function stepOf(node, onResolve, onReject) {
 function runDelivery(node, time, fn, value) {
 	hold(node, fn, value);
 	if (!isHolding(node)) {
-		relay(node, time);
+		if (GUARD !== null) {
+			GUARD_STEPS.push(node, time);
+		} else {
+			relay(node, time);
+		}
 	}
 }
 
@@ -6549,9 +6602,6 @@ function settleHeldEffect(node) {
  *   what that gives, as when the fn returns one.
  * - Otherwise, the run settles with what it returned.
  *
- * Only an async node (task or spawn) adopts what a callback returns, as
- * only an async node adopts what its fn returns.
- *
  * A held entry with no callback settles the run with its value, or
  * fails it, with a null one. The caller clears FLAG_CALLBACK, and
  * settles the node with the result, or fails it with what this throws.
@@ -6559,7 +6609,7 @@ function settleHeldEffect(node) {
  * @returns {*} the result, or REGRET while the run waits
  */
 function runStep(node) {
-	let time = node._time;
+	let time = runOf(node);
 	/** @type {number} */
 	let i;
 	while ((i = findHeld(node)) >= 0) {
@@ -6584,7 +6634,7 @@ function runStep(node) {
 		/** No next step with callbacks: a suspend without them, made in
 		 *  the callback, clears FLAG_CALLBACK, and it waits as an await. */
 		if (!isHolding(node)) {
-			return node._flag & FLAG_ASYNC && startAsync(node, value, time) ? REGRET : value;
+			return startAsync(node, value, time) ? REGRET : value;
 		}
 		/** Callbacks and a promise give the step two ends: it fails, as
 		 *  the fn's run does. The promise is let go, settled or not. */
@@ -6819,7 +6869,7 @@ function rejectWaiters(responder, responderCh, error) {
 	responder._flag &= ~FLAG_WAITER;
 	for (let i = 0; i < count; i += 2) {
 		clearRespond(/** @type {AsyncReceiver} */(waiters[i]), responder);
-		postSettle(/** @type {AsyncReceiver} */(waiters[i]), { _value: error, _fn: waiters[i + 1], _time: waiters[i]._time }, rejectLater);
+		postSettle(/** @type {AsyncReceiver} */(waiters[i]), { _value: error, _fn: waiters[i + 1], _time: runOf(/** @type {AsyncReceiver} */(waiters[i])) }, rejectLater);
 	}
 }
 
@@ -6832,7 +6882,7 @@ function rejectWaiters(responder, responderCh, error) {
  * @returns {void}
  */
 function rejectLater(awaiter, payload) {
-	if (awaiter._time === payload._time) {
+	if (runOf(awaiter) === payload._time) {
 		deliver(awaiter, payload._fn, payload._value, true);
 	}
 }
@@ -7361,7 +7411,7 @@ function releaseHold(hold) {
 	let i = LOCKS.indexOf(hold);
 	if (i !== -1) {
 		let node = /** @type {AsyncReceiver} */(hold[0]);
-		if (node._flag & FLAG_HOLD && node._time === hold[2]) {
+		if (node._flag & FLAG_HOLD && runOf(node) === hold[2]) {
 			transact(endStep, node, void 0);
 		} else {
 			let start = unlock(i);
@@ -8098,7 +8148,7 @@ function isKilled(node) {
  * @returns {boolean}
  */
 function declined(node, error) {
-	return error === UNHANDLED[0] && node === UNHANDLED[2] && node._time === UNHANDLED[1];
+	return error === UNHANDLED[0] && node === UNHANDLED[2] && runOf(node) === UNHANDLED[1];
 }
 
 /**
@@ -8295,8 +8345,8 @@ function runStart(node) {
 	} catch (error) {
 		/** Read first: the teardown clears node._owner. */
 		let creator = node._owner;
-		/** The creator's run: a later run of it has a new _time. */
-		let owners = [null, /** @type {Receiver} */(creator)._time];
+		/** The creator's run: a later run of it has a new one. */
+		let owners = [null, runOf(/** @type {Receiver} */(creator))];
 		for (let owner = creator; owner !== null; owner = owner._owner) {
 			owners.push(owner, countRecover(owner));
 		}
@@ -8455,6 +8505,7 @@ function flush() {
 	FLUSHING = true;
 	IDLE = false;
 	try {
+		for (;;) {
 		do {
 			++TIME;
 			if (DISPOSER_COUNT > 0) {
@@ -8588,6 +8639,11 @@ function flush() {
 					SCOPES[i].length = 0;
 				}
 				DISPOSER_COUNT = SENDER_COUNT = COMPUTE_COUNT = SCOPE_COUNT = RECEIVER_COUNT = ACTION_COUNT = 0;
+				GUARDS.length = GUARD_COUNT = GUARD_STEPS.length = 0;
+				if (GUARD !== null) {
+					GUARD._flag &= ~(FLAG_STALE | FLAG_PENDING);
+					GUARD = null;
+				}
 				break;
 			}
 		} while (
@@ -8598,6 +8654,17 @@ function flush() {
 			RECEIVER_COUNT > 0 ||
 			ACTION_COUNT > 0
 		);
+		/** Drained. A writer whose guard fns only disposed, with no
+		 *  write after, is released here; else the next writer's guards
+		 *  land, and the drain goes on with their writes. */
+		if (GUARD !== null) {
+			unguard();
+		} else if (GUARD_COUNT > 0) {
+			landGuard();
+		} else {
+			break;
+		}
+		}
 	} finally {
 		/** Only the outermost transaction goes back to idle. */
 		FLUSHING = false;
@@ -8682,6 +8749,7 @@ function refreshSender(sender) {
 function queued() {
 	return (
 		ERRORS.length !== 0 ||
+		GUARD_COUNT > 0 ||
 		SENDER_COUNT > 0 ||
 		DISPOSER_COUNT > 0 ||
 		COMPUTE_COUNT > 0 ||

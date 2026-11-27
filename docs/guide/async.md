@@ -1,6 +1,6 @@
 # Async
 
-A task is an async compute and a spawn is an async effect. Each can wait on promises and on each other, and they share one rule: when a node runs again or is disposed, whatever its previous run was waiting on is dropped. A write has an async counterpart too: `c.post()`, a write that takes time ([Posts and guards](posts-and-guards.md)).
+A task is an async compute and a spawn is an async effect. Each can wait on promises and on each other, and only they can: `c.suspend()` in a compute or an effect throws. They share one rule: when a node runs again or is disposed, whatever its previous run was waiting on is dropped. A write has an async counterpart too: `c.post()`, a write that takes time ([Posts and guards](posts-and-guards.md)).
 
 ## Task
 

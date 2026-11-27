@@ -265,7 +265,9 @@ describe("guarded writes", () => {
 	test("a cleanup write caused by fn's dispose is guarded whether or not fn wrote anything", async () => {
 		const s = signal(0);
 		let runs = 0;
-		let inner;
+		const inner = root((ir) => {
+			ir.cleanup(() => c.set(s, 5));
+		});
 		const r = root((r) => {
 			r.effect((c) => {
 				runs++;
@@ -274,9 +276,6 @@ describe("guarded writes", () => {
 					c.guard(() => inner.dispose());
 				}
 			});
-		});
-		inner = root((ir) => {
-			ir.cleanup(() => c.set(s, 5));
 		});
 		await settle();
 		expect(c.peek(s)).toBe(5);
@@ -296,7 +295,9 @@ describe("guarded writes", () => {
 	 *  not track (or throw, as on sync contexts), or the guide should say
 	 *  a parked run's c.get() tracks. Hot path? no.
 	 *  SKEPTIC: DOWNGRADE (to DESIGN-QUESTION) — this matches how a listener's read on a parked run behaves everywhere else (async.md: reads track as after an await), so the engine is consistent. What's wrong is guide line "Its reads aren't tracked: the run is over", which doesn't hold for a parked task or spawn. Either fix the doc or make fn's reads untracked. */
-	test("a read in fn on a parked spawn's context isn't tracked", async () => {
+	/** Decided (D10): the engine is consistent, the guide changed. fn on
+	 *  a waiting spawn reads through its c as after an await: it tracks. */
+	test("a read in fn on a parked spawn's context tracks, as a read after an await does", async () => {
 		const o = signal(0);
 		let runs = 0;
 		const r = root((r) => {
@@ -315,7 +316,7 @@ describe("guarded writes", () => {
 		await settle();
 		c.set(o, 1);
 		await settle();
-		expect(runs).toBe(1);
+		expect(runs).toBe(2);
 		r.dispose();
 	});
 });
@@ -349,20 +350,19 @@ describe("pinned (passing)", () => {
 		const w = c.compute((c) => {
 			runs++;
 			const v = c.get(s) * 2;
-			c.guard((c) => c.set(w, 100));
+			if (v > 2) {
+				c.guard((c) => c.set(w, 100));
+			}
 			return v;
 		});
 		const r = root((r) => r.effect((c) => {
 			seen.push(c.get(w));
 		}));
-		await settle();
-		expect(c.peek(w)).toBe(100);
-		expect(seen).toEqual([2, 100]);
-		expect(runs).toBe(1);
 		c.set(s, 2);
-		expect(c.peek(w)).toBe(4);
-		await settle();
 		expect(c.peek(w)).toBe(100);
+		expect(seen).toEqual([2, 4, 100]);
+		expect(runs).toBe(2);
+		await settle();
 		expect(runs).toBe(2);
 		r.dispose();
 	});
@@ -459,21 +459,24 @@ describe("pinned (passing)", () => {
 
 	test("fn that writes and then disposes the writer's owner keeps the write, and other readers see it", async () => {
 		const s = signal(0);
+		const go = signal(false);
 		const seen = [];
 		let r;
 		r = root((rr) => {
 			rr.effect((c) => {
 				c.get(s);
-				c.guard((c) => {
-					c.set(s, 1);
-					r.dispose();
-				});
+				if (c.get(go)) {
+					c.guard((c) => {
+						c.set(s, 1);
+						r.dispose();
+					});
+				}
 			});
 		});
 		const r2 = root((rr) => rr.effect((c) => {
 			seen.push(c.get(s));
 		}));
-		await settle();
+		c.set(go, true);
 		expect(c.peek(s)).toBe(1);
 		expect(seen).toEqual([0, 1]);
 		r2.dispose();
