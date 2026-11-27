@@ -32,7 +32,7 @@ Each click is a post. What a post writes to a task is shown at once, on top of t
 There is no rollback code and no extra request.
 
 - **Values and updaters:** the clicks write the count they expect, so a failed click's number stays hidden under the next click's until that one settles too. Written as an updater, `(n) => n + 1`, each failure would take its own +1 back at once: `3 (saving)`, `2 (saving)`, `1`.
-- **The caveat:** the count is only as good as what a save returns. Here `api.like()` returns the count. A post that writes no answer keeps its guess, which is right for one writer but not when other users change the count too. For those, `likes.refresh()` gets the real value, as Solid's `refresh(server)` does.
+- **The caveat:** the count is only as good as what a save returns. Here `api.like()` returns the count. A post that writes no answer keeps its guess, which is right for one writer but not when other users change the count too. For those, `c.refresh(likes)` gets the real value, as Solid's `refresh(server)` does.
 
 ## React + TanStack Query
 

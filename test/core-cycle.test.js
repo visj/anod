@@ -44,7 +44,7 @@ describe("cycles between computes", () => {
             return 1;
         }, void 0, Mode.Lazy);
         c.peek(b);
-        b.refresh();
+        c.refresh(b);
         expect(b.is(Status.Error)).toBe(true);
         expect(c.peek(b).error.message).toBe("Cannot read a disposed node or yourself");
     });

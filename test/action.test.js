@@ -71,19 +71,17 @@ describe("action", () => {
     expect(Object.keys(e).length).toBe(12);
   });
 
-  test("has dispose(), is() and refresh(), and no context methods", () => {
+  test("has is(), and no context methods", () => {
     const s = signal(1);
     const a = c.on(s, () => { });
     for (const name of [
       "get", "peek", "set", "touch", "loading", "error", "cleanup", "recover",
       "finalize", "fatal", "suspend", "controller", "defer", "guard",
-      "compute", "task", "effect", "spawn", "on", "action"
+      "compute", "task", "effect", "spawn", "on", "action", "dispose", "refresh"
     ]) {
       expect(typeof a[name]).toBe("undefined");
     }
-    for (const name of ["dispose", "is", "refresh"]) {
-      expect(typeof a[name]).toBe("function");
-    }
+    expect(typeof a.is).toBe("function");
   });
 
   test("c.action no longer exists", () => {
@@ -98,7 +96,7 @@ describe("action", () => {
     const s = signal(1);
     let runs = 0;
     const a = c.on(s, () => { runs++; });
-    a.dispose();
+    c.dispose(a);
     expect(a.is(Status.Disposed)).toBe(true);
     c.set(s, 2);
     expect(runs).toBe(1);
@@ -110,7 +108,7 @@ describe("action", () => {
     const a = c.on(s, (v) => {
       seen.push(v);
       if (v === 2) {
-        a.dispose();
+        c.dispose(a);
       }
     });
     c.set(s, 2);
@@ -122,7 +120,7 @@ describe("action", () => {
     const s = signal(1);
     const seen = [];
     const a = c.on(s, (v) => { seen.push(v); });
-    a.refresh();
+    c.refresh(a);
     expect(seen).toEqual([1, 1]);
   });
 
@@ -170,7 +168,7 @@ describe("action ownership", () => {
     let runs = 0;
     let a;
     const r = root((cx) => { a = cx.on(s, () => { runs++; }); });
-    r.dispose();
+    c.dispose(r);
     expect(a.is(Status.Disposed)).toBe(true);
     c.set(s, 2);
     expect(runs).toBe(1);
@@ -197,12 +195,12 @@ describe("action ownership", () => {
     let release;
     const r = root((cx) => {
       cx.spawn(async (cx) => {
-        cx.shield();
+        cx.shield(true);
         await cx.suspend(new Promise((res) => { release = res; }));
       });
       cx.on(s, (v) => { seen.push(v); });
     });
-    r.dispose();
+    c.dispose(r);
     c.set(s, 2);
     expect(seen).toEqual([1]);
     release();
@@ -224,7 +222,7 @@ describe("action ownership", () => {
 
   test("created on a disposed dep, its first run fails", () => {
     const k = c.compute(() => 1);
-    k.dispose();
+    c.dispose(k);
     let thrown = null;
     try {
       c.on(k, () => { });

@@ -147,8 +147,8 @@ describe("a post through a context that has ended", () => {
         let rc, ec;
         const r = root((c) => { rc = c; });
         const e = c.effect((c) => { ec = c; });
-        r.dispose();
-        e.dispose();
+        c.dispose(r);
+        c.dispose(e);
         expect(catching(() => rc.set(t, 9))).not.toBe(null);
         expect(catching(() => rc.batch(() => {}))).not.toBe(null);
         let ran = 0;
@@ -300,7 +300,7 @@ describe("failure routing", () => {
                 });
             });
         });
-        eff.dispose();
+        c.dispose(eff);
         const thrown = catching(() => fail(new Error("offline")));
         expect(c.peek(qty)).toBe(1);
         expect([thrown, errs.length]).toEqual([null, 1]);

@@ -25,6 +25,6 @@ export function mount({ api, show }) {
 
 	return {
 		selectUser: (id) => c.set(userId, id),
-		unmount: () => app.dispose()
+		unmount: () => c.dispose(app)
 	};
 }

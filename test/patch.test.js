@@ -476,7 +476,7 @@ describe("patchDeps -- post-drop notify (checkRun must tolerate state)", () => {
         c.set(sX, 99); // Drops sX (was dep1). Leaves test2 in the buggy state.
 
         expect(() => c.set(sY, 123)).not.toThrow();
-        r.dispose();
+        c.dispose(r);
     });
 
     test("effect: re-notify after dep1 drop with multi-dep array", () => {
@@ -499,6 +499,6 @@ describe("patchDeps -- post-drop notify (checkRun must tolerate state)", () => {
         mode = 'B';
         c.set(sX, 99);
         expect(() => c.set(sY, 123)).not.toThrow();
-        r.dispose();
+        c.dispose(r);
     });
 });

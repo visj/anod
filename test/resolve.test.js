@@ -53,7 +53,7 @@ describe("stale task activation", () => {
 		 *  trigger a second settlement. */
 		expect(settleCount).toBe(1);
 		expect(settledValues).toEqual(["correct:2"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("_time++ abort in _receive does not break needsUpdate for PENDING nodes", async () => {
@@ -110,7 +110,7 @@ describe("stale task activation", () => {
 		taskResolve(42);
 		await settle();
 		expect(effectRuns).toBe(1);
-		r.dispose();
+		c.dispose(r);
 	});
 });
 
@@ -144,7 +144,7 @@ describe("stale spawn activation", () => {
 		resolveOld("stale");
 		await settle();
 		expect(observed).toEqual(["new:1"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("stale effect promise does not trigger _settle after re-run", async () => {
@@ -173,7 +173,7 @@ describe("stale spawn activation", () => {
 		await settle();
 		/** After re-run and settle, should not be loading. */
 		expect(spawnRef.is(Status.Loading)).toBe(false);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("stale effect reject does not trigger _error after re-run", async () => {
@@ -206,6 +206,6 @@ describe("stale spawn activation", () => {
 		rejectOld(new Error("stale error"));
 		await settle();
 		expect(errors).toEqual([]);
-		r.dispose();
+		c.dispose(r);
 	});
 });

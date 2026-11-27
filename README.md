@@ -97,7 +97,7 @@ Most async work should be cancelled when its inputs change. A save of a list, on
 const app = root((c) => {
 	c.cleanup(() => console.log("shutdown complete"));
 	c.spawn(items, async (list, c) => {
-		c.shield();
+		c.shield(true);
 		for (const item of list) {
 			await c.suspend(api.save(item));
 		}
@@ -105,7 +105,7 @@ const app = root((c) => {
 });
 ```
 
-Change the list twice mid-save, and the save in flight completes, the list in between is skipped, and the latest one is saved next. `app.dispose()` waits for the save too, and the root's cleanup runs once it's done.
+Change the list twice mid-save, and the save in flight completes, the list in between is skipped, and the latest one is saved next. `c.dispose(app)` waits for the save too, and the root's cleanup runs once it's done.
 
 **Elsewhere:** React, Solid, Jotai and Svelte have no run-to-completion primitive: it's a hand-written keep-latest queue, and unmounting can't wait for it.
 
@@ -169,12 +169,13 @@ A request is made with the current auth token, and the token is refreshed while 
 
 ```ts
 const data = c.task(async (c) => {
-	const token = c.defer(authToken);
+	const token = c.get(authToken);
+	c.shield();
 	return await c.suspend(api.data(token, c.controller().signal));
 });
 ```
 
-`c.defer()` reads the value now and subscribes when the run settles. A tracked read would abort the request; an untracked one would miss the new token.
+`c.shield()` lets the request in flight finish: a new token doesn't abort it, and the task loads again once it has landed. `c.shield(true)`, above, also makes disposal wait.
 
 **Elsewhere:** a shadow copy of the token, kept in sync by hand, with a refetch that waits for the request in flight.
 
@@ -205,7 +206,7 @@ The full tables and the method are in [Benchmarks](docs/guide/benchmarks.md).
 ## Documentation
 
 * **[Basics](docs/guide/basics.md)**: the context `c`, roots, signals, computes, effects and actions, and when a write lands.
-* **[Async](docs/guide/async.md)**: tasks and spawns, `c.suspend()`, generators, `c.defer()`, `c.controller()`, `c.shield()`.
+* **[Async](docs/guide/async.md)**: tasks and spawns, `c.suspend()`, generators, `c.controller()`, `c.shield()`.
 * **[Posts and guards](docs/guide/posts-and-guards.md)**: `c.post()` and `c.guard()`.
 * **[Errors](docs/guide/errors.md)**: `Defect`, `c.recover()`, `c.finalize()`, `c.fatal()`.
 * **[The reactive graph](docs/guide/graph.md)**: evaluation, `c.cleanup()`, `c.refresh()`, and the creation options.

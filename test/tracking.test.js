@@ -16,57 +16,6 @@ function deferred() {
 }
 
 describe("a node that is not tracking registers no deps", () => {
-    test("a bound task's c.defer() reads without subscribing, as its c.get() does", async () => {
-        const s = signal(0);
-        const tok = signal("a");
-        let runs = 0;
-        const t = c.task(s, async (v, c) => {
-            runs++;
-            const k = c.defer(tok);
-            await c.suspend(Promise.resolve());
-            return k + v;
-        });
-        expect(t.is(TRACKING)).toBe(false);
-        await settle();
-        expect(c.peek(t)).toBe("a0");
-        c.set(tok, "b");
-        c.peek(t);
-        await settle();
-        expect(runs).toBe(1);
-        c.set(s, 1);
-        c.peek(t);
-        await settle();
-        expect(c.peek(t)).toBe("b1");
-    });
-
-    test("a STABLE task subscribes the deferred deps of its first activation only", async () => {
-        const s = signal(0);
-        const first = signal("a");
-        const later = signal("x");
-        let runs = 0;
-        const t = c.task(async (c) => {
-            runs++;
-            const v = c.get(s);
-            const k = v === 0 ? c.defer(first) : c.defer(later);
-            await c.suspend(Promise.resolve());
-            return k + v;
-        }, void 0, Mode.Stable);
-        await settle();
-        expect(c.peek(t)).toBe("a0");
-        c.set(first, "b");
-        c.peek(t);
-        await settle();
-        expect(runs).toBe(2);
-        c.set(s, 1);
-        c.peek(t);
-        await settle();
-        expect(c.peek(t)).toBe("x1");
-        expect(runs).toBe(3);
-        c.set(later, "y");
-        c.peek(t);
-        await settle();
-        expect(runs).toBe(3);
-    });
 
     test("a STABLE spawn that awaits a loading task after its setup is not subscribed to it when it settles", async () => {
         const s = signal(0);

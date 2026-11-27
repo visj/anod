@@ -1,4 +1,4 @@
-import { root } from "anod";
+import { root, c } from "anod";
 
 export function mount({ api, show }) {
 	let todos, post;
@@ -32,8 +32,8 @@ export function mount({ api, show }) {
 	};
 
 	return {
-		refetch: () => todos.refresh(),
+		refetch: () => c.refresh(todos),
 		add: (text) => post(add, text),
-		unmount: () => app.dispose()
+		unmount: () => c.dispose(app)
 	};
 }

@@ -108,7 +108,7 @@ describe("finalize", () => {
         });
         expect(log).toEqual(["run", "finalize"]);
         log.length = 0;
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual([]);
     });
 
@@ -183,7 +183,7 @@ describe("finalize", () => {
         });
         await tick();
         expect(log).toEqual([]);
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["finalize"]);
     });
 });
@@ -288,7 +288,7 @@ describe("finalizers and cleanups in one list", () => {
                 return await cx.suspend(new Promise(() => { }));
             });
         });
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["fin", "clean"]);
     });
 
@@ -320,7 +320,7 @@ describe("finalizers of an interrupted run", () => {
         });
         c.set(s, 1);
         expect(log).toEqual(["fin0:true:false"]);
-        sp.dispose();
+        c.dispose(sp);
         expect(log).toEqual(["fin0:true:false", "fin1:true:true"]);
     });
 
@@ -336,7 +336,7 @@ describe("finalizers of an interrupted run", () => {
         });
         c.set(s, 1);
         expect(log).toEqual(["clean0:true"]);
-        sp.dispose();
+        c.dispose(sp);
     });
 
     test("a spawn re-run in flight runs the old run's finalizer once, and not again when the old promise lands", async () => {
@@ -358,7 +358,7 @@ describe("finalizers of an interrupted run", () => {
         ds[1].resolve();
         await settle();
         expect(log).toEqual(["fin0", "cl0", "end1", "fin1"]);
-        sp.dispose();
+        c.dispose(sp);
         expect(log).toEqual(["fin0", "cl0", "end1", "fin1", "cl1"]);
     });
 
@@ -382,7 +382,7 @@ describe("finalizers of an interrupted run", () => {
         });
         c.set(s, 1);
         expect(log).toEqual(["F0", "cleanF0"]);
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["F0", "cleanF0"]);
     });
 
@@ -399,7 +399,7 @@ describe("finalizers of an interrupted run", () => {
         });
         let err = null;
         try {
-            r.dispose();
+            c.dispose(r);
         } catch (e) {
             err = e;
         }
@@ -421,7 +421,7 @@ describe("what a finalizer registers or disposes", () => {
                 cx.finalize(() => {
                     log.push("fin" + v);
                     if (v === 1) {
-                        e.dispose();
+                        c.dispose(e);
                     }
                 });
             });
@@ -444,7 +444,7 @@ describe("what a finalizer registers or disposes", () => {
             });
         });
         c.set(s, 1);
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["run0", "clean0", "run1", "clean1"]);
     });
 
@@ -495,12 +495,12 @@ describe("finalizers of a shielded run", () => {
                 ctrl.signal.addEventListener("abort", () => log.push("abort"));
                 cx.cleanup(() => log.push("cleanup:" + ctrl.signal.aborted));
                 cx.finalize(() => log.push("finalize"));
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(d.promise);
                 log.push("end");
             });
         });
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual([]);
         d.resolve();
         await settle();
@@ -517,7 +517,7 @@ describe("finalizers of a shielded run", () => {
             cx.cleanup(() => log.push("cl" + v));
             log.push("start" + v);
             if (v === 0) {
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(d.promise);
             }
             log.push("end" + v);
@@ -528,6 +528,6 @@ describe("finalizers of a shielded run", () => {
         d.resolve();
         await settle();
         expect(log).toEqual(["start0", "end0", "fin0", "cl0", "start2", "end2", "fin2"]);
-        sp.dispose();
+        c.dispose(sp);
     });
 });

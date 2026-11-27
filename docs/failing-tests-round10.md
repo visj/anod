@@ -72,7 +72,27 @@ are green apart from the open items; dist gzip went from 14,450 to 14,653
   resolves after the teardown. Shields and holds share one lock list.
   Tests: test/implicit-shield.test.js, test/owner-dispose.test.js.
 
-Open: D2–D5, D6 (keep, document?), D7, D12, D13.
+- D2 (2026-11-27): `refresh()` and `dispose()` moved to the context:
+  `c.refresh(node?)` and `c.dispose(node?, force?)`, on every context and
+  the global `c`. The node methods are gone (`is()` stays). In a step
+  they go through `inStep`, so they land with the step's writes, and an
+  ended context throws. `root()` in a step still opens a transaction of
+  its own. Every caller moved by a TypeScript-AST codemod. +50 bytes.
+
+- D12 (2026-11-28): the compute's and effect's `_update()` stamp `_time`
+  and `_run` once the previous run's teardown is done (`stamp()`), so a
+  cleanup's `c.version()` is its own run's, sync nodes included. A task's
+  or a spawn's context keeps its activation's time (`_run`): its cleanup
+  gets it on disposal too, and an ended context -1. A failed teardown
+  carries runStart's declined mark to the new run (`failTeardown()`).
+
+- D13 (2026-11-28): startGen's step takes a yielded WAIT as its input
+  (`yield c.wait(x)` without the star), and clears `WAIT._input`. A
+  finally that yields is cut off, as JS's IteratorClose does, and the
+  teardown reports it as a cleanup's error (FINALLY_YIELD); the guide
+  says a finally must not yield.
+
+Open: D3–D5, D6 (keep, document?), D7.
 
 **The guard, settled (2026-11-27, uncommitted on fix/guard-time):**
 - **B2 fixed.** `_time` means what a node has seen its deps up to, and

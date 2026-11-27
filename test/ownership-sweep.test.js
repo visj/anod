@@ -44,8 +44,7 @@ const GONE = FLAG_DISPOSING | FLAG_DISPOSED;
  * The link invariants of the graph, at rest:
  *
  * - A swept or disposed receiver holds no links: no _deps, no _dep1 but
- *   the dep a swept bound node reads, no deferred deps, and it is not
- *   tracking.
+ *   the dep a swept bound node reads, and it is not tracking.
  * - A swept effect or action is not stale: nothing would ever run it.
    A swept compute may be stale, but never pending.
  * - Every link is two-way: a live receiver's dep lists it at the slot
@@ -73,9 +72,6 @@ function violations(nodes) {
                 /** A swept compute may be stale: a read runs it once. */
                 if (f & FLAG_DISPOSING && f & FLAG_PENDING || (f & FLAG_DISPOSING && f & FLAG_STALE && n._sub1 === void 0)) {
                     out.push(`${name(n)}: swept but stale`);
-                }
-                if (f & FLAG_DISPOSING && n._chan && n._chan._defers !== null) {
-                    out.push(`${name(n)}: swept but has deferred deps`);
                 }
             } else {
                 const dep = n._dep1;
@@ -135,8 +131,9 @@ function violations(nodes) {
 
 /**
  * A seeded random tree of computes, tasks, effects, spawns and actions,
- * bound and unbound, stable or not, over a few signals. Spawns shield
- * their activation, defer a dep and read again after their await, so a
+ * bound and unbound, stable or not, over a few signals. Tasks take a
+ * soft shield. Spawns shield their activation and read again after
+ * their await, so a
  * held disposal sweeps nodes with activations in flight. A second root
  * reads computes of the first, from outside it. Steps write signals,
  * resolve promises, pull computes, and dispose owners, with and without
@@ -178,7 +175,8 @@ async function scenario(seed) {
             } else if (kind === 2) {
                 computes.push(reg(cx.task(async (c) => {
                     const v = c.get(a);
-                    const k = c.defer(b);
+                    const k = c.get(b);
+                    c.shield();
                     await c.suspend(wait());
                     return v + k + c.get(a);
                 }, 0, opt()), "t"));
@@ -200,8 +198,8 @@ async function scenario(seed) {
                 const late = rand() < 0.5;
                 owners.push(reg(cx.spawn(async (c) => {
                     c.get(a);
-                    c.shield();
-                    const k = c.defer(b);
+                    c.shield(true);
+                    const k = c.get(b);
                     await c.suspend(task !== null ? task : wait());
                     c.get(pick(senders()));
                     /** Children made by the continuation: in a held
@@ -279,7 +277,7 @@ async function scenario(seed) {
             } else {
                 const o = pick(owners);
                 if (!(o._flag & FLAG_DISPOSED)) {
-                    o.dispose(action >= 5 && rand() < 0.3);
+                    c.dispose(o, action >= 5 && rand() < 0.3);
                 }
             }
         } catch {
@@ -297,10 +295,10 @@ async function scenario(seed) {
     }
     /** The outside root lives on past the first one's teardown, so a
      *  teardown that unlinks a swept node again corrupts its links. */
-    r0.dispose(true);
+    c.dispose(r0, true);
     await settle();
     check("end r0");
-    r1.dispose(true);
+    c.dispose(r1, true);
     await settle();
     check("end");
     return log;
@@ -324,12 +322,12 @@ describeSrc("a swept node is unlinked exactly once", () => {
         const r = root((c) => {
             k = c.compute(s, (v) => v);
             c.spawn(async (c) => {
-                c.shield();
+                c.shield(true);
                 await c.suspend(new Promise((res) => (release = res)));
             });
         });
         expect(s._sub1).toBe(k);
-        r.dispose();
+        c.dispose(r);
         expect(k._flag & FLAG_DISPOSING).toBeTruthy();
         expect(s._sub1).toBe(null);
         const seen = [];
@@ -356,7 +354,7 @@ describeSrc("a swept node is unlinked exactly once", () => {
         const made = [];
         const r = root((c) => {
             c.spawn(async (c) => {
-                c.shield();
+                c.shield(true);
                 await c.suspend(new Promise((res) => (release = res)));
                 made.push(c.compute(s, (v) => v * 10));
                 made.push(c.effect(s, (v) => {
@@ -365,7 +363,7 @@ describeSrc("a swept node is unlinked exactly once", () => {
                 made.push(c.compute((c) => c.get(s) + 1));
             });
         });
-        r.dispose();
+        c.dispose(r);
         release();
         await settle();
         expect(seen).toEqual([1]);

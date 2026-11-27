@@ -15,6 +15,6 @@ export function mount({ api, show }) {
 
 	return {
 		setLanguage: (lang) => c.set(language, lang),
-		unmount: () => app.dispose()
+		unmount: () => c.dispose(app)
 	};
 }

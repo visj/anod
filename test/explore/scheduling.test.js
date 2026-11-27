@@ -33,7 +33,7 @@ describe("throw mid-drain: engine state afterwards", () => {
         expect(runs).toBe(2);
         c.set(a, 2);
         expect(runs).toBe(3);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -92,7 +92,7 @@ describe("throw mid-drain: engine state afterwards", () => {
             r.effect(s, (v) => { if (v > 0) c.set(s, v + 1); });
         });
         expect(() => c.set(s, 1)).toThrow();
-        r.dispose();
+        c.dispose(r);
         c.batch(() => { c.set(s, 100); });
         expect(c.peek(s)).toBe(100);
     });
@@ -124,7 +124,7 @@ describe("throw mid-drain: engine state afterwards", () => {
         expect(e2).toBe(2);
         c.set(s, 2);
         expect(e2).toBe(3);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -145,7 +145,7 @@ describe("throw mid-drain: engine state afterwards", () => {
         });
         expect(() => c.set(s, 1)).toThrow();
         expect(c.peek(out)).toBe(1);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -174,7 +174,7 @@ describe("throw mid-drain: engine state afterwards", () => {
         c.set(b, 1);
         expect(c.peek(a)).toBe(before);
         expect(runs).toBe(before === 0 ? 1 : 2);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("a recovered effect error mid-flush keeps sibling writes and later updates intact", () => {
@@ -191,7 +191,7 @@ describe("throw mid-drain: engine state afterwards", () => {
         expect(c.peek(out)).toBe(10);
         c.set(s, 2);
         expect(c.peek(out)).toBe(20);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("a runaway cycle throws and unrelated signals and effects keep working", () => {
@@ -210,7 +210,7 @@ describe("throw mid-drain: engine state afterwards", () => {
         expect(caught.type).toBe(Defect.Panic);
         expect(caught.error.message).toBe("Cycle detected");
         expect(caught.inner).toBe(null);
-        r.dispose();
+        c.dispose(r);
 
         const r2 = root((r) => {
             r.effect(other, (v) => { seen.push(v); });
@@ -223,7 +223,7 @@ describe("throw mid-drain: engine state afterwards", () => {
         c.set(s, -1);
         expect(c.peek(s)).toBe(-1);
         expect(seen).toEqual([0, 1, 3]);
-        r2.dispose();
+        c.dispose(r2);
     });
 });
 
@@ -253,7 +253,7 @@ describe("re-entrant flush", () => {
         expect(errors).toBe(0);
         c.set(s, 2);
         expect(e1).toBe(3);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -272,7 +272,7 @@ describe("re-entrant flush", () => {
         });
         c.set(s, 1);
         expect(c.peek(comp)).toBe(1);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -299,8 +299,8 @@ describe("re-entrant flush", () => {
         c.set(s, 1);
         expect(errors).toBe(0);
         expect(c.peek(x)).toBe(1);
-        inner.dispose();
-        r.dispose();
+        c.dispose(inner);
+        c.dispose(r);
     });
 
     /**
@@ -325,7 +325,7 @@ describe("re-entrant flush", () => {
             c.set(b, 3);
         });
         expect(seen).toEqual(["0:0", "1:0", "1:3"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("an idle updater may call set() and batch() on other signals", () => {
@@ -343,7 +343,7 @@ describe("re-entrant flush", () => {
         });
         expect([c.peek(a), c.peek(b), c.peek(d)]).toEqual([1, 1, 2]);
         expect(seen[seen.length - 1]).toBe("1,1,2");
-        r.dispose();
+        c.dispose(r);
     });
 
     test("an inner batch that throws (caught) still lets the outer batch flush once", () => {
@@ -367,7 +367,7 @@ describe("re-entrant flush", () => {
         expect(c.peek(a)).toBe(1);
         expect(c.peek(b)).toBe(2);
         expect(runs).toBe(1);
-        r.dispose();
+        c.dispose(r);
     });
 });
 
@@ -433,7 +433,7 @@ describe("writes scheduled while the sender queue drains", () => {
             });
         });
         expect(runs).toBe(1);
-        r.dispose();
+        c.dispose(r);
     });
 });
 
@@ -465,7 +465,7 @@ describe("contextual writes (c.set)", () => {
         c.set(trigger, 5);
         expect(c.peek(a)).toBe(5);
         expect(c.peek(comp)).toBe(5);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -489,7 +489,7 @@ describe("contextual writes (c.set)", () => {
         });
         c.set(trigger, 7);
         expect(seen).toEqual([0, 0, 7]);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -528,7 +528,7 @@ describe("contextual writes (c.set)", () => {
          *  the interceptor runs again on its own "carol", which it keeps. */
         expect(seen).toEqual(["alice", "BOB", "CAROL", "carol"]);
         expect(c.peek(name)).toBe("carol");
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -556,7 +556,7 @@ describe("contextual writes (c.set)", () => {
         c.set(s, 2);
         /** Changed 2026-11-23 (snapshot): the guard is dropped, so its own write runs it again (10). */
         expect(seen).toEqual([0, 10, 20]);
-        r.dispose();
+        c.dispose(r);
     });
 
     /** The interceptor case above, reading `name` through a compute. */
@@ -585,7 +585,7 @@ describe("contextual writes (c.set)", () => {
          *  the interceptor runs again on its own "carol", which it keeps. */
         expect(seen).toEqual(["alice", "BOB", "CAROL", "carol"]);
         expect(c.peek(name)).toBe("carol");
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -609,7 +609,7 @@ describe("contextual writes (c.set)", () => {
         await settle();
         expect(c.peek(list)).toEqual([1]);
         expect(runs).toBe(2);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("c.set of a dep inside a batch with other writes runs the writer once more", () => {
@@ -632,7 +632,7 @@ describe("contextual writes (c.set)", () => {
         /** Changed 2026-11-23 (snapshot): the guard is dropped, so its own
          *  write of b runs it once more, which writes 6 again: no change. */
         expect(runs).toBe(2);
-        r.dispose();
+        c.dispose(r);
     });
 });
 
@@ -651,7 +651,7 @@ describe("notify() interplay", () => {
         });
         expect(runs).toBe(1);
         expect(c.peek(s)).toBe(1);
-        r.dispose();
+        c.dispose(r);
     });
 });
 
@@ -672,7 +672,7 @@ describe("ordering and glitch-freedom", () => {
             c.set(a, (v) => v + 1);
         });
         expect(seen).toEqual(["1,2,3", "11,20,31"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("two c.touch(s, fn) in one batch notify once with both changes", () => {
@@ -686,6 +686,6 @@ describe("ordering and glitch-freedom", () => {
             c.touch(obj, (o) => { o.n++; });
         });
         expect(seen).toEqual([0, 2]);
-        r.dispose();
+        c.dispose(r);
     });
 });

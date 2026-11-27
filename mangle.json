@@ -476,7 +476,12 @@
       "$lockAll": "If",
       "$runOf": "Jf",
       "$GUARD_STEPS": "Kf",
-      "$runGuardSteps": "Mf"
+      "$runGuardSteps": "Mf",
+      "$FLAG_SOFT": "Nf",
+      "$refreshNode": "Qf",
+      "$disposeNode": "Rf",
+      "$stamp": "Tf",
+      "$failTeardown": "Uf"
     }
   },
   "props": {

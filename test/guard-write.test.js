@@ -37,7 +37,7 @@ describe("a guarded write", () => {
 		await settle();
 		expect(c.peek(s)).toBe(3);
 		expect(runs).toBe(2);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("lands before the write that ran its writer returns, and its writes land together", () => {
@@ -61,7 +61,7 @@ describe("a guarded write", () => {
 		c.set(trigger, 1);
 		expect(c.peek(a)).toBe(1);
 		expect(seen).toEqual(["0:0", "1:2"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("guards the writer through the computes it reads, too", async () => {
@@ -80,7 +80,7 @@ describe("a guarded write", () => {
 		expect(c.peek(s)).toBe(5);
 		expect(c.peek(doubled)).toBe(10);
 		expect(runs).toBe(1);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a compute between them is brought up to date, so a later change through it still reaches the writer", async () => {
@@ -100,7 +100,7 @@ describe("a guarded write", () => {
 		expect(seen).toEqual([1]);
 		c.set(t, 10);
 		expect(seen).toEqual([1, 12]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("reaches every other reader of what it writes", async () => {
@@ -117,7 +117,7 @@ describe("a guarded write", () => {
 		});
 		await settle();
 		expect(seen).toEqual([0, 1]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a writer that a change reached before the guard landed runs again, and reads its own write", async () => {
@@ -148,7 +148,7 @@ describe("a guarded write", () => {
 		await settle();
 		expect(c.peek(b)).toBe(7);
 		expect(c.peek(w)).toBe("7:5");
-		w.dispose();
+		c.dispose(w);
 	});
 
 	test("fn gets the writer's context, and a write through another c joins the guard", async () => {
@@ -174,7 +174,7 @@ describe("a guarded write", () => {
 		expect(c.peek(a)).toBe(1);
 		expect(c.peek(b)).toBe(1);
 		expect(runs).toBe(1);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a writer's guards made one after another land as one", async () => {
@@ -196,7 +196,7 @@ describe("a guarded write", () => {
 		c.set(trigger, 1);
 		await settle();
 		expect(seen).toEqual([0, 2]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a guard made in a guard fn joins it: both writes land together, guarded", () => {
@@ -223,7 +223,7 @@ describe("a guarded write", () => {
 		expect([c.peek(a), c.peek(b)]).toEqual([1, 1]);
 		expect(seen).toEqual(["0:0", "1:1"]);
 		expect(runs).toBe(1);
-		r.dispose();
+		c.dispose(r);
 	});
 });
 
@@ -234,10 +234,10 @@ describe("a guard that can't land", () => {
 			const e = r.effect((c) => {
 				c.guard(() => c.set(s, 1));
 			});
-			e.dispose();
+			c.dispose(e);
 		});
 		expect(c.peek(s)).toBe(0);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a sync writer's guard is dropped when the writer runs again before it lands: the new run decides", () => {
@@ -256,7 +256,7 @@ describe("a guard that can't land", () => {
 		});
 		expect(seen).toEqual([5, 1]);
 		expect(c.peek(s)).toBe(1);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("is dropped when the run of a spawn that made it has ended", async () => {
@@ -276,7 +276,7 @@ describe("a guard that can't land", () => {
 		await settle();
 		expect(writes).toEqual([1]);
 		expect(c.peek(out)).toBe(1);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a fn that throws keeps the writes made before, and its error goes to the writer's owners", async () => {
@@ -299,7 +299,7 @@ describe("a guard that can't land", () => {
 		expect(c.peek(a)).toBe(1);
 		expect(c.peek(b)).toBe(0);
 		expect(errors).toEqual(["guard threw"]);
-		r.dispose();
+		c.dispose(r);
 	});
 });
 
@@ -322,7 +322,7 @@ describe("a guard in an async run", () => {
 		expect(c.peek(a)).toBe(1);
 		expect(c.peek(b)).toBe(1);
 		expect(seen).toEqual(["0:0", "1:0", "1:1"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("does not run a task that writes what it reads again, nor abort its load", async () => {
@@ -347,7 +347,7 @@ describe("a guard in an async run", () => {
 		expect(c.peek(saved)).toBe(1);
 		expect(runs).toBe(1);
 		expect(aborted).toBe(0);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("works from a generator spawn", async () => {
@@ -364,7 +364,7 @@ describe("a guard in an async run", () => {
 		await settle();
 		expect(c.peek(s)).toBe(1);
 		expect(runs).toBe(1);
-		r.dispose();
+		c.dispose(r);
 	});
 });
 
@@ -408,7 +408,7 @@ describe("after a guard, the writer has seen its writes", () => {
 		/** A change from elsewhere still runs it. */
 		c.set(s, 2);
 		expect(runs).toBe(2);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a spawn that waits: the notice doesn't run it, and its continuation resumes in the same activation", async () => {
@@ -436,7 +436,7 @@ describe("after a guard, the writer has seen its writes", () => {
 		await settle();
 		expect(log).toEqual(["done", true, 1]);
 		expect(sp.is(Status.Loading)).toBe(false);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a task that waits: the notice doesn't run it, and it settles with what its continuation returns", async () => {
@@ -462,7 +462,7 @@ describe("after a guard, the writer has seen its writes", () => {
 		await settle();
 		expect(c.peek(tk)).toBe("done in the same activation");
 		expect(tk.is(Status.Loading)).toBe(false);
-		tk.dispose();
+		c.dispose(tk);
 	});
 
 	test("a task waiting on a callback: the callback still settles it", async () => {
@@ -483,7 +483,7 @@ describe("after a guard, the writer has seen its writes", () => {
 		resolve(42);
 		expect(c.peek(tk)).toBe(42);
 		expect(runs).toBe(1);
-		tk.dispose();
+		c.dispose(tk);
 	});
 
 	test("a spawn that a change from elsewhere runs again after the guard: the old continuation is dropped", async () => {
@@ -507,7 +507,7 @@ describe("after a guard, the writer has seen its writes", () => {
 		first.resolve("first");
 		await settle();
 		expect(log).toEqual(["1:second"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a spawn that waits again once the guard has landed resumes each time", async () => {
@@ -532,7 +532,7 @@ describe("after a guard, the writer has seen its writes", () => {
 			await settle();
 		}
 		expect(log).toEqual([0, 1, 2]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a task whose callback steps wait again once the guard has landed settles with the last step", async () => {
@@ -558,7 +558,7 @@ describe("after a guard, the writer has seen its writes", () => {
 		resolve("c");
 		await settle();
 		expect(c.peek(tk)).toBe("abc");
-		tk.dispose();
+		c.dispose(tk);
 	});
 
 	test("a spawn that waits on tasks once the guard has landed gets their values", async () => {
@@ -587,7 +587,7 @@ describe("after a guard, the writer has seen its writes", () => {
 		d[2].resolve(2);
 		await settle();
 		expect(log).toEqual([1, [1, 2]]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a spawn that waits on a task disposed once the guard has landed takes its rejection", async () => {
@@ -614,10 +614,10 @@ describe("after a guard, the writer has seen its writes", () => {
 		c.set(t, 1);
 		d.resolve();
 		await settle();
-		tk.dispose();
+		c.dispose(tk);
 		await settle();
 		expect(log).toEqual([true]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a step a guarded await let through once the guard has landed ends its hold: the owner's re-run follows", async () => {
@@ -645,7 +645,7 @@ describe("after a guard, the writer has seen its writes", () => {
 		Promise.resolve().then(() => c.set(route, 1));
 		await settle();
 		expect(log).toEqual(["owner 0", "step 0", "owner 1", "step 1"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a step that writes and waits again once the guard has landed resumes", async () => {
@@ -672,7 +672,7 @@ describe("after a guard, the writer has seen its writes", () => {
 		d[1].resolve(2);
 		await settle();
 		expect(log).toEqual([2]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a task whose callback step returns once the guard has landed settles with it", async () => {
@@ -692,7 +692,7 @@ describe("after a guard, the writer has seen its writes", () => {
 		await settle();
 		expect(c.peek(tk)).toBe("a!");
 		expect(tk.is(Status.Loading)).toBe(false);
-		tk.dispose();
+		c.dispose(tk);
 	});
 
 	test("a spawn that waits on tasks and a promise once the guard has landed gets them all", async () => {
@@ -719,10 +719,10 @@ describe("after a guard, the writer has seen its writes", () => {
 		d[2].resolve(2);
 		await settle();
 		expect(log).toEqual([[1, 2]]);
-		r.dispose();
+		c.dispose(r);
 	});
 
-	test("a task whose deferred dep changed while it waited, once the guard has landed, runs again", async () => {
+	test("a soft-shielded task whose dep changed while it waited, once the guard has landed, runs again", async () => {
 		const { s, t, b } = graph();
 		const u = signal("u0");
 		const d = deferred();
@@ -733,7 +733,8 @@ describe("after a guard, the writer has seen its writes", () => {
 			if (c.peek(s) === 0) {
 				c.guard((c) => c.set(s, 1));
 			}
-			const v = c.defer(u);
+			const v = c.get(u);
+			c.shield();
 			if (runs === 1) {
 				await c.suspend(d.promise);
 			}
@@ -754,8 +755,8 @@ describe("after a guard, the writer has seen its writes", () => {
 		await settle();
 		expect(runs).toBe(2);
 		expect(c.peek(tk)).toBe("u1");
-		r.dispose();
-		tk.dispose();
+		c.dispose(r);
+		c.dispose(tk);
 	});
 
 	test("a step that a guarded await let through and that goes past a raw await once the guard has landed: the owner's re-run follows its first stretch", async () => {
@@ -791,7 +792,7 @@ describe("after a guard, the writer has seen its writes", () => {
 		raw.resolve();
 		await settle();
 		expect(log).toEqual(["owner 0", "step 0", "cleanup 0", "owner 1", "past raw 0"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a stream that uses its context past a raw await, once the guard has landed", async () => {
@@ -818,7 +819,7 @@ describe("after a guard, the writer has seen its writes", () => {
 		gate[2].resolve("b");
 		await settle();
 		expect(c.peek(tk)).toBe("b");
-		tk.dispose();
+		c.dispose(tk);
 	});
 
 	test("a stream that is written, once the guard has landed: the next yield is dropped", async () => {
@@ -843,7 +844,7 @@ describe("after a guard, the writer has seen its writes", () => {
 		gate[1]("b");
 		await settle();
 		expect(c.peek(tk)).toBe("w");
-		tk.dispose();
+		c.dispose(tk);
 	});
 
 	test("a stream that a post writes, once the guard has landed: the next yield is dropped", async () => {
@@ -875,7 +876,7 @@ describe("after a guard, the writer has seen its writes", () => {
 		saved.resolve();
 		await settle();
 		expect(c.peek(tk)).toBe("g");
-		tk.dispose();
+		c.dispose(tk);
 	});
 
 	test("a stream that a task returns keeps feeding it after the guard", async () => {
@@ -909,8 +910,8 @@ describe("after a guard, the writer has seen its writes", () => {
 		await settle();
 		expect(seen).toEqual(["a", "b"]);
 		expect(runs).toBe(1);
-		r.dispose();
-		tk.dispose();
+		c.dispose(r);
+		c.dispose(tk);
 	});
 });
 
@@ -938,7 +939,7 @@ describe("a change from elsewhere around a guard", () => {
 		expect(c.peek(b)).toBe(2);
 		c.set(a, 3);
 		expect(seen).toEqual([[1, 0], [2, 0], [3, 2]]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("an effect through a compute: a change in the flush before the guard lands runs it, and so does one after", async () => {
@@ -960,7 +961,7 @@ describe("a change from elsewhere around a guard", () => {
 		expect(seen).toEqual([10, 20]);
 		c.set(a, 3);
 		expect(seen).toEqual([10, 20, 32]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a change in a microtask that races the guard's runs the writer, which reads both", async () => {
@@ -980,7 +981,7 @@ describe("a change from elsewhere around a guard", () => {
 		await settle();
 		expect(c.peek(b)).toBe(2);
 		expect(seen).toEqual([10, 22]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("two writers whose guards land together each run for the other's write, never for their own", async () => {
@@ -1006,7 +1007,7 @@ describe("a change from elsewhere around a guard", () => {
 		expect([c.peek(a), c.peek(b)]).toEqual([1, 1]);
 		expect(one).toEqual([[0, 0], [1, 1]]);
 		expect(two).toEqual([[0, 0], [0, 1]]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a spawn: a change while its guarded save is in flight runs it", async () => {
@@ -1026,7 +1027,7 @@ describe("a change from elsewhere around a guard", () => {
 		c.set(a, 2);
 		await settle();
 		expect(seen).toEqual([[1, 0], [2, 2]]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a callback step the guard's write resumes writes what the writer reads: it runs, and the other readers see it once", async () => {
@@ -1053,7 +1054,7 @@ describe("a change from elsewhere around a guard", () => {
 		await settle();
 		expect(seen).toEqual([0, 7]);
 		expect(other).toEqual([0, 7]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a callback step the guard's write resumes changes a compute the writer reads: it runs, with the compute's new value", async () => {
@@ -1083,7 +1084,7 @@ describe("a change from elsewhere around a guard", () => {
 		/** Seen: a later notice that changes nothing doesn't run it. */
 		c.set(a, 5);
 		expect(seen).toEqual([10, 52]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a callback step the guard's write resumes, whose node reads what the guard wrote, is dropped for its re-run", async () => {
@@ -1109,7 +1110,7 @@ describe("a change from elsewhere around a guard", () => {
 		});
 		await settle();
 		expect(log).toEqual(["step 1 5"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("the writer's own callback step, resumed by its guard, writes what it reads: it runs again, as after an await", async () => {
@@ -1130,8 +1131,8 @@ describe("a change from elsewhere around a guard", () => {
 		});
 		await settle();
 		expect(log).toEqual(["run 0", "run 5"]);
-		r.dispose();
-		tk.dispose();
+		c.dispose(r);
+		c.dispose(tk);
 	});
 
 	test("the writer's own callback steps keep going after the guard: a chain of them settles its task", async () => {
@@ -1149,8 +1150,8 @@ describe("a change from elsewhere around a guard", () => {
 		await settle();
 		expect(c.peek(tk)).toBe("ab");
 		expect(tk.is(Status.Loading)).toBe(false);
-		tk.dispose();
-		src.dispose();
+		c.dispose(tk);
+		c.dispose(src);
 	});
 });
 
@@ -1174,7 +1175,7 @@ describe("when a guard lands", () => {
 		ctx.guard((c) => c.set(s, 1));
 		expect(c.peek(s)).toBe(1);
 		expect(runs).toBe(1);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("made in a step after an await: when the step ends, with its writes", async () => {
@@ -1196,7 +1197,7 @@ describe("when a guard lands", () => {
 		expect(log).toEqual(["0:0"]);
 		expect([c.peek(x), c.peek(s)]).toEqual([1, 1]);
 		expect(runs).toBe(1);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("guards that run each other's writers without end stop at the flush's cycle limit, and the flush throws", () => {
@@ -1225,7 +1226,7 @@ describe("when a guard lands", () => {
 		const r = root((r) => r.effect((c) => seen.push(c.get(z))));
 		c.set(z, 1);
 		expect(seen).toEqual([0, 1]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a fn that throws with no handler: the write that started the flush throws it, and the writes before it land", () => {
@@ -1251,6 +1252,6 @@ describe("when a guard lands", () => {
 		expect(err !== null && err.error).toBe("guard failed");
 		expect(c.peek(t)).toBe(1);
 		expect(c.peek(s)).toBe(0);
-		r.dispose();
+		c.dispose(r);
 	});
 });

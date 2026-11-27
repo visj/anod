@@ -249,7 +249,7 @@ describe("Signal.set", () => {
         r.effect((cx) => { cx.cleanup(() => { cx.set(s, 1); }); });
       });
       c.effect((cx) => { log.push("out " + cx.get(s)); });
-      r.dispose();
+      c.dispose(r);
       expect(log).toEqual(["in 0", "out 0", "out 1"]);
     });
   });

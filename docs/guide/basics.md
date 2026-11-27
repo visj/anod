@@ -42,13 +42,13 @@ The examples below use the global `c` where they can, to stay short. An app crea
 A root owns everything created through its `c`, and handles the errors that nothing below it handled.
 
 ```ts
-import { root, type RootContext } from "anod";
+import { c, root, type RootContext } from "anod";
 
 const app = root((c: RootContext) => {
 	// Create signals, computes and effects here
 });
 // Later, when you're done with it
-app.dispose();
+c.dispose(app);
 ```
 
 ## Signal
@@ -126,7 +126,7 @@ A few rules follow from this:
 * **An updater runs at the call**, on the value that the writes queued before it will leave. Two updaters in one tick both count. A task's updater is the exception: it runs when its write lands (see [Writing to a task](posts-and-guards.md#writing-to-a-task-cpost)).
 * **A node that writes what it reads runs again** in the next tick. One that never stops is stopped with a `"Cycle detected"` error. A write made with [`c.guard()`](posts-and-guards.md#guarded-writes-cguard) doesn't run its writer again.
 * **After an `await`, the code up to the next `c.suspend()` is one run.** Its writes land together when it ends. Write through the node's own `c` there: the global `c` can't know that it is inside a run after an `await`, so each of its writes would be a tick of its own.
-* **`dispose()` and `refresh()` follow the same rule**: called from a run, they take effect when the run ends.
+* **`c.dispose()` and `c.refresh()` follow the same rule**: called from a run, they take effect when the run ends, and in a step after an `await`, when the step ends, with its writes.
 
 ## Compute
 
@@ -267,7 +267,7 @@ for (const el of rows) {
 }
 ```
 
-An action has no cleanups, children or async variant, and takes no options. That makes it much smaller than an effect: 7 fields instead of 12. The root or effect that creates it disposes it and recovers its errors: an error in its function, or in a compute it is bound to, goes to its owner's `c.recover()` handlers, and the action is disposed, as an effect would be. In each pass of the flush, actions run after the effects. The node has `dispose()`, `is()` and `refresh()`.
+An action has no cleanups, children or async variant, and takes no options. That makes it much smaller than an effect: 7 fields instead of 12. The root or effect that creates it disposes it and recovers its errors: an error in its function, or in a compute it is bound to, goes to its owner's `c.recover()` handlers, and the action is disposed, as an effect would be. In each pass of the flush, actions run after the effects. The node has `is()`; `c.dispose(action)` and `c.refresh(action)` dispose it and run it again.
 
 Use an effect for anything that reads more than one value, or needs cleanups, children of its own or async work.
 

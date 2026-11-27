@@ -53,7 +53,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 		expect(t.is(Status.Loading)).toBe(false);
 		expect(c.peek(t)).toBe(3);
 		expect(seen).toEqual([3]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a loading step keeps the run loading, and it settles once, with the last result", async () => {
@@ -79,7 +79,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 		expect(t.is(Status.Loading)).toBe(false);
 		expect(c.peek(t)).toBe(3);
 		expect(seen).toEqual([3]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a step after a loading step continues the run", async () => {
@@ -98,7 +98,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 		await settle();
 		expect(t.is(Status.Error)).toBe(false);
 		expect(c.peek(t)).toBe(11);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("two loading steps settle the run with the last result", async () => {
@@ -118,7 +118,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 		h.resolve(4);
 		await settle();
 		expect(c.peek(t)).toBe(12);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a long chain of settled steps runs in constant stack", () => {
@@ -136,7 +136,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 			});
 		});
 		expect(c.peek(t)).toBe(20000);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a step whose callback returns without suspending ends the chain", () => {
@@ -158,7 +158,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 			});
 		});
 		expect(c.peek(t)).toBe(6);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a re-run drops the steps the old run hadn't reached", async () => {
@@ -183,7 +183,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 		h.resolve(2);
 		await settle();
 		expect(got).toEqual(["b12"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("disposing the node drops the steps it hadn't reached", async () => {
@@ -203,11 +203,11 @@ describe("steps: a suspend in a callback continues the run", () => {
 		});
 		g.resolve(1);
 		await settle();
-		t.dispose();
+		c.dispose(t);
 		h.resolve(2);
 		await settle();
 		expect(got).toEqual([]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("an error in a step's senders goes to that step's onReject", async () => {
@@ -229,7 +229,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 		await settle();
 		expect(t.is(Status.Error)).toBe(false);
 		expect(c.peek(t)).toBe("fallback:boom");
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("an error in a step's senders with no onReject fails the run", async () => {
@@ -247,7 +247,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 		await settle();
 		expect(t.is(Status.Error)).toBe(true);
 		expect(c.peek(t).error).toBe("boom");
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a step that throws after suspending fails the run, and its wait is dropped", async () => {
@@ -271,7 +271,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 		await settle();
 		expect(ran).toBe(false);
 		expect(t.is(Status.Error)).toBe(true);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("two suspends in the same step throw", () => {
@@ -291,7 +291,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 			});
 		});
 		expect(caught).toBeInstanceOf(Error);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("reads in a later step are tracked", async () => {
@@ -311,7 +311,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 		c.set(s, 20);
 		await settle();
 		expect(c.peek(t)).toBe(22);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("the task runs again correctly after a chain with a loading step", async () => {
@@ -333,7 +333,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 		c.set(s, 2);
 		await settle();
 		expect(c.peek(t)).toBe(112);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a spawn runs its steps in order, and ends after the last one", async () => {
@@ -359,7 +359,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 		await settle();
 		expect(sp.is(Status.Loading)).toBe(false);
 		expect(log).toEqual(["saved 1", "receipt 2", "finalize"]);
-		r.dispose();
+		c.dispose(r);
 	});
 });
 
@@ -377,7 +377,7 @@ describe("steps: a promise a callback returns is adopted", () => {
 		d.resolve(2);
 		await settle();
 		expect(c.peek(t)).toBe(3);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a returned promise that rejects fails the task", async () => {
@@ -391,7 +391,7 @@ describe("steps: a promise a callback returns is adopted", () => {
 		await settle();
 		expect(t.is(Status.Error)).toBe(true);
 		expect(c.peek(t).error).toBe("boom");
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a returned task or signal is the run's value, as the fn's would be", () => {
@@ -412,7 +412,7 @@ describe("steps: a promise a callback returns is adopted", () => {
 		expect(c.peek(fromStep)).toBe(a);
 		expect(c.peek(fromFn)).toBe(a);
 		expect(c.peek(fromRes)).toBe(res);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a callback follows the task it picks by suspending on it", async () => {
@@ -431,7 +431,7 @@ describe("steps: a promise a callback returns is adopted", () => {
 		g.resolve("slow");
 		await settle();
 		expect(c.peek(t)).toBe("slow");
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("an async callback is adopted, and its awaits are its own", async () => {
@@ -449,7 +449,7 @@ describe("steps: a promise a callback returns is adopted", () => {
 		g.resolve(2);
 		await settle();
 		expect(c.peek(t)).toBe(3);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a promise returned by a stale run is dropped", async () => {
@@ -469,7 +469,7 @@ describe("steps: a promise a callback returns is adopted", () => {
 		first.resolve("first");
 		await settle();
 		expect(c.peek(t)).toBe("second");
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a spawn stays loading until the promise its callback returns settles", async () => {
@@ -485,7 +485,7 @@ describe("steps: a promise a callback returns is adopted", () => {
 		d.resolve();
 		await settle();
 		expect(sp.is(Status.Loading)).toBe(false);
-		r.dispose();
+		c.dispose(r);
 	});
 });
 
@@ -508,7 +508,7 @@ describe("callbacks and a promise in one run fail it", () => {
 		expect(t.is(Status.Error)).toBe(true);
 		expect(c.peek(t).type).toBe(Defect.Panic);
 		expect(log).toEqual(["after await"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("an async callback that suspends with callbacks fails the run, as an async fn does", async () => {
@@ -531,7 +531,7 @@ describe("callbacks and a promise in one run fail it", () => {
 		expect(t.is(Status.Error)).toBe(true);
 		expect(c.peek(t).type).toBe(Defect.Panic);
 		expect(log).toEqual(["after await"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a spawn's async callback that suspends with callbacks fails it, and its context is closed after", async () => {
@@ -559,7 +559,7 @@ describe("callbacks and a promise in one run fail it", () => {
 			"Cannot suspend() with callbacks in an async fn",
 			"Cannot use a context outside its run",
 		]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("an async fn whose only work is a callback suspend fails too, as does a sync fn that returns a promise after one", async () => {
@@ -615,7 +615,7 @@ describe("callbacks and a promise in one run fail it", () => {
 		expect(log[0]).toBe("threw");
 		expect(log).not.toContain("after");
 		expect(errs.length).toBe(1);
-		r.dispose();
+		c.dispose(r);
 	});
 });
 
@@ -630,7 +630,7 @@ describe("promises and plain values in suspend", () => {
 		expect(t.is(Status.Loading)).toBe(true);
 		await settle();
 		expect(c.peek(t)).toBe(6);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a rejected promise calls onReject with a Defect", async () => {
@@ -647,7 +647,7 @@ describe("promises and plain values in suspend", () => {
 		expect(seen.type).toBe(Defect.Panic);
 		expect(seen.error).toBe("boom");
 		expect(c.peek(t)).toBe("fallback");
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("the callback form takes an array of promises", async () => {
@@ -659,7 +659,7 @@ describe("promises and plain values in suspend", () => {
 		});
 		await settle();
 		expect(c.peek(t)).toBe(3);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("the callback form takes tasks and promises together", async () => {
@@ -675,7 +675,7 @@ describe("promises and plain values in suspend", () => {
 		g.resolve(1);
 		await settle();
 		expect(c.peek(t)).toBe(6);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("the await form takes an array of promises", async () => {
@@ -688,7 +688,7 @@ describe("promises and plain values in suspend", () => {
 		});
 		await settle();
 		expect(c.peek(t)).toBe(3);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("the await form takes a loading task and a promise together", async () => {
@@ -705,7 +705,7 @@ describe("promises and plain values in suspend", () => {
 		g.resolve(1);
 		await settle();
 		expect(c.peek(t)).toBe(3);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a rejected promise in an array fails the await", async () => {
@@ -717,7 +717,7 @@ describe("promises and plain values in suspend", () => {
 		});
 		await settle();
 		expect(t.is(Status.Error)).toBe(true);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("plain values pass through, alone or in an array", async () => {
@@ -735,7 +735,7 @@ describe("promises and plain values in suspend", () => {
 		expect(c.peek(t3)).toBe(8);
 		await settle();
 		expect(c.peek(t1)).toBe(5);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("an array with a promise waits at least a microtask, even if it has resolved", async () => {
@@ -750,7 +750,7 @@ describe("promises and plain values in suspend", () => {
 		expect(t.is(Status.Loading)).toBe(true);
 		await settle();
 		expect(c.peek(t)).toBe(3);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a promise's answer to a stale run never reaches its callback", async () => {
@@ -770,7 +770,7 @@ describe("promises and plain values in suspend", () => {
 		first.resolve("first");
 		await settle();
 		expect(got).toEqual(["second"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("the caller's array is left as it was", async () => {
@@ -784,7 +784,7 @@ describe("promises and plain values in suspend", () => {
 		await settle();
 		expect(input[0]).toBe(p);
 		expect(input[1]).toBe(2);
-		r.dispose();
+		c.dispose(r);
 	});
 });
 
@@ -807,7 +807,7 @@ describe("a post tells readers the task is loading", () => {
 		await settle();
 		expect(seen).toEqual([false, true, false]);
 		expect(c.peek(res)).toBe(5);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a post with a callback request makes c.loading(t) true for its readers", async () => {
@@ -833,7 +833,7 @@ describe("a post tells readers the task is loading", () => {
 		await settle();
 		expect(seen).toEqual([false, true, false]);
 		expect(c.peek(res)).toBe(5);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a post on a task that is already loading for a post doesn't tell its readers again", async () => {
@@ -859,7 +859,7 @@ describe("a post tells readers the task is loading", () => {
 		d2.resolve(1);
 		await settle();
 		expect(runs).toBe(3);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a post made in a batch tells readers when the batch ends", async () => {
@@ -881,7 +881,7 @@ describe("a post tells readers the task is loading", () => {
 		d.resolve(5);
 		await settle();
 		expect(seen).toEqual([false, true, false]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a post with no request leaves the task not loading", () => {
@@ -900,7 +900,7 @@ describe("a post tells readers the task is loading", () => {
 		expect(res.is(Status.Loading)).toBe(false);
 		expect(c.peek(res)).toBe(2);
 		expect(runs).toBe(2);
-		r.dispose();
+		c.dispose(r);
 	});
 });
 
@@ -1009,7 +1009,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 		const deliveries = {
 			promise: (r, d) => d.resolve(5),
 			"plain write to the task": (r) => c.set(r, 5),
-			"refresh with a sync result": (r) => r.refresh(),
+			"refresh with a sync result": (r) => c.refresh(r),
 			"a post with no request": (r) => c.post((cx) => cx.set(r, 5))
 		};
 		for (const name in deliveries) {
@@ -1039,7 +1039,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 			deliveries[name](res, d);
 			await settle();
 			expect([name, seen]).toEqual([name, [[0, 0], [5, 5]]]);
-			r.dispose();
+			c.dispose(r);
 		}
 	});
 
@@ -1084,7 +1084,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 		const d = deferred();
 		c.spawn((c) => {
 			c.suspend(d.promise, () => {
-				owner.dispose();
+				c.dispose(owner);
 				order.push("step-end");
 			});
 		});
@@ -1102,7 +1102,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 			c.suspend(a, () => {
 				const b = c.task((c) => c.suspend(d.promise));
 				const step = c.suspend(b, () => seen.push("resolved"), (e) => seen.push(e.type + ":" + e.error.message));
-				b.dispose();
+				c.dispose(b);
 				return step;
 			});
 		});
@@ -1115,10 +1115,10 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 		const log = [];
 		const r = root((c) => {
 			c.spawn((c) => {
-				c.shield();
+				c.shield(true);
 				c.suspend(d.promise, () => {
 					log.push("step1");
-					r.dispose(true);
+					c.dispose(r, true);
 					return c.suspend(1, () => {
 						log.push("step2");
 					});
@@ -1145,7 +1145,7 @@ describe("steps and shields", () => {
 			if (k > 1) {
 				return;
 			}
-			c.shield();
+			c.shield(true);
 			c.suspend(d1.promise, () => {
 				log.push("step1");
 				c.suspend(d2.promise, () => {
@@ -1171,7 +1171,7 @@ describe("steps and shields", () => {
 			c.cleanup(() => log.push("root cleanup"));
 			c.spawn((c) => {
 				c.suspend(t, (v) => {
-					c.shield();
+					c.shield(true);
 					return c.suspend(d2.promise, (w) => {
 						log.push("done " + v + w);
 					});
@@ -1180,7 +1180,7 @@ describe("steps and shields", () => {
 		});
 		d.resolve("a");
 		await settle();
-		r.dispose();
+		c.dispose(r);
 		expect(log).toEqual([]);
 		d2.resolve("b");
 		await settle();

@@ -567,7 +567,7 @@ describe("c.post()", () => {
             expect(c.peek(t)).toBe("inner");
             const d = c.task(() => "base");
             c.set(d, (v) => {
-                d.dispose();
+                c.dispose(d);
                 return v + "+u";
             });
             expect(() => c.peek(d)).toThrow();
@@ -648,7 +648,7 @@ describe("c.post()", () => {
             c.set(t, 5);
             await tick();
             expect(got).toBe(5);
-            r.dispose();
+            c.dispose(r);
         });
 
         test("to a stale task is its value until the load that was due answers, which gets it as prev", async () => {
@@ -745,7 +745,7 @@ describe("c.post()", () => {
                 c.set(t, "guess");
                 request(c, "a");
             });
-            t.refresh();
+            c.refresh(t);
             await tick();
             expect([c.peek(t), loads]).toEqual(["guess", 1]);
             take("a").ok();
@@ -798,7 +798,7 @@ describe("c.post()", () => {
             take("a").ok();
             await tick();
             expect(got).toEqual(["list2"]);
-            r.dispose();
+            c.dispose(r);
         });
 
         test("an eager task with no reader loads again by itself once the posts settle", async () => {
@@ -838,7 +838,7 @@ describe("c.post()", () => {
             take("a").ok(3);
             await tick();
             expect(got).toBe(3);
-            r.dispose();
+            c.dispose(r);
         });
     });
 
@@ -880,7 +880,7 @@ describe("c.post()", () => {
             await tick();
             expect(c.peek(qty)).toBe(1);
             expect(errors).toEqual(["offline"]);
-            r.dispose();
+            c.dispose(r);
         });
 
         test("a promise passed to suspend is returned as it is: sent already, in no order", async () => {
@@ -952,7 +952,7 @@ describe("c.post()", () => {
             expect(second.calls.length).toBe(0);
             expect([c.peek(from), c.peek(to)]).toEqual(["x", ""]);
             expect(errors).toEqual(["no"]);
-            r.dispose();
+            c.dispose(r);
         });
 
         test("two requests in sequence: its writes show until both are done", async () => {
@@ -989,7 +989,7 @@ describe("c.post()", () => {
             take("a").fail(new Error("offline"));
             expect(errors).toEqual([[Defect.Panic, "offline"]]);
             expect(c.peek(qty)).toBe(1);
-            r.dispose();
+            c.dispose(r);
         });
 
         test("a post made in an effect goes to the effect's handlers, then up", () => {
@@ -1011,7 +1011,7 @@ describe("c.post()", () => {
             });
             take("a").fail(new Error("no"));
             expect(log).toEqual(["effect:no", "root:no"]);
-            r.dispose();
+            c.dispose(r);
         });
 
         test("a post made in a post belongs to the same owner", () => {
@@ -1029,7 +1029,7 @@ describe("c.post()", () => {
             });
             take("inner").fail(new Error("inner failed"));
             expect(errors).toEqual(["inner failed"]);
-            r.dispose();
+            c.dispose(r);
         });
 
         test("an updater that throws is skipped, and its error is thrown by the flush", () => {
@@ -1076,7 +1076,7 @@ describe("c.post()", () => {
                     request(c, "a", (answer) => { c.set(t, answer); });
                 });
             });
-            r.dispose();
+            c.dispose(r);
             take("a").ok(3);
             expect([c.peek(t), t.is(Status.Loading)]).toEqual([3, false]);
         });
@@ -1090,7 +1090,7 @@ describe("c.post()", () => {
                 c.set(other, 2);
                 request(c, "a", () => { c.set(t, 3); });
             });
-            t.dispose();
+            c.dispose(t);
             take("a").ok();
             expect([c.peek(other), other.is(Status.Loading)]).toEqual([2, false]);
         });
@@ -1175,7 +1175,7 @@ describe("c.post()", () => {
                 c.suspend((resolve) => { sent.push("b"); resolve(); });
             });
             expect(sent).toEqual(["a"]);
-            t.dispose();
+            c.dispose(t);
             expect(sent).toEqual(["a", "b"]);
             expect([c.peek(u), u.is(Status.Loading)]).toEqual([11, false]);
             answerA();
@@ -1203,7 +1203,7 @@ describe("c.post()", () => {
             await tick();
             expect(got).toBe("L1");
             expect(t.is(Status.Loading)).toBe(false);
-            r.dispose();
+            c.dispose(r);
         });
 
         test("a load that a post dropped can't hold the task by going on to its next await", async () => {
@@ -1254,7 +1254,7 @@ describe("c.post()", () => {
             c.peek(t);
             await tick();
             expect([c.peek(t), loads]).toEqual(["loaded", 2]);
-            r.dispose();
+            c.dispose(r);
         });
 
         test("an updater that throws is thrown once, not by every later flush", () => {
@@ -1309,8 +1309,8 @@ describe("c.post()", () => {
             expect(readerErrors).toEqual(["reader"]);
             expect(failed).toEqual([]);
             expect(c.peek(t)).toBe(3);
-            r.dispose();
-            readers.dispose();
+            c.dispose(r);
+            c.dispose(readers);
         });
 
         test("an unhandled reader error at a post's suspend is an unhandled rejection, not the post's failure", () => {
@@ -1362,7 +1362,7 @@ describe("c.post()", () => {
             fail(new Error("no"));
             expect(payload).toEqual(["a0+x", "b0"]);
             expect([c.peek(a), c.peek(b)]).toEqual(["a0+x", "b0"]);
-            r.dispose();
+            c.dispose(r);
         });
 
         test("a plain write made after a post's write, outside any run, lands after it", () => {
@@ -1397,7 +1397,7 @@ describe("c.post()", () => {
             answers[1]("loaded");
             await tick();
             expect(got).toBe("loaded");
-            r.dispose();
+            c.dispose(r);
         });
     });
 
@@ -1442,7 +1442,7 @@ describe("c.post()", () => {
             await tick();
             expect(got.slice().sort()).toEqual(["a+|b2", "cb:b2"]);
             expect([a.is(Status.Loading), b.is(Status.Loading)]).toEqual([false, false]);
-            r.dispose();
+            c.dispose(r);
         });
     });
 
@@ -1509,7 +1509,7 @@ describe("c.post()", () => {
             expect(seen).toBe("rr(2,20)");
             expect(saw).toEqual(["2,20"]);
             expect(c.peek(rr)).toBe("rr(2,20)");
-            r.dispose();
+            c.dispose(r);
         });
 
         test("the cleanups of a load that a write takes the place of read the whole batch", () => {
@@ -1563,7 +1563,7 @@ describe("c.post()", () => {
             });
             expect([c.peek(x), c.peek(rr)]).toEqual(["2,b1", "rr(2,b1)"]);
             expect(seen[seen.length - 1]).toBe("rr(2,b1)");
-            r.dispose();
+            c.dispose(r);
         });
 
         test("a request made before the post's write does not move the write ahead of one made in between", () => {
@@ -1734,7 +1734,7 @@ describe("c.post()", () => {
                 caught = err;
             }
             expect(String(caught.error.message)).toBe("Cycle detected");
-            r.dispose();
+            c.dispose(r);
             c.set(other, "o2");
             expect(c.peek(other)).toBe("o2");
             let sent = false;

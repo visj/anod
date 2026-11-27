@@ -5,11 +5,12 @@ export function mount({ api, show }) {
 
 	const app = root((c) => {
 		const data = c.task(async (c) => {
+			const t = c.get(token);
 			/**
-			 * Read now, subscribed when the run settles: a change in flight
-			 * doesn't cancel it, but runs it again once it is done.
+			 * From here on, a change in flight doesn't cancel the run, but
+			 * runs it again once it is done.
 			 */
-			const t = c.defer(token);
+			c.shield();
 			return await c.suspend(api.data(t, c.controller().signal));
 		});
 
@@ -18,6 +19,6 @@ export function mount({ api, show }) {
 
 	return {
 		setToken: (t) => c.set(token, t),
-		unmount: () => app.dispose()
+		unmount: () => c.dispose(app)
 	};
 }

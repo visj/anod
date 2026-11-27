@@ -351,7 +351,7 @@ describeSrc("dynamic dependencies", () => {
         c.set(s, 2);
         await new Promise((r) => setTimeout(r, 10));
         expect(seen[seen.length - 1]).toBe(201);
-        app.dispose();
+        c.dispose(app);
     });
 
     test("bound computes mixed with dynamic reads in one effect", () => {
@@ -487,7 +487,7 @@ describeSrc("version stamping across nesting", () => {
         c.set(b, 5);
         expect(seen).toEqual([[1, 2, 1], [2, 3, 2], [2, 7, 2]]);
         expectIntegrity(made);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -663,7 +663,7 @@ describe("lazy pull", () => {
         });
         c.set(s, 2);
         expect(seen).toEqual([2, 3]);
-        e.dispose();
+        c.dispose(e);
         const r = runs;
         c.set(s, 3);
         c.set(s, 4);
@@ -674,7 +674,7 @@ describe("lazy pull", () => {
         });
         c.set(s, 5);
         expect(seen).toEqual([2, 3, 5, 6]);
-        e2.dispose();
+        c.dispose(e2);
     });
 
     test("pulling a pending compute whose upstream absorbed the change does not re-run it", () => {
@@ -967,7 +967,7 @@ describe("nested creation and disposed deps", () => {
         });
         c.peek(reader);
         expect(caught).toBe("Cannot read a disposed node or yourself");
-        app.dispose();
+        c.dispose(app);
     });
 
     test("an effect whose dep was disposed stops reacting and re-reading it throws", () => {
@@ -989,12 +989,12 @@ describe("nested creation and disposed deps", () => {
                 cx.get(b);
             });
         });
-        other.dispose();
+        c.dispose(other);
         expect(runs).toBe(1);
         c.set(b, 2);
         expect(runs).toBe(2);
         expect(errors).toEqual(["Cannot read a disposed node or yourself"]);
-        app.dispose();
+        c.dispose(app);
     });
 
     /**
@@ -1050,7 +1050,7 @@ describe("nested creation and disposed deps", () => {
         /** The compute's PANIC reaches the effect re-wrapped as FATAL, see
          *  the REFUSE propagation test above for the root cause. */
         expect(errors.length).toBe(1);
-        app.dispose();
+        c.dispose(app);
     });
 
     test("effect created in an effect reads a signal created in the same run", () => {
@@ -1070,7 +1070,7 @@ describe("nested creation and disposed deps", () => {
         c.set(outer, 2);
         c.set(local, 201);
         expect(seen).toEqual([100, 101, 200, 201]);
-        app.dispose();
+        c.dispose(app);
     });
 });
 
@@ -1087,7 +1087,7 @@ describeSrc("subscriber bookkeeping", () => {
         }
         for (let i = 0; i < 50; i++) {
             if (i % 5 !== 0) {
-                effects[i].dispose();
+                c.dispose(effects[i]);
             }
         }
         c.set(s, 1);
@@ -1111,7 +1111,7 @@ describeSrc("subscriber bookkeeping", () => {
         let victimRuns = 0;
         c.effect((cx) => {
             if (cx.get(s) > 0) {
-                victim.dispose();
+                c.dispose(victim);
             }
         });
         victim = c.effect((cx) => {
@@ -1132,7 +1132,7 @@ describeSrc("subscriber bookkeeping", () => {
         self = c.effect((cx) => {
             runs++;
             if (cx.get(s) === 1) {
-                self.dispose();
+                c.dispose(self);
             }
         });
         c.set(s, 1);

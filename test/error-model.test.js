@@ -38,7 +38,7 @@ function healthy() {
         c.set(s, 3);
         c.set(s, 4);
     });
-    r.dispose();
+    c.dispose(r);
     c.set(s, 5);
     return log;
 }
@@ -490,7 +490,7 @@ describe("FATAL tears its tree down", () => {
         let r1;
         r1 = root((r) => {
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(gate);
             });
             r.effect((cx) => {
@@ -520,7 +520,7 @@ describe("FATAL tears its tree down", () => {
             const r1 = root((r) => {
                 r.spawn(async (cx) => {
                     cx.get(s);
-                    cx.shield();
+                    cx.shield(true);
                     await cx.suspend(Promise.resolve());
                     cx.fatal("shielded");
                     after = true;
@@ -680,7 +680,7 @@ describe("a FATAL a handler escalates to during a disposal", () => {
                 });
             });
         });
-        const err = thrown(() => r1.dispose());
+        const err = thrown(() => c.dispose(r1));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err).map((e) => e.message)).toEqual(["cleanup"]);
         expect(seen).toEqual(["own: cleanup"]);
@@ -697,11 +697,11 @@ describe("a teardown released by a shield", () => {
                 throw new Error("root cleanup");
             });
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(gate);
             });
         });
-        const err = thrown(() => r1.dispose(true));
+        const err = thrown(() => c.dispose(r1, true));
         expect(err.type).toBe(Defect.Panic);
         expect(err.error.message).toBe("root cleanup");
         expect(r1.is(Status.Disposed)).toBe(true);
@@ -1171,7 +1171,7 @@ describe("what the caller gets", () => {
         expect(err.error).toBeInstanceOf(Error);
         expect(err.error.message).toBe("Cycle detected");
         expect(err.inner).toBe(null);
-        r.dispose();
+        c.dispose(r);
         expect(healthy()).toEqual(HEALTHY);
     });
 
@@ -1323,7 +1323,7 @@ describe("c.fatal() wherever it is called", () => {
         expect(r1.is(Status.Disposed)).toBe(true);
         expect(log).toEqual(["cleanup"]);
         const r2 = root(() => {});
-        r2.dispose();
+        c.dispose(r2);
         const err2 = thrown(() => r2.fatal("late"));
         expect(isFatal(err2)).toBe(true);
         expect(errorsOf(err2)).toEqual(["late"]);
@@ -1644,6 +1644,6 @@ describe("c.refuse() without returning its Defect", () => {
             expect(err.error).toBe(value);
             expect(node.is(Status.Error)).toBe(true);
         }
-        t.dispose();
+        c.dispose(t);
     });
 });

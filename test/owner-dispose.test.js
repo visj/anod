@@ -48,7 +48,7 @@ describe("a compute knows its owner", () => {
 			});
 			c.peek(k);
 		});
-		expect(thrown(() => k.dispose())).toBe(null);
+		expect(thrown(() => c.dispose(k))).toBe(null);
 		expect(errs).toEqual(["kc"]);
 	});
 
@@ -72,7 +72,7 @@ describe("a compute knows its owner", () => {
 					return 2;
 				});
 				c.peek(k2);
-				k2.dispose();
+				c.dispose(k2);
 			});
 		});
 		expect(errs).toEqual(["inner"]);
@@ -90,7 +90,7 @@ describe("a compute knows its owner", () => {
 			return 1;
 		});
 		c.peek(k);
-		const err = thrown(() => k.dispose());
+		const err = thrown(() => c.dispose(k));
 		expect(err.error).toBe("alone");
 	});
 
@@ -123,7 +123,7 @@ describe("a compute knows its owner", () => {
 			});
 		});
 		load.resolve();
-		Promise.resolve().then(() => app.dispose(true));
+		Promise.resolve().then(() => c.dispose(app, true));
 		await settle();
 		expect(log).toEqual(["root cleanup", "continued"]);
 		expect(app.is(Status.Disposed)).toBe(true);
@@ -137,7 +137,7 @@ describe("a compute knows its owner", () => {
 			owner = r;
 		});
 		for (let i = 0; i < 100; i++) {
-			owner.compute(() => i).dispose();
+			c.dispose(owner.compute(() => i));
 		}
 		expect(owner._owned.length).toBe(0);
 	});
@@ -150,7 +150,7 @@ describe("a compute knows its owner", () => {
 		});
 		expect(k._owner).toBe(owner);
 		expect(c.compute(() => 1)._owner).toBe(null);
-		k.dispose();
+		c.dispose(k);
 		expect(k._owner).toBe(null);
 	});
 });
@@ -161,11 +161,11 @@ describe("dispose() returns a promise", () => {
 		const app = root((r) => {
 			r.cleanup(() => log.push("cleanup"));
 		});
-		const done = app.dispose();
+		const done = c.dispose(app);
 		expect(log).toEqual(["cleanup"]);
 		expect(done).toBeInstanceOf(Promise);
 		await done;
-		expect(app.dispose()).toBeInstanceOf(Promise);
+		expect(c.dispose(app)).toBeInstanceOf(Promise);
 	});
 
 	test("every node's dispose() returns one", async () => {
@@ -176,7 +176,7 @@ describe("dispose() returns a promise", () => {
 			e = r.effect(() => {});
 			a = r.on(s, () => {});
 		});
-		await Promise.all([k.dispose(), e.dispose(), a.dispose()]);
+		await Promise.all([c.dispose(k), c.dispose(e), c.dispose(a)]);
 		expect(k.is(Status.Disposed) && e.is(Status.Disposed) && a.is(Status.Disposed)).toBe(true);
 	});
 
@@ -193,7 +193,7 @@ describe("dispose() returns a promise", () => {
 		});
 		load.resolve();
 		Promise.resolve().then(() => {
-			app.dispose().then(() => log.push("resolved"));
+			c.dispose(app).then(() => log.push("resolved"));
 			log.push("returned");
 		});
 		await settle();
@@ -206,12 +206,12 @@ describe("dispose() returns a promise", () => {
 		const app = root((r) => {
 			r.cleanup(() => log.push("root cleanup"));
 			r.spawn(async (cx) => {
-				cx.shield();
+				cx.shield(true);
 				await cx.suspend(done.promise);
 				log.push("saved");
 			});
 		});
-		app.dispose().then(() => log.push("resolved"));
+		c.dispose(app).then(() => log.push("resolved"));
 		await settle();
 		expect(log).toEqual([]);
 		done.resolve();
@@ -224,13 +224,13 @@ describe("dispose() returns a promise", () => {
 		const app = root((r) => {
 			r.cleanup(() => log.push("root cleanup"));
 			r.spawn(async (cx) => {
-				cx.shield();
+				cx.shield(true);
 				await cx.suspend(new Promise(() => {}));
 			});
 		});
-		app.dispose().then(() => log.push("plain resolved"));
+		c.dispose(app).then(() => log.push("plain resolved"));
 		await settle();
-		app.dispose(true).then(() => log.push("forced resolved"));
+		c.dispose(app, true).then(() => log.push("forced resolved"));
 		await settle();
 		expect(log).toEqual(["root cleanup", "forced resolved", "plain resolved"]);
 	});
@@ -245,7 +245,7 @@ describe("dispose() returns a promise", () => {
 			});
 			r.effect((cx) => {
 				if (cx.get(s) === 1) {
-					child.dispose().then(() => log.push("resolved, disposed=" + child.is(Status.Disposed)));
+					c.dispose(child).then(() => log.push("resolved, disposed=" + child.is(Status.Disposed)));
 					log.push("returned, disposed=" + child.is(Status.Disposed));
 				}
 			});
@@ -264,11 +264,11 @@ describe("dispose() returns a promise", () => {
 				throw "cleanup failed";
 			});
 			r.spawn(async (cx) => {
-				cx.shield();
+				cx.shield(true);
 				await cx.suspend(done.promise);
 			});
 		});
-		app.dispose().then(
+		c.dispose(app).then(
 			() => log.push("resolved"),
 			() => log.push("rejected")
 		);

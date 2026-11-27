@@ -80,7 +80,7 @@ describe("channel cleanup", () => {
     await settle();
 
     /** Dispose the awaiter. _res1 is null but _responds has taskB. */
-    awaiter.dispose();
+    c.dispose(awaiter);
 
     /** TaskB settles — should not crash or deliver to dead node. */
     resolveB(20);
@@ -110,7 +110,7 @@ describe("channel cleanup", () => {
     await settle();
 
     /** Dispose the root — spawn's _res1 is null but _responds has taskB. */
-    r.dispose();
+    c.dispose(r);
 
     /** TaskB settles — should not crash. */
     resolveB(20);
@@ -213,7 +213,7 @@ describe("waiters of a disposed task", () => {
         got.push("resumed");
       });
     });
-    r.dispose();
+    c.dispose(r);
     release(1);
     await settle();
     expect(got).toEqual([]);
@@ -259,7 +259,7 @@ describe("waiters of a disposed task", () => {
         log.push("never");
       });
     });
-    t.dispose();
+    c.dispose(t);
     await settle();
     expect(log).toEqual(["task cleanup", "spawn " + Defect.Panic + " Awaited task was disposed"]);
   });
@@ -273,8 +273,8 @@ describe("waiters of a disposed task", () => {
     const rA = root((r) => {
       r.task(async (cx) => await cx.suspend(B));
     });
-    rA.dispose();
-    expect(() => rB.dispose()).not.toThrow();
+    c.dispose(rA);
+    expect(() => c.dispose(rB)).not.toThrow();
     release(1);
     await settle();
   });
@@ -291,7 +291,7 @@ describe("waiters of a disposed task", () => {
         cx.cleanup(() => log.push("clean"));
         cx.suspend(task, (v) => {
           log.push("got" + v);
-          sp.dispose();
+          c.dispose(sp);
           log.push("after");
         });
       });

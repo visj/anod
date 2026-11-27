@@ -4,7 +4,8 @@ import { signal, root, c, Mode, Status, Defect } from "#anod";
 /**
  * Round 10, activation contexts and the 4b7dc44 refactor: nodeOf/liveOf
  * forwarding, ended and disposed contexts, inStep, the array await
- * without awaitAll, responders kept only in _responds, onSettle, and
+ * without awaitAll, responders (in _res1 and _responds again since
+ * feat/soft-shield), onSettle, and
  * c.touch(x, fn).
  */
 
@@ -30,7 +31,7 @@ function outcome(fn) {
     return ["throw", e && e.message !== void 0 ? e.message : e];
   }
 }
-const responds = (n) => (n._chan !== null && n._chan._responds !== null ? n._chan._responds.length : 0);
+const responds = (n) => n._chan === null ? 0 : (n._chan._res1 !== null ? 1 : 0) + (n._chan._responds !== null ? n._chan._responds.length : 0);
 const waiters = (n) => (n._chan !== null && n._chan._waiters !== null ? n._chan._waiters.length / 2 : 0);
 
 describe("hooks registered during a re-run's teardown", () => {
@@ -73,7 +74,7 @@ describe("hooks registered during a re-run's teardown", () => {
     c.set(s, 3);
     await tick();
     expect(log).toEqual(["run1", "cleanup1", "inner1", "run2", "--", "cleanup2", "inner2", "run3"]);
-    r.dispose();
+    c.dispose(r);
   });
 
   /** VERDICT: BUG (same root cause, addHook without FLAG_CLEANING). An
@@ -99,7 +100,10 @@ describe("hooks registered during a re-run's teardown", () => {
 });
 
 describe("version() in a teardown", () => {
-  /** VERDICT: UNCLEAR. In the teardown of a re-run, the old activation's
+  /** FIXED (D12, 2026-11-28): _update() stamps _time and _run once the
+   *  teardown is done (stamp()), and a task's or a spawn's context keeps
+   *  its activation's time. Originally:
+   *  VERDICT: UNCLEAR. In the teardown of a re-run, the old activation's
    *  task context is still live (by design: cleanups may write through
    *  it), but c.version() already gives the NEW run's number (seen: run0
    *  v=2, its cleanup v=6, run1 v=6). On disposal the same cleanup gets
@@ -128,7 +132,67 @@ describe("version() in a teardown", () => {
     c.set(s, 1);
     await tick();
     expect(cleanups[0]).toBe(runs[0]);
-    r.dispose();
+    c.dispose(r);
+  });
+
+  test("a sync effect's and a sync compute's cleanups see their own run's version", () => {
+    const s = signal(0);
+    const log = [];
+    const r = root((r) => {
+      r.effect((c) => {
+        const v = c.get(s) + ":" + c.version();
+        c.cleanup(() => log.push("effect " + v + " " + c.version()));
+      });
+      const n = r.compute((c) => {
+        const v = c.get(s) + ":" + c.version();
+        c.controller();
+        c.cleanup(() => log.push("compute " + v + " " + c.version()));
+        return v;
+      });
+      r.effect((c) => { c.get(n); });
+    });
+    c.set(s, 1);
+    expect(log.length).toBe(2);
+    for (const line of log) {
+      const [, v, seen] = line.split(" ");
+      expect(seen).toBe(v.split(":")[1]);
+    }
+    c.dispose(r);
+  });
+
+  test("a spawn's cleanup sees its run's version on disposal, and an ended context -1", async () => {
+    const s = signal(0);
+    const log = [];
+    let kept;
+    const r = root((r) => {
+      r.spawn(async (c) => {
+        c.get(s);
+        kept = c;
+        const v = c.version();
+        c.cleanup(() => log.push(c.version() === v));
+      });
+    });
+    await c.dispose(r);
+    expect(log).toEqual([true]);
+    expect(kept.version()).toBe(-1);
+  });
+
+  test("a task's body after a write took the place of its load gets -1", async () => {
+    let resolve;
+    const versions = [];
+    const t = c.task(async (c) => {
+      versions.push(c.version());
+      await new Promise((r) => { resolve = r; });
+      versions.push(c.version());
+      return 1;
+    });
+    c.set(t, 5);
+    resolve();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(versions[0]).toBeGreaterThan(0);
+    expect(versions[1]).toBe(-1);
+    expect(c.peek(t)).toBe(5);
+    c.dispose(t);
   });
 });
 
@@ -162,7 +226,7 @@ describe("adopting thenables", () => {
     expect(thrown).toBe(null);
     expect(t.is(Status.Loading)).toBe(false);
     expect(t.is(Status.Error)).toBe(true);
-    r.dispose();
+    c.dispose(r);
   });
 
   /** VERDICT: UNCLEAR (low: Promises/A+ thenables never fulfil with a
@@ -185,7 +249,7 @@ describe("adopting thenables", () => {
     await tick();
     expect(c.peek(viaAsync)).toBe(7);
     expect(c.peek(sync)).toBe(7);
-    r.dispose();
+    c.dispose(r);
   });
 });
 
@@ -209,7 +273,7 @@ describe("pinned (passing)", () => {
       touch: () => ctx.touch(other, () => {}),
       batch: () => ctx.batch(() => 1),
       guard: () => ctx.guard(() => {}),
-      defer: () => ctx.defer(other),
+      shield: () => ctx.shield(),
       error: () => ctx.error(other),
       loading: () => ctx.loading(),
       is: () => ctx.is(Status.Loading),
@@ -233,7 +297,7 @@ describe("pinned (passing)", () => {
     ctx.suspend(Promise.resolve(1)).then(() => { resumed = true; });
     await tick();
     expect(resumed).toBe(false);
-    r.dispose();
+    c.dispose(r);
   });
 
   test("an ended spawn context throws ENDED for its owner methods too", async () => {
@@ -250,7 +314,7 @@ describe("pinned (passing)", () => {
     const ended = {
       post: () => ctx.post(() => {}),
       fatal: () => ctx.fatal(1),
-      shield: () => ctx.shield(),
+      shield: () => ctx.shield(true),
       recover: () => ctx.recover(() => {}),
       compute: () => ctx.compute(() => 1),
       task: () => ctx.task(1),
@@ -261,7 +325,7 @@ describe("pinned (passing)", () => {
     for (const k in ended) {
       expect([k, outcome(ended[k])]).toEqual([k, ["throw", ENDED]]);
     }
-    r.dispose();
+    c.dispose(r);
   });
 
   test("a write that takes the place of a load ends the context after its cleanups ran with it", async () => {
@@ -284,7 +348,7 @@ describe("pinned (passing)", () => {
     await tick();
     expect(log).toEqual(["cleanup current=true"]);
     expect(c.peek(t)).toBe(9);
-    r.dispose();
+    c.dispose(r);
   });
 
   test("a disposed compute's c writes inside another node's run, and throws ENDED from outside", () => {
@@ -292,7 +356,7 @@ describe("pinned (passing)", () => {
     const t = signal(0);
     let cc;
     const comp = c.compute((c) => { cc = c; return c.get(s); });
-    comp.dispose();
+    c.dispose(comp);
     const inside = [];
     c.effect((c) => {
       c.get(s);
@@ -311,11 +375,11 @@ describe("pinned (passing)", () => {
     const r = root((r) => {
       rc = r;
       r.cleanup(() => {
-        r.dispose();
+        c.dispose(r);
         r.set(s, 1);
       });
     });
-    r.dispose();
+    c.dispose(r);
     expect(c.peek(s)).toBe(1);
     expect(outcome(() => rc.batch(() => 1))).toEqual(["throw", ENDED]);
   });
@@ -328,8 +392,8 @@ describe("pinned (passing)", () => {
       r.spawn(async (c) => { c.cleanup(() => { log.push("s"); c.cleanup(() => log.push("s-inner")); }); });
     });
     await tick();
-    e.dispose();
-    r.dispose();
+    c.dispose(e);
+    c.dispose(r);
     log.push("after");
     expect(log).toEqual(["e", "e-inner", "s", "s-inner", "r", "r-inner", "after"]);
   });
@@ -348,7 +412,7 @@ describe("pinned (passing)", () => {
     });
     await tick();
     expect(seen).toEqual([0, 1]);
-    r.dispose();
+    c.dispose(r);
   });
 
   test("c.touch(x, fn) in a step lands with the step's other writes", async () => {
@@ -365,7 +429,7 @@ describe("pinned (passing)", () => {
     });
     await tick();
     expect(seen).toEqual([[0, 0], [1, 1]]);
-    r.dispose();
+    c.dispose(r);
   });
 
   test("c.touch(x, fn): fn gets a queued write's value; a disposed x throws; fn may dispose x", () => {
@@ -383,7 +447,7 @@ describe("pinned (passing)", () => {
 
     let comp;
     const r = root((r) => { comp = r.compute(() => ({ n: 1 })); });
-    expect(outcome(() => c.touch(comp, () => r.dispose()))).toEqual(["ok", void 0]);
+    expect(outcome(() => c.touch(comp, () => c.dispose(r)))).toEqual(["ok", void 0]);
     expect(outcome(() => c.touch(comp))[0]).toBe("throw");
   });
 
@@ -400,7 +464,7 @@ describe("pinned (passing)", () => {
       await tick();
       expect(got).toEqual([[], [1, "a", null]]);
       expect(got[1]).not.toBe(input);
-      r.dispose();
+      c.dispose(r);
     });
 
     test("the same promise twice; the first rejection wins; a throwing then rejects", async () => {
@@ -421,7 +485,7 @@ describe("pinned (passing)", () => {
       d1.reject("one");
       await tick();
       expect(got).toEqual([[3, 3], "two", "bad then"]);
-      r.dispose();
+      c.dispose(r);
     });
 
     test("a re-run drops the old array's late result", async () => {
@@ -441,7 +505,7 @@ describe("pinned (passing)", () => {
       ds[1].resolve("new");
       await tick();
       expect(after).toEqual([["new", 2]]);
-      r.dispose();
+      c.dispose(r);
     });
 
     test("the callback form over promises resolves and rejects through its callbacks", async () => {
@@ -456,7 +520,7 @@ describe("pinned (passing)", () => {
       d3.reject("x");
       await tick();
       expect([c.peek(sum), c.peek(caught)]).toEqual([3, "caught:x"]);
-      r.dispose();
+      c.dispose(r);
     });
 
     test("tasks, promises and values mixed, in an async fn and in a generator", async () => {
@@ -474,12 +538,33 @@ describe("pinned (passing)", () => {
       await tick();
       /** The generator resumes in the settle, the await a microtask later. */
       expect(got).toEqual([["t", "p", 8], ["t", "p", 7]]);
-      r.dispose();
+      c.dispose(r);
     });
   });
 
   /** They read engine fields, which the dist build renames. */
-  describeSrc("responders in _responds only", () => {
+  describeSrc("responders in _res1 and _responds", () => {
+    test("one wait at a time keeps its responder in _res1, and allocates no array", async () => {
+      const d1 = deferred(), d2 = deferred();
+      let t1, t2, sp;
+      const r = root((r) => {
+        t1 = r.task(async (c) => await c.suspend(d1.promise));
+        t2 = r.task(async (c) => await c.suspend(d2.promise));
+        sp = r.spawn(async (c) => {
+          await c.suspend(t1);
+          await c.suspend(t2);
+        });
+      });
+      expect([sp._chan._res1 === t1, sp._chan._responds]).toEqual([true, null]);
+      d1.resolve(1);
+      await tick();
+      expect([sp._chan._res1 === t2, sp._chan._responds]).toEqual([true, null]);
+      d2.resolve(2);
+      await tick();
+      expect([sp._chan._res1, sp._chan._responds]).toEqual([null, null]);
+      c.dispose(r);
+    });
+
     test("[t, t] waits once per slot and leaves no waiter or responder behind", async () => {
       const d = deferred();
       let t, sp, got;
@@ -490,7 +575,7 @@ describe("pinned (passing)", () => {
       d.resolve(3);
       await tick();
       expect([got, responds(sp), waiters(t)]).toEqual([[3, 3], 0, 0]);
-      r.dispose();
+      c.dispose(r);
     });
 
     test("one of two awaited tasks disposed: the await rejects with the panic, and the other is left", async () => {
@@ -503,12 +588,12 @@ describe("pinned (passing)", () => {
           try { await c.suspend([t1, t2]); } catch (e) { got = e; }
         });
       });
-      inner.dispose();
+      c.dispose(inner);
       await tick();
       expect(got instanceof Defect && got.type).toBe(Defect.Panic);
       expect(got.error.message).toBe("Awaited task was disposed");
       expect([responds(sp), waiters(t2)]).toEqual([0, 0]);
-      r.dispose();
+      c.dispose(r);
     });
 
     test("many awaits in one activation, single and array, leave no responders", async () => {
@@ -536,7 +621,7 @@ describe("pinned (passing)", () => {
       expect(done).toBe(true);
       expect(responds(sp)).toBe(0);
       for (const t of tasks) expect(waiters(t)).toBe(0);
-      r.dispose();
+      c.dispose(r);
     });
 
     test("an awaiter re-run before the task settles: its old callback never runs, nothing is left", async () => {
@@ -557,7 +642,7 @@ describe("pinned (passing)", () => {
       d.resolve(1);
       await tick();
       expect([log, responds(w), waiters(t)]).toEqual([["cb1"], 0, 0]);
-      r.dispose();
+      c.dispose(r);
     });
   });
 
@@ -575,6 +660,6 @@ describe("pinned (passing)", () => {
     expect(c.peek(a)).toBe(4);
     expect(b.is(Status.Error)).toBe(true);
     expect(c.peek(b).error).toBe("no");
-    r.dispose();
+    c.dispose(r);
   });
 });

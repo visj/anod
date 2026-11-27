@@ -144,7 +144,7 @@ describe("effect", () => {
             c.set(s1, c.peek(s1) + 1);
             expect(calls).toBe(1); // "Update causes 1 cleanup"
 
-            r1.dispose();
+            c.dispose(r1);
             expect(calls).toBe(2); // "Dispose triggers final cleanup"
 
             c.set(s1, c.peek(s1) + 1);
@@ -365,7 +365,7 @@ describe("effect", () => {
             const s1 = signal(3);
             const seen = [];
             const e1 = c.effect(s1, v => { seen.push(v); }, Mode.Lazy);
-            e1.refresh();
+            c.refresh(e1);
             c.set(s1, 4);
             expect(seen).toEqual([3, 4]);
         });

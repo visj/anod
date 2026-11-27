@@ -30,7 +30,7 @@ function deferred() {
  * pulls and promise resolutions in random order; once everything has
  * settled, every task must hold the value computed from scratch, and every
  * reader must have seen the final values. Kinds: 0 awaits in a loop, 2 sync,
- * 3 array await after an await, 5 c.defer(), 6 setup form, 7 async
+ * 3 array await after an await, 5 a soft c.shield(), 6 setup form, 7 async
  * generator.
  */
 async function fuzz(seed) {
@@ -92,7 +92,8 @@ async function fuzz(seed) {
 				};
 			} else if (kind === 5) {
 				fn = async (c) => {
-					const vals = deps.map((d) => (d.sig ? c.defer(d.n) : 0));
+					const vals = deps.map((d) => (d.sig ? c.get(d.n) : 0));
+					c.shield();
 					await c.suspend(delay());
 					const tasks = await c.suspend(deps.filter((d) => !d.sig).map((d) => d.n));
 					let k = 0;
@@ -141,7 +142,7 @@ async function fuzz(seed) {
 				});
 			} else {
 				rc.spawn(async (c) => {
-					c.shield();
+					c.shield(true);
 					await c.suspend(a.node);
 					await c.suspend(delay());
 					const bv = await c.suspend(b.node);
@@ -166,7 +167,7 @@ async function fuzz(seed) {
 					c.set(sigs[k], w);
 				});
 			} else if (a < 5) {
-				specs[ri(NT)].node.refresh();
+				c.refresh(specs[ri(NT)].node);
 			} else if (a < 6) {
 				c.peek(specs[ri(NT)].node);
 			} else if (pending.length) {
@@ -216,7 +217,7 @@ async function fuzz(seed) {
 	if (errors.length) {
 		problems.push("errors");
 	}
-	r.dispose();
+	c.dispose(r);
 	return problems;
 }
 
@@ -321,7 +322,7 @@ describe("randomized: every activation ends exactly once", () => {
 					await settle();
 				}
 				await settle();
-				r.dispose();
+				c.dispose(r);
 				for (const [n, count] of finals) {
 					expect(`seed ${seed} run ${n}: ${count}`).toBe(`seed ${seed} run ${n}: 1`);
 				}

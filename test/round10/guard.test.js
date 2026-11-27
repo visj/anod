@@ -56,7 +56,7 @@ describe("guarded writes", () => {
 		c.set(t, 5);
 		expect(c.peek(b)).toBe(1);
 		expect(runs).toBe(1);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	/** VERDICT: BUG. Another run's write that the guarded commit wakes
@@ -98,7 +98,7 @@ describe("guarded writes", () => {
 		await settle();
 		expect(c.peek(x)).toBe(7);
 		expect(seen).toEqual([0, 7]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	/** VERDICT: BUG. A writer that waits, through a callback suspend, on
@@ -131,7 +131,7 @@ describe("guarded writes", () => {
 		await settle();
 		expect(got).toEqual([5]);
 		expect(sp.is(Status.Loading)).toBe(false);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	/** VERDICT: BUG. A guard is dropped when the writes its step queued
@@ -211,7 +211,7 @@ describe("guarded writes", () => {
 		await settle();
 		expect(seen).toEqual([5, 1]);
 		expect(c.peek(s)).toBe(1);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	/** VERDICT: UNCLEAR. A lazy compute writer that is only pending when
@@ -247,7 +247,7 @@ describe("guarded writes", () => {
 		expect(c.peek(s)).toBe(1);
 		expect(c.peek(w)).toBe(0);
 		expect(runs).toBe(1);
-		w.dispose();
+		c.dispose(w);
 	});
 
 	/** VERDICT: UNCLEAR. Whether a cleanup's write, caused by a dispose
@@ -273,14 +273,14 @@ describe("guarded writes", () => {
 				runs++;
 				c.get(s);
 				if (runs === 1) {
-					c.guard(() => inner.dispose());
+					c.guard(() => c.dispose(inner));
 				}
 			});
 		});
 		await settle();
 		expect(c.peek(s)).toBe(5);
 		expect(runs).toBe(1);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	/** VERDICT: UNCLEAR. A c.get() in fn on a spawn's context, while the
@@ -317,7 +317,7 @@ describe("guarded writes", () => {
 		c.set(o, 1);
 		await settle();
 		expect(runs).toBe(2);
-		r.dispose();
+		c.dispose(r);
 	});
 });
 
@@ -340,7 +340,7 @@ describe("pinned (passing)", () => {
 		});
 		await settle();
 		expect(seen).toEqual([0, 7]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a writable compute that writes itself in a guard keeps the write and doesn't run again", async () => {
@@ -364,7 +364,7 @@ describe("pinned (passing)", () => {
 		expect(runs).toBe(2);
 		await settle();
 		expect(runs).toBe(2);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("an eager compute writer, and an eager compute between writer and write, are guarded", async () => {
@@ -396,8 +396,8 @@ describe("pinned (passing)", () => {
 		expect(c.peek(w)).toBe(0);
 		expect(c.peek(b)).toBe(2);
 		expect(eruns).toBe(1);
-		r.dispose();
-		w.dispose();
+		c.dispose(r);
+		c.dispose(w);
 	});
 
 	test("a post's first write, made in fn, is guarded; its settle is a change of its own", async () => {
@@ -427,7 +427,7 @@ describe("pinned (passing)", () => {
 		await settle();
 		expect(t.is(Status.Loading)).toBe(false);
 		expect(runs).toBe(2);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("c.touch() and a write to a value task in fn are guarded", async () => {
@@ -454,7 +454,7 @@ describe("pinned (passing)", () => {
 		expect(c.peek(s).n).toBe(1);
 		expect(c.peek(t)).toBe(3);
 		expect(runs).toBe(1);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("fn that writes and then disposes the writer's owner keeps the write, and other readers see it", async () => {
@@ -468,7 +468,7 @@ describe("pinned (passing)", () => {
 				if (c.get(go)) {
 					c.guard((c) => {
 						c.set(s, 1);
-						r.dispose();
+						c.dispose(r);
 					});
 				}
 			});
@@ -479,7 +479,7 @@ describe("pinned (passing)", () => {
 		c.set(go, true);
 		expect(c.peek(s)).toBe(1);
 		expect(seen).toEqual([0, 1]);
-		r2.dispose();
+		c.dispose(r2);
 	});
 
 	test("a lazy compute writer with no readers isn't run again by its guard", async () => {
@@ -498,6 +498,6 @@ describe("pinned (passing)", () => {
 		expect(c.peek(s)).toBe(1);
 		expect(c.peek(w)).toBe(0);
 		expect(runs).toBe(1);
-		w.dispose();
+		c.dispose(w);
 	});
 });

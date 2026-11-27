@@ -509,7 +509,7 @@ describe("compute", () => {
             const s1 = signal(3);
             let runs = 0;
             const c1 = c.compute(c => { runs++; return c.get(s1); }, void 0, Mode.Lazy);
-            c1.refresh();
+            c.refresh(c1);
             expect(runs).toBe(0);
             expect(c.peek(c1)).toBe(3);
             expect(runs).toBe(1);
@@ -601,12 +601,12 @@ describe("compute", () => {
             let runs = 0;
             const c1 = c.compute(() => { runs++; return ext; }, void 0, Mode.Eager);
             ext = 2;
-            c1.refresh();
+            c.refresh(c1);
             expect(runs).toBe(2);
             const seen = [];
             c.effect(c => { seen.push(c.get(c1)); });
             ext = 3;
-            c1.refresh();
+            c.refresh(c1);
             expect(seen).toEqual([2, 3]);
         });
 
@@ -614,7 +614,7 @@ describe("compute", () => {
             const s1 = signal(1);
             let runs = 0;
             const c1 = c.compute(c => { runs++; return c.get(s1); }, void 0, Mode.Eager);
-            c1.dispose();
+            c.dispose(c1);
             c.set(s1, 2);
             expect(runs).toBe(1);
         });

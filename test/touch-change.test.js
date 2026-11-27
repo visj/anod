@@ -98,7 +98,7 @@ describe("c.touch(s, fn)", () => {
     await tick();
     expect(c.peek(list)).toEqual([1, 2]);
     expect(seen).toEqual([0, 2]);
-    r.dispose();
+    c.dispose(r);
   });
 
   test("a compute that returns the same object stops the change, unless it calls c.equal(false)", () => {

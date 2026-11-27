@@ -324,7 +324,7 @@ describe("c.error()", () => {
   test("is a read: on a disposed sender it fails the reader", () => {
     const s = signal(0);
     const a = c.compute((cx) => cx.get(s));
-    a.dispose();
+    c.dispose(a);
     const b = c.compute((cx) => cx.error(a));
     expect(b.is(Status.Error)).toBe(true);
     expect(c.peek(b).type).toBe(Defect.Panic);

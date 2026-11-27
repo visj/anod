@@ -40,9 +40,9 @@ describe("a generator task", () => {
 		expect(t.is(Status.Loading)).toBe(true);
 		await settle();
 		expect(c.peek(t)).toBe(8);
-		t.dispose();
-		a.dispose();
-		b.dispose();
+		c.dispose(t);
+		c.dispose(a);
+		c.dispose(b);
 	});
 
 	test("settled yields continue in one job, without a microtask, and settle the run as a sync one", () => {
@@ -57,7 +57,7 @@ describe("a generator task", () => {
 		});
 		expect(c.peek(t)).toBe(1 + 5 + 5 + 5);
 		expect(t.is(Status.Loading)).toBe(false);
-		t.dispose();
+		c.dispose(t);
 	});
 
 	test("a long run of settled yields runs in constant stack", () => {
@@ -69,7 +69,7 @@ describe("a generator task", () => {
 			return n;
 		});
 		expect(c.peek(t)).toBe(100000);
-		t.dispose();
+		c.dispose(t);
 	});
 
 	test("a rejection is thrown in at the yield: a try/catch takes it as a Defect", async () => {
@@ -83,7 +83,7 @@ describe("a generator task", () => {
 		c.peek(t);
 		await settle();
 		expect(c.peek(t)).toBe("caught boom");
-		t.dispose();
+		c.dispose(t);
 	});
 
 	test("an uncaught rejection, or a throw, fails the run", async () => {
@@ -100,8 +100,8 @@ describe("a generator task", () => {
 		expect(t.is(Status.Error)).toBe(true);
 		expect(c.peek(t).error.message).toBe("boom");
 		expect(c.peek(u).error.message).toBe("thrown");
-		t.dispose();
-		u.dispose();
+		c.dispose(t);
+		c.dispose(u);
 	});
 
 	test("reads before and after a yield are tracked: a change re-runs it", async () => {
@@ -126,7 +126,7 @@ describe("a generator task", () => {
 		await settle();
 		expect(c.peek(t)).toBe("user2:1");
 		expect(runs).toEqual(["user1", "user1", "user2"]);
-		t.dispose();
+		c.dispose(t);
 	});
 
 	test("a stale value is never sent into a newer run", async () => {
@@ -148,7 +148,7 @@ describe("a generator task", () => {
 		await settle();
 		expect(seen).toEqual(["1:new"]);
 		expect(c.peek(t)).toBe("new");
-		t.dispose();
+		c.dispose(t);
 	});
 
 	test("a task waiting on a generator task resumes when it settles", async () => {
@@ -161,8 +161,8 @@ describe("a generator task", () => {
 		d.resolve(5);
 		await settle();
 		expect(c.peek(waiter)).toBe(11);
-		waiter.dispose();
-		gen.dispose();
+		c.dispose(waiter);
+		c.dispose(gen);
 	});
 
 	test("a bound generator task gets the dep's value", async () => {
@@ -178,7 +178,7 @@ describe("a generator task", () => {
 		c.peek(t);
 		await settle();
 		expect(c.peek(t)).toBe(30);
-		t.dispose();
+		c.dispose(t);
 	});
 
 	test("a function that returns a generator is driven too, and a plain iterator is a value", () => {
@@ -190,8 +190,8 @@ describe("a generator task", () => {
 		const u = c.task(() => it);
 		expect(c.peek(t)).toBe(3);
 		expect(c.peek(u)).toBe(it);
-		t.dispose();
-		u.dispose();
+		c.dispose(t);
+		c.dispose(u);
 	});
 });
 
@@ -212,7 +212,7 @@ describe("a generator's finally", () => {
 		c.set(s, 1);
 		expect(log).toEqual(["cleanup 0", "finally 0"]);
 		await settle();
-		sp.dispose();
+		c.dispose(sp);
 		expect(log).toEqual(["cleanup 0", "finally 0", "cleanup 1", "finally 1"]);
 	});
 
@@ -228,7 +228,7 @@ describe("a generator's finally", () => {
 		c.peek(t);
 		await settle();
 		expect(c.peek(t)).toBe(1);
-		t.dispose();
+		c.dispose(t);
 		expect(log).toEqual(["finally"]);
 	});
 
@@ -250,7 +250,7 @@ describe("a generator's finally", () => {
 		await settle();
 		let thrown = null;
 		try {
-			r.dispose();
+			c.dispose(r);
 		} catch (err) {
 			thrown = err;
 		}
@@ -266,7 +266,7 @@ describe("a generator's finally", () => {
 			sp = r.spawn(function* () {
 				try {
 					yield Promise.resolve();
-					sp.dispose();
+					c.dispose(sp);
 					log.push("disposed");
 					yield 2;
 					log.push("settled yield");
@@ -280,7 +280,7 @@ describe("a generator's finally", () => {
 		await settle();
 		expect(sp.is(Status.Disposed)).toBe(true);
 		expect(log).toEqual(["disposed", "settled yield", "finally"]);
-		r.dispose();
+		c.dispose(r);
 	});
 });
 
@@ -294,7 +294,7 @@ describe("a generator spawn", () => {
 		});
 		await settle();
 		expect(c.peek(out)).toBe(3);
-		sp.dispose();
+		c.dispose(sp);
 	});
 
 	test("a step's error goes to c.recover()", async () => {
@@ -311,17 +311,17 @@ describe("a generator spawn", () => {
 		});
 		await settle();
 		expect(errors).toEqual(["step threw"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
-	test("c.shield() holds a re-run until the generator ends", async () => {
+	test("c.shield(true) holds a re-run until the generator ends", async () => {
 		const s = signal(0);
 		const d = deferred();
 		const log = [];
 		const sp = c.spawn(function* (c) {
 			const n = c.get(s);
 			if (n === 0) {
-				c.shield();
+				c.shield(true);
 			}
 			log.push("start " + n);
 			yield n === 0 ? d.promise : 0;
@@ -332,7 +332,7 @@ describe("a generator spawn", () => {
 		d.resolve();
 		await settle();
 		expect(log).toEqual(["start 0", "end 0", "start 1", "end 1"]);
-		sp.dispose();
+		c.dispose(sp);
 	});
 });
 
@@ -349,8 +349,8 @@ describe("c.wait()", () => {
 		c.peek(t);
 		await settle();
 		expect(c.peek(t)).toBe(9);
-		t.dispose();
-		a.dispose();
+		c.dispose(t);
+		c.dispose(a);
 	});
 
 	test("two generators that wait in turn do not mix their values", async () => {
@@ -370,8 +370,8 @@ describe("c.wait()", () => {
 		await settle();
 		expect(c.peek(a)).toBe("a");
 		expect(c.peek(b)).toBe("b");
-		a.dispose();
-		b.dispose();
+		c.dispose(a);
+		c.dispose(b);
 	});
 
 	test("a rejection is thrown in at the yield*", async () => {
@@ -385,6 +385,6 @@ describe("c.wait()", () => {
 		c.peek(t);
 		await settle();
 		expect(c.peek(t)).toBe("caught no");
-		t.dispose();
+		c.dispose(t);
 	});
 });

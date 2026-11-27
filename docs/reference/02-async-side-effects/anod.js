@@ -18,6 +18,6 @@ export function mount({ api }) {
 
 	return {
 		select: (id) => c.set(selected, id),
-		unmount: () => app.dispose()
+		unmount: () => c.dispose(app)
 	};
 }

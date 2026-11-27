@@ -247,7 +247,7 @@ async function runPosts(seed, steps) {
             fail(steps, `${errors.length} errors reached the owner, want ${failed}`);
         }
     }
-    r.dispose();
+    c.dispose(r);
     return failures;
 }
 

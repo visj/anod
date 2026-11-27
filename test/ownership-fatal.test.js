@@ -65,7 +65,7 @@ describe("the tree a c.fatal() ends", () => {
         expect(log).toEqual(["other0", "child", "other1", "child", "top"]);
         expect(top.is(Status.Disposed)).toBe(true);
         expect(other.is(Status.Disposed)).toBe(false);
-        other.dispose();
+        c.dispose(other);
     });
 
     test("c.fatal() in an effect's own recover handler: the root's handler is not asked, and the tree goes", () => {

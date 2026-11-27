@@ -74,9 +74,9 @@ describe("batch", () => {
         c.batch(() => {
             c.set(s1, 2);
             c.touch(m);
-            e1.refresh();
-            e1.refresh();
-            c1.refresh();
+            c.refresh(e1);
+            c.refresh(e1);
+            c.refresh(c1);
         });
         expect(runs).toBe(2);
     });

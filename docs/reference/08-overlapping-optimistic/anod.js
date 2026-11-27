@@ -31,6 +31,6 @@ export function mount({ api, show }) {
 
 	return {
 		like: () => post(like, c.peek(likes) + 1),
-		unmount: () => app.dispose()
+		unmount: () => c.dispose(app)
 	};
 }

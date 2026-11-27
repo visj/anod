@@ -49,7 +49,7 @@ describe("stale activations", () => {
         await settle();
         expect(c.peek(t)).toBe("v3");
         expect(t.is(Status.Loading)).toBe(false);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("spawn: 20 rapid re-runs resolved in reverse order run only the last continuation", async () => {
@@ -75,7 +75,7 @@ describe("stale activations", () => {
         await settle();
         expect(done).toEqual([19]);
         expect(sp.is(Status.Loading)).toBe(false);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("c.version(): a raw-await continuation can detect that it went stale", async () => {
@@ -103,7 +103,7 @@ describe("stale activations", () => {
         await settle();
         expect(processed).toEqual(["b"]);
         expect(stale).toEqual(["a"]);
-        r.dispose();
+        c.dispose(r);
     });
 });
 
@@ -136,7 +136,7 @@ describe("absorbed upstream change while awaiting", () => {
         await settle();
         expect(got).toEqual(["ok"]);
         expect(loadingAfterChange).toBe(true);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -172,7 +172,7 @@ describe("absorbed upstream change while awaiting", () => {
         await settle();
         expect(t.is(Status.Error)).toBe(false);
         expect(c.peek(t)).toBe(5);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -200,7 +200,7 @@ describe("absorbed upstream change while awaiting", () => {
         await settle();
         expect(t.is(Status.Loading)).toBe(false);
         expect(c.peek(t)).toBe("done");
-        r.dispose();
+        c.dispose(r);
     });
 });
 
@@ -246,7 +246,7 @@ describe("settling to an unchanged value", () => {
         await settle();
         expect(t.is(Status.Loading)).toBe(false);
         expect(got).toEqual(["0:same", "1:same"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -276,26 +276,23 @@ describe("settling to an unchanged value", () => {
         await settle();
         expect(t.is(Status.Loading)).toBe(false);
         expect(got).toEqual([0]);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
-     * BUG. Expected (README "c.defer"): at settle time the deferred dep is
-     * subscribed, and if it changed during the fetch the task re-runs, so runs
-     * reaches 3. Actual: runs stays 2, and the task is left with no subscription
-     * to `token` at all, so later token changes are ignored too.
-     * ComputeProto._settle only calls settleDeps inside the "value changed"
-     * branch (src/internal.js:2159-2172); returning the same value as the
-     * previous activation skips it. Returning a fresh value each run gives 3.
+     * Expected: a dep that changed while a soft-shielded run was in
+     * flight re-runs the task once it settles, even when it settles to
+     * the value it had, so runs reaches 3.
      */
-    test("c.defer: a deferred dep that changed during the await re-runs the task even if the result is unchanged", async () => {
+    test("a soft shield: a dep that changed during the await re-runs the task even if the result is unchanged", async () => {
         const token = signal("t1");
         const ds = [];
         let runs = 0;
         const r = root((r) => {
             const t = r.task(async (c) => {
                 runs++;
-                c.defer(token);
+                c.get(token);
+                c.shield();
                 const d = deferred();
                 ds.push(d);
                 await c.suspend(d.promise);
@@ -307,7 +304,6 @@ describe("settling to an unchanged value", () => {
         });
         ds[0].resolve();
         await settle();
-        /** Deferred dep subscribed after the first settle: this re-runs the task. */
         c.set(token, "t2");
         await settle();
         expect(runs).toBe(2);
@@ -316,28 +312,7 @@ describe("settling to an unchanged value", () => {
         ds[1].resolve();
         await settle();
         expect(runs).toBe(3);
-        r.dispose();
-    });
-
-    /**
-     * BUG (medium). Expected: a task body that returns synchronously still
-     * "settles", so its c.defer() dep gets registered and a later change
-     * recomputes it. Actual: t.get() stays 2. The ASYNC_SYNC tail of
-     * ComputeProto._update (src/internal.js:2439-2450) writes the value
-     * directly and never calls settleDeps, so the deferred sender is never
-     * subscribed. defer() itself only falls back to val() when FLAG_ASYNC is
-     * absent (src/internal.js:1581), which is never true for a task.
-     */
-    test("c.defer in a task that returns synchronously still subscribes the deferred dep", () => {
-        const s = signal(1);
-        let t;
-        const r = root((r) => {
-            t = r.task((c) => c.defer(s) * 2);
-        });
-        expect(c.peek(t)).toBe(2);
-        c.set(s, 5);
-        expect(c.peek(t)).toBe(10);
-        r.dispose();
+        c.dispose(r);
     });
 });
 
@@ -378,7 +353,7 @@ describe("c.pending / c.rejected", () => {
         await settle();
         expect(errors.length).toBe(0);
         expect(log).toEqual(["loading", "error:boom"]);
-        r.dispose();
+        c.dispose(r);
     });
 
 });
@@ -401,7 +376,7 @@ describe("callback suspend", () => {
         });
         expect(t.is(Status.Loading)).toBe(false);
         expect(c.peek(t)).toBe(42);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -418,7 +393,7 @@ describe("callback suspend", () => {
         });
         expect(t.is(Status.Error)).toBe(true);
         expect(c.peek(t)).toEqual(panic("bad"));
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -443,7 +418,7 @@ describe("callback suspend", () => {
         });
         expect(inside).toBe(0);
         expect(c.peek(s)).toBe(1);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -472,7 +447,7 @@ describe("callback suspend", () => {
         c.set(s, 1);
         expect(t.is(Status.Error)).toBe(false);
         expect(c.peek(t)).toBe(1);
-        r.dispose();
+        c.dispose(r);
     });
 });
 
@@ -484,7 +459,7 @@ describe("shield", () => {
      * FLAG_STALE | FLAG_PENDING on the calling node (src/internal.js:2070), wiping
      * the stale mark that the lock had deferred, so EffectProto._settle sees no
      * staleness. guardedAssign does the same at src/internal.js:2016.
-     * c.lock() is c.shield() since D10, and the mid-flight unlock() test
+     * c.lock() is c.shield(true) since D10, and the mid-flight unlock() test
      * that stood here went with unlock().
      */
     test("shielded spawn: c.set() to an unrelated signal does not erase the deferred re-run", async () => {
@@ -496,7 +471,7 @@ describe("shield", () => {
             r.spawn(async (c) => {
                 const v = c.get(list);
                 runs.push(v);
-                c.shield();
+                c.shield(true);
                 const d = deferred();
                 ds.push(d);
                 await c.suspend(d.promise);
@@ -508,7 +483,7 @@ describe("shield", () => {
         await settle();
         expect(c.peek(status)).toBe("saved:a");
         expect(runs).toEqual(["a", "b"]);
-        r.dispose(true);
+        c.dispose(r, true);
     });
 });
 
@@ -533,7 +508,7 @@ describe("c.controller()", () => {
         c.set(s, 1);
         expect(ctrls[1].signal.aborted).toBe(true);
         expect(ctrls[0].signal.aborted).toBe(true);
-        r.dispose();
+        c.dispose(r);
     });
 });
 
@@ -560,7 +535,7 @@ describe("c.suspend([...])", () => {
         dr.resolve("R");
         await settle();
         expect(out).toEqual(["R", "T"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("control: a spawn that catches a single-task rejection re-runs when the task recovers", async () => {
@@ -588,7 +563,7 @@ describe("c.suspend([...])", () => {
         c.set(ok, true);
         await delay(20);
         expect(log).toEqual(["err", "B"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -630,7 +605,7 @@ describe("c.suspend([...])", () => {
         c.set(ok, true);
         await delay(20);
         expect(log).toEqual(["err", "AB"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -672,7 +647,7 @@ describe("c.suspend([...])", () => {
         c.set(ok, true);
         await delay(20);
         expect(log).toEqual(["err", "AB"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -714,7 +689,7 @@ describe("c.suspend([...])", () => {
         c.set(tv, 3);
         await settle();
         expect(log).toEqual([2, 3]);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -744,12 +719,12 @@ describe("c.suspend([...])", () => {
             });
         });
         await settle();
-        b.dispose();
+        c.dispose(b);
         da.resolve("A");
         await settle();
         expect(out).toBe("none");
         expect(errors.length).toBe(1);
-        r.dispose();
+        c.dispose(r);
     });
 });
 
@@ -770,7 +745,7 @@ describe("async iterators", () => {
         });
         await settle();
         expect(t.is(Status.Loading)).toBe(false);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("async generator that throws after a yield keeps the yield, then errors", async () => {
@@ -792,7 +767,7 @@ describe("async iterators", () => {
         expect(t.is(Status.Loading)).toBe(false);
         expect(c.peek(t).type).toBe(Defect.Panic);
         expect(c.peek(t).error.message).toBe("late");
-        r.dispose();
+        c.dispose(r);
     });
 });
 
@@ -817,7 +792,7 @@ describe("c.suspend() inputs", () => {
         });
         await settle();
         expect(got).toBe(5);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -842,7 +817,7 @@ describe("c.suspend() inputs", () => {
         });
         await settle();
         expect(got).toEqual([9]);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -869,7 +844,7 @@ describe("c.suspend() inputs", () => {
         await settle();
         expect(t.is(Status.Loading)).toBe(false);
         expect(caught).not.toBeNull();
-        r.dispose();
+        c.dispose(r);
     });
 });
 
@@ -893,7 +868,7 @@ describe("errors across await", () => {
         await settle();
         expect(t.is(Status.Error)).toBe(true);
         expect(c.peek(t)).toEqual(panic("bad"));
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -915,7 +890,7 @@ describe("errors across await", () => {
         });
         await settle();
         expect(errors).toEqual([panic("bad")]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("task: c.refuse() after an await settles as a REFUSE error", async () => {
@@ -929,7 +904,7 @@ describe("errors across await", () => {
         await settle();
         expect(t.is(Status.Error)).toBe(true);
         expect(c.peek(t)).toEqual(refuse("nope"));
-        r.dispose();
+        c.dispose(r);
     });
 
     test("disposing an awaited task delivers a PANIC error to the awaiting spawn", async () => {
@@ -947,13 +922,13 @@ describe("errors across await", () => {
                 after = true;
             });
         });
-        t.dispose();
+        c.dispose(t);
         await settle();
         expect(errors.length).toBe(1);
         expect(errors[0].type).toBe(Defect.Panic);
         expect(errors[0].error.message).toBe("Awaited task was disposed");
         expect(after).toBe(false);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("a rejection arriving after root dispose reaches no recover handler", async () => {
@@ -972,7 +947,7 @@ describe("errors across await", () => {
                 await c.suspend(d.promise);
             });
         });
-        r.dispose();
+        c.dispose(r);
         d.reject(new Error("late"));
         await settle();
         expect(errors.length).toBe(0);

@@ -120,8 +120,8 @@ describe("declarations", () => {
             root((cx) => cx.on(s, (v) => {}));
             c.effect((cx) => { cx.on(s, (v) => {}); });
             a.is(Status.Disposed);
-            a.refresh();
-            a.dispose();
+            c.refresh(a);
+            c.dispose(a);
             c.peek(n);
             c.task(0).is(Status.Loading);
             n.is(Status.Loading);

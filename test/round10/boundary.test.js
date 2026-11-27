@@ -119,7 +119,6 @@ describe("a step's queued writes land early", () => {
 	const entries = [
 		["c.get(a stale compute)", (c, e) => c.get(e.lazy)],
 		["c.peek(a stale compute)", (c, e) => c.peek(e.lazy)],
-		["c.defer(a stale compute)", (c, e) => c.defer(e.lazy)],
 		["c.loading(a lazy task)", (c, e) => c.loading(e.task)],
 		["c.compute(fn)", (c, e) => c.compute((c) => c.get(e.x))],
 		["c.effect(fn)", (c, e) => c.effect((c) => c.get(e.x))],
@@ -187,7 +186,7 @@ describe("a step's queued writes land early", () => {
 			c.spawn(async (c) => {
 				await c.suspend(d.promise);
 				c.set(a, 1);
-				other.dispose();
+				c.dispose(other);
 				log.push("a=" + c.peek(a));
 			});
 		});

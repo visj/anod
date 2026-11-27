@@ -502,10 +502,10 @@ function fuzzOne(seed, steps, opts = {}) {
                     c.touch(A[op[1]]);
                 } else if (op[0] === "dispose") {
                     const k = op[1];
-                    (k < N ? A[k] : H[k - N]).dispose();
+                    c.dispose(k < N ? A[k] : H[k - N]);
                 } else {
                     const k = op[1];
-                    (k < N ? A[k] : H[k - N]).refresh();
+                    c.refresh(k < N ? A[k] : H[k - N]);
                 }
             }
         };
@@ -551,7 +551,7 @@ function fuzzOne(seed, steps, opts = {}) {
             if (failure) throw failure;
         }
     }
-    r.dispose();
+    c.dispose(r);
     for (let k = NS; k < N; k++) {
         if (!A[k].is(Status.Disposed)) fail(`compute ${k} not disposed with its root`);
     }
@@ -748,7 +748,7 @@ function nestedFuzz(seed, steps) {
             }
         }
     }
-    r.dispose();
+    c.dispose(r);
 }
 
 describe("fuzz: nested effects against the truth", () => {
@@ -885,7 +885,7 @@ function cycleFuzz(seed, steps) {
             }
         }
     }
-    r.dispose();
+    c.dispose(r);
 }
 
 describe("fuzz: gated cycles", () => {

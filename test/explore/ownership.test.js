@@ -52,7 +52,7 @@ describeSrc("ownership", () => {
                 });
             }
         });
-        r1.dispose();
+        c.dispose(r1);
         expect(log).toEqual([3, 2, 1, 0]);
     });
 
@@ -76,7 +76,7 @@ describeSrc("ownership", () => {
         c.set(s, 1);
         c.set(s, 2);
         expect(runs).toEqual([0, 1, 2]);
-        r1.dispose();
+        c.dispose(r1);
         expect(leaf.is(Status.Disposed)).toBe(true);
         c.set(s, 3);
         expect(runs).toEqual([0, 1, 2]);
@@ -98,11 +98,11 @@ describeSrc("ownership", () => {
                 }
             });
         });
-        outer.dispose();
+        c.dispose(outer);
         expect(inner.is(Status.Disposed)).toBe(false);
         c.set(s, 1);
         expect(log).toEqual([0, 1]);
-        inner.dispose();
+        c.dispose(inner);
     });
 
     /**
@@ -122,10 +122,10 @@ describeSrc("ownership", () => {
         });
         for (let i = 0; i < 100; i++) {
             const e = ctx.effect(() => { });
-            e.dispose();
+            c.dispose(e);
         }
         expect(r1._owned === null || r1._owned.length < 100).toBe(true);
-        r1.dispose();
+        c.dispose(r1);
     });
 });
 
@@ -157,7 +157,7 @@ describe("disposal timing", () => {
         r1 = root((r) => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
-                    r1.dispose();
+                    c.dispose(r1);
                 }
             });
             r.effect((cx) => {
@@ -181,7 +181,7 @@ describe("disposal timing", () => {
         let child;
         const r1 = root((r) => {
             r.effect(() => {
-                r.dispose();
+                c.dispose(r);
             });
             disposedAfterEffect = r.is(Status.Disposed);
             try {
@@ -207,7 +207,7 @@ describe("disposal timing", () => {
         });
         c.batch(() => {
             c.set(s, 1);
-            e.dispose();
+            c.dispose(e);
         });
         expect(log).toEqual([0]);
         expect(e.is(Status.Disposed)).toBe(true);
@@ -221,10 +221,10 @@ describe("disposal timing", () => {
                 cx.cleanup(() => calls++);
             });
         });
-        e.dispose();
-        e.dispose();
-        r1.dispose();
-        r1.dispose();
+        c.dispose(e);
+        c.dispose(e);
+        c.dispose(r1);
+        c.dispose(r1);
         expect(calls).toBe(1);
     });
 
@@ -249,7 +249,7 @@ describe("disposal timing", () => {
                 cx.cleanup(() => cx.set(s, 1));
             });
         });
-        r1.dispose();
+        c.dispose(r1);
         expect(log).toEqual(["e1:0"]);
     });
 
@@ -414,7 +414,7 @@ describe("cleanup and finalize", () => {
             });
         });
         try {
-            r1.dispose();
+            c.dispose(r1);
         } catch (e) { }
         expect(r1.is(Status.Disposed)).toBe(true);
         c.set(s, 1);
@@ -631,7 +631,7 @@ describe("error propagation", () => {
         expect(seen.type).toBe(Defect.Panic);
         expect(seen.error instanceof Error).toBe(true);
         expect(seen.error.message).toBe("task fail");
-        r1.dispose();
+        c.dispose(r1);
     });
 
     test("a disposed compute is not re-run by get() and c.get() reports ILLEGAL_READ as PANIC", () => {
@@ -648,7 +648,7 @@ describe("error propagation", () => {
             });
             c.peek(comp);
         });
-        comp.dispose();
+        c.dispose(comp);
         /** A disposed compute has no value: get() throws (D4). */
         try {
             c.peek(comp);
@@ -666,7 +666,7 @@ describe("error propagation", () => {
         expect(got).toBe("Cannot read a disposed node or yourself");
         expect(seen.type).toBe(Defect.Panic);
         expect(seen.error.message).toBe("Cannot read a disposed node or yourself");
-        r1.dispose();
+        c.dispose(r1);
     });
 
     /**
@@ -769,7 +769,7 @@ describe("error propagation", () => {
         });
         expect(log).toEqual(["recovered:init", "second"]);
         expect(failed.is(Status.Disposed)).toBe(true);
-        r1.dispose();
+        c.dispose(r1);
     });
 
     test("deep owner recovery disposes only the failing node", () => {
@@ -863,7 +863,7 @@ describe("error propagation", () => {
         expect(c.peek(plain)).toBe(20);
         const seen = [];
         const e = c.effect(plain, (v) => seen.push(v));
-        e.dispose();
+        c.dispose(e);
         /** Unobserved again, it re-derives the error on read, then heals. */
         c.set(s, -1);
         expect(c.peek(plain).error.message).toBe("neg");
@@ -942,7 +942,7 @@ describe("engine state after errors", () => {
                 const v = cx.get(s);
                 cx.effect(() => { });
                 if (v === 1) {
-                    victim.dispose();
+                    c.dispose(victim);
                 }
             });
             r.effect((cx) => {

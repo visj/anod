@@ -43,7 +43,7 @@ describe("c.batch(fn)", () => {
     });
     listener();
     expect(seen).toEqual([2, 4]);
-    r.dispose();
+    c.dispose(r);
   });
 
   test("in a run it just runs fn: the run's writes land together anyway", () => {
@@ -76,7 +76,7 @@ describe("c.batch(fn)", () => {
     });
     await tick();
     expect(seen).toEqual([[0, 0], [1, 1]]);
-    r.dispose();
+    c.dispose(r);
   });
 
   test("on an ended spawn's c, it throws and fn never runs", async () => {
@@ -92,7 +92,7 @@ describe("c.batch(fn)", () => {
     let ran = false;
     expect(() => old.batch(() => { ran = true; })).toThrow(ENDED);
     expect(ran).toBe(false);
-    sp.dispose();
+    c.dispose(sp);
   });
 
   test("in a post, fn gets the post's c, and its writes are the post's", () => {
@@ -114,7 +114,7 @@ describe("a disposed node's context", () => {
     const s = signal(0);
     let ctx;
     const e = c.effect((c) => { ctx = c; });
-    e.dispose();
+    c.dispose(e);
     let ran = false;
     expect(() => ctx.set(s, 1)).toThrow(ENDED);
     expect(() => ctx.touch(s)).toThrow(ENDED);
@@ -128,7 +128,7 @@ describe("a disposed node's context", () => {
     const s = signal(0);
     let ctx;
     const k = c.compute((c) => { ctx = c; return 1; });
-    k.dispose();
+    c.dispose(k);
     expect(() => ctx.set(s, 1)).toThrow(ENDED);
   });
 
@@ -136,7 +136,7 @@ describe("a disposed node's context", () => {
     const s = signal(0);
     let ctx;
     const r = root((r) => { ctx = r; });
-    r.dispose();
+    c.dispose(r);
     expect(() => ctx.set(s, 1)).toThrow(ENDED);
     expect(() => ctx.touch(s)).toThrow(ENDED);
     expect(() => ctx.batch(() => {})).toThrow(ENDED);
@@ -150,7 +150,7 @@ describe("a disposed node's context", () => {
         c.cleanup(() => { c.set(s, (n) => n + 10); });
       });
     });
-    r.dispose();
+    c.dispose(r);
     expect(c.peek(s)).toBe(11);
   });
 
@@ -162,6 +162,6 @@ describe("a disposed node's context", () => {
     });
     listener();
     expect(c.peek(s)).toBe(1);
-    r.dispose();
+    c.dispose(r);
   });
 });

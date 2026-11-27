@@ -52,7 +52,7 @@ describe("edge cases", () => {
             /** Outer effect should still track s2 */
             c.set(s2, 1);
             expect(outerRuns).toBe(3);
-            r.dispose();
+            c.dispose(r);
         });
 
         test("inner effect error recovered via owner chain keeps outer alive", () => {
@@ -80,7 +80,7 @@ describe("edge cases", () => {
             /** Outer effect survived -- root's recover handled the error */
             c.set(s1, 2);
             expect(outerRuns).toBe(3);
-            r.dispose();
+            c.dispose(r);
         });
 
         test("effect throwing during creation inside compute does not corrupt compute", () => {
@@ -126,7 +126,7 @@ describe("edge cases", () => {
             expect(parentRuns).toBe(2);
             c.set(s1, 2);
             expect(parentRuns).toBe(3);
-            r.dispose();
+            c.dispose(r);
         });
     });
 
@@ -153,7 +153,7 @@ describe("edge cases", () => {
             secondRan = false;
             c.set(s1, 1);
             expect(secondRan).toBe(true);
-            r.dispose();
+            c.dispose(r);
         });
 
         test("scoped effect throwing does not break sibling scope", () => {
@@ -178,7 +178,7 @@ describe("edge cases", () => {
             siblingRuns = 0;
             c.set(s1, 1);
             expect(siblingRuns).toBe(1);
-            r.dispose();
+            c.dispose(r);
         });
     });
 
@@ -390,7 +390,7 @@ describe("edge cases", () => {
             await tick();
             await tick();
             /** Cleanup registered; dispose should call it */
-            r.dispose();
+            c.dispose(r);
             /** Note: cleanup from async resolve may have timing nuances */
         });
 
@@ -626,7 +626,7 @@ describe("edge cases", () => {
             const c1 = c.compute(s1, val => val * 2);
 
             expect(c.peek(c1)).toBe(2);
-            c1.dispose();
+            c.dispose(c1);
             c.set(s1, 2);
             /** Disposed compute retains nothing usable */
         });
@@ -638,7 +638,7 @@ describe("edge cases", () => {
             const e1 = c.effect(c => { runs++; c.get(s1); });
 
             expect(runs).toBe(1);
-            e1.dispose();
+            c.dispose(e1);
             c.set(s1, 1);
             expect(runs).toBe(1);
         });
@@ -653,15 +653,15 @@ describe("edge cases", () => {
             });
 
             expect(runs).toBe(2);
-            r.dispose();
+            c.dispose(r);
             c.set(s1, 1);
             expect(runs).toBe(2);
         });
 
         test("double dispose is safe", () => {
             const e1 = c.effect(c => { });
-            e1.dispose();
-            e1.dispose();
+            c.dispose(e1);
+            c.dispose(e1);
         });
     });
 
@@ -828,7 +828,7 @@ describe("edge cases", () => {
             expect(caught.type).toBe(2);
             expect(caught.error).toBeInstanceOf(Error);
             expect(caught.error.message).toBe("effect err");
-            r.dispose();
+            c.dispose(r);
         });
 
         test("compute.error() returns true after throw", () => {
@@ -893,7 +893,7 @@ describe("edge cases", () => {
     describe("reading a disposed node", () => {
         test("get() of a disposed compute throws", () => {
             const c1 = c.compute(() => 1);
-            c1.dispose();
+            c.dispose(c1);
             expect(() => c.peek(c1)).toThrow();
         });
 
@@ -910,7 +910,7 @@ describe("edge cases", () => {
                     }
                 });
             });
-            r1.dispose();
+            c.dispose(r1);
             c.set(s1, 1);
             expect(caught.type).toBe(Defect.Panic);
             expect(caught.error.message).toBe("Cannot read a disposed node or yourself");
@@ -918,7 +918,7 @@ describe("edge cases", () => {
 
         test("c.error() of a disposed compute throws: it is an illegal read, not an error", () => {
             const c1 = c.compute(() => 1);
-            c1.dispose();
+            c.dispose(c1);
             let threw = false;
             c.effect(c => {
                 try {
@@ -932,7 +932,7 @@ describe("edge cases", () => {
 
         test("a compute that reads a disposed compute fails with a Defect", () => {
             const c1 = c.compute(() => 1);
-            c1.dispose();
+            c.dispose(c1);
             const c2 = c.compute(c => c.get(c1) + 1);
             expect(c2.is(Status.Error)).toBe(true);
             expect(c.peek(c2).type).toBe(Defect.Panic);
@@ -940,7 +940,7 @@ describe("edge cases", () => {
 
         test("a bound compute created over a disposed compute fails without calling its fn", () => {
             const c1 = c.compute(() => 1);
-            c1.dispose();
+            c.dispose(c1);
             let runs = 0;
             const c2 = c.compute(c1, v => { runs++; return v; });
             expect(runs).toBe(0);
@@ -953,8 +953,8 @@ describe("edge cases", () => {
                 c.cleanup(() => { runs++; });
                 return 1;
             });
-            c1.dispose();
-            c1.dispose();
+            c.dispose(c1);
+            c.dispose(c1);
             expect(runs).toBe(1);
         });
     });
@@ -983,7 +983,7 @@ describe("edge cases", () => {
             expect(runs).toBe(2);
             c.set(s2, 1);
             expect(runs).toBe(2);
-            r.dispose();
+            c.dispose(r);
         });
 
         test("a dep a stream's idle check runs pulls a new compute; a later recompute of it to the same value does not re-run the dep", async () => {

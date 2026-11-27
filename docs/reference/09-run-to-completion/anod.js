@@ -12,7 +12,7 @@ export function mount({ api }) {
 			 * Changes wait for this run to end, then run it once with the
 			 * latest list. Disposal waits too.
 			 */
-			c.shield();
+			c.shield(true);
 			for (const item of list) {
 				await c.suspend(api.save(item));
 			}
@@ -22,6 +22,6 @@ export function mount({ api }) {
 
 	return {
 		setItems: (list) => c.set(items, list),
-		unmount: () => app.dispose()
+		unmount: () => c.dispose(app)
 	};
 }

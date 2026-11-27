@@ -48,7 +48,7 @@ describe("STABLE", () => {
 		c.set(s, 2);
 		expect(c.peek(d)).toBe(0);
 		expect(runs).toBe(1);
-		d.refresh();
+		c.refresh(d);
 		expect(c.peek(d)).toBe(2);
 		c.set(s, 3);
 		expect(c.peek(d)).toBe(2);
@@ -62,7 +62,7 @@ describe("STABLE", () => {
 		c.effect((cx) => { seen.push(cx.get(d)); });
 		c.set(a, 2);
 		c.set(b, 20);
-		d.refresh();
+		c.refresh(d);
 		expect(seen).toEqual([1, 12, 22]);
 	});
 });

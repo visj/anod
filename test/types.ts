@@ -135,7 +135,6 @@ root((r) => {
 declare const count: ReadonlySignal<number>;
 function watch(c: ComputeReader) {
 	expectType<number>()(c.get(count));
-	expectType<number>()(c.defer(count));
 	expectType<boolean>()(c.loading(count));
 	expectType<boolean>()(c.loading([count, flag]));
 	c.error(count);
@@ -148,10 +147,20 @@ root((r) => {
 	expectType<Task<number>>()(r.task(count, async (n) => n + 1));
 	r.effect(count, (n, c) => {
 		expectType<number>()(n);
-		expectType<number>()(c.defer(count));
+		c.shield();
+		c.shield(true);
 	});
-	r.spawn(count, async (n) => {
+	r.spawn(count, async (n, c) => {
 		expectType<number>()(n);
+		c.shield();
+		c.shield(true);
+	});
+	r.task(async (c) => {
+		c.shield();
+		// A task takes only a soft shield
+		// @ts-expect-error
+		c.shield(true);
+		return 1;
 	});
 	r.on(count, (n) => {
 		expectType<number>()(n);
@@ -187,18 +196,18 @@ root((r) => {
 		c.refresh();
 		return c.loading();
 	});
-	r.compute(count, (n) => n).refresh();
-	userId.refresh();
-	r.effect(() => {}).refresh();
-	r.spawn(async () => {}).refresh();
+	c.refresh(r.compute(count, (n) => n));
+	c.refresh(userId);
+	c.refresh(r.effect(() => {}));
+	c.refresh(r.spawn(async () => {}));
 	// A signal is written, not refreshed (a task runs its fn again)
 	// @ts-expect-error
-	plain.refresh();
-	flag.refresh();
+	c.refresh(plain);
+	c.refresh(flag);
 	// A root has nothing to run again
 	// @ts-expect-error
-	root(() => {}).refresh();
-	r.on(count, () => {}).refresh();
+	c.refresh(root(() => {}));
+	c.refresh(r.on(count, () => {}));
 });
 
 // A task, written by posts and by plain writes
@@ -208,7 +217,7 @@ root((r) => {
 		return await c.suspend(fetch("/count", { signal }).then((res) => res.json() as Promise<number>));
 	}, 0);
 	expectType<Task<number>>()(count);
-	count.refresh();
+	c.refresh(count);
 	// A plain write, as a server's push
 	c.set(count, 5);
 	// A post: the arg's type comes from the fn's parameter, or from the arg
@@ -345,7 +354,7 @@ root((r) => {
 	});
 });
 // It is a task: its owner disposes it, or it is disposed by hand
-cart.dispose();
+c.dispose(cart);
 // A signal is not waited on
 // @ts-expect-error
 c.task(async (c) => await c.suspend(plain));

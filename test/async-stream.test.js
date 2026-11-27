@@ -106,7 +106,7 @@ describe("async generators and iterables", () => {
 		await settle();
 		expect(t.is(Status.Loading)).toBe(false);
 		expect(c.peek(t)).toBe(7);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a re-run closes the old iterator at once, even while it is idle, and its later values never land", async () => {
@@ -131,7 +131,7 @@ describe("async generators and iterables", () => {
 		feeds.B.push("b1");
 		await settle();
 		expect(log).toEqual(["a1", "b1"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a spawn that returns a feed is loading until the first yield, and its re-run closes the old feed", async () => {
@@ -147,7 +147,7 @@ describe("async generators and iterables", () => {
 		expect(s.is(Status.Loading)).toBe(false);
 		c.set(n, 2);
 		expect(feeds[0].state.closed).toBe(true);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a generator task disposed while it waits for its next value runs its finally", async () => {
@@ -164,7 +164,7 @@ describe("async generators and iterables", () => {
 		});
 		await settle();
 		expect(c.peek(t)).toBe(1);
-		t.dispose();
+		c.dispose(t);
 		d.resolve();
 		await settle();
 		expect(log).toEqual(["finally"]);
@@ -197,7 +197,7 @@ describe("async generators and iterables", () => {
 		expect(() => c.set(unit, "$")).not.toThrow();
 		await settle();
 		expect(runs).toBe(2);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a spawn awaiting a generator task resumes at its first yield, and runs again on the next", async () => {
@@ -318,7 +318,7 @@ describe("thenables", () => {
 		expect(c.peek(fromStep)).toBe(42);
 		expect(c.peek(fromSetup)).toBe(5);
 		expect(got).toEqual([5, [2, "b", "c"]]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("awaiting a signal whose value is a promise gives the promise's value", async () => {
@@ -370,7 +370,7 @@ describe("thenables", () => {
 		expect(msg(got)).toBe("bad-then");
 		expect(typeof got.type).toBe("number");
 		expect(c.peek(throws)).toBe("recovered");
-		r.dispose();
+		c.dispose(r);
 	});
 });
 
@@ -412,7 +412,7 @@ describe("an iterator that breaks the protocol", () => {
 		expect(t.is(Status.Error)).toBe(true);
 		expect(msg(c.peek(t))).toBe("next threw");
 		expect(unhandled).toEqual([]);
-		t.dispose();
+		c.dispose(t);
 	});
 
 	test("a next() that gives no promise fails the task", async () => {
@@ -428,7 +428,7 @@ describe("an iterator that breaks the protocol", () => {
 		c.peek(t);
 		await settle();
 		expect(t.is(Status.Error)).toBe(true);
-		t.dispose();
+		c.dispose(t);
 	});
 
 	test("a return() that rejects when the stream is closed is let go", async () => {
@@ -446,7 +446,7 @@ describe("an iterator that breaks the protocol", () => {
 				}
 			}), 0);
 			c.peek(t);
-			t.dispose();
+			c.dispose(t);
 		});
 		expect(unhandled).toEqual([]);
 	});

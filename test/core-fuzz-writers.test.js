@@ -374,7 +374,7 @@ function writerFuzz(seed, steps, o = {}) {
                 }
                 /** The marks go in when the drain reaches the op, as a queued updater, not when it is queued. */
                 else if (op[0] === "notify") { atDrain(() => { notifies[op[1]] = (notifies[op[1]] || 0) + 1; }); c.touch(A[op[1]]); }
-                else if (op[0] === "refresh") { atDrain(() => refreshed.add(op[1])); A[op[1]].refresh(); }
+                else if (op[0] === "refresh") { atDrain(() => refreshed.add(op[1])); c.refresh(A[op[1]]); }
                 /** notify() of a compute tells its readers it changed: a change for the no-change rule. */
                 else if (op[0] === "cnotify") { atDrain(() => { kver[op[1]] = (kver[op[1]] || 0) + 1; }); c.touch(A[op[1]]); }
                 else {
@@ -419,7 +419,7 @@ function writerFuzz(seed, steps, o = {}) {
         }
         if (failure) throw failure;
     }
-    r.dispose();
+    c.dispose(r);
 }
 
 /** Runs `count` seeded graphs and returns the first few failures. */

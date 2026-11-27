@@ -99,7 +99,7 @@ describe("foreign thenables", () => {
 		await settle();
 		expect(seen).toEqual(["a=first", "b=real"]);
 		expect(c.peek(t)).toBe("first,real");
-		t.dispose();
+		c.dispose(t);
 	});
 
 	/** VERDICT: BUG (same cause as the test above).
@@ -123,7 +123,7 @@ describe("foreign thenables", () => {
 		d.resolve("real");
 		await settle();
 		expect(seen).toEqual(["b=real"]);
-		t.dispose();
+		c.dispose(t);
 	});
 });
 
@@ -181,7 +181,7 @@ describe("teardown", () => {
 		expect(log).toEqual(["cleanup", "finally"]);
 		expect(c.peek(last)).toBe("none");
 		expect(c.peek(task)).toBe("written");
-		r.dispose();
+		c.dispose(r);
 	});
 
 	/** VERDICT: UNCLEAR. A c.cleanup(fn) made from a generator's finally
@@ -216,12 +216,14 @@ describe("teardown", () => {
 		await settle();
 		c.set(s, 1);
 		expect(log).toEqual(["finally 0", "late cleanup 0"]);
-		sp.dispose();
+		c.dispose(sp);
 	});
 });
 
 describe("c.wait()", () => {
-	/** VERDICT: DESIGN-QUESTION. `yield c.wait(x)` without the star (an
+	/** FIXED (D13, 2026-11-28): startGen's step takes a yielded WAIT as
+	 *  WAIT._input, and clears it. Originally:
+	 *  VERDICT: DESIGN-QUESTION. `yield c.wait(x)` without the star (an
 	 *  easy typo) yields anod's shared WAIT object itself: the generator
 	 *  gets WAIT back as the value, not x's value, with no error, and
 	 *  WAIT._input keeps a reference to x until the next c.wait(). The
@@ -242,7 +244,17 @@ describe("c.wait()", () => {
 			return v;
 		});
 		expect(c.peek(t)).toBe(5);
-		t.dispose();
+		c.dispose(t);
+	});
+
+	test("yield c.wait(p) without the star waits on a promise, as yield p would", async () => {
+		const t = c.task(function* (c) {
+			const v = yield c.wait(Promise.resolve(3));
+			return v + 1;
+		});
+		await settle();
+		expect(c.peek(t)).toBe(4);
+		c.dispose(t);
 	});
 });
 
@@ -267,12 +279,12 @@ describe("pinned (passing)", () => {
 			return (yield Promise.resolve(7)) + 1;
 		});
 		c.peek(t);
-		loading.dispose();
+		c.dispose(loading);
 		await settle();
 		expect(seen).toEqual(["bad", "panic"]);
 		expect(c.peek(t)).toBe(8);
-		t.dispose();
-		bad.dispose();
+		c.dispose(t);
+		c.dispose(bad);
 	});
 
 	test("a thenable whose then() throws is thrown in at the yield", () => {
@@ -289,7 +301,7 @@ describe("pinned (passing)", () => {
 			}
 		});
 		expect(c.peek(t)).toBe("then threw");
-		t.dispose();
+		c.dispose(t);
 	});
 
 	test("a teardown returns a delegated generator too: the inner finally runs first", async () => {
@@ -312,7 +324,7 @@ describe("pinned (passing)", () => {
 		});
 		await settle();
 		c.set(s, 1);
-		sp.dispose();
+		c.dispose(sp);
 		expect(log).toEqual(["inner 0", "outer 0", "inner 1", "outer 1"]);
 	});
 
@@ -334,7 +346,7 @@ describe("pinned (passing)", () => {
 		c.set(s, 1);
 		expect(seen).toEqual(["0:true"]);
 		expect(c.peek(out)).toBe("finally 0");
-		sp.dispose();
+		c.dispose(sp);
 	});
 
 	test("a write that takes the place of the load returns the generator once and drops its late value", async () => {
@@ -359,8 +371,8 @@ describe("pinned (passing)", () => {
 		expect(log).toEqual(["finally"]);
 		expect(c.peek(t)).toBe("written");
 		expect(c.peek(w)).toBe("w:written");
-		w.dispose();
-		t.dispose();
+		c.dispose(w);
+		c.dispose(t);
 	});
 
 	test("an eager generator task returns its old generator at once on a dep change", () => {
@@ -380,7 +392,7 @@ describe("pinned (passing)", () => {
 		);
 		c.set(s, 1);
 		expect(log).toEqual(["finally 0"]);
-		t.dispose();
+		c.dispose(t);
 		expect(log).toEqual(["finally 0", "finally 1"]);
 	});
 
@@ -403,7 +415,7 @@ describe("pinned (passing)", () => {
 		c.peek(t);
 		await settle();
 		expect(c.peek(t)).toBe(21);
-		t.dispose();
+		c.dispose(t);
 	});
 
 	test("a dep read before the yield in one run and after it in the next stays tracked", async () => {
@@ -433,7 +445,7 @@ describe("pinned (passing)", () => {
 		c.set(x, 1);
 		await settle();
 		expect(runs).toBe(3);
-		t.dispose();
+		c.dispose(t);
 	});
 
 	test("a shielded generator spawn: dispose() lets it finish, dispose(true) returns it at once", async () => {
@@ -441,7 +453,7 @@ describe("pinned (passing)", () => {
 		const d2 = deferred();
 		const log = [];
 		const a = c.spawn(function* (c) {
-			c.shield();
+			c.shield(true);
 			try {
 				log.push("a got " + (yield d1.promise));
 			} finally {
@@ -449,15 +461,15 @@ describe("pinned (passing)", () => {
 			}
 		});
 		const b = c.spawn(function* (c) {
-			c.shield();
+			c.shield(true);
 			try {
 				log.push("b got " + (yield d2.promise));
 			} finally {
 				log.push("b finally");
 			}
 		});
-		a.dispose();
-		b.dispose(true);
+		c.dispose(a);
+		c.dispose(b, true);
 		expect(log).toEqual(["b finally"]);
 		expect(a.is(Status.Disposed)).toBe(false);
 		d1.resolve(1);
@@ -480,8 +492,8 @@ describe("pinned (passing)", () => {
 			return n;
 		});
 		expect(c.peek(t)).toBe(40000);
-		t.dispose();
-		done.dispose();
+		c.dispose(t);
+		c.dispose(done);
 	});
 
 	test("c.wait whose argument runs another generator's c.wait synchronously keeps both values apart", async () => {
@@ -505,7 +517,7 @@ describe("pinned (passing)", () => {
 		c.peek(outer);
 		await settle();
 		expect(c.peek(outer)).toBe("21:21,p");
-		outer.dispose();
-		inner.dispose();
+		c.dispose(outer);
+		c.dispose(inner);
 	});
 });

@@ -215,7 +215,7 @@ describe("suspend(promise): memory safety", () => {
 		c.set(s1, 4); await settle();
 		c.set(s1, 5); await settle();
 
-		r.dispose();
+		c.dispose(r);
 		await collectAsync();
 
 		// The old promises should be collectible (not held by spawn)
@@ -250,7 +250,7 @@ describe("suspend(promise): memory safety", () => {
 		// Should have re-run for each signal change (or at least several)
 		expect(runs >= 5).toBe(true);
 
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("task: stale activation promise is discarded", async () => {
@@ -306,7 +306,7 @@ describe("suspend(promise): memory safety", () => {
 		await settle();
 		expect(cleanupRan).toBe(false);
 
-		r.dispose();
+		c.dispose(r);
 		expect(cleanupRan).toBe(true);
 
 		// Resolving after dispose should do nothing
@@ -339,7 +339,7 @@ describe("suspend(promise): memory safety", () => {
 		expect(aborted).toBe(true); // old controller aborted
 		expect(controllers.length).toBe(2);
 
-		r.dispose();
+		c.dispose(r);
 	});
 });
 
@@ -358,7 +358,7 @@ describe("suspend(task): two-way binding lifecycle", () => {
 				});
 				nodes.push(r);
 			});
-			r.dispose();
+			c.dispose(r);
 			return nodes;
 		});
 
@@ -384,7 +384,7 @@ describe("suspend(task): two-way binding lifecycle", () => {
 				});
 				nodes.push(r, taskA);
 			});
-			r.dispose(); // disposes both task and spawn
+			c.dispose(r); // disposes both task and spawn
 			return nodes;
 		});
 
@@ -408,7 +408,7 @@ describe("suspend(task): two-way binding lifecycle", () => {
 				}
 				nodes.push(r);
 			});
-			r.dispose();
+			c.dispose(r);
 			return nodes;
 		});
 
@@ -444,7 +444,7 @@ describe("suspend(task): two-way binding lifecycle", () => {
 		expect(observed).toBe(20);
 		expect(runs).toBe(2);
 
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("chained tasks: A awaits B awaits C — all freed on dispose", async () => {
@@ -462,7 +462,7 @@ describe("suspend(task): two-way binding lifecycle", () => {
 				});
 				nodes.push(r, taskA, taskB, taskC);
 			});
-			r.dispose();
+			c.dispose(r);
 			return nodes;
 		});
 
@@ -503,7 +503,7 @@ describe("suspend(task): two-way binding lifecycle", () => {
 		await settle();
 		expect(c.peek(taskA)).toBe(42);
 
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("task value updates propagate to awaiter via dep subscription", async () => {
@@ -531,7 +531,7 @@ describe("suspend(task): two-way binding lifecycle", () => {
 		await settle();
 		expect(observed).toBe(200);
 
-		r.dispose();
+		c.dispose(r);
 	});
 });
 
@@ -555,7 +555,7 @@ describe("ownership: async nodes and disposal", () => {
 		});
 
 		await settle();
-		r.dispose();
+		c.dispose(r);
 
 		// Wait longer than the timeout
 		await new Promise((resolve) => setTimeout(resolve, 150));
@@ -585,7 +585,7 @@ describe("ownership: async nodes and disposal", () => {
 		await settle();
 		expect(innerRuns).toBe(2);
 
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("nested roots with async: inner dispose doesn't affect outer", async () => {
@@ -607,7 +607,7 @@ describe("ownership: async nodes and disposal", () => {
 					await cx.suspend(tick());
 				});
 			});
-			inner.dispose();
+			c.dispose(inner);
 		});
 
 		await settle();
@@ -619,7 +619,7 @@ describe("ownership: async nodes and disposal", () => {
 		expect(outerRuns).toBe(2);
 		expect(innerRuns).toBe(1); // inner was disposed
 
-		outer.dispose();
+		c.dispose(outer);
 	});
 
 	test("task settles after awaiter subscribes: awaiter gets value", async () => {
@@ -638,7 +638,7 @@ describe("ownership: async nodes and disposal", () => {
 		resolve(42);
 		await settle();
 		expect(observed).toBe(42);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("GC: spawn with long promise chain — all freed after dispose", async () => {
@@ -655,7 +655,7 @@ describe("ownership: async nodes and disposal", () => {
 				nodes.push(r);
 			});
 			nodes.push(r);
-			r.dispose();
+			c.dispose(r);
 			return nodes;
 		});
 
@@ -679,7 +679,7 @@ describe("ownership: async nodes and disposal", () => {
 				});
 				nodes.push(s1, taskA, r);
 			});
-			r.dispose();
+			c.dispose(r);
 			return nodes;
 		});
 
@@ -704,7 +704,7 @@ describe("ownership: async nodes and disposal", () => {
 			});
 			resolve(42);
 			// settle synchronously won't work, but dispose should clean up
-			r.dispose();
+			c.dispose(r);
 			return nodes;
 		});
 
@@ -732,7 +732,7 @@ describe("suspend(tasks[]): concurrent task await", () => {
 		});
 		await settle();
 		expect(result).toEqual([10, 20, 30]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("all tasks loading: resolves when all settle", async () => {
@@ -758,7 +758,7 @@ describe("suspend(tasks[]): concurrent task await", () => {
 
 		resolveC(30); await settle();
 		expect(result).toEqual([10, 20, 30]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("mixed settled and loading", async () => {
@@ -781,7 +781,7 @@ describe("suspend(tasks[]): concurrent task await", () => {
 
 		resolveB(20); await settle();
 		expect(result).toEqual([10, 20, 30]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("one task errors: rejects immediately", async () => {
@@ -799,7 +799,7 @@ describe("suspend(tasks[]): concurrent task await", () => {
 		});
 		await settle();
 		expect(caught).not.toBeNull();
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("tasks settle in reverse order", async () => {
@@ -822,7 +822,7 @@ describe("suspend(tasks[]): concurrent task await", () => {
 		expect(result).toBe(null);
 		resolveA(10); await settle();
 		expect(result).toEqual([10, 20, 30]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("subscribes to all tasks after array completes", async () => {
@@ -849,7 +849,7 @@ describe("suspend(tasks[]): concurrent task await", () => {
 		await settle();
 		expect(result).toEqual([20, 200]);
 		expect(runs >= 2).toBe(true);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("does not subscribe during walk (FLAG_BLOCKED)", async () => {
@@ -887,7 +887,7 @@ describe("suspend(tasks[]): concurrent task await", () => {
 		// Settle A again — now all settled with consistent snapshot
 		resolveA(100); await settle();
 		expect(result).toEqual([100, 20]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("dispose while awaiting array: cleanup runs", async () => {
@@ -904,7 +904,7 @@ describe("suspend(tasks[]): concurrent task await", () => {
 		await settle();
 		expect(cleanupRan).toBe(false);
 
-		r.dispose();
+		c.dispose(r);
 		expect(cleanupRan).toBe(true);
 	});
 
@@ -917,7 +917,7 @@ describe("suspend(tasks[]): concurrent task await", () => {
 		});
 		await settle();
 		expect(result).toEqual([]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 });
@@ -933,7 +933,7 @@ describe("suspend(setupFn): callback constructor", () => {
 			});
 		});
 		await new Promise((r) => setTimeout(r, 10));
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("sync spawn with callback suspend", async () => {
@@ -951,7 +951,7 @@ describe("suspend(setupFn): callback constructor", () => {
 		});
 		await new Promise((r) => setTimeout(r, 10));
 		expect(observed).toBe(0);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("reject path calls error handler", async () => {
@@ -971,7 +971,7 @@ describe("suspend(setupFn): callback constructor", () => {
 		expect(caught).not.toBeNull();
 		expect(caught.type).toBe(2);
 		expect(caught.error.message).toBe("boom");
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("stale activation: resolve is ignored after re-run", async () => {
@@ -996,7 +996,7 @@ describe("suspend(setupFn): callback constructor", () => {
 		/** Call the old resolve — should be silently ignored. */
 		staleResolve(99);
 		await settle();
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("throws on double suspend with callback", () => {
@@ -1054,7 +1054,7 @@ describe("suspend(setupFn): callback constructor", () => {
 		ws._fire("open");
 		await settle();
 		expect(opened).toBe(true);
-		r.dispose();
+		c.dispose(r);
 	});
 });
 
@@ -1122,7 +1122,7 @@ describe("suspend(setupFn): resolve and reject", () => {
 		resolve();
 		resolve();
 		expect(log).toEqual(["after", "end"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a reject fails the run with a PANIC holding what it was given, called later or before the fn returns", () => {
@@ -1267,7 +1267,7 @@ describe("suspend(setupFn): a resolve called while the engine is busy", () => {
 		c.effect((c) => {
 			seen.push([c.loading(t), c.get(t)]);
 		});
-		r.dispose();
+		c.dispose(r);
 		expect(t.is(Status.Loading)).toBe(false);
 		expect(c.peek(t)).toBe(9);
 		expect(seen).toEqual([[true, 0], [false, 9]]);
@@ -1289,11 +1289,11 @@ describe("suspend(setupFn): a resolve called while the engine is busy", () => {
 		});
 		c.batch(() => {
 			resolve(5);
-			t.dispose();
+			c.dispose(t);
 		});
 		await settle();
 		expect(seen).not.toContain(5);
 		expect(t.is(Status.Disposed)).toBe(true);
-		r.dispose();
+		c.dispose(r);
 	});
 });

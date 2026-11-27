@@ -242,7 +242,7 @@ describe("uncovered guarantees (passing)", () => {
 		await idle();
 		expect(api.log).toEqual(["req home", "abort home", "unmount home", "req about"]);
 		expect(ui).toEqual(["home: loading", "about: loading", "about: ABOUT"]);
-		app.dispose();
+		c.dispose(app);
 		expect(api.log.at(-1)).toBe("unmount about");
 	});
 	test("unmounting the app while nested requests are in flight aborts them all, and nothing rejects unhandled", async () => {
@@ -265,7 +265,7 @@ describe("uncovered guarantees (passing)", () => {
 			api.respond("user", "u1");
 			await idle();
 			expect(api.open()).toEqual(["inner", "posts:u1"]);
-			app.dispose();
+			c.dispose(app);
 			await idle();
 			expect(api.open()).toEqual([]);
 			expect(api.reqs.filter((r) => r.aborted).map((r) => r.key).sort()).toEqual(["inner", "posts:u1"]);
@@ -334,7 +334,7 @@ describe("uncovered guarantees (passing)", () => {
 				c.cleanup(() => log.push("unmount " + r));
 				if (r === "edit") {
 					c.spawn(async (c) => {
-						c.shield();
+						c.shield(true);
 						await c.suspend(api.call("save"));
 						log.push("saved");
 					});
@@ -347,7 +347,7 @@ describe("uncovered guarantees (passing)", () => {
 		c.set(route, "about");
 		api.respond("save");
 		await idle();
-		app.dispose();
+		c.dispose(app);
 		expect(log).toEqual(["mount edit", "header 0", "header 1", "saved", "unmount edit", "mount about", "unmount about"]);
 	});
 
@@ -362,7 +362,7 @@ describe("uncovered guarantees (passing)", () => {
 			const app = root((c) => {
 				c.cleanup(() => log.push("shutdown finished"));
 				c.spawn(async (c) => {
-					c.shield();
+					c.shield(true);
 					c.recover((e) => log.push("recover " + e.error.name));
 					c.cleanup(() => log.push("spawn cleanup"));
 					const signal = AbortSignal.any([c.controller().signal, AbortSignal.timeout(10)]);
@@ -370,7 +370,7 @@ describe("uncovered guarantees (passing)", () => {
 					log.push("unreachable");
 				});
 			});
-			app.dispose();
+			c.dispose(app);
 			log.push("dispose returned");
 			await new Promise((r) => setTimeout(r, 40));
 			expect(log).toEqual(["dispose returned", "recover TimeoutError", "spawn cleanup", "shutdown finished"]);

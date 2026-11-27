@@ -23,10 +23,10 @@ c.spawn(async (c) => {
 	await c.suspend(api.sendAnalytics());
 });
 
-retry: () => data.refresh()
+retry: () => c.refresh(data)
 ```
 
-`data.refresh()` runs the task again with nothing it reads changed. Its readers are told it is loading, so the effect's `c.loading(data)` shows `loading`.
+`c.refresh(data)` runs the task again with nothing it reads changed. Its readers are told it is loading, so the effect's `c.loading(data)` shows `loading`.
 
 The analytics failure is a panic that travels up the owners to the root's `c.recover()`, with no code at the call site.
 

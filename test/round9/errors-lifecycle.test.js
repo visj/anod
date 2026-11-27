@@ -110,7 +110,7 @@ describe("root() that throws leaves nothing behind", () => {
 
 describe("unmounting in the guard's window", () => {
     /** Changed 2026-11-26 (was DECIDED 2026-11-25, U3): a continuation the
-     *  guard let through locks its owners as c.shield() does, so the
+     *  guard let through locks its owners as c.shield(true) does, so the
      *  unmount waits for it, and the root's handler is asked. */
     test("a held child's error after an unmount in the window reaches the root, whose disposal waits", () => {
         const out = runIsolated(`
@@ -126,7 +126,7 @@ describe("unmounting in the guard's window", () => {
                 });
             });
             release();
-            Promise.resolve().then(() => app.dispose());
+            Promise.resolve().then(() => c.dispose(app));
             setTimeout(() => console.log(JSON.stringify(log)), 20);
         `);
         expect(out).toEqual(["root late"]);
@@ -155,6 +155,6 @@ describe("unmounting in the guard's window", () => {
         Promise.resolve().then(() => c.set(route, 1));
         await settle();
         expect(log).toEqual(["owner0 caught old request failed"]);
-        app.dispose();
+        c.dispose(app);
     });
 });

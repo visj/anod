@@ -33,7 +33,7 @@ describe("garbage collection", () => {
         c.peek(c1.deref());
 
         // Disposing c1 unlinks it from s1, which then holds no reference to it.
-        r.dispose();
+        c.dispose(r);
 
         /** Polls, like the other GC tests: one pass under Bun's conservative
          *  stack scan can still see a stale pointer, depending on what ran
@@ -72,13 +72,13 @@ describe("collection after disposal", () => {
             const r = root((r) => {
                 refs.push(new WeakRef(r.on(s, () => {})));
                 refs.push(new WeakRef(r.spawn(async (cx) => {
-                    cx.shield();
+                    cx.shield(true);
                     cx.get(s);
                     await cx.suspend(new Promise((res) => (release = res)));
                 })));
             });
             refs.push(new WeakRef(r));
-            r.dispose();
+            c.dispose(r);
         })();
         release();
         release = null;
@@ -113,13 +113,13 @@ describe("collection after disposal", () => {
             r.recover(() => {});
             ref = new WeakRef(r.effect((cx) => {
                 cx.spawn((cx2) => {
-                    cx2.shield();
+                    cx2.shield(true);
                     cx2.suspend(() => {});
                 });
                 throw "fail";
             }));
         });
-        r.dispose(true);
+        c.dispose(r, true);
         expect(ref.deref().is(Status.Disposed)).toBe(true);
         await expectCollected([ref]);
         expect(ref.deref()).toBe(void 0);

@@ -239,7 +239,7 @@ async function runServer(seed, steps) {
         } else if (op === 9) {
             c.set(rev, step + 1);
         } else if (op === 10) {
-            tasks[ri(NT)].refresh();
+            c.refresh(tasks[ri(NT)]);
         } else {
             const i = ri(NT);
             /** A push: only when the client isn't ahead of the server. */
@@ -270,8 +270,8 @@ async function runServer(seed, steps) {
             }
         }
     }
-    waitRoot.dispose();
-    r.dispose();
+    c.dispose(waitRoot);
+    c.dispose(r);
     return failures;
 }
 

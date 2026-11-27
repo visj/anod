@@ -1,5 +1,5 @@
 import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
-import { Effect, Root, signal, root, connect, addOwned, startRoot, startEffect, FLAG_BOUND, FLAG_SINGLE, TYPE_OWNER, FLAG_DISPOSED, Status } from "#anod-internal";
+import { c, Effect, Root, signal, root, connect, addOwned, startRoot, startEffect, FLAG_BOUND, FLAG_SINGLE, TYPE_OWNER, FLAG_DISPOSED, Status } from "#anod-internal";
 
 /**
  * Spike, design C: the keyed list of keyed-list.test.js, with its items
@@ -112,7 +112,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
         expect(log).toEqual(["create 1", "create 2", "create 3"]);
         todos.set([{ id: 3 }, { id: 1 }]);
         expect(log).toEqual(["create 1", "create 2", "create 3", "dispose 2"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("a reorder keeps each item and updates its index signal", () => {
@@ -126,7 +126,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
         expect(seen).toEqual({ a: 0, b: 1, c: 2 });
         items.set(["c", "a", "b"]);
         expect(seen).toEqual({ a: 1, b: 2, c: 0 });
-        r.dispose();
+        c.dispose(r);
     });
 
     test("an item reacts to its own signals without re-running the list", () => {
@@ -144,7 +144,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
         counts[1].set(5);
         expect(seen).toEqual(["0:0", "1:0", "1:5"]);
         expect(listRuns).toBe(2);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("an item's error goes to the list's recover handlers", () => {
@@ -163,7 +163,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
         });
         bad.set(true);
         expect(caught).toEqual(["list: item failed"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("an item's error the list doesn't handle goes on to the outer root", () => {
@@ -181,7 +181,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
         });
         bad.set(true);
         expect(caught).toEqual(["root: item failed"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("disposing the outer root disposes every item, last first, before the list's own cleanups", () => {
@@ -194,7 +194,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
             });
             list.cleanup(() => log.push("list"));
         });
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["item 2", "item 1", "list", "root"]);
         expect(list.is(Status.Disposed)).toBe(true);
     });
@@ -216,7 +216,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
             "dispose 1y", "dispose 1x",
             "create 2x", "create 2y"
         ]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("a removed item's effect doesn't run again when its signal changes in the same batch", () => {
@@ -233,7 +233,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
             value.set(1);
         });
         expect(seen).toEqual(["1:0", "2:0", "1:1"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("a removed item's effect doesn't run again when its signal is written first", () => {
@@ -250,7 +250,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
             items.set([1]);
         });
         expect(seen).toEqual(["1:0", "2:0", "1:1"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("c.fatal() inside an item ends the whole tree", () => {
@@ -283,7 +283,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
         const r = root((r) => {
             For(r, items, (x) => x, (rc, x) => {
                 rc.spawn(async (c) => {
-                    c.shield();
+                    c.shield(true);
                     log.push("start " + x);
                     await c.suspend(new Promise((res) => { release = res; }));
                     log.push("end " + x);
@@ -295,6 +295,6 @@ describe.skip("keyed list spike, design C (hook)", () => {
         release();
         await settle();
         expect(log).toEqual(["start 1", "end 1", "start 2"]);
-        r.dispose();
+        c.dispose(r);
     });
 });

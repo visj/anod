@@ -42,7 +42,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 			});
 		});
 		expect(got).toEqual(["after", "cb:3"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a loading task calls onResolve once it settles, without a microtask", async () => {
@@ -61,7 +61,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		g.resolve(9);
 		await settle();
 		expect(got).toEqual([9]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("the callback runs in the same tick as the task settles", () => {
@@ -79,7 +79,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		});
 		resolveTask(4);
 		expect(got).toEqual([4]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a task settles with what onResolve returns, and is loading until then", async () => {
@@ -95,7 +95,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		await settle();
 		expect(doubled.is(Status.Loading)).toBe(false);
 		expect(c.peek(doubled)).toBe(42);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a task over a settled task settles with onResolve's result in the same run", () => {
@@ -108,7 +108,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		});
 		expect(doubled.is(Status.Loading)).toBe(false);
 		expect(c.peek(doubled)).toBe(10);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("an error calls onReject with the error, and the task settles with its result", async () => {
@@ -132,7 +132,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		expect(seen.error).toBe("boom");
 		expect(safe.is(Status.Error)).toBe(false);
 		expect(c.peek(safe)).toBe("fallback");
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("an error with no onReject fails the node with the same error", async () => {
@@ -152,7 +152,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		expect(dst.is(Status.Error)).toBe(true);
 		expect(c.peek(dst)).toBe(c.peek(src));
 		expect(c.peek(dst).type).toBe(Defect.Refuse);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("an error with no onReject reaches the spawn's recover", async () => {
@@ -171,7 +171,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		g.reject("nope");
 		await settle();
 		expect(errors).toEqual(["nope"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a throwing onResolve fails the node as PANIC", async () => {
@@ -189,7 +189,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		expect(dst.is(Status.Error)).toBe(true);
 		expect(c.peek(dst).type).toBe(Defect.Panic);
 		expect(c.peek(dst).error).toBeInstanceOf(TypeError);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("the node subscribes to the task and re-runs when it settles again", async () => {
@@ -212,7 +212,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		c.set(s, 2);
 		await settle();
 		expect(got).toEqual([1, 2]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a re-run before the task settles drops the old callback", async () => {
@@ -232,7 +232,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		g.resolve(1);
 		await settle();
 		expect(got).toEqual(["b1"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("disposing the waiting node before the task settles drops the callback", async () => {
@@ -246,11 +246,11 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 				});
 			});
 		});
-		spawn.dispose();
+		c.dispose(spawn);
 		g.resolve(1);
 		await settle();
 		expect(got).toEqual([]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("disposing the awaited task fails a waiter with no onReject", async () => {
@@ -268,10 +268,10 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 				cx.suspend(task, () => {});
 			});
 		});
-		inner.dispose();
+		c.dispose(inner);
 		await settle();
 		expect(errors).toEqual(["Awaited task was disposed"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("disposing the awaited task calls onReject with a PANIC Defect", async () => {
@@ -287,10 +287,10 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 				});
 			});
 		});
-		inner.dispose();
+		c.dispose(inner);
 		await settle();
 		expect(errors).toEqual([[Defect.Panic, "Awaited task was disposed"]]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("reads in a deferred callback are tracked", async () => {
@@ -311,7 +311,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		c.set(s, 2);
 		await settle();
 		expect(got).toEqual([11, 12]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a callback sees the task's dependents as updated", async () => {
@@ -334,7 +334,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		c.set(s, 2);
 		await settle();
 		expect(got).toEqual([[1, 10], [2, 20]]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a second suspend while one is pending throws", async () => {
@@ -355,7 +355,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		g.resolve(1);
 		h.resolve(1);
 		await settle();
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a callback suspend after any other suspend in the fn throws: a promise, a settled task or a value", () => {
@@ -374,7 +374,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 			}
 		});
 		expect(caught).toEqual(Array(3).fill("Cannot call suspend() on a node that is already suspended"));
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("an async spawn cannot use the callback form after an await", async () => {
@@ -394,7 +394,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		expect(caught.message).toBe("Cannot suspend() with callbacks in an async fn");
 		g.resolve(1);
 		await settle();
-		r.dispose();
+		c.dispose(r);
 	});
 });
 
@@ -412,7 +412,7 @@ describe("c.suspend(tasks, onResolve, onReject)", () => {
 			});
 		});
 		expect(got).toEqual(["after", [1, 2]]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("loading tasks call onResolve once all have settled", async () => {
@@ -433,7 +433,7 @@ describe("c.suspend(tasks, onResolve, onReject)", () => {
 		a.resolve("a");
 		await settle();
 		expect(got).toEqual([["a", "b"]]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a task settles with what onResolve returns for the snapshot", async () => {
@@ -449,7 +449,7 @@ describe("c.suspend(tasks, onResolve, onReject)", () => {
 		b.resolve(3);
 		await settle();
 		expect(c.peek(sum)).toBe(5);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a failing member calls onReject", async () => {
@@ -471,7 +471,7 @@ describe("c.suspend(tasks, onResolve, onReject)", () => {
 		a.reject("first");
 		await settle();
 		expect(errors).toEqual(["first"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a settled failing member calls onReject synchronously", () => {
@@ -485,7 +485,7 @@ describe("c.suspend(tasks, onResolve, onReject)", () => {
 			});
 		});
 		expect(errors).toEqual(["bad"]);
-		r.dispose();
+		c.dispose(r);
 	});
 });
 
@@ -515,7 +515,7 @@ describe("settle order", () => {
 		c.set(s, 2);
 		await new Promise((res) => setTimeout(res, 20));
 		expect(seen).toEqual([[1, 10], [2, 20]]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("the callback form over dependent tasks sees one consistent snapshot", async () => {
@@ -539,7 +539,7 @@ describe("settle order", () => {
 		c.set(s, 2);
 		await new Promise((res) => setTimeout(res, 20));
 		expect(seen).toEqual([[1, 10], [2, 20]]);
-		r.dispose();
+		c.dispose(r);
 	});
 });
 
@@ -622,7 +622,7 @@ describe("a run that ends before its callbacks run", () => {
 			expect(c.peek(a).error.message).toBe("in resolve");
 			expect(c.peek(b).error.message).toBe("second");
 		});
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a promise onReject returns is adopted, and the task settles with what it gives", async () => {
@@ -644,7 +644,7 @@ describe("a run that ends before its callbacks run", () => {
 		await settle();
 		expect(c.peek(t)).toBe("recovered:bad");
 		expect(t.is(Status.Loading)).toBe(false);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a refused task hands onReject its REFUSE Defect; without one, a spawn's recover gets a PANIC and a task fails with the same Defect", async () => {
@@ -703,7 +703,7 @@ describe("callback waiters across the task's re-runs", () => {
 		expect(log).toEqual(["sync", "cb 7"]);
 		expect(t2.is(Status.Error)).toBe(false);
 		expect(c.peek(t2)).toBe(8);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a callback waiter that writes the task's dep moves the other waiters on to the new value", async () => {
@@ -738,7 +738,7 @@ describe("callback waiters across the task's re-runs", () => {
 		ds[1].resolve("y");
 		await settle();
 		expect(log.slice().sort()).toEqual(["Ay", "Bx", "By", "Cy"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a waiter that also reads the task runs its callback once per settle, however the task ends loading", async () => {
@@ -800,7 +800,7 @@ describeSrc("links a callback step leaves", () => {
 		expect(c.peek(t)).toBe(10);
 		expect(links(s)).toBe(first);
 		expect(first).toBe(2);
-		ef.dispose();
-		sp.dispose();
+		c.dispose(ef);
+		c.dispose(sp);
 	});
 });

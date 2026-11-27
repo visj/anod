@@ -32,7 +32,7 @@ describe("a cleanup error on dispose", () => {
                 });
             });
         });
-        expect(thrown(() => r.dispose())).toBe(null);
+        expect(thrown(() => c.dispose(r))).toBe(null);
         expect(seen).toEqual(["own:c"]);
     });
 
@@ -50,7 +50,7 @@ describe("a cleanup error on dispose", () => {
                 });
             });
         });
-        expect(thrown(() => r.dispose())).toBe(null);
+        expect(thrown(() => c.dispose(r))).toBe(null);
         expect(seen.length).toBe(2);
         expect(seen[1]).toBe(seen[0]);
         expect(r.is(Status.Disposed)).toBe(true);
@@ -80,7 +80,7 @@ describe("a cleanup error on dispose", () => {
                 });
             });
         });
-        const err = thrown(() => r.dispose());
+        const err = thrown(() => c.dispose(r));
         expect(log).toEqual(["B", "A", "rc2", "rc1"]);
         expect(err.type).toBe(Defect.Panic);
         expect(errorsOf(err)).toEqual(["B", "A", "rc2", "rc1"]);
@@ -97,7 +97,7 @@ describe("a cleanup error on dispose", () => {
                 throw "c2";
             });
         });
-        const err = thrown(() => r.dispose());
+        const err = thrown(() => c.dispose(r));
         expect(seen).toEqual(["c2"]);
         expect(err.error).toBe("c1");
         expect(err.inner).toBe(null);
@@ -125,9 +125,9 @@ describe("a cleanup error on dispose", () => {
             c.peek(d1);
             c.peek(d2);
         });
-        expect(thrown(() => d2.dispose())).toBe(null);
+        expect(thrown(() => c.dispose(d2))).toBe(null);
         expect(log).toEqual(["root alone"]);
-        expect(thrown(() => r.dispose())).toBe(null);
+        expect(thrown(() => c.dispose(r))).toBe(null);
         expect(log).toEqual(["root alone", "root with root"]);
     });
 
@@ -141,8 +141,8 @@ describe("a cleanup error on dispose", () => {
             }));
         });
         c.batch(() => {
-            r.dispose();
-            child.dispose();
+            c.dispose(r);
+            c.dispose(child);
         });
         expect(log).toEqual(["root:c"]);
     });
@@ -156,7 +156,7 @@ describe("a cleanup error on dispose", () => {
         });
         const err = thrown(() =>
             c.batch(() => {
-                r.dispose();
+                c.dispose(r);
                 log.push("after dispose");
             })
         );
@@ -180,7 +180,7 @@ describe("a cleanup error on dispose", () => {
                 cx.get(s);
                 cx.cleanup(() => {
                     log.push("a");
-                    b.dispose();
+                    c.dispose(b);
                 });
             });
         });
@@ -204,7 +204,7 @@ describe("a cleanup error on dispose", () => {
         const a = root((r) => {
             r.cleanup(() => c.set(s, 1));
         });
-        const err = thrown(() => a.dispose());
+        const err = thrown(() => c.dispose(a));
         expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("B");
         expect(eb.is(Status.Disposed)).toBe(true);
@@ -226,7 +226,7 @@ describe("a cleanup error on dispose", () => {
                 cx.suspend(task, (v) => v);
             });
         });
-        const err = thrown(() => r.dispose());
+        const err = thrown(() => c.dispose(r));
         expect(err.error).toBe("rc");
         expect(err.inner.length).toBe(1);
         expect(err.inner[0].type).toBe(Defect.Panic);
@@ -240,7 +240,7 @@ describe("a cleanup error on dispose", () => {
                 kept = cx;
             });
         });
-        r.dispose();
+        c.dispose(r);
         const log = [];
         kept.cleanup(() => log.push("cleanup"));
         kept.finalize(() => log.push("finalize"));

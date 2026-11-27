@@ -68,7 +68,7 @@ describe("a plain write to a loading task", () => {
         });
         c.set(t, "plain");
         expect(got).toEqual(["plain"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("an array await over it and another task resumes once both have a value", async () => {
@@ -88,7 +88,7 @@ describe("a plain write to a loading task", () => {
         d2.resolve("B");
         await tick();
         expect(got).toEqual(["A", "B"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("from an effect that reads it: loading ends, and the effect runs once more", async () => {
@@ -128,7 +128,7 @@ describe("a plain write to a loading task", () => {
         d.resolve("server");
         await tick();
         expect(c.peek(t)).toBe("ctx");
-        r.dispose();
+        c.dispose(r);
     });
 
     test("an effect that cancels a load by writing a cached value when it sees it loading", async () => {
@@ -159,7 +159,7 @@ describe("a plain write to a loading task", () => {
         expect(t.is(Status.Loading)).toBe(false);
         expect(seen[seen.length - 1]).toBe("cached two");
         expect(loads).toBe(2);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("a write made in a cleanup, as on unmount, takes the load's place for readers elsewhere", async () => {
@@ -170,7 +170,7 @@ describe("a plain write to a loading task", () => {
         const r = root((c) => {
             c.cleanup(() => { c.set(t, "left"); });
         });
-        r.dispose();
+        c.dispose(r);
         expect(c.peek(t)).toBe("left");
         d.resolve("server");
         await tick();
@@ -238,7 +238,7 @@ describe("a plain write to a task with a stream", () => {
         await tick();
         c.set(t, "pushed");
         expect(c.peek(t)).toBe("pushed");
-        t.refresh();
+        c.refresh(t);
         c.peek(t);
         await tick();
         expect([c.peek(t), opened]).toEqual(["feed 2", 2]);
@@ -301,7 +301,7 @@ describe("a plain write to a stale task", () => {
             await tick();
             expect(got).toEqual(["loaded", "loaded", "loaded"]);
             expect(c.peek(t)).toBe("loaded");
-            r.dispose();
+            c.dispose(r);
         }
     });
 
@@ -320,13 +320,14 @@ describe("a plain write to a stale task", () => {
         }
     });
 
-    test("what its dropped load read with c.defer() still runs it again", async () => {
+    test("what its dropped soft-shielded load read still runs it again", async () => {
         const id = signal(1);
         let loads = 0;
         const answers = [];
         const t = c.task(async (cx) => {
             loads++;
-            const n = cx.defer(id);
+            const n = cx.get(id);
+            cx.shield();
             await cx.suspend(new Promise((resolve) => { answers.push(resolve); }));
             return "L" + n;
         }, "seed");
@@ -339,14 +340,15 @@ describe("a plain write to a stale task", () => {
     });
 });
 
-describe("a plain write and c.defer()", () => {
-    test("a deferred dep that changed during the load leaves the task stale: it loads again", async () => {
+describe("a plain write and a soft shield", () => {
+    test("a dep that changed during a soft-shielded load leaves the task stale: it loads again", async () => {
         const id = signal(1);
         let loads = 0;
         const answers = [];
         const t = c.task(async (cx) => {
             loads++;
-            const n = cx.defer(id);
+            const n = cx.get(id);
+            cx.shield();
             await cx.suspend(new Promise((resolve) => { answers.push(resolve); }));
             return "L" + n;
         }, "seed");
@@ -436,10 +438,10 @@ describe("a task that fails twice in a row", () => {
             c.suspend((resolve, reject) => { res = resolve; rej = reject; });
         }, "seed");
         res("good");
-        t.refresh();
+        c.refresh(t);
         c.peek(t);
         rej(new Error("one"));
-        t.refresh();
+        c.refresh(t);
         c.peek(t);
         rej(new Error("two"));
         expect(t.is(Status.Error)).toBe(true);
@@ -471,7 +473,7 @@ describe("readers that throw on a write to a task", () => {
         expect(caught.type).toBe(Defect.Panic);
         expect(caught.error.message).toBe("reader");
         expect(c.peek(t)).toBe(5);
-        r.dispose();
+        c.dispose(r);
     });
 });
 
@@ -487,7 +489,7 @@ describeSrc("engine state after a write to a loading task", () => {
         expect(t._chan._waiters.length).toBe(4);
         c.set(t, 1);
         expect(t._chan._waiters).toBe(null);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("the write gives the task a new activation: the load's is stale", async () => {

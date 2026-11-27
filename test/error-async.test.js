@@ -160,7 +160,7 @@ describe("a spawn that fails after an await", () => {
                     throw "stale";
                 });
             });
-            r1.dispose();
+            c.dispose(r1);
             setTimeout(() => { console.log(JSON.stringify({ log, rejected })); }, 20);
         `);
         expect(res.log).toEqual([]);
@@ -237,7 +237,7 @@ describe("a spawn that fails after an await", () => {
         resQ();
         await later(5);
         expect(log).toEqual(["continued", "own0 continuation failed", "spawn0 disposed"]);
-        app.dispose();
+        c.dispose(app);
     });
 
     /** Changed 2026-11-26: a continuation the guard let through locks its
@@ -757,7 +757,7 @@ describe("whoever settled it gets what no handler took", () => {
         const r = root((r) => {
             r.cleanup(() => res(1));
         });
-        const err = thrown(() => r.dispose());
+        const err = thrown(() => c.dispose(r));
         expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("continuation");
         expect(w.is(Status.Disposed)).toBe(true);
@@ -801,7 +801,7 @@ describe("whoever settled it gets what no handler took", () => {
                 cx.suspend(t, () => {});
             });
         });
-        const err = thrown(() => a.dispose());
+        const err = thrown(() => c.dispose(a));
         expect(sp.is(Status.Disposed)).toBe(true);
         expect(err).not.toBe(null);
         expect(err.type).toBe(Defect.Panic);
@@ -823,7 +823,7 @@ describe("whoever settled it gets what no handler took", () => {
                 await cx.suspend(t);
             });
         });
-        expect(thrown(() => a.dispose())).toBe(null);
+        expect(thrown(() => c.dispose(a))).toBe(null);
         expect(seen).toEqual([]);
         await settle();
         expect(seen).toEqual(["Awaited task was disposed"]);
@@ -980,7 +980,7 @@ describe("a write made after an await whose readers fail", () => {
                     log.push("continued");
                 });
             });
-            p.then(() => sp.dispose());
+            p.then(() => c.dispose(sp));
             resolveP(1);
             setTimeout(() => {
                 const s = signal(0);
@@ -994,14 +994,15 @@ describe("a write made after an await whose readers fail", () => {
     });
 });
 
-describe("a failed run and its deferred deps", () => {
-    test("a spawn that survived a failure through its own handler reacts to the dep it deferred", async () => {
+describe("a failed run under a soft shield", () => {
+    test("a spawn that survived a failure through its own handler reacts to the dep it read under a soft shield", async () => {
         const tok = signal("a");
         const log = [];
         let fail;
         root((r) => {
             r.spawn(async (cx) => {
-                const t = cx.defer(tok);
+                const t = cx.get(tok);
+                cx.shield();
                 log.push("run " + t);
                 cx.recover((err) => {
                     log.push("handled " + err.error);
@@ -1016,13 +1017,14 @@ describe("a failed run and its deferred deps", () => {
         expect(log).toEqual(["run a", "handled net", "run b"]);
     });
 
-    test("a deferred dep that changed during a failed, handled run re-runs it once it settles", async () => {
+    test("a dep that changed during a failed, handled, soft-shielded run re-runs it once it settles", async () => {
         const token = signal("t1");
         const log = [];
         const d = deferred();
         root((r) => {
             r.spawn(async (cx) => {
-                const t = cx.defer(token);
+                const t = cx.get(token);
+                cx.shield();
                 cx.recover((err) => log.push("rec " + err.error));
                 if (t === "t1") {
                     await cx.suspend(d.promise);
@@ -1037,14 +1039,15 @@ describe("a failed run and its deferred deps", () => {
         expect(log).toEqual(["rec expired", "ok t2"]);
     });
 
-    test("a task whose deferred dep changed during its load still re-runs, though a reader fails unhandled on the value", () => {
+    test("a soft-shielded task whose dep changed during its load still re-runs, though a reader fails unhandled on the value", () => {
         const out = runIsolated(`
             const log = [];
             process.on("unhandledRejection", (e) => log.push("unhandled " + e.error));
             const token = signal("t1");
             let release;
             const t = c.task(async (cx) => {
-                const tok = cx.defer(token);
+                const tok = cx.get(token);
+                cx.shield();
                 log.push("run " + tok);
                 if (tok === "t1") await cx.suspend(new Promise((r) => (release = r)));
                 return tok;
@@ -1104,11 +1107,11 @@ describe("prev after a failed task run", () => {
         }, []);
         c.peek(t);
         await settle();
-        t.refresh();
+        c.refresh(t);
         c.peek(t);
         await settle();
         expect(t.is(Status.Error)).toBe(true);
-        t.refresh();
+        c.refresh(t);
         c.peek(t);
         await settle();
         expect(c.peek(t)).toEqual(["p1", "p2"]);

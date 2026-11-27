@@ -22,6 +22,6 @@ export function mount({ api, show }) {
 
 	return {
 		setPage: (n) => c.set(page, n),
-		unmount: () => app.dispose()
+		unmount: () => c.dispose(app)
 	};
 }

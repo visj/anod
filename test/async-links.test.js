@@ -85,7 +85,7 @@ describeSrc("reads across awaits keep one link", () => {
 		await settle();
 		expect(depCount(sp)).toBe(1);
 		expect(subCount(x, sp)).toBe(1);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a sync spawn reading a signal in its fn and in its step callback keeps one link to it", () => {
@@ -134,7 +134,7 @@ describeSrc("reads across awaits keep one link", () => {
 			expect(depCount(s)).toBe(1);
 			expect(subCount(t, s)).toBe(1);
 			expect(waiterCount(t)).toBe(0);
-			r.dispose();
+			c.dispose(r);
 		}
 	});
 
@@ -225,7 +225,7 @@ describeSrc("waiter entries", () => {
 		await settle();
 		expect(waiterCount(t)).toBe(0);
 		expect(t.is(Status.Loading)).toBe(false);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a spawn re-run while its array await is blocked leaves no entry on the members", () => {
@@ -259,12 +259,12 @@ describeSrc("waiter entries", () => {
 		const log = [];
 		const r2 = root((r) => {
 			r.spawn(async (c) => {
-				c.shield();
+				c.shield(true);
 				log.push(await c.suspend(t));
 			});
 		});
-		r1.dispose();
-		r2.dispose(true);
+		c.dispose(r1);
+		c.dispose(r2, true);
 		expect(waiterCount(t)).toBe(0);
 		expect(t.is(Status.Loading)).toBe(true);
 		d.resolve(1);
@@ -288,9 +288,9 @@ describeSrc("waiter entries", () => {
 		d.resolve(1);
 		await settle();
 		expect(subCount(t, s)).toBe(1);
-		r.dispose();
+		c.dispose(r);
 		expect(subCount(t, s)).toBe(0);
 		expect(waiterCount(t)).toBe(0);
-		holder.dispose();
+		c.dispose(holder);
 	});
 });

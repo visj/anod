@@ -24,6 +24,6 @@ export function mount({ api, show }) {
 
 	return {
 		lookup: (n) => c.set(name, n),
-		unmount: () => app.dispose()
+		unmount: () => c.dispose(app)
 	};
 }

@@ -23,7 +23,7 @@ describe("a context outside its run", () => {
         onclick();
         expect(c.peek(count)).toBe(2);
         expect(seen).toEqual([0, 1, 2]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("a read through it throws, and leaves the node's deps alone", () => {
@@ -45,7 +45,7 @@ describe("a context outside its run", () => {
         c.set(b, 1);
         c.set(b, 2);
         expect(seen).toEqual([0, 1, 2]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("a read in a cleanup throws: the cleanup runs outside the run", () => {
@@ -65,7 +65,7 @@ describe("a context outside its run", () => {
         });
         c.set(s, 1);
         expect(errors.length).toBe(1);
-        r.dispose();
+        c.dispose(r);
     });
 });
 

@@ -160,16 +160,16 @@ function createApp(n, naive = false) {
         isSelected,
         dispose() {
             for (let i = 0; i < n; i++) {
-                views[i].dispose();
+                c.dispose(views[i]);
             }
-            app.dispose();
+            c.dispose(app);
         },
     };
 }
 
 const scenarios = {
     'Mount + unmount 1k rows': () => {
-        createApp(ROWS).dispose();
+        c.dispose(createApp(ROWS));
     },
     'Edit one row': (() => {
         const { store } = createApp(ROWS);
@@ -234,7 +234,7 @@ const scenarios = {
         return () => {
             const base = (iter++ * REMOUNT) % ROWS;
             for (let k = base; k < base + REMOUNT; k++) {
-                views[k].dispose();
+                c.dispose(views[k]);
                 views[k] = root((r) => mountRow(r, store, store.rows[k], els[k], isSelected));
             }
         };

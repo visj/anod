@@ -29,6 +29,7 @@
     "make": "bun scripts/build.js",
     "test": "bun test",
     "test:all": "bun scripts/test.js",
+    "test:coverage": "node --expose-gc --test --experimental-test-coverage --test-coverage-include='src/**' test/*.test.js test/*/*.test.js",
     "docs:check": "bun --preload ./docs/reference/_harness/svelte-plugin.js --conditions browser docs/reference/_harness/run.js"
   },
   "keywords": ["signals", "reactive", "async", "state", "compute", "effect"],

@@ -51,7 +51,7 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
 		await settle();
 		expect(t2.is(Status.Loading)).toBe(false);
 		expect(c.peek(t2)).toBe(5);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a run that re-runs or is disposed before a settled await resumes never resumes", async () => {
@@ -77,13 +77,13 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
 				after = true;
 			});
 		});
-		gone.dispose();
+		c.dispose(gone);
 		c.set(n, 2);
 		c.set(n, 3);
 		await settle();
 		expect(got.sort()).toEqual(["3:1", "3:T3"]);
 		expect(after).toBe(false);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a failed settled task rejects at the await, and a stale run never reports it", async () => {
@@ -114,13 +114,13 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
 		await settle();
 		expect(threwSync).toBe(false);
 		expect(log).toEqual(["recover 2 bad"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("misuse throws at the call: a disposed task, alone or in an array", () => {
 		const threw = [];
 		const u = c.task(() => 2);
-		u.dispose();
+		c.dispose(u);
 		const r = root((r) => {
 			const t = r.task(() => 1);
 			r.spawn((c) => {
@@ -139,7 +139,7 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
 			});
 		});
 		expect(threw).toEqual(["task", "array"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a disposed continuation that chains .then() on a suspend never resumes", async () => {
@@ -151,7 +151,7 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
 			r.spawn(async (c) => {
 				await c.suspend(tick());
 				/** Disposed while the continuation runs: its next suspend must stop it. */
-				r1.dispose();
+				c.dispose(r1);
 				const v = await c.suspend(Promise.resolve(1)).then((x) => x + 1);
 				log.push("resumed:" + v);
 			});
@@ -168,7 +168,7 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
 		ds[1].resolve(20);
 		await settle();
 		expect(log).toEqual(["1:21"]);
-		r2.dispose();
+		c.dispose(r2);
 	});
 
 	test("a disposed spawn's continuation gets nothing from a callback suspend, and does not throw", async () => {
@@ -190,7 +190,7 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
 				ran.push("end");
 			});
 		});
-		owner.dispose();
+		c.dispose(owner);
 		d.resolve();
 		await settle();
 		expect(ran).toEqual(["end"]);
@@ -239,7 +239,7 @@ describe("the guard's microtask window", () => {
 		ds[1].resolve("b");
 		await settle();
 		expect(log).toEqual(["start 0", "run 0 at s=1", "clean 0", "start 1", "run 1 at s=1"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a disposal in the window waits for the continuation's step, and its next suspend stops it", async () => {
@@ -256,7 +256,7 @@ describe("the guard's microtask window", () => {
 			});
 		});
 		g.resolve("a");
-		Promise.resolve().then(() => r.dispose());
+		Promise.resolve().then(() => c.dispose(r));
 		await settle();
 		expect(log).toEqual(["continued a", "clean"]);
 		expect(sp.is(Status.Disposed)).toBe(true);
@@ -286,7 +286,7 @@ describe("the guard's microtask window", () => {
 			const ran = log.indexOf("run 0");
 			expect(ran === -1 || ran < log.indexOf("start 1")).toBe(true);
 			expect(log.slice(-1)).toEqual(["run 1"]);
-			r.dispose();
+			c.dispose(r);
 		}
 	});
 
@@ -314,7 +314,7 @@ describe("the guard's microtask window", () => {
 		Promise.resolve().then(() => c.set(s, 1));
 		await settle();
 		expect(log).toEqual(["start 0", "start 1", "run 0"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a shield made in a held step takes the hold over: the run goes on past its next await", async () => {
@@ -325,7 +325,7 @@ describe("the guard's microtask window", () => {
 			r.spawn(async (cx) => {
 				const n = cx.get(s);
 				await cx.suspend(ds[n].promise);
-				cx.shield();
+				cx.shield(true);
 				await cx.suspend(tick());
 				log.push("finished " + n);
 			});
@@ -336,7 +336,7 @@ describe("the guard's microtask window", () => {
 		ds[1].resolve("b");
 		await settle();
 		expect(log).toEqual(["finished 0", "finished 1"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a write queued after step 2's guard, while step 1 still holds, waits for step 2", async () => {
@@ -400,7 +400,7 @@ describe("the guard's microtask window", () => {
 		const rA = root((r) => {
 			r.spawn(async (cx) => {
 				await cx.suspend(dA.promise);
-				rB.dispose();
+				c.dispose(rB);
 				log.push("a step");
 			});
 		});
@@ -408,7 +408,7 @@ describe("the guard's microtask window", () => {
 		dB.resolve();
 		await settle();
 		expect(log).toEqual(["a step", "b step"]);
-		rA.dispose();
+		c.dispose(rA);
 	});
 
 	test("a parent whose child's fetch lands in the same tick is held too: a change in between waits for the parent's continuation", async () => {
@@ -441,7 +441,7 @@ describe("the guard's microtask window", () => {
 		queueMicrotask(() => c.set(n, 2));
 		await settle();
 		expect(log).toEqual(["start 1", "child", "continue 1", "start 2"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a held step that throws reports its error to c.recover() before the re-run that waited", async () => {
@@ -470,7 +470,7 @@ describe("the guard's microtask window", () => {
 		queueMicrotask(() => c.set(n, 2));
 		await settle();
 		expect(log).toEqual(["recover 1 render failed"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a task re-run in the window waits for its step, and the step's result is dropped", async () => {
@@ -495,7 +495,7 @@ describe("the guard's microtask window", () => {
 		await settle();
 		expect(seen).not.toContain(10);
 		expect(c.peek(t)).toBe(21);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a task continuation let through just before its re-run does not link its reads into the new run", async () => {
@@ -527,7 +527,7 @@ describe("the guard's microtask window", () => {
 		c.set(extra, 1);
 		await settle();
 		expect(runs).toBe(2);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("c.refresh() from a task's own continuation waits for the step, and the old run stops at its next suspend", async () => {
@@ -556,7 +556,7 @@ describe("the guard's microtask window", () => {
 		await settle();
 		expect(log).toEqual(["start 1", "step 1", "start 2"]);
 		expect(c.peek(t)).toBe(2);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	/** Changed 2026-11-26: a task knows its owner, so its hold locks the
@@ -576,7 +576,7 @@ describe("the guard's microtask window", () => {
 			});
 		});
 		g.resolve("a");
-		Promise.resolve().then(() => r.dispose());
+		Promise.resolve().then(() => c.dispose(r));
 		await settle();
 		expect(log).toEqual(["continued a", "clean"]);
 		expect(t.is(Status.Disposed)).toBe(true);
@@ -609,7 +609,7 @@ describe("the guard's microtask window", () => {
 		ds[1].resolve(20);
 		await settle();
 		expect(c.peek(t)).toBe(21);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a task that called c.equal() before its await is not misread as a held disposal at its step's end", async () => {
@@ -633,7 +633,7 @@ describe("the guard's microtask window", () => {
 		await settle();
 		expect(log).toEqual(["step", "after"]);
 		expect(c.peek(t)).toBe(5);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a task another node awaits, re-run in the window, waits for its step, and the waiter gets the new run's value", async () => {
@@ -660,7 +660,7 @@ describe("the guard's microtask window", () => {
 		ds[1].resolve(20);
 		await settle();
 		expect(got).toEqual([21]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("an EAGER task re-run in the window waits for its step, then re-runs without a read", async () => {
@@ -684,7 +684,7 @@ describe("the guard's microtask window", () => {
 		ds[1].resolve(20);
 		await settle();
 		expect(c.peek(t)).toBe(21);
-		r.dispose();
+		c.dispose(r);
 	});
 });
 
@@ -704,7 +704,7 @@ describe("writes from a continuation", () => {
 		});
 		await settle();
 		expect(log).toEqual(["render null", "after set", "render ada"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a spawn's write to a signal it read re-runs it once, after the step, and the old run stops at its next suspend", async () => {
@@ -725,7 +725,7 @@ describe("writes from a continuation", () => {
 		});
 		await settle();
 		expect(log).toEqual(["start 0", "wrote", "start 1", "end 1"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a write that disposes the spawn's own root stops the spawn at its next suspend", async () => {
@@ -735,7 +735,7 @@ describe("writes from a continuation", () => {
 		r = root((r) => {
 			r.effect((cx) => {
 				if (cx.get(kill)) {
-					r.dispose();
+					c.dispose(r);
 				}
 			});
 			r.spawn(async (cx) => {
@@ -791,7 +791,7 @@ describe("writes from a continuation", () => {
 		});
 		await settle();
 		expect(seenAfter).toBe(9);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	/** A step is one run: the writes a pull makes in it land with the
@@ -823,7 +823,7 @@ describe("writes from a continuation", () => {
 		g.resolve();
 		await settle();
 		expect(log).toEqual(["W X=20", "E other=2 X=20"]);
-		r.dispose();
+		c.dispose(r);
 	});
 });
 
@@ -857,7 +857,7 @@ describe("a body that goes on after its run was replaced", () => {
 		expect(ctrls[1]).not.toBe(ctrls[0]);
 		expect(ctrls[1].signal.aborted).toBe(true);
 		expect(ctrls[0].signal.aborted).toBe(false);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a spawn's catch-block await is dropped when the failed task it caught reloads", async () => {
@@ -884,7 +884,7 @@ describe("a body that goes on after its run was replaced", () => {
 		d.resolve();
 		await settle();
 		expect(log).toEqual(["ok"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a context outside its run throws: kept past the settle, in a cleanup, in a finalizer", async () => {
@@ -901,7 +901,7 @@ describe("a body that goes on after its run was replaced", () => {
 				ctx = cx;
 				cx.cleanup(() => {
 					try {
-						cx.defer(s);
+						cx.get(s);
 						res.push("cleanup ok");
 					} catch (err) {
 						res.push("cleanup threw");
@@ -923,7 +923,7 @@ describe("a body that goes on after its run was replaced", () => {
 		/** The kept read left no half-linked dep: the re-run does not crash. */
 		expect(() => c.set(s2, 2)).not.toThrow();
 		expect(res).toEqual(["finalize threw", "cleanup threw"]);
-		r.dispose();
+		c.dispose(r);
 	});
 });
 
@@ -954,7 +954,7 @@ describe("stale results are dropped", () => {
 		reqs[2].resolve("C");
 		await settle();
 		expect(c.peek(results)).toBe("C");
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a callback waiter with no onReject whose run went stale in the same settle does not report the rejection", async () => {
@@ -983,7 +983,7 @@ describe("stale results are dropped", () => {
 			g.reject(new Error("E"));
 			await settle();
 			expect(log).toEqual(["fallback"]);
-			r.dispose();
+			c.dispose(r);
 		}
 	});
 
@@ -1069,7 +1069,7 @@ describe("stale results are dropped", () => {
 		c.set(s, 1);
 		expect(t.is(Status.Loading)).toBe(true);
 		expect(seen.includes("old")).toBe(false);
-		r.dispose();
+		c.dispose(r);
 	});
 });
 
@@ -1094,7 +1094,7 @@ describe("what a continuation registers belongs to its run", () => {
 		c.set(url, "b");
 		await settle();
 		c.set(msgIn, 2);
-		r.dispose();
+		c.dispose(r);
 		c.set(msgIn, 3);
 		expect(log).toEqual(["open a", "a:0", "a:1", "close a", "open b", "b:1", "b:2", "close b"]);
 	});
@@ -1115,7 +1115,7 @@ describe("what a continuation registers belongs to its run", () => {
 		c.set(id, 2);
 		await settle();
 		expect(log).toEqual(["got 1", "clean 1", "got 2"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a c.recover() made after the first await catches a failure at the second, but does not outlive its run", async () => {
@@ -1158,6 +1158,6 @@ describe("what a continuation registers belongs to its run", () => {
 		});
 		await settle();
 		expect(log).toEqual(["body end", "fin"]);
-		r.dispose();
+		c.dispose(r);
 	});
 });

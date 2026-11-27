@@ -473,7 +473,7 @@ describe("async", () => {
       expect(c.peek(c1)).toBe(60);
       expect(runs).toBe(2);
 
-      c1.dispose();
+      c.dispose(c1);
       const c2 = c.compute((c) => c.get(s1) + 1);
       expect(c.peek(c2)).toBe(7);
       c.set(s1, 7);
@@ -504,7 +504,7 @@ describe("async", () => {
       expect(c.peek(c1)).toBe(20);
       expect(runs).toBe(2);
 
-      c1.dispose();
+      c.dispose(c1);
       const c2 = c.compute((c) => c.get(s2));
       expect(c.peek(c2)).toBe(20);
       c.set(s2, 21);
@@ -701,7 +701,7 @@ describe("async", () => {
         return 99;
       });
 
-      c1.dispose();
+      c.dispose(c1);
       resolve(42);
       await settle();
 
@@ -829,7 +829,7 @@ describe("async", () => {
       await settle();
       expect(captured.signal.aborted).toBe(false);
 
-      c1.dispose();
+      c.dispose(c1);
       expect(captured.signal.aborted).toBe(true);
     });
 
@@ -874,125 +874,6 @@ describe("async", () => {
       expect(controllers[0]).not.toBe(controllers[1]);
       expect(controllers[0].signal.aborted).toBe(true);
       expect(controllers[1].signal.aborted).toBe(false);
-    });
-  });
-
-  describe("defer", () => {
-    test("reads value without subscribing during execution", async () => {
-      const s1 = signal(1);
-      const s2 = signal(10);
-      let runs = 0;
-      let resolve;
-
-      const c1 = c.task((c) => {
-        runs++;
-        const a = c.get(s1);
-        const b = c.defer(s2);
-        return c.suspend(new Promise((r) => { resolve = r; }));
-      });
-      expect(runs).toBe(1);
-
-      /** s2 was deferred — changing it while loading should NOT
-       *  cause a re-run because we haven't subscribed yet. */
-      c.set(s2, 20);
-      await tick();
-      expect(runs).toBe(1);
-
-      resolve(11);
-      await settle();
-      expect(c.peek(c1)).toBe(11);
-    });
-
-    test("re-runs after settle if deferred dep changed", async () => {
-      const s1 = signal(1);
-      const s2 = signal(10);
-      let runs = 0;
-      let resolve;
-
-      const c1 = c.task((c) => {
-        runs++;
-        const a = c.get(s1);
-        const b = c.defer(s2);
-        return c.suspend(
-          new Promise((r) => {
-            resolve = r;
-          })
-        );
-      });
-
-      expect(runs).toBe(1);
-      c.set(s2, 20);
-      await tick();
-      expect(runs).toBe(1);
-
-      resolve(11);
-      await settle();
-      expect(runs).toBe(2);
-    });
-
-    test("does not re-run if deferred dep unchanged at settle", async () => {
-      const s1 = signal(1);
-      const s2 = signal(10);
-      let runs = 0;
-
-      const c1 = c.task((c) => {
-        runs++;
-        const a = c.get(s1);
-        const b = c.defer(s2);
-        return c.suspend(Promise.resolve(a + b));
-      });
-      await settle();
-      expect(runs).toBe(1);
-
-      c.set(s1, 2);
-      c.peek(c1);
-      await settle();
-      expect(runs).toBe(2);
-      expect(c.peek(c1)).toBe(12);
-    });
-
-    test("deferred deps are subscribed after settle", async () => {
-      const s1 = signal(1);
-      const s2 = signal(10);
-      let runs = 0;
-
-      const c1 = c.task((c) => {
-        runs++;
-        const a = c.get(s1);
-        const b = c.defer(s2);
-        return c.suspend(Promise.resolve(a + b));
-      });
-      await settle();
-      expect(runs).toBe(1);
-
-      c.set(s2, 20);
-      c.peek(c1);
-      await settle();
-      expect(runs).toBe(2);
-      expect(c.peek(c1)).toBe(21);
-    });
-
-    test("defer works with spawn", async () => {
-      const s1 = signal(1);
-      const s2 = signal(10);
-      let observed = null;
-      let runs = 0;
-
-      c.spawn(async (c) => {
-        runs++;
-        const a = c.get(s1);
-        const b = c.defer(s2);
-        observed = a + b;
-        await c.suspend(tick());
-      });
-      await settle();
-      expect(observed).toBe(11);
-      expect(runs).toBe(1);
-
-      c.set(s2, 20);
-      await settle();
-      expect(runs).toBe(2);
-      expect(observed).toBe(21);
     });
   });
 
@@ -1184,7 +1065,7 @@ describe("async", () => {
       await settle();
       expect(observed).toBe(null);
 
-      r.dispose();
+      c.dispose(r);
       resolve(42);
       await settle();
       expect(observed).toBe(null);
@@ -1556,25 +1437,6 @@ describe("async", () => {
       expect(seen[seen.length - 1]).toEqual([false, false]);
     });
 
-    test("c.loading() counts a read through c.defer(), before and after an await", async () => {
-      let resolve;
-      const t = c.task((c) => c.suspend(new Promise((r) => { resolve = r; })));
-      const seen = [];
-      c.spawn(async (c) => {
-        const before = c.loading();
-        c.defer(t);
-        seen.push(before, c.loading());
-        await c.suspend(tick());
-        seen.push(c.loading());
-      });
-      await settle();
-      expect(seen).toEqual([false, true, true]);
-      resolve(1);
-      await settle();
-      /** The deferred read subscribed when the run settled: t's settle re-runs it. */
-      expect(seen).toEqual([false, true, true, false, false, false]);
-    });
-
     test("c.loading() in a first run sees a loading dep that isn't the first read", async () => {
       const ready = signal("ready");
       let resolve;
@@ -1828,7 +1690,7 @@ describe("EAGER tasks", () => {
     });
     await flush();
     expect(got).toBe("two");
-    r.dispose();
+    c.dispose(r);
   });
 
   test("an EAGER task whose sync re-run returns an equal value does not run its reader", () => {
@@ -2038,7 +1900,7 @@ describe("c.loading() and c.error() over tasks", () => {
       });
     });
     expect(got).toBe(true);
-    r.dispose();
+    c.dispose(r);
   });
 
   test("zero-arg c.loading() after a callback suspend on a loading task is false: the wait is not a read", () => {
@@ -2068,7 +1930,7 @@ describe("c.loading() and c.error() over tasks", () => {
     g.resolve(1);
     await flush();
     expect(log).toEqual(["loading", "ready"]);
-    r.dispose();
+    c.dispose(r);
   });
 });
 
@@ -2161,7 +2023,7 @@ describe("STABLE tasks over async first runs", () => {
     fire();
     c.set(s, 1);
     expect(runs).toBe(2);
-    r.dispose();
+    c.dispose(r);
   });
 
   test("a STABLE task does not start tracking a settled task it first awaits after an await on a later run", async () => {
@@ -2248,7 +2110,7 @@ describe("controller across a run", () => {
     expect(pairs.length).toBe(2);
     expect(pairs[0][0]).toBe(pairs[0][1]);
     expect(pairs[0][0].signal.aborted).toBe(true);
-    r.dispose();
+    c.dispose(r);
   });
 
   test("an abort listener that writes a signal the task reads re-runs it once more, after the current run", async () => {
@@ -2271,7 +2133,7 @@ describe("controller across a run", () => {
     await flush();
     /** Run 2 from s; its abort of run 1 wrote flag=1 -> run 3; run 3's abort of run 2 writes 1 again: no change. */
     expect(runs).toBe(3);
-    r.dispose();
+    c.dispose(r);
   });
 });
 
@@ -2293,7 +2155,7 @@ describe("version across a run", () => {
     });
     fire();
     expect(versions[0]).toBe(versions[1]);
-    r.dispose();
+    c.dispose(r);
   });
 
   test("a spawn disposed during a plain await sees its version change, so the README's stale check bails out", async () => {
@@ -2307,7 +2169,7 @@ describe("version across a run", () => {
         check = c.version() !== version ? "stale" : "current";
       });
     });
-    app.dispose();
+    c.dispose(app);
     d.resolve();
     await flush();
     expect(check).toBe("stale");
@@ -2319,101 +2181,27 @@ describe("version across a run", () => {
     let check = null;
     const app = root((c) => {
       c.spawn(async (c) => {
-        c.shield();
+        c.shield(true);
         version = c.version();
         await c.suspend(d.promise);
         check = c.version() !== version ? "stale" : "current";
       });
     });
-    app.dispose();
+    c.dispose(app);
     d.resolve();
     await flush();
     expect(check).toBe("current");
   });
 });
 
-describe("c.defer() in async runs", () => {
-  test("a deferred dep of an activation dropped by a re-run is not subscribed", async () => {
-    const s = signal(0);
-    const token = signal("a");
-    const ds = [];
-    let runs = 0;
-    const t = c.task((c) => {
-      runs++;
-      const v = c.get(s);
-      const tok = runs === 1 ? c.defer(token) : "none";
-      const d = deferred();
-      ds.push(d);
-      return c.suspend(d.promise.then(() => v + tok));
-    }, "");
-    c.effect((c) => c.get(t));
-    c.set(s, 1);
-    ds[0].resolve();
-    ds[1].resolve();
-    await flush();
-    expect(c.peek(t)).toBe("1none");
-    const before = runs;
-    c.set(token, "b");
-    await flush();
-    expect(runs).toBe(before);
-  });
+describe("a soft shield in async runs", () => {
 
-  test("a deferred dep read in a step callback is subscribed once the task settles", async () => {
-    const s = signal(1);
-    let n = 0;
-    const t = c.task((c) => {
-      n++;
-      return c.suspend(Promise.resolve(10), (v) => v + c.defer(s));
-    });
-    c.effect((c) => {
-      c.get(t);
-    });
-    await flush();
-    expect(c.peek(t)).toBe(11);
-    c.set(s, 2);
-    await flush();
-    expect(n).toBe(2);
-    expect(c.peek(t)).toBe(12);
-  });
-
-  test("a deferred dep that is a loading task reads its old value and re-runs when it settled meanwhile", async () => {
-    const d1 = deferred();
-    const d2 = deferred();
-    const src = c.task((c) => c.suspend(d1.promise), "old");
-    let runs = 0;
-    const t = c.task(async (c) => {
-      runs++;
-      const v = c.defer(src);
-      await c.suspend(d2.promise);
-      return v;
-    });
-    d1.resolve("new");
-    await flush();
-    d2.resolve();
-    await flush();
-    const reader = c.effect((c) => {
-      c.get(t);
-    });
-    await flush();
-    expect(runs).toBe(2);
-    expect(t.is(Status.Loading)).toBe(false);
-    expect(c.peek(t)).toBe("new");
-    reader.dispose();
-  });
-
-  test("c.defer() of a disposed task in an async task fails it, as c.get() does", async () => {
-    const src = c.task(() => 1);
-    src.dispose();
-    const t = c.task(async (c) => c.defer(src));
-    await flush();
-    expect(t.is(Status.Error)).toBe(true);
-  });
-
-  test("a reader sees a task start loading again when its deferred dep changed during the fetch", async () => {
+  test("a reader sees a task start loading again when a dep changed during its soft-shielded fetch", async () => {
     const tok = signal("a");
     const ds = [];
     const t = c.task(async (c) => {
-      const v = c.defer(tok);
+      const v = c.get(tok);
+      c.shield();
       const d = deferred();
       ds.push(d);
       await c.suspend(d.promise);
@@ -2437,19 +2225,20 @@ describe("c.defer() in async runs", () => {
     ]);
   });
 
-  test("a task with a changed deferred dep, disposed by a reader during its settle, is not run again", async () => {
-    /** README Stale activation safety: a disposed node never runs again; c.defer(): "If it changed during the fetch, the task re-runs" (once). */
+  test("a soft-shielded task whose dep changed, disposed by a reader during its settle, is not run again", async () => {
+    /** A disposed node never runs again, though a soft shield held back a re-run. */
     const s = signal(1);
     const d = deferred();
     let t;
     const r = root((r) => {
       t = r.task(async (cx) => {
-        cx.defer(s);
+        cx.get(s);
+        cx.shield();
         return cx.suspend(d.promise);
       });
       r.effect((cx) => {
         if (cx.get(t) === "done") {
-          t.dispose();
+          c.dispose(t);
         }
       });
     });
@@ -2458,56 +2247,7 @@ describe("c.defer() in async runs", () => {
     await flush();
     expect(t.is(Status.Disposed)).toBe(true);
     expect(t.is(Status.Error)).toBe(false);
-    r.dispose();
-  });
-
-  test("a deferred dep that is written back to its read value during the fetch does not re-run the task", async () => {
-    /** README c.defer(): it re-runs only "If it changed during the fetch". */
-    const s = signal(1);
-    const d = deferred();
-    let runs = 0;
-    const r = root((r) => {
-      const t = r.task(async (cx) => {
-        runs++;
-        cx.defer(s);
-        return cx.suspend(d.promise);
-      });
-      r.effect((cx) => cx.get(t));
-    });
-    c.set(s, 2);
-    c.set(s, 1);
-    d.resolve("x");
-    await flush();
-    expect(runs).toBe(1);
-    r.dispose();
-  });
-
-  test("a deferred dep of a task that failed is still subscribed: a fix to it retries the task", async () => {
-    /** README c.defer(): the dep "is registered at settle time"; a failed settle ends the activation too (src EffectProto._settle "failed or not"). */
-    const token = signal("bad");
-    const log = [];
-    const r = root((r) => {
-      const data = r.task(async (c) => {
-        const tk = c.defer(token);
-        await c.suspend(Promise.resolve());
-        if (tk === "bad") {
-          throw new Error("401");
-        }
-        return "ok";
-      });
-      r.effect((c) => {
-        if (c.loading(data)) {
-          return;
-        }
-        const e = c.error(data);
-        log.push(e ? "err" : c.get(data));
-      });
-    });
-    await flush();
-    c.set(token, "good");
-    await flush();
-    expect(log).toEqual(["err", "ok"]);
-    r.dispose();
+    c.dispose(r);
   });
 });
 
@@ -2529,7 +2269,7 @@ describe("awaiting a task", () => {
     ds[1].resolve("same");
     await flush();
     expect(log).toEqual(["same", "same"]);
-    r.dispose();
+    c.dispose(r);
   });
 
   test("a task that goes back to loading between its settle and the spawn's resume: the spawn waits for the new value", async () => {
@@ -2558,7 +2298,7 @@ describe("awaiting a task", () => {
     await flush();
     expect(got[got.length - 1]).toBe("two");
     expect(got.filter((x) => x === "two").length).toBe(1);
-    r.dispose();
+    c.dispose(r);
   });
 
   test("a spawn that awaits one task then another re-runs when the first reloads while it waits on the second", async () => {
@@ -2589,7 +2329,7 @@ describe("awaiting a task", () => {
     reqsA[1].resolve("a2");
     await flush();
     expect(log).toEqual(["a2b"]);
-    r.dispose();
+    c.dispose(r);
   });
 
   test("a spawn awaiting a stale settled lazy task waits for its new run instead of taking the old value", async () => {
@@ -2679,7 +2419,7 @@ describe("awaiting a task", () => {
     g.resolve(1);
     await flush();
     expect(log).toEqual([]);
-    r.dispose();
+    c.dispose(r);
   });
 
   test("a spawn awaiting a failed task without catching goes to its c.recover(), and recovers when the task succeeds", async () => {
@@ -2706,7 +2446,7 @@ describe("awaiting a task", () => {
     reqs[1].resolve("good");
     await flush();
     expect(log).toEqual(["recover:bad", "ok:good"]);
-    r.dispose();
+    c.dispose(r);
   });
 
   test("a change in the middle of a three-deep chain still in flight lands only the final value", async () => {
@@ -2733,7 +2473,7 @@ describe("awaiting a task", () => {
     reqs[1][1].resolve("two");
     await flush(20);
     expect(rendered).toEqual(["c(b(two))"]);
-    r.dispose();
+    c.dispose(r);
   });
 });
 
@@ -2871,7 +2611,7 @@ describe("await cycles", () => {
     await flush();
     expect(t.is(Status.Loading)).toBe(false);
     expect(t.is(Status.Error)).toBe(true);
-    r.dispose();
+    c.dispose(r);
   });
 });
 
@@ -2899,7 +2639,7 @@ describe("one wait at a time", () => {
     await flush();
     expect(log).toEqual(["Cannot call suspend() on a node that is already suspended", 3, 6]);
     expect(runs).toBe(1);
-    r.dispose();
+    c.dispose(r);
   });
 
   test("a callback suspend followed by a task await in the same sync task fn fails the run", async () => {
@@ -2923,7 +2663,7 @@ describe("one wait at a time", () => {
     await flush();
     expect(threw).toBe(true);
     expect(t.is(Status.Error)).toBe(true);
-    r.dispose();
+    c.dispose(r);
   });
 
   test("a promise suspend followed by a callback suspend in a sync task fn throws, as a task await does", async () => {
@@ -2939,13 +2679,13 @@ describe("one wait at a time", () => {
     g.resolve(1);
     await flush();
     expect(t.is(Status.Error)).toBe(true);
-    r.dispose();
+    c.dispose(r);
   });
 });
 
 describe("shields over awaits", () => {
   test("a shielded save whose request fails releases the shield: the waiting change re-runs it", async () => {
-    /** README c.shield(): it holds "until the activation ends: when the function returns or throws, when its promise settles". */
+    /** README c.shield(true): it holds "until the activation ends: when the function returns or throws, when its promise settles". */
     const api = fakeApi();
     const draft = signal("v1");
     const log = [];
@@ -2955,7 +2695,7 @@ describe("shields over awaits", () => {
         c.recover((e) => {
           log.push("failed " + v);
         });
-        c.shield();
+        c.shield(true);
         await c.suspend(api(v));
         log.push("saved " + v);
       });
@@ -2968,29 +2708,29 @@ describe("shields over awaits", () => {
     api.calls[1].resolve();
     await flush();
     expect(log).toEqual(["failed v1", "saved v2"]);
-    r.dispose();
+    c.dispose(r);
   });
 
   test("a shielded save that awaits a task owned by the same root, with the root disposed, still gets the task's value", async () => {
-    /** README c.shield(): "Meanwhile, the disposed subtree is frozen ... The shielded activation keeps going"; the task it awaits settles. */
+    /** README c.shield(true): "Meanwhile, the disposed subtree is frozen ... The shielded activation keeps going"; the task it awaits settles. */
     const d = deferred();
     const log = [];
     const r = root((r) => {
       const token = r.task(async (c) => await c.suspend(d.promise));
       r.spawn(async (c) => {
-        c.shield();
+        c.shield(true);
         const tk = await c.suspend(token);
         log.push("saved with " + tk);
       });
     });
-    r.dispose();
+    c.dispose(r);
     d.resolve("tok");
     await flush();
     expect(log).toEqual(["saved with tok"]);
   });
 
   test("a shielded save waiting on a task that another root disposes is told, ends, and its pending change re-runs it", async () => {
-    /** README Stale activation safety: "A shielded node ... is told"; c.shield() ends when its run fails. */
+    /** README Stale activation safety: "A shielded node ... is told"; c.shield(true) ends when its run fails. */
     let t;
     const n = signal(1);
     const log = [];
@@ -3004,17 +2744,17 @@ describe("shields over awaits", () => {
           log.push("recover " + v + " " + msg(e));
         });
         if (v === 1) {
-          c.shield();
+          c.shield(true);
           await c.suspend(t);
         }
         log.push("run " + v);
       });
     });
     c.set(n, 2);
-    holder.dispose();
+    c.dispose(holder);
     await flush();
     expect(log).toEqual(["recover 1 Awaited task was disposed", "run 2"]);
-    r.dispose();
+    c.dispose(r);
   });
 });
 
@@ -3059,7 +2799,7 @@ describe("awaiting a task that is written", () => {
     expect(errs).toEqual([]);
     expect(got).toEqual([1]);
     expect(failed).toEqual(["nope"]);
-    owner.dispose();
+    c.dispose(owner);
   });
 });
 

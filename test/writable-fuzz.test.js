@@ -200,7 +200,7 @@ function runGraph(seed, steps) {
                 addWatcher();
             } else if (watchers.length > 0) {
                 const w = watchers.splice(ri(watchers.length), 1)[0];
-                w.node.dispose();
+                c.dispose(w.node);
             }
         } else {
             c.peek(nodes[NS + ri(NC)]);
@@ -237,9 +237,9 @@ function runGraph(seed, steps) {
         }
     }
     for (let w = 0; w < watchers.length; w++) {
-        watchers[w].node.dispose();
+        c.dispose(watchers[w].node);
     }
-    r.dispose();
+    c.dispose(r);
     return failures;
 }
 

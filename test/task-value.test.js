@@ -144,10 +144,10 @@ describe("c.task(value)", () => {
             c.set(cart, (l) => [...l, "b"]);
             request(c, "b");
         });
-        cart.refresh();
+        c.refresh(cart);
         take("b").ok();
         expect(c.peek(cart)).toEqual(["a", "b"]);
-        cart.refresh();
+        c.refresh(cart);
         expect(c.peek(cart)).toEqual(["a", "b"]);
     });
 
@@ -187,7 +187,7 @@ describe("c.task(value)", () => {
         });
         c.set(count, 2);
         expect(seen).toEqual([1, 2]);
-        app.dispose();
+        c.dispose(app);
         expect(count.is(Status.Disposed)).toBe(true);
     });
 
@@ -197,7 +197,7 @@ describe("c.task(value)", () => {
         const app = root((c) => {
             c.effect(count, (n) => { seen.push(n); });
         });
-        app.dispose();
+        c.dispose(app);
         c.set(count, 2);
         expect(c.peek(count)).toBe(2);
         expect(count.is(Status.Disposed)).toBe(false);
@@ -219,7 +219,7 @@ describe("c.task(value)", () => {
             const app = root((c) => {
                 c.effect((c) => { c.get(count); });
             });
-            app.dispose();
+            c.dispose(app);
         })();
         await expectCollected([free, read]);
     });

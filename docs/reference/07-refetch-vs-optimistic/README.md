@@ -25,11 +25,11 @@ const add = (c, text) => {
 	}));
 };
 
-refetch: () => todos.refresh(),
+refetch: () => c.refresh(todos),
 add: (text) => c.post(add, text),
 ```
 
-The list is a task, and `refresh()` runs it again: the refetch. Its first run gives back the list the page was rendered with, as `initialData` with `staleTime: Infinity` does in TanStack, and the `prev` check does in Solid. The add is a post: what it writes to the task is shown at once, on top of the task's value. A post's first write drops the load in flight and aborts its controller, so the old snapshot is never shown, and the task loads again once the post has settled. What the save returns is the server's list, written in place of the guess.
+The list is a task, and `c.refresh(todos)` runs it again: the refetch. Its first run gives back the list the page was rendered with, as `initialData` with `staleTime: Infinity` does in TanStack, and the `prev` check does in Solid. The add is a post: what it writes to the task is shown at once, on top of the task's value. A post's first write drops the load in flight and aborts its controller, so the old snapshot is never shown, and the task loads again once the post has settled. What the save returns is the server's list, written in place of the guess.
 
 ## React + TanStack Query
 

@@ -31,7 +31,7 @@ describe("recover", () => {
             expect(recovered.type).toBe(2);
             expect(recovered.error).toBeInstanceOf(Error);
             expect(recovered.error.message).toBe("boom");
-            r1.dispose();
+            c.dispose(r1);
         });
 
         test("propagates error when recover throws it", () => {
@@ -92,7 +92,7 @@ describe("recover", () => {
             });
 
             expect(calls).toEqual(["first"]);
-            r1.dispose();
+            c.dispose(r1);
         });
 
         test("tries second handler when first throws", () => {
@@ -114,7 +114,7 @@ describe("recover", () => {
             });
 
             expect(calls).toEqual(["first", "second"]);
-            r1.dispose();
+            c.dispose(r1);
         });
     });
 
@@ -141,7 +141,7 @@ describe("recover", () => {
             expect(recovered.type).toBe(2);
             expect(recovered.error).toBeInstanceOf(Error);
             expect(recovered.error.message).toBe("compute error");
-            r1.dispose();
+            c.dispose(r1);
         });
     });
 
@@ -170,7 +170,7 @@ describe("recover", () => {
 
             expect(innerCalled).toBe(true);
             expect(outerCalled).toBe(false);
-            r1.dispose();
+            c.dispose(r1);
         });
 
         test("bubbles to outer when inner throws", () => {
@@ -197,7 +197,7 @@ describe("recover", () => {
 
             expect(innerCalled).toBe(true);
             expect(outerCalled).toBe(true);
-            r1.dispose();
+            c.dispose(r1);
         });
     });
 
@@ -223,7 +223,7 @@ describe("recover", () => {
 
             c.set(s1, 2);
             expect(runs).toBe(2); // "Effect should not run after disposal"
-            r1.dispose();
+            c.dispose(r1);
         });
     });
 
@@ -260,7 +260,7 @@ describe("recover", () => {
             expect(recovered.error).toBeInstanceOf(Error);
             expect(recovered.error.message).toBe("batch error");
             expect(s2val).toBe(42); // "Other effects in the batch should still run"
-            r1.dispose();
+            c.dispose(r1);
         });
     });
 
@@ -287,7 +287,7 @@ describe("recover", () => {
             expect(recovered.type).toBe(2);
             expect(recovered.error).toBeInstanceOf(Error);
             expect(recovered.error.message).toBe("triggered");
-            r1.dispose();
+            c.dispose(r1);
         });
     });
 
@@ -320,7 +320,7 @@ describe("recover", () => {
 
             c.set(s1, 2);
             expect(recoveredVersion).toBe(2); // "Should use the fresh handler, not the stale one"
-            r1.dispose();
+            c.dispose(r1);
         });
     });
 
@@ -336,7 +336,7 @@ describe("recover", () => {
                 });
             });
 
-            r1.dispose();
+            c.dispose(r1);
             // After dispose, the root's recover should be cleaned up
             // We verify by checking that creating effects outside the disposed root
             // that throw will not be caught
@@ -424,7 +424,7 @@ describe("recover", () => {
                 r.cleanup(() => { throw "c"; });
                 r.recover(err => { log.push("rec:" + err.error); });
             });
-            r1.dispose();
+            c.dispose(r1);
             expect(log).toEqual(["rec:c"]);
         });
 
@@ -793,7 +793,7 @@ describe("handlers that act", () => {
             eff = r.effect((cx) => {
                 runs++;
                 cx.recover(() => {
-                    eff.refresh();
+                    c.refresh(eff);
                 });
                 if (cx.get(s) === 1) {
                     throw "again";
@@ -842,7 +842,7 @@ describe("handlers that act", () => {
             r.cleanup(() => log.push("root cleanup"));
             e = r.effect((cx) => {
                 cx.recover(() => {
-                    r1.dispose();
+                    c.dispose(r1);
                 });
                 if (cx.get(s) === 1) {
                     throw "x";
@@ -922,7 +922,7 @@ describe("creation errors", () => {
         c.set(s, 1);
         expect(log).toEqual(["root first", "second 0", "second 1"]);
         expect(e.is(Status.Disposed)).toBe(true);
-        r0.dispose();
+        c.dispose(r0);
     });
 
     test("one no handler takes reaches root()'s caller once: each owner is asked once, and the root is torn down", () => {
@@ -1143,7 +1143,7 @@ describe("creation errors", () => {
                 r.effect(() => {});
             });
         });
-        expect(thrown(() => a.dispose())).toBe(null);
+        expect(thrown(() => c.dispose(a))).toBe(null);
         expect(seen.length).toBe(1);
         expect(seen[0].type).toBe(Defect.Panic);
         expect(seen[0].error).toBeInstanceOf(Error);

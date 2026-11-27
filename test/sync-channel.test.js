@@ -32,7 +32,7 @@ describe("sync compute with channel", () => {
             }));
         });
         expect(aborted).toBe(false);
-        r.dispose();
+        c.dispose(r);
         expect(aborted).toBe(true);
     });
 

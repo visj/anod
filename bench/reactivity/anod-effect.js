@@ -510,7 +510,7 @@ function setupLifecycle() {
             }
         });
         head.set(++cycle);
-        owner.dispose();
+        c.dispose(owner);
         head.set(++cycle);
     };
 }

@@ -1,4 +1,4 @@
-import { root } from "anod";
+import { root, c } from "anod";
 
 export function mount({ api, show }) {
 	let data;
@@ -28,7 +28,7 @@ export function mount({ api, show }) {
 
 	return {
 		/** Runs the task again, with nothing it reads changed. */
-		retry: () => data.refresh(),
-		unmount: () => app.dispose()
+		retry: () => c.refresh(data),
+		unmount: () => c.dispose(app)
 	};
 }

@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
  * A continuation the guard lets through runs before anything that would
  * make it stale takes effect: its node's re-run or disposal, and its
  * owners'. Between the guard and the continuation, jobs already queued
- * run; a change one of them makes waits, as for c.shield(), until the
+ * run; a change one of them makes waits, as for c.shield(true), until the
  * continuation's first stretch has run: up to its next suspend, its
  * settle, or a raw await. Only c.fatal() and dispose(true) cut in.
  */
@@ -128,7 +128,7 @@ describe("owners wait for a let-through continuation", () => {
 			});
 		});
 		load.resolve();
-		Promise.resolve().then(() => app.dispose());
+		Promise.resolve().then(() => c.dispose(app));
 		await settle();
 		expect(log).toEqual(["continued, disposed=false", "spawn cleanup", "root cleanup"]);
 		expect(app.is(Status.Disposed)).toBe(true);
@@ -243,7 +243,7 @@ describe("the window is the continuation's first stretch", () => {
 		expect(log).toEqual(["owner 0", "owner 1"]);
 	});
 
-	test("a c.shield() made in the stretch keeps the owners waiting until the run ends", async () => {
+	test("a c.shield(true) made in the stretch keeps the owners waiting until the run ends", async () => {
 		const route = signal(0);
 		const log = [];
 		const load = deferred();
@@ -255,7 +255,7 @@ describe("the window is the continuation's first stretch", () => {
 				cx.spawn(async (cx) => {
 					if (v === 0) {
 						await cx.suspend(load.promise);
-						cx.shield();
+						cx.shield(true);
 						await cx.suspend(done.promise);
 						log.push("finished");
 					}
@@ -322,7 +322,7 @@ describe("forced endings cut in", () => {
 			});
 		});
 		load.resolve();
-		Promise.resolve().then(() => app.dispose(true));
+		Promise.resolve().then(() => c.dispose(app, true));
 		await settle();
 		expect(log).toEqual(["root cleanup", "ended"]);
 	});

@@ -113,7 +113,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
         expect(log).toEqual(["create 1", "create 2", "create 3"]);
         c.set(todos, [{ id: 3 }, { id: 1 }]);
         expect(log).toEqual(["create 1", "create 2", "create 3", "dispose 2"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("a reorder keeps each item and updates its index signal", () => {
@@ -127,7 +127,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
         expect(seen).toEqual({ a: 0, b: 1, c: 2 });
         c.set(items, ["c", "a", "b"]);
         expect(seen).toEqual({ a: 1, b: 2, c: 0 });
-        r.dispose();
+        c.dispose(r);
     });
 
     test("an item reacts to its own signals without re-running the list", () => {
@@ -145,7 +145,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
         c.set(counts[1], 5);
         expect(seen).toEqual(["0:0", "1:0", "1:5"]);
         expect(listRuns).toBe(2);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("an item's error goes to the list's recover handlers", () => {
@@ -164,7 +164,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
         });
         c.set(bad, true);
         expect(caught).toEqual(["list: item failed"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("an item's error the list doesn't handle goes on to the outer root", () => {
@@ -182,7 +182,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
         });
         c.set(bad, true);
         expect(caught).toEqual(["root: item failed"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("disposing the outer root disposes every item, last first, before the list's own cleanups", () => {
@@ -195,7 +195,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
             });
             list.cleanup(() => log.push("list"));
         });
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["item 2", "item 1", "list", "root"]);
         expect(list.is(Status.Disposed)).toBe(true);
     });
@@ -217,7 +217,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
             "dispose 1y", "dispose 1x",
             "create 2x", "create 2y"
         ]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("a removed item's effect doesn't run again when its signal changes in the same batch", () => {
@@ -234,7 +234,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
             c.set(value, 1);
         });
         expect(seen).toEqual(["1:0", "2:0", "1:1"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -257,7 +257,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
             c.set(items, [1]);
         });
         expect(seen).toEqual(["1:0", "2:0", "1:1"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("c.fatal() inside an item ends the whole tree", () => {
@@ -290,7 +290,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
         const r = root((r) => {
             For(r, items, (x) => x, (rc, x) => {
                 rc.spawn(async (c) => {
-                    c.shield();
+                    c.shield(true);
                     log.push("start " + x);
                     await c.suspend(new Promise((res) => { release = res; }));
                     log.push("end " + x);
@@ -302,6 +302,6 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
         release();
         await settle();
         expect(log).toEqual(["start 1", "end 1", "start 2"]);
-        r.dispose();
+        c.dispose(r);
     });
 });

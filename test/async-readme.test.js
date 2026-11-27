@@ -75,7 +75,7 @@ describe("search as you type", () => {
         await settle();
         expect(rendered).toEqual(["R:abc"]);
         expect(s.is(Status.Loading)).toBe(false);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("a task derived from the query, shown with c.loading(), shows loading once per burst and only the last result", async () => {
@@ -103,7 +103,7 @@ describe("search as you type", () => {
         await settle();
         expect(log).toEqual(["loading:none", "show:R:a", "loading:R:a", "show:R:abc"]);
         expect(results.is(Status.Loading)).toBe(false);
-        r.dispose();
+        c.dispose(r);
     });
 });
 
@@ -137,7 +137,7 @@ describe("loading and error state in the UI", () => {
         reqs[2].resolve("bob");
         await settle();
         expect(log).toEqual(["loading", "user:ada", "loading", "error:404", "loading", "user:bob"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("a reader of a failed task that reloads sees the old error and pending together, then the new value", async () => {
@@ -161,7 +161,7 @@ describe("loading and error state in the UI", () => {
         reqs[1].resolve("ok");
         await settle();
         expect(log).toEqual([[true, null], [false, "down"], [true, "down"], [false, null]]);
-        r.dispose();
+        c.dispose(r);
     });
 });
 
@@ -193,7 +193,7 @@ describe("README examples", () => {
         await settle();
         expect(out.filter((x) => x.startsWith("await")).sort()).toEqual(["await: data from /a", "await: data from /b"]);
         expect(out.filter((x) => x.startsWith("suspend"))).toEqual(["suspend: data from /b"]);
-        r.dispose();
+        c.dispose(r);
     });
     test("the order total example: two steps over promises settle with the total, and a changed order drops the old steps", async () => {
         /** README §4: "If order changes, the task re-runs, and the steps the old run hadn't reached are dropped." */
@@ -230,7 +230,7 @@ describe("README examples", () => {
         await settle();
         expect(c.peek(total)).toBe(21);
         expect(taxCalls).toBe(1);
-        r.dispose();
+        c.dispose(r);
     });
     test("the WebSocket example: the child effect made in the open listener forwards messages until the url changes", () => {
         /** README §3: "If url changes, the spawn re-runs: the child effect is disposed, cleanup closes the old websocket, and the old resolve becomes stale". */
@@ -280,11 +280,11 @@ describe("README examples", () => {
         c.set(outgoing, "again");
         expect(sockets[0].sent).toEqual(["hello"]);
         expect(sockets[1].sent).toEqual(["again"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("the shield example: the batch saves every item, and the update waits for it", async () => {
-        /** README c.shield(): "This update waits until the current batch finishes". */
+        /** README c.shield(true): "This update waits until the current batch finishes". */
         const saved = [];
         const pending = [];
         const saveToDb = (item) => {
@@ -300,7 +300,7 @@ describe("README examples", () => {
         const app = root((c) => {
             c.spawn(async (c) => {
                 const items = c.get(todoList);
-                c.shield();
+                c.shield(true);
                 for (const item of items) {
                     await c.suspend(saveToDb(item));
                 }
@@ -314,6 +314,6 @@ describe("README examples", () => {
         }
         expect(saved).toEqual(["buy milk", "write docs", "deploy", "celebrate"]);
         expect(log).toEqual(["batch complete", "batch complete"]);
-        app.dispose();
+        c.dispose(app);
     });
 });

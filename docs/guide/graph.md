@@ -82,11 +82,11 @@ c.set(url, "ws://localhost:9090");
 
 ### `c.refresh()`
 
-Runs a compute, task, effect, spawn or action again, as if one of its dependencies had changed. Call it on the node, `node.refresh()`, or as `c.refresh()` from inside its run (an action has no `c`: call it on the node). It is for a value the node derives from outside the graph, such as storage or a server, which the graph can't see change.
+Runs a compute, task, effect, spawn or action again, as if one of its dependencies had changed: `c.refresh(node)` through any context, the global `c` included, or `c.refresh()` for the node whose context it is. It is for a value the node derives from outside the graph, such as storage or a server, which the graph can't see change.
 
 * Only the node runs. Its readers run only if its value changes. `c.touch()` is different: everything that reads the signal runs.
 * A compute with no readers goes stale and runs on its next read.
-* While the engine is busy, the node's own run included, the refresh is queued like a write, and runs once the current work is done.
+* While the engine is busy, the node's own run included, the refresh is queued like a write, and runs once the current work is done. In a step after an `await`, it waits for the step to end, as the step's writes do.
 * A task or spawn in flight is replaced, as on any re-run: its controller is aborted and its result dropped. A shielded one runs again once its run ends.
 
 ```ts
@@ -104,7 +104,7 @@ root((c) => {
 		return await c.suspend(fetch("/api/user").then((r) => r.json()));
 	});
 	// A retry: runs the task again, with nothing it reads changed.
-	document.querySelector("#retry").onclick = () => user.refresh();
+	document.querySelector("#retry").onclick = () => c.refresh(user);
 });
 ```
 
@@ -112,7 +112,7 @@ root((c) => {
 
 `c.loading(sender)` subscribes to a sender and returns `true` if it is loading. It works with tasks, or any sender, and accepts an array of senders, returning `true` if any of them is loading.
 
-`c.loading()` with no argument asks "am I pending?": whether anything the node has read so far in this run is loading, a read through `c.defer()` included. It doesn't subscribe to anything new. Read first, then ask:
+`c.loading()` with no argument asks "am I pending?": whether anything the node has read so far in this run is loading. It doesn't subscribe to anything new. Read first, then ask:
 
 ```ts
 c.effect((c) => {
@@ -157,7 +157,7 @@ The options are the members of `Mode`: `Mode.Stable` and `Mode.Eager` below, and
 
 ### `Mode.Stable`
 
-A stable node tracks its dependencies on its first run, and freezes them in place. Later runs read through `c.get()` without subscribing, so they skip the reconcile machinery that handles dynamic dependencies. For an async node, the first run is its whole first activation: what it reads, awaits or defers until that settles. After it, nothing links it again, not an `await` of a task, nor `c.defer()`. A first run that throws, or an activation that fails, doesn't count: the node stays in setup, and its next run tracks from scratch, so a read the failed run never reached is still linked. This is useful for a compute or effect that reads a long array of signals that never changes. A bound node (`c.compute(dep, fn)`) is always stable.
+A stable node tracks its dependencies on its first run, and freezes them in place. Later runs read through `c.get()` without subscribing, so they skip the reconcile machinery that handles dynamic dependencies. For an async node, the first run is its whole first activation: what it reads or awaits until that settles. After it, nothing links it again, not even an `await` of a task. A first run that throws, or an activation that fails, doesn't count: the node stays in setup, and its next run tracks from scratch, so a read the failed run never reached is still linked. This is useful for a compute or effect that reads a long array of signals that never changes. A bound node (`c.compute(dep, fn)`) is always stable.
 
 ```ts
 import { c, signal, Mode } from "anod";
@@ -214,7 +214,7 @@ import { c, Status } from "anod";
 const user = c.task(async (c) => fetchUser());
 user.is(Status.Loading); // true while the fetch is in flight
 user.is(Status.Error); // true if the fetch failed
-user.dispose();
+c.dispose(user);
 user.is(Status.Disposed); // true
 ```
 

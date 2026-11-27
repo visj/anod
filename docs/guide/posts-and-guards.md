@@ -66,7 +66,7 @@ root((c) => {
 
 	document.querySelector("#add").onclick = () => c.post(add, { id: crypto.randomUUID(), text: "Milk" });
 	document.querySelector("#clear").onclick = () => c.post(remove, c.peek(todos)[0].id);
-	document.querySelector("#reload").onclick = () => todos.refresh();
+	document.querySelector("#reload").onclick = () => c.refresh(todos);
 });
 ```
 

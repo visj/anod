@@ -37,7 +37,7 @@ describe("stack retention after disposal", () => {
 			// Trigger setup.
 			c.peek(cx);
 			cx.dispose();
-			r.dispose();
+			c.dispose(r);
 			return [s1, s2, s3, s4, s5, cx];
 		});
 
@@ -59,7 +59,7 @@ describe("stack retention after disposal", () => {
 		 */
 		const refs = capture(() => {
 			const holders = [];
-			root((r) => {
+			c.dispose(root((r) => {
 				const s1 = signal(1);
 				const s2 = signal(2);
 				const s3 = signal(3);
@@ -80,11 +80,11 @@ describe("stack retention after disposal", () => {
 				});
 
 				holders.push(r);
-			}).dispose();
+			}));
 
 			for (const s of holders) {
 				if (typeof s.dispose === "function") {
-					s.dispose();
+					c.dispose(s);
 				}
 			}
 			return holders;
@@ -126,7 +126,7 @@ describe("stack retention after disposal", () => {
 				r.effect((c) => c.get(c4));
 				c.set(s1, 2); // effect re-runs in transaction, drives checkRun
 			});
-			r.dispose();
+			c.dispose(r);
 			return [s1, s2, c1, c2, c3, c4, r];
 		});
 
@@ -164,7 +164,7 @@ describe("stack retention after disposal", () => {
 				c.set(sGate, false); // outer re-runs dynamically; sShared dropped
 				c.peek(outer);
 			});
-			r.dispose();
+			c.dispose(r);
 			return [outer, sGate, sShared, sOther];
 		});
 		await expectCollected(refs);
@@ -197,7 +197,7 @@ describeSrc("subscriptions left after disposal", () => {
 			}
 		});
 		expect(subs(s)).toBe(10000);
-		r.dispose();
+		c.dispose(r);
 		expect(subs(s)).toBe(0);
 	});
 
@@ -227,9 +227,9 @@ describeSrc("subscriptions left after disposal", () => {
 		const a = c.on(s, () => {});
 		const k = c.compute((cx) => cx.get(s));
 		expect(subs(s)).toBe(3);
-		e.dispose();
-		a.dispose();
-		k.dispose();
+		c.dispose(e);
+		c.dispose(a);
+		c.dispose(k);
 		expect(subs(s)).toBe(0);
 	});
 
@@ -248,7 +248,7 @@ describeSrc("subscriptions left after disposal", () => {
 			a = r.on(s, (v) => {
 				log.push("a" + v);
 				if (v === 1) {
-					a.dispose();
+					c.dispose(a);
 					log.push("after");
 				}
 			});
@@ -269,14 +269,14 @@ describeSrc("subscriptions left after disposal", () => {
 			r.on(s, () => {});
 			r.spawn(async (cx) => {
 				cx.get(s);
-				cx.shield();
+				cx.shield(true);
 				await cx.suspend(new Promise((res) => (release = res)));
 				cx.get(s);
 				cx.effect((cx2) => cx2.get(s));
 			});
 		});
 		expect(subs(s)).toBe(3);
-		r.dispose();
+		c.dispose(r);
 		expect(subs(s)).toBe(0);
 		release();
 		await settle();
@@ -293,7 +293,7 @@ describeSrc("subscriptions left after disposal", () => {
 				await cx.suspend(t);
 			});
 		});
-		r.dispose();
+		c.dispose(r);
 		expect(subs(id)).toBe(0);
 		release(5);
 		await settle();
@@ -317,7 +317,7 @@ describeSrc("subscriptions left after disposal", () => {
 		await settle();
 		expect(subs(q)).toBe(1);
 		expect(subs(page)).toBe(0);
-		sp.dispose();
+		c.dispose(sp);
 		expect(subs(q)).toBe(0);
 	});
 
@@ -345,7 +345,7 @@ describeSrc("subscriptions left after disposal", () => {
 		expect(log).toEqual(["run1:0", "run1:1"]);
 		expect(subs(a)).toBe(1);
 		expect(subs(b)).toBe(1);
-		r.dispose();
+		c.dispose(r);
 	});
 });
 
@@ -357,7 +357,7 @@ describeSrc("subscriptions left after disposal", () => {
 describeSrc("a node disposed by dispose(true) in its own run", () => {
 	function held(r) {
 		r.spawn(async (cx) => {
-			cx.shield();
+			cx.shield(true);
 			await cx.suspend(new Promise(() => {}));
 		});
 	}
@@ -370,7 +370,7 @@ describeSrc("a node disposed by dispose(true) in its own run", () => {
 			r.effect((cx) => {
 				cx.get(a);
 				cx.get(b);
-				r.dispose(true);
+				c.dispose(r, true);
 			});
 		});
 		expect(r.is(Status.Disposed)).toBe(true);
@@ -388,7 +388,7 @@ describeSrc("a node disposed by dispose(true) in its own run", () => {
 				const v = cx.get(s);
 				cx.cleanup(() => log.push("clean" + v));
 				if (v === 1) {
-					r.dispose(true);
+					c.dispose(r, true);
 					cx.get(a);
 					log.push("after");
 					cx.cleanup(() => log.push("late"));
@@ -411,7 +411,7 @@ describeSrc("a node disposed by dispose(true) in its own run", () => {
 			const k = r.compute((cx) => {
 				const v = cx.get(s);
 				if (v === 1) {
-					r.dispose(true);
+					c.dispose(r, true);
 					cx.get(a);
 				}
 				return v;
@@ -609,7 +609,7 @@ describeSrc("owner lists are compacted", () => {
 			}
 		});
 		for (const n of list) {
-			n.dispose();
+			c.dispose(n);
 		}
 		expect(r._owned.length).toBe(0);
 		expect(subs(s)).toBe(0);
@@ -642,7 +642,7 @@ describeSrc("owner lists are compacted", () => {
 				const next = cx.get(keys);
 				for (const [k, row] of rows) {
 					if (!next.includes(k)) {
-						row.dispose();
+						c.dispose(row);
 						rows.delete(k);
 					}
 				}
@@ -660,7 +660,7 @@ describeSrc("owner lists are compacted", () => {
 		}
 		expect(subs(sel)).toBe(3);
 		expect(r._owned.length).toBe(4);
-		r.dispose();
+		c.dispose(r);
 		expect(subs(sel)).toBe(0);
 		expect(subs(keys)).toBe(0);
 	});
@@ -675,7 +675,7 @@ describeSrc("owner lists are compacted", () => {
 			r.effect((cx) => {
 				cx.effect(() => {});
 				if (cx.get(s) === 1) {
-					kid.dispose();
+					c.dispose(kid);
 				}
 			});
 			A = r.effect((cx) => {
@@ -688,7 +688,7 @@ describeSrc("owner lists are compacted", () => {
 		c.set(s, 2);
 		expect(log).toEqual(["kid0", "kid1"]);
 		expect(A._owned.length).toBe(1);
-		r.dispose();
+		c.dispose(r);
 		expect(log).toEqual(["kid0", "kid1", "kid2"]);
 	});
 });

@@ -45,7 +45,7 @@ describe("is()", () => {
     test("a disposed node is not tracking", () => {
         const s = signal(1);
         const n = c.compute((cx) => cx.get(s));
-        n.dispose();
+        c.dispose(n);
         expect(n.is(TRACKING)).toBe(false);
     });
 
@@ -67,8 +67,8 @@ describe("is()", () => {
         });
         const n = c.compute(() => 1);
         expect([r.is(Status.Disposed), child.is(Status.Disposed), n.is(Status.Disposed)]).toEqual([false, false, false]);
-        n.dispose();
-        r.dispose();
+        c.dispose(n);
+        c.dispose(r);
         expect([r.is(Status.Disposed), child.is(Status.Disposed), n.is(Status.Disposed)]).toEqual([true, true, true]);
     });
 
@@ -117,7 +117,7 @@ describe("is()", () => {
         /** The post failed, not the task: its value is back, and it has no error. */
         expect([t.is(Status.Error), c.peek(t)]).toEqual([false, 1]);
         expect(errors).toEqual(["failed"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("a plain signal has no options or states", () => {
@@ -220,7 +220,7 @@ describe("is()", () => {
         const s = signal(1);
         const n = c.compute((cx) => { throw cx.get(s); });
         expect(n.is(Status.Error)).toBe(true);
-        n.dispose();
+        c.dispose(n);
         expect(n.is(Status.Disposed)).toBe(true);
         expect(n.is(Status.Error)).toBe(false);
     });

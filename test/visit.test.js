@@ -124,41 +124,25 @@ describeSrc("FLAG_VISIT", () => {
     expect(marked(nodes)).toEqual([]);
   });
 
-  test("settling deps with duplicates and defers leaves no mark", async () => {
+  test("settling deps with duplicates leaves no mark", async () => {
     const gate = later();
     const s = signal(1);
     const d1 = signal("a");
-    const d2 = signal("b");
     const t = c.task(async (cx) => {
       let v = cx.get(s);
-      const x = cx.defer(d1);
-      const y = cx.defer(s);
+      const x = cx.get(d1);
       await cx.suspend(gate.promise);
-      /** Read again after the await: a duplicate in _deps. */
+      /** Read again after the await: duplicates in _deps. */
       v += cx.get(s);
-      return v + x + y + cx.defer(d2);
+      return v + x + cx.get(d1);
     }, 0);
-    const nodes = [s, d1, d2, t];
+    const nodes = [s, d1, t];
     root((cx) => { nodes.push(cx.effect(t, () => { })); });
     gate.resolve();
     await tick();
-    expect(c.peek(t)).toBe("2a1b");
+    expect(c.peek(t)).toBe("2aa");
     expect(marked(nodes)).toEqual([]);
-    /** The deferred deps were subscribed, and still notify. */
     c.set(d1, "z");
-    expect(marked(nodes)).toEqual([]);
-  });
-
-  test("a sync result with defers leaves no mark", () => {
-    const s = signal(1);
-    const d = signal(2);
-    const t = c.task((cx) => cx.get(s) + cx.defer(d) + cx.defer(s), 0);
-    const nodes = [s, d, t];
-    root((cx) => { nodes.push(cx.effect(t, () => { })); });
-    expect(c.peek(t)).toBe(4);
-    expect(marked(nodes)).toEqual([]);
-    c.set(d, 3);
-    expect(c.peek(t)).toBe(5);
     expect(marked(nodes)).toEqual([]);
   });
 

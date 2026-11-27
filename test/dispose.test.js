@@ -17,7 +17,7 @@ function deferred() {
 /** A spawn that shields and waits on `promise`, logging its cleanup. */
 function shielded(c, promise, log, name) {
     return c.spawn(async (c) => {
-        c.shield();
+        c.shield(true);
         c.cleanup(() => log.push("clean:" + name));
         await c.suspend(promise);
         log.push("end:" + name);
@@ -58,7 +58,7 @@ describe("dispose", () => {
             expect(c.peek(c1)).toBe(1);
             expect(count).toBe(2);
 
-            r1.dispose();
+            c.dispose(r1);
             c.set(s1, 2);
 
             expect(count).toBe(2); // "Compute should not execute after disposal"
@@ -78,7 +78,7 @@ describe("dispose", () => {
                 r.effect(c => {
                     c.effect(c2 => {
                         if (c2.get(s1) > 0) {
-                            c1.dispose();
+                            c.dispose(c1);
                         }
                     });
                     c.effect(c2 => {
@@ -125,7 +125,7 @@ describe("dispose", () => {
             expect(c.peek(bound)).toBe(2);
 
             // D4: a disposed dep never notifies, so bound has no reason to re-run
-            dep.dispose();
+            c.dispose(dep);
             expect(c.peek(bound)).toBe(2);
             expect(bound.is(Status.Error)).toBe(false);
         });
@@ -140,8 +140,8 @@ describe("dispose", () => {
             });
             expect(c.peek(bound)).toBe(1);
 
-            dep.dispose();
-            bound.refresh();
+            c.dispose(dep);
+            c.refresh(bound);
             const v = c.peek(bound);
             expect(bound.is(Status.Error)).toBe(true);
             expect(v.error.message).toMatch(/disposed/);
@@ -153,25 +153,25 @@ describe("dispose", () => {
     describe("disposed owner guards", () => {
         test("disposed root cannot create compute", () => {
             const r = root(() => {});
-            r.dispose();
+            c.dispose(r);
             expect(() => r.compute((cx) => 1)).toThrow();
         });
 
         test("disposed root cannot create effect", () => {
             const r = root(() => {});
-            r.dispose();
+            c.dispose(r);
             expect(() => r.effect(() => {})).toThrow();
         });
 
         test("disposed root cannot create task", () => {
             const r = root(() => {});
-            r.dispose();
+            c.dispose(r);
             expect(() => r.task((cx) => cx.suspend(Promise.resolve(1)))).toThrow();
         });
 
         test("disposed root cannot create spawn", () => {
             const r = root(() => {});
-            r.dispose();
+            c.dispose(r);
             expect(() => r.spawn(async (cx) => { await cx.suspend(Promise.resolve()); })).toThrow();
         });
 
@@ -195,7 +195,7 @@ describe("dispose", () => {
             expect(taskB.is(Status.Loading)).toBe(true);
 
             // Dispose taskB while taskA is awaiting it
-            taskB.dispose();
+            c.dispose(taskB);
             await settle();
 
             // taskA should now be in error state
@@ -231,7 +231,7 @@ describe("dispose", () => {
             expect(recovered).toBe(null);
 
             // Dispose taskB
-            taskB.dispose();
+            c.dispose(taskB);
             await settle();
 
             // Spawn self-recovered: stays alive, no cleanup yet
@@ -239,7 +239,7 @@ describe("dispose", () => {
             expect(cleanupRan).toBe(false);
 
             // Cleanup runs when we explicitly dispose
-            r.dispose();
+            c.dispose(r);
             expect(cleanupRan).toBe(true);
         });
 
@@ -260,11 +260,11 @@ describe("dispose", () => {
             await settle();
             expect(errors).toBe(0);
 
-            taskB.dispose();
+            c.dispose(taskB);
             await settle();
 
             expect(errors).toBe(3);
-            r.dispose();
+            c.dispose(r);
         });
 
         test("disposed task: awaiting spawn cleanup runs", async () => {
@@ -289,12 +289,12 @@ describe("dispose", () => {
             await settle();
             expect(cleanups).toBe(0);
 
-            taskB.dispose();
+            c.dispose(taskB);
             await settle();
 
             expect(cleanups).toBe(1);
             expect(errors).toEqual(["Awaited task was disposed"]);
-            r.dispose();
+            c.dispose(r);
         });
 
         test("GC: panic'd nodes are fully freed", async () => {
@@ -309,9 +309,9 @@ describe("dispose", () => {
                     });
                     nodes.push(r);
                 });
-                taskB.dispose();
+                c.dispose(taskB);
                 // r is still alive — dispose it
-                r.dispose();
+                c.dispose(r);
                 return nodes.map((n) => new WeakRef(n));
             })();
 
@@ -320,6 +320,19 @@ describe("dispose", () => {
                 expect(ref.deref()).toBeUndefined();
             }
         });
+    });
+
+    test("the global c has no node of its own: c.dispose() and c.refresh() do nothing", async () => {
+        const s = signal(1);
+        let runs = 0;
+        const e = c.effect((c) => { c.get(s); runs++; });
+        await c.dispose();
+        c.refresh();
+        expect(runs).toBe(1);
+        expect(e.is(Status.Disposed)).toBe(false);
+        c.set(s, 2);
+        expect(runs).toBe(2);
+        c.dispose(e);
     });
 });
 
@@ -334,7 +347,7 @@ describe("dispose from inside a run", () => {
                 log.push("run" + v);
                 cx.cleanup(() => log.push("clean" + v));
                 if (v === 1) {
-                    e.dispose();
+                    c.dispose(e);
                     log.push("after-dispose");
                 }
             });
@@ -353,7 +366,7 @@ describe("dispose from inside a run", () => {
         root((r) => {
             e = r.effect((cx) => {
                 if (cx.get(s) === 1) {
-                    e.dispose();
+                    c.dispose(e);
                     child = cx.effect((cx2) => {
                         cx2.get(s);
                         log.push("child");
@@ -396,7 +409,7 @@ describe("dispose from inside a run", () => {
                 cx.effect((cx2) => {
                     const v = cx2.get(s);
                     if (v === 1) {
-                        A.dispose();
+                        c.dispose(A);
                         log.push("asked, disposed: " + A.is(Status.Disposed));
                     }
                     cx2.cleanup(() => log.push("cleanChild" + v));
@@ -419,7 +432,7 @@ describe("dispose from inside a run", () => {
             r.effect((cx) => {
                 aRuns++;
                 if (cx.get(s) === 1) {
-                    r.dispose();
+                    c.dispose(r);
                 }
             });
             r.effect((cx) => {
@@ -447,7 +460,7 @@ describe("dispose from inside a run", () => {
                 const v = cx.get(s);
                 cx.cleanup(() => log.push("clean" + v));
                 if (v === 2) {
-                    k.dispose();
+                    c.dispose(k);
                 }
                 return v * 10;
             }, void 0, Mode.Lazy);
@@ -474,7 +487,7 @@ describe("dispose from inside a run", () => {
             });
             r.effect(flag, (f) => {
                 if (f) {
-                    k.dispose();
+                    c.dispose(k);
                 }
             });
         });
@@ -493,7 +506,7 @@ describe("dispose from inside a run", () => {
                 const v = cx.get(s);
                 cx.cleanup(() => log.push("clean" + v));
                 if (v === 1) {
-                    e.dispose();
+                    c.dispose(e);
                     throw "x";
                 }
             });
@@ -514,7 +527,7 @@ describe("dispose from inside a run", () => {
                 cx.recover((err) => log.push("own:" + err.error));
                 cx.cleanup(() => log.push("clean" + v));
                 if (v === 1) {
-                    e.dispose();
+                    c.dispose(e);
                     throw "x";
                 }
             });
@@ -535,7 +548,7 @@ describe("dispose from inside a run", () => {
                 cx.cleanup(() => {
                     log.push("clean" + v);
                     if (v === 0) {
-                        e.dispose();
+                        c.dispose(e);
                     }
                 });
             });
@@ -554,13 +567,13 @@ describe("dispose from inside a run", () => {
             o = r.effect((cx) => {
                 cx.cleanup(() => log.push("o"));
                 cx.effect((cx2) => cx2.cleanup(() => {
-                    o.dispose();
-                    o.dispose(true);
+                    c.dispose(o);
+                    c.dispose(o, true);
                     log.push("child");
                 }));
             });
         });
-        o.dispose();
+        c.dispose(o);
         expect(log).toEqual(["child", "o"]);
     });
 
@@ -573,7 +586,7 @@ describe("dispose from inside a run", () => {
                 cx.cleanup(() => log.push("clean"));
                 cx.recover(() => {
                     log.push("recover");
-                    e.dispose();
+                    c.dispose(e);
                 });
                 if (cx.get(s) === 1) {
                     throw new Error("x");
@@ -595,7 +608,7 @@ describe("dispose from inside a run", () => {
             r.cleanup(() => log.push("root-clean"));
             r.recover(() => {
                 log.push("recover");
-                r.dispose();
+                c.dispose(r);
             });
             r.effect((cx) => {
                 cx.cleanup(() => log.push("e-clean"));
@@ -625,10 +638,10 @@ describe("a dispose made while busy is scheduled", () => {
             r2 = root(() => {});
             r.effect((cx) => {
                 if (cx.get(t) === 1) {
-                    k.dispose();
-                    e2.dispose();
-                    a.dispose();
-                    r2.dispose();
+                    c.dispose(k);
+                    c.dispose(e2);
+                    c.dispose(a);
+                    c.dispose(r2);
                     during = [k.is(Status.Disposed), e2.is(Status.Disposed), a.is(Status.Disposed), r2.is(Status.Disposed), cx.get(k)];
                 }
             });
@@ -645,7 +658,7 @@ describe("a dispose made while busy is scheduled", () => {
             k = r.compute(() => 7);
         });
         c.batch(() => {
-            k.dispose();
+            c.dispose(k);
             seen.push(k.is(Status.Disposed), c.peek(k));
         });
         expect(seen).toEqual([false, 7]);
@@ -660,7 +673,7 @@ describe("a dispose made while busy is scheduled", () => {
         root((r) => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
-                    a.dispose();
+                    c.dispose(a);
                 }
             });
             a = r.effect((cx) => {
@@ -682,7 +695,7 @@ describe("a dispose made while busy is scheduled", () => {
         root((r) => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
-                    sp.dispose();
+                    c.dispose(sp);
                 }
             });
             sp = r.spawn(async (cx) => {
@@ -712,7 +725,7 @@ describe("a dispose made while busy is scheduled", () => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
                     cx.set(t, 1);
-                    other.dispose();
+                    c.dispose(other);
                 }
             });
         });
@@ -731,10 +744,10 @@ describe("a dispose made while busy is scheduled", () => {
         });
         c.batch(() => {
             c.set(s, 1);
-            e1.dispose();
+            c.dispose(e1);
         });
         c.batch(() => {
-            e2.dispose();
+            c.dispose(e2);
             c.set(s, 2);
         });
         expect(log).toEqual(["a0", "b0", "b1"]);
@@ -747,7 +760,7 @@ describe("a dispose made while busy is scheduled", () => {
         c.batch(() => {
             const e = r.effect((cx) => log.push("e" + cx.get(s)));
             c.set(s, 1);
-            e.dispose();
+            c.dispose(e);
         });
         c.set(s, 2);
         expect(log).toEqual(["e0"]);
@@ -761,10 +774,10 @@ describe("a dispose made while busy is scheduled", () => {
             e2 = r.effect(() => log.push("e2"));
         });
         c.batch(() => {
-            e1.dispose();
-            e1.refresh();
-            e2.refresh();
-            e2.dispose();
+            c.dispose(e1);
+            c.refresh(e1);
+            c.refresh(e2);
+            c.dispose(e2);
         });
         expect(log).toEqual(["e1", "e2"]);
         expect(e1.is(Status.Disposed)).toBe(true);
@@ -781,8 +794,8 @@ describe("a dispose made while busy is scheduled", () => {
                 cx.cleanup(() => log.push("oc"));
                 cx.effect((cx2) => {
                     if (cx2.get(s) === 1) {
-                        o.refresh();
-                        o.dispose();
+                        c.refresh(o);
+                        c.dispose(o);
                     }
                 });
             });
@@ -797,7 +810,7 @@ describe("a dispose made while busy is scheduled", () => {
         const log = [];
         const e = c.effect((cx) => log.push(cx.get(s)));
         const err = thrown(() => c.batch(() => {
-            e.dispose();
+            c.dispose(e);
             c.set(s, 1);
             throw new Error("x");
         }));
@@ -823,7 +836,7 @@ describe("disposing a node others read", () => {
                 seen.push(cx.get(k));
             });
         });
-        k.dispose();
+        c.dispose(k);
         c.set(s, 5);
         expect(seen).toEqual([1]);
         c.set(t, 1);
@@ -849,7 +862,7 @@ describe("disposing a node others read", () => {
                 }
             });
         });
-        k.dispose();
+        c.dispose(k);
         c.set(t, 1);
         expect(out).toEqual(Array(4).fill("Cannot read a disposed node or yourself"));
     });
@@ -859,7 +872,7 @@ describe("disposing a node others read", () => {
         const r = root((r) => {
             saved = r;
         });
-        r.dispose();
+        c.dispose(r);
         expect(() => saved.effect(() => {})).toThrow();
         expect(() => saved.compute(() => 1)).toThrow();
         expect(() => saved.on(signal(0), () => {})).toThrow();
@@ -885,15 +898,15 @@ describe("dispose(true)", () => {
             ];
         });
         for (const n of nodes) {
-            n.dispose(true);
-            n.dispose();
-            n.dispose(true);
+            c.dispose(n, true);
+            c.dispose(n);
+            c.dispose(n, true);
         }
         expect(nodes.map((n) => n.is(Status.Disposed))).toEqual([true, true, true, true, true]);
         expect(log).toEqual(["compute", "task", "effect", "spawn"]);
-        r.dispose(true);
-        r.dispose();
-        r.dispose(true);
+        c.dispose(r, true);
+        c.dispose(r);
+        c.dispose(r, true);
         expect(log).toEqual(["compute", "task", "effect", "spawn", "root"]);
     });
 
@@ -902,12 +915,12 @@ describe("dispose(true)", () => {
         const r = root((r) => {
             r.cleanup(() => log.push("root-clean"));
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 cx.controller().signal.addEventListener("abort", () => log.push("A-abort"));
                 cx.finalize(() => log.push("A-fin"));
                 cx.cleanup(() => log.push("A-clean"));
                 cx.spawn(async (cx2) => {
-                    cx2.shield();
+                    cx2.shield(true);
                     cx2.controller().signal.addEventListener("abort", () => log.push("B-abort"));
                     cx2.finalize(() => log.push("B-fin"));
                     cx2.cleanup(() => log.push("B-clean"));
@@ -918,9 +931,9 @@ describe("dispose(true)", () => {
                 log.push("A-cont");
             });
         });
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual([]);
-        r.dispose(true);
+        c.dispose(r, true);
         expect(log).toEqual(["A-abort", "A-fin", "B-abort", "B-fin", "B-clean", "A-clean", "root-clean"]);
         expect(r.is(Status.Disposed)).toBe(true);
         await settle();
@@ -935,14 +948,14 @@ describe("dispose(true)", () => {
             r.cleanup(() => log.push("root"));
             r.spawn(async (cx) => {
                 cx.cleanup(() => log.push("spawn"));
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(d.promise);
                 log.push("never");
             });
         });
         c.effect((cx) => {
             if (cx.get(trig) === 1) {
-                r.dispose(true);
+                c.dispose(r, true);
                 log.push("asked");
             }
         });
@@ -961,11 +974,11 @@ describe("dispose(true)", () => {
         });
         const other = root((r) => {
             r.cleanup(() => {
-                held.dispose(true);
+                c.dispose(held, true);
                 log.push("other");
             });
         });
-        other.dispose();
+        c.dispose(other);
         expect(log).toEqual(["other", "clean:s", "held"]);
         expect(held.is(Status.Disposed)).toBe(true);
     });
@@ -979,7 +992,7 @@ describe("dispose(true)", () => {
                 log.push("A" + cx.get(z));
                 if (cx.get(z) === 0) {
                     S = cx.spawn(async (cx2) => {
-                        cx2.shield();
+                        cx2.shield(true);
                         await cx2.suspend(new Promise(() => {}));
                     });
                 }
@@ -988,7 +1001,7 @@ describe("dispose(true)", () => {
         c.set(z, 1);
         const k = c.compute(() => {
             log.push("k-start");
-            S.dispose(true);
+            c.dispose(S, true);
             log.push("k-end");
             return 1;
         }, void 0, Mode.Lazy);
@@ -1002,14 +1015,14 @@ describe("dispose(true)", () => {
         const r = root((r) => {
             r.effect((cx) => log.push("e" + cx.get(s)));
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 cx.cleanup(() => log.push("clean"));
                 await cx.suspend(new Promise(() => {}));
             });
         });
         c.batch(() => {
             c.set(s, 1);
-            r.dispose(true);
+            c.dispose(r, true);
             expect(r.is(Status.Disposed)).toBe(false);
         });
         expect(r.is(Status.Disposed)).toBe(true);
@@ -1026,10 +1039,10 @@ describe("dispose(true)", () => {
         const r1 = make("a");
         const r2 = make("b");
         c.batch(() => {
-            r1.dispose();
-            r1.dispose(true);
-            r2.dispose(true);
-            r2.dispose();
+            c.dispose(r1);
+            c.dispose(r1, true);
+            c.dispose(r2, true);
+            c.dispose(r2);
         });
         expect(log).toEqual(["clean:a", "a", "clean:b", "b"]);
         d.resolve();
@@ -1047,8 +1060,8 @@ describe("dispose(true)", () => {
             s1 = shielded(r, d1.promise, log, "s1");
             shielded(r, d2.promise, log, "s2");
         });
-        r.dispose();
-        s1.dispose(true);
+        c.dispose(r);
+        c.dispose(s1, true);
         expect(log).toEqual(["clean:s1"]);
         expect(r.is(Status.Disposed)).toBe(false);
         d1.resolve();
@@ -1072,9 +1085,9 @@ describe("dispose(true)", () => {
             });
             r.effect((cx) => cx.cleanup(() => log.push("last")));
         });
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual([]);
-        mid.dispose(true);
+        c.dispose(mid, true);
         expect(r.is(Status.Disposed)).toBe(true);
         expect(log).toEqual(["clean:s", "mid", "last", "first", "root"]);
     });
@@ -1088,8 +1101,8 @@ describe("dispose(true)", () => {
             sib = r.effect((cx) => cx.cleanup(() => log.push("sib")));
             shielded(r, d.promise, log, "s");
         });
-        r.dispose();
-        sib.dispose(true);
+        c.dispose(r);
+        c.dispose(sib, true);
         expect(log).toEqual(["sib"]);
         expect(r.is(Status.Disposed)).toBe(false);
         d.resolve();
@@ -1107,10 +1120,10 @@ describe("dispose(true)", () => {
             mid = r.effect((cx) => {
                 cx.cleanup(() => log.push("mid"));
                 cx.spawn(async (cx2) => {
-                    cx2.shield();
+                    cx2.shield(true);
                     cx2.cleanup(() => log.push("outerSpawn"));
                     cx2.spawn(async (cx3) => {
-                        cx3.shield();
+                        cx3.shield(true);
                         cx3.cleanup(() => log.push("innerSpawn"));
                         await cx3.suspend(d2.promise);
                         log.push("innerEnd");
@@ -1120,13 +1133,13 @@ describe("dispose(true)", () => {
                 });
             });
         });
-        mid.dispose(true);
+        c.dispose(mid, true);
         expect(log).toEqual(["innerSpawn", "outerSpawn", "mid"]);
         d1.resolve();
         d2.resolve();
         await settle();
         expect(log).toEqual(["innerSpawn", "outerSpawn", "mid"]);
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["innerSpawn", "outerSpawn", "mid", "root"]);
     });
 
@@ -1137,17 +1150,17 @@ describe("dispose(true)", () => {
         r = root((r) => {
             r.cleanup(() => log.push("root"));
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 cx.finalize(() => log.push("fin"));
                 cx.cleanup(() => log.push("clean"));
                 await cx.suspend(d.promise);
-                r.dispose(true);
+                c.dispose(r, true);
                 log.push("after:" + cx.controller().signal.aborted);
                 await cx.suspend(tick());
                 log.push("never");
             });
         });
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual([]);
         d.resolve();
         await settle();
@@ -1161,9 +1174,9 @@ describe("dispose(true)", () => {
         let r;
         r = root((r) => {
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(d.promise);
-                r.dispose(true);
+                c.dispose(r, true);
                 cx.cleanup(() => log.push("late"));
                 try {
                     cx.effect(() => log.push("never"));
@@ -1184,17 +1197,17 @@ describe("dispose(true)", () => {
         r = root((r) => {
             r.cleanup(() => log.push("root"));
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 cx.cleanup(() => log.push("spawn"));
                 cx.finalize(() => {
                     log.push("fin");
-                    r.dispose(true);
+                    c.dispose(r, true);
                 });
                 await cx.suspend(d.promise);
                 log.push("end");
             });
         });
-        r.dispose();
+        c.dispose(r);
         expect(r.is(Status.Disposed)).toBe(false);
         d.resolve();
         await settle();
@@ -1208,11 +1221,11 @@ describe("dispose(true)", () => {
         r = root((r) => {
             r.effect((cx) => cx.cleanup(() => log.push("e")));
             r.cleanup(() => {
-                r.dispose(true);
+                c.dispose(r, true);
                 log.push("r");
             });
         });
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["e", "r"]);
     });
 
@@ -1230,14 +1243,14 @@ describe("dispose(true)", () => {
             r.effect((cx) => cx.cleanup(() => c.set(a, 1)));
             r.effect((cx) => cx.cleanup(() => c.batch(() => c.set(b, 1))));
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(new Promise(() => {}));
             });
         });
         const out = c.effect((cx) => log.push("out:" + cx.get(a) + ":" + cx.get(b)));
-        r.dispose(true);
+        c.dispose(r, true);
         expect(log).toEqual(["in:0", "out:0:0", "out:1:1"]);
-        out.dispose();
+        c.dispose(out);
     });
 
     test("a throwing cleanup goes to the root's handler after the root's cleanups, or is thrown once the disposal has finished", () => {
@@ -1251,15 +1264,15 @@ describe("dispose(true)", () => {
                 throw "bad";
             }));
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(new Promise(() => {}));
             });
         });
-        make(true).dispose(true);
+        c.dispose(make(true), true);
         expect(log).toEqual(["root", "rec:bad"]);
         log.length = 0;
         const r2 = make(false);
-        const err = thrown(() => r2.dispose(true));
+        const err = thrown(() => c.dispose(r2, true));
         expect(log).toEqual(["root"]);
         expect(err.error).toBe("bad");
         expect(r2.is(Status.Disposed)).toBe(true);

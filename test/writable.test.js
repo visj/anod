@@ -98,7 +98,7 @@ describe("writable compute", () => {
         test("to a disposed compute is ignored", () => {
             const s = signal(1);
             const d = c.compute((c) => c.get(s));
-            d.dispose();
+            c.dispose(d);
             c.set(d, 5);
             c.batch(() => { c.set(d, 6); });
             expect(() => c.peek(d)).toThrow();
@@ -662,7 +662,7 @@ describe("writable compute", () => {
             gate();
             await new Promise((resolve) => setTimeout(resolve, 0));
             expect(seen).toEqual([1, 3]);
-            r.dispose();
+            c.dispose(r);
         });
     });
 
@@ -679,7 +679,7 @@ describe("writable compute", () => {
             });
             c.batch(() => {
                 c.set(d, 2);
-                d.dispose();
+                c.dispose(d);
             });
             expect(seen[0]).toBe(1);
             expect(() => c.peek(d)).toThrow();
@@ -692,7 +692,7 @@ describe("writable compute", () => {
             });
             c.set(d, 2);
             expect(c.peek(d)).toBe(2);
-            r.dispose();
+            c.dispose(r);
             c.set(d, 3);
             expect(() => c.peek(d)).toThrow();
         });

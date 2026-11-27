@@ -31,7 +31,7 @@ describe("the recover walk", () => {
             throw "boom";
           }
           cx.spawn(async (cy) => {
-            cy.shield();
+            cy.shield(true);
             await cy.suspend(gate);
             throw "late";
           });

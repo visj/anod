@@ -16,6 +16,6 @@ export function mount({ api, show }) {
 			/** The graph is up to date when set() returns. */
 			api.track(c.peek(total));
 		},
-		unmount: () => app.dispose()
+		unmount: () => c.dispose(app)
 	};
 }

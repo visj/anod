@@ -46,7 +46,7 @@ describe("refresh()", () => {
 			const seen = [];
 			c.effect(theme, (t) => { seen.push(t); });
 			store.theme = "dark";
-			theme.refresh();
+			c.refresh(theme);
 			expect(seen).toEqual(["light", "dark"]);
 		});
 
@@ -59,7 +59,7 @@ describe("refresh()", () => {
 			});
 			let effects = 0;
 			c.effect(theme, () => { effects++; });
-			theme.refresh();
+			c.refresh(theme);
 			expect(runs).toBe(2);
 			expect(effects).toBe(1);
 		});
@@ -70,7 +70,7 @@ describe("refresh()", () => {
 			let runsB = 0;
 			const a = c.compute((c) => { runsA++; return c.get(s); });
 			const b = c.compute((c) => { runsB++; return c.get(s); });
-			a.refresh();
+			c.refresh(a);
 			c.peek(a);
 			c.peek(b);
 			expect(runsA).toBe(2);
@@ -80,7 +80,7 @@ describe("refresh()", () => {
 		test("a compute with no readers goes stale, and runs on its next read", () => {
 			let runs = 0;
 			const n = c.compute(() => ++runs);
-			n.refresh();
+			c.refresh(n);
 			expect(runs).toBe(1);
 			expect(c.peek(n)).toBe(2);
 		});
@@ -122,7 +122,7 @@ describe("refresh()", () => {
 			store.set(2);
 			store.set(3);
 			expect(seen).toEqual([1, 2, 3]);
-			r.dispose();
+			c.dispose(r);
 			expect(listeners.size).toBe(0);
 		});
 
@@ -131,8 +131,8 @@ describe("refresh()", () => {
 			const n = c.compute(() => ++runs);
 			c.effect(n, () => {});
 			c.batch(() => {
-				n.refresh();
-				n.refresh();
+				c.refresh(n);
+				c.refresh(n);
 				expect(runs).toBe(1);
 			});
 			expect(runs).toBe(2);
@@ -140,8 +140,8 @@ describe("refresh()", () => {
 
 		test("throws on a disposed compute, as notify() does", () => {
 			const n = c.compute(() => 1);
-			n.dispose();
-			expect(() => n.refresh()).toThrow();
+			c.dispose(n);
+			expect(() => c.refresh(n)).toThrow();
 		});
 	});
 
@@ -161,8 +161,8 @@ describe("refresh()", () => {
 				seen.push(c.loading() ? "loading" : v);
 			});
 			await settle();
-			t.refresh();
-			t.refresh();
+			c.refresh(t);
+			c.refresh(t);
 			await settle();
 			expect(seen).toEqual(["loading", 1, "loading", 3]);
 			expect(aborted).toEqual([1, 2]);
@@ -178,7 +178,7 @@ describe("refresh()", () => {
 				log.push("run " + run);
 				c.cleanup(() => log.push("cleanup " + run));
 			});
-			e.refresh();
+			c.refresh(e);
 			expect(log).toEqual(["run 1", "cleanup 1", "run 2"]);
 		});
 
@@ -197,8 +197,8 @@ describe("refresh()", () => {
 			let runs = 0;
 			const e = c.effect(() => { runs++; });
 			c.batch(() => {
-				e.refresh();
-				e.refresh();
+				c.refresh(e);
+				c.refresh(e);
 			});
 			expect(runs).toBe(2);
 		});
@@ -211,7 +211,7 @@ describe("refresh()", () => {
 				target = r.effect(() => { seen.push("target"); });
 				r.effect(go, (n) => {
 					if (n > 0) {
-						target.refresh();
+						c.refresh(target);
 					}
 				});
 			});
@@ -227,7 +227,7 @@ describe("refresh()", () => {
 			const seen = [];
 			const a = c.on(s, () => { seen.push(store.title); });
 			store.title = "b";
-			a.refresh();
+			c.refresh(a);
 			expect(seen).toEqual(["a", "b"]);
 		});
 
@@ -237,7 +237,7 @@ describe("refresh()", () => {
 			const a = c.on(s, () => {
 				runs++;
 				if (runs === 2) {
-					a.refresh();
+					c.refresh(a);
 				}
 			});
 			c.set(s, 2);
@@ -248,14 +248,14 @@ describe("refresh()", () => {
 			const s = signal(1);
 			const seen = [];
 			const a = c.on(s, (v) => { seen.push(v); });
-			a.refresh();
+			c.refresh(a);
 			expect(seen).toEqual([1, 1]);
 		});
 
 		test("throws on a disposed action", () => {
 			const a = c.on(signal(1), () => {});
-			a.dispose();
-			expect(() => a.refresh()).toThrow();
+			c.dispose(a);
+			expect(() => c.refresh(a)).toThrow();
 		});
 	});
 
@@ -271,7 +271,7 @@ describe("refresh()", () => {
 				log.push("done " + run);
 			});
 			const first = resolve;
-			s.refresh();
+			c.refresh(s);
 			first();
 			resolve();
 			await settle();
@@ -284,11 +284,11 @@ describe("refresh()", () => {
 			let resolve;
 			const s = c.spawn(async (c) => {
 				const run = ++n;
-				c.shield();
+				c.shield(true);
 				await c.suspend(new Promise((r) => { resolve = r; }));
 				log.push("done " + run);
 			});
-			s.refresh();
+			c.refresh(s);
 			expect(n).toBe(1);
 			resolve();
 			await settle();
@@ -315,7 +315,7 @@ describe("refresh() of async nodes", () => {
 			seen.push(c.loading(t));
 		});
 		expect(seen).toEqual([true]);
-		t.refresh();
+		c.refresh(t);
 		expect(n).toBe(2);
 		expect(seen).toEqual([true]);
 		ds[0].resolve("old");
@@ -338,7 +338,7 @@ describe("refresh() of async nodes", () => {
 		c.spawn(async (c) => {
 			seen.push(await c.suspend(t));
 		});
-		t.refresh();
+		c.refresh(t);
 		ds[0].resolve("old");
 		await flush();
 		expect(seen).toEqual([]);
@@ -376,7 +376,7 @@ describe("refresh() of async nodes", () => {
 			const n = runs;
 			return c.suspend(a, (v) => v + n);
 		});
-		t.refresh();
+		c.refresh(t);
 		c.peek(t);
 		if (SRC) {
 			/** Engine fields: renamed in dist. */
@@ -412,12 +412,12 @@ describe("refresh() of async nodes", () => {
 		});
 		reqs[0].reject(new Error("x"));
 		await flush();
-		t.refresh();
+		c.refresh(t);
 		reqs[1].resolve(5);
 		await flush();
 		expect(n).toBe(2);
 		expect(log).toEqual(["loading", "error", "loading", "ok:5"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a spawn polling with c.refresh() from its continuation runs again after the step, once per poll", async () => {
@@ -441,7 +441,7 @@ describe("refresh() of async nodes", () => {
 		await flush();
 		expect(seen).toEqual(["wait", "wait", "done"]);
 		expect(api.calls.length).toBe(3);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("c.refresh() from a spawn's own continuation waits for the step", async () => {
@@ -462,6 +462,6 @@ describe("refresh() of async nodes", () => {
 		await flush();
 		expect(changed).toBe(false);
 		expect(runs).toBe(2);
-		r.dispose();
+		c.dispose(r);
 	});
 });

@@ -52,7 +52,7 @@ describe("README", () => {
 		await settle();
 		expect(requests.map((r) => r.aborted)).toEqual([true, true, true, false]);
 		expect(shown).toEqual(["Searching...", "anod, anode"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("the like button: two clicks, the second fails, and only its +1 is taken back", async () => {
@@ -88,7 +88,7 @@ describe("README", () => {
 		await settle();
 		expect(shown).toEqual(["0", "1 (saving)", "2 (saving)", "1"]);
 		expect(errors).toEqual(["Network error"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("the save that must finish: the save in flight completes, the list in between is skipped, and unmounting waits", async () => {
@@ -105,7 +105,7 @@ describe("README", () => {
 		const app = root((c) => {
 			c.cleanup(() => log.push("shutdown complete"));
 			c.spawn(items, async (list, c) => {
-				c.shield();
+				c.shield(true);
 				for (const item of list) {
 					await c.suspend(api.save(item));
 				}
@@ -118,7 +118,7 @@ describe("README", () => {
 		saves[1].resolve();
 		await settle();
 		expect(saves.map((s) => s.item)).toEqual(["a", "b", "d"]);
-		app.dispose();
+		c.dispose(app);
 		expect(log).toEqual(["saved a", "saved b"]);
 		saves[2].resolve();
 		await settle();
@@ -166,7 +166,7 @@ describe("README", () => {
 		sockets.random.push("hey");
 		await settle();
 		expect(c.peek(lastMessage)).toBe("hey");
-		r.dispose();
+		c.dispose(r);
 		expect(log).toEqual(["close general", "close random"]);
 	});
 
@@ -187,7 +187,7 @@ describe("README", () => {
 		c.set(room, "random");
 		await settle();
 		expect(log).toEqual([]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("the autosave: a guarded write of the server's copy saves once per edit, and a plain one loops", async () => {
@@ -210,7 +210,7 @@ describe("README", () => {
 		await settle();
 		expect(saves).toBe(2);
 		expect(c.peek(draft)).toEqual({ text: "hello world", updatedAt: 2 });
-		r.dispose();
+		c.dispose(r);
 
 		let plain = 0;
 		const loop = root((c) => {
@@ -222,7 +222,7 @@ describe("README", () => {
 			});
 		});
 		await settle(40);
-		loop.dispose();
+		c.dispose(loop);
 		expect(plain).toBeGreaterThan(5);
 	});
 
@@ -250,7 +250,7 @@ describe("README", () => {
 		pending[1]();
 		await settle();
 		expect(c.peek(draft)).toEqual({ text: "ab", updatedAt: 2 });
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a read after await is tracked: the view follows the language", async () => {
@@ -274,10 +274,10 @@ describe("README", () => {
 		c.set(language, "sv");
 		await settle();
 		expect(c.peek(view)).toBe("Hello (sv)");
-		r.dispose();
+		c.dispose(r);
 	});
 
-	test("a deferred read: a token change doesn't abort the request in flight, and loads again once it lands", async () => {
+	test("a soft shield: a token change doesn't abort the request in flight, and loads again once it lands", async () => {
 		const requests = [];
 		const api = {
 			data: (token, signal) => {
@@ -293,7 +293,8 @@ describe("README", () => {
 		const shown = [];
 		const r = root((c) => {
 			const data = c.task(async (c) => {
-				const token = c.defer(authToken);
+				const token = c.get(authToken);
+				c.shield();
 				return await c.suspend(api.data(token, c.controller().signal));
 			});
 			c.effect((c) => {
@@ -307,6 +308,6 @@ describe("README", () => {
 		await settle();
 		expect(requests.map((r) => r.token + (r.aborted ? " aborted" : ""))).toEqual(["t1", "t2"]);
 		expect(shown).toEqual(["loading", "data for t1", "loading", "data for t2"]);
-		r.dispose();
+		c.dispose(r);
 	});
 });

@@ -59,7 +59,7 @@ import { openDB } from "idb"; // IndexedDB with promises
 root((c) => {
 	const record = signal({ id: 1, name: "Ada" });
 	c.spawn(async (c) => {
-		c.shield(); // Run to completion: updates and disposal wait until we commit
+		c.shield(true); // Run to completion: updates and disposal wait until we commit
 		const db = await c.suspend(openDB("mydb"));
 		const tx = db.transaction("store", "readwrite");
 		const store = tx.objectStore("store");

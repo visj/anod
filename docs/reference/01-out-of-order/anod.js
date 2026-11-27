@@ -21,6 +21,6 @@ export function mount({ api, show }) {
 
 	return {
 		type: (q) => c.set(query, q),
-		unmount: () => app.dispose()
+		unmount: () => c.dispose(app)
 	};
 }

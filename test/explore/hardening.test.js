@@ -101,8 +101,8 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
             cx.suspend(t, () => {});
             cx.get(b);
         });
-        o2.dispose();
-        e.dispose();
+        c.dispose(o2);
+        c.dispose(e);
         log.length = 0;
         c.set(a2, 1);
         expect(log).toEqual(["r1", "r2"]);
@@ -134,8 +134,8 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
             cx.suspend(() => {});
             cx.get(b);
         });
-        o2.dispose();
-        e.dispose();
+        c.dispose(o2);
+        c.dispose(e);
         log.length = 0;
         c.set(a2, 1);
         expect(log).toEqual(["r1", "r2"]);
@@ -167,8 +167,8 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
             cx.suspend(() => {});
             cx.loading(b);
         });
-        o2.dispose();
-        t.dispose();
+        c.dispose(o2);
+        c.dispose(t);
         log.length = 0;
         c.set(a2, 1);
         expect(log).toEqual(["r1", "r2"]);
@@ -224,7 +224,7 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
             cx.get(x);
         });
         expect(depsOf(e).includes(x)).toBe(true);
-        e.dispose();
+        c.dispose(e);
         expect(subCount(x, e)).toBe(0);
     });
 
@@ -251,7 +251,7 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
     });
 });
 
-/** c.lock() is c.shield() since D10; see bugs/25-sync-lock. */
+/** c.lock() is c.shield(true) since D10; see bugs/25-sync-lock. */
 describe("25: c.lock() is never released when an activation finishes synchronously", () => {
     /**
      * README: lock() "prevents the node from re-running until the
@@ -264,7 +264,7 @@ describe("25: c.lock() is never released when an activation finishes synchronous
         let runs = 0;
         c.effect((cx) => {
             cx.get(s);
-            cx.shield();
+            cx.shield(true);
             runs++;
         });
         c.set(s, 1);
@@ -282,13 +282,13 @@ describe("25: c.lock() is never released when an activation finishes synchronous
         let cleaned = 0;
         const r = root((r) => {
             r.effect((cx) => {
-                cx.shield();
+                cx.shield(true);
                 cx.cleanup(() => {
                     cleaned++;
                 });
             });
         });
-        r.dispose();
+        c.dispose(r);
         expect(cleaned).toBe(1);
     });
 
@@ -298,7 +298,7 @@ describe("25: c.lock() is never released when an activation finishes synchronous
         let runs = 0;
         c.spawn((cx) => {
             cx.get(s);
-            cx.shield();
+            cx.shield(true);
             runs++;
         });
         c.set(s, 1);
@@ -319,7 +319,7 @@ describe("25: c.lock() is never released when an activation finishes synchronous
             r.recover(() => true);
             r.effect((cx) => {
                 cx.cleanup(() => cleaned++);
-                cx.shield();
+                cx.shield(true);
                 throw new Error("boom");
             });
         });
@@ -527,52 +527,7 @@ describe("31: c.refuse() in an async task exposes the previous value as its erro
     });
 });
 
-describeSrc("32: disposed senders are accepted by c.defer() and the bound factories", () => {
-    /**
-     * Signals are not disposable (D8), so a compute owned by another root
-     * plays the disposed sender. Expected: throws ILLEGAL_READ like
-     * c.get(). Actual: returns the stale value.
-     */
-    test("c.defer() of a disposed sender throws like c.get()", async () => {
-        let s;
-        const other = root((r) => {
-            s = r.compute(() => 1);
-        });
-        other.dispose();
-        let caught = null;
-        c.task(async (cx) => {
-            try {
-                cx.defer(s);
-            } catch (err) {
-                caught = err;
-            }
-            await cx.suspend(Promise.resolve());
-        });
-        await settle();
-        expect(caught instanceof Error).toBe(true);
-    });
-
-    /**
-     * Expected: the disposed sender keeps no reference to the task.
-     * Actual: settleDeps subscribes the task to it (`s._sub1 === t`).
-     */
-    test("a deferred sender disposed during the await is not linked to the task at settle", async () => {
-        let s;
-        const other = root((r) => {
-            s = r.compute(() => 1);
-        });
-        const go = deferred();
-        const t = c.task(async (cx) => {
-            const v = cx.defer(s);
-            await cx.suspend(go.promise);
-            return v;
-        });
-        other.dispose();
-        go.resolve();
-        await settle();
-        expect(subCount(s, t)).toBe(0);
-    });
-
+describeSrc("32: disposed senders are accepted by the bound factories", () => {
     /**
      * Expected: the fn never runs with `null` (a value the compute never
      * held), and the disposed compute keeps no link to the effect.
@@ -584,7 +539,7 @@ describeSrc("32: disposed senders are accepted by c.defer() and the bound factor
             s = r.compute(() => 1);
         });
         c.peek(s);
-        other.dispose();
+        c.dispose(other);
         const seen = [];
         let e = null;
         try {
@@ -621,8 +576,8 @@ describeSrc("D4: a bound node whose dep was disposed", () => {
                 calls++;
             });
         });
-        other.dispose();
-        e.refresh();
+        c.dispose(other);
+        c.refresh(e);
         expect(calls).toBe(1);
         expect(errors.length).toBe(1);
         expect(errors[0]).toMatch(/disposed/);
@@ -635,7 +590,7 @@ describeSrc("D4: a bound node whose dep was disposed", () => {
             s = r.compute(() => 1);
         });
         c.peek(s);
-        other.dispose();
+        c.dispose(other);
         let thrown = null;
         try {
             c.effect(s, () => {}, Mode.Lazy);
@@ -652,7 +607,7 @@ describeSrc("D4: a bound node whose dep was disposed", () => {
             s = r.compute(() => 1);
         });
         c.peek(s);
-        other.dispose();
+        c.dispose(other);
         let calls = 0;
         const b = c.compute(s, (v) => {
             calls++;
@@ -688,7 +643,7 @@ describe("D2: an owner's children are disposed before its cleanups run", () => {
                 cx2.cleanup(() => log.push("child"));
             });
         });
-        e.dispose();
+        c.dispose(e);
         expect(log).toEqual(["child", "parent"]);
     });
 
@@ -700,7 +655,7 @@ describe("D2: an owner's children are disposed before its cleanups run", () => {
                 cx.cleanup(() => log.push("child"));
             });
         });
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["child", "root"]);
     });
 
@@ -887,7 +842,7 @@ describeSrc("34: node functions that run while the engine is idle", () => {
         const sp = c.spawn(async (cx) => {
             runs++;
             cx.get(s);
-            cx.shield();
+            cx.shield(true);
             cx.set(busy, runs);
             if (cx.get(mode)) {
                 cx.get(extra);
@@ -913,8 +868,8 @@ describeSrc("34: node functions that run while the engine is idle", () => {
         expect(runs).toBe(before + 1);
     });
 
-    /** The same through the c.defer() replay, with a plain set() in the body. */
-    test("a task re-run for a changed deferred dep keeps its deps when its body writes a signal", async () => {
+    /** The same through a soft shield's replay, with a plain set() in the body. */
+    test("a task re-run for a dep a soft shield held back keeps its deps when its body writes a signal", async () => {
         const s = signal(1);
         const token = signal("a");
         const mode = signal(false);
@@ -925,7 +880,8 @@ describeSrc("34: node functions that run while the engine is idle", () => {
         const t = c.task(async (cx) => {
             runs++;
             const v = cx.get(s);
-            const tok = cx.defer(token);
+            const tok = cx.get(token);
+            cx.shield();
             cx.set(busy, runs);
             if (cx.get(mode)) {
                 cx.get(extra);
@@ -1309,17 +1265,17 @@ describeSrc("D10: shield bookkeeping", () => {
         const r1 = root((r) => {
             r.effect(() => {});
             spawn = r.spawn(async (sc) => {
-                sc.shield();
+                sc.shield(true);
                 await sc.suspend(d.promise);
             });
         });
-        spawn.dispose();
+        c.dispose(spawn);
         expect(r1._owned.includes(spawn)).toBe(true);
         d.resolve();
         await settle();
         expect(spawn.is(Status.Disposed)).toBe(true);
         expect(r1._owned.includes(spawn)).toBe(false);
-        r1.dispose();
+        c.dispose(r1);
     });
 });
 
@@ -1488,42 +1444,6 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
         c.set(k, 1);
         await settle();
         expect(depsOf(outer)).toEqual([k, C, w]);
-    });
-
-    /**
-     * Guard, passes on master: a task that defers `s` and settles in its
-     * own run, pulled from inside `outer`'s run. settleDefers stamps to
-     * skip the deps the task already has, and must put back the stamp
-     * `outer` left on `s`.
-     */
-    test("settleDefers inside another node's run keeps that node's deps", () => {
-        const s = signal(1);
-        const k = signal(0);
-        const w = signal(7);
-        const q = signal(0);
-        const t = c.task((cx) => {
-            const kv = cx.get(k);
-            const sv = cx.defer(s);
-            const qv = cx.defer(q);
-            cx.suspend((resolve) => resolve(kv + sv + qv));
-        });
-        const outer = c.compute((cx) => {
-            const kv = cx.get(k);
-            const sv = cx.get(s);
-            const tv = cx.loading(t) ? -1 : cx.get(t);
-            return sv + tv + (kv > 0 ? cx.get(w) : 0);
-        });
-        root((r) => {
-            r.effect((cx) => {
-                cx.get(outer);
-            });
-        });
-        c.set(k, 1);
-        expect(depsOf(outer)).toEqual([k, s, t, w]);
-        expect(depsOf(t)).toEqual([k, s, q]);
-        expect(subCount(s, t)).toBe(1);
-        c.set(s, 2);
-        expect(c.peek(outer)).toBe(2 + (1 + 2 + 0) + 7);
     });
 });
 

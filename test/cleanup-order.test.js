@@ -48,7 +48,7 @@ describe("the controller is aborted before cleanups run", () => {
             return 1;
         });
         c.peek(comp);
-        comp.dispose();
+        c.dispose(comp);
         expect(seen).toEqual([true]);
     });
 
@@ -73,7 +73,7 @@ describe("the controller is aborted before cleanups run", () => {
                 cx2.cleanup(() => seen.push("child:" + signal.aborted));
             });
         });
-        e.dispose();
+        c.dispose(e);
         expect(seen).toEqual(["child:true", "own:true"]);
     });
 });
@@ -106,7 +106,7 @@ describe("teardown runs abort, then finalize, then children, then cleanups", () 
         const s = signal(0);
         const log = [];
         const e = inflight(s, log);
-        e.dispose();
+        c.dispose(e);
         expect(log).toEqual(["abort0", "finalize0", "child0", "cleanup0"]);
     });
 
@@ -122,7 +122,7 @@ describe("teardown runs abort, then finalize, then children, then cleanups", () 
         c.peek(comp);
         c.set(s, 1);
         c.peek(comp);
-        comp.dispose();
+        c.dispose(comp);
         expect(log).toEqual(["abort0", "cleanup0", "abort1", "cleanup1"]);
     });
 });
@@ -263,7 +263,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
         });
         let caught = null;
         try {
-            r.dispose();
+            c.dispose(r);
         } catch (err) {
             caught = err;
         }
@@ -285,7 +285,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
                 });
             });
         });
-        expect(() => r.dispose()).not.toThrow();
+        expect(() => c.dispose(r)).not.toThrow();
         expect(caught).toEqual(["boom"]);
     });
 
@@ -446,7 +446,7 @@ describe("teardown order across a tree", () => {
         c.set(s, 1);
         expect(log).toEqual(["A2", "A1x", "A1", "A"]);
         log.length = 0;
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["B", "A2", "A1x", "A1", "A", "root"]);
     });
 
@@ -473,8 +473,8 @@ describe("teardown order across a tree", () => {
             });
             r.on(signal(0), () => {});
         });
-        r.dispose();
-        r.dispose();
+        c.dispose(r);
+        c.dispose(r);
         expect(log).toEqual(["k2", "e1.e", "e1.k", "e1", "k1", "r2", "r1"]);
     });
 
@@ -497,7 +497,7 @@ describe("teardown order across a tree", () => {
         c.set(s, 2);
         c.set(s, 3);
         expect(counts).toEqual({ e: 3, k: 3, ch: 3, runs: 4 });
-        r.dispose();
+        c.dispose(r);
         expect(counts).toEqual({ e: 4, k: 4, ch: 4, runs: 4 });
     });
 
@@ -518,7 +518,7 @@ describe("teardown order across a tree", () => {
                 await cx.suspend(never);
             });
         });
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["P abort", "P finalize", "C abort", "C finalize", "C cleanup", "P cleanup"]);
     });
 
@@ -537,7 +537,7 @@ describe("teardown order across a tree", () => {
         });
         c.set(route, 1);
         expect(log).toEqual(["abort0", "fin0", "cl0", "owner-cl0"]);
-        owner.dispose();
+        c.dispose(owner);
         expect(log).toEqual(["abort0", "fin0", "cl0", "owner-cl0", "abort1", "fin1", "cl1", "owner-cl1"]);
     });
 });
@@ -552,7 +552,7 @@ describe("what a cleanup sees", () => {
                 seen = kids.map((k) => k.is(Status.Disposed));
             });
         });
-        r.dispose();
+        c.dispose(r);
         expect(seen).toEqual([true, true, true, true, true]);
     });
 
@@ -583,7 +583,7 @@ describe("what a cleanup sees", () => {
             });
         });
         c.set(s, 1);
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["0:false:false", "1:true:false"]);
     });
 
@@ -598,7 +598,7 @@ describe("what a cleanup sees", () => {
                 });
             });
         });
-        r.dispose();
+        c.dispose(r);
         expect(seen).toBe(10);
     });
 
@@ -611,7 +611,7 @@ describe("what a cleanup sees", () => {
         });
         let err = null;
         try {
-            r.dispose();
+            c.dispose(r);
         } catch (e) {
             err = e;
         }
@@ -678,8 +678,8 @@ describe("the controller in a teardown", () => {
         c.set(s, 1);
         c.peek(k);
         expect(log).toEqual(["listener0:true", "clean0:true", "k0:true"]);
-        r.dispose();
-        k.dispose();
+        c.dispose(r);
+        c.dispose(k);
     });
 
     test("an owner's cleanup sees its controller aborted, even after a child's cleanup asked the owner for it", () => {
@@ -715,7 +715,7 @@ describe("the controller in a teardown", () => {
         });
         c.set(s, 1);
         expect(log).toEqual(["leaf0:true"]);
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["leaf0:true", "leaf1:true"]);
     });
 
@@ -734,8 +734,8 @@ describe("the controller in a teardown", () => {
         });
         c.set(s, 1);
         expect(seen).toEqual([true, false]);
-        e.dispose();
-        keep.dispose();
+        c.dispose(e);
+        c.dispose(keep);
     });
 
     test("a node a cleanup creates during its owner's re-run gets a live controller", () => {
@@ -776,7 +776,7 @@ describe("nodes and registrations a teardown makes", () => {
         });
         c.set(s, 1);
         expect(log).toEqual(["c0", "cc0"]);
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["c0", "cc0", "c1", "cc1"]);
     });
 
@@ -807,7 +807,7 @@ describe("nodes and registrations a teardown makes", () => {
         log.length = 0;
         c.set(t, 1);
         expect(log).toEqual(["cleanA1", "A1:1"]);
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["cleanA1", "A1:1", "cleanA1"]);
     });
 
@@ -837,7 +837,7 @@ describe("nodes and registrations a teardown makes", () => {
          *  its cleanup makes n1 before n0 is disposed. */
         c.set(s, 2);
         expect(log).toEqual(["n0", "n1", "nclean0"]);
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["n0", "n1", "nclean0", "nclean1"]);
     });
 
@@ -867,7 +867,7 @@ describe("nodes and registrations a teardown makes", () => {
         log.length = 0;
         c.set(s, 2);
         expect(log).toEqual(["cleanN0", "N1:1"]);
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["cleanN0", "N1:1", "cleanN1"]);
     });
 
@@ -889,7 +889,7 @@ describe("nodes and registrations a teardown makes", () => {
                 });
             });
         });
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["B", "N0", "Nclean", "A"]);
         c.set(s, 1);
         expect(log.length).toBe(4);
@@ -905,11 +905,11 @@ describe("nodes and registrations a teardown makes", () => {
             r.effect((cx) => {
                 cx.cleanup(() => {
                     log.push("b");
-                    a.dispose();
+                    c.dispose(a);
                 });
             });
         });
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["b", "a"]);
     });
 
@@ -922,11 +922,11 @@ describe("nodes and registrations a teardown makes", () => {
         const r1 = root((r) => {
             r.cleanup(() => {
                 log.push("r1");
-                r2.dispose();
+                c.dispose(r2);
                 log.push("r1-after");
             });
         });
-        r1.dispose();
+        c.dispose(r1);
         expect(log).toEqual(["r1", "r1-after", "r2-child", "r2"]);
         expect(r2.is(Status.Disposed)).toBe(true);
     });
@@ -944,7 +944,7 @@ describe("nodes and registrations a teardown makes", () => {
                     cx2.cleanup(() => {
                         log.push("aclean" + v);
                         if (v === 0) {
-                            o.dispose();
+                            c.dispose(o);
                         }
                     });
                 });
@@ -971,7 +971,7 @@ describe("nodes and registrations a teardown makes", () => {
                 }
             });
         });
-        r.dispose();
+        c.dispose(r);
         d.resolve();
         await settle();
         expect(log).toEqual(["late-cleanup", "late-finalize", "effect threw"]);
@@ -989,9 +989,9 @@ describe("writes made by cleanups", () => {
             });
         });
         const out = c.effect((cx) => log.push("out" + cx.get(s)));
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["A0", "out0", "out1"]);
-        out.dispose();
+        c.dispose(out);
     });
 
     test("an effect's cleanup that writes its own dep on a re-run: the run reads the old value, then one more run", () => {
@@ -1008,7 +1008,7 @@ describe("writes made by cleanups", () => {
         });
         c.set(s, 1);
         expect(log).toEqual(["0:0", "1:0", "1:1", "1:2"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("batch() inside a cleanup during an idle dispose: one flush for both writes", () => {
@@ -1022,9 +1022,9 @@ describe("writes made by cleanups", () => {
             }));
         });
         const out = c.effect((cx) => log.push(cx.get(a) + cx.get(b)));
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual([0, 2]);
-        out.dispose();
+        c.dispose(out);
     });
 });
 
@@ -1041,7 +1041,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
                 throw "row2";
             }));
         });
-        const err = thrown(() => r.dispose());
+        const err = thrown(() => c.dispose(r));
         expect(err.type).toBe(Defect.Panic);
         expect(errorsOf(err)).toEqual(["row2", "row1", "root"]);
     });
@@ -1057,7 +1057,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
                 throw "row2";
             }));
         });
-        const err = thrown(() => r.dispose());
+        const err = thrown(() => c.dispose(r));
         expect(handled).toEqual(["row2"]);
         expect(errorsOf(err)).toEqual(["row1"]);
     });
@@ -1080,8 +1080,8 @@ describe("teardown errors reach the caller in the order they happened", () => {
             });
         });
         const err = thrown(() => c.batch(() => {
-            a.dispose();
-            b.dispose();
+            c.dispose(a);
+            c.dispose(b);
         }));
         expect(errorsOf(err)).toEqual(["a1", "a2", "b1", "b2"]);
     });
@@ -1090,7 +1090,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
         let r2;
         const r1 = root((r) => {
             r.cleanup(() => {
-                r2.dispose();
+                c.dispose(r2);
                 throw "r1";
             });
         });
@@ -1099,7 +1099,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
                 throw "r2";
             });
         });
-        const err = thrown(() => r1.dispose());
+        const err = thrown(() => c.dispose(r1));
         expect(errorsOf(err)).toEqual(["r1", "r2"]);
         expect(r2.is(Status.Disposed)).toBe(true);
     });
@@ -1119,7 +1119,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
                 });
             }
         });
-        const err = thrown(() => r.dispose());
+        const err = thrown(() => c.dispose(r));
         expect(log).toEqual(["on", "spawn", "effect", "task", "compute"]);
         expect(err.type).toBe(Defect.Panic);
         expect(errorsOf(err).map((e) => e.message)).toEqual(Array(5).fill("Cannot read a disposed node or yourself"));
@@ -1136,7 +1136,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
                 throw "rc";
             });
         });
-        const err = thrown(() => r.dispose());
+        const err = thrown(() => c.dispose(r));
         expect(log).toEqual(["h:rc"]);
         expect(err.error.message).toBe("Cannot read a disposed node or yourself");
         expect(r.is(Status.Disposed)).toBe(true);
@@ -1153,7 +1153,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
                 });
             });
         });
-        expect(thrown(() => a.dispose())).toBe(null);
+        expect(thrown(() => c.dispose(a))).toBe(null);
         expect(errs).toEqual(["dz"]);
         expect(a.is(Status.Disposed)).toBe(true);
     });
@@ -1164,12 +1164,12 @@ describe("teardown errors reach the caller in the order they happened", () => {
                 throw "g";
             });
         });
-        const err = thrown(() => e.dispose());
+        const err = thrown(() => c.dispose(e));
         expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("g");
         expect(err.inner).toBe(null);
         expect(e.is(Status.Disposed)).toBe(true);
-        expect(() => e.dispose()).not.toThrow();
+        expect(() => c.dispose(e)).not.toThrow();
     });
 
     /** Changed 2026-11-26 (was decided 2026-11-22, a compute doesn't know
@@ -1193,9 +1193,9 @@ describe("teardown errors reach the caller in the order they happened", () => {
                 return 1;
             });
         });
-        expect(thrown(() => k.dispose())).toBe(null);
+        expect(thrown(() => c.dispose(k))).toBe(null);
         expect(errs).toEqual(["kc"]);
-        expect(thrown(() => r.dispose())).toBe(null);
+        expect(thrown(() => c.dispose(r))).toBe(null);
         expect(errs).toEqual(["kc", "kc2"]);
     });
 
@@ -1235,7 +1235,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
             }));
             r.cleanup(() => log.push("root"));
         });
-        const err = thrown(() => r.dispose());
+        const err = thrown(() => c.dispose(r));
         expect(log).toEqual(["root"]);
         expect(errorsOf(err)).toEqual(["inner"]);
         expect(r.is(Status.Disposed)).toBe(true);

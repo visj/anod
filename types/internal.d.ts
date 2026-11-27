@@ -156,14 +156,14 @@ export declare var Signal: SignalConstructor;
  * the written value as its `prev`. A compute that is out of date runs
  * once before it is written, as for a read.
  */
+declare const RECEIVER: unique symbol;
+
 export interface Compute<T = any> extends ReadonlySignal<T> {
 	/** For the type checker only: what c.set() takes. */
 	readonly [WRITABLE]: T;
-	/** Disposes the compute. The promise resolves once it is torn down. */
-	dispose(): Promise<void>;
+	/** For the type checker only: what c.refresh() takes. */
+	readonly [RECEIVER]: true;
 	cleanup(fn: () => void): void;
-	/** Runs the compute again, as if a dependency had changed. */
-	refresh(): void;
 }
 
 /** Pass `null` as `dep1` for an unbound compute, or a sender to bind it. */
@@ -219,15 +219,6 @@ export interface Root {
 	 */
 	recover(fn: (error: Defect) => void): void;
 	cleanup(fn: () => void): void;
-	/**
-	 * Disposes the root and everything it owns. A shielded effect under it
-	 * (`c.shield()`), or a continuation that a suspend let through, makes
-	 * the disposal wait until that ends; `force` ends them and disposes
-	 * now. The promise resolves once the teardown has run, its last
-	 * cleanup included: await it before reusing what the tree held. It
-	 * never rejects.
-	 */
-	dispose(force?: boolean): Promise<void>;
 }
 
 export interface RootConstructor {
@@ -239,8 +230,8 @@ export interface RootConstructor {
 export declare var Root: RootConstructor;
 
 export interface Effect extends Root {
-	/** Runs the effect again, as if a dependency had changed. */
-	refresh(): void;
+	/** For the type checker only: what c.refresh() takes. */
+	readonly [RECEIVER]: true;
 }
 
 /** Pass `null` as `dep1` for an unbound effect, or a sender to bind it. */
@@ -289,12 +280,10 @@ export interface Spawn extends Effect {}
  * that creates it disposes it and recovers its errors.
  */
 export interface Action {
+	/** For the type checker only: what c.refresh() takes. */
+	readonly [RECEIVER]: true;
 	/** Whether the node has `flag` set: a state. */
 	is(status: Status): boolean;
-	/** Runs the action again, as if its dep had changed. */
-	refresh(): void;
-	/** Disposes the action. The promise resolves once it is torn down. */
-	dispose(): Promise<void>;
 }
 
 export interface ActionConstructor {
@@ -358,11 +347,15 @@ export type Outcome<R> = R extends Step<infer U> ? U : Resolve<R>;
 export type Receiver = Compute | Effect | Action;
 export type Owner = Root | Effect;
 export type Disposer = Sender | Receiver | Root;
+/** What c.dispose() takes: an owned node, or a root. */
+export type Disposable = Compute | Effect | Action | Root;
+/** What c.refresh() takes. */
+export type Refreshable = Compute | Effect | Action;
 
 /**
  * Base context available on compute, task, effect and spawn callbacks:
  * contextual set, cleanups, loading/error checks, is(), and the
- * activation's version, controller and defer.
+ * activation's version and controller.
  */
 /**
  * c.set(): the one way to write. In a run, after an await, or in a
@@ -452,14 +445,25 @@ export interface Context extends Toucher {
 	/** Whether this node has `flag` set: a state. */
 	is(status: Status): boolean;
 	/**
-	 * Runs this node again, as if a dependency had changed: for a value
-	 * derived from outside the graph. Called during the run, it runs
-	 * again once the run is done.
+	 * Runs `node`, or this node, again, as if a dependency had changed:
+	 * for a value derived from outside the graph. Called during a run, it
+	 * runs once the run is done; in a step after an await, once the step
+	 * ends.
 	 */
-	refresh(): void;
+	refresh(node?: Refreshable): void;
+	/**
+	 * Disposes `node`, or this node, as `c.dispose()` on the global `c`
+	 * does. In a step after an await, it takes effect when the step ends,
+	 * with the step's writes. On an ended context it throws.
+	 */
+	dispose(node?: Disposable, force?: boolean): Promise<void>;
+	/**
+	 * The run's number: a new one each time the node runs, larger than
+	 * the last. A cleanup gets its own run's, a re-run's teardown or a
+	 * disposal's. -1 once the context has ended.
+	 */
 	version(): number;
 	controller(): AbortController;
-	defer<R>(sender: ReadonlySignal<R>): R;
 	/**
 	 * Writes that never run this node again. fn runs once the flush this
 	 * node ran in has drained, before the write that started it returns,
@@ -514,11 +518,16 @@ export interface RootContext extends Factory {
 export interface EffectContext extends RootContext, Context {
 	finalize(fn: () => void): void;
 	/**
-	 * Lets the current activation run to completion: its re-run and
-	 * disposal, and those of every owner above it, wait until it ends.
-	 * Only `dispose(true)` ends it early.
+	 * Shields the current activation, from the call on. A soft shield, by
+	 * default: while the run loads, a change does not end it; the run
+	 * settles or fails, and then runs once more. Its disposal does not
+	 * wait, nor does an owner that runs again, which disposes it. With
+	 * `true`, the run goes to completion: its re-run and disposal, and
+	 * those of every owner above it, wait until it ends. Only
+	 * `dispose(true)` ends it early. A soft shield of a run that never
+	 * loads holds nothing back.
 	 */
-	shield(): void;
+	shield(hard?: boolean): void;
 }
 
 /** Unbound effect callback context. */
@@ -556,6 +565,14 @@ export interface TaskContext extends ComputeContext, Waiter {
 	 * runs at once) and version() (-1).
 	 */
 	current(): boolean;
+	/**
+	 * A soft shield, from the call on: while the run loads, a change does
+	 * not end it; the run settles or fails, its readers and waiters see
+	 * what it landed, and then it runs once more. Its disposal does not
+	 * wait, nor does an owner that runs again, which disposes it. A task
+	 * only produces data, so it takes no other shield.
+	 */
+	shield(): void;
 	suspend<T>(promise: PromiseLike<T>): Promise<T>;
 	suspend<T>(sender: AsyncSender<T>): Promise<T>;
 	/**
@@ -625,6 +642,23 @@ export interface SpawnReader extends SpawnContext, Reader {}
 
 /** Base factory — unowned node creation. Root and Effect extend this. */
 export interface Factory extends Toucher, Poster {
+	/**
+	 * Disposes a node and everything it owns. A shielded effect under it
+	 * (`c.shield(true)`), or a continuation that a suspend let through,
+	 * makes the disposal wait until that ends; `force` ends them and
+	 * disposes now. The promise resolves once the teardown has run, its
+	 * last cleanup included: await it before reusing what the tree held.
+	 * It never rejects. Called during a run, the node is disposed once
+	 * the run is done. Without a node, a node's context or a root means
+	 * its own; the global `c` has none.
+	 */
+	dispose(node?: Disposable, force?: boolean): Promise<void>;
+	/**
+	 * Runs a compute, effect or action again, as if a dependency had
+	 * changed: for a value derived from outside the graph. Without a
+	 * node, a node's context means its own.
+	 */
+	refresh(node?: Refreshable): void;
 	/**
 	 * Reads a sender. In a run it subscribes; on the global `c` and on a
 	 * root, which track nothing, it reads as `c.peek()` does. Code that

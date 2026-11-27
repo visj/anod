@@ -59,7 +59,7 @@ describe("c.touch()", () => {
     const r = root((r) => {
       cm = r.compute(() => 1);
     });
-    r.dispose();
+    c.dispose(r);
     expect(() => c.touch(cm)).toThrow();
   });
 

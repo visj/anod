@@ -501,7 +501,7 @@ function setupLifecycle() {
             }
         });
         c.set(head, ++cycle);
-        owner.dispose();
+        c.dispose(owner);
         c.set(head, ++cycle);
     };
 }

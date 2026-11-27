@@ -16,6 +16,6 @@ export function mount({ api, show }) {
 
 	return {
 		setChannel: (name) => c.set(channel, name),
-		unmount: () => app.dispose()
+		unmount: () => c.dispose(app)
 	};
 }

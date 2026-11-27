@@ -57,7 +57,7 @@ describe("uncovered guarantees (passing)", () => {
                 return "b" + (await c.suspend(d.promise));
             });
             c.spawn(async (c) => {
-                c.shield();
+                c.shield(true);
                 const pair = await c.suspend([a, b]);
                 seen.push(pair.join(","));
             });
@@ -75,14 +75,15 @@ describe("uncovered guarantees (passing)", () => {
         expect(seen).toEqual(["a2,b2"]);
     });
 
-    test("a deferred token that changes while its request is in flight re-runs the task even when that request fails", async () => {
-        /** README c.defer(): "the dependency is registered at settle time after the async work completes ... If it changed during the fetch, the task re-runs"; docs/reference/10: the token refresh case, where the old token's request is the one that fails. */
+    test("a token that changes while its soft-shielded request is in flight re-runs the task even when that request fails", async () => {
+        /** The token refresh case, where the old token's request is the one that fails: a soft shield re-runs a run that fails too. */
         const token = signal("t1");
         const calls = [];
         const loads = [];
         root((c) => {
             const data = c.task(async (c) => {
-                const t = c.defer(token);
+                const t = c.get(token);
+                c.shield();
                 calls.push(t);
                 const d = deferred();
                 loads.push(d);

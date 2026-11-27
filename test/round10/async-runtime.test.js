@@ -90,7 +90,7 @@ describe("findings", () => {
 		c.set(id, 2);
 		await settle();
 		expect(runs).toBe(2);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	/** VERDICT: BUG. The callback-step form of the hang above (same root cause: holdStep() clears the FLAG_SUSPEND that waitPromise's reaction needs). Hot path? no
@@ -103,7 +103,7 @@ describe("findings", () => {
 		});
 		await settle();
 		expect(t.is(Status.Loading)).toBe(false);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	/**
@@ -204,19 +204,13 @@ describe("findings", () => {
 	});
 
 	/**
-	 * VERDICT: BUG (found by the skeptic, reproduced by the lead). A spawn's
-	 * guard lets its continuation through; before it runs, another step
-	 * disposes the spawn's root with dispose(true), which doesn't wait for
-	 * held steps. The root's cleanup runs, then the released continuation
-	 * runs, and its c.set() neither throws ENDED nor is dropped: the write
-	 * lands after the teardown. The guide: an ended c throws on c.set(), so
-	 * stale code stops. Same class as the fatal case above: a continuation
-	 * released before its tree's teardown still writes after it. Root
-	 * cause: the context isn't ended by the forced teardown of a held node
-	 * (endContext / disposeHeld), or its queued write isn't dropped. Hot
-	 * path? no.
+	 * BY DESIGN (D2, 2026-11-27). Was a bug when node.dispose(true) ran at
+	 * once in a step. c.dispose() in a step lands when the step ends, with
+	 * its writes, so a step queued in the same tick, released before that,
+	 * runs on a live root: its write is made before the disposal lands, and
+	 * lands in the same flush, after it, as two steps' writes do.
 	 */
-	test("a continuation released before its root's dispose(true) does not write after the teardown", async () => {
+	test("a continuation released before a step's dispose(true) lands writes in the same flush", async () => {
 		const out = signal(0);
 		const log = [];
 		const dA = deferred(), dB = deferred();
@@ -225,7 +219,7 @@ describe("findings", () => {
 		const ra = root((c) => {
 			c.spawn(async (c) => {
 				await c.suspend(dA.promise);
-				rb.dispose(true);
+				c.dispose(rb, true);
 			});
 		});
 		rb = root((c) => {
@@ -238,9 +232,38 @@ describe("findings", () => {
 		dA.resolve();
 		dB.resolve();
 		await new Promise((r) => setTimeout(r, 20));
-		expect(log.filter((x) => x !== "set threw")).toEqual(["out 0", "rootB cleanup"]);
-		ra.dispose();
-		r0.dispose();
+		expect(log).toEqual(["out 0", "rootB cleanup", "out 1"]);
+		c.dispose(ra);
+		c.dispose(r0);
+	});
+
+	test("a continuation released after a step's dispose(true) has landed never runs", async () => {
+		const out = signal(0);
+		const log = [];
+		const dA = deferred(), dB = deferred();
+		const r0 = root((c) => { c.effect((c) => { log.push("out " + c.get(out)); }); });
+		let rb;
+		const ra = root((c) => {
+			c.spawn(async (c) => {
+				await c.suspend(dA.promise);
+				c.dispose(rb, true);
+			});
+		});
+		rb = root((c) => {
+			c.cleanup(() => log.push("rootB cleanup"));
+			c.spawn(async (c) => {
+				await c.suspend(dB.promise);
+				try { c.set(out, 1); } catch (e) { log.push("set threw"); }
+			});
+		});
+		dA.resolve();
+		await new Promise((r) => setTimeout(r, 0));
+		expect(log).toEqual(["out 0", "rootB cleanup"]);
+		dB.resolve();
+		await new Promise((r) => setTimeout(r, 20));
+		expect(log).toEqual(["out 0", "rootB cleanup"]);
+		c.dispose(ra);
+		c.dispose(r0);
 	});
 
 	/**
@@ -287,7 +310,7 @@ describe("findings", () => {
 		await settle();
 		expect(log).toEqual([]);
 		expect(c.peek(out)).toBe("none");
-		r.dispose();
+		c.dispose(r);
 	});
 
 	/**
@@ -346,6 +369,9 @@ describe("findings", () => {
 	});
 
 	/**
+	 * FIXED (D13, 2026-11-28): option (b) and (c). The teardown hook checks
+	 * what it.return() gives, and a finally that yielded is reported as a
+	 * cleanup's error; the guide says a finally must not yield. Originally:
 	 * VERDICT: DESIGN-QUESTION. A generator's finally that yields (say,
 	 * to wait for an async close) is cut off at that yield when a re-run
 	 * or a disposal returns the generator: the rest of the finally never
@@ -374,16 +400,18 @@ describe("findings", () => {
 				}
 			});
 		});
-		let reported = false;
+		let reported = null;
 		try {
 			c.set(s, 2);
 		} catch (e) {
-			reported = true;
+			reported = e;
 		}
 		await settle();
-		expect(log.includes("finally end 1") || reported).toBe(true);
+		expect(log).toEqual(["finally start 1"]);
+		expect(reported instanceof Defect).toBe(true);
+		expect(String(reported.error.message)).toMatch(/finally can't yield/);
 		try {
-			r.dispose(true);
+			c.dispose(r, true);
 		} catch (e) { }
 	});
 });
@@ -416,7 +444,7 @@ describe("pinned (passing)", () => {
 		ds[1].resolve(5);
 		await settle();
 		expect(got).toEqual([["err", "boom"], ["ok", 5]]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a reader that parks on a failed task while it reloads gets the reload's value, not the old error", async () => {
@@ -447,8 +475,8 @@ describe("pinned (passing)", () => {
 		ds[1].resolve(7);
 		await settle();
 		expect(got).toEqual([["ok", 7]]);
-		r.dispose();
-		r2.dispose();
+		c.dispose(r);
+		c.dispose(r2);
 	});
 
 	/** Reads engine fields, which the dist build renames. */
@@ -464,12 +492,12 @@ describe("pinned (passing)", () => {
 			});
 		});
 		expect(t._chan._waiters.length).toBe(2);
-		r2.dispose();
+		c.dispose(r2);
 		expect(t._chan._waiters).toBe(null);
 		d.resolve(1);
 		await settle();
 		expect(c.peek(t)).toBe(1);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a chain: a callback suspend on a loading task whose callback suspends on a promise settles once both have", async () => {
@@ -488,7 +516,7 @@ describe("pinned (passing)", () => {
 		await settle();
 		expect(c.peek(t)).toBe(3);
 		expect(t.is(Status.Loading)).toBe(false);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	/** Reads engine fields, which the dist build renames. */
@@ -528,7 +556,7 @@ describe("pinned (passing)", () => {
 		expect(typeof t._hooks).toBe("function");
 		expect(typeof sp._hooks).toBe("function");
 		expect((s._subs ? s._subs.length / 2 : 0) + (s._sub1 ? 1 : 0)).toBe(2);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a shielded spawn awaiting a child task it owns while its root's disposal waits: the task settles, the spawn finishes, then teardown", async () => {
@@ -537,7 +565,7 @@ describe("pinned (passing)", () => {
 		const r = root((c) => {
 			c.cleanup(() => log.push("root cleanup"));
 			c.spawn(async (c) => {
-				c.shield();
+				c.shield(true);
 				const t = c.task(async (c) => {
 					c.cleanup(() => log.push("task cleanup"));
 					return await c.suspend(d.promise);
@@ -547,7 +575,7 @@ describe("pinned (passing)", () => {
 				log.push("got " + v);
 			});
 		});
-		r.dispose();
+		c.dispose(r);
 		expect(log).toEqual([]);
 		d.resolve(5);
 		await settle();
@@ -563,7 +591,7 @@ describe("pinned (passing)", () => {
 				const v = c.get(s);
 				log.push("owner " + v);
 				c.spawn(async (c) => {
-					c.shield();
+					c.shield(true);
 					const d = deferred();
 					ds.push(d);
 					c.cleanup(() => log.push("cleanup " + v));
@@ -579,7 +607,7 @@ describe("pinned (passing)", () => {
 		await settle();
 		expect(log).toEqual(["owner 1", "done 1", "cleanup 1", "owner 3"]);
 		expect(ds.length).toBe(2);
-		r.dispose(true);
+		c.dispose(r, true);
 	});
 
 	test("nested shields: the outer ends first, its change waits for the inner shield, then it re-runs once", async () => {
@@ -589,10 +617,10 @@ describe("pinned (passing)", () => {
 		const r = root((c) => {
 			c.spawn(async (c) => {
 				const v = c.get(s);
-				c.shield();
+				c.shield(true);
 				log.push("outer " + v);
 				c.spawn(async (c) => {
-					c.shield();
+					c.shield(true);
 					const d = deferred();
 					ds.push(d);
 					await c.suspend(d.promise);
@@ -609,7 +637,7 @@ describe("pinned (passing)", () => {
 		ds[0].resolve();
 		await settle();
 		expect(log).toEqual(["outer 1", "outer done 1", "inner done 1", "outer 2", "outer done 2"]);
-		r.dispose(true);
+		c.dispose(r, true);
 	});
 
 	test("another spawn's step writes a loading task and its answer comes a microtask later: the write wins", async () => {
@@ -629,7 +657,7 @@ describe("pinned (passing)", () => {
 		await settle();
 		expect(c.peek(t)).toBe("w");
 		expect(t.is(Status.Loading)).toBe(false);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("an eager task with a parked reader: two dep changes, the reader resumes once with the last value", async () => {
@@ -660,7 +688,7 @@ describe("pinned (passing)", () => {
 		ds[2][1].resolve("c");
 		await settle();
 		expect(got).toEqual(["3:c"]);
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("a callback resolve whose settle makes an effect throw, unhandled: the resolve call throws the Defect", () => {
@@ -703,7 +731,7 @@ describe("pinned (passing)", () => {
 				log.push("held never");
 			});
 			c.spawn(async (c) => {
-				c.shield();
+				c.shield(true);
 				c.cleanup(() => log.push("shielded"));
 				await c.suspend(d2.promise);
 				log.push("shielded never");
@@ -712,7 +740,7 @@ describe("pinned (passing)", () => {
 		d.resolve();
 		await settle();
 		expect(log).toEqual(["held step"]);
-		r.dispose(true);
+		c.dispose(r, true);
 		expect(log).toEqual(["held step", "shielded", "held", "root"]);
 		await new Promise((res) => setTimeout(res, 0));
 		await settle();
@@ -728,13 +756,13 @@ describe("pinned (passing)", () => {
 			c.recover((e) => log.push("root handler " + e.error));
 			c.cleanup(() => log.push("root cleanup"));
 			c.spawn(async (c) => {
-				c.shield();
+				c.shield(true);
 				c.cleanup(() => log.push("spawn cleanup"));
 				await c.suspend(d.promise);
 				throw "late";
 			});
 		});
-		r.dispose();
+		c.dispose(r);
 		d.resolve();
 		await settle();
 		expect(log).toEqual(["root handler late", "spawn cleanup", "root cleanup"]);
@@ -755,7 +783,7 @@ describe("pinned (passing)", () => {
 		await settle();
 		expect(got).toEqual(["w"]);
 		expect(c.peek(t)).toBe("w");
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("two callback waiters: the first one's write re-runs the task; the second ends with the reload's value", async () => {
@@ -788,7 +816,7 @@ describe("pinned (passing)", () => {
 		ds[1].resolve("y");
 		await settle();
 		expect(got[got.length - 1]).toBe("b2y");
-		r.dispose();
+		c.dispose(r);
 	});
 
 	test("an earlier waiter's settle flush disposes a later waiter in the same pass: the later one's callback never runs", () => {
@@ -807,7 +835,7 @@ describe("pinned (passing)", () => {
 			c.effect((c) => {
 				if (c.get(w1) !== void 0) {
 					log.push("dispose r2");
-					r2.dispose();
+					c.dispose(r2);
 				}
 			});
 		});

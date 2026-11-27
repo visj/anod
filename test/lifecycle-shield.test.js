@@ -3,7 +3,7 @@ import { signal, root, c, Mode, Status } from "#anod";
 import { TRACKING } from "#anod-internal";
 
 /**
- * How c.shield() holds the lifecycle of the nodes around it: an owner
+ * How c.shield(true) holds the lifecycle of the nodes around it: an owner
  * whose re-run waits, a disposal that waits and freezes its subtree, and
  * what runs, reads and fails in a held subtree until its teardown. The
  * basics are in shield.test.js.
@@ -28,7 +28,7 @@ function deferred() {
 /** A spawn that shields and waits on `promise`, logging its cleanup and its end. */
 function shielded(c, promise, log, name) {
     return c.spawn(async (c) => {
-        c.shield();
+        c.shield(true);
         if (log) {
             c.cleanup(() => log.push("clean:" + name));
         }
@@ -90,7 +90,7 @@ describe("owners held by a shield", () => {
             });
         });
         c.set(route, 1);
-        s1.dispose(true);
+        c.dispose(s1, true);
         expect(log).toEqual(["owner0"]);
         d2.resolve();
         await settle();
@@ -109,9 +109,9 @@ describe("owners held by a shield", () => {
                     log.push("A" + v);
                     if (v === 0) {
                         cx.spawn(async (cx2) => {
-                            cx2.shield();
+                            cx2.shield(true);
                             cx2.spawn(async (cx3) => {
-                                cx3.shield();
+                                cx3.shield(true);
                                 await cx3.suspend(inner.promise);
                                 log.push("inner");
                             });
@@ -196,7 +196,7 @@ describe("owners held by a shield", () => {
                     const v = cx2.get(s1);
                     log.push("S" + v);
                     if (v === 0) {
-                        cx2.shield();
+                        cx2.shield(true);
                         await cx2.suspend(d.promise);
                         log.push("Send" + v);
                     }
@@ -250,7 +250,7 @@ describe("owners held by a shield", () => {
                     const x = cx2.get(dep);
                     log.push("spawn" + v + ":" + x);
                     if (v === 0 && x === 0) {
-                        cx2.shield();
+                        cx2.shield(true);
                         await cx2.suspend(d.promise);
                         log.push("done");
                     }
@@ -281,13 +281,13 @@ describe("owners held by a shield", () => {
                 });
             });
         });
-        B.dispose();
+        c.dispose(B);
         c.set(a, 1);
         expect(log).toEqual(["A0"]);
         d.resolve();
         await settle();
         expect(log).toEqual(["A0", "end:s", "clean:s", "cleanB0", "A1"]);
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["A0", "end:s", "clean:s", "cleanB0", "A1", "cleanB1"]);
     });
 
@@ -304,7 +304,7 @@ describe("owners held by a shield", () => {
             });
         });
         c.set(s, 1);
-        owner.dispose();
+        c.dispose(owner);
         expect(owner.is(Status.Disposed)).toBe(false);
         d.resolve();
         await settle();
@@ -326,7 +326,7 @@ describe("owners held by a shield", () => {
             });
         });
         c.set(s, 1);
-        owner.dispose(true);
+        c.dispose(owner, true);
         expect(log).toEqual(["owner0", "clean:s"]);
         d.resolve();
         await settle();
@@ -350,7 +350,7 @@ describe("owners held by a shield", () => {
         });
         c.set(route, 1);
         expect(log).toEqual(["owner0"]);
-        sp.dispose(true);
+        c.dispose(sp, true);
         expect(log).toEqual(["owner0", "clean:s", "owner1"]);
         expect(sp.is(Status.Disposed)).toBe(true);
         c.set(route, 2);
@@ -377,9 +377,9 @@ describe("owners held by a shield", () => {
             });
         });
         c.set(s, 1);
-        M.dispose();
+        c.dispose(M);
         expect(log).toEqual(["top0"]);
-        M.dispose(true);
+        c.dispose(M, true);
         expect(log).toEqual(["top0", "clean:s", "M", "top1"]);
         d.resolve();
         await settle();
@@ -400,8 +400,8 @@ describe("owners held by a shield", () => {
                 }
             });
         });
-        A.refresh();
-        A.refresh();
+        c.refresh(A);
+        c.refresh(A);
         expect(log).toEqual(["A1"]);
         d.resolve();
         await settle();
@@ -416,7 +416,7 @@ describe("owners held by a shield", () => {
                 const v = cx.get(s);
                 log.push("O" + v);
                 cx.effect((cx2) => {
-                    cx2.shield();
+                    cx2.shield(true);
                     if (v === 0) {
                         cx2.set(s, 1);
                     }
@@ -437,7 +437,7 @@ describe("owners held by a shield", () => {
                 log.push("A" + v);
                 if (v === 0) {
                     cx.spawn((cx2) => {
-                        cx2.shield();
+                        cx2.shield(true);
                         cx2.suspend((res) => {
                             release = res;
                         });
@@ -448,7 +448,7 @@ describe("owners held by a shield", () => {
         c.set(s, 1);
         expect(log).toEqual(["A0"]);
         const other = root((r) => r.cleanup(() => release(1)));
-        other.dispose();
+        c.dispose(other);
         expect(log).toEqual(["A0", "A1"]);
     });
 
@@ -461,7 +461,7 @@ describe("owners held by a shield", () => {
             r.effect((cx) => {
                 log.push("A" + cx.get(s) + ":" + cx.get(t));
                 cx.spawn((cx2) => {
-                    cx2.shield();
+                    cx2.shield(true);
                     return cx2.suspend((res) => (release = res));
                 });
             });
@@ -485,7 +485,7 @@ describe("owners held by a shield", () => {
                 cx.recover((e) => log.push("rec:" + e.error));
                 if (v === 0) {
                     cx.spawn(async (cx2) => {
-                        cx2.shield();
+                        cx2.shield(true);
                         cx2.cleanup(() => log.push("Sclean"));
                         await cx2.suspend(d.promise);
                     });
@@ -502,7 +502,7 @@ describe("owners held by a shield", () => {
 });
 
 describe("shields are never left locked", () => {
-    test("c.shield() outside a run, through a kept context, in a cleanup, a finalizer or a recover handler, holds nothing", () => {
+    test("c.shield(true) outside a run, through a kept context, in a cleanup, a finalizer or a recover handler, holds nothing", () => {
         const s = signal(0);
         const log = [];
         let saved;
@@ -511,10 +511,10 @@ describe("shields are never left locked", () => {
                 saved = cx;
                 const v = cx.get(s);
                 log.push(v);
-                cx.cleanup(() => cx.shield());
-                cx.finalize(() => cx.shield());
+                cx.cleanup(() => cx.shield(true));
+                cx.finalize(() => cx.shield(true));
                 cx.recover(() => {
-                    cx.shield();
+                    cx.shield(true);
                     log.push("rec");
                 });
                 if (v === 1) {
@@ -522,25 +522,25 @@ describe("shields are never left locked", () => {
                 }
             });
         });
-        saved.shield();
+        saved.shield(true);
         c.set(s, 1);
-        saved.shield();
+        saved.shield(true);
         c.set(s, 2);
         expect(log).toEqual([0, 1, "rec", 2]);
-        r.dispose();
+        c.dispose(r);
         expect(r.is(Status.Disposed)).toBe(true);
     });
 
-    test("c.shield() in a bound spawn's first run, before its first await, still holds", async () => {
+    test("c.shield(true) in a bound spawn's first run, before its first await, still holds", async () => {
         const s = signal(0);
         const d = deferred();
         const log = [];
         const sp = c.spawn(s, async (v, cx) => {
-            cx.shield();
+            cx.shield(true);
             await cx.suspend(d.promise);
             log.push("end" + v);
         });
-        sp.dispose();
+        c.dispose(sp);
         expect(sp.is(Status.Disposed)).toBe(false);
         d.resolve();
         await settle();
@@ -556,11 +556,11 @@ describe("shields are never left locked", () => {
             r.effect((cx) => {
                 log.push("owner" + cx.get(s));
                 cx.spawn((cx2) => {
-                    cx2.shield();
+                    cx2.shield(true);
                     cx2.suspend((resolve) => resolve(1));
                 });
                 cx.spawn((cx2) => {
-                    cx2.shield();
+                    cx2.shield(true);
                     cx2.suspend(() => {
                         throw "src";
                     });
@@ -568,7 +568,7 @@ describe("shields are never left locked", () => {
             });
         });
         c.set(s, 1);
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["owner0", "caught src", "owner1", "caught src"]);
         expect(r.is(Status.Disposed)).toBe(true);
     });
@@ -583,7 +583,7 @@ describe("a disposal held by a shield", () => {
             r.cleanup(() => log.push("root"));
             r.spawn(async (cx) => {
                 cx.cleanup(() => log.push("spawn"));
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(d.promise);
                 log.push("done");
                 cx.cleanup(() => log.push("late"));
@@ -592,13 +592,13 @@ describe("a disposal held by a shield", () => {
                 cx.cleanup(() => log.push("sib"));
             });
         });
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual([]);
         d.resolve();
         await settle();
         expect(log).toEqual(["done", "sib", "late", "spawn", "root"]);
-        r.dispose();
-        r.dispose(true);
+        c.dispose(r);
+        c.dispose(r, true);
         expect(log.length).toBe(5);
     });
 
@@ -610,7 +610,7 @@ describe("a disposal held by a shield", () => {
         const r = root((r) => {
             r.cleanup(() => log.push("root"));
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 cx.cleanup(() => log.push("spawn"));
                 await cx.suspend(d1.promise);
                 cx.effect((cx2) => {
@@ -622,7 +622,7 @@ describe("a disposal held by a shield", () => {
                 log.push("end");
             });
         });
-        r.dispose();
+        c.dispose(r);
         d1.resolve();
         await settle();
         c.set(s, 2);
@@ -639,13 +639,13 @@ describe("a disposal held by a shield", () => {
         const r = root((r) => {
             r.cleanup(() => log.push("root"));
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(d1.promise);
                 shielded(cx, d2.promise, log, "inner");
                 log.push("outer-done");
             });
         });
-        r.dispose();
+        c.dispose(r);
         d1.resolve();
         await settle();
         expect(log).toEqual(["outer-done"]);
@@ -662,7 +662,7 @@ describe("a disposal held by a shield", () => {
         let inner;
         const r = root((r) => {
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(d.promise);
                 inner = root((r2) => {
                     r2.effect((cx2) => log.push("inner" + cx2.get(s)));
@@ -670,14 +670,14 @@ describe("a disposal held by a shield", () => {
                 cx.set(s, 1);
             });
         });
-        r.dispose();
+        c.dispose(r);
         d.resolve();
         await settle();
         expect(r.is(Status.Disposed)).toBe(true);
         expect(log).toEqual(["inner0", "inner1"]);
         c.set(s, 2);
         expect(log).toEqual(["inner0", "inner1", "inner2"]);
-        inner.dispose();
+        c.dispose(inner);
     });
 
     test("a child disposed on its own while its owner's disposal waits goes now, once, and the teardown disposes the rest", async () => {
@@ -689,8 +689,8 @@ describe("a disposal held by a shield", () => {
             r.effect((cx) => cx.cleanup(() => log.push("b")));
             shielded(r, d.promise, log, "s");
         });
-        r.dispose();
-        a.dispose();
+        c.dispose(r);
+        c.dispose(a);
         expect(log).toEqual(["a"]);
         d.resolve();
         await settle();
@@ -706,14 +706,14 @@ describe("a disposal held by a shield", () => {
             K = r.compute(() => log.push("K"), void 0, Mode.Eager);
             sp = r.spawn(async (cx) => {
                 log.push("S");
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(d.promise);
             });
         });
-        r.dispose();
-        E.refresh();
-        K.refresh();
-        sp.refresh();
+        c.dispose(r);
+        c.refresh(E);
+        c.refresh(K);
+        c.refresh(sp);
         expect(log).toEqual(["E", "K", "S"]);
         d.resolve();
         await settle();
@@ -733,7 +733,7 @@ describe("a disposal held by a shield", () => {
             }, void 0, Mode.Eager);
             shielded(r, d.promise, log, "s");
         });
-        r.dispose();
+        c.dispose(r);
         c.set(s, 1);
         expect(log).toEqual(["k0"]);
         expect(k.is(Mode.Eager)).toBe(true);
@@ -752,13 +752,13 @@ describe("a disposal held by a shield", () => {
             shielded(r, d.promise, null, "s");
         });
         const e = c.effect((cx) => log.push(cx.get(comp)));
-        r.dispose();
+        c.dispose(r);
         c.set(s, 1);
         expect(log).toEqual([0]);
         expect(c.peek(comp)).toBe(0);
         d.resolve();
         await settle();
-        e.dispose();
+        c.dispose(e);
     });
 
     test("an EAGER compute the shielded continuation creates runs once, is(EAGER), and does not re-run on a change", async () => {
@@ -769,7 +769,7 @@ describe("a disposal held by a shield", () => {
         let eager = null;
         const r = root((r) => {
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(d1.promise);
                 const k = cx.compute((cx2) => {
                     log.push("E" + cx2.get(s));
@@ -779,7 +779,7 @@ describe("a disposal held by a shield", () => {
                 await cx.suspend(d2.promise);
             });
         });
-        r.dispose();
+        c.dispose(r);
         d1.resolve();
         await settle();
         c.set(s, 1);
@@ -806,7 +806,7 @@ describe("a disposal held by a shield", () => {
             });
             shielded(r, d2.promise, null, "s2");
         });
-        r.dispose();
+        c.dispose(r);
         d1.resolve();
         await settle();
         c.set(s, 1);
@@ -823,7 +823,7 @@ describe("a disposal held by a shield", () => {
         let value = null;
         const r = root((r) => {
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(d.promise);
                 const k = cx.compute(() => {
                     log.push("k");
@@ -833,7 +833,7 @@ describe("a disposal held by a shield", () => {
                 value = cx.get(k);
             });
         });
-        r.dispose();
+        c.dispose(r);
         d.resolve();
         await settle();
         expect(log).toEqual(["made", "k"]);
@@ -851,7 +851,7 @@ describe("a disposal held by a shield", () => {
             nodes.k = r.compute((cx) => cx.get(s));
             r.spawn(async (cx) => {
                 seen.before = cx.is(TRACKING);
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(d.promise);
                 seen.held = cx.is(TRACKING);
                 const born = cx.compute((cx2) => cx2.get(s));
@@ -859,7 +859,7 @@ describe("a disposal held by a shield", () => {
                 seen.born = [born.is(TRACKING), task.is(TRACKING)];
             });
         });
-        r.dispose();
+        c.dispose(r);
         expect([nodes.eff.is(TRACKING), nodes.k.is(TRACKING)]).toEqual([false, false]);
         d.resolve();
         await settle();
@@ -878,7 +878,7 @@ describe("computes of a held tree", () => {
         const r = root((r) => {
             k = make(r, s, () => runs++);
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(new Promise((res) => (release = res)));
                 seen.push(cx.get(k), cx.get(k));
             });
@@ -892,7 +892,7 @@ describe("computes of a held tree", () => {
             return cx.get(s) * 100;
         }));
         c.peek(h.k());
-        h.r.dispose();
+        c.dispose(h.r);
         c.set(h.s, 3);
         expect(c.peek(h.k())).toBe(100);
         h.release();
@@ -909,7 +909,7 @@ describe("computes of a held tree", () => {
         }));
         c.peek(h.k());
         c.set(h.s, 2);
-        h.r.dispose();
+        c.dispose(h.r);
         c.set(h.s, 3);
         h.release();
         await settle();
@@ -922,7 +922,7 @@ describe("computes of a held tree", () => {
             count();
             return v * 10;
         }, void 0, Mode.Lazy));
-        bound.r.dispose();
+        c.dispose(bound.r);
         c.set(bound.s, 2);
         bound.release();
         await settle();
@@ -934,7 +934,7 @@ describe("computes of a held tree", () => {
             count();
             return cx.get(s) + 1;
         }, void 0, Mode.Lazy));
-        unbound.r.dispose();
+        c.dispose(unbound.r);
         unbound.release();
         await settle();
         expect(unbound.seen).toEqual([2, 2]);
@@ -951,7 +951,7 @@ describe("computes of a held tree", () => {
                 return v < 0 ? cx.refuse("neg") : v;
             });
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(d.promise);
                 seen.push(cx.error(k).error);
                 try {
@@ -961,7 +961,7 @@ describe("computes of a held tree", () => {
                 }
             });
         });
-        r.dispose();
+        c.dispose(r);
         c.set(s, 1);
         d.resolve();
         await settle();
@@ -985,7 +985,7 @@ describe("computes of a held tree", () => {
                 log.push(cx.get(k));
             });
         });
-        r.dispose();
+        c.dispose(r);
         c.set(s, 2);
         c.set(t, 1);
         expect(log).toEqual([10, 10]);
@@ -993,7 +993,7 @@ describe("computes of a held tree", () => {
         await settle();
         c.set(t, 2);
         expect(log).toEqual([10, 10, "err"]);
-        other.dispose();
+        c.dispose(other);
     });
 });
 
@@ -1005,12 +1005,12 @@ describe("async work in a held tree", () => {
         const r = root((r) => {
             const t = r.task(async (cx) => await cx.suspend(dt.promise));
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(ds.promise);
                 seen.push(await cx.suspend(t));
             });
         });
-        r.dispose();
+        c.dispose(r);
         ds.resolve();
         await settle();
         dt.resolve(42);
@@ -1032,7 +1032,7 @@ describe("async work in a held tree", () => {
                 return v * 2;
             }, void 0, Mode.Lazy);
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(d.promise);
                 seen.push(await cx.suspend(t));
                 seen.push(await cx.suspend(t));
@@ -1044,7 +1044,7 @@ describe("async work in a held tree", () => {
                 seen.push(await cx.suspend(born));
             });
         });
-        r.dispose();
+        c.dispose(r);
         c.set(s, 4);
         d.resolve();
         await settle(30);
@@ -1063,13 +1063,13 @@ describe("async work in a held tree", () => {
             r.cleanup(() => log.push("root"));
             t = r.task(async (cx) => await cx.suspend(d.promise));
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 const v = await cx.suspend(t);
                 log.push("saved " + v);
             });
         });
-        r.dispose();
-        t.refresh();
+        c.dispose(r);
+        c.refresh(t);
         d.resolve(5);
         await settle();
         expect(log).toEqual(["saved 5", "root"]);
@@ -1083,7 +1083,7 @@ describe("async work in a held tree", () => {
         const r = root((r) => {
             const t = r.task(async (cx) => await cx.suspend(dt.promise));
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(d.promise);
                 seen.push(cx.loading(t), cx.error(t));
                 try {
@@ -1094,7 +1094,7 @@ describe("async work in a held tree", () => {
                 seen.push(cx.loading(t), cx.error(t) !== null);
             });
         });
-        r.dispose();
+        c.dispose(r);
         d.resolve();
         await settle();
         dt.reject("nope");
@@ -1121,13 +1121,13 @@ describe("async work in a held tree", () => {
             log.push("got" + (await cx.suspend(k)));
         });
         await settle();
-        r.dispose();
+        c.dispose(r);
         c.set(s, 1);
         await settle();
         expect(log).toEqual(["k0", "got0"]);
         d.resolve();
         await settle();
-        out.dispose();
+        c.dispose(out);
     });
 
     test("an unshielded spawn in flight under a held root: it is aborted at the teardown, and its continuation is dropped", async () => {
@@ -1147,7 +1147,7 @@ describe("async work in a held tree", () => {
                 log.push("B-step2");
             });
         });
-        r.dispose();
+        c.dispose(r);
         dB1.resolve();
         await settle();
         dA.resolve();
@@ -1165,14 +1165,14 @@ describe("async work in a held tree", () => {
         const r = root((r) => {
             r.cleanup(() => log.push("root"));
             r.spawn((cx) => {
-                cx.shield();
+                cx.shield(true);
                 cx.cleanup(() => log.push("spawn"));
                 cx.suspend((resolve) => {
                     res = resolve;
                 });
             });
         });
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual([]);
         res();
         expect(log).toEqual(["spawn", "root"]);
@@ -1187,13 +1187,13 @@ describe("errors in a held tree", () => {
             r.recover((e) => log.push("root-recover:" + e.error));
             r.cleanup(() => log.push("root-clean"));
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 cx.cleanup(() => log.push("spawn-clean"));
                 await cx.suspend(d.promise);
                 throw "late";
             });
         });
-        r.dispose();
+        c.dispose(r);
         d.resolve();
         await settle();
         expect(log).toEqual(["root-recover:late", "spawn-clean", "root-clean"]);
@@ -1207,7 +1207,7 @@ describe("errors in a held tree", () => {
         const r = root((r) => {
             r.recover((e) => log.push("root:" + e.error));
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(d.promise);
                 cx.effect((cx2) => {
                     cx2.cleanup(() => log.push("child-clean"));
@@ -1219,7 +1219,7 @@ describe("errors in a held tree", () => {
                 log.push("goes-on");
             });
         });
-        r.dispose();
+        c.dispose(r);
         d.resolve();
         await settle();
         expect(log).toEqual(["root:child-fail", "child-clean", "root:action-fail", "goes-on"]);
@@ -1233,14 +1233,14 @@ describe("errors in a held tree", () => {
         const r = root((r) => {
             r.recover((e) => log.push("root:" + e.error));
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 cx.cleanup(() => {
                     throw "cleanup-boom";
                 });
                 await cx.suspend(d.promise);
             });
         });
-        r.dispose();
+        c.dispose(r);
         d.resolve();
         await settle();
         expect(log).toEqual(["root:cleanup-boom"]);
@@ -1250,7 +1250,7 @@ describe("errors in a held tree", () => {
         let res;
         const r = root((r) => {
             r.spawn((cx) => {
-                cx.shield();
+                cx.shield(true);
                 cx.cleanup(() => {
                     throw "cleanup-boom";
                 });
@@ -1259,7 +1259,7 @@ describe("errors in a held tree", () => {
                 });
             });
         });
-        r.dispose();
+        c.dispose(r);
         const err = thrown(() => res());
         expect(err.error).toBe("cleanup-boom");
         const s = signal(0);
@@ -1267,7 +1267,7 @@ describe("errors in a held tree", () => {
             r.effect(s, () => {});
         });
         expect(() => c.set(s, 1)).not.toThrow();
-        r2.dispose();
+        c.dispose(r2);
     });
 
     test("c.fatal() from a cleanup of a held teardown: resolve()'s caller gets the FATAL, and everything is still torn down once", () => {
@@ -1276,7 +1276,7 @@ describe("errors in a held tree", () => {
         const r = root((r) => {
             r.cleanup(() => log.push("root-clean"));
             r.spawn((cx) => {
-                cx.shield();
+                cx.shield(true);
                 cx.cleanup(() => {
                     log.push("sp-clean");
                     r.fatal("in-cleanup");
@@ -1289,7 +1289,7 @@ describe("errors in a held tree", () => {
                 cx.cleanup(() => log.push("sib-clean"));
             });
         });
-        r.dispose();
+        c.dispose(r);
         expect(isFatal(thrown(() => res()))).toBe(true);
         expect(log.slice().sort()).toEqual(["root-clean", "sib-clean", "sp-clean"]);
         expect(log[log.length - 1]).toBe("root-clean");
@@ -1304,7 +1304,7 @@ describe("errors in a held tree", () => {
             r.effect((cx) => {
                 cx.cleanup(() => log.push("e-clean"));
                 cx.spawn((cx2) => {
-                    cx2.shield();
+                    cx2.shield(true);
                     cx2.cleanup(() => log.push("s-clean"));
                     cx2.suspend((resolve) => {
                         res = resolve;
@@ -1326,14 +1326,14 @@ describe("errors in a held tree", () => {
             r.effect((cx) => {
                 cx.cleanup(() => log.push("e-clean"));
                 cx.spawn((cx2) => {
-                    cx2.shield();
+                    cx2.shield(true);
                     cx2.cleanup(() => log.push("s-clean"));
                     cx2.suspend(() => {});
                 });
                 throw "fail";
             });
         });
-        r.dispose(true);
+        c.dispose(r, true);
         expect(log).toEqual(["root:fail", "s-clean", "e-clean", "r-clean"]);
     });
 });
@@ -1351,9 +1351,9 @@ describe("a held tree disposed from its own continuation", () => {
         r = root((r) => {
             r.cleanup(() => log.push("root-clean"));
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(d.promise);
-                r.dispose();
+                c.dispose(r);
                 log.push("read" + cx.get(s));
                 cx.effect((cx2) => log.push("child" + cx2.get(s)));
                 cx.set(out, 1);
@@ -1364,7 +1364,7 @@ describe("a held tree disposed from its own continuation", () => {
         await settle();
         c.set(s, 2);
         expect(log).toEqual(["out0", "read1", "child1", "end", "root-clean", "out1"]);
-        watcher.dispose();
+        c.dispose(watcher);
     });
 
     test("an unshielded continuation that disposes its own root: its step goes on, its next suspend drops it, then it is torn down", async () => {
@@ -1375,7 +1375,7 @@ describe("a held tree disposed from its own continuation", () => {
             r.spawn(async (cx) => {
                 cx.cleanup(() => log.push("clean"));
                 await cx.suspend(d.promise);
-                r.dispose();
+                c.dispose(r);
                 log.push("after-dispose");
                 await cx.suspend(tick());
                 log.push("never");
@@ -1405,13 +1405,13 @@ describe("a held tree disposed from its own continuation", () => {
                 log.push("root-write");
             });
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 cx.cleanup(() => {
                     c.set(w, 2);
                     log.push("sp-write");
                 });
                 await cx.suspend(tick());
-                r.dispose();
+                c.dispose(r);
             });
         });
         await settle();
@@ -1446,7 +1446,7 @@ describe("a held tree disposed from its own continuation", () => {
                     log.push("sp-write");
                 });
                 await cx.suspend(tick());
-                r.dispose();
+                c.dispose(r);
                 log.push("step " + r.is(Status.Disposed));
             });
         });
@@ -1468,7 +1468,7 @@ describe("c.fatal() ends a held disposal", () => {
                 cx.controller().signal.addEventListener("abort", () => log.push("abort"));
                 cx.finalize(() => log.push("finalize"));
                 cx.cleanup(() => log.push("row"));
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(new Promise(() => {}));
             });
             r.effect((cx) => {
@@ -1478,7 +1478,7 @@ describe("c.fatal() ends a held disposal", () => {
             });
         });
         const err = thrown(() => c.batch(() => {
-            row.dispose();
+            c.dispose(row);
             c.set(s, 1);
         }));
         expect(isFatal(err)).toBe(true);
@@ -1501,7 +1501,7 @@ describe("c.fatal() ends a held disposal", () => {
                     });
                     cx.spawn(async (cx2) => {
                         cx2.cleanup(() => log.push("saver"));
-                        cx2.shield();
+                        cx2.shield(true);
                         await cx2.suspend(d.promise);
                         log.push("saved");
                     });
@@ -1527,13 +1527,13 @@ describe("c.fatal() ends a held disposal", () => {
             r.recover((e) => log.push("caught " + e.error.message));
             r.cleanup(() => log.push("root"));
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(t);
                 log.push("never");
             });
         });
-        r.dispose();
-        other.dispose();
+        c.dispose(r);
+        c.dispose(other);
         await settle();
         expect(log).toEqual(["caught Awaited task was disposed", "root"]);
     });

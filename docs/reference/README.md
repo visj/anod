@@ -55,8 +55,8 @@ React and Svelte run in happy-dom. Solid runs headless, through its reactive cor
 | [06](06-tearing/README.md) | Tearing | **Solid and Svelte**: consistent by default; anod and Jotai need a join |
 | [07](07-refetch-vs-optimistic/README.md) | Refetch vs. optimistic write | **anod and Solid**: handled structurally; TanStack by recipe |
 | [08](08-overlapping-optimistic/README.md) | Overlapping optimistic writes | **anod and Solid**: rollback with no code; TanStack's official recipe is wrong |
-| [09](09-run-to-completion/README.md) | Run to completion | **anod**: `c.shield()`; everyone else hand-writes a queue |
-| [10](10-read-without-cancelling/README.md) | Read without cancelling | **anod**: `c.defer()`; everyone else shadows the value |
+| [09](09-run-to-completion/README.md) | Run to completion | **anod**: `c.shield(true)`; everyone else hand-writes a queue |
+| [10](10-read-without-cancelling/README.md) | Read without cancelling | **anod**: `c.shield()`; everyone else shadows the value |
 | [11](11-teardown/README.md) | Teardown | Tie |
 | [12](12-callback-apis/README.md) | Callback APIs | Tie on correctness; anod needs no promise |
 | [13](13-async-errors/README.md) | Async errors | **anod** for background errors; a tie on retry |
@@ -81,7 +81,7 @@ Lines of code (each file in full, mount glue included; the React glue is about 1
   - Every footgun has a documented recipe and a lint rule.
 - **Weak:**
   - Async work that isn't a query (02, 09, 11) is plain React and manual.
-  - Consistency across queries (06) needs a workaround, and there is no deferred read (10).
+  - Consistency across queries (06) needs a workaround, and there is no non-cancelling read (10).
   - The official optimistic recipe is wrong under overlap (08).
   - No read-after-write (14).
 
@@ -94,7 +94,7 @@ Lines of code (each file in full, mount glue included; the React glue is about 1
   - Loading and error boundaries.
 - **Weak:**
   - No tracking after `await` (03).
-  - No abort helper, no async effect (02 needs memos), no run-to-completion (09), no deferred read (10).
+  - No abort helper, no async effect (02 needs memos), no run-to-completion (09), no non-cancelling read (10).
   - Side-effect errors don't reach boundaries (13).
   - Reads after a write need `flush()` (14).
 - **Beta-specific:**
@@ -113,7 +113,7 @@ Lines of code (each file in full, mount glue included; the React glue is about 1
   - A synchronous store (14).
 - **Weak:**
   - No async side effects (02) and no async writes or supersession (07, 08).
-  - No concurrency policies (09) and no deferred read (10).
+  - No concurrency policies (09) and no non-cancelling read (10).
   - Jotai 3 removed `loadable`, so error states need hand-mapping (13).
 
 **Svelte 5** has the tersest syntax: `$derived(await f(x))`.
@@ -181,12 +181,12 @@ A value the server owns is a task, and a write to the server is a post: `c.post(
 
 ### 5. Concurrency policies (09)
 
-`c.shield()` is ember-concurrency's `keepLatest`, and restart is the default. The other two common policies are missing:
+`c.shield()` is ember-concurrency's `keepLatest`, `c.shield(true)` is `keepLatest` with a teardown that waits, and restart is the default. The other two common policies are missing:
 
 - `drop`: ignore changes while busy, for example a double-submit guard;
 - `enqueue`: run every change, in order.
 
-Both can be written in user code. If they come up often, an argument to `shield()` could select them. This is low priority.
+Both can be written in user code. If they come up often, an option to `shield()` could select them. This is low priority.
 
 ### Not proposed
 

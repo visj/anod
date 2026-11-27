@@ -72,7 +72,7 @@ describe("children an owner's re-run replaces", () => {
         c.set(s, 1);
         c.set(s, 2);
         expect(log).toEqual(["deep0", "deep1", "deep2"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("an EAGER compute owned by a re-running effect never runs after its disposal", () => {
@@ -93,7 +93,7 @@ describe("children an owner's re-run replaces", () => {
         expect(log.slice(log.lastIndexOf("clean1") + 1).some((x) => x.startsWith("k1"))).toBe(false);
         /** Its own re-run first (the compute phase comes before the owner's level), then the disposal. */
         expect(log.filter((x) => x === "clean0").length).toBe(2);
-        r.dispose();
+        c.dispose(r);
         expect(log.filter((x) => x === "clean2").length).toBe(1);
     });
 
@@ -114,7 +114,7 @@ describe("children an owner's re-run replaces", () => {
         c.set(a, 1);
         c.set(b, 1);
         expect(log).toEqual(["a0", "b0", "b1"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("a LAZY bound child is replaced by each owner re-run before its dep changes: it never runs", () => {
@@ -132,7 +132,7 @@ describe("children an owner's re-run replaces", () => {
         expect(log).toEqual([]);
         c.set(t, 1);
         expect(log).toEqual(["child1"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("an action under an owner that re-runs in the same batch: only the new action runs", () => {
@@ -150,7 +150,7 @@ describe("children an owner's re-run replaces", () => {
             c.set(t, 1);
         });
         expect(log).toEqual(["a0:0", "a1:1"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("a child that writes its owner's dep in its first run: the owner re-runs once, the old child is gone", () => {
@@ -170,7 +170,7 @@ describe("children an owner's re-run replaces", () => {
             });
         });
         expect(log).toEqual(["O0", "C0", "cleanC0", "O1", "C1"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("an effect that creates children, then throws: its handler runs after the failed run's teardown starts, and its children go once", () => {
@@ -201,7 +201,7 @@ describe("children an owner's re-run replaces", () => {
         c.set(kid, 1);
         c.set(s, 2);
         expect(kidRuns).toBe(k);
-        r.dispose();
+        c.dispose(r);
         expect(log.length).toBe(5);
     });
 
@@ -220,7 +220,7 @@ describe("children an owner's re-run replaces", () => {
         });
         c.set(s, 1);
         expect(log).toEqual(["root-handled", "after-child0", "root-handled", "after-child1"]);
-        r.dispose();
+        c.dispose(r);
     });
 
     test("a child a spawn creates after its await goes with the spawn's re-run, before the spawn's cleanup", async () => {
@@ -241,7 +241,7 @@ describe("children an owner's re-run replaces", () => {
         c.set(s, 1);
         await settle();
         expect(log).toEqual(["child0", "child-clean0", "sp-clean0", "child1"]);
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["child0", "child-clean0", "sp-clean0", "child1", "child-clean1", "sp-clean1"]);
     });
 
@@ -264,7 +264,7 @@ describe("children an owner's re-run replaces", () => {
         const r = root((r) => build(r, 1));
         c.set(s, 1);
         expect(runs).toBe(800);
-        r.dispose();
+        c.dispose(r);
         expect(cleans).toBe(800);
     });
 });
@@ -379,7 +379,7 @@ describe("lists of item effects", () => {
         expect(src.count()).toBe(5);
         src.emit("x");
         expect(seen.length).toBe(5);
-        app.dispose();
+        c.dispose(app);
         expect(src.count()).toBe(0);
     });
 
@@ -421,7 +421,7 @@ describe("lists of item effects", () => {
                 const next = cx.get(keys);
                 for (const [k, row] of rows) {
                     if (!next.includes(k)) {
-                        row.dispose();
+                        c.dispose(row);
                         rows.delete(k);
                     }
                 }
@@ -443,7 +443,7 @@ describe("lists of item effects", () => {
         c.set(keys, ["d"]);
         expect(log.sort()).toEqual(["unmount a", "unmount c"]);
         log.length = 0;
-        app.dispose();
+        c.dispose(app);
         expect(log).toEqual(["unmount d"]);
     });
 
@@ -455,14 +455,14 @@ describe("lists of item effects", () => {
             const rows = new Map();
             r.cleanup(() => {
                 for (const row of rows.values()) {
-                    row.dispose();
+                    c.dispose(row);
                 }
             });
             r.effect((cx) => {
                 const next = cx.get(keys);
                 for (const [k, row] of rows) {
                     if (!next.includes(k)) {
-                        row.dispose();
+                        c.dispose(row);
                         rows.delete(k);
                     }
                 }
@@ -484,7 +484,7 @@ describe("lists of item effects", () => {
         c.set(beat, 1);
         expect(log.sort()).toEqual(["clean2", "clean4", "run2:1", "run4:1"]);
         log.length = 0;
-        app.dispose();
+        c.dispose(app);
         expect(log.sort()).toEqual(["clean2", "clean4"]);
         log.length = 0;
         c.set(beat, 2);
@@ -500,7 +500,7 @@ describe("lists of item effects", () => {
                 for (const it of cx.get(items)) {
                     cx.effect((cx2) => {
                         if (cx2.get(kill) === it) {
-                            cx2.dispose();
+                            c.dispose(cx2);
                         }
                         cx2.cleanup(() => log.push("clean" + it));
                     });
@@ -595,7 +595,7 @@ describe("lists of item effects", () => {
         c.set(items, ["c"]);
         expect(log).toEqual(["clean a:red", "clean b:red", "clean b:blue", "clean a:blue"]);
         log.length = 0;
-        app.dispose();
+        c.dispose(app);
         expect(log).toEqual(["clean c:blue"]);
         c.set(color, "green");
         expect(out[0]).toBe("c:blue");
@@ -683,7 +683,7 @@ describe("randomized owned trees", () => {
                     }
                 }
             }
-            r.dispose();
+            c.dispose(r);
             expect(ran).toBe(registered);
         }
     });

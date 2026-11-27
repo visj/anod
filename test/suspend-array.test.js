@@ -279,9 +279,9 @@ describe("suspend([tasks]) cycles", () => {
       c.set(go, true);
       await settle(200);
       const loading = a.is(Status.Loading) || b.is(Status.Loading);
-      e.dispose();
-      a.dispose();
-      b.dispose();
+      c.dispose(e);
+      c.dispose(a);
+      c.dispose(b);
       expect(loading).toBe(false);
       expect([ra, rb]).toEqual([2, 2]);
     }
@@ -420,7 +420,7 @@ describe("suspend([tasks]) members", () => {
         });
       });
       await settle(20);
-      r.dispose();
+      c.dispose(r);
       expect(runs).toBe(1);
       expect(errs).toBe(1);
     }
@@ -452,13 +452,13 @@ describe("suspend([tasks]) disposed members", () => {
           });
         });
       });
-      holder.dispose();
+      c.dispose(holder);
       await settle(10);
       expect(caught !== null && caught.type).toBe(Defect.Panic);
       expect(caught.error.message).toBe("Awaited task was disposed");
       expect(cb !== null && cb.type).toBe(Defect.Panic);
-      r.dispose();
-      other.dispose();
+      c.dispose(r);
+      c.dispose(other);
     }
   });
 
@@ -481,7 +481,7 @@ describe("suspend([tasks]) disposed members", () => {
       });
       await c.suspend([a, 1, a]);
     });
-    owner.dispose();
+    c.dispose(owner);
     await settle(10);
     expect(calls).toEqual([Defect.Panic, "twice Awaited task was disposed"]);
   });
@@ -546,7 +546,7 @@ describe("suspend([tasks]) reloads side by side", () => {
       open.fast2("F2");
       await settle(10);
       expect(shown).toEqual([order === "settled first" ? "F2|S2" : "S2|F2"]);
-      app.dispose();
+      c.dispose(app);
     });
   }
 });

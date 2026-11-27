@@ -413,6 +413,6 @@ describe("a write whose change is absorbed", () => {
 		await settle();
 		expect(reqs.length).toBe(1);
 		expect(shown).toEqual(["R"]);
-		r.dispose();
+		c.dispose(r);
 	});
 });

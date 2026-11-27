@@ -13,7 +13,7 @@ const app = root((c) => {
 	c.cleanup(() => api.shutdown());
 
 	c.spawn(items, async (list, c) => {
-		c.shield();
+		c.shield(true);
 		for (const item of list) {
 			await c.suspend(api.save(item));
 		}
@@ -22,7 +22,7 @@ const app = root((c) => {
 });
 ```
 
-`c.shield()` lets the current run finish:
+`c.shield(true)` lets the current run finish:
 
 - a change marks the spawn stale, and it runs once more with the latest list when the shielded run ends;
 - `dispose()` waits too, then tears the tree down children first, so the root's cleanup is the "shutdown complete" hook.
@@ -69,11 +69,11 @@ The same hand-written queue, in an `$effect`. Unmounting can't wait, so the shut
 - **anod:** run-to-completion, re-run with the latest value, and disposal that waits are built in.
 - **Everyone else:** about 15 lines of queue code, written outside the framework. The framework only serves as a trigger, and none of them can make teardown wait.
 
-The other side of it: anod only has this policy and restart (the default). It has no `drop` (ignore changes while busy) or `enqueue` (run every change in order). See [../README.md](../README.md#amendments).
+Without the teardown, `c.shield()` alone is `keepLatest`. The other side of it: anod only has this policy and restart (the default). It has no `drop` (ignore changes while busy) or `enqueue` (run every change in order). See [../README.md](../README.md#amendments).
 
 | | keepLatest | Teardown waits |
 |---|---|---|
-| anod | `c.shield()` | ✓ |
+| anod | `c.shield(true)` | ✓ |
 | React + TanStack Query | hand-written (`scope` queues every change) | no, chained by hand |
 | Solid 2.0 | hand-written | no, awaited by hand |
 | Jotai | hand-written | no, awaited by hand |

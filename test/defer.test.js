@@ -111,7 +111,7 @@ describe("LAZY", () => {
             });
             await flush();
             expect(log).toEqual(["late"]);
-            r.dispose();
+            c.dispose(r);
         });
 
         test("a LAZY task awaited in an array starts then, and the spawn gets its value", async () => {
@@ -124,7 +124,7 @@ describe("LAZY", () => {
             });
             await flush();
             expect(got).toEqual([4, 1]);
-            r.dispose();
+            c.dispose(r);
         });
 
         test("c.loading() on a LAZY task starts it, and is true until it settles", async () => {
@@ -145,7 +145,7 @@ describe("LAZY", () => {
             d.resolve(9);
             await flush();
             expect(log).toEqual(["true:0", "false:9"]);
-            r.dispose();
+            c.dispose(r);
         });
 
         test("a LAZY spawn bound to a loading task skips its first run, then runs on each settle and reload start", async () => {
@@ -162,7 +162,7 @@ describe("LAZY", () => {
             c.set(id, 2);
             await flush();
             expect(got).toEqual(["v1", "v1", "v2"]);
-            r.dispose();
+            c.dispose(r);
         });
     });
 });

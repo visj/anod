@@ -56,7 +56,7 @@ import { Defect } from "#anod-internal";
  *     queue (the write queue), which drains once the teardown has finished.
  *
  * Whoever calls a stored function first checks the waiter: a disposed
- * waiter is skipped. A shielded one (c.shield() promises to run to the
+ * waiter is skipped. A shielded one (c.shield(true) promises to run to the
  * end) is not disposed until its activation ends. An await on a task also re-checks when it resumes, a
  * microtask later, as an await on a promise always did.
  *
@@ -181,7 +181,7 @@ describe("an owner's teardown and the waiters inside it", () => {
             });
             /** Let the spawn reach its await. */
             await wait();
-            r.dispose();
+            c.dispose(r);
             /** Let any queued continuation run. */
             await wait();
             observed[taskFirst ? "task created first" : "task created second"] = seen;
@@ -223,7 +223,7 @@ describe("an owner's teardown and the waiters inside it", () => {
             });
         });
         await wait();
-        r.dispose();
+        c.dispose(r);
         await wait();
         expect(seen).toEqual([]);
     });
@@ -257,7 +257,7 @@ describe("an owner's teardown and the waiters inside it", () => {
             });
         });
         await wait();
-        r.dispose();
+        c.dispose(r);
         await wait();
         expect(seen).toEqual([]);
     });
@@ -297,7 +297,7 @@ describe("an owner's teardown and the waiters inside it", () => {
         });
         await wait();
         try {
-            r.dispose();
+            c.dispose(r);
         } catch (err) {
             seen.push("root.dispose() threw: " + (err instanceof Defect ? err.error : err));
         }
@@ -335,7 +335,7 @@ describe("an owner's teardown and the waiters inside it", () => {
         await wait();
         let thrown = null;
         try {
-            r.dispose();
+            c.dispose(r);
         } catch (err) {
             thrown = err;
         }
@@ -346,7 +346,7 @@ describe("an owner's teardown and the waiters inside it", () => {
      * Rule A, shielded nodes. A shielded waiter is still rejected, and its
      * activation runs to the end.
      *
-     * c.shield() (D10) promises that the activation completes. Its
+     * c.shield(true) (D10) promises that the activation completes. Its
      * owner's disposal waits for it, so the spawn is not disposed yet
      * and counts as alive. The task lives in another root, so its
      * disposal goes ahead.
@@ -370,7 +370,7 @@ describe("an owner's teardown and the waiters inside it", () => {
         });
         const spawnRoot = root((r) => {
             spawn = r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 cx.cleanup(() => seen.push("cleanup"));
                 try {
                     await cx.suspend(task);
@@ -381,9 +381,9 @@ describe("an owner's teardown and the waiters inside it", () => {
             });
         });
         await wait();
-        spawnRoot.dispose();
+        c.dispose(spawnRoot);
         expect(spawn.is(Status.Disposed)).toBe(false);
-        taskRoot.dispose();
+        c.dispose(taskRoot);
         await wait();
         expect(seen).toEqual(["catch: Awaited task was disposed", "body finished", "cleanup"]);
         expect(spawn.is(Status.Disposed)).toBe(true);
@@ -401,7 +401,7 @@ describe("an owner's teardown and the waiters inside it", () => {
         let task;
         const r = root((r) => {
             ({ spawn, task } = waitOnTask(r, false, async (cx, task) => {
-                cx.shield();
+                cx.shield(true);
                 cx.cleanup(() => seen.push("cleanup"));
                 try {
                     await cx.suspend(task);
@@ -412,11 +412,11 @@ describe("an owner's teardown and the waiters inside it", () => {
             }));
         });
         await wait();
-        r.dispose();
+        c.dispose(r);
         await wait();
         expect(seen).toEqual([]);
         expect(task.is(Status.Disposed)).toBe(false);
-        r.dispose(true);
+        c.dispose(r, true);
         await wait();
         expect(seen).toEqual(["cleanup"]);
         expect(spawn.is(Status.Disposed)).toBe(true);
@@ -463,7 +463,7 @@ describe("an owner's teardown and the waiters inside it", () => {
                 }
             });
         });
-        taskRoot.dispose();
+        c.dispose(taskRoot);
         seen.push("dispose returned");
         await wait();
         expect(seen).toEqual([
@@ -471,7 +471,7 @@ describe("an owner's teardown and the waiters inside it", () => {
             "dispose returned",
             "catch, teardown finished: true",
         ]);
-        r.dispose();
+        c.dispose(r);
     });
 });
 
@@ -538,7 +538,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
         const { r, resolve } = twoWaiters(
             (cx, task, other) => cx.suspend(task, () => {
                 second = other();
-                second.dispose();
+                c.dispose(second);
             }),
             (cx, task) => cx.suspend(task, (v) => seen.push(v))
         );
@@ -546,7 +546,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
         await wait();
         expect(seen).toEqual([1]);
         expect(second.is(Status.Disposed)).toBe(true);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -577,7 +577,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
             }));
             r.spawn((cx) => {
                 cx.recover(() => true);
-                cx.suspend(task, () => { }, () => other.dispose());
+                cx.suspend(task, () => { }, () => c.dispose(other));
             });
             other = root((r2) => {
                 r2.spawn((cx) => {
@@ -593,7 +593,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
         }
         await wait();
         expect(thrown).toBe(null);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -620,7 +620,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
             const task = r.task((cx) => cx.suspend((resolve) => {
                 resolveTask = resolve;
             }));
-            r.spawn((cx) => cx.suspend(task, () => other.dispose()));
+            r.spawn((cx) => cx.suspend(task, () => c.dispose(other)));
             other = root((r2) => {
                 spawn2 = r2.spawn(async (cx) => {
                     const v = await cx.suspend(task);
@@ -631,7 +631,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
         resolveTask(1);
         await wait();
         expect(seen).toEqual([]);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -662,7 +662,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
             const task = r.task((cx) => cx.suspend((resolve) => {
                 resolveTask = resolve;
             }));
-            r.spawn((cx) => cx.suspend(task, () => other.dispose()));
+            r.spawn((cx) => cx.suspend(task, () => c.dispose(other)));
             other = root((r2) => {
                 spawn2 = r2.spawn(async (cx) => {
                     const [v] = await cx.suspend([task]);
@@ -673,7 +673,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
         resolveTask(1);
         await wait();
         expect(seen).toEqual([]);
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -718,12 +718,12 @@ describe("a waiter disposed while a settle delivers to it", () => {
                         seen.push({ resumed: v, spawnDisposed: spawn2.is(Status.Disposed) });
                     });
                 });
-                r.spawn((cx) => cx.suspend(task, () => other.dispose()));
+                r.spawn((cx) => cx.suspend(task, () => c.dispose(other)));
             });
             resolveTask(1);
             await wait();
             observed[form] = seen;
-            r.dispose();
+            c.dispose(r);
         }
         expect(observed).toEqual({ task: [], array: [] });
     });
@@ -777,7 +777,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
             }));
             const dep = r.task(task, (v) => {
                 if (v === 1) {
-                    other.dispose();
+                    c.dispose(other);
                 }
                 return v;
             });
@@ -799,7 +799,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
         await wait();
         expect(seen.filter((s) => s[0] === "w1")).toEqual([["w1", [1, 1]]]);
         expect(seen.filter((s) => s[0] === "w3").length).toBe(1);
-        r.dispose();
+        c.dispose(r);
     });
 });
 
@@ -857,14 +857,14 @@ describe("a waiter that fails while a task's disposal delivers to it", () => {
             r.spawn((cx) => cx.suspend(task, () => { }, () => calls.push("w3")));
         });
         try {
-            taskRoot.dispose();
+            c.dispose(taskRoot);
         } catch (err) {
             thrown = err;
         }
         await wait();
         expect(thrown).toBe(null);
         expect(calls.sort()).toEqual(["w2", "w3"]);
-        r.dispose();
+        c.dispose(r);
     });
 });
 
@@ -920,14 +920,14 @@ describe("the error a disposed task hands its waiters", () => {
                 seen.push(err);
             }));
         });
-        taskRoot.dispose();
+        c.dispose(taskRoot);
         await wait();
         expect(seen.length).toBe(2);
         expect(seen[0]).toBe(seen[1]);
         expect(seen[0]).toBeInstanceOf(Defect);
         expect(seen[0].type).toBe(Defect.Panic);
         expect(seen[0].error.message).toBe("Awaited task was disposed");
-        r.dispose();
+        c.dispose(r);
     });
 
     /**
@@ -951,12 +951,12 @@ describe("the error a disposed task hands its waiters", () => {
             });
             waiter = r.task(async (cx) => await cx.suspend(task));
         });
-        taskRoot.dispose();
+        c.dispose(taskRoot);
         await wait();
         expect(waiter.is(Status.Error)).toBe(true);
         expect(c.peek(waiter)).toBeInstanceOf(Defect);
         expect(c.peek(waiter).type).toBe(Defect.Panic);
         expect(c.peek(waiter).error.message).toBe("Awaited task was disposed");
-        r.dispose();
+        c.dispose(r);
     });
 });

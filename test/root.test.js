@@ -91,11 +91,11 @@ describe("a root is its own tree", () => {
         });
         c.set(s, 1);
         c.set(inner, 5);
-        e.dispose();
+        c.dispose(e);
         c.set(inner, 6);
         expect(log).toEqual([0, 5, 6]);
         expect(made.is(Status.Disposed)).toBe(false);
-        made.dispose();
+        c.dispose(made);
         expect(log).toEqual([0, 5, 6, "inner-clean"]);
     });
 
@@ -106,10 +106,10 @@ describe("a root is its own tree", () => {
             inner = root((r2) => r2.cleanup(() => log.push("inner")));
             r.cleanup(() => log.push("outer"));
         });
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["outer"]);
         expect(inner.is(Status.Disposed)).toBe(false);
-        inner.dispose();
+        c.dispose(inner);
         expect(log).toEqual(["outer", "inner"]);
     });
 
@@ -127,12 +127,12 @@ describe("a root is its own tree", () => {
                 free = c.effect((cx) => log.push("free" + cx.get(s)));
             });
         });
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["child", "inner0", "free0"]);
         c.set(s, 1);
         expect(log).toEqual(["child", "inner0", "free0", "inner1", "free1"]);
-        inner.dispose();
-        free.dispose();
+        c.dispose(inner);
+        c.dispose(free);
         c.set(s, 2);
         expect(log.length).toBe(5);
     });
@@ -153,11 +153,11 @@ describe("a root is its own tree", () => {
             });
         });
         c.set(s, 1);
-        outer.dispose();
+        c.dispose(outer);
         c.set(s, 2);
         expect(log).toEqual(["g0", "g1", "g2"]);
         expect(inner.is(Status.Disposed)).toBe(false);
-        inner.dispose();
+        c.dispose(inner);
     });
 
     test("an effect created through the root's kept context inside another effect's run belongs to the root", () => {
@@ -179,7 +179,7 @@ describe("a root is its own tree", () => {
         c.set(s, 1);
         c.set(s, 2);
         expect(log).toEqual(["made1", "made-clean", "made2"]);
-        r.dispose();
+        c.dispose(r);
         expect(log).toEqual(["made1", "made-clean", "made2", "made-clean"]);
         expect(made.is(Status.Disposed)).toBe(true);
     });
@@ -220,7 +220,7 @@ describe("a root fn that throws", () => {
         const err = thrown(() => root((r) => {
             r.cleanup(() => log.push("root-clean"));
             r.spawn(async (cx) => {
-                cx.shield();
+                cx.shield(true);
                 await cx.suspend(new Promise((res) => (release = res)));
                 log.push("done");
             });
@@ -274,7 +274,7 @@ describe("a root fn is a run: its disposals land when it returns", () => {
         let seen;
         root((r) => {
             child = r.effect(() => {});
-            child.dispose();
+            c.dispose(child);
             seen = child.is(Status.Disposed);
         });
         expect(seen).toBe(false);
@@ -287,7 +287,7 @@ describe("a root fn is a run: its disposals land when it returns", () => {
         const err = thrown(() => {
             r = root((r) => {
                 r.cleanup(() => log.push("rc"));
-                r.dispose();
+                c.dispose(r);
                 log.push(r.is(Status.Disposed));
                 r.effect(() => log.push("child"));
             });

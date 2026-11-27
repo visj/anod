@@ -32,7 +32,7 @@ function lockedRoot(onCleanup) {
   return root((r) => {
     r.cleanup(onCleanup);
     r.spawn(async (cx) => {
-      cx.shield();
+      cx.shield(true);
       await cx.suspend(never());
     });
   });
@@ -45,12 +45,12 @@ function unrelatedWrite() {
     cx.get(x);
   });
   const err = thrown(() => c.set(x, 1));
-  e.dispose();
+  c.dispose(e);
   return err;
 }
 
 /**
- * c.shield() (D10, bugs/design/README.md): the activation runs to
+ * c.shield(true) (D10, bugs/design/README.md): the activation runs to
  * completion. Its re-run and disposal, and those of every owner above
  * it, wait until it ends. A disposal that waits freezes its subtree.
  */
@@ -64,7 +64,7 @@ describe("shield", () => {
       c.spawn(async (c) => {
         runs++;
         let arr = c.get(s1);
-        c.shield();
+        c.shield(true);
         for (let i = 0; i < arr.length; i++) {
           await c.suspend(tick());
           saved.push(arr[i]);
@@ -88,7 +88,7 @@ describe("shield", () => {
 
       c.spawn(async (c) => {
         let val = c.get(s1);
-        c.shield();
+        c.shield(true);
         steps.push("start:" + val);
         await c.suspend(new Promise((r) => { resolve = r; }));
         steps.push("end:" + val);
@@ -118,7 +118,7 @@ describe("shield", () => {
       c.spawn(async (cx) => {
         runs++;
         let val = cx.get(s1);
-        cx.shield();
+        cx.shield(true);
         await cx.suspend(new Promise((r) => { resolve = r; }));
         values.push(val);
       });
@@ -147,7 +147,7 @@ describe("shield", () => {
 
       c.spawn(async (cx) => {
         let val = cx.get(c1);
-        cx.shield();
+        cx.shield(true);
         await cx.suspend(new Promise((r) => { resolve = r; }));
         values.push(val);
       });
@@ -171,8 +171,8 @@ describe("shield", () => {
       c.spawn(async (cx) => {
         runs++;
         cx.get(s);
-        cx.shield();
-        cx.shield();
+        cx.shield(true);
+        cx.shield(true);
         if (runs === 1) {
           await cx.suspend(d.promise);
         }
@@ -186,13 +186,21 @@ describe("shield", () => {
       expect(runs).toBe(3);
     });
 
-    test("tasks can't shield", () => {
-      let shield;
-      c.task((cx) => {
-        shield = cx.shield;
-        return 1;
+    test("a task's shield is soft, with or without true: its owner's disposal does not wait", async () => {
+      const d = deferred();
+      let t;
+      const r = root((r) => {
+        t = r.task(async (cx) => {
+          cx.shield(true);
+          return await cx.suspend(d.promise);
+        });
+        r.effect((cx) => { cx.get(t); });
       });
-      expect(shield).toBeUndefined();
+      c.dispose(r);
+      expect(t.is(Status.Disposed)).toBe(true);
+      d.resolve(1);
+      await settle();
+      expect(t.is(Status.Disposed)).toBe(true);
     });
   });
 
@@ -204,7 +212,7 @@ describe("shield", () => {
       c.spawn((cx) => {
         runs++;
         cx.get(s);
-        cx.shield();
+        cx.shield(true);
         cx.suspend((resolve) => { done = resolve; });
       });
       c.set(s, 1);
@@ -221,7 +229,7 @@ describe("shield", () => {
       let runs = 0;
       c.effect((cx) => {
         cx.get(s);
-        cx.shield();
+        cx.shield(true);
         runs++;
       });
       c.set(s, 1);
@@ -239,7 +247,7 @@ describe("shield", () => {
           const page = cx.get(route);
           log.push("page:" + page);
           cx.spawn(async (sc) => {
-            sc.shield();
+            sc.shield(true);
             const d = deferred();
             saves.push(d);
             await sc.suspend(d.promise);
@@ -260,7 +268,7 @@ describe("shield", () => {
       const d = deferred();
       root((r) => {
         r.spawn(async (sc) => {
-          sc.shield();
+          sc.shield(true);
           await sc.suspend(d.promise);
         });
         r.effect((cx) => {
@@ -283,7 +291,7 @@ describe("shield", () => {
         r.effect((cx) => {
           log.push("held:" + cx.get(a));
           cx.spawn(async (sc) => {
-            sc.shield();
+            sc.shield(true);
             await sc.suspend(d.promise);
           });
         });
@@ -308,13 +316,13 @@ describe("shield", () => {
         r.cleanup(() => order.push("root cleanup"));
         r.spawn(async (cx) => {
           cx.cleanup(() => order.push("spawn cleanup"));
-          cx.shield();
+          cx.shield(true);
           order.push("start");
           await cx.suspend(d.promise);
           order.push("end");
         });
       });
-      r1.dispose();
+      c.dispose(r1);
       expect(order).toEqual(["start"]);
       expect(r1.is(Status.Disposed)).toBe(false);
       d.resolve();
@@ -330,17 +338,17 @@ describe("shield", () => {
       const r1 = root((r) => {
         r.cleanup(() => order.push("root cleanup"));
         r.spawn(async (cx) => {
-          cx.shield();
+          cx.shield(true);
           await cx.suspend(a.promise);
           order.push("a");
         });
         r.spawn(async (cx) => {
-          cx.shield();
+          cx.shield(true);
           await cx.suspend(b.promise);
           order.push("b");
         });
       });
-      r1.dispose();
+      c.dispose(r1);
       a.resolve();
       await settle();
       expect(order).toEqual(["a"]);
@@ -359,9 +367,9 @@ describe("shield", () => {
         r.cleanup(() => order.push("root cleanup"));
         r.spawn(async (sc) => {
           sc.cleanup(() => order.push("outer cleanup"));
-          sc.shield();
+          sc.shield(true);
           sc.spawn(async (cc) => {
-            cc.shield();
+            cc.shield(true);
             await cc.suspend(inner.promise);
             order.push("inner");
           });
@@ -369,7 +377,7 @@ describe("shield", () => {
           order.push("outer");
         });
       });
-      r1.dispose();
+      c.dispose(r1);
       outer.resolve();
       await settle();
       expect(order).toEqual(["outer"]);
@@ -388,9 +396,9 @@ describe("shield", () => {
         r.cleanup(() => order.push("root cleanup"));
         r.spawn(async (sc) => {
           sc.cleanup(() => order.push("outer cleanup"));
-          sc.shield();
+          sc.shield(true);
           sc.spawn(async (cc) => {
-            cc.shield();
+            cc.shield(true);
             await cc.suspend(inner.promise);
             order.push("inner");
           });
@@ -398,7 +406,7 @@ describe("shield", () => {
           order.push("outer");
         });
       });
-      r1.dispose();
+      c.dispose(r1);
       inner.resolve();
       await settle();
       expect(order).toEqual(["inner"]);
@@ -416,7 +424,7 @@ describe("shield", () => {
       const d = deferred();
       const r1 = root((r) => {
         r.spawn(async (sc) => {
-          sc.shield();
+          sc.shield(true);
           await sc.suspend(d.promise);
         });
         r.effect((cx) => {
@@ -424,7 +432,7 @@ describe("shield", () => {
           cx.cleanup(() => { cleaned = true; });
         });
       });
-      r1.dispose();
+      c.dispose(r1);
       c.set(s, 1);
       expect(seen).toEqual([0]);
       expect(cleaned).toBe(false);
@@ -443,16 +451,16 @@ describe("shield", () => {
         r.spawn(async (sc) => {
           runs++;
           sc.get(s);
-          sc.shield();
+          sc.shield(true);
           await sc.suspend(a.promise);
         });
         r.spawn(async (sc) => {
-          sc.shield();
+          sc.shield(true);
           await sc.suspend(b.promise);
         });
       });
       c.set(s, 1);
-      r1.dispose();
+      c.dispose(r1);
       a.resolve();
       await settle();
       expect(runs).toBe(1);
@@ -469,7 +477,7 @@ describe("shield", () => {
       const log = [];
       const r1 = root((r) => {
         r.spawn(async (sc) => {
-          sc.shield();
+          sc.shield(true);
           await sc.suspend(d.promise);
           log.push("read:" + sc.get(s));
           sc.effect((cx) => {
@@ -478,7 +486,7 @@ describe("shield", () => {
           });
         });
       });
-      r1.dispose();
+      c.dispose(r1);
       d.resolve();
       await settle();
       expect(log).toEqual(["read:1", "child", "child cleanup"]);
@@ -492,11 +500,11 @@ describe("shield", () => {
       const r1 = root((r) => {
         spawn = r.spawn(async (sc) => {
           sc.cleanup(() => cleaned++);
-          sc.shield();
+          sc.shield(true);
           await sc.suspend(d.promise);
         });
       });
-      spawn.dispose();
+      c.dispose(spawn);
       expect(spawn.is(Status.Disposed)).toBe(false);
       expect(cleaned).toBe(0);
       d.resolve();
@@ -504,7 +512,7 @@ describe("shield", () => {
       expect(spawn.is(Status.Disposed)).toBe(true);
       expect(cleaned).toBe(1);
       /** The root lives on, and its own teardown doesn't reach the spawn again. */
-      r1.dispose();
+      c.dispose(r1);
       expect(cleaned).toBe(1);
     });
 
@@ -513,12 +521,12 @@ describe("shield", () => {
       let ctrl;
       const r1 = root((r) => {
         r.spawn(async (sc) => {
-          sc.shield();
+          sc.shield(true);
           ctrl = sc.controller();
           await sc.suspend(d.promise);
         });
       });
-      r1.dispose();
+      c.dispose(r1);
       expect(ctrl.signal.aborted).toBe(false);
       d.resolve();
       await settle();
@@ -533,22 +541,22 @@ describe("shield", () => {
       let runs = 0;
       const r1 = root((r) => {
         r.spawn(async (sc) => {
-          sc.shield();
+          sc.shield(true);
           await sc.suspend(a.promise);
           /** Created after the disposal froze the subtree: frozen with it. */
           sc.spawn(async (inner) => {
             runs++;
             inner.get(s);
-            inner.shield();
+            inner.shield(true);
             await inner.suspend(b.promise);
           });
         });
         r.spawn(async (sc) => {
-          sc.shield();
+          sc.shield(true);
           await sc.suspend(hold.promise);
         });
       });
-      r1.dispose();
+      c.dispose(r1);
       a.resolve();
       await settle();
       expect(runs).toBe(1);
@@ -570,7 +578,7 @@ describe("shield", () => {
         r.effect((cx) => {
           cx.cleanup(() => cleaned++);
           if (cx.get(s) > 0) {
-            cx.shield();
+            cx.shield(true);
             throw new Error("boom");
           }
         });
@@ -586,7 +594,7 @@ describe("shield", () => {
         r.recover(() => true);
         r.effect((cx) => {
           cx.cleanup(() => cleaned++);
-          cx.shield();
+          cx.shield(true);
           throw new Error("boom");
         });
       });
@@ -603,13 +611,13 @@ describe("shield", () => {
       const r1 = root((r) => {
         r.spawn(async (sc) => {
           sc.cleanup(() => { cleaned = true; });
-          sc.shield();
+          sc.shield(true);
           ctrl = sc.controller();
           await sc.suspend(d.promise);
           resumed = true;
         });
       });
-      r1.dispose(true);
+      c.dispose(r1, true);
       expect(ctrl.signal.aborted).toBe(true);
       expect(cleaned).toBe(true);
       expect(r1.is(Status.Disposed)).toBe(true);
@@ -624,7 +632,7 @@ describe("shield", () => {
       const r1 = root((r) => {
         r.spawn(async (sc) => {
           sc.cleanup(() => cleaned++);
-          sc.shield();
+          sc.shield(true);
           ctrl = sc.controller();
           /** Waits for its own abort, which a graceful dispose never sends. */
           await sc.suspend(new Promise((res) => {
@@ -632,10 +640,10 @@ describe("shield", () => {
           }));
         });
       });
-      r1.dispose();
+      c.dispose(r1);
       await settle();
       expect(cleaned).toBe(0);
-      r1.dispose(true);
+      c.dispose(r1, true);
       expect(ctrl.signal.aborted).toBe(true);
       expect(cleaned).toBe(1);
       await settle();
@@ -648,13 +656,13 @@ describe("shield", () => {
       const r1 = root((r) => {
         r.cleanup(() => { rootCleaned = true; });
         spawn = r.spawn(async (sc) => {
-          sc.shield();
+          sc.shield(true);
           await sc.suspend(new Promise(() => {}));
         });
       });
-      r1.dispose();
+      c.dispose(r1);
       expect(rootCleaned).toBe(false);
-      spawn.dispose(true);
+      c.dispose(spawn, true);
       expect(spawn.is(Status.Disposed)).toBe(true);
       expect(rootCleaned).toBe(true);
       expect(r1.is(Status.Disposed)).toBe(true);
@@ -665,7 +673,7 @@ describe("shield", () => {
       let childCleaned = false;
       let finished = false;
       const r1 = root((r) => r.spawn(async (sc) => {
-        sc.shield();
+        sc.shield(true);
         sc.effect((child) => child.cleanup(() => {
           childCleaned = true;
           g.resolve();
@@ -673,10 +681,10 @@ describe("shield", () => {
         await sc.suspend(g.promise);
         finished = true;
       }));
-      r1.dispose();
+      c.dispose(r1);
       await settle();
       expect(childCleaned).toBe(false);
-      r1.dispose(true);
+      c.dispose(r1, true);
       expect(childCleaned).toBe(true);
       await settle();
       expect(finished).toBe(false);
@@ -686,12 +694,12 @@ describe("shield", () => {
       const s = signal(0);
       const seen = [];
       const r1 = root((r) => r.spawn(async (sc) => {
-        sc.shield();
+        sc.shield(true);
         await sc.suspend(new Promise(() => {}));
       }));
       root((r) => r.effect((cx) => { seen.push(cx.get(s)); }));
-      r1.dispose();
-      r1.dispose(true);
+      c.dispose(r1);
+      c.dispose(r1, true);
       c.set(s, 1);
       expect(seen).toEqual([0, 1]);
     });
@@ -796,7 +804,7 @@ describe("errors under a shield", () => {
         child = cx.effect((cx2) => {
           cx2.get(comp);
         });
-        cx.shield();
+        cx.shield(true);
         await cx.suspend(gate.promise);
       });
     });
@@ -817,7 +825,7 @@ describe("errors under a shield", () => {
             throw new Error("under shield");
           }
         });
-        cx.shield();
+        cx.shield(true);
         await cx.suspend(gate.promise);
       });
     });
@@ -839,7 +847,7 @@ describe("errors under a shield", () => {
       });
       eff = r.effect((cx) => {
         if (cx.get(s) === 1) {
-          cx.shield();
+          cx.shield(true);
           cx.cleanup(() => {
             throw "cleanup";
           });
@@ -860,7 +868,7 @@ describe("errors under a shield", () => {
     const ds = [deferred(), deferred()];
     root((r) => {
       r.spawn(async (cx) => {
-        cx.shield();
+        cx.shield(true);
         const v = cx.get(s);
         cx.recover((err) => log.push("rec " + err.error));
         await cx.suspend(ds[v].promise);
@@ -885,7 +893,7 @@ describe("errors under a shield", () => {
         log.push("P" + cx.get(s));
         if (c.peek(s) === 0) {
           cx.spawn(async (cx2) => {
-            cx2.shield();
+            cx2.shield(true);
             cx2.recover((err) => {
               log.push("own:" + err.error);
               throw err;
@@ -908,14 +916,14 @@ describe("errors under a shield", () => {
     const r = root((r) => {
       r.cleanup(() => log.push("root cleanup"));
       r.spawn(async (cx) => {
-        cx.shield();
+        cx.shield(true);
         cx.finalize(() => log.push("fin"));
         cx.recover((err) => log.push("rolled back " + err.error));
         await cx.suspend(d.promise);
         log.push("committed");
       });
     });
-    r.dispose();
+    c.dispose(r);
     expect(r.is(Status.Disposed)).toBe(false);
     d.reject("dup key");
     await settle();
@@ -931,7 +939,7 @@ describe("errors under a shield", () => {
         log.push("P" + cx.get(s));
         cx.effect((cx2) => {
           cx2.recover((err) => log.push("C:" + err.error));
-          cx2.shield();
+          cx2.shield(true);
           throw "c" + c.peek(s);
         });
       });
@@ -949,7 +957,7 @@ describe("errors under a shield", () => {
       r.effect((cx) => {
         log.push("P" + cx.get(s));
         child = cx.effect((cx2) => {
-          cx2.shield();
+          cx2.shield(true);
           cx2.finalize(() => {
             throw "fin";
           });
@@ -970,7 +978,7 @@ describe("errors under a shield", () => {
       r.effect((cx) => {
         log.push("E" + cx.get(s));
         cx.spawn((c2) => {
-          c2.shield();
+          c2.shield(true);
           c2.cleanup(() => {
             throw "cleanup-err";
           });
@@ -1009,7 +1017,7 @@ describe("errors under a shield", () => {
             throw "cleanup";
           });
           cx.spawn(async (cx2) => {
-            cx2.shield();
+            cx2.shield(true);
             await cx2.suspend(new Promise((r) => (release = r)));
             log.push("child done");
           });
@@ -1039,7 +1047,7 @@ describe("c.fatal() and shields", () => {
     const gate = deferred();
     const a = root((r) => {
       r.spawn(async (cx) => {
-        cx.shield();
+        cx.shield(true);
         ctrl = cx.controller();
         cx.cleanup(() => log.push("cleanup aborted=" + ctrl.signal.aborted));
         await cx.suspend(gate.promise);
@@ -1065,12 +1073,12 @@ describe("c.fatal() and shields", () => {
     const a = root((r) => {
       r.cleanup(() => log.push("root cleanup"));
       r.spawn(async (cx) => {
-        cx.shield();
+        cx.shield(true);
         await cx.suspend(gate.promise);
         log.push("resumed");
       });
     });
-    a.dispose();
+    c.dispose(a);
     expect(a.is(Status.Disposed)).toBe(false);
     const err = thrown(() => a.fatal("now"));
     expect(isFatal(err)).toBe(true);
@@ -1091,7 +1099,7 @@ describe("c.fatal() and shields", () => {
         const v = cx.get(s);
         log.push("run" + v);
         if (v === 1) {
-          cx.shield();
+          cx.shield(true);
           other.fatal("other");
         }
       });
@@ -1101,7 +1109,7 @@ describe("c.fatal() and shields", () => {
     expect(other.is(Status.Disposed)).toBe(true);
     c.set(s, 2);
     expect(log).toEqual(["run0", "run1", "run2"]);
-    a.dispose();
+    c.dispose(a);
     expect(a.is(Status.Disposed)).toBe(true);
     expect(eff.is(Status.Disposed)).toBe(true);
   });
@@ -1114,7 +1122,7 @@ describe("dispose(true) errors", () => {
         throw "rootc";
       });
       r.spawn(async (cx) => {
-        cx.shield();
+        cx.shield(true);
         cx.finalize(() => {
           throw "fin";
         });
@@ -1124,7 +1132,7 @@ describe("dispose(true) errors", () => {
         await cx.suspend(never());
       });
     });
-    const err = thrown(() => r.dispose(true));
+    const err = thrown(() => c.dispose(r, true));
     expect(err.type).toBe(Defect.Panic);
     expect(errorsOf(err)).toEqual(["fin", "spc", "rootc"]);
     expect(r.is(Status.Disposed)).toBe(true);
@@ -1138,7 +1146,7 @@ describe("dispose(true) errors", () => {
     });
     const err = thrown(() =>
       c.batch(() => {
-        a.dispose(true);
+        c.dispose(a, true);
         log.push("after dispose");
       })
     );
@@ -1152,16 +1160,16 @@ describe("dispose(true) errors", () => {
     const a = root((r) => {
       r.recover((err) => seen.push(err.error));
       r.spawn(async (cx) => {
-        cx.shield();
+        cx.shield(true);
         cx.cleanup(() => {
           throw "boom";
         });
         await cx.suspend(never());
       });
     });
-    expect(thrown(() => a.dispose())).toBe(null);
+    expect(thrown(() => c.dispose(a))).toBe(null);
     expect(a.is(Status.Disposed)).toBe(false);
-    expect(thrown(() => a.dispose(true))).toBe(null);
+    expect(thrown(() => c.dispose(a, true))).toBe(null);
     expect(seen).toEqual(["boom"]);
     expect(a.is(Status.Disposed)).toBe(true);
   });
@@ -1172,7 +1180,7 @@ describe("dispose(true) errors", () => {
     });
     const err = thrown(() =>
       c.effect(() => {
-        locked.dispose(true);
+        c.dispose(locked, true);
       })
     );
     expect(locked.is(Status.Disposed)).toBe(true);
@@ -1189,7 +1197,7 @@ describe("dispose(true) errors", () => {
         return 1;
       });
       r.spawn(async (cx) => {
-        cx.shield();
+        cx.shield(true);
         await cx.suspend(never());
       });
     });
@@ -1200,7 +1208,7 @@ describe("dispose(true) errors", () => {
       });
     });
     await settle();
-    const err = thrown(() => owner.dispose(true));
+    const err = thrown(() => c.dispose(owner, true));
     expect(waiter.is(Status.Disposed)).toBe(true);
     expect(err.type).toBe(Defect.Panic);
     expect(err.error.message).toBe("Awaited task was disposed");
@@ -1215,11 +1223,11 @@ describe("dispose(true) errors", () => {
       });
       W = rB.task((cx) => cx.suspend(T, (v) => v, () => "recovered"));
       r.spawn(async (cx) => {
-        cx.shield();
+        cx.shield(true);
         await cx.suspend(never());
       });
     });
-    expect(thrown(() => R.dispose(true))).toBe(null);
+    expect(thrown(() => c.dispose(R, true))).toBe(null);
     expect(R.is(Status.Disposed)).toBe(true);
     expect(c.peek(W)).toBe("recovered");
   });
@@ -1245,11 +1253,11 @@ describe("dispose(true) errors", () => {
         resolveB(1);
       });
       r.spawn(async (cx) => {
-        cx.shield();
+        cx.shield(true);
         await cx.suspend(never());
       });
     });
-    const err = thrown(() => a.dispose(true));
+    const err = thrown(() => c.dispose(a, true));
     expect(log).toEqual(["resolve", "fatal"]);
     expect(isFatal(err)).toBe(true);
     expect(errorsOf(err)).toEqual(["x"]);

@@ -11,12 +11,13 @@ A request is made with the current auth token, and the token is refreshed while 
 
 ```js
 const data = c.task(async (c) => {
-	const t = c.defer(token);
+	const t = c.get(token);
+	c.shield();
 	return await c.suspend(api.data(t, c.controller().signal));
 });
 ```
 
-`c.defer()` reads the value now and subscribes when the run settles. A change in flight doesn't cancel the run, and runs it again once it is done. This is one line.
+`c.shield()` commits the run from there on: a change in flight doesn't cancel it, and runs it again once it is done. This is one line.
 
 ## React + TanStack Query: workaround
 
@@ -67,14 +68,14 @@ The request reads a `used` copy that catches up only once nothing is pending. Th
 
 ## Verdict
 
-**anod is unique here:** `c.defer()` is a primitive.
+**anod is unique here:** `c.shield()` is a primitive.
 
 - The other four need a shadow copy of the value plus code that re-syncs it after the request settles, about 6–10 lines.
 - The pattern is rarer than the others in this set, but it is common around auth tokens, feature flags and settings that change while a slow job runs.
 
 | | Primitive | Workaround |
 |---|---|---|
-| anod | `c.defer()` | — |
+| anod | `c.shield()` | — |
 | React + TanStack Query | — | ref + wait-then-refetch |
 | Solid 2.0 | — | `untrack` + refresh effect |
 | Jotai | — | shadow atom |
