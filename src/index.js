@@ -4,5 +4,6 @@ export {
     Defect,
     c,
     signal,
+    channel,
     root
 } from "./internal.js";

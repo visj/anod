@@ -6,7 +6,7 @@
  * prototype.
  */
 
-import { Channel } from "./internal.js";
+import { Async } from "./internal.js";
 
 /**
  * A node that is disposed: Root, Compute, Effect and Action.
@@ -54,7 +54,7 @@ class Owner {
 		this._hooks;
 		/** @type {Array<Receiver> | null} */
 		this._owned;
-		/** @type {Channel | null} */
+		/** @type {Async | null} */
 		this._chan;
 		/** @type {Owner | null} */
 		this._owner;
@@ -84,7 +84,7 @@ class Sender {
 		this._subs;
 		/** @type {number} */
 		this._ctime;
-		/** @type {Channel | null} */
+		/** @type {Async | null} */
 		this._chan;
 	}
 	/** @returns {T} */
@@ -104,10 +104,10 @@ class AsyncDisposer {
 	constructor() {
 		/** @type {number} */
 		this._time;
-		/** @type {Channel | null} */
+		/** @type {Async | null} */
 		this._chan;
 	}
-	/** @returns {Channel} */
+	/** @returns {Async} */
 	_channel() { }
 	/**
 	 * @param {*} value
@@ -147,7 +147,7 @@ class Receiver {
 		this._time;
 		/** @type {Function | null} */
 		this._fn;
-		/** @type {Channel | null} */
+		/** @type {Async | null} */
 		this._chan;
 		/** @type {Function | Array<Function | number> | null} */
 		this._hooks;

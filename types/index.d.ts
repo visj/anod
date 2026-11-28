@@ -4,6 +4,7 @@ export {
 	Defect,
 	c,
 	signal,
+	channel,
 	root
 } from "./internal.js";
 
@@ -11,6 +12,7 @@ export type {
 	DefectType,
 	ReadonlySignal,
 	Signal,
+	Channel,
 	Compute,
 	Task,
 	Root,

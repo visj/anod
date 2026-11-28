@@ -195,14 +195,26 @@ export declare var Compute: ComputeConstructor;
 
 /**
  * An async compute: a value that comes from elsewhere, over time. A
- * plain c.set() is its value from now on. It takes the place of the
- * task's own load, if its fn is loading, and never of a post: while
- * posts are unsettled it joins their order. A post's c.set() is shown
- * on top of the task's value until the post settles (see Post); the
- * task is loading meanwhile, and does not run until every post that
- * wrote it has settled.
+ * plain c.set() is its value from now on, and takes the place of the
+ * task's own load, if its fn is loading.
  */
 export interface Task<T = any> extends Compute<T> {}
+
+declare const CHANNEL: unique symbol;
+
+/**
+ * A channel: a value that posts write to, `c.post(channel, fn)`. It
+ * holds its last value, as a signal does, and changes only by writes.
+ * While posts to it are in flight it is loading, and shows what they
+ * wrote on top of its value. A post that fails takes its writes back,
+ * and the channel holds the error, as a failed task does: c.get()
+ * throws it, until the channel is written again. Like a signal, it has
+ * no owner.
+ */
+export interface Channel<T = any> extends Signal<T> {
+	/** For the type checker only: what c.post() targets. */
+	readonly [CHANNEL]: T;
+}
 
 export interface Root {
 	/** Whether the node has `flag` set: a creation option or a state. */
@@ -300,20 +312,20 @@ export interface ActionConstructor {
 export declare var Action: ActionConstructor;
 
 /** Async coordination state of a node, allocated on first use. */
-export interface Channel {}
+export interface Async {}
 
-export interface ChannelConstructor {
-	new (): Channel;
-	call(self: Channel): void;
-	readonly prototype: Channel;
+export interface AsyncConstructor {
+	new (): Async;
+	call(self: Async): void;
+	readonly prototype: Async;
 }
 
-export declare var Channel: ChannelConstructor;
+export declare var Async: AsyncConstructor;
 
 export type Sender<T = any> = Signal<T> | Compute<T> | Task<T>;
 /** What a contextual set() writes to: a signal, a compute or a task. */
 export type Writable<T = any> = Signal<T> | Compute<T>;
-export type AsyncSender<T = any> = Task<T>;
+export type AsyncSender<T = any> = Task<T> | Channel<T>;
 /**
  * What suspend() gives for one of its inputs: a sender's or a promise's
  * value, or a plain value as it is.
@@ -391,31 +403,33 @@ export interface Toucher extends Writer {
 }
 
 /**
- * c.post(fn, arg): a write that takes time. It runs fn(c, arg) now.
- * What fn writes to a task is shown at once, on top of the task's value,
- * and is the task's value for good once the post settles; if the post
- * fails, its writes are dropped, and the error goes to the recover
- * handlers of the owner that posted or the live owners above it, or is
- * thrown by the flush.
+ * c.post(channel, fn, arg): a write to a channel that takes time. It
+ * runs fn(c, arg) now. The channel loads until the post settles, and
+ * what fn writes to it is shown at once, on top of its value; settled,
+ * those writes are its value for good. If the post fails, they are
+ * dropped, and the channel holds the error until it is written again.
+ * What fn writes elsewhere is a plain write. A throw in fn is thrown to
+ * the caller, as one in an updater of c.set() is, and the post writes
+ * nothing.
  *
  * A post ends with what fn does: nothing, and it settles at once; a
  * request made with `c.suspend(request, onResolve, onReject)`, and it
  * ends with its last step; or a thenable it returns, once that settles.
  */
 export interface Poster {
-	post(fn: (c: Post) => void | PromiseLike<unknown>): void;
-	post<A>(fn: (c: Post, arg: A) => void | PromiseLike<unknown>, arg: A): void;
+	post<T>(channel: Channel<T>, fn: (c: Post) => void | PromiseLike<unknown>): void;
+	post<T, A>(channel: Channel<T>, fn: (c: Post, arg: A) => void | PromiseLike<unknown>, arg: A): void;
 }
 
 /**
  * The context of one post. A post runs to completion: nothing re-runs
- * or disposes it.
+ * or disposes it. It has no owner: its failure is its channel's.
  */
 export interface Post extends Writer, Poster {
 	/**
 	 * The post's request: `request(resolve, reject)` is called when it is
-	 * the post's turn, so posts that write the same task send one at a
-	 * time, in the order they started. A thenable it returns is adopted;
+	 * the post's turn, so the posts to a channel send one at a time, in
+	 * the order they started. A thenable it returns is adopted;
 	 * a thenable passed instead is a request already sent, whose answer
 	 * is taken in the post's turn. Without callbacks, the answer ends the
 	 * post. With them, it runs `onResolve`, or `onReject` with a Defect,
@@ -694,13 +708,6 @@ export interface Factory extends Toucher, Poster {
 		seed?: U,
 		opts?: Mode
 	): Task<U>;
-	/**
-	 * A task made from a value, with no fn: only writes change it. A
-	 * post's write is shown on top of it until the post settles, and is
-	 * dropped if the post fails. A function or a node can't be the value:
-	 * wrap it, `c.task(() => fn)`.
-	 */
-	task<T>(value: T extends Function | ReadonlySignal ? never : T): Task<T>;
 
 	// Unbound effect
 	effect(fn: (c: EffectReader) => void, opts?: Mode.Stable): Effect;
@@ -772,5 +779,6 @@ export declare function startCompute(node: Compute): void;
 export declare function startEffect(node: Effect | Action): void;
 
 export declare function signal<T>(value: T): Signal<T>;
+export declare function channel<T>(value: T): Channel<T>;
 export declare function root(fn: (c: RootContext) => void): Root;
 export declare function flush(): void;
