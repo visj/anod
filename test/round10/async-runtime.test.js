@@ -219,27 +219,16 @@ describe("findings", () => {
 	});
 
 	/**
-	 * VERDICT: UNCLEAR. A lazy task (no reader pulling it) whose dep
-	 * changes while it loads has its run dropped and its controller
-	 * aborted (round 9 U2), yet the continuation after
-	 * `await c.suspend(p)` still runs when p resolves: c.current() says
-	 * true, and its writes through c land. Only its return value is
-	 * dropped (isCurrent at the settle). README §Async is a node: "When
-	 * what it reads changes, the run in flight is dropped"; async.md
-	 * §c.suspend(): "A stale async result can't write to state that has
-	 * moved on." The letter of async.md ("if the node has run again or
-	 * been disposed") allows it: the lazy task has not run again.
-	 * Root cause: guardAwait -> holdStep() checks isLive() (time and
-	 * DISPOSED) but not the STALE rule isCurrent() applies, and
-	 * TaskContextProto.current() only checks that the context has not
-	 * ended. Options: (a) holdStep() returns false for a task that is
-	 * STALE and not DISPOSING, as isCurrent() does (cold: the guard's
-	 * reaction), and the drain's abortCtrl branch for a stale lazy task
-	 * ends its context too, so current() is false; (b) document that a
-	 * lazy task's dropped run keeps running to its next suspend.
+	 * Was unclear: a lazy task (no reader pulling it) whose dep changes
+	 * while it loads has its run dropped and its controller aborted
+	 * (round 9 U2), yet the code after its wait on p still ran when p
+	 * resolved: c.current() said true, and its writes through c landed.
+	 * Only its return value was dropped (isCurrent at the settle).
+	 * README §Async is a node: "When what it reads changes, the run in
+	 * flight is dropped"; async.md: "A stale async result can't write to
+	 * state that has moved on." Now the step is run through relay(),
+	 * which asks isCurrent(): a run that went stale never runs its step.
 	 * Hot path? no.
-	 * SKEPTIC: CONFIRMED (lean; a U2 follow-up for the user) — U2 deliberately only aborts in the drain, but an aborted controller means the run is dropped by anod's own definition, and README "the run in flight is dropped" plus "a stale async result can't write" then cover the continuation. Option (a) in holdStep (task, STALE, not DISPOSING/SHIELD → false) passes the full suite; current() would still need endContext.
-	 * PORTED to callbacks (2026-11-28).
 	 */
 	test("a lazy task whose run went stale while loading does not run its step, nor write", async () => {
 		const s = signal(1);

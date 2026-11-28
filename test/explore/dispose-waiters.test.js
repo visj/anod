@@ -11,30 +11,22 @@ import { Defect } from "#anod-internal";
  *
  * ─── Background: how a node waits on a task ─────────────────────────
  *
- * A task that is still loading keeps a waiter list, three entries per
+ * A task that is still loading keeps a waiter list, two entries per
  * waiter:
  *
- *     task._fib._waiters = [ node, resolve, reject,  node, resolve, reject, ... ]
+ *     task._fib._waiters = [ node, fn,  node, fn, ... ]
  *
- * There are three kinds of waiter, which differ in what `resolve` and
- * `reject` are:
+ * where fn(value, isError) resumes the waiter. There are two kinds of
+ * waiter, which differ in what `fn` is:
  *
- *   1. Promise waiter: `await c.suspend(task)`. anod creates a Promise
- *      and stores its resolve/reject functions. Calling them only
- *      queues the async function's continuation as a microtask, so
- *      the code after the `await` runs later, once the current
- *      synchronous work has finished.
+ *   1. Callback waiter: `c.suspend(task, onResolve, onReject)`. fn
+ *      runs the step: onResolve or onReject, synchronously, and the
+ *      node then settles with what it returns, or waits again.
  *
- *   2. Array waiter: `await c.suspend([a, b])`. One Promise for the
- *      whole array. The stored function is an internal re-scan
- *      ("step") that runs synchronously, walks the array again, and
- *      resolves the Promise once every member has settled. While the
- *      walk is in progress the node carries FLAG_BLOCKED.
- *
- *   3. Callback waiter: `c.suspend(task, onResolve, onReject)`. The
- *      user's own functions are stored, and the node carries
- *      FLAG_RELAY. They run synchronously, and the node then settles
- *      with what they return ("relay").
+ *   2. Array waiter: `c.suspend([a, b], onResolve, onReject)`. fn is an
+ *      internal re-scan that runs synchronously, walks the array again,
+ *      and runs the step once every member has settled. While the walk
+ *      is in progress the node carries FLAG_BLOCKED.
  *
  * ─── Background: what delivers to the waiters ───────────────────────
  *
@@ -49,7 +41,7 @@ import { Defect } from "#anod-internal";
  *
  *   - The task is disposed (rejectWaiters, from ComputeProto._dispose).
  *     The list is detached and every link back to the task cleared.
- *     Then every waiter's `reject` gets one shared PANIC Defect,
+ *     Then every waiter's `fn` gets one shared PANIC Defect,
  *     "Awaited task was disposed".
  *     If the disposal is part of a teardown (inside a flush, or inside
  *     teardown()), the rejections are not called yet: they go into a
@@ -57,8 +49,7 @@ import { Defect } from "#anod-internal";
  *
  * Whoever calls a stored function first checks the waiter: a disposed
  * waiter is skipped. A shielded one (c.shield(true) promises to run to the
- * end) is not disposed until its activation ends. An await on a task also re-checks when it resumes, a
- * microtask later, as an await on a promise always did.
+ * end) is not disposed until its activation ends.
  *
  * ─── Background: how disposal is scheduled ──────────────────────────
  *
@@ -83,17 +74,14 @@ import { Defect } from "#anod-internal";
  *      only waiters that survive the teardown are told.
  *   D. The error a disposed task or resource hands its waiters is a
  *      Defect of type PANIC, created once per disposal and shared by
- *      every waiter, so await and onReject see the same value.
+ *      every waiter, so every onReject sees the same value.
  *
- * PORTED to callbacks (2026-11-28). The promise waiter (kind 1) is gone:
- * a task or spawn waits with `c.suspend(task, onResolve, onReject)`, and
- * the array waiter calls back as `c.suspend([a, b], onResolve, onReject)`.
  * A failure with no onReject fails the run, which a c.recover() handler
- * sees in place of a catch block.
+ * sees.
  */
 
 /** Resolves after `ms` milliseconds: long enough for every pending
- *  microtask (every queued `await` continuation) to have run. */
+ *  microtask (every promise reaction) to have run. */
 const wait = (ms = 5) => new Promise((r) => setTimeout(r, ms));
 
 /** A promise that never settles. A task suspended on it loads forever. */
@@ -494,7 +482,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
      *     resolve(1)
      *       task settles; its waiter list is detached:
      *         [ waiter1, waiter2 ]
-     *       pass 4, waiter 1 (FLAG_RELAY) → relay → onResolve:
+     *       pass 4, waiter 1 → its step → onResolve:
      *         other().dispose()   ← queued: a settle delivers as a
      *           transaction, as batch() does (2026-11-19), so a
      *           callback's writes and disposals drain once it returns
@@ -784,10 +772,9 @@ describe("the error a disposed task hands its waiters", () => {
      *     taskRoot.dispose()
      *       └─ dispose task → rejectWaiters, with one error for all:
      *          new Defect(new Error("Awaited task was disposed"), PANIC)
-     *            spawn 1 (promise waiter): reject(defect), queued
-     *            spawn 2 (callback waiter): relay → onReject(defect) now
-     *     ── microtask ──
-     *     spawn 1's catch receives the same Defect
+     *            spawn 1 (no onReject): its run fails with it, and
+     *              its recover handler receives the Defect
+     *            spawn 2: its step → onReject(defect)
      *
      * Why a PANIC Defect:
      *   - Nothing threw, so it is not FATAL (an unexpected crash). The
@@ -799,8 +786,8 @@ describe("the error a disposed task hands its waiters", () => {
      *     is an expected error that callers can check for:
      *         err instanceof Defect && err.type === PANIC
      *
-     * Created as a Defect, so await and onReject see the identical
-     * value: the relay's defect() passes a Defect through untouched.
+     * Created as a Defect, so every waiter sees the identical value:
+     * defect() passes a Defect through untouched.
      *
      * Before: await got a plain Error, outside the Defect model, while
      * onReject got a FATAL Defect that the relay had wrapped around it.

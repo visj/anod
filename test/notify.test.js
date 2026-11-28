@@ -2,7 +2,7 @@ import { describe, test, expect, collectAsync, expectCollected } from "#test-run
 import { signal, root, c } from "#anod";
 
 const tick = () => Promise.resolve();
-/** Runs n microtasks: enough for a chain of awaits to settle. */
+/** Runs n microtasks: enough for a chain of promise reactions to settle. */
 const flush = async (n = 10) => {
     for (let i = 0; i < n; i++) {
         await tick();

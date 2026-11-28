@@ -1370,6 +1370,105 @@ describe("c.post()", () => {
             } catch (err) { /* the updater throws again when the log folds */ }
             expect(c.peek(t)).toBe(1);
         });
+
+        /** A post has no c.fatal(): an owner's, closed over, ends the
+         *  owner's tree. UNWIND is no failure of the post: its writes are
+         *  taken back, and the channel keeps no error. */
+        test("c.fatal() in a post's fn throws the FATAL to the creator, and the channel never sees the post", () => {
+            const ch = channel(1);
+            const seen = [];
+            const view = root((r) => {
+                r.effect((c) => {
+                    seen.push([c.get(ch), c.loading(ch), c.error(ch) !== null]);
+                });
+            });
+            let after = false;
+            let caught = null;
+            try {
+                root((r) => {
+                    r.post(ch, (c) => {
+                        c.set(ch, 2);
+                        r.fatal("in fn");
+                        after = true;
+                    });
+                });
+            } catch (err) {
+                caught = err;
+            }
+            expect(caught instanceof Defect).toBe(true);
+            expect(caught.type).toBe(Defect.Fatal);
+            expect(caught.error).toBe("in fn");
+            expect(after).toBe(false);
+            expect(c.peek(ch)).toBe(1);
+            expect(ch.is(Status.Loading)).toBe(false);
+            expect(ch.is(Status.Error)).toBe(false);
+            expect(seen).toEqual([[1, false, false]]);
+            c.dispose(view);
+        });
+
+        test("c.fatal() in a post's step throws the FATAL to resolve()'s caller, tears the tree down, and takes the post's writes back", () => {
+            const ch = channel(1);
+            const seen = [];
+            const view = root((r) => {
+                r.effect((c) => {
+                    seen.push([c.get(ch), c.loading(ch), c.error(ch) !== null]);
+                });
+            });
+            let resolve;
+            const tree = root((r) => {
+                r.effect((c) => {
+                    c.cleanup(() => seen.push("cleanup"));
+                });
+                r.post(ch, (c) => {
+                    c.set(ch, 2);
+                    c.suspend((res) => {
+                        resolve = res;
+                    }, (v) => {
+                        c.set(ch, v);
+                        r.fatal("in step");
+                        seen.push("after");
+                    });
+                });
+            });
+            expect(seen).toEqual([[1, false, false], [2, true, false]]);
+            let caught = null;
+            try {
+                resolve(3);
+            } catch (err) {
+                caught = err;
+            }
+            expect(caught instanceof Defect).toBe(true);
+            expect(caught.type).toBe(Defect.Fatal);
+            expect(caught.error).toBe("in step");
+            expect(tree.is(Status.Disposed)).toBe(true);
+            expect(c.peek(ch)).toBe(1);
+            expect(ch.is(Status.Loading)).toBe(false);
+            expect(ch.is(Status.Error)).toBe(false);
+            expect(seen).toEqual([[1, false, false], [2, true, false], "cleanup", [1, false, false]]);
+            c.dispose(view);
+        });
+
+        test("c.fatal() in a post's request ends the post as no failure: the channel keeps no error", () => {
+            const ch = channel(1);
+            let caught = null;
+            try {
+                root((r) => {
+                    r.post(ch, (c) => {
+                        c.set(ch, 2);
+                        c.suspend(() => {
+                            r.fatal("in request");
+                        });
+                    });
+                });
+            } catch (err) {
+                caught = err;
+            }
+            expect(caught.type).toBe(Defect.Fatal);
+            expect(caught.error).toBe("in request");
+            expect(c.peek(ch)).toBe(1);
+            expect(ch.is(Status.Loading)).toBe(false);
+            expect(ch.is(Status.Error)).toBe(false);
+        });
     });
 
     describe("edges", () => {
@@ -1941,9 +2040,9 @@ describe("c.post()", () => {
                 request(c, "a");
             });
             /** Its place, entered when its fn returned, and its write. */
-            expect(t._fib._log.length).toBe(5);
+            expect(t._pending.length).toBe(5);
             take("a").ok();
-            expect(t._fib._log).toBe(null);
+            expect(t._pending).toBe(null);
             expect(post._target).toBe(null);
             expect(post._send).toBe(null);
             expect(post._resolve).toBe(null);
@@ -1960,10 +2059,10 @@ describe("c.post()", () => {
             c.post(t, add, "a");
             c.post(t, add, "b");
             c.post(t, add, "c");
-            expect(t._fib._log.length).toBe(13);
+            expect(t._pending.length).toBe(13);
             take("a").ok();
-            expect(t._fib._log[0]).toBe("a");
-            expect(t._fib._log.length).toBe(9);
+            expect(t._pending[0]).toBe("a");
+            expect(t._pending.length).toBe(9);
         });
     });
 });

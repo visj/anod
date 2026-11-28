@@ -29,11 +29,11 @@ const FLAG_PURGE = FLAG_SCHEDULED;
 /** Torn down. A node whose disposal waits for its shields is FLAG_HELD
  *  until its teardown runs. */
 const FLAG_DISPOSED = 1 << 3;
-/** The value is a Defect: reading it throws. */
+/** The value is a Fault: reading it throws its Defect. A channel's read
+ *  gives the value with the failed writes taken back instead. */
 const FLAG_ERROR = 1 << 4;
-/** The new value counts as changed, whatever it is. On a signal it is
- *  the creation option equal = false, so every write notifies; on a
- *  compute, c.equal(false) sets it for one run. */
+/** On a compute alone, set by c.equal(false) for one run: the new value
+ *  counts as changed, whatever it is. Nothing sets it on a signal. */
 const FLAG_MUTABLE = 1 << 5;
 /** On a receiver: its fn runs now. A sender read while it runs is read
  *  by its own run, through others: a cycle. See isActive(). */
@@ -43,10 +43,8 @@ const FLAG_RUNNING = 1 << 6;
  * The owners (Root, Effect) carry PURGE, HELD, SHIELD and RECOVER, any
  * owned node DISPOSING, and FLAG_VISIT goes on any node. A post's flags
  * are a few of a task's (see Post). A bit that only one kind of node
- * carries is shared with one only another kind carries. */
-/** On a task that failed and loads again: the error is the last run's,
- *  kept until the settle replaces it. */
-const FLAG_REJECTED = 1 << 7;
+ * carries is shared with one only another kind carries. Bits 7 and 21
+ * are free; 10 is LAZY's, read at creation alone. */
 /** In the first run of an unbound node: reads go to DSTACK, and are
  *  sliced into _deps when the fn returns. A bound node is created with
  *  its dep, single and stable, and never sets up. */
@@ -77,11 +75,11 @@ const FLAG_WAITER = 1 << 16;
 /** Its cleanups, finalizers, or the abort before them, run now:
  *  controller() gives the aborted controller. */
 const FLAG_CLEANING = 1 << 17;
-/** Walking an array await (waitArray): settleNotify neither subscribes
+/** Walking an array wait (waitArray): settleNotify neither subscribes
  *  it as a waiter nor wakes it as one: its walk rescans instead. */
 const FLAG_BLOCKED = 1 << 18;
-/** Locked, by a shield or a step's hold, its own or one below it: its
- *  re-run and its disposal wait until the lock ends (LOCKS). */
+/** Locked, by a shield, its own or one below it: its re-run and its
+ *  disposal wait until the lock ends (LOCKS). */
 const FLAG_SHIELD = 1 << 19;
 /** c.suspend() was called in this activation. With the callback form,
  *  the callback settles it. */
@@ -107,9 +105,9 @@ const FLAG_FINALIZE = 1 << 26;
 /** A callback suspend was made while the fn, or a step's callback, still
  *  runs: a delivery is held in its fiber's _held until it returns. */
 const FLAG_CALLBACK = 1 << 27;
-/** c.refuse() was called in an async activation. It becomes FLAG_ERROR
- *  when the activation settles, so readers never see the error flag next
- *  to the previous value. */
+/** c.refuse() was called in an async activation, or a task's run
+ *  failed (_error). It becomes FLAG_ERROR when the activation settles, so
+ *  readers never see the error flag next to the previous value. */
 const FLAG_REFUSE = 1 << 28;
 /** On an owner, which has no c.refuse(): its run failed and its
  *  disposal waits for a child's shield. No handler is asked about its
@@ -125,7 +123,7 @@ const TYPE_SENDER = 2;
 const TYPE_RECEIVER = 4;
 
 /** A scratch mark, set and cleared within one call that runs no user
- *  code: checkCycle and awaits() mark the nodes they walk, and the
+ *  code: checkCycle and waitsOn() mark the nodes they walk, and the
  *  settle passes (settleNotify,
  *  settleDeps) mark the nodes they dedupe. Any node can carry it, a
  *  plain signal too. It is the last bit: 1 << 30 is outside V8's
@@ -166,9 +164,10 @@ var Mode = { Lazy: LAZY, Stable: STABLE, Eager: EAGER };
 var Status = { Disposed: DISPOSED, Loading: LOADING, Error: ERROR };
 
 /**
- * What a wait gives back while it waits (suspendTask, suspendArray), and
+ * What a wait gives back while it waits (suspendTask, suspendArray),
  * what a step's run gives back while it waits for its next step
- * (runStep): never a value anyone produces.
+ * (runStep), and what a fiber's _held is while no delivery is held:
+ * never a value anyone produces.
  * @const {?}
  */
 var REGRET = {};
@@ -196,7 +195,7 @@ var ILLEGAL_READ = "Cannot read a disposed node or yourself";
 
 /**
  * Thrown when a pull walks a dependency cycle (checkCycle), or when an
- * await would wait on itself through other tasks (awaits).
+ * wait would wait on itself through other tasks (waitsOn).
  * @const
  */
 var CYCLE = "Cycle detected";
@@ -440,12 +439,6 @@ var GUARD_STEPS = [];
  */
 var STEPS = [];
 
-/**
- * What a fiber's _held is while no delivery is held for its node.
- * @const {?}
- */
-var NOTHING = {};
-
 
 /**
  * The effects whose shields lock their owner paths. An owner is
@@ -474,10 +467,6 @@ var POSTS = 0;
  * @const @type {Array}
  */
 var LATERS = [];
-
-/** Whether runLater runs a step now: a step queued meanwhile is queued
- *  by a step. */
-var STEPPING = false;
 
 /**
  * How many steps were queued by steps since LATERS was last empty. A
@@ -531,7 +520,7 @@ var UNHANDLED = [];
 /**
  * An error in the signal graph: a value that failed a compute, effect
  * or task, tagged REFUSE, PANIC or FATAL. A Defect keeps its identity
- * as it travels through reads, awaits and owner chains, so a caught
+ * as it travels through reads, waits and owner chains, so a caught
  * Defect passes on unchanged. Anything else was thrown by user code and
  * is wrapped as PANIC, exactly once. It holds any value: a stack is only
  * there if what it holds has one.
@@ -664,7 +653,14 @@ function Compute(fn, flag, dep1, seed) {
 	this._sub1 = null;
 	/** @type {Array<Receiver | number> | null} */
 	this._subs = null;
-	/** @type {T | undefined} The value its queued writes leave, while FLAG_SCHEDULED. */
+	/**
+	 * @type {T | Array | null | undefined} The value its queued writes
+	 *  leave, while FLAG_SCHEDULED. A channel takes no queued write: it
+	 *  holds its post log here instead, while posts are in it, and null
+	 *  otherwise. The log is the value it holds for good, then a
+	 *  [post, write] pair for each write not yet part of it, in order.
+	 *  The post is null once it has settled.
+	 */
 	this._pending = void 0;
 	/** @type {(function(U, T): T) | (function(T): T) | null} */
 	this._fn = fn;
@@ -756,6 +752,8 @@ function Action(fn, dep1, owner, args) {
  * The async state of a task or spawn, held in its _fib field. Created
  * by _fiber() on first use: every run of a task or spawn makes one,
  * for its context (enterTask), and so does a sync node's controller().
+ * A channel, which never runs, needs one only for its waiters: its post
+ * log is in its _pending.
  * @constructor
  * @implements {Resolver}
  */
@@ -765,18 +763,12 @@ function Fiber() {
 	this._res1 = null;
 	/** @type {Array<Compute> | null} The tasks it waits on besides _res1. */
 	this._responds = null;
-	/** @type {Array<AsyncReceiver | function(*, boolean): void> | null} The nodes waiting on this task, in pairs: [awaiter, fn(value, isError)]. */
+	/** @type {Array<AsyncReceiver | function(*, boolean): void> | null} The nodes waiting on this task, in pairs: [waiter, fn(value, isError)]. */
 	this._waiters = null;
 	/** @type {AbortController | null} */
 	this._controller = null;
 	/** @type {number} The node's activation, as runOf() reads it: the time its run started, or a write took its place. */
 	this._run = 0;
-	/**
-	 * @type {Array | null} On a task that posts have written to: the
-	 *  value it holds for good, then a [post, write] pair for each write
-	 *  not yet part of it, in order. The post is null once it has settled.
-	 */
-	this._log = null;
 	/** @type {Context | null} The current activation's context. */
 	this._ctx = null;
 	/** @type {number} What was queued when the current run's fn started
@@ -784,13 +776,13 @@ function Fiber() {
 	this._base = 0;
 	/**
 	 * @type {Function | null | undefined | ?} The delivery held for the
-	 *  node, NOTHING if none: undefined to settle with _hval, null to fail
+	 *  node, REGRET if none: undefined to settle with _hval, null to fail
 	 *  with it, or a step's callback to call with it. One made while the
 	 *  node's fn or a step's callback runs stays until that returns, and
 	 *  _update or the step takes it (runStep); any other is taken at once
 	 *  (relay). A throw, a re-run or a disposal drops it.
 	 */
-	this._held = NOTHING;
+	this._held = REGRET;
 	/** @type {*} The held delivery's value. */
 	this._hval = null;
 }
@@ -806,13 +798,10 @@ function Fiber() {
  * @constructor
  * @implements {Context}
  * @param {Compute} node
- * @param {number} run
  */
-function TaskContext(node, run) {
+function TaskContext(node) {
 	/** @type {Compute | null} Null once the activation has ended. */
 	this._node = node;
-	/** @type {number} The activation's time: what c.version() gives. */
-	this._run = run;
 }
 
 /**
@@ -820,13 +809,10 @@ function TaskContext(node, run) {
  * @constructor
  * @implements {Context}
  * @param {Effect} node
- * @param {number} run
  */
-function SpawnContext(node, run) {
+function SpawnContext(node) {
 	/** @type {Effect | null} Null once the activation has ended. */
 	this._node = node;
-	/** @type {number} The activation's time: what c.version() gives. */
-	this._run = run;
 }
 
 /**
@@ -840,14 +826,11 @@ function SpawnContext(node, run) {
  */
 function Post(target) {
 	/**
-	 * @type {number} FLAG_RUNNING while the fn runs, FLAG_LOADING while
-	 *  it waits, FLAG_SUSPEND while its request is open, FLAG_ASYNC if the
-	 *  fn returned a promise, which ends it then, and FLAG_ERROR once it
-	 *  has failed, with the error in _value.
+	 * @type {number} FLAG_RUNNING while the fn or a step runs,
+	 *  FLAG_SUSPEND while its request is open, and FLAG_ERROR once it has
+	 *  failed: its settle is handed the error.
 	 */
 	this._flag = FLAG_RUNNING;
-	/** @type {*} What it failed with. */
-	this._value = void 0;
 	/**
 	 * @type {Compute | null} The channel it posts to: what it writes there
 	 *  is shown until it settles, and its failure is the channel's error.
@@ -914,13 +897,6 @@ ComputeProto._owned = null;
 ActionProto._deps = ActionProto._owned = ActionProto._hooks = null;
 
 /**
- * Classifies what an async run rejected with, for _error(): a value
- * for a compute, a failed run for an effect.
- */
-ComputeProto._wrap = defect;
-EffectProto._wrap = failure;
-
-/**
  * Never called on a signal: every call site tests a flag a signal
  * never has. They stay because removing them measurably slows the
  * compute-heavy benchmarks (Kairo diamond and triangle, about 10%).
@@ -948,8 +924,8 @@ function signal(value) {
 }
 
 /**
- * The fn of a channel: it never loads, so a run keeps the value the
- * writes left.
+ * The fn of a channel, which never runs: it marks the compute as a
+ * channel, compared by identity.
  * @template T
  * @param {Compute<T>} c
  * @param {T} prev
@@ -1067,6 +1043,9 @@ function channel(value) {
 	let node = new Compute(keepPrev, FLAG_ASYNC, null, value);
 	/** It never runs: no owner, no deps, and its fn keeps the value. */
 	node._flag = FLAG_ASYNC;
+	/** Its post log, while posts are in it: a write to a channel is
+	 *  never queued in _pending (writeTask). */
+	node._pending = null;
 	return node;
 }
 
@@ -2221,10 +2200,10 @@ function writeCompute(node, value) {
  * writes have (later), in the order it was made among the task's
  * writes, the posts' steps and the settles. An updater is kept, and
  * runs when its write lands, on the value the task holds then: not at
- * the call, as a signal's does. While posts hold writes in the task's
- * log it goes into the log as it is, and is replayed with them, so it
- * is applied over the server's answer to a post, not over the post's
- * guess.
+ * the call, as a signal's does. While posts hold writes in a channel's
+ * log, a write to it goes into the log as it is, and is replayed with
+ * them, so it is applied over the server's answer to a post, not over
+ * the post's guess.
  * @template T
  * @param {Compute<T>} node
  * @param {T | (function(T): T)} value
@@ -2250,9 +2229,6 @@ function writeTask(node, value) {
  * @returns {void}
  */
 function later(fn, node, payload) {
-	if (STEPPING) {
-		CHAIN++;
-	}
 	LATERS.push(fn, node, payload);
 	if (!(LATER._flag & FLAG_SCHEDULED)) {
 		LATER._flag |= FLAG_SCHEDULED;
@@ -2280,13 +2256,15 @@ function runLater(node) {
 	let laters = LATERS;
 	let i = 0;
 	while (i < laters.length) {
-		STEPPING = true;
+		/** What the step queues is queued by a step: runLater never
+		 *  nests, as a flush in a step leaves the work to this one. */
+		let before = laters.length;
 		try {
 			laters[i](laters[i + 1], laters[i + 2]);
 		} catch (err) {
 			collect(err);
 		}
-		STEPPING = false;
+		CHAIN += (laters.length - before) / 3;
 		TIME++;
 		i += 3;
 		if (CHAIN > 1e5) {
@@ -2347,16 +2325,16 @@ function commitTask(node, value) {
 	if (flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
 		return;
 	}
-	let fiber = node._fib;
-	if (fiber !== null && fiber._log !== null) {
+	let log = node._pending;
+	if (node._fn === keepPrev && log !== null) {
 		/** A write ends an error the channel holds. */
 		let failed = (flag & FLAG_ERROR) !== 0;
 		if (failed) {
 			node._value = node._value._val;
 			node._flag = flag & ~FLAG_ERROR;
 		}
-		fiber._log.push(null, value);
-		refold(node, fiber._log, failed);
+		log.push(null, value);
+		refold(node, log, failed);
 		return;
 	}
 	/** An updater, on the value the task holds: one that throws writes
@@ -2374,7 +2352,7 @@ function commitTask(node, value) {
 		supersede(node);
 		flag = node._flag;
 	}
-	node._flag = flag & ~(FLAG_ERROR | FLAG_REJECTED);
+	node._flag = flag & ~FLAG_ERROR;
 	let changed = loading || (flag & FLAG_ERROR) !== 0 || node._value !== value;
 	if (changed) {
 		node._value = value;
@@ -2943,7 +2921,6 @@ ComputeProto._update = function () {
 				FLAG_SUSPEND |
 				FLAG_CALLBACK |
 				FLAG_REFUSE |
-				FLAG_REJECTED |
 				FLAG_SOFT
 			)) |
 		FLAG_RUNNING;
@@ -3154,12 +3131,11 @@ ComputeProto._update = function () {
 /**
  * Settles an async compute. Clears loading, resolves waiters, notifies
  * subscribers, and re-runs if a change arrived while a soft shield held
- * the run. Settling always completes the activation;
- * only the subscriber notification depends on the value having
- * changed, which c.equal() decides as in the sync tail of _update.
- * Handles both value and error: when FLAG_ERROR is set before
- * calling, or the activation called c.refuse(), the value is
- * treated as an error.
+ * the run. It only settles a loading run, and a settle that ends
+ * loading is a change whatever the value, so c.equal() has no say.
+ * Handles both value and error: when FLAG_REFUSE is set, by c.refuse()
+ * or by _error(), the value is treated as an error. FLAG_ERROR before
+ * the call is the last run's error, which the settle replaces.
  * @template T
  * @this {Compute}
  * @param {T} value
@@ -3173,9 +3149,9 @@ ComputeProto._settle = function (value) {
 	 *  the error of the last run is kept (startedLoading), in a Fault
 	 *  that holds the value before it. */
 	let last = this._value;
-	if (flag & FLAG_REJECTED) {
+	if (flag & FLAG_ERROR) {
 		last = last._val;
-		flag &= ~(FLAG_ERROR | FLAG_REJECTED);
+		flag &= ~FLAG_ERROR;
 	}
 	if (flag & FLAG_REFUSE) {
 		flag = (flag | FLAG_ERROR) & ~FLAG_REFUSE;
@@ -3189,24 +3165,15 @@ ComputeProto._settle = function (value) {
 		flag |= this._flag & FLAG_ERROR;
 	}
 
-	/** A new value is stored even when c.equal(true) says it is no
-	 *  change, as in the sync tail. A settle that ends loading is a
-	 *  change whatever the value: its readers were told it started
+	/** Only a loading run settles here, and ending loading is a change
+	 *  whatever the value: its readers were told it started
 	 *  (startedLoading), and a reader of c.loading() must see it end. */
-	let changed =
-		flag & (FLAG_ERROR | FLAG_LOADING)
-			? true
-			: value !== this._value
-				? !(flag & FLAG_EQUAL)
-				: !!(flag & FLAG_MUTABLE);
 	this._value = flag & FLAG_ERROR ? new Fault(/** @type {Defect} */(value), last) : value;
 
 	/** Outside a drain, the flush() below starts the pass at TIME + 1.
 	 *  Inside one (a queued settle), that flush() returns at once, and
 	 *  the readers re-run in the current pass, at TIME. */
-	if (changed) {
-		this._ctime = FLUSHING ? TIME : TIME + 1;
-	}
+	this._ctime = FLUSHING ? TIME : TIME + 1;
 
 	/** A callback step that ends the run settles it here too: its
 	 *  steps read after the fn has, and may link a dep twice. */
@@ -3222,20 +3189,18 @@ ComputeProto._settle = function (value) {
 	}
 
 	if (this._flag & FLAG_WAITER) {
-		settleNotify(this, !changed);
-	} else if (changed) {
+		settleNotify(this, false);
+	} else {
 		notify(this, FLAG_STALE);
 	}
-	if (changed) {
-		try {
-			flush();
-		} catch (err) {
-			if (!stale) {
-				throw err;
-			}
-			/** The re-run below still happens: its flush throws this. */
-			collect(err);
+	try {
+		flush();
+	} catch (err) {
+		if (!stale) {
+			throw err;
 		}
+		/** The re-run below still happens: its flush throws this. */
+		collect(err);
 	}
 
 	/** The held re-run. It is queued and flushed, as a fn must never
@@ -3255,7 +3220,7 @@ ComputeProto._settle = function (value) {
 /**
  * Compute notification handler: marks its subscribers PENDING, so
  * they only re-run if its value turns out to change. An eager compute,
- * or one that others await (FLAG_WAITER), is also queued on COMPUTES
+ * or one that others wait on (FLAG_WAITER), is also queued on COMPUTES
  * to re-run in the flush rather than on its next read. In-flight
  * async work is left alone: the notice may resolve to no change, so
  * it is only torn down when the node actually re-runs (_update) or is
@@ -3303,18 +3268,18 @@ ComputeProto._dispose = function () {
 	dropDeps(this, flag);
 	if (this._fib !== null) {
 		resetFiber(this);
-		/** Reject any nodes awaiting this task. */
+		/** Reject any nodes waiting on this task. */
 		let fiber = this._fib;
 		if (fiber._waiters !== null) {
 			rejectWaiters(this, fiber, new Defect(new Error("Awaited task was disposed"), PANIC));
 		}
-		/** Its log goes with it: the posts that waited for one of its
-		 *  writes to settle no longer do. */
-		if (fiber._log !== null) {
-			let log = fiber._log;
-			fiber._log = null;
-			wakeLog(log);
-		}
+	}
+	/** A channel's log goes with it: the posts that waited for one of
+	 *  its writes to settle no longer do. */
+	if (this._fn === keepPrev && this._pending !== null) {
+		let log = this._pending;
+		this._pending = null;
+		wakeLog(log);
 	}
 	let error = this._hooks !== null ? clearHooks(this) : null;
 	endContext(this);
@@ -3570,21 +3535,21 @@ EffectProto._settle = function (err) {
 			collect(err);
 		}
 		/** Its own handler took it: a change that a soft shield held
-		 *  back runs it again. What waited for its step was replayed as
-		 *  its lock ended (endRun). */
+		 *  back runs it again. A soft shield holds no disposal, so the
+		 *  re-run is all that waited. */
 		if (flag & FLAG_SOFT && this._flag & (FLAG_STALE | FLAG_PENDING)) {
-			replayHold(this);
+			this._receive();
 			flush();
 		}
 		return;
 	}
-	/** A change that arrived while locked, by a shield or the hold of
-	 *  a step, is replayed when the lock ends, and one that a soft
-	 *  shield held back when the run settles. */
+	/** A change that arrived while a shield locked it is replayed when
+	 *  the lock ends, and one that a soft shield held back when the run
+	 *  settles. */
 	if (flag & FLAG_SHIELD) {
 		unshield(this);
 	} else if (flag & FLAG_SOFT && this._flag & (FLAG_STALE | FLAG_PENDING)) {
-		replayHold(this);
+		this._receive();
 		flush();
 	}
 };
@@ -3960,7 +3925,7 @@ ComputeProto.version = EffectProto.version = function () {
  * @returns {number}
  */
 TaskContextProto.version = SpawnContextProto.version = function () {
-	return this._node === null ? -1 : this._run;
+	return this._node === null ? -1 : this._node._fib._run;
 };
 
 /* Activation contexts: the `c` of a task's or a spawn's run. */
@@ -3977,7 +3942,7 @@ function enterTask(node) {
 		fiber._ctx._node = null;
 	}
 	fiber._base = queuedWork();
-	return (fiber._ctx = new TaskContext(node, fiber._run));
+	return (fiber._ctx = new TaskContext(node));
 }
 
 /**
@@ -3991,7 +3956,7 @@ function enterSpawn(node) {
 		fiber._ctx._node = null;
 	}
 	fiber._base = queuedWork();
-	return (fiber._ctx = new SpawnContext(node, fiber._run));
+	return (fiber._ctx = new SpawnContext(node));
 }
 
 /**
@@ -4298,14 +4263,14 @@ function runPost(node, fn, arg) {
 	/** What the fn pulled ran at this time (see commitCompute). */
 	TIME++;
 	let flag = (node._flag &= ~FLAG_RUNNING);
+	let error = null;
 	if (!(flag & FLAG_ERROR)) {
 		if (isThenable(result)) {
 			/** A request and a thenable give the post two ends. */
 			if (flag & FLAG_SUSPEND) {
 				node._flag = flag & ~FLAG_SUSPEND | FLAG_ERROR;
-				node._value = twoEnds(/** @type {!IThenable<*>} */(result));
+				error = twoEnds(/** @type {!IThenable<*>} */(result));
 			} else {
-				node._flag = flag | FLAG_LOADING;
 				listen(/** @type {!IThenable<*>} */(result), function (value, failed) {
 					endPost(node, value, failed);
 				});
@@ -4316,7 +4281,7 @@ function runPost(node, fn, arg) {
 			return;
 		}
 	}
-	later(settlePost, node, null);
+	later(settlePost, node, error);
 }
 
 /**
@@ -4386,7 +4351,7 @@ PostProto.suspend = function (request, onResolve, onReject) {
 			resolve(sent);
 		};
 	}
-	this._flag = flag | FLAG_SUSPEND | FLAG_LOADING;
+	this._flag = flag | FLAG_SUSPEND;
 	this._send = request;
 	this._resolve = onResolve === void 0 ? null : onResolve;
 	this._reject = onReject === void 0 ? null : onReject;
@@ -4435,8 +4400,8 @@ function landPost(node) {
 	let writes = node._pending;
 	node._pending = null;
 	let target = node._target;
-	/** A disposed channel drops its async state (_fib). */
-	if (writes === null || node._flag & FLAG_ERROR || target === null || target._fib === null || target._fib._log === null) {
+	/** A disposed channel drops its log. */
+	if (writes === null || node._flag & FLAG_ERROR || target === null || target._pending === null) {
 		return;
 	}
 	if (!(target._flag & FLAG_LOADING)) {
@@ -4459,12 +4424,12 @@ function landPost(node) {
  * @returns {void}
  */
 function enterPost(node, target) {
-	let fiber = target._fiber();
-	if (fiber._log === null) {
+	let log = target._pending;
+	if (log === null) {
 		let value = target._value;
-		fiber._log = [target._flag & FLAG_ERROR ? value._val : value];
+		log = target._pending = [target._flag & FLAG_ERROR ? value._val : value];
 	}
-	fiber._log.push(node, keep);
+	log.push(node, keep);
 }
 
 /**
@@ -4475,8 +4440,7 @@ function enterPost(node, target) {
  * @returns {void}
  */
 function leavePost(node, target) {
-	let fiber = target._fib;
-	let log = fiber._log;
+	let log = target._pending;
 	for (let i = 1; i < log.length; i += 2) {
 		if (log[i] === node) {
 			log.splice(i, 2);
@@ -4484,7 +4448,7 @@ function leavePost(node, target) {
 		}
 	}
 	if (log.length === 1) {
-		fiber._log = null;
+		target._pending = null;
 	}
 }
 
@@ -4499,7 +4463,7 @@ function leavePost(node, target) {
  * @returns {void}
  */
 function guess(node, task, write) {
-	let log = task._fib._log;
+	let log = task._pending;
 	let failed = (task._flag & FLAG_ERROR) !== 0;
 	if (failed) {
 		task._value = task._value._val;
@@ -4572,25 +4536,19 @@ function refold(task, log, changed) {
 }
 
 /**
- * Whether a post may send its request: no post to its channel that
- * started before it is still in the log. The posts have one order, so
- * the oldest one that waits can always send.
+ * Whether a post may send its request: it is the first post in its
+ * channel's log that has not settled. The log keeps the posts in the
+ * order they started, so the oldest one that waits can always send. Its
+ * front is always that post: the settled writes before it have folded
+ * into the first slot (settleLog), and a plain write only joins a log
+ * behind a post.
  * @param {Post} node
  * @returns {boolean}
  */
 function canSend(node) {
 	let target = node._target;
-	let log = target !== null && target._fib !== null ? target._fib._log : null;
-	if (log !== null) {
-		let time = node._time;
-		for (let i = 1; i < log.length; i += 2) {
-			let other = log[i];
-			if (other !== null && other._time < time) {
-				return false;
-			}
-		}
-	}
-	return true;
+	let log = target !== null ? target._pending : null;
+	return log === null || log[1] === node;
 }
 
 /**
@@ -4649,9 +4607,6 @@ function sendPost(node) {
  * @returns {void}
  */
 function deliverPost(node, value, failed) {
-	if (!(node._flag & FLAG_SUSPEND)) {
-		return;
-	}
 	node._flag &= ~FLAG_SUSPEND;
 	let onResolve = node._resolve;
 	let fn = failed ? node._reject : onResolve;
@@ -4716,13 +4671,12 @@ function stepPost(node, fn, value, failed) {
  * @returns {void}
  */
 function endPost(node, value, failed) {
-	let flag = node._flag & ~(FLAG_RUNNING | FLAG_LOADING | FLAG_SUSPEND);
+	let flag = node._flag & ~(FLAG_RUNNING | FLAG_SUSPEND);
 	if (failed) {
 		flag |= FLAG_ERROR;
-		node._value = value;
 	}
 	node._flag = flag;
-	later(settlePost, node, null);
+	later(settlePost, node, failed ? value : null);
 	if (IDLE) {
 		flush();
 	}
@@ -4739,14 +4693,14 @@ function endPost(node, value, failed) {
  * and the posts the log held back may send. A request that still waited
  * is never sent.
  * @param {Post} node
+ * @param {*} value - what it failed with, if it failed
  * @returns {void}
  */
-function settlePost(node) {
+function settlePost(node, value) {
 	let flag = node._flag;
 	let failed = (flag & FLAG_ERROR) !== 0;
 	let target = node._target;
-	let fiber = target !== null ? target._fib : null;
-	let log = fiber !== null ? fiber._log : null;
+	let log = target !== null ? target._pending : null;
 	node._flag = flag & FLAG_ERROR;
 	node._send = node._resolve = node._reject = node._target = null;
 	if (log === null) {
@@ -4754,10 +4708,10 @@ function settlePost(node) {
 	}
 	settleLog(target, log, node, failed);
 	/** UNWIND, from a c.fatal() in its fn or its request, is no error. */
-	let error = failed && node._value !== UNWIND;
+	let error = failed && value !== UNWIND;
 	if (error) {
-		let value = target._value;
-		target._value = new Fault(failure(node._value), target._flag & FLAG_ERROR ? value._val : value);
+		let prev = target._value;
+		target._value = new Fault(failure(value), target._flag & FLAG_ERROR ? prev._val : prev);
 		target._flag |= FLAG_ERROR;
 	}
 	/** What the updaters pulled while the log folded ran at this time:
@@ -4765,7 +4719,7 @@ function settlePost(node) {
 	TIME++;
 	if (log.length === 1) {
 		target._flag &= ~FLAG_LOADING;
-		fiber._log = null;
+		target._pending = null;
 		target._ctime = TIME;
 		settleTask(target, true);
 		/** What its waiters pulled ran at this time. */
@@ -4851,23 +4805,34 @@ function wakeLog(log) {
 /* Settling with an error. */
 
 /**
- * Settles an async compute or effect with an error. Wraps as PANIC
- * unless anod created it, sets FLAG_ERROR, and delegates to _settle. A
+ * Settles an async compute with an error, wrapped as PANIC unless anod
+ * created it. The error goes to _settle as a refused value does: while
+ * loading, FLAG_ERROR is the last run's error (startedLoading). A
  * callback that rejects while the fn still runs is held (settleIf), and
  * _update throws it once the fn has returned, as a throw in the body
- * would. An effect fails as its run would (see _wrap).
- * @this {Compute | Effect}
+ * would.
+ * @this {Compute}
  * @param {*} err
  */
-ComputeProto._error = EffectProto._error = function (err) {
+ComputeProto._error = function (err) {
 	let flag = this._flag;
 	/** A task that failed and loads again still holds the last run's
 	 *  Fault: this failure keeps the value from before that one. */
-	if (flag & FLAG_REJECTED) {
+	if (flag & FLAG_ERROR) {
 		this._value = this._value._val;
 	}
-	this._flag = (flag & ~FLAG_REJECTED) | FLAG_ERROR;
-	this._settle(this._wrap(err));
+	this._flag = (flag & ~FLAG_ERROR) | FLAG_REFUSE;
+	this._settle(defect(err));
+};
+
+/**
+ * Settles an async effect with an error: it fails as its run would.
+ * @this {Effect}
+ * @param {*} err
+ */
+EffectProto._error = function (err) {
+	this._flag |= FLAG_ERROR;
+	this._settle(failure(err));
 };
 
 /* Waiting: c.suspend() of a thenable, a task, an array or a setup. */
@@ -4912,9 +4877,9 @@ ComputeProto._error = EffectProto._error = function (err) {
  */
 function suspend(source, onResolve, onReject) {
 	/** A disposed node never resumes, whatever it waits on. A locked one
-	 *  runs to its end. */
+	 *  is held, not disposed, so it runs to its end. */
 	let node = liveOf(this);
-	if (node === null || (node._flag & (FLAG_DISPOSED | FLAG_SHIELD)) === FLAG_DISPOSED) {
+	if (node === null || node._flag & FLAG_DISPOSED) {
 		return;
 	}
 	/** Only a task and a spawn wait: they have a fiber, which keeps
@@ -4971,11 +4936,11 @@ function suspend(source, onResolve, onReject) {
 }
 
 /**
- * Awaits a task, or any other node. Settled, it subscribes as a dep and
- * returns its value, or throws its Defect. Loading, it binds the node
- * to the task as its waiter (send), which resumes the await when the
+ * Waits on a task, or any other node. Settled, it subscribes as a dep
+ * and returns its value, or throws its Defect. Loading, it binds the node
+ * to the task as its waiter (send), which resumes the wait when the
  * task settles (waiter), and returns REGRET. At settle time, the task
- * also subscribes the awaiter as a dep for future reactive updates.
+ * also subscribes the waiter as a dep for future reactive updates.
  * @template T
  * @param {AsyncReceiver} node
  * @param {Compute<T>} taskNode
@@ -5003,7 +4968,7 @@ function suspendTask(node, taskNode, onResolve, onReject) {
 		return taskNode._value;
 	}
 	/** Staleness is handled by resetFiber: if the node re-runs, the
-	 *  waiter is removed, and the await never resumes. */
+	 *  waiter is removed, and the wait never resumes. */
 	send(node, taskNode, stepOf(node, onResolve, onReject));
 	return REGRET;
 }
@@ -5055,13 +5020,13 @@ function listen(source, fn, a, b, c, d) {
 }
 
 /**
- * Awaits an array of tasks, promises and plain values. Settled tasks
+ * Waits on an array of tasks, promises and plain values. Settled tasks
  * are collected synchronously. From the first loading one on, the
- * await waits (waitArray), and FLAG_BLOCKED keeps settleNotify from
- * subscribing the awaiter as a waiter meanwhile. Once every task has
+ * wait goes on (waitArray), and FLAG_BLOCKED keeps settleNotify from
+ * subscribing the node as a waiter meanwhile. Once every task has
  * settled and the promises have resolved, or something fails, the
- * awaiter subscribes to the tasks in one pass (subscribeArray), and the
- * await resolves or rejects.
+ * waiter subscribes to the tasks in one pass (subscribeArray), and the
+ * wait resolves or rejects.
  *
  * The wait keeps its own copy: the tasks in their slots, a plain value
  * in its result already, and the thenables in a list of their own. A
@@ -5126,7 +5091,7 @@ function suspendArray(node, input, onResolve, onReject) {
 }
 
 /**
- * Brings a task that `node` awaits up to date, and returns whether it
+ * Brings a task that `node` waits on up to date, and returns whether it
  * is loading. A task that is disposed, or the node itself, throws, and
  * so does a loading one that waits on the node: it would wait forever.
  * @param {AsyncReceiver} node
@@ -5143,16 +5108,16 @@ function pullTask(node, task) {
 	if (!(task._flag & FLAG_LOADING)) {
 		return false;
 	}
-	if (awaits(task, node)) {
+	if (waitsOn(task, node)) {
 		throw new Error(CYCLE);
 	}
 	return true;
 }
 
 /**
- * One scan of an array await: collects the settled tasks into results,
+ * One scan of an array wait: collects the settled tasks into results,
  * in order, and stops at the first loading one. A task that rejected,
- * was disposed, is the node itself, or would close an await cycle
+ * was disposed, is the node itself, or would close a wait cycle
  * throws. The slots of promises and plain values are null.
  * @param {AsyncReceiver} node
  * @param {Array<Compute | null>} tasks
@@ -5178,30 +5143,30 @@ function scanArray(node, tasks, results) {
 }
 
 /**
- * Waits on the tasks of an array await, and on its promises. It is a
- * waiter of each task, settled ones too, while the await is live (a
+ * Waits on the tasks of an array wait, and on its promises. It is a
+ * waiter of each task, settled ones too, while the wait is live (a
  * signal or a sync compute never loads, so it is only read): a
  * task with a waiter runs again as soon as its dep changes, so the
  * tasks reload side by side, and the disposal of any one rejects the
- * await with the disposal's PANIC, as it rejects every waiter. A
+ * wait with the disposal's PANIC, as it rejects every waiter. A
  * settle of the task it is blocked on, or the promises resolving,
  * rescans from the start: a task that had settled may be loading again.
  * Only a full scan that finds nothing loading, once the promises have
  * resolved, resolves it, so the values are a consistent snapshot, as
  * c.loading() would see them. A task that rejected fails it, and so
  * does a promise that rejected, at once. A settle of a later task is
- * picked up by that scan. Either way the awaiter leaves the tasks it
+ * picked up by that scan. Either way the waiter leaves the tasks it
  * still waits on, and subscribes to them (subscribeArray).
  *
- * A promise's reaction can't be taken back: it checks that this await
+ * A promise's reaction can't be taken back: it checks that this wait
  * is still the node's, in the same activation, when it runs. A re-run,
- * a disposal or a dropped step ends the await (FLAG_BLOCKED).
+ * a disposal or a dropped step ends the wait (FLAG_BLOCKED).
  * @param {AsyncReceiver} node
  * @param {Array<Compute | null>} tasks
  * @param {Array} results
  * @param {number} blocked
  * @param {Array<IThenable<*> | number> | null} promises - [thenable, slot, ...]
- * @param {function(*, boolean): void} fn - resumes the await
+ * @param {function(*, boolean): void} fn - resumes the wait
  * @returns {void}
  */
 function waitArray(node, tasks, results, blocked, promises, fn) {
@@ -5214,7 +5179,7 @@ function waitArray(node, tasks, results, blocked, promises, fn) {
 	let bound = new Array(count);
 	let done = false;
 	/** Leaves only its own waits: the node may wait on other things,
-	 *  an await started before this one, or another array. */
+	 *  a wait started before this one, or another array. */
 	let end = function (value, isError, failed) {
 		/** A scan pulls a task, whose settle may resume this wait and end
 		 *  it, inside the scan: the outer scan then finds it over. */
@@ -5262,7 +5227,7 @@ function waitArray(node, tasks, results, blocked, promises, fn) {
 			end(results, false, false);
 		}
 	};
-	/** Task i settled, or was disposed, which rejects the await with its
+	/** Task i settled, or was disposed, which rejects the wait with its
 	 *  PANIC. A settle of any task but the one it is blocked on only
 	 *  binds it again. */
 	let settleOf = function (i) {
@@ -5313,8 +5278,8 @@ function waitArray(node, tasks, results, blocked, promises, fn) {
 }
 
 /**
- * Subscribes an array awaiter to every live task, so that it re-runs
- * when any of them changes, whether the await resolved or failed. A
+ * Subscribes an array waiter to every live task, so that it re-runs
+ * when any of them changes, whether the wait resolved or failed. A
  * promise or a plain value is not a dep. A task that waits on it closed
  * a cycle, which the single-task form does not subscribe to either: the
  * two would re-run each other for good. So did a task left pending: its
@@ -5327,7 +5292,7 @@ function waitArray(node, tasks, results, blocked, promises, fn) {
  * @param {AsyncReceiver} node
  * @param {Array<Compute | null>} tasks
  * @param {boolean} sync - inside node's sync run: track like c.get()
- * @param {boolean} failed - a task's failure ended the await
+ * @param {boolean} failed - a task's failure ended the wait
  */
 function subscribeArray(node, tasks, sync, failed) {
 	let count = tasks.length;
@@ -5341,7 +5306,7 @@ function subscribeArray(node, tasks, sync, failed) {
 			task._type & TYPE_SENDER &&
 			!(flag & (FLAG_DISPOSED | FLAG_STALE | FLAG_PENDING) || (failed && flag & FLAG_LOADING)) &&
 			task !== node &&
-			!(flag & FLAG_LOADING && awaits(task, node))
+			!(flag & FLAG_LOADING && waitsOn(task, node))
 		) {
 			if (sync) {
 				track(node, task);
@@ -5448,9 +5413,7 @@ function isThenable(value) {
  * @returns {boolean}
  */
 function startAsync(node, value) {
-	/** A value task (c.task(value)) holds what it is given, a promise
-	 *  too: only writes change it. */
-	if (isThenable(value) && node._fn !== keepPrev) {
+	if (isThenable(value)) {
 		node._flag |= FLAG_LOADING;
 		resolvePromise(node, /** @type {!IThenable<*>} */(value), runOf(node));
 		return true;
@@ -5466,8 +5429,9 @@ function startAsync(node, value) {
  * its readers know. On a first run no reader has run before it, so the
  * stamp is no news to anyone. A task that failed keeps its failure while
  * it loads again, as it keeps an old value: c.get() throws the same
- * Defect and c.error() returns it. FLAG_REJECTED marks the error as
- * the last run's, which the settle replaces.
+ * Defect and c.error() returns it. FLAG_ERROR on a loading task marks
+ * the error as the last run's, which the settle replaces (a channel
+ * never settles here).
  * @param {Compute} node
  * @param {number} flag the state before the run
  * @param {number} time
@@ -5475,7 +5439,7 @@ function startAsync(node, value) {
  */
 function startedLoading(node, flag, time) {
 	if (flag & FLAG_ERROR) {
-		node._flag |= FLAG_ERROR | FLAG_REJECTED;
+		node._flag |= FLAG_ERROR;
 	}
 	if (!(flag & FLAG_LOADING)) {
 		node._ctime = time;
@@ -5484,13 +5448,14 @@ function startedLoading(node, flag, time) {
 
 /**
  * Whether the activation started at `time` is still the node's, and
- * the node is live: not disposed, or locked to run to its end.
+ * the node is live: not disposed. A locked one is held, not disposed,
+ * so it runs to its end.
  * @param {AsyncReceiver} node
  * @param {number} time
  * @returns {boolean}
  */
 function isLive(node, time) {
-	return runOf(node) === time && (node._flag & (FLAG_DISPOSED | FLAG_SHIELD)) !== FLAG_DISPOSED;
+	return runOf(node) === time && !(node._flag & FLAG_DISPOSED);
 }
 
 /**
@@ -5673,7 +5638,7 @@ function settlePromise(val, failed, node, time, setup) {
  * node's run, and a subscriber's stamp may be one that run tracks with.
  * Nothing between pass 1 and pass 3 runs user code.
  *
- * A node walking an array await (FLAG_BLOCKED) is neither subscribed
+ * A node walking an array wait (FLAG_BLOCKED) is neither subscribed
  * as a waiter nor woken as a sub: its walk rescans instead, and
  * subscribes to every task when it ends.
  * @param {Compute} node
@@ -5708,20 +5673,20 @@ function settleNotify(node, quiet, rerun) {
 	/** Pass 2: subscribe each waiter that is not a sync sub already,
 	 *  and unmark the ones that are, so pass 3 does not notify them. */
 	for (let i = 0; i < waiterCount; i += 2) {
-		let awaiter = /** @type {AsyncReceiver} */(waiters[i]);
-		if (awaiter._flag & FLAG_VISIT) {
-			awaiter._flag &= ~FLAG_VISIT;
+		let waiter = /** @type {AsyncReceiver} */(waiters[i]);
+		if (waiter._flag & FLAG_VISIT) {
+			waiter._flag &= ~FLAG_VISIT;
 			if (
 				rerun &&
-				awaiter._flag & (FLAG_STALE | FLAG_PENDING) &&
-				!(awaiter._flag & (FLAG_SHIELD | FLAG_DISPOSING))
+				waiter._flag & (FLAG_STALE | FLAG_PENDING) &&
+				!(waiter._flag & (FLAG_SHIELD | FLAG_DISPOSING))
 			) {
 				waiters[i] = null;
 			}
-		} else if (awaiter._flag & (FLAG_TRACKING | FLAG_SETUP) && !(awaiter._flag & FLAG_BLOCKED)) {
-			subscribe(awaiter, node);
+		} else if (waiter._flag & (FLAG_TRACKING | FLAG_SETUP) && !(waiter._flag & FLAG_BLOCKED)) {
+			subscribe(waiter, node);
 		}
-		clearRespond(awaiter, node);
+		clearRespond(waiter, node);
 	}
 
 	/** Pass 3: unmark, and notify the subs that are not waiters. A
@@ -5774,7 +5739,7 @@ function resumeWaiters(waiters, count, value, isError) {
 /**
  * Pass 3 of settleNotify() for one sub: unmarks it, and unless quiet,
  * marks it stale and wakes it. An unmarked sub is a waiter, which pass
- * 4 resumes instead: an array-awaiting sub (FLAG_BLOCKED) whose re-scan
+ * 4 resumes instead: an array-waiting sub (FLAG_BLOCKED) whose re-scan
  * reads the value among them. One still marked does not wait on the
  * node, so it is woken, blocked or not.
  * @param {Receiver} sub
@@ -5796,7 +5761,7 @@ function notifyMarked(sub, quiet) {
 
 /**
  * Sweeps an async node's deps when its activation settles: drops the
- * duplicate deps that reads across awaits leave in _deps.
+ * duplicate deps that reads across waits leave in _deps.
  * Seen senders are marked with FLAG_VISIT, not stamped: a settle can
  * happen inside another node's run (a callback suspend resolved from
  * its fn), and a sender's stamp may be one that run tracks with. Every
@@ -5872,7 +5837,7 @@ function isHolding(node) {
  */
 function hold(node, fn, value) {
 	let fiber = node._fib;
-	if (fiber._held === NOTHING) {
+	if (fiber._held === REGRET) {
 		fiber._held = fn;
 		fiber._hval = value;
 	}
@@ -5887,7 +5852,7 @@ function hold(node, fn, value) {
  */
 function unhold(node) {
 	let fiber = node._fib;
-	fiber._held = NOTHING;
+	fiber._held = REGRET;
 	fiber._hval = null;
 }
 
@@ -5895,16 +5860,16 @@ function unhold(node) {
  * Hands a settled value to one waiter's callback, unless the waiter
  * has been disposed. The callback gets whether it is the error, as the
  * waiter of a callback suspend takes both (stepOf).
- * @param {AsyncReceiver} awaiter
+ * @param {AsyncReceiver} waiter
  * @param {Function} fn
  * @param {*} value
  * @param {boolean} isError
  * @returns {void}
  */
-function deliver(awaiter, fn, value, isError) {
+function deliver(waiter, fn, value, isError) {
 	/** A disposed node never resumes, nor one in a tree a c.fatal()
-	 *  ended. A locked one runs to the end. */
-	if ((awaiter._flag & (FLAG_DISPOSED | FLAG_SHIELD)) !== FLAG_DISPOSED && (KILLED.length === 0 || !isKilled(awaiter))) {
+	 *  ended. A locked one is held, not disposed, so it runs to the end. */
+	if (!(waiter._flag & FLAG_DISPOSED) && (KILLED.length === 0 || !isKilled(waiter))) {
 		fn(value, isError);
 	}
 }
@@ -6046,10 +6011,10 @@ function settleHeldEffect(node) {
 function runStep(node, base) {
 	let fiber = node._fib;
 	let time = fiber._run;
-	while (fiber._held !== NOTHING) {
+	while (fiber._held !== REGRET) {
 		let fn = /** @type {Function | null | undefined} */(fiber._held);
 		let value = fiber._hval;
-		fiber._held = NOTHING;
+		fiber._held = REGRET;
 		fiber._hval = null;
 		if (fn === void 0) {
 			node._flag &= ~FLAG_SUSPEND;
@@ -6113,7 +6078,7 @@ function runSteps() {
 }
 
 /**
- * The error of a run, or a load or save, that suspended with callbacks
+ * The error of a run, a step or a post that suspended with callbacks
  * and also returned a promise: it has two ends, and fails. The promise
  * is let go, settled or not, with handlers, so that a rejection is not
  * unhandled.
@@ -6144,7 +6109,7 @@ function dropStep(node) {
 /**
  * Ends the previous activation's async state before a re-run: aborts
  * its controller, drops its deferred reads, and unbinds its waits,
- * abandoning an array await (FLAG_BLOCKED) and a callback's step with
+ * abandoning an array wait (FLAG_BLOCKED) and a callback's step with
  * them. Used by a re-run, and by the disposal of a task or spawn.
  * @param {AsyncReceiver} node
  * @returns {void}
@@ -6182,36 +6147,36 @@ function abortCtrl(node) {
 }
 
 /**
- * Creates a two-way binding between an awaiter and a task.
- * Stores the task in the awaiter's responds list and the awaiter
+ * Creates a two-way binding between an waiter and a task.
+ * Stores the task in the waiter's responds list and the waiter
  * in the task's waiters list.
  * The task calls fn(value, isError) once it settles (deliver).
- * @param {AsyncReceiver} awaiter
+ * @param {AsyncReceiver} waiter
  * @param {Compute} task
  * @param {function(*, boolean): void} fn
  * @returns {void}
  */
-function send(awaiter, task, fn) {
-	let awaiterCh = awaiter._fiber();
+function send(waiter, task, fn) {
+	let waiterCh = waiter._fiber();
 	let responderCh = task._fiber();
 	if (responderCh._waiters === null) {
-		responderCh._waiters = [awaiter, fn];
+		responderCh._waiters = [waiter, fn];
 	} else {
-		responderCh._waiters.push(awaiter, fn);
+		responderCh._waiters.push(waiter, fn);
 	}
 	task._flag |= FLAG_WAITER;
-	if (awaiterCh._res1 === null) {
-		awaiterCh._res1 = task;
-	} else if (awaiterCh._responds === null) {
-		awaiterCh._responds = [task];
+	if (waiterCh._res1 === null) {
+		waiterCh._res1 = task;
+	} else if (waiterCh._responds === null) {
+		waiterCh._responds = [task];
 	} else {
-		awaiterCh._responds.push(task);
+		waiterCh._responds.push(task);
 	}
 }
 
 /**
  * Whether `task` waits on `node`, directly or through the tasks it
- * waits on. Awaiting `task` from `node` would then close a cycle that
+ * waits on. Waiting on `task` from `node` would then close a cycle that
  * never settles. Only a node that others wait on (FLAG_WAITER) can be
  * reached, so any other, a spawn always, costs one check. Every wait
  * is checked here before it is bound, so the waits form no cycle of
@@ -6222,7 +6187,7 @@ function send(awaiter, task, fn) {
  * @param {AsyncReceiver} node
  * @returns {boolean}
  */
-function awaits(task, node) {
+function waitsOn(task, node) {
 	let fiber = task._fib;
 	if (
 		!(node._flag & FLAG_WAITER) ||
@@ -6262,26 +6227,26 @@ function awaits(task, node) {
 }
 
 /**
- * Removes a single awaiter from a responder's _waiters array.
+ * Removes a single waiter from a responder's _waiters array.
  * Linear scan for identity match, then 2-stride swap-with-last.
  * Clears FLAG_WAITER on the responder when the last waiter is removed.
  * @param {AsyncSender} responder
- * @param {AsyncReceiver} awaiter
+ * @param {AsyncReceiver} waiter
  * @param {Function=} fn - only the entry with this fn
  * @returns {void}
  */
-function removeWaiter(responder, awaiter, fn) {
+function removeWaiter(responder, waiter, fn) {
 	let responderCh = responder._fib;
 	let waiters = responderCh._waiters;
 	let count = waiters.length;
 	for (let i = 0; i < count; i += 2) {
-		if (waiters[i] !== awaiter || (fn !== void 0 && waiters[i + 1] !== fn)) {
+		if (waiters[i] !== waiter || (fn !== void 0 && waiters[i + 1] !== fn)) {
 			continue;
 		}
 		let lastFn = waiters.pop();
-		let lastAwaiter = waiters.pop();
+		let lastWaiter = waiters.pop();
 		if (i < waiters.length) {
-			waiters[i] = lastAwaiter;
+			waiters[i] = lastWaiter;
 			waiters[i + 1] = lastFn;
 		}
 		break;
@@ -6293,40 +6258,40 @@ function removeWaiter(responder, awaiter, fn) {
 }
 
 /**
- * Removes this awaiter from all responders it's waiting on.
+ * Removes this waiter from all responders it's waiting on.
  * @param {Fiber} fiber
- * @param {AsyncReceiver} awaiter
+ * @param {AsyncReceiver} waiter
  * @returns {void}
  */
-function clearFiber(fiber, awaiter) {
+function clearFiber(fiber, waiter) {
 	let res = fiber._res1;
 	if (res !== null) {
 		fiber._res1 = null;
-		removeWaiter(res, awaiter);
+		removeWaiter(res, waiter);
 	}
 	let responds = fiber._responds;
 	if (responds !== null) {
 		fiber._responds = null;
 		for (let i = 0; i < responds.length; i++) {
-			removeWaiter(responds[i], awaiter);
+			removeWaiter(responds[i], waiter);
 		}
 	}
 }
 
 /**
- * Clears an awaiter's back-reference to a responder: _res1, or its
+ * Clears an waiter's back-reference to a responder: _res1, or its
  * entry in _responds, which the last entry takes the place of. Nothing
- * depends on their order, and a run that awaits again and again in one
+ * depends on their order, and a run that waits again and again in one
  * activation leaves no holes behind.
- * @param {AsyncReceiver} awaiter
+ * @param {AsyncReceiver} waiter
  * @param {Compute} responder
  */
-function clearRespond(awaiter, responder) {
-	let awaiterCh = awaiter._fib;
-	if (awaiterCh._res1 === responder) {
-		awaiterCh._res1 = null;
-	} else if (awaiterCh._responds !== null) {
-		unlist(awaiterCh._responds, responder);
+function clearRespond(waiter, responder) {
+	let waiterCh = waiter._fib;
+	if (waiterCh._res1 === responder) {
+		waiterCh._res1 = null;
+	} else if (waiterCh._responds !== null) {
+		unlist(waiterCh._responds, responder);
 	}
 }
 
@@ -6359,13 +6324,13 @@ function rejectWaiters(responder, responderCh, error) {
  * Delivers one rejection queued by rejectWaiters(), once the teardown
  * that queued it has finished: the drain skips a waiter that it
  * disposed, and one that ran again since never sees it.
- * @param {AsyncReceiver} awaiter
+ * @param {AsyncReceiver} waiter
  * @param {{ _value: Defect, _fn: Function, _time: number }} payload
  * @returns {void}
  */
-function rejectLater(awaiter, payload) {
-	if (runOf(awaiter) === payload._time) {
-		deliver(awaiter, payload._fn, payload._value, true);
+function rejectLater(waiter, payload) {
+	if (runOf(waiter) === payload._time) {
+		deliver(waiter, payload._fn, payload._value, true);
 	}
 }
 
@@ -6387,7 +6352,7 @@ function rejectLater(awaiter, payload) {
  */
 function disposeNode(node, force) {
 	if (force === true) {
-		/** A hold or a shield anywhere under it locks it. Inside a run or
+		/** A shield anywhere under it locks it. Inside a run or
 		 *  a transaction, it is scheduled as any disposal is: the node
 		 *  that asked may be in the subtree, and finishes its run first. */
 		runOrPost(node, null, forceDispose);
@@ -6837,7 +6802,7 @@ function sweep(node) {
 	}
 }
 
-/* Shields: c.shield(), and the holds of a guarded await's step. */
+/* Shields: c.shield(). */
 
 /**
  * Records the disposal of a locked owner, which waits until the shields
@@ -6850,30 +6815,6 @@ function sweep(node) {
 function deferDispose(node) {
 	node._flag |= FLAG_HELD;
 	sweepTree(node);
-}
-
-/**
- * Runs what waited for a soft shield's run: the node's disposal, or its
- * re-run. A shield of its own, or one below it, replays what it defers
- * itself. A task tells its readers again, as _receive does: they checked
- * it while it was held, and saw no change.
- * @param {Compute | Effect} node
- * @returns {void}
- */
-function replayHold(node) {
-	let flag = node._flag;
-	if (flag & (FLAG_DISPOSED | FLAG_SHIELD)) {
-		return;
-	}
-	if (!(node._type & TYPE_OWNER)) {
-		if (flag & FLAG_STALE) {
-			node._receive();
-		}
-	} else if (flag & FLAG_HELD) {
-		disposeHeld(node);
-	} else if (flag & (FLAG_STALE | FLAG_PENDING)) {
-		node._receive();
-	}
 }
 
 /**
@@ -7537,6 +7478,10 @@ function abortRun(node, error, mask) {
  */
 function endRun(node, error) {
 	let rethrown = declined(node, error);
+	/** The record of who declined it, emptied once the walk below is
+	 *  done with it, so that it keeps no Defect, creator or owner chain
+	 *  alive. A handler may have made a new one meanwhile (runStart). */
+	let record = UNHANDLED;
 	/** Once: its owners are still looked up below. */
 	if (rethrown) {
 		UNHANDLED[0] = null;
@@ -7546,22 +7491,30 @@ function endRun(node, error) {
 	/** Its tree is ended by a c.fatal(): no handler is asked, and the
 	 *  flush disposes it. */
 	if (isKilled(node)) {
+		if (rethrown) {
+			record.length = 0;
+		}
 		if (!unwind) {
 			suppress(error);
 		}
 		return null;
 	}
 	/** Another tree's c.fatal() only cut the run short, synchronously
-	 *  or before its first await: it ends, and so does its shield. */
+	 *  or before its wait: it ends, and so does its shield. */
 	let err = unwind ? null : checkRecover(node, error, rethrown);
+	/** One its own handler threw instead is new to its owners. */
+	if (err !== null) {
+		error = bubble(node._owner, err, rethrown && err === error);
+	}
+	if (rethrown) {
+		record.length = 0;
+	}
 	if (err === null) {
 		if (node._flag & FLAG_SHIELD) {
 			unshield(node);
 		}
 		return null;
 	}
-	/** One its own handler threw instead is new to its owners. */
-	error = bubble(node._owner, err, rethrown && err === error);
 	/** Its own shield ends first, so that its disposal does not wait for
 	 *  it, and the teardown's error is suppressed here. */
 	let owner = node._owner;
@@ -7682,8 +7635,8 @@ function startEffect(node) {
  * throws. The effect's handlers and owner chain see it once. If none
  * handles it, the effect is disposed and the error is rethrown to the
  * creator, recorded in UNHANDLED with the creator's run, so the
- * creator's endRun for that run does not ask them again, even after an
- * await.
+ * creator's endRun for that run does not ask them again, even when a
+ * callback fails it later.
  * UNWIND is rethrown when it ended the effect's own tree: the code that
  * created it is the tree's too, and unwinds; the flush throws a FATAL.
  * One of another tree only ended the effect's run.
@@ -8077,8 +8030,8 @@ function transact(fn, a, b, c, d) {
 }
 
 /**
- * Brings a stale or pending sender up to date. At idle, from an async
- * continuation, its fn runs in a transaction, as c.peek() runs it: what it
+ * Brings a stale or pending sender up to date. At idle, as from a
+ * callback, its fn runs in a transaction, as c.peek() runs it: what it
  * writes is queued until it returns.
  * @param {Sender} sender
  * @returns {void}
@@ -8099,7 +8052,7 @@ function refreshSender(sender) {
 
 /**
  * Whether a transaction left work for the flush: writes, disposals,
- * rejections, queued nodes, a resume()'s included, or an error to throw.
+ * guarded writes, steps, queued nodes, or an error to throw.
  * @returns {boolean}
  */
 function queued() {
@@ -8120,10 +8073,7 @@ export {
 	channel,
 	FLAG_STALE,
 	FLAG_PENDING,
-	FLAG_SCHEDULED,
 	FLAG_DISPOSED,
-	FLAG_ERROR,
-	FLAG_MUTABLE,
 	FLAG_SETUP,
 	FLAG_TRACKING,
 	FLAG_ASYNC,
@@ -8132,8 +8082,6 @@ export {
 	FLAG_SINGLE,
 	FLAG_DISPOSING,
 	TYPE_OWNER,
-	TYPE_SENDER,
-	TYPE_RECEIVER,
 	FLAG_VISIT,
 	Defect,
 	Mode,

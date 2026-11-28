@@ -74,7 +74,8 @@ class Sender {
 		this._type;
 		/** @type {T} */
 		this._value;
-		/** @type {*} The value its queued writes leave. */
+		/** @type {*} The value its queued writes leave. On a channel, its
+		 *  post log (see channel). */
 		this._pending;
 		/** @type {number} */
 		this._stamp;
@@ -122,7 +123,7 @@ class AsyncDisposer {
 }
 
 /**
- * Async-capable sender: a task.
+ * Async-capable sender: a task or a channel.
  * @interface
  * @template T
  * @extends {Sender<T>}

@@ -70,12 +70,11 @@ describe("guarded writes", () => {
 	 *  notify() skips it, and unguard() then clears the mark. The writer
 	 *  never runs: it keeps showing x = 0 while x is 7. The guide: "A
 	 *  change from anywhere else runs the writer" and "Writes made outside
-	 *  fn are plain writes". The same happens with a generator spawn
-	 *  (`yield tk`) and a generator task; an async spawn
-	 *  (`await c.suspend(tk)`) is fine, since it resumes on a microtask,
-	 *  after unguard() (pinned below). Root cause: settleTask() ->
-	 *  settleNotify() -> resumeWaiters() -> relay()/runStep() runs user
-	 *  steps inside landGuard()'s first sender pass, before unguard().
+	 *  fn are plain writes". A task waiting on tk the same way did too.
+	 *  Root cause: settleTask() -> settleNotify() -> relay()/runStep() ran
+	 *  user steps inside landGuard()'s first sender pass, before
+	 *  unguard(). Fixed: the steps the guarded writes resume wait in
+	 *  GUARD_STEPS, and run once the writer is released (unguard).
 	 *  Hot path? no (guard and callback-settle paths are cold).
 	 *  SKEPTIC: CONFIRMED — the guide says "Async derivations aren't covered ... its settle later reaches the spawn as a change of its own"; an effect relaying tk to x does run the writer ([0, 7]), so the result depends only on how the resumed step is scheduled. */
 	test("a callback step that the guarded write resumes writes as from elsewhere: the writer runs", async () => {
@@ -110,11 +109,11 @@ describe("guarded writes", () => {
 	 *  the step. unguard() then clears the mark, so no re-run ever comes:
 	 *  a hang. The guide promises the guard only keeps the writes from
 	 *  running the writer again, not that it kills the writer's own run.
-	 *  Reproduces with a generator spawn (`yield tk`) and a task waiting
-	 *  through a callback too; `await c.suspend(tk)` resumes (microtask,
-	 *  after unguard). Root cause: the guard borrows FLAG_STALE, which
-	 *  isCurrent() (and settleNotify's pass 2 with `rerun`) treat as a dead
-	 *  run. Hot path? no.
+	 *  Reproduces with a task waiting through a callback too. Root cause:
+	 *  the guard borrows FLAG_STALE, which isCurrent() (and settleNotify's
+	 *  pass 2 with `rerun`) treat as a dead run. Fixed as above: the step
+	 *  waits in GUARD_STEPS until unguard() has cleared the mark. Hot
+	 *  path? no.
 	 *  SKEPTIC: CONFIRMED — relay() -> isCurrent() returns false on (STALE & ~DISPOSING) === STALE, unhold()s the step, and unguard() clears the mark without anything queuing a re-run: the spawn stays loading for good. */
 	test("a writer waiting through a callback on the task its guard writes resumes", async () => {
 		const got = [];

@@ -154,31 +154,20 @@ describe("findings", () => {
 	});
 
 	/**
-	 * CONFIRMED BUG (verifier): contextSet takes `IDLE && isActive(this)` as
-	 * "a step is open", and isActive is true for any LOADING node, so a handler
-	 * at idle writing through a spawn that waits in c.suspend() is queued as a
-	 * step's write (holdTick, two microtasks). snapshot-plan rule 1 (the current
-	 * design) and docs/1.0-api.md §2 say a handler writes at once; the same
-	 * handler's global c.set(), sp.refresh() and sp.dispose() are immediate.
-	 * snapshot-plan "Open" only records the reverse case (the global c inside a
-	 * step). Fix: a bit for "waiting at a suspend", set by c.suspend() and
-	 * cleared when the continuation is delivered, tested in contextSet's IDLE
-	 * branch only (not taken by sync runs, where IDLE is false), so no cost on
-	 * the sync write path. Workaround until then: the global c.
-	 * Hunter's note: a listener that a spawn registered writes through the spawn's `c`;
-	 * while the spawn is still waiting (a socket held open until it closes), the
-	 * write is treated as a step's write and lands two microtasks later, so the
-	 * handler reads its own write back stale.
+	 * Was a bug: contextSet took `IDLE && isActive(this)` as "a step is
+	 * open", and isActive is true for any LOADING node, so a handler at
+	 * idle writing through a spawn that waits in c.suspend() was queued as
+	 * a step's write, and landed later. The same handler's global c.set(),
+	 * sp.refresh() and sp.dispose() were immediate.
+	 * Hunter's note: a listener that a spawn registered writes through the
+	 * spawn's `c`; while the spawn is still waiting (a socket held open
+	 * until it closes), the handler read its own write back stale.
 	 * Promise: "c.set() from outside, at idle (an event handler), is a plain
 	 * write." (docs/1.0-api.md §2) and "Only a caller outside any run writes at
 	 * once: an event handler, a timer, or top-level code." (docs/snapshot-plan.md
 	 * rule 1); README §Read-after-write (reference 14): fresh after a write.
-	 * Actual: incoming.get() is still null after c.set(incoming, "m1") returns
-	 * (contextSet takes isActive(node), LOADING, for "inside a step"). With the
-	 * global c, or once the spawn has settled, the same write is immediate, and
-	 * so are sp.refresh() and sp.dispose() from the same handler on the same
-	 * loading node.
-	 * PORTED to callbacks (2026-11-28).
+	 * With callbacks only, a step runs in a transaction of its own, and a
+	 * write at idle through the spawn's c is a plain write.
 	 */
 	test("a message handler writing through its spawn's c while the spawn waits reads its write back", async () => {
 		const incoming = signal(null);

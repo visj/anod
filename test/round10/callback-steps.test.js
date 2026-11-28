@@ -2,13 +2,11 @@ import { describe, test, expect } from "#test-runner";
 import { signal, root, c, Mode, Status, Defect } from "#anod";
 
 /**
- * Round 10, generator runs and c.wait(): startGen, runStep, hold, the
- * WAIT iterable. The steps of a generator are callback steps, so the
- * edges are where a callback step meets a foreign thenable, a teardown,
- * or a misuse that the types let through.
- * PORTED to callbacks (2026-11-28): generators and c.wait() are gone; the
- * engine behaviour these tests pinned is kept with callback steps, and a
- * generator's finally becomes a c.cleanup().
+ * Round 10, callback steps: runStep, hold, and the edges where a step
+ * meets a foreign thenable, a teardown, or a misuse that the types let
+ * through. The round found these on generator runs; generators and
+ * c.wait() are gone since, and these tests pin the same engine
+ * behaviour with callback steps, c.suspend(x, onResolve, onReject).
  */
 
 const settle = async (n = 20) => {
@@ -64,26 +62,11 @@ function syncSocket() {
 }
 
 describe("foreign thenables", () => {
-	/** VERDICT: BUG. A thenable that calls its callback a second time
-	 *  (or calls resolve and then reject) has the second call delivered
-	 *  into the generator's NEXT yield: `b` receives "second" although it
-	 *  waits on d.promise, and the run settles with "first,second" before
-	 *  d.promise ever settles. The callback form is hit the same way:
-	 *  c.suspend(thenable, cb) runs cb twice. Why it is wrong: the guide
-	 *  (async.md §5) says `yield x` waits on x "as c.suspend(x) would";
-	 *  await and Promise adoption take only the first call of a thenable
-	 *  (Promises/A+ 2.3.3.3.3: "the first call takes precedence, and any
-	 *  further calls are ignored"), and suspend's own doc says the
-	 *  callback "works like .then(onResolve, onReject)". Root cause:
-	 *  waitPromise() calls the foreign thenable's then() directly
-	 *  (onSettle), and its reaction is guarded only by FLAG_SUSPEND plus
-	 *  stepOf()'s isLive(node, time), which the next step of the same
-	 *  activation passes: the next yield set FLAG_SUSPEND again, and the
-	 *  activation is the same. Fix: a once flag in stepOf's closure, or
-	 *  adopt a non-native thenable with Promise.resolve() first. Hot
-	 *  path? no (callback suspend of a promise).
-	 *  SKEPTIC: CONFIRMED — the guide never names thenables, but suspend() takes any isThenable() and `await c.suspend(thenable)` already takes only the first call (Promise.resolve in settled()), so the yield/callback forms disagree with it; a `once` closure flag in waitPromise fixes both tests with no suite regressions (Promise.resolve() would not: it breaks the pinned "then() throws" test's sync delivery). Low severity.
-	 *  PORTED to callbacks (2026-11-28). */
+	/** Was a bug: a thenable that called back a second time (or
+	 *  resolved and then rejected) answered the run's NEXT step, which
+	 *  was of the same activation and waited again. Promises/A+ 2.3.3.3.3
+	 *  takes the first call only, and c.suspend()'s callback works like
+	 *  .then(onResolve, onReject). A wait now takes one answer (listen). */
 	test("a thenable that calls back twice does not answer the next step", async () => {
 		const { calls, thenable } = manual();
 		const d = deferred();
@@ -106,9 +89,7 @@ describe("foreign thenables", () => {
 		c.dispose(t);
 	});
 
-	/** VERDICT: BUG (same cause as the test above).
-	 *  SKEPTIC: CONFIRMED — same root cause and fix as "calls back twice".
-	 *  PORTED to callbacks (2026-11-28). */
+	/** Was a bug, with the same cause as the test above. */
 	test("a thenable that resolves and then rejects does not reject the next step", async () => {
 		const { calls, thenable } = manual();
 		const d = deferred();
@@ -131,29 +112,16 @@ describe("foreign thenables", () => {
 });
 
 describe("teardown", () => {
-	/** VERDICT: BUG. A plain write that takes the place of a generator
-	 *  task's load runs the task's cleanups while the old activation is
-	 *  still live; a cleanup that closes the socket answers the pending
-	 *  read synchronously, and the generator RESUMES inside its own
-	 *  teardown: the code after the yield runs ("stale step"), and its
-	 *  c.set(last, ...) lands. The same graph torn down by a re-run or a
-	 *  disposal never resumes (checked: only "cleanup", "finally").
-	 *  Why it is wrong: guide async.md §5, "No stale code: ... anod only
-	 *  calls it while the run is current. If the node re-runs or is
-	 *  disposed, the code after the yield never runs"; posts-and-guards:
-	 *  a plain write "takes the place of the task's own load ... what it
-	 *  delivers later is dropped". The guide's own example is this shape
-	 *  (yield socket.next(), socket.close() at teardown). Root cause:
-	 *  supersede() calls resetChannel() and clearHooks() first, and only
-	 *  then clears FLAG_SUSPEND and bumps node._time. During the
-	 *  cleanups waitPromise()'s reaction still sees FLAG_SUSPEND, and
-	 *  stepOf()/relay() see isLive/isCurrent true, so runStep() drives
-	 *  the generator. ComputeProto._update sets _time and clears
-	 *  FLAG_SUSPEND before cleanupRun(), which is why a re-run is safe.
-	 *  Fix: clear FLAG_SUSPEND|FLAG_CALLBACK (or end the activation)
-	 *  before clearHooks() in supersede(). Hot path? no.
-	 *  SKEPTIC: CONFIRMED — reproduced; the guide's own socket example is this shape and §5 promises the code after a yield never runs once the run is replaced. Clearing FLAG_SUSPEND|FLAG_CALLBACK before clearHooks() in supersede() makes it pass with no other test changing.
-	 *  PORTED to callbacks (2026-11-28). The generator's finally is a second cleanup. */
+	/** Was a bug: a plain write that takes the place of a task's load
+	 *  ran the task's cleanups while the old activation still waited. A
+	 *  cleanup that closes the socket answers the pending read at once,
+	 *  and the step after it ran inside the teardown ("stale step"), and
+	 *  its c.set(last, ...) landed. A re-run or a disposal never resumes
+	 *  it. The guide says a step only runs while its run is current, and
+	 *  that a plain write takes the place of the task's own load. Fixed:
+	 *  supersede() clears FLAG_SUSPEND and FLAG_CALLBACK before the
+	 *  cleanups run, as _update does. The first cleanup stands for what
+	 *  was the generator's finally. */
 	test("a write that takes the place of the load never runs the next step from a cleanup", async () => {
 		const last = signal("none");
 		const log = [];
@@ -189,24 +157,13 @@ describe("teardown", () => {
 		c.dispose(r);
 	});
 
-	/** VERDICT: UNCLEAR. A c.cleanup(fn) made from a generator's finally
-	 *  while a re-run tears the activation down is not run with that
-	 *  teardown: it joins the NEW run's hooks and runs at the next
-	 *  re-run, after that run's own cleanups (and on a disposal it runs at
-	 *  once, so the two teardowns disagree). Not generator-specific: a
-	 *  cleanup that registers a cleanup through an async run's c on a
-	 *  re-run does the same (checked). Why it may be wrong: guide async.md
-	 *  "A task's or spawn's c belongs to one run ... Code that kept the
-	 *  old c ... can't reach the node's new run", and "c.cleanup(fn) ...
-	 *  run fn at once" for an ended c. During the teardown the old c has
-	 *  not ended yet (it ends "once its cleanups have run"), so the hook
-	 *  lands on the node, whose list takeHooks() already detached. Root
-	 *  cause: addHook() checks only FLAG_DISPOSED; the context is ended by
-	 *  endContext() after the hooks run (clearRun/cleanupRun, supersede).
-	 *  Options: run a hook added during the node's own teardown at once
-	 *  (FLAG_CLEANING is set then?), or document it. Hot path? no.
-	 *  SKEPTIC: CONFIRMED (upgrade from UNCLEAR) — addHook's own comment says a hook "added after them, in a hook of the teardown ... runs at once", but that only holds for disposal; on a re-run "late cleanup 0" runs at the NEXT re-run, after run 1's own cleanups (checked over two re-runs), i.e. the old run's hook is owned by a run it never belonged to. Same cause as the contexts.test.js teardown-hook tests.
-	 *  PORTED to callbacks (2026-11-28). The generator's finally is a cleanup of a spawn waiting in a step. */
+	/** Was unclear, then a bug: a c.cleanup(fn) made in a cleanup while a
+	 *  re-run tears the activation down joined the NEW run's hooks, and
+	 *  ran at the next re-run, after that run's own cleanups, while on a
+	 *  disposal it ran at once. The old run's c has not ended during its
+	 *  teardown (it ends once its cleanups have run), so the hook reached
+	 *  the node. Now a hook added in the teardown runs at once, on a
+	 *  re-run as on a disposal. */
 	test("a cleanup made in a spawn's cleanup during a re-run belongs to the run that ended", async () => {
 		const s = signal(0);
 		const log = [];

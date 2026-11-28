@@ -21,10 +21,7 @@ export type Resolve<T> = T extends PromiseLike<infer U> ? U : T;
  * a scratch mark the engine sets and clears within one call. */
 export declare const FLAG_STALE: number;
 export declare const FLAG_PENDING: number;
-export declare const FLAG_SCHEDULED: number;
 export declare const FLAG_DISPOSED: number;
-export declare const FLAG_ERROR: number;
-export declare const FLAG_MUTABLE: number;
 
 /* Receiver flags (bits 7+): only those an extension needs. A node that
  * registers its deps carries FLAG_TRACKING, and FLAG_SETUP while its
@@ -41,8 +38,6 @@ export declare const FLAG_SHIELD: number;
 export declare const FLAG_SINGLE: number;
 export declare const FLAG_DISPOSING: number;
 export declare const TYPE_OWNER: number;
-export declare const TYPE_SENDER: number;
-export declare const TYPE_RECEIVER: number;
 /** A scratch mark on any node, set and cleared within one engine call:
  *  cycle checks and the dedupe passes of an async settle. */
 export declare const FLAG_VISIT: number;

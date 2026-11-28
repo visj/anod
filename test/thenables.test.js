@@ -2,9 +2,10 @@ import { describe, test, expect } from "#test-runner";
 import { signal, root, c, Status } from "#anod";
 
 /**
- * Thenables in place of promises. Async generators and async iterables
- * are gone; the engine behaviour their tests pinned that has no callback
- * test elsewhere is kept with callback steps.
+ * Thenables in place of promises: what a fn or a step returns, a wait's
+ * source, an array wait and a setup's resolve all adopt one. Also the
+ * callback-step behaviour the async iterable tests pinned, from when
+ * runs could stream.
  */
 
 const tick = () => Promise.resolve();
@@ -32,7 +33,7 @@ function msg(err) {
 	return e instanceof Error ? e.message : e;
 }
 
-describe("callback steps (from the async iterable tests)", () => {
+describe("callback steps", () => {
 	test("a read in a step subscribes the task, and its re-run does not crash on the link", async () => {
 		const unit = signal("€");
 		const d = deferred();
@@ -116,7 +117,12 @@ describe("thenables", () => {
 		});
 		expect(fromFn.is(Status.Loading)).toBe(true);
 		resolve(Promise.resolve(5));
-		await new Promise((res) => setTimeout(res, 10));
+		/** Timer rounds one after another: under load, a timer the last
+		 *  round queued can be due after a fixed wait ends. */
+		for (let i = 0; i < 5; i++) {
+			await new Promise((res) => setTimeout(res, 0));
+			await settle();
+		}
 		expect(c.peek(fromFn)).toBe(9);
 		expect(c.peek(fromStep)).toBe(42);
 		expect(c.peek(fromSetup)).toBe(5);

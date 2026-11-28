@@ -2,10 +2,11 @@ import { describe, test, expect } from "#test-runner";
 import { signal, channel, root, c, Mode, Status, Defect } from "#anod";
 
 /**
- * Round 10, the sync/async boundary: steps after an await (a tick of
- * their own: contextSet, isStep, holdTick, endTick) and the sync code
- * around them, settles included.
- * PORTED to callbacks (2026-11-28): the steps are callback steps.
+ * Round 10, the sync/async boundary: steps, each a transaction of its
+ * own, and the sync code around them, settles included. The round found
+ * these when a step was the code after an await (contextSet, isStep,
+ * holdTick, endTick, all gone since); the tests pin the same behaviour
+ * with callback steps.
  */
 
 const settle = async (n = 20) => {
@@ -206,27 +207,13 @@ describe("a step's queued writes land early", () => {
 });
 
 describe("steps that end by returning", () => {
-	/** VERDICT: UNCLEAR (likely a doc fix). Two spawns resume from one
-	 *  promise. Each step reads `s` with c.peek and writes s + 1, then
-	 *  returns. The second step runs after the first has ended, yet reads
-	 *  0: one increment is lost. async.md: "A step ends at its next
-	 *  `c.suspend()`, or when the fn returns or throws", and what it
-	 *  writes "lands when it ends". Ending at a c.suspend() works (the
-	 *  same test with `await c.suspend(...)` after the write gives 2:
-	 *  suspend() calls endTick). Root cause: anod sees an async fn return
-	 *  only through its promise's reaction, queued behind the second
-	 *  continuation that the same promise already queued; holdTick's
-	 *  microtasks land the writes later still. Not fixable in the engine
-	 *  as far as I can see; the guide should say a step that ends by
-	 *  returning has its writes land from a microtask, after jobs already
-	 *  queued (as it says for a plain await). The updater form c.set(s,
-	 *  n => n + 1) loses nothing. Hot path? no.
-	 *  SKEPTIC: DOWNGRADE (to DESIGN-QUESTION) — the second continuation is queued before
-	 *  the first returns and anod runs no code between them, so it is unfixable; async.md
-	 *  already says a plain-await end lands "from a microtask" and should say the same of
-	 *  a return. Doc fix.
-	 *  PORTED to callbacks (2026-11-28). A callback step's writes land when
-	 *  it returns, before the second spawn's step runs, so nothing is lost. */
+	/** Was unclear when steps were async fns: two spawns resume from one
+	 *  promise, and each step reads `s` with c.peek and writes s + 1. The
+	 *  second step ran before the first's writes landed, as anod saw an
+	 *  async fn return only through its promise's reaction, and one
+	 *  increment was lost. A callback step runs in a transaction: its
+	 *  writes land when it returns, before the second spawn's step runs,
+	 *  so nothing is lost. */
 	test("a second step on the same promise sees the writes of a first that returned", async () => {
 		const s = signal(0);
 		const d = deferred();

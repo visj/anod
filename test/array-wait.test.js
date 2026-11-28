@@ -2,11 +2,12 @@ import { describe, test, expect, describeSrc } from "#test-runner";
 import { signal, root, c } from "#anod";
 
 /**
- * Decided 2026-11-24: an array wait with tasks and promises keeps the
- * promises in one Promise.all. A promise is not a dep: the first failure
- * of either kind fails the wait. A task's failure rules out the tasks
- * after it (it holds its failure until it re-runs); a promise rejection
- * rules out none, so a change of any task re-runs the node.
+ * Decided 2026-11-24: an array wait with tasks and promises listens to
+ * each promise, and resolves once every task has settled and every
+ * promise has resolved. A promise is not a dep: the first failure of
+ * either kind fails the wait. A task's failure rules out the tasks after
+ * it (it holds its failure until it re-runs); a promise rejection rules
+ * out none, so a change of any task re-runs the node.
  */
 
 const tick = () => Promise.resolve();

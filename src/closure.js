@@ -10,6 +10,7 @@ import {
 	Defect,
 	c,
 	signal,
+	channel,
 	root
 } from "./index.js";
 
@@ -24,5 +25,6 @@ window["anod"] = {
 	"Defect": Defect,
 	"c": c,
 	"signal": signal,
+	"channel": channel,
 	"root": root
 };

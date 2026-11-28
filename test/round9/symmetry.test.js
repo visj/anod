@@ -9,9 +9,9 @@
  *
  * Type findings that a runtime test can't show (checked with tsc against
  * types/index.d.ts):
- * - TS: `await c.suspend([someSignal])` is typed as giving the Signal
- *   itself (Settled<T> only unwraps AsyncSender and PromiseLike); at run
- *   time it gives the value, and subscribes. A lone `c.suspend(signal)`
+ * - TS: `c.suspend([someSignal], onResolve)` types onResolve's value as
+ *   the Signal itself (Settled<T> only unwraps AsyncSender and
+ *   PromiseLike); at run time it gets the value, and subscribes. A lone `c.suspend(signal)`
  *   is a type error, but works at run time.
  * - TS: bound task, effect and spawn get `args` at run time
  *   (`c.task(dep, (v, c, prev, args) => …, seed, opts, args)`), but their

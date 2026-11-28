@@ -2,9 +2,10 @@ import { describe, test, expect } from "#test-runner";
 import { signal, root, c, Status } from "#anod";
 
 /**
- * Generator runs are gone. What is left here is the engine behaviour the
- * generator tests pinned that has no callback test elsewhere, ported to
- * callback steps: c.suspend(x, onResolve, onReject).
+ * Callback steps, c.suspend(x, onResolve, onReject), in a task and in a
+ * spawn: a long chain of settled steps, a bound task's step, a disposal
+ * and a throw from inside a step. Ported from the generator tests, which
+ * pinned this behaviour when runs could be generators.
  */
 
 const tick = () => Promise.resolve();

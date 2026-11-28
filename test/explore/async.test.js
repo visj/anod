@@ -759,12 +759,10 @@ describe("c.suspend([...])", () => {
 
 describe("c.suspend() inputs", () => {
     /**
-     * BUG (medium). Expected: `await c.suspend(thenable)` yields what
-     * `await thenable` yields (5). Actual: undefined. suspend returns
-     * `promiseOrTask.then(guardResolve, guardReject)` directly
-     * (src/internal.js:1322); a minimal thenable's then() returns undefined, so
-     * the caller awaits undefined and the guarded value is thrown away.
-     * PORTED to callbacks (2026-11-28).
+     * Was a bug (medium), when c.suspend() returned a promise: a wait on a
+     * minimal thenable, whose then() returns undefined, gave undefined
+     * and threw the thenable's value away. The callback form hands
+     * onResolve what the thenable resolves with, as `.then()` does.
      */
     test("c.suspend(thenable, onResolve) gets the thenable's value", async () => {
         let got = "none";
