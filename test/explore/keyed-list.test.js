@@ -1,6 +1,6 @@
 import { c } from "#anod";
 import { describe, describeSrc, test, expect, isFatal, errorsOf } from "#test-runner";
-import { Effect, Root, signal, root, connect, addOwned, startRoot, startEffect, FLAG_BOUND, FLAG_SINGLE, TYPE_OWNER, FLAG_SHIELD, Status } from "#anod-internal";
+import { Effect, Root, signal, root, connect, addOwned, startRoot, startEffect, FLAG_BOUND, TYPE_OWNER, FLAG_SHIELD, Status } from "#anod-internal";
 
 /**
  * Spike: a keyed list in the style of Solid's <For>, built the way
@@ -17,7 +17,7 @@ import { Effect, Root, signal, root, connect, addOwned, startRoot, startEffect, 
  * Imports the source, since the dist build renames every _ property.
  */
 function ListEffect(owner, list, key, render) {
-    Effect.call(this, FLAG_BOUND | FLAG_SINGLE, reconcile, list, owner, void 0);
+    Effect.call(this, FLAG_BOUND, reconcile, list, owner, void 0);
     this._key = key;
     this._render = render;
     this._items = new Map();

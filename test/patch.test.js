@@ -11,13 +11,12 @@ import { signal, root, c } from "#anod";
  *   1. `_dep1` U `_deps` exactly equals the senders read in the last run.
  *   2. Every kept dep has a back-pointer (sub1/subs) to the node.
  *   3. Every dropped sender no longer has the node in its sub list.
- *   4. `FLAG_SINGLE` iff the node has exactly one dep total.
+ *   4. `_deps` is null iff the node has at most one dep: a pull then
+ *      checks it with checkSingle.
  *   5. If the node has any deps, `_dep1` must be populated. Otherwise
  *      `checkRun` dereferences a null `_dep1`, and the `existingLen`
  *      formula `(depCount-1)*2` mis-accounts on the following re-run.
  */
-
-const FLAG_SINGLE = 1 << 22;
 
 function collectDeps(node) {
     const deps = [];
@@ -40,7 +39,7 @@ function verifyDepSet(node, expected) {
     expect(depSet(node)).toEqual(new Set(expected));
 }
 
-/** Back-pointer integrity + FLAG_SINGLE + dep1-populated invariant. */
+/** Back-pointer integrity + single-dep + dep1-populated invariant. */
 function verifyIntegrity(node) {
     const deps = collectDeps(node);
 
@@ -61,9 +60,8 @@ function verifyIntegrity(node) {
         expect(count).toBe(1);
     }
 
-    // FLAG_SINGLE iff exactly one dep.
-    const hasSingle = (node._flag & FLAG_SINGLE) !== 0;
-    expect(hasSingle).toBe(deps.length === 1);
+    // _deps null iff at most one dep.
+    expect(node._deps === null).toBe(deps.length <= 1);
 
     // Invariant: if any deps, _dep1 must be populated.
     if (deps.length > 0) {
@@ -349,7 +347,7 @@ for (const kind of ['compute', 'effect']) {
             verifyDropped(h.node, [h.signals[0], h.signals[2], h.signals[4]]);
         });
 
-        test("transition many -> 1 -> many (FLAG_SINGLE flips)", () => {
+        test("transition many -> 1 -> many (_deps nulled and back)", () => {
             const h = harness(kind, (m, s) => {
                 if (m === 'A') {
                     return [0, 1, 2, 3];
@@ -362,11 +360,11 @@ for (const kind of ['compute', 'effect']) {
             h.setMode('B');
             verifyDepSet(h.node, [h.signals[2]]);
             verifyIntegrity(h.node);
-            expect((h.node._flag & FLAG_SINGLE) !== 0).toBe(true);
+            expect(h.node._deps === null).toBe(true);
             h.setMode('C');
             verifyDepSet(h.node, h.signals.slice(4, 8));
             verifyIntegrity(h.node);
-            expect((h.node._flag & FLAG_SINGLE) !== 0).toBe(false);
+            expect(h.node._deps === null).toBe(false);
         });
 
         test("transition 2-dep <-> 1-dep", () => {
@@ -380,15 +378,15 @@ for (const kind of ['compute', 'effect']) {
                 return [0, 1];
             }, 3);
             verifyIntegrity(h.node);
-            expect((h.node._flag & FLAG_SINGLE) !== 0).toBe(false);
+            expect(h.node._deps === null).toBe(false);
             h.setMode('B');
             verifyDepSet(h.node, [h.signals[0]]);
             verifyIntegrity(h.node);
-            expect((h.node._flag & FLAG_SINGLE) !== 0).toBe(true);
+            expect(h.node._deps === null).toBe(true);
             h.setMode('C');
             verifyDepSet(h.node, [h.signals[0], h.signals[1]]);
             verifyIntegrity(h.node);
-            expect((h.node._flag & FLAG_SINGLE) !== 0).toBe(false);
+            expect(h.node._deps === null).toBe(false);
         });
 
         test("drop dep1, add new dep, keep others", () => {

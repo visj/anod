@@ -26,8 +26,8 @@ export declare const FLAG_DISPOSED: number;
 /* Receiver flags (bits 7+): only those an extension needs. A node that
  * registers its deps carries FLAG_TRACKING, and FLAG_SETUP while its
  * first run links them; a task or a spawn carries FLAG_ASYNC. A node
- * made by hand that is bound to one dep carries FLAG_BOUND, and
- * FLAG_SINGLE while that dep is its only one. A locked effect carries
+ * made by hand that is bound to one dep carries FLAG_BOUND. A locked
+ * effect carries
  * FLAG_SHIELD, and a swept node, whose disposal is under way,
  * FLAG_DISPOSING. The other bits are internal, and may move. */
 export declare const FLAG_SETUP: number;
@@ -35,7 +35,6 @@ export declare const FLAG_TRACKING: number;
 export declare const FLAG_ASYNC: number;
 export declare const FLAG_BOUND: number;
 export declare const FLAG_SHIELD: number;
-export declare const FLAG_SINGLE: number;
 export declare const FLAG_DISPOSING: number;
 export declare const TYPE_OWNER: number;
 /** A scratch mark on any node, set and cleared within one engine call:
@@ -774,9 +773,9 @@ export declare var Clock: ClockConstructor;
 export declare const c: Factory;
 
 /* What the factories do once a node is constructed: connect() a bound
- * node to its dep, addOwned() it to an owning root or effect, then run it
- * with startCompute() or startEffect() (an action too). An effect also
- * takes its owner's level + 1. root() is startRoot() on
+ * node to its dep, addOwned() it to an owning root or effect, then run an
+ * effect (an action too) with startEffect(). A compute made by hand runs
+ * on its first read. An effect also takes its owner's level + 1. root() is startRoot() on
  * a new Root.
  *
  * connect() links receiver into send's subscribers and returns the slot
@@ -786,7 +785,6 @@ export declare const c: Factory;
 export declare function connect(send: Sender, receiver: Receiver, depslot: number): number;
 export declare function addOwned(owner: Owner, child: Receiver): void;
 export declare function startRoot(root: Root, fn: (c: RootContext) => void): void;
-export declare function startCompute(node: Compute): void;
 export declare function startEffect(node: Effect | Action): void;
 
 export declare function signal<T>(value: T): Signal<T>;

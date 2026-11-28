@@ -1,5 +1,5 @@
 import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
-import { c, Effect, Root, signal, root, connect, addOwned, startRoot, startEffect, FLAG_BOUND, FLAG_SINGLE, TYPE_OWNER, FLAG_DISPOSED, Status } from "#anod-internal";
+import { c, Effect, Root, signal, root, connect, addOwned, startRoot, startEffect, FLAG_BOUND, TYPE_OWNER, FLAG_DISPOSED, Status } from "#anod-internal";
 
 /**
  * Spike, design C: the keyed list of keyed-list.test.js, with its items
@@ -20,7 +20,7 @@ import { c, Effect, Root, signal, root, connect, addOwned, startRoot, startEffec
  * which _dispose() sets before it tears down.
  */
 function ListEffect(owner, list, key, render) {
-    Effect.call(this, FLAG_BOUND | FLAG_SINGLE, reconcile, list, owner, void 0);
+    Effect.call(this, FLAG_BOUND, reconcile, list, owner, void 0);
     this._key = key;
     this._render = render;
     this._items = new Map();
