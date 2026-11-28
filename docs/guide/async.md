@@ -65,9 +65,7 @@ root((c) => {
 		c.cleanup(() => {
 			console.log("previous run cleaned up");
 		});
-		c.suspend(fetch(endpoint), (res) => {
-			c.suspend(res.json(), (data) => console.log(data));
-		});
+		c.suspend(fetch(endpoint).then((res) => res.json()), (data) => console.log(data));
 	});
 });
 
@@ -165,9 +163,35 @@ root((c) => {
 });
 ```
 
-An async function is a function that returns a promise, so it works here too, but the code after its first `await` is not the run: a read through `c` there throws, and a write is a write from outside. To read or write after a wait, use a step.
+An async function is a function that returns a promise, so it works here too, but the code after its first `await` is not the run: a read through `c` there throws, and a write is a write from outside. To read or write after a wait, use a step (see [async/await](#asyncawait)).
 
 A fn that calls `c.suspend()` and also returns a thenable has two ends: its run fails with `"Cannot both suspend() and return a thenable"`, and its steps never run. A step may return a thenable, as long as it made no `c.suspend()` of its own.
+
+### async/await
+
+A run never awaits: the fn, and each step, runs to its end. Async functions still have a place, for the I/O between waits, and anod takes their promises anywhere it takes a thenable:
+
+```ts
+/** Plain I/O: it never sees c. */
+async function loadUser(id, signal) {
+	const res = await fetch(`/api/users/${id}`, { signal });
+	if (!res.ok) {
+		throw "Server returned " + res.status;
+	}
+	const user = await res.json();
+	signal.throwIfAborted();
+	return user;
+}
+
+root((c) => {
+	const userId = signal(1);
+	const user = c.task(userId, (id, c) => loadUser(id, c.controller().signal));
+});
+```
+
+* **Keep `c` out of async functions.** Pass in what they need, and return what they get. Code after an `await` runs outside the run: a read through a `c` it closed over throws, and a write is a write from outside, which lands at once, whatever has happened to the node since.
+* **A re-run doesn't stop them.** When the node runs again or is disposed, anod drops what the old run's promise gives, but the function itself goes on to its end. Pass it `c.controller().signal`, which anod aborts first: `fetch` stops, and `signal.throwIfAborted()` after an `await` stops the rest before it does anything outside.
+* **Read or write the graph after a wait in a step**, `c.suspend(promise, (value) => ...)`, or make the next value a task of its own (below). A step's reads subscribe and its writes land as the run's, and a step of a run that has moved on never runs.
 
 ### Chains of tasks
 
@@ -434,9 +458,7 @@ root((c) => {
 		c.recover((err) => {
 			console.error("Fetch failed:", err.error);
 		});
-		c.suspend(fetch(endpoint, { signal: ctrl.signal }), (res) => {
-			c.suspend(res.json(), (data) => console.log(data));
-		});
+		c.suspend(fetch(endpoint, { signal: ctrl.signal }).then((res) => res.json()), (data) => console.log(data));
 	});
 });
 

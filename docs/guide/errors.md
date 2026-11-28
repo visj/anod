@@ -23,6 +23,16 @@ Roots, effects and spawns take `c.recover()` handlers. A handler that returns ha
 
 ```ts
 import { root, signal } from "anod";
+
+/** Plain I/O: a status that isn't ok is thrown, as a network error is. */
+async function getJSON(url) {
+	const res = await fetch(url);
+	if (!res.ok) {
+		throw "Server returned " + res.status;
+	}
+	return res.json();
+}
+
 root((c) => {
 	// Root-level handler: report what nothing below handled
 	c.recover((err) => {
@@ -37,12 +47,7 @@ root((c) => {
 			}
 			console.warn("Network error, retrying on next change");
 		});
-		c.suspend(fetch(c.get(url)), (res) => {
-			if (!res.ok) {
-				throw "Server returned " + res.status;
-			}
-			c.suspend(res.json(), (data) => console.log(data));
-		});
+		c.suspend(getJSON(c.get(url)), (data) => console.log(data));
 	});
 });
 ```
@@ -75,7 +80,7 @@ root((c) => {
 				console.warn("Write failed, rolled back:", err.error);
 			});
 			/** The last step: the run ends with the transaction's outcome. */
-			c.suspend(store.add(c.get(record)), () => c.suspend(tx.done));
+			c.suspend(store.add(c.get(record)).then(() => tx.done));
 		});
 	});
 });

@@ -16,10 +16,8 @@ The second request needs the first one's result: load a user, then the projects 
 ```js
 const user = c.task(userId, (id, c) => api.user(id, c.controller().signal));
 
-/** Waits for the user: no enabled flag, and no undefined to handle. */
-const projects = c.task((c) => {
-	c.suspend(user, ({ team }) => api.projects(team, c.controller().signal));
-});
+/** Bound to a task, it waits for the user: no enabled flag, and no undefined to handle. */
+const projects = c.task(user, ({ team }, c) => api.projects(team, c.controller().signal));
 
 c.effect((c) => {
 	if (c.loading([user, projects])) {
@@ -69,7 +67,7 @@ const projects = atom(async (get, { signal }) => {
 });
 ```
 
-This is the same shape as anod: wait on the upstream atom, and get no flag and no `undefined`.
+This is the same shape as anod: wait on the upstream, and get no flag and no `undefined`.
 
 ## Svelte 5
 
@@ -96,7 +94,7 @@ This is the tersest of the five: the second derived waits for the first just by 
 
 | | Chains by | Flag needed | Pending UI |
 |---|---|---|---|
-| anod | `c.suspend(user, step)` | no | `c.loading([user, projects])` |
+| anod | binding to `user` | no | `c.loading([user, projects])` |
 | React + TanStack Query | `enabled` + key | yes | `isPending` |
 | Solid 2.0 | reading `user()` | no | `isPending` (beta bug, see above) |
 | Jotai | `await get(user)` | no | `unwrap` → `undefined` |
