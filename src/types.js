@@ -56,6 +56,8 @@ class Owner {
 		this._owned;
 		/** @type {Channel | null} */
 		this._chan;
+		/** @type {Owner | null} */
+		this._owner;
 	}
 }
 
@@ -151,6 +153,8 @@ class Receiver {
 		this._hooks;
 		/** @type {Array<Receiver> | null} */
 		this._owned;
+		/** @type {Owner | null} */
+		this._owner;
 	}
 	/** @returns {void} */
 	_update() { }
