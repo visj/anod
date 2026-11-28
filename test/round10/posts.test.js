@@ -223,22 +223,10 @@ describe("posts and their request", () => {
 });
 
 describe("failure routing", () => {
-    /** VERDICT: DESIGN-QUESTION. A post made in an effect that is disposed
-     *  before the post fails: the error skips the root above, which is alive
-     *  and has a handler, and the flush throws it to the caller of reject().
-     *  This is the intent stated in settlePost ("An owner disposed meanwhile
-     *  has no handlers left, and no owner above it: the flush throws the
-     *  error"), and the guide routes to "the owner that posted". But the
-     *  guide also says a post outlives that owner ("Nothing re-runs or
-     *  disposes it, not even the disposal of the owner that posted"), and a
-     *  component that posts and then unmounts is the common case: its
-     *  app-level handler never sees the failure. Option: route to the
-     *  nearest live owner the poster had (keep the chain on the Post).
-     *  Root cause: settlePost -> raise(node._owner) on a disposed owner.
-     *  Hot path? no.
-     *  SKEPTIC: NOT A BUG (design question stands) — settlePost's comment states this
-     *  routing and the guide says a failed post goes to the owner that posted, else the
-     *  flush throws; routing to a live ancestor is a feature request for the user. */
+    /** D7, decided (2026-11-28): a post outlives the owner that posted,
+     *  so its failure goes to the live owners above it. A disposed effect
+     *  keeps its owner for this; a component that posts and unmounts has
+     *  its failure reach the app's handler. */
     test("a post whose effect was disposed fails to the live root above it", () => {
         const qty = c.task(1);
         let fail;
@@ -257,6 +245,49 @@ describe("failure routing", () => {
         const thrown = catching(() => fail(new Error("offline")));
         expect(c.peek(qty)).toBe(1);
         expect([thrown, errs.length]).toEqual([null, 1]);
+    });
+
+    test("a post from an effect inside a disposed effect fails to the live root", () => {
+        const qty = c.task(1);
+        let fail;
+        const errs = [];
+        let outer;
+        const r = root((c) => {
+            c.recover((e) => { errs.push(e); return true; });
+            outer = c.effect((c) => {
+                c.effect((c) => {
+                    c.post((c) => {
+                        c.set(qty, 2);
+                        c.suspend((resolve, reject) => { fail = reject; });
+                    });
+                });
+            });
+        });
+        c.dispose(outer);
+        const thrown = catching(() => fail(new Error("offline")));
+        expect(c.peek(qty)).toBe(1);
+        expect([thrown, errs.length]).toEqual([null, 1]);
+        c.dispose(r);
+    });
+
+    test("a post whose whole tree was disposed is thrown to the caller of reject(): a disposed root's handler is not called", () => {
+        const qty = c.task(1);
+        let fail;
+        const errs = [];
+        const r = root((c) => {
+            c.recover((e) => { errs.push(e); return true; });
+            c.effect((c) => {
+                c.post((c) => {
+                    c.set(qty, 2);
+                    c.suspend((resolve, reject) => { fail = reject; });
+                });
+            });
+        });
+        c.dispose(r);
+        const thrown = catching(() => fail(new Error("offline")));
+        expect(c.peek(qty)).toBe(1);
+        expect(thrown.error.message).toBe("offline");
+        expect(errs.length).toBe(0);
     });
 
     describe("pinned (passing)", () => {

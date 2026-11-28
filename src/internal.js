@@ -3586,11 +3586,12 @@ EffectProto._dispose = function () {
 		resetChannel(this);
 	}
 	let error = clearRun(this);
+	/** The owner is kept: a post it made outlives it, and its failure
+	 *  goes on to the live owners above (bubble). */
 	this._fn =
 		this._args =
 		this._chan =
 		this._owned =
-		this._owner =
 		null;
 	return error;
 };
@@ -4194,7 +4195,8 @@ SpawnContextProto.on = function (dep, fn, args) {
  * it writes to a task is shown, on top of the task's value; when the
  * post settles, its writes are the task's value for good, and if it
  * fails they are dropped, and the error goes to the handlers of the
- * owner that posted, or is thrown by the flush.
+ * owner that posted or the live owners above it, or is thrown by the
+ * flush.
  *
  * A post ends with what its fn does:
  * - nothing: it settles in the tick it started in;
@@ -4659,9 +4661,10 @@ function endPost(node, value, failed) {
  * Settles a post that ended, once the tick's writes have landed. Its
  * writes are settled in each log (settleLog): kept, or removed if it
  * failed. A request that still waited is never sent. The error of a
- * failed post goes to the handlers of the owner that posted, and the
- * flush throws what none takes. An owner disposed meanwhile has no
- * handlers left, and no owner above it: the flush throws the error.
+ * failed post goes to the handlers of the owner that posted, then of
+ * the owners above, and the flush throws what none takes. A disposed
+ * owner keeps its owner, so a post that outlived it fails to the live
+ * owners above it.
  * @param {Post} node
  * @returns {void}
  */

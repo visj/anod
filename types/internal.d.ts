@@ -395,7 +395,8 @@ export interface Toucher extends Writer {
  * What fn writes to a task is shown at once, on top of the task's value,
  * and is the task's value for good once the post settles; if the post
  * fails, its writes are dropped, and the error goes to the recover
- * handlers of the owner that posted, or is thrown by the flush.
+ * handlers of the owner that posted or the live owners above it, or is
+ * thrown by the flush.
  *
  * A post ends with what fn does: nothing, and it settles at once; a
  * request made with `c.suspend(request, onResolve, onReject)`, and it

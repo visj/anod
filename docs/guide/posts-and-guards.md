@@ -95,7 +95,7 @@ function setQuantity(c, n) {
 * **A plain updater written while posts are unsettled** is replayed like a post's, so a message the server pushes meanwhile is applied over a post's answer, not over its guess.
 * **Nothing sees half a tick.** A post's request is sent, and its failure handled, once every write of the tick that started it has landed.
 * **A post runs to completion.** Nothing re-runs or disposes it, not even the disposal of the owner that posted.
-* **A failed post** goes to the `c.recover()` handlers of the owner that posted, as a panic. With none, the flush throws it: to the caller of `reject()`, or out of a thenable's reaction, as an unhandled rejection.
+* **A failed post** goes to the `c.recover()` handlers of the owner that posted, as a panic, and on up its owners. If that owner was disposed meanwhile, as when a component posts and unmounts, the failure goes to the live owners above it. With no handler, the flush throws it: to the caller of `reject()`, or out of a thenable's reaction, as an unhandled rejection.
 * **Signals and computes** are written by a post as by any run: a plain write, which a failure doesn't undo.
 
 ## Guarded writes: `c.guard()`
