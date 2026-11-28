@@ -11,7 +11,7 @@
  */
 import { io, LoadError, Gate, runSuite, sum } from './shared.js';
 
-const { signal, root, c } = await import(process.env.ANOD_DIST || '../../dist/index.js');
+const { signal, channel, root, c } = await import(process.env.ANOD_DIST || '../../dist/index.js');
 
 /**
  * `n` requests in a row from inside a run: each step is made in the
@@ -305,9 +305,8 @@ function setupStepWritesRequest() {
 
 function setupPost() {
     const gate = new Gate();
-    let likes;
+    const likes = channel(0);
     root((r) => {
-        likes = r.task(0);
         r.effect((c) => {
             const v = c.get(likes);
             if (!c.loading(likes)) {
@@ -321,7 +320,7 @@ function setupPost() {
         iteration() {
             const v = ++i;
             const done = gate.wait(v * 2);
-            c.post((c) => {
+            c.post(likes, (c) => {
                 c.set(likes, v);
                 c.suspend(io(v), (answer) => {
                     c.set(likes, answer * 2);
