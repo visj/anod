@@ -4589,9 +4589,17 @@ PostProto.touch = function (sender) {
  * @param {*} request
  * @returns {*}
  */
-PostProto.suspend = function (request) {
+PostProto.suspend = function (request, onResolve, onReject) {
+	let callbacks = onResolve !== void 0;
 	if (typeof request !== "function") {
-		return request;
+		if (!callbacks || !isThenable(request)) {
+			return request;
+		}
+		/** Already sent: its answer is taken in the post's turn. */
+		let sent = request;
+		request = function () {
+			return sent;
+		};
 	}
 	let flag = this._flag;
 	if (flag & FLAG_SUSPEND) {
@@ -4603,10 +4611,18 @@ PostProto.suspend = function (request) {
 	this._flag = flag | FLAG_SUSPEND | FLAG_LOADING;
 	this._send = request;
 	let node = this;
-	let promise = new Promise(function (resolve, reject) {
-		node._resolve = resolve;
-		node._reject = reject;
-	});
+	let promise;
+	if (callbacks) {
+		/** The answer runs the post's next step (stepPost). */
+		this._flag |= FLAG_CALLBACK;
+		this._resolve = onResolve;
+		this._reject = onReject === void 0 ? null : onReject;
+	} else {
+		promise = new Promise(function (resolve, reject) {
+			node._resolve = resolve;
+			node._reject = reject;
+		});
+	}
 	/** Behind what the step wrote: its turn is taken on those tasks too.
 	 *  The step ends here, as a node's does at its suspend: what the
 	 *  flush throws is not the post's error (endTick). */
@@ -4855,13 +4871,44 @@ function deliverPost(node, value, failed) {
 	if (!(flag & FLAG_SUSPEND)) {
 		return;
 	}
-	node._flag = flag & ~FLAG_SUSPEND;
+	node._flag = flag & ~(FLAG_SUSPEND | FLAG_CALLBACK);
 	let settle = failed ? node._reject : node._resolve;
 	node._resolve = node._reject = null;
-	if (flag & FLAG_ASYNC) {
+	if (flag & FLAG_CALLBACK) {
+		transact(stepPost, node, settle, value, failed);
+	} else if (flag & FLAG_ASYNC) {
 		settle(value);
 	} else {
 		endPost(node, value, failed);
+	}
+}
+
+/**
+ * Runs a post's step: the callback its request's answer goes to. What it
+ * writes lands when it returns, inside the transaction that runs it. A
+ * request it makes is the post's next step; otherwise its return ends
+ * the post, and its throw fails it. A failure with no onReject fails it.
+ * @param {Post} node
+ * @param {Function | null} fn
+ * @param {*} value
+ * @param {boolean} failed
+ * @returns {void}
+ */
+function stepPost(node, fn, value, failed) {
+	if (fn === null) {
+		endPost(node, value, true);
+		return;
+	}
+	node._flag |= FLAG_RUNNING;
+	try {
+		fn(failed ? defect(value) : value);
+	} catch (err) {
+		endPost(node, err, true);
+		return;
+	}
+	node._flag &= ~FLAG_RUNNING;
+	if (!(node._flag & FLAG_SUSPEND)) {
+		endPost(node, void 0, false);
 	}
 }
 
