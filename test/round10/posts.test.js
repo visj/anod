@@ -224,8 +224,9 @@ describe("posts and their request", () => {
 
 describe("failure routing", () => {
     /** D7, decided (2026-11-28): a post outlives the owner that posted,
-     *  so its failure goes to the live owners above it. A disposed effect
-     *  keeps its owner for this; a component that posts and unmounts has
+     *  so its failure goes to the live owners above it. The post takes
+     *  the owners above its owner when it starts, and lets them go when it
+     *  settles: a disposed effect keeps no owner. A component that posts and unmounts has
      *  its failure reach the app's handler. */
     test("a post whose effect was disposed fails to the live root above it", () => {
         const qty = c.task(1);

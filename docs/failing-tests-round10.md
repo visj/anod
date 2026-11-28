@@ -92,7 +92,7 @@ are green apart from the open items; dist gzip went from 14,450 to 14,653
   teardown reports it as a cleanup's error (FINALLY_YIELD); the guide
   says a finally must not yield.
 
-Open: D3–D5, D6 (keep, document?). D7 decided 2026-11-28: route to the live owners above (a disposed effect keeps its owner).
+Open: D3–D5, D6 (keep, document?). D7 decided 2026-11-28: route to the live owners above (the post takes the owners above its owner when it starts, and lets them go when it settles).
 
 **The guard, settled (2026-11-27, uncommitted on fix/guard-time):**
 - **B2 fixed.** `_time` means what a node has seen its deps up to, and

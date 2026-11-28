@@ -695,3 +695,48 @@ describeSrc("owner lists are compacted", () => {
 		expect(log).toEqual(["kid0", "kid1", "kid2"]);
 	});
 });
+
+describe("what a disposed node's handle keeps alive", () => {
+	test("a disposed effect does not keep its owner alive: a root dropped without disposal is collected", async () => {
+		let held;
+		const refs = capture(() => {
+			const data = new Array(1000).fill(1);
+			const r = root((c) => {
+				held = c.effect(() => {});
+				c.effect(() => data.length);
+			});
+			c.dispose(held);
+			return [r, data];
+		});
+		await expectCollected(refs);
+		expect(refs.map((r) => r.deref())).toEqual([void 0, void 0]);
+		expect(held.is(Status.Disposed)).toBe(true);
+	});
+
+	test("a settled post does not keep the owners above the owner that posted", async () => {
+		let pc;
+		let fail;
+		const refs = capture(() => {
+			const qty = c.task(1);
+			let eff;
+			const r = root((c) => {
+				c.recover(() => true);
+				eff = c.effect((c) => {
+					c.post((c) => {
+						pc = c;
+						c.set(qty, 2);
+						c.suspend((resolve, reject) => { fail = reject; });
+					});
+				});
+			});
+			c.dispose(eff);
+			fail(new Error("offline"));
+			c.dispose(r);
+			return [r];
+		});
+		await expectCollected(refs);
+		expect(refs[0].deref()).toBeUndefined();
+		/** The post's context is still held: only what is above it went. */
+		expect(pc === void 0).toBe(false);
+	});
+});

@@ -855,6 +855,13 @@ function Post(owner) {
 	this._value = void 0;
 	/** @type {Owner | null} */
 	this._owner = owner;
+	/**
+	 * @type {Array<Owner> | null} The owners above `owner`, taken when
+	 *  the post starts: a disposal clears a node's owner, and the post
+	 *  outlives it. Its failure goes to the first one still live. Null if
+	 *  there are none, as for a post from a root.
+	 */
+	this._above = owner !== null && owner._owner !== null ? ownersOf(owner._owner) : null;
 	/** @type {number} Its place among the posts: they send in this order. */
 	this._time = ++POSTS;
 	/** @type {Array<Compute> | null} The tasks whose logs hold its writes. */
@@ -3586,12 +3593,11 @@ EffectProto._dispose = function () {
 		resetChannel(this);
 	}
 	let error = clearRun(this);
-	/** The owner is kept: a post it made outlives it, and its failure
-	 *  goes on to the live owners above (bubble). */
 	this._fn =
 		this._args =
 		this._chan =
 		this._owned =
+		this._owner =
 		null;
 	return error;
 };
@@ -4662,9 +4668,9 @@ function endPost(node, value, failed) {
  * writes are settled in each log (settleLog): kept, or removed if it
  * failed. A request that still waited is never sent. The error of a
  * failed post goes to the handlers of the owner that posted, then of
- * the owners above, and the flush throws what none takes. A disposed
- * owner keeps its owner, so a post that outlived it fails to the live
- * owners above it.
+ * the owners above, and the flush throws what none takes. If that
+ * owner was disposed meanwhile, it goes to the first live owner above
+ * it, from the list the post took when it started (liveOwner).
  * @param {Post} node
  * @returns {void}
  */
@@ -4712,8 +4718,46 @@ function settlePost(node) {
 	}
 	/** UNWIND, from a c.fatal() in its fn or its request, is no error. */
 	if (failed && node._value !== UNWIND) {
-		raise(node._owner, failure(node._value));
+		raise(liveOwner(node), failure(node._value));
 	}
+	node._above = null;
+}
+
+/**
+ * The owners from `owner` up, for a post that may outlive them.
+ * @param {Owner} owner
+ * @returns {Array<Owner>}
+ */
+function ownersOf(owner) {
+	let list = [];
+	for (let next = owner; next !== null; next = next._owner) {
+		list.push(next);
+	}
+	return list;
+}
+
+/**
+ * Where a failed post's error goes: the owner that posted, or if it was
+ * disposed meanwhile, the first live owner above it. Null if none is
+ * live: the flush throws it.
+ * @param {Post} node
+ * @returns {Owner | null}
+ */
+function liveOwner(node) {
+	let owner = node._owner;
+	if (owner !== null && owner._flag & FLAG_DISPOSED) {
+		owner = null;
+		let above = node._above;
+		if (above !== null) {
+			for (let i = 0; i < above.length; i++) {
+				if (!(above[i]._flag & FLAG_DISPOSED)) {
+					owner = above[i];
+					break;
+				}
+			}
+		}
+	}
+	return owner;
 }
 
 /**
