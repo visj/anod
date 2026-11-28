@@ -53,7 +53,7 @@ A cleanup that throws doesn't stop the rest: every other cleanup still runs, and
 
 * On a re-run, it goes to the `recover` handlers of the run the cleanup belonged to, which are dropped only after the cleanups. Handled there, the node re-runs. Otherwise it goes up the owners, and the node is disposed, as for any unhandled panic.
 * On dispose, it goes to the node's own handlers, then to the owners above it. Unhandled, `dispose()` or the write that caused it throws it, once the disposal has finished.
-* A compute has no handlers: its re-run fails with the error before its fn is called, and keeps its dependencies, so the next change runs it again. Disposed, with its owner or on its own, the error goes to the owner's handlers, as a child's would. One made outside any owner, on the global `c`, has none: `dispose()` throws the error.
+* A compute has no handlers: its re-run fails with the error before its fn is called, and keeps its dependencies, so the next change runs it again. Disposed with its owner, the error goes to the owner's handlers, as a child's would. A compute knows no owner of its own, though: disposed on its own, with `c.dispose(compute)`, or made on the global `c`, `dispose()` or the write that caused it throws the error.
 
 It never replaces an error: if the node is failing already, the first error is the one handled, and no handler is asked about the cleanup's, which the caller gets after it. A bug in a cleanup can't hide the failure that caused the teardown, and isn't lost either. A `c.fatal()` in a cleanup ends the tree, as it does anywhere else.
 

@@ -682,8 +682,6 @@ function Compute(fn, flag, dep1, seed) {
 	this._hooks = null;
 	/** @type {Fiber | null} */
 	this._fib = null;
-	/** @type {Owner | null} The owner that adopted it (addOwned), or null. */
-	this._owner = null;
 }
 
 /**
@@ -895,6 +893,10 @@ ActionProto._type = TYPE_RECEIVER;
 
 /** Every node answers _fib: these never have a fiber. */
 SignalProto._fib = ActionProto._fib = null;
+
+/** Every receiver answers _owner: a compute has none. It only stores its
+ *  errors, and its owner disposes it. */
+ComputeProto._owner = null;
 
 SignalProto._ctime = 0;
 
@@ -2697,6 +2699,8 @@ function landGuard() {
 			} catch (err) {
 				/** UNWIND, from a c.fatal() in fn, is no error. */
 				if (err !== UNWIND) {
+					/** A compute's or a task's has no owner: the flush
+					 *  throws it, as an updater's throw. */
 					raise(node._owner, failure(err));
 				}
 			}
@@ -3314,7 +3318,7 @@ ComputeProto._dispose = function () {
 	}
 	let error = this._hooks !== null ? clearHooks(this) : null;
 	endContext(this);
-	this._fn = this._value = this._pending = this._fib = this._owner = null;
+	this._fn = this._value = this._pending = this._fib = null;
 	return error;
 };
 
@@ -5067,7 +5071,7 @@ function listen(source, fn, a, b, c, d) {
  * Settled, it returns the values, or throws the Defect of a task that
  * failed; waiting, REGRET, as suspendTask does.
  * @param {AsyncReceiver} node
- * @param {Array<Compute | IThenable | *>} input
+ * @param {Array<Compute | IThenable<*> | *>} input
  * @param {Function | undefined} onResolve
  * @param {Function | null | undefined} onReject
  * @returns {Array} the values, or REGRET while it waits
@@ -5078,7 +5082,7 @@ function suspendArray(node, input, onResolve, onReject) {
 	/** @type {Array<Compute | null>} */
 	let tasks = new Array(count);
 	let results = new Array(count);
-	/** @type {Array<IThenable | number> | null} */
+	/** @type {Array<IThenable<*> | number> | null} */
 	let promises = null;
 	for (i = 0; i < count; i++) {
 		let item = input[i];
@@ -5196,7 +5200,7 @@ function scanArray(node, tasks, results) {
  * @param {Array<Compute | null>} tasks
  * @param {Array} results
  * @param {number} blocked
- * @param {Array<IThenable | number> | null} promises - [thenable, slot, ...]
+ * @param {Array<IThenable<*> | number> | null} promises - [thenable, slot, ...]
  * @param {function(*, boolean): void} fn - resumes the await
  * @returns {void}
  */
@@ -6455,17 +6459,14 @@ RootProto._dispose = function () {
 };
 
 /**
- * Appends `child` to `owner._owned`, lazily allocating the array, and
- * points the child back at it: a compute learns its owner here, an
- * effect has it already. Set here rather than in the constructor or
- * own(): there, the store cost creating computes up to 17% (measured
- * 2026-11-26), even where it never ran.
+ * Appends `child` to `owner._owned`, lazily allocating the array. An
+ * effect or an action knows its owner from its constructor; a compute
+ * has none: it only stores its errors, and its owner disposes it.
  * @param {Owner} owner
  * @param {Receiver} child
  * @returns {void}
  */
 function addOwned(owner, child) {
-	child._owner = owner;
 	if (owner._owned === null) {
 		owner._owned = [child];
 	} else {
@@ -7473,7 +7474,9 @@ function killTree(node, error) {
  * Whether a c.fatal() ended the tree `node` is in, during the flush
  * that disposes it. The walk follows `_owner` alone: the tree may be
  * disposed already, which ends isOwner(), and it stops at a root or
- * at the global `c`.
+ * at the global `c`. A compute has no owner to walk up: a task in the
+ * tree was swept, which unlinked it from what it waits on, so nothing
+ * resumes it, and the flush disposes it before idle.
  * @param {Owner | Action | Receiver} node
  * @returns {boolean}
  */
@@ -7864,6 +7867,8 @@ function flush() {
 					count = DISPOSER_COUNT;
 					for (; i < count; i++) {
 						let node = DISPOSES[i];
+						/** A compute has no owner: it stays in its owner's
+						 *  _owned until that runs again or is disposed. */
 						let owner = node._owner;
 						let err = node._dispose();
 						/** Its owner takes the slot, to be purged below. The

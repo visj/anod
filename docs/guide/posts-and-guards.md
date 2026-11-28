@@ -133,7 +133,7 @@ Everything else that reads `draft` sees the new copy. Only the spawn that wrote 
 * **Every write `fn` makes is guarded**, through whichever `c`. Writes made outside `fn` are plain writes.
 * **A guard whose run has ended is dropped**, as a stale step is: if the writer ran again or was disposed before the guard lands, `fn` never runs, and the new run decides for itself. In the save above, an edit made while a save is in flight runs the spawn again, so that save's copy never overwrites the edit. An effect that clamps what it reads works the same way: if the same flush changes the value again before its guard lands, the effect runs again, and the old clamp is dropped.
 * **`fn` gets the writer's context**, after its run: read with `c.peek(x)`. `c.get()` throws there, `"Cannot use a context outside its run"`, on every context: on a task or a spawn that is waiting too, since only its fn and its steps are its run.
-* **A throw keeps the writes made before it**, as in `c.batch()`. The error goes to the writer's owners' `c.recover()` handlers, and what none takes the flush throws, as it does an effect's error.
+* **A throw keeps the writes made before it**, as in `c.batch()`. An effect's or a spawn's error goes to its owners' `c.recover()` handlers, and what none takes the flush throws, as it does an effect's error. A compute or a task has no owner to raise to, so the flush throws its guard's error, as it does an updater's.
 * **Async derivations aren't covered.** If a task reads `draft`, it loads again, and its settle later reaches the spawn as a change of its own.
 * **A post inside `fn` is a plain post.** Its first write is made while `fn` runs, so it is guarded, but its answer and its rollback land later, unguarded. Guards are for sync writes.
 

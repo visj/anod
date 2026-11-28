@@ -1173,10 +1173,10 @@ describe("teardown errors reach the caller in the order they happened", () => {
         expect(() => c.dispose(e)).not.toThrow();
     });
 
-    /** Changed 2026-11-26 (was decided 2026-11-22, a compute doesn't know
-     *  its owner): a compute knows the owner that adopted it, so its
-     *  teardown's error goes to that owner's handlers, as an effect's does. */
-    test("a compute disposed on its own whose cleanup throws: its owner's handler takes it, as it does when the root disposes it", () => {
+    /** Changed 2026-11-28 (back to 2026-11-22): a compute has no owner,
+     *  so disposed on its own, its teardown's error is thrown by the
+     *  flush; disposed by its root, the root's handler takes it. */
+    test("a compute disposed on its own whose cleanup throws: the flush throws it, and its root's handler takes it only when the root disposes it", () => {
         const errs = [];
         let k;
         const r = root((r) => {
@@ -1194,10 +1194,10 @@ describe("teardown errors reach the caller in the order they happened", () => {
                 return 1;
             });
         });
-        expect(thrown(() => c.dispose(k))).toBe(null);
-        expect(errs).toEqual(["kc"]);
+        expect(thrown(() => c.dispose(k)).error).toBe("kc");
+        expect(errs).toEqual([]);
         expect(thrown(() => c.dispose(r))).toBe(null);
-        expect(errs).toEqual(["kc", "kc2"]);
+        expect(errs).toEqual(["kc2"]);
     });
 
     test("an effect that fails on a re-run through a compute it reads: the cleanups of the old run and of the failed run each run once", () => {

@@ -2,10 +2,10 @@ import { describe, test, expect, SRC } from "#test-runner";
 import { signal, root, c, Status } from "#anod";
 
 /**
- * A compute knows the owner that adopted it, as an effect does: its
- * teardown's error goes to that owner, and a long-lived owner drops the
- * computes disposed under it. dispose()
- * returns a promise that resolves once the node is torn down. The
+ * A compute has no owner to raise to (2026-11-28): it only stores its
+ * errors. Its owner disposes it, and what its teardown throws then goes
+ * to the owner's handlers; disposed on its own, or when its guard
+ * throws, the flush throws the error. dispose() returns nothing. The
  * global `c` and a root read with c.get() as with c.peek().
  */
 
@@ -34,8 +34,8 @@ function thrown(fn) {
 	return null;
 }
 
-describe("a compute knows its owner", () => {
-	test("its teardown's error goes to the owner's handler when disposed on its own", () => {
+describe("a compute has no owner to raise to", () => {
+	test("disposed on its own, its teardown's error is thrown by the flush, and the owner's handler is not asked", () => {
 		const errs = [];
 		let k;
 		root((r) => {
@@ -48,26 +48,24 @@ describe("a compute knows its owner", () => {
 			});
 			c.peek(k);
 		});
-		expect(thrown(() => c.dispose(k))).toBe(null);
-		expect(errs).toEqual(["kc"]);
+		expect(thrown(() => c.dispose(k)).error).toBe("kc");
+		expect(errs).toEqual([]);
 	});
 
-	test("an effect's compute, disposed on its own: the effect's handler takes the error, and the effect lives on", () => {
+	test("an effect's compute, disposed on its own in the effect's run: the flush throws its teardown's error, and the effect lives on", () => {
 		const errs = [];
 		const s = signal(0);
-		let k, runs = 0;
+		let runs = 0;
 		root((r) => {
 			r.effect((cx) => {
 				runs++;
-				cx.get(s);
+				const n = cx.get(s);
 				cx.recover((e) => errs.push(e.error));
-				k = cx.compute(() => {
-					cx.cleanup(() => {});
-					return 1;
-				});
 				const k2 = cx.compute((cx2) => {
 					cx2.cleanup(() => {
-						throw "inner";
+						if (n > 0) {
+							throw "inner " + n;
+						}
 					});
 					return 2;
 				});
@@ -75,11 +73,12 @@ describe("a compute knows its owner", () => {
 				c.dispose(k2);
 			});
 		});
-		expect(errs).toEqual(["inner"]);
 		expect(runs).toBe(1);
-		c.set(s, 1);
+		expect(thrown(() => c.set(s, 1)).error).toBe("inner 1");
 		expect(runs).toBe(2);
-		expect(errs).toEqual(["inner", "inner"]);
+		expect(thrown(() => c.set(s, 2)).error).toBe("inner 2");
+		expect(runs).toBe(3);
+		expect(errs).toEqual([]);
 	});
 
 	test("a compute made on the global c has no owner: dispose() throws its teardown's error", () => {
@@ -94,45 +93,30 @@ describe("a compute knows its owner", () => {
 		expect(err.error).toBe("alone");
 	});
 
-	test("a task's guard fn that throws fails into the task's owner", async () => {
+	test("a task's guard fn that throws is thrown by the flush, and the owner's handler is not asked", async () => {
 		const errs = [];
 		const s = signal(0);
+		let t;
 		root((r) => {
 			r.recover((e) => errs.push(e.error));
-			r.task((cx) => {
-				cx.guard(() => {
-					throw "guard failed";
-				});
-				return Promise.resolve(cx.get(s));
+			t = r.task((cx) => {
+				const n = cx.get(s);
+				if (n > 0) {
+					cx.guard(() => {
+						throw "guard failed";
+					});
+				}
+				return Promise.resolve(n);
+			});
+			r.effect((cx) => {
+				cx.get(t);
 			});
 		});
 		await settle();
-		expect(errs).toEqual(["guard failed"]);
-	});
-});
-
-(SRC ? describe : describe.skip)("a compute knows its owner: bookkeeping", () => {
-	test("a long-lived owner drops the computes disposed under it", () => {
-		let owner;
-		root((r) => {
-			owner = r;
-		});
-		for (let i = 0; i < 100; i++) {
-			c.dispose(owner.compute(() => i));
-		}
-		expect(owner._owned.length).toBe(0);
-	});
-
-	test("the owner is set by adoption and cleared on disposal", () => {
-		let owner, k;
-		root((r) => {
-			owner = r;
-			k = r.compute(() => 1);
-		});
-		expect(k._owner).toBe(owner);
-		expect(c.compute(() => 1)._owner).toBe(null);
-		c.dispose(k);
-		expect(k._owner).toBe(null);
+		expect(thrown(() => c.set(s, 1)).error).toBe("guard failed");
+		await settle();
+		expect(errs).toEqual([]);
+		expect(c.peek(t)).toBe(1);
 	});
 });
 

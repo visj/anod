@@ -153,7 +153,7 @@ class Receiver {
 		this._hooks;
 		/** @type {Array<Receiver> | null} */
 		this._owned;
-		/** @type {Owner | null} */
+		/** @type {Owner | null} Null on a compute, from its prototype. */
 		this._owner;
 	}
 	/** @returns {void} */

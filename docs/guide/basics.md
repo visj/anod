@@ -51,6 +51,8 @@ const app = root((c: RootContext) => {
 c.dispose(app);
 ```
 
+Create nodes in the run of their owner: the root's fn, or an effect's. A root's or an effect's `c` kept past its run and used to create nodes later, from an event handler or a timer, is not supported: each node it creates stays in its owner's list until the owner runs again or is disposed, so an owner that lives long keeps every one of them, even those disposed on their own. For nodes made on demand, create an effect for them, or use the global `c`, whose nodes nothing owns.
+
 ## Signal
 
 A signal holds a value. `c.peek(signal)` returns it, `c.get(signal)` returns it and subscribes, and `c.set(signal, value)` writes it.
