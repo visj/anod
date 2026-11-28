@@ -207,9 +207,9 @@ declare const CHANNEL: unique symbol;
  * holds its last value, as a signal does, and changes only by writes.
  * While posts to it are in flight it is loading, and shows what they
  * wrote on top of its value. A post that fails takes its writes back,
- * and the channel holds the error, as a failed task does: c.get()
- * throws it, until the channel is written again. Like a signal, it has
- * no owner.
+ * and the channel holds the error until it is written again:
+ * `c.error()` gives it, while `c.get()` gives the value with the failed
+ * writes taken back. Like a signal, it has no owner.
  */
 export interface Channel<T = any> extends Signal<T> {
 	/** For the type checker only: what c.post() targets. */
@@ -639,6 +639,22 @@ export interface Factory extends Toucher, Poster {
 	 * takes a context can read through `c.get()` whichever it is given.
 	 */
 	get<T>(sender: ReadonlySignal<T>): T;
+	/**
+	 * The sender's Defect, or null. In a run it subscribes; on the global
+	 * `c` and on a root it reads without subscribing. Never throws for it.
+	 */
+	error(sender: ReadonlySignal): Defect | null;
+	/**
+	 * Whether anything a run has read is loading: the global `c` and a
+	 * root read nothing, so never.
+	 */
+	loading(): boolean;
+	/**
+	 * Whether a sender, or any of several, is loading. In a run it
+	 * subscribes; on the global `c` and on a root it reads without
+	 * subscribing.
+	 */
+	loading(senders: ReadonlySignal | ReadonlySignal[]): boolean;
 	// Unbound compute
 	compute<U>(fn: (c: ComputeReader) => U): Compute<U>;
 	compute<U>(fn: (c: ComputeReader, prev: U) => U, seed: U, opts?: Mode): Compute<U>;

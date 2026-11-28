@@ -36,16 +36,6 @@ function failed(req) {
     req.fail(new Error("offline"));
 }
 
-/**
- * The value under a channel's error, read with an updater that keeps it.
- * It is a write, so it ends the error: call it last.
- */
-function beneath(ch) {
-    let value;
-    c.set(ch, (v) => (value = v));
-    return value;
-}
-
 describe("channel(value)", () => {
     test("holds its value, and is not loading", () => {
         const cart = channel(["a"]);
@@ -103,23 +93,28 @@ describe("channel(value)", () => {
         failed(take("b"));
         expect(cart.is(Status.Loading)).toBe(false);
         expect(cart.is(Status.Error)).toBe(true);
-        /** The global c.peek() gives the Defect, as for a failed task. */
-        expect(c.peek(cart) instanceof Defect).toBe(true);
-        expect(c.peek(cart).error.message).toBe("offline");
-        expect(beneath(cart)).toEqual(["a"]);
+        /** The global c.error() gives the Defect; c.peek() the value
+         *  the failed write was taken out of. */
+        expect(c.error(cart) instanceof Defect).toBe(true);
+        expect(c.error(cart).error.message).toBe("offline");
+        expect(c.peek(cart)).toEqual(["a"]);
+        expect(cart.is(Status.Error)).toBe(true);
     });
 
-    test("a reader's c.get() of a failed channel throws its error", () => {
+    test("a reader's c.get() of a failed channel gives the value taken back, and c.error() its error", () => {
         const { request, take } = requests();
         const cart = channel(["a"]);
         const seen = [];
         const r = root((c) => {
             c.effect((c) => {
+                let value;
                 try {
-                    seen.push(c.get(cart).join(","));
+                    value = c.get(cart).join(",");
                 } catch (err) {
-                    seen.push(err.error.message);
+                    value = "threw " + err.error.message;
                 }
+                const err = c.error(cart);
+                seen.push(err === null ? value : value + " " + err.error.message);
             });
         });
         c.post(cart, (c) => {
@@ -127,7 +122,7 @@ describe("channel(value)", () => {
             request(c, "b");
         });
         failed(take("b"));
-        expect(seen).toEqual(["a", "a,b", "offline"]);
+        expect(seen).toEqual(["a", "a,b", "a offline"]);
         c.dispose(r);
     });
 
@@ -245,8 +240,8 @@ describe("channel(value)", () => {
         expect(shown()).toBe(3);
         failed(take("B"));
         expect(qty.is(Status.Loading)).toBe(false);
-        expect(c.peek(qty).error.message).toBe("offline");
-        expect(beneath(qty)).toBe(2);
+        expect(c.error(qty).error.message).toBe("offline");
+        expect(c.peek(qty)).toBe(2);
     });
 
     test("posts to one channel send their requests one at a time, in the order they started", () => {
@@ -284,7 +279,7 @@ describe("channel(value)", () => {
         expect(qty.is(Status.Loading)).toBe(false);
         /** The plain write came before the failure: the error stays. */
         expect(qty.is(Status.Error)).toBe(true);
-        expect(beneath(qty)).toBe(10);
+        expect(c.peek(qty)).toBe(10);
     });
 
     test("a refresh does nothing, during a post or after", () => {
@@ -454,6 +449,121 @@ describe("channel(value)", () => {
         })();
         take("b").ok();
         await expectCollected([ref]);
+    });
+
+    test("a compute, a bound compute, a bound effect and c.on() over a failed channel keep running with the value taken back", () => {
+        const { request, take } = requests();
+        const cart = channel(["a"]);
+        const size = c.compute((c) => c.get(cart).length);
+        const bound = c.compute(cart, (l) => l.join(","));
+        const seen = [];
+        const on = [];
+        const e = c.effect(cart, (l) => { seen.push(l.join(",")); });
+        const a = c.on(cart, (l) => { on.push(l.join(",")); });
+        c.post(cart, (c) => {
+            c.set(cart, (l) => [...l, "b"]);
+            request(c, "b");
+        });
+        expect([c.peek(size), c.peek(bound)]).toEqual([2, "a,b"]);
+        failed(take("b"));
+        expect(cart.is(Status.Error)).toBe(true);
+        /** None of them fails: they read ["a"], and the channel keeps the error. */
+        expect([c.peek(size), c.peek(bound)]).toEqual([1, "a"]);
+        expect([size.is(Status.Error), bound.is(Status.Error), e.is(Status.Error), a.is(Status.Error)]).toEqual([false, false, false, false]);
+        expect(seen).toEqual(["a", "a,b", "a"]);
+        expect(on).toEqual(["a", "a,b", "a"]);
+        /** And they go on with the next write, which ends the error. */
+        c.set(cart, (l) => [...l, "c"]);
+        expect(cart.is(Status.Error)).toBe(false);
+        expect([c.peek(size), c.peek(bound)]).toEqual([2, "a,c"]);
+        expect(seen).toEqual(["a", "a,b", "a", "a,c"]);
+        expect(on).toEqual(["a", "a,b", "a", "a,c"]);
+        c.dispose(e);
+        c.dispose(a);
+    });
+
+    test("the global c.error() and a root's c.error() read a failed channel's Defect without subscribing", () => {
+        const { request, take } = requests();
+        const qty = channel(1);
+        const global = [];
+        const fromRoot = [];
+        const inRun = [];
+        let rc;
+        const r = root((r) => {
+            rc = r;
+            fromRoot.push(r.error(qty));
+            /** Reads the channel through the global c and the root's c only. */
+            r.effect(() => {
+                global.push(c.error(qty));
+                fromRoot.push(rc.error(qty));
+            });
+            /** The run's own c.error() subscribes. */
+            r.effect((cx) => { inRun.push(cx.error(qty)); });
+        });
+        c.post(qty, (c) => {
+            c.set(qty, 2);
+            request(c, "A");
+        });
+        failed(take("A"));
+        expect(qty.is(Status.Error)).toBe(true);
+        /** The effect that read through the global and root c never ran again. */
+        expect([global, fromRoot]).toEqual([[null], [null, null]]);
+        expect(inRun.length).toBe(3);
+        const defect = inRun[2];
+        expect(defect instanceof Defect && defect.error.message).toBe("offline");
+        expect(c.error(qty)).toBe(defect);
+        expect(rc.error(qty)).toBe(defect);
+        /** c.peek() gives the value taken back, on either. */
+        expect([c.peek(qty), rc.peek(qty)]).toEqual([1, 1]);
+        /** A write ends the error, for them too. */
+        c.set(qty, 3);
+        expect([c.error(qty), rc.error(qty)]).toEqual([null, null]);
+        c.dispose(r);
+    });
+
+    test("the global c.loading() reads a channel's loading without subscribing, and with no sender is false", () => {
+        const { request, take } = requests();
+        const qty = channel(1);
+        const seen = [];
+        const e = c.effect(() => { seen.push(c.loading(qty)); });
+        let rc;
+        const r = root((r) => { rc = r; });
+        expect([c.loading(qty), rc.loading(qty), c.loading(), rc.loading()]).toEqual([false, false, false, false]);
+        c.post(qty, (c) => {
+            c.set(qty, 2);
+            request(c, "A");
+        });
+        expect([c.loading(qty), rc.loading(qty), c.loading([qty]), c.loading()]).toEqual([true, true, true, false]);
+        failed(take("A"));
+        expect([c.loading(qty), rc.loading(qty), c.loading(), rc.loading()]).toEqual([false, false, false, false]);
+        expect(seen).toEqual([false]);
+        c.dispose(e);
+        c.dispose(r);
+    });
+
+    test("a waiter on a channel that has failed still resumes with onReject, given the Defect", async () => {
+        const { request, take } = requests();
+        const qty = channel(1);
+        c.post(qty, (c) => {
+            c.set(qty, 2);
+            request(c, "A");
+        });
+        failed(take("A"));
+        const log = [];
+        const read = c.task((c) => {
+            c.suspend(qty, (n) => {
+                log.push("resolve " + n);
+                return n;
+            }, (err) => {
+                log.push("reject " + (err instanceof Defect) + " " + err.error.message);
+                return -1;
+            });
+        });
+        const e = c.effect((c) => { c.get(read); });
+        await tick();
+        expect(log).toEqual(["reject true offline"]);
+        expect([c.peek(read), read.is(Status.Error), qty.is(Status.Error), c.peek(qty)]).toEqual([-1, false, true, 1]);
+        c.dispose(e);
     });
 
     test("is collected once a post on it has failed", async () => {

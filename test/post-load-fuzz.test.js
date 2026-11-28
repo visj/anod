@@ -30,14 +30,16 @@ import { signal, root, c, channel, Status } from "#anod";
  *
  * Checked: a channel never shows a token twice, and never one of a post
  * that failed; it holds an error exactly from the failure of a post to
- * it until the next write to it lands, and no failure reaches a recover
- * handler; and whenever nothing is in flight, each channel holds exactly
- * what the server holds (or its error), each refetch task holds the
- * server's string, each task made from a channel holds what it makes of
- * it (or the channel's error), and every spawn that waits on a channel
- * or a task (from a step, with an array, with a callback) has resumed
- * with it. One client that sends in turn never needs a refetch to agree
- * with the server.
+ * it until the next write to it lands (c.error() on the global c, on a
+ * root and in a reader gives it), and no failure reaches a recover
+ * handler; a channel in error still gives its value on every read, with
+ * the failed posts' writes taken out; and whenever nothing is in flight,
+ * each channel holds exactly what the server holds, error or not, each
+ * refetch task holds the server's string, each task made from a channel
+ * holds what it makes of it, and every spawn that waits on a channel or
+ * a task (from a step, with an array, with a callback) has resumed with
+ * it, or with the channel's error. One client that sends in turn never
+ * needs a refetch to agree with the server.
  */
 function mulberry32(a) {
     return function () {
@@ -114,7 +116,7 @@ async function runServer(seed, steps) {
                     loads.push({ snapshot: server[i], resolve });
                 }), (v) => v);
             }, "s" + i));
-            /** Fails with the channel's error, as any reader of it does. */
+            /** Reads a failed channel's value, the failed writes taken out: it never fails. */
             derived.push(cx.task((c) => {
                 c.get(rev);
                 const v = c.get(chans[i]);
@@ -128,6 +130,8 @@ async function runServer(seed, steps) {
     const seen = [];
     const seenRemote = [];
     const seenDerived = [];
+    const seenErr = [];
+    const errorOf = (defect) => (defect === null ? null : defect.error);
     const read = (c, node) => {
         try {
             return c.get(node);
@@ -139,13 +143,16 @@ async function runServer(seed, steps) {
         cx.recover((err) => { errors.push(err); });
         for (let i = 0; i < NT; i++) {
             cx.effect((c) => { seen[i] = read(c, chans[i]); });
+            cx.effect((c) => { seenErr[i] = errorOf(c.error(chans[i])); });
             cx.effect((c) => { seenRemote[i] = read(c, remote[i]); });
             cx.effect((c) => { seenDerived[i] = read(c, derived[i]); });
         }
     });
-    /** What each channel should show when nothing is in flight. */
-    const truth = (i) => (error[i] !== null ? errMark(error[i]) : server[i]);
-    const truthDerived = (i) => (error[i] !== null ? errMark(error[i]) : made(server[i]));
+    /** What each channel should show when nothing is in flight: its value, error or not. */
+    const truth = (i) => server[i];
+    const truthDerived = (i) => made(server[i]);
+    /** What a waiter on a channel resumes with: onReject gets a failed channel's error. */
+    const waited = (i) => (error[i] !== null ? errMark(error[i]) : server[i]);
     /** Waiters of every form: each run must resume, with what they wait on holds. */
     const waiters = [];
     const waitRoot = root((cx) => {
@@ -160,7 +167,7 @@ async function runServer(seed, steps) {
         };
         for (let i = 0; i < NT; i++) {
             const j = ri(NT);
-            const single = { runs: 0, done: 0, got: null, want: () => truth(i) };
+            const single = { runs: 0, done: 0, got: null, want: () => waited(i) };
             /** Waits on the channel from a step, after a promise. */
             cx.spawn((c) => {
                 single.runs++;
@@ -180,7 +187,7 @@ async function runServer(seed, steps) {
                     both.done++;
                 }, rejected(both));
             });
-            const called = { runs: 0, done: 0, got: null, want: () => truth(i) };
+            const called = { runs: 0, done: 0, got: null, want: () => waited(i) };
             cx.spawn((c) => {
                 called.runs++;
                 c.suspend(chans[i], got(called), rejected(called));
@@ -281,13 +288,17 @@ async function runServer(seed, steps) {
             if (chans[i].is(Status.Error) !== (error[i] !== null)) {
                 fail(step, `channel ${i} error is ${chans[i].is(Status.Error)}, want ${error[i] !== null}`);
             }
-            const value = c.peek(chans[i]);
-            if (error[i] !== null) {
-                if (!same(value, errMark(error[i]))) {
-                    fail(step, `channel ${i} is ${show(value)}, want ${show(errMark(error[i]))}`);
-                }
-                continue;
+            /** The global c and a root read the error without subscribing; a reader subscribes. */
+            const globalErr = errorOf(c.error(chans[i]));
+            const rootErr = errorOf(rc.error(chans[i]));
+            if (globalErr !== error[i] || rootErr !== error[i] || seenErr[i] !== error[i]) {
+                fail(step, `channel ${i}'s error is ${show(errMark(globalErr))} (root ${show(errMark(rootErr))}, its reader saw ${show(errMark(seenErr[i]))}), want ${show(errMark(error[i]))}`);
             }
+            if (c.loading(chans[i]) !== chans[i].is(Status.Loading)) {
+                fail(step, `channel ${i}'s global c.loading() is ${c.loading(chans[i])}, its state ${chans[i].is(Status.Loading)}`);
+            }
+            /** Error or not, a read gives the value. */
+            const value = c.peek(chans[i]);
             if (typeof value !== "string") {
                 fail(step, `channel ${i} is ${show(value)}, want a string`);
                 continue;
@@ -321,6 +332,7 @@ async function runServer(seed, steps) {
                     fail(step, `refetch task ${i} holds ${show(c.peek(remote[i]))} (its reader saw ${show(seenRemote[i])}), the server ${server[i]}`);
                 }
                 const want = truthDerived(i);
+                /** It never fails: a Defect it held would show as an error. */
                 const got = derived[i].is(Status.Error) ? errMark(c.peek(derived[i]).error) : c.peek(derived[i]);
                 if (!same(got, want) || !same(seenDerived[i], want)) {
                     fail(step, `task ${i} made from the channel holds ${show(got)} (its reader saw ${show(seenDerived[i])}), want ${show(want)}`);

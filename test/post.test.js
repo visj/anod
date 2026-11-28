@@ -75,14 +75,16 @@ function watch(ch) {
     return seen;
 }
 
-/** The value a channel holds under its error, which an updater is
- *  given. The write ends the error. */
+/** The value a channel holds under its error: c.peek() gives it, and an
+ *  updater is given the same. The write ends the error: call it last. */
 function under(ch) {
+    const peeked = c.peek(ch);
     let value;
     c.set(ch, (v) => {
         value = v;
         return v;
     });
+    expect(value).toBe(peeked);
     return value;
 }
 
@@ -257,7 +259,7 @@ describe("c.post()", () => {
                 c.suspend(() => { throw new Error("bad request"); });
             });
             expect(qty.is(Status.Error)).toBe(true);
-            expect(c.peek(qty).error.message).toBe("bad request");
+            expect(c.error(qty).error.message).toBe("bad request");
             expect(under(qty)).toBe(1);
         });
 
@@ -521,7 +523,7 @@ describe("c.post()", () => {
     });
 
     describe("a post that fails", () => {
-        test("puts its channel in the error state: a global read gives the Defect", () => {
+        test("puts its channel in the error state: a global c.error() gives the Defect, and a global read the value taken back", () => {
             const { request, take } = requests();
             const ch = channel(1);
             c.post(ch, (c) => {
@@ -530,34 +532,35 @@ describe("c.post()", () => {
             });
             const err = new Error("offline");
             take("a").fail(err);
-            const defect = c.peek(ch);
+            const defect = c.error(ch);
             expect(defect).toBeInstanceOf(Defect);
             expect(defect.type).toBe(Defect.Panic);
             expect(defect.error).toBe(err);
-            expect(c.get(ch)).toBe(defect);
+            expect(c.peek(ch)).toBe(1);
+            expect(c.get(ch)).toBe(1);
             expect([ch.is(Status.Error), ch.is(Status.Loading)]).toEqual([true, false]);
         });
 
-        test("c.error() gives the Defect in a run, and c.get() throws it", () => {
+        test("c.error() gives the Defect in a run, and c.get() the value taken back, without throwing", () => {
             const { request, take } = requests();
             const ch = channel(1);
             const seen = [];
             c.effect((c) => {
                 const err = c.error(ch);
-                let thrown = null;
+                let value;
                 try {
-                    c.get(ch);
+                    value = c.get(ch);
                 } catch (e) {
-                    thrown = e;
+                    value = "threw";
                 }
-                seen.push(err === null ? "ok" : thrown === err ? "threw its error" : "threw something else");
+                seen.push([err === null ? null : err.error.message, value]);
             });
             c.post(ch, (c) => {
                 c.set(ch, 2);
                 request(c, "a");
             });
             take("a").fail(new Error("no"));
-            expect(seen).toEqual(["ok", "ok", "threw its error"]);
+            expect(seen).toEqual([[null, 1], [null, 2], ["no", 1]]);
         });
 
         test("goes to no handler of the owner that posted, and is thrown to no one", () => {
@@ -578,7 +581,8 @@ describe("c.post()", () => {
                 threw = true;
             }
             expect([errors, threw]).toEqual([[], false]);
-            expect(c.peek(qty).error.message).toBe("offline");
+            expect(c.error(qty).error.message).toBe("offline");
+            expect(c.peek(qty)).toBe(1);
             c.dispose(r);
         });
 
@@ -727,7 +731,7 @@ describe("c.post()", () => {
             c.post(ch, add, 3);
             take(2).fail(new Error("first"));
             take(3).fail(new Error("second"));
-            expect(c.peek(ch).error.message).toBe("second");
+            expect(c.error(ch).error.message).toBe("second");
             expect(ch.is(Status.Loading)).toBe(false);
             expect(under(ch)).toBe(1);
         });
@@ -741,7 +745,7 @@ describe("c.post()", () => {
             });
             api.calls[0].resolve();
             await tick();
-            expect(c.peek(ch).error.message).toBe("parse");
+            expect(c.error(ch).error.message).toBe("parse");
             expect(under(ch)).toBe(1);
         });
 
@@ -754,7 +758,7 @@ describe("c.post()", () => {
             });
             api.calls[0].reject(new Error("no"));
             await tick();
-            expect(c.peek(ch).error.message).toBe("no");
+            expect(c.error(ch).error.message).toBe("no");
             expect(under(ch)).toBe(1);
         });
 
@@ -793,7 +797,7 @@ describe("c.post()", () => {
                 c.suspend((_, reject) => { fail = reject; }, () => {}, () => { throw new Error("rethrown"); });
             });
             fail(new Error("no"));
-            expect(c.peek(ch).error.message).toBe("rethrown");
+            expect(c.error(ch).error.message).toBe("rethrown");
             expect(under(ch)).toBe(1);
         });
 
@@ -827,7 +831,8 @@ describe("c.post()", () => {
                     throw new Error("boom");
                 });
             }).toThrow();
-            expect(c.peek(ch).error.message).toBe("no");
+            expect(c.error(ch).error.message).toBe("no");
+            expect(under(ch)).toBe(1);
         });
 
         test("a post made in a post fails only its own channel", () => {
@@ -844,7 +849,8 @@ describe("c.post()", () => {
             });
             take("inner").fail(new Error("inner failed"));
             take("outer").ok();
-            expect(c.peek(inner).error.message).toBe("inner failed");
+            expect(c.error(inner).error.message).toBe("inner failed");
+            expect(c.peek(inner)).toBe(1);
             expect([c.peek(outer), outer.is(Status.Error)]).toEqual([2, false]);
         });
 
@@ -1231,7 +1237,7 @@ describe("c.post()", () => {
             expect(c.peek(qty)).toBe(2);
             api.calls[0].reject(new Error("offline"));
             await tick();
-            expect(c.peek(qty).error.message).toBe("offline");
+            expect(c.error(qty).error.message).toBe("offline");
             expect(under(qty)).toBe(1);
         });
 
@@ -1320,7 +1326,7 @@ describe("c.post()", () => {
             first.calls[0].reject(new Error("no"));
             await tick();
             expect(second.calls.length).toBe(0);
-            expect(c.peek(from).error.message).toBe("no");
+            expect(c.error(from).error.message).toBe("no");
             expect(under(from)).toBe("x");
         });
 
@@ -1615,12 +1621,12 @@ describe("c.post()", () => {
             c.post(a, (pc) => {
                 pc.set(a, (v) => v + "+x");
                 pc.suspend((resolve) => {
-                    payload = [a.is(Status.Error), c.peek(a).error.message];
+                    payload = [a.is(Status.Error), c.error(a).error.message, c.peek(a)];
                     resolve();
                 });
             });
             fail(new Error("no"));
-            expect(payload).toEqual([true, "no"]);
+            expect(payload).toEqual([true, "no", "a0+x"]);
             expect(under(a)).toBe("a0+x");
         });
 

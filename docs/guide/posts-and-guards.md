@@ -29,11 +29,11 @@ A cart that holds 1, two clicks on plus, each a post that writes `(q) => q + 1`,
 | Click B | 1 | A: +1, B: +1 | 3 |
 | A's request answers 2 | 1 | A: +1, A: 2, B: +1 | 3 |
 | A settles | 2 | B: +1 | 3 |
-| B's request fails | 2 | | the error |
+| B's request fails | 2 | | 2, with B's error |
 
 A's answer went next to A's guess, under B's write, so the page kept showing 3. A plain `c.set(cart, 10)` at any point goes to the end of the list as a write that is settled already: the page shows 10, and A and B go on as before.
 
-**A failed post leaves its error on the channel**, as a failed task does: `is(Status.Error)` is true, `c.error(cart)` returns the `Defect`, and `c.get(cart)` throws it. The error stays until the channel is written again, by a plain write or by a post: the next click's `(q) => q + 1` gets 2, the value with B's write taken back, and the page shows 3. A post that has only started doesn't clear it, nor does an older post that settles without writing. So a failure is never missed, even when other posts are still in flight, and even a post that wrote nothing leaves its error. Nothing else hears of it: a failure doesn't go to `c.recover()` handlers, and the flush doesn't throw it.
+**A failed post leaves its error on the channel:** `is(Status.Error)` is true and `c.error(cart)` returns the `Defect`, while `c.get(cart)` keeps giving the value, with the failed writes taken back, so the page can show both. Unlike a failed task, which has no value to show, a channel always has one. A node that waits on the channel with `c.suspend()` gets the error in `onReject`. The error stays until the channel is written again, by a plain write or by a post: the next click's `(q) => q + 1` gets 2 and the page shows 3. A post that has only started doesn't clear it, nor does an older post that settles without writing. So a failure is never missed, even when other posts are still in flight, and even a post that wrote nothing leaves its error. Nothing else hears of it: a failure doesn't go to `c.recover()` handlers, and the flush doesn't throw it.
 
 The same thing with a list of todos:
 
@@ -63,11 +63,10 @@ function remove(c, id) {
 root((c) => {
 	c.effect((c) => {
 		const error = c.error(todos);
-		if (error !== null) {
-			console.log("Couldn't save:", error.error);
-		} else {
-			console.log(c.get(todos).map((t) => t.text).join(", "), c.loading(todos) ? "(saving)" : "");
-		}
+		console.log(
+			c.get(todos).map((t) => t.text).join(", "),
+			c.loading(todos) ? "(saving)" : error !== null ? "(couldn't save: " + error.error + ")" : ""
+		);
 	});
 });
 

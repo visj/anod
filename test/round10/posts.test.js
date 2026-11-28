@@ -34,12 +34,15 @@ function catching(fn) {
 }
 
 /**
- * The value under a channel's error, read with an updater that keeps it.
- * It is a write, so it ends the error: call it last.
+ * The value under a channel's error: c.peek() gives it, and an updater
+ * that keeps it is given the same. It is a write, so it ends the error:
+ * call it last.
  */
 function beneath(ch) {
+    const peeked = c.peek(ch);
     let value;
     c.set(ch, (v) => (value = v));
+    expect(value).toBe(peeked);
     return value;
 }
 
@@ -172,8 +175,9 @@ describe("posts and their request", () => {
             });
             expect(catching(() => answer())).toBe(null);
             await settle();
-            expect([t.is(Status.Loading), t.is(Status.Error), c.peek(t).error.message]).toEqual([false, true, "invalid"]);
+            expect([t.is(Status.Loading), t.is(Status.Error), c.error(t).error.message]).toEqual([false, true, "invalid"]);
             expect(sent).toBe(0);
+            expect(beneath(t)).toBe(1);
         });
     });
 
@@ -221,7 +225,7 @@ describe("failure routing", () => {
         c.dispose(eff);
         const thrown = catching(() => fail(new Error("offline")));
         expect([thrown, errs.length]).toEqual([null, 0]);
-        expect([qty.is(Status.Error), c.peek(qty).error.message]).toEqual([true, "offline"]);
+        expect([qty.is(Status.Error), c.error(qty).error.message]).toEqual([true, "offline"]);
         expect(beneath(qty)).toBe(1);
         c.dispose(r);
     });
@@ -244,7 +248,7 @@ describe("failure routing", () => {
         });
         const thrown = catching(() => fail(new Error("offline")));
         expect([thrown, errs.length, runs, eff.is(Status.Error)]).toEqual([null, 0, 1, false]);
-        expect([qty.is(Status.Error), c.peek(qty).error.message]).toEqual([true, "offline"]);
+        expect([qty.is(Status.Error), c.error(qty).error.message, c.peek(qty)]).toEqual([true, "offline", 1]);
         c.dispose(r);
     });
 
@@ -264,7 +268,7 @@ describe("failure routing", () => {
         c.dispose(r);
         const thrown = catching(() => fail(new Error("offline")));
         expect([thrown, errs.length]).toEqual([null, 0]);
-        expect([qty.is(Status.Error), c.peek(qty).error.message]).toEqual([true, "offline"]);
+        expect([qty.is(Status.Error), c.error(qty).error.message]).toEqual([true, "offline"]);
         expect(beneath(qty)).toBe(1);
     });
 
@@ -385,7 +389,7 @@ describe("pinned (passing): posts that settle out of order", () => {
         expect([c.peek(qty), qty.is(Status.Loading)]).toEqual([12, true]);
         d1.reject(new Error("offline"));
         await settle();
-        expect([qty.is(Status.Error), qty.is(Status.Loading), c.peek(qty).error.message]).toEqual([true, false, "offline"]);
+        expect([qty.is(Status.Error), qty.is(Status.Loading), c.error(qty).error.message]).toEqual([true, false, "offline"]);
         expect(beneath(qty)).toBe(11);
     });
 
@@ -412,10 +416,10 @@ describe("pinned (passing): posts that settle out of order", () => {
         expect(c.peek(qty)).toBe(5);
         d2.reject(new Error("a"));
         await settle();
-        expect(c.peek(qty).error.message).toBe("a");
+        expect([c.error(qty).error.message, c.peek(qty)]).toEqual(["a", 2]);
         d1.reject(new Error("b"));
         await settle();
-        expect([c.peek(qty).error.message, qty.is(Status.Loading)]).toEqual(["b", false]);
+        expect([c.error(qty).error.message, qty.is(Status.Loading)]).toEqual(["b", false]);
         expect(beneath(qty)).toBe(1);
     });
 

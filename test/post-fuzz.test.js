@@ -37,11 +37,15 @@ import { root, c, channel, Status } from "#anod";
  * A channel is loading while a post to it is unsettled. A post that
  * fails puts its channel in the error state, with its error; any write
  * that lands on the channel after that ends it, and nothing else does: a
- * post starting, or one settling, keeps it.
+ * post starting, or one settling, keeps it. A channel in the error state
+ * still gives its value on every read, c.get() and c.peek(): the truth
+ * with the failed posts' writes taken out. Its error is read with
+ * c.error().
  *
- * Checked after every step: each channel shows the truth (its value, or
- * the Defect that holds the error), its error and loading states, each
- * watching effect last saw the truth, a request is only sent once no
+ * Checked after every step: each channel shows the truth (its value on
+ * c.peek(), and its error on the global and the root's c.error()), its
+ * error and loading states, each watching effect last saw the truth, and
+ * no reader's c.get() threw, a request is only sent once no
  * older unsettled post to its channel is left, a failure reaches no
  * recover handler and no flush, and in the end every post has settled
  * and no channel is loading.
@@ -113,7 +117,7 @@ async function runPosts(seed, steps) {
             seen.push(null);
             seenErr.push(null);
             seenLoading.push(null);
-            /** Reads with c.get(), which throws the channel's error. */
+            /** Reads with c.get(), which gives a failed channel's value and never throws. */
             cx.effect((c) => {
                 try {
                     seen[i] = c.get(chans[i]);
@@ -128,7 +132,8 @@ async function runPosts(seed, steps) {
                 seenLoading[i] = c.loading(chans[i]);
             });
         }
-        /** One reader of every channel at once: it must never be left on a mix. */
+        /** One reader of every channel at once: it must never be left on a
+         *  mix. A throw is recorded, and never matches the truth. */
         cx.effect((c) => {
             const parts = [];
             for (let i = 0; i < NN; i++) {
@@ -153,7 +158,9 @@ async function runPosts(seed, steps) {
         }
         return v;
     };
-    const shown = (i) => (truth[i].error !== null ? errMark(truth[i].error) : value(i));
+    /** What every read shows: the value, whether or not the channel holds an error. */
+    const shown = (i) => value(i);
+    const errorOf = (defect) => (defect === null ? null : defect.error);
     const loading = (i) => truth[i].entries.some((e) => e.post !== null && e.post.state === "open");
     /** A post's write to its channel goes in its place, any other at the end. A write ends the error. */
     const enter = (i, post, write, lands = true) => {
@@ -415,6 +422,18 @@ async function runPosts(seed, steps) {
             }
             if (!same(seen[i], want)) {
                 fail(step, `channel ${i}'s reader saw ${show(seen[i])}, want ${show(want)}`);
+            }
+            /** The global c and a root read the error without subscribing. */
+            const globalErr = errorOf(c.error(chans[i]));
+            if (globalErr !== truth[i].error) {
+                fail(step, `channel ${i}'s global c.error() is ${show(errMark(globalErr))}, want ${show(errMark(truth[i].error))}`);
+            }
+            const rootErr = errorOf(rc.error(chans[i]));
+            if (rootErr !== truth[i].error) {
+                fail(step, `channel ${i}'s root c.error() is ${show(errMark(rootErr))}, want ${show(errMark(truth[i].error))}`);
+            }
+            if (c.loading(chans[i]) !== loading(i)) {
+                fail(step, `channel ${i}'s global c.loading() is ${c.loading(chans[i])}, want ${loading(i)}`);
             }
             if (seenErr[i] !== truth[i].error) {
                 fail(step, `channel ${i}'s error reader saw ${show(errMark(seenErr[i]))}, want ${show(errMark(truth[i].error))}`);

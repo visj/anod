@@ -1453,8 +1453,9 @@ describe("posts: request forms and a step's ends", () => {
 		expect(errors).toEqual([]);
 		for (const ch of [t, u]) {
 			expect([ch.is(Status.Error), ch.is(Status.Loading)]).toEqual([true, false]);
-			expect(c.peek(ch).error.message).toBe("Cannot both suspend() and return a thenable");
-			/** Its write is taken back: an updater gets the value from before. */
+			expect(c.error(ch).error.message).toBe("Cannot both suspend() and return a thenable");
+			/** Its write is taken back: c.peek() and an updater get the value from before. */
+			expect(c.peek(ch)).toBe(0);
 			let under;
 			c.set(ch, (v) => (under = v));
 			expect(under).toBe(0);

@@ -12,7 +12,7 @@ A like button shows +1 at once and saves in the background. With one click at a 
 ## anod
 
 ```js
-const likes = c.task(0);
+const likes = channel(0);
 
 const like = (c, count) => {
 	c.set(likes, count);
@@ -21,18 +21,18 @@ const like = (c, count) => {
 	});
 };
 
-like: () => c.post(like, c.peek(likes) + 1),
+like: () => c.post(likes, like, c.peek(likes) + 1),
 ```
 
-Each click is a post. What a post writes to a task is shown at once, on top of the task's value, and is kept when the post settles or dropped if it fails. The server's count is written at its own post's place, under the clicks made since, so an answer never overwrites a newer click. Posts that write the same task send one at a time, in order. `(saving)` is `c.loading(likes)`, and a failed post's error goes to the owner's `recover()`.
+The count is a channel, and each click is a post to it. What a post writes to its channel is shown at once, on top of the channel's value, and is kept when the post settles or dropped if it fails. The server's count is written at its own post's place, under the clicks made since, so an answer never overwrites a newer click. The posts to a channel send one at a time, in order. `(saving)` is `c.loading(likes)`. A failed post leaves its error on the channel, for `c.error(likes)`, until the next write, while `c.get(likes)` shows the value with the failed write taken back.
 
-- **Round 1:** the first like returns 1 while the second waits, so the task's value is 1 under the second click's 2. The second fails, its write is dropped, and the count is 1.
+- **Round 1:** the first like returns 1 while the second waits, so the channel's value is 1 under the second click's 2. The second fails, its write is dropped, and the count is 1.
 - **Round 2:** both fail. Each takes back its own write, and the count is 1, not the first click's guess.
 
 There is no rollback code and no extra request.
 
 - **Values and updaters:** the clicks write the count they expect, so a failed click's number stays hidden under the next click's until that one settles too. Written as an updater, `(n) => n + 1`, each failure would take its own +1 back at once: `3 (saving)`, `2 (saving)`, `1`.
-- **The caveat:** the count is only as good as what a save returns. Here `api.like()` returns the count. A post that writes no answer keeps its guess, which is right for one writer but not when other users change the count too. For those, `c.refresh(likes)` gets the real value, as Solid's `refresh(server)` does.
+- **The caveat:** the count is only as good as what a save returns. Here `api.like()` returns the count. A post that writes no answer keeps its guess, which is right for one writer but not when other users change the count too. For those, a post that only fetches the count, `c.suspend(() => api.count(), (n) => c.set(likes, n))`, gets the real value in its turn.
 
 ## React + TanStack Query
 

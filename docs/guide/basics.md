@@ -31,7 +31,7 @@ Every callback that anod calls gets a context as `c`. Whatever depends on who is
 
 Every read and write goes through a `c`; a node has no `get()` of its own. `c.get()` subscribes on the contexts of nodes that track what they read. `c.peek()` is on every context, and reads the same value without subscribing.
 
-anod also exports a global `c`, for code that runs outside any callback: top-level code, event handlers, timers. It reads with `c.peek()`, writes with `c.set()` and posts with `c.post()`. The global `c` and a root's `c` track nothing, so on them `c.get()` reads as `c.peek()` does: code that takes a context, such as a component, can read through `c.get()` whether it is given an effect's `c`, a root's or the global one. It can create nodes too, but nothing owns them: they live until they are garbage collected, or until you dispose them.
+anod also exports a global `c`, for code that runs outside any callback: top-level code, event handlers, timers. It reads with `c.peek()`, writes with `c.set()` and posts with `c.post()`. The global `c` and a root's `c` track nothing, so on them `c.get()`, `c.error()` and `c.loading()` read without subscribing: code that takes a context, such as a component, can read through them whether it is given an effect's `c`, a root's or the global one. It can create nodes too, but nothing owns them: they live until they are garbage collected, or until you dispose them.
 
 Inside a callback, use the callback's own `c`. Naming the parameter `c` in every callback, as the examples here do, shadows the outer one, so the nearest context is always the one in reach.
 

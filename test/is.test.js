@@ -119,7 +119,9 @@ describe("is()", () => {
         const e = c.effect((cx) => { seen.push(cx.error(t)); });
         expect(t.is(Status.Error)).toBe(true);
         expect(seen[0] instanceof Defect && seen[0].error.message).toBe("failed");
-        expect(c.peek(t)).toBe(seen[0]);
+        /** The global c.error() reads the same Defect; c.peek() the value from before the post. */
+        expect(c.error(t)).toBe(seen[0]);
+        expect(c.peek(t)).toBe(1);
         expect(errors).toEqual([]);
         /** A write made after the failure clears it. */
         c.set(t, 3);
@@ -168,11 +170,13 @@ describe("is()", () => {
         expect("disposed" in e).toBe(false);
         expect("disposed" in r).toBe(false);
         /** c.loading() and c.error() are a context's checks of a sender,
-         *  which a compute and an effect are; a root has neither. */
+         *  which a compute and an effect are; a root and the global c
+         *  have them too, as readers that do not subscribe. */
         for (const name of ["loading", "error"]) {
             expect(typeof n[name]).toBe("function");
             expect(typeof e[name]).toBe("function");
-            expect(name in r).toBe(false);
+            expect(typeof r[name]).toBe("function");
+            expect(typeof c[name]).toBe("function");
         }
     });
 

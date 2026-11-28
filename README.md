@@ -69,9 +69,8 @@ function like(c) {
 
 root((c) => {
 	c.effect((c) => {
-		button.textContent = c.error(likes)
-			? "Couldn't save"
-			: c.get(likes) + (c.loading(likes) ? " (saving)" : "");
+		const n = c.get(likes);
+		button.textContent = c.loading(likes) ? `${n} (saving)` : c.error(likes) ? `${n} (couldn't save)` : String(n);
 	});
 });
 button.onclick = () => c.post(likes, like);
@@ -83,10 +82,10 @@ button.onclick = () => c.post(likes, like);
 | Click | 1 (saving) |
 | Click | 2 (saving) |
 | The first save answers 1 | 2 (saving) |
-| The second save fails | Couldn't save |
+| The second save fails | 1 (couldn't save) |
 | Click | 2 (saving) |
 
-The first answer lands in its own click's place, under the second click's +1, and the failure takes back only its own +1: the next click counts from 1. There's no rollback code and no request queue, and the posts to a channel send one at a time, in order.
+The first answer lands in its own click's place, under the second click's +1, and the failure takes back only its own +1. The channel keeps the error until the next write, so the page can say the save failed. There's no rollback code and no request queue, and the posts to a channel send one at a time, in order.
 
 **Elsewhere:** TanStack Query's documented snapshot-and-rollback recipe rolls back to a stale guess here. The pattern that works is a blog post and about 20 lines. Solid 2.0's `createOptimistic` gets it right too.
 

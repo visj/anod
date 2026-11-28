@@ -498,7 +498,10 @@
       "$leavePost": "ho",
       "$Fiber": "so",
       "$resetFiber": "co",
-      "$clearFiber": "ao"
+      "$clearFiber": "ao",
+      "$failed": "wo",
+      "$peekFailed": "yo",
+      "$boundValue": "vo"
     }
   },
   "props": {

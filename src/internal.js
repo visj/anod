@@ -1062,8 +1062,10 @@ function task(depOrFn, fnOrSeed, optsOrSeed, opts) {
  * @returns {Compute<T>}
  */
 function channel(value) {
-	/** The global clock owns nothing: own() reads its flags alone. */
-	return makeCompute(/** @type {Owner} */(/** @type {*} */(c)), FLAG_ASYNC, keepPrev, value);
+	let node = new Compute(keepPrev, FLAG_ASYNC, null, value);
+	/** It never runs: no owner, no deps, and its fn keeps the value. */
+	node._flag = FLAG_ASYNC;
+	return node;
 }
 
 /** @this {Owner} */
@@ -1137,7 +1139,7 @@ function val(sender) {
 				state = sender._flag;
 			}
 			if (state & FLAG_ERROR) {
-				throw sender._value._err;
+				return failed(sender);
 			}
 			return sender._value;
 		}
@@ -1147,7 +1149,7 @@ function val(sender) {
 	if (sender._stamp === version) {
 		/** Already read this run: an errored sender throws on every read. */
 		if (state & FLAG_ERROR) {
-			throw sender._value._err;
+			return failed(sender);
 		}
 		return sender._value;
 	}
@@ -1162,9 +1164,25 @@ function val(sender) {
 		this._read(sender, stamp);
 	}
 	if (sender._flag & FLAG_ERROR) {
-		throw sender._value._err;
+		return failed(sender);
 	}
 	return sender._value;
+}
+
+/**
+ * c.get() of a sender that failed: it throws the error, but a channel
+ * gives the value its failed posts left, and c.error() tells of the
+ * failure, until it is written again.
+ * @throws
+ * @param {Sender} sender
+ * @returns {*}
+ */
+function failed(sender) {
+	/** Only a compute fails. */
+	if (/** @type {Compute} */(sender)._fn === keepPrev) {
+		return sender._value._val;
+	}
+	throw sender._value._err;
 }
 
 /**
@@ -1219,7 +1237,7 @@ function _readAsync(sender) {
 		subscribe(this, sender);
 	}
 	if (sender._flag & FLAG_ERROR) {
-		throw sender._value._err;
+		return failed(sender);
 	}
 	return sender._value;
 }
@@ -2810,7 +2828,7 @@ ComputeProto._peek = function () {
 			this._refresh();
 		}
 	}
-	return this._flag & FLAG_ERROR ? this._value._err : this._value;
+	return this._flag & FLAG_ERROR ? peekFailed(this) : this._value;
 };
 
 /**
@@ -2826,7 +2844,17 @@ function readCompute(node) {
 		FENCE = SEED;
 		node._update();
 	}
-	return node._flag & FLAG_ERROR ? node._value._err : node._value;
+	return node._flag & FLAG_ERROR ? peekFailed(node) : node._value;
+}
+
+/**
+ * c.peek() of a compute that failed: its Defect, or for a channel, the
+ * value its failed posts left.
+ * @param {Compute} node
+ * @returns {*}
+ */
+function peekFailed(node) {
+	return node._fn === keepPrev ? node._value._val : node._value._err;
 }
 
 ComputeProto.get = val;
@@ -2945,10 +2973,7 @@ ComputeProto._update = function () {
 				if (dep._flag & (FLAG_STALE | FLAG_PENDING)) {
 					dep._refresh();
 				}
-				if (dep._flag & (FLAG_ERROR | FLAG_DISPOSED | FLAG_RUNNING)) {
-					throw boundError(this, dep);
-				}
-				value = this._fn(dep._value, ctx, prev);
+				value = this._fn(dep._flag & (FLAG_ERROR | FLAG_DISPOSED | FLAG_RUNNING) ? boundValue(this, dep) : dep._value, ctx, prev);
 			} else {
 				value = this._fn(ctx, prev);
 			}
@@ -3381,10 +3406,7 @@ EffectProto._update = function () {
 				if (dep._flag & (FLAG_STALE | FLAG_PENDING)) {
 					dep._refresh();
 				}
-				if (dep._flag & (FLAG_ERROR | FLAG_DISPOSED | FLAG_RUNNING)) {
-					throw boundError(this, dep);
-				}
-				value = this._fn(dep._value, ctx, args);
+				value = this._fn(dep._flag & (FLAG_ERROR | FLAG_DISPOSED | FLAG_RUNNING) ? boundValue(this, dep) : dep._value, ctx, args);
 			} else {
 				value = this._fn(ctx, args);
 			}
@@ -3620,10 +3642,7 @@ ActionProto._update = function () {
 		dep._refresh();
 	}
 	this._flag &= ~(FLAG_STALE | FLAG_PENDING);
-	if (dep._flag & (FLAG_ERROR | FLAG_DISPOSED | FLAG_RUNNING)) {
-		throw boundError(this, dep);
-	}
-	this._fn(dep._value, this._args);
+	this._fn(dep._flag & (FLAG_ERROR | FLAG_DISPOSED | FLAG_RUNNING) ? boundValue(this, dep) : dep._value, this._args);
 };
 
 /**
@@ -3871,7 +3890,8 @@ function aborted() {
  */
 function loadingOf(tasks) {
 	if (tasks === void 0) {
-		return depsLoading(this);
+		/** The global `c` and a root read nothing. */
+		return this._type & TYPE_RECEIVER ? depsLoading(this) : false;
 	}
 	let list = Array.isArray(tasks);
 	let count = list ? tasks.length : 1;
@@ -3890,10 +3910,11 @@ function loadingOf(tasks) {
  * c.error(): subscribes to a sender and returns its Defect if
  * FLAG_ERROR is set, or null otherwise. Unlike c.get(), does not throw
  * on error: this is the safe way to check and consume errors
- * reactively.
+ * reactively. On the global `c` and a root, it reads without
+ * subscribing, as their c.get() does.
  *
  * Usage: `let err = c.error(task); if (err) handleError(err);`
- * @this {AsyncReceiver}
+ * @this {AsyncReceiver | Clock | Root}
  * @param {Sender} sender
  * @returns {{ error: *, type: number } | null}
  */
@@ -3907,11 +3928,12 @@ function errorOf(sender) {
 		}
 		throw err;
 	}
-	return null;
+	/** A channel, or a read that does not throw, as c.peek(). */
+	return sender._flag & FLAG_ERROR ? sender._value._err : null;
 }
 
-ComputeProto.loading = EffectProto.loading = loadingOf;
-ComputeProto.error = EffectProto.error = TaskContextProto.error = SpawnContextProto.error = errorOf;
+ClockProto.loading = RootProto.loading = ComputeProto.loading = EffectProto.loading = loadingOf;
+ClockProto.error = RootProto.error = ComputeProto.error = EffectProto.error = TaskContextProto.error = SpawnContextProto.error = errorOf;
 
 /**
  * Returns the current activation's sequence number. It grows with
@@ -4706,8 +4728,8 @@ function endPost(node, value, failed) {
  * Settles a post that ended, once the tick's writes have landed, and
  * takes it out of its channel's log: its writes stay, settled, or are
  * removed if it failed. A failure is the channel's error from then on,
- * over the value it shows, until it is written again: c.get() throws
- * it, as for a task that failed. A log with nothing left ends: the
+ * over the value it shows, until it is written again: c.error() gives
+ * it, and c.get() the value with the failed writes taken back. A log with nothing left ends: the
  * channel stops loading, which its readers are told whatever the value,
  * and its waiters resume. Otherwise its readers are told of the error,
  * and the posts the log held back may send. A request that still waited
@@ -7085,29 +7107,36 @@ function endShields(node) {
 /* Errors: classifying, collecting, recovering. */
 
 /**
- * The error a bound node fails with, without calling its fn, when its
- * dep is errored, disposed or running. An errored dep passes its own
- * Defect on; a running one is a cycle.
- * A disposed dep fails it as c.get() of it would, so the fn never runs
+ * The value a bound node's fn gets from its dep when the dep is errored,
+ * disposed or running. A failed channel gives the value its failed
+ * posts left. Otherwise the node fails without calling its fn: an
+ * errored dep passes its own Defect on, a running one is a cycle, and a
+ * disposed one fails it as c.get() of it would, so the fn never runs
  * with the dep's null. A disposed node's subscriber lists only hold
  * links made after its disposal, such as the bound factory's own, so
  * they are dropped. The run fails before its fn: the last one's context
  * ends. Kept out of _update, where it would only add bytecode.
+ * @throws
  * @param {Receiver} node
  * @param {Sender} dep
- * @returns {Defect}
+ * @returns {*}
  */
-function boundError(node, dep) {
+function boundValue(node, dep) {
+	let flag = dep._flag;
+	/** Only a compute fails: a signal here is disposed. */
+	if ((flag & (FLAG_DISPOSED | FLAG_RUNNING)) === 0 && /** @type {Compute} */(dep)._fn === keepPrev) {
+		return dep._value._val;
+	}
 	endContext(node);
 	/** A running dep is a cycle, as c.get() reads it. */
-	if (dep._flag & FLAG_RUNNING) {
-		return defect(new Error(CYCLE));
+	if (flag & FLAG_RUNNING) {
+		throw defect(new Error(CYCLE));
 	}
-	if (dep._flag & FLAG_DISPOSED) {
+	if (flag & FLAG_DISPOSED) {
 		clearSubs(dep);
-		return defect(new Error(ILLEGAL_READ));
+		throw defect(new Error(ILLEGAL_READ));
 	}
-	return dep._value._err;
+	throw dep._value._err;
 }
 
 /**
