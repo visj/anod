@@ -372,3 +372,34 @@ describeSrc("a swept node is unlinked exactly once", () => {
         expect(s._subs === null || s._subs.length === 0).toBe(true);
     });
 });
+
+describe("an eager compute swept after it was queued", () => {
+    test("does not run in the flush that sweeps it", async () => {
+        let resolveT;
+        const log = [];
+        let inner;
+        root((r) => {
+            const t = r.task((c) => c.suspend(new Promise((res) => (resolveT = res))));
+            inner = r.effect((c) => {
+                /** A hard shield holds the disposal: the subtree is swept. */
+                c.spawn((c) => {
+                    c.shield(true);
+                    c.suspend(new Promise(() => {}));
+                });
+                c.compute((c) => {
+                    log.push(c.loading(t) ? "loading" : c.get(t));
+                }, void 0, Mode.Eager);
+            });
+            /** Resumed after t's settle queued the compute. */
+            r.spawn((c) => {
+                c.suspend(t, () => {
+                    c.dispose(inner);
+                });
+            });
+        });
+        await settle();
+        resolveT(7);
+        await settle();
+        expect(log).toEqual(["loading"]);
+    });
+});

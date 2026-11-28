@@ -493,6 +493,13 @@ var WSEQS = [];
 var WSEQ_TOP = 0;
 
 /**
+ * A post's writes while it has none: its landing is queued already,
+ * to start the channel loading (runPost). Never written to.
+ * @const @type {Array}
+ */
+var NO_WRITES = [];
+
+/**
  * The queue of waitsOn()'s walk, kept empty between walks.
  * @const @type {Array<ICompute | null>}
  */
@@ -3147,7 +3154,7 @@ ComputeProto._update = function () {
 			if (DCOUNT > DBASE) {
 				let stack = DSTACK;
 				let deps = (this._deps = stack.slice(DBASE, DCOUNT));
-				for (let i = DBASE; i < DCOUNT; i++) {
+				for (let i = DBASE; i < DCOUNT; i += 2) {
 					stack[i] = null;
 				}
 				for (let i = 0; i < deps.length; i += 2) {
@@ -3565,7 +3572,7 @@ EffectProto._update = function () {
 				if (DCOUNT > DBASE) {
 					let stack = DSTACK;
 					let deps = (this._deps = stack.slice(DBASE, DCOUNT));
-					for (let i = DBASE; i < DCOUNT; i++) {
+					for (let i = DBASE; i < DCOUNT; i += 2) {
 						stack[i] = null;
 					}
 					for (let i = 0; i < deps.length; i += 2) {
@@ -4381,11 +4388,14 @@ function post(target, fn, arg) {
 function runPost(node, fn, arg) {
 	let target = node._target;
 	/** Its place, taken before a post its fn makes takes one. The
-	 *  channel loads when the tick's writes land, with the post's. */
+	 *  channel loads when the tick's writes land, with the post's: a
+	 *  channel loading already waits for its first write alone. */
 	if (target !== null) {
 		enterPost(node, target);
-		node._pending = [];
-		later(landPost, node, null);
+		if (!(target._flag & FLAG_LOADING)) {
+			node._pending = NO_WRITES;
+			later(landPost, node, null);
+		}
 	}
 	let result;
 	try {
@@ -4439,11 +4449,14 @@ function runPost(node, fn, arg) {
  */
 PostProto.set = function (sender, value) {
 	if (this._flag & FLAG_RUNNING && sender === this._target) {
-		if (this._pending === null) {
+		let writes = this._pending;
+		if (writes === null) {
 			this._pending = [value];
 			later(landPost, this, null);
+		} else if (writes === NO_WRITES) {
+			this._pending = [value];
 		} else {
-			this._pending.push(value);
+			writes.push(value);
 		}
 	} else {
 		clockSet(sender, value);
@@ -5246,7 +5259,7 @@ function suspendArray(node, input, onResolve, onReject) {
 	wait._seq = fiber._wseq;
 	wait._results = results;
 	wait._blocked = blocked;
-	wait._left = promises === null ? 0 : promises.length / 2;
+	wait._left = promises === null ? 0 : promises.length >> 1;
 	let bound = wait._bound;
 	for (i = 0; i < count; i++) {
 		bound[i] = false;
@@ -5914,10 +5927,13 @@ function settleNotify(node, quiet, rerun) {
 	 *  Each one's wait is taken now: one that a step re-runs before
 	 *  pass 4 reaches it waits on something else by then. They go on
 	 *  WSEQS, in order, from base. */
+	let seq1 = waitOf(node, wait1, rerun);
 	let base = WSEQ_TOP;
-	WSEQS[WSEQ_TOP++] = waitOf(node, wait1, rerun);
-	for (let i = 0; i < count; i++) {
-		WSEQS[WSEQ_TOP++] = waitOf(node, /** @type {Array<AsyncReceiver>} */(waiters)[i], rerun);
+	if (waiters !== null) {
+		WSEQS[WSEQ_TOP++] = seq1;
+		for (let i = 0; i < count; i++) {
+			WSEQS[WSEQ_TOP++] = waitOf(node, waiters[i], rerun);
+		}
 	}
 
 	/** Pass 3: unmark, and notify the subs that are not waiters. A
@@ -5935,7 +5951,11 @@ function settleNotify(node, quiet, rerun) {
 
 	/** Pass 4: resume the waiters. At idle, a callback continues its
 	 *  run as in the drain: what it writes is queued until it returns. */
-	transact(resumeWaiters, node, value, isError, wait1, waiters, base);
+	if (waiters === null) {
+		transact(resume, wait1, seq1, node, value, isError);
+	} else {
+		transact(resumeWaiters, node, value, isError, wait1, waiters, base);
+	}
 }
 
 /**
@@ -8169,6 +8189,12 @@ function flush() {
 					count = DISPOSER_COUNT;
 					for (; i < count; i++) {
 						let node = DISPOSES[i];
+						/** Disposed already: queued twice, or with an owner
+						 *  that went first, or by killTree, to throw. */
+						if (node._flag & FLAG_DISPOSED) {
+							DISPOSES[i] = null;
+							continue;
+						}
 						/** A compute has no owner: it stays in its owner's
 						 *  _owned until that runs again or is disposed. */
 						let owner = node._owner;
@@ -8234,18 +8260,25 @@ function flush() {
 				for (let i = 0; i < count; i++) {
 					let node = COMPUTES[i];
 					COMPUTES[i] = null;
+					let flag = node._flag;
+					/** Swept after it was queued: it runs for a read alone,
+					 *  as in flushEffects. */
+					if (flag & FLAG_DISPOSING) {
+						continue;
+					}
 					/** A lazy task whose run went stale while loading: only
 					 *  its request is aborted, and it waits for a read. A
 					 *  soft shield's run goes on. */
-					if ((node._flag & (FLAG_EAGER | FLAG_LOADING | FLAG_STALE | FLAG_SOFT)) === (FLAG_LOADING | FLAG_STALE) && !hasWaiters(node)) {
+					if ((flag & (FLAG_EAGER | FLAG_LOADING | FLAG_STALE | FLAG_SOFT)) === (FLAG_LOADING | FLAG_STALE) && !hasWaiters(node)) {
 						abortCtrl(node);
 						continue;
 					}
 					try {
 						if (
-							node._flag & FLAG_STALE ||
-							(node._flag & FLAG_PENDING && needsUpdate(node))
+							flag & FLAG_STALE ||
+							(flag & FLAG_PENDING && needsUpdate(node))
 						) {
+							FENCE = SEED;
 							node._update();
 						} else {
 							node._flag &= ~(FLAG_STALE | FLAG_PENDING);
@@ -8262,11 +8295,16 @@ function flush() {
 				COMPUTE_COUNT = COMPUTE_COUNT > count ? requeue(COMPUTES, count, COMPUTE_COUNT) : 0;
 			}
 			if (SCOPE_COUNT > 0) {
-				/** Counts the effects scoped again while the levels drain. */
-				SCOPE_COUNT = 0;
+				/** Each level takes its count off as it drains: an effect
+				 *  scoped meanwhile at a deeper level drains in this pass,
+				 *  at its own level or above in the next. */
 				let levels = LEVELS.length;
 				for (let i = 0; i < levels; i++) {
 					let count = LEVELS[i];
+					if (count === 0) {
+						continue;
+					}
+					SCOPE_COUNT -= count;
 					flushEffects(SCOPES[i], count);
 					LEVELS[i] = LEVELS[i] > count ? requeue(SCOPES[i], count, LEVELS[i]) : 0;
 				}
