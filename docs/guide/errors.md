@@ -10,7 +10,7 @@ A node that can't produce a value, or can't finish its run, fails with a `Defect
 | --- | --- |
 | compute, task | `return c.refuse(x)`, or `throw` |
 | root, effect, spawn | `throw`, or `c.fatal(x)` |
-| action | `throw` |
+| subscription | `throw` |
 | the global `c` | nothing: wrap your app in a `root()` for error handling |
 
 * **`c.refuse(x)`**: a compute can't produce a value. It doesn't throw, so `return c.refuse(x)` costs no `try`/`catch`.

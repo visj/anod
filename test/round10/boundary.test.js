@@ -75,7 +75,7 @@ describe("a step's queued writes land early", () => {
 	 *  "Writing", async.md "a step is one run"). Root cause:
 	 *  SpawnContextProto.effect -> EffectProto.effect -> startEffect ->
 	 *  transact(runStart) at IDLE, whose flush lands the step's held
-	 *  writes. c.compute, c.task, c.spawn, c.on, channel(value) and c.post
+	 *  writes. c.compute, c.task, c.spawn, c.subscribe, channel(value) and c.post
 	 *  do the same (see the table below). A generator step does not
 	 *  (pinned below): it runs inside anod's transaction. Hot path? no.
 	 *  SKEPTIC: CONFIRMED — same root cause; a sync run creates children without landing
@@ -131,7 +131,7 @@ describe("a step's queued writes land early", () => {
 		["c.effect(fn)", (c, e) => c.effect((c) => c.get(e.x))],
 		["c.task(fn)", (c, e) => c.task((c) => Promise.resolve(c.get(e.x)))],
 		["c.spawn(fn)", (c, e) => c.spawn((c) => { c.get(e.x); })],
-		["c.on(dep, fn)", (c, e) => c.on(e.x, () => {})],
+		["c.subscribe(dep, fn)", (c, e) => c.subscribe(e.x, () => {})],
 		["channel(value)", () => channel(5)],
 		["c.post(channel, fn)", (c, e) => c.post(e.ch, () => {})],
 		["c.refresh()", (c) => c.refresh()],

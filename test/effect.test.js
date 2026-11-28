@@ -203,7 +203,7 @@ describe("effect", () => {
             root(r => {
                 r.effect(c => { c.get(s1); log.push("A"); });
                 r.effect(c => { c.get(s1); log.push("B"); c.effect(() => { }); });
-                r.on(s1, () => { log.push("C"); });
+                r.subscribe(s1, () => { log.push("C"); });
             });
             log.length = 0;
             c.set(s1, 1);

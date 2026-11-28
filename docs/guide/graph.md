@@ -82,7 +82,7 @@ c.set(url, "ws://localhost:9090");
 
 ### `c.refresh()`
 
-Runs a compute, task, effect, spawn or action again, as if one of its dependencies had changed: `c.refresh(node)` through any context, the global `c` included, or `c.refresh()` for the node whose context it is. It is for a value the node derives from outside the graph, such as storage or a server, which the graph can't see change.
+Runs a compute, task, effect, spawn or subscription again, as if one of its dependencies had changed: `c.refresh(node)` through any context, the global `c` included, or `c.refresh()` for the node whose context it is. It is for a value the node derives from outside the graph, such as storage or a server, which the graph can't see change.
 
 * Only the node runs. Its readers run only if its value changes. `c.touch()` is different: everything that reads the signal runs.
 * A compute with no readers goes stale and runs on its next read.

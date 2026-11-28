@@ -6,10 +6,8 @@
  * prototype.
  */
 
-import { Fiber } from "./internal.js";
-
 /**
- * A node that is disposed: Root, Compute, Effect and Action.
+ * A node that is disposed: Root, Compute, Effect and Subscribe.
  * @interface
  */
 class Disposer {
@@ -23,6 +21,41 @@ class Disposer {
 	}
 	/** @returns {Object | null} the teardown's first error: a Defect, or UNWIND */
 	_dispose() { }
+}
+
+/**
+ * Waiters on a task: what settles them.
+ * @interface
+ */
+class Resolver {
+	constructor() {
+		/** @type {Array<AsyncReceiver | function(*, boolean): void> | null} */
+		this._waiters;
+	}
+}
+
+/**
+ * The async state of a task or a spawn, in its _fib: Fiber.
+ * @interface
+ * @extends {Resolver}
+ */
+class IFiber {
+	constructor() {
+		/** @type {ICompute | null} */
+		this._res1;
+		/** @type {Array<ICompute> | null} */
+		this._responds;
+		/** @type {AbortController | null} */
+		this._controller;
+		/** @type {number} */
+		this._run;
+		/** @type {Context | null} */
+		this._ctx;
+		/** @type {Function | null | undefined | ?} */
+		this._held;
+		/** @type {*} */
+		this._hval;
+	}
 }
 
 /**
@@ -54,7 +87,7 @@ class Owner {
 		this._hooks;
 		/** @type {Array<Receiver> | null} */
 		this._owned;
-		/** @type {Fiber | null} */
+		/** @type {IFiber | null} */
 		this._fib;
 		/** @type {Owner | null} */
 		this._owner;
@@ -85,7 +118,7 @@ class Sender {
 		this._subs;
 		/** @type {number} */
 		this._ctime;
-		/** @type {Fiber | null} */
+		/** @type {IFiber | null} */
 		this._fib;
 	}
 	/** @returns {T} */
@@ -105,10 +138,10 @@ class AsyncDisposer {
 	constructor() {
 		/** @type {number} */
 		this._time;
-		/** @type {Fiber | null} */
+		/** @type {IFiber | null} */
 		this._fib;
 	}
-	/** @returns {Fiber} */
+	/** @returns {IFiber} */
 	_fiber() { }
 	/**
 	 * @param {*} value
@@ -132,7 +165,7 @@ class AsyncDisposer {
 class AsyncSender { }
 
 /**
- * Value-consuming node: Compute, Effect and Action.
+ * Value-consuming node: Compute, Effect and Subscribe.
  * @interface
  * @extends {Disposer}
  */
@@ -148,7 +181,7 @@ class Receiver {
 		this._time;
 		/** @type {Function | null} */
 		this._fn;
-		/** @type {Fiber | null} */
+		/** @type {IFiber | null} */
 		this._fib;
 		/** @type {Function | Array<Function | number> | null} */
 		this._hooks;
@@ -194,17 +227,6 @@ class AsyncReceiver {
 }
 
 /**
- * Waiters on a task: what settles them.
- * @interface
- */
-class Resolver {
-	constructor() {
-		/** @type {Array<AsyncReceiver | function(*, boolean): void> | null} */
-		this._waiters;
-	}
-}
-
-/**
  * The `c` of one activation of a task or a spawn: TaskContext and
  * SpawnContext. Its methods call the node's while the activation lasts.
  * @interface
@@ -239,14 +261,16 @@ class IEffect {
 }
 
 /**
- * An action: the slimmest receiver, bound to one dep at creation.
+ * A subscription: the slimmest receiver, bound to one dep at creation.
  * @interface
  * @extends {Receiver}
  */
-class IAction {
+class ISubscribe {
 	constructor() {
 		/** @type {*} */
 		this._args;
+		/** @type {*} What fn returned last: its next prev. */
+		this._value;
 	}
 }
 
@@ -255,6 +279,6 @@ export {
 	AsyncDisposer, Factory,
 	Sender, AsyncSender,
 	Receiver, AsyncReceiver,
-	Context, Resolver,
-	ICompute, IEffect, IAction
+	Context, Resolver, IFiber,
+	ICompute, IEffect, ISubscribe
 };

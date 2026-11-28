@@ -138,7 +138,7 @@ describe("dispose() returns nothing: a cleanup tells when the teardown is done",
 		root((r) => {
 			k = r.compute((cx) => cx.get(s));
 			e = r.effect(() => {});
-			a = r.on(s, () => {});
+			a = r.subscribe(s, () => {});
 		});
 		c.dispose(k);
 		c.dispose(e);

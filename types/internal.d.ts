@@ -274,47 +274,37 @@ export declare var Effect: EffectConstructor;
 export interface Spawn extends Effect {}
 
 /**
- * The slimmest receiver, made by `c.on()`: it calls its fn with its
- * dep's value and its args when the dep changes, and nothing else. It
- * has no context, tracks no reads, and owns nothing; the root or effect
- * that creates it disposes it and recovers its errors.
+ * The slimmest receiver, made by `c.subscribe()`: it calls its fn with
+ * its dep's value, its args and what fn returned the time before (its
+ * prev) when the dep changes, and nothing else. It has no context,
+ * tracks no reads, and owns nothing; the root or effect that creates it
+ * disposes it and recovers its errors.
  */
-export interface Action {
+export interface Subscribe {
 	/** For the type checker only: what c.refresh() takes. */
 	readonly [RECEIVER]: true;
 	/** Whether the node has `flag` set: a state. */
 	is(status: Status): boolean;
 }
 
-export interface ActionConstructor {
-	new <T, W = undefined>(
-		fn: (val: T, args: W) => void,
+export interface SubscribeConstructor {
+	new <T, W = undefined, R = void>(
+		fn: (val: T, args: W, prev: R | undefined) => R,
 		dep1: ReadonlySignal<T>,
 		owner: Owner | Clock,
 		args?: W
-	): Action;
-	call<T, W = undefined>(
-		self: Action,
-		fn: (val: T, args: W) => void,
+	): Subscribe;
+	call<T, W = undefined, R = void>(
+		self: Subscribe,
+		fn: (val: T, args: W, prev: R | undefined) => R,
 		dep1: ReadonlySignal<T>,
 		owner: Owner | Clock,
 		args?: W
 	): void;
-	readonly prototype: Action;
+	readonly prototype: Subscribe;
 }
 
-export declare var Action: ActionConstructor;
-
-/** Async coordination state of a node, allocated on first use. */
-export interface Fiber {}
-
-export interface FiberConstructor {
-	new (): Fiber;
-	call(self: Fiber): void;
-	readonly prototype: Fiber;
-}
-
-export declare var Fiber: FiberConstructor;
+export declare var Subscribe: SubscribeConstructor;
 
 export type Sender<T = any> = Signal<T> | Compute<T> | Task<T>;
 /** What a contextual set() writes to: a signal, a compute or a task. */
@@ -344,13 +334,13 @@ export interface Step<T> {
  * a thenable gives, or R as it is.
  */
 export type Outcome<R> = R extends Step<infer U> ? U : Resolve<R>;
-export type Receiver = Compute | Effect | Action;
+export type Receiver = Compute | Effect | Subscribe;
 export type Owner = Root | Effect;
 export type Disposer = Sender | Receiver | Root;
 /** What c.dispose() takes: an owned node, or a root. */
-export type Disposable = Compute | Effect | Action | Root;
+export type Disposable = Compute | Effect | Subscribe | Root;
 /** What c.refresh() takes. */
-export type Refreshable = Compute | Effect | Action;
+export type Refreshable = Compute | Effect | Subscribe;
 
 /**
  * Base context available on compute, task, effect and spawn callbacks:
@@ -622,7 +612,7 @@ export interface Factory extends Toucher, Poster {
 	 */
 	dispose(node?: Disposable, force?: boolean): void;
 	/**
-	 * Runs a compute, effect or action again, as if a dependency had
+	 * Runs a compute, effect or subscription again, as if a dependency had
 	 * changed: for a value derived from outside the graph. Without a
 	 * node, a node's context means its own.
 	 */
@@ -751,11 +741,13 @@ export interface Factory extends Toucher, Poster {
 	): Spawn;
 
 	/**
-	 * Calls fn with the dep's value and args now, and again each time the
-	 * dep changes. fn gets no context and its reads are not tracked.
+	 * Calls fn with the dep's value, args and prev now, and again each
+	 * time the dep changes. prev is what fn returned the time before
+	 * (undefined the first time). fn gets no context and its reads are
+	 * not tracked, so one that needs no closure can be shared.
 	 */
-	on<T>(dep: ReadonlySignal<T>, fn: (val: T) => void): Action;
-	on<T, W>(dep: ReadonlySignal<T>, fn: (val: T, args: W) => void, args: W): Action;
+	subscribe<T, R = void>(dep: ReadonlySignal<T>, fn: (val: T, args: undefined, prev: R | undefined) => R): Subscribe;
+	subscribe<T, W, R = void>(dep: ReadonlySignal<T>, fn: (val: T, args: W, prev: R | undefined) => R, args: W): Subscribe;
 }
 
 /** Unowned factory — nodes created through it live until GC or dispose. */
@@ -774,7 +766,7 @@ export declare const c: Factory;
 
 /* What the factories do once a node is constructed: connect() a bound
  * node to its dep, addOwned() it to an owning root or effect, then run an
- * effect (an action too) with startEffect(). A compute made by hand runs
+ * effect (a subscription too) with startEffect(). A compute made by hand runs
  * on its first read. An effect also takes its owner's level + 1. root() is startRoot() on
  * a new Root.
  *
@@ -785,7 +777,7 @@ export declare const c: Factory;
 export declare function connect(send: Sender, receiver: Receiver, depslot: number): number;
 export declare function addOwned(owner: Owner, child: Receiver): void;
 export declare function startRoot(root: Root, fn: (c: RootContext) => void): void;
-export declare function startEffect(node: Effect | Action): void;
+export declare function startEffect(node: Effect | Subscribe): void;
 
 export declare function signal<T>(value: T): Signal<T>;
 export declare function channel<T>(value: T): Channel<T>;

@@ -347,7 +347,7 @@ describe("randomized: every activation ends exactly once", () => {
 						const p = pending.splice(i, 1)[0];
 						p.d.resolve(p.n);
 					}
-					/** Each action at quiescence. */
+					/** Each subscription at quiescence. */
 					await settle();
 				}
 				while (pending.length > 0) {

@@ -165,7 +165,7 @@ Example 12 needed no engine change. Its task is still loading `"A"` when the use
 
 ### 2. `refresh()` (13): done
 
-`c.refresh(node)`, or `c.refresh()` for the node whose run it is, runs a compute, task, effect, spawn or action again as if a dependency had changed. Only that node runs; its readers run only if its value changes. This differs from `c.touch()` on a signal, which runs everything that reads the signal. A compute with no readers goes stale and runs on its next read. Called while the engine is busy, including during the node's own run, it is queued like a write.
+`c.refresh(node)`, or `c.refresh()` for the node whose run it is, runs a compute, task, effect, spawn or subscription again as if a dependency had changed. Only that node runs; its readers run only if its value changes. This differs from `c.touch()` on a signal, which runs everything that reads the signal. A compute with no readers goes stale and runs on its next read. Called while the engine is busy, including during the node's own run, it is queued like a write.
 
 It covers a retry (13) and any value derived from outside the graph, such as `localStorage`, sync or async.
 

@@ -191,7 +191,7 @@ describe("an ended context", () => {
 		expect(() => spawnCtx.task(() => 1)).toThrow(ENDED);
 		expect(() => spawnCtx.effect(() => {})).toThrow(ENDED);
 		expect(() => spawnCtx.spawn(() => {})).toThrow(ENDED);
-		expect(() => spawnCtx.on(s, () => {})).toThrow(ENDED);
+		expect(() => spawnCtx.subscribe(s, () => {})).toThrow(ENDED);
 		const ch = channel(0);
 		let posted = false;
 		expect(() => spawnCtx.post(ch, () => { posted = true; })).toThrow(ENDED);

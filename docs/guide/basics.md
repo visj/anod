@@ -1,6 +1,6 @@
 # Basics
 
-The sync half of anod: the context `c`, signals, computes, effects and actions, and when a write lands. Async nodes build on all of it ([Async](async.md)).
+The sync half of anod: the context `c`, signals, computes, effects and subscriptions, and when a write lands. Async nodes build on all of it ([Async](async.md)).
 
 anod has these primitives:
 
@@ -9,7 +9,7 @@ anod has these primitives:
 | Signal | Channel | A value you write. A channel is written by posts too, and holds their error if one fails. |
 | Compute | Task | A derived value. It runs when created, then only when read after a dependency changed. Both can be written too. |
 | Effect | Spawn | A side effect. It runs again whenever what it reads changes, and owns the nodes it creates. |
-| Action | | The slimmest node: it passes one dependency's value to a function, for small writes like setting a DOM property. |
+| Subscribe | | The slimmest node: it passes one dependency's value to a function, for small writes like setting a DOM property. |
 | `c.set()` | `c.post()` | A write. A post is a write to a channel that takes time: what it writes there is shown at once, and confirmed or dropped later. |
 
 A **root** owns the nodes created inside it and disposes them together.
@@ -26,7 +26,7 @@ Every callback that anod calls gets a context as `c`. Whatever depends on who is
 | `c.touch(x, fn)` | Changes `x` in place, and tells its subscribers. |
 | `c.batch(fn)` | Makes the writes in `fn` one tick. |
 | `c.guard(fn)` | Writes without running this node again ([Posts and guards](posts-and-guards.md#guarded-writes-cguard)). |
-| `c.compute()`, `c.task()`, `c.effect()`, `c.spawn()`, `c.on()` | Create a node. A root, effect or spawn owns the nodes it creates, and disposes them when it runs again or is disposed. |
+| `c.compute()`, `c.task()`, `c.effect()`, `c.spawn()`, `c.subscribe()` | Create a node. A root, effect or spawn owns the nodes it creates, and disposes them when it runs again or is disposed. |
 | `c.cleanup()`, `c.recover()`, `c.finalize()`, ... | Register what this run needs done later. |
 
 Every read and write goes through a `c`; a node has no `get()` of its own. `c.get()` subscribes on the contexts of nodes that track what they read. `c.peek()` is on every context, and reads the same value without subscribing.
@@ -243,33 +243,48 @@ c.set(allow, false); // prints "disposing logger", inner effect disposed
 c.set(message, "ignored"); // nothing happens: no inner effect exists
 ```
 
-## Action
+## Subscribe
 
-An action is the slimmest node, for the most common job in a UI: passing one value to the DOM. `c.on(dep, fn, args)` calls `fn(value, args)` with the dependency's value now, and again each time it changes. That's all it does.
+A subscription is the slimmest node, for the most common job in a UI: passing one value to the DOM. `c.subscribe(dep, fn, args)` calls `fn(value, args, prev)` with the dependency's value now, and again each time it changes. That's all it does.
 
 ```ts
 import { root, signal } from "anod";
 root((c) => {
 	const name = signal("anod");
 	const el = document.createElement("span");
-	c.on(name, (val) => {
+	c.subscribe(name, (val) => {
 		el.textContent = val;
 	});
 });
 ```
 
-`fn` gets no context, and its reads aren't tracked: the action is bound to its one dependency for good. `args` is passed as `fn`'s second argument, so one shared function can serve many actions without a closure for each:
+`fn` gets no context, and its reads aren't tracked: the subscription is bound to its one dependency for good. `args` is passed as `fn`'s second argument, so one shared function can serve many subscriptions without a closure for each:
 
 ```ts
 function setTitle(val, el) {
 	el.title = val;
 }
 for (const el of rows) {
-	c.on(title, setTitle, el);
+	c.subscribe(title, setTitle, el);
 }
 ```
 
-An action has no cleanups, children or async variant, and takes no options. That makes it much smaller than an effect: 7 fields instead of 12. The root or effect that creates it disposes it and recovers its errors: an error in its function, or in a compute it is bound to, goes to its owner's `c.recover()` handlers, and the action is disposed, as an effect would be. In each pass of the flush, actions run after the effects. The node has `is()`; `c.dispose(action)` and `c.refresh(action)` dispose it and run it again.
+What `fn` returns is its third argument the next time, `prev` (`undefined` the first time). That keeps what a binding needs to remember, such as the class it set, in the node, so a shared function needs no closure for that either:
+
+```ts
+function setClass(name, el, prev) {
+	if (prev !== undefined) {
+		el.classList.remove(prev);
+	}
+	el.classList.add(name);
+	return name;
+}
+for (const el of rows) {
+	c.subscribe(theme, setClass, el);
+}
+```
+
+A subscription has no cleanups, children or async variant, and takes no options. That makes it much smaller than an effect: 8 fields instead of 12. The root or effect that creates it disposes it and recovers its errors: an error in its function, or in a compute it is bound to, goes to its owner's `c.recover()` handlers, and the subscription is disposed, as an effect would be. In each pass of the flush, subscriptions run after the effects. The node has `is()`; `c.dispose(sub)` and `c.refresh(sub)` dispose it and run it again.
 
 Use an effect for anything that reads more than one value, or needs cleanups, children of its own or async work.
 

@@ -451,7 +451,7 @@ describe("channel(value)", () => {
         await expectCollected([ref]);
     });
 
-    test("a compute, a bound compute, a bound effect and c.on() over a failed channel keep running with the value taken back", () => {
+    test("a compute, a bound compute, a bound effect and c.subscribe() over a failed channel keep running with the value taken back", () => {
         const { request, take } = requests();
         const cart = channel(["a"]);
         const size = c.compute((c) => c.get(cart).length);
@@ -459,7 +459,7 @@ describe("channel(value)", () => {
         const seen = [];
         const on = [];
         const e = c.effect(cart, (l) => { seen.push(l.join(",")); });
-        const a = c.on(cart, (l) => { on.push(l.join(",")); });
+        const a = c.subscribe(cart, (l) => { on.push(l.join(",")); });
         c.post(cart, (c) => {
             c.set(cart, (l) => [...l, "b"]);
             request(c, "b");

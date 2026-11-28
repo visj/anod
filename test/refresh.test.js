@@ -219,12 +219,12 @@ describe("refresh()", () => {
 		});
 	});
 
-	describe("action", () => {
+	describe("subscription", () => {
 		test("runs again, with its dep unchanged", () => {
 			const store = { title: "a" };
 			const s = signal(0);
 			const seen = [];
-			const a = c.on(s, () => { seen.push(store.title); });
+			const a = c.subscribe(s, () => { seen.push(store.title); });
 			store.title = "b";
 			c.refresh(a);
 			expect(seen).toEqual(["a", "b"]);
@@ -233,7 +233,7 @@ describe("refresh()", () => {
 		test("refresh() during its own run runs it once more, after the run", () => {
 			const s = signal(1);
 			let runs = 0;
-			const a = c.on(s, () => {
+			const a = c.subscribe(s, () => {
 				runs++;
 				if (runs === 2) {
 					c.refresh(a);
@@ -243,16 +243,16 @@ describe("refresh()", () => {
 			expect(runs).toBe(3);
 		});
 
-		test("a bound action runs again with the same value", () => {
+		test("a bound subscription runs again with the same value", () => {
 			const s = signal(1);
 			const seen = [];
-			const a = c.on(s, (v) => { seen.push(v); });
+			const a = c.subscribe(s, (v) => { seen.push(v); });
 			c.refresh(a);
 			expect(seen).toEqual([1, 1]);
 		});
 
-		test("throws on a disposed action", () => {
-			const a = c.on(signal(1), () => {});
+		test("throws on a disposed subscription", () => {
+			const a = c.subscribe(signal(1), () => {});
 			c.dispose(a);
 			expect(() => c.refresh(a)).toThrow();
 		});

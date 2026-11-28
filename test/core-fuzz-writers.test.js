@@ -8,13 +8,13 @@ import { signal, channel, root, c, Mode } from "#anod";
 /**
  * Each graph has sources, computes (dynamic, STABLE or bound; EAGER, LAZY;
  * plain, c.equal() on an object, or c.equal(false)), and writers (effects,
- * actions or computes, some EAGER) that read the layer below them and write
+ * subscriptions or computes, some EAGER) that read the layer below them and write
  * a sink signal with c.set(), set() or an updater, sometimes twice or inside
  * a batch() of their run. The layers above read the sinks. Steps write the
  * sources (batched or not), notify() sources and computes, refresh()
  * computes, pull computes from "event handlers", and, inside batches, run
  * updaters that pull computes between the writes.
- * An action is bound and has no context: an "action" writer that is
+ * A subscription is bound and has no context: an "action" writer that is
  * unbound, or writes with c.set(), is an effect, and so is an unbound
  * "action" observer.
  *
@@ -252,7 +252,7 @@ function writerFuzz(seed, steps, o = {}) {
                     rc.effect(k, () => {});
                 } else {
                     if (w.sp.kind === "bound") {
-                        if (w.kind === "action" && (w.mode === "plain" || w.mode === "pupd")) rc.on(A[w.sp.cond], (v) => { body(null, v); });
+                        if (w.kind === "action" && (w.mode === "plain" || w.mode === "pupd")) rc.subscribe(A[w.sp.cond], (v) => { body(null, v); });
                         else rc.effect(A[w.sp.cond], (v, c) => { body(c, v); });
                     } else rc.effect((c) => { body(c); }, w.sp.kind === "stable" ? Mode.Stable : 0);
                 }
@@ -304,9 +304,9 @@ function writerFuzz(seed, steps, o = {}) {
                     h.done(ob.sp.kind !== "dynamic");
                 }
             };
-            /** An action is bound: an unbound "action" observer is an effect. */
+            /** A subscription is bound: an unbound "action" observer is an effect. */
             if (ob.sp.kind === "bound") {
-                if (ob.action) rc.on(A[ob.sp.cond], (v) => body(null, v));
+                if (ob.action) rc.subscribe(A[ob.sp.cond], (v) => body(null, v));
                 else rc.effect(A[ob.sp.cond], (v, c) => body(c, v));
             } else rc.effect((c) => body(c), ob.sp.kind === "stable" ? Mode.Stable : 0);
         });

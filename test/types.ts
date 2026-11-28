@@ -159,16 +159,16 @@ root((r) => {
 		c.shield(true);
 		return 1;
 	});
-	r.on(count, (n) => {
+	r.subscribe(count, (n) => {
 		expectType<number>()(n);
 	});
-	r.on(count, (n, el) => {
+	r.subscribe(count, (n, el) => {
 		expectType<number>()(n);
 		expectType<{ title: string }>()(el);
 	}, { title: "" });
-	// An action's fn gets no context
+	// A subscription's fn gets no context
 	// @ts-expect-error
-	r.on(count, (n, c) => c.get(count));
+	r.subscribe(count, (n, c) => c.get(count));
 	// A compute takes a write of its own value type, or an updater of it
 	r.effect((c) => {
 		c.set(r.compute(count, (n) => n), 1);
@@ -183,7 +183,7 @@ root((r) => {
 	expectType<Compute<number>>()(r.compute(userId, (id) => id * 2));
 });
 
-// loading() with no argument, and refresh() on computes, effects and actions
+// loading() with no argument, and refresh() on computes, effects and subscriptions
 root((r) => {
 	r.effect((c) => {
 		expectType<boolean>()(c.loading());
@@ -204,7 +204,7 @@ root((r) => {
 	// A root has nothing to run again
 	// @ts-expect-error
 	c.refresh(root(() => {}));
-	c.refresh(r.on(count, () => {}));
+	c.refresh(r.subscribe(count, () => {}));
 });
 
 // A task, written by plain writes; a channel, written by posts

@@ -76,7 +76,7 @@ describe("declarations", () => {
 
     test("anod/internal declares the constructors", () => {
         const { diagnostics } = compile(`
-            import { Compute, Effect, Action, Root, connect, addOwned, startEffect, signal } from "./internal.js";
+            import { Compute, Effect, Subscribe, Root, connect, addOwned, startEffect, signal } from "./internal.js";
             const s = signal(1);
             const owner = new Root();
             const node = new Effect(0, (v: number, c) => {}, s, owner);
@@ -88,7 +88,7 @@ describe("declarations", () => {
                 Effect.call(this, 0, (c) => { c.get(s); }, null, null);
             }
             Derived.prototype = Object.create(Effect.prototype);
-            const act = new Action((v: number, args: string) => {}, s, owner, "x");
+            const act = new Subscribe((v: number, args: string) => {}, s, owner, "x");
             (act as any)._dep1slot = connect(s, act, -1);
             addOwned(owner, act);
             startEffect(act);
@@ -116,10 +116,10 @@ describe("declarations", () => {
             c.effect(s, (v, cx) => { cx.is(Status.Error); cx.peek(n); }, Mode.Lazy);
             c.spawn((cx) => { cx.is(Status.Loading); }, Mode.Stable);
             c.task((cx) => Promise.resolve(1), void 0, Mode.Eager);
-            const a = c.on(s, (v: number) => { c.set(s, v); });
-            c.on(n, (v, args: string) => {}, "x");
-            root((cx) => cx.on(s, (v) => {}));
-            c.effect((cx) => { cx.on(s, (v) => {}); });
+            const a = c.subscribe(s, (v: number) => { c.set(s, v); });
+            c.subscribe(n, (v, args: string) => {}, "x");
+            root((cx) => cx.subscribe(s, (v) => {}));
+            c.effect((cx) => { cx.subscribe(s, (v) => {}); });
             a.is(Status.Disposed);
             c.refresh(a);
             c.dispose(a);
@@ -193,11 +193,11 @@ describe("declarations", () => {
             "n.loading;",
             "n.error;",
             "c.action(() => {});",
-            "c.on(() => {});",
-            "c.on(n, (v: string) => {});",
-            "c.on(n, () => {}).cleanup(() => {});",
-            "c.on(n, () => {}).get(n);",
-            "c.on(n, () => {}).pause();",
+            "c.subscribe(() => {});",
+            "c.subscribe(n, (v: string) => {});",
+            "c.subscribe(n, () => {}).cleanup(() => {});",
+            "c.subscribe(n, () => {}).get(n);",
+            "c.subscribe(n, () => {}).pause();",
             "c.compute((cx) => { cx.suspend((res: (v: number) => void) => res(1)); });",
             "c.effect((cx) => { cx.suspend(() => {}); });"
         ];

@@ -639,7 +639,7 @@ describe("a dispose made while busy is scheduled", () => {
         root((r) => {
             k = r.compute(() => 1);
             e2 = r.effect(() => {});
-            a = r.on(signal(0), () => {});
+            a = r.subscribe(signal(0), () => {});
             r2 = root(() => {});
             r.effect((cx) => {
                 if (cx.get(t) === 1) {
@@ -881,7 +881,7 @@ describe("disposing a node others read", () => {
         c.dispose(r);
         expect(() => saved.effect(() => {})).toThrow();
         expect(() => saved.compute(() => 1)).toThrow();
-        expect(() => saved.on(signal(0), () => {})).toThrow();
+        expect(() => saved.subscribe(signal(0), () => {})).toThrow();
         expect(() => saved.spawn(async () => {})).toThrow();
         expect(() => saved.task(async () => 1)).toThrow();
     });
@@ -905,8 +905,8 @@ describe("dispose(true)", () => {
                     cx.cleanup(() => log.push("spawn"));
                     return tick();
                 }),
-                /** An action has no cleanups. */
-                r.on(s, () => {})
+                /** A subscription has no cleanups. */
+                r.subscribe(s, () => {})
             ];
         });
         for (const n of nodes) {

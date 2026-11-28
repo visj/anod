@@ -325,7 +325,7 @@ describe("pinned (passing)", () => {
       task: () => ctx.task(() => 1),
       effect: () => ctx.effect(() => {}),
       spawn: () => ctx.spawn(() => {}),
-      on: () => ctx.on(s, () => {}),
+      on: () => ctx.subscribe(s, () => {}),
     };
     for (const k in ended) {
       expect([k, outcome(ended[k])]).toEqual([k, ["throw", ENDED]]);

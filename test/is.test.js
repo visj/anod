@@ -180,14 +180,14 @@ describe("is()", () => {
         }
     });
 
-    test("TRACKING on effects and actions: a dynamic effect tracks; STABLE, bound and actions do not", () => {
+    test("TRACKING on effects and subscriptions: a dynamic effect tracks; STABLE, bound and subscriptions do not", () => {
         const s = signal(0);
         const inside = [];
         const nodes = [
             c.effect((cx) => { cx.get(s); }),
             c.effect((cx) => { cx.get(s); }, Mode.Stable),
             c.effect(s, () => {}),
-            c.on(s, () => {})
+            c.subscribe(s, () => {})
         ];
         c.effect((cx) => { inside.push(cx.is(TRACKING)); }, Mode.Stable);
         expect(nodes.map((n) => n.is(TRACKING))).toEqual([true, false, false, false]);
@@ -203,11 +203,11 @@ describe("is()", () => {
         expect([stable.is(Mode.Stable), dynamic.is(Mode.Stable)]).toEqual([false, true]);
     });
 
-    test("EAGER on an effect does nothing and reads back as false; an action takes no options", () => {
+    test("EAGER on an effect does nothing and reads back as false; a subscription takes no options", () => {
         const s = signal(0);
         const e = c.effect((cx) => { cx.get(s); }, Mode.Eager);
-        /** An action's third argument is its args. */
-        const a = c.on(s, () => {}, Mode.Eager);
+        /** A subscription's third argument is its args. */
+        const a = c.subscribe(s, () => {}, Mode.Eager);
         expect([e.is(Mode.Eager), a.is(Mode.Eager)]).toEqual([false, false]);
     });
 
@@ -219,7 +219,7 @@ describe("is()", () => {
             cx.get(n);
             pending = cx.loading();
         });
-        const a = c.on(s, () => {});
+        const a = c.subscribe(s, () => {});
         for (const node of [n, e, a]) {
             expect([node.is(Status.Loading), node.is(Status.Error), node.is(Status.Disposed)]).toEqual([false, false, false]);
         }

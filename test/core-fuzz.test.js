@@ -136,7 +136,7 @@ function buildGraph(seed, opts) {
         }
         const action = rnd() < 0.35;
         const defer = kind === "bound" && rnd() < 0.3;
-        /** An action (c.on) is bound and takes no options. */
+        /** A subscription (c.subscribe) is bound and takes no options. */
         effects.push({ kind, action: action && kind === "bound" && !defer, defer, sp });
     }
     return { rnd, ri, NS, NC, NE, nodes, effects };
@@ -392,7 +392,7 @@ function fuzzOne(seed, steps, opts = {}) {
             const k = N + e;
             const label = `effect ${e} (${ef.kind}${ef.action ? " action" : ""}${ef.defer ? " defer" : ""})`;
             const fn = body(k, ef, label, "none");
-            const factory = ef.action ? rc.on : rc.effect;
+            const factory = ef.action ? rc.subscribe : rc.effect;
             if (ef.kind === "bound") {
                 H[e] = factory.call(rc, A[ef.sp.cond], (v, c) => {
                     try {

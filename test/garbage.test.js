@@ -51,7 +51,7 @@ describe("collection after disposal", () => {
             r.effect((cx) => {
                 cx.get(t);
                 refs.push(new WeakRef(cx.compute((cx2) => cx2.get(s))));
-                refs.push(new WeakRef(cx.on(s, () => {})));
+                refs.push(new WeakRef(cx.subscribe(s, () => {})));
                 refs.push(new WeakRef(cx.effect((cx2) => cx2.get(s))));
             });
         });
@@ -70,7 +70,7 @@ describe("collection after disposal", () => {
         let release;
         (() => {
             const r = root((r) => {
-                refs.push(new WeakRef(r.on(s, () => {})));
+                refs.push(new WeakRef(r.subscribe(s, () => {})));
                 refs.push(new WeakRef(r.spawn((cx) => {
                     cx.shield(true);
                     cx.get(s);
@@ -88,12 +88,12 @@ describe("collection after disposal", () => {
         c.set(s, 1);
     });
 
-    test("an action that failed and was disposed is collected while its signal lives", async () => {
+    test("a subscription that failed and was disposed is collected while its signal lives", async () => {
         const s = signal(0);
         let ref;
         root((r) => {
             r.recover(() => {});
-            ref = new WeakRef(r.on(s, (v) => {
+            ref = new WeakRef(r.subscribe(s, (v) => {
                 if (v === 1) {
                     throw "x";
                 }

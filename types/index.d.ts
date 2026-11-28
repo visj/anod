@@ -18,7 +18,7 @@ export type {
 	Root,
 	Effect,
 	Spawn,
-	Action,
+	Subscribe,
 	Step,
 	Post,
 	Context,

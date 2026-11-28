@@ -1244,7 +1244,7 @@ describe("errors in a held tree", () => {
                         cx2.cleanup(() => log.push("child-clean"));
                         throw "child-fail";
                     });
-                    a = cx.on(signal(0), () => {
+                    a = cx.subscribe(signal(0), () => {
                         throw "action-fail";
                     });
                     log.push("goes-on");

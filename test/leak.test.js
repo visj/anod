@@ -190,7 +190,7 @@ describeSrc("subscriptions left after disposal", () => {
 				if (i % 3 === 0) {
 					r.effect((cx) => cx.get(s));
 				} else if (i % 3 === 1) {
-					r.on(s, () => {});
+					r.subscribe(s, () => {});
 				} else {
 					r.compute((cx) => cx.get(s));
 				}
@@ -201,7 +201,7 @@ describeSrc("subscriptions left after disposal", () => {
 		expect(subs(s)).toBe(0);
 	});
 
-	test("an owner re-run 1000 times that makes a compute, an action and an effect each run keeps three subscriptions", () => {
+	test("an owner re-run 1000 times that makes a compute, a subscription and an effect each run keeps three subscriptions", () => {
 		const s = signal(0);
 		const t = signal(0);
 		let owner;
@@ -209,7 +209,7 @@ describeSrc("subscriptions left after disposal", () => {
 			owner = r.effect((cx) => {
 				cx.get(t);
 				cx.compute((cx2) => cx2.get(s));
-				cx.on(s, () => {});
+				cx.subscribe(s, () => {});
 				cx.effect((cx2) => cx2.get(s));
 			});
 		});
@@ -221,10 +221,10 @@ describeSrc("subscriptions left after disposal", () => {
 		expect(owner._owned.length).toBe(3);
 	});
 
-	test("an effect, an action and a compute on the global c leave no subscription once disposed", () => {
+	test("an effect, a subscription and a compute on the global c leave no subscription once disposed", () => {
 		const s = signal(0);
 		const e = c.effect((cx) => cx.get(s));
-		const a = c.on(s, () => {});
+		const a = c.subscribe(s, () => {});
 		const k = c.compute((cx) => cx.get(s));
 		expect(subs(s)).toBe(3);
 		c.dispose(e);
@@ -233,19 +233,19 @@ describeSrc("subscriptions left after disposal", () => {
 		expect(subs(s)).toBe(0);
 	});
 
-	test("an action that fails on a re-run, and one that disposes itself in its run, leave no subscription", () => {
+	test("a subscription that fails on a re-run, and one that disposes itself in its run, leave no subscription", () => {
 		const u = signal(0);
 		const s = signal(0);
 		const log = [];
 		let a;
 		root((r) => {
 			r.recover(() => {});
-			r.on(u, (v) => {
+			r.subscribe(u, (v) => {
 				if (v === 1) {
 					throw "x";
 				}
 			});
-			a = r.on(s, (v) => {
+			a = r.subscribe(s, (v) => {
 				log.push("a" + v);
 				if (v === 1) {
 					c.dispose(a);
@@ -266,7 +266,7 @@ describeSrc("subscriptions left after disposal", () => {
 		let release;
 		const r = root((r) => {
 			r.effect((cx) => cx.get(s));
-			r.on(s, () => {});
+			r.subscribe(s, () => {});
 			r.spawn((cx) => {
 				cx.get(s);
 				cx.shield(true);
@@ -468,12 +468,12 @@ describeSrc("a node that calls c.fatal() in its own run", () => {
 		expect([subs(a), subs(b)]).toEqual([0, 0]);
 	});
 
-	test("an action that catches its root's fatal() in its first run leaves no links", () => {
+	test("a subscription that catches its root's fatal() in its first run leaves no links", () => {
 		const s1 = signal(1);
 		let caught = null;
 		try {
 			root((r) => {
-				r.on(s1, () => {
+				r.subscribe(s1, () => {
 					try {
 						r.fatal("y");
 					} catch (e) {}
@@ -603,12 +603,12 @@ describe("a node that calls c.fatal() in a re-run after reading a new dep", () =
 });
 
 describeSrc("owner lists are compacted", () => {
-	test("effects and actions disposed one by one do not pile up in their root's list", () => {
+	test("effects and subscriptions disposed one by one do not pile up in their root's list", () => {
 		const s = signal(0);
 		const list = [];
 		const r = root((r) => {
 			for (let i = 0; i < 50; i++) {
-				list.push(r.on(s, () => {}), r.effect((cx) => cx.get(s)));
+				list.push(r.subscribe(s, () => {}), r.effect((cx) => cx.get(s)));
 			}
 		});
 		for (const n of list) {

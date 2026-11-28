@@ -176,13 +176,13 @@ describe("failing goes through c", () => {
         expect(c.peek(d)).toBe(c.peek(b));
     });
 
-    test("roots and effects panic, and an action's throw is a panic", () => {
+    test("roots and effects panic, and a subscription's throw is a panic", () => {
         let seen = [];
         root((r) => {
             r.recover((err) => {
                 seen.push(err.type + ":" + err.error);
             });
-            r.on(signal(1), () => {
+            r.subscribe(signal(1), () => {
                 throw "action";
             });
             r.effect((cx) => {
@@ -721,7 +721,7 @@ describe("the error methods each context has", () => {
         expect(c.recover).toBe(void 0);
     });
 
-    test("a root and an effect end trees, a compute refuses, none has panic, an action has no context", () => {
+    test("a root and an effect end trees, a compute refuses, none has panic, a subscription has no context", () => {
         let rc, ec, cc, args;
         root((r) => {
             rc = r;
@@ -731,7 +731,7 @@ describe("the error methods each context has", () => {
             c.peek(r.compute((cx) => {
                 cc = cx;
             }));
-            r.on(signal(0), (v, a) => {
+            r.subscribe(signal(0), (v, a) => {
                 args = a;
             }, "args");
         });
@@ -1401,12 +1401,12 @@ describe("c.fatal() wherever it is called", () => {
         expect(log.slice(-1)).toEqual(["a2"]);
     });
 
-    test("an action whose fn ends another tree survives and keeps reacting", () => {
+    test("a subscription whose fn ends another tree survives and keeps reacting", () => {
         const s = signal(0);
         const log = [];
         const other = root(() => {});
         const a = root((r) => {
-            r.on(s, (v) => {
+            r.subscribe(s, (v) => {
                 log.push("act" + v);
                 if (v === 1) {
                     other.fatal("other ends");

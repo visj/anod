@@ -6,12 +6,13 @@ import {
 	Sender,
 	Receiver,
 	Resolver,
+	IFiber,
 	ICompute,
 	IEffect,
 	AsyncSender,
 	AsyncReceiver,
 	AsyncDisposer,
-	IAction
+	ISubscribe
 } from "./types.js";
 
 /* Sender flags (bits 0-6) — readable on any Sender (Signal or Compute). */
@@ -39,7 +40,7 @@ const FLAG_MUTABLE = 1 << 5;
  *  by its own run, through others: a cycle. See isActive(). */
 const FLAG_RUNNING = 1 << 6;
 
-/* Bits 7 and up. Most belong to receivers (Compute, Effect, Action).
+/* Bits 7 and up. Most belong to receivers (Compute, Effect, Subscribe).
  * The owners (Root, Effect) carry PURGE, HELD, SHIELD and RECOVER, any
  * owned node DISPOSING, and FLAG_VISIT goes on any node. A post's flags
  * are a few of a task's (see Post). A bit that only one kind of node
@@ -111,11 +112,11 @@ const FLAG_REFUSE = 1 << 28;
 const FLAG_FAILED = FLAG_REFUSE;
 /* What a node is, fixed by its class: `_type` on the prototype. */
 /** Keeps an _owned list: a Root or an Effect, not the global `c` or an
- *  Action. See isOwner(). */
+ *  Subscribe. See isOwner(). */
 const TYPE_OWNER = 1;
 /** Has subscribers: a Signal or a Compute. */
 const TYPE_SENDER = 2;
-/** Reads deps: a Compute, an Effect or an Action. */
+/** Reads deps: a Compute, an Effect or an Subscribe. */
 const TYPE_RECEIVER = 4;
 
 /** A scratch mark, set and cleared within one call that runs no user
@@ -387,11 +388,11 @@ var RECEIVERS = [];
 
 var RECEIVER_COUNT = 0;
 
-/** @const @type {Array<Action>} Actions have a queue of their own, so
+/** @const @type {Array<Subscribe>} Subscriptions have a queue of their own, so
  *  its drain only ever sees one shape. */
-var ACTIONS = [];
+var SUBSCRIBES = [];
 
-var ACTION_COUNT = 0;
+var SUBSCRIBE_COUNT = 0;
 
 /**
  * The guarded writes, as quads [writer, context, fn, time, ...], where
@@ -570,7 +571,7 @@ Clock.prototype._flag = 0;
 Clock.prototype._type = 0;
 /** @type {number} */
 Clock.prototype._level = -1;
-/** @type {Fiber | null} */
+/** @type {IFiber | null} */
 Clock.prototype._fib = null;
 /** @type {Owner | null} */
 Clock.prototype._owner = null;
@@ -669,7 +670,7 @@ function Compute(fn, flag, dep1, seed) {
 	this._ctime = 0;
 	/** @type {Hooks} */
 	this._hooks = null;
-	/** @type {Fiber | null} */
+	/** @type {IFiber | null} */
 	this._fib = null;
 }
 
@@ -704,31 +705,34 @@ function Effect(flag, fn, dep1, owner, args) {
 	this._level = 0;
 	/** @type {Owner | null} */
 	this._owner = owner;
-	/** @type {Fiber | null} */
+	/** @type {IFiber | null} */
 	this._fib = null;
 	/** @type {W | undefined} */
 	this._args = args;
 }
 
 /**
- * The slimmest receiver, made by c.on(): bound to one dep at creation,
- * it calls its fn with the dep's value and its args when the dep
- * changes, and nothing else. It tracks no reads and has no context,
- * hooks, children or fiber. It keeps its owner, which disposes it and
+ * The slimmest receiver, made by c.subscribe(): bound to one dep at
+ * creation, it calls fn(value, args, prev) when the dep changes, and
+ * keeps what fn returns as the next prev. It tracks no reads and has
+ * no context, hooks, children or fiber, so a fn that needs no closure
+ * can be a shared function. It keeps its owner, which disposes it and
  * recovers its errors.
  * @constructor
- * @template U, W
- * @param {function(U, W): void} fn
+ * @template U, W, R
+ * @param {function(U, W, R): R} fn
  * @param {Sender<U>} dep1
  * @param {Owner | Clock} owner
  * @param {W=} args
- * @implements {IAction}
+ * @implements {ISubscribe}
  */
-function Action(fn, dep1, owner, args) {
+function Subscribe(fn, dep1, owner, args) {
 	/** @type {number} */
 	this._flag = FLAG_BOUND;
-	/** @type {(function(U, W): void) | null} */
+	/** @type {(function(U, W, R): R) | null} */
 	this._fn = fn;
+	/** @type {R | undefined} What fn returned last: its next prev. */
+	this._value = void 0;
 	/** @type {Sender<U>} */
 	this._dep1 = dep1;
 	/** @type {number} */
@@ -748,7 +752,7 @@ function Action(fn, dep1, owner, args) {
  * A channel, which never runs, needs one only for its waiters: its post
  * log is in its _pending.
  * @constructor
- * @implements {Resolver}
+ * @implements {IFiber}
  */
 function Fiber() {
 	/** @type {Compute | null} The first task the node waits on: a run
@@ -851,7 +855,7 @@ var RootProto = Root.prototype;
 var SignalProto = Signal.prototype;
 var ComputeProto = Compute.prototype;
 var EffectProto = Effect.prototype;
-var ActionProto = Action.prototype;
+var SubscribeProto = Subscribe.prototype;
 var PostProto = Post.prototype;
 var ClockProto = Clock.prototype;
 var TaskContextProto = TaskContext.prototype;
@@ -862,10 +866,10 @@ RootProto._type = TYPE_OWNER;
 SignalProto._type = TYPE_SENDER;
 ComputeProto._type = TYPE_SENDER | TYPE_RECEIVER;
 EffectProto._type = TYPE_OWNER | TYPE_RECEIVER;
-ActionProto._type = TYPE_RECEIVER;
+SubscribeProto._type = TYPE_RECEIVER;
 
 /** Every node answers _fib: these never have a fiber. */
-SignalProto._fib = ActionProto._fib = null;
+SignalProto._fib = SubscribeProto._fib = null;
 
 /** Every receiver answers _owner: a compute has none. It only stores its
  *  errors, and its owner disposes it. */
@@ -881,10 +885,10 @@ SignalProto._ctime = 0;
 ComputeProto._owned = null;
 
 /**
- * The Effect fields an Action does not have, for the shared paths
+ * The Effect fields an Subscribe does not have, for the shared paths
  * that read them: its links, a failed run and recovery.
  */
-ActionProto._deps = ActionProto._owned = ActionProto._hooks = null;
+SubscribeProto._deps = SubscribeProto._owned = SubscribeProto._hooks = null;
 
 /**
  * Never called on a signal: every call site tests a flag a signal
@@ -1050,18 +1054,19 @@ function spawn(depOrFn, fnOrOpts, optsOrArgs, args) {
 }
 
 /**
- * Creates an action: it calls fn(value, args) with the dep's value
- * now, and again each time the dep changes. Its owner disposes it, and
- * its errors go to its owner's recover handlers.
+ * Creates a subscription: it calls fn(value, args, prev) with the dep's
+ * value now, and again each time the dep changes, prev being what fn
+ * returned the time before (undefined the first time). Its owner
+ * disposes it, and its errors go to its owner's recover handlers.
  * @this {Owner | Clock}
- * @template U, W
+ * @template U, W, R
  * @param {Sender<U>} dep
- * @param {function(U, W): void} fn
+ * @param {function(U, W, R): R} fn
  * @param {W=} args
- * @returns {Action<U, W>}
+ * @returns {Subscribe<U, W, R>}
  */
-function on(dep, fn, args) {
-	let node = new Action(fn, dep, this, args);
+function subscribe(dep, fn, args) {
+	let node = new Subscribe(fn, dep, this, args);
 	own(this, node);
 	startEffect(node);
 	return node;
@@ -1072,7 +1077,7 @@ EffectProto.compute = ClockProto.compute = compute;
 EffectProto.task = ClockProto.task = task;
 EffectProto.effect = ClockProto.effect = effect;
 EffectProto.spawn = ClockProto.spawn = spawn;
-EffectProto.on = ClockProto.on = on;
+EffectProto.subscribe = ClockProto.subscribe = subscribe;
 
 
 /* Reading and tracking: c.get(), and the links between nodes. */
@@ -1204,7 +1209,7 @@ function _readAsync(sender) {
 		pull(sender);
 	}
 	if (this._flag & (FLAG_TRACKING | FLAG_SETUP)) {
-		subscribe(this, sender);
+		link(this, sender);
 	}
 	if (sender._flag & FLAG_ERROR) {
 		return failed(sender);
@@ -1244,7 +1249,7 @@ function track(node, sender) {
  * @param {Receiver} receiver
  * @param {Sender} sender
  */
-function subscribe(receiver, sender) {
+function link(receiver, sender) {
 	let dep1 = receiver._dep1;
 	if (dep1 === null) {
 		receiver._dep1 = sender;
@@ -1991,7 +1996,7 @@ function markStale(node) {
  * node's context refreshes its own. Anything else, a signal or a root,
  * has nothing to run again.
  * @this {Receiver}
- * @param {(Compute | Effect | Action)=} node
+ * @param {(Compute | Effect | Subscribe)=} node
  * @returns {void}
  */
 function contextRefresh(node) {
@@ -3300,7 +3305,7 @@ ComputeProto.refuse = function (val) {
 	return val instanceof Defect ? val : new Defect(val, REFUSE);
 };
 
-/* Effects, spawns and actions. */
+/* Effects, spawns and subscriptions. */
 
 /**
  * @this {Effect}
@@ -3581,39 +3586,40 @@ EffectProto._dispose = function () {
 };
 
 /**
- * An action's run: its dep, brought up to date, gives fn its value.
- * There is nothing to tear down before it, and it tracks nothing.
- * @this {Action}
+ * A subscription's run: its dep, brought up to date, gives fn its value,
+ * and fn's return is kept as the next prev. There is nothing to tear
+ * down before it, and it tracks nothing.
+ * @this {Subscribe}
  */
-ActionProto._update = function () {
+SubscribeProto._update = function () {
 	let dep = this._dep1;
 	this._time = TIME;
 	if (dep._flag & (FLAG_STALE | FLAG_PENDING)) {
 		dep._refresh();
 	}
 	this._flag &= ~(FLAG_STALE | FLAG_PENDING);
-	this._fn(dep._flag & (FLAG_ERROR | FLAG_DISPOSED | FLAG_RUNNING) ? boundValue(this, dep) : dep._value, this._args);
+	this._value = this._fn(dep._flag & (FLAG_ERROR | FLAG_DISPOSED | FLAG_RUNNING) ? boundValue(this, dep) : dep._value, this._args, this._value);
 };
 
 /**
- * @this {Action}
+ * @this {Subscribe}
  * @returns {void}
  */
-ActionProto._receive = function () {
+SubscribeProto._receive = function () {
 	if (!(this._flag & (FLAG_DISPOSING | FLAG_DISPOSED))) {
-		ACTIONS[ACTION_COUNT++] = this;
+		SUBSCRIBES[SUBSCRIBE_COUNT++] = this;
 	}
 };
 
 /**
- * @this {Action}
- * @returns {null} no error: an action has no teardown of its own
+ * @this {Subscribe}
+ * @returns {null} no error: a subscription has no teardown of its own
  */
-ActionProto._dispose = function () {
+SubscribeProto._dispose = function () {
 	let flag = this._flag;
 	this._flag = FLAG_DISPOSED;
 	dropDeps(this, flag);
-	this._fn = this._args = this._owner = null;
+	this._fn = this._args = this._value = this._owner = null;
 	return null;
 };
 
@@ -3631,7 +3637,7 @@ function is(flag) {
 	return (this._flag & flag & PUBLIC) !== 0;
 }
 
-SignalProto.is = RootProto.is = ComputeProto.is = EffectProto.is = ActionProto.is = is;
+SignalProto.is = RootProto.is = ComputeProto.is = EffectProto.is = SubscribeProto.is = is;
 
 /**
  * Whether `node`'s body runs: its fn, or a step's callback, which runs
@@ -3767,7 +3773,7 @@ EffectProto.shield = TaskContextProto.shield = SpawnContextProto.shield = shield
  * Returns this node's Fiber, allocating it into _fib on first use
  * (see Fiber). A sync node that never uses one keeps _fib null.
  * @this {AsyncReceiver}
- * @returns {Fiber}
+ * @returns {IFiber}
  */
 function _fiber() {
 	let fiber = this._fib;
@@ -4157,15 +4163,15 @@ SpawnContextProto.spawn = function (depOrFn, fnOrOpts, optsOrArgs, args) {
 };
 
 /**
- * @template U, W
+ * @template U, W, R
  * @this {SpawnContext}
  * @param {Sender<U>} dep
- * @param {function(U, W): void} fn
+ * @param {function(U, W, R): R} fn
  * @param {W=} args
- * @returns {Action}
+ * @returns {Subscribe}
  */
-SpawnContextProto.on = function (dep, fn, args) {
-	return nodeOf(this).on(dep, fn, args);
+SpawnContextProto.subscribe = function (dep, fn, args) {
+	return nodeOf(this).subscribe(dep, fn, args);
 };
 
 /* Posts: writes to a channel that take time. */
@@ -4930,13 +4936,13 @@ function suspend(source, onResolve, onReject) {
 function suspendTask(node, taskNode, onResolve, onReject) {
 	/** Fast-path: task is settled — track as dep and return value.
 	 *  Mirrors c.get(): in the sync scope use version stamping so
-	 *  patchDeps handles lifecycle; in async scope use subscribe()
+	 *  patchDeps handles lifecycle; in async scope use link()
 	 *  and let settleDeps deduplicate. */
 	if (!pullTask(node, taskNode)) {
 		if (node._flag & FLAG_LOADING) {
 			/** A stable node tracks nothing new after its setup. */
 			if (node._flag & (FLAG_TRACKING | FLAG_SETUP)) {
-				subscribe(node, taskNode);
+				link(node, taskNode);
 			}
 		} else {
 			track(node, taskNode);
@@ -5004,7 +5010,7 @@ function listen(source, fn, a, b, c, d) {
  * wait goes on (waitArray), and FLAG_BLOCKED keeps settleNotify from
  * subscribing the node as a waiter meanwhile. Once every task has
  * settled and the promises have resolved, or something fails, the
- * waiter subscribes to the tasks in one pass (subscribeArray), and the
+ * waiter subscribes to the tasks in one pass (linkArray), and the
  * wait resolves or rejects.
  *
  * The wait keeps its own copy: the tasks in their slots, a plain value
@@ -5057,11 +5063,11 @@ function suspendArray(node, input, onResolve, onReject) {
 				listen(/** @type {!IThenable<*>} */(promises[i]), NOOP);
 			}
 		}
-		subscribeArray(node, tasks, sync, true);
+		linkArray(node, tasks, sync, true);
 		throw error;
 	}
 	if (blocked === -1 && promises === null) {
-		subscribeArray(node, tasks, sync, false);
+		linkArray(node, tasks, sync, false);
 		return results;
 	}
 	node._flag |= FLAG_BLOCKED;
@@ -5135,7 +5141,7 @@ function scanArray(node, tasks, results) {
  * c.loading() would see them. A task that rejected fails it, and so
  * does a promise that rejected, at once. A settle of a later task is
  * picked up by that scan. Either way the waiter leaves the tasks it
- * still waits on, and subscribes to them (subscribeArray).
+ * still waits on, and subscribes to them (linkArray).
  *
  * A promise's reaction can't be taken back: it checks that this wait
  * is still the node's, in the same activation, when it runs. A re-run,
@@ -5176,7 +5182,7 @@ function waitArray(node, tasks, results, blocked, promises, fn) {
 				clearRespond(node, task);
 			}
 		}
-		subscribeArray(node, tasks, false, failed);
+		linkArray(node, tasks, false, failed);
 		deliver(node, fn, value, isError);
 	};
 	let bind = function () {
@@ -5273,7 +5279,7 @@ function waitArray(node, tasks, results, blocked, promises, fn) {
  * @param {boolean} sync - inside node's sync run: track like c.get()
  * @param {boolean} failed - a task's failure ended the wait
  */
-function subscribeArray(node, tasks, sync, failed) {
+function linkArray(node, tasks, sync, failed) {
 	let count = tasks.length;
 	for (let i = 0; i < count; i++) {
 		let task = tasks[i];
@@ -5290,7 +5296,7 @@ function subscribeArray(node, tasks, sync, failed) {
 			if (sync) {
 				track(node, task);
 			} else if (node._flag & (FLAG_TRACKING | FLAG_SETUP)) {
-				subscribe(node, task);
+				link(node, task);
 			}
 		}
 		if (failed && (flag & (FLAG_ERROR | FLAG_DISPOSED | FLAG_LOADING) || task === node)) {
@@ -5662,7 +5668,7 @@ function settleNotify(node, quiet, rerun) {
 				waiters[i] = null;
 			}
 		} else if (waiter._flag & (FLAG_TRACKING | FLAG_SETUP) && !(waiter._flag & FLAG_BLOCKED)) {
-			subscribe(waiter, node);
+			link(waiter, node);
 		}
 		clearRespond(waiter, node);
 	}
@@ -6175,7 +6181,7 @@ function waitsOn(task, node) {
 		return false;
 	}
 	let found = false;
-	/** @type {Array<Compute>} */
+	/** @type {Array<ICompute>} */
 	let list = [task];
 	for (let i = 0; i < list.length; i++) {
 		let next = list[i];
@@ -6236,7 +6242,7 @@ function removeWaiter(responder, waiter, fn) {
 
 /**
  * Removes this waiter from all responders it's waiting on.
- * @param {Fiber} fiber
+ * @param {IFiber} fiber
  * @param {AsyncReceiver} waiter
  * @returns {void}
  */
@@ -6312,7 +6318,7 @@ function rejectLater(waiter, payload) {
 /* Ownership and teardown. */
 
 /**
- * Shared across Root/Compute/Effect/Action. Queues onto DISPOSES, and
+ * Shared across Root/Compute/Effect/Subscribe. Queues onto DISPOSES, and
  * when idle runs the drain for it at once: writes and disposes made by
  * cleanups join the same transaction and flush once the whole subtree is
  * disposed, so nothing being torn down re-runs. An effect's live owner
@@ -6400,7 +6406,7 @@ RootProto._dispose = function () {
 
 /**
  * Appends `child` to `owner._owned`, lazily allocating the array. An
- * effect or an action knows its owner from its constructor; a compute
+ * effect or a subscription knows its owner from its constructor; a compute
  * has none: it only stores its errors, and its owner disposes it.
  * @param {Owner} owner
  * @param {Receiver} child
@@ -6757,7 +6763,7 @@ function sweepTree(node) {
 /**
  * Disposes a receiver in part: unlinks it from its deps, and clears its
  * tracking, so nothing links it again. An
- * effect or action loses its stale bits, so a queued run is skipped. A
+ * effect or subscription loses its stale bits, so a queued run is skipped. A
  * compute is fixed at the graph as it is now: up to date, a read gets
  * its value; stale, pending (its deps can no longer be checked) or never
  * run (LAZY), it is stale, and runs once when read, linking nothing. A
@@ -6816,7 +6822,7 @@ function unlist(list, item) {
  * Ends the shield of `node`'s activation, which has completed. A node on the path that is left unlocked is
  * freed, and what it deferred is replayed. Does nothing if the node has
  * no lock of its own.
- * @param {Effect | Action} node
+ * @param {Effect | Subscribe} node
  * @returns {void}
  */
 function unshield(node) {
@@ -7393,7 +7399,7 @@ function killTree(node, error) {
  * at the global `c`. A compute has no owner to walk up: a task in the
  * tree was swept, which unlinked it from what it waits on, so nothing
  * resumes it, and the flush disposes it before idle.
- * @param {Owner | Action | Receiver} node
+ * @param {Owner | Subscribe | Receiver} node
  * @returns {boolean}
  */
 function isKilled(node) {
@@ -7421,7 +7427,7 @@ function declined(node, error) {
 /**
  * Aborts an effect's run that threw: drops a held delivery, clears the
  * run's flags and `mask`, runs its finalizers, and ends the run.
- * @param {Effect | Action} node
+ * @param {Effect | Subscribe} node
  * @param {*} error
  * @param {number} mask
  * @returns {Defect | null} what endRun() returns
@@ -7438,7 +7444,7 @@ function abortRun(node, error, mask) {
 }
 
 /**
- * Ends an effect's or action's failed run. Its own recover handlers are
+ * Ends an effect's or subscription's failed run. Its own recover handlers are
  * asked first: one that takes the error keeps it alive. Otherwise its
  * owners' are asked, and it is disposed; the teardown's own error is
  * suppressed, as the run's comes first. The shield ends either way: a locked effect's
@@ -7447,7 +7453,7 @@ function abortRun(node, error, mask) {
  * An error that runStart rethrew from one of node's own children has
  * been declined by node and its owners already, so they are not asked
  * again: only a handler node registered since then is.
- * @param {Effect | Action} node
+ * @param {Effect | Subscribe} node
  * @param {Defect} error
  * @returns {Defect | null} the error, if no handler took it
  */
@@ -7598,7 +7604,7 @@ function startRoot(root, fn) {
  * the flush throws the run's error first. The flush sits outside the
  * run's try: an error from an effect it triggers belongs to that
  * effect's owners, and passes straight to the caller.
- * @param {Action | Effect} node
+ * @param {Subscribe | Effect} node
  * @returns {void}
  */
 function startEffect(node) {
@@ -7615,7 +7621,7 @@ function startEffect(node) {
  * UNWIND is rethrown when it ended the effect's own tree: the code that
  * created it is the tree's too, and unwinds; the flush throws a FATAL.
  * One of another tree only ended the effect's run.
- * @param {Effect | Action} node
+ * @param {Effect | Subscribe} node
  * @returns {void}
  */
 function runStart(node) {
@@ -7737,15 +7743,15 @@ function flushEffects(queue, count) {
 }
 
 /**
- * Drains the action queue: an action runs if its dep changed. One that
+ * Drains the subscription queue: a subscription runs if its dep changed. One that
  * throws goes to its owners' handlers, and is disposed.
  * @param {number} count
  * @returns {void}
  */
-function flushActions(count) {
+function flushSubscribes(count) {
 	for (let i = 0; i < count; i++) {
-		let node = ACTIONS[i];
-		ACTIONS[i] = null;
+		let node = SUBSCRIBES[i];
+		SUBSCRIBES[i] = null;
 		try {
 			/** A node swept after it was queued does not run. */
 			if (
@@ -7902,10 +7908,10 @@ function flush() {
 				flushEffects(RECEIVERS, count);
 				RECEIVER_COUNT = RECEIVER_COUNT > count ? requeue(RECEIVERS, count, RECEIVER_COUNT) : 0;
 			}
-			if (ACTION_COUNT > 0) {
-				let count = ACTION_COUNT;
-				flushActions(count);
-				ACTION_COUNT = ACTION_COUNT > count ? requeue(ACTIONS, count, ACTION_COUNT) : 0;
+			if (SUBSCRIBE_COUNT > 0) {
+				let count = SUBSCRIBE_COUNT;
+				flushSubscribes(count);
+				SUBSCRIBE_COUNT = SUBSCRIBE_COUNT > count ? requeue(SUBSCRIBES, count, SUBSCRIBE_COUNT) : 0;
 			}
 			if (cycle++ >= 1e5) {
 				collect(new Error(CYCLE));
@@ -7915,12 +7921,12 @@ function flush() {
 				/** The slots let go of what they held: a dispose loop the guard
 				 *  stopped leaves nodes past its count. */
 				SENDERS.length = UPDATES.length = DISPOSES.length =
-					COMPUTES.length = RECEIVERS.length = ACTIONS.length = 0;
+					COMPUTES.length = RECEIVERS.length = SUBSCRIBES.length = 0;
 				for (let i = 0; i < LEVELS.length; i++) {
 					LEVELS[i] = 0;
 					SCOPES[i].length = 0;
 				}
-				DISPOSER_COUNT = SENDER_COUNT = COMPUTE_COUNT = SCOPE_COUNT = RECEIVER_COUNT = ACTION_COUNT = 0;
+				DISPOSER_COUNT = SENDER_COUNT = COMPUTE_COUNT = SCOPE_COUNT = RECEIVER_COUNT = SUBSCRIBE_COUNT = 0;
 				GUARDS.length = GUARD_COUNT = GUARD_STEPS.length = STEPS.length = 0;
 				if (GUARD !== null) {
 					GUARD._flag &= ~(FLAG_STALE | FLAG_PENDING);
@@ -7934,7 +7940,7 @@ function flush() {
 			COMPUTE_COUNT > 0 ||
 			SCOPE_COUNT > 0 ||
 			RECEIVER_COUNT > 0 ||
-			ACTION_COUNT > 0
+			SUBSCRIBE_COUNT > 0
 		);
 		/** Drained. A writer whose guard fns only disposed, with no
 		 *  write after, is released here; else the next writer's guards
@@ -8040,7 +8046,7 @@ function queued() {
 		COMPUTE_COUNT > 0 ||
 		SCOPE_COUNT > 0 ||
 		RECEIVER_COUNT > 0 ||
-		ACTION_COUNT > 0
+		SUBSCRIBE_COUNT > 0
 	);
 }
 
@@ -8068,8 +8074,7 @@ export {
 	Signal,
 	Compute,
 	Effect,
-	Action,
-	Fiber,
+	Subscribe,
 
 	connect,
 	addOwned,

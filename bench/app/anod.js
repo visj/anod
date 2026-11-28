@@ -1,10 +1,10 @@
 /**
  * App benchmark for anod. Single-dep computes and DOM writes use the
- * bound API (c.compute(dep, fn), c.on(dep, fn)), as katode emits,
+ * bound API (c.compute(dep, fn), c.subscribe(dep, fn)), as katode emits,
  * and the ROWS-wide count is created STABLE. ANOD_API=unbound builds every
  * node with the unbound API and leaves out STABLE, which the other
  * libraries have no equivalent of. Single-dep DOM writes are actions,
- * c.on(dep, fn); a write that reads more than one value, or any write in
+ * c.subscribe(dep, fn); a write that reads more than one value, or any write in
  * the unbound build, is an effect. Each row's root disposes its own.
  */
 import { bench, run } from 'mitata';
@@ -42,7 +42,7 @@ function createStore(n) {
 function createSelector(r, source) {
     const keys = new Map();
     let prev = c.peek(source);
-    r.on(source, (id) => {
+    r.subscribe(source, (id) => {
         const old = keys.get(prev);
         if (old !== void 0) {
             c.set(old, false);
@@ -95,10 +95,10 @@ function mountRow(r, store, row, el, isSelected) {
         return (cx.get(selected) ? 'row selected ' : 'row ') + cx.get(store.theme);
     });
     if (BOUND) {
-        r.on(text, (v) => { effects++; el.textContent = v; });
-        r.on(visible, (v) => { effects++; el.hidden = !v; });
-        r.on(cls, (v) => { effects++; el.className = v; });
-        r.on(row.done, (v) => { effects++; el.checked = v; });
+        r.subscribe(text, (v) => { effects++; el.textContent = v; });
+        r.subscribe(visible, (v) => { effects++; el.hidden = !v; });
+        r.subscribe(cls, (v) => { effects++; el.className = v; });
+        r.subscribe(row.done, (v) => { effects++; el.checked = v; });
     } else {
         r.effect((cx) => { effects++; el.textContent = cx.get(text); });
         r.effect((cx) => { effects++; el.hidden = !cx.get(visible); });
@@ -126,8 +126,8 @@ function mountApp(r, store, footer) {
         return n;
     }, void 0, BOUND ? Mode.Stable : 0);
     if (BOUND) {
-        r.on(doneCount, (v) => { effects++; footer.textContent = v + ' done'; });
-        r.on(store.filter, (v) => { effects++; storage = v; });
+        r.subscribe(doneCount, (v) => { effects++; footer.textContent = v + ' done'; });
+        r.subscribe(store.filter, (v) => { effects++; storage = v; });
     } else {
         r.effect((cx) => { effects++; footer.textContent = cx.get(doneCount) + ' done'; });
         r.effect((cx) => { effects++; storage = cx.get(store.filter); });

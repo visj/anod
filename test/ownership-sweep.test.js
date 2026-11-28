@@ -45,7 +45,7 @@ const GONE = FLAG_DISPOSING | FLAG_DISPOSED;
  *
  * - A swept or disposed receiver holds no links: no _deps, no _dep1 but
  *   the dep a swept bound node reads, and it is not tracking.
- * - A swept effect or action is not stale: nothing would ever run it.
+ * - A swept effect or subscription is not stale: nothing would ever run it.
    A swept compute may be stale, but never pending.
  * - Every link is two-way: a live receiver's dep lists it at the slot
  *   the receiver records, and a sender lists only live receivers that
@@ -130,7 +130,7 @@ function violations(nodes) {
 }
 
 /**
- * A seeded random tree of computes, tasks, effects, spawns and actions,
+ * A seeded random tree of computes, tasks, effects, spawns and subscriptions,
  * bound and unbound, stable or not, over a few signals. Tasks take a
  * soft shield. Spawns shield their activation and read again in
  * their step, so a
@@ -215,7 +215,7 @@ async function scenario(seed) {
                     c.get(b);
                 }, opt()), "a");
             } else if (kind === 7) {
-                reg(cx.on(a, () => {}), "ab");
+                reg(cx.subscribe(a, () => {}), "ab");
             } else {
                 computes.push(reg(cx.task(a, (v, c) => {
                     c.suspend(wait(), () => v);

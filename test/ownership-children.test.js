@@ -135,14 +135,14 @@ describe("children an owner's re-run replaces", () => {
         c.dispose(r);
     });
 
-    test("an action under an owner that re-runs in the same batch: only the new action runs", () => {
+    test("a subscription under an owner that re-runs in the same batch: only the new subscription runs", () => {
         const s = signal(0);
         const t = signal(0);
         const log = [];
         const r = root((r) => {
             r.effect((cx) => {
                 const v = cx.get(s);
-                cx.on(t, (tv) => log.push("a" + v + ":" + tv));
+                cx.subscribe(t, (tv) => log.push("a" + v + ":" + tv));
             });
         });
         c.batch(() => {

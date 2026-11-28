@@ -450,7 +450,7 @@ describe("teardown order across a tree", () => {
         expect(log).toEqual(["B", "A2", "A1x", "A1", "A", "root"]);
     });
 
-    test("a root's computes, effects and actions go in reverse creation order, then its own cleanups in reverse", () => {
+    test("a root's computes, effects and subscriptions go in reverse creation order, then its own cleanups in reverse", () => {
         const log = [];
         const r = root((r) => {
             r.cleanup(() => log.push("r1"));
@@ -471,7 +471,7 @@ describe("teardown order across a tree", () => {
                 cx.cleanup(() => log.push("k2"));
                 return 1;
             });
-            r.on(signal(0), () => {});
+            r.subscribe(signal(0), () => {});
         });
         c.dispose(r);
         c.dispose(r);
@@ -547,7 +547,7 @@ describe("what a cleanup sees", () => {
         const kids = [];
         let seen;
         const r = root((r) => {
-            kids.push(r.compute(() => 1), r.task(() => Promise.resolve(1)), r.effect(() => {}), r.spawn(() => Promise.resolve()), r.on(signal(0), () => {}));
+            kids.push(r.compute(() => 1), r.task(() => Promise.resolve(1)), r.effect(() => {}), r.spawn(() => Promise.resolve()), r.subscribe(signal(0), () => {}));
             r.cleanup(() => {
                 seen = kids.map((k) => k.is(Status.Disposed));
             });
@@ -1107,13 +1107,13 @@ describe("teardown errors reach the caller in the order they happened", () => {
 
     test("each kind created from a root's cleanups during its disposal throws, and dispose() throws them all", () => {
         const log = [];
-        const kinds = ["compute", "task", "effect", "spawn", "on"];
+        const kinds = ["compute", "task", "effect", "spawn", "subscribe"];
         const r = root((r) => {
             for (const k of kinds) {
                 r.cleanup(() => {
                     log.push(k);
-                    if (k === "on") {
-                        r.on(signal(0), () => log.push("ran " + k));
+                    if (k === "subscribe") {
+                        r.subscribe(signal(0), () => log.push("ran " + k));
                     } else {
                         r[k](() => log.push("ran " + k));
                     }
@@ -1121,7 +1121,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
             }
         });
         const err = thrown(() => c.dispose(r));
-        expect(log).toEqual(["on", "spawn", "effect", "task", "compute"]);
+        expect(log).toEqual(["subscribe", "spawn", "effect", "task", "compute"]);
         expect(err.type).toBe(Defect.Panic);
         expect(errorsOf(err).map((e) => e.message)).toEqual(Array(5).fill("Cannot read a disposed node or yourself"));
     });
