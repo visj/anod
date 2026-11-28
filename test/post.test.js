@@ -2044,7 +2044,8 @@ describe("c.post()", () => {
             take("a").ok();
             expect(t._pending).toBe(null);
             expect(post._target).toBe(null);
-            expect(post._send).toBe(null);
+            /** REGRET: no request left to send. */
+            expect(post._send).toEqual({});
             expect(post._resolve).toBe(null);
             expect(post._pending).toBe(null);
         });
@@ -2064,5 +2065,24 @@ describe("c.post()", () => {
             expect(t._pending[0]).toBe("a");
             expect(t._pending.length).toBe(9);
         });
+    });
+});
+
+describe("a post's request that is a value", () => {
+    test("null and undefined are answers too", async () => {
+        const ch = channel(0);
+        const got = [];
+        c.post(ch, (p) => {
+            p.suspend(null, (v) => {
+                got.push(v);
+                p.suspend(void 0, (w) => {
+                    got.push(w);
+                });
+            });
+        });
+        for (let i = 0; i < 20; i++) {
+            await Promise.resolve();
+        }
+        expect(got).toEqual([null, void 0]);
     });
 });

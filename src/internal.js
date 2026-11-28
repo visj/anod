@@ -517,13 +517,19 @@ var LATER_COUNT = 0;
 var LATER_HEAD = 0;
 
 /**
- * How many steps were queued by steps since LATERS was last empty. A
- * step that queues another, which queues another, without end, is
- * stopped as a cycle when it passes 100000 (runLater). Steps that a
+ * How many slots of LATERS steps filled since it was last empty, five
+ * to a step. A step that queues another, which queues another, without
+ * end, is stopped as a cycle past 100000 steps (runLater). Steps that a
  * batch or an effect queues don't count: a batch may hold any number.
  * @type {number}
  */
 var CHAIN = 0;
+
+/**
+ * The sender c.error() reads: its error is no throw (failed).
+ * @type {Sender | null}
+ */
+var SAFE = null;
 
 /* Engine state: errors on their way out of anod. */
 
@@ -906,8 +912,9 @@ function Post(target) {
 	this._time = ++POSTS;
 	/** @type {Array | null} What it wrote to its channel this tick, until it commits them. */
 	this._pending = null;
-	/** @type {Function | null} Its request, until its turn to send it. */
-	this._send = null;
+	/** @type {*} Its request, until its turn to send it: REGRET when it
+	 *  has none, as null is a value to send. */
+	this._send = REGRET;
 	/** @type {Function | null} The request's onResolve step, if any. */
 	this._resolve = null;
 	/** @type {Function | null} */
@@ -1252,8 +1259,8 @@ function val(sender) {
  * @returns {*}
  */
 function failed(sender) {
-	/** Only a compute fails. */
-	if (/** @type {Compute} */(sender)._fn === keepPrev) {
+	/** Only a compute fails. c.error() reads it without the throw. */
+	if (/** @type {Compute} */(sender)._fn === keepPrev || sender === SAFE) {
 		return sender._value._val;
 	}
 	throw sender._value._err;
@@ -2366,9 +2373,9 @@ function runLater(node) {
 		} catch (err) {
 			collect(err);
 		}
-		CHAIN += (LATER_COUNT - before) / 5;
+		CHAIN += LATER_COUNT - before;
 		TIME++;
-		if (CHAIN > 1e5) {
+		if (CHAIN > 5e5) {
 			for (; i < LATER_COUNT; i++) {
 				laters[i] = null;
 			}
@@ -4025,16 +4032,15 @@ function loadingOf(tasks) {
  * @returns {{ error: *, type: number } | null}
  */
 function errorOf(sender) {
+	/** The read links and refreshes as c.get() does, but the sender's
+	 *  own error is the answer, not a throw (failed). Misuse throws. */
+	let prev = SAFE;
+	SAFE = sender;
 	try {
 		this.get(sender);
-	} catch (err) {
-		/** The sender's own error is the answer. Misuse throws on. */
-		if (sender._flag & FLAG_ERROR && err === sender._value._err) {
-			return err;
-		}
-		throw err;
+	} finally {
+		SAFE = prev;
 	}
-	/** A channel, or a read that does not throw, as c.peek(). */
 	return sender._flag & FLAG_ERROR ? sender._value._err : null;
 }
 
@@ -4389,7 +4395,8 @@ function runPost(node, fn, arg) {
 		 *  fn wrote never lands, its request is never sent, and the
 		 *  channel never sees the post. */
 		node._flag = FLAG_ERROR;
-		node._send = node._target = null;
+		node._send = REGRET;
+		node._target = null;
 		if (target !== null) {
 			leavePost(node, target);
 		}
@@ -4474,15 +4481,6 @@ PostProto.suspend = function (request, onResolve, onReject) {
 	}
 	if (!(flag & FLAG_RUNNING)) {
 		throw new Error(INACTIVE);
-	}
-	if (typeof request !== "function") {
-		let sent = request;
-		request = function (resolve) {
-			if (isThenable(sent)) {
-				return sent;
-			}
-			resolve(sent);
-		};
 	}
 	this._flag = flag | FLAG_SUSPEND;
 	this._send = request;
@@ -4700,13 +4698,18 @@ function sendPost(node) {
 		return;
 	}
 	let request = node._send;
-	if (request === null || node._flag & FLAG_ERROR || !canSend(node)) {
+	if (request === REGRET || node._flag & FLAG_ERROR || !canSend(node)) {
 		return;
 	}
-	node._send = null;
+	node._send = REGRET;
 	/** Answered once (listen): a request that calls back again, after
-	 *  the step it ran made the next request, is not that one's answer. */
-	listen(request, answerPost, node);
+	 *  the step it ran made the next request, is not that one's answer.
+	 *  A value answers itself. */
+	if (typeof request === "function" || isThenable(request)) {
+		listen(request, answerPost, node);
+	} else {
+		deliverPost(node, request, false);
+	}
 }
 
 /**
@@ -4834,7 +4837,8 @@ function settlePost(node, value) {
 	let target = node._target;
 	let log = target !== null ? target._pending : null;
 	node._flag = flag & FLAG_ERROR;
-	node._send = node._resolve = node._reject = node._target = null;
+	node._send = REGRET;
+	node._resolve = node._reject = node._target = null;
 	if (log === null) {
 		return;
 	}
@@ -4864,7 +4868,7 @@ function settlePost(node, value) {
 		/** The log starts at the first post that has not settled: only
 		 *  it may send (canSend). The rest wake as they reach the front. */
 		let front = /** @type {Post} */(log[1]);
-		if (front._send !== null) {
+		if (front._send !== REGRET) {
 			later(sendPost, front, null);
 		}
 	}
@@ -4933,7 +4937,7 @@ function settleLog(task, log, node, failed) {
 function wakeLog(log) {
 	for (let i = 1; i < log.length; i += 2) {
 		let node = /** @type {Post | null} */ (log[i]);
-		if (node !== null && node._send !== null) {
+		if (node !== null && node._send !== REGRET) {
 			later(sendPost, node, null);
 		}
 	}
@@ -5225,7 +5229,7 @@ function suspendArray(node, input, onResolve, onReject) {
 		/** The thenables' outcome is dropped, a rejection too. */
 		if (promises !== null) {
 			for (i = 0; i < promises.length; i += 2) {
-				listen(/** @type {!IThenable<*>} */(promises[i]), NOOP);
+				quiet(/** @type {!IThenable<*>} */(promises[i]));
 			}
 		}
 		linkArray(node, tasks, sync, true);
@@ -6392,8 +6396,19 @@ function runSteps() {
  * @returns {Error}
  */
 function twoEnds(promise) {
-	listen(promise, NOOP);
+	quiet(promise);
 	return new Error(SUSPEND_ASYNC);
+}
+
+/**
+ * Lets a thenable go, settled or not: a rejection is no unhandled one.
+ * @param {!IThenable<*>} thenable
+ * @returns {void}
+ */
+function quiet(thenable) {
+	try {
+		thenable.then(NOOP, NOOP);
+	} catch (err) { }
 }
 
 /**
