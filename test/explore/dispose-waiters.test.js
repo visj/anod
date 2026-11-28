@@ -14,7 +14,7 @@ import { Defect } from "#anod-internal";
  * A task that is still loading keeps a waiter list, three entries per
  * waiter:
  *
- *     task._chan._waiters = [ node, resolve, reject,  node, resolve, reject, ... ]
+ *     task._fib._waiters = [ node, resolve, reject,  node, resolve, reject, ... ]
  *
  * There are three kinds of waiter, which differ in what `resolve` and
  * `reject` are:
@@ -283,9 +283,9 @@ describe("an owner's teardown and the waiters inside it", () => {
      *
      *       1. deliver → relay → spawn._error(...)
      *            spawn recover: false → root recover: true
-     *            → spawn disposed on the spot, spawn._chan = null
+     *            → spawn disposed on the spot, spawn._fib = null
      *       2. clear the spawn's link back to the task
-     *            reads spawn._chan._res1 → TypeError
+     *            reads spawn._fib._res1 → TypeError
      *
      * The loop called the waiter first and cleaned up its link second.
      * Now every link is cleared before anything is called (rule B). In
@@ -734,7 +734,7 @@ describe("a waiter that fails while a task's disposal delivers to it", () => {
      *     → dispose returns, calls = ["w2", "w3"]
      *
      * Before, the loop delivered to w1 first and cleared its link
-     * second. w1's disposal had set w1._chan = null, so clearing the
+     * second. w1's disposal had set w1._fib = null, so clearing the
      * link threw a TypeError, the loop stopped, and w2 and w3 were never
      * told: they stayed loading forever, and taskRoot.dispose() threw.
      *

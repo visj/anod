@@ -72,7 +72,7 @@ const FLAG_ASYNC = 1 << 14;
 /** Created with a dep: _dep1 is that dep, and its value is the fn's
  *  first argument. */
 const FLAG_BOUND = 1 << 15;
-/** Others wait on it: its channel's _waiters resolve when it settles. */
+/** Others wait on it: its fiber's _waiters resolve when it settles. */
 const FLAG_WAITER = 1 << 16;
 /** Its cleanups, finalizers, or the abort before them, run now:
  *  controller() gives the aborted controller. */
@@ -105,7 +105,7 @@ const FLAG_DISPOSING = 1 << 25;
  *  the run's end runs them (clearFinalize). See Hooks. */
 const FLAG_FINALIZE = 1 << 26;
 /** A callback suspend was made while the fn, or a step's callback, still
- *  runs: a delivery is held in its channel's _held until it returns. */
+ *  runs: a delivery is held in its fiber's _held until it returns. */
 const FLAG_CALLBACK = 1 << 27;
 /** c.refuse() was called in an async activation. It becomes FLAG_ERROR
  *  when the activation settles, so readers never see the error flag next
@@ -441,7 +441,7 @@ var GUARD_STEPS = [];
 var STEPS = [];
 
 /**
- * What a channel's _held is while no delivery is held for its node.
+ * What a fiber's _held is while no delivery is held for its node.
  * @const {?}
  */
 var NOTHING = {};
@@ -588,8 +588,8 @@ Clock.prototype._flag = 0;
 Clock.prototype._type = 0;
 /** @type {number} */
 Clock.prototype._level = -1;
-/** @type {Async | null} */
-Clock.prototype._chan = null;
+/** @type {Fiber | null} */
+Clock.prototype._fib = null;
 /** @type {Owner | null} */
 Clock.prototype._owner = null;
 
@@ -680,8 +680,8 @@ function Compute(fn, flag, dep1, seed) {
 	this._ctime = 0;
 	/** @type {Hooks} */
 	this._hooks = null;
-	/** @type {Async | null} */
-	this._chan = null;
+	/** @type {Fiber | null} */
+	this._fib = null;
 	/** @type {Owner | null} The owner that adopted it (addOwned), or null. */
 	this._owner = null;
 }
@@ -717,8 +717,8 @@ function Effect(flag, fn, dep1, owner, args) {
 	this._level = 0;
 	/** @type {Owner | null} */
 	this._owner = owner;
-	/** @type {Async | null} */
-	this._chan = null;
+	/** @type {Fiber | null} */
+	this._fib = null;
 	/** @type {W | undefined} */
 	this._args = args;
 }
@@ -727,7 +727,7 @@ function Effect(flag, fn, dep1, owner, args) {
  * The slimmest receiver, made by c.on(): bound to one dep at creation,
  * it calls its fn with the dep's value and its args when the dep
  * changes, and nothing else. It tracks no reads and has no context,
- * hooks, children or channel. It keeps its owner, which disposes it and
+ * hooks, children or fiber. It keeps its owner, which disposes it and
  * recovers its errors.
  * @constructor
  * @template U, W
@@ -755,13 +755,13 @@ function Action(fn, dep1, owner, args) {
 }
 
 /**
- * The async state of a task or spawn, held in its _chan field. Created
- * by _channel() on first use: every run of a task or spawn makes one,
+ * The async state of a task or spawn, held in its _fib field. Created
+ * by _fiber() on first use: every run of a task or spawn makes one,
  * for its context (enterTask), and so does a sync node's controller().
  * @constructor
  * @implements {Resolver}
  */
-function Async() {
+function Fiber() {
 	/** @type {Compute | null} The first task the node waits on: a run
 	 *  usually waits on one at a time, which then allocates nothing. */
 	this._res1 = null;
@@ -893,8 +893,8 @@ ComputeProto._type = TYPE_SENDER | TYPE_RECEIVER;
 EffectProto._type = TYPE_OWNER | TYPE_RECEIVER;
 ActionProto._type = TYPE_RECEIVER;
 
-/** Every node answers _chan: these never have a channel. */
-SignalProto._chan = ActionProto._chan = null;
+/** Every node answers _fib: these never have a fiber. */
+SignalProto._fib = ActionProto._fib = null;
 
 SignalProto._ctime = 0;
 
@@ -2327,16 +2327,16 @@ function commitTask(node, value) {
 	if (flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
 		return;
 	}
-	let chan = node._chan;
-	if (chan !== null && chan._log !== null) {
+	let fiber = node._fib;
+	if (fiber !== null && fiber._log !== null) {
 		/** A write ends an error the channel holds. */
 		let failed = (flag & FLAG_ERROR) !== 0;
 		if (failed) {
 			node._value = node._value._val;
 			node._flag = flag & ~FLAG_ERROR;
 		}
-		chan._log.push(null, value);
-		refold(node, chan._log, failed);
+		fiber._log.push(null, value);
+		refold(node, fiber._log, failed);
 		return;
 	}
 	/** An updater, on the value the task holds: one that throws writes
@@ -2397,9 +2397,9 @@ function settleTask(task, changed) {
  * @returns {void}
  */
 function supersede(node) {
-	let chan = node._chan;
-	if (chan !== null) {
-		resetChannel(node);
+	let fiber = node._fib;
+	if (fiber !== null) {
+		resetFiber(node);
 	}
 	/** It waits no more before its cleanups run, as for a re-run (_update):
 	 *  a callback one of them answers never resumes it. */
@@ -2415,8 +2415,8 @@ function supersede(node) {
 	/** The cleanups ran at this time, and the activation it replaces may
 	 *  have started at it. */
 	let time = (node._time = ++TIME);
-	if (node._chan !== null) {
-		node._chan._run = time;
+	if (node._fib !== null) {
+		node._fib._run = time;
 	}
 }
 
@@ -2704,7 +2704,7 @@ function landGuard() {
  * there, and never reach it. Its marks go, those the walk left on it
  * included. It has seen the writes then: _time moves on to now, so a
  * later notice through those computes that changes nothing does not run
- * it either. The activation stays as it was, on its channel (runOf).
+ * it either. The activation stays as it was, on its fiber (runOf).
  * The callback steps the writes resumed run then (GUARD_STEPS).
  * @returns {void}
  */
@@ -2860,9 +2860,9 @@ ComputeProto._refresh = function () {
  */
 function stamp(node, time) {
 	node._time = time;
-	let chan = node._chan;
-	if (chan !== null) {
-		chan._run = chan._run < time ? time : chan._run + 1;
+	let fiber = node._fib;
+	if (fiber !== null) {
+		fiber._run = fiber._run < time ? time : fiber._run + 1;
 	}
 }
 
@@ -2916,11 +2916,11 @@ ComputeProto._update = function () {
 			)) |
 		FLAG_RUNNING;
 
-	/** Reset channel state from previous activation. Handles both
+	/** Reset fiber state from previous activation. Handles both
 	 *  async nodes and sync nodes using controller().
 	 *  The controller is aborted before the cleanups run. */
-	if (this._chan !== null) {
-		resetChannel(this);
+	if (this._fib !== null) {
+		resetFiber(this);
 	}
 
 	/** A failed node holds a Fault: its run starts from the value it
@@ -3058,7 +3058,7 @@ ComputeProto._update = function () {
 			 *  and links its reads as it makes them, and the steps it
 			 *  continues with run too (see runStep). */
 			try {
-				value = runStep(this, this._chan._base);
+				value = runStep(this, this._fib._base);
 			} catch (err) {
 				value = failRun(this, err);
 			}
@@ -3272,24 +3272,24 @@ ComputeProto._dispose = function () {
 	this._flag = FLAG_DISPOSED | (flag & FLAG_FINALIZE);
 	clearSubs(this);
 	dropDeps(this, flag);
-	if (this._chan !== null) {
-		resetChannel(this);
+	if (this._fib !== null) {
+		resetFiber(this);
 		/** Reject any nodes awaiting this task. */
-		let chan = this._chan;
-		if (chan._waiters !== null) {
-			rejectWaiters(this, chan, new Defect(new Error("Awaited task was disposed"), PANIC));
+		let fiber = this._fib;
+		if (fiber._waiters !== null) {
+			rejectWaiters(this, fiber, new Defect(new Error("Awaited task was disposed"), PANIC));
 		}
 		/** Its log goes with it: the posts that waited for one of its
 		 *  writes to settle no longer do. */
-		if (chan._log !== null) {
-			let log = chan._log;
-			chan._log = null;
+		if (fiber._log !== null) {
+			let log = fiber._log;
+			fiber._log = null;
 			wakeLog(log);
 		}
 	}
 	let error = this._hooks !== null ? clearHooks(this) : null;
 	endContext(this);
-	this._fn = this._value = this._pending = this._chan = this._owner = null;
+	this._fn = this._value = this._pending = this._fib = this._owner = null;
 	return error;
 };
 
@@ -3339,13 +3339,13 @@ EffectProto._update = function () {
 	if (flag & (FLAG_SHIELD | FLAG_SOFT) && flag & (FLAG_SHIELD | FLAG_LOADING)) {
 		return;
 	}
-	/** Tear down the previous activation's channel: its controller is
+	/** Tear down the previous activation's fiber: its controller is
 	 *  aborted whether the activation is in flight or has completed,
 	 *  as a compute's is. Done here rather than in _receive, so a
 	 *  pending notice that resolves to no change leaves its waiters
 	 *  and controller alone. */
-	if (this._chan !== null) {
-		resetChannel(this);
+	if (this._fib !== null) {
+		resetFiber(this);
 		this._flag &= ~FLAG_SOFT;
 	}
 
@@ -3595,13 +3595,13 @@ EffectProto._dispose = function () {
 	dropDeps(this, flag);
 	/** As on a re-run: abort, then the finalizers of a run still in
 	 *  flight, then the children, then the cleanups. */
-	if (this._chan !== null) {
-		resetChannel(this);
+	if (this._fib !== null) {
+		resetFiber(this);
 	}
 	let error = clearRun(this);
 	this._fn =
 		this._args =
-		this._chan =
+		this._fib =
 		this._owned =
 		this._owner =
 		null;
@@ -3795,24 +3795,24 @@ function shield(hard) {
 EffectProto.shield = TaskContextProto.shield = SpawnContextProto.shield = shield;
 
 /**
- * Returns this node's Async, allocating it into _chan on first use
- * (see Async). A sync node that never uses one keeps _chan null.
+ * Returns this node's Fiber, allocating it into _fib on first use
+ * (see Fiber). A sync node that never uses one keeps _fib null.
  * @this {AsyncReceiver}
- * @returns {Async}
+ * @returns {Fiber}
  */
-function _channel() {
-	let channel = this._chan;
-	if (channel === null) {
-		channel = this._chan = new Async();
+function _fiber() {
+	let fiber = this._fib;
+	if (fiber === null) {
+		fiber = this._fib = new Fiber();
 		/** A task's or a spawn's first run makes it (enterTask), before
 		 *  a guard can move _time on: _time is the activation. A sync
 		 *  node's has no step to keep. */
-		channel._run = this._time;
+		fiber._run = this._time;
 	}
-	return channel;
+	return fiber;
 }
 
-ComputeProto._channel = EffectProto._channel = _channel;
+ComputeProto._fiber = EffectProto._fiber = _fiber;
 
 /**
  * Returns the AbortController of this async activation, which is
@@ -3829,16 +3829,16 @@ function controller() {
 		return aborted();
 	}
 	/** In its own cleanup, after teardown aborted it, or disposed. The
-	 *  channel of a disposed node is not reallocated. */
+	 *  fiber of a disposed node is not reallocated. */
 	if (node._flag & (FLAG_DISPOSED | FLAG_CLEANING)) {
-		let ctrl = node._chan !== null ? node._chan._controller : null;
+		let ctrl = node._fib !== null ? node._fib._controller : null;
 		/** One an abort listener asked for meanwhile is the next run's. */
 		return ctrl === null || !ctrl.signal.aborted ? aborted() : ctrl;
 	}
-	let channel = node._channel();
-	let ctrl = channel._controller;
+	let fiber = node._fiber();
+	let ctrl = fiber._controller;
 	if (ctrl === null || ctrl.signal.aborted) {
-		ctrl = channel._controller = new AbortController();
+		ctrl = fiber._controller = new AbortController();
 	}
 	return ctrl;
 }
@@ -3946,12 +3946,12 @@ TaskContextProto.version = SpawnContextProto.version = function () {
  * @returns {TaskContext}
  */
 function enterTask(node) {
-	let chan = node._channel();
-	if (chan._ctx !== null) {
-		chan._ctx._node = null;
+	let fiber = node._fiber();
+	if (fiber._ctx !== null) {
+		fiber._ctx._node = null;
 	}
-	chan._base = queuedWork();
-	return (chan._ctx = new TaskContext(node, chan._run));
+	fiber._base = queuedWork();
+	return (fiber._ctx = new TaskContext(node, fiber._run));
 }
 
 /**
@@ -3960,12 +3960,12 @@ function enterTask(node) {
  * @returns {SpawnContext}
  */
 function enterSpawn(node) {
-	let chan = node._channel();
-	if (chan._ctx !== null) {
-		chan._ctx._node = null;
+	let fiber = node._fiber();
+	if (fiber._ctx !== null) {
+		fiber._ctx._node = null;
 	}
-	chan._base = queuedWork();
-	return (chan._ctx = new SpawnContext(node, chan._run));
+	fiber._base = queuedWork();
+	return (fiber._ctx = new SpawnContext(node, fiber._run));
 }
 
 /**
@@ -3976,10 +3976,10 @@ function enterSpawn(node) {
  * @returns {void}
  */
 function endContext(node) {
-	let chan = node._chan;
-	if (chan !== null && chan._ctx !== null) {
-		chan._ctx._node = null;
-		chan._ctx = null;
+	let fiber = node._fib;
+	if (fiber !== null && fiber._ctx !== null) {
+		fiber._ctx._node = null;
+		fiber._ctx = null;
 	}
 }
 
@@ -4409,8 +4409,8 @@ function landPost(node) {
 	let writes = node._pending;
 	node._pending = null;
 	let target = node._target;
-	/** A disposed channel drops its async state (_chan). */
-	if (writes === null || node._flag & FLAG_ERROR || target === null || target._chan === null || target._chan._log === null) {
+	/** A disposed channel drops its async state (_fib). */
+	if (writes === null || node._flag & FLAG_ERROR || target === null || target._fib === null || target._fib._log === null) {
 		return;
 	}
 	if (!(target._flag & FLAG_LOADING)) {
@@ -4433,12 +4433,12 @@ function landPost(node) {
  * @returns {void}
  */
 function enterPost(node, target) {
-	let chan = target._channel();
-	if (chan._log === null) {
+	let fiber = target._fiber();
+	if (fiber._log === null) {
 		let value = target._value;
-		chan._log = [target._flag & FLAG_ERROR ? value._val : value];
+		fiber._log = [target._flag & FLAG_ERROR ? value._val : value];
 	}
-	chan._log.push(node, keep);
+	fiber._log.push(node, keep);
 }
 
 /**
@@ -4449,8 +4449,8 @@ function enterPost(node, target) {
  * @returns {void}
  */
 function leavePost(node, target) {
-	let chan = target._chan;
-	let log = chan._log;
+	let fiber = target._fib;
+	let log = fiber._log;
 	for (let i = 1; i < log.length; i += 2) {
 		if (log[i] === node) {
 			log.splice(i, 2);
@@ -4458,7 +4458,7 @@ function leavePost(node, target) {
 		}
 	}
 	if (log.length === 1) {
-		chan._log = null;
+		fiber._log = null;
 	}
 }
 
@@ -4473,7 +4473,7 @@ function leavePost(node, target) {
  * @returns {void}
  */
 function guess(node, task, write) {
-	let log = task._chan._log;
+	let log = task._fib._log;
 	let failed = (task._flag & FLAG_ERROR) !== 0;
 	if (failed) {
 		task._value = task._value._val;
@@ -4554,7 +4554,7 @@ function refold(task, log, changed) {
  */
 function canSend(node) {
 	let target = node._target;
-	let log = target !== null && target._chan !== null ? target._chan._log : null;
+	let log = target !== null && target._fib !== null ? target._fib._log : null;
 	if (log !== null) {
 		let time = node._time;
 		for (let i = 1; i < log.length; i += 2) {
@@ -4719,8 +4719,8 @@ function settlePost(node) {
 	let flag = node._flag;
 	let failed = (flag & FLAG_ERROR) !== 0;
 	let target = node._target;
-	let chan = target !== null ? target._chan : null;
-	let log = chan !== null ? chan._log : null;
+	let fiber = target !== null ? target._fib : null;
+	let log = fiber !== null ? fiber._log : null;
 	node._flag = flag & FLAG_ERROR;
 	node._send = node._resolve = node._reject = node._target = null;
 	if (log === null) {
@@ -4739,7 +4739,7 @@ function settlePost(node) {
 	TIME++;
 	if (log.length === 1) {
 		target._flag &= ~FLAG_LOADING;
-		chan._log = null;
+		fiber._log = null;
 		target._ctime = TIME;
 		settleTask(target, true);
 		/** What its waiters pulled ran at this time. */
@@ -4891,7 +4891,7 @@ function suspend(source, onResolve, onReject) {
 	if (node === null || (node._flag & (FLAG_DISPOSED | FLAG_SHIELD)) === FLAG_DISPOSED) {
 		return;
 	}
-	/** Only a task and a spawn wait: they have a channel, which keeps
+	/** Only a task and a spawn wait: they have a fiber, which keeps
 	 *  their activation (runOf). */
 	if (!(node._flag & FLAG_ASYNC)) {
 		throw new Error(SUSPEND_SYNC);
@@ -4976,7 +4976,7 @@ function suspendTask(node, taskNode, onResolve, onReject) {
 		}
 		return taskNode._value;
 	}
-	/** Staleness is handled by resetChannel: if the node re-runs, the
+	/** Staleness is handled by resetFiber: if the node re-runs, the
 	 *  waiter is removed, and the await never resumes. */
 	send(node, taskNode, stepOf(node, onResolve, onReject));
 	return REGRET;
@@ -5472,14 +5472,14 @@ function isLive(node, time) {
  * run's place. A step records it, and runs only while it is the
  * same. _time is that too until a guard moves it on (unguard): it
  * is what the node has seen its deps up to. Only a task and a spawn
- * wait, and each has a channel from its first run (enterTask): a node
+ * wait, and each has a fiber from its first run (enterTask): a node
  * without one has no step, and _time serves.
  * @param {Owner | Receiver} node
  * @returns {number}
  */
 function runOf(node) {
-	let chan = node._chan;
-	return chan !== null ? chan._run : node._time;
+	let fiber = node._fib;
+	return fiber !== null ? fiber._run : node._time;
 }
 
 /**
@@ -5658,12 +5658,12 @@ function settlePromise(val, failed, node, time, setup) {
  *     resumed, as its re-run takes over, unless it runs to the end.
  */
 function settleNotify(node, quiet, rerun) {
-	let chan = node._chan;
-	let waiters = /** @type {Array<AsyncReceiver | Function>} */(chan._waiters);
+	let fiber = node._fib;
+	let waiters = /** @type {Array<AsyncReceiver | Function>} */(fiber._waiters);
 	let waiterCount = waiters.length;
 	let isError = (node._flag & FLAG_ERROR) !== 0;
 	let value = isError ? node._value._err : node._value;
-	chan._waiters = null;
+	fiber._waiters = null;
 	node._flag &= ~FLAG_WAITER;
 
 	/** Pass 1: mark all sync subs. */
@@ -5845,10 +5845,10 @@ function isHolding(node) {
  * @returns {void}
  */
 function hold(node, fn, value) {
-	let chan = node._chan;
-	if (chan._held === NOTHING) {
-		chan._held = fn;
-		chan._hval = value;
+	let fiber = node._fib;
+	if (fiber._held === NOTHING) {
+		fiber._held = fn;
+		fiber._hval = value;
 	}
 }
 
@@ -5860,9 +5860,9 @@ function hold(node, fn, value) {
  * @returns {void}
  */
 function unhold(node) {
-	let chan = node._chan;
-	chan._held = NOTHING;
-	chan._hval = null;
+	let fiber = node._fib;
+	fiber._held = NOTHING;
+	fiber._hval = null;
 }
 
 /**
@@ -5906,7 +5906,7 @@ function stepOf(node, onResolve, onReject) {
 }
 
 /**
- * Hands a step its delivery, through its channel's _held: an earlier one held
+ * Hands a step its delivery, through its fiber's _held: an earlier one held
  * already wins. One made while the node's fn or a step's callback still
  * runs stays held until it returns. Otherwise the callback runs now
  * (relay).
@@ -5978,7 +5978,7 @@ function relay(node, time) {
 function settleHeldEffect(node) {
 	let held;
 	try {
-		held = runStep(node, node._chan._base);
+		held = runStep(node, node._fib._base);
 	} catch (err) {
 		dropStep(node);
 		node._flag &= ~(FLAG_LOADING | FLAG_SUSPEND | FLAG_CALLBACK | FLAG_SOFT);
@@ -6018,13 +6018,13 @@ function settleHeldEffect(node) {
  * @returns {*} the result, or REGRET while the run waits
  */
 function runStep(node, base) {
-	let chan = node._chan;
-	let time = chan._run;
-	while (chan._held !== NOTHING) {
-		let fn = /** @type {Function | null | undefined} */(chan._held);
-		let value = chan._hval;
-		chan._held = NOTHING;
-		chan._hval = null;
+	let fiber = node._fib;
+	let time = fiber._run;
+	while (fiber._held !== NOTHING) {
+		let fn = /** @type {Function | null | undefined} */(fiber._held);
+		let value = fiber._hval;
+		fiber._held = NOTHING;
+		fiber._hval = null;
 		if (fn === void 0) {
 			node._flag &= ~FLAG_SUSPEND;
 			return value;
@@ -6107,13 +6107,13 @@ function twoEnds(promise) {
  */
 function dropStep(node) {
 	unhold(node);
-	if (node._chan !== null) {
-		clearChannel(node._chan, node);
+	if (node._fib !== null) {
+		clearFiber(node._fib, node);
 	}
 	node._flag &= ~(FLAG_SUSPEND | FLAG_BLOCKED);
 }
 
-/* Channels: who waits on whom. */
+/* Fibers: who waits on whom. */
 
 /**
  * Ends the previous activation's async state before a re-run: aborts
@@ -6123,30 +6123,30 @@ function dropStep(node) {
  * @param {AsyncReceiver} node
  * @returns {void}
  */
-function resetChannel(node) {
-	let chan = node._chan;
+function resetFiber(node) {
+	let fiber = node._fib;
 	/** Kept, aborted, for the cleanups that run next: controller()
 	 *  replaces it in the next run. */
-	if (chan._controller !== null) {
+	if (fiber._controller !== null) {
 		abortCtrl(node);
 	}
-	clearChannel(chan, node);
+	clearFiber(fiber, node);
 	node._flag &= ~FLAG_BLOCKED;
 }
 
 /**
  * Aborts the controller of the node's run, if it has one: for a re-run
- * or a disposal (resetChannel), and for a lazy task's run that went
+ * or a disposal (resetFiber), and for a lazy task's run that went
  * stale while loading. That run's answer is dropped anyway; its
  * cleanups and finalizers wait for the re-run or the disposal, which
  * keep their order, and find the controller aborted already. An abort
  * listener sees it aborted too: controller() gives it a new one. Both
- * callers pass a node that has run, so it has a channel.
+ * callers pass a node that has run, so it has a fiber.
  * @param {AsyncReceiver} node
  * @returns {void}
  */
 function abortCtrl(node) {
-	let ctrl = node._chan._controller;
+	let ctrl = node._fib._controller;
 	if (ctrl !== null && !ctrl.signal.aborted) {
 		let flag = node._flag;
 		node._flag = flag | FLAG_CLEANING;
@@ -6156,7 +6156,7 @@ function abortCtrl(node) {
 }
 
 /**
- * Creates a two-way channel binding between an awaiter and a task.
+ * Creates a two-way binding between an awaiter and a task.
  * Stores the task in the awaiter's responds list and the awaiter
  * in the task's waiters list.
  * The task calls fn(value, isError) once it settles (deliver).
@@ -6166,8 +6166,8 @@ function abortCtrl(node) {
  * @returns {void}
  */
 function send(awaiter, task, fn) {
-	let awaiterCh = awaiter._channel();
-	let responderCh = task._channel();
+	let awaiterCh = awaiter._fiber();
+	let responderCh = task._fiber();
 	if (responderCh._waiters === null) {
 		responderCh._waiters = [awaiter, fn];
 	} else {
@@ -6191,17 +6191,17 @@ function send(awaiter, task, fn) {
  * is checked here before it is bound, so the waits form no cycle of
  * their own and the walk ends; FLAG_VISIT skips a task reached twice.
  * A task reached past the first is one a waiter is listed in, so it
- * has a channel. The list is the walk's queue, and then what it unmarks.
+ * has a fiber. The list is the walk's queue, and then what it unmarks.
  * @param {Compute} task
  * @param {AsyncReceiver} node
  * @returns {boolean}
  */
 function awaits(task, node) {
-	let chan = task._chan;
+	let fiber = task._fib;
 	if (
 		!(node._flag & FLAG_WAITER) ||
-		chan === null ||
-		(chan._res1 === null && chan._responds === null)
+		fiber === null ||
+		(fiber._res1 === null && fiber._responds === null)
 	) {
 		return false;
 	}
@@ -6218,11 +6218,11 @@ function awaits(task, node) {
 			continue;
 		}
 		next._flag |= FLAG_VISIT;
-		let res = next._chan._res1;
+		let res = next._fib._res1;
 		if (res !== null) {
 			list.push(res);
 		}
-		let responds = next._chan._responds;
+		let responds = next._fib._responds;
 		if (responds !== null) {
 			for (let j = 0; j < responds.length; j++) {
 				list.push(/** @type {Compute} */(responds[j]));
@@ -6245,7 +6245,7 @@ function awaits(task, node) {
  * @returns {void}
  */
 function removeWaiter(responder, awaiter, fn) {
-	let responderCh = responder._chan;
+	let responderCh = responder._fib;
 	let waiters = responderCh._waiters;
 	let count = waiters.length;
 	for (let i = 0; i < count; i += 2) {
@@ -6268,19 +6268,19 @@ function removeWaiter(responder, awaiter, fn) {
 
 /**
  * Removes this awaiter from all responders it's waiting on.
- * @param {Async} channel
+ * @param {Fiber} fiber
  * @param {AsyncReceiver} awaiter
  * @returns {void}
  */
-function clearChannel(channel, awaiter) {
-	let res = channel._res1;
+function clearFiber(fiber, awaiter) {
+	let res = fiber._res1;
 	if (res !== null) {
-		channel._res1 = null;
+		fiber._res1 = null;
 		removeWaiter(res, awaiter);
 	}
-	let responds = channel._responds;
+	let responds = fiber._responds;
 	if (responds !== null) {
-		channel._responds = null;
+		fiber._responds = null;
 		for (let i = 0; i < responds.length; i++) {
 			removeWaiter(responds[i], awaiter);
 		}
@@ -6296,7 +6296,7 @@ function clearChannel(channel, awaiter) {
  * @param {Compute} responder
  */
 function clearRespond(awaiter, responder) {
-	let awaiterCh = awaiter._chan;
+	let awaiterCh = awaiter._fib;
 	if (awaiterCh._res1 === responder) {
 		awaiterCh._res1 = null;
 	} else if (awaiterCh._responds !== null) {
@@ -8113,7 +8113,7 @@ export {
 	Compute,
 	Effect,
 	Action,
-	Async,
+	Fiber,
 
 	connect,
 	addOwned,

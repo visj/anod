@@ -312,15 +312,15 @@ export interface ActionConstructor {
 export declare var Action: ActionConstructor;
 
 /** Async coordination state of a node, allocated on first use. */
-export interface Async {}
+export interface Fiber {}
 
-export interface AsyncConstructor {
-	new (): Async;
-	call(self: Async): void;
-	readonly prototype: Async;
+export interface FiberConstructor {
+	new (): Fiber;
+	call(self: Fiber): void;
+	readonly prototype: Fiber;
 }
 
-export declare var Async: AsyncConstructor;
+export declare var Fiber: FiberConstructor;
 
 export type Sender<T = any> = Signal<T> | Compute<T> | Task<T>;
 /** What a contextual set() writes to: a signal, a compute or a task. */

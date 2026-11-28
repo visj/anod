@@ -495,7 +495,10 @@
       "$settlePromise": "uo",
       "$queuedWork": "eo",
       "$runSteps": "fo",
-      "$leavePost": "ho"
+      "$leavePost": "ho",
+      "$Fiber": "so",
+      "$resetFiber": "co",
+      "$clearFiber": "ao"
     }
   },
   "props": {
@@ -573,7 +576,9 @@
       "$_run": "Lt",
       "$_base": "Dt",
       "$_hval": "Ft",
-      "$_target": "Gt"
+      "$_target": "Gt",
+      "$_fib": "Ht",
+      "$_fiber": "It"
     }
   }
 }

@@ -43,7 +43,7 @@ function subCount(sender, receiver) {
 
 /** How many waiter entries a node holds. */
 function waiterCount(node) {
-	return node._chan === null || node._chan._waiters === null ? 0 : node._chan._waiters.length / 2;
+	return node._fib === null || node._fib._waiters === null ? 0 : node._fib._waiters.length / 2;
 }
 
 describeSrc("reads across steps keep one link", () => {
@@ -186,7 +186,7 @@ describeSrc("reads across steps keep one link", () => {
 		await settle(2000);
 		expect(rounds).toBe(200);
 		expect(node._deps === null || node._deps.length === 0).toBe(true);
-		expect(node._chan === null || node._chan._responds === null || node._chan._responds.length === 0).toBe(true);
+		expect(node._fib === null || node._fib._responds === null || node._fib._responds.length === 0).toBe(true);
 	});
 });
 

@@ -384,7 +384,7 @@ describe("refresh() of async nodes", () => {
 		c.peek(t);
 		if (SRC) {
 			/** Engine fields: renamed in dist. */
-			expect(a._chan._waiters.length).toBe(2);
+			expect(a._fib._waiters.length).toBe(2);
 		}
 		d.resolve(10);
 		await flush();

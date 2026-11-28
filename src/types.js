@@ -6,7 +6,7 @@
  * prototype.
  */
 
-import { Async } from "./internal.js";
+import { Fiber } from "./internal.js";
 
 /**
  * A node that is disposed: Root, Compute, Effect and Action.
@@ -54,8 +54,8 @@ class Owner {
 		this._hooks;
 		/** @type {Array<Receiver> | null} */
 		this._owned;
-		/** @type {Async | null} */
-		this._chan;
+		/** @type {Fiber | null} */
+		this._fib;
 		/** @type {Owner | null} */
 		this._owner;
 	}
@@ -84,8 +84,8 @@ class Sender {
 		this._subs;
 		/** @type {number} */
 		this._ctime;
-		/** @type {Async | null} */
-		this._chan;
+		/** @type {Fiber | null} */
+		this._fib;
 	}
 	/** @returns {T} */
 	_peek() { }
@@ -104,11 +104,11 @@ class AsyncDisposer {
 	constructor() {
 		/** @type {number} */
 		this._time;
-		/** @type {Async | null} */
-		this._chan;
+		/** @type {Fiber | null} */
+		this._fib;
 	}
-	/** @returns {Async} */
-	_channel() { }
+	/** @returns {Fiber} */
+	_fiber() { }
 	/**
 	 * @param {*} value
 	 * @returns {void}
@@ -147,8 +147,8 @@ class Receiver {
 		this._time;
 		/** @type {Function | null} */
 		this._fn;
-		/** @type {Async | null} */
-		this._chan;
+		/** @type {Fiber | null} */
+		this._fib;
 		/** @type {Function | Array<Function | number> | null} */
 		this._hooks;
 		/** @type {Array<Receiver> | null} */

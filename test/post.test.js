@@ -1935,9 +1935,9 @@ describe("c.post()", () => {
                 request(c, "a");
             });
             /** Its place, entered when its fn returned, and its write. */
-            expect(t._chan._log.length).toBe(5);
+            expect(t._fib._log.length).toBe(5);
             take("a").ok();
-            expect(t._chan._log).toBe(null);
+            expect(t._fib._log).toBe(null);
             expect(post._target).toBe(null);
             expect(post._send).toBe(null);
             expect(post._resolve).toBe(null);
@@ -1954,10 +1954,10 @@ describe("c.post()", () => {
             c.post(t, add, "a");
             c.post(t, add, "b");
             c.post(t, add, "c");
-            expect(t._chan._log.length).toBe(13);
+            expect(t._fib._log.length).toBe(13);
             take("a").ok();
-            expect(t._chan._log[0]).toBe("a");
-            expect(t._chan._log.length).toBe(9);
+            expect(t._fib._log[0]).toBe("a");
+            expect(t._fib._log.length).toBe(9);
         });
     });
 });

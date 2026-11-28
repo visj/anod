@@ -31,8 +31,8 @@ function outcome(fn) {
     return ["throw", e && e.message !== void 0 ? e.message : e];
   }
 }
-const responds = (n) => n._chan === null ? 0 : (n._chan._res1 !== null ? 1 : 0) + (n._chan._responds !== null ? n._chan._responds.length : 0);
-const waiters = (n) => (n._chan !== null && n._chan._waiters !== null ? n._chan._waiters.length / 2 : 0);
+const responds = (n) => n._fib === null ? 0 : (n._fib._res1 !== null ? 1 : 0) + (n._fib._responds !== null ? n._fib._responds.length : 0);
+const waiters = (n) => (n._fib !== null && n._fib._waiters !== null ? n._fib._waiters.length / 2 : 0);
 
 describe("hooks registered during a re-run's teardown", () => {
   /** VERDICT: BUG. A cleanup that registers another cleanup through the
@@ -573,13 +573,13 @@ describe("pinned (passing)", () => {
           });
         });
       });
-      expect([sp._chan._res1 === t1, sp._chan._responds]).toEqual([true, null]);
+      expect([sp._fib._res1 === t1, sp._fib._responds]).toEqual([true, null]);
       d1.resolve(1);
       await tick();
-      expect([sp._chan._res1 === t2, sp._chan._responds]).toEqual([true, null]);
+      expect([sp._fib._res1 === t2, sp._fib._responds]).toEqual([true, null]);
       d2.resolve(2);
       await tick();
-      expect([sp._chan._res1, sp._chan._responds]).toEqual([null, null]);
+      expect([sp._fib._res1, sp._fib._responds]).toEqual([null, null]);
       c.dispose(r);
     });
 
