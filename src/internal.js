@@ -109,7 +109,7 @@ const FLAG_DISPOSING = 1 << 25;
  *  the run's end runs them (clearFinalize). See Hooks. */
 const FLAG_FINALIZE = 1 << 26;
 /** A callback suspend was made while the fn, or a step's callback, still
- *  runs: a delivery is held in HELD until it returns. */
+ *  runs: a delivery is held in its channel's _held until it returns. */
 const FLAG_CALLBACK = 1 << 27;
 /** c.refuse() was called in an async activation. It becomes FLAG_ERROR
  *  when the activation settles, so readers never see the error flag next
@@ -445,16 +445,10 @@ var GUARD_STEPS = [];
 var STEPS = [];
 
 /**
- * The deliveries of callback suspends, as triples [node, fn, value, ...],
- * one per node at most: the first wins. fn is undefined to settle with
- * value, null to fail with it, or a step's callback to call with it.
- * Every delivery passes through here (runDelivery). One made while the
- * node's fn or a step's callback runs stays until that returns, and
- * _update or the step takes it (runStep); any other is taken at once
- * (relay). A throw, a re-run or a disposal drops it.
- * @const @type {Array<Receiver | Function | null | undefined | *>}
+ * What a channel's _held is while no delivery is held for its node.
+ * @const {?}
  */
-var HELD = [];
+var NOTHING = {};
 
 
 /**
@@ -794,6 +788,17 @@ function Channel() {
 	/** @type {number} What was queued when the current run's fn started
 	 *  (queuedWork): its first step waits for what the fn queued. */
 	this._base = 0;
+	/**
+	 * @type {Function | null | undefined | ?} The delivery held for the
+	 *  node, NOTHING if none: undefined to settle with _hval, null to fail
+	 *  with it, or a step's callback to call with it. One made while the
+	 *  node's fn or a step's callback runs stays until that returns, and
+	 *  _update or the step takes it (runStep); any other is taken at once
+	 *  (relay). A throw, a re-run or a disposal drops it.
+	 */
+	this._held = NOTHING;
+	/** @type {*} The held delivery's value. */
+	this._hval = null;
 }
 
 /**
@@ -1238,20 +1243,23 @@ function track(node, sender) {
 /**
  * Links sender to receiver outside receiver's sync run (reads in a
  * step, settled waiters). Like _read, a second
- * dependency clears FLAG_SINGLE.
+ * dependency clears FLAG_SINGLE. A sender linked first or last already
+ * is not linked again, as when each step waits on the same task; any
+ * other duplicate is dropped when the run settles (settleDeps).
  * @param {Receiver} receiver
  * @param {Sender} sender
  */
 function subscribe(receiver, sender) {
-	if (receiver._dep1 === null) {
+	let dep1 = receiver._dep1;
+	if (dep1 === null) {
 		receiver._dep1 = sender;
 		receiver._dep1slot = connect(sender, receiver, -1);
-	} else {
+	} else if (dep1 !== sender) {
 		let deps = receiver._deps;
 		if (deps === null) {
 			receiver._deps = [sender, connect(sender, receiver, 0)];
 			receiver._flag &= ~FLAG_SINGLE;
-		} else {
+		} else if (deps[deps.length - 2] !== sender) {
 			let depslot = deps.length;
 			deps.push(sender, connect(sender, receiver, depslot));
 		}
@@ -4867,7 +4875,7 @@ function suspend(source, onResolve, onReject) {
 		} else if (isNode(source)) {
 			value = suspendTask(node, /** @type {Compute<T>} */(source), onResolve, onReject);
 		} else if (typeof source === "function" || isThenable(source)) {
-			waitPromise(node, /** @type {!IThenable<*>} */(source), stepOf(node, onResolve, onReject));
+			waitPromise(node, /** @type {!IThenable<*>} */(source), onResolve, onReject);
 			return;
 		}
 	} catch (err) {
@@ -4929,29 +4937,34 @@ function suspendTask(node, taskNode, onResolve, onReject) {
 
 /**
  * Waits on a thenable, or a setup(resolve, reject), with one fn(value,
- * failed) for both its ends: called once, however often it calls back.
- * A thenable it resolves with is adopted, and a then() or a setup that
- * throws rejects. Nothing is queued: fn runs when the source calls back.
+ * failed, a, b, c, d) for both its ends: called once, however often it
+ * calls back. A thenable it resolves with is adopted, and a then() or a
+ * setup that throws rejects. Nothing is queued: fn runs when the source
+ * calls back. a to d are passed on, so that fn needs no closure.
  * @param {!IThenable<*> | function(function(*): void, function(*): void)} source
- * @param {function(*, boolean): void} fn
+ * @param {function(*, boolean, ?, ?, ?, ?): void} fn
+ * @param {*=} a
+ * @param {*=} b
+ * @param {*=} c
+ * @param {*=} d
  * @returns {void}
  */
-function listen(source, fn) {
+function listen(source, fn, a, b, c, d) {
 	let done = false;
 	let resolve = function (value) {
 		if (!done) {
 			done = true;
 			if (isThenable(value)) {
-				listen(value, fn);
+				listen(value, fn, a, b, c, d);
 			} else {
-				fn(value, false);
+				fn(value, false, a, b, c, d);
 			}
 		}
 	};
 	let reject = function (err) {
 		if (!done) {
 			done = true;
-			fn(err, true);
+			fn(err, true, a, b, c, d);
 		}
 	};
 	try {
@@ -5270,22 +5283,38 @@ function subscribeArray(node, tasks, sync, failed) {
 }
 
 /**
- * Waits on a promise for a callback suspend, as a task's waiter does:
- * the step gets its value, or its error, unless the run that waits was
- * re-run or disposed (stepOf), or threw after the suspend, which
- * dropped it (dropStep clears FLAG_SUSPEND). The reaction runs at idle,
- * so it runs in a transaction, as a settle does.
+ * Waits on a thenable, or a setup, for a callback suspend, as a task's
+ * waiter does (stepOf): the step gets its value, or its error, unless
+ * the run that waits was re-run or disposed, or threw after the
+ * suspend, which dropped it (dropStep clears FLAG_SUSPEND). The reaction
+ * runs at idle, so it runs in a transaction, as a settle does.
  * @param {AsyncReceiver} node
- * @param {!IThenable<*>} promise
- * @param {function(*, boolean): void} step
+ * @param {!IThenable<*> | function(function(*): void, function(*): void)} source
+ * @param {Function} onResolve
+ * @param {Function | null} onReject
  * @returns {void}
  */
-function waitPromise(node, promise, step) {
-	listen(promise, function (value, isError) {
-		if (node._flag & FLAG_SUSPEND) {
-			transact(step, value, isError);
-		}
-	});
+function waitPromise(node, source, onResolve, onReject) {
+	node._flag |= callbackFlags(node);
+	listen(source, stepWait, node, runOf(node), onResolve, onReject);
+}
+
+/**
+ * The reaction of waitPromise: runs the step, in a transaction, if the
+ * run still waits on it.
+ * @param {*} value
+ * @param {boolean} isError
+ * @param {AsyncReceiver} node
+ * @param {number} time
+ * @param {Function} onResolve
+ * @param {Function | null} onReject
+ * @returns {void}
+ */
+function stepWait(value, isError, node, time, onResolve, onReject) {
+	if (node._flag & FLAG_SUSPEND && isLive(node, time)) {
+		let fn = isError ? onReject : onResolve;
+		transact(runDelivery, node, time, fn, fn !== null && isError ? defect(value) : value);
+	}
 }
 
 ComputeProto.suspend = EffectProto.suspend = TaskContextProto.suspend = SpawnContextProto.suspend = suspend;
@@ -5762,61 +5791,31 @@ function isHolding(node) {
 
 /**
  * Holds a delivery until the node's fn returns. A node holds at most
- * one: each suspend delivers once.
- * @param {Receiver} node
+ * one: each suspend delivers once, and an earlier one held wins.
+ * @param {AsyncReceiver} node
  * @param {Function | null | undefined} fn
  * @param {*} value
  * @returns {void}
  */
 function hold(node, fn, value) {
-	HELD.push(node, fn, value);
-}
-
-/**
- * Finds the node's held delivery. Nested runs push above it, and they
- * have all returned by the time the node's fn does, but an outer node
- * resolved from inside this run can sit above it.
- * @param {Receiver} node
- * @returns {number} the index of the entry, or -1
- */
-function findHeld(node) {
-	for (let i = HELD.length - 3; i >= 0; i -= 3) {
-		if (HELD[i] === node) {
-			return i;
-		}
+	let chan = node._chan;
+	if (chan._held === NOTHING) {
+		chan._held = fn;
+		chan._hval = value;
 	}
-	return -1;
-}
-
-/**
- * Removes the entry at index i, keeping the order of the others. It is
- * nearly always the top one. Moved down by hand and popped, as splice()
- * would allocate an array of what it removed.
- * @param {number} i
- * @returns {void}
- */
-function dropHeld(i) {
-	let count = HELD.length - 3;
-	for (; i < count; i++) {
-		HELD[i] = HELD[i + 3];
-	}
-	HELD.pop();
-	HELD.pop();
-	HELD.pop();
 }
 
 /**
  * Drops the node's held delivery, if any: its fn or a step's callback
  * threw (see dropStep, runStart, flushEffects), or it was disposed
  * while the fn ran.
- * @param {Receiver} node
+ * @param {AsyncReceiver} node
  * @returns {void}
  */
 function unhold(node) {
-	let i = findHeld(node);
-	if (i >= 0) {
-		dropHeld(i);
-	}
+	let chan = node._chan;
+	chan._held = NOTHING;
+	chan._hval = null;
 }
 
 /**
@@ -5860,7 +5859,7 @@ function stepOf(node, onResolve, onReject) {
 }
 
 /**
- * Hands a step its delivery, through HELD: an earlier delivery held
+ * Hands a step its delivery, through its channel's _held: an earlier one held
  * already wins. One made while the node's fn or a step's callback still
  * runs stays held until it returns. Otherwise the callback runs now
  * (relay).
@@ -5978,13 +5977,13 @@ function settleHeldEffect(node) {
  * @returns {*} the result, or REGRET while the run waits
  */
 function runStep(node, base) {
-	let time = runOf(node);
-	/** @type {number} */
-	let i;
-	while ((i = findHeld(node)) >= 0) {
-		let fn = /** @type {Function | null | undefined} */(HELD[i + 1]);
-		let value = HELD[i + 2];
-		dropHeld(i);
+	let chan = node._chan;
+	let time = chan._run;
+	while (chan._held !== NOTHING) {
+		let fn = /** @type {Function | null | undefined} */(chan._held);
+		let value = chan._hval;
+		chan._held = NOTHING;
+		chan._hval = null;
 		if (fn === void 0) {
 			node._flag &= ~FLAG_SUSPEND;
 			return value;
