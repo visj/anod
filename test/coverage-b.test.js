@@ -29,7 +29,7 @@ function catching(fn) {
 }
 
 describe("a post's context at idle", () => {
-  test("c.touch() in the reaction of a thenable a post returns lands with the step's other writes, once the step ends", async () => {
+  test("c.touch() in the reaction of a thenable a post returns is a write from outside: it lands at once", async () => {
     const m = signal({ n: 0 });
     const x = signal(0);
     const seen = [];
@@ -40,8 +40,8 @@ describe("a post's context at idle", () => {
     });
     const d = deferred();
     let between;
-    /** The post waits on the thenable it returns: its context is at
-     *  idle in the reaction, and its writes there are a step's. */
+    /** The post waits on the thenable it returns: the reaction is no
+     *  step of the post, and its context writes there as from outside. */
     c.post((pc) => d.promise.then(() => {
       c.peek(m).n = 1;
       pc.touch(m);
@@ -50,9 +50,9 @@ describe("a post's context at idle", () => {
     }));
     d.resolve();
     await settle();
-    /** Queued for the step's tick: nothing ran between the touch and the set. */
-    expect(between).toBe(1);
-    expect(seen).toEqual([[0, 0], [1, 1]]);
+    /** Each write lands before the next one is made. */
+    expect(between).toBe(2);
+    expect(seen).toEqual([[0, 0], [1, 0], [1, 1]]);
     c.dispose(r);
   });
 

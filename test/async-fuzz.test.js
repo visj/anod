@@ -257,7 +257,7 @@ describe("seeded random async graphs", () => {
 	// 365, then A's stale resolve lands and settles it with 381: expected
 	// T3 365 (and readers E0, E1 seeing it), actual 381. With kind 3 as the
 	// async fn (or with its array suspend as a promise), the seed passes.
-	test.skip("seed 1415: a stale setup-form resolve does not settle a re-run task", async () => {
+	test("seed 1415: a stale setup-form resolve does not settle a re-run task", async () => {
 		expect(await fuzz(1415)).toEqual([]);
 	});
 });

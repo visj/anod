@@ -3,7 +3,7 @@
 
 **Async JavaScript as a reactive graph.**
 
-In anod, a value that loads is a node, a side effect that awaits is a node, and a save is a write. They are dropped, aborted, ordered and torn down by the same rules as everything else in the graph, so the naive version of your async code is the correct one.
+In anod, a value that loads is a node, a side effect that waits is a node, and a save is a write. They are dropped, aborted, ordered and torn down by the same rules as everything else in the graph, so the naive version of your async code is the correct one.
 
 ```sh
 npm install anod
@@ -24,7 +24,7 @@ c.set(quantity, 3);
 // Total: 30
 ```
 
-Every callback gets a context, `c`, and reads, writes and creates through it. The `c` you import is the global one, for code outside any callback. Tracking through `c` instead of a global listener is what lets the graph follow a run across an `await`.
+Every callback gets a context, `c`, and reads, writes and creates through it. The `c` you import is the global one, for code outside any callback. Tracking through `c` instead of a global listener is what lets the graph follow a run into the steps it takes after a wait.
 
 ## Async is a node
 
@@ -36,10 +36,9 @@ import { c, root, signal } from "anod";
 const query = signal("");
 
 root((c) => {
-	const results = c.task(query, async (q, c) => {
-		const res = await c.suspend(fetch(`/search?q=${q}`, { signal: c.controller().signal }));
-		return res.json();
-	});
+	const results = c.task(query, (q, c) =>
+		fetch(`/search?q=${q}`, { signal: c.controller().signal }).then((res) => res.json())
+	);
 
 	c.effect((c) => {
 		list.textContent = c.loading(results) ? "Searching..." : c.get(results).join(", ");
@@ -66,7 +65,7 @@ root((c) => {
 
 	function like(c) {
 		c.set(likes, (n) => n + 1);
-		c.suspend(() => api.like().then((n) => c.set(likes, n)));
+		c.suspend(() => api.like(), (n) => c.set(likes, n));
 	}
 
 	c.effect((c) => {
@@ -96,11 +95,14 @@ Most async work should be cancelled when its inputs change. A save of a list, on
 ```ts
 const app = root((c) => {
 	c.cleanup(() => console.log("shutdown complete"));
-	c.spawn(items, async (list, c) => {
+	c.spawn(items, (list, c) => {
 		c.shield(true);
-		for (const item of list) {
-			await c.suspend(api.save(item));
-		}
+		const save = (i) => {
+			if (i < list.length) {
+				c.suspend(api.save(list[i]), () => save(i + 1));
+			}
+		};
+		save(0);
 	});
 });
 ```
@@ -115,19 +117,21 @@ Change the list twice mid-save, and the save in flight completes, the list in be
 Reading a chat room's messages is a loop. Changing the room should stop it and close its socket.
 
 ```ts
-c.spawn(function* (c) {
-	const socket = yield connect(c.get(room));
-	try {
-		while (true) {
-			c.set(lastMessage, yield socket.next());
-		}
-	} finally {
-		socket.close();
-	}
+c.spawn((c) => {
+	c.suspend(connect(c.get(room)), (socket) => {
+		c.cleanup(() => socket.close());
+		const next = () => {
+			c.suspend(socket.next(), (message) => {
+				c.set(lastMessage, message);
+				next();
+			});
+		};
+		next();
+	});
 });
 ```
 
-`yield` waits like `await` does. But a generator only runs when anod resumes it, so a room change returns it at the `yield`, and its `finally` runs at once, while `socket.next()` is still pending.
+Each message is a step, and a step only runs while its run is current. A room change closes the socket in the cleanup at once, while `socket.next()` is still pending, and the step waiting on it never runs.
 
 **Elsewhere:** an async function can't be stopped from outside. The old loop stays parked at `await socket.next()`, so stopping it means closing the socket from a cleanup and handling the error the loop then throws.
 
@@ -137,10 +141,10 @@ c.spawn(function* (c) {
 An autosave writes back what the server returned, with the timestamp it added. A plain write would run the spawn again, which saves again, gets a new timestamp, writes it back, and loops forever.
 
 ```ts
-c.spawn(async (c) => {
-	const doc = c.get(draft);
-	const saved = await c.suspend(api.save(doc));
-	c.guard((c) => c.set(draft, saved));
+c.spawn((c) => {
+	c.suspend(api.save(c.get(draft)), (saved) => {
+		c.guard((c) => c.set(draft, saved));
+	});
 });
 ```
 
@@ -149,16 +153,17 @@ c.spawn(async (c) => {
 **Elsewhere:** compare against a "last saved" copy by hand, or split the state into a local copy and a server copy.
 
 <!-- omit in toc -->
-### A read after `await`
+### A read after a wait
 
 ```ts
-const view = c.task(async (c) => {
-	const doc = await c.suspend(api.doc(id));
-	return doc.translatable ? translate(doc.text, c.get(language)) : doc.text;
-});
+const view = c.task((c) =>
+	c.suspend(api.doc(id), (doc) =>
+		doc.translatable ? translate(doc.text, c.get(language)) : doc.text
+	)
+);
 ```
 
-`c.get(language)` comes after the `await`, and it is tracked: change the language and the view follows.
+`c.get(language)` is read in the step that runs once the doc has loaded, and it is tracked: change the language and the view follows.
 
 **Elsewhere:** libraries that track through a global listener lose it at the first `await`. In Solid 2.0, `language()` read there is silently untracked, and the documented answer is to split the memo in two. Jotai's explicit `get` tracks it, as anod does.
 
@@ -168,10 +173,10 @@ const view = c.task(async (c) => {
 A request is made with the current auth token, and the token is refreshed while it's in flight. The request is still valid, but the data should load again with the new token.
 
 ```ts
-const data = c.task(async (c) => {
+const data = c.task((c) => {
 	const token = c.get(authToken);
 	c.shield();
-	return await c.suspend(api.data(token, c.controller().signal));
+	return api.data(token, c.controller().signal);
 });
 ```
 
@@ -182,11 +187,11 @@ const data = c.task(async (c) => {
 <!-- omit in toc -->
 ### And the rest
 
-* **One snapshot per run.** A run's writes land together when it ends, after an `await` too. Nothing reads half a change, and a run never needs `c.batch()`. A write from outside any run has landed, effects included, when `c.set()` returns.
+* **One snapshot per run.** A run's writes land together when it ends, and so do a step's. Nothing reads half a change, and a run never needs `c.batch()`. A write from outside any run has landed, effects included, when `c.set()` returns.
 * **Derived state you can write.** A compute can be written like a signal: a selection that survives while its item is still in the list, a form field that starts from a server value.
 * **Failure is part of the model.** One error shape, `Defect`. `c.recover()` and `c.finalize()` are `catch` and `finally` for a run, async ones included. An error nothing handles walks up the owners, and none is dropped.
 * **Teardown in a fixed order.** When a node runs again or is disposed, its controller is aborted, its children are disposed, and its cleanups run, in that order every time.
-* **Callbacks without promises.** `c.suspend((resolve, reject) => ...)` wraps a callback API, and a result that comes at once settles in the same tick, with no microtask.
+* **Callbacks and thenables, nothing else.** anod never returns a promise and never awaits. `c.suspend((resolve, reject) => ...)` wraps a callback API, and a result that comes at once settles in the same tick.
 
 [docs/reference](docs/reference/README.md) solves fourteen async problems in anod, React with TanStack Query, Solid 2.0, React with Jotai and Svelte 5. Every version runs, and a harness checks that all five show the same thing. It also says where anod is behind: it has no loading or error boundaries, and two tasks shown together need an explicit join to come from the same moment, which Solid and Svelte give by default.
 
@@ -206,7 +211,7 @@ The full tables and the method are in [Benchmarks](docs/guide/benchmarks.md).
 ## Documentation
 
 * **[Basics](docs/guide/basics.md)**: the context `c`, roots, signals, computes, effects and actions, and when a write lands.
-* **[Async](docs/guide/async.md)**: tasks and spawns, `c.suspend()`, generators, `c.controller()`, `c.shield()`.
+* **[Async](docs/guide/async.md)**: tasks and spawns, `c.suspend()` and its steps, `c.controller()`, `c.shield()`.
 * **[Posts and guards](docs/guide/posts-and-guards.md)**: `c.post()` and `c.guard()`.
 * **[Errors](docs/guide/errors.md)**: `Defect`, `c.recover()`, `c.finalize()`, `c.fatal()`.
 * **[The reactive graph](docs/guide/graph.md)**: evaluation, `c.cleanup()`, `c.refresh()`, and the creation options.

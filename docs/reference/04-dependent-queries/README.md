@@ -14,20 +14,23 @@ The second request needs the first one's result: load a user, then the projects 
 ## anod
 
 ```js
-const user = c.task(userId, async (id, c) => {
-	return await c.suspend(api.user(id, c.controller().signal));
+const user = c.task(userId, (id, c) => api.user(id, c.controller().signal));
+
+/** Waits for the user: no enabled flag, and no undefined to handle. */
+const projects = c.task((c) => {
+	c.suspend(user, ({ team }) => api.projects(team, c.controller().signal));
 });
-const projects = c.task(async (c) => {
-	const { team } = await c.suspend(user);
-	return await c.suspend(api.projects(team, c.controller().signal));
-});
+
 c.effect((c) => {
-	if (c.loading([user, projects])) show("loading");
-	else show(`${c.get(user).name}: ${c.get(projects).join(", ")}`);
+	if (c.loading([user, projects])) {
+		show("loading");
+	} else {
+		show(`${c.get(user).name}: ${c.get(projects).join(", ")}`);
+	}
 });
 ```
 
-Awaiting a task waits for it to settle, and subscribes to it. When `userId` changes, `projects` waits for the new user, then fetches. There is no enabled flag, and `team` is never `undefined`.
+Suspending on a task waits for it to settle, and subscribes to it; the step gets its value. When `userId` changes, `projects` waits for the new user, then fetches. There is no enabled flag, and `team` is never `undefined`.
 
 ## React + TanStack Query
 
@@ -66,7 +69,7 @@ const projects = atom(async (get, { signal }) => {
 });
 ```
 
-This is the same shape as anod: await the upstream atom, and get no flag and no `undefined`.
+This is the same shape as anod: wait on the upstream atom, and get no flag and no `undefined`.
 
 ## Svelte 5
 
@@ -93,7 +96,7 @@ This is the tersest of the five: the second derived waits for the first just by 
 
 | | Chains by | Flag needed | Pending UI |
 |---|---|---|---|
-| anod | `await c.suspend(user)` | no | `c.loading([user, projects])` |
+| anod | `c.suspend(user, step)` | no | `c.loading([user, projects])` |
 | React + TanStack Query | `enabled` + key | yes | `isPending` |
 | Solid 2.0 | reading `user()` | no | `isPending` (beta bug, see above) |
 | Jotai | `await get(user)` | no | `unwrap` → `undefined` |

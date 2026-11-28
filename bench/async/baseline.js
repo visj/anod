@@ -154,6 +154,58 @@ function shape(target, need, run) {
 
 const hit = (gate) => (v) => gate.hit(v);
 
+/**
+ * Ten writes from one run, each seen by a reaction before the run goes
+ * on: the write is a plain store and the reaction a plain call. With
+ * `request`, each write is followed by a load, waited on the way FLOOR
+ * says; without, the run goes on at once.
+ * @param {number} x
+ * @param {Gate} gate
+ * @param {boolean} request
+ */
+function writeSteps(x, gate, request) {
+    let seen = 0;
+    let acc = 0;
+    const write = (v) => {
+        seen = v * 2;
+    };
+    if (!request) {
+        for (let k = 0; k < 10; k++) {
+            write(x * 100 + k);
+            acc += seen;
+        }
+        gate.hit(acc);
+        return;
+    }
+    const time = TIME;
+    if (FLOOR === 'sync' || FLOOR === 'then') {
+        const next = (k) => {
+            if (time !== TIME) {
+                return;
+            }
+            if (k > 0) {
+                acc += seen;
+            }
+            if (k === 10) {
+                gate.hit(acc);
+                return;
+            }
+            write(x * 100 + k);
+            io(k).then(() => next(k + 1));
+        };
+        next(0);
+        return;
+    }
+    (async () => {
+        for (let k = 0; k < 10; k++) {
+            write(x * 100 + k);
+            await (FLOOR === 'guard' ? io(k).then(check(time)) : io(k));
+            acc += seen;
+        }
+        gate.hit(acc);
+    })();
+}
+
 await runSuite([
     ['Task: update', shape((i) => i * 2, 1, (i, gate) => {
         consume(load(i * 2), [hit(gate)]);
@@ -178,6 +230,19 @@ await runSuite([
         for (let k = 0; k < 20; k++) {
             consume(load(i + k), [(v) => gate.hit(v - k)]);
         }
+    })],
+    ['Steps: 10 writes, each seen before a settled wait', shape((i) => i * 2000 + 90, 1, (i, gate) => {
+        writeSteps(i, gate, false);
+    })],
+    ['Steps: 10 writes, each seen before a request', shape((i) => i * 2000 + 90, 1, (i, gate) => {
+        writeSteps(i, gate, true);
+    })],
+    ['Post: guess, request, answer', shape((i) => i * 2, 1, (i, gate) => {
+        let shown = i;
+        io(i).then((answer) => {
+            shown = answer * 2;
+            gate.hit(shown);
+        });
     })],
     ['Errors: every other load fails', shape((i) => (i % 2 ? -i : i * 2), 1, (i, gate) => {
         const task = load(i).then((v) => {

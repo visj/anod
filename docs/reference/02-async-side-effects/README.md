@@ -9,17 +9,19 @@ Not every async operation produces a value to display. When the selected photo c
 ## anod
 
 ```js
-c.spawn(selected, async (id, c) => {
-	const bytes = await c.suspend(api.load(id, c.controller().signal));
-	const image = await c.suspend(api.decode(bytes));
-	api.draw(image);
+c.spawn(selected, (id, c) => {
+	c.suspend(api.load(id, c.controller().signal), (bytes) => {
+		c.suspend(api.decode(bytes), (image) => {
+			api.draw(image);
+		});
+	});
 });
 ```
 
-A spawn is an async effect, and the same guard covers every await:
+A spawn is an async effect, and the same guard covers every step:
 
 - a re-run aborts the controller;
-- the old run never continues past the `c.suspend()` it is waiting on, whichever one that is.
+- the step after the `c.suspend()` the old run is waiting on never runs, whichever step that is.
 
 There is no `aborted` check and no `AbortError` to swallow.
 
@@ -90,13 +92,13 @@ $effect(() => {
 
 **anod's clearest win.**
 
-- Only anod has an async effect whose continuation is guarded at every await.
+- Only anod has an async effect whose continuation is guarded at every step.
 - Solid gets correctness by making you split the procedure into memos.
 - React, Jotai and Svelte leave you to write the abort plumbing, the `aborted` checks and the error filtering by hand.
 
 | | Guarded continuation | Code shape |
 |---|---|---|
-| anod | ✓ every `c.suspend()` | one spawn |
+| anod | ✓ every `c.suspend()` step | one spawn |
 | React + TanStack Query | manual `aborted` checks | `useEffect` + IIFE + catch |
 | Solid 2.0 | ✓ (memo chain) | one memo per await |
 | Jotai | manual | `useEffect`, as in React |

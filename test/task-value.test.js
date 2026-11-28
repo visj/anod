@@ -10,21 +10,19 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 /** A post in the callback form: the request waits for the test. */
 function requests() {
     const open = [];
+    /** The answer is the post's step: what onAnswer writes is the post's. */
     const request = (c, tag, onAnswer) => {
         c.suspend((resolve, reject) => {
             open.push({
                 tag,
                 ok(answer) {
-                    if (onAnswer) {
-                        onAnswer(answer);
-                    }
-                    resolve();
+                    resolve(answer);
                 },
                 fail(err) {
                     reject(err);
                 },
             });
-        });
+        }, onAnswer);
     };
     const take = (tag) => {
         const i = open.findIndex((r) => r.tag === tag);

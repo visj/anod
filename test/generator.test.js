@@ -51,7 +51,7 @@ describe("a task with callback steps", () => {
 });
 
 describe("a spawn with callback steps", () => {
-	test("a disposal from inside a step lands when the step chain ends, as a write does, then the cleanups run", async () => {
+	test("a disposal from inside a step lands when the step returns, as a write does: the settled step after it never runs", async () => {
 		const log = [];
 		let sp;
 		const r = root((r) => {
@@ -71,7 +71,7 @@ describe("a spawn with callback steps", () => {
 		});
 		await settle();
 		expect(sp.is(Status.Disposed)).toBe(true);
-		expect(log).toEqual(["disposed", "settled step", "finally"]);
+		expect(log).toEqual(["disposed", "finally"]);
 		c.dispose(r);
 	});
 

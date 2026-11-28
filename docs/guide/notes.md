@@ -10,9 +10,9 @@ The context `c` is the node itself, and its methods live on prototypes. Ordinary
 
 ## Limitations
 
-I went back and forth between a global listener and a context object, and settled on the context: a global can't follow a run across an `await`, and the async graph needs exactly that. The cost is that `c` has to be passed along, and reading through the wrong one, such as an outer `c` inside an inner callback, subscribes the wrong node while the outer run is still going, and throws once it is over. Naming the parameter `c` in every callback, as the examples here do, shadows the outer one. A lint rule, or a stronger compile-time check, could catch the rest.
+I went back and forth between a global listener and a context object, and settled on the context: a global can't follow a run into a step that runs later, and the async graph needs exactly that. The cost is that `c` has to be passed along, and reading through the wrong one, such as an outer `c` inside an inner callback, subscribes the wrong node while the outer run is still going, and throws once it is over. Naming the parameter `c` in every callback, as the examples here do, shadows the outer one. A lint rule, or a stronger compile-time check, could catch the rest.
 
-A library built on anod can still offer a global listener for sync code, and hand out the context only where an async callback needs it.
+A library built on anod can still offer a global listener for sync code, and hand out the context only where a task or a spawn needs it.
 
 anod uses the O(1) two-way slot binding that S.js uses: each link stores its index in the other node's list, so a receiver that is disposed, or that drops a dep on a re-run, is unlinked at once by moving the last entry into its slot. The cost is memory: `_subs` and `_deps` hold pairs, which doubles their length. Ownership lists are cheaper: a child disposed on its own stays in its owner's `_owned` list until the owner compacts the list, once the disposal has finished.
 

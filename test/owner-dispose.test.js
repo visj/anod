@@ -136,20 +136,19 @@ describe("a compute knows its owner", () => {
 	});
 });
 
-describe("dispose() returns a promise", () => {
-	test("at idle, the node is gone when dispose() returns, and the promise is resolved", async () => {
+describe("dispose() returns nothing: a cleanup tells when the teardown is done", () => {
+	test("at idle, the node is gone when dispose() returns", () => {
 		const log = [];
 		const app = root((r) => {
 			r.cleanup(() => log.push("cleanup"));
 		});
-		const done = c.dispose(app);
+		expect(c.dispose(app)).toBe(undefined);
 		expect(log).toEqual(["cleanup"]);
-		expect(done).toBeInstanceOf(Promise);
-		await done;
-		expect(c.dispose(app)).toBeInstanceOf(Promise);
+		expect(c.dispose(app)).toBe(undefined);
+		expect(log).toEqual(["cleanup"]);
 	});
 
-	test("every node's dispose() returns one", async () => {
+	test("every node's dispose() disposes it at once at idle", () => {
 		let k, e, a;
 		const s = signal(0);
 		root((r) => {
@@ -157,11 +156,13 @@ describe("dispose() returns a promise", () => {
 			e = r.effect(() => {});
 			a = r.on(s, () => {});
 		});
-		await Promise.all([c.dispose(k), c.dispose(e), c.dispose(a)]);
+		c.dispose(k);
+		c.dispose(e);
+		c.dispose(a);
 		expect(k.is(Status.Disposed) && e.is(Status.Disposed) && a.is(Status.Disposed)).toBe(true);
 	});
 
-	test("a disposal made in a step waits for the step, and resolves after the teardown, the last cleanup included", async () => {
+	test("a disposal made in a step waits for the step, and its cleanups run after it", async () => {
 		const log = [];
 		const load = deferred();
 		let app;
@@ -170,7 +171,7 @@ describe("dispose() returns a promise", () => {
 			r.spawn((cx) => {
 				cx.cleanup(() => log.push("spawn cleanup"));
 				cx.suspend(load.promise, () => {
-					c.dispose(app).then(() => log.push("resolved"));
+					c.dispose(app);
 					log.push("returned");
 					log.push("continued");
 				});
@@ -178,10 +179,10 @@ describe("dispose() returns a promise", () => {
 		});
 		load.resolve();
 		await settle();
-		expect(log).toEqual(["returned", "continued", "spawn cleanup", "root cleanup", "resolved"]);
+		expect(log).toEqual(["returned", "continued", "spawn cleanup", "root cleanup"]);
 	});
 
-	test("a disposal that waits for a shield stays pending until the shield ends", async () => {
+	test("a disposal that waits for a shield runs the cleanups once the shield ends", async () => {
 		const log = [];
 		const done = deferred();
 		const app = root((r) => {
@@ -193,15 +194,15 @@ describe("dispose() returns a promise", () => {
 				});
 			});
 		});
-		c.dispose(app).then(() => log.push("resolved"));
+		c.dispose(app);
 		await settle();
 		expect(log).toEqual([]);
 		done.resolve();
 		await settle();
-		expect(log).toEqual(["saved", "root cleanup", "resolved"]);
+		expect(log).toEqual(["saved", "root cleanup"]);
 	});
 
-	test("dispose(true) settles a plain dispose() that was waiting", async () => {
+	test("dispose(true) tears down a node a plain dispose() was waiting on", async () => {
 		const log = [];
 		const app = root((r) => {
 			r.cleanup(() => log.push("root cleanup"));
@@ -210,34 +211,34 @@ describe("dispose() returns a promise", () => {
 				cx.suspend(new Promise(() => {}), () => {});
 			});
 		});
-		c.dispose(app).then(() => log.push("plain resolved"));
+		c.dispose(app);
 		await settle();
-		c.dispose(app, true).then(() => log.push("forced resolved"));
-		await settle();
-		expect(log).toEqual(["root cleanup", "forced resolved", "plain resolved"]);
+		expect(log).toEqual([]);
+		c.dispose(app, true);
+		expect(log).toEqual(["root cleanup"]);
+		expect(app.is(Status.Disposed)).toBe(true);
 	});
 
-	test("a dispose() made inside a run resolves once the drain has disposed the node", async () => {
+	test("a dispose() made inside a run lands once the drain has disposed the node", () => {
 		const log = [];
 		const s = signal(0);
 		let child;
 		root((r) => {
 			child = r.effect((cx) => {
-				cx.cleanup(() => log.push("child cleanup"));
+				cx.cleanup(() => log.push("child cleanup, disposed=" + child.is(Status.Disposed)));
 			});
 			r.effect((cx) => {
 				if (cx.get(s) === 1) {
-					c.dispose(child).then(() => log.push("resolved, disposed=" + child.is(Status.Disposed)));
+					c.dispose(child);
 					log.push("returned, disposed=" + child.is(Status.Disposed));
 				}
 			});
 		});
 		c.set(s, 1);
-		await settle();
-		expect(log).toEqual(["returned, disposed=false", "child cleanup", "resolved, disposed=true"]);
+		expect(log).toEqual(["returned, disposed=false", "child cleanup, disposed=true"]);
 	});
 
-	test("it never rejects: a waiting root's cleanup error goes to its handler, and the promise resolves", async () => {
+	test("a waiting root's cleanup error goes to its handler", async () => {
 		const log = [];
 		const done = deferred();
 		const app = root((r) => {
@@ -250,13 +251,10 @@ describe("dispose() returns a promise", () => {
 				cx.suspend(done.promise, () => {});
 			});
 		});
-		c.dispose(app).then(
-			() => log.push("resolved"),
-			() => log.push("rejected")
-		);
+		c.dispose(app);
 		done.resolve();
 		await settle();
-		expect(log).toEqual(["handled cleanup failed", "resolved"]);
+		expect(log).toEqual(["handled cleanup failed"]);
 	});
 });
 

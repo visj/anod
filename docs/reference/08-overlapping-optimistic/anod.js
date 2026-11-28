@@ -24,9 +24,9 @@ export function mount({ api, show }) {
 	 */
 	const like = (c, count) => {
 		c.set(likes, count);
-		c.suspend(() => api.like().then((server) => {
+		c.suspend(() => api.like(), (server) => {
 			c.set(likes, server);
-		}));
+		});
 	};
 
 	return {

@@ -5,9 +5,7 @@ export function mount({ api, show }) {
 
 	const app = root((c) => {
 		/** A re-run aborts the previous request and drops its response. */
-		const results = c.task(query, async (q, c) => {
-			return await c.suspend(api.search(q, c.controller().signal));
-		});
+		const results = c.task(query, (q, c) => api.search(q, c.controller().signal));
 
 		c.effect((c) => {
 			if (c.loading(results)) {

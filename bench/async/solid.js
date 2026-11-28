@@ -252,6 +252,68 @@ function setupDiamond() {
     };
 }
 
+/* === Steps that write === */
+
+/**
+ * An async side effect whose writes a memo and an effect read, each seen
+ * before it goes on: each write is followed by a flush(). With `request`,
+ * each write is followed by a load.
+ * @param {boolean} request
+ */
+function stepWrites(request) {
+    const gate = new Gate();
+    let set;
+    createRoot(() => {
+        const [s, setS] = createSignal(0);
+        const [out, setOut] = createSignal(0);
+        set = setS;
+        const double = createMemo(() => out() * 2);
+        let seen = 0;
+        createEffect(() => double(), (v) => {
+            seen = v;
+        });
+        createEffect(() => s(), (x) => {
+            if (x === 0) {
+                return;
+            }
+            (async () => {
+                let acc = 0;
+                /** A write in the effect's own run is not seen until it
+                 *  ends: leave the run first. */
+                await io(0);
+                for (let k = 0; k < 10; k++) {
+                    setOut(x * 100 + k);
+                    flush();
+                    if (request) {
+                        await io(k);
+                    }
+                    acc += seen;
+                }
+                gate.hit(acc);
+            })();
+        });
+    });
+    flush();
+    let i = 0;
+    return {
+        gate,
+        iteration() {
+            const done = gate.wait(++i * 2000 + 90);
+            set(i);
+            flush();
+            return done;
+        },
+    };
+}
+
+function setupStepWritesSettled() {
+    return stepWrites(false);
+}
+
+function setupStepWritesRequest() {
+    return stepWrites(true);
+}
+
 /* === Application patterns === */
 
 function setupTypeahead() {
@@ -378,6 +440,8 @@ await runSuite([
     ['Fan-in: await 10 tasks', setupFanIn],
     ['Fan-out: 1 task, 50 readers', setupFanOut],
     ['Diamond: 2 async branches', setupDiamond],
+    ['Steps: 10 writes, each seen before a settled wait', setupStepWritesSettled],
+    ['Steps: 10 writes, each seen before a request', setupStepWritesRequest],
     ['Typeahead: 10 keystrokes, last wins', setupTypeahead],
     ['Dashboard: 20 widgets reload', setupDashboard],
     ['Mount: 100 rows load, then unmount', setupMount],

@@ -1824,7 +1824,7 @@ describe("STABLE tasks over async first runs", () => {
     expect(c.peek(t)).toBe(23);
   });
 
-  test("a STABLE spawn whose first activation is a callback setup tracks a read made in the listener before resolve", () => {
+  test("a STABLE spawn whose first activation is a callback setup tracks a read made in the step it resolves to", () => {
     const s = signal(0);
     let fire;
     let runs = 0;
@@ -1833,10 +1833,9 @@ describe("STABLE tasks over async first runs", () => {
         (cx) => {
           runs++;
           cx.suspend((res) => {
-            fire = () => {
-              cx.get(s);
-              res();
-            };
+            fire = res;
+          }, () => {
+            cx.get(s);
           });
         },
         Mode.Stable

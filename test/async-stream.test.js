@@ -124,15 +124,9 @@ describe("thenables", () => {
 		c.dispose(r);
 	});
 
-	/** CALLBACK BUG: split from the test above. `await c.suspend(thenable)`
-	 *  adopted a thenable that fulfils with a promise (await unwraps it), so
-	 *  the await got 5. c.suspend(thenable, onResolve) hands onResolve the
-	 *  inner promise itself (Promise {}), not 5. suspend's callback is meant
-	 *  to work like .then(onResolve, onReject), and Promise.resolve(thenable)
-	 *  .then(cb) gives cb(5). Low: only a non-A+ thenable fulfils with a
-	 *  thenable. A task's step that returns the value is still right, as the
-	 *  returned promise is adopted. */
-	test.skip("a step's wait on a thenable that fulfils with a promise gets the promise's value", async () => {
+	/** Fixed with callbacks only: a wait adopts a thenable a thenable
+	 *  fulfils with (listen), as .then() does. */
+	test("a step's wait on a thenable that fulfils with a promise gets the promise's value", async () => {
 		const got = [];
 		const r = root((r) => {
 			r.spawn((c) => {
@@ -150,13 +144,11 @@ describe("thenables", () => {
 		c.dispose(r);
 	});
 
-	/** CALLBACK BUG (or a decision): `await cx.suspend(s)` on a signal whose
-	 *  value is a promise gave 5, since await unwraps the value. The callback
-	 *  form hands onResolve the promise itself (Promise { <resolved> }). If
-	 *  the callback form should mirror the await form, onResolve should get
-	 *  5; if a signal's value is passed through as is, this test goes. */
-	test.skip("waiting on a signal whose value is a promise gives the promise's value", async () => {
-		const s = signal(Promise.resolve(5));
+	/** Decided: a node's value is passed through as it is, a promise too.
+	 *  Only what a fn or a step returns, or a wait's source, is adopted. */
+	test("waiting on a signal whose value is a promise gives the promise itself", async () => {
+		const p = Promise.resolve(5);
+		const s = signal(p);
 		let got = null;
 		root((r) => {
 			r.spawn((cx) => {
@@ -166,8 +158,9 @@ describe("thenables", () => {
 			});
 		});
 		await settle();
-		expect(got).toBe(5);
+		expect(got).toBe(p);
 	});
+
 
 	test("a thenable's first call wins, a sync reject fails the task, and a then() that throws reaches onReject as a Defect", async () => {
 		let both, rejects, throws, got = null;

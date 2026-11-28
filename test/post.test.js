@@ -41,22 +41,20 @@ function endpoint() {
 function requests() {
     const open = [];
     const sent = [];
+    /** The answer is the post's step: what onAnswer writes is the post's. */
     const request = (c, tag, onAnswer) => {
         c.suspend((resolve, reject) => {
             sent.push(tag);
             open.push({
                 tag,
                 ok(answer) {
-                    if (onAnswer) {
-                        onAnswer(answer);
-                    }
-                    resolve();
+                    resolve(answer);
                 },
                 fail(err) {
                     reject(err);
                 },
             });
-        });
+        }, onAnswer);
     };
     const take = (tag) => {
         const i = open.findIndex((r) => r.tag === tag);
@@ -1221,10 +1219,9 @@ describe("c.post()", () => {
             c.post((pc) => {
                 pc.set(t, "guess");
                 pc.suspend((resolve) => {
-                    answer = (n) => {
-                        pc.set(s, n);
-                        resolve();
-                    };
+                    answer = resolve;
+                }, (n) => {
+                    pc.set(s, n);
                 });
             });
             const r = root((c) => {

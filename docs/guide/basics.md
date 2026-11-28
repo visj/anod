@@ -125,8 +125,8 @@ A few rules follow from this:
 * **Nothing reads half of a change.** Computes and effects run only once a tick's writes have all landed.
 * **An updater runs at the call**, on the value that the writes queued before it will leave. Two updaters in one tick both count. A task's updater is the exception: it runs when its write lands (see [Writing to a task](posts-and-guards.md#writing-to-a-task-cpost)).
 * **A node that writes what it reads runs again** in the next tick. One that never stops is stopped with a `"Cycle detected"` error. A write made with [`c.guard()`](posts-and-guards.md#guarded-writes-cguard) doesn't run its writer again.
-* **After an `await`, the code up to the next `c.suspend()` is one run.** Its writes land together when it ends. Write through the node's own `c` there: the global `c` can't know that it is inside a run after an `await`, so each of its writes would be a tick of its own.
-* **`c.dispose()` and `c.refresh()` follow the same rule**: called from a run, they take effect when the run ends, and in a step after an `await`, when the step ends, with its writes.
+* **A step of a task or a spawn is one run too**: the callback that `c.suspend()` runs once what it waited on is ready ([Async](async.md#steps-csuspend)). Its writes land together when it returns. If its next step is ready at once, that step waits until they have landed and their effects have run.
+* **`c.dispose()` and `c.refresh()` follow the same rule**: called from a run, they take effect when the run ends, and in a step, when the step ends, with its writes.
 
 ## Compute
 

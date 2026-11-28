@@ -203,7 +203,7 @@ describe("a step is guarded: a stale run never runs it", () => {
 	// [["disposed", false], "resumed"]. With an await, the settled task
 	// resumed a microtask later, after the disposal. Possibly by design
 	// (a settled step "runs before the run ends"); needs a decision.
-	test.skip("a spawn disposed by its own write in a step does not run its next step on a settled task", async () => {
+	test("a spawn disposed by its own write in a step does not run its next step on a settled task", async () => {
 		const show = signal(true);
 		const log = [];
 		const settled = c.task(() => 1, 0);

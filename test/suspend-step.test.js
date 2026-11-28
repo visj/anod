@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { signal, root, c, Status, Mode } from "#anod";
 import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -659,10 +659,9 @@ describe("a post tells readers the task is loading", () => {
 		c.post((cx) => {
 			cx.set(res, 1);
 			cx.suspend((resolve) => {
-				finish = (v) => {
-					cx.set(res, v);
-					resolve();
-				};
+				finish = resolve;
+			}, (v) => {
+				cx.set(res, v);
 			});
 		});
 		expect(seen).toEqual([false, true]);
@@ -824,7 +823,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 		expect(log).toEqual(["run 0", "after set", "run 1", "read 1"]);
 	});
 
-	test("a spawn's step chain goes on after a write in its callback, and the write lands after the chain", async () => {
+	test("a step's write lands before a settled next step runs: the re-run it causes drops that step", async () => {
 		const s = signal(0);
 		const d = deferred();
 		const log = [];
@@ -843,7 +842,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 		});
 		d.resolve(1);
 		await settle();
-		expect(log).toEqual([["run", 0], ["step2 of run", 0], ["run", 1]]);
+		expect(log).toEqual([["run", 0], ["run", 1]]);
 	});
 
 	test("two writes in a step callback run their common reader once, whatever delivered the callback", async () => {
@@ -951,7 +950,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 		expect(seen).toEqual([Defect.Panic + ":Awaited task was disposed"]);
 	});
 
-	test("a shielded spawn force-disposed in a step callback runs its next settled step before it goes", async () => {
+	test("a shielded spawn force-disposed in a step callback goes when the step returns: its next settled step never runs", async () => {
 		const d = deferred();
 		const log = [];
 		const r = root((c) => {
@@ -968,7 +967,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 		});
 		d.resolve(1);
 		await settle();
-		expect(log).toEqual(["step1", "step2"]);
+		expect(log).toEqual(["step1"]);
 	});
 });
 
@@ -1149,5 +1148,70 @@ describe("a loading task's re-run whose first step has settled", () => {
 			}
 		});
 		expect(c.peek(probe)).toBe("throws first");
+	});
+});
+
+describe("what a step registers and creates belongs to the run", () => {
+	test("a cleanup and a finalizer registered in a step run for that run: the finalizer when it ends, the cleanup before the next", async () => {
+		const s = signal(0);
+		const log = [];
+		const r = root((r) => {
+			r.spawn((c) => {
+				const v = c.get(s);
+				c.suspend(Promise.resolve(v), (x) => {
+					c.cleanup(() => log.push("cleanup " + x));
+					c.finalize(() => log.push("finalize " + x));
+				});
+			});
+		});
+		await settle();
+		c.set(s, 1);
+		await settle();
+		c.dispose(r);
+		expect(log).toEqual(["finalize 0", "cleanup 0", "finalize 1", "cleanup 1"]);
+	});
+
+	test("a child effect made in a setup's step lives until the spawn runs again, or is disposed", () => {
+		const url = signal("a");
+		const out = signal("");
+		const sent = [];
+		let open;
+		const r = root((r) => {
+			r.spawn((c) => {
+				const u = c.get(url);
+				c.suspend((resolve) => {
+					open = resolve;
+				}, () => {
+					c.effect(out, (msg) => sent.push(u + ":" + msg), Mode.Lazy);
+				});
+			});
+		});
+		open();
+		c.set(out, "x");
+		c.set(url, "b");
+		c.set(out, "y");
+		open();
+		c.set(out, "z");
+		c.dispose(r);
+		c.set(out, "w");
+		expect(sent).toEqual(["a:x", "b:z"]);
+	});
+
+	test("a step a thenable delivers that throws goes to c.recover()", async () => {
+		const errors = [];
+		const r = root((r) => {
+			r.recover((e) => {
+				errors.push(e.error.message);
+				return true;
+			});
+			r.spawn((c) => {
+				c.suspend(Promise.resolve(1), () => {
+					throw new Error("boom");
+				});
+			});
+		});
+		await settle();
+		expect(errors).toEqual(["boom"]);
+		c.dispose(r);
 	});
 });

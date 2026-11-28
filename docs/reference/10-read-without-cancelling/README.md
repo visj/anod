@@ -10,10 +10,10 @@ A request is made with the current auth token, and the token is refreshed while 
 ## anod
 
 ```js
-const data = c.task(async (c) => {
+const data = c.task((c) => {
 	const t = c.get(token);
 	c.shield();
-	return await c.suspend(api.data(t, c.controller().signal));
+	return api.data(t, c.controller().signal);
 });
 ```
 

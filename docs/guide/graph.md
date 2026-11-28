@@ -25,7 +25,7 @@ Lets you control whether downstream subscribers are notified after a compute re-
 * `c.equal()` or `c.equal(true)` — "my result is equal to the previous one, don't notify subscribers"
 * `c.equal(false)` — "my result changed, always notify subscribers" (even if `===` would say otherwise)
 
-It applies to a result returned synchronously. A task that settles after an `await` always notifies, since its subscribers were told it started loading and must see it end.
+It applies to a result returned synchronously. A task that settles after it loaded always notifies, since its subscribers were told it started loading and must see it end.
 
 ```ts
 import { root, signal } from "anod";
@@ -86,7 +86,7 @@ Runs a compute, task, effect, spawn or action again, as if one of its dependenci
 
 * Only the node runs. Its readers run only if its value changes. `c.touch()` is different: everything that reads the signal runs.
 * A compute with no readers goes stale and runs on its next read.
-* While the engine is busy, the node's own run included, the refresh is queued like a write, and runs once the current work is done. In a step after an `await`, it waits for the step to end, as the step's writes do.
+* While the engine is busy, the node's own run included, the refresh is queued like a write, and runs once the current work is done. In a step, it waits for the step to end, as the step's writes do.
 * A task or spawn in flight is replaced, as on any re-run: its controller is aborted and its result dropped. A shielded one runs again once its run ends.
 
 ```ts
@@ -100,9 +100,7 @@ root((c) => {
 	});
 	c.effect(theme, (t) => document.body.dataset.theme = t);
 
-	const user = c.task(async (c) => {
-		return await c.suspend(fetch("/api/user").then((r) => r.json()));
-	});
+	const user = c.task(() => fetch("/api/user").then((r) => r.json()));
 	// A retry: runs the task again, with nothing it reads changed.
 	document.querySelector("#retry").onclick = () => c.refresh(user);
 });
@@ -128,9 +126,7 @@ c.effect((c) => {
 ```ts
 import { root } from "anod";
 root((c) => {
-	const data = c.task(async (c) => {
-		return await c.suspend(fetch("/api/data").then((r) => r.json()));
-	});
+	const data = c.task(() => fetch("/api/data").then((r) => r.json()));
 	c.effect((c) => {
 		if (c.loading(data)) return console.log("Loading...");
 		const err = c.error(data);
@@ -157,7 +153,7 @@ The options are the members of `Mode`: `Mode.Stable` and `Mode.Eager` below, and
 
 ### `Mode.Stable`
 
-A stable node tracks its dependencies on its first run, and freezes them in place. Later runs read through `c.get()` without subscribing, so they skip the reconcile machinery that handles dynamic dependencies. For an async node, the first run is its whole first activation: what it reads or awaits until that settles. After it, nothing links it again, not even an `await` of a task. A first run that throws, or an activation that fails, doesn't count: the node stays in setup, and its next run tracks from scratch, so a read the failed run never reached is still linked. This is useful for a compute or effect that reads a long array of signals that never changes. A bound node (`c.compute(dep, fn)`) is always stable.
+A stable node tracks its dependencies on its first run, and freezes them in place. Later runs read through `c.get()` without subscribing, so they skip the reconcile machinery that handles dynamic dependencies. For an async node, the first run is its whole first activation: what its fn and its steps read or wait on until it settles. After it, nothing links it again, not even a `c.suspend()` of a task. A first run that throws, or an activation that fails, doesn't count: the node stays in setup, and its next run tracks from scratch, so a read the failed run never reached is still linked. This is useful for a compute or effect that reads a long array of signals that never changes. A bound node (`c.compute(dep, fn)`) is always stable.
 
 ```ts
 import { c, signal, Mode } from "anod";
@@ -211,7 +207,7 @@ Makes a compute push-based instead of pull-based. An eager compute re-evaluates 
 ```ts
 import { c, Status } from "anod";
 
-const user = c.task(async (c) => fetchUser());
+const user = c.task(() => fetchUser());
 user.is(Status.Loading); // true while the fetch is in flight
 user.is(Status.Error); // true if the fetch failed
 c.dispose(user);

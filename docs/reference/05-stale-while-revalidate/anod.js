@@ -5,9 +5,7 @@ export function mount({ api, show }) {
 
 	const app = root((c) => {
 		/** A task keeps its value while it loads the next one. */
-		const list = c.task(page, async (n, c) => {
-			return await c.suspend(api.page(n, c.controller().signal));
-		});
+		const list = c.task(page, (n, c) => api.page(n, c.controller().signal));
 
 		c.effect((c) => {
 			const data = c.get(list);

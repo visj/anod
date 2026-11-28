@@ -54,14 +54,9 @@ root((r) => {
 		r.task((c) => c.suspend(userId, (id) => id, () => null))
 	);
 
-	// An async callback
+	// A step that returns a thenable
 	expectType<Task<string>>()(
-		r.task((c) =>
-			c.suspend(userId, async (id) => {
-				const u = await c.suspend(fetchUser(id));
-				return u.name;
-			})
-		)
+		r.task((c) => c.suspend(userId, (id) => fetchUser(id).then((u) => u.name)))
 	);
 
 	// Arrays of tasks, resources and promises
@@ -88,23 +83,24 @@ root((r) => {
 		r.task(userId, (id, c) => c.suspend(fetchUser(id), (u) => u))
 	);
 
-	// The await form is unchanged
-	expectType<Task<User>>()(
-		r.task(async (c) => c.suspend(fetchUser(await c.suspend(userId))))
-	);
+	// A fn that returns a thenable: it is adopted
+	expectType<Task<User>>()(r.task((c) => fetchUser(c.get(userId))));
 
-	// A spawn takes either form
+	// A step is no promise: awaiting it gives no value
+	r.task(async (c) => {
+		// @ts-expect-error
+		const id: number = await c.suspend(userId);
+		return id;
+	});
+
+	// A spawn steps, or returns a thenable
 	expectType<Spawn>()(
 		r.spawn((c) => {
 			c.suspend(userId, (id) => fetchUser(id));
 		})
 	);
 	expectType<Spawn>()(r.spawn((c) => c.suspend(userId, (id) => id)));
-	expectType<Spawn>()(
-		r.spawn(async (c) => {
-			await c.suspend(userId);
-		})
-	);
+	expectType<Spawn>()(r.spawn((c) => fetchUser(c.get(userId))));
 
 	// A step has no members
 	r.task((c) => {
@@ -150,12 +146,12 @@ root((r) => {
 		c.shield();
 		c.shield(true);
 	});
-	r.spawn(count, async (n, c) => {
+	r.spawn(count, (n, c) => {
 		expectType<number>()(n);
 		c.shield();
 		c.shield(true);
 	});
-	r.task(async (c) => {
+	r.task((c) => {
 		c.shield();
 		// A task takes only a soft shield
 		// @ts-expect-error
@@ -199,7 +195,7 @@ root((r) => {
 	c.refresh(r.compute(count, (n) => n));
 	c.refresh(userId);
 	c.refresh(r.effect(() => {}));
-	c.refresh(r.spawn(async () => {}));
+	c.refresh(r.spawn(() => {}));
 	// A signal is written, not refreshed (a task runs its fn again)
 	// @ts-expect-error
 	c.refresh(plain);
@@ -212,20 +208,21 @@ root((r) => {
 
 // A task, written by posts and by plain writes
 root((r) => {
-	const count = r.task(async (c) => {
+	const count = r.task((c) => {
 		const signal = c.controller().signal;
-		return await c.suspend(fetch("/count", { signal }).then((res) => res.json() as Promise<number>));
+		return fetch("/count", { signal }).then((res) => res.json() as Promise<number>);
 	}, 0);
 	expectType<Task<number>>()(count);
 	c.refresh(count);
 	// A plain write, as a server's push
 	c.set(count, 5);
 	// A post: the arg's type comes from the fn's parameter, or from the arg
-	const like = async (c: Post, by: number) => {
+	const like = (c: Post, by: number) => {
 		c.set(count, (n) => n + by);
-		const answer = await c.suspend(() => fetch("/like", { method: "POST" }).then((res) => res.json() as Promise<number>));
-		expectType<number>()(answer);
-		c.set(count, answer);
+		c.suspend(() => fetch("/like", { method: "POST" }).then((res) => res.json() as Promise<number>), (answer) => {
+			expectType<number>()(answer);
+			c.set(count, answer);
+		});
 	};
 	r.post(like, 1);
 	// @ts-expect-error
@@ -234,7 +231,7 @@ root((r) => {
 		expectType<string>()(id);
 		c.set(count, 1);
 	}, "id");
-	// The callback form: the request ends the post
+	// Without callbacks, the request's answer ends the post
 	c.post((c) => {
 		c.set(count, 2);
 		c.suspend((resolve, reject) => {
@@ -341,13 +338,18 @@ c.task(plain);
 c.set(cart, (list) => [...list, { name: "Ada", orgId: 1 }]);
 // @ts-expect-error
 c.set(cart, 1);
-c.post(async (c) => {
+c.post((c) => {
 	c.set(cart, []);
-	await c.suspend(Promise.resolve());
+	c.suspend(Promise.resolve());
+});
+// A post's suspend returns nothing
+c.post((c) => {
+	// @ts-expect-error
+	c.suspend(Promise.resolve(1)).then;
 });
 root((r) => {
 	expectType<Compute<number>>()(r.compute(cart, (list) => list.length));
-	expectType<Task<number>>()(r.task(async (c) => (await c.suspend(cart)).length));
+	expectType<Task<number>>()(r.task((c) => c.suspend(cart, (list) => list.length)));
 	r.effect((c) => {
 		expectType<User[]>()(c.get(cart));
 		expectType<boolean>()(c.loading(cart));
@@ -357,17 +359,17 @@ root((r) => {
 c.dispose(cart);
 // A signal is not waited on
 // @ts-expect-error
-c.task(async (c) => await c.suspend(plain));
+c.task((c) => c.suspend(plain, (n) => n));
 
 // A task's and a spawn's context belong to one activation
-c.task(async (c) => {
-	await c.suspend(Promise.resolve());
+c.task((c) => c.suspend(Promise.resolve(), () => {
 	expectType<boolean>()(c.current());
 	return 1;
-});
-c.spawn(async (c) => {
-	await c.suspend(Promise.resolve());
-	expectType<boolean>()(c.current());
+}));
+c.spawn((c) => {
+	c.suspend(Promise.resolve(), () => {
+		expectType<boolean>()(c.current());
+	});
 });
 // A sync compute's and effect's context is the node itself: no current()
 // @ts-expect-error
@@ -375,41 +377,16 @@ c.compute((c) => c.current());
 // @ts-expect-error
 c.effect((c) => { c.current(); });
 
-// Generator runs: yield* c.wait(x) is typed by x, and the return value types the task
+// Callbacks only: there is no c.wait()
 root((r) => {
-	expectType<Task<User>>()(
-		r.task(function* (c) {
-			const id = yield* c.wait(userId);
-			expectType<number>()(id);
-			const [user, on] = yield* c.wait([fetchUser(id), flag]);
-			expectType<User>()(user);
-			expectType<boolean>()(on);
-			const n = yield* c.wait(5);
-			expectType<number>()(n);
-			return user;
-		})
-	);
-	// A returned promise is adopted
-	expectType<Task<User>>()(
-		r.task(function* (c) {
-			return fetchUser(yield* c.wait(userId));
-		})
-	);
-	// Bound
-	expectType<Task<string>>()(
-		r.task(plain, function* (val, c) {
-			const user = yield* c.wait(fetchUser(val));
-			return user.name;
-		})
-	);
-	r.spawn(function* (c) {
-		const user = yield* c.wait(fetchUser(c.get(userId)));
-		c.set(plain, user.orgId);
-	});
-	r.spawn(plain, function* (val, c) {
-		yield* c.wait(org(val));
+	r.task((c) => {
+		// @ts-expect-error
+		c.wait(userId);
 	});
 });
+
+// dispose() returns nothing
+expectType<void>()(c.dispose(cart));
 
 // c.get() reads and subscribes where a node tracks; c.peek() reads anywhere
 expectType<number>()(c.peek(count));
@@ -446,7 +423,7 @@ root((r) => {
 			c.set(plain, c.get(plain) + 1);
 		});
 	});
-	r.spawn(async (c) => {
+	r.spawn((c) => {
 		c.batch((c) => c.touch(list, (l) => l.push(c.get(plain))));
 	});
 	r.post((c) => {
@@ -463,7 +440,7 @@ root((r) => {
 	r.effect((c) => {
 		c.touch(plain);
 	});
-	r.spawn(async (c) => {
+	r.spawn((c) => {
 		c.touch(userId);
 	});
 });
@@ -481,7 +458,7 @@ root((r) => {
 		c.guard((g) => g.set(plain, c.get(plain)));
 		return 0;
 	});
-	r.spawn(async (c) => {
+	r.spawn((c) => {
 		c.guard((g) => {
 			expectType<number>()(g.get(plain));
 		});

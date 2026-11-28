@@ -146,18 +146,20 @@ async function runServer(seed, steps) {
         if (rnd() < 0.5) {
             rc.post((cx) => {
                 guess(cx);
+                /** The setup form: the answer is the post's step. */
                 cx.suspend((resolve, reject) => {
                     post.send = (ok) => {
                         if (ok) {
-                            answer(cx, process());
-                            post.state = "ok";
-                            resolve();
+                            resolve(process());
                         } else {
                             post.state = "failed";
                             failedTokens.push(tok);
                             reject(new Error("failed"));
                         }
                     };
+                }, (strings) => {
+                    answer(cx, strings);
+                    post.state = "ok";
                 });
             });
         } else {

@@ -7,7 +7,7 @@ export function mount({ api, show }) {
 		/** The app-level handler: whatever nothing below handles. */
 		c.recover((err) => api.report(err.error));
 
-		data = c.task(async (c) => await c.suspend(api.load()));
+		data = c.task(() => api.load());
 
 		c.effect((c) => {
 			const err = c.error(data);
@@ -20,9 +20,9 @@ export function mount({ api, show }) {
 			}
 		});
 
-		/** Fails after an await: a panic, which goes up to the root. */
-		c.spawn(async (c) => {
-			await c.suspend(api.sendAnalytics());
+		/** Fails in a wait: a panic, which goes up to the root. */
+		c.spawn((c) => {
+			c.suspend(api.sendAnalytics());
 		});
 	});
 

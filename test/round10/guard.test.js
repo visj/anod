@@ -299,10 +299,13 @@ describe("guarded writes", () => {
 	 *  SKEPTIC: DOWNGRADE (to DESIGN-QUESTION) — this matches how a listener's read on a parked run behaves everywhere else (async.md: reads track as after an await), so the engine is consistent. What's wrong is guide line "Its reads aren't tracked: the run is over", which doesn't hold for a parked task or spawn. Either fix the doc or make fn's reads untracked. */
 	/** Decided (D10): the engine is consistent, the guide changed. fn on
 	 *  a waiting spawn reads through its c as after an await: it tracks.
-	 *  PORTED to callbacks (2026-11-28). */
-	test("a read in fn on a parked spawn's context tracks, as a read in a step does", async () => {
+	 *  PORTED to callbacks (2026-11-28). With callbacks only, a parked run
+	 *  has no code running: only its fn and its steps read through its c.
+	 *  fn's read throws, as on a sync context, and tracks nothing. */
+	test("a read in fn on a parked spawn's context throws, as on a sync context, and tracks nothing", async () => {
 		const o = signal(0);
 		let runs = 0;
+		let caught = null;
 		const r = root((r) => {
 			r.spawn((c) => {
 				runs++;
@@ -310,16 +313,17 @@ describe("guarded writes", () => {
 					try {
 						c.get(o);
 					} catch (e) {
-						/* throwing like a sync context would be fine too */
+						caught = e;
 					}
 				});
 				c.suspend(new Promise(() => {}), () => {});
 			});
 		});
 		await settle();
+		expect(caught && caught.message).toBe("Cannot use a context outside its run");
 		c.set(o, 1);
 		await settle();
-		expect(runs).toBe(2);
+		expect(runs).toBe(1);
 		c.dispose(r);
 	});
 });

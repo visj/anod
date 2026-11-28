@@ -3,7 +3,7 @@
 The [README](../../README.md) shows what anod is for. This guide is how it works.
 
 1. **[Basics](basics.md)**: the context `c`, roots, signals, computes, effects and actions, and when a write lands.
-2. **[Async](async.md)**: tasks and spawns, `c.suspend()`, the five ways to wait (including generators), `c.controller()`, `c.shield()` and `c.shield(true)`, and what happens to a run that is no longer current.
+2. **[Async](async.md)**: tasks and spawns, `c.suspend()` and its steps, the ways to wait, `c.controller()`, `c.shield()` and `c.shield(true)`, and what happens to a run that is no longer current.
 3. **[Posts and guards](posts-and-guards.md)**: writes that take time, `c.post()`, and writes that don't run their writer again, `c.guard()`.
 4. **[Errors](errors.md)**: `Defect` and its types `Defect.Refuse`, `Defect.Panic` and `Defect.Fatal`, `c.recover()`, `c.finalize()`, and what the caller gets.
 5. **[The reactive graph](graph.md)**: lazy pull, dependency tracking, `c.equal()`, `c.cleanup()`, `c.refresh()`, `c.loading()` and `c.error()`, and the creation options.

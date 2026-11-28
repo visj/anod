@@ -139,16 +139,18 @@ async function runPosts(seed, steps) {
                     checkTurn(post);
                     post.settle = (ok) => {
                         if (ok) {
-                            if (answer !== null) {
-                                writeAll(cx, [answer]);
-                            }
-                            post.state = "ok";
                             resolve();
                         } else {
                             post.state = "failed";
                             reject(new Error("failed " + post.seq));
                         }
                     };
+                }, () => {
+                    /** The answer is the post's step: its writes are the post's. */
+                    if (answer !== null) {
+                        writeAll(cx, [answer]);
+                    }
+                    post.state = "ok";
                 });
             });
         } else {
@@ -179,10 +181,13 @@ async function runPosts(seed, steps) {
                 post.state = "ok";
             };
             if (form === 2) {
-                /** The fn returns the promise, already sent, in no order. */
+                /** The fn returns the promise, already sent, in no order. Its
+                 *  reaction is no step of the post: it writes nothing. */
                 rc.post((cx) => {
                     writeAll(cx, first);
-                    return make().then(answered(cx));
+                    return make().then(() => {
+                        post.state = "ok";
+                    });
                 });
             } else {
                 rc.post((cx) => {

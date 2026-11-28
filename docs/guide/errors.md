@@ -14,7 +14,7 @@ A node that can't produce a value, or can't finish its run, fails with a `Defect
 | the global `c` | nothing: wrap your app in a `root()` for error handling |
 
 * **`c.refuse(x)`**: a compute can't produce a value. It doesn't throw, so `return c.refuse(x)` costs no `try`/`catch`.
-* **`throw`**: the run fails with a panic. An engine error and a rejected promise are panics too.
+* **`throw`**: the run fails with a panic. An engine error and a rejected thenable are panics too.
 * **`c.fatal(x)`**: the tree can't go on. It ends the tree at once: no handler is asked, the tree is torn down, and the flush throws a `Defect` with type `Defect.Fatal`.
 
 Expected errors that are part of your data are better as plain values, such as `{ ok: true, value } | { ok: false, error }`: anod never looks inside a returned value.
@@ -30,18 +30,19 @@ root((c) => {
 	});
 
 	const url = signal("/api/data");
-	c.spawn(async (c) => {
+	c.spawn((c) => {
 		c.recover((err) => {
 			if (!(err.error instanceof TypeError)) {
 				throw err; // not ours: pass it on to the root
 			}
 			console.warn("Network error, retrying on next change");
 		});
-		const res = await c.suspend(fetch(c.get(url)));
-		if (!res.ok) {
-			throw "Server returned " + res.status;
-		}
-		console.log(await c.suspend(res.json()));
+		c.suspend(fetch(c.get(url)), (res) => {
+			if (!res.ok) {
+				throw "Server returned " + res.status;
+			}
+			c.suspend(res.json(), (data) => console.log(data));
+		});
 	});
 });
 ```
@@ -50,7 +51,7 @@ root((c) => {
 
 Effects, spawns, computes and tasks support `c.finalize()` for guaranteed cleanup at the end of the current activation, regardless of whether it succeeded or threw. `cleanup` runs at the start of the _next_ run. `recover` handles errors, and `finalize` runs at the end of _this_ run. Together, `recover` and `finalize` work like a `try/catch/finally` clause, with one difference in order: a failed run's finalizers run before its `recover` handlers, so a handler sees the run already closed.
 
-The primary use case is async effects that acquire resources mid-activation and need guaranteed release. Without `finalize` , you'd have to duplicate cleanup logic in both the normal path and `recover` .
+The primary use case is spawns that acquire resources in a step and need guaranteed release. Without `finalize` , you'd have to duplicate cleanup logic in both the normal path and `recover` .
 
 ```ts
 import { root, signal } from "anod";
@@ -58,23 +59,24 @@ import { openDB } from "idb"; // IndexedDB with promises
 
 root((c) => {
 	const record = signal({ id: 1, name: "Ada" });
-	c.spawn(async (c) => {
+	c.spawn((c) => {
 		c.shield(true); // Run to completion: updates and disposal wait until we commit
-		const db = await c.suspend(openDB("mydb"));
-		const tx = db.transaction("store", "readwrite");
-		const store = tx.objectStore("store");
-		/**
-		 * try:     insert the record (may throw on duplicate key)
-		 * catch:   recover aborts the transaction, keeps the effect alive
-		 * finally: finalize always closes the database handle
-		 */
-		c.finalize(() => db.close());
-		c.recover((err) => {
-			tx.abort();
-			console.warn("Write failed, rolled back:", err.error);
+		c.suspend(openDB("mydb"), (db) => {
+			const tx = db.transaction("store", "readwrite");
+			const store = tx.objectStore("store");
+			/**
+			 * try:     insert the record (may throw on duplicate key)
+			 * catch:   recover aborts the transaction, keeps the effect alive
+			 * finally: finalize always closes the database handle
+			 */
+			c.finalize(() => db.close());
+			c.recover((err) => {
+				tx.abort();
+				console.warn("Write failed, rolled back:", err.error);
+			});
+			/** The last step: the run ends with the transaction's outcome. */
+			c.suspend(store.add(c.get(record)), () => c.suspend(tx.done));
 		});
-		await c.suspend(store.add(c.get(record)));
-		await c.suspend(tx.done);
 	});
 });
 ```
@@ -102,11 +104,11 @@ The types are static members of `Defect`, so a check needs no other import: `err
 
 **`c.refuse(x)`** is available on computes and tasks. It sets the compute into an error state without throwing, and returns the `Defect` for the fn to return. A task keeps its previous value until the activation settles. Given a `Defect`, it keeps it rather than wrapping it again, so a compute can pass a failure it checked on: `return c.refuse(c.error(input))`.
 
-**`throw`** fails the current run with a panic, holding what was thrown. A thrown `Defect` passes on as it is, so `throw c.error(x)` passes a refuse on as a refuse; `throw c.error(x).error` makes a panic of it. An engine error such as `"Cycle detected"` and a rejected promise are panics too. anod uses them as well: when a task is disposed while a node waits on it, the waiter is rejected with a panic (see [Stale activation safety](async.md#stale-activation-safety)).
+**`throw`** fails the current run with a panic, holding what was thrown. A thrown `Defect` passes on as it is, so `throw c.error(x)` passes a refuse on as a refuse; `throw c.error(x).error` makes a panic of it. An engine error such as `"Cycle detected"` and a rejected thenable are panics too. anod uses them as well: when a task is disposed while a node waits on it, the waiter is rejected with a panic (see [Stale activation safety](async.md#stale-activation-safety)).
 
 **`c.fatal(x)`** is available on roots, effects and spawns. See [Fatal errors](#fatal-errors).
 
-A `Defect` holds any value: a string when a message is enough, `c.refuse(new Error("…"))` when you want a stack, or an object with fields. It keeps its identity wherever it travels: through reads, awaits, owner chains, and your own `try`/`catch` that rethrows it. A reader of a failed compute either checks it, with `c.error(x)`, which returns the `Defect` or `null` without throwing, or passes it on, with `c.get(x)`, which throws the same `Defect`. A helper without a context fails by throwing, which is a panic, or by returning a value its compute passes to `c.refuse()`:
+A `Defect` holds any value: a string when a message is enough, `c.refuse(new Error("…"))` when you want a stack, or an object with fields. It keeps its identity wherever it travels: through reads, waits, owner chains, and your own `try`/`catch` that rethrows it. A reader of a failed compute either checks it, with `c.error(x)`, which returns the `Defect` or `null` without throwing, or passes it on, with `c.get(x)`, which throws the same `Defect`. A helper without a context fails by throwing, which is a panic, or by returning a value its compute passes to `c.refuse()`:
 
 ```ts
 import { c, signal } from "anod";
@@ -130,7 +132,7 @@ const age = c.compute((c) => {
 
 ### Recovery
 
-`c.recover()` intercepts errors before they dispose the node. A handler that returns has handled the error, whatever it returns. If you register several, they run in registration order. A handler that throws passes what it throws on, to the next handler and then to the owner above: `throw err` the same error, `throw x` a new one, as a panic in a Go deferred call replaces the one being recovered. Handled by the node's own handler, the node survives; by an owner's, it is disposed and the error swallowed. A root's `recover()` is the last line of defense. What no handler takes is thrown to whoever started the flush: the write, the creation or the `dispose()`. After an `await`, the settle that ends the run started it: the error goes to whoever called the callback's `resolve` or `reject`, or otherwise into the promise chain, as an unhandled rejection, as a plain async function's would.
+`c.recover()` intercepts errors before they dispose the node. A handler that returns has handled the error, whatever it returns. If you register several, they run in registration order. A handler that throws passes what it throws on, to the next handler and then to the owner above: `throw err` the same error, `throw x` a new one, as a panic in a Go deferred call replaces the one being recovered. Handled by the node's own handler, the node survives; by an owner's, it is disposed and the error swallowed. A root's `recover()` is the last line of defense. What no handler takes is thrown to whoever started the flush: the write, the creation or the `dispose()`. In a step, the settle that ran it started the flush: the error goes to whoever called a setup's `resolve` or `reject`, or out of a thenable's `then` reaction, where it is an unhandled rejection.
 
 This lets you build layered error handling: effects handle the errors they expect, and the root reports the rest. What the root doesn't take either reaches the caller, as below.
 
@@ -153,7 +155,7 @@ root((c) => {
 
 	// Spawn throws when the token has expired
 	const token = signal("abc123");
-	c.spawn(async (c) => {
+	c.spawn((c) => {
 		c.recover((err) => {
 			if (err.error !== "Token expired") {
 				throw err; // not ours: pass it on to the root
@@ -161,14 +163,14 @@ root((c) => {
 			console.warn("Auth issue, will retry:", err.error);
 			// returned: handled, stays alive, retries on the next token change
 		});
-		let res = await c.suspend(
-			fetch("/api/me", {
-				headers: { Authorization: c.get(token) }
-			})
-		);
-		if (res.status === 401) {
-			throw "Token expired";
-		}
+		const request = fetch("/api/me", {
+			headers: { Authorization: c.get(token) }
+		});
+		c.suspend(request, (res) => {
+			if (res.status === 401) {
+				throw "Token expired";
+			}
+		});
 	});
 });
 ```
@@ -202,7 +204,7 @@ try {
 * **No handler is asked.** Nothing can handle it or stop it. It throws to stop the code that's running, but catching that changes nothing: the tree is ended already, and nothing in it runs again.
 * **Its tree is torn down**, once the code running in it has unwound: the outermost `root()` above it, or the effect made directly on the global `c`. As with `dispose(true)`, shields under it are ended rather than waited for, and the teardown runs in full, so listeners, timers, sockets and pending work are released. No handler is asked about errors the teardown throws: the caller gets them after the fatal.
 * **Other trees are left alone.** An app that wants all of it to go puts itself in one `root()`.
-* **The flush throws a `Defect` with type `Defect.Fatal`** once it ends, whose `error` is what `c.fatal(x)` was given. It comes before any other error of the flush, which are in its `inner`, a second `c.fatal()` of the same flush included (see [What the caller gets](#what-the-caller-gets)). It goes to whoever started the flush: the write, `root()`, the creation of the node, `dispose()`, or the caller of `c.fatal()` itself when nothing was running. After an `await`, it is thrown into the async function, and if that doesn't catch it, it is an unhandled rejection. A fatal thrown again inside a node is a panic with the same `error` and `inner`.
+* **The flush throws a `Defect` with type `Defect.Fatal`** once it ends, whose `error` is what `c.fatal(x)` was given. It comes before any other error of the flush, which are in its `inner`, a second `c.fatal()` of the same flush included (see [What the caller gets](#what-the-caller-gets)). It goes to whoever started the flush: the write, `root()`, the creation of the node, `dispose()`, or the caller of `c.fatal()` itself when nothing was running. In a step, it goes where a step's unhandled error goes (see [Recovery](#recovery)): to the caller of a setup's `resolve`, or out of a thenable's reaction, as an unhandled rejection. A fatal thrown again inside a node is a panic with the same `error` and `inner`.
 
 anod has no policy for what happens next. Catch it where your app starts its work, or listen for the unhandled rejection, and decide: show an error page, reload, report.
 

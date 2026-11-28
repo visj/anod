@@ -9,10 +9,14 @@ A header shows the user's name and a list shows their posts. Both come from the 
 ## anod
 
 ```js
-const page = c.task(async (c) => {
-	const [name, list] = await c.suspend([user, posts]);
-	return `${name} | ${list.join(", ")}`;
+/**
+ * Waits for both, so it only ever holds a pair from the same
+ * user. While the next pair loads, it keeps the last one.
+ */
+const page = c.task((c) => {
+	c.suspend([user, posts], ([name, list]) => `${name} | ${list.join(", ")}`);
 });
+
 c.effect(page, (text) => show(text ?? "loading"));
 ```
 

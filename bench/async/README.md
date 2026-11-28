@@ -4,18 +4,17 @@ The async counterpart of `bench/reactivity`: the same scenarios written for each
 
 | Suite | What it is |
 |---|---|
-| `anod-ref.js` | anod with promises. Every async step is `await c.suspend(...)` in an async fn, and every consumer is a spawn that awaits. This is the style most users write, and the one the other libraries' APIs match. |
-| `anod.js` | anod with callbacks. Continuations are `c.suspend(x, onResolve, onReject)`, a sequence of requests is a chain of steps, and a load with nothing to do after its request returns the promise for the task to adopt. |
-| `anod-sync.js` | anod's sync form, written line for line like `reflex.js`: tasks read their inputs before the first `await` and then await plain promises, and consumers are sync effects that check `c.loading()` and return. A task that needs a dep still loading stays loading until the dep's settle re-runs it, as reflex's `read()` and Solid's `NotReadyError` do. This is the like-for-like comparison with Solid and reflex. Compare it with `anod-ref.js` and `anod.js` to see what `c.suspend`'s guarantees cost. |
+| `anod.js` | anod with callbacks, the only async form anod has. Continuations are `c.suspend(x, onResolve, onReject)`, a sequence of requests is a chain of steps, and a load with nothing to do after its request returns the promise for the task to adopt. |
+| `anod-sync.js` | anod's sync form, written line for line like `reflex.js`: tasks read their inputs before the first `await` and then await plain promises, and consumers are sync effects that check `c.loading()` and return. A task that needs a dep still loading stays loading until the dep's settle re-runs it, as reflex's `read()` and Solid's `NotReadyError` do. This is the like-for-like comparison with Solid and reflex. Compare it with `anod.js` to see what `c.suspend`'s guarantees cost. |
 | `solid.js` | Solid 2.0 (`@solidjs/signals`). Async memos return promises, a read of a pending memo throws `NotReadyError` and suspends the reader, and `flush()` follows each write. |
 | `reflex.js` | Reflex with `@volynets/reflex-async`. `asyncDerived` sources capture their inputs before the first `await`, and effects read their committed values. Reflex has no async effect, so a side effect after an await is an `asyncDerived` plus an `effect`. |
-| `baseline.js` | The floor: seven of the shapes in plain JavaScript, with the same `io()` and gate and no framework. `FLOOR` picks how consumers and steps wait: `sync` (plain calls from one reaction, the best a sync engine can do), `then` (a reaction per consumer and step, the callback form's floor), `await` (an async function per consumer, raw awaits), `guard` (`await` plus one checking reaction per await, the floor of `await c.suspend()`). A library's gap to its floor is its own overhead. |
+| `baseline.js` | The floor: seven of the shapes in plain JavaScript, with the same `io()` and gate and no framework. `FLOOR` picks how consumers and steps wait: `sync` (plain calls from one reaction, the best a sync engine can do), `then` (a reaction per consumer and step, the callback form's floor), `await` (an async function per consumer, raw awaits), `guard` (`await` plus one checking reaction per await). A library's gap to its floor is its own overhead. |
 
 ## Running
 
 ```sh
 bun run make                                   # the anod suites import ../../dist/index.js
-node bench/async/run.js                        # all five, 3 rounds
+node bench/async/run.js                        # all four, 3 rounds
 node bench/async/run.js --rounds 2 --filter Chain anod solid
 VALIDATE=1 node bench/async/anod.js            # correctness checks only
 node bench/async/anod.js                       # one suite, mitata's table
@@ -26,8 +25,7 @@ node bench/async/anod.js                       # one suite, mitata's table
 **To measure a change to anod**, build it somewhere else and point a second label at that build:
 
 ```sh
-node bench/async/run.js anod-ref anod-ref-new=anod-ref.js?ANOD_DIST=/path/to/copy/dist/index.js \
-                        anod anod-new=anod.js?ANOD_DIST=/path/to/copy/dist/index.js
+node bench/async/run.js anod anod-new=anod.js?ANOD_DIST=/path/to/copy/dist/index.js
 ```
 
 The ratio columns compare each library against the first one.
@@ -35,7 +33,7 @@ The ratio columns compare each library against the first one.
 **The floors** run next to the libraries, on the benchmarks they share:
 
 ```sh
-node bench/async/run.js "floor-sync=baseline.js?FLOOR=sync" "floor-guard=baseline.js?FLOOR=guard" anod-sync anod-ref reflex
+node bench/async/run.js "floor-sync=baseline.js?FLOOR=sync" "floor-then=baseline.js?FLOOR=then" anod anod-sync reflex
 ```
 
 ## How an iteration works
@@ -67,6 +65,16 @@ node bench/async/run.js "floor-sync=baseline.js?FLOOR=sync" "floor-guard=baselin
 | Fan-out: 1 task, 50 readers | One load feeding fifty consumers. |
 | Diamond: 2 async branches | A loads; B and C load from A; D combines them. |
 
+**Steps that write**
+
+| Benchmark | What it measures |
+|---|---|
+| Steps: 10 writes, each seen before a settled wait | A run writes a signal that a compute and an effect read, then waits on a task that is already settled, ten times. Each step checks that the effect saw the write before it: in anod, a step's writes land and their effects run before a settled next step does, so the step waits behind them. The cost of that guarantee. |
+| Steps: 10 writes, each seen before a request | The same, with a load after each write. The writes land before the load settles, so nothing waits. |
+| Post: guess, request, answer | A post writes a guess to a task, sends a request, and writes the answer in its step; a reader reports once the task is no longer loading. anod only. |
+
+Solid, reflex and anod-sync have no run of steps: the steps are an async function that a sync effect starts. A write made in the effect's own run is not seen until it ends, so the function waits once before its first write.
+
 **Application patterns**
 
 | Benchmark | What it measures |
@@ -82,5 +90,5 @@ node bench/async/run.js "floor-sync=baseline.js?FLOOR=sync" "floor-guard=baselin
 - **Reflex**:
   - `execution.read()` stops at the first pending source, so a fan-in over pending sources discovers them one at a time and re-runs as each settles. That is its documented semantics, not a shortcut.
   - Effects can report an intermediate committed value. The gate ignores it.
-- **What each library guarantees.** `c.suspend` (in `anod-ref.js` and `anod.js`) gives more than the others do. A continuation never resumes once its run is stale or disposed, and an effect is held current while each step's synchronous code runs. Solid and reflex drop a stale result, but a stale async fn runs on after its `await`. `anod-sync.js` gives the same as they do.
+- **What each library guarantees.** `c.suspend` (in `anod.js`) gives more than the others do. A step never runs once its run is stale or disposed, and its writes land, with their effects run, before a settled next step. Solid and reflex drop a stale result, but a stale async fn runs on after its `await`. `anod-sync.js` gives the same as they do.
 - **anod:** in `anod.js`, a continuation over a settled task runs in the same tick, so "Task: await a settled task" finishes during the write.

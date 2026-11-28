@@ -9,14 +9,16 @@ When the page of a list changes, the screen shouldn't go blank. The old page sta
 ## anod
 
 ```js
-const list = c.task(page, async (n, c) => {
-	return await c.suspend(api.page(n, c.controller().signal));
-});
+const list = c.task(page, (n, c) => api.page(n, c.controller().signal));
+
 c.effect((c) => {
 	const data = c.get(list);
-	if (data === void 0) return show("loading");
-	const text = `page ${data.n}: ${data.items.join(", ")}`;
-	show(c.loading(list) ? `${text} (updating)` : text);
+	if (data === void 0) {
+		show("loading");
+	} else {
+		const text = `page ${data.n}: ${data.items.join(", ")}`;
+		show(c.loading(list) ? `${text} (updating)` : text);
+	}
 });
 ```
 

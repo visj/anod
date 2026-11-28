@@ -17,10 +17,10 @@ Error boundaries in most UI libraries only see errors thrown during rendering.
 ```js
 c.recover((err) => api.report(err.error));
 
-const data = c.task(async (c) => await c.suspend(api.load()));
+const data = c.task(() => api.load());
 
-c.spawn(async (c) => {
-	await c.suspend(api.sendAnalytics());
+c.spawn((c) => {
+	c.suspend(api.sendAnalytics());
 });
 
 retry: () => c.refresh(data)
@@ -88,7 +88,7 @@ The boundary's `failed` snippet and `reset` make a neat retry: it renders the co
 
 **anod for background errors; a tie on retry.**
 
-- **Background errors: anod wins.** A rejection after an await in a spawn is a panic that reaches the root's `c.recover()`, as a thrown error would. Of the others, only TanStack Query has an app-level hook, and only for work routed through `useMutation`; the rest catch at each call site.
+- **Background errors: anod wins.** A rejection a spawn waits on is a panic that reaches the root's `c.recover()`, as a thrown error would. Of the others, only TanStack Query has an app-level hook, and only for work routed through `useMutation`; the rest catch at each call site.
 - **Retry:** everyone has one. Solid and Svelte retry through a boundary's `reset`, which anod leaves to a UI layer.
 
 | | Retry | "loading" on retry | Background error reaches app handler |

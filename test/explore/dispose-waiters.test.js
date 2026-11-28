@@ -669,7 +669,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
     // where dep is a task that reads task (r.task(task, v => v), or
     // r.task(cx => cx.get(task))) calls back twice when task settles; a
     // compute in place of the dep task calls back once.
-    test.skip("an array waiter resumes once with a consistent snapshot when a member's update disposes another waiter", async () => {
+    test("an array waiter resumes once with a consistent snapshot when a member's update disposes another waiter", async () => {
         const seen = [];
         let resolveTask;
         let other;

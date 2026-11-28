@@ -13,14 +13,8 @@
  *     Derived.prototype = Object.create(Effect.prototype);
  */
 
-export type Resolve<T> =
-	T extends Promise<infer U>
-		? U
-		: T extends AsyncIterable<infer U>
-			? U
-			: T extends AsyncIterator<infer U, any, any>
-				? U
-				: T;
+/** What a value settles a run with: a thenable's value, or itself. */
+export type Resolve<T> = T extends PromiseLike<infer U> ? U : T;
 
 /* Sender flags (bits 0-6) — readable on any Sender (Signal or Compute).
  * Bits 7+ on a plain Signal are free for extension, except FLAG_VISIT,
@@ -341,7 +335,7 @@ export interface Step<T> {
 }
 /**
  * What a run settles with when a callback returns R: a step's value, what
- * a promise or async iterable gives, or R as it is.
+ * a thenable gives, or R as it is.
  */
 export type Outcome<R> = R extends Step<infer U> ? U : Resolve<R>;
 export type Receiver = Compute | Effect | Action;
@@ -358,8 +352,8 @@ export type Refreshable = Compute | Effect | Action;
  * activation's version and controller.
  */
 /**
- * c.set(): the one way to write. In a run, after an await, or in a
- * root's fn, the write lands in the next tick; from outside any run, it
+ * c.set(): the one way to write. In a run, a step, or a root's fn, the
+ * write lands when it ends; from outside any run, as in a listener, it
  * lands before c.set() returns. An updater runs at once, on the value
  * the writes queued before it leave.
  */
@@ -377,9 +371,9 @@ export interface Writer {
 	 */
 	touch(sender: ReadonlySignal): void;
 	/**
-	 * Runs fn, and its writes land together when it returns. In a run, or
-	 * in a step after an await, they do already; from outside one, as in
-	 * a listener, it is a transaction of its own. Returns what fn returns.
+	 * Runs fn, and its writes land together when it returns. In a run or
+	 * a step, they do already; from outside one, as in a listener, it is
+	 * a transaction of its own. Returns what fn returns.
 	 * On an ended context it throws, and fn never runs.
 	 */
 	batch<R>(fn: (c: this) => R): R;
@@ -404,8 +398,8 @@ export interface Toucher extends Writer {
  * handlers of the owner that posted, or is thrown by the flush.
  *
  * A post ends with what fn does: nothing, and it settles at once; a
- * request made with `c.suspend(fn)`, and it ends when the request does;
- * or a promise it returns, as an async fn does.
+ * request made with `c.suspend(request, onResolve, onReject)`, and it
+ * ends with its last step; or a thenable it returns, once that settles.
  */
 export interface Poster {
 	post(fn: (c: Post) => void | PromiseLike<unknown>): void;
@@ -420,15 +414,18 @@ export interface Post extends Writer, Poster {
 	/**
 	 * The post's request: `request(resolve, reject)` is called when it is
 	 * the post's turn, so posts that write the same task send one at a
-	 * time, in the order they started. A promise it returns is adopted.
-	 * In a fn that returned no promise, the request's outcome ends the
-	 * post. Otherwise await what this returns.
+	 * time, in the order they started. A thenable it returns is adopted;
+	 * a thenable passed instead is a request already sent, whose answer
+	 * is taken in the post's turn. Without callbacks, the answer ends the
+	 * post. With them, it runs `onResolve`, or `onReject` with a Defect,
+	 * as the post's next step: what it writes is the post's, a request it
+	 * makes is the next step, and its return ends the post.
 	 */
 	suspend<T = void>(
-		request: (resolve: (value: T) => void, reject: (error?: any) => void) => void | PromiseLike<T>
-	): Promise<T>;
-	/** A promise is a request already sent: it is returned as it is. */
-	suspend<T>(promise: PromiseLike<T>): PromiseLike<T>;
+		request: ((resolve: (value: T | PromiseLike<T>) => void, reject: (error?: any) => void) => void | PromiseLike<T>) | PromiseLike<T>,
+		onResolve?: (value: T) => unknown,
+		onReject?: (error: Defect) => unknown
+	): void;
 	/** The post's number: posts send in this order. */
 	version(): number;
 }
@@ -446,17 +443,16 @@ export interface Context extends Toucher {
 	is(status: Status): boolean;
 	/**
 	 * Runs `node`, or this node, again, as if a dependency had changed:
-	 * for a value derived from outside the graph. Called during a run, it
-	 * runs once the run is done; in a step after an await, once the step
-	 * ends.
+	 * for a value derived from outside the graph. Called during a run or
+	 * a step, it runs once that is done.
 	 */
 	refresh(node?: Refreshable): void;
 	/**
 	 * Disposes `node`, or this node, as `c.dispose()` on the global `c`
-	 * does. In a step after an await, it takes effect when the step ends,
-	 * with the step's writes. On an ended context it throws.
+	 * does. In a run or a step, it takes effect when that ends, with its
+	 * writes. On an ended context it throws.
 	 */
-	dispose(node?: Disposable, force?: boolean): Promise<void>;
+	dispose(node?: Disposable, force?: boolean): void;
 	/**
 	 * The run's number: a new one each time the node runs, larger than
 	 * the last. A cleanup gets its own run's, a re-run's teardown or a
@@ -533,34 +529,44 @@ export interface EffectContext extends RootContext, Context {
 /** Unbound effect callback context. */
 export interface EffectReader extends EffectContext, Reader {}
 
+/** The setup form of a wait: it calls resolve or reject once. */
+export type Setup<T> = (resolve: (value: T | PromiseLike<T>) => void, reject: (error?: any) => void) => void | PromiseLike<T>;
+
 /**
- * A generator run: anod drives the generator a task's or a spawn's fn
- * returns. `yield x` waits on x, as c.suspend(x) does, and evaluates to
- * what x gives; a failure is thrown in at the yield, as a Defect. What it
- * returns settles the run. A re-run or a disposal returns the generator,
- * so its finally blocks run.
+ * c.suspend(): waits on a task, a thenable, an array of them, or a setup,
+ * and runs the run's next step with what it gives. Without callbacks,
+ * the run ends with that. With them, `onResolve`, or `onReject` with a
+ * Defect, is the run's next step: it reads and subscribes as the fn
+ * does, its writes land when it returns, a suspend it makes is the step
+ * after, and what it returns settles the run (a thenable is adopted).
+ * A step runs only while its run is current: a re-run or a disposal
+ * drops it. Return the step to type the run's value.
  */
-export interface Waiter {
-	/**
-	 * `yield* c.wait(x)` is `yield x`, typed by x: TypeScript gives every
-	 * bare yield in a generator one type.
-	 */
-	wait<T extends readonly unknown[]>(
+export interface Suspender {
+	suspend<T>(input: AsyncSender<T> | PromiseLike<T>): Step<T>;
+	suspend<T, R, E = never>(
+		input: AsyncSender<T> | PromiseLike<T> | Setup<T>,
+		onResolve: (value: T) => R,
+		onReject?: (error: Defect) => E
+	): Step<Outcome<R> | Outcome<E>>;
+	suspend<T extends readonly unknown[]>(
 		inputs: [...T]
-	): Generator<unknown, { [K in keyof T]: Settled<T[K]> }, any>;
-	wait<T>(input: T): Generator<unknown, Settled<T>, any>;
+	): Step<{ [K in keyof T]: Settled<T[K]> }>;
+	suspend<T extends readonly unknown[], R, E = never>(
+		inputs: [...T],
+		onResolve: (values: { [K in keyof T]: Settled<T[K]> }) => R,
+		onReject?: (error: Defect) => E
+	): Step<Outcome<R> | Outcome<E>>;
+	suspend<T = any>(setup: Setup<T>): Step<T>;
 }
 
-/** What a generator fn may return: a value, or a promise to adopt. */
-export type Run<U> = Generator<unknown, U | PromiseLike<U>, any>;
-
 /** Bound task callback context. It belongs to one activation of the task. */
-export interface TaskContext extends ComputeContext, Waiter {
+export interface TaskContext extends ComputeContext, Suspender {
 	/**
 	 * Whether this run is still the node's current one: false once the
 	 * node has run again, a write took the place of its load, or it was
 	 * disposed. Once it is false, the context throws, except for
-	 * current(), peek(), suspend() (an await that never resumes),
+	 * current(), peek(), suspend() (a wait that never resumes),
 	 * controller() (an aborted one), cleanup() and finalize() (their fn
 	 * runs at once) and version() (-1).
 	 */
@@ -573,68 +579,22 @@ export interface TaskContext extends ComputeContext, Waiter {
 	 * only produces data, so it takes no other shield.
 	 */
 	shield(): void;
-	suspend<T>(promise: PromiseLike<T>): Promise<T>;
-	suspend<T>(sender: AsyncSender<T>): Promise<T>;
-	/**
-	 * Waits through callbacks. A suspend made in a callback is the run's
-	 * next step, and a promise a callback returns is adopted. Return the
-	 * step to type the run's value.
-	 */
-	suspend<T, R, E = never>(
-		input: AsyncSender<T> | PromiseLike<T>,
-		onResolve: (value: T) => R,
-		onReject?: (error: any) => E
-	): Step<Outcome<R> | Outcome<E>>;
-	suspend<T extends readonly unknown[]>(
-		inputs: [...T]
-	): Promise<{ [K in keyof T]: Settled<T[K]> }>;
-	suspend<T extends readonly unknown[], R, E = never>(
-		inputs: [...T],
-		onResolve: (values: { [K in keyof T]: Settled<T[K]> }) => R,
-		onReject?: (error: any) => E
-	): Step<Outcome<R> | Outcome<E>>;
-	suspend<T = any>(
-		fn: (resolve: (value?: T) => void, reject: (error?: any) => void) => void
-	): Step<T>;
 }
 
 /** Unbound task callback context. */
 export interface TaskReader extends TaskContext, Reader {}
 
 /** Bound spawn callback context. It belongs to one activation of the spawn. */
-export interface SpawnContext extends EffectContext, Waiter {
+export interface SpawnContext extends EffectContext, Suspender {
 	/**
 	 * Whether this run is still the node's current one: false once the
 	 * node has run again, a write took the place of its load, or it was
 	 * disposed. Once it is false, the context throws, except for
-	 * current(), peek(), suspend() (an await that never resumes),
+	 * current(), peek(), suspend() (a wait that never resumes),
 	 * controller() (an aborted one), cleanup() and finalize() (their fn
 	 * runs at once) and version() (-1).
 	 */
 	current(): boolean;
-	suspend<T>(promise: PromiseLike<T>): Promise<T>;
-	suspend<T>(sender: AsyncSender<T>): Promise<T>;
-	/**
-	 * Waits through callbacks. A suspend made in a callback is the run's
-	 * next step, and a promise a callback returns is adopted. Return the
-	 * step to type the run's value.
-	 */
-	suspend<T, R, E = never>(
-		input: AsyncSender<T> | PromiseLike<T>,
-		onResolve: (value: T) => R,
-		onReject?: (error: any) => E
-	): Step<Outcome<R> | Outcome<E>>;
-	suspend<T extends readonly unknown[]>(
-		inputs: [...T]
-	): Promise<{ [K in keyof T]: Settled<T[K]> }>;
-	suspend<T extends readonly unknown[], R, E = never>(
-		inputs: [...T],
-		onResolve: (values: { [K in keyof T]: Settled<T[K]> }) => R,
-		onReject?: (error: any) => E
-	): Step<Outcome<R> | Outcome<E>>;
-	suspend<T = any>(
-		fn: (resolve: (value?: T) => void, reject: (error?: any) => void) => void
-	): Step<T>;
 }
 
 /** Unbound spawn callback context. */
@@ -644,15 +604,14 @@ export interface SpawnReader extends SpawnContext, Reader {}
 export interface Factory extends Toucher, Poster {
 	/**
 	 * Disposes a node and everything it owns. A shielded effect under it
-	 * (`c.shield(true)`), or a continuation that a suspend let through,
-	 * makes the disposal wait until that ends; `force` ends them and
-	 * disposes now. The promise resolves once the teardown has run, its
-	 * last cleanup included: await it before reusing what the tree held.
-	 * It never rejects. Called during a run, the node is disposed once
-	 * the run is done. Without a node, a node's context or a root means
-	 * its own; the global `c` has none.
+	 * (`c.shield(true)`) makes the disposal wait until its run ends;
+	 * `force` ends it and disposes now. A cleanup on the node runs once
+	 * the teardown has: use one before reusing what the tree held. Called
+	 * during a run or a step, the node is disposed once that is done.
+	 * Without a node, a node's context or a root means its own; the
+	 * global `c` has none.
 	 */
-	dispose(node?: Disposable, force?: boolean): Promise<void>;
+	dispose(node?: Disposable, force?: boolean): void;
 	/**
 	 * Runs a compute, effect or action again, as if a dependency had
 	 * changed: for a value derived from outside the graph. Without a
@@ -692,18 +651,12 @@ export interface Factory extends Toucher, Poster {
 
 	// Unbound task
 	task<U>(
-		fn: (c: TaskReader, prev: Resolve<U>) => Promise<U> | Step<U>,
+		fn: (c: TaskReader, prev: Resolve<U>) => PromiseLike<U> | Step<U>,
 		seed?: Resolve<U>,
 		opts?: Mode
 	): Task<Resolve<U>>;
 	/** A fn that returns its value at once. */
 	task<U>(fn: (c: TaskReader, prev: U) => U, seed: U, opts?: Mode): Task<U>;
-	/** A generator fn: anod drives it (Waiter). */
-	task<U>(
-		fn: (c: TaskReader, prev: U | undefined) => Run<U>,
-		seed?: U,
-		opts?: Mode
-	): Task<U>;
 	task<U>(
 		fn: (c: TaskReader, prev: U | undefined) => U,
 		seed?: U,
@@ -718,7 +671,7 @@ export interface Factory extends Toucher, Poster {
 	// Bound task
 	task<T, U>(
 		dep: ReadonlySignal<T>,
-		fn: (val: T, c: TaskContext, prev: Resolve<U>) => Promise<U> | Step<U>,
+		fn: (val: T, c: TaskContext, prev: Resolve<U>) => PromiseLike<U> | Step<U>,
 		seed?: Resolve<U>,
 		opts?: Mode
 	): Task<Resolve<U>>;
@@ -726,12 +679,6 @@ export interface Factory extends Toucher, Poster {
 		dep: ReadonlySignal<T>,
 		fn: (val: T, c: TaskContext, prev: U) => U,
 		seed: U,
-		opts?: Mode
-	): Task<U>;
-	task<T, U>(
-		dep: ReadonlySignal<T>,
-		fn: (val: T, c: TaskContext, prev: U | undefined) => Run<U>,
-		seed?: U,
 		opts?: Mode
 	): Task<U>;
 	task<T, U>(
@@ -770,18 +717,18 @@ export interface Factory extends Toucher, Poster {
 
 	// Unbound spawn
 	spawn(
-		fn: (c: SpawnReader) => Promise<void> | Step<unknown> | Run<unknown> | void,
+		fn: (c: SpawnReader) => PromiseLike<unknown> | Step<unknown> | void,
 		opts?: Mode.Stable
 	): Spawn;
 	spawn<W>(
-		fn: (c: SpawnReader, args: W) => Promise<void> | Step<unknown> | Run<unknown> | void,
+		fn: (c: SpawnReader, args: W) => PromiseLike<unknown> | Step<unknown> | void,
 		opts?: Mode.Stable,
 		args?: W
 	): Spawn;
 	// Bound spawn
 	spawn<T>(
 		dep: ReadonlySignal<T>,
-		fn: (val: T, c: SpawnContext) => Promise<void> | Step<unknown> | Run<unknown> | void,
+		fn: (val: T, c: SpawnContext) => PromiseLike<unknown> | Step<unknown> | void,
 		opts?: Mode.Lazy | Mode.Stable
 	): Spawn;
 

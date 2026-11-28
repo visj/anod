@@ -272,7 +272,7 @@ describe("a node re-run inside an idle settle", () => {
 	// delivery of ["b", "b0"] per activation (got: [["a", "a0"], ["b", "b0"]]),
 	// actual: [["a", "a0"], ["b", "b0"], ["b", "b0"]]. The await form
 	// resolved once.
-	test.skip("an array step whose member re-runs during the settle runs once", async () => {
+	test("an array step whose member re-runs during the settle runs once", async () => {
 		const s = signal(0);
 		let d;
 		const t1 = c.task((c) => {

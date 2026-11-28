@@ -154,7 +154,7 @@ Changes to anod suggested by these examples, roughly from smallest to largest.
 
 A task that re-ran because a dependency changed didn't tell its readers it was loading, so `c.loading(task)` was never seen as `true` on a reload. Now:
 
-- A task that starts loading, and wasn't loading already, tells its readers. Both the promise and the callback form of `c.suspend()` do.
+- A task that starts loading, and wasn't loading already, tells its readers. So does one waiting through `c.suspend()`, on a thenable or a setup function.
 - Its settle always counts as a change, even to an equal value, so readers run again and see the loading end. `c.equal()` still applies to a sync result, but no longer hides an async settle.
 
 Readers run twice per reload: once when loading starts and once when it settles.
@@ -165,7 +165,7 @@ Example 12 needed no engine change. Its task is still loading `"A"` when the use
 
 ### 2. `refresh()` (13): done
 
-`node.refresh()`, or `c.refresh()` from inside a run, runs a compute, task, effect, spawn or action again as if a dependency had changed. Only that node runs; its readers run only if its value changes. This differs from `c.touch()` on a signal, which runs everything that reads the signal. A compute with no readers goes stale and runs on its next read. Called while the engine is busy, including during the node's own run, it is queued like a write.
+`c.refresh(node)`, or `c.refresh()` for the node whose run it is, runs a compute, task, effect, spawn or action again as if a dependency had changed. Only that node runs; its readers run only if its value changes. This differs from `c.touch()` on a signal, which runs everything that reads the signal. A compute with no readers goes stale and runs on its next read. Called while the engine is busy, including during the node's own run, it is queued like a write.
 
 It covers a retry (13) and any value derived from outside the graph, such as `localStorage`, sync or async.
 
@@ -175,7 +175,7 @@ A value the server owns is a task, and a write to the server is a post: `c.post(
 
 - **A plain `c.set(task, value)`** is the task's value from now on, as a server's push is. It takes the place of a load in flight, whose controller is aborted.
 - **A post's `c.set(task, value)`** is shown at once, on top of the task's value, and is the value for good once the post settles. If the post fails, its writes are dropped and the ones after them replayed. The task is loading meanwhile, and doesn't run until every post that wrote it has settled.
-- **Requests** made with `c.suspend(fn)` are sent one at a time for posts that write the same task, in the order the posts started. A post runs to completion.
+- **Requests** made with `c.suspend(request, onResolve)` are sent one at a time for posts that write the same task, in the order the posts started. A post runs to completion.
 
 08 needs no rollback code and no extra request. In 07, the task's first run gives back the list the page was rendered with.
 
