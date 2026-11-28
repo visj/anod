@@ -180,3 +180,26 @@ describeSrc("an array wait's promises link nothing", () => {
 		expect(depCount(node)).toBe(1);
 	});
 });
+
+describe("an array wait blocked on a slow task", () => {
+	test("a fast task that settles, reloads and settles again shows its last value, in both its places", async () => {
+		const n = signal(1);
+		const slow = deferred();
+		const log = [];
+		root((r) => {
+			const s = r.task((c) => c.suspend(slow.promise));
+			const f = r.task((c) => c.suspend(Promise.resolve(c.get(n) * 10)));
+			r.spawn((c) => {
+				c.suspend([s, f, f], (xs) => log.push(xs));
+			});
+		});
+		await settle();
+		c.set(n, 2);
+		await settle();
+		c.set(n, 3);
+		await settle();
+		slow.resolve("s");
+		await settle();
+		expect(log).toEqual([["s", 30, 30]]);
+	});
+});

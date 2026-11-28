@@ -44,8 +44,13 @@ const FLAG_RUNNING = 1 << 6;
  * The owners (Root, Effect) carry PURGE, HELD, SHIELD and RECOVER, any
  * owned node DISPOSING, and FLAG_VISIT goes on any node. A post's flags
  * are a few of a task's (see Post). A bit that only one kind of node
- * carries is shared with one only another kind carries. Bits 7, 16, 21
+ * carries is shared with one only another kind carries. Bits 16, 21
  * and 22 are free; 10 is LAZY's, read at creation alone. */
+/** link() added a sender past the part of _deps it looks through: _deps
+ *  may hold a copy, which settleDeps() drops when the activation ends.
+ *  Otherwise it holds none, and the settle skips the sweep. A bit left
+ *  over costs one sweep that finds nothing. */
+const FLAG_LINKED = 1 << 7;
 /** In the first run of an unbound node: reads go to DSTACK, and are
  *  sliced into _deps when the fn returns. A bound node is created with
  *  its dep, single and stable, and never sets up. */
@@ -475,6 +480,23 @@ var POSTS = 0;
  * @type {number}
  */
 var WAITS = 0;
+
+/**
+ * The waits of the waiters that settles resume (settleNotify), as a
+ * stack: a settle a waiter's step makes pushes its own above, up to
+ * WSEQ_TOP, and pops them once it has resumed them.
+ * @const @type {Array<number>}
+ */
+var WSEQS = [];
+
+/** @type {number} */
+var WSEQ_TOP = 0;
+
+/**
+ * The queue of waitsOn()'s walk, kept empty between walks.
+ * @const @type {Array<ICompute | null>}
+ */
+var WALK = [];
 
 /**
  * What waits for the tick's writes to land, as [fn, node, a, b, c]
@@ -1321,8 +1343,8 @@ function track(node, sender) {
  * Links sender to receiver outside receiver's sync run (reads in a
  * step, settled waiters). A sender linked first, or among the last
  * LINK_SCAN, is not linked again, as when each step reads the same few
- * signals or waits on the same task; any other duplicate is dropped
- * when the run settles (settleDeps).
+ * signals or waits on the same task. Past that, it may be a copy, which
+ * is dropped when the run settles (FLAG_LINKED, settleDeps).
  * @param {Receiver} receiver
  * @param {Sender} sender
  */
@@ -1342,6 +1364,9 @@ function link(receiver, sender) {
 				if (deps[i] === sender) {
 					return;
 				}
+			}
+			if (stop > 0) {
+				receiver._flag |= FLAG_LINKED;
 			}
 			deps.push(sender, connect(sender, receiver, depslot));
 		}
@@ -3191,10 +3216,10 @@ ComputeProto._update = function () {
 			}
 			/** The run never started loading: runStep marked it loading
 			 *  only for the steps, so it ends as a sync run does. The
-			 *  steps link as they read, so a dep the fn read too is
-			 *  linked twice: settleDeps drops the copy. */
+			 *  steps link as they read, and may link a dep twice:
+			 *  settleDeps drops the copy. */
 			this._flag &= ~(FLAG_LOADING | FLAG_CALLBACK | FLAG_SOFT);
-			if (this._deps !== null) {
+			if (this._flag & FLAG_LINKED) {
 				settleDeps(this);
 			}
 		} else if (state & FLAG_ASYNC && startAsync(this, value)) {
@@ -3291,7 +3316,7 @@ ComputeProto._settle = function (value) {
 
 	/** A callback step that ends the run settles it here too: its
 	 *  steps read after the fn has, and may link a dep twice. */
-	if (this._deps !== null) {
+	if (this._flag & FLAG_LINKED) {
 		settleDeps(this);
 	}
 	/** A change that a soft shield held back: the run still lands,
@@ -3463,7 +3488,9 @@ EffectProto._update = function () {
 		 *  its reads across steps left are dropped here: the sweep
 		 *  below stamps senders, and keeps every link to one read
 		 *  again. */
-		settleDeps(this);
+		if (flag & FLAG_LINKED) {
+			settleDeps(this);
+		}
 	}
 	/** The new run ends the previous one: its finalizers run if it was
 	 *  still in flight, after the abort, then its children and
@@ -3634,7 +3661,7 @@ EffectProto._settle = function (err) {
 	}
 	/** The activation ends, failed or not: the duplicate deps that
 	 *  reads across steps left are dropped, as a task's settle does. */
-	if (this._deps !== null) {
+	if (this._flag & FLAG_LINKED) {
 		settleDeps(this);
 	}
 	if (flag & FLAG_ERROR) {
@@ -4384,9 +4411,7 @@ function runPost(node, fn, arg) {
 				node._flag = flag & ~FLAG_SUSPEND | FLAG_ERROR;
 				error = twoEnds(/** @type {!IThenable<*>} */(result));
 			} else {
-				listen(/** @type {!IThenable<*>} */(result), function (value, failed) {
-					endPost(node, value, failed);
-				});
+				listen(/** @type {!IThenable<*>} */(result), finishPost, node);
 				return;
 			}
 		} else if (flag & FLAG_SUSPEND) {
@@ -4684,31 +4709,32 @@ function sendPost(node) {
 		return;
 	}
 	node._send = null;
-	/** Answered once: a request that calls back again, after the step
-	 *  it ran made the next request, is not that one's answer. */
-	let done = false;
-	let answer = function (value, failed) {
-		if (!done) {
-			done = true;
-			deliverPost(node, value, failed);
-		}
-	};
-	try {
-		let result = request(function (value) {
-			if (isThenable(value)) {
-				listen(value, answer);
-			} else {
-				answer(value, false);
-			}
-		}, function (err) {
-			answer(err, true);
-		});
-		if (isThenable(result)) {
-			listen(result, answer);
-		}
-	} catch (err) {
-		answer(err, true);
-	}
+	/** Answered once (listen): a request that calls back again, after
+	 *  the step it ran made the next request, is not that one's answer. */
+	listen(request, answerPost, node);
+}
+
+/**
+ * What a post's thenable or request answered (listen): a thenable a
+ * run or a step returned ends the post, a request's answer goes to its
+ * step.
+ * @param {*} value
+ * @param {boolean} failed
+ * @param {Post} node
+ * @returns {void}
+ */
+function finishPost(value, failed, node) {
+	endPost(node, value, failed);
+}
+
+/**
+ * @param {*} value
+ * @param {boolean} failed
+ * @param {Post} node
+ * @returns {void}
+ */
+function answerPost(value, failed, node) {
+	deliverPost(node, value, failed);
 }
 
 /**
@@ -4763,9 +4789,7 @@ function stepPost(node, fn, value, failed) {
 			node._flag = flag & ~FLAG_SUSPEND;
 			endPost(node, twoEnds(result), true);
 		} else {
-			listen(result, function (value, failed) {
-				endPost(node, value, failed);
-			});
+			listen(result, finishPost, node);
 		}
 	} else if (!(flag & FLAG_SUSPEND)) {
 		endPost(node, void 0, false);
@@ -4842,7 +4866,12 @@ function settlePost(node, value) {
 			target._ctime = TIME;
 			notify(target, FLAG_STALE);
 		}
-		wakeLog(log);
+		/** The log starts at the first post that has not settled: only
+		 *  it may send (canSend). The rest wake as they reach the front. */
+		let front = /** @type {Post} */(log[1]);
+		if (front._send !== null) {
+			later(sendPost, front, null);
+		}
 	}
 }
 
@@ -5420,7 +5449,9 @@ function scanWait(wait) {
 /**
  * A task of the wait settled, or was disposed, which rejects the wait
  * with its PANIC (wake). A settle of any task but the one it is blocked
- * on only binds it again.
+ * on only binds that task again: the others are still bound, and a
+ * task with a waiter runs as soon as its deps change, so the scan that
+ * the blocked one's settle starts finds them up to date.
  * @param {ArrayWait} wait
  * @param {Compute} task
  * @param {*} value
@@ -5438,7 +5469,12 @@ function settleSlot(wait, task, value, isError) {
 	if (isError && task._flag & FLAG_DISPOSED) {
 		endWait(wait, value, true, true);
 	} else if (wait._blocked !== -1 && bound[wait._blocked]) {
-		bindWait(wait);
+		for (let i = 0; i < tasks.length; i++) {
+			if (tasks[i] === task) {
+				bound[i] = true;
+				send(wait._node, task);
+			}
+		}
 	} else {
 		scanWait(wait);
 	}
@@ -5453,12 +5489,23 @@ function settleSlot(wait, task, value, isError) {
  * @returns {void}
  */
 function listenSlot(wait, thenable, slot) {
-	let seq = wait._seq;
-	listen(thenable, function (value, failed) {
-		if (isWaiting(wait._node, seq)) {
-			transact(fillSlot, wait, slot, value, failed);
-		}
-	});
+	listen(thenable, answerSlot, wait, slot, wait._seq);
+}
+
+/**
+ * A thenable's answer for a slot of an array wait (listenSlot), if the
+ * wait it was made for still is.
+ * @param {*} value
+ * @param {boolean} failed
+ * @param {ArrayWait} wait
+ * @param {number} slot
+ * @param {number} seq
+ * @returns {void}
+ */
+function answerSlot(value, failed, wait, slot, seq) {
+	if (isWaiting(wait._node, seq)) {
+		transact(fillSlot, wait, slot, value, failed);
+	}
 }
 
 /**
@@ -5868,11 +5915,12 @@ function settleNotify(node, quiet, rerun) {
 	/** Pass 2: subscribe each waiter that is not a sync sub already,
 	 *  and unmark the ones that are, so pass 3 does not notify them.
 	 *  Each one's wait is taken now: one that a step re-runs before
-	 *  pass 4 reaches it waits on something else by then. The detached
-	 *  list keeps them after its waiters. */
-	let seq1 = waitOf(node, wait1, rerun);
+	 *  pass 4 reaches it waits on something else by then. They go on
+	 *  WSEQS, in order, from base. */
+	let base = WSEQ_TOP;
+	WSEQS[WSEQ_TOP++] = waitOf(node, wait1, rerun);
 	for (let i = 0; i < count; i++) {
-		/** @type {Array<AsyncReceiver | number>} */(waiters)[count + i] = waitOf(node, /** @type {Array<AsyncReceiver>} */(waiters)[i], rerun);
+		WSEQS[WSEQ_TOP++] = waitOf(node, /** @type {Array<AsyncReceiver>} */(waiters)[i], rerun);
 	}
 
 	/** Pass 3: unmark, and notify the subs that are not waiters. A
@@ -5890,7 +5938,7 @@ function settleNotify(node, quiet, rerun) {
 
 	/** Pass 4: resume the waiters. At idle, a callback continues its
 	 *  run as in the drain: what it writes is queued until it returns. */
-	transact(resumeWaiters, node, value, isError, wait1, seq1, waiters);
+	transact(resumeWaiters, node, value, isError, wait1, waiters, base);
 }
 
 /**
@@ -5928,16 +5976,17 @@ function waitOf(node, waiter, rerun) {
  * @param {*} value
  * @param {boolean} isError
  * @param {AsyncReceiver} wait1
- * @param {number} seq1
- * @param {Array<AsyncReceiver | number> | null} waiters - the waiters, then their waits
+ * @param {Array<AsyncReceiver> | null} waiters
+ * @param {number} base - where their waits start on WSEQS
  * @returns {void}
  */
-function resumeWaiters(node, value, isError, wait1, seq1, waiters) {
-	resume(wait1, seq1, node, value, isError);
-	let count = waiters === null ? 0 : waiters.length / 2;
-	for (let i = 0; i < count; i++) {
-		resume(/** @type {AsyncReceiver} */(waiters[i]), /** @type {number} */(waiters[count + i]), node, value, isError);
+function resumeWaiters(node, value, isError, wait1, waiters, base) {
+	resume(wait1, WSEQS[base], node, value, isError);
+	for (let i = 0; waiters !== null && i < waiters.length; i++) {
+		resume(waiters[i], WSEQS[base + 1 + i], node, value, isError);
 	}
+	/** A settle a waiter makes pushes above, and pops back to here. */
+	WSEQ_TOP = base;
 }
 
 /**
@@ -5996,10 +6045,7 @@ function notifyMarked(sub, quiet) {
 function settleDeps(node) {
 	let dep1 = node._dep1;
 	let deps = node._deps;
-	/** One pair is never a copy: link() never adds dep1 again. */
-	if (deps !== null && deps.length === 2 && deps[0] !== dep1) {
-		return;
-	}
+	node._flag &= ~FLAG_LINKED;
 
 	/** Mark dep1. */
 	if (dep1 !== null) {
@@ -6448,7 +6494,8 @@ function send(waiter, task) {
  * is checked here before it is bound, so the waits form no cycle of
  * their own and the walk ends; FLAG_VISIT skips a task reached twice.
  * A task reached past the first is one a waiter is listed in, so it
- * has a fiber. The list is the walk's queue, and then what it unmarks.
+ * has a fiber. WALK is the walk's queue, and then what it unmarks: the
+ * walk runs no code of anyone's, so it never nests.
  * @param {Compute} task
  * @param {AsyncReceiver} node
  * @returns {boolean}
@@ -6463,10 +6510,11 @@ function waitsOn(task, node) {
 		return false;
 	}
 	let found = false;
-	/** @type {Array<ICompute>} */
-	let list = [task];
-	for (let i = 0; i < list.length; i++) {
-		let next = list[i];
+	let list = WALK;
+	let count = 1;
+	list[0] = task;
+	for (let i = 0; i < count; i++) {
+		let next = /** @type {ICompute} */(list[i]);
 		if (next === node) {
 			found = true;
 			break;
@@ -6477,17 +6525,18 @@ function waitsOn(task, node) {
 		next._flag |= FLAG_VISIT;
 		let res = next._fib._res1;
 		if (res !== null) {
-			list.push(res);
+			list[count++] = res;
 		}
 		let responds = next._fib._responds;
 		if (responds !== null) {
 			for (let j = 0; j < responds.length; j++) {
-				list.push(/** @type {Compute} */(responds[j]));
+				list[count++] = responds[j];
 			}
 		}
 	}
-	for (let i = 0; i < list.length; i++) {
-		list[i]._flag &= ~FLAG_VISIT;
+	for (let i = 0; i < count; i++) {
+		/** @type {ICompute} */(list[i])._flag &= ~FLAG_VISIT;
+		list[i] = null;
 	}
 	return found;
 }

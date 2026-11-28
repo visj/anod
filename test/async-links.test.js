@@ -335,3 +335,26 @@ describeSrc("steps that read the same signals", () => {
 		await settle();
 	});
 });
+
+describeSrc("a step that reads a dep far back in _deps", () => {
+	test("its copy is dropped when the run settles", async () => {
+		const sigs = [];
+		for (let i = 0; i < 12; i++) {
+			sigs.push(signal(i));
+		}
+		let node;
+		root((r) => {
+			node = r.task((c) => {
+				for (const s of sigs) {
+					c.get(s);
+				}
+				c.suspend(Promise.resolve(1), (v) => {
+					c.get(sigs[1]);
+					return v;
+				});
+			});
+		});
+		await settle();
+		expect(depCount(node)).toBe(12);
+	});
+});
