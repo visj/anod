@@ -959,13 +959,40 @@ function makeCompute(owner, async, depOrFn, fnOrSeed, optsOrSeed, opts) {
 		node = new Compute(depOrFn, (async | FLAG_SETUP | FLAG_TRACKING) ^ (opts & (STABLE | EAGER)), null, fnOrSeed);
 	} else {
 		opts = 0 | opts;
-		node = new Compute(/** @type {!Function} */(fnOrSeed), async | FLAG_BOUND | (opts & EAGER), depOrFn, optsOrSeed);
+		node = new Compute(waitBound(/** @type {!Function} */(fnOrSeed), async, depOrFn), async | FLAG_BOUND | (opts & EAGER), depOrFn, optsOrSeed);
 	}
 	own(owner, node);
 	if (!(opts & LAZY)) {
 		pull(node);
 	}
 	return node;
+}
+
+/**
+ * The fn of a bound node. A task or a spawn bound to a task waits for
+ * its load, every load, as c.suspend(dep) would, and its fn runs on the
+ * value the load settles with: a chain of tasks needs no check for a
+ * value that isn't there yet. A failed load fails the run. Bound to
+ * anything else, the fn runs on the value as it is: a channel's holds
+ * what its posts wrote, which is meant to be seen while they settle.
+ * The fn is wrapped at creation, so _update pays nothing for it.
+ * @param {!Function} fn
+ * @param {number} async
+ * @param {Sender} dep
+ * @returns {!Function}
+ */
+function waitBound(fn, async, dep) {
+	if (!(async & dep._flag) || /** @type {Compute} */(dep)._fn === keepPrev) {
+		return fn;
+	}
+	return function (value, c, arg) {
+		if (dep._flag & FLAG_LOADING) {
+			return c.suspend(dep, function (settled) {
+				return fn(settled, c, arg);
+			});
+		}
+		return fn(value, c, arg);
+	};
 }
 
 /**
@@ -990,7 +1017,7 @@ function makeEffect(owner, async, depOrFn, fnOrOpts, optsOrArgs, args) {
 		node = new Effect((async | FLAG_SETUP | FLAG_TRACKING) ^ ((0 | fnOrOpts) & STABLE), depOrFn, null, owner, optsOrArgs);
 	} else {
 		defer = ((0 | optsOrArgs) & LAZY) !== 0;
-		node = new Effect(async | FLAG_BOUND, /** @type {!Function} */(fnOrOpts), depOrFn, owner, args);
+		node = new Effect(async | FLAG_BOUND, waitBound(/** @type {!Function} */(fnOrOpts), async, depOrFn), depOrFn, owner, args);
 	}
 	own(owner, node);
 	let level = owner._level + 1;
@@ -4962,7 +4989,9 @@ function suspendTask(node, taskNode, onResolve, onReject) {
  * Waits on a thenable, or a setup(resolve, reject), with one fn(value,
  * failed, a, b, c, d) for both its ends: called once, however often it
  * calls back. A thenable it resolves with is adopted, and a then() or a
- * setup that throws rejects. Nothing is queued: fn runs when the source
+ * setup that throws rejects. A thenable a setup returns races its
+ * resolve and reject: whichever answers first wins, so an async setup
+ * that calls resolve() is not undone by the promise it returns. Nothing is queued: fn runs when the source
  * calls back. a to d are passed on, so that fn needs no closure.
  * @param {!IThenable<*> | function(function(*): void, function(*): void)} source
  * @param {function(*, boolean, ?, ?, ?, ?): void} fn
@@ -4994,7 +5023,7 @@ function listen(source, fn, a, b, c, d) {
 		if (typeof source === "function") {
 			let result = source(resolve, reject);
 			if (isThenable(result)) {
-				resolve(result);
+				result.then(resolve, reject);
 			}
 		} else {
 			source.then(resolve, reject);
@@ -7047,8 +7076,15 @@ function endShields(node) {
 function boundValue(node, dep) {
 	let flag = dep._flag;
 	/** Only a compute fails: a signal here is disposed. */
-	if ((flag & (FLAG_DISPOSED | FLAG_RUNNING)) === 0 && /** @type {Compute} */(dep)._fn === keepPrev) {
-		return dep._value._val;
+	if ((flag & (FLAG_DISPOSED | FLAG_RUNNING)) === 0) {
+		if (/** @type {Compute} */(dep)._fn === keepPrev) {
+			return dep._value._val;
+		}
+		/** A failed task that loads again: a task or a spawn bound to it
+		 *  waits for the load (waitBound). */
+		if (flag & node._flag & FLAG_ASYNC && flag & FLAG_LOADING) {
+			return void 0;
+		}
 	}
 	endContext(node);
 	/** A running dep is a cycle, as c.get() reads it. */

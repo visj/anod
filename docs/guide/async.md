@@ -169,6 +169,23 @@ An async function is a function that returns a promise, so it works here too, bu
 
 A fn that calls `c.suspend()` and also returns a thenable has two ends: its run fails with `"Cannot both suspend() and return a thenable"`, and its steps never run. A step may return a thenable, as long as it made no `c.suspend()` of its own.
 
+### Chains of tasks
+
+A task or a spawn bound to a task waits for it. Its fn runs on the value each load settles with, as a step of `c.suspend(dep)` would, so a value that depends on another async value is one more task, with no check for a value that isn't there yet:
+
+```ts
+import { root, signal } from "anod";
+root((c) => {
+	const userId = signal(1);
+	const user = c.task(userId, (id, c) => api.user(id, c.controller().signal));
+	const projects = c.task(user, ({ team }, c) => api.projects(team, c.controller().signal));
+});
+```
+
+While `user` loads, `projects` is loading too. When `user` settles, `projects` runs on its value; when `user` fails, `projects` fails with the same `Defect`. A change to `userId` reloads `user`, and `projects` waits for that load, then runs once, on the new user. Each link has its own loading state, error and controller, and a change re-runs only the links after it.
+
+Only a task or a spawn waits, and only for a task. A compute or an effect bound to a task runs on its value as it is, and reads `c.loading()` to tell. Bound to a channel, a task runs on the channel's value too: what posts wrote is meant to be seen while they settle. Wait for them with `c.suspend(channel, fn)`.
+
 ### 3. Steps with `c.suspend(source, onResolve, onReject)`
 
 `c.suspend()` is the primary way to wait. Its source is a thenable, a task, an array of them, a setup function (below), or a plain value, which is its own result.
@@ -314,7 +331,9 @@ When `room` changes, the cleanup closes the old socket, and the step waiting on 
 
 The setup function runs right away, but `resolve` and `reject` never act in the middle of your fn. Called before the fn returns, from inside the setup function or anywhere else in the body, they take effect as soon as it returns, still in the same run. So the code after `c.suspend()` always runs first, whether the result comes at once or later, and it reads and tracks dependencies like the code before it. A `reject` before the fn returns fails the run as a throw in the body would: in the first run the error reaches the code that created the node, in a re-run `c.recover()` gets it.
 
-With callbacks, `c.suspend(setupFn, onResolve, onReject)` waits on the setup as on a thenable, and its value runs the next step. A setup that returns a thenable has it adopted.
+With callbacks, `c.suspend(setupFn, onResolve, onReject)` waits on the setup as on a thenable, and its value runs the next step.
+
+A setup answers through `resolve` or `reject`; an async function answers by returning. So `c.suspend(async () => { ...; return value; })` waits on the promise the function returns, and in TypeScript an async function that takes `resolve` is an error: there is one way to answer. Without the types, a setup that calls `resolve` and also returns a thenable races them, and the first answer wins.
 
 The callbacks are guarded with the same staleness protection as steps: if the node is disposed or re-run before `resolve` fires, the call is silently ignored. Like a promise, the pair settles once: the first call to `resolve` or `reject` wins, and later calls do nothing.
 

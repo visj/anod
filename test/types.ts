@@ -499,3 +499,28 @@ root((r) => {
 });
 // @ts-expect-error: nor does the global c
 c.guard(() => {});
+
+/** A setup answers through resolve; an async fn returns its answer. Never both. */
+root((r) => {
+	expectType<Task<number>>()(r.task((c) => c.suspend(async () => 5, (n) => n + 1)));
+	expectType<Task<number>>()(r.task((c) => c.suspend(() => fetchUser(1), (u) => u.orgId)));
+	r.task<number>((c) => {
+		c.suspend<number>((resolve) => {
+			setTimeout(() => resolve(1), 1);
+		});
+	});
+	/** A setup may return anything but a thenable, such as a timer id. */
+	r.task<number>((c) => {
+		c.suspend<number>((resolve) => setTimeout(() => resolve(1), 1));
+	});
+	// @ts-expect-error: an async fn returns its answer, so it takes no resolve
+	r.task((c) => c.suspend(async (resolve: (v: number) => void) => { resolve(5); }, (n) => n));
+	// @ts-expect-error: a setup that returns a promise
+	r.task((c) => c.suspend((resolve: (v: number) => void) => fetchUser(1), (n) => n));
+});
+
+/** A task bound to a task gets its settled value: it waits for each load. */
+root((r) => {
+	const user = r.task(userId, (id) => fetchUser(id));
+	expectType<Task<number>>()(r.task(user, (u) => u.orgId));
+});

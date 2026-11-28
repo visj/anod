@@ -146,8 +146,8 @@ describe("LAZY", () => {
             c.dispose(r);
         });
 
-        test("a LAZY spawn bound to a loading task skips its first run, then runs on each settle and reload start", async () => {
-            /** README Evaluation helpers: LAZY skips a node's first run; README Task: "Readers of a task run when it starts loading again, while it keeps its old value". */
+        test("a LAZY spawn bound to a loading task skips its first run, then runs on each settle: it waits through a reload", async () => {
+            /** LAZY skips a node's first run. A spawn bound to a task waits for each of its loads, as c.suspend() does, so a reload runs it once, on the new value. */
             const id = signal(1);
             const got = [];
             const r = root((r) => {
@@ -159,7 +159,7 @@ describe("LAZY", () => {
             await flush();
             c.set(id, 2);
             await flush();
-            expect(got).toEqual(["v1", "v1", "v2"]);
+            expect(got).toEqual(["v1", "v2"]);
             c.dispose(r);
         });
     });

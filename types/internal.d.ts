@@ -413,7 +413,8 @@ export interface Post extends Writer, Poster {
 	/**
 	 * The post's request: `request(resolve, reject)` is called when it is
 	 * the post's turn, so the posts to a channel send one at a time, in
-	 * the order they started. A thenable it returns is adopted;
+	 * the order they started. An async fn returns its answer instead, and
+	 * takes no resolve or reject;
 	 * a thenable passed instead is a request already sent, whose answer
 	 * is taken in the post's turn. Without callbacks, the answer ends the
 	 * post. With them, it runs `onResolve`, or `onReject` with a Defect,
@@ -421,7 +422,12 @@ export interface Post extends Writer, Poster {
 	 * makes is the next step, and its return ends the post.
 	 */
 	suspend<T = void>(
-		request: ((resolve: (value: T | PromiseLike<T>) => void, reject: (error?: any) => void) => void | PromiseLike<T>) | PromiseLike<T>,
+		request: Setup<T> | PromiseLike<T>,
+		onResolve?: (value: T) => unknown,
+		onReject?: (error: Defect) => unknown
+	): void;
+	suspend<T = void>(
+		request: Request<T>,
 		onResolve?: (value: T) => unknown,
 		onReject?: (error: Defect) => unknown
 	): void;
@@ -528,8 +534,19 @@ export interface EffectContext extends RootContext, Context {
 /** Unbound effect callback context. */
 export interface EffectReader extends EffectContext, Reader {}
 
-/** The setup form of a wait: it calls resolve or reject once. */
-export type Setup<T> = (resolve: (value: T | PromiseLike<T>) => void, reject: (error?: any) => void) => void | PromiseLike<T>;
+/** Anything but a thenable: what a setup may return. */
+export type NotThenable = void | undefined | null | string | number | boolean | symbol | bigint | (object & { then?: never });
+
+/**
+ * The setup form of a wait, for callback APIs: it calls resolve or
+ * reject once. What it returns is ignored, and can't be a thenable: an
+ * async fn returns its answer instead (Request), so there is one way to
+ * answer.
+ */
+export type Setup<T> = (resolve: (value: T | PromiseLike<T>) => void, reject: (error?: any) => void) => NotThenable;
+
+/** A request: an async fn, or any fn that returns a thenable. Its answer is the wait's. */
+export type Request<T> = () => PromiseLike<T>;
 
 /**
  * c.suspend(): waits on a task, a thenable, an array of them, or a setup,
@@ -544,7 +561,18 @@ export type Setup<T> = (resolve: (value: T | PromiseLike<T>) => void, reject: (e
 export interface Suspender {
 	suspend<T>(input: AsyncSender<T> | PromiseLike<T>): Step<T>;
 	suspend<T, R, E = never>(
-		input: AsyncSender<T> | PromiseLike<T> | Setup<T>,
+		input: AsyncSender<T> | PromiseLike<T>,
+		onResolve: (value: T) => R,
+		onReject?: (error: Defect) => E
+	): Step<Outcome<R> | Outcome<E>>;
+	/* A setup before a request: in this order, resolve keeps its type. */
+	suspend<T, R, E = never>(
+		setup: Setup<T>,
+		onResolve: (value: T) => R,
+		onReject?: (error: Defect) => E
+	): Step<Outcome<R> | Outcome<E>>;
+	suspend<T, R, E = never>(
+		request: Request<T>,
 		onResolve: (value: T) => R,
 		onReject?: (error: Defect) => E
 	): Step<Outcome<R> | Outcome<E>>;
@@ -557,6 +585,7 @@ export interface Suspender {
 		onReject?: (error: Defect) => E
 	): Step<Outcome<R> | Outcome<E>>;
 	suspend<T = any>(setup: Setup<T>): Step<T>;
+	suspend<T>(request: Request<T>): Step<T>;
 }
 
 /** Bound task callback context. It belongs to one activation of the task. */
