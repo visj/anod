@@ -47,10 +47,15 @@ export function once(fn) {
 
 /**
  * Run the registered benchmarks. Under `run.js` (`RUNNER` set), print one
- * `RESULT` line per benchmark instead of the table and saved run.
+ * `RESULT` line per benchmark instead of the table and saved run. With
+ * `VALIDATE` set, stop after the setups: each one has checked its counter.
  * @param {string} name - library name for the saved run
  */
 export async function finish(name) {
+    if (process.env.VALIDATE) {
+        console.log(`ok  ${name}: every counter matches`);
+        return;
+    }
     if (process.env.RUNNER) {
         const results = await run({ format: 'quiet' });
         for (const b of results.benchmarks) {

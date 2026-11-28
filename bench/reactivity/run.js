@@ -64,7 +64,11 @@ function spawn(lib, extra) {
     return { stdout: out.stdout, stderr: out.stderr, status: out.status };
 }
 
-/** Benchmarks every library defines, in the first library's order. */
+/**
+ * Benchmarks any library defines, in the first library's order, then the
+ * others' extras. A library runs only the ones it defines; the rest of its
+ * column stays empty.
+ */
 const lists = libs.map(lib => {
     const out = spawn(lib, { LIST: '1' });
     if (out.status !== 0) {
@@ -72,8 +76,8 @@ const lists = libs.map(lib => {
     }
     return JSON.parse(out.stdout.trim().split('\n').pop());
 });
-const names = lists[0].filter(name =>
-    lists.every(list => list.includes(name)) && (!filter || filter.test(name)));
+const names = [...new Set(lists.flat())].filter(name => !filter || filter.test(name));
+const defines = (lib, name) => lists[libs.indexOf(lib)].includes(name);
 
 /** Seeded Fisher–Yates shuffle (mulberry32). */
 let seed = 0x5eed;
@@ -92,13 +96,16 @@ function shuffle(list) {
 /** results[name][label] = one stats object per round */
 const results = {};
 const failures = [];
-const total = rounds * names.length * libs.length;
+const total = rounds * names.reduce((n, name) => n + libs.filter(lib => defines(lib, name)).length, 0);
 let done = 0;
 const started = Date.now();
 for (let round = 0; round < rounds; round++) {
     for (const name of names) {
         results[name] ??= {};
         for (const lib of shuffle(libs)) {
+            if (!defines(lib, name)) {
+                continue;
+            }
             const out = spawn(lib, { ONLY: name, RUNNER: '1' });
             const line = out.stdout.split('\n').find(l => l.startsWith('RESULT '));
             done++;
@@ -157,7 +164,8 @@ for (const name of names) {
     }
     summary[name] = medians;
     let line = name.padEnd(nameW);
-    line += libs.map(lib => (medians[lib.label] == null ? 'failed' : fmtTime(medians[lib.label])).padStart(colW)).join('');
+    line += libs.map(lib => (medians[lib.label] != null ? fmtTime(medians[lib.label]) :
+        defines(lib, name) ? 'failed' : '-').padStart(colW)).join('');
     for (const label of others) {
         if (medians[label] == null || medians[base] == null) {
             line += '-'.padStart(ratioW);
