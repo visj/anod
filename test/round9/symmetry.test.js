@@ -64,20 +64,22 @@ describe("c.set(): the same verb on a signal and on a task", () => {
 		expect(c.peek(r)).toBe(0);
 	});
 
-	/** DECIDED DIFFERENCE (2026-11-25): as above. In a step the write lands when the step ends, so the updater's throw is not the step's to catch. Was U4, on a resource. Where it goes is not decided: it is unhandled today, though the spawn's root has a handler (see the round 9 summary). */
-	test("in a continuation, c.set(task, updater) whose updater throws is not the step's to catch", () => {
+	/** DECIDED DIFFERENCE (2026-11-25): as above. In a step the write lands when the step ends, so the updater's throw is not the step's to catch. Was U4, on a resource. Where it goes is not decided: it is unhandled today, though the spawn's root has a handler (see the round 9 summary).
+	 *  PORTED to callbacks (2026-11-28). */
+	test("in a step, c.set(task, updater) whose updater throws is not the step's to catch", () => {
 		const out = runIsolated(`
 			const r = c.task(() => 0);
 			const log = [];
 			root((rc) => {
 				rc.recover((e) => log.push("root " + e.error));
-				rc.spawn(async (c) => {
-					await c.suspend(Promise.resolve());
-					try {
-						c.set(r, () => { throw "upd"; });
-					} catch (e) {
-						log.push("caught " + (e !== null && typeof e === "object" ? e.error : e));
-					}
+				rc.spawn((c) => {
+					c.suspend(Promise.resolve(), () => {
+						try {
+							c.set(r, () => { throw "upd"; });
+						} catch (e) {
+							log.push("caught " + (e !== null && typeof e === "object" ? e.error : e));
+						}
+					});
 				});
 			});
 			setTimeout(() => console.log(JSON.stringify({ log, rejected, value: c.peek(r) })), 30);

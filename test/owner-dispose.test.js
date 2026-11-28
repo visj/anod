@@ -3,8 +3,8 @@ import { signal, root, c, Status } from "#anod";
 
 /**
  * A compute knows the owner that adopted it, as an effect does: its
- * teardown's error goes to that owner, a task's hold locks it, and a
- * long-lived owner drops the computes disposed under it. dispose()
+ * teardown's error goes to that owner, and a long-lived owner drops the
+ * computes disposed under it. dispose()
  * returns a promise that resolves once the node is torn down. The
  * global `c` and a root read with c.get() as with c.peek().
  */
@@ -99,34 +99,15 @@ describe("a compute knows its owner", () => {
 		const s = signal(0);
 		root((r) => {
 			r.recover((e) => errs.push(e.error));
-			r.task(async (cx) => {
+			r.task((cx) => {
 				cx.guard(() => {
 					throw "guard failed";
 				});
-				return cx.get(s);
+				return Promise.resolve(cx.get(s));
 			});
 		});
 		await settle();
 		expect(errs).toEqual(["guard failed"]);
-	});
-
-	test("dispose(true) of the owner ends a task's hold: the teardown runs at once", async () => {
-		const log = [];
-		const load = deferred();
-		const app = root((r) => {
-			r.cleanup(() => log.push("root cleanup"));
-			r.task(async (cx) => {
-				await cx.suspend(load.promise);
-				log.push("continued");
-				await cx.suspend(tick());
-				log.push("never");
-			});
-		});
-		load.resolve();
-		Promise.resolve().then(() => c.dispose(app, true));
-		await settle();
-		expect(log).toEqual(["root cleanup", "continued"]);
-		expect(app.is(Status.Disposed)).toBe(true);
 	});
 });
 
@@ -180,22 +161,22 @@ describe("dispose() returns a promise", () => {
 		expect(k.is(Status.Disposed) && e.is(Status.Disposed) && a.is(Status.Disposed)).toBe(true);
 	});
 
-	test("a disposal that waits for a continuation resolves after the teardown, the last cleanup included", async () => {
+	test("a disposal made in a step waits for the step, and resolves after the teardown, the last cleanup included", async () => {
 		const log = [];
 		const load = deferred();
-		const app = root((r) => {
+		let app;
+		app = root((r) => {
 			r.cleanup(() => log.push("root cleanup"));
-			r.spawn(async (cx) => {
+			r.spawn((cx) => {
 				cx.cleanup(() => log.push("spawn cleanup"));
-				await cx.suspend(load.promise);
-				log.push("continued");
+				cx.suspend(load.promise, () => {
+					c.dispose(app).then(() => log.push("resolved"));
+					log.push("returned");
+					log.push("continued");
+				});
 			});
 		});
 		load.resolve();
-		Promise.resolve().then(() => {
-			c.dispose(app).then(() => log.push("resolved"));
-			log.push("returned");
-		});
 		await settle();
 		expect(log).toEqual(["returned", "continued", "spawn cleanup", "root cleanup", "resolved"]);
 	});
@@ -205,10 +186,11 @@ describe("dispose() returns a promise", () => {
 		const done = deferred();
 		const app = root((r) => {
 			r.cleanup(() => log.push("root cleanup"));
-			r.spawn(async (cx) => {
+			r.spawn((cx) => {
 				cx.shield(true);
-				await cx.suspend(done.promise);
-				log.push("saved");
+				cx.suspend(done.promise, () => {
+					log.push("saved");
+				});
 			});
 		});
 		c.dispose(app).then(() => log.push("resolved"));
@@ -223,9 +205,9 @@ describe("dispose() returns a promise", () => {
 		const log = [];
 		const app = root((r) => {
 			r.cleanup(() => log.push("root cleanup"));
-			r.spawn(async (cx) => {
+			r.spawn((cx) => {
 				cx.shield(true);
-				await cx.suspend(new Promise(() => {}));
+				cx.suspend(new Promise(() => {}), () => {});
 			});
 		});
 		c.dispose(app).then(() => log.push("plain resolved"));
@@ -263,9 +245,9 @@ describe("dispose() returns a promise", () => {
 			r.cleanup(() => {
 				throw "cleanup failed";
 			});
-			r.spawn(async (cx) => {
+			r.spawn((cx) => {
 				cx.shield(true);
-				await cx.suspend(done.promise);
+				cx.suspend(done.promise, () => {});
 			});
 		});
 		c.dispose(app).then(

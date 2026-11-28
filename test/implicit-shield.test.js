@@ -3,12 +3,17 @@ import { signal, root, c, Status } from "#anod";
 import { spawnSync } from "node:child_process";
 
 /**
- * A continuation the guard lets through runs before anything that would
- * make it stale takes effect: its node's re-run or disposal, and its
- * owners'. Between the guard and the continuation, jobs already queued
- * run; a change one of them makes waits, as for c.shield(true), until the
- * continuation's first stretch has run: up to its next suspend, its
- * settle, or a raw await. Only c.fatal() and dispose(true) cut in.
+ * A spawn's run under c.shield(true) goes to its end through its callback
+ * steps before anything that would make it stale takes effect: its
+ * owners' re-run or disposal waits until the run settles or fails. A
+ * sibling is not held. A task's c.shield(true) is a soft shield, which
+ * holds no owner: an owner that moves first drops the task's step. A step's own writes land when it returns, and a change that
+ * makes its node stale drops the next step. Only c.fatal() and
+ * dispose(true) cut in.
+ *
+ * Ported to callbacks (2026-11-28): the implicit shield (the hold between
+ * a guarded await resuming and its continuation running) is gone, so
+ * these tests take the hold from an explicit c.shield(true).
  */
 
 const tick = () => Promise.resolve();
@@ -27,8 +32,8 @@ function deferred() {
 	return { promise, resolve, reject };
 }
 
-describe("owners wait for a let-through continuation", () => {
-	test("an owner's re-run in the window waits until the continuation has run", async () => {
+describe("owners wait for a hard-shielded run's steps", () => {
+	test("an owner's re-run waits until the step has run", async () => {
 		const route = signal(0);
 		const log = [];
 		const load = deferred();
@@ -36,22 +41,24 @@ describe("owners wait for a let-through continuation", () => {
 			r.effect((cx) => {
 				const v = cx.get(route);
 				log.push("owner " + v);
-				cx.spawn(async (cx) => {
+				cx.spawn((cx) => {
 					if (v === 0) {
-						const page = await cx.suspend(load.promise);
-						log.push("render " + page);
+						cx.shield(true);
+						cx.suspend(load.promise, (page) => {
+							log.push("render " + page);
+						});
 					}
 				});
 			});
 		});
+		c.set(route, 1);
+		expect(log).toEqual(["owner 0"]);
 		load.resolve("page0");
-		/** Queued after the guard's check, before the continuation. */
-		Promise.resolve().then(() => c.set(route, 1));
 		await settle();
 		expect(log).toEqual(["owner 0", "render page0", "owner 1"]);
 	});
 
-	test("the continuation's writes land before the owner runs again, and the owner sees them", async () => {
+	test("the step's writes land before the owner runs again, and the owner sees them", async () => {
 		const route = signal(0);
 		const title = signal("");
 		const log = [];
@@ -60,15 +67,18 @@ describe("owners wait for a let-through continuation", () => {
 			r.effect((cx) => {
 				const v = cx.get(route);
 				log.push("owner " + v + " title=" + c.peek(title));
-				cx.spawn(async (cx) => {
+				cx.spawn((cx) => {
 					if (v === 0) {
-						cx.set(title, await cx.suspend(load.promise));
+						cx.shield(true);
+						cx.suspend(load.promise, (page) => {
+							cx.set(title, page);
+						});
 					}
 				});
 			});
 		});
+		c.set(route, 1);
 		load.resolve("page0");
-		Promise.resolve().then(() => c.set(route, 1));
 		await settle();
 		expect(log).toEqual(["owner 0 title=", "owner 1 title=page0"]);
 	});
@@ -82,17 +92,20 @@ describe("owners wait for a let-through continuation", () => {
 				const v = cx.get(route);
 				log.push("top " + v);
 				cx.effect((cx) => {
-					cx.spawn(async (cx) => {
+					cx.spawn((cx) => {
 						if (v === 0) {
-							await cx.suspend(load.promise);
-							log.push("continued");
+							cx.shield(true);
+							cx.suspend(load.promise, () => {
+								log.push("continued");
+							});
 						}
 					});
 				});
 			});
 		});
+		c.set(route, 1);
+		expect(log).toEqual(["top 0"]);
 		load.resolve();
-		Promise.resolve().then(() => c.set(route, 1));
 		await settle();
 		expect(log).toEqual(["top 0", "continued", "top 1"]);
 	});
@@ -105,36 +118,45 @@ describe("owners wait for a let-through continuation", () => {
 			r.effect((cx) => {
 				log.push("sibling " + cx.get(s));
 			});
-			r.spawn(async (cx) => {
-				await cx.suspend(load.promise);
-				log.push("continued");
+			r.spawn((cx) => {
+				cx.shield(true);
+				cx.suspend(load.promise, () => {
+					log.push("continued");
+				});
 			});
 		});
+		c.set(s, 1);
+		expect(log).toEqual(["sibling 0", "sibling 1"]);
 		load.resolve();
-		Promise.resolve().then(() => c.set(s, 1));
 		await settle();
 		expect(log).toEqual(["sibling 0", "sibling 1", "continued"]);
 	});
 
-	test("the owner's disposal in the window waits, then tears down children first", async () => {
+	test("the owner's disposal waits, then tears down children first", async () => {
 		const log = [];
 		const load = deferred();
 		const app = root((r) => {
 			r.cleanup(() => log.push("root cleanup"));
-			r.spawn(async (cx) => {
+			r.spawn((cx) => {
 				cx.cleanup(() => log.push("spawn cleanup"));
-				await cx.suspend(load.promise);
-				log.push("continued, disposed=" + app.is(Status.Disposed));
+				cx.shield(true);
+				cx.suspend(load.promise, () => {
+					log.push("continued, disposed=" + app.is(Status.Disposed));
+				});
 			});
 		});
+		c.dispose(app);
+		expect(log).toEqual([]);
 		load.resolve();
-		Promise.resolve().then(() => c.dispose(app));
 		await settle();
 		expect(log).toEqual(["continued, disposed=false", "spawn cleanup", "root cleanup"]);
 		expect(app.is(Status.Disposed)).toBe(true);
 	});
 
-	test("a task's step that returns after its owner moved runs first, and its result is dropped", async () => {
+	/** A task takes a soft shield even from c.shield(true): it holds no
+	 *  owner. With no implicit hold, an owner that moves before the
+	 *  task's step resumes disposes the task, and the step never runs. */
+	test("a task's step whose owner moved before it resumed never runs, and its result never reaches a reader", async () => {
 		const route = signal(0);
 		const log = [];
 		const load = deferred();
@@ -142,9 +164,13 @@ describe("owners wait for a let-through continuation", () => {
 			r.effect((cx) => {
 				const v = cx.get(route);
 				log.push("owner " + v);
-				const t = cx.task(async (cx) => {
+				const t = cx.task((cx) => {
 					if (v === 0) {
-						await cx.suspend(load.promise);
+						cx.shield(true);
+						return cx.suspend(load.promise, () => {
+							log.push("return t" + v);
+							return "t" + v;
+						});
 					}
 					log.push("return t" + v);
 					return "t" + v;
@@ -159,17 +185,17 @@ describe("owners wait for a let-through continuation", () => {
 		});
 		await settle();
 		log.length = 0;
+		c.set(route, 1);
 		load.resolve();
-		Promise.resolve().then(() => c.set(route, 1));
 		await settle();
 		/** The readers belong to run 0, which the re-run replaces: the
 		 *  old task's value would only reach them to be torn down. */
-		expect(log).toEqual(["return t0", "owner 1", "return t1", "read t1"]);
+		expect(log).toEqual(["owner 1", "return t1", "read t1"]);
 	});
 });
 
-describe("the window is the continuation's first stretch", () => {
-	test("its next suspend ends it: a change the step itself made stops the run there", async () => {
+describe("a step's own writes", () => {
+	test("a change the step itself made stops the run at its next suspend", async () => {
 		const show = signal(true);
 		const log = [];
 		const more = deferred();
@@ -178,11 +204,13 @@ describe("the window is the continuation's first stretch", () => {
 				if (!cx.get(show)) {
 					return;
 				}
-				cx.spawn(async (cx) => {
-					await cx.suspend(tick());
-					cx.set(show, false);
-					await cx.suspend(more.promise);
-					log.push("resumed");
+				cx.spawn((cx) => {
+					cx.suspend(tick(), () => {
+						cx.set(show, false);
+						cx.suspend(more.promise, () => {
+							log.push("resumed");
+						});
+					});
 				});
 			});
 		});
@@ -192,58 +220,7 @@ describe("the window is the continuation's first stretch", () => {
 		expect(log).toEqual([]);
 	});
 
-	test("code after a raw await is past it: the owner runs again, and the old run's c has ended", async () => {
-		const route = signal(0);
-		const log = [];
-		const load = deferred();
-		root((r) => {
-			r.effect((cx) => {
-				const v = cx.get(route);
-				log.push("owner " + v);
-				cx.spawn(async (cx) => {
-					if (v === 0) {
-						await cx.suspend(load.promise);
-						log.push("first stretch");
-						await new Promise((res) => setTimeout(res, 5));
-						try {
-							cx.get(route);
-							log.push("still current");
-						} catch (e) {
-							log.push("ended");
-						}
-					}
-				});
-			});
-		});
-		load.resolve();
-		Promise.resolve().then(() => c.set(route, 1));
-		await new Promise((res) => setTimeout(res, 20));
-		expect(log).toEqual(["owner 0", "first stretch", "owner 1", "ended"]);
-	});
-
-	test("a raw await in the stretch never blocks the owner for long", async () => {
-		const route = signal(0);
-		const log = [];
-		const load = deferred();
-		root((r) => {
-			r.effect((cx) => {
-				const v = cx.get(route);
-				log.push("owner " + v);
-				cx.spawn(async (cx) => {
-					if (v === 0) {
-						await cx.suspend(load.promise);
-						await new Promise(() => {});
-					}
-				});
-			});
-		});
-		load.resolve();
-		Promise.resolve().then(() => c.set(route, 1));
-		await settle();
-		expect(log).toEqual(["owner 0", "owner 1"]);
-	});
-
-	test("a c.shield(true) made in the stretch keeps the owners waiting until the run ends", async () => {
+	test("a c.shield(true) made in a step keeps the owners waiting until the run ends", async () => {
 		const route = signal(0);
 		const log = [];
 		const load = deferred();
@@ -252,19 +229,21 @@ describe("the window is the continuation's first stretch", () => {
 			r.effect((cx) => {
 				const v = cx.get(route);
 				log.push("owner " + v);
-				cx.spawn(async (cx) => {
+				cx.spawn((cx) => {
 					if (v === 0) {
-						await cx.suspend(load.promise);
-						cx.shield(true);
-						await cx.suspend(done.promise);
-						log.push("finished");
+						cx.suspend(load.promise, () => {
+							cx.shield(true);
+							cx.suspend(done.promise, () => {
+								log.push("finished");
+							});
+						});
 					}
 				});
 			});
 		});
 		load.resolve();
-		Promise.resolve().then(() => c.set(route, 1));
 		await settle();
+		c.set(route, 1);
 		expect(log).toEqual(["owner 0"]);
 		done.resolve();
 		await settle();
@@ -273,7 +252,9 @@ describe("the window is the continuation's first stretch", () => {
 });
 
 describe("tasks", () => {
-	test("a task's owner waits for the task's continuation, which reads as current", async () => {
+	/** A task's c.shield(true) is a soft shield: its owner does not wait,
+	 *  and its re-run disposes the task, whose step never runs. */
+	test("a task's owner does not wait for the task's step: the step is dropped", async () => {
 		const route = signal(0);
 		const s = signal(5);
 		const log = [];
@@ -282,14 +263,17 @@ describe("tasks", () => {
 			r.effect((cx) => {
 				const v = cx.get(route);
 				log.push("owner " + v);
-				const t = cx.task(async (cx) => {
+				const t = cx.task((cx) => {
 					if (v === 0) {
-						await cx.suspend(load.promise);
-						try {
-							log.push("task read " + cx.get(s));
-						} catch (e) {
-							log.push("task ended");
-						}
+						cx.shield(true);
+						return cx.suspend(load.promise, () => {
+							try {
+								log.push("task read " + cx.get(s));
+							} catch (e) {
+								log.push("task ended");
+							}
+							return v;
+						});
 					}
 					return v;
 				});
@@ -298,36 +282,34 @@ describe("tasks", () => {
 				});
 			});
 		});
+		c.set(route, 1);
 		load.resolve();
-		Promise.resolve().then(() => c.set(route, 1));
 		await settle();
-		expect(log).toEqual(["owner 0", "task read 5", "owner 1"]);
+		expect(log).toEqual(["owner 0", "owner 1"]);
 	});
 });
 
 describe("forced endings cut in", () => {
-	test("dispose(true) in the window tears down at once", async () => {
+	test("dispose(true) tears down at once, and the step never runs", async () => {
 		const log = [];
 		const load = deferred();
 		const app = root((r) => {
 			r.cleanup(() => log.push("root cleanup"));
-			r.spawn(async (cx) => {
-				await cx.suspend(load.promise);
-				try {
-					cx.get(signal(0));
-					log.push("still alive");
-				} catch (e) {
-					log.push("ended");
-				}
+			r.spawn((cx) => {
+				cx.shield(true);
+				cx.suspend(load.promise, () => {
+					log.push("step ran");
+				});
 			});
 		});
+		c.dispose(app, true);
+		expect(log).toEqual(["root cleanup"]);
 		load.resolve();
-		Promise.resolve().then(() => c.dispose(app, true));
 		await settle();
-		expect(log).toEqual(["root cleanup", "ended"]);
+		expect(log).toEqual(["root cleanup"]);
 	});
 
-	test("c.fatal() in the window ends the tree, and unlocks what the hold locked", () => {
+	test("c.fatal() in a hard-shielded step ends the tree, and unlocks what the shield locked", () => {
 		const src = new URL("../src/index.js", import.meta.url).href;
 		const script = `import { root, signal, c } from ${JSON.stringify(src)};
 			const route = signal(0);
@@ -340,10 +322,12 @@ describe("forced endings cut in", () => {
 				r.effect((cx) => {
 					const v = cx.get(route);
 					log.push("owner " + v);
-					cx.spawn(async (cx) => {
+					cx.spawn((cx) => {
 						if (v === 0) {
-							await cx.suspend(load);
-							try { cx.fatal("stop"); } catch (e) {}
+							cx.shield(true);
+							cx.suspend(load, () => {
+								try { cx.fatal("stop"); } catch (e) {}
+							});
 						}
 					});
 				});
@@ -363,8 +347,8 @@ describe("forced endings cut in", () => {
 	});
 });
 
-describe("many continuations in one tick", () => {
-	test("the owner runs again once, after every continuation has run", async () => {
+describe("many shielded runs", () => {
+	test("the owner runs again once, after every step has run", async () => {
 		const route = signal(0);
 		const log = [];
 		const loads = [];
@@ -376,19 +360,21 @@ describe("many continuations in one tick", () => {
 				const v = cx.get(route);
 				log.push("owner " + v);
 				for (let i = 0; i < 50; i++) {
-					cx.spawn(async (cx) => {
+					cx.spawn((cx) => {
 						if (v === 0) {
-							await cx.suspend(loads[i].promise);
-							log.push("c");
+							cx.shield(true);
+							cx.suspend(loads[i].promise, () => {
+								log.push("c");
+							});
 						}
 					});
 				}
 			});
 		});
+		c.set(route, 1);
 		for (const d of loads) {
 			d.resolve();
 		}
-		Promise.resolve().then(() => c.set(route, 1));
 		await settle();
 		expect(log[0]).toBe("owner 0");
 		expect(log.filter((x) => x === "c").length).toBe(50);
@@ -396,7 +382,7 @@ describe("many continuations in one tick", () => {
 		expect(log.filter((x) => x === "owner 1").length).toBe(1);
 	});
 
-	test("a guard that runs after the release was armed waits for the next one", async () => {
+	test("a shield that ends a tick after another still holds the owner until it ends", async () => {
 		const route = signal(0);
 		const log = [];
 		const first = deferred();
@@ -406,42 +392,47 @@ describe("many continuations in one tick", () => {
 				const v = cx.get(route);
 				log.push("owner " + v);
 				if (v === 0) {
-					cx.spawn(async (cx) => {
-						await cx.suspend(first.promise);
-						/** Resolved in this stretch: its guard runs a hop later. */
-						second.resolve();
+					cx.spawn((cx) => {
+						cx.shield(true);
+						cx.suspend(first.promise, () => {
+							/** Resolved in this step: the second step runs a hop later. */
+							second.resolve();
+						});
 					});
-					cx.spawn(async (cx) => {
-						await cx.suspend(second.promise);
-						log.push("second continued");
+					cx.spawn((cx) => {
+						cx.shield(true);
+						cx.suspend(second.promise, () => {
+							log.push("second continued");
+						});
 					});
 				}
 			});
 		});
+		c.set(route, 1);
 		first.resolve();
-		Promise.resolve().then(() => Promise.resolve()).then(() => c.set(route, 1));
 		await settle();
 		expect(log).toEqual(["owner 0", "second continued", "owner 1"]);
 	});
 });
 
 (SRC ? describe : describe.skip)("bookkeeping", () => {
-	test("no lock is left after the holds end", async () => {
+	test("no lock is left after the shields end", async () => {
 		const route = signal(0);
 		const load = deferred();
 		let owner;
 		root((r) => {
 			owner = r.effect((cx) => {
 				const v = cx.get(route);
-				cx.spawn(async (cx) => {
+				cx.spawn((cx) => {
 					if (v === 0) {
-						await cx.suspend(load.promise);
+						cx.shield(true);
+						cx.suspend(load.promise, () => {});
 					}
 				});
 			});
 		});
+		c.set(route, 1);
 		load.resolve();
-		Promise.resolve().then(() => c.set(route, 1));
 		await settle();
 		/** FLAG_SHIELD is 1 << 19. */
 		expect(owner._flag & (1 << 19)).toBe(0);

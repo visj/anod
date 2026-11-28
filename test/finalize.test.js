@@ -75,10 +75,11 @@ describe("finalize", () => {
     test("runs when async effect settles normally", async () => {
         const log = [];
         root((r) => {
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 cx.finalize(() => log.push("finalize"));
-                await cx.suspend(Promise.resolve(42));
-                log.push("settled");
+                cx.suspend(Promise.resolve(42), () => {
+                    log.push("settled");
+                });
             });
         });
         await settle();
@@ -88,10 +89,10 @@ describe("finalize", () => {
     test("runs when async effect settles with error", async () => {
         const log = [];
         root((r) => {
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 cx.finalize(() => log.push("finalize"));
                 cx.recover(() => { log.push("recover"); return true; });
-                await cx.suspend(Promise.reject(new Error("async-boom")));
+                cx.suspend(Promise.reject(new Error("async-boom")), () => {});
             });
         });
         await settle();
@@ -145,14 +146,15 @@ describe("finalize", () => {
         expect(log).toEqual(["child-finalize", "parent-finalize"]);
     });
 
-    test("runs when async effect throws after await", async () => {
+    test("runs when an async effect's step throws", async () => {
         const log = [];
         root((r) => {
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 cx.finalize(() => log.push("finalize"));
                 cx.recover(() => { log.push("recover"); return true; });
-                await cx.suspend(Promise.resolve(1));
-                throw new Error("post-await-boom");
+                cx.suspend(Promise.resolve(1), () => {
+                    throw new Error("post-await-boom");
+                });
             });
         });
         await settle();
@@ -162,10 +164,10 @@ describe("finalize", () => {
     test("runs when async effect rejects without explicit suspend", async () => {
         const log = [];
         root((r) => {
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 cx.finalize(() => log.push("finalize"));
                 cx.recover(() => { log.push("recover"); return true; });
-                await cx.suspend(Promise.reject(new Error("reject")));
+                return Promise.reject(new Error("reject"));
             });
         });
         await settle();
@@ -176,9 +178,9 @@ describe("finalize", () => {
         const log = [];
         let resolve;
         const r = root((r) => {
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 cx.finalize(() => log.push("finalize"));
-                await cx.suspend(new Promise((r) => { resolve = r; }));
+                cx.suspend(new Promise((r) => { resolve = r; }), () => {});
             });
         });
         await tick();
@@ -232,9 +234,9 @@ describe("finalizers and cleanups in one list", () => {
         const log = [];
         let resolve;
         root((r) => {
-            const t = r.task(async (cx) => {
+            const t = r.task((cx) => {
                 cx.finalize(() => log.push("fin"));
-                return await cx.suspend(new Promise((res) => (resolve = res)));
+                return cx.suspend(new Promise((res) => (resolve = res)), (v) => v);
             });
             r.effect((cx) => {
                 if (!cx.loading(t)) {
@@ -252,11 +254,11 @@ describe("finalizers and cleanups in one list", () => {
         const log = [];
         const s = signal(0);
         root((r) => {
-            const t = r.task(async (cx) => {
+            const t = r.task((cx) => {
                 const v = cx.get(s);
                 cx.cleanup(() => log.push("clean" + v));
                 cx.finalize(() => log.push("fin" + v + " aborted " + cx.controller().signal.aborted));
-                return await cx.suspend(new Promise(() => { }));
+                return cx.suspend(new Promise(() => { }), (v) => v);
             });
             r.effect((cx) => { cx.loading(t); });
         });
@@ -267,9 +269,9 @@ describe("finalizers and cleanups in one list", () => {
     test("a task's finalizer that throws fails a run that succeeded", async () => {
         let t;
         root((r) => {
-            t = r.task(async (cx) => {
+            t = r.task((cx) => {
                 cx.finalize(() => { throw "fin"; });
-                return await cx.suspend(Promise.resolve(1));
+                return cx.suspend(Promise.resolve(1), (v) => v);
             });
         });
         await settle();
@@ -282,10 +284,10 @@ describe("finalizers and cleanups in one list", () => {
     test("a disposed task runs the finalizers of its run in flight, then its cleanups", () => {
         const log = [];
         const r = root((r) => {
-            r.task(async (cx) => {
+            r.task((cx) => {
                 cx.cleanup(() => log.push("clean"));
                 cx.finalize(() => log.push("fin"));
-                return await cx.suspend(new Promise(() => { }));
+                return cx.suspend(new Promise(() => { }), (v) => v);
             });
         });
         c.dispose(r);
@@ -312,11 +314,11 @@ describe("finalizers of an interrupted run", () => {
     test("see the run's controller aborted and read c.is(DISPOSED) as the cause: false on a re-run, true on dispose", () => {
         const s = signal(0);
         const log = [];
-        const sp = c.spawn(async (cx) => {
+        const sp = c.spawn((cx) => {
             const v = cx.get(s);
             cx.controller();
             cx.finalize(() => log.push("fin" + v + ":" + cx.controller().signal.aborted + ":" + cx.is(Status.Disposed)));
-            await cx.suspend(new Promise(() => {}));
+            cx.suspend(new Promise(() => {}), () => {});
         });
         c.set(s, 1);
         expect(log).toEqual(["fin0:true:false"]);
@@ -327,12 +329,12 @@ describe("finalizers of an interrupted run", () => {
     test("a cleanup after a finalizer that asked for the controller still sees it aborted", () => {
         const s = signal(0);
         const log = [];
-        const sp = c.spawn(async (cx) => {
+        const sp = c.spawn((cx) => {
             const v = cx.get(s);
             cx.controller();
             cx.finalize(() => cx.controller());
             cx.cleanup(() => log.push("clean" + v + ":" + cx.controller().signal.aborted));
-            await cx.suspend(new Promise(() => {}));
+            cx.suspend(new Promise(() => {}), () => {});
         });
         c.set(s, 1);
         expect(log).toEqual(["clean0:true"]);
@@ -343,12 +345,13 @@ describe("finalizers of an interrupted run", () => {
         const s = signal(0);
         const ds = [deferred(), deferred()];
         const log = [];
-        const sp = c.spawn(async (cx) => {
+        const sp = c.spawn((cx) => {
             const v = cx.get(s);
             cx.finalize(() => log.push("fin" + v));
             cx.cleanup(() => log.push("cl" + v));
-            await cx.suspend(ds[v].promise);
-            log.push("end" + v);
+            cx.suspend(ds[v].promise, () => {
+                log.push("end" + v);
+            });
         });
         c.set(s, 1);
         expect(log).toEqual(["fin0", "cl0"]);
@@ -366,7 +369,7 @@ describe("finalizers of an interrupted run", () => {
         const s = signal(0);
         const log = [];
         const r = root((r) => {
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 const v = cx.get(s);
                 cx.finalize(() => {
                     if (v !== 0) {
@@ -377,7 +380,7 @@ describe("finalizers of an interrupted run", () => {
                         cx2.cleanup(() => log.push("cleanF" + v));
                     });
                 });
-                await cx.suspend(new Promise(() => {}));
+                cx.suspend(new Promise(() => {}), () => {});
             });
         });
         c.set(s, 1);
@@ -389,12 +392,12 @@ describe("finalizers of an interrupted run", () => {
     test("a child a finalizer creates when dispose interrupts the run: creating throws, the child never runs, and dispose() throws it", () => {
         const log = [];
         const r = root((r) => {
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 cx.finalize(() => {
                     cx.effect(() => log.push("ran"));
                 });
                 cx.cleanup(() => log.push("clean"));
-                await cx.suspend(new Promise(() => {}));
+                cx.suspend(new Promise(() => {}), () => {});
             });
         });
         let err = null;
@@ -490,14 +493,15 @@ describe("finalizers of a shielded run", () => {
         const log = [];
         const r = root((r) => {
             r.cleanup(() => log.push("root"));
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 const ctrl = cx.controller();
                 ctrl.signal.addEventListener("abort", () => log.push("abort"));
                 cx.cleanup(() => log.push("cleanup:" + ctrl.signal.aborted));
                 cx.finalize(() => log.push("finalize"));
                 cx.shield(true);
-                await cx.suspend(d.promise);
-                log.push("end");
+                cx.suspend(d.promise, () => {
+                    log.push("end");
+                });
             });
         });
         c.dispose(r);
@@ -511,16 +515,20 @@ describe("finalizers of a shielded run", () => {
         const s = signal(0);
         const d = deferred();
         const log = [];
-        const sp = c.spawn(async (cx) => {
+        const sp = c.spawn((cx) => {
             const v = cx.get(s);
             cx.finalize(() => log.push("fin" + v));
             cx.cleanup(() => log.push("cl" + v));
             log.push("start" + v);
+            const end = () => {
+                log.push("end" + v);
+            };
             if (v === 0) {
                 cx.shield(true);
-                await cx.suspend(d.promise);
+                cx.suspend(d.promise, end);
+            } else {
+                end();
             }
-            log.push("end" + v);
         });
         c.set(s, 1);
         c.set(s, 2);

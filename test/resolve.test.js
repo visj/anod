@@ -18,17 +18,18 @@ describe("stale task activation", () => {
 		const source = signal(1);
 
 		const r = root((c) => {
-			const task = c.task(source, async (val, c) => {
+			const task = c.task(source, (val, c) => {
 				if (val === 1) {
-					return await c.suspend(new Promise((r) => { firstResolve = r; }));
+					return c.suspend(new Promise((r) => { firstResolve = r; }), (v) => v);
 				}
-				return await c.suspend(Promise.resolve("correct:" + val));
+				return c.suspend(Promise.resolve("correct:" + val), (v) => v);
 			});
 
-			c.spawn(async (c) => {
-				const result = await c.suspend(task);
-				settleCount++;
-				settledValues.push(result);
+			c.spawn((c) => {
+				c.suspend(task, (result) => {
+					settleCount++;
+					settledValues.push(result);
+				});
 			});
 		});
 
@@ -74,16 +75,17 @@ describe("stale task activation", () => {
 		const r = root((c) => {
 			doubled = c.compute(source, (val) => val * 2);
 
-			task = c.task(doubled, async (val, c) => {
+			task = c.task(doubled, (val, c) => {
 				const ctrl = c.controller(); // creates fiber -> FLAG_FIBER
 				taskRuns++;
 				/** Slow promise — task stays FLAG_LOADING. */
-				return await c.suspend(new Promise((r) => { taskResolve = r; }));
+				return c.suspend(new Promise((r) => { taskResolve = r; }), (v) => v);
 			});
 
-			c.spawn(async (c) => {
-				const result = await c.suspend(task);
-				effectRuns++;
+			c.spawn((c) => {
+				c.suspend(task, (result) => {
+					effectRuns++;
+				});
 			});
 		});
 
@@ -122,14 +124,16 @@ describe("stale spawn activation", () => {
 		const trigger = signal(0);
 
 		const r = root((c) => {
-			c.spawn(async (c) => {
+			c.spawn((c) => {
 				let val = c.get(trigger);
 				if (val === 0) {
-					await c.suspend(new Promise((r) => { resolveOld = r; }));
-					observed.push("old:" + val);
+					c.suspend(new Promise((r) => { resolveOld = r; }), () => {
+						observed.push("old:" + val);
+					});
 				} else {
-					await c.suspend(Promise.resolve());
-					observed.push("new:" + val);
+					c.suspend(Promise.resolve(), () => {
+						observed.push("new:" + val);
+					});
 				}
 			});
 		});
@@ -159,10 +163,10 @@ describe("stale spawn activation", () => {
 		let spawnRef = null;
 
 		const r = root((c) => {
-			c.spawn(async (c) => {
+			c.spawn((c) => {
 				c.get(trigger);
 				spawnRef = c;
-				await c.suspend(tick());
+				c.suspend(tick(), () => {});
 			});
 		});
 
@@ -182,16 +186,16 @@ describe("stale spawn activation", () => {
 		const trigger = signal(0);
 
 		const r = root((c) => {
-			c.spawn(async (c) => {
+			c.spawn((c) => {
 				c.recover((err) => {
 					errors.push(err.message);
 					return true;
 				});
 				let val = c.get(trigger);
 				if (val === 0) {
-					await c.suspend(new Promise((_, rej) => { rejectOld = rej; }));
+					c.suspend(new Promise((_, rej) => { rejectOld = rej; }), () => {});
 				} else {
-					await c.suspend(Promise.resolve());
+					c.suspend(Promise.resolve(), () => {});
 				}
 			});
 		});

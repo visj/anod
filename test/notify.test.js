@@ -242,13 +242,14 @@ describe("equal()", () => {
 });
 
 describe("c.equal() on a task", () => {
-    test("c.equal(true) on a task that settles after an await still notifies", async () => {
+    test("c.equal(true) on a task that settles from a step still notifies", async () => {
         const s = signal(0);
-        const t = c.task(async (c) => {
+        const t = c.task((c) => {
             const v = c.get(s);
-            await c.suspend(tick());
-            c.equal(true);
-            return v;
+            c.suspend(tick(), () => {
+                c.equal(true);
+                return v;
+            });
         }, 0);
         await flush();
         const seen = [];

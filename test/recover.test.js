@@ -559,8 +559,9 @@ describe("the handler walk", () => {
             eff = r.effect((cx) => {
                 const v = cx.get(s);
                 log.push("run" + v);
-                cx.recover(async () => {
+                cx.recover(() => {
                     log.push("async handler");
+                    return Promise.resolve();
                 });
                 if (v === 1) {
                     throw "x";

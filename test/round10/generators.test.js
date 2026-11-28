@@ -6,6 +6,9 @@ import { signal, root, c, Mode, Status, Defect } from "#anod";
  * WAIT iterable. The steps of a generator are callback steps, so the
  * edges are where a callback step meets a foreign thenable, a teardown,
  * or a misuse that the types let through.
+ * PORTED to callbacks (2026-11-28): generators and c.wait() are gone; the
+ * engine behaviour these tests pinned is kept with callback steps, and a
+ * generator's finally becomes a c.cleanup().
  */
 
 const settle = async (n = 20) => {
@@ -79,18 +82,19 @@ describe("foreign thenables", () => {
 	 *  activation is the same. Fix: a once flag in stepOf's closure, or
 	 *  adopt a non-native thenable with Promise.resolve() first. Hot
 	 *  path? no (callback suspend of a promise).
-	 *  SKEPTIC: CONFIRMED — the guide never names thenables, but suspend() takes any isThenable() and `await c.suspend(thenable)` already takes only the first call (Promise.resolve in settled()), so the yield/callback forms disagree with it; a `once` closure flag in waitPromise fixes both tests with no suite regressions (Promise.resolve() would not: it breaks the pinned "then() throws" test's sync delivery). Low severity. */
-	test("a thenable that calls back twice does not answer the next yield", async () => {
+	 *  SKEPTIC: CONFIRMED — the guide never names thenables, but suspend() takes any isThenable() and `await c.suspend(thenable)` already takes only the first call (Promise.resolve in settled()), so the yield/callback forms disagree with it; a `once` closure flag in waitPromise fixes both tests with no suite regressions (Promise.resolve() would not: it breaks the pinned "then() throws" test's sync delivery). Low severity.
+	 *  PORTED to callbacks (2026-11-28). */
+	test("a thenable that calls back twice does not answer the next step", async () => {
 		const { calls, thenable } = manual();
 		const d = deferred();
 		const seen = [];
-		const t = c.task(function* () {
-			const a = yield thenable;
+		const t = c.task((c) => c.suspend(thenable, (a) => {
 			seen.push("a=" + a);
-			const b = yield d.promise;
-			seen.push("b=" + b);
-			return a + "," + b;
-		});
+			return c.suspend(d.promise, (b) => {
+				seen.push("b=" + b);
+				return a + "," + b;
+			});
+		}));
 		calls[0][0]("first");
 		calls[0][0]("second");
 		expect(seen).toEqual(["a=first"]);
@@ -103,20 +107,19 @@ describe("foreign thenables", () => {
 	});
 
 	/** VERDICT: BUG (same cause as the test above).
-	 *  SKEPTIC: CONFIRMED — same root cause and fix as "calls back twice". */
-	test("a thenable that resolves and then rejects does not throw into the next yield", async () => {
+	 *  SKEPTIC: CONFIRMED — same root cause and fix as "calls back twice".
+	 *  PORTED to callbacks (2026-11-28). */
+	test("a thenable that resolves and then rejects does not reject the next step", async () => {
 		const { calls, thenable } = manual();
 		const d = deferred();
 		const seen = [];
-		const t = c.task(function* () {
-			yield thenable;
-			try {
-				seen.push("b=" + (yield d.promise));
-			} catch (err) {
-				seen.push("caught " + err.error);
-			}
+		const t = c.task((c) => c.suspend(thenable, () => c.suspend(d.promise, (b) => {
+			seen.push("b=" + b);
 			return seen.length;
-		});
+		}, (err) => {
+			seen.push("caught " + err.error);
+			return seen.length;
+		})));
 		calls[0][0]("first");
 		calls[0][1]("late");
 		expect(seen).toEqual([]);
@@ -149,27 +152,29 @@ describe("teardown", () => {
 	 *  FLAG_SUSPEND before cleanupRun(), which is why a re-run is safe.
 	 *  Fix: clear FLAG_SUSPEND|FLAG_CALLBACK (or end the activation)
 	 *  before clearHooks() in supersede(). Hot path? no.
-	 *  SKEPTIC: CONFIRMED — reproduced; the guide's own socket example is this shape and §5 promises the code after a yield never runs once the run is replaced. Clearing FLAG_SUSPEND|FLAG_CALLBACK before clearHooks() in supersede() makes it pass with no other test changing. */
-	test("a write that takes the place of the load never resumes the generator from a cleanup", async () => {
+	 *  SKEPTIC: CONFIRMED — reproduced; the guide's own socket example is this shape and §5 promises the code after a yield never runs once the run is replaced. Clearing FLAG_SUSPEND|FLAG_CALLBACK before clearHooks() in supersede() makes it pass with no other test changing.
+	 *  PORTED to callbacks (2026-11-28). The generator's finally is a second cleanup. */
+	test("a write that takes the place of the load never runs the next step from a cleanup", async () => {
 		const last = signal("none");
 		const log = [];
 		let task;
 		const r = root((r) => {
-			task = r.task(function* (c) {
+			task = r.task((c) => {
 				const socket = syncSocket();
+				/** Cleanups run last-in first-out: this one stands for the finally. */
+				c.cleanup(() => {
+					log.push("finally");
+				});
 				c.cleanup(() => {
 					log.push("cleanup");
 					socket.close();
 				});
-				try {
-					while (true) {
-						const v = yield socket.next();
-						log.push("stale step " + v);
-						c.set(last, v);
-					}
-				} finally {
-					log.push("finally");
-				}
+				const read = () => c.suspend(socket.next(), (v) => {
+					log.push("stale step " + v);
+					c.set(last, v);
+					return read();
+				});
+				return read();
 			});
 			r.spawn((c) => {
 				c.get(task);
@@ -200,18 +205,18 @@ describe("teardown", () => {
 	 *  endContext() after the hooks run (clearRun/cleanupRun, supersede).
 	 *  Options: run a hook added during the node's own teardown at once
 	 *  (FLAG_CLEANING is set then?), or document it. Hot path? no.
-	 *  SKEPTIC: CONFIRMED (upgrade from UNCLEAR) — addHook's own comment says a hook "added after them, in a hook of the teardown ... runs at once", but that only holds for disposal; on a re-run "late cleanup 0" runs at the NEXT re-run, after run 1's own cleanups (checked over two re-runs), i.e. the old run's hook is owned by a run it never belonged to. Same cause as the contexts.test.js teardown-hook tests. */
-	test("a cleanup made in a generator's finally during a re-run belongs to the run that ended", async () => {
+	 *  SKEPTIC: CONFIRMED (upgrade from UNCLEAR) — addHook's own comment says a hook "added after them, in a hook of the teardown ... runs at once", but that only holds for disposal; on a re-run "late cleanup 0" runs at the NEXT re-run, after run 1's own cleanups (checked over two re-runs), i.e. the old run's hook is owned by a run it never belonged to. Same cause as the contexts.test.js teardown-hook tests.
+	 *  PORTED to callbacks (2026-11-28). The generator's finally is a cleanup of a spawn waiting in a step. */
+	test("a cleanup made in a spawn's cleanup during a re-run belongs to the run that ended", async () => {
 		const s = signal(0);
 		const log = [];
-		const sp = c.spawn(function* (c) {
+		const sp = c.spawn((c) => {
 			const n = c.get(s);
-			try {
-				yield new Promise(() => {});
-			} finally {
+			c.cleanup(() => {
 				log.push("finally " + n);
 				c.cleanup(() => log.push("late cleanup " + n));
-			}
+			});
+			c.suspend(new Promise(() => {}), () => {});
 		});
 		await settle();
 		c.set(s, 1);
@@ -220,64 +225,20 @@ describe("teardown", () => {
 	});
 });
 
-describe("c.wait()", () => {
-	/** FIXED (D13, 2026-11-28): startGen's step takes a yielded WAIT as
-	 *  WAIT._input, and clears it. Originally:
-	 *  VERDICT: DESIGN-QUESTION. `yield c.wait(x)` without the star (an
-	 *  easy typo) yields anod's shared WAIT object itself: the generator
-	 *  gets WAIT back as the value, not x's value, with no error, and
-	 *  WAIT._input keeps a reference to x until the next c.wait(). The
-	 *  types do not catch it: a bare yield takes unknown and gives any,
-	 *  so `const v: number = yield c.wait(s)` type-checks (checked with
-	 *  tsc --strict on types/index.d.ts). Why it may be wrong: the guide
-	 *  (async.md §5) presents c.wait as "yield x, typed by x", and the
-	 *  sane-input rule is to mask misuse the types cannot catch. Root
-	 *  cause: TaskContextProto.wait returns WAIT, which suspend() takes as
-	 *  a plain value (not a node, array or thenable). Option: in startGen's
-	 *  step, a yielded value === WAIT means WAIT._input (and clears it):
-	 *  one compare per yield, on the generator path only. Hot path? no.
-	 *  SKEPTIC: DESIGN-QUESTION (agree) — not a broken promise (the guide only documents `yield* c.wait(x)`), but a silent wrong value plus a retained WAIT._input; the masking compare is cold and cheap, so it is the user's call between that and a doc line. */
-	test("yield c.wait(x) without the star gives what yield x would", () => {
-		const s = signal(5);
-		const t = c.task(function* (c) {
-			const v = yield c.wait(s);
-			return v;
-		});
-		expect(c.peek(t)).toBe(5);
-		c.dispose(t);
-	});
-
-	test("yield c.wait(p) without the star waits on a promise, as yield p would", async () => {
-		const t = c.task(function* (c) {
-			const v = yield c.wait(Promise.resolve(3));
-			return v + 1;
-		});
-		await settle();
-		expect(c.peek(t)).toBe(4);
-		c.dispose(t);
-	});
-});
-
 describe("pinned (passing)", () => {
-	test("an errored task and a disposed one are thrown in at the yield as a Defect, and the generator goes on", async () => {
+	test("an errored task and a disposed one reach onReject as a Defect, and the run goes on", async () => {
 		const bad = c.task(() => {
 			throw new Error("bad");
 		});
-		const loading = c.task(async (c) => c.suspend(new Promise(() => {})));
+		const loading = c.task((c) => c.suspend(new Promise(() => {}), () => {}));
 		const seen = [];
-		const t = c.task(function* () {
-			try {
-				yield bad;
-			} catch (err) {
-				seen.push(err instanceof Defect ? err.error.message : "raw");
-			}
-			try {
-				yield loading;
-			} catch (err) {
+		const t = c.task((c) => c.suspend(bad, () => { }, (err) => {
+			seen.push(err instanceof Defect ? err.error.message : "raw");
+			return c.suspend(loading, () => { }, (err) => {
 				seen.push(err instanceof Defect && err.type === Defect.Panic ? "panic" : "other");
-			}
-			return (yield Promise.resolve(7)) + 1;
-		});
+				return c.suspend(Promise.resolve(7), (v) => v + 1);
+			});
+		}));
 		c.peek(t);
 		c.dispose(loading);
 		await settle();
@@ -287,60 +248,28 @@ describe("pinned (passing)", () => {
 		c.dispose(bad);
 	});
 
-	test("a thenable whose then() throws is thrown in at the yield", () => {
-		const t = c.task(function* () {
-			try {
-				yield {
-					then() {
-						throw new Error("then threw");
-					}
-				};
-				return "no";
-			} catch (err) {
-				return err instanceof Defect ? err.error.message : "raw";
+	test("a thenable whose then() throws reaches onReject", () => {
+		const t = c.task((c) => c.suspend({
+			then() {
+				throw new Error("then threw");
 			}
-		});
+		}, () => "no", (err) => err instanceof Defect ? err.error.message : "raw"));
 		expect(c.peek(t)).toBe("then threw");
 		c.dispose(t);
 	});
 
-	test("a teardown returns a delegated generator too: the inner finally runs first", async () => {
-		const s = signal(0);
-		const log = [];
-		function* inner(n) {
-			try {
-				yield new Promise(() => {});
-			} finally {
-				log.push("inner " + n);
-			}
-		}
-		const sp = c.spawn(function* (c) {
-			const n = c.get(s);
-			try {
-				yield* inner(n);
-			} finally {
-				log.push("outer " + n);
-			}
-		});
-		await settle();
-		c.set(s, 1);
-		c.dispose(sp);
-		expect(log).toEqual(["inner 0", "outer 0", "inner 1", "outer 1"]);
-	});
-
-	test("a finally on a re-run sees the controller aborted and may still write through c", async () => {
+	test("a cleanup on a re-run of a spawn waiting in a step sees the controller aborted and may still write through c", async () => {
 		const s = signal(0);
 		const out = signal("none");
 		const seen = [];
-		const sp = c.spawn(function* (c) {
+		const sp = c.spawn((c) => {
 			const n = c.get(s);
 			const ctrl = c.controller();
-			try {
-				yield new Promise(() => {});
-			} finally {
+			c.cleanup(() => {
 				seen.push(n + ":" + ctrl.signal.aborted);
 				c.set(out, "finally " + n);
-			}
+			});
+			c.suspend(new Promise(() => {}), () => {});
 		});
 		await settle();
 		c.set(s, 1);
@@ -349,21 +278,19 @@ describe("pinned (passing)", () => {
 		c.dispose(sp);
 	});
 
-	test("a write that takes the place of the load returns the generator once and drops its late value", async () => {
+	test("a write that takes the place of the load runs the cleanups once and drops its late value", async () => {
 		const d = deferred();
 		const log = [];
-		const t = c.task(function* () {
-			try {
-				const v = yield d.promise;
+		const t = c.task((c) => {
+			c.cleanup(() => {
+				log.push("finally");
+			});
+			return c.suspend(d.promise, (v) => {
 				log.push("late " + v);
 				return v;
-			} finally {
-				log.push("finally");
-			}
+			});
 		});
-		const w = c.task(function* () {
-			return "w:" + (yield t);
-		});
+		const w = c.task((c) => c.suspend(t, (v) => "w:" + v));
 		c.peek(w);
 		c.set(t, "written");
 		d.resolve("server");
@@ -375,17 +302,16 @@ describe("pinned (passing)", () => {
 		c.dispose(t);
 	});
 
-	test("an eager generator task returns its old generator at once on a dep change", () => {
+	test("an eager task waiting in a step tears its old run down at once on a dep change", () => {
 		const s = signal(0);
 		const log = [];
 		const t = c.task(
-			function* (c) {
+			(c) => {
 				const n = c.get(s);
-				try {
-					yield new Promise(() => {});
-				} finally {
+				c.cleanup(() => {
 					log.push("finally " + n);
-				}
+				});
+				return c.suspend(new Promise(() => {}), () => {});
 			},
 			void 0,
 			Mode.Eager
@@ -396,14 +322,13 @@ describe("pinned (passing)", () => {
 		expect(log).toEqual(["finally 0", "finally 1"]);
 	});
 
-	test("a stable generator task tracks a dep it reads after its first yield", async () => {
+	test("a stable task tracks a dep it reads in its step", async () => {
 		const a = signal(1);
 		const b = signal(10);
 		const t = c.task(
-			function* (c) {
+			(c) => {
 				const x = c.get(a);
-				yield Promise.resolve();
-				return x + c.get(b);
+				return c.suspend(Promise.resolve(), () => x + c.get(b));
 			},
 			void 0,
 			Mode.Stable
@@ -418,22 +343,23 @@ describe("pinned (passing)", () => {
 		c.dispose(t);
 	});
 
-	test("a dep read before the yield in one run and after it in the next stays tracked", async () => {
+	test("a dep read in the fn in one run and in the step in the next stays tracked", async () => {
 		const flag = signal(true);
 		const x = signal(0);
 		let runs = 0;
 		const t = c.task(
-			function* (c) {
+			(c) => {
 				runs++;
 				const f = c.get(flag);
 				if (f) {
 					c.get(x);
 				}
-				yield Promise.resolve();
-				if (!f) {
-					c.get(x);
-				}
-				return runs;
+				return c.suspend(Promise.resolve(), () => {
+					if (!f) {
+						c.get(x);
+					}
+					return runs;
+				});
 			},
 			void 0,
 			Mode.Eager
@@ -448,25 +374,27 @@ describe("pinned (passing)", () => {
 		c.dispose(t);
 	});
 
-	test("a shielded generator spawn: dispose() lets it finish, dispose(true) returns it at once", async () => {
+	test("a shielded spawn waiting in a step: dispose() lets it finish, dispose(true) tears it down at once", async () => {
 		const d1 = deferred();
 		const d2 = deferred();
 		const log = [];
-		const a = c.spawn(function* (c) {
+		const a = c.spawn((c) => {
 			c.shield(true);
-			try {
-				log.push("a got " + (yield d1.promise));
-			} finally {
+			c.cleanup(() => {
 				log.push("a finally");
-			}
+			});
+			c.suspend(d1.promise, (v) => {
+				log.push("a got " + v);
+			});
 		});
-		const b = c.spawn(function* (c) {
+		const b = c.spawn((c) => {
 			c.shield(true);
-			try {
-				log.push("b got " + (yield d2.promise));
-			} finally {
+			c.cleanup(() => {
 				log.push("b finally");
-			}
+			});
+			c.suspend(d2.promise, (v) => {
+				log.push("b got " + v);
+			});
 		});
 		c.dispose(a);
 		c.dispose(b, true);
@@ -479,37 +407,32 @@ describe("pinned (passing)", () => {
 		expect(a.is(Status.Disposed)).toBe(true);
 	});
 
-	test("a long run of settled task and array yields runs in constant stack", () => {
+	test("a long run of settled task and array steps runs in constant stack", () => {
 		const done = c.task(() => 1);
 		const s = signal(1);
 		c.peek(done);
-		const t = c.task(function* () {
-			let n = 0;
-			for (let i = 0; i < 20000; i++) {
-				n += yield done;
-				n += (yield [done, s])[1];
-			}
-			return n;
+		const t = c.task((c) => {
+			const loop = (i, n) => {
+				if (i === 20000) {
+					return n;
+				}
+				return c.suspend(done, (x) => c.suspend([done, s], (xs) => loop(i + 1, n + x + xs[1])));
+			};
+			return loop(0, 0);
 		});
 		expect(c.peek(t)).toBe(40000);
 		c.dispose(t);
 		c.dispose(done);
 	});
 
-	test("c.wait whose argument runs another generator's c.wait synchronously keeps both values apart", async () => {
+	test("a suspend whose argument runs another task's steps synchronously keeps both values apart", async () => {
 		const s = signal(1);
-		const inner = c.task(function* (c) {
-			const v = yield* c.wait(c.get(s) * 10);
-			const w = yield* c.wait(v + 1);
-			return w;
-		});
-		const outer = c.task(function* (c) {
-			/** Pulling inner (stale) runs its steps, and their c.wait()s,
-			 *  while this c.wait()'s argument is evaluated. */
-			const a = yield* c.wait(c.get(inner));
-			const b = yield* c.wait([inner, Promise.resolve("p")]);
-			return a + ":" + b.join(",");
-		});
+		const inner = c.task((c) => c.suspend(c.get(s) * 10, (v) => c.suspend(v + 1, (w) => w)));
+		const outer = c.task((c) =>
+			/** Pulling inner (stale) runs its steps, and their suspends,
+			 *  while this suspend's argument is evaluated. */
+			c.suspend(c.get(inner), (a) => c.suspend([inner, Promise.resolve("p")], (b) => a + ":" + b.join(",")))
+		);
 		c.peek(outer);
 		await settle();
 		expect(c.peek(outer)).toBe("11:11,p");

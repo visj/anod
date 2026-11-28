@@ -59,10 +59,11 @@ describe("search as you type", () => {
         const rendered = [];
         let s;
         const r = root((r) => {
-            s = r.spawn(async (c) => {
+            s = r.spawn((c) => {
                 const q = c.get(query);
-                const res = await c.suspend(api(q, c.controller().signal));
-                rendered.push(res);
+                c.suspend(api(q, c.controller().signal), (res) => {
+                    rendered.push(res);
+                });
             });
         });
         c.set(query, "ab");
@@ -85,7 +86,7 @@ describe("search as you type", () => {
         const log = [];
         let results;
         const r = root((r) => {
-            results = r.task(query, async (q, c) => await c.suspend(api(q, c.controller().signal)), "none");
+            results = r.task(query, (q, c) => api(q, c.controller().signal), "none");
             r.effect((c) => {
                 log.push(c.loading(results) ? "loading:" + c.get(results) : "show:" + c.get(results));
             });
@@ -114,10 +115,10 @@ describe("loading and error state in the UI", () => {
         const reqs = [];
         const log = [];
         const r = root((r) => {
-            const user = r.task(id, async (i, c) => {
+            const user = r.task(id, (i, c) => {
                 const d = deferred();
                 reqs.push(d);
-                return await c.suspend(d.promise);
+                return d.promise;
             });
             r.effect((c) => {
                 if (c.loading(user)) {
@@ -146,10 +147,10 @@ describe("loading and error state in the UI", () => {
         const reqs = [];
         const log = [];
         const r = root((r) => {
-            const user = r.task(id, async (i, c) => {
+            const user = r.task(id, (i, c) => {
                 const d = deferred();
                 reqs.push(d);
-                return await c.suspend(d.promise);
+                return c.suspend(d.promise, (v) => v);
             });
             r.effect((c) => {
                 log.push([c.loading(user), msg(c.error(user))]);
@@ -166,7 +167,7 @@ describe("loading and error state in the UI", () => {
 });
 
 describe("README examples", () => {
-    test("the c.suspend() example: the plain await finishes the replaced run, the suspended one does not", async () => {
+    test("the c.suspend() example: a plain .then finishes the replaced run, the step does not", async () => {
         /** README c.suspend(): output "await: data from /a", "await: data from /b", "suspend: data from /b". */
         const url = signal("/a");
         const loads = [];
@@ -177,13 +178,15 @@ describe("README examples", () => {
         };
         const out = [];
         const r = root((r) => {
-            r.spawn(async (c) => {
-                const data = await load(c.get(url));
-                out.push("await: " + data);
+            r.spawn((c) => {
+                load(c.get(url)).then((data) => {
+                    out.push("await: " + data);
+                });
             });
-            r.spawn(async (c) => {
-                const data = await c.suspend(load(c.get(url)));
-                out.push("suspend: " + data);
+            r.spawn((c) => {
+                c.suspend(load(c.get(url)), (data) => {
+                    out.push("suspend: " + data);
+                });
             });
         });
         c.set(url, "/b");
@@ -298,13 +301,17 @@ describe("README examples", () => {
         const todoList = signal(["buy milk", "write docs"]);
         const log = [];
         const app = root((c) => {
-            c.spawn(async (c) => {
+            c.spawn((c) => {
                 const items = c.get(todoList);
                 c.shield(true);
-                for (const item of items) {
-                    await c.suspend(saveToDb(item));
+                function save(i) {
+                    if (i === items.length) {
+                        log.push("batch complete");
+                        return;
+                    }
+                    c.suspend(saveToDb(items[i]), () => save(i + 1));
                 }
-                log.push("batch complete");
+                save(0);
             });
         });
         c.set(todoList, ["deploy", "celebrate"]);

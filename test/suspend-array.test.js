@@ -31,24 +31,27 @@ describe("suspend([tasks]) consistency", () => {
     const trigger = signal(0);
     let resolveA, resolveB;
 
-    const taskA = c.task(async (cx) => {
+    const taskA = c.task((cx) => {
       let u = cx.get(url);
       let t = cx.get(trigger);
-      await cx.suspend(new Promise((r) => { resolveA = r; }));
-      return "A:" + u + ":" + t;
+      return cx.suspend(new Promise((r) => { resolveA = r; }), () => {
+        return "A:" + u + ":" + t;
+      });
     });
 
-    const taskB = c.task(async (cx) => {
+    const taskB = c.task((cx) => {
       let u = cx.get(url);
-      await cx.suspend(new Promise((r) => { resolveB = r; }));
-      return "B:" + u;
+      return cx.suspend(new Promise((r) => { resolveB = r; }), () => {
+        return "B:" + u;
+      });
     });
     await settle();
 
     let observed = null;
-    c.spawn(async (cx) => {
-      let results = await cx.suspend([taskA, taskB]);
-      observed = results;
+    c.spawn((cx) => {
+      cx.suspend([taskA, taskB], (results) => {
+        observed = results;
+      });
     });
     await settle();
 
@@ -86,25 +89,29 @@ describe("suspend([tasks]) consistency", () => {
     let resolveA, resolveB, resolveC;
     const s = signal(0);
 
-    const taskA = c.task(async (cx) => {
+    const taskA = c.task((cx) => {
       let v = cx.get(s);
-      await cx.suspend(new Promise((r) => { resolveA = r; }));
-      return "A" + v;
+      return cx.suspend(new Promise((r) => { resolveA = r; }), () => {
+        return "A" + v;
+      });
     });
-    const taskB = c.task(async (cx) => {
-      await cx.suspend(new Promise((r) => { resolveB = r; }));
-      return "B";
+    const taskB = c.task((cx) => {
+      return cx.suspend(new Promise((r) => { resolveB = r; }), () => {
+        return "B";
+      });
     });
-    const taskC = c.task(async (cx) => {
-      await cx.suspend(new Promise((r) => { resolveC = r; }));
-      return "C";
+    const taskC = c.task((cx) => {
+      return cx.suspend(new Promise((r) => { resolveC = r; }), () => {
+        return "C";
+      });
     });
     await settle();
 
     let observed = null;
-    c.spawn(async (cx) => {
-      let results = await cx.suspend([taskA, taskB, taskC]);
-      observed = results;
+    c.spawn((cx) => {
+      cx.suspend([taskA, taskB, taskC], (results) => {
+        observed = results;
+      });
     });
     await settle();
 
@@ -143,31 +150,12 @@ describe("suspend([tasks]) keeps its own copy of the array", () => {
     return { promise, resolve };
   }
 
-  test("changing the array after an await started does not change what it waits on", async () => {
-    const da = deferred();
-    const db = deferred();
-    let got;
-    const a = c.task(async (cx) => await cx.suspend(da.promise));
-    const b = c.task(async (cx) => await cx.suspend(db.promise));
-    c.spawn(async (cx) => {
-      const arr = [a, b];
-      const p = cx.suspend(arr);
-      arr.pop();
-      arr.push("x");
-      got = await p;
-    });
-    da.resolve(1);
-    db.resolve(2);
-    await settle();
-    expect(got).toEqual([1, 2]);
-  });
-
   test("changing the array after a callback suspend started does not change what it waits on", async () => {
     const da = deferred();
     const db = deferred();
     let got;
-    const a = c.task(async (cx) => await cx.suspend(da.promise));
-    const b = c.task(async (cx) => await cx.suspend(db.promise));
+    const a = c.task((cx) => cx.suspend(da.promise, (v) => v));
+    const b = c.task((cx) => cx.suspend(db.promise, (v) => v));
     c.spawn((cx) => {
       const arr = [a, b];
       cx.suspend(arr, (values) => {
@@ -181,7 +169,7 @@ describe("suspend([tasks]) keeps its own copy of the array", () => {
     expect(got).toEqual([1, 2]);
   });
 
-  test("a member whose re-run changes the array while the await reads it does not change the await", async () => {
+  test("a member whose re-run changes the array while the wait reads it does not change the wait", async () => {
     const s = signal(1);
     const arr = [];
     const a = c.compute((cx) => {
@@ -191,16 +179,17 @@ describe("suspend([tasks]) keeps its own copy of the array", () => {
       }
       return v;
     });
-    const b = c.task(async (cx) => {
-      await cx.suspend(tick());
-      return 3;
+    const b = c.task((cx) => {
+      return cx.suspend(tick(), () => 3);
     });
     arr.push(a, b);
     c.peek(a);
     c.set(s, 2);
     let got;
-    c.spawn(async (cx) => {
-      got = await cx.suspend(arr);
+    c.spawn((cx) => {
+      cx.suspend(arr, (v) => {
+        got = v;
+      });
     });
     await settle();
     expect(arr).toEqual([a]);
@@ -215,15 +204,14 @@ describe("suspend([tasks]) cycles", () => {
     return { promise, resolve };
   }
 
-  test("an array await that closes a cycle fails with a cycle error", async () => {
+  test("an array wait that closes a cycle fails with a cycle error", async () => {
     const gate = later();
     const ready = signal(1);
     let t2;
-    const t1 = c.task(async (c) => {
-      await c.suspend(gate.promise);
-      return c.suspend([ready, t2]);
+    const t1 = c.task((c) => {
+      return c.suspend(gate.promise, () => c.suspend([ready, t2], (v) => v));
     }, 0);
-    t2 = c.task(async (c) => c.suspend(t1), 0);
+    t2 = c.task((c) => c.suspend(t1, (v) => v), 0);
     gate.resolve();
     await settle();
     expect(t1.is(Status.Error)).toBe(true);
@@ -245,7 +233,7 @@ describe("suspend([tasks]) cycles", () => {
         return "recovered";
       });
     }, 0);
-    t2 = c.task(async (c) => c.suspend(t1), 0);
+    t2 = c.task((c) => c.suspend(t1, (v) => v), 0);
     c.set(phase, 1);
     c.peek(t1);
     await settle();
@@ -253,24 +241,24 @@ describe("suspend([tasks]) cycles", () => {
     expect(String(rejected.error.message)).toBe("Cycle detected");
     expect(c.peek(t1)).toBe("recovered");
   });
-  test("an array await that closes a cycle fails each task once, as the single-task form does", async () => {
+  test("an array wait that closes a cycle fails each task once, as the single-task form does", async () => {
     for (const array of [false, true]) {
       const go = signal(false);
       let b;
       let ra = 0;
       let rb = 0;
-      const a = c.task(async (c) => {
+      const a = c.task((c) => {
         ra++;
         if (c.get(go)) {
-          return array ? (await c.suspend([b]))[0] : await c.suspend(b);
+          return array ? c.suspend([b], (v) => v[0]) : c.suspend(b, (v) => v);
         }
-        await c.suspend(tick());
-        return 1;
+        return c.suspend(tick(), () => 1);
       }, 0);
-      b = c.task(async (c) => {
+      b = c.task((c) => {
         rb++;
-        await c.suspend(tick());
-        return array ? (await c.suspend([a]))[0] : await c.suspend(a);
+        return c.suspend(tick(), () => {
+          return array ? c.suspend([a], (v) => v[0]) : c.suspend(a, (v) => v);
+        });
       }, 0);
       const e = c.effect((c) => {
         c.loading([a, b]);
@@ -289,25 +277,25 @@ describe("suspend([tasks]) cycles", () => {
 });
 
 describe("suspend([tasks]) members", () => {
-  test("a loading task listed twice resumes the await once, with its value twice", async () => {
+  test("a loading task listed twice calls the step once, with its value twice", async () => {
     const d = deferred();
-    const t = c.task((c) => c.suspend(d.promise));
+    const t = c.task((c) => c.suspend(d.promise, (v) => v));
     const got = [];
-    c.spawn(async (c) => {
-      got.push(await c.suspend([t, t]));
-      got.push(await c.suspend(Promise.resolve("next")));
+    c.spawn((c) => {
+      c.suspend([t, t], (v) => {
+        got.push(v);
+        c.suspend(Promise.resolve("next"), (n) => {
+          got.push(n);
+        });
+      });
     });
     d.resolve(7);
     await settle(10);
     expect(got).toEqual([[7, 7], "next"]);
   });
 
-  test("an empty array gives [] a microtask later, and with callbacks calls back once the fn returns", async () => {
+  test("an empty array calls back with [] once the fn returns", async () => {
     const order = [];
-    let p;
-    c.spawn((c) => {
-      p = c.suspend([]);
-    });
     c.spawn((c) => {
       c.suspend([], (v) => {
         order.push(["cb", v]);
@@ -315,22 +303,23 @@ describe("suspend([tasks]) members", () => {
       order.push("after");
     });
     expect(order).toEqual(["after", ["cb", []]]);
-    expect(await p).toEqual([]);
   });
 
-  test("a signal member is read when the last member settles, and a write to it re-runs the awaiter", async () => {
+  test("a signal member is read when the last member settles, and a write to it re-runs the waiter", async () => {
     const s = signal(1);
     const d = deferred();
     const log = [];
-    c.spawn(async (c) => {
-      const [a, b] = await c.suspend([s, c.task((c) => c.suspend(d.promise))]);
-      log.push([a, b]);
+    c.spawn((c) => {
+      c.suspend([s, c.task((c) => c.suspend(d.promise, (v) => v))], ([a, b]) => {
+        log.push([a, b]);
+      });
     });
-    const t = c.task((c) => c.suspend(Promise.resolve(10)));
+    const t = c.task((c) => c.suspend(Promise.resolve(10), (v) => v));
     const sums = [];
-    c.spawn(async (c) => {
-      const [a, b] = await c.suspend([t, s]);
-      sums.push(a + b);
+    c.spawn((c) => {
+      c.suspend([t, s], ([a, b]) => {
+        sums.push(a + b);
+      });
     });
     c.set(s, 2);
     d.resolve("t");
@@ -342,15 +331,17 @@ describe("suspend([tasks]) members", () => {
     expect(sums).toEqual([12, 13]);
   });
 
-  test("a stale lazy member after the one the await is blocked on is pulled, so the snapshot is fresh", async () => {
+  test("a stale lazy member after the one the wait is blocked on is pulled, so the snapshot is fresh", async () => {
     const id = signal(1);
     const lazy = c.task((c) => "L" + c.get(id));
     c.peek(lazy);
     const d = deferred();
-    const blocker = c.task((c) => c.suspend(d.promise));
+    const blocker = c.task((c) => c.suspend(d.promise, (v) => v));
     const got = [];
-    c.spawn(async (c) => {
-      got.push(await c.suspend([blocker, lazy]));
+    c.spawn((c) => {
+      c.suspend([blocker, lazy], (v) => {
+        got.push(v);
+      });
     });
     c.set(id, 2);
     d.resolve("B");
@@ -358,7 +349,7 @@ describe("suspend([tasks]) members", () => {
     expect(got).toEqual([["B", "L2"]]);
   });
 
-  test("a failed array await depends on the members up to the failing one, not the ones after", async () => {
+  test("a failed array wait depends on the members up to the failing one, not the ones after", async () => {
     const a = signal(0);
     const b = signal(0);
     const c3 = signal(0);
@@ -366,25 +357,26 @@ describe("suspend([tasks]) members", () => {
     let d1, d2;
     const log = [];
     root((r) => {
-      const t1 = r.task(async (cx) => {
+      const t1 = r.task((cx) => {
         cx.get(a);
         d1 = deferred();
-        return cx.suspend(d1.promise);
+        return cx.suspend(d1.promise, (v) => v);
       });
-      const t2 = r.task(async (cx) => {
+      const t2 = r.task((cx) => {
         cx.get(b);
         d2 = deferred();
-        return cx.suspend(d2.promise);
+        return cx.suspend(d2.promise, (v) => v);
       });
       const t3 = r.task((cx) => cx.get(c3));
       const t4 = r.task((cx) => cx.get(c4));
-      r.spawn(async (cx) => {
+      r.spawn((cx) => {
         log.push("run");
         cx.recover((e) => {
           log.push("rec:" + e.error);
         });
-        await cx.suspend([t1, t2, t3, t4]);
-        log.push("resumed");
+        cx.suspend([t1, t2, t3, t4], () => {
+          log.push("resumed");
+        });
       });
     });
     d1.resolve(1);
@@ -403,7 +395,7 @@ describe("suspend([tasks]) members", () => {
     expect(log).toEqual(["run", "rec:t2 failed", "run"]);
   });
 
-  test("an await of a failed task and a promise fails once, and the promise settling does not re-run it", async () => {
+  test("a wait on a failed task and a promise fails once, and the promise settling does not re-run it", async () => {
     for (const failedFirst of [true, false]) {
       let runs = 0;
       let errs = 0;
@@ -411,12 +403,12 @@ describe("suspend([tasks]) members", () => {
         const bad = r.task(() => {
           throw new Error("bad");
         });
-        r.spawn(async (cx) => {
+        r.spawn((cx) => {
           runs++;
           cx.recover(() => {
             errs++;
           });
-          await cx.suspend(failedFirst ? [bad, Promise.resolve(1)] : [Promise.resolve(1), bad]);
+          cx.suspend(failedFirst ? [bad, Promise.resolve(1)] : [Promise.resolve(1), bad], () => { });
         });
       });
       await settle(20);
@@ -428,23 +420,23 @@ describe("suspend([tasks]) members", () => {
 });
 
 describe("suspend([tasks]) disposed members", () => {
-  test("disposing any loading member rejects the await with the disposal's PANIC, through await and callbacks alike", async () => {
+  test("disposing any loading member rejects the wait with the disposal's PANIC, through recover and onReject alike", async () => {
     for (const blocked of [0, 1]) {
       let inner;
       const holder = root((r) => {
-        inner = r.task((c) => c.suspend(new Promise(() => {})), 0);
+        inner = r.task((c) => c.suspend(new Promise(() => {}), (v) => v), 0);
       });
-      const other = c.task((c) => c.suspend(new Promise(() => {})), 0);
+      const other = c.task((c) => c.suspend(new Promise(() => {}), (v) => v), 0);
       const members = blocked === 0 ? [inner, other] : [other, inner];
       let caught = null;
       let cb = null;
       const r = root((r) => {
-        r.spawn(async (c) => {
-          try {
-            await c.suspend(members);
-          } catch (e) {
+        r.spawn((c) => {
+          c.recover((e) => {
             caught = e;
-          }
+            return true;
+          });
+          c.suspend(members, () => {});
         });
         r.spawn((c) => {
           c.suspend(members, () => {}, (e) => {
@@ -462,11 +454,11 @@ describe("suspend([tasks]) disposed members", () => {
     }
   });
 
-  test("two members disposed together, or one task listed twice, reject the await once", async () => {
+  test("two members disposed together, or one task listed twice, reject the wait once", async () => {
     let a, b;
     const owner = root((c) => {
-      a = c.task((c) => c.suspend(new Promise(() => {})), 0);
-      b = c.task((c) => c.suspend(new Promise(() => {})), 0);
+      a = c.task((c) => c.suspend(new Promise(() => {}), (v) => v), 0);
+      b = c.task((c) => c.suspend(new Promise(() => {}), (v) => v), 0);
     });
     const calls = [];
     c.spawn((c) => {
@@ -474,12 +466,12 @@ describe("suspend([tasks]) disposed members", () => {
         calls.push(e.type);
       });
     });
-    c.spawn(async (c) => {
+    c.spawn((c) => {
       c.recover((e) => {
         calls.push("twice " + e.error.message);
         return true;
       });
-      await c.suspend([a, 1, a]);
+      c.suspend([a, 1, a], () => { });
     });
     c.dispose(owner);
     await settle(10);
@@ -490,8 +482,8 @@ describe("suspend([tasks]) disposed members", () => {
 describe("suspend([tasks]) waits left behind once it resolves", () => {
   test("an array that ends inside the settle of a member it also waits on settles with its next step", async () => {
     const d = deferred();
-    const t0 = c.task((c) => c.suspend(d.promise));
-    const t2 = c.task((c) => c.suspend(t0, (v) => v + 1));
+    const t0 = c.task((c) => c.suspend(d.promise, (v) => v));
+    const t2 =c.task((c) => c.suspend(t0, (v) => v + 1));
     const t4 = c.task((c) => c.suspend([t2, t0], ([a, b]) => c.suspend(Promise.resolve(0), () => a + b)));
     const t1 = c.task((c) => c.suspend([t0, t0], (vals) => c.suspend(Promise.resolve(0), () => "v" + vals.join())));
     d.resolve(10);
@@ -503,7 +495,7 @@ describe("suspend([tasks]) waits left behind once it resolves", () => {
   test("a spawn whose array lists a loading task twice runs its finalizer after its last step", async () => {
     const d = deferred();
     const d2 = deferred();
-    const t0 = c.task((c) => c.suspend(d.promise));
+    const t0 = c.task((c) => c.suspend(d.promise, (v) => v));
     const log = [];
     c.spawn((c) => {
       c.finalize(() => log.push("fin"));
@@ -529,12 +521,13 @@ describe("suspend([tasks]) reloads side by side", () => {
       const id = signal(1);
       const shown = [];
       const app = root((c) => {
-        const slow = c.task(id, async (i, c) => await c.suspend(call("slow" + i)));
-        const fast = c.task(id, async (i, c) => await c.suspend(call("fast" + i)));
+        const slow = c.task(id, (i, c) => c.suspend(call("slow" + i), (v) => v));
+        const fast = c.task(id, (i, c) => c.suspend(call("fast" + i), (v) => v));
         const pair = order === "settled first" ? [fast, slow] : [slow, fast];
-        c.spawn(async (c) => {
-          const values = await c.suspend(pair);
-          shown.push(values.join("|"));
+        c.spawn((c) => {
+          c.suspend(pair, (values) => {
+            shown.push(values.join("|"));
+          });
         });
       });
       open.fast1("F1");

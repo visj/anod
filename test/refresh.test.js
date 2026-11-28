@@ -149,11 +149,10 @@ describe("refresh()", () => {
 		test("loads again: the run in flight is aborted, and readers see it load", async () => {
 			let calls = 0;
 			const aborted = [];
-			const t = c.task(async (c) => {
+			const t = c.task((c) => {
 				const n = ++calls;
 				c.controller().signal.addEventListener("abort", () => aborted.push(n));
-				await c.suspend(Promise.resolve());
-				return n;
+				return c.suspend(Promise.resolve(), () => n);
 			});
 			const seen = [];
 			c.effect((c) => {
@@ -264,11 +263,12 @@ describe("refresh()", () => {
 			const log = [];
 			let n = 0;
 			let resolve;
-			const s = c.spawn(async (c) => {
+			const s = c.spawn((c) => {
 				const run = ++n;
 				c.controller().signal.addEventListener("abort", () => log.push("abort " + run));
-				await c.suspend(new Promise((r) => { resolve = r; }));
-				log.push("done " + run);
+				c.suspend(new Promise((r) => { resolve = r; }), () => {
+					log.push("done " + run);
+				});
 			});
 			const first = resolve;
 			c.refresh(s);
@@ -282,11 +282,12 @@ describe("refresh()", () => {
 			const log = [];
 			let n = 0;
 			let resolve;
-			const s = c.spawn(async (c) => {
+			const s = c.spawn((c) => {
 				const run = ++n;
 				c.shield(true);
-				await c.suspend(new Promise((r) => { resolve = r; }));
-				log.push("done " + run);
+				c.suspend(new Promise((r) => { resolve = r; }), () => {
+					log.push("done " + run);
+				});
 			});
 			c.refresh(s);
 			expect(n).toBe(1);
@@ -335,8 +336,10 @@ describe("refresh() of async nodes", () => {
 			return c.suspend(d.promise);
 		}, 0);
 		const seen = [];
-		c.spawn(async (c) => {
-			seen.push(await c.suspend(t));
+		c.spawn((c) => {
+			c.suspend(t, (v) => {
+				seen.push(v);
+			});
 		});
 		c.refresh(t);
 		ds[0].resolve("old");
@@ -347,15 +350,16 @@ describe("refresh() of async nodes", () => {
 		expect(seen).toEqual(["new"]);
 	});
 
-	test("c.refresh() after an await in a task replaces its own run, and the task settles with the new run", async () => {
+	test("c.refresh() in a task's step replaces its own run, and the task settles with the new run", async () => {
 		let n = 0;
-		const t = c.task(async (c) => {
+		const t = c.task((c) => {
 			const k = ++n;
-			await c.suspend(tick());
-			if (k === 1) {
-				c.refresh();
-			}
-			return "run" + k;
+			return c.suspend(tick(), () => {
+				if (k === 1) {
+					c.refresh();
+				}
+				return "run" + k;
+			});
 		});
 		const seen = [];
 		c.effect((c) => {
@@ -395,11 +399,11 @@ describe("refresh() of async nodes", () => {
 		const log = [];
 		let t;
 		const r = root((r) => {
-			t = r.task(async (c) => {
+			t = r.task((c) => {
 				n++;
 				const d = deferred();
 				reqs.push(d);
-				return await c.suspend(d.promise);
+				return c.suspend(d.promise, (v) => v);
 			});
 			r.effect((c) => {
 				if (c.loading(t)) {
@@ -420,17 +424,18 @@ describe("refresh() of async nodes", () => {
 		c.dispose(r);
 	});
 
-	test("a spawn polling with c.refresh() from its continuation runs again after the step, once per poll", async () => {
+	test("a spawn polling with c.refresh() from its step runs again after the step, once per poll", async () => {
 		/** README c.refresh(): "as c.refresh() from inside its run"; "While the engine is busy, the node's own run included, the refresh is queued". */
 		const api = fakeApi();
 		const seen = [];
 		const r = root((r) => {
-			r.spawn(async (c) => {
-				const res = await c.suspend(api(api.calls.length));
-				seen.push(res);
-				if (res !== "done") {
-					c.refresh();
-				}
+			r.spawn((c) => {
+				c.suspend(api(api.calls.length), (res) => {
+					seen.push(res);
+					if (res !== "done") {
+						c.refresh();
+					}
+				});
 			});
 		});
 		api.calls[0].resolve("wait");
@@ -444,19 +449,20 @@ describe("refresh() of async nodes", () => {
 		c.dispose(r);
 	});
 
-	test("c.refresh() from a spawn's own continuation waits for the step", async () => {
+	test("c.refresh() from a spawn's own step waits for the step", async () => {
 		/** README c.suspend(): "the continuation's own writes and disposals: they land when the step ends". */
 		let runs = 0;
 		let changed = null;
 		const r = root((r) => {
-			r.spawn(async (c) => {
+			r.spawn((c) => {
 				const run = ++runs;
-				await c.suspend(Promise.resolve());
-				if (run === 1) {
-					const before = c.version();
-					c.refresh();
-					changed = c.version() !== before;
-				}
+				c.suspend(Promise.resolve(), () => {
+					if (run === 1) {
+						const before = c.version();
+						c.refresh();
+						changed = c.version() !== before;
+					}
+				});
 			});
 		});
 		await flush();

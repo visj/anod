@@ -2,9 +2,9 @@ import { describe, test, expect, describeSrc } from "#test-runner";
 import { signal, root, c } from "#anod";
 
 /**
- * Decided 2026-11-24: an array await with tasks and promises keeps the
+ * Decided 2026-11-24: an array wait with tasks and promises keeps the
  * promises in one Promise.all. A promise is not a dep: the first failure
- * of either kind fails the await. A task's failure rules out the tasks
+ * of either kind fails the wait. A task's failure rules out the tasks
  * after it (it holds its failure until it re-runs); a promise rejection
  * rules out none, so a change of any task re-runs the node.
  */
@@ -30,7 +30,7 @@ function depCount(node) {
 	return (node._dep1 !== null ? 1 : 0) + (node._deps !== null ? node._deps.length / 2 : 0);
 }
 
-describe("an array await of tasks, promises and plain values", () => {
+describe("an array wait of tasks, promises and plain values", () => {
 	test("each value lands in its own slot", async () => {
 		const a = signal(1);
 		const b = signal(2);
@@ -38,10 +38,12 @@ describe("an array await of tasks, promises and plain values", () => {
 		const p2 = deferred();
 		let got = null;
 		root((r) => {
-			const t1 = r.task(async (c) => c.get(a) * 10);
-			const t2 = r.task(async (c) => c.get(b) * 10);
-			r.spawn(async (c) => {
-				got = await c.suspend([t1, p1.promise, "x", t2, p2.promise]);
+			const t1 = r.task((c) => Promise.resolve(c.get(a) * 10));
+			const t2 = r.task((c) => Promise.resolve(c.get(b) * 10));
+			r.spawn((c) => {
+				c.suspend([t1, p1.promise, "x", t2, p2.promise], (v) => {
+					got = v;
+				});
 			});
 		});
 		await settle();
@@ -56,7 +58,7 @@ describe("an array await of tasks, promises and plain values", () => {
 		const a = signal(1);
 		let got = null;
 		root((r) => {
-			const t = r.task(async (c) => c.get(a) + 1);
+			const t = r.task((c) => Promise.resolve(c.get(a) + 1));
 			r.spawn((c) => {
 				c.suspend([Promise.resolve("p"), t, 3], (v) => {
 					got = v;
@@ -67,18 +69,16 @@ describe("an array await of tasks, promises and plain values", () => {
 		expect(got).toEqual(["p", 2, 3]);
 	});
 
-	test("a promise rejection fails the await at once, while a task still loads", async () => {
+	test("a promise rejection fails the wait at once, while a task still loads", async () => {
 		const gate = deferred();
 		const p = deferred();
 		let err = null;
 		root((r) => {
-			const slow = r.task(async (c) => c.suspend(gate.promise));
-			r.spawn(async (c) => {
-				try {
-					await c.suspend([slow, p.promise]);
-				} catch (e) {
+			const slow = r.task((c) => c.suspend(gate.promise, (v) => v));
+			r.spawn((c) => {
+				c.suspend([slow, p.promise], () => { }, (e) => {
 					err = e;
-				}
+				});
 			});
 		});
 		await settle();
@@ -94,14 +94,12 @@ describe("an array await of tasks, promises and plain values", () => {
 		const b = signal(1);
 		let runs = 0;
 		root((r) => {
-			const t1 = r.task(async (c) => c.get(a));
-			const t2 = r.task(async (c) => c.get(b));
-			r.spawn(async (c) => {
+			const t1 = r.task((c) => Promise.resolve(c.get(a)));
+			const t2 = r.task((c) => Promise.resolve(c.get(b)));
+			r.spawn((c) => {
 				runs++;
 				const p = runs === 1 ? Promise.reject("bad") : Promise.resolve(0);
-				try {
-					await c.suspend([t1, p, t2]);
-				} catch (e) { }
+				c.suspend([t1, p, t2], () => { }, (e) => { });
 			});
 		});
 		await settle();
@@ -119,18 +117,16 @@ describe("an array await of tasks, promises and plain values", () => {
 		let err = null;
 		let node = null;
 		root((r) => {
-			const bad = r.task(async (c) => {
+			const bad = r.task((c) => {
 				c.get(a);
-				throw new Error("task");
+				return Promise.reject(new Error("task"));
 			});
-			const after = r.task(async (c) => c.get(late));
-			node = r.spawn(async (c) => {
+			const after = r.task((c) => Promise.resolve(c.get(late)));
+			node = r.spawn((c) => {
 				runs++;
-				try {
-					await c.suspend([bad, p.promise, after]);
-				} catch (e) {
+				c.suspend([bad, p.promise, after], () => { }, (e) => {
 					err = e;
-				}
+				});
 			});
 		});
 		await settle();
@@ -146,17 +142,18 @@ describe("an array await of tasks, promises and plain values", () => {
 		expect(runs).toBe(2);
 	});
 
-	test("a re-run during the wait drops the old await's promises", async () => {
+	test("a re-run during the wait drops the old wait's promises", async () => {
 		const s = signal(0);
 		const first = deferred();
 		const seen = [];
 		root((r) => {
-			const t = r.task(async (c) => c.get(s));
-			r.spawn(async (c) => {
+			const t = r.task((c) => Promise.resolve(c.get(s)));
+			r.spawn((c) => {
 				const v = c.get(s);
 				const p = v === 0 ? first.promise : Promise.resolve("second");
-				const got = await c.suspend([t, p]);
-				seen.push(got[1]);
+				c.suspend([t, p], (got) => {
+					seen.push(got[1]);
+				});
 			});
 		});
 		await settle();
@@ -168,14 +165,14 @@ describe("an array await of tasks, promises and plain values", () => {
 	});
 });
 
-describeSrc("an array await's promises link nothing", () => {
-	test("a resolved await is linked to its tasks only", async () => {
+describeSrc("an array wait's promises link nothing", () => {
+	test("a resolved wait is linked to its tasks only", async () => {
 		const a = signal(1);
 		let node = null;
 		root((r) => {
-			const t = r.task(async (c) => c.get(a));
-			node = r.spawn(async (c) => {
-				await c.suspend([t, Promise.resolve(1), 2]);
+			const t = r.task((c) => Promise.resolve(c.get(a)));
+			node = r.spawn((c) => {
+				c.suspend([t, Promise.resolve(1), 2], () => { });
 			});
 		});
 		await settle();

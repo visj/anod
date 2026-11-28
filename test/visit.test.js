@@ -27,7 +27,10 @@ describeSrc("FLAG_VISIT", () => {
   test("a task settling to subscribers and waiters leaves no mark", async () => {
     const gate = later();
     const s = signal(1);
-    const t = c.task(async (cx) => cx.get(s) + (await cx.suspend(gate.promise)), 0);
+    const t = c.task((cx) => {
+      const v = cx.get(s);
+      cx.suspend(gate.promise, (g) => v + g);
+    }, 0);
     const nodes = [s, t];
     const seen = [];
     root((cx) => {
@@ -35,13 +38,15 @@ describeSrc("FLAG_VISIT", () => {
       nodes.push(cx.on(t, (v) => { seen.push(v); }));
       nodes.push(cx.compute((cx) => cx.get(t) * 2));
       /** A waiter only, and one that is a subscriber too. */
-      nodes.push(cx.spawn(async (cx) => { seen.push(await cx.suspend(t)); }));
-      nodes.push(cx.spawn(async (cx) => {
+      nodes.push(cx.spawn((cx) => { cx.suspend(t, (v) => { seen.push(v); }); }));
+      nodes.push(cx.spawn((cx) => {
         cx.get(s);
-        seen.push(await cx.suspend(t));
-        cx.get(t);
+        cx.suspend(t, (v) => {
+          seen.push(v);
+          cx.get(t);
+        });
       }));
-      nodes.push(cx.task(async (cx) => (await cx.suspend(t)) + 1, 0));
+      nodes.push(cx.task((cx) => { cx.suspend(t, (v) => v + 1); }, 0));
     });
     gate.resolve(10);
     await tick();
@@ -52,21 +57,21 @@ describeSrc("FLAG_VISIT", () => {
   test("a quiet settle leaves no mark", async () => {
     let gate = later();
     const s = signal(1);
-    const t = c.task(async (cx) => {
+    const t = c.task((cx) => {
       cx.get(s);
-      return cx.suspend(gate.promise);
+      return gate.promise;
     }, 0);
     const nodes = [s, t];
     root((cx) => {
       nodes.push(cx.effect(t, () => { }));
-      nodes.push(cx.spawn(async (cx) => { await cx.suspend(t); }));
+      nodes.push(cx.spawn((cx) => { cx.suspend(t, () => { }); }));
     });
     gate.resolve(5);
     await tick();
     gate = later();
     c.set(s, 2);
     root((cx) => {
-      nodes.push(cx.spawn(async (cx) => { await cx.suspend(t); }));
+      nodes.push(cx.spawn((cx) => { cx.suspend(t, () => { }); }));
     });
     /** The same value again: the waiters resolve, the subscribers are not marked stale. */
     gate.resolve(5);
@@ -74,24 +79,21 @@ describeSrc("FLAG_VISIT", () => {
     expect(marked(nodes)).toEqual([]);
   });
 
-  test("an array await and an error leave no mark", async () => {
+  test("an array suspend and an error leave no mark", async () => {
     const a = later();
     const b = later();
-    const t1 = c.task(async (cx) => cx.suspend(a.promise), 0);
-    const t2 = c.task(async (cx) => {
-      await cx.suspend(b.promise);
-      throw new Error("bad");
+    const t1 = c.task((cx) => a.promise, 0);
+    const t2 = c.task((cx) => {
+      cx.suspend(b.promise, () => {
+        throw new Error("bad");
+      });
     }, 0);
     const nodes = [t1, t2];
     let got;
     root((cx) => {
       cx.recover(() => true);
-      nodes.push(cx.spawn(async (cx) => {
-        try {
-          got = await cx.suspend([t1, t2]);
-        } catch (err) {
-          got = err;
-        }
+      nodes.push(cx.spawn((cx) => {
+        cx.suspend([t1, t2], (v) => { got = v; }, (err) => { got = err; });
       }));
       nodes.push(cx.effect(t1, () => { }));
     });
@@ -112,7 +114,7 @@ describeSrc("FLAG_VISIT", () => {
     const nodes = [t, k];
     root((cx) => {
       nodes.push(cx.effect(t, () => { }));
-      nodes.push(cx.spawn(async (cx) => { await cx.suspend(t); }));
+      nodes.push(cx.spawn((cx) => { cx.suspend(t, () => { }); }));
       nodes.push(cx.effect(k, (v) => {
         if (v === 1) {
           resolveT(3);
@@ -128,13 +130,14 @@ describeSrc("FLAG_VISIT", () => {
     const gate = later();
     const s = signal(1);
     const d1 = signal("a");
-    const t = c.task(async (cx) => {
+    const t = c.task((cx) => {
       let v = cx.get(s);
       const x = cx.get(d1);
-      await cx.suspend(gate.promise);
-      /** Read again after the await: duplicates in _deps. */
-      v += cx.get(s);
-      return v + x + cx.get(d1);
+      cx.suspend(gate.promise, () => {
+        /** Read again in the step: duplicates in _deps. */
+        v += cx.get(s);
+        return v + x + cx.get(d1);
+      });
     }, 0);
     const nodes = [s, d1, t];
     root((cx) => { nodes.push(cx.effect(t, () => { })); });
@@ -146,14 +149,15 @@ describeSrc("FLAG_VISIT", () => {
     expect(marked(nodes)).toEqual([]);
   });
 
-  test("a detected await cycle leaves no mark", async () => {
+  test("a detected suspend cycle leaves no mark", async () => {
     const gate = later();
     let t2;
-    const t1 = c.task(async (cx) => {
-      await cx.suspend(gate.promise);
-      return cx.suspend(t2);
+    const t1 = c.task((cx) => {
+      cx.suspend(gate.promise, () => {
+        cx.suspend(t2, (v) => v);
+      });
     }, 0);
-    t2 = c.task(async (cx) => cx.suspend(t1), 0);
+    t2 = c.task((cx) => { cx.suspend(t1, (v) => v); }, 0);
     const nodes = [t1, t2];
     gate.resolve();
     await tick();

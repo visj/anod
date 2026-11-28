@@ -71,10 +71,10 @@ describe("collection after disposal", () => {
         (() => {
             const r = root((r) => {
                 refs.push(new WeakRef(r.on(s, () => {})));
-                refs.push(new WeakRef(r.spawn(async (cx) => {
+                refs.push(new WeakRef(r.spawn((cx) => {
                     cx.shield(true);
                     cx.get(s);
-                    await cx.suspend(new Promise((res) => (release = res)));
+                    cx.suspend(new Promise((res) => (release = res)), () => { });
                 })));
             });
             refs.push(new WeakRef(r));

@@ -76,22 +76,23 @@ describe("optimistic update interceptor (async)", () => {
                 const name = signal("alice");
                 let serverLog = [];
 
-                c.spawn(async (c) => {
+                c.spawn((c) => {
                     let val = c.get(name);
                     let snapshot = val;
-                    try {
-                        /** Fake server call that echoes the value back. */
-                        let response = await c.suspend(
-                            Promise.resolve({ ok: true, value: val })
-                        );
-                        if (response.value !== snapshot) {
-                            c.set(name, response.value);
+                    /** Fake server call that echoes the value back. */
+                    c.suspend(
+                        Promise.resolve({ ok: true, value: val }),
+                        (response) => {
+                            if (response.value !== snapshot) {
+                                c.set(name, response.value);
+                            }
+                            serverLog.push("saved:" + response.value);
+                        },
+                        (e) => {
+                            c.set(name, snapshot);
+                            serverLog.push("rollback:" + snapshot);
                         }
-                        serverLog.push("saved:" + response.value);
-                    } catch (e) {
-                        c.set(name, snapshot);
-                        serverLog.push("rollback:" + snapshot);
-                    }
+                    );
                 });
 
                 /** Let the initial spawn settle. */
@@ -117,18 +118,18 @@ describe("optimistic update interceptor (async)", () => {
                 const count = signal(0);
                 let log = [];
 
-                c.spawn(async (c) => {
+                c.spawn((c) => {
                     let val = c.get(count);
                     let snapshot = val;
-                    try {
-                        await c.suspend(
-                            Promise.reject(new Error("server error"))
-                        );
-                    } catch (e) {
-                        /** Server rejected — roll back to what we had. */
-                        c.set(count, snapshot);
-                        log.push("rollback:" + snapshot);
-                    }
+                    c.suspend(
+                        Promise.reject(new Error("server error")),
+                        () => {},
+                        (e) => {
+                            /** Server rejected — roll back to what we had. */
+                            c.set(count, snapshot);
+                            log.push("rollback:" + snapshot);
+                        }
+                    );
                 });
 
                 settle().then(() => {
@@ -155,21 +156,22 @@ describe("optimistic update interceptor (async)", () => {
             root((c) => {
                 const price = signal(100);
 
-                c.spawn(async (c) => {
+                c.spawn((c) => {
                     let val = c.get(price);
                     let snapshot = val;
-                    try {
-                        /** Server always clamps to max 50. */
-                        let serverVal = Math.min(val, 50);
-                        let response = await c.suspend(
-                            Promise.resolve({ value: serverVal })
-                        );
-                        if (response.value !== snapshot) {
-                            c.set(price, response.value);
+                    /** Server always clamps to max 50. */
+                    let serverVal = Math.min(val, 50);
+                    c.suspend(
+                        Promise.resolve({ value: serverVal }),
+                        (response) => {
+                            if (response.value !== snapshot) {
+                                c.set(price, response.value);
+                            }
+                        },
+                        (e) => {
+                            c.set(price, snapshot);
                         }
-                    } catch (e) {
-                        c.set(price, snapshot);
-                    }
+                    );
                 });
 
                 settle().then(() => {
@@ -196,21 +198,22 @@ describe("optimistic update interceptor (async)", () => {
                 const value = signal("a");
                 let saves = [];
 
-                c.spawn(async (c) => {
+                c.spawn((c) => {
                     let val = c.get(value);
                     let snapshot = val;
-                    try {
-                        /** Simulate server latency. */
-                        let response = await c.suspend(
-                            new Promise((r) => setTimeout(() => r({ value: val }), 10))
-                        );
-                        saves.push(response.value);
-                        if (response.value !== snapshot) {
-                            c.set(value, response.value);
+                    /** Simulate server latency. */
+                    c.suspend(
+                        new Promise((r) => setTimeout(() => r({ value: val }), 10)),
+                        (response) => {
+                            saves.push(response.value);
+                            if (response.value !== snapshot) {
+                                c.set(value, response.value);
+                            }
+                        },
+                        (e) => {
+                            c.set(value, snapshot);
                         }
-                    } catch (e) {
-                        c.set(value, snapshot);
-                    }
+                    );
                 });
 
                 /** Rapid-fire writes — each one restarts the spawn,
@@ -235,19 +238,19 @@ describe("optimistic update interceptor (async)", () => {
                 const s = signal("init");
                 let spawnRuns = 0;
 
-                c.spawn(async (c) => {
+                c.spawn((c) => {
                     spawnRuns++;
                     let val = c.get(s);
                     let snapshot = val;
-                    try {
-                        await c.suspend(
-                            Promise.reject(new Error("fail"))
-                        );
-                    } catch (e) {
-                        /** Rollback via c.set — should NOT re-trigger
-                         *  this spawn because of the interceptor pattern. */
-                        c.set(s, snapshot);
-                    }
+                    c.suspend(
+                        Promise.reject(new Error("fail")),
+                        () => {},
+                        (e) => {
+                            /** Rollback via c.set — should NOT re-trigger
+                             *  this spawn because of the interceptor pattern. */
+                            c.set(s, snapshot);
+                        }
+                    );
                 });
 
                 settle().then(() => {
@@ -269,12 +272,13 @@ describe("optimistic update interceptor (async)", () => {
 
 
 describe("a post made from a node's context", () => {
-    /** Runs fn(c) from a spawn after an await, when the engine is idle. */
+    /** Runs fn(c) from a spawn's step, when the engine is idle. */
     function whenIdle(fn) {
         root((c) => {
-            c.spawn(async (c) => {
-                await c.suspend(tick());
-                fn(c);
+            c.spawn((c) => {
+                c.suspend(tick(), () => {
+                    fn(c);
+                });
             });
         });
         return settle();
@@ -288,7 +292,7 @@ describe("a post made from a node's context", () => {
             c.effect((c) => { log.top.push(c.get(viaTop) + ":" + c.loading(viaTop)); });
             c.effect((c) => { log.ctx.push(c.get(viaCtx) + ":" + c.loading(viaCtx)); });
         });
-        const slow = async (c, t) => { c.set(t, 5); await settle(); };
+        const slow = (c, t) => { c.set(t, 5); return settle(); };
         c.post(slow, viaTop);
         await whenIdle((c) => {
             c.post(slow, viaCtx);
@@ -303,13 +307,14 @@ describe("a post made from a node's context", () => {
         const r = c.task(() => 0);
         let runs = 0;
         root((c) => {
-            c.spawn(async (c) => {
+            c.spawn((c) => {
                 runs++;
                 c.loading(r);
-                await c.suspend(tick());
-                if (runs === 1) {
-                    c.post(async (c) => { c.set(r, 1); await settle(); });
-                }
+                c.suspend(tick(), () => {
+                    if (runs === 1) {
+                        c.post((c) => { c.set(r, 1); return settle(); });
+                    }
+                });
             });
         });
         await settle();

@@ -430,14 +430,15 @@ describe("c.post()", () => {
             const gate = {};
             const a = c.task(() => "");
             const b = c.task(() => "");
-            const run = (name, first, second) => c.post(async (c) => {
+            const run = (name, first, second) => c.post((c) => {
                 c.set(first, (v) => v + name);
-                await new Promise((resolve) => { gate[name] = resolve; });
-                c.set(second, (v) => v + name);
-                await c.suspend(() => new Promise((resolve) => {
-                    sent.push(name);
-                    open[name] = resolve;
-                }));
+                c.suspend(new Promise((resolve) => { gate[name] = resolve; }), () => {
+                    c.set(second, (v) => v + name);
+                    c.suspend(() => new Promise((resolve) => {
+                        sent.push(name);
+                        open[name] = resolve;
+                    }));
+                });
             });
             run("old", a, b);
             run("new", b, a);
@@ -636,12 +637,12 @@ describe("c.post()", () => {
             expect(c.peek(t)).toBe(5);
         });
 
-        test("to a loading task resumes what awaits it, with the value", async () => {
+        test("to a loading task resumes what waits on it, with the value", async () => {
             const t = c.task(() => new Promise(() => {}), 0);
             let got;
             const r = root((c) => {
-                c.spawn(async (c) => {
-                    got = await c.suspend(t);
+                c.spawn((c) => {
+                    c.suspend(t, (v) => { got = v; });
                 });
             });
             await tick();
@@ -654,7 +655,7 @@ describe("c.post()", () => {
         test("to a stale task is its value until the load that was due answers, which gets it as prev", async () => {
             const s = signal(1);
             const prevs = [];
-            const t = c.task(async (c, prev) => { prevs.push(prev); return c.get(s) * 10; });
+            const t = c.task((c, prev) => { prevs.push(prev); return Promise.resolve(c.get(s) * 10); });
             await tick();
             expect(c.peek(t)).toBe(10);
             c.set(s, 2);
@@ -669,7 +670,7 @@ describe("c.post()", () => {
 
         test("to a task that has never run seeds it: its first run gets the write as prev", async () => {
             const prevs = [];
-            const t = c.task(async (c, prev) => { prevs.push(prev); return "loaded"; }, "seed", Mode.Lazy);
+            const t = c.task((c, prev) => { prevs.push(prev); return Promise.resolve("loaded"); }, "seed", Mode.Lazy);
             c.set(t, "written");
             expect(prevs).toEqual([]);
             expect(c.peek(t)).toBe("written");
@@ -679,7 +680,7 @@ describe("c.post()", () => {
         });
 
         test("to a failed task replaces the error", async () => {
-            const t = c.task(async () => { throw new Error("boom"); });
+            const t = c.task(() => Promise.reject(new Error("boom")));
             await tick();
             expect(t.is(Status.Error)).toBe(true);
             c.set(t, "fine");
@@ -720,7 +721,7 @@ describe("c.post()", () => {
             const { request, take } = requests();
             const id = signal(1);
             let loads = 0;
-            const t = c.task(async (c) => { loads++; return "list" + c.get(id); });
+            const t = c.task((c) => { loads++; return Promise.resolve("list" + c.get(id)); });
             await tick();
             const seen = [];
             c.effect((c) => { seen.push(c.get(t)); });
@@ -739,7 +740,7 @@ describe("c.post()", () => {
         test("refresh() waits for the posts too", async () => {
             const { request, take } = requests();
             let loads = 0;
-            const t = c.task(async () => { loads++; return "v" + loads; });
+            const t = c.task(() => { loads++; return Promise.resolve("v" + loads); });
             await tick();
             c.post((c) => {
                 c.set(t, "guess");
@@ -757,11 +758,11 @@ describe("c.post()", () => {
         test("a post on a failed task writes over its last value, and clears the error", async () => {
             const { request, take } = requests();
             const fail = signal(false);
-            const t = c.task(async (c) => {
+            const t = c.task((c) => {
                 if (c.get(fail)) {
-                    throw new Error("boom");
+                    return Promise.reject(new Error("boom"));
                 }
-                return "ok";
+                return Promise.resolve("ok");
             });
             await tick();
             c.set(fail, true);
@@ -777,10 +778,10 @@ describe("c.post()", () => {
             expect([t.is(Status.Error), c.peek(t)]).toEqual([false, "ok+a"]);
         });
 
-        test("a spawn that awaits a task whose dep changed meanwhile gets the reloaded value", async () => {
+        test("a spawn that waits on a task whose dep changed meanwhile gets the reloaded value", async () => {
             const { request, take } = requests();
             const id = signal(1);
-            const t = c.task(async (c) => "list" + c.get(id));
+            const t = c.task((c) => Promise.resolve("list" + c.get(id)));
             await tick();
             c.post((c) => {
                 c.set(t, (v) => v + "+a");
@@ -789,8 +790,8 @@ describe("c.post()", () => {
             c.set(id, 2);
             const got = [];
             const r = root((c) => {
-                c.spawn(async (c) => {
-                    got.push(await c.suspend(t));
+                c.spawn((c) => {
+                    c.suspend(t, (v) => { got.push(v); });
                 });
             });
             await tick();
@@ -805,7 +806,7 @@ describe("c.post()", () => {
             const { request, take } = requests();
             const id = signal(1);
             let loads = 0;
-            const t = c.task(async (c) => { loads++; return "list" + c.get(id); }, void 0, Mode.Eager);
+            const t = c.task((c) => { loads++; return Promise.resolve("list" + c.get(id)); }, void 0, Mode.Eager);
             await tick();
             c.post((c) => {
                 c.set(t, "guess");
@@ -820,7 +821,7 @@ describe("c.post()", () => {
             expect(c.peek(t)).toBe("list2");
         });
 
-        test("a spawn that awaits the task gets the value the posts leave", async () => {
+        test("a spawn that waits on the task gets the value the posts leave", async () => {
             const { request, take } = requests();
             const t = c.task(() => 1);
             let got;
@@ -829,8 +830,8 @@ describe("c.post()", () => {
                 request(c, "a", (answer) => { c.set(t, answer); });
             });
             const r = root((c) => {
-                c.spawn(async (c) => {
-                    got = await c.suspend(t);
+                c.spawn((c) => {
+                    c.suspend(t, (v) => { got = v; });
                 });
             });
             await tick();
@@ -842,14 +843,15 @@ describe("c.post()", () => {
         });
     });
 
-    describe("an async post", () => {
-        test("awaits its request, which is sent in turn, and ends when the fn does", async () => {
+    describe("a post with steps", () => {
+        test("its step gets the answer of its request, which is sent in turn, and its return ends the post", async () => {
             const api = endpoint();
             const qty = c.task(() => 1);
-            const setQty = async (c, n) => {
+            const setQty = (c, n) => {
                 c.set(qty, n);
-                const answer = await c.suspend(() => api(n));
-                c.set(qty, answer);
+                c.suspend(() => api(n), (answer) => {
+                    c.set(qty, answer);
+                });
             };
             c.post(setQty, 2);
             c.post(setQty, 3);
@@ -870,9 +872,9 @@ describe("c.post()", () => {
             const errors = [];
             const r = root((c) => {
                 c.recover((err) => { errors.push(err.error.message); });
-                c.post(async (c, n) => {
+                c.post((c, n) => {
                     c.set(qty, n);
-                    await c.suspend(() => api(n));
+                    c.suspend(() => api(n), () => {});
                 }, 2);
             });
             expect(c.peek(qty)).toBe(2);
@@ -883,23 +885,49 @@ describe("c.post()", () => {
             c.dispose(r);
         });
 
-        test("a promise passed to suspend is returned as it is: sent already, in no order", async () => {
+        test("a promise passed to suspend with a step is sent already, and its answer is taken in turn", async () => {
             const api = endpoint();
             const list = c.task(() => "");
-            const add = async (c, item) => {
+            const steps = [];
+            const add = (c, item) => {
                 c.set(list, (v) => v + item);
-                await c.suspend(api(item));
+                c.suspend(api(item), () => { steps.push(item); });
             };
             c.post(add, "a");
             c.post(add, "b");
             expect(api.args()).toEqual(["a", "b"]);
             api.calls[1].resolve();
             await tick();
+            expect(steps).toEqual([]);
             expect(c.peek(list)).toBe("ab");
             expect(list.is(Status.Loading)).toBe(true);
             api.calls[0].resolve();
             await tick();
+            expect(steps).toEqual(["a", "b"]);
             expect([c.peek(list), list.is(Status.Loading)]).toEqual(["ab", false]);
+        });
+
+        test("a promise it returns is sent already, in no order", async () => {
+            const api = endpoint();
+            const list = c.task(() => "");
+            const add = (c, item) => {
+                c.set(list, (v) => v + item);
+                return api(item);
+            };
+            const r = root((c) => {
+                c.recover(() => {});
+                c.post(add, "a");
+                c.post(add, "b");
+            });
+            expect(api.args()).toEqual(["a", "b"]);
+            api.calls[1].reject(new Error("no"));
+            await tick();
+            /** The newer one failed while the older is unsettled. */
+            expect([c.peek(list), list.is(Status.Loading)]).toEqual(["a", true]);
+            api.calls[0].resolve();
+            await tick();
+            expect([c.peek(list), list.is(Status.Loading)]).toEqual(["a", false]);
+            c.dispose(r);
         });
 
         test("a fn that returns a promise ends with it", async () => {
@@ -915,16 +943,17 @@ describe("c.post()", () => {
             expect([c.peek(qty), qty.is(Status.Loading)]).toEqual([7, false]);
         });
 
-        test("writes after an await land together", async () => {
+        test("a step's writes land together", async () => {
             const api = endpoint();
             const a = c.task(() => 1);
             const b = c.task(() => 1);
             const seen = [];
             c.effect((c) => { seen.push([c.get(a), c.get(b)]); });
-            c.post(async (c) => {
-                await c.suspend(() => api());
-                c.set(a, 2);
-                c.set(b, 2);
+            c.post((c) => {
+                c.suspend(() => api(), () => {
+                    c.set(a, 2);
+                    c.set(b, 2);
+                });
             });
             api.calls[0].resolve();
             await tick();
@@ -939,11 +968,12 @@ describe("c.post()", () => {
             const errors = [];
             const r = root((c) => {
                 c.recover((err) => { errors.push(err.error.message); });
-                c.post(async (c) => {
+                c.post((c) => {
                     c.set(from, "");
                     c.set(to, "x");
-                    await c.suspend(() => first());
-                    await c.suspend(() => second());
+                    c.suspend(() => first(), () => {
+                        c.suspend(() => second());
+                    });
                 });
             });
             expect([c.peek(from), c.peek(to)]).toEqual(["", "x"]);
@@ -959,10 +989,11 @@ describe("c.post()", () => {
             const first = endpoint();
             const second = endpoint();
             const t = c.task(() => "");
-            c.post(async (c) => {
+            c.post((c) => {
                 c.set(t, "guess");
-                await c.suspend(() => first());
-                await c.suspend(() => second());
+                c.suspend(() => first(), () => {
+                    c.suspend(() => second(), () => {});
+                });
             });
             first.calls[0].resolve();
             await tick();
@@ -1184,7 +1215,7 @@ describe("c.post()", () => {
         test("a waiter gets a value when the log ends on a task whose dep turned out unchanged", async () => {
             const s = signal(1);
             const parity = c.compute((c) => c.get(s) % 2);
-            const t = c.task(async (c) => "L" + c.get(parity));
+            const t = c.task((c) => Promise.resolve("L" + c.get(parity)));
             await tick();
             let got = "never", answer;
             c.post((pc) => {
@@ -1197,7 +1228,7 @@ describe("c.post()", () => {
                 });
             });
             const r = root((c) => {
-                c.spawn(async (c) => { got = await c.suspend(t); });
+                c.spawn((c) => { c.suspend(t, (v) => { got = v; }); });
             });
             answer(3);
             await tick();
@@ -1206,12 +1237,13 @@ describe("c.post()", () => {
             c.dispose(r);
         });
 
-        test("a load that a post dropped can't hold the task by going on to its next await", async () => {
+        test("a load that a post dropped can't hold the task by taking its next step", async () => {
             let response, parsed, settle, runs = 0;
-            const t = c.task(async (c) => {
+            const t = c.task((c) => {
                 runs++;
-                await new Promise((resolve) => { response = resolve; });
-                return await c.suspend(new Promise((resolve) => { parsed = resolve; }));
+                c.suspend(new Promise((resolve) => { response = resolve; }), () => {
+                    c.suspend(new Promise((resolve) => { parsed = resolve; }), (v) => v);
+                });
             }, "seed");
             c.post((pc) => {
                 pc.set(t, "guess");
@@ -1233,12 +1265,12 @@ describe("c.post()", () => {
 
         test("a failed task written by a post that fails loads again, and is not left looking healthy", async () => {
             let loads = 0, fail;
-            const t = c.task(async () => {
+            const t = c.task(() => {
                 loads++;
                 if (loads === 1) {
-                    throw new Error("load failed");
+                    return Promise.reject(new Error("load failed"));
                 }
-                return "loaded";
+                return Promise.resolve("loaded");
             }, "seed");
             await tick();
             expect(t.is(Status.Error)).toBe(true);
@@ -1280,7 +1312,7 @@ describe("c.post()", () => {
             expect(c.peek(t)).toBe(2);
         });
 
-        test("a reader that throws does not fail an async post that is about to send", async () => {
+        test("a reader that throws does not fail a post whose step is about to send", async () => {
             const t = c.task(() => 1);
             let bad = false, answer1;
             const sent = [], failed = [], readerErrors = [];
@@ -1295,12 +1327,13 @@ describe("c.post()", () => {
             });
             const r = root((c) => {
                 c.recover((err) => { failed.push(err.error.message); });
-                c.post(async (pc) => {
+                c.post((pc) => {
                     pc.set(t, 2);
-                    await pc.suspend(() => new Promise((resolve) => { sent.push("r1"); answer1 = resolve; }));
-                    bad = true;
-                    pc.set(t, 3);
-                    await pc.suspend(() => { sent.push("r2"); return Promise.resolve(); });
+                    pc.suspend(() => new Promise((resolve) => { sent.push("r1"); answer1 = resolve; }), () => {
+                        bad = true;
+                        pc.set(t, 3);
+                        pc.suspend(() => { sent.push("r2"); return Promise.resolve(); }, () => {});
+                    });
                 });
             });
             answer1();
@@ -1326,12 +1359,13 @@ describe("c.post()", () => {
                 });
                 root((c) => {
                     c.recover((err) => { failed.push(err.error.message); });
-                    c.post(async (pc) => {
+                    c.post((pc) => {
                         pc.set(t, 2);
-                        await pc.suspend(() => new Promise((resolve) => { sent.push("r1"); answer1 = resolve; }));
-                        bad = true;
-                        pc.set(t, 3);
-                        await pc.suspend(() => { sent.push("r2"); return Promise.resolve(); });
+                        pc.suspend(() => new Promise((resolve) => { sent.push("r1"); answer1 = resolve; }), () => {
+                            bad = true;
+                            pc.set(t, 3);
+                            pc.suspend(() => { sent.push("r2"); return Promise.resolve(); }, () => {});
+                        });
                     });
                 });
                 answer1();
@@ -1388,7 +1422,7 @@ describe("c.post()", () => {
             }, "seed");
             let got = "never";
             const r = root((c) => {
-                c.spawn(async (c) => { got = await c.suspend(t); });
+                c.spawn((c) => { c.suspend(t, (v) => { got = v; }); });
             });
             await tick();
             c.post((pc) => { pc.set(t, "x"); });
@@ -1405,20 +1439,20 @@ describe("c.post()", () => {
         test("a waiter on both resumes once, after the stale one has loaded again", async () => {
             const { request, take } = requests();
             const id = signal(1);
-            const a = c.task(async () => "a");
+            const a = c.task(() => Promise.resolve("a"));
             const answers = [];
             let loads = 0;
             const b = c.task((c) => {
                 loads++;
                 c.get(id);
-                return c.suspend(new Promise((resolve) => { answers.push(resolve); }));
+                c.suspend(new Promise((resolve) => { answers.push(resolve); }), (v) => v);
             }, "b0");
             answers[0]("b1");
             await tick();
             const got = [];
             const r = root((c) => {
-                c.spawn(async (c) => {
-                    got.push((await c.suspend([a, b])).join("|"));
+                c.spawn((c) => {
+                    c.suspend([a, b], (vs) => { got.push(vs.join("|")); });
                 });
                 c.spawn((c) => {
                     c.suspend(b, (v) => { got.push("cb:" + v); });

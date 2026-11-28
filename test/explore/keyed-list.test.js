@@ -289,11 +289,12 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
         const log = [];
         const r = root((r) => {
             For(r, items, (x) => x, (rc, x) => {
-                rc.spawn(async (c) => {
+                rc.spawn((c) => {
                     c.shield(true);
                     log.push("start " + x);
-                    await c.suspend(new Promise((res) => { release = res; }));
-                    log.push("end " + x);
+                    c.suspend(new Promise((res) => { release = res; }), () => {
+                        log.push("end " + x);
+                    });
                 });
             });
         });

@@ -735,35 +735,6 @@ describe("edge cases", () => {
         });
     });
 
-    describe("async iterable via task", () => {
-        test("async iterable task settles on each yield", async () => {
-            const resolvers = [];
-            const iter = {
-                [Symbol.asyncIterator]() { return this; },
-                next() { return new Promise(r => resolvers.push(r)); },
-                return() { return Promise.resolve({ done: true }); }
-            };
-
-            const c1 = c.task(() => iter);
-            const values = [];
-
-            c.effect(c => {
-                const v = c.get(c1);
-                if (!c1.is(Status.Loading)) {
-                    values.push(v);
-                }
-            });
-
-            resolvers[0]({ value: 10, done: false });
-            await tick();
-            expect(values).toEqual([10]);
-
-            resolvers[1]({ value: 20, done: false });
-            await tick();
-            expect(values).toEqual([10, 20]);
-        });
-    });
-
     describe("seed value", () => {
         test("compute receives seed as prev on first run", () => {
             let received;
@@ -986,7 +957,7 @@ describe("edge cases", () => {
             c.dispose(r);
         });
 
-        test("a dep a stream's idle check runs pulls a new compute; a later recompute of it to the same value does not re-run the dep", async () => {
+        test("a dep a task's idle check runs pulls a new compute; a later recompute of it to the same value does not re-run the dep", async () => {
             /** Every node the check runs, a compute pulled for the first time included, runs at one time. */
             const s1 = signal(0);
             const other = signal(10);
@@ -1001,10 +972,7 @@ describe("edge cases", () => {
             const p = new Promise(r => { resolve = r; });
             c.task(c => {
                 c.get(d);
-                return (async function* () {
-                    await p;
-                    yield 1;
-                })();
+                return c.suspend(p, () => 1);
             });
             await tick();
             c.set(s1, 1);

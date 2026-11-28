@@ -194,9 +194,9 @@ describe("action ownership", () => {
     const seen = [];
     let release;
     const r = root((cx) => {
-      cx.spawn(async (cx) => {
+      cx.spawn((cx) => {
         cx.shield(true);
-        await cx.suspend(new Promise((res) => { release = res; }));
+        cx.suspend(new Promise((res) => { release = res; }), () => { });
       });
       cx.on(s, (v) => { seen.push(v); });
     });
@@ -361,11 +361,11 @@ describe("action errors", () => {
 describe("action reads", () => {
   test("bound to a task, it runs when the task settles", async () => {
     let resolve;
-    const t = c.task(async (cx) => cx.suspend(new Promise((r) => { resolve = r; })), 0);
+    const t = c.task((cx) => new Promise((r) => { resolve = r; }), 0);
     const seen = [];
     const a = c.on(t, (v) => { seen.push(v); });
     let waited;
-    c.spawn(async (cx) => { waited = await cx.suspend(t); });
+    c.spawn((cx) => { cx.suspend(t, (v) => { waited = v; }); });
     resolve(5);
     await new Promise((r) => setTimeout(r, 0));
     expect(waited).toBe(5);

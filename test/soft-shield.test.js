@@ -23,15 +23,16 @@ function deferred() {
 /** A task over `s` that loads one deferred per run, shielded softly. */
 function shieldedTask(s, log) {
   const loads = [];
-  const t = c.task(async (cx) => {
+  const t = c.task((cx) => {
     const v = cx.get(s);
     cx.shield();
     const d = deferred();
     loads.push(d);
     cx.controller().signal.addEventListener("abort", () => log.push("abort " + v));
-    const res = await cx.suspend(d.promise);
-    log.push("done " + v);
-    return res + v;
+    return cx.suspend(d.promise, (res) => {
+      log.push("done " + v);
+      return res + v;
+    });
   });
   return { t, loads };
 }
@@ -65,16 +66,17 @@ describe("a soft-shielded task", () => {
     const log = [];
     const gates = [];
     const loads = [];
-    const t = c.task(async (cx) => {
+    const t = c.task((cx) => {
       const v = cx.get(s);
       cx.controller().signal.addEventListener("abort", () => log.push("abort " + v));
       const g = deferred();
       gates.push(g);
-      await cx.suspend(g.promise);
-      cx.shield();
-      const d = deferred();
-      loads.push(d);
-      return (await cx.suspend(d.promise)) + v;
+      return cx.suspend(g.promise, () => {
+        cx.shield();
+        const d = deferred();
+        loads.push(d);
+        return cx.suspend(d.promise, (x) => x + v);
+      });
     });
     const r = root((r) => {
       r.effect((cx) => { cx.get(t); });
@@ -151,27 +153,6 @@ describe("a soft-shielded task", () => {
     c.dispose(r);
   });
 
-  test("an await of it from a spawn that reads it is dropped by the re-run: the spawn runs again on the new result", async () => {
-    const s = signal(1);
-    const log = [];
-    const { t, loads } = shieldedTask(s, log);
-    const got = [];
-    const r = root((r) => {
-      r.spawn(async (cx) => {
-        got.push(await cx.suspend(t));
-      });
-    });
-    c.set(s, 2);
-    loads[0].resolve("a");
-    await settle();
-    loads[1].resolve("b");
-    await settle();
-    /** The await resumed the spawn, which the task's re-run, a change
-     *  of what it awaited, ran again before its continuation. */
-    expect(got).toEqual(["b2"]);
-    c.dispose(r);
-  });
-
   test("an owner that runs again disposes it at once: its request is aborted, and its answer dropped", async () => {
     const route = signal("a");
     const log = [];
@@ -180,13 +161,13 @@ describe("a soft-shielded task", () => {
     const r = root((r) => {
       r.effect((cx) => {
         const at = cx.get(route);
-        t = cx.task(async (cx) => {
+        t = cx.task((cx) => {
           cx.shield();
           cx.controller().signal.addEventListener("abort", () => log.push("abort " + at));
           cx.cleanup(() => log.push("cleanup " + at));
           const d = deferred();
           loads.push(d);
-          return await cx.suspend(d.promise);
+          return cx.suspend(d.promise, (v) => v);
         });
       });
     });
@@ -207,14 +188,15 @@ describe("a soft-shielded spawn", () => {
     const log = [];
     const loads = [];
     const r = root((r) => {
-      r.spawn(async (cx) => {
+      r.spawn((cx) => {
         const v = cx.get(s);
         cx.shield();
         cx.controller().signal.addEventListener("abort", () => log.push("abort " + v));
         const d = deferred();
         loads.push(d);
-        await cx.suspend(d.promise);
-        log.push("done " + v);
+        cx.suspend(d.promise, () => {
+          log.push("done " + v);
+        });
       });
     });
     c.set(s, 2);
@@ -234,12 +216,13 @@ describe("a soft-shielded spawn", () => {
     const d = deferred();
     let sp;
     const r = root((r) => {
-      sp = r.spawn(async (cx) => {
+      sp = r.spawn((cx) => {
         cx.shield();
         cx.controller().signal.addEventListener("abort", () => log.push("abort"));
         cx.cleanup(() => log.push("cleanup"));
-        await cx.suspend(d.promise);
-        log.push("resumed");
+        cx.suspend(d.promise, () => {
+          log.push("resumed");
+        });
       });
     });
     c.dispose(r);
@@ -258,11 +241,12 @@ describe("a soft-shielded spawn", () => {
     const errors = [];
     const r = root((r) => {
       r.recover((err) => { errors.push(err.error); });
-      sp = r.spawn(async (cx) => {
+      sp = r.spawn((cx) => {
         runs.push(cx.get(s));
         cx.shield();
-        await cx.suspend(d.promise);
-        throw "boom";
+        cx.suspend(d.promise, () => {
+          throw "boom";
+        });
       });
     });
     c.set(s, 2);
@@ -294,11 +278,12 @@ describe("a soft-shielded spawn", () => {
     const d = deferred();
     const r = root((r) => {
       r.cleanup(() => log.push("root cleanup"));
-      r.spawn(async (cx) => {
+      r.spawn((cx) => {
         cx.shield();
         cx.shield(true);
-        await cx.suspend(d.promise);
-        log.push("done");
+        cx.suspend(d.promise, () => {
+          log.push("done");
+        });
       });
     });
     c.dispose(r);
@@ -323,7 +308,7 @@ describe("a soft-shielded spawn", () => {
   });
 });
 
-describe("a soft shield outside a held step", () => {
+describe("a soft shield over a returned promise or a chain of steps", () => {
   test("a task that returns its promise without awaiting it settles stale, then runs once more", async () => {
     const s = signal(1);
     const loads = [];
@@ -396,20 +381,22 @@ describe("a soft shield outside a held step", () => {
     c.dispose(r);
   });
 
-  test("a spawn's next await after a held-back change still resumes", async () => {
+  test("a spawn's next step after a held-back change still runs", async () => {
     const s = signal(1);
     const log = [];
     const d1 = deferred();
     const d2 = deferred();
     const r = root((r) => {
-      r.spawn(async (cx) => {
+      r.spawn((cx) => {
         const v = cx.get(s);
         if (v === 1) {
           cx.shield();
-          await cx.suspend(d1.promise);
-          log.push("first " + v);
-          await cx.suspend(d2.promise);
-          log.push("second " + v);
+          cx.suspend(d1.promise, () => {
+            log.push("first " + v);
+            cx.suspend(d2.promise, () => {
+              log.push("second " + v);
+            });
+          });
         } else {
           log.push("run " + v);
         }
@@ -441,20 +428,18 @@ describe("a soft shield's lifetime", () => {
   test("it ends with its run: a later run that does not shield is ended by a change", async () => {
     const s = signal(1);
     const log = [];
-    const t = c.task(async (cx) => {
+    const t = c.task((cx) => {
       const v = cx.get(s);
       if (v === 1) {
         cx.shield();
         return v;
       }
       cx.controller().signal.addEventListener("abort", () => log.push("abort " + v));
-      await cx.suspend(new Promise(() => {}));
+      return cx.suspend(new Promise(() => {}), () => {});
     });
     const r = root((r) => {
       r.effect((cx) => { cx.get(t); });
     });
-    /** An async fn's run loads until its promise settles, even one that
-     *  returns at once. */
     await settle();
     c.set(s, 2);
     c.set(s, 3);
@@ -466,14 +451,14 @@ describe("a soft shield's lifetime", () => {
     const s = signal(1);
     const log = [];
     const r = root((r) => {
-      r.spawn(async (cx) => {
+      r.spawn((cx) => {
         const v = cx.get(s);
         if (v === 1) {
           cx.shield();
           return;
         }
         cx.controller().signal.addEventListener("abort", () => log.push("abort " + v));
-        await cx.suspend(new Promise(() => {}));
+        cx.suspend(new Promise(() => {}), () => {});
       });
     });
     await settle();
@@ -487,13 +472,13 @@ describe("a soft shield's lifetime", () => {
     const s = signal(1);
     const log = [];
     const loads = [];
-    const t = c.task(async (cx) => {
+    const t = c.task((cx) => {
       const v = cx.get(s);
       cx.shield(true);
       cx.controller().signal.addEventListener("abort", () => log.push("abort " + v));
       const d = deferred();
       loads.push(d);
-      return (await cx.suspend(d.promise)) + v;
+      return cx.suspend(d.promise, (x) => x + v);
     });
     const r = root((r) => {
       r.effect((cx) => { cx.get(t); });
@@ -507,8 +492,19 @@ describe("a soft shield's lifetime", () => {
   });
 });
 
-describe("a soft shield in a guarded step's window", () => {
-  test("an owner that re-runs in the window waits for the continuation's step, and its next suspend stops the run", async () => {
+/**
+ * Ported to callbacks (2026-11-28). This describe pinned that the hold
+ * of a guarded await's window stays a hard lock under a soft shield.
+ * With callbacks there is no window: anod checks the step is live and
+ * calls it in one go. The guarantee behind the hold is kept: a step
+ * that has been let through runs to its end before a re-run or a
+ * disposal of its node or its owners takes effect, even under a soft
+ * shield, whether the step itself caused it (a write, a dispose()) or
+ * another job reacting to the step's write did. Its next suspend then
+ * stops the run.
+ */
+describe("a soft shield while a step callback runs", () => {
+  test("an owner that the step's own write re-runs waits for the step to return, and its next suspend stops the run", async () => {
     const s = signal(1);
     const g = deferred();
     const log = [];
@@ -517,13 +513,85 @@ describe("a soft shield in a guarded step's window", () => {
         const v = cx.get(s);
         log.push("owner " + v);
         if (v === 1) {
-          cx.spawn(async (cx) => {
+          cx.spawn((cx) => {
             cx.shield();
             cx.cleanup(() => log.push("clean"));
-            const x = await cx.suspend(g.promise);
-            log.push("continued " + x);
-            await cx.suspend(tick());
-            log.push("never");
+            cx.suspend(g.promise, (x) => {
+              log.push("continued " + x);
+              c.set(s, 2);
+              log.push("after set " + c.peek(s));
+              cx.suspend(tick(), () => {
+                log.push("never");
+              });
+            });
+          });
+        }
+      });
+    });
+    g.resolve("a");
+    await settle();
+    expect(log).toEqual(["owner 1", "continued a", "after set 1", "clean", "owner 2"]);
+    c.dispose(r);
+  });
+
+  test("an owner that another job re-runs, reacting to the step's write, waits for the step to return, and its next suspend stops the run", async () => {
+    const s = signal(1);
+    const kick = signal(0);
+    const g = deferred();
+    const log = [];
+    const r = root((r) => {
+      r.effect((cx) => {
+        const v = cx.get(s);
+        log.push("owner " + v);
+        if (v === 1) {
+          cx.spawn((cx) => {
+            cx.shield();
+            cx.cleanup(() => log.push("clean"));
+            cx.suspend(g.promise, (x) => {
+              log.push("continued " + x);
+              c.set(kick, 1);
+              log.push("after kick");
+              cx.suspend(tick(), () => {
+                log.push("never");
+              });
+            });
+          });
+        }
+      });
+    });
+    const other = root((r) => {
+      r.effect((cx) => {
+        if (cx.get(kick) === 1) {
+          log.push("job");
+          c.set(s, 2);
+        }
+      });
+    });
+    g.resolve("a");
+    await settle();
+    expect(log).toEqual(["owner 1", "continued a", "after kick", "job", "clean", "owner 2"]);
+    c.dispose(r);
+    c.dispose(other);
+  });
+
+  test("an owner that re-runs once the step has returned drops the step's next suspend", async () => {
+    const s = signal(1);
+    const g = deferred();
+    const log = [];
+    const r = root((r) => {
+      r.effect((cx) => {
+        const v = cx.get(s);
+        log.push("owner " + v);
+        if (v === 1) {
+          cx.spawn((cx) => {
+            cx.shield();
+            cx.cleanup(() => log.push("clean"));
+            cx.suspend(g.promise, (x) => {
+              log.push("continued " + x);
+              cx.suspend(tick(), () => {
+                log.push("never");
+              });
+            });
           });
         }
       });
@@ -535,45 +603,113 @@ describe("a soft shield in a guarded step's window", () => {
     c.dispose(r);
   });
 
-  test("a disposal in the window waits for the continuation's step, and its next suspend stops the run", async () => {
+  test("an owner that re-runs before the step is called drops the step: there is no window to hold", async () => {
+    const s = signal(1);
+    const g = deferred();
+    const log = [];
+    const r = root((r) => {
+      r.effect((cx) => {
+        const v = cx.get(s);
+        log.push("owner " + v);
+        if (v === 1) {
+          cx.spawn((cx) => {
+            cx.shield();
+            cx.cleanup(() => log.push("clean"));
+            cx.suspend(g.promise, (x) => {
+              log.push("never " + x);
+            });
+          });
+        }
+      });
+    });
+    g.resolve("a");
+    c.set(s, 2);
+    await settle();
+    expect(log).toEqual(["owner 1", "clean", "owner 2"]);
+    c.dispose(r);
+  });
+
+  test("a disposal the step calls waits for the step to return, and its next suspend stops the run", async () => {
+    const g = deferred();
+    const log = [];
+    let sp;
+    let r;
+    r = root((r) => {
+      sp = r.spawn((cx) => {
+        cx.shield();
+        cx.cleanup(() => log.push("clean"));
+        cx.suspend(g.promise, (x) => {
+          log.push("continued " + x);
+          c.dispose(r);
+          log.push("disposed " + sp.is(Status.Disposed));
+          cx.suspend(tick(), () => {
+            log.push("never");
+          });
+        });
+      });
+    });
+    g.resolve("a");
+    await settle();
+    expect(log).toEqual(["continued a", "disposed false", "clean"]);
+    expect(sp.is(Status.Disposed)).toBe(true);
+  });
+
+  test("a disposal another job makes, reacting to the step's write, waits for the step to return", async () => {
+    const kick = signal(0);
     const g = deferred();
     const log = [];
     let sp;
     const r = root((r) => {
-      sp = r.spawn(async (cx) => {
+      sp = r.spawn((cx) => {
         cx.shield();
         cx.cleanup(() => log.push("clean"));
-        const x = await cx.suspend(g.promise);
-        log.push("continued " + x);
-        await cx.suspend(tick());
-        log.push("never");
+        cx.suspend(g.promise, (x) => {
+          log.push("continued " + x);
+          c.set(kick, 1);
+          log.push("after kick");
+          cx.suspend(tick(), () => {
+            log.push("never");
+          });
+        });
+      });
+    });
+    const other = root((o) => {
+      o.effect((cx) => {
+        if (cx.get(kick) === 1) {
+          log.push("job");
+          c.dispose(r);
+        }
       });
     });
     g.resolve("a");
-    queueMicrotask(() => c.dispose(r));
     await settle();
-    expect(log).toEqual(["continued a", "clean"]);
+    expect(log).toEqual(["continued a", "after kick", "job", "clean"]);
     expect(sp.is(Status.Disposed)).toBe(true);
+    c.dispose(other);
   });
 
-  test("a task's owner disposed in the window waits for its continuation, whose next suspend stops the run", async () => {
+  test("a task's owner disposed from its step waits for the step, whose next suspend stops the run", async () => {
     const g = deferred();
     const log = [];
     let t;
-    const r = root((r) => {
-      t = r.task(async (cx) => {
+    let r;
+    r = root((r) => {
+      t = r.task((cx) => {
         cx.shield();
         cx.cleanup(() => log.push("clean"));
-        const x = await cx.suspend(g.promise);
-        log.push("continued " + x);
-        await cx.suspend(tick());
-        log.push("never");
+        return cx.suspend(g.promise, (x) => {
+          log.push("continued " + x);
+          c.dispose(r);
+          log.push("disposed " + t.is(Status.Disposed));
+          cx.suspend(tick(), () => {
+            log.push("never");
+          });
+        });
       });
     });
     g.resolve("a");
-    queueMicrotask(() => c.dispose(r));
     await settle();
-    expect(log).toEqual(["continued a", "clean"]);
+    expect(log).toEqual(["continued a", "disposed false", "clean"]);
     expect(t.is(Status.Disposed)).toBe(true);
   });
 });

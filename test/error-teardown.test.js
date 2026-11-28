@@ -416,7 +416,7 @@ describe("a finalizer error", () => {
         const log = [];
         root((r) => {
             r.recover((err) => log.push("root " + err.error));
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 const v = cx.get(s);
                 cx.recover((err) => log.push("rec" + v + " " + err.error));
                 cx.finalize(() => {
@@ -425,8 +425,9 @@ describe("a finalizer error", () => {
                         throw "fin0";
                     }
                 });
-                await cx.suspend(tick());
-                log.push("done " + v);
+                cx.suspend(tick(), () => {
+                    log.push("done " + v);
+                });
             });
         });
         expect(thrown(() => c.set(s, 1))).toBe(null);
@@ -442,7 +443,7 @@ describe("a finalizer error", () => {
             r.recover((err) => {
                 log.push("root:" + err.error);
             });
-            sp = r.spawn(async (cx) => {
+            sp = r.spawn((cx) => {
                 const v = cx.get(s);
                 log.push("run" + v);
                 cx.finalize(() => {
@@ -450,7 +451,7 @@ describe("a finalizer error", () => {
                         throw "finalizer";
                     }
                 });
-                await cx.suspend(new Promise(() => {}));
+                cx.suspend(new Promise(() => {}), () => { });
             });
         });
         c.set(s, 1);

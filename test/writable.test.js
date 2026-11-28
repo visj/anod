@@ -646,17 +646,18 @@ describe("writable compute", () => {
             expect(c.peek(target)).toBe(200);
         });
 
-        test("a write after an await lands when the step ends", async () => {
+        test("a write in a step lands when the step ends", async () => {
             const d = c.compute(() => 1);
             const seen = [];
             let gate;
             const wait = new Promise((resolve) => { gate = resolve; });
             const r = root((c) => {
                 c.effect((c) => { seen.push(c.get(d)); });
-                c.spawn(async (c) => {
-                    await c.suspend(wait);
-                    c.set(d, 2);
-                    c.set(d, (v) => v + 1);
+                c.spawn((c) => {
+                    c.suspend(wait, () => {
+                        c.set(d, 2);
+                        c.set(d, (v) => v + 1);
+                    });
                 });
             });
             gate();

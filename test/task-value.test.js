@@ -91,10 +91,11 @@ describe("c.task(value)", () => {
     test("the server's answer takes the place of the post's guess", async () => {
         let answer;
         const cart = c.task([]);
-        c.post(async (c) => {
+        c.post((c) => {
             c.set(cart, (l) => [...l, { id: null, name: "pen" }]);
-            const saved = await c.suspend(new Promise((resolve) => { answer = resolve; }));
-            c.set(cart, (l) => l.map((item) => item.id === null ? saved : item));
+            c.suspend(new Promise((resolve) => { answer = resolve; }), (saved) => {
+                c.set(cart, (l) => l.map((item) => item.id === null ? saved : item));
+            });
         });
         expect(c.peek(cart)).toEqual([{ id: null, name: "pen" }]);
         answer({ id: 7, name: "pen" });
@@ -154,7 +155,7 @@ describe("c.task(value)", () => {
     test("a task that suspends on it waits for the settled value", async () => {
         const { request, take } = requests();
         const cart = c.task(["a"]);
-        const size = c.task(async (c) => (await c.suspend(cart)).length);
+        const size = c.task((c) => { c.suspend(cart, (l) => l.length); });
         const seen = [];
         c.effect((c) => { seen.push([c.get(size), size.is(Status.Loading)]); });
         await tick();
@@ -165,7 +166,9 @@ describe("c.task(value)", () => {
         await tick();
         take("b").ok();
         await tick();
-        expect(seen).toEqual([[void 0, true], [1, false], [1, true], [2, false]]);
+        /** cart is settled at the first run: the step runs before the
+         *  run ends, so size starts settled. */
+        expect(seen).toEqual([[1, false], [1, true], [2, false]]);
     });
 
     test("a bound compute and a bound effect read it", () => {

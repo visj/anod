@@ -489,9 +489,9 @@ describe("FATAL tears its tree down", () => {
         const gate = new Promise((resolve) => { release = resolve; });
         let r1;
         r1 = root((r) => {
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 cx.shield(true);
-                await cx.suspend(gate);
+                cx.suspend(gate, () => { });
             });
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
@@ -518,12 +518,13 @@ describe("FATAL tears its tree down", () => {
             const s = signal(0);
             let after = false;
             const r1 = root((r) => {
-                r.spawn(async (cx) => {
+                r.spawn((cx) => {
                     cx.get(s);
                     cx.shield(true);
-                    await cx.suspend(Promise.resolve());
-                    cx.fatal("shielded");
-                    after = true;
+                    cx.suspend(Promise.resolve(), () => {
+                        cx.fatal("shielded");
+                        after = true;
+                    });
                 });
             });
             setTimeout(() => {
@@ -579,7 +580,7 @@ describe("FATAL tears its tree down", () => {
 
     /** Nothing can catch it there, so it is an unhandled rejection: a test
      *  runner fails on one, so it runs in a process of its own. */
-    test("a FATAL in a spawn after an await disposes its tree and is an unhandled rejection", () => {
+    test("a FATAL in a spawn's step disposes its tree and is an unhandled rejection", () => {
         const src = new URL("../src/index.js", import.meta.url).href;
         const script = `
             import { root, Status, Defect } from ${JSON.stringify(src)};
@@ -589,9 +590,10 @@ describe("FATAL tears its tree down", () => {
                 seen = { fatal: isFatal(reason), errors: errorsOf(reason) };
             });
             const r1 = root((r) => {
-                r.spawn(async (cx) => {
-                    await cx.suspend(Promise.resolve());
-                    cx.fatal("late");
+                r.spawn((cx) => {
+                    cx.suspend(Promise.resolve(), () => {
+                        cx.fatal("late");
+                    });
                 });
             });
             setTimeout(() => {
@@ -606,7 +608,7 @@ describe("FATAL tears its tree down", () => {
         });
     });
 
-    test("a handler that escalates an async failure ends the tree, as an unhandled rejection", () => {
+    test("a handler that escalates a step's failure ends the tree, as an unhandled rejection", () => {
         const src = new URL("../src/index.js", import.meta.url).href;
         const script = `
             import { root, Status, Defect } from ${JSON.stringify(src)};
@@ -619,9 +621,10 @@ describe("FATAL tears its tree down", () => {
                 r.recover((err) => {
                     r.fatal(err);
                 });
-                r.spawn(async (cx) => {
-                    await cx.suspend(Promise.resolve());
-                    throw "async";
+                r.spawn((cx) => {
+                    cx.suspend(Promise.resolve(), () => {
+                        throw "async";
+                    });
                 });
             });
             setTimeout(() => {
@@ -696,9 +699,9 @@ describe("a teardown released by a shield", () => {
             r.cleanup(() => {
                 throw new Error("root cleanup");
             });
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 cx.shield(true);
-                await cx.suspend(gate);
+                cx.suspend(gate, () => { });
             });
         });
         const err = thrown(() => c.dispose(r1, true));
@@ -1630,10 +1633,11 @@ describe("c.refuse() without returning its Defect", () => {
             cx.refuse("x");
             return 5;
         });
-        const t = c.task(async (cx) => {
-            await cx.suspend(tick());
-            cx.refuse("y");
-            return 6;
+        const t = c.task((cx) => {
+            cx.suspend(tick(), () => {
+                cx.refuse("y");
+                return 6;
+            });
         });
         c.peek(t);
         await settle();

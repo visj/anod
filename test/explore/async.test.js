@@ -28,10 +28,10 @@ describe("stale activations", () => {
         const ds = [];
         let t;
         const r = root((r) => {
-            t = r.task(s, async (v, c) => {
+            t = r.task(s, (v, c) => {
                 const d = deferred();
                 ds[v] = d;
-                return await c.suspend(d.promise);
+                return c.suspend(d.promise, (x) => x);
             });
         });
         for (let i = 1; i <= 3; i++) {
@@ -52,18 +52,19 @@ describe("stale activations", () => {
         c.dispose(r);
     });
 
-    test("spawn: 20 rapid re-runs resolved in reverse order run only the last continuation", async () => {
+    test("spawn: 20 rapid re-runs resolved in reverse order run only the last step", async () => {
         const s = signal(0);
         const ds = [];
         const done = [];
         let sp;
         const r = root((r) => {
-            sp = r.spawn(async (c) => {
+            sp = r.spawn((c) => {
                 const v = c.get(s);
                 const d = deferred();
                 ds[v] = d;
-                await c.suspend(d.promise);
-                done.push(v);
+                c.suspend(d.promise, () => {
+                    done.push(v);
+                });
             });
         });
         for (let i = 1; i < 20; i++) {
@@ -78,23 +79,24 @@ describe("stale activations", () => {
         c.dispose(r);
     });
 
-    test("c.version(): a raw-await continuation can detect that it went stale", async () => {
+    test("c.version(): a raw then-callback (not through c.suspend) can detect that it went stale", async () => {
         const url = signal("a");
         const ds = {};
         const processed = [];
         const stale = [];
         const r = root((r) => {
-            r.spawn(async (c) => {
+            r.spawn((c) => {
                 const version = c.version();
                 const u = c.get(url);
                 const d = deferred();
                 ds[u] = d;
-                await d.promise;
-                if (c.version() !== version) {
-                    stale.push(u);
-                    return;
-                }
-                processed.push(u);
+                d.promise.then(() => {
+                    if (c.version() !== version) {
+                        stale.push(u);
+                        return;
+                    }
+                    processed.push(u);
+                });
             });
         });
         c.set(url, "b");
@@ -107,7 +109,7 @@ describe("stale activations", () => {
     });
 });
 
-describe("absorbed upstream change while awaiting", () => {
+describe("absorbed upstream change while waiting", () => {
     /**
      * BUG. Expected: the spawn neither re-runs nor loses its await when an
      * upstream compute re-evaluates to the same value; it resumes with "ok".
@@ -115,18 +117,21 @@ describe("absorbed upstream change while awaiting", () => {
      * eagerly clears FLAG_LOADING and calls resetChannel on a mere PENDING
      * notification, which removes the spawn's waiter from the task. flushEffects
      * then finds needsUpdate() false, so the spawn never re-runs and never resumes.
+     * PORTED to callbacks (2026-11-28).
      */
-    test("spawn awaiting a loading task survives an upstream change a compute absorbs", async () => {
+    test("spawn waiting on a loading task survives an upstream change a compute absorbs", async () => {
         const s = signal(1);
         const d = deferred();
         const got = [];
         let sp;
         const r = root((r) => {
             const sign = r.compute(s, (v) => v > 0);
-            const t = r.task(async (c) => await c.suspend(d.promise));
-            sp = r.spawn(async (c) => {
+            const t = r.task((c) => c.suspend(d.promise, (v) => v));
+            sp = r.spawn((c) => {
                 c.get(sign);
-                got.push(await c.suspend(t));
+                c.suspend(t, (v) => {
+                    got.push(v);
+                });
             });
         });
         c.set(s, 2);
@@ -148,6 +153,7 @@ describe("absorbed upstream change while awaiting", () => {
      * resetChannel (aborting the controller) on a PENDING notification, before
      * anyone knows whether the dep actually changed; resolvePromise then accepts
      * the rejection because needsUpdate() is false (src/internal.js:3689-3698).
+     * PORTED to callbacks (2026-11-28).
      */
     test("task controller is not aborted when an upstream compute absorbs the change", async () => {
         const s = signal(1);
@@ -156,14 +162,14 @@ describe("absorbed upstream change while awaiting", () => {
         let t;
         const r = root((r) => {
             const sign = r.compute(s, (v) => v > 0);
-            t = r.task(async (c) => {
+            t = r.task((c) => {
                 c.get(sign);
                 const ctrl = c.controller();
                 ctrl.signal.addEventListener("abort", () => {
                     aborted = true;
                     d.reject(new Error("AbortError"));
                 });
-                return await c.suspend(d.promise);
+                return c.suspend(d.promise, (v) => v);
             });
         });
         c.set(s, 2);
@@ -183,6 +189,7 @@ describe("absorbed upstream change while awaiting", () => {
      * :3578 and :3626). That bumps the in-flight activation's time token, so the
      * c.suspend wrapper (src/internal.js:1326) and resolvePromise
      * (src/internal.js:3666) treat the live activation as stale and drop it.
+     * PORTED to callbacks (2026-11-28).
      */
     test("loading task can still settle after a subscriber pulls it through an absorbed change", async () => {
         const s = signal(1);
@@ -190,7 +197,7 @@ describe("absorbed upstream change while awaiting", () => {
         let t;
         const r = root((r) => {
             const sign = r.compute(s, (v) => v > 0);
-            t = r.task(sign, async (v, c) => await c.suspend(d.promise));
+            t = r.task(sign, (v, c) => c.suspend(d.promise, (x) => x));
             r.effect((c) => {
                 c.get(t);
             });
@@ -212,24 +219,25 @@ describe("settling to an unchanged value", () => {
      * ComputeProto._settle (src/internal.js:2159) skips the whole block, including
      * settleNotify for _waiters, when value === this._value and FLAG_INIT/ERROR
      * are clear. The waiters are never resolved and FLAG_WAITER stays set.
+     * PORTED to callbacks (2026-11-28).
      */
-    test("spawn awaiting a re-running task resumes when it settles to its previous value", async () => {
+    test("spawn waiting on a re-running task resumes when it settles to its previous value", async () => {
         const s = signal(0);
         const x = signal(0);
         const ds = [];
         const got = [];
         let t;
         const r = root((r) => {
-            t = r.task(s, async (v, c) => {
+            t = r.task(s, (v, c) => {
                 const d = deferred();
                 ds.push(d);
-                await c.suspend(d.promise);
-                return "same";
+                return c.suspend(d.promise, () => "same");
             });
-            r.spawn(async (c) => {
+            r.spawn((c) => {
                 const tag = c.get(x);
-                const v = await c.suspend(t);
-                got.push(tag + ":" + v);
+                c.suspend(t, (v) => {
+                    got.push(tag + ":" + v);
+                });
             });
         });
         ds[0].resolve();
@@ -256,6 +264,7 @@ describe("settling to an unchanged value", () => {
      * hangs. The callback branch of ComputeProto._update clears FLAG_INIT early
      * (src/internal.js:2420), so _settle's `value !== this._value || flag & FLAG_INIT`
      * check (src/internal.js:2159) is false and nothing is delivered.
+     * PORTED to callbacks (2026-11-28).
      */
     test("callback-suspend task resolving to its seed value still resolves waiters", async () => {
         let resolveCb;
@@ -267,8 +276,10 @@ describe("settling to an unchanged value", () => {
                     resolveCb = res;
                 });
             }, 0);
-            r.spawn(async (c) => {
-                got.push(await c.suspend(t));
+            r.spawn((c) => {
+                c.suspend(t, (v) => {
+                    got.push(v);
+                });
             });
         });
         expect(t.is(Status.Loading)).toBe(true);
@@ -283,20 +294,20 @@ describe("settling to an unchanged value", () => {
      * Expected: a dep that changed while a soft-shielded run was in
      * flight re-runs the task once it settles, even when it settles to
      * the value it had, so runs reaches 3.
+     * PORTED to callbacks (2026-11-28).
      */
-    test("a soft shield: a dep that changed during the await re-runs the task even if the result is unchanged", async () => {
+    test("a soft shield: a dep that changed during the wait re-runs the task even if the result is unchanged", async () => {
         const token = signal("t1");
         const ds = [];
         let runs = 0;
         const r = root((r) => {
-            const t = r.task(async (c) => {
+            const t = r.task((c) => {
                 runs++;
                 c.get(token);
                 c.shield();
                 const d = deferred();
                 ds.push(d);
-                await c.suspend(d.promise);
-                return "ok";
+                return c.suspend(d.promise, () => "ok");
             });
             r.effect((c) => {
                 c.get(t);
@@ -324,6 +335,7 @@ describe("c.pending / c.rejected", () => {
      * effect crashes (here into the root's recover) and "error:boom" is never
      * logged. pending() reads through this.get(task) (src/internal.js:1626 and
      * :1633), and val() rethrows FLAG_ERROR senders.
+     * PORTED to callbacks (2026-11-28).
      */
     test("c.loading() on a rejected task returns false instead of throwing", async () => {
         const log = [];
@@ -333,10 +345,11 @@ describe("c.pending / c.rejected", () => {
                 errors.push(e);
                 return true;
             });
-            const t = r.task(async (c) => {
-                await c.suspend(tick());
-                throw new Error("boom");
-            });
+            const t = r.task((c) =>
+                c.suspend(tick(), () => {
+                    throw new Error("boom");
+                })
+            );
             r.effect((c) => {
                 if (c.loading(t)) {
                     log.push("loading");
@@ -461,6 +474,7 @@ describe("shield", () => {
      * staleness. guardedAssign does the same at src/internal.js:2016.
      * c.lock() is c.shield(true) since D10, and the mid-flight unlock() test
      * that stood here went with unlock().
+     * PORTED to callbacks (2026-11-28).
      */
     test("shielded spawn: c.set() to an unrelated signal does not erase the deferred re-run", async () => {
         const list = signal("a");
@@ -468,14 +482,15 @@ describe("shield", () => {
         const runs = [];
         const ds = [];
         const r = root((r) => {
-            r.spawn(async (c) => {
+            r.spawn((c) => {
                 const v = c.get(list);
                 runs.push(v);
                 c.shield(true);
                 const d = deferred();
                 ds.push(d);
-                await c.suspend(d.promise);
-                c.set(status, "saved:" + v);
+                c.suspend(d.promise, () => {
+                    c.set(status, "saved:" + v);
+                });
             });
         });
         c.set(list, "b");
@@ -494,15 +509,16 @@ describe("c.controller()", () => {
      * the last one is aborted; the first is silently dropped and never aborted.
      * controller() overwrites channel._controller (src/internal.js:1565), which
      * holds a single controller.
+     * PORTED to callbacks (2026-11-28).
      */
     test("every controller created in one activation is aborted on re-run", async () => {
         const s = signal(0);
         const ctrls = [];
         const r = root((r) => {
-            r.spawn(async (c) => {
+            r.spawn((c) => {
                 c.get(s);
                 ctrls.push(c.controller(), c.controller());
-                await c.suspend(new Promise(() => {}));
+                c.suspend(new Promise(() => {}), () => {});
             });
         });
         c.set(s, 1);
@@ -517,17 +533,18 @@ describe("c.suspend([...])", () => {
         const res = c.task(() => "r0");
         const dr = deferred();
         let out = null;
-        c.post(async (cx) => {
+        c.post((cx) => {
             cx.set(res, "r0");
-            cx.set(res, await dr.promise);
+            cx.suspend(dr.promise, (v) => {
+                cx.set(res, v);
+            });
         });
         const r = root((r) => {
-            const t = r.task(async (c) => {
-                await c.suspend(delay(5));
-                return "T";
-            });
-            r.spawn(async (c) => {
-                out = await c.suspend([res, t]);
+            const t = r.task((c) => c.suspend(delay(5), () => "T"));
+            r.spawn((c) => {
+                c.suspend([res, t], (v) => {
+                    out = v;
+                });
             });
         });
         await delay(15);
@@ -542,20 +559,25 @@ describe("c.suspend([...])", () => {
         const ok = signal(false);
         const log = [];
         const r = root((r) => {
-            const b = r.task(async (c) => {
+            const b = r.task((c) => {
                 const v = c.get(ok);
-                await c.suspend(delay(5));
-                if (!v) {
-                    throw new Error("nope");
-                }
-                return "B";
+                return c.suspend(delay(5), () => {
+                    if (!v) {
+                        throw new Error("nope");
+                    }
+                    return "B";
+                });
             });
-            r.spawn(async (c) => {
-                try {
-                    log.push(await c.suspend(b));
-                } catch (e) {
-                    log.push("err");
-                }
+            r.spawn((c) => {
+                c.suspend(
+                    b,
+                    (v) => {
+                        log.push(v);
+                    },
+                    (e) => {
+                        log.push("err");
+                    }
+                );
             });
         });
         await delay(20);
@@ -574,30 +596,32 @@ describe("c.suspend([...])", () => {
      * settleNotify skipped subscribing because the awaiter had FLAG_BLOCKED
      * (src/internal.js:3817-3821). FLAG_BLOCKED is also left set, since only the
      * success path clears it (src/internal.js:1495).
+     * PORTED to callbacks (2026-11-28).
      */
     test("spawn that catches an array rejection re-runs when the rejected task recovers", async () => {
         const ok = signal(false);
         const log = [];
         const r = root((r) => {
-            const a = r.task(async (c) => {
-                await c.suspend(tick());
-                return "A";
-            });
-            const b = r.task(async (c) => {
+            const a = r.task((c) => c.suspend(tick(), () => "A"));
+            const b = r.task((c) => {
                 const v = c.get(ok);
-                await c.suspend(delay(5));
-                if (!v) {
-                    throw new Error("nope");
-                }
-                return "B";
+                return c.suspend(delay(5), () => {
+                    if (!v) {
+                        throw new Error("nope");
+                    }
+                    return "B";
+                });
             });
-            r.spawn(async (c) => {
-                try {
-                    const [x, y] = await c.suspend([a, b]);
-                    log.push(x + y);
-                } catch (e) {
-                    log.push("err");
-                }
+            r.spawn((c) => {
+                c.suspend(
+                    [a, b],
+                    ([x, y]) => {
+                        log.push(x + y);
+                    },
+                    (e) => {
+                        log.push("err");
+                    }
+                );
             });
         });
         await delay(20);
@@ -615,31 +639,34 @@ describe("c.suspend([...])", () => {
      * ["err"]. The synchronous scan in _suspendArray throws on the first errored
      * task (src/internal.js:1440-1441) before the subscribe loop
      * (src/internal.js:1446-1450) runs.
+     * PORTED to callbacks (2026-11-28).
      */
     test("fast path: catching an already-rejected array member keeps the spawn subscribed", async () => {
         const ok = signal(false);
         const log = [];
         const r = root((r) => {
-            const a = r.task(async (c) => {
-                await c.suspend(tick());
-                return "A";
-            });
-            const b = r.task(async (c) => {
+            const a = r.task((c) => c.suspend(tick(), () => "A"));
+            const b = r.task((c) => {
                 const v = c.get(ok);
-                await c.suspend(tick());
-                if (!v) {
-                    throw new Error("nope");
-                }
-                return "B";
+                return c.suspend(tick(), () => {
+                    if (!v) {
+                        throw new Error("nope");
+                    }
+                    return "B";
+                });
             });
-            r.spawn(async (c) => {
-                await c.suspend(delay(5));
-                try {
-                    const [x, y] = await c.suspend([a, b]);
-                    log.push(x + y);
-                } catch (e) {
-                    log.push("err");
-                }
+            r.spawn((c) => {
+                c.suspend(delay(5), () => {
+                    c.suspend(
+                        [a, b],
+                        ([x, y]) => {
+                            log.push(x + y);
+                        },
+                        (e) => {
+                            log.push("err");
+                        }
+                    );
+                });
             });
         });
         await delay(20);
@@ -659,24 +686,26 @@ describe("c.suspend([...])", () => {
      * (EffectProto._receive/_update never clear it). settleNotify then skips
      * subscribe() for the blocked awaiter (src/internal.js:3817-3821) and also
      * skips _receive for blocked subs (src/internal.js:3830, :3842).
+     * PORTED to callbacks (2026-11-28).
      */
-    test("FLAG_BLOCKED from an abandoned array await does not break later task subscriptions", async () => {
+    test("FLAG_BLOCKED from an abandoned array wait does not break later task subscriptions", async () => {
         const mode = signal(0);
         const tv = signal(1);
         const log = [];
         const r = root((r) => {
-            const slow = r.task(async (c) => await c.suspend(new Promise(() => {})));
-            const t = r.task(async (c) => {
+            const slow = r.task(() => new Promise(() => {}));
+            const t = r.task((c) => {
                 const v = c.get(tv);
-                await c.suspend(tick());
-                return v;
+                return c.suspend(tick(), () => v);
             });
-            r.spawn(async (c) => {
+            r.spawn((c) => {
                 if (c.get(mode) === 0) {
-                    await c.suspend([slow]);
+                    c.suspend([slow], () => {});
                     return;
                 }
-                log.push(await c.suspend(t));
+                c.suspend(t, (v) => {
+                    log.push(v);
+                });
             });
         });
         await settle();
@@ -698,24 +727,24 @@ describe("c.suspend([...])", () => {
      * ILLEGAL_READ). Actual: the await resolves with ["A", null]. The disposed
      * task was not the one holding the waiter, and _stepArray never checks
      * FLAG_DISPOSED; it reads the nulled _value (src/internal.js:1476-1490).
+     * PORTED to callbacks (2026-11-28).
      */
-    test("a task disposed while an array await is pending does not resolve as null", async () => {
+    test("a task disposed while an array wait is pending does not resolve as null", async () => {
         const da = deferred();
         let out = "none";
         const errors = [];
         let b;
         const r = root((r) => {
-            const a = r.task(async (c) => await c.suspend(da.promise));
-            b = r.task(async (c) => {
-                await c.suspend(tick());
-                return "B";
-            });
-            r.spawn(async (c) => {
+            const a = r.task((c) => c.suspend(da.promise, (v) => v));
+            b = r.task((c) => c.suspend(tick(), () => "B"));
+            r.spawn((c) => {
                 c.recover((e) => {
                     errors.push(e);
                     return true;
                 });
-                out = await c.suspend([a, b]);
+                c.suspend([a, b], (v) => {
+                    out = v;
+                });
             });
         });
         await settle();
@@ -728,49 +757,6 @@ describe("c.suspend([...])", () => {
     });
 });
 
-describe("async iterators", () => {
-    /**
-     * BUG. Expected: an async generator that finishes without yielding settles
-     * the task (loading false; arguably with its return value). Actual: loading
-     * stays true forever, so anything awaiting it hangs. resolveIterator's
-     * onNext returns on `result.done` without settling (src/internal.js:3744-3746).
-     */
-    test("task whose async generator returns without yielding is not stuck loading", async () => {
-        let t;
-        const r = root((r) => {
-            t = r.task(async function* (c) {
-                await c.suspend(tick());
-                return 5;
-            });
-        });
-        await settle();
-        expect(t.is(Status.Loading)).toBe(false);
-        c.dispose(r);
-    });
-
-    test("async generator that throws after a yield keeps the yield, then errors", async () => {
-        const d = deferred();
-        let t;
-        const r = root((r) => {
-            t = r.task(async function* () {
-                yield 1;
-                await d.promise;
-                throw new Error("late");
-            });
-        });
-        await settle();
-        expect(c.peek(t)).toBe(1);
-        expect(t.is(Status.Loading)).toBe(false);
-        d.resolve();
-        await settle();
-        expect(t.is(Status.Error)).toBe(true);
-        expect(t.is(Status.Loading)).toBe(false);
-        expect(c.peek(t).type).toBe(Defect.Panic);
-        expect(c.peek(t).error.message).toBe("late");
-        c.dispose(r);
-    });
-});
-
 describe("c.suspend() inputs", () => {
     /**
      * BUG (medium). Expected: `await c.suspend(thenable)` yields what
@@ -778,16 +764,22 @@ describe("c.suspend() inputs", () => {
      * `promiseOrTask.then(guardResolve, guardReject)` directly
      * (src/internal.js:1322); a minimal thenable's then() returns undefined, so
      * the caller awaits undefined and the guarded value is thrown away.
+     * PORTED to callbacks (2026-11-28).
      */
-    test("c.suspend(thenable) resolves to the thenable's value", async () => {
+    test("c.suspend(thenable, onResolve) gets the thenable's value", async () => {
         let got = "none";
         const r = root((r) => {
-            r.spawn(async (c) => {
-                got = await c.suspend({
-                    then(res) {
-                        res(5);
+            r.spawn((c) => {
+                c.suspend(
+                    {
+                        then(res) {
+                            res(5);
+                        }
+                    },
+                    (v) => {
+                        got = v;
                     }
-                });
+                );
             });
         });
         await settle();
@@ -801,14 +793,12 @@ describe("c.suspend() inputs", () => {
      * types/index.d.ts, declare `suspend(sender, onResolve, onReject?): void`.
      * The implementation (src/internal.js:1262) takes one argument and ignores
      * the callbacks, so onResolve is never called.
+     * PORTED to callbacks (2026-11-28).
      */
     test("c.suspend(task, onResolve) calls onResolve as the public types declare", async () => {
         const got = [];
         const r = root((r) => {
-            const t = r.task(async (c) => {
-                await c.suspend(tick());
-                return 9;
-            });
+            const t = r.task((c) => c.suspend(tick(), () => 9));
             r.spawn((c) => {
                 c.suspend(t, (v) => {
                     got.push(v);
@@ -826,19 +816,18 @@ describe("c.suspend() inputs", () => {
      * registers itself as its own waiter and deadlocks, loading forever with no
      * error. _suspendTask (src/internal.js:1368-1372) only checks FLAG_DISPOSED,
      * not `taskNode === node`.
+     * PORTED to callbacks (2026-11-28).
      */
-    test("a task awaiting itself fails instead of deadlocking", async () => {
+    test("a task waiting on itself fails instead of deadlocking", async () => {
         let t;
         let caught = null;
         const r = root((r) => {
-            t = r.task(async (c) => {
-                try {
-                    await c.suspend(tick());
-                    return await c.suspend(t);
-                } catch (e) {
+            t = r.task((c) => {
+                const onReject = (e) => {
                     caught = e;
                     return "caught";
-                }
+                };
+                return c.suspend(tick(), () => c.suspend(t, (v) => v, onReject), onReject);
             }, "seed");
         });
         await settle();
@@ -848,7 +837,7 @@ describe("c.suspend() inputs", () => {
     });
 });
 
-describe("errors across await", () => {
+describe("errors across steps", () => {
     /**
      * BUG. Expected: c.panic(val) yields `{ error: val, type: PANIC }`, as it does
      * in a sync task. Actual: after an await the task holds
@@ -856,14 +845,16 @@ describe("errors across await", () => {
      * reclassified as FATAL. resolvePromise's reject path calls node._error(err)
      * (src/internal.js:3698), and ComputeProto._error always wraps as FATAL
      * (src/internal.js:2225-2228) without checking FLAG_PANIC.
+     * PORTED to callbacks (2026-11-28).
      */
-    test("task: c.panic() after an await keeps the PANIC type", async () => {
+    test("task: a throw in a step keeps the PANIC type", async () => {
         let t;
         const r = root((r) => {
-            t = r.task(async (c) => {
-                await c.suspend(tick());
-                throw "bad";
-            });
+            t = r.task((c) =>
+                c.suspend(tick(), () => {
+                    throw "bad";
+                })
+            );
         });
         await settle();
         expect(t.is(Status.Error)).toBe(true);
@@ -875,17 +866,19 @@ describe("errors across await", () => {
      * BUG. Same root cause for spawns: the recover handler receives a FATAL
      * wrapping the PANIC POJO, so `err.type === PANIC` branches never fire
      * (EffectProto._error, src/internal.js:2710-2713).
+     * PORTED to callbacks (2026-11-28).
      */
-    test("spawn: c.panic() after an await reaches recover as PANIC", async () => {
+    test("spawn: a throw in a step reaches recover as PANIC", async () => {
         const errors = [];
         const r = root((r) => {
-            r.spawn(async (c) => {
+            r.spawn((c) => {
                 c.recover((e) => {
                     errors.push(e);
                     return true;
                 });
-                await c.suspend(tick());
-                throw "bad";
+                c.suspend(tick(), () => {
+                    throw "bad";
+                });
             });
         });
         await settle();
@@ -893,13 +886,10 @@ describe("errors across await", () => {
         c.dispose(r);
     });
 
-    test("task: c.refuse() after an await settles as a REFUSE error", async () => {
+    test("task: c.refuse() in a step settles as a REFUSE error", async () => {
         let t;
         const r = root((r) => {
-            t = r.task(async (c) => {
-                await c.suspend(tick());
-                return c.refuse("nope");
-            });
+            t = r.task((c) => c.suspend(tick(), () => c.refuse("nope")));
         });
         await settle();
         expect(t.is(Status.Error)).toBe(true);
@@ -907,19 +897,20 @@ describe("errors across await", () => {
         c.dispose(r);
     });
 
-    test("disposing an awaited task delivers a PANIC error to the awaiting spawn", async () => {
+    test("disposing a waited-on task delivers a PANIC error to the waiting spawn", async () => {
         const errors = [];
         let after = false;
         let t;
         const r = root((r) => {
-            t = r.task(async (c) => await c.suspend(new Promise(() => {})));
-            r.spawn(async (c) => {
+            t = r.task(() => new Promise(() => {}));
+            r.spawn((c) => {
                 c.recover((e) => {
                     errors.push(e);
                     return true;
                 });
-                await c.suspend(t);
-                after = true;
+                c.suspend(t, () => {
+                    after = true;
+                });
             });
         });
         c.dispose(t);
@@ -939,12 +930,12 @@ describe("errors across await", () => {
                 errors.push(e);
                 return true;
             });
-            r.spawn(async (c) => {
+            r.spawn((c) => {
                 c.recover((e) => {
                     errors.push(e);
                     return true;
                 });
-                await c.suspend(d.promise);
+                c.suspend(d.promise, () => {});
             });
         });
         c.dispose(r);

@@ -74,9 +74,11 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
      *
      * Expected: both r1 and r2 run on a2.set(1).
      * Actual: only r1 runs; r2 is deaf to a2 for good.
+     *
+     * PORTED to callbacks (2026-11-28).
      */
     test("reading after c.suspend(task, onResolve) does not deafen an unrelated effect", () => {
-        const t = c.task((cx) => cx.suspend(new Promise(() => {})));
+        const t = c.task((cx) => cx.suspend(new Promise(() => {}), (v) => v));
         const a = signal(0);
         const a2 = signal(0);
         const b = signal(0);
@@ -211,9 +213,11 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
      * Expected: disposing the spawn removes it from `x`'s subscriber list.
      * Actual: `x` still lists the disposed spawn, which is not in the
      * spawn's own deps, so clearDeps never reaches it.
+     *
+     * PORTED to callbacks (2026-11-28).
      */
     test("a disposed spawn is not left in the subscribers of a sender it read after a loading suspend", () => {
-        const t = c.task((cx) => cx.suspend(new Promise(() => {})));
+        const t = c.task((cx) => cx.suspend(new Promise(() => {}), (v) => v));
         const a = signal(1);
         const b = signal(2);
         const x = signal(3);
@@ -231,9 +235,11 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
     /**
      * Expected: one subscription per sender, whatever the number of re-runs.
      * Actual: each re-run adds another entry for `e` in `b`'s list.
+     *
+     * PORTED to callbacks (2026-11-28).
      */
     test("re-runs do not pile up subscriptions to a sender read after a loading suspend", async () => {
-        const t = c.task((cx) => cx.suspend(new Promise(() => {})));
+        const t = c.task((cx) => cx.suspend(new Promise(() => {}), (v) => v));
         const a = signal(0);
         const b = signal(0);
         c.effect((cx) => {
@@ -440,14 +446,17 @@ describe("30: an async settle notifies, whatever c.equal() says", () => {
      * reader of c.loading() sees it, and its settle ends that, so it
      * tells them again even when the value is the same: the readers
      * run when it starts loading and when it settles, as a resource's do.
+     *
+     * PORTED to callbacks (2026-11-28).
      */
-    test("c.equal(true) after an await still ends the loading its readers saw", async () => {
+    test("c.equal(true) in a step still ends the loading its readers saw", async () => {
         const id = signal(1);
-        const t = c.task(async (cx, prev) => {
+        const t = c.task((cx, prev) => {
             cx.get(id);
-            const data = await cx.suspend(Promise.resolve({ name: "same" }));
-            cx.equal(prev !== void 0 && prev.name === data.name);
-            return data;
+            return cx.suspend(Promise.resolve({ name: "same" }), (data) => {
+                cx.equal(prev !== void 0 && prev.name === data.name);
+                return data;
+            });
         });
         await settle();
         const seen = [];
@@ -460,15 +469,17 @@ describe("30: an async settle notifies, whatever c.equal() says", () => {
         expect(seen).toEqual([false, true, false]);
     });
 
-    test("c.equal(false) after an await notifies subscribers of the same reference", async () => {
+    /** PORTED to callbacks (2026-11-28). */
+    test("c.equal(false) in a step notifies subscribers of the same reference", async () => {
         const shared = { n: 0 };
         const s = signal(0);
-        const t = c.task(async (cx) => {
+        const t = c.task((cx) => {
             cx.get(s);
-            await cx.suspend(Promise.resolve());
-            shared.n++;
-            cx.equal(false);
-            return shared;
+            return cx.suspend(Promise.resolve(), () => {
+                shared.n++;
+                cx.equal(false);
+                return shared;
+            });
         });
         await settle();
         const seen = [];
@@ -489,15 +500,19 @@ describe("31: c.refuse() in an async task exposes the previous value as its erro
      * flagged errored while `_value` is still the previous result.
      * Expected: whatever a reader sees, an error is a Defect.
      * Actual: c.get(t) throws 10 and c.error(t) returns 10.
+     *
+     * PORTED to callbacks (2026-11-28). The fn calls refuse() in its run
+     * and returns a thenable, so the value still reaches _settle a
+     * microtask later.
      */
     test("a reader in the same flush never sees the previous value as the error", async () => {
         const s = signal(5);
-        const t = c.task(async (cx) => {
+        const t = c.task((cx) => {
             const v = cx.get(s);
             if (v < 0) {
-                return cx.refuse("negative");
+                return Promise.resolve(cx.refuse("negative"));
             }
-            return v * 2;
+            return Promise.resolve(v * 2);
         });
         await settle();
         const thrown = [];
@@ -831,6 +846,8 @@ describeSrc("34: node functions that run while the engine is idle", () => {
      * Tasks can't shield since D10, so this checks the same for a
      * shielded spawn, whose replay is queued and flushed.
      * Expected: the spawn still depends on `s`.
+     *
+     * PORTED to callbacks (2026-11-28).
      */
     test("a shielded spawn replayed at release keeps its deps when its body writes a signal", async () => {
         const s = signal(1);
@@ -839,7 +856,7 @@ describeSrc("34: node functions that run while the engine is idle", () => {
         const busy = signal(0);
         const resolvers = [];
         let runs = 0;
-        const sp = c.spawn(async (cx) => {
+        const sp = c.spawn((cx) => {
             runs++;
             cx.get(s);
             cx.shield(true);
@@ -847,7 +864,7 @@ describeSrc("34: node functions that run while the engine is idle", () => {
             if (cx.get(mode)) {
                 cx.get(extra);
             }
-            await cx.suspend(new Promise((r) => resolvers.push(r)));
+            cx.suspend(new Promise((r) => resolvers.push(r)), () => { });
         });
         c.effect((cx) => {
             cx.get(busy);
@@ -868,7 +885,10 @@ describeSrc("34: node functions that run while the engine is idle", () => {
         expect(runs).toBe(before + 1);
     });
 
-    /** The same through a soft shield's replay, with a plain set() in the body. */
+    /**
+     * The same through a soft shield's replay, with a plain set() in the body.
+     * PORTED to callbacks (2026-11-28).
+     */
     test("a task re-run for a dep a soft shield held back keeps its deps when its body writes a signal", async () => {
         const s = signal(1);
         const token = signal("a");
@@ -877,7 +897,7 @@ describeSrc("34: node functions that run while the engine is idle", () => {
         const busy = signal(0);
         const resolvers = [];
         let runs = 0;
-        const t = c.task(async (cx) => {
+        const t = c.task((cx) => {
             runs++;
             const v = cx.get(s);
             const tok = cx.get(token);
@@ -886,8 +906,7 @@ describeSrc("34: node functions that run while the engine is idle", () => {
             if (cx.get(mode)) {
                 cx.get(extra);
             }
-            await cx.suspend(new Promise((r) => resolvers.push(r)));
-            return v + tok;
+            return cx.suspend(new Promise((r) => resolvers.push(r)), () => v + tok);
         });
         c.effect((cx) => {
             cx.get(busy);
@@ -909,6 +928,9 @@ describeSrc("34: node functions that run while the engine is idle", () => {
      * the node's deps (unguard) while still idle. A compute pulled there
      * runs at idle, so a write in its fn flushes in the middle of its run.
      * Expected: the effect does not run inside K's fn. Actual: it does.
+     *
+     * PORTED to callbacks (2026-11-28). The write is made in a step, after
+     * c.suspend(tick()), in place of a raw await.
      */
     test("an idle c.set from a node does not run a dep compute while idle", async () => {
         const s = signal(1);
@@ -933,10 +955,11 @@ describeSrc("34: node functions that run while the engine is idle", () => {
             cx.get(busy);
             cx.get(s);
         });
-        const t = c.task(async (cx) => {
+        const t = c.task((cx) => {
             cx.get(k);
-            await tick();
-            cx.set(trig, 1);
+            return cx.suspend(tick(), () => {
+                cx.set(trig, 1);
+            });
         });
         c.peek(t);
         await settle();
@@ -997,14 +1020,16 @@ describeSrc("36: c.suspend(task) in a stable task drops the task", () => {
      * dropped the task. STABLE is now a creation option and FLAG_FREEZE
      * is gone; this checks that a STABLE task still links the task it
      * suspends on in its first run, through track().
+     *
+     * PORTED to callbacks (2026-11-28).
      */
     test("a STABLE task keeps the task it suspends on", async () => {
         const s = signal(1);
         const t = c.task((cx) => cx.get(s) * 10);
         let runs = 0;
-        const outer = c.task(async (cx) => {
+        const outer = c.task((cx) => {
             runs++;
-            return await cx.suspend(t);
+            return cx.suspend(t, (v) => v);
         }, void 0, Mode.Stable);
         c.effect((cx) => {
             cx.get(outer);
@@ -1158,23 +1183,24 @@ describeSrc("D9: a callback suspend waits for the fn to return", () => {
     });
 });
 
-describe("D10: an await that closes a wait cycle is rejected", () => {
+describe("D10: a wait that closes a wait cycle is rejected", () => {
     /**
      * Two tasks that await each other after a startup gate. Expected:
      * the await that closes the cycle throws "Cycle detected", so both
      * tasks settle with an error. Before: both stayed loading for good.
+     *
+     * PORTED to callbacks (2026-11-28). The wait that closes the cycle is
+     * a step's c.suspend(task, onResolve) with no onReject.
      */
-    test("two tasks awaiting each other both fail", async () => {
+    test("two tasks waiting on each other both fail", async () => {
         const gate = deferred();
         let a, b;
         root((r) => {
-            a = r.task(async (cx) => {
-                await cx.suspend(gate.promise);
-                return await cx.suspend(b);
+            a = r.task((cx) => {
+                return cx.suspend(gate.promise, () => cx.suspend(b, (v) => v));
             });
-            b = r.task(async (cx) => {
-                await cx.suspend(gate.promise);
-                return await cx.suspend(a);
+            b = r.task((cx) => {
+                return cx.suspend(gate.promise, () => cx.suspend(a, (v) => v));
             });
         });
         gate.resolve();
@@ -1187,21 +1213,19 @@ describe("D10: an await that closes a wait cycle is rejected", () => {
         expect(c.peek(a).error.message).toBe("Cycle detected");
     });
 
+    /** PORTED to callbacks (2026-11-28). */
     test("a cycle through a third task is found", async () => {
         const gate = deferred();
         let a, b, d;
         root((r) => {
-            a = r.task(async (cx) => {
-                await cx.suspend(gate.promise);
-                return await cx.suspend(b);
+            a = r.task((cx) => {
+                return cx.suspend(gate.promise, () => cx.suspend(b, (v) => v));
             });
-            b = r.task(async (cx) => {
-                await cx.suspend(gate.promise);
-                return await cx.suspend(d);
+            b = r.task((cx) => {
+                return cx.suspend(gate.promise, () => cx.suspend(d, (v) => v));
             });
-            d = r.task(async (cx) => {
-                await cx.suspend(gate.promise);
-                return await cx.suspend(a);
+            d = r.task((cx) => {
+                return cx.suspend(gate.promise, () => cx.suspend(a, (v) => v));
             });
         });
         gate.resolve();
@@ -1210,19 +1234,18 @@ describe("D10: an await that closes a wait cycle is rejected", () => {
         expect([a.is(Status.Error), b.is(Status.Error), d.is(Status.Error)]).toEqual([true, true, true]);
     });
 
-    test("an array await that closes a cycle fails", async () => {
+    /** PORTED to callbacks (2026-11-28). */
+    test("an array wait that closes a cycle fails", async () => {
         const gate = deferred();
         const other = deferred();
         let a, b, x;
         root((r) => {
-            x = r.task(async (cx) => await cx.suspend(other.promise));
-            a = r.task(async (cx) => {
-                await cx.suspend(gate.promise);
-                return await cx.suspend(b);
+            x = r.task((cx) => cx.suspend(other.promise, (v) => v));
+            a = r.task((cx) => {
+                return cx.suspend(gate.promise, () => cx.suspend(b, (v) => v));
             });
-            b = r.task(async (cx) => {
-                await cx.suspend(gate.promise);
-                return await cx.suspend([x, a]);
+            b = r.task((cx) => {
+                return cx.suspend(gate.promise, () => cx.suspend([x, a], (v) => v));
             });
         });
         gate.resolve();
@@ -1234,20 +1257,21 @@ describe("D10: an await that closes a wait cycle is rejected", () => {
         expect(b.is(Status.Error)).toBe(true);
     });
 
-    /** Control: waits that share a task without a cycle still settle. */
+    /**
+     * Control: waits that share a task without a cycle still settle.
+     * PORTED to callbacks (2026-11-28).
+     */
     test("a diamond of waits settles", async () => {
         const gate = deferred();
         let top, left, right;
         root((r) => {
-            const base = r.task(async (cx) => {
-                await cx.suspend(gate.promise);
-                return 1;
+            const base = r.task((cx) => {
+                return cx.suspend(gate.promise, () => 1);
             });
-            left = r.task(async (cx) => (await cx.suspend(base)) + 1);
-            right = r.task(async (cx) => (await cx.suspend(base)) + 2);
-            top = r.task(async (cx) => {
-                const [l, rr] = await cx.suspend([left, right]);
-                return l + rr;
+            left = r.task((cx) => cx.suspend(base, (v) => v + 1));
+            right = r.task((cx) => cx.suspend(base, (v) => v + 2));
+            top = r.task((cx) => {
+                return cx.suspend([left, right], ([l, rr]) => l + rr);
             });
         });
         gate.resolve();
@@ -1258,15 +1282,16 @@ describe("D10: an await that closes a wait cycle is rejected", () => {
 
 describeSrc("D10: shield bookkeeping", () => {
     /** A spawn disposed on its own, once its shield releases, leaves its
-     *  owner's children, so the owner's teardown can't dispose it again. */
+     *  owner's children, so the owner's teardown can't dispose it again.
+     *  PORTED to callbacks (2026-11-28). */
     test("a shielded spawn disposed on its own leaves its owner's children", async () => {
         const d = deferred();
         let spawn;
         const r1 = root((r) => {
             r.effect(() => {});
-            spawn = r.spawn(async (sc) => {
+            spawn = r.spawn((sc) => {
                 sc.shield(true);
-                await sc.suspend(d.promise);
+                sc.suspend(d.promise, () => { });
             });
         });
         c.dispose(spawn);
@@ -1411,6 +1436,8 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
      *
      * Expected: `outer` keeps `C`.
      * Actual: patchDeps drops `C`.
+     *
+     * PORTED to callbacks (2026-11-28). The waiter is a callback waiter.
      */
     test("a compute keeps a subscriber of the task it resolves", async () => {
         const k = signal(0);
@@ -1424,8 +1451,8 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
         const C = c.compute((cx) => (cx.loading(t) ? -1 : cx.get(t)));
         let outer;
         root((r) => {
-            r.spawn(async (cx) => {
-                await cx.suspend(t);
+            r.spawn((cx) => {
+                cx.suspend(t, () => { });
             });
             outer = r.compute((cx) => {
                 const kv = cx.get(k);
@@ -1522,6 +1549,8 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
      *
      * Expected: `outer` gets 5 + 7, and the next settle reaches it.
      * Actual: `outer` stays at -1 + 7 for good.
+     *
+     * PORTED to callbacks (2026-11-28). The waiter is a callback waiter.
      */
     test("a subscriber of the task is not left stale", async () => {
         const k = signal(0);
@@ -1537,8 +1566,8 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
         const C = c.compute((cx) => (cx.loading(t) ? -1 : cx.get(t)));
         let outer;
         root((r) => {
-            r.spawn(async (cx) => {
-                await cx.suspend(t);
+            r.spawn((cx) => {
+                cx.suspend(t, () => { });
             });
             outer = r.compute((cx) => {
                 const kv = cx.get(k);

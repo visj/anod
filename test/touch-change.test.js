@@ -84,15 +84,16 @@ describe("c.touch(s, fn)", () => {
     expect(c.peek(m)).toBe(obj);
   });
 
-  test("in a step after an await, it lands when the step ends", async () => {
+  test("in a step, it lands when the step ends", async () => {
     const list = signal([]);
     const seen = [];
     const r = root((r) => {
       r.effect(list, (l) => { seen.push(l.length); });
-      r.spawn(async (c) => {
-        await c.suspend(Promise.resolve());
-        c.touch(list, (l) => { l.push(1); });
-        c.touch(list, (l) => { l.push(2); });
+      r.spawn((c) => {
+        c.suspend(Promise.resolve(), () => {
+          c.touch(list, (l) => { l.push(1); });
+          c.touch(list, (l) => { l.push(2); });
+        });
       });
     });
     await tick();

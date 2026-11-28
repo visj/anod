@@ -72,35 +72,33 @@ describe("LAZY", () => {
         });
     });
 
-    describe("task awaited before it ran", () => {
-        test("a LAZY task awaited by a spawn runs then, and the spawn resumes with its value", async () => {
+    describe("task suspended on before it ran", () => {
+        test("a LAZY task suspended on by a spawn runs then, and the spawn's step gets its value", async () => {
             let n = 0;
             const t = c.task(
-                async (c) => {
+                (c) => {
                     n++;
-                    await c.suspend(tick());
-                    return "lazy";
+                    c.suspend(tick(), () => "lazy");
                 },
                 void 0,
                 Mode.Lazy
             );
             expect(n).toBe(0);
             const got = [];
-            c.spawn(async (c) => {
-                got.push(await c.suspend(t));
+            c.spawn((c) => {
+                c.suspend(t, (v) => { got.push(v); });
             });
             expect(n).toBe(1);
             await flush();
             expect(got).toEqual(["lazy"]);
         });
 
-        test("a LAZY task awaited through the callback form runs then, and the callback gets its value", async () => {
+        test("a LAZY task suspended on through the callback form runs then, and the callback gets its value", async () => {
             const log = [];
             const r = root((r) => {
                 const t = r.task(
-                    async (cx) => {
-                        await cx.suspend(tick());
-                        return "late";
+                    (cx) => {
+                        cx.suspend(tick(), () => "late");
                     },
                     void 0,
                     Mode.Lazy
@@ -114,12 +112,12 @@ describe("LAZY", () => {
             c.dispose(r);
         });
 
-        test("a LAZY task awaited in an array starts then, and the spawn gets its value", async () => {
+        test("a LAZY task suspended on in an array starts then, and the spawn gets its value", async () => {
             let got;
             const r = root((r) => {
-                const t = r.task(async (cx) => cx.suspend(Promise.resolve(4)), void 0, Mode.Lazy);
-                r.spawn(async (cx) => {
-                    got = await cx.suspend([t, 1]);
+                const t = r.task((cx) => { cx.suspend(Promise.resolve(4), (v) => v); }, void 0, Mode.Lazy);
+                r.spawn((cx) => {
+                    cx.suspend([t, 1], (v) => { got = v; });
                 });
             });
             await flush();
@@ -133,9 +131,9 @@ describe("LAZY", () => {
             let runs = 0;
             const log = [];
             const r = root((r) => {
-                const t = r.task(async (c) => {
+                const t = r.task((c) => {
                     runs++;
-                    return await c.suspend(d.promise);
+                    c.suspend(d.promise, (v) => v);
                 }, 0, Mode.Lazy);
                 r.effect((c) => {
                     log.push(c.loading(t) + ":" + c.get(t));
@@ -153,7 +151,7 @@ describe("LAZY", () => {
             const id = signal(1);
             const got = [];
             const r = root((r) => {
-                const t = r.task(id, async (i, c) => await c.suspend(Promise.resolve("v" + i)));
+                const t = r.task(id, (i, c) => { c.suspend(Promise.resolve("v" + i), (v) => v); });
                 r.spawn(t, (v) => {
                     got.push(v);
                 }, Mode.Lazy);

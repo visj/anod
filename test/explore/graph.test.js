@@ -330,15 +330,15 @@ describeSrc("dynamic dependencies", () => {
      * which setup set because only `a` was read synchronously
      * (src/internal.js:2386-2387). checkSingle (src/internal.js:3456)
      * then only checks `a` and clears the PENDING flag.
+     * PORTED to callbacks (2026-11-28).
      */
-    test("task re-runs when a compute it read after an await changes", async () => {
+    test("task re-runs when a compute it read in a step changes", async () => {
         const a = signal(1);
         const s = signal(1);
         const xc = c.compute((cx) => cx.get(s) * 100);
-        const t = c.task(async (cx) => {
+        const t = c.task((cx) => {
             const v = cx.get(a);
-            await cx.suspend(Promise.resolve());
-            return v + cx.get(xc);
+            cx.suspend(Promise.resolve(), () => v + cx.get(xc));
         });
         const seen = [];
         const app = root((r) => {
