@@ -203,3 +203,31 @@ describe("an array wait blocked on a slow task", () => {
 		expect(log).toEqual([["s", 30, 30]]);
 	});
 });
+
+describeSrc("a task in two slots of an array wait", () => {
+	test("lists the waiter once per slot, however often it settles", async () => {
+		const n = signal(1);
+		const slow = deferred();
+		const log = [];
+		let f;
+		root((r) => {
+			const s = r.task((c) => c.suspend(slow.promise));
+			f = r.task((c) => c.suspend(Promise.resolve(c.get(n))));
+			r.spawn((c) => {
+				c.suspend([s, f, f], (xs) => log.push(xs));
+			});
+		});
+		const count = () => (f._fib._wait1 !== null ? 1 : 0) + (f._fib._waiters === null ? 0 : f._fib._waiters.length);
+		await settle();
+		expect(count()).toBe(2);
+		for (let i = 2; i < 6; i++) {
+			c.set(n, i);
+			await settle();
+		}
+		expect(count()).toBe(2);
+		slow.resolve("s");
+		await settle();
+		expect(log).toEqual([["s", 5, 5]]);
+		expect(count()).toBe(0);
+	});
+});

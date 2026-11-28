@@ -5443,10 +5443,12 @@ function scanWait(wait) {
 
 /**
  * A task of the wait settled, or was disposed, which rejects the wait
- * with its PANIC (wake). A settle of any task but the one it is blocked
- * on only binds that task again: the others are still bound, and a
- * task with a waiter runs as soon as its deps change, so the scan that
- * the blocked one's settle starts finds them up to date.
+ * with its PANIC (wake). The task lists the node once for each slot it
+ * is bound to (bindWait), so each of its wakes takes one slot. A settle
+ * of any task but the one it is blocked on only binds that slot again:
+ * the others are still bound, and a task with a waiter runs as soon as
+ * its deps change, so the scan that the blocked one's settle starts
+ * finds them up to date.
  * @param {ArrayWait} wait
  * @param {Compute} task
  * @param {*} value
@@ -5456,20 +5458,16 @@ function scanWait(wait) {
 function settleSlot(wait, task, value, isError) {
 	let tasks = /** @type {Array<Compute | null>} */(wait._tasks);
 	let bound = /** @type {Array<boolean>} */(wait._bound);
-	for (let i = 0; i < tasks.length; i++) {
-		if (tasks[i] === task) {
-			bound[i] = false;
-		}
+	let slot = 0;
+	while (slot < tasks.length && !(tasks[slot] === task && bound[slot])) {
+		slot++;
 	}
+	bound[slot] = false;
 	if (isError && task._flag & FLAG_DISPOSED) {
 		endWait(wait, value, true, true);
 	} else if (wait._blocked !== -1 && bound[wait._blocked]) {
-		for (let i = 0; i < tasks.length; i++) {
-			if (tasks[i] === task) {
-				bound[i] = true;
-				send(wait._node, task);
-			}
-		}
+		bound[slot] = true;
+		send(wait._node, task);
 	} else {
 		scanWait(wait);
 	}
