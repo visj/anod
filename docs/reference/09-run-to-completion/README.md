@@ -12,12 +12,16 @@ Most async work should be cancelled when its inputs change, but some must not be
 const app = root((c) => {
 	c.cleanup(() => api.shutdown());
 
-	c.spawn(items, async (list, c) => {
+	c.spawn(items, (list, c) => {
 		c.shield(true);
-		for (const item of list) {
-			await c.suspend(api.save(item));
-		}
-		api.done();
+		const save = (i) => {
+			if (i < list.length) {
+				c.suspend(api.save(list[i]), () => save(i + 1));
+			} else {
+				api.done();
+			}
+		};
+		save(0);
 	});
 });
 ```

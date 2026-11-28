@@ -1,24 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { root, signal, c, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import { spawnSync } from "node:child_process";
-
-const tick = () => new Promise((r) => setTimeout(r, 0));
-const settle = async () => {
-    for (let i = 0; i < 20; i++) {
-        await tick();
-    }
-};
-
-/** A promise with its resolve and reject. */
-function deferred() {
-    let resolve, reject;
-    const promise = new Promise((res, rej) => {
-        resolve = res;
-        reject = rej;
-    });
-    return { promise, resolve, reject };
-}
 
 /** Runs fn, and returns what it threw, or null. */
 function thrown(fn) {
@@ -28,22 +10,6 @@ function thrown(fn) {
         return err;
     }
     return null;
-}
-
-/**
- * Runs body in its own process, so an unhandled rejection can't leak into
- * this test run, and returns what it printed as JSON.
- */
-function runIsolated(body) {
-    const src = new URL("../../src/index.js", import.meta.url).href;
-    const script = `import { root, signal, c, Status } from ${JSON.stringify(src)};\n` + body;
-    const args = process.versions.bun !== void 0 ? ["-e", script] : ["--input-type=module", "-e", script];
-    const out = spawnSync(process.execPath, args, { encoding: "utf8" });
-    try {
-        return JSON.parse(out.stdout.trim());
-    } catch (e) {
-        throw new Error("isolated run failed: " + out.stdout + out.stderr);
-    }
 }
 
 describe("recover and finalize as catch and finally", () => {
@@ -108,53 +74,3 @@ describe("root() that throws leaves nothing behind", () => {
     });
 });
 
-describe("unmounting in the guard's window", () => {
-    /** Changed 2026-11-26 (was DECIDED 2026-11-25, U3): a continuation the
-     *  guard let through locks its owners as c.shield(true) does, so the
-     *  unmount waits for it, and the root's handler is asked. */
-    test("a held child's error after an unmount in the window reaches the root, whose disposal waits", () => {
-        const out = runIsolated(`
-            const log = [];
-            process.on("unhandledRejection", (e) => log.push("unhandled " + e.error));
-            let release;
-            const fetched = new Promise((r) => (release = r));
-            const app = root((r) => {
-                r.recover((e) => log.push("root " + e.error));
-                r.spawn(async (cx) => {
-                    await cx.suspend(fetched);
-                    throw "late";
-                });
-            });
-            release();
-            Promise.resolve().then(() => c.dispose(app));
-            setTimeout(() => console.log(JSON.stringify(log)), 20);
-        `);
-        expect(out).toEqual(["root late"]);
-    });
-
-    /** Changed 2026-11-26: the owner's re-run waits for the continuation,
-     *  so the error lands in the run it belongs to, never the new one. */
-    test("a held child of an owner's old run fails into that run's handler, not the new run's", async () => {
-        const log = [];
-        const route = signal(0);
-        const fetched = deferred();
-        const app = root((r) => {
-            r.effect((cx) => {
-                const v = cx.get(route);
-                cx.recover((e) => log.push("owner" + v + " caught " + e.error));
-                cx.spawn(async (cx) => {
-                    if (v === 0) {
-                        await cx.suspend(fetched.promise);
-                        throw "old request failed";
-                    }
-                });
-            });
-        });
-        fetched.resolve();
-        /** Queued after the guard's check, before the continuation. */
-        Promise.resolve().then(() => c.set(route, 1));
-        await settle();
-        expect(log).toEqual(["owner0 caught old request failed"]);
-        c.dispose(app);
-    });
-});

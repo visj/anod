@@ -20,9 +20,9 @@ const todos = c.task((c, list) => {
 
 const add = (c, text) => {
 	c.set(todos, (list) => [...list, text]);
-	c.suspend(() => api.add(text).then((list) => {
+	c.suspend(() => api.add(text), (list) => {
 		c.set(todos, list);
-	}));
+	});
 };
 
 refetch: () => c.refresh(todos),

@@ -5,6 +5,7 @@ import { signal, root, c, Mode, Status, Defect } from "#anod";
  * Round 10, the sync/async boundary: steps after an await (a tick of
  * their own: contextSet, isStep, holdTick, endTick) and the sync code
  * around them, settles included.
+ * PORTED to callbacks (2026-11-28): the steps are callback steps.
  */
 
 const settle = async (n = 20) => {
@@ -40,7 +41,8 @@ describe("a step's queued writes land early", () => {
 	 *  don't. Hot path? no (context forwarding of async nodes; a pull from
 	 *  a continuation).
 	 *  SKEPTIC: CONFIRMED — reproduced ([1, 0] seen); basics.md "Writing" and async.md
-	 *  "a step is one run" are explicit, and transact()'s IDLE flush is the cause. */
+	 *  "a step is one run" are explicit, and transact()'s IDLE flush is the cause.
+	 *  PORTED to callbacks (2026-11-28). */
 	test("a step that reads a stale compute between two writes shows readers half of the change", async () => {
 		const a = signal(0);
 		const b = signal(0);
@@ -52,11 +54,12 @@ describe("a step's queued writes land early", () => {
 			c.effect((c) => {
 				seen.push([c.get(a), c.get(b)]);
 			});
-			c.spawn(async (c) => {
-				await c.suspend(d.promise);
-				c.set(a, 1);
-				c.get(lazy);
-				c.set(b, 1);
+			c.spawn((c) => {
+				c.suspend(d.promise, () => {
+					c.set(a, 1);
+					c.get(lazy);
+					c.set(b, 1);
+				});
 			});
 		});
 		d.resolve();
@@ -75,7 +78,8 @@ describe("a step's queued writes land early", () => {
 	 *  do the same (see the table below). A generator step does not
 	 *  (pinned below): it runs inside anod's transaction. Hot path? no.
 	 *  SKEPTIC: CONFIRMED — same root cause; a sync run creates children without landing
-	 *  its writes, and a step is documented as a run, so creation must not flush. */
+	 *  its writes, and a step is documented as a run, so creation must not flush.
+	 *  PORTED to callbacks (2026-11-28). */
 	test("a step that creates a child between two writes shows readers half of the change", async () => {
 		const a = signal(0);
 		const b = signal(0);
@@ -85,11 +89,12 @@ describe("a step's queued writes land early", () => {
 			c.effect((c) => {
 				seen.push([c.get(a), c.get(b)]);
 			});
-			c.spawn(async (c) => {
-				await c.suspend(d.promise);
-				c.set(a, 1);
-				c.effect(() => {});
-				c.set(b, 1);
+			c.spawn((c) => {
+				c.suspend(d.promise, () => {
+					c.set(a, 1);
+					c.effect(() => {});
+					c.set(b, 1);
+				});
 			});
 		});
 		d.resolve();
@@ -115,6 +120,7 @@ describe("a step's queued writes land early", () => {
 	 * included, the refresh is queued"; async.md: a re-run "waits until the step ends"),
 	 * c.task(value) (plain child creation) and c.post (posts guide: sent "once every
 	 * write of the tick that started it has landed", so it joins the step's tick).
+	 * PORTED to callbacks (2026-11-28).
 	 */
 	const entries = [
 		["c.get(a stale compute)", (c, e) => c.get(e.lazy)],
@@ -122,11 +128,11 @@ describe("a step's queued writes land early", () => {
 		["c.loading(a lazy task)", (c, e) => c.loading(e.task)],
 		["c.compute(fn)", (c, e) => c.compute((c) => c.get(e.x))],
 		["c.effect(fn)", (c, e) => c.effect((c) => c.get(e.x))],
-		["c.task(fn)", (c, e) => c.task(async (c) => c.get(e.x))],
-		["c.spawn(fn)", (c, e) => c.spawn(async (c) => c.get(e.x))],
+		["c.task(fn)", (c, e) => c.task((c) => Promise.resolve(c.get(e.x)))],
+		["c.spawn(fn)", (c, e) => c.spawn((c) => { c.get(e.x); })],
 		["c.on(dep, fn)", (c, e) => c.on(e.x, () => {})],
 		["c.task(value)", (c) => c.task(5)],
-		["c.post(fn)", (c) => c.post(async () => {})],
+		["c.post(fn)", (c) => c.post(() => {})],
 		["c.refresh()", (c) => c.refresh()],
 	];
 	for (const [name, action] of entries) {
@@ -138,16 +144,17 @@ describe("a step's queued writes land early", () => {
 			root((c) => {
 				const e = { x: signal(0) };
 				e.lazy = c.compute((c) => c.get(e.x), 0, Mode.Lazy);
-				e.task = c.task(async (c) => c.get(e.x), 0, Mode.Lazy);
-				c.spawn(async (c) => {
+				e.task = c.task((c) => Promise.resolve(c.get(e.x)), 0, Mode.Lazy);
+				c.spawn((c) => {
 					if (!first) {
 						return;
 					}
 					first = false;
-					await c.suspend(d.promise);
-					c.set(a, 1);
-					action(c, e);
-					log.push(c.peek(a));
+					c.suspend(d.promise, () => {
+						c.set(a, 1);
+						action(c, e);
+						log.push(c.peek(a));
+					});
 				});
 			});
 			d.resolve();
@@ -174,7 +181,8 @@ describe("a step's queued writes land early", () => {
 	 *  Hot path? no.
 	 *  SKEPTIC: DOWNGRADE (to DESIGN-QUESTION) — node.dispose() is not on the context, and
 	 *  the engine has no way to see an open step (it ends invisibly at return/plain await);
-	 *  the fix is a doc caveat like the global-`c` one, not engine work. */
+	 *  the fix is a doc caveat like the global-`c` one, not engine work.
+	 *  PORTED to callbacks (2026-11-28). */
 	test("a step that disposes another node keeps its writes and the disposal for the step's end", async () => {
 		const a = signal(0);
 		const d = deferred();
@@ -183,11 +191,12 @@ describe("a step's queued writes land early", () => {
 			const other = c.effect((c) => {
 				c.cleanup(() => log.push("cleanup"));
 			});
-			c.spawn(async (c) => {
-				await c.suspend(d.promise);
-				c.set(a, 1);
-				c.dispose(other);
-				log.push("a=" + c.peek(a));
+			c.spawn((c) => {
+				c.suspend(d.promise, () => {
+					c.set(a, 1);
+					c.dispose(other);
+					log.push("a=" + c.peek(a));
+				});
 			});
 		});
 		d.resolve();
@@ -215,15 +224,18 @@ describe("steps that end by returning", () => {
 	 *  SKEPTIC: DOWNGRADE (to DESIGN-QUESTION) — the second continuation is queued before
 	 *  the first returns and anod runs no code between them, so it is unfixable; async.md
 	 *  already says a plain-await end lands "from a microtask" and should say the same of
-	 *  a return. Doc fix. */
-	test("a second continuation of the same promise sees the writes of a first that returned", async () => {
+	 *  a return. Doc fix.
+	 *  PORTED to callbacks (2026-11-28). A callback step's writes land when
+	 *  it returns, before the second spawn's step runs, so nothing is lost. */
+	test("a second step on the same promise sees the writes of a first that returned", async () => {
 		const s = signal(0);
 		const d = deferred();
 		root((c) => {
 			for (let i = 0; i < 2; i++) {
-				c.spawn(async (c) => {
-					await c.suspend(d.promise);
-					c.set(s, c.peek(s) + 1);
+				c.spawn((c) => {
+					c.suspend(d.promise, () => {
+						c.set(s, c.peek(s) + 1);
+					});
 				});
 			}
 		});
@@ -234,33 +246,35 @@ describe("steps that end by returning", () => {
 });
 
 describe("pinned (passing)", () => {
-	test("a step's writes have landed when its next c.suspend() returns, before it parks", async () => {
+	test("a step's writes land when it returns, not at its next c.suspend()", async () => {
 		const a = signal(0);
 		const d = deferred();
 		const log = [];
 		root((c) => {
-			c.spawn(async (c) => {
-				await c.suspend(d.promise);
-				c.set(a, 1);
-				const p = c.suspend(new Promise(() => {}));
-				log.push(c.peek(a));
-				await p;
+			c.spawn((c) => {
+				c.suspend(d.promise, () => {
+					c.set(a, 1);
+					c.suspend(new Promise(() => {}), () => {});
+					log.push(c.peek(a));
+				});
 			});
 		});
 		d.resolve();
 		await settle();
-		expect(log).toEqual([1]);
+		expect(log).toEqual([0]);
+		expect(c.peek(a)).toBe(1);
 	});
 
-	test("two continuations of one promise that each end at a c.suspend() see each other's writes", async () => {
+	test("two steps on one promise that each end at a c.suspend() see each other's writes", async () => {
 		const s = signal(0);
 		const d = deferred();
 		root((c) => {
 			for (let i = 0; i < 2; i++) {
-				c.spawn(async (c) => {
-					await c.suspend(d.promise);
-					c.set(s, c.peek(s) + 1);
-					await c.suspend(new Promise(() => {}));
+				c.spawn((c) => {
+					c.suspend(d.promise, () => {
+						c.set(s, c.peek(s) + 1);
+						c.suspend(new Promise(() => {}), () => {});
+					});
 				});
 			}
 		});
@@ -270,16 +284,14 @@ describe("pinned (passing)", () => {
 	});
 
 	test("a task step that writes and returns lands the write and the settle in one tick", async () => {
-		/** holdTick waits two microtasks so the settle takes the writes. */
 		const s = signal(0);
 		const d = deferred();
 		const seen = [];
 		root((c) => {
-			const t = c.task(async (c) => {
-				await c.suspend(d.promise);
+			const t = c.task((c) => c.suspend(d.promise, () => {
 				c.set(s, 1);
 				return "done";
-			});
+			}));
 			c.effect((c) => {
 				seen.push([c.get(s), c.get(t)]);
 			});
@@ -294,11 +306,10 @@ describe("pinned (passing)", () => {
 		const d = deferred();
 		const seen = [];
 		root((c) => {
-			const t = c.task(async (c) => {
-				await c.suspend(d.promise);
+			const t = c.task((c) => c.suspend(d.promise, () => {
 				c.set(s, 1);
 				throw new Error("x");
-			});
+			}));
 			c.recover(() => {});
 			c.effect((c) => {
 				seen.push([c.get(s), t.is(Status.Error)]);
@@ -315,11 +326,10 @@ describe("pinned (passing)", () => {
 		const d = deferred();
 		const seen = [];
 		root((c) => {
-			const t = c.task(async (c) => {
-				const v = await c.suspend(d.promise);
+			const t = c.task((c) => c.suspend(d.promise, (v) => {
 				c.set(s, v);
 				return v;
-			}, 0);
+			}), 0);
 			const both = c.compute((c) => c.get(s) + "," + c.get(t));
 			c.effect((c) => {
 				seen.push(c.get(both));
@@ -330,39 +340,15 @@ describe("pinned (passing)", () => {
 		expect(seen).toEqual(["0,0", "5,5"]);
 	});
 
-	test("a generator step that creates a child between two writes lands them together", async () => {
-		/** The contrast to the BUG above: a generator step runs inside
-		 *  anod's transaction, so nothing in it can flush early. */
-		const a = signal(0);
-		const b = signal(0);
-		const d = deferred();
-		const seen = [];
-		root((c) => {
-			c.effect((c) => {
-				seen.push([c.get(a), c.get(b)]);
-			});
-			c.spawn(function* (c) {
-				yield d.promise;
-				c.set(a, 1);
-				c.effect(() => {});
-				c.set(b, 1);
-			});
-		});
-		d.resolve();
-		await settle();
-		expect(seen).toEqual([[0, 0], [1, 1]]);
-	});
-
 	test("a task that writes itself in its step: the write takes the place of the result", async () => {
 		const d = deferred();
 		const seen = [];
 		let t;
 		root((c) => {
-			t = c.task(async (c) => {
-				await c.suspend(d.promise);
+			t = c.task((c) => c.suspend(d.promise, () => {
 				c.set(t, 9);
 				return 5;
-			}, 0);
+			}), 0);
 			c.effect((c) => {
 				seen.push(c.get(t));
 			});
@@ -378,7 +364,7 @@ describe("pinned (passing)", () => {
 		const seen = [];
 		let t;
 		root((c) => {
-			t = c.task(async (c) => await c.suspend(d.promise), 0);
+			t = c.task((c) => c.suspend(d.promise, (x) => x), 0);
 			c.effect((c) => {
 				const v = c.get(t);
 				seen.push([v, t.is(Status.Loading)]);
@@ -396,15 +382,19 @@ describe("pinned (passing)", () => {
 		const d = deferred();
 		const out = [];
 		root((c) => {
-			const t = c.task(async (c) => await c.suspend(d.promise), 0);
+			const t = c.task((c) => c.suspend(d.promise, (x) => x), 0);
 			c.effect((c) => {
 				if (c.get(t) === 1) {
-					const t2 = c.task(async (c) => (await c.suspend(t)) * 10);
-					c.spawn(async (c) => {
-						out.push(await c.suspend(t2));
+					const t2 = c.task((c) => c.suspend(t, (v) => v * 10));
+					c.spawn((c) => {
+						c.suspend(t2, (v) => {
+							out.push(v);
+						});
 					});
-					c.spawn(async (c) => {
-						out.push("t" + (await c.suspend(t)));
+					c.spawn((c) => {
+						c.suspend(t, (v) => {
+							out.push("t" + v);
+						});
 					});
 				}
 			});
@@ -419,7 +409,7 @@ describe("pinned (passing)", () => {
 		const s = signal(0);
 		const seen = [];
 		root((c) => {
-			const t = c.task(async (c) => await c.suspend(d.promise), 0);
+			const t = c.task((c) => c.suspend(d.promise, (x) => x), 0);
 			c.spawn((c) => {
 				c.suspend(t, (v) => {
 					c.set(s, v);

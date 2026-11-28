@@ -367,19 +367,19 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
     });
 });
 
-describe("an async run is torn down by the next run", () => {
+describe("a run that suspends is torn down by the next run", () => {
     const tick = () => new Promise((r) => setTimeout(r, 0));
 
-    test("async spawn whose runs settle", async () => {
+    test("spawn whose suspending runs settle", async () => {
         const s = signal(0);
         const log = [];
-        c.spawn(async (cx) => {
+        c.spawn((cx) => {
             const v = cx.get(s);
             cx.cleanup(() => log.push("cleanup" + v));
             cx.effect((cx2) => {
                 cx2.cleanup(() => log.push("child" + v));
             });
-            await cx.suspend(Promise.resolve());
+            cx.suspend(Promise.resolve(), () => { });
         });
         await tick();
         c.set(s, 1);
@@ -389,15 +389,15 @@ describe("an async run is torn down by the next run", () => {
         expect(log).toEqual(["child0", "cleanup0", "child1", "cleanup1"]);
     });
 
-    test("async spawn still in flight", () => {
+    test("spawn still in flight", () => {
         const s = signal(0);
         const log = [];
-        c.spawn(async (cx) => {
+        c.spawn((cx) => {
             const v = cx.get(s);
             cx.controller().signal.addEventListener("abort", () => log.push("abort" + v));
             cx.cleanup(() => log.push("cleanup" + v));
             cx.finalize(() => log.push("finalize" + v));
-            await cx.suspend(new Promise(() => {}));
+            cx.suspend(new Promise(() => {}), () => { });
         });
         c.set(s, 1);
         expect(log).toEqual(["abort0", "finalize0", "cleanup0"]);
@@ -406,13 +406,13 @@ describe("an async run is torn down by the next run", () => {
     test("task whose first run is still in flight", async () => {
         const s = signal(0);
         const log = [];
-        const t = c.task(async (cx) => {
+        const t = c.task((cx) => {
             const v = cx.get(s);
             cx.cleanup(() => log.push("cleanup" + v));
-            return await cx.suspend(new Promise(() => {}));
+            cx.suspend(new Promise(() => {}), (w) => w);
         });
-        c.spawn(async (cx) => {
-            await cx.suspend(t);
+        c.spawn((cx) => {
+            cx.suspend(t, () => { });
         });
         await tick();
         c.set(s, 1);
@@ -505,17 +505,17 @@ describe("teardown order across a tree", () => {
         const log = [];
         const never = new Promise(() => {});
         const r = root((r) => {
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 cx.controller().signal.addEventListener("abort", () => log.push("P abort"));
                 cx.finalize(() => log.push("P finalize"));
                 cx.cleanup(() => log.push("P cleanup"));
-                cx.spawn(async (cx2) => {
+                cx.spawn((cx2) => {
                     cx2.controller().signal.addEventListener("abort", () => log.push("C abort"));
                     cx2.finalize(() => log.push("C finalize"));
                     cx2.cleanup(() => log.push("C cleanup"));
-                    await cx2.suspend(never);
+                    cx2.suspend(never, () => { });
                 });
-                await cx.suspend(never);
+                cx.suspend(never, () => { });
             });
         });
         c.dispose(r);
@@ -528,11 +528,11 @@ describe("teardown order across a tree", () => {
         const owner = c.effect((cx) => {
             const v = cx.get(route);
             cx.cleanup(() => log.push("owner-cl" + v));
-            cx.spawn(async (cx2) => {
+            cx.spawn((cx2) => {
                 cx2.controller().signal.addEventListener("abort", () => log.push("abort" + v));
                 cx2.finalize(() => log.push("fin" + v));
                 cx2.cleanup(() => log.push("cl" + v));
-                await cx2.suspend(new Promise(() => {}));
+                cx2.suspend(new Promise(() => {}), () => { });
             });
         });
         c.set(route, 1);
@@ -547,7 +547,7 @@ describe("what a cleanup sees", () => {
         const kids = [];
         let seen;
         const r = root((r) => {
-            kids.push(r.compute(() => 1), r.task(async () => 1), r.effect(() => {}), r.spawn(async () => {}), r.on(signal(0), () => {}));
+            kids.push(r.compute(() => 1), r.task(() => Promise.resolve(1)), r.effect(() => {}), r.spawn(() => Promise.resolve()), r.on(signal(0), () => {}));
             r.cleanup(() => {
                 seen = kids.map((k) => k.is(Status.Disposed));
             });
@@ -576,10 +576,10 @@ describe("what a cleanup sees", () => {
         const s = signal(0);
         const log = [];
         const r = root((r) => {
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 const v = cx.get(s);
                 cx.cleanup(() => log.push(v + ":" + cx.is(Status.Disposed) + ":" + cx.is(Status.Loading)));
-                await cx.suspend(new Promise(() => {}));
+                cx.suspend(new Promise(() => {}), () => { });
             });
         });
         c.set(s, 1);
@@ -959,16 +959,17 @@ describe("nodes and registrations a teardown makes", () => {
         const d = deferred();
         const log = [];
         const r = root((r) => {
-            r.spawn(async (cx) => {
-                /** A plain await: nothing stops the continuation. */
-                await d.promise;
-                cx.cleanup(() => log.push("late-cleanup"));
-                cx.finalize(() => log.push("late-finalize"));
-                try {
-                    cx.effect(() => log.push("zombie"));
-                } catch (e) {
-                    log.push("effect threw");
-                }
+            r.spawn((cx) => {
+                /** A plain callback: nothing stops it. */
+                d.promise.then(() => {
+                    cx.cleanup(() => log.push("late-cleanup"));
+                    cx.finalize(() => log.push("late-finalize"));
+                    try {
+                        cx.effect(() => log.push("zombie"));
+                    } catch (e) {
+                        log.push("effect threw");
+                    }
+                });
             });
         });
         c.dispose(r);

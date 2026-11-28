@@ -18,7 +18,6 @@ export type {
 	Spawn,
 	Action,
 	Step,
-	Run,
 	Post,
 	Context,
 	ComputeContext,

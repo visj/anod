@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { signal, root, c, Status, Mode } from "#anod";
 import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -434,24 +434,6 @@ describe("steps: a promise a callback returns is adopted", () => {
 		c.dispose(r);
 	});
 
-	test("an async callback is adopted, and its awaits are its own", async () => {
-		let t, g;
-		const r = root((r) => {
-			const a = done(r, 1);
-			g = gate(r);
-			t = r.task((cx) => {
-				cx.suspend(a, async (x) => {
-					const y = await cx.suspend(g.task);
-					return x + y;
-				});
-			});
-		});
-		g.resolve(2);
-		await settle();
-		expect(c.peek(t)).toBe(3);
-		c.dispose(r);
-	});
-
 	test("a promise returned by a stale run is dropped", async () => {
 		const s = signal(1);
 		const first = deferred();
@@ -489,133 +471,16 @@ describe("steps: a promise a callback returns is adopted", () => {
 	});
 });
 
-describe("callbacks and a promise in one run fail it", () => {
-	test("an async fn that suspends with callbacks and then awaits fails, and its callback never runs", async () => {
-		let t;
-		const log = [];
-		const r = root((r) => {
-			const a = done(r, 1);
-			t = r.task(async (cx) => {
-				cx.suspend(a, (v) => {
-					log.push("callback");
-					return v;
-				});
-				await tick();
-				log.push("after await");
-			});
-		});
-		await settle();
-		expect(t.is(Status.Error)).toBe(true);
-		expect(c.peek(t).type).toBe(Defect.Panic);
-		expect(log).toEqual(["after await"]);
-		c.dispose(r);
-	});
-
-	test("an async callback that suspends with callbacks fails the run, as an async fn does", async () => {
-		let t;
-		const log = [];
-		const r = root((r) => {
-			const a = done(r, 1);
-			t = r.task((cx) =>
-				cx.suspend(a, async () => {
-					cx.suspend(a, (v) => {
-						log.push("next step");
-						return v + 10;
-					});
-					await tick();
-					log.push("after await");
-				})
-			);
-		});
-		await settle();
-		expect(t.is(Status.Error)).toBe(true);
-		expect(c.peek(t).type).toBe(Defect.Panic);
-		expect(log).toEqual(["after await"]);
-		c.dispose(r);
-	});
-
-	test("a spawn's async callback that suspends with callbacks fails it, and its context is closed after", async () => {
-		const log = [];
-		const r = root((r) => {
-			const a = done(r, 1);
-			r.spawn((cx) => {
-				cx.recover((e) => {
-					log.push(e.error.message);
-					return true;
-				});
-				return cx.suspend(a, async () => {
-					cx.suspend(a, () => {});
-					await tick();
-					try {
-						cx.get(a);
-					} catch (e) {
-						log.push(e.message);
-					}
-				});
-			});
-		});
-		await settle();
-		expect(log).toEqual([
-			"Cannot suspend() with callbacks in an async fn",
-			"Cannot use a context outside its run",
-		]);
-		c.dispose(r);
-	});
-
-	test("an async fn whose only work is a callback suspend fails too, as does a sync fn that returns a promise after one", async () => {
-		const MIX = "Cannot suspend() with callbacks in an async fn";
-		const d = deferred();
-		const a = c.task((c) => c.suspend(d.promise));
+describe("callbacks and a returned promise in one run fail it", () => {
+	test("a fn that returns a promise after a callback suspend fails", async () => {
 		const ready = c.task(() => "a");
-		const asyncFn = c.task(async (c) => c.suspend(a, (v) => "cb:" + v));
 		const syncFn = c.task((c) => {
 			c.suspend(ready, (v) => "cb:" + v);
 			return Promise.resolve("p");
 		});
-		expect(asyncFn.is(Status.Error)).toBe(true);
 		expect(syncFn.is(Status.Error)).toBe(true);
-		d.resolve("x");
 		await settle();
-		expect(c.peek(asyncFn).error.message).toBe(MIX);
-		expect(c.peek(asyncFn).type).toBe(Defect.Panic);
-	});
-
-	test("a setup suspend after a plain await throws: the run fails once, and its setup's resolve never settles it", async () => {
-		const seen = [];
-		const errs = [];
-		const log = [];
-		let t;
-		const r = root((r) => {
-			t = r.task(async (cx) => {
-				await tick();
-				cx.suspend((res) => res(5));
-				return 1;
-			});
-			r.effect((cx) => {
-				seen.push(cx.error(t) ? "err" : cx.get(t));
-			});
-			r.spawn(async (cx) => {
-				cx.recover((e) => {
-					errs.push(e.error.message);
-				});
-				cx.finalize(() => log.push("finalize"));
-				await tick();
-				try {
-					cx.suspend((res) => res());
-				} catch (err) {
-					log.push("threw");
-					throw err;
-				}
-				log.push("after");
-			});
-		});
-		await settle();
-		expect(seen).toEqual([void 0, "err"]);
-		expect(t.is(Status.Error)).toBe(true);
-		expect(log[0]).toBe("threw");
-		expect(log).not.toContain("after");
-		expect(errs.length).toBe(1);
-		c.dispose(r);
+		expect(syncFn.is(Status.Error)).toBe(true);
 	});
 });
 
@@ -678,41 +543,11 @@ describe("promises and plain values in suspend", () => {
 		c.dispose(r);
 	});
 
-	test("the await form takes an array of promises", async () => {
+	test("a rejected promise in an array with no onReject fails the run", async () => {
 		let t;
 		const r = root((r) => {
-			t = r.task(async (cx) => {
-				const [a, b] = await cx.suspend([Promise.resolve(1), Promise.resolve(2)]);
-				return a + b;
-			});
-		});
-		await settle();
-		expect(c.peek(t)).toBe(3);
-		c.dispose(r);
-	});
-
-	test("the await form takes a loading task and a promise together", async () => {
-		let t, g;
-		const r = root((r) => {
-			g = gate(r);
-			t = r.task(async (cx) => {
-				const [a, b] = await cx.suspend([g.task, Promise.resolve(2)]);
-				return a + b;
-			});
-		});
-		await settle();
-		expect(t.is(Status.Loading)).toBe(true);
-		g.resolve(1);
-		await settle();
-		expect(c.peek(t)).toBe(3);
-		c.dispose(r);
-	});
-
-	test("a rejected promise in an array fails the await", async () => {
-		let t;
-		const r = root((r) => {
-			t = r.task(async (cx) => {
-				return await cx.suspend([Promise.resolve(1), Promise.reject("boom")]);
+			t = r.task((cx) => {
+				return cx.suspend([Promise.resolve(1), Promise.reject("boom")], (v) => v);
 			});
 		});
 		await settle();
@@ -723,7 +558,7 @@ describe("promises and plain values in suspend", () => {
 	test("plain values pass through, alone or in an array", async () => {
 		let t1, t2, t3;
 		const r = root((r) => {
-			t1 = r.task(async (cx) => await cx.suspend(5));
+			t1 = r.task((cx) => cx.suspend(5, (x) => x));
 			t2 = r.task((cx) => {
 				cx.suspend([1, null, "x"], (values) => values);
 			});
@@ -789,7 +624,7 @@ describe("promises and plain values in suspend", () => {
 });
 
 describe("a post tells readers the task is loading", () => {
-	test("a post that awaits a promise makes c.loading(t) true for its readers", async () => {
+	test("a post that waits on a promise makes c.loading(t) true for its readers", async () => {
 		const res = c.task(() => 1);
 		const d = deferred();
 		const seen = [];
@@ -798,9 +633,11 @@ describe("a post tells readers the task is loading", () => {
 				seen.push(cx.loading(res));
 			});
 		});
-		c.post(async (cx) => {
+		c.post((cx) => {
 			cx.set(res, 1);
-			cx.set(res, await d.promise);
+			cx.suspend(d.promise, (v) => {
+				cx.set(res, v);
+			});
 		});
 		expect(seen).toEqual([false, true]);
 		d.resolve(5);
@@ -822,10 +659,9 @@ describe("a post tells readers the task is loading", () => {
 		c.post((cx) => {
 			cx.set(res, 1);
 			cx.suspend((resolve) => {
-				finish = (v) => {
-					cx.set(res, v);
-					resolve();
-				};
+				finish = resolve;
+			}, (v) => {
+				cx.set(res, v);
 			});
 		});
 		expect(seen).toEqual([false, true]);
@@ -847,9 +683,11 @@ describe("a post tells readers the task is loading", () => {
 				runs++;
 			});
 		});
-		const write = async (cx, d) => {
+		const write = (cx, d) => {
 			cx.set(res, 1);
-			cx.set(res, await d.promise);
+			cx.suspend(d.promise, (v) => {
+				cx.set(res, v);
+			});
 		};
 		c.post(write, d1);
 		expect(runs).toBe(2);
@@ -872,9 +710,11 @@ describe("a post tells readers the task is loading", () => {
 			});
 		});
 		c.batch(() => {
-			c.post(async (cx) => {
+			c.post((cx) => {
 				cx.set(res, 1);
-				cx.set(res, await d.promise);
+				cx.suspend(d.promise, (v) => {
+					cx.set(res, v);
+				});
 			});
 		});
 		expect(seen).toEqual([false, true]);
@@ -905,8 +745,8 @@ describe("a post tells readers the task is loading", () => {
 });
 
 /** One suspend per callback, as per fn (round 10, B10): a callback
- *  suspend after a promise await in the same callback throws. */
-describe("a step that awaits a task as a promise before its callback suspend", () => {
+ *  suspend after a suspend without callbacks in the same callback throws. */
+describe("a step that suspends on a task without callbacks before its callback suspend", () => {
 	test("the callback suspend throws, and the run fails", async () => {
 		const log = [];
 		const da = deferred();
@@ -922,7 +762,7 @@ describe("a step that awaits a task as a promise before its callback suspend", (
 			r.spawn((cx) => {
 				cx.finalize(() => log.push("end"));
 				cx.suspend(settled, () => {
-					cx.suspend(t1).then((v) => log.push("await " + v));
+					cx.suspend(t1);
 					return cx.suspend(t2, (v) => log.push("step " + v));
 				});
 			});
@@ -943,7 +783,7 @@ describe("a step that awaits a task as a promise before its callback suspend", (
 			const t1 = r.task((cx) => cx.suspend(da.promise));
 			const t2 = r.task((cx) => cx.suspend(db.promise));
 			t = r.task((cx) => cx.suspend(settled, () => {
-				cx.suspend(t1).then(() => { });
+				cx.suspend(t1);
 				return cx.suspend(t2, (v) => "got " + v);
 			}));
 		});
@@ -983,7 +823,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 		expect(log).toEqual(["run 0", "after set", "run 1", "read 1"]);
 	});
 
-	test("a spawn's step chain goes on after a write in its callback, and the write lands after the chain", async () => {
+	test("a step's write lands before a settled next step runs: the re-run it causes drops that step", async () => {
 		const s = signal(0);
 		const d = deferred();
 		const log = [];
@@ -1002,7 +842,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 		});
 		d.resolve(1);
 		await settle();
-		expect(log).toEqual([["run", 0], ["step2 of run", 0], ["run", 1]]);
+		expect(log).toEqual([["run", 0], ["run", 1]]);
 	});
 
 	test("two writes in a step callback run their common reader once, whatever delivered the callback", async () => {
@@ -1110,7 +950,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 		expect(seen).toEqual([Defect.Panic + ":Awaited task was disposed"]);
 	});
 
-	test("a shielded spawn force-disposed in a step callback runs its next settled step before it goes", async () => {
+	test("a shielded spawn force-disposed in a step callback goes when the step returns: its next settled step never runs", async () => {
 		const d = deferred();
 		const log = [];
 		const r = root((c) => {
@@ -1127,7 +967,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 		});
 		d.resolve(1);
 		await settle();
-		expect(log).toEqual(["step1", "step2"]);
+		expect(log).toEqual(["step1"]);
 	});
 });
 
@@ -1308,5 +1148,375 @@ describe("a loading task's re-run whose first step has settled", () => {
 			}
 		});
 		expect(c.peek(probe)).toBe("throws first");
+	});
+});
+
+describe("what a step registers and creates belongs to the run", () => {
+	test("a cleanup and a finalizer registered in a step run for that run: the finalizer when it ends, the cleanup before the next", async () => {
+		const s = signal(0);
+		const log = [];
+		const r = root((r) => {
+			r.spawn((c) => {
+				const v = c.get(s);
+				c.suspend(Promise.resolve(v), (x) => {
+					c.cleanup(() => log.push("cleanup " + x));
+					c.finalize(() => log.push("finalize " + x));
+				});
+			});
+		});
+		await settle();
+		c.set(s, 1);
+		await settle();
+		c.dispose(r);
+		expect(log).toEqual(["finalize 0", "cleanup 0", "finalize 1", "cleanup 1"]);
+	});
+
+	test("a child effect made in a setup's step lives until the spawn runs again, or is disposed", () => {
+		const url = signal("a");
+		const out = signal("");
+		const sent = [];
+		let open;
+		const r = root((r) => {
+			r.spawn((c) => {
+				const u = c.get(url);
+				c.suspend((resolve) => {
+					open = resolve;
+				}, () => {
+					c.effect(out, (msg) => sent.push(u + ":" + msg), Mode.Lazy);
+				});
+			});
+		});
+		open();
+		c.set(out, "x");
+		c.set(url, "b");
+		c.set(out, "y");
+		open();
+		c.set(out, "z");
+		c.dispose(r);
+		c.set(out, "w");
+		expect(sent).toEqual(["a:x", "b:z"]);
+	});
+
+	test("a step a thenable delivers that throws goes to c.recover()", async () => {
+		const errors = [];
+		const r = root((r) => {
+			r.recover((e) => {
+				errors.push(e.error.message);
+				return true;
+			});
+			r.spawn((c) => {
+				c.suspend(Promise.resolve(1), () => {
+					throw new Error("boom");
+				});
+			});
+		});
+		await settle();
+		expect(errors).toEqual(["boom"]);
+		c.dispose(r);
+	});
+});
+
+describe("glitch free: a step's writes land, and their effects run, before a settled next step", () => {
+	test("the fn's write is seen by an effect and a compute before the step on a settled task runs", () => {
+		const s = signal(0);
+		const out = signal(0);
+		const seen = [];
+		const r = root((r) => {
+			const double = r.compute((c) => c.get(out) * 2);
+			let shown = 0;
+			r.effect((c) => {
+				shown = c.get(double);
+			});
+			const one = r.task(() => 1);
+			r.spawn((c) => {
+				const x = c.get(s);
+				c.set(out, x);
+				c.suspend(one, () => {
+					seen.push([shown, c.peek(double)]);
+				});
+			});
+		});
+		c.set(s, 5);
+		expect(seen).toEqual([[0, 0], [10, 10]]);
+		c.dispose(r);
+	});
+
+	test("a chain of steps that each write and wait on a settled task sees each write landed", () => {
+		const s = signal(0);
+		const out = signal(0);
+		const seen = [];
+		const r = root((r) => {
+			let shown = 0;
+			r.effect((c) => {
+				shown = c.get(out);
+			});
+			const one = r.task(() => 1);
+			r.spawn((c) => {
+				const x = c.get(s);
+				const next = (k) => {
+					if (k > 0) {
+						seen.push(shown);
+					}
+					if (k === 3) {
+						return;
+					}
+					c.set(out, x * 10 + k);
+					c.suspend(one, () => next(k + 1));
+				};
+				next(0);
+			});
+		});
+		seen.length = 0;
+		c.set(s, 1);
+		expect(seen).toEqual([10, 11, 12]);
+		c.dispose(r);
+	});
+
+	test("a step that waits on a plain value or a settled array after a write waits for the write too", () => {
+		const out = signal(0);
+		const seen = [];
+		const r = root((r) => {
+			let shown = 0;
+			r.effect((c) => {
+				shown = c.get(out);
+			});
+			const one = r.task(() => 1);
+			r.spawn((c) => {
+				c.set(out, 1);
+				c.suspend(2, () => {
+					seen.push(shown);
+					c.set(out, 3);
+					c.suspend([one, 4], () => {
+						seen.push(shown);
+					});
+				});
+			});
+		});
+		expect(seen).toEqual([1, 3]);
+		c.dispose(r);
+	});
+
+	test("the deferred steps of two spawns run in the order they deferred, each once", () => {
+		const s = signal(0);
+		const log = [];
+		const r = root((r) => {
+			const one = r.task(() => 1);
+			for (const name of ["a", "b"]) {
+				const own = signal(0);
+				r.spawn((c) => {
+					const x = c.get(s);
+					c.set(own, x);
+					c.suspend(one, () => {
+						log.push(name + c.peek(own));
+					});
+				});
+			}
+		});
+		log.length = 0;
+		c.set(s, 1);
+		expect(log).toEqual(["a1", "b1"]);
+		c.dispose(r);
+	});
+
+	test("a task's deferred step settles it with what it computed from the landed write", () => {
+		const s = signal(1);
+		const out = signal(0);
+		let t;
+		const r = root((r) => {
+			const double = r.compute((c) => c.get(out) * 2);
+			t = r.task((c) => {
+				const x = c.get(s);
+				c.set(out, x);
+				return c.suspend(0, () => c.peek(double) + 1);
+			});
+		});
+		expect(c.peek(t)).toBe(3);
+		c.set(s, 4);
+		expect(c.peek(t)).toBe(9);
+		c.dispose(r);
+	});
+
+	test("a deferred step's error that nothing handles is thrown to the caller of the write that started the run", () => {
+		const s = signal(0);
+		const out = signal(0);
+		const r = root((r) => {
+			r.spawn((c) => {
+				if (c.get(s) === 0) {
+					return;
+				}
+				c.set(out, 1);
+				c.suspend(2, () => {
+					throw new Error("late");
+				});
+			});
+		});
+		let caught = null;
+		try {
+			c.set(s, 1);
+		} catch (err) {
+			caught = err;
+		}
+		expect(caught instanceof Defect && caught.error.message).toBe("late");
+		c.dispose(r);
+	});
+
+	test("a deferred step that throws fails its run, and the error goes to c.recover()", () => {
+		const out = signal(0);
+		const errors = [];
+		const r = root((r) => {
+			r.recover((e) => {
+				errors.push(e.error.message);
+				return true;
+			});
+			r.spawn((c) => {
+				c.set(out, 1);
+				c.suspend(2, () => {
+					throw new Error("late");
+				});
+			});
+		});
+		expect(errors).toEqual(["late"]);
+		c.dispose(r);
+	});
+});
+
+describe("posts: request forms and a step's ends", () => {
+	test("a plain value as the request is its own answer, taken in the post's turn", () => {
+		const t = c.task(0);
+		c.post((c) => {
+			c.set(t, 1);
+			c.suspend(5, (v) => {
+				c.set(t, v);
+			});
+		});
+		expect(c.peek(t)).toBe(5);
+		expect(t.is(Status.Loading)).toBe(false);
+	});
+
+	test("a request that resolves with a thenable gives the step what it resolves to", async () => {
+		const t = c.task(0);
+		c.post((c) => {
+			c.suspend((resolve) => {
+				resolve(Promise.resolve(7));
+			}, (v) => {
+				c.set(t, v);
+			});
+		});
+		await settle();
+		expect(c.peek(t)).toBe(7);
+		expect(t.is(Status.Loading)).toBe(false);
+	});
+
+	test("a post step that returns a thenable ends the post once it settles", async () => {
+		const t = c.task(0);
+		const d = deferred();
+		c.post((c) => {
+			c.set(t, 1);
+			c.suspend(2, (v) => {
+				c.set(t, v);
+				return d.promise;
+			});
+		});
+		expect(c.peek(t)).toBe(2);
+		expect(t.is(Status.Loading)).toBe(true);
+		d.resolve();
+		await settle();
+		expect(t.is(Status.Loading)).toBe(false);
+		expect(c.peek(t)).toBe(2);
+	});
+
+	test("a post step, or a post fn, that suspends and returns a thenable fails the post", async () => {
+		const errors = [];
+		const t = c.task(0);
+		const r = root((r) => {
+			r.recover((e) => {
+				errors.push(e.error.message);
+				return true;
+			});
+			r.post((c) => {
+				c.set(t, 1);
+				c.suspend(2, () => {
+					c.suspend(3);
+					return Promise.resolve();
+				});
+			});
+			r.post((c) => {
+				c.set(t, 4);
+				c.suspend(5);
+				return Promise.resolve();
+			});
+		});
+		await settle();
+		expect(errors).toEqual([
+			"Cannot both suspend() and return a thenable",
+			"Cannot both suspend() and return a thenable",
+		]);
+		expect(c.peek(t)).toBe(0);
+		expect(t.is(Status.Loading)).toBe(false);
+		c.dispose(r);
+	});
+});
+
+describe("two ends, and setups with steps", () => {
+	test("a step, or a spawn's fn, that suspends and returns a thenable fails the run", async () => {
+		const errors = [];
+		let t;
+		const r = root((r) => {
+			r.recover((e) => {
+				errors.push(e.error.message);
+				return true;
+			});
+			t = r.task((c) => c.suspend(1, () => {
+				c.suspend(2);
+				return Promise.resolve(3);
+			}));
+			r.spawn((c) => {
+				c.suspend(Promise.resolve(1), () => {});
+				return Promise.resolve(2);
+			});
+		});
+		await settle();
+		expect(t.is(Status.Error)).toBe(true);
+		expect(c.peek(t).error.message).toBe("Cannot both suspend() and return a thenable");
+		expect(errors).toEqual(["Cannot both suspend() and return a thenable"]);
+		c.dispose(r);
+	});
+
+	test("a setup with a step that returns a thenable gives the step what it resolves to", async () => {
+		let t;
+		const r = root((r) => {
+			t = r.task((c) => c.suspend(() => Promise.resolve(4), (v) => v * 10));
+		});
+		await settle();
+		expect(c.peek(t)).toBe(40);
+		c.dispose(r);
+	});
+});
+
+describe("c.fatal() in a step", () => {
+	test("ends the tree, and its Defect is thrown to the caller of the setup's resolve", () => {
+		let go, sp;
+		const log = [];
+		const r = root((r) => {
+			r.cleanup(() => log.push("root cleanup"));
+			sp = r.spawn((c) => {
+				c.suspend((resolve) => {
+					go = resolve;
+				}, () => {
+					c.fatal("boom");
+				});
+			});
+		});
+		let caught = null;
+		try {
+			go();
+		} catch (err) {
+			caught = err;
+		}
+		expect(caught instanceof Defect).toBe(true);
+		expect(caught.type).toBe(Defect.Fatal);
+		expect(caught.error).toBe("boom");
+		expect(log).toEqual(["root cleanup"]);
+		expect(sp.is(Status.Disposed) && r.is(Status.Disposed)).toBe(true);
 	});
 });

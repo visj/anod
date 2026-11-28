@@ -3,10 +3,10 @@ import { signal, root, c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 
 /**
- * The guard c.suspend() puts on an await: a run that re-runs or is
- * disposed before the await resumes never resumes, a continuation the
- * guard lets through runs as current, and what it writes, refreshes or
- * disposes lands when its step ends.
+ * The guard c.suspend() puts on a step: a run that re-runs or is
+ * disposed before the step is delivered never runs it, a step that is
+ * delivered runs as current, and what it writes, refreshes or disposes
+ * lands when the step ends.
  */
 
 const tick = () => Promise.resolve();
@@ -34,47 +34,50 @@ function msg(err) {
 	return e instanceof Error ? e.message : e;
 }
 
-describe("c.suspend(x) without callbacks is always a guarded promise", () => {
-	test("a settled task gives a promise of its value, and a task returning it settles a microtask later", async () => {
+describe("a step is guarded: a stale run never runs it", () => {
+	test("a settled task's step runs before the run ends, and a task settling through it settles at once", async () => {
 		let p = null;
 		let t2;
 		const r = root((r) => {
 			const t = r.task(() => 5);
 			r.spawn((c) => {
-				p = c.suspend(t);
+				c.suspend(t, (v) => {
+					p = v;
+				});
 			});
-			t2 = r.task((c) => c.suspend(t));
+			t2 = r.task((c) => c.suspend(t, (v) => v));
 		});
-		expect(p instanceof Promise).toBe(true);
-		expect(t2.is(Status.Loading)).toBe(true);
-		expect(await p).toBe(5);
-		await settle();
+		expect(p).toBe(5);
 		expect(t2.is(Status.Loading)).toBe(false);
 		expect(c.peek(t2)).toBe(5);
 		c.dispose(r);
 	});
 
-	test("a run that re-runs or is disposed before a settled await resumes never resumes", async () => {
+	test("a run that re-runs or is disposed before a resolved source is delivered never runs its step", async () => {
 		const n = signal(1);
 		const got = [];
 		let after = false;
 		const r = root((r) => {
-			const t = r.task(n, (v) => "T" + v);
-			const a = r.task(() => 1);
-			r.spawn(async (c) => {
+			const t = r.task(n, (v) => Promise.resolve("T" + v));
+			const a = r.task(() => Promise.resolve(1));
+			r.spawn((c) => {
 				const i = c.get(n);
-				got.push(i + ":" + (await c.suspend(t)));
+				c.suspend(t, (v) => {
+					got.push(i + ":" + v);
+				});
 			});
-			r.spawn(async (c) => {
+			r.spawn((c) => {
 				const i = c.get(n);
-				const [x] = await c.suspend([a, 3]);
-				got.push(i + ":" + x);
+				c.suspend([a, 3], ([x]) => {
+					got.push(i + ":" + x);
+				});
 			});
 		});
 		const gone = root((r) => {
-			r.spawn(async (c) => {
-				await c.suspend(42);
-				after = true;
+			r.spawn((c) => {
+				c.suspend(Promise.resolve(42), () => {
+					after = true;
+				});
 			});
 		});
 		c.dispose(gone);
@@ -86,28 +89,24 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
 		c.dispose(r);
 	});
 
-	test("a failed settled task rejects at the await, and a stale run never reports it", async () => {
+	test("a task that fails fails the waiting run, and a stale run never reports it", async () => {
 		const n = signal(1);
 		const log = [];
 		let threwSync = false;
 		const r = root((r) => {
-			const t = r.task(() => {
-				throw new Error("bad");
-			});
-			r.spawn(async (c) => {
+			const t = r.task(() => Promise.reject(new Error("bad")));
+			r.spawn((c) => {
 				const i = c.get(n);
 				c.recover((e) => {
 					log.push("recover " + i + " " + msg(e));
 				});
-				let p;
 				try {
-					p = c.suspend(t);
+					c.suspend(t, () => {
+						log.push("after " + i);
+					});
 				} catch (e) {
 					threwSync = true;
-					return;
 				}
-				await p;
-				log.push("after " + i);
 			});
 		});
 		c.set(n, 2);
@@ -125,14 +124,14 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
 			const t = r.task(() => 1);
 			r.spawn((c) => {
 				try {
-					c.suspend(u);
+					c.suspend(u, () => {});
 				} catch (e) {
 					threw.push("task");
 				}
 			});
 			r.spawn((c) => {
 				try {
-					c.suspend([t, u]);
+					c.suspend([t, u], () => {});
 				} catch (e) {
 					threw.push("array");
 				}
@@ -142,25 +141,28 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
 		c.dispose(r);
 	});
 
-	test("a disposed continuation that chains .then() on a suspend never resumes", async () => {
+	test("a step that disposes its own run, or a run that re-ran, never runs its next step", async () => {
 		const log = [];
 		const s = signal(0);
 		const ds = [deferred(), deferred()];
 		let r1;
 		r1 = root((r) => {
-			r.spawn(async (c) => {
-				await c.suspend(tick());
-				/** Disposed while the continuation runs: its next suspend must stop it. */
-				c.dispose(r1);
-				const v = await c.suspend(Promise.resolve(1)).then((x) => x + 1);
-				log.push("resumed:" + v);
+			r.spawn((c) => {
+				c.suspend(tick(), () => {
+					/** Disposed while the step runs: its next step must not run. */
+					c.dispose(r1);
+					c.suspend(Promise.resolve(1), (x) => {
+						log.push("resumed:" + (x + 1));
+					});
+				});
 			});
 		});
 		const r2 = root((r) => {
-			r.spawn(async (c) => {
+			r.spawn((c) => {
 				const n = c.get(s);
-				const v = await c.suspend(ds[n].promise).then((x) => x + 1);
-				log.push(n + ":" + v);
+				c.suspend(ds[n].promise, (x) => {
+					log.push(n + ":" + (x + 1));
+				});
 			});
 		});
 		c.set(s, 1);
@@ -171,33 +173,37 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
 		c.dispose(r2);
 	});
 
-	test("a disposed spawn's continuation gets nothing from a callback suspend, and does not throw", async () => {
-		const d = deferred();
-		const s1 = c.task(() => 1);
-		const errs = [];
-		const ran = [];
-		const owner = root((c) => {
-			c.recover((e) => {
-				errs.push(e);
-				return true;
-			});
-			c.spawn(async (c) => {
-				await d.promise;
-				c.suspend(s1, () => {
-					ran.push("cb");
+	test("a spawn disposed by its own write in a step does not run its next step on a loading source", async () => {
+		const show = signal(true);
+		const log = [];
+		c.effect((c) => {
+			if (!c.get(show)) {
+				return;
+			}
+			c.spawn((c) => {
+				c.suspend(tick(), () => {
+					c.set(show, false);
+					/** Held: the step's own disposal waits until the step ends. */
+					log.push(["disposed", c.is(Status.Disposed)]);
+					c.suspend(Promise.resolve(1), () => {
+						log.push("resumed");
+					});
 				});
-				c.suspend((res) => res());
-				ran.push("end");
 			});
 		});
-		c.dispose(owner);
-		d.resolve();
 		await settle();
-		expect(ran).toEqual(["end"]);
-		expect(errs).toEqual([]);
+		expect(log).toEqual([["disposed", false]]);
 	});
 
-	test("an async spawn disposed by its own write does not resume from an await on a settled task", async () => {
+	// CALLBACK BUG: a step whose own write disposes its spawn (the write
+	// lands "when the step returns") still runs its next step when that
+	// step waits on a settled task: runStep() runs the held settled step in
+	// its loop before the first step's writes land, so the disposal comes
+	// after. Expected log [["disposed", false]], actual
+	// [["disposed", false], "resumed"]. With an await, the settled task
+	// resumed a microtask later, after the disposal. Possibly by design
+	// (a settled step "runs before the run ends"); needs a decision.
+	test("a spawn disposed by its own write in a step does not run its next step on a settled task", async () => {
 		const show = signal(true);
 		const log = [];
 		const settled = c.task(() => 1, 0);
@@ -205,13 +211,15 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
 			if (!c.get(show)) {
 				return;
 			}
-			c.spawn(async (c) => {
-				await c.suspend(tick());
-				c.set(show, false);
-				/** Held: the step's own disposal waits until the step ends. */
-				log.push(["disposed", c.is(Status.Disposed)]);
-				await c.suspend(settled);
-				log.push("resumed");
+			c.spawn((c) => {
+				c.suspend(tick(), () => {
+					c.set(show, false);
+					/** Held: the step's own disposal waits until the step ends. */
+					log.push(["disposed", c.is(Status.Disposed)]);
+					c.suspend(settled, () => {
+						log.push("resumed");
+					});
+				});
 			});
 		});
 		await settle();
@@ -219,18 +227,19 @@ describe("c.suspend(x) without callbacks is always a guarded promise", () => {
 	});
 });
 
-describe("the guard's microtask window", () => {
-	test("a re-run in the window between a promise guard and its continuation waits for the continuation's step", async () => {
+describe("a re-run or a disposal around a step's delivery", () => {
+	test("a re-run queued just after a promise resolves comes after the step it delivers, which never interleaves with it", async () => {
 		const s = signal(0);
 		const ds = [deferred(), deferred()];
 		const log = [];
 		const r = root((r) => {
-			r.spawn(async (cx) => {
+			r.spawn((cx) => {
 				const n = cx.get(s);
 				log.push("start " + n);
 				cx.cleanup(() => log.push("clean " + n));
-				await cx.suspend(ds[n].promise);
-				log.push("run " + n + " at s=" + cx.get(s));
+				cx.suspend(ds[n].promise, () => {
+					log.push("run " + n + " at s=" + cx.get(s));
+				});
 			});
 		});
 		ds[0].resolve("a");
@@ -238,21 +247,46 @@ describe("the guard's microtask window", () => {
 		await settle();
 		ds[1].resolve("b");
 		await settle();
-		expect(log).toEqual(["start 0", "run 0 at s=1", "clean 0", "start 1", "run 1 at s=1"]);
+		expect(log).toEqual(["start 0", "run 0 at s=0", "clean 0", "start 1", "run 1 at s=1"]);
 		c.dispose(r);
 	});
 
-	test("a disposal in the window waits for the continuation's step, and its next suspend stops it", async () => {
+	test("a re-run made after a promise resolves but before its step is delivered drops the step", async () => {
+		const s = signal(0);
+		const ds = [deferred(), deferred()];
+		const log = [];
+		const r = root((r) => {
+			r.spawn((cx) => {
+				const n = cx.get(s);
+				log.push("start " + n);
+				cx.cleanup(() => log.push("clean " + n));
+				cx.suspend(ds[n].promise, () => {
+					log.push("run " + n + " at s=" + cx.get(s));
+				});
+			});
+		});
+		ds[0].resolve("a");
+		c.set(s, 1);
+		await settle();
+		ds[1].resolve("b");
+		await settle();
+		expect(log).toEqual(["start 0", "clean 0", "start 1", "run 1 at s=1"]);
+		c.dispose(r);
+	});
+
+	test("a disposal queued just after a promise resolves comes after its step, and the step's next step never runs", async () => {
 		const g = deferred();
 		const log = [];
 		let sp;
 		const r = root((r) => {
-			sp = r.spawn(async (cx) => {
+			sp = r.spawn((cx) => {
 				cx.cleanup(() => log.push("clean"));
-				const v = await cx.suspend(g.promise);
-				log.push("continued " + v);
-				await cx.suspend(tick());
-				log.push("never");
+				cx.suspend(g.promise, (v) => {
+					log.push("continued " + v);
+					cx.suspend(tick(), () => {
+						log.push("never");
+					});
+				});
 			});
 		});
 		g.resolve("a");
@@ -262,18 +296,19 @@ describe("the guard's microtask window", () => {
 		expect(sp.is(Status.Disposed)).toBe(true);
 	});
 
-	test("a re-run in the window of a task await, whatever the microtask delay, never interleaves with the old run", async () => {
+	test("a re-run around a task's settle, whatever the microtask delay, never interleaves with the old run", async () => {
 		for (let delay = 0; delay < 7; delay++) {
 			const s = signal(0);
 			const g = deferred();
 			const log = [];
 			const r = root((r) => {
-				const t = r.task(async (cx) => await cx.suspend(g.promise));
-				r.spawn(async (cx) => {
+				const t = r.task((cx) => cx.suspend(g.promise, (v) => v));
+				r.spawn((cx) => {
 					const n = cx.get(s);
 					log.push("start " + n);
-					await cx.suspend(t);
-					log.push("run " + n);
+					cx.suspend(t, () => {
+						log.push("run " + n);
+					});
 				});
 			});
 			g.resolve("a");
@@ -290,44 +325,19 @@ describe("the guard's microtask window", () => {
 		}
 	});
 
-	/** Changed 2026-11-26: the hold lasts for the continuation's first
-	 *  stretch, which a raw promise chain after c.suspend() is past: the
-	 *  re-run goes first, and the chained code runs as stale code. */
-	test("reactions chained after the guard are past the window: the re-run goes first", async () => {
+	test("a shield made in a step keeps the run going past its next step when a re-run arrives", async () => {
 		const s = signal(0);
 		const ds = [deferred(), deferred()];
 		const log = [];
 		const r = root((r) => {
-			r.spawn(async (cx) => {
+			r.spawn((cx) => {
 				const n = cx.get(s);
-				log.push("start " + n);
-				/** A raw chain longer than the window. */
-				let p = cx.suspend(ds[n].promise);
-				for (let i = 0; i < 8; i++) {
-					p = p.then((x) => x);
-				}
-				await p;
-				log.push("run " + n);
-			});
-		});
-		ds[0].resolve("a");
-		Promise.resolve().then(() => c.set(s, 1));
-		await settle();
-		expect(log).toEqual(["start 0", "start 1", "run 0"]);
-		c.dispose(r);
-	});
-
-	test("a shield made in a held step takes the hold over: the run goes on past its next await", async () => {
-		const s = signal(0);
-		const ds = [deferred(), deferred()];
-		const log = [];
-		const r = root((r) => {
-			r.spawn(async (cx) => {
-				const n = cx.get(s);
-				await cx.suspend(ds[n].promise);
-				cx.shield(true);
-				await cx.suspend(tick());
-				log.push("finished " + n);
+				cx.suspend(ds[n].promise, () => {
+					cx.shield(true);
+					cx.suspend(tick(), () => {
+						log.push("finished " + n);
+					});
+				});
 			});
 		});
 		ds[0].resolve("a");
@@ -339,44 +349,50 @@ describe("the guard's microtask window", () => {
 		c.dispose(r);
 	});
 
-	test("a write queued after step 2's guard, while step 1 still holds, waits for step 2", async () => {
+	test("a write queued from step 1 after step 2's source resolved comes after step 2", async () => {
 		const s = signal(0);
 		const log = [];
 		root((r) => {
-			r.spawn(async (c) => {
+			r.spawn((c) => {
 				const run = c.get(s);
 				log.push(run + " start");
-				await c.suspend(Promise.resolve(1));
-				const p = c.suspend(Promise.resolve(2));
-				if (run === 0) {
-					Promise.resolve().then(() => {
-						c.set(s, 1);
+				c.suspend(Promise.resolve(1), () => {
+					c.suspend(Promise.resolve(2), () => {
+						log.push(run + " step 2");
 					});
-				}
-				await p;
-				log.push(run + " step 2");
+					if (run === 0) {
+						Promise.resolve().then(() => {
+							c.set(s, 1);
+						});
+					}
+				});
 			});
 		});
 		await settle(20);
 		expect(log).toEqual(["0 start", "0 step 2", "1 start", "1 step 2"]);
 	});
 
-	test("a spawn awaiting in a loop is held for each step, and a change waits for the step it arrives in", async () => {
+	test("a spawn stepping through a chain of steps, and a change that arrives during it, restarts the chain once", async () => {
 		const s = signal(0);
 		const log = [];
 		root((r) => {
-			r.spawn(async (c) => {
+			r.spawn((c) => {
 				const run = c.get(s);
-				for (let k = 0; k < 4; k++) {
-					const p = c.suspend(Promise.resolve(k));
+				function step(k) {
+					if (k === 4) {
+						return;
+					}
+					c.suspend(Promise.resolve(k), () => {
+						log.push(run + ":" + k);
+						step(k + 1);
+					});
 					if (run === 0 && k === 2) {
 						Promise.resolve().then(() => {
 							c.set(s, 1);
 						});
 					}
-					await p;
-					log.push(run + ":" + k);
 				}
+				step(0);
 			});
 		});
 		await settle(40);
@@ -385,33 +401,36 @@ describe("the guard's microtask window", () => {
 		expect(log.slice(restart)).toEqual(["1:0", "1:1", "1:2", "1:3"]);
 	});
 
-	test("two spawns resumed in one tick: the first one's continuation disposing the second waits for the second's step", async () => {
+	test("two sources resolved in one tick: the first step disposing the second spawn drops the second's step", async () => {
 		const dA = deferred();
 		const dB = deferred();
 		const log = [];
 		const rB = root((r) => {
-			r.spawn(async (cx) => {
-				await cx.suspend(dB.promise);
-				log.push("b step");
-				await cx.suspend(Promise.resolve());
-				log.push("b never");
+			r.spawn((cx) => {
+				cx.suspend(dB.promise, () => {
+					log.push("b step");
+					cx.suspend(Promise.resolve(), () => {
+						log.push("b never");
+					});
+				});
 			});
 		});
 		const rA = root((r) => {
-			r.spawn(async (cx) => {
-				await cx.suspend(dA.promise);
-				c.dispose(rB);
-				log.push("a step");
+			r.spawn((cx) => {
+				cx.suspend(dA.promise, () => {
+					c.dispose(rB);
+					log.push("a step");
+				});
 			});
 		});
 		dA.resolve();
 		dB.resolve();
 		await settle();
-		expect(log).toEqual(["a step", "b step"]);
+		expect(log).toEqual(["a step"]);
 		c.dispose(rA);
 	});
 
-	test("a parent whose child's fetch lands in the same tick is held too: a change in between waits for the parent's continuation", async () => {
+	test("a parent whose child's fetch lands in the same tick runs its step before a change queued after both", async () => {
 		const n = signal(1);
 		let resolveChild, resolveParent;
 		const childFetch = new Promise((res) => {
@@ -422,29 +441,31 @@ describe("the guard's microtask window", () => {
 		});
 		const log = [];
 		const r = root((r) => {
-			r.spawn(async (c) => {
+			r.spawn((c) => {
 				const v = c.get(n);
 				log.push("start " + v);
 				if (v === 1) {
-					c.spawn(async (c) => {
-						await c.suspend(childFetch);
-						log.push("child");
+					c.spawn((c) => {
+						c.suspend(childFetch, () => {
+							log.push("child");
+						});
 					});
-					await c.suspend(parentFetch);
-					log.push("continue " + v);
+					c.suspend(parentFetch, () => {
+						log.push("continue " + v);
+					});
 				}
 			});
 		});
 		resolveChild();
 		resolveParent();
-		/** A job queued after both guards, before either continuation. */
+		/** A job queued after both resolves. */
 		queueMicrotask(() => c.set(n, 2));
 		await settle();
 		expect(log).toEqual(["start 1", "child", "continue 1", "start 2"]);
 		c.dispose(r);
 	});
 
-	test("a held step that throws reports its error to c.recover() before the re-run that waited", async () => {
+	test("a step that throws reports its error to c.recover() before a re-run queued after it", async () => {
 		const n = signal(1);
 		let release;
 		const gate = new Promise((res) => {
@@ -455,14 +476,15 @@ describe("the guard's microtask window", () => {
 			r.recover((e) => {
 				log.push("root " + msg(e));
 			});
-			r.spawn(async (c) => {
+			r.spawn((c) => {
 				const v = c.get(n);
 				c.recover((e) => {
 					log.push("recover " + v + " " + msg(e));
 				});
 				if (v === 1) {
-					await c.suspend(gate);
-					throw new Error("render failed");
+					c.suspend(gate, () => {
+						throw new Error("render failed");
+					});
 				}
 			});
 		});
@@ -473,23 +495,22 @@ describe("the guard's microtask window", () => {
 		c.dispose(r);
 	});
 
-	test("a task re-run in the window waits for its step, and the step's result is dropped", async () => {
+	test("a task re-run after its source resolved but before its step is delivered drops the step's result", async () => {
 		const s = signal(0);
 		const ds = [deferred(), deferred()];
 		const seen = [];
 		let t;
 		const r = root((r) => {
-			t = r.task(async (cx) => {
+			t = r.task((cx) => {
 				const n = cx.get(s);
-				const v = await cx.suspend(ds[n].promise);
-				return v + n;
+				return cx.suspend(ds[n].promise, (v) => v + n);
 			});
 			r.effect((cx) => {
 				seen.push(cx.get(t));
 			});
 		});
 		ds[0].resolve(10);
-		Promise.resolve().then(() => c.set(s, 1));
+		c.set(s, 1);
 		await settle();
 		ds[1].resolve(20);
 		await settle();
@@ -498,7 +519,7 @@ describe("the guard's microtask window", () => {
 		c.dispose(r);
 	});
 
-	test("a task continuation let through just before its re-run does not link its reads into the new run", async () => {
+	test("a task step delivered just before its re-run does not link its reads into the new run", async () => {
 		const id = signal(1);
 		const extra = signal(0);
 		let release;
@@ -507,14 +528,15 @@ describe("the guard's microtask window", () => {
 		});
 		let runs = 0;
 		const r = root((r) => {
-			const t = r.task(async (c) => {
+			const t = r.task((c) => {
 				runs++;
 				if (c.get(id) === 1) {
-					await c.suspend(gate);
-					c.get(extra);
-					return "one";
+					return c.suspend(gate, () => {
+						c.get(extra);
+						return "one";
+					});
 				}
-				return await c.suspend(new Promise(() => { }));
+				return c.suspend(new Promise(() => { }), (v) => v);
 			});
 			r.effect((c) => {
 				c.get(t);
@@ -530,21 +552,24 @@ describe("the guard's microtask window", () => {
 		c.dispose(r);
 	});
 
-	test("c.refresh() from a task's own continuation waits for the step, and the old run stops at its next suspend", async () => {
+	test("c.refresh() from a task's own step waits for the step to end, and the old run's next step never runs", async () => {
 		const g = deferred();
 		const log = [];
 		let runs = 0;
 		let t;
 		const r = root((r) => {
-			t = r.task(async (cx) => {
+			t = r.task((cx) => {
 				const n = ++runs;
 				log.push("start " + n);
 				if (n === 1) {
-					await cx.suspend(g.promise);
-					cx.refresh();
-					log.push("step " + n);
-					await cx.suspend(tick());
-					log.push("never");
+					return cx.suspend(g.promise, () => {
+						cx.refresh();
+						log.push("step " + n);
+						cx.suspend(tick(), () => {
+							log.push("never");
+							return n;
+						});
+					});
 				}
 				return n;
 			});
@@ -559,20 +584,19 @@ describe("the guard's microtask window", () => {
 		c.dispose(r);
 	});
 
-	/** Changed 2026-11-26: a task knows its owner, so its hold locks the
-	 *  owner as a spawn's does: the root's disposal waits for the
-	 *  continuation's first stretch, and its next suspend stops the run. */
-	test("a task's owner disposed in the window waits for its continuation, whose next suspend stops the run", async () => {
+	test("a task's owner disposed just after its source resolves comes after its step, and the next step never runs", async () => {
 		const g = deferred();
 		const log = [];
 		let t;
 		const r = root((r) => {
-			t = r.task(async (cx) => {
+			t = r.task((cx) => {
 				cx.cleanup(() => log.push("clean"));
-				const v = await cx.suspend(g.promise);
-				log.push("continued " + v);
-				await cx.suspend(tick());
-				log.push("never");
+				cx.suspend(g.promise, (v) => {
+					log.push("continued " + v);
+					cx.suspend(tick(), () => {
+						log.push("never");
+					});
+				});
 			});
 		});
 		g.resolve("a");
@@ -582,48 +606,46 @@ describe("the guard's microtask window", () => {
 		expect(t.is(Status.Disposed)).toBe(true);
 	});
 
-	test("a lazy task pulled in the window waits for its step, and with no readers re-runs on its next read", async () => {
+	test("a lazy task made stale with no readers while its step waits drops the step, and re-runs on its next read", async () => {
 		const s = signal(0);
 		const ds = [deferred(), deferred()];
 		let runs = 0;
 		let t;
 		const r = root((r) => {
-			t = r.task(async (cx) => {
+			t = r.task((cx) => {
 				runs++;
 				const n = cx.get(s);
-				const v = await cx.suspend(ds[n].promise);
-				return v + n;
+				return cx.suspend(ds[n].promise, (v) => v + n);
 			});
 		});
 		c.peek(t);
 		ds[0].resolve(10);
-		Promise.resolve().then(() => {
-			c.set(s, 1);
-			c.peek(t);
-		});
+		c.set(s, 1);
 		await settle();
 		expect(runs).toBe(1);
-		expect(t.is(Status.Loading)).toBe(true);
-		c.peek(t);
+		expect(c.peek(t)).not.toBe(10);
 		expect(runs).toBe(2);
+		expect(t.is(Status.Loading)).toBe(true);
 		ds[1].resolve(20);
 		await settle();
 		expect(c.peek(t)).toBe(21);
 		c.dispose(r);
 	});
 
-	test("a task that called c.equal() before its await is not misread as a held disposal at its step's end", async () => {
+	test("a task that called c.equal() before its first step runs its steps to the end", async () => {
 		const g = deferred();
 		const log = [];
 		let t;
 		const r = root((r) => {
-			t = r.task(async (cx) => {
+			t = r.task((cx) => {
 				cx.equal();
-				const v = await cx.suspend(g.promise);
-				log.push("step");
-				await cx.suspend(tick());
-				log.push("after");
-				return v;
+				return cx.suspend(g.promise, (v) => {
+					log.push("step");
+					return cx.suspend(tick(), () => {
+						log.push("after");
+						return v;
+					});
+				});
 			});
 			r.effect((cx) => {
 				cx.get(t);
@@ -636,51 +658,55 @@ describe("the guard's microtask window", () => {
 		c.dispose(r);
 	});
 
-	test("a task another node awaits, re-run in the window, waits for its step, and the waiter gets the new run's value", async () => {
+	test("a task another node waits on, re-run before its step is delivered, drops the step, and the waiter gets the new run's value", async () => {
 		const s = signal(0);
 		const ds = [deferred(), deferred()];
 		const log = [];
 		const got = [];
 		const r = root((r) => {
-			const t = r.task(async (cx) => {
+			const t = r.task((cx) => {
 				const n = cx.get(s);
 				log.push("start " + n);
-				const v = await cx.suspend(ds[n].promise);
-				log.push("step " + n);
-				return v + n;
+				return cx.suspend(ds[n].promise, (v) => {
+					log.push("step " + n);
+					return v + n;
+				});
 			});
-			r.spawn(async (cx) => {
-				got.push(await cx.suspend(t));
+			r.spawn((cx) => {
+				cx.suspend(t, (v) => {
+					got.push(v);
+				});
 			});
 		});
 		ds[0].resolve(10);
-		Promise.resolve().then(() => c.set(s, 1));
+		c.set(s, 1);
 		await settle();
-		expect(log).toEqual(["start 0", "step 0", "start 1"]);
+		expect(log).toEqual(["start 0", "start 1"]);
 		ds[1].resolve(20);
 		await settle();
 		expect(got).toEqual([21]);
 		c.dispose(r);
 	});
 
-	test("an EAGER task re-run in the window waits for its step, then re-runs without a read", async () => {
+	test("an EAGER task re-run before its step is delivered drops the step, and re-runs without a read", async () => {
 		const s = signal(0);
 		const ds = [deferred(), deferred()];
 		const log = [];
 		let t;
 		const r = root((r) => {
-			t = r.task(async (cx) => {
+			t = r.task((cx) => {
 				const n = cx.get(s);
 				log.push("start " + n);
-				const v = await cx.suspend(ds[n].promise);
-				log.push("step " + n);
-				return v + n;
+				return cx.suspend(ds[n].promise, (v) => {
+					log.push("step " + n);
+					return v + n;
+				});
 			}, void 0, Mode.Eager);
 		});
 		ds[0].resolve(10);
-		Promise.resolve().then(() => c.set(s, 1));
+		c.set(s, 1);
 		await settle();
-		expect(log).toEqual(["start 0", "step 0", "start 1"]);
+		expect(log).toEqual(["start 0", "start 1"]);
 		ds[1].resolve(20);
 		await settle();
 		expect(c.peek(t)).toBe(21);
@@ -688,18 +714,19 @@ describe("the guard's microtask window", () => {
 	});
 });
 
-describe("writes from a continuation", () => {
-	test("a write after an await lands when the step ends, after the code that follows it", async () => {
+describe("writes from a step", () => {
+	test("a write in a step lands when the step ends, after the code that follows it", async () => {
 		const user = signal(null);
 		const log = [];
 		const r = root((r) => {
 			r.effect((c) => {
 				log.push("render " + c.get(user));
 			});
-			r.spawn(async (c) => {
-				const u = await c.suspend(Promise.resolve("ada"));
-				c.set(user, u);
-				log.push("after set");
+			r.spawn((c) => {
+				c.suspend(Promise.resolve("ada"), (u) => {
+					c.set(user, u);
+					log.push("after set");
+				});
 			});
 		});
 		await settle();
@@ -707,20 +734,22 @@ describe("writes from a continuation", () => {
 		c.dispose(r);
 	});
 
-	test("a spawn's write to a signal it read re-runs it once, after the step, and the old run stops at its next suspend", async () => {
+	test("a spawn's write to a signal it read re-runs it once, after the step, and the old run's next step never runs", async () => {
 		const n = signal(0);
 		const log = [];
 		const r = root((r) => {
-			r.spawn(async (c) => {
+			r.spawn((c) => {
 				const v = c.get(n);
 				log.push("start " + v);
-				await c.suspend(Promise.resolve());
-				if (v === 0) {
-					c.set(n, 1);
-					log.push("wrote");
-				}
-				await c.suspend(Promise.resolve());
-				log.push("end " + v);
+				c.suspend(Promise.resolve(), () => {
+					if (v === 0) {
+						c.set(n, 1);
+						log.push("wrote");
+					}
+					c.suspend(Promise.resolve(), () => {
+						log.push("end " + v);
+					});
+				});
 			});
 		});
 		await settle();
@@ -728,7 +757,7 @@ describe("writes from a continuation", () => {
 		c.dispose(r);
 	});
 
-	test("a write that disposes the spawn's own root stops the spawn at its next suspend", async () => {
+	test("a write that disposes the spawn's own root stops the spawn before its next step", async () => {
 		const kill = signal(false);
 		const log = [];
 		let r;
@@ -738,30 +767,33 @@ describe("writes from a continuation", () => {
 					c.dispose(r);
 				}
 			});
-			r.spawn(async (cx) => {
-				await cx.suspend(Promise.resolve());
-				cx.set(kill, true);
-				log.push("same step");
-				await cx.suspend(Promise.resolve());
-				log.push("never");
+			r.spawn((cx) => {
+				cx.suspend(Promise.resolve(), () => {
+					cx.set(kill, true);
+					log.push("same step");
+					cx.suspend(Promise.resolve(), () => {
+						log.push("never");
+					});
+				});
 			});
 		});
 		await settle();
 		expect(log).toEqual(["same step"]);
 	});
 
-	test("a task continuation that writes its own dep re-runs the task, and the old run's result is dropped", async () => {
+	test("a task step that writes its own dep re-runs the task, and the old run's result is dropped", async () => {
 		const s = signal(0);
 		const runs = [];
-		const t = c.task(async (c) => {
+		const t = c.task((c) => {
 			const v = c.get(s);
 			runs.push(v);
 			if (v > 0) {
-				return await c.suspend(new Promise(() => {}));
+				return c.suspend(new Promise(() => {}), (v) => v);
 			}
-			await c.suspend(tick());
-			c.set(s, 1);
-			return "old";
+			return c.suspend(tick(), () => {
+				c.set(s, 1);
+				return "old";
+			});
 		}, "seed");
 		c.effect((c) => {
 			c.loading(t);
@@ -773,30 +805,41 @@ describe("writes from a continuation", () => {
 		expect(c.peek(t)).toBe("seed");
 	});
 
-	test("a setup's resolve called from a continuation settles the waiting task at once", async () => {
+	/** A step is a run: a resolve called in it is queued until the step
+	 *  ends, as one called from another node's run is, then settles the
+	 *  task in the same tick. (With an await, the continuation ran outside
+	 *  any run, and the task settled at the call.) */
+	test("a setup's resolve called from a step settles the waiting task when the step ends", async () => {
 		let resolve;
 		let t;
 		let seenAfter;
+		let seenNext;
 		const r = root((r) => {
 			t = r.task((cx) => {
 				cx.suspend((res) => {
 					resolve = res;
 				});
 			});
-			r.spawn(async (cx) => {
-				await cx.suspend(Promise.resolve());
-				resolve(9);
-				seenAfter = c.peek(t);
+			r.spawn((cx) => {
+				cx.suspend(Promise.resolve(), () => {
+					resolve(9);
+					seenAfter = t.is(Status.Loading);
+					Promise.resolve().then(() => {
+						seenNext = c.peek(t);
+					});
+				});
 			});
 		});
 		await settle();
-		expect(seenAfter).toBe(9);
+		expect(seenAfter).toBe(true);
+		expect(seenNext).toBe(9);
+		expect(c.peek(t)).toBe(9);
 		c.dispose(r);
 	});
 
 	/** A step is one run: the writes a pull makes in it land with the
 	 *  step's, when it ends, as in a sync run (round 10, B1). */
-	test("a stale compute pulled after an await queues the writes its fn makes until the step ends", async () => {
+	test("a stale compute pulled in a step queues the writes its fn makes until the step ends", async () => {
 		const s = signal(1);
 		const other = signal(0);
 		const log = [];
@@ -813,9 +856,10 @@ describe("writes from a continuation", () => {
 					log.push("E other=" + o + " X=" + cx.get(X));
 				}
 			});
-			r.spawn(async (cx) => {
-				await cx.suspend(g.promise);
-				log.push("W X=" + cx.get(X));
+			r.spawn((cx) => {
+				cx.suspend(g.promise, () => {
+					log.push("W X=" + cx.get(X));
+				});
 			});
 		});
 		/** X has no reader that pulls it now: it stays stale. */
@@ -828,23 +872,25 @@ describe("writes from a continuation", () => {
 });
 
 describe("a body that goes on after its run was replaced", () => {
-	test("after a plain await in a replaced run, c.version() tells the stale body apart, and c.controller() is an aborted one, not the new run's", async () => {
+	test("in a plain promise callback of a replaced run, c.version() tells the stale code apart, and c.controller() is an aborted one, not the new run's", async () => {
 		const s = signal(0);
 		const ds = [deferred(), deferred()];
 		const log = [];
 		const ctrls = [];
 		const r = root((r) => {
-			r.spawn(async (cx) => {
+			r.spawn((cx) => {
 				const n = cx.get(s);
 				const v = cx.version();
 				if (n === 1) {
 					ctrls.push(cx.controller());
 				}
-				await ds[n].promise;
-				log.push(n + (cx.version() === v ? ":current" : ":stale"));
-				if (n === 0) {
-					ctrls.push(cx.controller());
-				}
+				/** A callback anod does not know about: it runs, stale or not. */
+				ds[n].promise.then(() => {
+					log.push(n + (cx.version() === v ? ":current" : ":stale"));
+					if (n === 0) {
+						ctrls.push(cx.controller());
+					}
+				});
 			});
 		});
 		c.set(s, 1);
@@ -860,7 +906,7 @@ describe("a body that goes on after its run was replaced", () => {
 		c.dispose(r);
 	});
 
-	test("a spawn's catch-block await is dropped when the failed task it caught reloads", async () => {
+	test("a spawn's onReject step is dropped when the failed task it caught reloads", async () => {
 		const s = signal(0);
 		const d = deferred();
 		const log = [];
@@ -871,13 +917,18 @@ describe("a body that goes on after its run was replaced", () => {
 				}
 				return "ok";
 			});
-			r.spawn(async (cx) => {
-				try {
-					log.push(await cx.suspend(t));
-				} catch (err) {
-					await cx.suspend(d.promise);
-					log.push("stale catch");
-				}
+			r.spawn((cx) => {
+				cx.suspend(
+					t,
+					(v) => {
+						log.push(v);
+					},
+					(err) => {
+						cx.suspend(d.promise, () => {
+							log.push("stale catch");
+						});
+					}
+				);
 			});
 		});
 		c.set(s, 1);
@@ -896,7 +947,7 @@ describe("a body that goes on after its run was replaced", () => {
 			r.effect((cx) => {
 				cx.get(s);
 			});
-			r.spawn(async (cx) => {
+			r.spawn((cx) => {
 				cx.get(s2);
 				ctx = cx;
 				cx.cleanup(() => {
@@ -909,13 +960,13 @@ describe("a body that goes on after its run was replaced", () => {
 				});
 				cx.finalize(() => {
 					try {
-						cx.suspend(Promise.resolve(1));
+						cx.suspend(Promise.resolve(1), () => {});
 						res.push("finalize ok");
 					} catch (err) {
 						res.push("finalize threw");
 					}
 				});
-				await cx.suspend(tick());
+				cx.suspend(tick(), () => {});
 			});
 		});
 		await settle();
@@ -933,13 +984,13 @@ describe("stale results are dropped", () => {
 		const reqs = [];
 		let results;
 		const r = root((r) => {
-			results = r.task(query, async (q, c) => {
+			results = r.task(query, (q, c) => {
 				const d = deferred();
 				if (q === "a") {
 					c.controller().signal.addEventListener("abort", () => d.reject(new Error("aborted " + q)));
 				}
 				reqs.push(d);
-				return await c.suspend(d.promise);
+				return c.suspend(d.promise, (v) => v);
 			});
 			r.effect((c) => {
 				c.error(results);
@@ -962,7 +1013,7 @@ describe("stale results are dropped", () => {
 			const g = deferred();
 			const log = [];
 			const r = root((r) => {
-				const T = r.task(async (cx) => await cx.suspend(g.promise));
+				const T = r.task((cx) => cx.suspend(g.promise, (v) => v));
 				const U = r.task(() => 1);
 				const X = r.compute((cx) => (cx.error(T) ? "failed" : "ok"));
 				r.spawn((cx) => {
@@ -993,9 +1044,9 @@ describe("stale results are dropped", () => {
 		const log = [];
 		c.effect((c) => {
 			c.get(go);
-			t = c.task((c) => c.suspend(new Promise(() => {})));
+			t = c.task(() => new Promise(() => {}));
 		});
-		const t2 = c.task((c) => c.suspend(new Promise(() => {})));
+		const t2 = c.task(() => new Promise(() => {}));
 		const firstT = t;
 		let n = 0;
 		const W = c.spawn((c) => {
@@ -1020,13 +1071,13 @@ describe("stale results are dropped", () => {
 		const log = [];
 		c.effect((c) => {
 			c.get(go);
-			t = c.task((c) => c.suspend(new Promise(() => {})));
+			t = c.task(() => new Promise(() => {}));
 		});
 		const d2 = deferred();
-		const t2 = c.task((c) => c.suspend(d2.promise));
+		const t2 = c.task(() => d2.promise);
 		const firstT = t;
 		let n = 0;
-		const W = c.spawn(async (c) => {
+		const W = c.spawn((c) => {
 			const k = ++n;
 			c.get(go);
 			c.recover((e) => {
@@ -1034,11 +1085,13 @@ describe("stale results are dropped", () => {
 				return true;
 			});
 			if (k === 1) {
-				await c.suspend([firstT, 1]);
-				log.push("resumed1");
+				c.suspend([firstT, 1], () => {
+					log.push("resumed1");
+				});
 			} else {
-				const [v] = await c.suspend([t2, 2]);
-				log.push("resumed2:" + v);
+				c.suspend([t2, 2], ([v]) => {
+					log.push("resumed2:" + v);
+				});
 			}
 		});
 		c.set(go, 1);
@@ -1073,19 +1126,20 @@ describe("stale results are dropped", () => {
 	});
 });
 
-describe("what a continuation registers belongs to its run", () => {
-	test("a cleanup and a child effect made after an await are torn down on the re-run and on dispose", async () => {
+describe("what a step registers belongs to its run", () => {
+	test("a cleanup and a child effect made in a step are torn down on the re-run and on dispose", async () => {
 		const url = signal("a");
 		const msgIn = signal(0);
 		const log = [];
 		const r = root((r) => {
-			r.spawn(async (c) => {
+			r.spawn((c) => {
 				const u = c.get(url);
-				await c.suspend(Promise.resolve());
-				log.push("open " + u);
-				c.cleanup(() => log.push("close " + u));
-				c.effect((c) => {
-					log.push(u + ":" + c.get(msgIn));
+				c.suspend(Promise.resolve(), () => {
+					log.push("open " + u);
+					c.cleanup(() => log.push("close " + u));
+					c.effect((c) => {
+						log.push(u + ":" + c.get(msgIn));
+					});
 				});
 			});
 		});
@@ -1103,7 +1157,7 @@ describe("what a continuation registers belongs to its run", () => {
 		const id = signal(1);
 		const log = [];
 		const r = root((r) => {
-			const t = r.task(id, async (i, c) => await c.suspend(Promise.resolve(i)));
+			const t = r.task(id, (i, c) => c.suspend(Promise.resolve(i), (v) => v));
 			r.spawn((c) => {
 				c.suspend(t, (v) => {
 					log.push("got " + v);
@@ -1118,7 +1172,7 @@ describe("what a continuation registers belongs to its run", () => {
 		c.dispose(r);
 	});
 
-	test("a c.recover() made after the first await catches a failure at the second, but does not outlive its run", async () => {
+	test("a c.recover() made in the first step catches a failure of the second, but does not outlive its run", async () => {
 		const s = signal(0);
 		const log = [];
 		let sp;
@@ -1126,16 +1180,17 @@ describe("what a continuation registers belongs to its run", () => {
 			c.recover((e) => {
 				log.push("root " + msg(e));
 			});
-			sp = c.spawn(async (c) => {
+			sp = c.spawn((c) => {
 				const v = c.get(s);
 				if (v === 1) {
 					throw "sync" + v;
 				}
-				await c.suspend(tick());
-				c.recover((e) => {
-					log.push("own " + msg(e));
+				c.suspend(tick(), () => {
+					c.recover((e) => {
+						log.push("own " + msg(e));
+					});
+					c.suspend(Promise.reject(new Error("second")), () => {});
 				});
-				await c.suspend(Promise.reject(new Error("second")));
 			});
 		});
 		await settle();
@@ -1146,14 +1201,16 @@ describe("what a continuation registers belongs to its run", () => {
 		expect(log).toEqual(["own second", "root sync1"]);
 	});
 
-	test("a finalizer made after an await runs when the run completes", async () => {
+	test("a finalizer made in a step runs when the run completes", async () => {
 		const log = [];
 		const r = root((r) => {
-			r.spawn(async (c) => {
-				await c.suspend(Promise.resolve());
-				c.finalize(() => log.push("fin"));
-				await c.suspend(Promise.resolve());
-				log.push("body end");
+			r.spawn((c) => {
+				c.suspend(Promise.resolve(), () => {
+					c.finalize(() => log.push("fin"));
+					c.suspend(Promise.resolve(), () => {
+						log.push("body end");
+					});
+				});
 			});
 		});
 		await settle();

@@ -28,22 +28,6 @@ function deferred() {
 
 const ENDED = /run that has ended/;
 
-/** Records unhandled rejections while fn's promise and a few ticks run. */
-async function unhandledDuring(fn) {
-	const seen = [];
-	const handler = (err) => {
-		seen.push(err);
-	};
-	process.on("unhandledRejection", handler);
-	try {
-		await fn();
-		await settle(20);
-	} finally {
-		process.off("unhandledRejection", handler);
-	}
-	return seen;
-}
-
 describe("a context belongs to one activation", () => {
 	test("a spawn's context ends when it runs again, and the new run gets a new one", () => {
 		const s = signal(0);
@@ -134,11 +118,11 @@ describe("a context belongs to one activation", () => {
 		const ctxs = [];
 		const ef = c.effect((c) => {
 			c.get(s);
-			c.spawn(async (cx) => {
+			c.spawn((cx) => {
 				cx.shield(true);
 				ctxs.push(cx);
 				if (ctxs.length === 1) {
-					await cx.suspend(d.promise);
+					cx.suspend(d.promise, () => {});
 				}
 			});
 		});
@@ -216,11 +200,11 @@ describe("an ended context", () => {
 		c.dispose(t);
 	});
 
-	test("suspend() gives an await that never resumes", async () => {
+	test("suspend() never runs its step", async () => {
 		const { sp, t, spawnCtx, taskCtx } = ended();
 		let resumed = 0;
-		spawnCtx.suspend(Promise.resolve(1)).then(() => resumed++);
-		taskCtx.suspend(Promise.resolve(1)).then(() => resumed++);
+		spawnCtx.suspend(Promise.resolve(1), () => resumed++, () => resumed++);
+		taskCtx.suspend(Promise.resolve(1), () => resumed++, () => resumed++);
 		await settle();
 		expect(resumed).toBe(0);
 		c.dispose(sp);
@@ -249,43 +233,15 @@ describe("an ended context", () => {
 });
 
 describe("code that outlives its activation", () => {
-	test("a stale continuation after a plain await stops at its first write, and nothing surfaces", async () => {
-		const s = signal(0);
-		const x = signal("none");
-		const ds = [deferred(), deferred()];
-		const handled = [];
-		let r;
-		const unhandled = await unhandledDuring(async () => {
-			r = root((r) => {
-				r.recover((err) => {
-					handled.push(err);
-				});
-				r.spawn(async (c) => {
-					const n = c.get(s);
-					await ds[n].promise;
-					c.set(x, "run " + n);
-				});
-			});
-			c.set(s, 1);
-			ds[0].resolve();
-			await settle();
-			expect(c.peek(x)).toBe("none");
-			ds[1].resolve();
-		});
-		expect(c.peek(x)).toBe("run 1");
-		expect(handled).toEqual([]);
-		expect(unhandled).toEqual([]);
-		c.dispose(r);
-	});
-
-	test("c.current() after an await tells a stale body to stop", async () => {
+	test("c.current() in a plain callback tells stale code to stop", async () => {
 		const s = signal(0);
 		const ds = [deferred(), deferred()];
 		const log = [];
-		const sp = c.spawn(async (c) => {
+		const sp = c.spawn((c) => {
 			const n = c.get(s);
-			await ds[n].promise;
-			log.push(n + (c.current() ? ":alive" : ":ended"));
+			ds[n].promise.then(() => {
+				log.push(n + (c.current() ? ":alive" : ":ended"));
+			});
 		});
 		c.set(s, 1);
 		ds[0].resolve();
@@ -315,12 +271,12 @@ describe("a write through the context of a run that waits", () => {
 		const x = signal(0);
 		const d = deferred();
 		let listener;
-		const sp = c.spawn(async (c) => {
+		const sp = c.spawn((c) => {
 			listener = (value) => {
 				c.set(x, value);
 				return c.peek(x);
 			};
-			await c.suspend(d.promise);
+			c.suspend(d.promise, () => {});
 		});
 		await settle();
 		expect(listener(1)).toBe(1);
@@ -329,7 +285,7 @@ describe("a write through the context of a run that waits", () => {
 		c.dispose(sp);
 	});
 
-	test("after the await resumes, the step's writes still land together", async () => {
+	test("a step's writes land together, when it returns", async () => {
 		const a = signal(0);
 		const b = signal(0);
 		const seen = [];
@@ -337,11 +293,12 @@ describe("a write through the context of a run that waits", () => {
 			seen.push(c.get(a) + ":" + c.get(b));
 		});
 		let read;
-		const sp = c.spawn(async (c) => {
-			await c.suspend(tick());
-			c.set(a, 1);
-			c.set(b, 1);
-			read = c.peek(a);
+		const sp = c.spawn((c) => {
+			c.suspend(tick(), () => {
+				c.set(a, 1);
+				c.set(b, 1);
+				read = c.peek(a);
+			});
 		});
 		await settle();
 		expect(read).toBe(0);
@@ -349,35 +306,15 @@ describe("a write through the context of a run that waits", () => {
 		c.dispose(sp);
 	});
 
-	test("while the spawn waits at a plain await, a listener's write is the step's: it lands when the step ends", async () => {
-		const x = signal(0);
-		const d = deferred();
-		let listener;
-		const sp = c.spawn(async (c) => {
-			listener = (value) => {
-				c.set(x, value);
-				return c.peek(x);
-			};
-			await d.promise;
-		});
-		await settle();
-		expect(listener(1)).toBe(0);
-		await settle();
-		expect(c.peek(x)).toBe(1);
-		d.resolve();
-		await settle();
-		c.dispose(sp);
-	});
-
 	test("after the spawn settled, a listener's write lands at once", async () => {
 		const x = signal(0);
 		let listener;
-		const sp = c.spawn(async (c) => {
+		const sp = c.spawn((c) => {
 			listener = (value) => {
 				c.set(x, value);
 				return c.peek(x);
 			};
-			await c.suspend(tick());
+			c.suspend(tick(), () => {});
 		});
 		await settle();
 		expect(listener(2)).toBe(2);

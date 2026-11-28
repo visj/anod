@@ -35,9 +35,7 @@ describe("README", () => {
 		const shown = [];
 		const query = signal("");
 		const r = root((c) => {
-			const results = c.task(query, async (q, c) => {
-				return await c.suspend(fetchJson(`/search?q=${q}`, { signal: c.controller().signal }));
-			});
+			const results = c.task(query, (q, c) => fetchJson(`/search?q=${q}`, { signal: c.controller().signal }));
 			c.effect((c) => {
 				shown.push(c.loading(results) ? "Searching..." : c.get(results).join(", "));
 			});
@@ -72,7 +70,9 @@ describe("README", () => {
 			const likes = c.task(0);
 			function like(c) {
 				c.set(likes, (n) => n + 1);
-				c.suspend(() => api.like().then((n) => c.set(likes, n)));
+				c.suspend(api.like(), (n) => {
+					c.set(likes, n);
+				});
 			}
 			c.effect((c) => {
 				shown.push(c.get(likes) + (c.loading(likes) ? " (saving)" : ""));
@@ -104,11 +104,14 @@ describe("README", () => {
 		const items = signal(["a", "b"]);
 		const app = root((c) => {
 			c.cleanup(() => log.push("shutdown complete"));
-			c.spawn(items, async (list, c) => {
+			c.spawn(items, (list, c) => {
 				c.shield(true);
-				for (const item of list) {
-					await c.suspend(api.save(item));
+				function save(i) {
+					if (i < list.length) {
+						c.suspend(api.save(list[i]), () => save(i + 1));
+					}
 				}
+				save(0);
 			});
 		});
 		c.set(items, ["c"]);
@@ -125,7 +128,7 @@ describe("README", () => {
 		expect(log).toEqual(["saved a", "saved b", "saved d", "shutdown complete"]);
 	});
 
-	test("the chat loop: a room change stops the generator at its yield, and its finally runs at once", async () => {
+	test("the chat loop: a room change drops the step waiting on the socket, and its cleanup closes it at once", async () => {
 		const log = [];
 		const sockets = {};
 		const connect = (room) => {
@@ -144,15 +147,17 @@ describe("README", () => {
 		const room = signal("general");
 		const lastMessage = signal("");
 		const r = root((c) => {
-			c.spawn(function* (c) {
-				const socket = yield connect(c.get(room));
-				try {
-					while (true) {
-						c.set(lastMessage, yield socket.next());
+			c.spawn((c) => {
+				c.suspend(connect(c.get(room)), (socket) => {
+					c.cleanup(() => socket.close());
+					function listen() {
+						c.suspend(socket.next(), (msg) => {
+							c.set(lastMessage, msg);
+							listen();
+						});
 					}
-				} finally {
-					socket.close();
-				}
+					listen();
+				});
 			});
 		});
 		await settle();
@@ -170,37 +175,18 @@ describe("README", () => {
 		expect(log).toEqual(["close general", "close random"]);
 	});
 
-	test("the chat loop as an async fn: its finally does not run on a room change", async () => {
-		const log = [];
-		const room = signal("general");
-		const r = root((c) => {
-			c.spawn(async (c) => {
-				const name = c.get(room);
-				try {
-					await c.suspend(new Promise(() => {}));
-				} finally {
-					log.push("close " + name);
-				}
-			});
-		});
-		await settle();
-		c.set(room, "random");
-		await settle();
-		expect(log).toEqual([]);
-		c.dispose(r);
-	});
-
 	test("the autosave: a guarded write of the server's copy saves once per edit, and a plain one loops", async () => {
 		let stamp = 0;
 		const api = { save: (doc) => Promise.resolve({ ...doc, updatedAt: ++stamp }) };
 		const draft = signal({ text: "hello", updatedAt: 0 });
 		let saves = 0;
 		const r = root((c) => {
-			c.spawn(async (c) => {
+			c.spawn((c) => {
 				const doc = c.get(draft);
 				saves++;
-				const saved = await c.suspend(api.save(doc));
-				c.guard((c) => c.set(draft, saved));
+				c.suspend(api.save(doc), (saved) => {
+					c.guard((c) => c.set(draft, saved));
+				});
 			});
 		});
 		await settle();
@@ -214,11 +200,12 @@ describe("README", () => {
 
 		let plain = 0;
 		const loop = root((c) => {
-			c.spawn(async (c) => {
+			c.spawn((c) => {
 				const doc = c.get(draft);
 				plain++;
-				const saved = await c.suspend(api.save(doc));
-				c.set(draft, saved);
+				c.suspend(api.save(doc), (saved) => {
+					c.set(draft, saved);
+				});
 			});
 		});
 		await settle(40);
@@ -237,10 +224,11 @@ describe("README", () => {
 		};
 		const draft = signal({ text: "a", updatedAt: 0 });
 		const r = root((c) => {
-			c.spawn(async (c) => {
+			c.spawn((c) => {
 				const doc = c.get(draft);
-				const saved = await c.suspend(api.save(doc));
-				c.guard((c) => c.set(draft, saved));
+				c.suspend(api.save(doc), (saved) => {
+					c.guard((c) => c.set(draft, saved));
+				});
 			});
 		});
 		c.set(draft, { text: "ab", updatedAt: 0 });
@@ -253,7 +241,7 @@ describe("README", () => {
 		c.dispose(r);
 	});
 
-	test("a read after await is tracked: the view follows the language", async () => {
+	test("a read in a step is tracked: the view follows the language", async () => {
 		const api = {
 			doc: () => Promise.resolve({ text: "Hello", translatable: true })
 		};
@@ -261,10 +249,7 @@ describe("README", () => {
 		const language = signal("en");
 		let view;
 		const r = root((c) => {
-			view = c.task(async (c) => {
-				const doc = await c.suspend(api.doc(1));
-				return doc.translatable ? translate(doc.text, c.get(language)) : doc.text;
-			});
+			view = c.task((c) => c.suspend(api.doc(1), (doc) => (doc.translatable ? translate(doc.text, c.get(language)) : doc.text)));
 			c.effect((c) => {
 				c.get(view);
 			});
@@ -292,10 +277,10 @@ describe("README", () => {
 		const authToken = signal("t1");
 		const shown = [];
 		const r = root((c) => {
-			const data = c.task(async (c) => {
+			const data = c.task((c) => {
 				const token = c.get(authToken);
 				c.shield();
-				return await c.suspend(api.data(token, c.controller().signal));
+				return api.data(token, c.controller().signal);
 			});
 			c.effect((c) => {
 				shown.push(c.loading(data) ? "loading" : c.get(data));

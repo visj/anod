@@ -49,64 +49,6 @@ function runIsolated(body) {
 
 describe("findings", () => {
 	/**
-	 * VERDICT: BUG. A generator that does `yield c.suspend(p)` (the
-	 * mechanical translation of `await c.suspend(p)`) never resumes: the
-	 * task stays loading for good, with no error. The same hang happens in
-	 * a callback step: `c.suspend(c.suspend(p), cb)`. In the fn itself the
-	 * same code throws SUSPEND_TWICE and fails the run, so the step forms
-	 * disagree with the fn. async.md §2: "Calling c.suspend() again before
-	 * the previous one has resumed throws, whatever the two are"; §5:
-	 * `yield x` waits on x, "a promise, a task, an array of them". A silent
-	 * forever-loading node is the worst outcome either way.
-	 * Root cause: in a step (FLAG_LOADING | FLAG_CALLBACK) suspend() skips
-	 * the FLAG_SUSPEND bookkeeping for a suspend without callbacks (meant
-	 * for "the callback's own await", which is adopted) and returns a
-	 * guardAwait promise. The yield then waits on it with callbacks
-	 * (waitPromise, which sets FLAG_SUSPEND). When p resolves, the guard
-	 * runs first: holdStep() clears FLAG_SUSPEND (and sets FLAG_HOLD), so
-	 * waitPromise's reaction, gated on `node._flag & FLAG_SUSPEND`, drops
-	 * the step. Any guarded promise created in a step while the step waits
-	 * on a promise with callbacks does the same. Fix: throw SUSPEND_TWICE
-	 * when a callback suspend waits on a promise while a guardAwait of the
-	 * same step is outstanding, or gate waitPromise on the step's time
-	 * (stepOf already checks isLive) rather than on FLAG_SUSPEND.
-	 * Hot path? no (suspend's callback branch, waitPromise, holdStep).
-	 * SKEPTIC: CONFIRMED — reproduced, and worse than stated: holdStep also leaves FLAG_HOLD set for a step that never comes, so a later dep change never re-runs the task (checked: still loading, 1 run). The test accepts either outcome (settles, or fails with SUSPEND_TWICE as the fn does). Note the second fix option (gate waitPromise on time, not FLAG_SUSPEND) would lose dropStep's guard; prefer not letting the guard of a suspend that did not set FLAG_SUSPEND clear it.
-	 */
-	test("a generator task that yields c.suspend(promise) fails instead of loading forever", async () => {
-		const id = signal(1);
-		let t, runs = 0;
-		const r = root((c) => {
-			t = c.task(function* (c) {
-				runs++;
-				return yield c.suspend(Promise.resolve(c.get(id)));
-			});
-			c.effect((c) => { c.error(t); });
-		});
-		await settle();
-		expect(t.is(Status.Loading)).toBe(false);
-		expect(c.peek(c.compute((c) => c.error(t))).error.message).toBe("Cannot call suspend() on a node that is already suspended");
-		/** It isn't wedged: a change runs it again. */
-		c.set(id, 2);
-		await settle();
-		expect(runs).toBe(2);
-		c.dispose(r);
-	});
-
-	/** VERDICT: BUG. The callback-step form of the hang above (same root cause: holdStep() clears the FLAG_SUSPEND that waitPromise's reaction needs). Hot path? no
-	 *  SKEPTIC: CONFIRMED — same cause; in the fn the same expression throws SUSPEND_TWICE (suspend sets FLAG_SUSPEND there), so only the step form hangs. */
-	test("a callback step that waits with callbacks on c.suspend(promise) fails instead of loading forever", async () => {
-		let t;
-		const r = root((c) => {
-			const u = c.task(2);
-			t = c.task((c) => c.suspend(u, (v) => c.suspend(c.suspend(Promise.resolve(v)), (x) => x + 1)));
-		});
-		await settle();
-		expect(t.is(Status.Loading)).toBe(false);
-		c.dispose(r);
-	});
-
-	/**
 	 * VERDICT: BUG. After a spawn calls c.fatal() in its callback step,
 	 * a sibling spawn of the same tree that waits on the same task still
 	 * runs its callback, in the same pass, and its write to a signal of
@@ -172,8 +114,11 @@ describe("findings", () => {
 	 * flush. Fix: holdStep() returns false for a node in a killed tree
 	 * (isKilled). Hot path? no (the guard's reaction).
 	 * SKEPTIC: TEST WRONG (bug behind it, fixed the test) — the sibling's guard ran before A's continuation called c.fatal(), so the continuation was already let through and no engine can stop it ("sibling continued" is unavoidable; the proposed holdStep isKilled check does not help, tried). The real bug: its write is queued in the same tick and lands AFTER the killed tree's teardown ("root cleanup", then "out 1"). The test now asserts only that the write doesn't land. Related lead: a held continuation let through before a dispose(true) also writes after its root's cleanup, and c.set() does not throw ENDED.
+	 * PORTED to callbacks (2026-11-28). With callback steps there is no
+	 * guard window: the sibling's step is checked when its promise resolves,
+	 * after the fatal ended the tree, so it never runs.
 	 */
-	test("after c.fatal() in a step, a sibling's guarded continuation of the same tree does not write", () => {
+	test("after c.fatal() in a step, a sibling's step of the same tree does not run nor write", () => {
 		const res = runIsolated(`
 			const out = signal(0);
 			const log = [];
@@ -183,14 +128,16 @@ describe("findings", () => {
 			root((c) => { c.effect((c) => log.push("out " + c.get(out))); });
 			root((c) => {
 				c.cleanup(() => log.push("root cleanup"));
-				c.spawn(async (c) => {
-					await c.suspend(dA.promise);
-					try { c.fatal("stop"); } catch (e) {}
+				c.spawn((c) => {
+					c.suspend(dA.promise, () => {
+						try { c.fatal("stop"); } catch (e) {}
+					});
 				});
-				c.spawn(async (c) => {
-					await c.suspend(dB.promise);
-					log.push("sibling continued");
-					c.set(out, 1);
+				c.spawn((c) => {
+					c.suspend(dB.promise, () => {
+						log.push("sibling continued");
+						c.set(out, 1);
+					});
 				});
 			});
 			dA.resolve();
@@ -198,9 +145,7 @@ describe("findings", () => {
 			setTimeout(() => console.log(JSON.stringify({ log, rejected })), 20);
 		`);
 		expect(res.rejected).toEqual([Defect.Fatal]);
-		/** The sibling's guard let it through before the fatal, so its
-		 *  continuation runs (JS can't stop it); its write must not land. */
-		expect(res.log.filter((x) => x !== "sibling continued")).toEqual(["out 0", "root cleanup"]);
+		expect(res.log).toEqual(["out 0", "root cleanup"]);
 	});
 
 	/**
@@ -209,51 +154,58 @@ describe("findings", () => {
 	 * its writes, so a step queued in the same tick, released before that,
 	 * runs on a live root: its write is made before the disposal lands, and
 	 * lands in the same flush, after it, as two steps' writes do.
+	 * PORTED to callbacks (2026-11-28). With callback steps nothing is
+	 * released ahead of time: a step resolved in the same tick, after the
+	 * dispose's step returned, finds its root disposed and never runs.
 	 */
-	test("a continuation released before a step's dispose(true) lands writes in the same flush", async () => {
+	test("a step resolved in the same tick, after a step's dispose(true) landed, never runs", async () => {
 		const out = signal(0);
 		const log = [];
 		const dA = deferred(), dB = deferred();
 		const r0 = root((c) => { c.effect((c) => { log.push("out " + c.get(out)); }); });
 		let rb;
 		const ra = root((c) => {
-			c.spawn(async (c) => {
-				await c.suspend(dA.promise);
-				c.dispose(rb, true);
+			c.spawn((c) => {
+				c.suspend(dA.promise, () => {
+					c.dispose(rb, true);
+				});
 			});
 		});
 		rb = root((c) => {
 			c.cleanup(() => log.push("rootB cleanup"));
-			c.spawn(async (c) => {
-				await c.suspend(dB.promise);
-				try { c.set(out, 1); } catch (e) { log.push("set threw"); }
+			c.spawn((c) => {
+				c.suspend(dB.promise, () => {
+					try { c.set(out, 1); } catch (e) { log.push("set threw"); }
+				});
 			});
 		});
 		dA.resolve();
 		dB.resolve();
 		await new Promise((r) => setTimeout(r, 20));
-		expect(log).toEqual(["out 0", "rootB cleanup", "out 1"]);
+		expect(log).toEqual(["out 0", "rootB cleanup"]);
 		c.dispose(ra);
 		c.dispose(r0);
 	});
 
-	test("a continuation released after a step's dispose(true) has landed never runs", async () => {
+	test("a step resolved after a step's dispose(true) has landed never runs", async () => {
 		const out = signal(0);
 		const log = [];
 		const dA = deferred(), dB = deferred();
 		const r0 = root((c) => { c.effect((c) => { log.push("out " + c.get(out)); }); });
 		let rb;
 		const ra = root((c) => {
-			c.spawn(async (c) => {
-				await c.suspend(dA.promise);
-				c.dispose(rb, true);
+			c.spawn((c) => {
+				c.suspend(dA.promise, () => {
+					c.dispose(rb, true);
+				});
 			});
 		});
 		rb = root((c) => {
 			c.cleanup(() => log.push("rootB cleanup"));
-			c.spawn(async (c) => {
-				await c.suspend(dB.promise);
-				try { c.set(out, 1); } catch (e) { log.push("set threw"); }
+			c.spawn((c) => {
+				c.suspend(dB.promise, () => {
+					try { c.set(out, 1); } catch (e) { log.push("set threw"); }
+				});
 			});
 		});
 		dA.resolve();
@@ -287,21 +239,23 @@ describe("findings", () => {
 	 * lazy task's dropped run keeps running to its next suspend.
 	 * Hot path? no.
 	 * SKEPTIC: CONFIRMED (lean; a U2 follow-up for the user) — U2 deliberately only aborts in the drain, but an aborted controller means the run is dropped by anod's own definition, and README "the run in flight is dropped" plus "a stale async result can't write" then cover the continuation. Option (a) in holdStep (task, STALE, not DISPOSING/SHIELD → false) passes the full suite; current() would still need endContext.
+	 * PORTED to callbacks (2026-11-28).
 	 */
-	test("a lazy task whose run went stale while loading does not resume past its await, nor write", async () => {
+	test("a lazy task whose run went stale while loading does not run its step, nor write", async () => {
 		const s = signal(1);
 		const out = signal("none");
 		const d = deferred();
 		const log = [];
 		let ctrl;
 		const r = root((c) => {
-			c.task(async (c) => {
+			c.task((c) => {
 				const v = c.get(s);
 				ctrl = c.controller();
-				const x = await c.suspend(d.promise);
-				log.push("continued, current=" + c.current());
-				c.set(out, x + v);
-				return x;
+				return c.suspend(d.promise, (x) => {
+					log.push("continued, current=" + c.current());
+					c.set(out, x + v);
+					return x;
+				});
 			});
 		});
 		c.set(s, 2);
@@ -333,8 +287,10 @@ describe("findings", () => {
 	 * SKEPTIC: CONFIRMED — reproduced both paths (no hold: "owner0 cleanup0"; held: "owner1 cleanup0"); the U3 rule is exactly "an error must not land in the handler of a run it does not belong to", and disposeHeld's raise(owner) ignores it. Low severity (teardown errors only); relies on the documented guard-to-continuation window, so it is deterministic.
 	 */
 	/** Since 2026-11-26 the owner waits for the continuation, so the spawn
-	 *  is disposed in the owner's own teardown: run 0's handler is asked. */
-	test("a held spawn disposed by its owner's re-run: its cleanup's error does not reach the owner's new run's handler", () => {
+	 *  is disposed in the owner's own teardown: run 0's handler is asked.
+	 *  PORTED to callbacks (2026-11-28). There is no held window: the step
+	 *  runs, then the owner re-runs and disposes the spawn in its teardown. */
+	test("a spawn whose step ran, disposed by its owner's re-run: its cleanup's error does not reach the owner's new run's handler", () => {
 		const res = runIsolated(`
 			const route = signal(0);
 			const log = [];
@@ -349,13 +305,14 @@ describe("findings", () => {
 				r.effect((cx) => {
 					const v = cx.get(route);
 					cx.recover((err) => { log.push("owner" + v + " " + err.error); });
-					cx.spawn(async (cx) => {
+					cx.spawn((cx) => {
 						cx.cleanup(() => {
 							throw "cleanup" + v;
 						});
 						if (v === 0) {
-							await cx.suspend(new Promise((r) => (res = r)));
-							log.push("continued");
+							cx.suspend(new Promise((r) => (res = r)), () => {
+								log.push("continued");
+							});
 						}
 					});
 				});
@@ -368,72 +325,26 @@ describe("findings", () => {
 		expect(res.rejected).toEqual([]);
 	});
 
-	/**
-	 * FIXED (D13, 2026-11-28): option (b) and (c). The teardown hook checks
-	 * what it.return() gives, and a finally that yielded is reported as a
-	 * cleanup's error; the guide says a finally must not yield. Originally:
-	 * VERDICT: DESIGN-QUESTION. A generator's finally that yields (say,
-	 * to wait for an async close) is cut off at that yield when a re-run
-	 * or a disposal returns the generator: the rest of the finally never
-	 * runs, and nothing is reported. async.md §5: "`finally` runs: a
-	 * re-run or a disposal returns the generator ... What a finally throws
-	 * is reported as a cleanup's error is." Root cause: startGen's teardown
-	 * hook calls it.return() once and ignores a result with done: false.
-	 * Options: (a) drive the generator to its end with next(undefined)
-	 * (the yielded values are not waited on); (b) report a finally that
-	 * yields as the teardown's error; (c) document that a finally must not
-	 * yield. Hot path? no.
-	 * SKEPTIC: DESIGN-QUESTION (agree; one opinion for both files) — this is JS IteratorClose behavior (for-of break also ignores a return() with done: false), and option (a) would run the rest of the finally with undefined in place of what it yielded, after teardown, which is worse. Recommend (c) document, optionally (b) report it as a cleanup error (one `done` check in startGen's hook, cold).
-	 */
-	test("a generator's finally that yields is not silently cut off by a re-run", async () => {
-		const s = signal(1);
-		const log = [];
-		const r = root((c) => {
-			c.spawn(function* (c) {
-				const v = c.get(s);
-				try {
-					yield new Promise(() => {});
-				} finally {
-					log.push("finally start " + v);
-					yield Promise.resolve();
-					log.push("finally end " + v);
-				}
-			});
-		});
-		let reported = null;
-		try {
-			c.set(s, 2);
-		} catch (e) {
-			reported = e;
-		}
-		await settle();
-		expect(log).toEqual(["finally start 1"]);
-		expect(reported instanceof Defect).toBe(true);
-		expect(String(reported.error.message)).toMatch(/finally can't yield/);
-		try {
-			c.dispose(r, true);
-		} catch (e) { }
-	});
 });
 
 describe("pinned (passing)", () => {
-	test("a reader parked at an await of a task that rejects gets the error once; after the task reloads, its next run gets the value", async () => {
+	test("a reader parked on a task that rejects gets the error once; after the task reloads, its next run gets the value", async () => {
 		const s = signal(1);
 		const ds = [];
 		const got = [];
 		const r = root((c) => {
 			c.recover(() => { });
-			const t = c.task(s, async (v, c) => {
+			const t = c.task(s, (v, c) => {
 				const d = deferred();
 				ds.push(d);
-				return await c.suspend(d.promise);
+				return c.suspend(d.promise, (x) => x);
 			});
-			c.spawn(async (c) => {
-				try {
-					got.push(["ok", await c.suspend(t)]);
-				} catch (e) {
+			c.spawn((c) => {
+				c.suspend(t, (v) => {
+					got.push(["ok", v]);
+				}, (e) => {
 					got.push(["err", msg(e)]);
-				}
+				});
 			});
 		});
 		ds[0].reject(new Error("boom"));
@@ -453,22 +364,22 @@ describe("pinned (passing)", () => {
 		const got = [];
 		let t;
 		const r = root((c) => {
-			t = c.task(s, async (v, c) => {
+			t = c.task(s, (v, c) => {
 				const d = deferred();
 				ds.push(d);
-				return await c.suspend(d.promise);
+				return c.suspend(d.promise, (x) => x);
 			});
 		});
 		ds[0].reject(new Error("boom"));
 		await settle();
 		c.set(s, 2);
 		const r2 = root((c) => {
-			c.spawn(async (c) => {
-				try {
-					got.push(["ok", await c.suspend(t)]);
-				} catch (e) {
+			c.spawn((c) => {
+				c.suspend(t, (v) => {
+					got.push(["ok", v]);
+				}, (e) => {
 					got.push(["err", msg(e)]);
-				}
+				});
 			});
 		});
 		await settle();
@@ -484,11 +395,11 @@ describe("pinned (passing)", () => {
 		const d = deferred();
 		let t;
 		const r = root((c) => {
-			t = c.task(async (c) => await c.suspend(d.promise));
+			t = c.task((c) => c.suspend(d.promise, (x) => x));
 		});
 		const r2 = root((c) => {
-			c.spawn(async (c) => {
-				await c.suspend(t);
+			c.spawn((c) => {
+				c.suspend(t, () => { });
 			});
 		});
 		expect(t._chan._waiters.length).toBe(2);
@@ -505,7 +416,7 @@ describe("pinned (passing)", () => {
 		const d2 = deferred();
 		let t;
 		const r = root((c) => {
-			const u = c.task(async (c) => await c.suspend(d.promise));
+			const u = c.task((c) => c.suspend(d.promise, (x) => x));
 			t = c.task((c) => c.suspend(u, (a) => c.suspend(d2.promise, (b) => a + b)));
 		});
 		expect(t.is(Status.Loading)).toBe(true);
@@ -520,25 +431,24 @@ describe("pinned (passing)", () => {
 	});
 
 	/** Reads engine fields, which the dist build renames. */
-	(SRC ? test : test.skip)("growth: 300 re-runs of tasks that await arrays and promises, with a spawn awaiting them, leave no growth", async () => {
+	(SRC ? test : test.skip)("growth: 300 re-runs of tasks that wait on arrays and promises, with a spawn waiting on them, leave no growth", async () => {
 		const s = signal(0);
 		let t, sp, u;
 		const r = root((c) => {
-			u = c.task(s, async (v, c) => {
-				await c.suspend(Promise.resolve());
-				return v;
-			});
-			t = c.task(async (c) => {
+			u = c.task(s, (v, c) => c.suspend(Promise.resolve(), () => v));
+			t = c.task((c) => {
 				const v = c.get(s);
-				const [a] = await c.suspend([u, Promise.resolve(1)]);
-				c.cleanup(() => { });
-				return a + v;
+				return c.suspend([u, Promise.resolve(1)], ([a]) => {
+					c.cleanup(() => { });
+					return a + v;
+				});
 			});
-			sp = c.spawn(async (c) => {
-				const x = await c.suspend(t);
-				c.cleanup(() => { });
-				c.controller();
-				return x;
+			sp = c.spawn((c) => {
+				c.suspend(t, (x) => {
+					c.cleanup(() => { });
+					c.controller();
+					return x;
+				});
 			});
 		});
 		for (let i = 1; i <= 300; i++) {
@@ -559,20 +469,21 @@ describe("pinned (passing)", () => {
 		c.dispose(r);
 	});
 
-	test("a shielded spawn awaiting a child task it owns while its root's disposal waits: the task settles, the spawn finishes, then teardown", async () => {
+	test("a shielded spawn waiting on a child task it owns while its root's disposal waits: the task settles, the spawn finishes, then teardown", async () => {
 		const d = deferred();
 		const log = [];
 		const r = root((c) => {
 			c.cleanup(() => log.push("root cleanup"));
-			c.spawn(async (c) => {
+			c.spawn((c) => {
 				c.shield(true);
-				const t = c.task(async (c) => {
+				const t = c.task((c) => {
 					c.cleanup(() => log.push("task cleanup"));
-					return await c.suspend(d.promise);
+					return c.suspend(d.promise, (x) => x);
 				});
 				c.cleanup(() => log.push("spawn cleanup"));
-				const v = await c.suspend(t);
-				log.push("got " + v);
+				c.suspend(t, (v) => {
+					log.push("got " + v);
+				});
 			});
 		});
 		c.dispose(r);
@@ -590,13 +501,14 @@ describe("pinned (passing)", () => {
 			c.effect((c) => {
 				const v = c.get(s);
 				log.push("owner " + v);
-				c.spawn(async (c) => {
+				c.spawn((c) => {
 					c.shield(true);
 					const d = deferred();
 					ds.push(d);
 					c.cleanup(() => log.push("cleanup " + v));
-					await c.suspend(d.promise);
-					log.push("done " + v);
+					c.suspend(d.promise, () => {
+						log.push("done " + v);
+					});
 				});
 			});
 		});
@@ -615,19 +527,21 @@ describe("pinned (passing)", () => {
 		const ds = [];
 		const log = [];
 		const r = root((c) => {
-			c.spawn(async (c) => {
+			c.spawn((c) => {
 				const v = c.get(s);
 				c.shield(true);
 				log.push("outer " + v);
-				c.spawn(async (c) => {
+				c.spawn((c) => {
 					c.shield(true);
 					const d = deferred();
 					ds.push(d);
-					await c.suspend(d.promise);
-					log.push("inner done " + v);
+					c.suspend(d.promise, () => {
+						log.push("inner done " + v);
+					});
 				});
-				await c.suspend(Promise.resolve());
-				log.push("outer done " + v);
+				c.suspend(Promise.resolve(), () => {
+					log.push("outer done " + v);
+				});
 			});
 		});
 		await settle();
@@ -645,12 +559,13 @@ describe("pinned (passing)", () => {
 		const gate = deferred();
 		let t;
 		const r = root((c) => {
-			t = c.task(async (c) => await c.suspend(d.promise));
-			c.spawn(async (c) => {
-				await c.suspend(gate.promise);
-				c.set(t, "w");
-				d.resolve("answer");
-				await new Promise(() => { });
+			t = c.task((c) => c.suspend(d.promise, (x) => x));
+			c.spawn((c) => {
+				c.suspend(gate.promise, () => {
+					c.set(t, "w");
+					d.resolve("answer");
+					c.suspend(new Promise(() => { }), () => { });
+				});
 			});
 		});
 		gate.resolve();
@@ -667,15 +582,17 @@ describe("pinned (passing)", () => {
 		const r = root((c) => {
 			const t = c.task(
 				s,
-				async (v, c) => {
+				(v, c) => {
 					const d = deferred();
 					ds.push([v, d]);
-					return v + ":" + (await c.suspend(d.promise));
+					return c.suspend(d.promise, (x) => v + ":" + x);
 				},
 				Mode.Eager
 			);
-			c.spawn(async (c) => {
-				got.push(await c.suspend(t));
+			c.spawn((c) => {
+				c.suspend(t, (v) => {
+					got.push(v);
+				});
 			});
 		});
 		c.set(s, 2);
@@ -715,26 +632,27 @@ describe("pinned (passing)", () => {
 		expect(thrown.type).toBe(Defect.Panic);
 	});
 
-	test("dispose(true) while one spawn is held for a guarded step and a sibling is shielded: both torn down, the held one stops at its next suspend", async () => {
+	test("dispose(true) while one spawn waits in a later step and a sibling is shielded: both torn down, neither step runs", async () => {
 		const d = deferred();
 		const d2 = deferred();
 		const log = [];
 		const r = root((c) => {
 			c.cleanup(() => log.push("root"));
-			c.spawn(async (c) => {
+			c.spawn((c) => {
 				c.cleanup(() => log.push("held"));
-				await c.suspend(d.promise);
-				log.push("held step");
-				await new Promise((res) => setTimeout(res, 0));
-				log.push("held after raw await");
-				await c.suspend(Promise.resolve());
-				log.push("held never");
+				c.suspend(d.promise, () => {
+					log.push("held step");
+					c.suspend(new Promise((res) => setTimeout(res, 0)), () => {
+						log.push("held never");
+					});
+				});
 			});
-			c.spawn(async (c) => {
+			c.spawn((c) => {
 				c.shield(true);
 				c.cleanup(() => log.push("shielded"));
-				await c.suspend(d2.promise);
-				log.push("shielded never");
+				c.suspend(d2.promise, () => {
+					log.push("shielded never");
+				});
 			});
 		});
 		d.resolve();
@@ -746,7 +664,7 @@ describe("pinned (passing)", () => {
 		await settle();
 		d2.resolve();
 		await settle();
-		expect(log).toEqual(["held step", "shielded", "held", "root", "held after raw await"]);
+		expect(log).toEqual(["held step", "shielded", "held", "root"]);
 	});
 
 	test("a shielded spawn that throws after its root's disposal began waiting: the root's handler gets it, then teardown", async () => {
@@ -755,11 +673,12 @@ describe("pinned (passing)", () => {
 		const r = root((c) => {
 			c.recover((e) => log.push("root handler " + e.error));
 			c.cleanup(() => log.push("root cleanup"));
-			c.spawn(async (c) => {
+			c.spawn((c) => {
 				c.shield(true);
 				c.cleanup(() => log.push("spawn cleanup"));
-				await c.suspend(d.promise);
-				throw "late";
+				c.suspend(d.promise, () => {
+					throw "late";
+				});
 			});
 		});
 		c.dispose(r);
@@ -773,9 +692,11 @@ describe("pinned (passing)", () => {
 		const got = [];
 		let t;
 		const r = root((c) => {
-			t = c.task(async (c) => await c.suspend(d.promise));
-			c.spawn(async (c) => {
-				got.push(await c.suspend(t));
+			t = c.task((c) => c.suspend(d.promise, (x) => x));
+			c.spawn((c) => {
+				c.suspend(t, (v) => {
+					got.push(v);
+				});
 			});
 		});
 		d.resolve("answer");
@@ -791,10 +712,10 @@ describe("pinned (passing)", () => {
 		const ds = [];
 		const got = [];
 		const r = root((c) => {
-			const t = c.task(s, async (v, c) => {
+			const t = c.task(s, (v, c) => {
 				const d = deferred();
 				ds.push(d);
-				return v + (await c.suspend(d.promise));
+				return c.suspend(d.promise, (x) => v + x);
 			});
 			const a = c.task((c) =>
 				c.suspend(t, (v) => {

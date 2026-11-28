@@ -16,11 +16,12 @@ function deferred() {
 
 /** A spawn that shields and waits on `promise`, logging its cleanup. */
 function shielded(c, promise, log, name) {
-    return c.spawn(async (c) => {
+    return c.spawn((c) => {
         c.shield(true);
         c.cleanup(() => log.push("clean:" + name));
-        await c.suspend(promise);
-        log.push("end:" + name);
+        c.suspend(promise, () => {
+            log.push("end:" + name);
+        });
     });
 }
 
@@ -166,13 +167,13 @@ describe("dispose", () => {
         test("disposed root cannot create task", () => {
             const r = root(() => {});
             c.dispose(r);
-            expect(() => r.task((cx) => cx.suspend(Promise.resolve(1)))).toThrow();
+            expect(() => r.task((cx) => cx.suspend(Promise.resolve(1), (v) => v))).toThrow();
         });
 
         test("disposed root cannot create spawn", () => {
             const r = root(() => {});
             c.dispose(r);
-            expect(() => r.spawn(async (cx) => { await cx.suspend(Promise.resolve()); })).toThrow();
+            expect(() => r.spawn((cx) => { cx.suspend(Promise.resolve(), () => { }); })).toThrow();
         });
 
     });
@@ -184,10 +185,10 @@ describe("dispose", () => {
              * disposes, the awaiting task should error (like a thrown error).
              */
             let resolve;
-            const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolve = r; })));
+            const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolve = r; }), (v) => v));
 
-            const taskA = c.task(async (cx) => {
-                return cx.suspend(taskB);
+            const taskA = c.task((cx) => {
+                return cx.suspend(taskB, (v) => v);
             });
 
             await settle();
@@ -211,18 +212,18 @@ describe("dispose", () => {
              * (no dispose, no cleanup). Cleanup only runs on explicit dispose.
              */
             let resolve;
-            const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolve = r; })));
+            const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolve = r; }), (v) => v));
 
             let recovered = null;
             let cleanupRan = false;
             const r = root((r) => {
-                r.spawn(async (cx) => {
+                r.spawn((cx) => {
                     cx.cleanup(() => { cleanupRan = true; });
                     cx.recover((err) => {
                         recovered = err;
                         return true; // self-recover: node stays alive
                     });
-                    await cx.suspend(taskB);
+                    cx.suspend(taskB, () => { });
                 });
             });
 
@@ -245,14 +246,14 @@ describe("dispose", () => {
 
         test("multiple awaiters: all panic when task disposes", async () => {
             let resolve;
-            const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolve = r; })));
+            const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolve = r; }), (v) => v));
 
             let errors = 0;
             const r = root((r) => {
                 for (let i = 0; i < 3; i++) {
-                    r.spawn(async (cx) => {
+                    r.spawn((cx) => {
                         cx.recover(() => { errors++; return true; });
-                        await cx.suspend(taskB);
+                        cx.suspend(taskB, () => { });
                     });
                 }
             });
@@ -275,14 +276,14 @@ describe("dispose", () => {
              */
             const errors = [];
             let resolve;
-            const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolve = r; })));
+            const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolve = r; }), (v) => v));
 
             let cleanups = 0;
             const r = root((r) => {
                 r.recover((err) => { errors.push(err.error.message); });
-                r.spawn(async (cx) => {
+                r.spawn((cx) => {
                     cx.cleanup(() => { cleanups++; });
-                    await cx.suspend(taskB);
+                    cx.suspend(taskB, () => { });
                 });
             });
 
@@ -299,13 +300,17 @@ describe("dispose", () => {
 
         test("GC: panic'd nodes are fully freed", async () => {
             let resolve;
-            const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolve = r; })));
+            const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolve = r; }), (v) => v));
 
             const refs = (() => {
                 const nodes = [];
                 const r = root((r) => {
-                    r.spawn(async (cx) => {
-                        await cx.suspend(taskB);
+                    r.spawn((cx) => {
+                        /**
+                         * The PANIC reaches the spawn inside c.dispose(taskB),
+                         * and with no handler it would be thrown from there.
+                         */
+                        cx.suspend(taskB, () => { }, () => { });
                     });
                     nodes.push(r);
                 });
@@ -698,12 +703,13 @@ describe("a dispose made while busy is scheduled", () => {
                     c.dispose(sp);
                 }
             });
-            sp = r.spawn(async (cx) => {
+            sp = r.spawn((cx) => {
                 const v = cx.get(s);
                 log.push("start" + v);
                 cx.controller().signal.addEventListener("abort", () => log.push("abort" + v));
-                await cx.suspend(tick());
-                log.push("cont" + v);
+                cx.suspend(tick(), () => {
+                    log.push("cont" + v);
+                });
             });
         });
         c.set(s, 1);
@@ -890,9 +896,15 @@ describe("dispose(true)", () => {
             r.cleanup(() => log.push("root"));
             nodes = [
                 r.compute((cx) => cx.cleanup(() => log.push("compute"))),
-                r.task(async (cx) => cx.cleanup(() => log.push("task"))),
+                r.task((cx) => {
+                    cx.cleanup(() => log.push("task"));
+                    return tick();
+                }),
                 r.effect((cx) => cx.cleanup(() => log.push("effect"))),
-                r.spawn(async (cx) => cx.cleanup(() => log.push("spawn"))),
+                r.spawn((cx) => {
+                    cx.cleanup(() => log.push("spawn"));
+                    return tick();
+                }),
                 /** An action has no cleanups. */
                 r.on(s, () => {})
             ];
@@ -914,21 +926,23 @@ describe("dispose(true)", () => {
         const log = [];
         const r = root((r) => {
             r.cleanup(() => log.push("root-clean"));
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 cx.shield(true);
                 cx.controller().signal.addEventListener("abort", () => log.push("A-abort"));
                 cx.finalize(() => log.push("A-fin"));
                 cx.cleanup(() => log.push("A-clean"));
-                cx.spawn(async (cx2) => {
+                cx.spawn((cx2) => {
                     cx2.shield(true);
                     cx2.controller().signal.addEventListener("abort", () => log.push("B-abort"));
                     cx2.finalize(() => log.push("B-fin"));
                     cx2.cleanup(() => log.push("B-clean"));
-                    await cx2.suspend(new Promise(() => {}));
-                    log.push("B-cont");
+                    cx2.suspend(new Promise(() => {}), () => {
+                        log.push("B-cont");
+                    });
                 });
-                await cx.suspend(new Promise(() => {}));
-                log.push("A-cont");
+                cx.suspend(new Promise(() => {}), () => {
+                    log.push("A-cont");
+                });
             });
         });
         c.dispose(r);
@@ -946,11 +960,12 @@ describe("dispose(true)", () => {
         const log = [];
         const r = root((r) => {
             r.cleanup(() => log.push("root"));
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 cx.cleanup(() => log.push("spawn"));
                 cx.shield(true);
-                await cx.suspend(d.promise);
-                log.push("never");
+                cx.suspend(d.promise, () => {
+                    log.push("never");
+                });
             });
         });
         c.effect((cx) => {
@@ -991,9 +1006,9 @@ describe("dispose(true)", () => {
             r.effect((cx) => {
                 log.push("A" + cx.get(z));
                 if (cx.get(z) === 0) {
-                    S = cx.spawn(async (cx2) => {
+                    S = cx.spawn((cx2) => {
                         cx2.shield(true);
-                        await cx2.suspend(new Promise(() => {}));
+                        cx2.suspend(new Promise(() => {}), () => { });
                     });
                 }
             });
@@ -1014,10 +1029,10 @@ describe("dispose(true)", () => {
         const log = [];
         const r = root((r) => {
             r.effect((cx) => log.push("e" + cx.get(s)));
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 cx.shield(true);
                 cx.cleanup(() => log.push("clean"));
-                await cx.suspend(new Promise(() => {}));
+                cx.suspend(new Promise(() => {}), () => { });
             });
         });
         c.batch(() => {
@@ -1119,17 +1134,19 @@ describe("dispose(true)", () => {
             r.cleanup(() => log.push("root"));
             mid = r.effect((cx) => {
                 cx.cleanup(() => log.push("mid"));
-                cx.spawn(async (cx2) => {
+                cx.spawn((cx2) => {
                     cx2.shield(true);
                     cx2.cleanup(() => log.push("outerSpawn"));
-                    cx2.spawn(async (cx3) => {
+                    cx2.spawn((cx3) => {
                         cx3.shield(true);
                         cx3.cleanup(() => log.push("innerSpawn"));
-                        await cx3.suspend(d2.promise);
-                        log.push("innerEnd");
+                        cx3.suspend(d2.promise, () => {
+                            log.push("innerEnd");
+                        });
                     });
-                    await cx2.suspend(d1.promise);
-                    log.push("outerEnd");
+                    cx2.suspend(d1.promise, () => {
+                        log.push("outerEnd");
+                    });
                 });
             });
         });
@@ -1143,50 +1160,59 @@ describe("dispose(true)", () => {
         expect(log).toEqual(["innerSpawn", "outerSpawn", "mid", "root"]);
     });
 
-    test("of the root from its shielded continuation while the root waits: the teardown runs at once, the step goes on to its next suspend", async () => {
+    test("of the root from its shielded step while the root waits: the step finishes first, then one teardown, and its next suspend never calls back", async () => {
         const d = deferred();
         const log = [];
         let r;
         r = root((r) => {
             r.cleanup(() => log.push("root"));
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 cx.shield(true);
                 cx.finalize(() => log.push("fin"));
                 cx.cleanup(() => log.push("clean"));
-                await cx.suspend(d.promise);
-                c.dispose(r, true);
-                log.push("after:" + cx.controller().signal.aborted);
-                await cx.suspend(tick());
-                log.push("never");
+                cx.suspend(d.promise, () => {
+                    c.dispose(r, true);
+                    log.push("after:" + cx.controller().signal.aborted);
+                    cx.suspend(tick(), () => {
+                        log.push("never");
+                    });
+                });
             });
         });
         c.dispose(r);
         expect(log).toEqual([]);
         d.resolve();
         await settle();
-        expect(log).toEqual(["fin", "clean", "root", "after:true"]);
+        /** A step is a run: a dispose made in it is scheduled until it returns. */
+        expect(log).toEqual(["after:false", "fin", "clean", "root"]);
+        await settle();
+        expect(log).toEqual(["after:false", "fin", "clean", "root"]);
         expect(r.is(Status.Disposed)).toBe(true);
     });
 
-    test("after it, the continuation's c.cleanup() runs at once and c.effect() throws", async () => {
+    test("after it, the step's context is ended: its c.cleanup() runs at once and c.effect() throws", async () => {
         const d = deferred();
         const log = [];
         let r;
+        let ended = null;
         r = root((r) => {
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 cx.shield(true);
-                await cx.suspend(d.promise);
-                c.dispose(r, true);
-                cx.cleanup(() => log.push("late"));
-                try {
-                    cx.effect(() => log.push("never"));
-                } catch (e) {
-                    log.push("effect threw");
-                }
+                cx.suspend(d.promise, () => {
+                    c.dispose(r, true);
+                    ended = cx;
+                });
             });
         });
         d.resolve();
         await settle();
+        expect(r.is(Status.Disposed)).toBe(true);
+        ended.cleanup(() => log.push("late"));
+        try {
+            ended.effect(() => log.push("never"));
+        } catch (e) {
+            log.push("effect threw");
+        }
         expect(log).toEqual(["late", "effect threw"]);
     });
 
@@ -1196,15 +1222,16 @@ describe("dispose(true)", () => {
         let r;
         r = root((r) => {
             r.cleanup(() => log.push("root"));
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 cx.shield(true);
                 cx.cleanup(() => log.push("spawn"));
                 cx.finalize(() => {
                     log.push("fin");
                     c.dispose(r, true);
                 });
-                await cx.suspend(d.promise);
-                log.push("end");
+                cx.suspend(d.promise, () => {
+                    log.push("end");
+                });
             });
         });
         c.dispose(r);
@@ -1242,9 +1269,9 @@ describe("dispose(true)", () => {
             r.effect((cx) => log.push("in:" + cx.get(a)));
             r.effect((cx) => cx.cleanup(() => c.set(a, 1)));
             r.effect((cx) => cx.cleanup(() => c.batch(() => c.set(b, 1))));
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 cx.shield(true);
-                await cx.suspend(new Promise(() => {}));
+                cx.suspend(new Promise(() => {}), () => { });
             });
         });
         const out = c.effect((cx) => log.push("out:" + cx.get(a) + ":" + cx.get(b)));
@@ -1263,9 +1290,9 @@ describe("dispose(true)", () => {
             r.effect((cx) => cx.cleanup(() => {
                 throw "bad";
             }));
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 cx.shield(true);
-                await cx.suspend(new Promise(() => {}));
+                cx.suspend(new Promise(() => {}), () => { });
             });
         });
         c.dispose(make(true), true);

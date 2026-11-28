@@ -29,7 +29,7 @@ function catching(fn) {
 }
 
 describe("a post's context at idle", () => {
-  test("c.touch() after an await in a post lands with the step's other writes, once the step ends", async () => {
+  test("c.touch() in the reaction of a thenable a post returns is a write from outside: it lands at once", async () => {
     const m = signal({ n: 0 });
     const x = signal(0);
     const seen = [];
@@ -40,18 +40,19 @@ describe("a post's context at idle", () => {
     });
     const d = deferred();
     let between;
-    c.post(async (pc) => {
-      await d.promise;
+    /** The post waits on the thenable it returns: the reaction is no
+     *  step of the post, and its context writes there as from outside. */
+    c.post((pc) => d.promise.then(() => {
       c.peek(m).n = 1;
       pc.touch(m);
       between = seen.length;
       pc.set(x, 1);
-    });
+    }));
     d.resolve();
     await settle();
-    /** Queued for the step's tick: nothing ran between the touch and the set. */
-    expect(between).toBe(1);
-    expect(seen).toEqual([[0, 0], [1, 1]]);
+    /** Each write lands before the next one is made. */
+    expect(between).toBe(2);
+    expect(seen).toEqual([[0, 0], [1, 0], [1, 1]]);
     c.dispose(r);
   });
 
@@ -127,13 +128,15 @@ describe("a guard whose writer reads a compute in a linked cycle", () => {
     /** Recomputes to the same value: what reads it only checks, never re-runs. */
     const k = c.compute((cx) => (cx.get(s), 1));
     let b;
-    /** a's continuation awaits b, which already read a: the link closes
+    /** a's step waits on b, which already read a: the link closes
      *  with neither node running. */
-    const a = c.task(async (cx) => {
+    const a = c.task((cx) => {
       cx.get(k);
-      await cx.suspend(tick());
-      await cx.suspend(b);
-      await cx.suspend(new Promise(() => {}));
+      cx.suspend(tick(), () => {
+        cx.suspend(b, () => {
+          cx.suspend(new Promise(() => {}), () => { });
+        });
+      });
     });
     /** Two deps, so that bringing b up to date walks it (checkRun). */
     b = c.compute((cx) => (cx.get(z), cx.loading(a), 1));

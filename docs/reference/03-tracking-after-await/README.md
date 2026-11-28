@@ -9,13 +9,15 @@ Most signal libraries track dependencies through a global "current listener". An
 ## anod
 
 ```js
-const view = c.task(async (c) => {
-	const doc = await c.suspend(api.doc(1));
-	return doc.translatable ? api.translate(doc.text, c.get(language)) : doc.text;
+const view = c.task((c) => {
+	c.suspend(api.doc(1), (doc) => {
+		/** Read in a step, after the wait, and still tracked. */
+		return doc.translatable ? api.translate(doc.text, c.get(language)) : doc.text;
+	});
 });
 ```
 
-Reads go through the context `c`, not a global, so `c.get(language)` after the await subscribes like any other read. The naive version is correct.
+Reads go through the context `c`, not a global, so `c.get(language)`, read in a step after the wait, subscribes like any other read. The naive version is correct.
 
 It isn't free, though: a language change re-runs the whole task, fetch included. Splitting it into a task for the document and a compute for the translation is better here, in anod as everywhere else. What anod adds is that the unsplit version is right, not silently wrong.
 
@@ -80,7 +82,7 @@ The real difference is what happens to the naive code: correct in anod and Jotai
 
 | | Read after `await` tracked | Naive code |
 |---|---|---|
-| anod | ✓ | correct (re-fetches) |
+| anod | ✓ (read in a step) | correct (re-fetches) |
 | React + TanStack Query | n/a (query key) | stale |
 | Solid 2.0 | ✗ | stale |
 | Jotai | ✓ | correct |

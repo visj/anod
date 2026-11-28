@@ -52,18 +52,19 @@ describe("hooks registered during a re-run's teardown", () => {
    *  fixes it (a child's cleanup registering on its parent would then run
    *  at once instead of later in the same teardown; abort listeners too).
    *  Hot path? no.
-   *  SKEPTIC: CONFIRMED, but the proposed fix is wrong — the bug holds for a task/spawn context, which belongs to one activation (async.md: old code "can't reach the node's new run"). Adding FLAG_CLEANING to addHook's mask breaks two existing pins for SYNC nodes (cleanup-order.test.js "...on a re-run it waits for the next teardown", finalize.test.js "a finalizer a cleanup registers during a re-run belongs to the next run"). A narrower fix works: in TaskContextProto/SpawnContextProto.cleanup and .finalize, pass null to addHook when `this._node._flag & FLAG_CLEANING`. That passes this test and the generators one with no regressions (tried on a copy). */
+   *  SKEPTIC: CONFIRMED, but the proposed fix is wrong — the bug holds for a task/spawn context, which belongs to one activation (async.md: old code "can't reach the node's new run"). Adding FLAG_CLEANING to addHook's mask breaks two existing pins for SYNC nodes (cleanup-order.test.js "...on a re-run it waits for the next teardown", finalize.test.js "a finalizer a cleanup registers during a re-run belongs to the next run"). A narrower fix works: in TaskContextProto/SpawnContextProto.cleanup and .finalize, pass null to addHook when `this._node._flag & FLAG_CLEANING`. That passes this test and the generators one with no regressions (tried on a copy).
+   *  PORTED to callbacks (2026-11-28). */
   test("a cleanup registered by a task's cleanup during its re-run runs at once, not at the next teardown", async () => {
     const s = signal(1);
     const log = [];
     const r = root((r) => {
-      const t = r.task(s, async (v, c) => {
+      const t = r.task(s, (v, c) => {
         log.push("run" + v);
         c.cleanup(() => {
           log.push("cleanup" + v);
           c.cleanup(() => log.push("inner" + v));
         });
-        return v;
+        return Promise.resolve(v);
       });
       r.effect((c) => { c.get(t); });
     });
@@ -115,16 +116,17 @@ describe("version() in a teardown", () => {
    *  reads node._time, which _update() sets before cleanupRun(). Options:
    *  keep the activation's time on the context; or document that the
    *  version in a cleanup is the next run's. Hot path? no.
-   *  SKEPTIC: DOWNGRADE (to DESIGN-QUESTION) — it reproduces, and it clashes with c.current() being true in the same cleanup, but nothing documented is broken: async.md only says version() is "for the current run", and the bail-out pattern (`c.version() !== version`) reads it right. A sync effect's cleanup gets the new time too. */
+   *  SKEPTIC: DOWNGRADE (to DESIGN-QUESTION) — it reproduces, and it clashes with c.current() being true in the same cleanup, but nothing documented is broken: async.md only says version() is "for the current run", and the bail-out pattern (`c.version() !== version`) reads it right. A sync effect's cleanup gets the new time too.
+   *  PORTED to callbacks (2026-11-28). */
   test("a task's cleanup during a re-run sees its own run's version", async () => {
     const s = signal(0);
     const runs = [];
     const cleanups = [];
     const r = root((r) => {
-      const t = r.task(s, async (v, c) => {
+      const t = r.task(s, (v, c) => {
         runs.push(c.version());
         c.cleanup(() => cleanups.push(c.version()));
-        return v;
+        return Promise.resolve(v);
       });
       r.effect((c) => { c.get(t); });
     });
@@ -165,26 +167,27 @@ describe("version() in a teardown", () => {
     const log = [];
     let kept;
     const r = root((r) => {
-      r.spawn(async (c) => {
+      r.spawn((c) => {
         c.get(s);
         kept = c;
         const v = c.version();
         c.cleanup(() => log.push(c.version() === v));
       });
     });
-    await c.dispose(r);
+    c.dispose(r);
     expect(log).toEqual([true]);
     expect(kept.version()).toBe(-1);
   });
 
-  test("a task's body after a write took the place of its load gets -1", async () => {
+  test("a task's returned promise's callback, after a write took the place of its load, gets -1", async () => {
     let resolve;
     const versions = [];
-    const t = c.task(async (c) => {
+    const t = c.task((c) => {
       versions.push(c.version());
-      await new Promise((r) => { resolve = r; });
-      versions.push(c.version());
-      return 1;
+      return new Promise((r) => { resolve = r; }).then(() => {
+        versions.push(c.version());
+        return 1;
+      });
     });
     c.set(t, 5);
     resolve();
@@ -237,17 +240,18 @@ describe("adopting thenables", () => {
    *  "is adopted". Root cause: startAsync() -> resolvePromise(), whose
    *  non-setup path is onSettle(source, settle) with no recursive
    *  adoption (the setup form adopts one level). Hot path? no.
-   *  SKEPTIC: CONFIRMED (low, stays UNCLEAR on priority) — it reproduces and the cause is right, but only a non-A+ thenable ever fulfils with a thenable. `onSettle(Promise.resolve(source), settle)` in resolvePromise() passes this with no regressions in the full suite. */
-  test("a thenable returned by a task fn is adopted all the way, as an async fn's is", async () => {
+   *  SKEPTIC: CONFIRMED (low, stays UNCLEAR on priority) — it reproduces and the cause is right, but only a non-A+ thenable ever fulfils with a thenable. `onSettle(Promise.resolve(source), settle)` in resolvePromise() passes this with no regressions in the full suite.
+   *  PORTED to callbacks (2026-11-28). */
+  test("a thenable returned by a task fn is adopted all the way, as c.suspend(x, onResolve) adopts it", async () => {
     const inner = { then(f) { f(7); } };
     const outer = { then(f) { f(inner); } };
-    let sync, viaAsync;
+    let sync, viaSuspend;
     const r = root((r) => {
       sync = r.task(() => outer);
-      viaAsync = r.task(async () => outer);
+      viaSuspend = r.task((c) => c.suspend(outer, (v) => v));
     });
     await tick();
-    expect(c.peek(viaAsync)).toBe(7);
+    expect(c.peek(viaSuspend)).toBe(7);
     expect(c.peek(sync)).toBe(7);
     c.dispose(r);
   });
@@ -259,9 +263,9 @@ describe("pinned (passing)", () => {
     const other = signal(5);
     let ctx;
     const r = root((r) => {
-      const t = r.task(s, async (v, c) => {
+      const t = r.task(s, (v, c) => {
         if (v === 1) ctx = c;
-        await c.suspend(new Promise(() => {}));
+        c.suspend(new Promise(() => {}), () => {});
       });
       r.effect((c) => { c.get(t); });
     });
@@ -294,7 +298,7 @@ describe("pinned (passing)", () => {
     ctx.finalize(() => ran++);
     expect(ran).toBe(2);
     let resumed = false;
-    ctx.suspend(Promise.resolve(1)).then(() => { resumed = true; });
+    ctx.suspend(Promise.resolve(1), () => { resumed = true; });
     await tick();
     expect(resumed).toBe(false);
     c.dispose(r);
@@ -304,9 +308,9 @@ describe("pinned (passing)", () => {
     const s = signal(1);
     let ctx;
     const r = root((r) => {
-      r.spawn(async (c) => {
+      r.spawn((c) => {
         if (c.get(s) === 1) ctx = c;
-        await c.suspend(new Promise(() => {}));
+        c.suspend(new Promise(() => {}), () => {});
       });
     });
     c.set(s, 2);
@@ -319,7 +323,7 @@ describe("pinned (passing)", () => {
       compute: () => ctx.compute(() => 1),
       task: () => ctx.task(1),
       effect: () => ctx.effect(() => {}),
-      spawn: () => ctx.spawn(async () => {}),
+      spawn: () => ctx.spawn(() => {}),
       on: () => ctx.on(s, () => {}),
     };
     for (const k in ended) {
@@ -333,12 +337,13 @@ describe("pinned (passing)", () => {
     const log = [];
     let ctx, t;
     const r = root((r) => {
-      t = r.task(async (c) => {
+      t = r.task((c) => {
         ctx = c;
         c.cleanup(() => log.push("cleanup current=" + c.current()));
-        const v = await c.suspend(d.promise);
-        log.push("resumed");
-        return v;
+        return c.suspend(d.promise, (v) => {
+          log.push("resumed");
+          return v;
+        });
       });
     });
     c.set(t, 9);
@@ -389,7 +394,7 @@ describe("pinned (passing)", () => {
     const e = c.effect((c) => { c.cleanup(() => { log.push("e"); c.cleanup(() => log.push("e-inner")); }); });
     const r = root((r) => {
       r.cleanup(() => { log.push("r"); r.cleanup(() => log.push("r-inner")); });
-      r.spawn(async (c) => { c.cleanup(() => { log.push("s"); c.cleanup(() => log.push("s-inner")); }); });
+      r.spawn((c) => { c.cleanup(() => { log.push("s"); c.cleanup(() => log.push("s-inner")); }); });
     });
     await tick();
     c.dispose(e);
@@ -403,11 +408,12 @@ describe("pinned (passing)", () => {
     const seen = [];
     const r = root((r) => {
       r.effect((c) => { seen.push(c.get(a)); });
-      r.spawn(async (c) => {
-        await c.suspend(Promise.resolve());
-        try {
-          c.batch((c) => { c.set(a, 1); throw new Error("x"); });
-        } catch (e) { }
+      r.spawn((c) => {
+        c.suspend(Promise.resolve(), () => {
+          try {
+            c.batch((c) => { c.set(a, 1); throw new Error("x"); });
+          } catch (e) { }
+        });
       });
     });
     await tick();
@@ -421,10 +427,11 @@ describe("pinned (passing)", () => {
     const seen = [];
     const r = root((r) => {
       r.effect((c) => { seen.push([c.get(a).n, c.get(b)]); });
-      r.spawn(async (c) => {
-        await c.suspend(Promise.resolve());
-        c.touch(a, (v) => { v.n = 1; });
-        c.set(b, 1);
+      r.spawn((c) => {
+        c.suspend(Promise.resolve(), () => {
+          c.touch(a, (v) => { v.n = 1; });
+          c.set(b, 1);
+        });
       });
     });
     await tick();
@@ -451,14 +458,18 @@ describe("pinned (passing)", () => {
     expect(outcome(() => c.touch(comp))[0]).toBe("throw");
   });
 
-  describe("array awaits without awaitAll", () => {
-    test("[] and plain values resolve to a copy, a microtask later", async () => {
+  describe("array waits without awaitAll", () => {
+    test("[] and plain values resolve to a copy", async () => {
       const input = [1, "a", null];
       const got = [];
       const r = root((r) => {
-        r.spawn(async (c) => {
-          got.push(await c.suspend([]));
-          got.push(await c.suspend(input));
+        r.spawn((c) => {
+          c.suspend([], (a) => {
+            got.push(a);
+            c.suspend(input, (b) => {
+              got.push(b);
+            });
+          });
         });
       });
       await tick();
@@ -472,10 +483,14 @@ describe("pinned (passing)", () => {
       const bad = { then() { throw new Error("bad then"); } };
       const got = [];
       const r = root((r) => {
-        r.spawn(async (c) => {
-          got.push(await c.suspend([d.promise, d.promise]));
-          try { await c.suspend([d1.promise, d2.promise]); } catch (e) { got.push(e.error); }
-          try { await c.suspend([bad, 1]); } catch (e) { got.push(e instanceof Defect && e.error.message); }
+        r.spawn((c) => {
+          c.suspend([d.promise, d.promise], (v) => {
+            got.push(v);
+            c.suspend([d1.promise, d2.promise], () => { }, (e) => {
+              got.push(e.error);
+              c.suspend([bad, 1], () => { }, (e) => { got.push(e instanceof Defect && e.error.message); });
+            });
+          });
         });
       });
       d.resolve(3);
@@ -493,11 +508,13 @@ describe("pinned (passing)", () => {
       const ds = [];
       const after = [];
       const r = root((r) => {
-        r.spawn(async (c) => {
+        r.spawn((c) => {
           const v = c.get(s);
           const d = deferred();
           ds.push(d);
-          after.push(await c.suspend([d.promise, v]));
+          c.suspend([d.promise, v], (x) => {
+            after.push(x);
+          });
         });
       });
       c.set(s, 2);
@@ -523,21 +540,19 @@ describe("pinned (passing)", () => {
       c.dispose(r);
     });
 
-    test("tasks, promises and values mixed, in an async fn and in a generator", async () => {
+    test("tasks, promises and values mixed, in a callback step", async () => {
       const dt = deferred(), dp = deferred();
       const got = [];
       const r = root((r) => {
-        const t = r.task(async (c) => await c.suspend(dt.promise));
-        r.spawn(async (c) => { got.push(await c.suspend([t, dp.promise, 7])); });
-        r.spawn(function* () { got.push(yield [t, dp.promise, 8]); });
+        const t = r.task((c) => c.suspend(dt.promise, (x) => x));
+        r.spawn((c) => { c.suspend([t, dp.promise, 7], (v) => { got.push(v); }); });
       });
       dp.resolve("p");
       await tick();
       expect(got).toEqual([]);
       dt.resolve("t");
       await tick();
-      /** The generator resumes in the settle, the await a microtask later. */
-      expect(got).toEqual([["t", "p", 8], ["t", "p", 7]]);
+      expect(got).toEqual([["t", "p", 7]]);
       c.dispose(r);
     });
   });
@@ -548,11 +563,12 @@ describe("pinned (passing)", () => {
       const d1 = deferred(), d2 = deferred();
       let t1, t2, sp;
       const r = root((r) => {
-        t1 = r.task(async (c) => await c.suspend(d1.promise));
-        t2 = r.task(async (c) => await c.suspend(d2.promise));
-        sp = r.spawn(async (c) => {
-          await c.suspend(t1);
-          await c.suspend(t2);
+        t1 = r.task((c) => c.suspend(d1.promise, (x) => x));
+        t2 = r.task((c) => c.suspend(d2.promise, (x) => x));
+        sp = r.spawn((c) => {
+          c.suspend(t1, () => {
+            c.suspend(t2, () => { });
+          });
         });
       });
       expect([sp._chan._res1 === t1, sp._chan._responds]).toEqual([true, null]);
@@ -569,8 +585,8 @@ describe("pinned (passing)", () => {
       const d = deferred();
       let t, sp, got;
       const r = root((r) => {
-        t = r.task(async (c) => await c.suspend(d.promise));
-        sp = r.spawn(async (c) => { got = await c.suspend([t, t]); });
+        t = r.task((c) => c.suspend(d.promise, (x) => x));
+        sp = r.spawn((c) => { c.suspend([t, t], (v) => { got = v; }); });
       });
       d.resolve(3);
       await tick();
@@ -578,14 +594,14 @@ describe("pinned (passing)", () => {
       c.dispose(r);
     });
 
-    test("one of two awaited tasks disposed: the await rejects with the panic, and the other is left", async () => {
+    test("one of two waited tasks disposed: onReject gets the panic, and the other is left", async () => {
       const d1 = deferred(), d2 = deferred();
       let t1, t2, sp, got, inner;
       const r = root((r) => {
-        t2 = r.task(async (c) => await c.suspend(d2.promise));
-        inner = root((r2) => { t1 = r2.task(async (c) => await c.suspend(d1.promise)); });
-        sp = r.spawn(async (c) => {
-          try { await c.suspend([t1, t2]); } catch (e) { got = e; }
+        t2 = r.task((c) => c.suspend(d2.promise, (x) => x));
+        inner = root((r2) => { t1 = r2.task((c) => c.suspend(d1.promise, (x) => x)); });
+        sp = r.spawn((c) => {
+          c.suspend([t1, t2], () => { }, (e) => { got = e; });
         });
       });
       c.dispose(inner);
@@ -596,21 +612,25 @@ describe("pinned (passing)", () => {
       c.dispose(r);
     });
 
-    test("many awaits in one activation, single and array, leave no responders", async () => {
+    test("many waits in one activation, single and array, leave no responders", async () => {
       const ds = [];
       const tasks = [];
       let sp;
       let done = false;
+      function steps(c, i) {
+        if (i === tasks.length) {
+          return c.suspend(tasks, () => { done = true; });
+        }
+        return c.suspend(tasks[i], () => steps(c, i + 1));
+      }
       const r = root((r) => {
         for (let i = 0; i < 4; i++) {
           const d = deferred();
           ds.push(d);
-          tasks.push(r.task(async (c) => await c.suspend(d.promise)));
+          tasks.push(r.task((c) => c.suspend(d.promise, (x) => x)));
         }
-        sp = r.spawn(async (c) => {
-          for (const t of tasks) await c.suspend(t);
-          await c.suspend(tasks);
-          done = true;
+        sp = r.spawn((c) => {
+          steps(c, 0);
         });
       });
       for (const d of ds) {
@@ -630,7 +650,7 @@ describe("pinned (passing)", () => {
       const log = [];
       let t, w;
       const r = root((r) => {
-        t = r.task(async (c) => await c.suspend(d.promise));
+        t = r.task((c) => c.suspend(d.promise, (x) => x));
         w = r.task((c) => {
           const v = c.get(s);
           return c.suspend(t, (x) => { log.push("cb" + v); return x; });

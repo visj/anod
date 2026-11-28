@@ -9,9 +9,7 @@ A search box sends a request on every keystroke. Responses can arrive out of ord
 ## anod
 
 ```js
-const results = c.task(query, async (q, c) => {
-	return await c.suspend(api.search(q, c.controller().signal));
-});
+const results = c.task(query, (q, c) => api.search(q, c.controller().signal));
 
 c.effect((c) => {
 	if (c.loading(results)) {
@@ -26,7 +24,7 @@ c.effect((c) => {
 When `query` changes, the task runs again. Two things then happen to the previous run:
 
 - its controller is aborted;
-- `c.suspend()` drops its response if it arrives anyway.
+- its response is dropped if it arrives anyway.
 
 ## React + TanStack Query
 

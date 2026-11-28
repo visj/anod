@@ -3,7 +3,7 @@ import { signal, root, c, Status } from "#anod";
 
 /**
  * Branches the suite never reached: a suspend in a sync node, a
- * generator torn down while a step runs, and a wait graph that reaches
+ * spawn torn down while a step runs, and a wait graph that reaches
  * a task twice.
  */
 
@@ -31,7 +31,7 @@ function msg(err) {
 describe("c.suspend() in a sync node", () => {
   test("a compute that suspends fails: only a task and a spawn wait", () => {
     const p = c.compute((cx) => {
-      cx.suspend(Promise.resolve(1));
+      cx.suspend(Promise.resolve(1), () => { });
       return 1;
     });
     let seen;
@@ -52,7 +52,7 @@ describe("c.suspend() in a sync node", () => {
         errors.push(msg(err));
       });
       r.effect((cx) => {
-        cx.suspend(Promise.resolve(1));
+        cx.suspend(Promise.resolve(1), () => { });
       });
     });
     expect(errors).toEqual(["Cannot suspend() in a compute or an effect: use a task or a spawn"]);
@@ -60,17 +60,17 @@ describe("c.suspend() in a sync node", () => {
   });
 });
 
-describe("a task await after a callback suspend in the same fn", () => {
+describe("a task suspend after a callback suspend in the same fn", () => {
   test("throws SUSPEND_TWICE, whether the callback's task is loading or settled", () => {
     const d = deferred();
     const errors = [];
     const r = root((r) => {
-      const loading = r.task(async (cx) => await cx.suspend(d.promise));
+      const loading = r.task((cx) => d.promise);
       const ready = r.task(() => 1);
       r.spawn((cx) => {
         cx.suspend(loading, () => {});
         try {
-          cx.suspend(ready);
+          cx.suspend(ready, () => {});
         } catch (err) {
           errors.push(msg(err));
         }
@@ -78,7 +78,7 @@ describe("a task await after a callback suspend in the same fn", () => {
       r.spawn((cx) => {
         cx.suspend(ready, () => {});
         try {
-          cx.suspend([ready]);
+          cx.suspend([ready], () => {});
         } catch (err) {
           errors.push(msg(err));
         }
@@ -92,56 +92,55 @@ describe("a task await after a callback suspend in the same fn", () => {
   });
 });
 
-describe("a generator disposed from inside a step", () => {
+describe("a spawn disposed from inside a step", () => {
   /** Every step runs inside a run or a transaction, so the disposal
-   *  waits for the step to yield: the generator is then closed. */
-  test("a spawn disposed from inside a step is torn down once the step yields: its finally runs, and it takes no further step", async () => {
+   *  waits for the step to return. */
+  test("a spawn disposed from inside a step is torn down once the step returns, and it takes no further step", async () => {
     const g1 = deferred();
     const g2 = deferred();
     const log = [];
     let sp;
     const r = root((r) => {
-      sp = r.spawn(function* (cx) {
+      sp = r.spawn((cx) => {
         cx.cleanup(() => log.push("clean"));
-        try {
-          const a = yield g1.promise;
+        cx.suspend(g1.promise, (a) => {
           log.push("step " + a);
           c.dispose(sp);
           log.push("after dispose");
-          const b = yield g2.promise;
-          log.push("never " + b);
-        } finally {
-          log.push("finally");
-        }
+          cx.suspend(g2.promise, (b) => {
+            log.push("never " + b);
+          });
+        });
       });
     });
     g1.resolve("a");
     await settle();
     g2.resolve("b");
     await settle();
-    expect(log).toEqual(["step a", "after dispose", "clean", "finally"]);
+    expect(log).toEqual(["step a", "after dispose", "clean"]);
     expect(sp.is(Status.Disposed)).toBe(true);
     c.dispose(r);
   });
 });
 
 describe("a wait graph that reaches a task twice", () => {
-  test("a diamond of awaits is no cycle: the waiter gets its value", async () => {
+  test("a diamond of suspends is no cycle: the waiter gets its value", async () => {
     const gate = deferred();
     const delay = deferred();
     let n;
     const got = [];
     const r = root((r) => {
-      const d = r.task(async (cx) => await cx.suspend(gate.promise));
-      const b = r.task(async (cx) => (await cx.suspend(d)) + "b");
-      const cc = r.task(async (cx) => (await cx.suspend(d)) + "c");
-      const a = r.task(async (cx) => (await cx.suspend([b, cc])).join(""));
-      n = r.task(async (cx) => {
-        await cx.suspend(delay.promise);
-        return (await cx.suspend(a)) + "n";
+      const d = r.task((cx) => { cx.suspend(gate.promise, (v) => v); });
+      const b = r.task((cx) => { cx.suspend(d, (v) => v + "b"); });
+      const cc = r.task((cx) => { cx.suspend(d, (v) => v + "c"); });
+      const a = r.task((cx) => { cx.suspend([b, cc], (v) => v.join("")); });
+      n = r.task((cx) => {
+        cx.suspend(delay.promise, () => {
+          cx.suspend(a, (v) => v + "n");
+        });
       });
-      r.spawn(async (cx) => {
-        got.push(await cx.suspend(n));
+      r.spawn((cx) => {
+        cx.suspend(n, (v) => { got.push(v); });
       });
     });
     await settle();

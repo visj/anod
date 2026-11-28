@@ -1,7 +1,8 @@
 /**
- * anod with callbacks: the same benchmarks as anod-ref.js, written with
- * `c.suspend(x, onResolve, onReject)`. A continuation over a settled task
- * runs in the same tick, with no promise and no microtask. A sequence of
+ * anod with callbacks: continuations are `c.suspend(x, onResolve,
+ * onReject)`. A continuation over a settled task runs in the same tick,
+ * with no promise and no microtask, unless the step before queued writes:
+ * then it runs once they have landed. A sequence of
  * requests is a chain of steps, each made in the callback of the one
  * before. A load that has nothing to do after its request returns the
  * promise, which the task adopts.
@@ -246,6 +247,91 @@ function setupDiamond() {
     };
 }
 
+/* === Steps that write === */
+
+/**
+ * A spawn whose steps write a signal that an effect reads, through a
+ * compute. Each step checks that the effect has seen the step before's
+ * write: a step's writes land, and their effects run, before the next
+ * step does. `wait(c, k)` is what each step waits on.
+ * @param {function(*, number): *} wait
+ */
+function stepWrites(wait) {
+    const gate = new Gate();
+    const s = signal(0);
+    const out = signal(0);
+    root((r) => {
+        const double = r.compute((c) => c.get(out) * 2);
+        let seen = 0;
+        r.effect((c) => {
+            seen = c.get(double);
+        });
+        const settled = r.task(() => 1);
+        r.spawn((c) => {
+            const x = c.get(s);
+            let acc = 0;
+            const next = (k) => {
+                if (k > 0) {
+                    acc += seen;
+                }
+                if (k === 10) {
+                    gate.hit(acc);
+                    return;
+                }
+                c.set(out, x * 100 + k);
+                c.suspend(wait(settled, k), () => next(k + 1));
+            };
+            next(0);
+        });
+    });
+    let i = 0;
+    return {
+        gate,
+        iteration() {
+            const done = gate.wait(++i * 2000 + 90);
+            c.set(s, i);
+            return done;
+        },
+    };
+}
+
+function setupStepWritesSettled() {
+    return stepWrites((settled) => settled);
+}
+
+function setupStepWritesRequest() {
+    return stepWrites((settled, k) => io(k));
+}
+
+function setupPost() {
+    const gate = new Gate();
+    let likes;
+    root((r) => {
+        likes = r.task(0);
+        r.effect((c) => {
+            const v = c.get(likes);
+            if (!c.loading(likes)) {
+                gate.hit(v);
+            }
+        });
+    });
+    let i = 0;
+    return {
+        gate,
+        iteration() {
+            const v = ++i;
+            const done = gate.wait(v * 2);
+            c.post((c) => {
+                c.set(likes, v);
+                c.suspend(io(v), (answer) => {
+                    c.set(likes, answer * 2);
+                });
+            });
+            return done;
+        },
+    };
+}
+
 /* === Application patterns === */
 
 function setupTypeahead() {
@@ -361,6 +447,9 @@ await runSuite([
     ['Fan-in: await 10 tasks', setupFanIn],
     ['Fan-out: 1 task, 50 readers', setupFanOut],
     ['Diamond: 2 async branches', setupDiamond],
+    ['Steps: 10 writes, each seen before a settled wait', setupStepWritesSettled],
+    ['Steps: 10 writes, each seen before a request', setupStepWritesRequest],
+    ['Post: guess, request, answer', setupPost],
     ['Typeahead: 10 keystrokes, last wins', setupTypeahead],
     ['Dashboard: 20 widgets reload', setupDashboard],
     ['Mount: 100 rows load, then unmount', setupMount],

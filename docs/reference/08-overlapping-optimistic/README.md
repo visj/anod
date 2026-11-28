@@ -16,9 +16,9 @@ const likes = c.task(0);
 
 const like = (c, count) => {
 	c.set(likes, count);
-	c.suspend(() => api.like().then((server) => {
+	c.suspend(() => api.like(), (server) => {
 		c.set(likes, server);
-	}));
+	});
 };
 
 like: () => c.post(like, c.peek(likes) + 1),

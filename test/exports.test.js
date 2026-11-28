@@ -113,8 +113,8 @@ describe("declarations", () => {
             c.compute((cx) => cx.get(s), void 0, Mode.Eager);
             c.compute((cx) => cx.get(s), void 0, Mode.Lazy | Mode.Stable);
             c.effect(s, (v, cx) => { cx.is(Status.Error); cx.peek(n); }, Mode.Lazy);
-            c.spawn(async (cx) => { cx.is(Status.Loading); }, Mode.Stable);
-            c.task(async (cx) => 1, void 0, Mode.Eager);
+            c.spawn((cx) => { cx.is(Status.Loading); }, Mode.Stable);
+            c.task((cx) => Promise.resolve(1), void 0, Mode.Eager);
             const a = c.on(s, (v: number) => { c.set(s, v); });
             c.on(n, (v, args: string) => {}, "x");
             root((cx) => cx.on(s, (v) => {}));
@@ -132,7 +132,7 @@ describe("declarations", () => {
             c.compute((cx) => cx.refuse(new Error("x")));
             c.compute((cx) => { throw "x"; });
             c.compute((cx) => { throw new Defect("x", Defect.Refuse); });
-            c.task(async (cx) => { throw "x"; });
+            c.task((cx) => { throw "x"; });
             root((cx) => {
                 cx.recover((e: Defect) => {
                     if (e.type !== Defect.Fatal) {
@@ -141,7 +141,7 @@ describe("declarations", () => {
                     cx.fatal(e);
                 });
                 cx.effect((cx) => { throw "x"; });
-                cx.spawn(async (cx) => { cx.fatal("x"); });
+                cx.spawn((cx) => { cx.fatal("x"); });
                 cx.peek(s);
             });
             try { c.set(s, 2); } catch (e) { if (e instanceof Defect && e.type !== Defect.Panic) { const inner: Defect[] | null = e.inner; } }
@@ -158,7 +158,7 @@ describe("declarations", () => {
             "c.effect(() => {}, Status.Loading);",
             "c.effect(() => {}, Mode.Eager);",
             "c.effect(() => {}, Mode.Lazy);",
-            "c.spawn(async () => {}, Mode.Eager);",
+            "c.spawn(() => {}, Mode.Eager);",
             "c.compute(() => 1, void 0, 5);",
             "c.compute(() => 1, void 0, Defect.Panic);",
             "n.is(Defect.Refuse);",
@@ -174,7 +174,7 @@ describe("declarations", () => {
             "n.get();",
             "c.compute(n, (v, cx) => cx.get(n));",
             "c.compute((cx) => cx.val(n));",
-            "c.task(async (cx) => { cx.alive(); });",
+            "c.task((cx) => { cx.alive(); });",
             "c.recover(() => {});",
             "c.compute((cx) => { cx.fatal('x'); });",
             "c.compute((cx) => { cx.recover(() => {}); });",

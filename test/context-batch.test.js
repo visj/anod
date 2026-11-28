@@ -62,16 +62,17 @@ describe("c.batch(fn)", () => {
     expect(seen).toEqual([[0, 0], [1, 1]]);
   });
 
-  test("in a step after an await, its writes land with the step's", async () => {
+  test("in a step, its writes land with the step's", async () => {
     const a = signal(0);
     const b = signal(0);
     const seen = [];
     const r = root((r) => {
       r.effect((c) => { seen.push([c.get(a), c.get(b)]); });
-      r.spawn(async (c) => {
-        await c.suspend(Promise.resolve());
-        c.batch((c) => { c.set(a, 1); });
-        c.set(b, 1);
+      r.spawn((c) => {
+        c.suspend(Promise.resolve(), () => {
+          c.batch((c) => { c.set(a, 1); });
+          c.set(b, 1);
+        });
       });
     });
     await tick();

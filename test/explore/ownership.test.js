@@ -608,20 +608,22 @@ describe("error propagation", () => {
      * Root cause: the rejected suspend() promise carries the task's error
      * object. resolvePromise routes it to node._error (src/internal.js:3698),
      * and EffectProto._error wraps it as FATAL again (src/internal.js:2710-2712).
+     * PORTED to callbacks (2026-11-28).
      */
-    test("a spawn awaiting a failed task hands recover the task's error unwrapped", async () => {
+    test("a spawn suspended on a failed task with no onReject hands recover the task's error unwrapped", async () => {
         let seen = null;
         const r1 = root((r) => {
-            const t = r.task(async (cx) => {
-                await cx.suspend(Promise.resolve());
-                throw new Error("task fail");
+            const t = r.task((cx) => {
+                cx.suspend(Promise.resolve(), () => {
+                    throw new Error("task fail");
+                });
             });
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 cx.recover((e) => {
                     seen = e;
                     return true;
                 });
-                await cx.suspend(t);
+                cx.suspend(t, () => { });
             });
         });
         for (let i = 0; i < 5; i++) {

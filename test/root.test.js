@@ -219,10 +219,11 @@ describe("a root fn that throws", () => {
         const log = [];
         const err = thrown(() => root((r) => {
             r.cleanup(() => log.push("root-clean"));
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 cx.shield(true);
-                await cx.suspend(new Promise((res) => (release = res)));
-                log.push("done");
+                cx.suspend(new Promise((res) => (release = res)), () => {
+                    log.push("done");
+                });
             });
             throw "setup-fail";
         }));

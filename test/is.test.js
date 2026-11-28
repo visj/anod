@@ -91,7 +91,7 @@ describe("is()", () => {
 
     test("LOADING on a task while it waits, then cleared", async () => {
         let resolve;
-        const t = c.task(async (cx) => await cx.suspend(new Promise((r) => (resolve = r))));
+        const t = c.task((cx) => { cx.suspend(new Promise((r) => (resolve = r)), (v) => v); });
         expect(t.is(Status.Loading)).toBe(true);
         resolve(5);
         await settle();
@@ -105,9 +105,9 @@ describe("is()", () => {
         const errors = [];
         const r = root((r) => {
             r.recover((err) => { errors.push(err.error.message); });
-            r.post(async (cx) => {
+            r.post((cx) => {
                 cx.set(t, 2);
-                await new Promise((_, rej) => (reject = rej));
+                cx.suspend((_, rej) => (reject = rej));
             });
         });
         expect(t.is(Status.Loading)).toBe(true);
@@ -127,7 +127,7 @@ describe("is()", () => {
 
     test("a combined flag is true when any of its bits is set", async () => {
         let resolve;
-        const t = c.task(async (cx) => await cx.suspend(new Promise((r) => (resolve = r))));
+        const t = c.task((cx) => { cx.suspend(new Promise((r) => (resolve = r)), (v) => v); });
         expect(t.is(Status.Loading | Status.Error)).toBe(true);
         resolve(1);
         await settle();

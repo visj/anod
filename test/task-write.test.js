@@ -46,7 +46,7 @@ describe("a plain write to a loading task", () => {
     test("a task waiting on it resumes with the write", async () => {
         const d = deferred();
         const t = c.task(() => d.promise, "a");
-        const waiter = c.task(async (c) => await c.suspend(t));
+        const waiter = c.task((c) => c.suspend(t, (v) => v));
         c.batch(() => {
             c.set(t, "plain");
         });
@@ -71,15 +71,17 @@ describe("a plain write to a loading task", () => {
         c.dispose(r);
     });
 
-    test("an array await over it and another task resumes once both have a value", async () => {
+    test("an array wait over it and another task resumes once both have a value", async () => {
         const d1 = deferred();
         const d2 = deferred();
         const a = c.task(() => d1.promise, "a");
         const b = c.task(() => d2.promise, "b");
         let got;
         const r = root((c) => {
-            c.spawn(async (c) => {
-                got = await c.suspend([a, b]);
+            c.spawn((c) => {
+                c.suspend([a, b], (v) => {
+                    got = v;
+                });
             });
         });
         c.set(a, "A");
@@ -112,14 +114,15 @@ describe("a plain write to a loading task", () => {
         expect(runs).toBe(3);
     });
 
-    test("from a continuation after an await", async () => {
+    test("from a step", async () => {
         const d = deferred();
         const go = deferred();
         const t = c.task(() => d.promise, "a");
         const r = root((c) => {
-            c.spawn(async (c) => {
-                await c.suspend(go.promise);
-                c.set(t, "ctx");
+            c.spawn((c) => {
+                c.suspend(go.promise, () => {
+                    c.set(t, "ctx");
+                });
             });
         });
         go.resolve();
@@ -135,11 +138,10 @@ describe("a plain write to a loading task", () => {
         const id = signal(1);
         const cache = { 2: "cached two" };
         let loads = 0;
-        const t = c.task(async (c) => {
+        const t = c.task((c) => {
             loads++;
             const key = c.get(id);
-            await c.suspend(tick());
-            return "loaded " + key;
+            c.suspend(tick(), () => "loaded " + key);
         });
         await tick();
         await tick();
@@ -205,57 +207,16 @@ describe("a plain write to a loading task", () => {
     });
 });
 
-describe("a plain write to a task with a stream", () => {
-    test("after the first yield: the next yield is dropped, and the stream is closed at once", async () => {
-        const step = deferred();
-        let closed = false;
-        const t = c.task(async function* () {
-            try {
-                yield 1;
-                await step.promise;
-                yield 2;
-            } finally {
-                closed = true;
-            }
-        }, 0);
-        await tick();
-        expect(c.peek(t)).toBe(1);
-        c.set(t, 100);
-        expect(c.peek(t)).toBe(100);
-        step.resolve();
-        await tick();
-        expect(c.peek(t)).toBe(100);
-        expect(closed).toBe(true);
-    });
-
-    test("a refresh after the write opens the stream again", async () => {
-        let opened = 0;
-        const t = c.task(async function* () {
-            opened++;
-            yield "feed " + opened;
-            await new Promise(() => {});
-        }, "");
-        await tick();
-        c.set(t, "pushed");
-        expect(c.peek(t)).toBe("pushed");
-        c.refresh(t);
-        c.peek(t);
-        await tick();
-        expect([c.peek(t), opened]).toEqual(["feed 2", 2]);
-    });
-});
-
 describe("a plain write to a stale task", () => {
-    test("with an open stream: the stream is closed and aborted all the same", async () => {
+    test("with a load in flight: the load is aborted and cleaned up all the same", async () => {
         for (const how of ["fresh", "stale", "batch"]) {
             const s = signal(1);
             const log = [];
-            const t = c.task(async function* (c) {
+            const t = c.task((c) => {
                 c.get(s);
                 c.controller().signal.addEventListener("abort", () => log.push("abort"));
                 c.cleanup(() => log.push("cleanup"));
-                yield "first";
-                await new Promise(() => {});
+                return new Promise(() => {});
             });
             await tick();
             if (how === "fresh") {
@@ -281,13 +242,13 @@ describe("a plain write to a stale task", () => {
             const t = c.task((c) => {
                 loads++;
                 c.get(s);
-                return c.suspend(new Promise((resolve) => { answers.push(resolve); }));
+                c.suspend(new Promise((resolve) => { answers.push(resolve); }), (v) => v);
             }, "seed", opts);
             const got = ["never", "never", "never"];
             const r = root((c) => {
-                c.spawn(async (c) => { got[0] = (await c.suspend([t]))[0]; });
-                c.spawn(async (c) => { got[1] = (await c.suspend([t]))[0]; });
-                c.spawn(async (c) => { got[2] = await c.suspend(t); });
+                c.spawn((c) => { c.suspend([t], (v) => { got[0] = v[0]; }); });
+                c.spawn((c) => { c.suspend([t], (v) => { got[1] = v[0]; }); });
+                c.spawn((c) => { c.suspend(t, (v) => { got[2] = v; }); });
             });
             c.batch(() => {
                 c.set(s, 2);
@@ -310,8 +271,8 @@ describe("a plain write to a stale task", () => {
             const dep = signal(1);
             let runs = 0, prevSeen = "none";
             const t = kind === "unbound"
-                ? c.task(async (cx, prev) => { runs++; prevSeen = prev; return "L" + cx.get(dep); }, "seed", Mode.Lazy)
-                : c.task(dep, async (v, cx, prev) => { runs++; prevSeen = prev; return "L" + v; }, "seed", Mode.Lazy);
+                ? c.task((cx, prev) => { runs++; prevSeen = prev; return Promise.resolve("L" + cx.get(dep)); }, "seed", Mode.Lazy)
+                : c.task(dep, (v, cx, prev) => { runs++; prevSeen = prev; return Promise.resolve("L" + v); }, "seed", Mode.Lazy);
             c.set(t, "written");
             expect(runs).toBe(0);
             const first = c.peek(t);
@@ -324,12 +285,11 @@ describe("a plain write to a stale task", () => {
         const id = signal(1);
         let loads = 0;
         const answers = [];
-        const t = c.task(async (cx) => {
+        const t = c.task((cx) => {
             loads++;
             const n = cx.get(id);
             cx.shield();
-            await cx.suspend(new Promise((resolve) => { answers.push(resolve); }));
-            return "L" + n;
+            cx.suspend(new Promise((resolve) => { answers.push(resolve); }), () => "L" + n);
         }, "seed");
         c.set(t, "written");
         c.set(id, 2);
@@ -345,12 +305,11 @@ describe("a plain write and a soft shield", () => {
         const id = signal(1);
         let loads = 0;
         const answers = [];
-        const t = c.task(async (cx) => {
+        const t = c.task((cx) => {
             loads++;
             const n = cx.get(id);
             cx.shield();
-            await cx.suspend(new Promise((resolve) => { answers.push(resolve); }));
-            return "L" + n;
+            cx.suspend(new Promise((resolve) => { answers.push(resolve); }), () => "L" + n);
         }, "seed");
         c.set(id, 2);
         c.set(t, "written");
@@ -377,7 +336,7 @@ describe("a plain write to a task that waits on a callback", () => {
 
 describe("a plain write to a failed task", () => {
     test("replaces the error: readers get the value, not a throw", async () => {
-        const t = c.task(async () => { throw new Error("net"); }, 1);
+        const t = c.task(() => Promise.reject(new Error("net")), 1);
         await tick();
         expect(t.is(Status.Error)).toBe(true);
         c.set(t, 5);
@@ -394,7 +353,7 @@ describe("a plain write to a failed task", () => {
     });
 
     test("in a batch too", async () => {
-        const t = c.task(async () => { throw new Error("net"); }, 1);
+        const t = c.task(() => Promise.reject(new Error("net")), 1);
         await tick();
         c.batch(() => {
             c.set(t, 7);
@@ -403,7 +362,7 @@ describe("a plain write to a failed task", () => {
     });
 
     test("a reader of c.error(t) alone runs when the write replaces the error", async () => {
-        const t = c.task(async () => { throw new Error("net"); }, 1);
+        const t = c.task(() => Promise.reject(new Error("net")), 1);
         await tick();
         const seen = [];
         c.effect((c) => { seen.push(c.error(t) !== null); });
@@ -413,11 +372,11 @@ describe("a plain write to a failed task", () => {
 
     test("an updater on a task that failed while loading again gets its last good value", async () => {
         const fail = signal(false);
-        const t = c.task(async (c) => {
+        const t = c.task((c) => {
             if (c.get(fail)) {
-                throw new Error("net");
+                return Promise.reject(new Error("net"));
             }
-            return 10;
+            return Promise.resolve(10);
         });
         await tick();
         c.set(fail, true);
@@ -482,7 +441,7 @@ describeSrc("engine state after a write to a loading task", () => {
         const d = deferred();
         const t = c.task(() => d.promise, 0);
         const r = root((c) => {
-            c.spawn(async (c) => { await c.suspend(t); });
+            c.spawn((c) => { c.suspend(t, () => {}, () => {}); });
             c.spawn((c) => { c.suspend(t, () => {}); });
         });
         await tick();

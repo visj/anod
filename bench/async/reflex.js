@@ -8,7 +8,7 @@
  * the reflex-async docs compose them. The runtime uses the eager effect
  * strategy, as in the sync suite, so writes need no manual flush.
  */
-import { createRuntime, signal, effect } from '@volynets/reflex';
+import { createRuntime, signal, effect, computed } from '@volynets/reflex';
 import { asyncDerived, currentOrUndefined } from '@volynets/reflex-async';
 import { io, LoadError, Gate, runSuite, sum } from './shared.js';
 
@@ -257,6 +257,62 @@ function setupDiamond() {
     };
 }
 
+/* === Steps that write === */
+
+/**
+ * An async side effect whose writes a computed and an effect read, each
+ * seen before it goes on: effects are eager, so a write needs no flush.
+ * With `request`, each write is followed by a load.
+ * @param {boolean} request
+ */
+function stepWrites(request) {
+    const gate = new Gate();
+    const s = signal(0);
+    const out = signal(0);
+    const double = computed(() => out() * 2);
+    let seen = 0;
+    effect(() => {
+        seen = double();
+    });
+    effect(() => {
+        const x = s();
+        if (x === 0) {
+            return;
+        }
+        (async () => {
+            let acc = 0;
+            /** A write in the effect's own run is not seen until it
+             *  ends: leave the run first. */
+            await io(0);
+            for (let k = 0; k < 10; k++) {
+                out.set(x * 100 + k);
+                if (request) {
+                    await io(k);
+                }
+                acc += seen;
+            }
+            gate.hit(acc);
+        })();
+    });
+    let i = 0;
+    return {
+        gate,
+        iteration() {
+            const done = gate.wait(++i * 2000 + 90);
+            s.set(i);
+            return done;
+        },
+    };
+}
+
+function setupStepWritesSettled() {
+    return stepWrites(false);
+}
+
+function setupStepWritesRequest() {
+    return stepWrites(true);
+}
+
 /* === Application patterns === */
 
 function setupTypeahead() {
@@ -370,6 +426,8 @@ await runSuite([
     ['Fan-in: await 10 tasks', setupFanIn],
     ['Fan-out: 1 task, 50 readers', setupFanOut],
     ['Diamond: 2 async branches', setupDiamond],
+    ['Steps: 10 writes, each seen before a settled wait', setupStepWritesSettled],
+    ['Steps: 10 writes, each seen before a request', setupStepWritesRequest],
     ['Typeahead: 10 keystrokes, last wins', setupTypeahead],
     ['Dashboard: 20 widgets reload', setupDashboard],
     ['Mount: 100 rows load, then unmount', setupMount],

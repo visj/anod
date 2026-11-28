@@ -26,9 +26,9 @@ export function mount({ api, show }) {
 	 */
 	const add = (c, text) => {
 		c.set(todos, (list) => [...list, text]);
-		c.suspend(() => api.add(text).then((list) => {
+		c.suspend(() => api.add(text), (list) => {
 			c.set(todos, list);
-		}));
+		});
 	};
 
 	return {

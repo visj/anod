@@ -9,9 +9,11 @@ import { root, c, Status } from "#anod";
  * or fail a request that was sent, write a task plainly, with a value or
  * an updater. A post writes one or two tasks, with values or updaters,
  * and may write again when its request is answered, to a task it wrote
- * before or to a new one. Posts come in three forms: the callback form,
- * an async fn that awaits its request as a function, both sent in turn,
- * and an async fn that awaits a promise already sent, in no order.
+ * before or to a new one. Posts come in four forms: a request whose
+ * resolve writes the answer, a request as a function whose answer runs a
+ * callback step, both sent in turn; a fn that returns a promise already
+ * sent, in no order, whose .then writes the answer; and a promise already
+ * sent whose answer runs a callback step, taken in the post's turn.
  * Every value is a string, and every write adds a token no other write
  * has, so a write that is lost, doubled or out of place shows.
  *
@@ -113,7 +115,7 @@ async function runPosts(seed, steps) {
     const startPost = () => {
         const post = { seq: posts.length, state: "open", sent: false, wrote: [], settle: null };
         posts.push(post);
-        const form = ri(3);
+        const form = ri(4);
         const first = [];
         for (let k = 0, n = 1 + ri(2); k < n; k++) {
             first.push([ri(NT), makeWrite()]);
@@ -137,42 +139,65 @@ async function runPosts(seed, steps) {
                     checkTurn(post);
                     post.settle = (ok) => {
                         if (ok) {
-                            if (answer !== null) {
-                                writeAll(cx, [answer]);
-                            }
-                            post.state = "ok";
                             resolve();
                         } else {
                             post.state = "failed";
                             reject(new Error("failed " + post.seq));
                         }
                     };
+                }, () => {
+                    /** The answer is the post's step: its writes are the post's. */
+                    if (answer !== null) {
+                        writeAll(cx, [answer]);
+                    }
+                    post.state = "ok";
                 });
             });
         } else {
             const ordered = form === 1;
-            rc.post(async (cx) => {
-                writeAll(cx, first);
-                const make = () => new Promise((resolve, reject) => {
-                    post.sent = true;
-                    if (ordered) {
-                        checkTurn(post);
-                    }
-                    post.settle = (ok) => {
-                        if (ok) {
-                            resolve();
-                        } else {
+            /** A promise already sent fails when its answer is taken: in
+             *  the post's turn for a step, at once for a returned one. */
+            const early = form !== 3;
+            const make = () => new Promise((resolve, reject) => {
+                post.sent = true;
+                if (ordered) {
+                    checkTurn(post);
+                }
+                post.settle = (ok) => {
+                    if (ok) {
+                        resolve();
+                    } else {
+                        if (early) {
                             post.state = "failed";
-                            reject(new Error("failed " + post.seq));
                         }
-                    };
-                });
-                await cx.suspend(ordered ? make : make());
+                        reject(new Error("failed " + post.seq));
+                    }
+                };
+            });
+            const answered = (cx) => () => {
                 if (answer !== null) {
                     writeAll(cx, [answer]);
                 }
                 post.state = "ok";
-            });
+            };
+            if (form === 2) {
+                /** The fn returns the promise, already sent, in no order. Its
+                 *  reaction is no step of the post: it writes nothing. */
+                rc.post((cx) => {
+                    writeAll(cx, first);
+                    return make().then(() => {
+                        post.state = "ok";
+                    });
+                });
+            } else {
+                rc.post((cx) => {
+                    writeAll(cx, first);
+                    cx.suspend(ordered ? make : make(), answered(cx), (e) => {
+                        post.state = "failed";
+                        throw e.error;
+                    });
+                });
+            }
         }
     };
 

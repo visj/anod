@@ -23,7 +23,7 @@ import { signal, root, c, Status } from "#anod";
  * Checked: a task never shows a token twice, and never one of a post
  * that failed; and whenever nothing is in flight, each task holds
  * exactly what the server holds, and every spawn that waits on tasks
- * (with await, with an array, with a callback) has resumed with it. One client that sends in turn never
+ * (from a step, with an array, with a callback) has resumed with it. One client that sends in turn never
  * needs a refetch to agree with the server.
  */
 function mulberry32(a) {
@@ -65,9 +65,9 @@ async function runServer(seed, steps) {
             server.push("s" + i);
             tasks.push(cx.task((c) => {
                 c.get(rev);
-                return c.suspend(new Promise((resolve) => {
+                c.suspend(new Promise((resolve) => {
                     loads.push({ snapshot: server[i], resolve });
-                }));
+                }), (v) => v);
             }, "s" + i));
         }
     });
@@ -82,16 +82,23 @@ async function runServer(seed, steps) {
         for (let i = 0; i < NT; i++) {
             const j = ri(NT);
             const single = { runs: 0, done: 0, got: null, want: () => server[i] };
-            cx.spawn(async (c) => {
+            /** Waits on the task from a step, after a promise. */
+            cx.spawn((c) => {
                 single.runs++;
-                single.got = await c.suspend(tasks[i]);
-                single.done++;
+                c.suspend(Promise.resolve(), () => {
+                    c.suspend(tasks[i], (v) => {
+                        single.got = v;
+                        single.done++;
+                    });
+                });
             });
             const both = { runs: 0, done: 0, got: null, want: () => server[i] + "|" + server[j] };
-            cx.spawn(async (c) => {
+            cx.spawn((c) => {
                 both.runs++;
-                both.got = (await c.suspend([tasks[i], tasks[j]])).join("|");
-                both.done++;
+                c.suspend([tasks[i], tasks[j]], (vs) => {
+                    both.got = vs.join("|");
+                    both.done++;
+                });
             });
             const called = { runs: 0, done: 0, got: null, want: () => server[i] };
             cx.spawn((c) => {
@@ -139,24 +146,8 @@ async function runServer(seed, steps) {
         if (rnd() < 0.5) {
             rc.post((cx) => {
                 guess(cx);
+                /** The setup form: the answer is the post's step. */
                 cx.suspend((resolve, reject) => {
-                    post.send = (ok) => {
-                        if (ok) {
-                            answer(cx, process());
-                            post.state = "ok";
-                            resolve();
-                        } else {
-                            post.state = "failed";
-                            failedTokens.push(tok);
-                            reject(new Error("failed"));
-                        }
-                    };
-                });
-            });
-        } else {
-            rc.post(async (cx) => {
-                guess(cx);
-                const strings = await cx.suspend(() => new Promise((resolve, reject) => {
                     post.send = (ok) => {
                         if (ok) {
                             resolve(process());
@@ -166,9 +157,28 @@ async function runServer(seed, steps) {
                             reject(new Error("failed"));
                         }
                     };
-                }));
-                answer(cx, strings);
-                post.state = "ok";
+                }, (strings) => {
+                    answer(cx, strings);
+                    post.state = "ok";
+                });
+            });
+        } else {
+            rc.post((cx) => {
+                guess(cx);
+                cx.suspend(() => new Promise((resolve, reject) => {
+                    post.send = (ok) => {
+                        if (ok) {
+                            resolve(process());
+                        } else {
+                            post.state = "failed";
+                            failedTokens.push(tok);
+                            reject(new Error("failed"));
+                        }
+                    };
+                }), (strings) => {
+                    answer(cx, strings);
+                    post.state = "ok";
+                });
             });
         }
     };

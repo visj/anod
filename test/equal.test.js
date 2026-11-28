@@ -189,7 +189,7 @@ describe("c.equal()", () => {
       expect(runs).toBe(2);
     });
 
-    test("equal(false) after an await is cleared for the next run", async () => {
+    test("equal(false) in a step is cleared for the next run", async () => {
       const settle = () => Promise.resolve().then(() => {}).then(() => {});
       const s1 = signal(1);
       /**
@@ -199,10 +199,11 @@ describe("c.equal()", () => {
        */
       const t = c.task((cx) => {
         if (cx.get(s1) % 2 === 1) {
-          return cx.suspend(Promise.resolve()).then(() => {
+          cx.suspend(Promise.resolve(), () => {
             cx.equal(false);
             return 42;
           });
+          return;
         }
         return 42;
       });

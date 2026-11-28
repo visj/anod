@@ -17,23 +17,22 @@ function deferred() {
 
 describe("a node that is not tracking registers no deps", () => {
 
-    test("a STABLE spawn that awaits a loading task after its setup is not subscribed to it when it settles", async () => {
+    test("a STABLE spawn that suspends on a loading task after its setup is not subscribed to it when it settles", async () => {
         const s = signal(0);
         const d = deferred();
         const src = signal(1);
-        const task = c.task(async (c) => {
+        const task = c.task((c) => {
             const v = c.get(src);
-            await c.suspend(d.promise);
-            return v;
+            c.suspend(d.promise, () => v);
         });
         let runs = 0;
         const seen = [];
-        c.spawn(async (c) => {
+        c.spawn((c) => {
             runs++;
             if (c.get(s) === 0) {
                 return;
             }
-            seen.push(await c.suspend(task));
+            c.suspend(task, (v) => { seen.push(v); });
         }, Mode.Stable);
         await settle();
         c.set(s, 1);
@@ -48,29 +47,28 @@ describe("a node that is not tracking registers no deps", () => {
         expect(runs).toBe(2);
     });
 
-    test("a STABLE spawn that awaits an array of tasks after its setup is not subscribed to them", async () => {
+    test("a STABLE spawn that suspends on an array of tasks after its setup is not subscribed to them", async () => {
         const s = signal(0);
         const a = signal(1);
         const b = signal(2);
-        const ta = c.task(async (c) => {
+        const ta = c.task((c) => {
             const v = c.get(a);
-            await c.suspend(Promise.resolve());
-            return v;
+            c.suspend(Promise.resolve(), () => v);
         });
-        const tb = c.task(async (c) => {
+        const tb = c.task((c) => {
             const v = c.get(b);
-            await c.suspend(Promise.resolve());
-            return v;
+            c.suspend(Promise.resolve(), () => v);
         });
         let runs = 0;
         const seen = [];
-        c.spawn(async (c) => {
+        c.spawn((c) => {
             runs++;
             if (c.get(s) === 0) {
                 return;
             }
-            await c.suspend(Promise.resolve());
-            seen.push(await c.suspend([ta, tb]));
+            c.suspend(Promise.resolve(), () => {
+                c.suspend([ta, tb], (v) => { seen.push(v); });
+            });
         }, Mode.Stable);
         await settle();
         c.set(s, 1);
@@ -83,19 +81,18 @@ describe("a node that is not tracking registers no deps", () => {
         expect(runs).toBe(2);
     });
 
-    test("a STABLE spawn subscribes what it awaits in its first activation", async () => {
+    test("a STABLE spawn subscribes what it suspends on in its first activation", async () => {
         const d = deferred();
         const src = signal(1);
-        const task = c.task(async (c) => {
+        const task = c.task((c) => {
             const v = c.get(src);
-            await c.suspend(d.promise);
-            return v;
+            c.suspend(d.promise, () => v);
         });
         let runs = 0;
         const seen = [];
-        c.spawn(async (c) => {
+        c.spawn((c) => {
             runs++;
-            seen.push(await c.suspend(task));
+            c.suspend(task, (v) => { seen.push(v); });
         }, Mode.Stable);
         d.resolve();
         await settle();

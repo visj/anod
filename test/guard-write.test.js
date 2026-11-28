@@ -312,10 +312,11 @@ describe("a guard in an async run", () => {
 			r.effect((c) => {
 				seen.push(c.get(a) + ":" + c.get(b));
 			});
-			r.spawn(async (c) => {
-				await c.suspend(Promise.resolve());
-				c.set(a, 1);
-				c.guard(() => c.set(b, 1));
+			r.spawn((c) => {
+				c.suspend(Promise.resolve(), () => {
+					c.set(a, 1);
+					c.guard(() => c.set(b, 1));
+				});
 			});
 		});
 		await settle();
@@ -330,14 +331,14 @@ describe("a guard in an async run", () => {
 		let runs = 0;
 		let aborted = 0;
 		const r = root((r) => {
-			const t = r.task(async (c) => {
+			const t = r.task((c) => {
 				runs++;
 				const v = c.get(saved);
 				c.controller().signal.addEventListener("abort", () => aborted++);
-				await c.suspend(Promise.resolve());
-				c.guard((c) => c.set(saved, v + 1));
-				await c.suspend(Promise.resolve());
-				return v;
+				return c.suspend(Promise.resolve(), () => {
+					c.guard((c) => c.set(saved, v + 1));
+					return c.suspend(Promise.resolve(), () => v);
+				});
 			});
 			r.effect((c) => {
 				c.get(t);
@@ -350,15 +351,16 @@ describe("a guard in an async run", () => {
 		c.dispose(r);
 	});
 
-	test("works from a generator spawn", async () => {
+	test("works from a spawn's step, over what its fn read", async () => {
 		const s = signal(0);
 		let runs = 0;
 		const r = root((r) => {
-			r.spawn(function* (c) {
+			r.spawn((c) => {
 				runs++;
 				const v = c.get(s);
-				yield Promise.resolve();
-				c.guard((c) => c.set(s, v + 1));
+				c.suspend(Promise.resolve(), () => {
+					c.guard((c) => c.set(s, v + 1));
+				});
 			});
 		});
 		await settle();
@@ -418,15 +420,16 @@ describe("after a guard, the writer has seen its writes", () => {
 		let runs = 0;
 		let sp;
 		const r = root((r) => {
-			sp = r.spawn(async (c) => {
+			sp = r.spawn((c) => {
 				runs++;
 				c.get(b);
 				const version = c.version();
 				if (c.peek(s) === 0) {
 					c.guard((c) => c.set(s, 1));
 				}
-				const got = await c.suspend(d.promise);
-				log.push(got, c.version() === version, c.peek(b));
+				c.suspend(d.promise, (got) => {
+					log.push(got, c.version() === version, c.peek(b));
+				});
 			});
 		});
 		await settle();
@@ -443,15 +446,14 @@ describe("after a guard, the writer has seen its writes", () => {
 		const { s, t, b } = graph();
 		const d = deferred();
 		let runs = 0;
-		const tk = c.task(async (c) => {
+		const tk = c.task((c) => {
 			runs++;
 			c.get(b);
 			const version = c.version();
 			if (c.peek(s) === 0) {
 				c.guard((c) => c.set(s, 1));
 			}
-			const got = await c.suspend(d.promise);
-			return got + (c.version() === version ? " in the same activation" : " in another");
+			return c.suspend(d.promise, (got) => got + (c.version() === version ? " in the same activation" : " in another"));
 		});
 		c.peek(tk);
 		await settle();
@@ -492,14 +494,15 @@ describe("after a guard, the writer has seen its writes", () => {
 		const first = deferred();
 		const log = [];
 		const r = root((r) => {
-			r.spawn(async (c) => {
+			r.spawn((c) => {
 				const run = c.get(u);
 				c.get(b);
 				if (c.peek(s) === 0) {
 					c.guard((c) => c.set(s, 1));
 				}
-				const got = await c.suspend(run === 0 ? first.promise : Promise.resolve("second"));
-				log.push(run + ":" + got);
+				c.suspend(run === 0 ? first.promise : Promise.resolve("second"), (got) => {
+					log.push(run + ":" + got);
+				});
 			});
 		});
 		await settle();
@@ -515,14 +518,20 @@ describe("after a guard, the writer has seen its writes", () => {
 		const d = [deferred(), deferred(), deferred()];
 		const log = [];
 		const r = root((r) => {
-			r.spawn(async (c) => {
+			r.spawn((c) => {
 				c.get(b);
 				if (c.peek(s) === 0) {
 					c.guard((c) => c.set(s, 1));
 				}
-				log.push(await c.suspend(d[0].promise));
-				log.push(await c.suspend(d[1].promise));
-				log.push(await c.suspend(d[2].promise));
+				c.suspend(d[0].promise, (x) => {
+					log.push(x);
+					c.suspend(d[1].promise, (y) => {
+						log.push(y);
+						c.suspend(d[2].promise, (z) => {
+							log.push(z);
+						});
+					});
+				});
 			});
 		});
 		await settle();
@@ -566,16 +575,21 @@ describe("after a guard, the writer has seen its writes", () => {
 		const d = [deferred(), deferred(), deferred()];
 		const log = [];
 		const r = root((r) => {
-			const t1 = r.task(async (c) => c.suspend(d[1].promise));
-			const t2 = r.task(async (c) => c.suspend(d[2].promise));
-			r.spawn(async (c) => {
+			const t1 = r.task(() => d[1].promise);
+			const t2 = r.task(() => d[2].promise);
+			r.spawn((c) => {
 				c.get(b);
 				if (c.peek(s) === 0) {
 					c.guard((c) => c.set(s, 1));
 				}
-				await c.suspend(d[0].promise);
-				log.push(await c.suspend(t1));
-				log.push(await c.suspend([t1, t2]));
+				c.suspend(d[0].promise, () => {
+					c.suspend(t1, (x) => {
+						log.push(x);
+						c.suspend([t1, t2], (xs) => {
+							log.push(xs);
+						});
+					});
+				});
 			});
 		});
 		await settle();
@@ -596,18 +610,21 @@ describe("after a guard, the writer has seen its writes", () => {
 		const log = [];
 		let tk;
 		const r = root((r) => {
-			tk = r.task(async (c) => c.suspend(new Promise(() => {})));
-			r.spawn(async (c) => {
+			tk = r.task(() => new Promise(() => {}));
+			r.spawn((c) => {
 				c.get(b);
 				if (c.peek(s) === 0) {
 					c.guard((c) => c.set(s, 1));
 				}
-				await c.suspend(d.promise);
-				try {
-					await c.suspend(tk);
-				} catch (e) {
-					log.push(e.type === Defect.Panic);
-				}
+				c.suspend(d.promise, () => {
+					c.suspend(
+						tk,
+						() => {},
+						(e) => {
+							log.push(e.type === Defect.Panic);
+						}
+					);
+				});
 			});
 		});
 		await settle();
@@ -620,7 +637,7 @@ describe("after a guard, the writer has seen its writes", () => {
 		c.dispose(r);
 	});
 
-	test("a step a guarded await let through once the guard has landed ends its hold: the owner's re-run follows", async () => {
+	test("a step that runs once the guard has landed, then the owner's re-run follows with a new run", async () => {
 		const { s, t, b } = graph();
 		const route = signal(0);
 		const d = deferred();
@@ -629,13 +646,14 @@ describe("after a guard, the writer has seen its writes", () => {
 			r.effect((c) => {
 				const n = c.get(route);
 				log.push("owner " + n);
-				c.spawn(async (c) => {
+				c.spawn((c) => {
 					c.get(b);
 					if (n === 0 && c.peek(s) === 0) {
 						c.guard((c) => c.set(s, 1));
 					}
-					await c.suspend(d.promise);
-					log.push("step " + n);
+					c.suspend(d.promise, () => {
+						log.push("step " + n);
+					});
 				});
 			});
 		});
@@ -654,14 +672,17 @@ describe("after a guard, the writer has seen its writes", () => {
 		const d = [deferred(), deferred()];
 		const log = [];
 		const r = root((r) => {
-			r.spawn(async (c) => {
+			r.spawn((c) => {
 				c.get(b);
 				if (c.peek(s) === 0) {
 					c.guard((c) => c.set(s, 1));
 				}
-				const x = await c.suspend(d[0].promise);
-				c.set(out, x);
-				log.push(await c.suspend(d[1].promise));
+				c.suspend(d[0].promise, (x) => {
+					c.set(out, x);
+					c.suspend(d[1].promise, (y) => {
+						log.push(y);
+					});
+				});
 			});
 		});
 		await settle();
@@ -700,14 +721,17 @@ describe("after a guard, the writer has seen its writes", () => {
 		const d = [deferred(), deferred(), deferred()];
 		const log = [];
 		const r = root((r) => {
-			const t1 = r.task(async (c) => c.suspend(d[1].promise));
-			r.spawn(async (c) => {
+			const t1 = r.task(() => d[1].promise);
+			r.spawn((c) => {
 				c.get(b);
 				if (c.peek(s) === 0) {
 					c.guard((c) => c.set(s, 1));
 				}
-				await c.suspend(d[0].promise);
-				log.push(await c.suspend([t1, d[2].promise]));
+				c.suspend(d[0].promise, () => {
+					c.suspend([t1, d[2].promise], (xs) => {
+						log.push(xs);
+					});
+				});
 			});
 		});
 		await settle();
@@ -727,7 +751,7 @@ describe("after a guard, the writer has seen its writes", () => {
 		const u = signal("u0");
 		const d = deferred();
 		let runs = 0;
-		const tk = c.task(async (c) => {
+		const tk = c.task((c) => {
 			runs++;
 			c.get(b);
 			if (c.peek(s) === 0) {
@@ -736,7 +760,7 @@ describe("after a guard, the writer has seen its writes", () => {
 			const v = c.get(u);
 			c.shield();
 			if (runs === 1) {
-				await c.suspend(d.promise);
+				return c.suspend(d.promise, () => v);
 			}
 			return v;
 		});
@@ -759,70 +783,7 @@ describe("after a guard, the writer has seen its writes", () => {
 		c.dispose(tk);
 	});
 
-	test("a step that a guarded await let through and that goes past a raw await once the guard has landed: the owner's re-run follows its first stretch", async () => {
-		const { s, t, b } = graph();
-		const route = signal(0);
-		const d = deferred();
-		const raw = deferred();
-		const log = [];
-		const r = root((r) => {
-			r.effect((c) => {
-				const n = c.get(route);
-				log.push("owner " + n);
-				c.spawn(async (c) => {
-					c.cleanup(() => log.push("cleanup " + n));
-					c.get(b);
-					if (n === 0 && c.peek(s) === 0) {
-						c.guard((c) => c.set(s, 1));
-					}
-					if (n === 0) {
-						await c.suspend(d.promise);
-						log.push("step " + n);
-						await raw.promise;
-						log.push("past raw " + n);
-					}
-				});
-			});
-		});
-		await settle();
-		c.set(t, 1);
-		d.resolve();
-		Promise.resolve().then(() => c.set(route, 1));
-		await settle();
-		raw.resolve();
-		await settle();
-		expect(log).toEqual(["owner 0", "step 0", "cleanup 0", "owner 1", "past raw 0"]);
-		c.dispose(r);
-	});
-
-	test("a stream that uses its context past a raw await, once the guard has landed", async () => {
-		const { s, t, b } = graph();
-		const gate = [deferred(), deferred(), deferred()];
-		const tk = c.task((c) => {
-			c.get(b);
-			if (c.peek(s) === 0) {
-				c.guard((c) => c.set(s, 1));
-			}
-			return (async function* () {
-				yield await gate[0].promise;
-				await gate[1].promise;
-				yield await c.suspend(gate[2].promise);
-			})();
-		});
-		c.peek(tk);
-		await settle();
-		c.set(t, 1);
-		gate[0].resolve("a");
-		await settle();
-		gate[1].resolve();
-		await settle();
-		gate[2].resolve("b");
-		await settle();
-		expect(c.peek(tk)).toBe("b");
-		c.dispose(tk);
-	});
-
-	test("a stream that is written, once the guard has landed: the next yield is dropped", async () => {
+	test("a task with steps that is written, once the guard has landed: the next step is dropped", async () => {
 		const { s, b } = graph();
 		const gate = [];
 		const next = () => new Promise((res) => gate.push(res));
@@ -831,10 +792,7 @@ describe("after a guard, the writer has seen its writes", () => {
 			if (c.peek(s) === 0) {
 				c.guard((c) => c.set(s, 1));
 			}
-			return (async function* () {
-				yield await next();
-				yield await next();
-			})();
+			return c.suspend(next(), () => c.suspend(next(), (y) => y));
 		});
 		c.peek(tk);
 		await settle();
@@ -847,7 +805,7 @@ describe("after a guard, the writer has seen its writes", () => {
 		c.dispose(tk);
 	});
 
-	test("a stream that a post writes, once the guard has landed: the next yield is dropped", async () => {
+	test("a task with steps that a post writes, once the guard has landed: the next step is dropped", async () => {
 		const { s, b } = graph();
 		const gate = [];
 		const next = () => new Promise((res) => gate.push(res));
@@ -856,10 +814,7 @@ describe("after a guard, the writer has seen its writes", () => {
 			if (c.peek(s) === 0) {
 				c.guard((c) => c.set(s, 1));
 			}
-			return (async function* () {
-				yield await next();
-				yield await next();
-			})();
+			return c.suspend(next(), () => c.suspend(next(), (y) => y));
 		});
 		c.peek(tk);
 		await settle();
@@ -879,40 +834,6 @@ describe("after a guard, the writer has seen its writes", () => {
 		c.dispose(tk);
 	});
 
-	test("a stream that a task returns keeps feeding it after the guard", async () => {
-		const { s, t, b } = graph();
-		const gate = [deferred(), deferred()];
-		let runs = 0;
-		const tk = c.task((c) => {
-			runs++;
-			c.get(b);
-			if (c.peek(s) === 0) {
-				c.guard((c) => c.set(s, 1));
-			}
-			return (async function* () {
-				yield await gate[0].promise;
-				yield await gate[1].promise;
-			})();
-		});
-		const seen = [];
-		const r = root((r) => {
-			r.effect((c) => {
-				if (!c.loading(tk)) {
-					seen.push(c.get(tk));
-				}
-			});
-		});
-		await settle();
-		c.set(t, 1);
-		gate[0].resolve("a");
-		await settle();
-		gate[1].resolve("b");
-		await settle();
-		expect(seen).toEqual(["a", "b"]);
-		expect(runs).toBe(1);
-		c.dispose(r);
-		c.dispose(tk);
-	});
 });
 
 /**
@@ -1015,12 +936,12 @@ describe("a change from elsewhere around a guard", () => {
 		const b = signal(0);
 		const seen = [];
 		const r = root((r) => {
-			r.spawn(async (c) => {
+			r.spawn((c) => {
 				seen.push([c.get(a), c.get(b)]);
 				if (c.peek(b) === 0) {
 					c.guard((c) => c.set(b, 2));
 				}
-				await c.suspend(new Promise(() => {}));
+				c.suspend(new Promise(() => {}), () => {});
 			});
 		});
 		await settle();
@@ -1178,19 +1099,20 @@ describe("when a guard lands", () => {
 		c.dispose(r);
 	});
 
-	test("made in a step after an await: when the step ends, with its writes", async () => {
+	test("made in a callback step: when the step ends, with its writes", async () => {
 		const s = signal(0);
 		const x = signal(0);
 		const log = [];
 		let runs = 0;
 		const r = root((r) => {
-			r.spawn(async (c) => {
+			r.spawn((c) => {
 				runs++;
 				c.get(s);
-				await c.suspend(Promise.resolve());
-				c.set(x, 1);
-				c.guard((c) => c.set(s, 1));
-				log.push(c.peek(x) + ":" + c.peek(s));
+				c.suspend(Promise.resolve(), () => {
+					c.set(x, 1);
+					c.guard((c) => c.set(s, 1));
+					log.push(c.peek(x) + ":" + c.peek(s));
+				});
 			});
 		});
 		await settle();

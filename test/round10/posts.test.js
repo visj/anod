@@ -3,8 +3,8 @@ import { signal, root, c, Status } from "#anod";
 
 /**
  * Round 10, writable tasks, c.task(value) and posts: the post log under
- * out-of-order settles, posts over tasks that await tasks or run
- * generators, contexts that ended, and what a value task holds.
+ * out-of-order settles, posts over tasks that wait on tasks or are
+ * parked at a step, contexts that ended, and what a value task holds.
  */
 
 const settle = async (n = 20) => {
@@ -12,7 +12,6 @@ const settle = async (n = 20) => {
         await Promise.resolve();
     }
 };
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function deferred() {
     let resolve, reject;
@@ -100,9 +99,9 @@ describe("c.task(value)", () => {
             expect([c.peek(tasks[1]), tasks[1].is(Status.Loading)]).toEqual([2, false]);
         });
 
-        test("awaited by a task: a failed post resumes the waiter with the value from before the post", async () => {
+        test("waited on by a task: a failed post resumes the waiter with the value from before the post", async () => {
             const v = c.task(1);
-            const t2 = c.task(async (c) => (await c.suspend(v)) * 10);
+            const t2 = c.task((c) => c.suspend(v, (x) => x * 10));
             c.effect((c) => { c.get(t2); });
             await settle();
             expect(c.peek(t2)).toBe(10);
@@ -158,84 +157,36 @@ describe("a post through a context that has ended", () => {
     });
 });
 
-describe("async posts and their request", () => {
-    /** VERDICT: UNCLEAR. An async post that makes its request without
-     *  awaiting it: if an older post holds the task, its request waits, the
-     *  fn's promise resolves first, settlePost drops the waiting request
-     *  ("A request that still waited is never sent"), and the post settles
-     *  as a success: the guess (3) is the task's value for good though the
-     *  server never got it. With no older post the same code sends it (see
-     *  the pinned test below). Why it matters: whether a save reaches the
-     *  server depends on what else is in flight, and nothing reports it.
-     *  The guide says a fn that returns a promise ends with it, and that
-     *  requests are "sent in order", not that one can be dropped. Options:
-     *  keep the post open until its request is sent (or answered), or fail
-     *  it. Root cause: settlePost nulls _send; endPost does not look at a
-     *  request still waiting. Hot path? no.
-     *  SKEPTIC: DOWNGRADE (to DESIGN-QUESTION) — settlePost drops a waiting request on
-     *  purpose (its comment), and PostProto.suspend's request promise is meant "for the fn
-     *  to await"; not awaiting it is off the documented path. The order-dependent outcome
-     *  is worth a decision (fail, keep open, or document), but it is not a broken promise. */
-    test("a request it never awaits is sent even when it waits behind an older post", async () => {
-        const t = c.task(1);
-        const sent = [];
-        let answer;
-        c.post((c) => {
-            c.set(t, 2);
-            c.suspend((resolve) => { sent.push("first"); answer = resolve; });
-        });
-        c.post(async (c) => {
-            c.set(t, 3);
-            c.suspend(() => { sent.push("second"); });
-        });
-        await settle();
-        answer();
-        await settle();
-        expect(sent).toEqual(["first", "second"]);
-    });
-
+describe("posts and their request", () => {
     describe("pinned (passing)", () => {
-        test("a request it never awaits is sent when nothing is in front of it", async () => {
+        /** The callback form of D5 (dropped with async fns): a fn or a step
+         *  that throws after c.suspend(request) has failed, and sends no
+         *  request. */
+        test("a fn or a step that throws after c.suspend() sends no request", async () => {
             const t = c.task(1);
-            const sent = [];
-            c.post(async (c) => {
-                c.set(t, 3);
-                c.suspend(() => { sent.push("only"); });
+            let sent = 0;
+            const caught = [];
+            let answer;
+            root((c) => {
+                c.recover((e) => { caught.push(e); return true; });
+                c.post((c) => {
+                    c.set(t, 2);
+                    c.suspend(() => { sent++; });
+                    throw new Error("invalid");
+                });
+                c.post((c) => {
+                    c.suspend((resolve) => { answer = resolve; }, () => {
+                        c.set(t, 3);
+                        c.suspend(() => { sent++; });
+                        throw new Error("invalid");
+                    });
+                });
             });
+            answer();
             await settle();
-            expect(sent).toEqual(["only"]);
+            expect([c.peek(t), t.is(Status.Loading), caught.length]).toEqual([1, false, 2]);
+            expect(sent).toBe(0);
         });
-    });
-
-    /** VERDICT: UNCLEAR. An async fn that calls c.suspend(request) and
-     *  then throws before its first await: the request is sent, though the
-     *  post has failed (its writes are taken back and the error is raised).
-     *  A sync fn that does the same sends nothing (runPost marks it
-     *  FLAG_ERROR, and sendPost skips it). Why: runPost sees only a promise,
-     *  whose rejection arrives a microtask later, while sendPost runs at the
-     *  end of the tick, inside the same drain. The guide: "A post's
-     *  request is sent, and its failure handled, once every write of the
-     *  tick that started it has landed": the failure was made in that tick.
-     *  May be accepted as async semantics. Root cause: sendPost runs before
-     *  the returned promise can be inspected. Hot path? no.
-     *  SKEPTIC: DOWNGRADE (to DESIGN-QUESTION) — a sync throw in an async fn is a rejection
-     *  a microtask later; sending only after it would delay every async post's request.
-     *  Writes are rolled back and the error raised as documented; at most a doc note. */
-    test("an async fn that throws after c.suspend() before its first await sends no request", async () => {
-        const t = c.task(1);
-        let sent = 0;
-        const caught = [];
-        root((c) => {
-            c.recover((e) => { caught.push(e); return true; });
-            c.post(async (c) => {
-                c.set(t, 2);
-                c.suspend(() => { sent++; });
-                throw new Error("invalid");
-            });
-        });
-        await settle();
-        expect([c.peek(t), t.is(Status.Loading), caught.length]).toEqual([1, false, 1]);
-        expect(sent).toBe(0);
     });
 
     /** VERDICT: UNCLEAR. A listener that writes through the `c` of an
@@ -252,14 +203,16 @@ describe("async posts and their request", () => {
      *  c.suspend(promise), which a post returns as is: anod can't see that park, the
      *  documented plain-await case (async.md). Now it parks at a function request
      *  (FLAG_SUSPEND set), and the write still lands two microtasks late, so the gap is
-     *  real; but the guide promises the B4 rule for node runs only. */
+     *  real; but the guide promises the B4 rule for node runs only.
+     *  PORTED to callbacks (2026-11-28): parked at a request with a step,
+     *  the write still lands two microtasks late. */
     test("a listener's write through a parked post's c lands at once, as through a parked node's", async () => {
         const t = c.task(1);
         let pc;
-        c.post(async (c) => {
+        c.post((c) => {
             pc = c;
             c.set(t, 2);
-            await c.suspend(() => {});
+            c.suspend(() => {}, () => {});
         });
         await settle();
         pc.set(t, 3);
@@ -270,22 +223,10 @@ describe("async posts and their request", () => {
 });
 
 describe("failure routing", () => {
-    /** VERDICT: DESIGN-QUESTION. A post made in an effect that is disposed
-     *  before the post fails: the error skips the root above, which is alive
-     *  and has a handler, and the flush throws it to the caller of reject().
-     *  This is the intent stated in settlePost ("An owner disposed meanwhile
-     *  has no handlers left, and no owner above it: the flush throws the
-     *  error"), and the guide routes to "the owner that posted". But the
-     *  guide also says a post outlives that owner ("Nothing re-runs or
-     *  disposes it, not even the disposal of the owner that posted"), and a
-     *  component that posts and then unmounts is the common case: its
-     *  app-level handler never sees the failure. Option: route to the
-     *  nearest live owner the poster had (keep the chain on the Post).
-     *  Root cause: settlePost -> raise(node._owner) on a disposed owner.
-     *  Hot path? no.
-     *  SKEPTIC: NOT A BUG (design question stands) — settlePost's comment states this
-     *  routing and the guide says a failed post goes to the owner that posted, else the
-     *  flush throws; routing to a live ancestor is a feature request for the user. */
+    /** D7, decided (2026-11-28): a post outlives the owner that posted,
+     *  so its failure goes to the live owners above it. A disposed effect
+     *  keeps its owner for this; a component that posts and unmounts has
+     *  its failure reach the app's handler. */
     test("a post whose effect was disposed fails to the live root above it", () => {
         const qty = c.task(1);
         let fail;
@@ -304,6 +245,49 @@ describe("failure routing", () => {
         const thrown = catching(() => fail(new Error("offline")));
         expect(c.peek(qty)).toBe(1);
         expect([thrown, errs.length]).toEqual([null, 1]);
+    });
+
+    test("a post from an effect inside a disposed effect fails to the live root", () => {
+        const qty = c.task(1);
+        let fail;
+        const errs = [];
+        let outer;
+        const r = root((c) => {
+            c.recover((e) => { errs.push(e); return true; });
+            outer = c.effect((c) => {
+                c.effect((c) => {
+                    c.post((c) => {
+                        c.set(qty, 2);
+                        c.suspend((resolve, reject) => { fail = reject; });
+                    });
+                });
+            });
+        });
+        c.dispose(outer);
+        const thrown = catching(() => fail(new Error("offline")));
+        expect(c.peek(qty)).toBe(1);
+        expect([thrown, errs.length]).toEqual([null, 1]);
+        c.dispose(r);
+    });
+
+    test("a post whose whole tree was disposed is thrown to the caller of reject(): a disposed root's handler is not called", () => {
+        const qty = c.task(1);
+        let fail;
+        const errs = [];
+        const r = root((c) => {
+            c.recover((e) => { errs.push(e); return true; });
+            c.effect((c) => {
+                c.post((c) => {
+                    c.set(qty, 2);
+                    c.suspend((resolve, reject) => { fail = reject; });
+                });
+            });
+        });
+        c.dispose(r);
+        const thrown = catching(() => fail(new Error("offline")));
+        expect(c.peek(qty)).toBe(1);
+        expect(thrown.error.message).toBe("offline");
+        expect(errs.length).toBe(0);
     });
 
     describe("pinned (passing)", () => {
@@ -363,7 +347,7 @@ describe("failure routing", () => {
             const fails = [];
             const errs = [];
             root((c) => {
-                c.spawn(async (c) => {
+                c.spawn((c) => {
                     c.recover(() => { errs.push(1); return true; });
                     c.get(s);
                     c.post((c) => {
@@ -385,15 +369,17 @@ describe("failure routing", () => {
 
 describe("pinned (passing): posts that settle out of order", () => {
     /** Promise requests are sent at once, so posts on one task can settle
-     *  in any order: the log keeps each post's writes in its own place. */
+     *  in any order: the log keeps each post's writes in its own place.
+     *  A promise the fn returns ends the post when it settles, in no order;
+     *  one given to c.suspend() with a step is answered in the post's turn. */
     test("the newer post settles, then the older fails: only the older's updater is taken back", async () => {
         const qty = c.task(1);
         const d1 = deferred(), d2 = deferred();
         const errs = [];
         root((c) => {
             c.recover((e) => { errs.push(e); return true; });
-            c.post(async (c) => { c.set(qty, (n) => n + 1); await c.suspend(d1.promise); });
-            c.post(async (c) => { c.set(qty, (n) => n + 10); await c.suspend(d2.promise); });
+            c.post((c) => { c.set(qty, (n) => n + 1); return d1.promise; });
+            c.post((c) => { c.set(qty, (n) => n + 10); return d2.promise; });
         });
         expect(c.peek(qty)).toBe(12);
         d2.resolve();
@@ -409,8 +395,8 @@ describe("pinned (passing): posts that settle out of order", () => {
         const d1 = deferred(), d2 = deferred();
         root((c) => {
             c.recover(() => true);
-            c.post(async (c) => { c.set(qty, 5); await c.suspend(d1.promise); });
-            c.post(async (c) => { c.set(qty, 7); await c.suspend(d2.promise); });
+            c.post((c) => { c.set(qty, 5); return d1.promise; });
+            c.post((c) => { c.set(qty, 7); return d2.promise; });
         });
         expect(c.peek(qty)).toBe(7);
         d2.reject(new Error("offline"));
@@ -426,8 +412,8 @@ describe("pinned (passing): posts that settle out of order", () => {
         const d1 = deferred(), d2 = deferred();
         root((c) => {
             c.recover(() => true);
-            c.post(async (c) => { c.set(qty, (n) => n * 2); await c.suspend(d1.promise); });
-            c.post(async (c) => { c.set(qty, (n) => n + 3); await c.suspend(d2.promise); });
+            c.post((c) => { c.set(qty, (n) => n * 2); return d1.promise; });
+            c.post((c) => { c.set(qty, (n) => n + 3); return d2.promise; });
         });
         expect(c.peek(qty)).toBe(5);
         d2.reject(new Error("a"));
@@ -454,7 +440,7 @@ describe("pinned (passing): posts that settle out of order", () => {
         expect([c.peek(t), t.is(Status.Loading)]).toEqual([12, false]);
     });
 
-    test("a batch after an await in a post lands together, and its writes are taken back together", async () => {
+    test("a batch in a post's step lands together, and its writes are taken back together", async () => {
         const t = c.task(1);
         const u = c.task(1);
         const seen = [];
@@ -463,10 +449,11 @@ describe("pinned (passing): posts that settle out of order", () => {
         let fail;
         root((c) => {
             c.recover(() => true);
-            c.post(async (c) => {
-                await c.suspend(d.promise);
-                c.batch((c) => { c.set(t, 2); c.set(u, 2); });
-                await c.suspend((resolve, reject) => { fail = reject; });
+            c.post((c) => {
+                c.suspend(d.promise, () => {
+                    c.batch((c) => { c.set(t, 2); c.set(u, 2); });
+                    c.suspend((resolve, reject) => { fail = reject; });
+                });
             });
         });
         d.resolve();
@@ -498,14 +485,15 @@ describe("pinned (passing): posts that settle out of order", () => {
 });
 
 describe("pinned (passing): writes to tasks mid-run", () => {
-    test("a task's continuation that writes the task itself: the write wins over its return, readers see it once", async () => {
+    test("a task's step that writes the task itself: the write wins over its return, readers see it once", async () => {
         const d = deferred();
         const box = {};
         const seen = [];
-        box.t = c.task(async (c) => {
-            await c.suspend(d.promise);
-            c.set(box.t, 5);
-            return 7;
+        box.t = c.task((c) => {
+            c.suspend(d.promise, () => {
+                c.set(box.t, 5);
+                return 7;
+            });
         });
         c.effect((c) => { seen.push([c.get(box.t), c.loading(box.t)]); });
         d.resolve();
@@ -513,11 +501,12 @@ describe("pinned (passing): writes to tasks mid-run", () => {
         expect(seen).toEqual([[void 0, true], [5, false]]);
     });
 
-    test("a plain write to a task that awaits another task: the other's later settle does not run or resume it", async () => {
+    test("a plain write to a task that waits on another task: the other's later settle does not run or resume it", async () => {
         const d = deferred();
-        const t1 = c.task(async (c) => await c.suspend(d.promise));
+        const t1 = c.task((c) => c.suspend(d.promise, (v) => v));
         let runs = 0;
-        const t2 = c.task(async (c) => { runs++; return (await c.suspend(t1)) + 1; });
+        /** Through an array: the single callback form is the next test. */
+        const t2 = c.task((c) => { runs++; c.suspend([t1], (vs) => vs[0] + 1); });
         const seen = [];
         c.effect((c) => { seen.push([c.get(t2), c.loading(t2)]); });
         c.set(t2, 50);
@@ -529,7 +518,7 @@ describe("pinned (passing): writes to tasks mid-run", () => {
 
     test("the same with a callback suspend on the task", async () => {
         const d = deferred();
-        const t1 = c.task(async (c) => await c.suspend(d.promise));
+        const t1 = c.task((c) => c.suspend(d.promise, (v) => v));
         let runs = 0;
         const t2 = c.task((c) => { runs++; c.suspend(t1, (v) => v + 1); });
         c.effect((c) => { c.get(t2); });
@@ -539,11 +528,11 @@ describe("pinned (passing): writes to tasks mid-run", () => {
         expect([c.peek(t2), runs, t2.is(Status.Loading)]).toEqual([50, 1, false]);
     });
 
-    test("a post on a task that awaits another: it loads again once the post settles, and awaits again", async () => {
+    test("a post on a task that waits on another: it loads again once the post settles, and waits again", async () => {
         const d = deferred();
-        const t1 = c.task(async (c) => await c.suspend(d.promise));
+        const t1 = c.task((c) => c.suspend(d.promise, (v) => v));
         let runs = 0;
-        const t2 = c.task(async (c) => { runs++; return (await c.suspend(t1)) + 1; });
+        const t2 = c.task((c) => { runs++; c.suspend(t1, (v) => v + 1); });
         c.effect((c) => { c.get(t2); });
         let answer;
         c.post((c) => { c.set(t2, 50); c.suspend((resolve) => { answer = resolve; }); });
@@ -555,54 +544,27 @@ describe("pinned (passing): writes to tasks mid-run", () => {
         expect([c.peek(t2), runs, t2.is(Status.Loading)]).toEqual([2, 2, false]);
     });
 
-    test("a post on a generator task parked at a yield returns the generator, and it runs again after", async () => {
+    test("a post on a task parked at a step ends its run, drops the step, and it runs again after", async () => {
         const d = deferred();
         const fin = [];
+        const ctrls = [];
         let runs = 0;
-        const t = c.task(function* () {
+        let stepped = 0;
+        const t = c.task((c) => {
             runs++;
-            try {
-                return yield d.promise;
-            } finally {
-                fin.push(runs);
-            }
+            ctrls.push(c.controller());
+            c.finalize(() => { fin.push(runs); });
+            c.suspend(d.promise, (v) => { stepped++; return v; });
         });
         c.effect((c) => { c.get(t); });
         let answer;
         c.post((c) => { c.set(t, 5); c.suspend((resolve) => { answer = resolve; }); });
-        expect([fin, c.peek(t)]).toEqual([[1], 5]);
+        expect([fin, c.peek(t), ctrls[0].signal.aborted]).toEqual([[1], 5, true]);
         d.resolve(9);
         await settle();
-        expect(c.peek(t)).toBe(5);
+        expect([c.peek(t), stepped]).toEqual([5, 0]);
         answer();
         await settle();
         expect(runs).toBe(2);
-    });
-
-    test("a post on a streaming task after its first yield aborts it, drops the next yield, and opens it again after", async () => {
-        let opened = 0;
-        const steps = [];
-        const ctrls = [];
-        const t = c.task(async function* (c) {
-            opened++;
-            ctrls.push(c.controller());
-            const step = deferred();
-            steps.push(step);
-            yield "feed " + opened;
-            await step.promise;
-            yield "late " + opened;
-        }, "");
-        c.effect((c) => { c.get(t); });
-        await tick();
-        expect(c.peek(t)).toBe("feed 1");
-        let answer;
-        c.post((c) => { c.set(t, "guess"); c.suspend((resolve) => { answer = resolve; }); });
-        expect(ctrls[0].signal.aborted).toBe(true);
-        steps[0].resolve();
-        await tick();
-        expect(c.peek(t)).toBe("guess");
-        answer();
-        await tick();
-        expect([c.peek(t), opened]).toEqual(["feed 2", 2]);
     });
 });

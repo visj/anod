@@ -46,13 +46,14 @@ function waiterCount(node) {
 	return node._chan === null || node._chan._waiters === null ? 0 : node._chan._waiters.length / 2;
 }
 
-describeSrc("reads across awaits keep one link", () => {
-	test("a spawn reading a signal before and after its await keeps one link to it across runs", async () => {
+describeSrc("reads across steps keep one link", () => {
+	test("a spawn reading a signal in its fn and in its step keeps one link to it across runs", async () => {
 		const x = signal(0);
-		const sp = c.spawn(async (c) => {
+		const sp = c.spawn((c) => {
 			c.get(x);
-			await c.suspend(tick());
-			c.get(x);
+			c.suspend(tick(), () => {
+				c.get(x);
+			});
 		});
 		for (let i = 1; i <= 5; i++) {
 			await settle();
@@ -63,18 +64,18 @@ describeSrc("reads across awaits keep one link", () => {
 		expect(subCount(x, sp)).toBe(1);
 	});
 
-	test("a spawn re-run after its continuation read, before its run settled, does not pile up links", async () => {
+	test("a spawn re-run after its step read does not pile up links", async () => {
 		const x = signal(0);
 		let sp;
 		const r = root((r) => {
-			sp = r.spawn(async (c) => {
+			sp = r.spawn((c) => {
 				const v = c.get(x);
-				await c.suspend(Promise.resolve(v));
-				c.get(x);
+				c.suspend(Promise.resolve(v), () => {
+					c.get(x);
+				});
 			});
 		});
-		/** Each write lands after the continuation's read, before the
-		 *  run's promise settles, which would drop the duplicates. */
+		/** Each write lands after the step's read. */
 		for (let i = 1; i <= 50; i++) {
 			c.set(x, i);
 			await Promise.resolve();
@@ -106,14 +107,16 @@ describeSrc("reads across awaits keep one link", () => {
 
 	test("a spawn waiting on a task through many reloads keeps one link each way and no waiter, whatever the form", async () => {
 		const forms = [
-			async (c, t) => {
-				await c.suspend(t);
-			},
-			async (c, t) => {
+			(c, t) => c.suspend(t, (v) => v),
+			(c, t) => {
+				const second = () => {
+					c.suspend(t, () => {});
+				};
 				if (c.loading(t)) {
-					await c.suspend(t);
+					c.suspend(t, second);
+				} else {
+					second();
 				}
-				await c.suspend(t);
 			},
 			(c, t) => {
 				c.suspend(t, () => {});
@@ -123,7 +126,7 @@ describeSrc("reads across awaits keep one link", () => {
 			const id = signal(0);
 			let t, s;
 			const r = root((r) => {
-				t = r.task(id, async (i, c) => await c.suspend(Promise.resolve(i)));
+				t = r.task(id, (i, c) => c.suspend(Promise.resolve(i), (v) => v));
 				s = r.spawn((c) => form(c, t));
 			});
 			for (let i = 1; i <= 20; i++) {
@@ -163,15 +166,21 @@ describeSrc("reads across awaits keep one link", () => {
 		expect(depCount(task)).toBe(1);
 	});
 
-	test("a spawn looping array awaits of promises keeps no deps and no responder slots", async () => {
+	test("a spawn stepping through array suspends of promises keeps no deps and no responder slots", async () => {
 		let node = null;
 		let rounds = 0;
 		root((r) => {
-			node = r.spawn(async (cx) => {
-				for (let i = 0; i < 200; i++) {
-					await cx.suspend([Promise.resolve(i), Promise.resolve(i + 1), Promise.resolve(i + 2)]);
-					rounds++;
+			node = r.spawn((cx) => {
+				function loop(i) {
+					if (i === 200) {
+						return;
+					}
+					cx.suspend([Promise.resolve(i), Promise.resolve(i + 1), Promise.resolve(i + 2)], () => {
+						rounds++;
+						loop(i + 1);
+					});
 				}
+				loop(0);
 			});
 		});
 		await settle(2000);
@@ -189,13 +198,13 @@ describeSrc("waiter entries", () => {
 			c.get(s);
 			c.suspend(t, () => {});
 		});
-		c.spawn(async (c) => {
+		c.spawn((c) => {
 			c.get(s);
-			await c.suspend([t, 1]);
+			c.suspend([t, 1], () => {});
 		});
-		c.spawn(async (c) => {
+		c.spawn((c) => {
 			c.get(s);
-			await c.suspend(t);
+			c.suspend(t, () => {}, () => {});
 		});
 		for (let i = 1; i < 50; i++) {
 			c.set(s, i);
@@ -208,13 +217,13 @@ describeSrc("waiter entries", () => {
 		const ds = [];
 		let t;
 		const r = root((r) => {
-			t = r.task(q, async (v, c) => {
+			t = r.task(q, (v, c) => {
 				const d = deferred();
 				ds.push(d);
-				return await c.suspend(d.promise);
+				return c.suspend(d.promise, (v) => v);
 			});
-			r.spawn(async (c) => {
-				await c.suspend(t);
+			r.spawn((c) => {
+				c.suspend(t, () => {});
 			});
 		});
 		for (const ch of ["a", "ab", "abc", "abcd"]) {
@@ -228,13 +237,13 @@ describeSrc("waiter entries", () => {
 		c.dispose(r);
 	});
 
-	test("a spawn re-run while its array await is blocked leaves no entry on the members", () => {
+	test("a spawn re-run while its array suspend is blocked leaves no entry on the members", () => {
 		const s = signal(0);
 		const a = c.task((c) => c.suspend(new Promise(() => {})));
 		const b = c.task((c) => c.suspend(new Promise(() => {})));
-		c.spawn(async (c) => {
+		c.spawn((c) => {
 			if (c.get(s) === 0) {
-				await c.suspend([a, b]);
+				c.suspend([a, b], () => {});
 			}
 		});
 		c.set(s, 1);
@@ -246,21 +255,23 @@ describeSrc("waiter entries", () => {
 		const d = deferred();
 		const t = c.task((c) => c.suspend(d.promise), 0);
 		const r1 = root((r) => {
-			r.spawn(async (c) => {
-				await c.suspend(t);
+			r.spawn((c) => {
+				c.suspend(t, () => {}, () => {});
 			});
 			r.spawn((c) => {
 				c.suspend(t, () => {});
 			});
-			r.spawn(async (c) => {
-				await c.suspend([t, t]);
+			r.spawn((c) => {
+				c.suspend([t, t], () => {});
 			});
 		});
 		const log = [];
 		const r2 = root((r) => {
-			r.spawn(async (c) => {
+			r.spawn((c) => {
 				c.shield(true);
-				log.push(await c.suspend(t));
+				c.suspend(t, (v) => {
+					log.push(v);
+				});
 			});
 		});
 		c.dispose(r1);
@@ -272,17 +283,18 @@ describeSrc("waiter entries", () => {
 		expect(log).toEqual([]);
 	});
 
-	test("a disposed spawn that awaited a task in another root leaves no link or entry on it", async () => {
+	test("a disposed spawn that waited on a task in another root leaves no link or entry on it", async () => {
 		let t;
 		const d = deferred();
 		const holder = root((r) => {
-			t = r.task(async (c) => await c.suspend(d.promise));
+			t = r.task((c) => c.suspend(d.promise, (v) => v));
 		});
 		let s;
 		const r = root((r) => {
-			s = r.spawn(async (c) => {
-				await c.suspend(t);
-				await c.suspend(new Promise(() => {}));
+			s = r.spawn((c) => {
+				c.suspend(t, () => {
+					c.suspend(new Promise(() => {}), () => {});
+				});
 			});
 		});
 		d.resolve(1);

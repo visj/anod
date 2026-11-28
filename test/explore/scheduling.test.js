@@ -395,16 +395,17 @@ describe("writes scheduled while the sender queue drains", () => {
 
     /**
      * The same, from a post made in a batch: a write its fn makes before
-     * its first await lands with the batch.
+     * it waits lands with the batch.
+     * PORTED to callbacks (2026-11-28).
      */
     test("a write made synchronously by a post in a batch is applied", async () => {
         const r = c.task(() => "a");
         const saving = signal(false);
         c.batch(() => {
-            c.post(async (cx) => {
+            c.post((cx) => {
                 cx.set(r, "b");
                 c.set(saving, true);
-                await new Promise(() => {});
+                return new Promise(() => {});
             });
         });
         await settle();
@@ -595,15 +596,17 @@ describe("contextual writes (c.set)", () => {
      * Root cause: the IDLE branch of contextSet does `_value = value(sender._value)`
      * and writes it unconditionally (src/internal.js:2054, 2067). It lacks
      * the `write = false` handling for FLAG_MUTABLE in set()/assign().
+     * PORTED to callbacks (2026-11-28).
      */
-    test("c.touch(s, fn) in a step after an await keeps the changed value", async () => {
+    test("c.touch(s, fn) in a step keeps the changed value", async () => {
         const list = signal([]);
         let runs = 0;
         const r = root((r) => {
             r.effect(list, () => { runs++; });
-            r.spawn(async (cx) => {
-                await cx.suspend(Promise.resolve());
-                cx.touch(list, (arr) => { arr.push(1); });
+            r.spawn((cx) => {
+                cx.suspend(Promise.resolve(), () => {
+                    cx.touch(list, (arr) => { arr.push(1); });
+                });
             });
         });
         await settle();

@@ -132,8 +132,8 @@ function violations(nodes) {
 /**
  * A seeded random tree of computes, tasks, effects, spawns and actions,
  * bound and unbound, stable or not, over a few signals. Tasks take a
- * soft shield. Spawns shield their activation and read again after
- * their await, so a
+ * soft shield. Spawns shield their activation and read again in
+ * their step, so a
  * held disposal sweeps nodes with activations in flight. A second root
  * reads computes of the first, from outside it. Steps write signals,
  * resolve promises, pull computes, and dispose owners, with and without
@@ -173,12 +173,11 @@ async function scenario(seed) {
             } else if (kind === 1) {
                 computes.push(reg(cx.compute(a, (v) => v + 1), "kb"));
             } else if (kind === 2) {
-                computes.push(reg(cx.task(async (c) => {
+                computes.push(reg(cx.task((c) => {
                     const v = c.get(a);
                     const k = c.get(b);
                     c.shield();
-                    await c.suspend(wait());
-                    return v + k + c.get(a);
+                    c.suspend(wait(), () => v + k + c.get(a));
                 }, 0, opt()), "t"));
             } else if (kind === 3 && depth < 2) {
                 owners.push(reg(cx.effect((c) => {
@@ -196,18 +195,19 @@ async function scenario(seed) {
                 const tasks = computes.filter((k) => k._flag & FLAG_ASYNC && !(k._flag & FLAG_DISPOSED));
                 const task = tasks.length > 0 && rand() < 0.5 ? pick(tasks) : null;
                 const late = rand() < 0.5;
-                owners.push(reg(cx.spawn(async (c) => {
+                owners.push(reg(cx.spawn((c) => {
                     c.get(a);
                     c.shield(true);
                     const k = c.get(b);
-                    await c.suspend(task !== null ? task : wait());
-                    c.get(pick(senders()));
-                    /** Children made by the continuation: in a held
-                     *  subtree, they are born swept. */
-                    if (late) {
-                        build(c, Math.min(depth + 1, 1));
-                    }
-                    return k;
+                    c.suspend(task !== null ? task : wait(), () => {
+                        c.get(pick(senders()));
+                        /** Children made by the step: in a held
+                         *  subtree, they are born swept. */
+                        if (late) {
+                            build(c, Math.min(depth + 1, 1));
+                        }
+                        return k;
+                    });
                 }, opt()), "sp"));
             } else if (kind === 6) {
                 reg(cx.effect((c) => {
@@ -217,9 +217,8 @@ async function scenario(seed) {
             } else if (kind === 7) {
                 reg(cx.on(a, () => {}), "ab");
             } else {
-                computes.push(reg(cx.task(a, async (v, c) => {
-                    await c.suspend(wait());
-                    return v;
+                computes.push(reg(cx.task(a, (v, c) => {
+                    c.suspend(wait(), () => v);
                 }), "tb"));
             }
         }
@@ -321,9 +320,9 @@ describeSrc("a swept node is unlinked exactly once", () => {
         let k;
         const r = root((c) => {
             k = c.compute(s, (v) => v);
-            c.spawn(async (c) => {
+            c.spawn((c) => {
                 c.shield(true);
-                await c.suspend(new Promise((res) => (release = res)));
+                c.suspend(new Promise((res) => (release = res)), () => { });
             });
         });
         expect(s._sub1).toBe(k);
@@ -353,14 +352,15 @@ describeSrc("a swept node is unlinked exactly once", () => {
         const seen = [];
         const made = [];
         const r = root((c) => {
-            c.spawn(async (c) => {
+            c.spawn((c) => {
                 c.shield(true);
-                await c.suspend(new Promise((res) => (release = res)));
-                made.push(c.compute(s, (v) => v * 10));
-                made.push(c.effect(s, (v) => {
-                    seen.push(v);
-                }));
-                made.push(c.compute((c) => c.get(s) + 1));
+                c.suspend(new Promise((res) => (release = res)), () => {
+                    made.push(c.compute(s, (v) => v * 10));
+                    made.push(c.effect(s, (v) => {
+                        seen.push(v);
+                    }));
+                    made.push(c.compute((c) => c.get(s) + 1));
+                });
             });
         });
         c.dispose(r);

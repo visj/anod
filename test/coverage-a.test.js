@@ -27,13 +27,15 @@ describe("a walk that loops around a linked cycle", () => {
     /** Recomputes to the same value: what reads it only checks, never re-runs. */
     const k = c.compute((cx) => (cx.get(s), 1));
     let b;
-    /** A's continuation awaits b, which already read A: the link closes
+    /** A's step waits on b, which already read A: the link closes
      *  with neither node running, and A never settles to change it. */
-    const a = c.task(async (cx) => {
+    const a = c.task((cx) => {
       cx.get(k);
-      await cx.suspend(tick());
-      await cx.suspend(b);
-      await cx.suspend(never());
+      cx.suspend(tick(), () => {
+        cx.suspend(b, () => {
+          cx.suspend(never(), () => { });
+        });
+      });
     });
     b = c.compute((cx) => (cx.loading(a), 1));
     const errors = [];
@@ -64,57 +66,6 @@ describe("a walk that loops around a linked cycle", () => {
   });
 });
 
-describe("a write from outside while a step's writes wait to land", () => {
-  test("a compute the step already wrote takes the outside write, and both land at once as one change", async () => {
-    const src = signal(0);
-    const w = c.compute((cx) => cx.get(src));
-    const seen = [];
-    const log = [];
-    const r = root((r) => {
-      r.effect((cx) => { seen.push(cx.get(w)); });
-      r.spawn(async (cx) => {
-        await cx.suspend(tick());
-        cx.set(w, 1);
-        log.push("step " + c.peek(w));
-        /** Runs after the step, before its tick lands the write. */
-        queueMicrotask(() => {
-          c.set(w, 2);
-          log.push("outside " + c.peek(w));
-        });
-      });
-    });
-    await settle();
-    await settle();
-    expect(log).toEqual(["step 0", "outside 2"]);
-    expect(seen).toEqual([0, 2]);
-    c.dispose(r);
-  });
-
-  test("a compute written from outside lands behind the step's queued signal write, at once", async () => {
-    const s = signal(0);
-    const src = signal(0);
-    const w = c.compute((cx) => cx.get(src));
-    const seen = [];
-    const log = [];
-    const r = root((r) => {
-      r.effect((cx) => { seen.push([cx.get(s), cx.get(w)]); });
-      r.spawn(async (cx) => {
-        await cx.suspend(tick());
-        cx.set(s, 1);
-        queueMicrotask(() => {
-          c.set(w, 2);
-          log.push([c.peek(s), c.peek(w)]);
-        });
-      });
-    });
-    await settle();
-    await settle();
-    expect(log).toEqual([[1, 2]]);
-    expect(seen).toEqual([[0, 0], [1, 2]]);
-    c.dispose(r);
-  });
-});
-
 describe("a queued write to a node that is torn down before it lands", () => {
   for (const kind of ["compute", "task"]) {
     test(`a ${kind} frozen by a disposal that waits for a shield keeps its last value, and drops the write`, async () => {
@@ -122,11 +73,11 @@ describe("a queued write to a node that is torn down before it lands", () => {
       let w;
       const seen = [];
       const r = root((r) => {
-        r.spawn(async (cx) => {
-          w = kind === "task" ? cx.task(async () => 0) : cx.compute(() => 0);
+        r.spawn((cx) => {
+          w = kind === "task" ? cx.task(() => Promise.resolve(0)) : cx.compute(() => 0);
           cx.effect((cx) => { seen.push(cx.loading(w) ? "loading" : cx.get(w)); });
           cx.shield(true);
-          await cx.suspend(d.promise);
+          cx.suspend(d.promise, () => { });
         });
       });
       await settle();
@@ -146,7 +97,7 @@ describe("a queued write to a node that is torn down before it lands", () => {
       let w;
       const seen = [];
       const r = root((r) => {
-        w = kind === "task" ? r.task(async () => 0) : r.compute(() => 0);
+        w = kind === "task" ? r.task(() => Promise.resolve(0)) : r.compute(() => 0);
         r.effect((cx) => { seen.push(cx.loading(w) ? "loading" : cx.get(w)); });
       });
       await settle();

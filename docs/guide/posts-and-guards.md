@@ -38,20 +38,21 @@ The same thing with a list of todos:
 import { root } from "anod";
 
 root((c) => {
-	const todos = c.task(async (c) => {
-		const res = await c.suspend(fetch("/api/todos", { signal: c.controller().signal }));
-		return res.json();
-	}, []);
+	const todos = c.task(
+		(c) => fetch("/api/todos", { signal: c.controller().signal }).then((res) => res.json()),
+		[]
+	);
 
 	/** One function per endpoint: its guess, its request, and the answer. */
 	function add(c, todo) {
 		c.set(todos, (list) => [...list, todo]);
-		c.suspend(() =>
-			fetch("/api/todos", { method: "POST", body: JSON.stringify(todo) })
-				.then((res) => res.json())
-				.then((saved) => {
-					c.set(todos, (list) => list.map((t) => (t === todo ? saved : t)));
-				})
+		c.suspend(
+			() =>
+				fetch("/api/todos", { method: "POST", body: JSON.stringify(todo) })
+					.then((res) => res.json()),
+			(saved) => {
+				c.set(todos, (list) => list.map((t) => (t === todo ? saved : t)));
+			}
 		);
 	}
 
@@ -73,26 +74,28 @@ root((c) => {
 `c.post()` is on the global `c`, on roots, effects and spawns, and on a post's own `c`. A post ends with what its fn does:
 
 * **Nothing:** it settles in the tick it started in.
-* **`c.suspend(request)`:** `request(resolve, reject)` is the post's request, and a promise it returns is adopted. In a fn that returns no promise, the request's outcome ends the post.
-* **A promise it returns,** as an async fn does: the post ends when it settles. Inside it, `await c.suspend(request)` gives the request's answer.
+* **`c.suspend(request)`:** `request(resolve, reject)` is the post's request, and a thenable it returns is adopted. The request's answer ends the post.
+* **`c.suspend(request, onResolve, onReject)`:** the answer runs `onResolve`, or `onReject` with a `Defect`, as the post's next step. What the step writes is the post's, and is dropped if the post fails. A `c.suspend()` it makes is the next request, and its return ends the post; a throw fails it.
+* **A thenable it returns:** the post ends when it settles. Its `then` reaction is not a step: a write made there is a write from outside, not the post's.
 
 ```ts
-async function setQuantity(c, n) {
+function setQuantity(c, n) {
 	c.set(qty, n);
-	const answer = await c.suspend(() => api.putQuantity(n));
-	c.set(qty, answer.quantity);
+	c.suspend(() => api.putQuantity(n), (answer) => {
+		c.set(qty, answer.quantity);
+	});
 }
 ```
 
-* **Requests are sent in order.** A request passed to `c.suspend()` as a function is called when it is the post's turn: posts that write the same task send one at a time, in the order they started. Three clicks on a plus button send three requests, one after the other, while the count shows the last click at once. Posts that write different tasks send at once. A promise passed to `c.suspend()` is a request already sent, which nothing can order, so it is returned as it is.
+* **Requests are sent in order.** A request passed to `c.suspend()` as a function is called when it is the post's turn: posts that write the same task send one at a time, in the order they started. Three clicks on a plus button send three requests, one after the other, while the count shows the last click at once. Posts that write different tasks send at once. A thenable passed to `c.suspend()` is a request already sent, which nothing can order: its answer is taken in the post's turn.
 * **An answer lands in its own post's place.** A write a post makes when its request is answered goes where its first write went: under the writes that other posts made since. The answer to the first click never overwrites the third.
 * **Values and updaters.** A value, `c.set(task, 4)`, is what the task shows until a later write. An updater, `c.set(task, (v) => v + 1)`, is kept and replayed when the writes before it change: when an earlier post fails, or its answer differs from its guess.
 * **One request, several tasks.** A post can write any number of tasks. Its writes land in one tick, and are kept or dropped together. A post that makes two requests in sequence keeps its writes shown until both are done.
-* **The task is loading meanwhile.** While a post that wrote a task is unsettled, `is(Status.Loading)` is true, `c.loading(task)` sees it, and a node that awaits the task waits for the value the posts leave. The task doesn't run its own fn until they have settled: a load in flight when the first write lands is dropped, since nothing can tell whether it read the server before or after the post, and the task loads again afterwards. So do a dependency that changed and a `refresh()` made meanwhile.
+* **The task is loading meanwhile.** While a post that wrote a task is unsettled, `is(Status.Loading)` is true, `c.loading(task)` sees it, and a node that waits on the task waits for the value the posts leave. The task doesn't run its own fn until they have settled: a load in flight when the first write lands is dropped, since nothing can tell whether it read the server before or after the post, and the task loads again afterwards. So do a dependency that changed and a `refresh()` made meanwhile.
 * **A plain updater written while posts are unsettled** is replayed like a post's, so a message the server pushes meanwhile is applied over a post's answer, not over its guess.
 * **Nothing sees half a tick.** A post's request is sent, and its failure handled, once every write of the tick that started it has landed.
 * **A post runs to completion.** Nothing re-runs or disposes it, not even the disposal of the owner that posted.
-* **A failed post** goes to the `c.recover()` handlers of the owner that posted, as a panic. With none, the flush throws it: to the caller of `reject()`, or as an unhandled rejection.
+* **A failed post** goes to the `c.recover()` handlers of the owner that posted, as a panic, and on up its owners. If that owner was disposed meanwhile, as when a component posts and unmounts, the failure goes to the live owners above it. With no handler, the flush throws it: to the caller of `reject()`, or out of a thenable's reaction, as an unhandled rejection.
 * **Signals and computes** are written by a post as by any run: a plain write, which a failure doesn't undo.
 
 ## Guarded writes: `c.guard()`
@@ -100,31 +103,31 @@ async function setQuantity(c, n) {
 A node that writes what it reads runs again: its write is a change like any other. Usually that's what you want. Sometimes the write *is* the node's own result, and running again only repeats the work. The classic case is a save that writes the server's copy back, with a timestamp the server added:
 
 ```ts
-c.spawn(async (c) => {
-	const doc = c.get(draft);
-	const saved = await c.suspend(api.save(doc));
-	c.set(draft, saved); // runs the spawn again: it saves again, gets a new stamp, writes it...
+c.spawn((c) => {
+	c.suspend(api.save(c.get(draft)), (saved) => {
+		c.set(draft, saved); // runs the spawn again: it saves again, gets a new stamp, writes it...
+	});
 });
 ```
 
 That is an endless save loop. `c.guard(fn)` makes the write without running its writer again:
 
 ```ts
-c.spawn(async (c) => {
-	const doc = c.get(draft);
-	const saved = await c.suspend(api.save(doc));
-	c.guard((c) => c.set(draft, saved)); // saved once per edit
+c.spawn((c) => {
+	c.suspend(api.save(c.get(draft)), (saved) => {
+		c.guard((c) => c.set(draft, saved)); // saved once per edit
+	});
 });
 ```
 
 Everything else that reads `draft` sees the new copy. Only the spawn that wrote it doesn't run.
 
-* **It lands when the flush its writer ran in has drained**, before the write that started that flush returns: everything else that flush runs has run, and only then do the writer's guards land, together, in a commit of their own. A guard made after an `await` lands when that step ends, with the step's writes. What `fn` writes lands together, a guard made inside `fn` joins it, and all of a writer's guards land as one.
+* **It lands when the flush its writer ran in has drained**, before the write that started that flush returns: everything else that flush runs has run, and only then do the writer's guards land, together, in a commit of their own. A guard made in a step lands once the flush that the step ran in has drained. What `fn` writes lands together, a guard made inside `fn` joins it, and all of a writer's guards land as one.
 * **It guards the writer through computes too.** A compute over `draft` that the spawn reads doesn't run it again either. That compute is brought up to date as the guard lands, so a later change to it from anywhere else still reaches the spawn.
 * **A change from anywhere else runs the writer**, and it then reads its own writes as they are. If the writer has been marked by another change by the time the guard lands, it runs again as usual.
 * **Every write `fn` makes is guarded**, through whichever `c`. Writes made outside `fn` are plain writes.
-* **A guard whose run has ended is dropped**, as a stale continuation is: if the writer ran again or was disposed before the guard lands, `fn` never runs, and the new run decides for itself. In the save above, an edit made while a save is in flight runs the spawn again, so that save's copy never overwrites the edit. An effect that clamps what it reads works the same way: if the same flush changes the value again before its guard lands, the effect runs again, and the old clamp is dropped.
-* **`fn` gets the writer's context**, after its run: read with `c.peek(x)`. On a compute or an effect, `c.get()` throws there. On a task or a spawn that is waiting, it tracks, as any read through its `c` after an `await` does.
+* **A guard whose run has ended is dropped**, as a stale step is: if the writer ran again or was disposed before the guard lands, `fn` never runs, and the new run decides for itself. In the save above, an edit made while a save is in flight runs the spawn again, so that save's copy never overwrites the edit. An effect that clamps what it reads works the same way: if the same flush changes the value again before its guard lands, the effect runs again, and the old clamp is dropped.
+* **`fn` gets the writer's context**, after its run: read with `c.peek(x)`. `c.get()` throws there, `"Cannot use a context outside its run"`, on every context: on a task or a spawn that is waiting too, since only its fn and its steps are its run.
 * **A throw keeps the writes made before it**, as in `c.batch()`. The error goes to the writer's owners' `c.recover()` handlers, and what none takes the flush throws, as it does an effect's error.
 * **Async derivations aren't covered.** If a task reads `draft`, it loads again, and its settle later reaches the spawn as a change of its own.
 * **A post inside `fn` is a plain post.** Its first write is made while `fn` runs, so it is guarded, but its answer and its rollback land later, unguarded. Guards are for sync writes.

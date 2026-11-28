@@ -124,17 +124,19 @@ describe("findings", () => {
 	 * posts 3 is requested only once user 3 answers, so the two requests run one
 	 * after the other. Same with a task as the joiner, and with or without the
 	 * first pair answered. Without the early answer both start at once.
+	 * PORTED to callbacks (2026-11-28).
 	 */
 	test("switching user while a joined page waits on one of its two queries starts both requests at once", async () => {
 		const api = makeApi();
 		const ui = [];
 		const id = signal(1);
 		root((c) => {
-			const user = c.task(id, async (i, c) => await c.suspend(api.call("user" + i)));
-			const posts = c.task(id, async (i, c) => await c.suspend(api.call("posts" + i)));
-			c.spawn(async (c) => {
-				const [u, p] = await c.suspend([user, posts]);
-				ui.push(u + "|" + p);
+			const user = c.task(id, (i, c) => c.suspend(api.call("user" + i), (v) => v));
+			const posts = c.task(id, (i, c) => c.suspend(api.call("posts" + i), (v) => v));
+			c.spawn((c) => {
+				c.suspend([user, posts], ([u, p]) => {
+					ui.push(u + "|" + p);
+				});
 			});
 		});
 		c.set(id, 2);
@@ -176,14 +178,15 @@ describe("findings", () => {
 	 * global c, or once the spawn has settled, the same write is immediate, and
 	 * so are sp.refresh() and sp.dispose() from the same handler on the same
 	 * loading node.
+	 * PORTED to callbacks (2026-11-28).
 	 */
 	test("a message handler writing through its spawn's c while the spawn waits reads its write back", async () => {
 		const incoming = signal(null);
 		let onMessage;
 		root((c) => {
-			c.spawn(async (c) => {
+			c.spawn((c) => {
 				onMessage = (m) => c.set(incoming, m);
-				await c.suspend(never());
+				c.suspend(never(), () => {});
 			});
 		});
 		await idle();
@@ -197,7 +200,8 @@ describe("findings", () => {
 /* ------------------------------------------------------------------ */
 
 describe("uncovered guarantees (passing)", () => {
-	/** Replaces the round's autosave finding, whose effect posted to doc and read c.loading(doc) in one run: a loop of its own making. The effect that posts is bound to its input, and the saving state is read beside it. */
+	/** Replaces the round's autosave finding, whose effect posted to doc and read c.loading(doc) in one run: a loop of its own making. The effect that posts is bound to its input, and the saving state is read beside it.
+	 *  PORTED to callbacks (2026-11-28). */
 	test("an autosave bound to the draft saves each draft once, and a sibling shows the saving state", async () => {
 		const api = makeApi();
 		const draft = signal("a");
@@ -205,9 +209,9 @@ describe("uncovered guarantees (passing)", () => {
 		const ui = [];
 		root((c) => {
 			c.effect(draft, (d, c) => {
-				c.post(async (c) => {
+				c.post((c) => {
 					c.set(doc, d);
-					await c.suspend(api.call("save " + d));
+					c.suspend(api.call("save " + d), () => {});
 				});
 			});
 			c.effect((c) => { ui.push(c.loading(doc) ? "saving" : "saved"); });
@@ -229,7 +233,7 @@ describe("uncovered guarantees (passing)", () => {
 		const route = signal("home");
 		const app = root((c) => {
 			c.effect(route, (r, c) => {
-				const data = c.task(async (c) => await c.suspend(api.call(r, c.controller().signal)));
+				const data = c.task((c) => c.suspend(api.call(r, c.controller().signal), (v) => v));
 				c.effect((c) => {
 					ui.push(c.loading(data) ? r + ": loading" : r + ": " + c.get(data));
 				});
@@ -251,14 +255,16 @@ describe("uncovered guarantees (passing)", () => {
 			const api = makeApi();
 			const ui = [];
 			const app = root((c) => {
-				const user = c.task(async (c) => await c.suspend(api.call("user", c.controller().signal)));
-				c.spawn(async (c) => {
-					const u = await c.suspend(user);
-					const posts = await c.suspend(api.call("posts:" + u, c.controller().signal));
-					ui.push(posts);
+				const user = c.task((c) => c.suspend(api.call("user", c.controller().signal), (v) => v));
+				c.spawn((c) => {
+					c.suspend(user, (u) => {
+						c.suspend(api.call("posts:" + u, c.controller().signal), (posts) => {
+							ui.push(posts);
+						});
+					});
 				});
 				c.effect((c) => {
-					const inner = c.task(async (c) => await c.suspend(api.call("inner", c.controller().signal)));
+					const inner = c.task((c) => c.suspend(api.call("inner", c.controller().signal), (v) => v));
 					c.effect((c) => ui.push("inner " + (c.loading(inner) ? "…" : c.get(inner))));
 				});
 			});
@@ -280,14 +286,16 @@ describe("uncovered guarantees (passing)", () => {
 		const ui = [];
 		const userId = signal(1);
 		root((c) => {
-			const user = c.task(userId, async (id, c) => await c.suspend(api.call("user" + id, c.controller().signal)));
-			const projects = c.task(async (c) => {
-				const u = await c.suspend(user);
-				return await c.suspend(api.call("projects:" + u, c.controller().signal));
+			const user = c.task(userId, (id, c) => c.suspend(api.call("user" + id, c.controller().signal), (v) => v));
+			const projects = c.task((c) => {
+				c.suspend(user, (u) => {
+					c.suspend(api.call("projects:" + u, c.controller().signal), (v) => v);
+				});
 			});
-			const details = c.task(async (c) => {
-				const p = await c.suspend(projects);
-				return await c.suspend(api.call("details:" + p, c.controller().signal));
+			const details = c.task((c) => {
+				c.suspend(projects, (p) => {
+					c.suspend(api.call("details:" + p, c.controller().signal), (v) => v);
+				});
 			});
 			c.effect((c) => {
 				if (c.loading([user, projects, details])) {
@@ -333,10 +341,11 @@ describe("uncovered guarantees (passing)", () => {
 				log.push("mount " + r);
 				c.cleanup(() => log.push("unmount " + r));
 				if (r === "edit") {
-					c.spawn(async (c) => {
+					c.spawn((c) => {
 						c.shield(true);
-						await c.suspend(api.call("save"));
-						log.push("saved");
+						c.suspend(api.call("save"), () => {
+							log.push("saved");
+						});
 					});
 				}
 			});
@@ -361,13 +370,14 @@ describe("uncovered guarantees (passing)", () => {
 				});
 			const app = root((c) => {
 				c.cleanup(() => log.push("shutdown finished"));
-				c.spawn(async (c) => {
+				c.spawn((c) => {
 					c.shield(true);
 					c.recover((e) => log.push("recover " + e.error.name));
 					c.cleanup(() => log.push("spawn cleanup"));
 					const signal = AbortSignal.any([c.controller().signal, AbortSignal.timeout(10)]);
-					await c.suspend(fakeFetch(signal));
-					log.push("unreachable");
+					c.suspend(fakeFetch(signal), () => {
+						log.push("unreachable");
+					});
 				});
 			});
 			c.dispose(app);
@@ -424,18 +434,18 @@ describe("uncovered guarantees (passing): interop", () => {
 				on("effect", c);
 			});
 			c.effect(tick, (v, c) => on("bound", c));
-			c.spawn(async (c) => {
+			c.spawn((c) => {
 				c.get(tick);
 				on("spawn", c);
-				await c.suspend(Promise.resolve());
+				c.suspend(Promise.resolve(), () => {});
 			});
 			const k = c.compute((c) => {
 				on("compute", c);
 				return c.get(tick);
 			});
-			const t = c.task(async (c) => {
+			const t = c.task((c) => {
 				on("task", c);
-				return c.get(tick);
+				return Promise.resolve(c.get(tick));
 			});
 			c.effect((c) => {
 				c.get(k);
@@ -458,17 +468,20 @@ describeSrc("uncovered guarantees (passing): long sessions", () => {
 		const r = c.task((c) => c.suspend(never()), 0);
 		const tasks = [];
 		root((c) => {
-			const viaAwait = c.task(async (c) => await c.suspend(never()));
-			const viaCallback = c.task(async (c) => await c.suspend(never()));
-			const viaMount = c.task(async (c) => await c.suspend(never()));
-			tasks.push(viaAwait, viaCallback, viaMount);
-			c.spawn(async (c) => {
+			const viaStep = c.task((c) => c.suspend(never(), () => {}));
+			const viaCallback = c.task((c) => c.suspend(never(), () => {}));
+			const viaMount = c.task((c) => c.suspend(never(), () => {}));
+			tasks.push(viaStep, viaCallback, viaMount);
+			/** Waits on the task from a step, not from the fn. */
+			c.spawn((c) => {
 				c.get(tick);
-				await c.suspend(viaAwait);
+				c.suspend(Promise.resolve(), () => {
+					c.suspend(viaStep, () => {});
+				});
 			});
-			c.spawn(async (c) => {
+			c.spawn((c) => {
 				c.get(tick);
-				await c.suspend(r);
+				c.suspend(r, () => {});
 			});
 			c.spawn((c) => {
 				c.get(tick);
@@ -476,8 +489,8 @@ describeSrc("uncovered guarantees (passing): long sessions", () => {
 			});
 			c.effect(show, (on, c) => {
 				if (on) {
-					c.spawn(async (c) => {
-						await c.suspend(viaMount);
+					c.spawn((c) => {
+						c.suspend(viaMount, () => {});
 					});
 				}
 			});

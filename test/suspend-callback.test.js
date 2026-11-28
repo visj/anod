@@ -139,10 +139,9 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		let src, dst;
 		const r = root((r) => {
 			let d = deferred();
-			src = r.task(async (cx) => {
-				await cx.suspend(d.promise);
+			src = r.task((cx) => cx.suspend(d.promise, () => {
 				throw new Defect("bad", Defect.Refuse);
-			});
+			}));
 			dst = r.task((cx) => {
 				cx.suspend(src, (v) => v);
 			});
@@ -196,10 +195,9 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		const s = signal(1);
 		const got = [];
 		const r = root((r) => {
-			const task = r.task(async (cx) => {
+			const task = r.task((cx) => {
 				const v = cx.get(s);
-				await cx.suspend(tick());
-				return v;
+				return cx.suspend(tick(), () => v);
 			});
 			r.spawn((cx) => {
 				cx.suspend(task, (v) => {
@@ -318,10 +316,9 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		const s = signal(1);
 		const got = [];
 		const r = root((r) => {
-			const task = r.task(async (cx) => {
+			const task = r.task((cx) => {
 				const v = cx.get(s);
-				await cx.suspend(tick());
-				return v;
+				return cx.suspend(tick(), () => v);
 			});
 			const tenfold = r.compute(task, (v) => v * 10);
 			r.spawn((cx) => {
@@ -374,26 +371,6 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 			}
 		});
 		expect(caught).toEqual(Array(3).fill("Cannot call suspend() on a node that is already suspended"));
-		c.dispose(r);
-	});
-
-	test("an async spawn cannot use the callback form after an await", async () => {
-		let g, caught;
-		const r = root((r) => {
-			g = gate(r);
-			r.spawn(async (cx) => {
-				await cx.suspend(tick());
-				try {
-					cx.suspend(g.task, () => {});
-				} catch (err) {
-					caught = err;
-				}
-			});
-		});
-		await settle();
-		expect(caught.message).toBe("Cannot suspend() with callbacks in an async fn");
-		g.resolve(1);
-		await settle();
 		c.dispose(r);
 	});
 });
@@ -495,39 +472,15 @@ describe("settle order", () => {
 	 * an array await whose members depend on each other gets a snapshot
 	 * from one moment.
 	 */
-	test("an array await over dependent tasks sees one consistent snapshot", async () => {
-		const s = signal(1);
-		const seen = [];
-		const r = root((r) => {
-			const t = r.task(async (cx) => {
-				const v = cx.get(s);
-				await cx.suspend(new Promise((res) => setTimeout(res, 1)));
-				return v;
-			});
-			const d = r.task(async (cx) => cx.get(t) * 10);
-			r.spawn(async (cx) => {
-				const [a, b] = await cx.suspend([t, d]);
-				seen.push([a, b]);
-			});
-		});
-		await new Promise((res) => setTimeout(res, 20));
-		expect(seen).toEqual([[1, 10]]);
-		c.set(s, 2);
-		await new Promise((res) => setTimeout(res, 20));
-		expect(seen).toEqual([[1, 10], [2, 20]]);
-		c.dispose(r);
-	});
-
 	test("the callback form over dependent tasks sees one consistent snapshot", async () => {
 		const s = signal(1);
 		const seen = [];
 		const r = root((r) => {
-			const t = r.task(async (cx) => {
+			const t = r.task((cx) => {
 				const v = cx.get(s);
-				await cx.suspend(new Promise((res) => setTimeout(res, 1)));
-				return v;
+				return cx.suspend(new Promise((res) => setTimeout(res, 1)), () => v);
 			});
-			const d = r.task(async (cx) => cx.get(t) * 10);
+			const d = r.task((cx) => Promise.resolve(cx.get(t) * 10));
 			r.spawn((cx) => {
 				cx.suspend([t, d], (values) => {
 					seen.push(values);
@@ -628,10 +581,9 @@ describe("a run that ends before its callbacks run", () => {
 	test("a promise onReject returns is adopted, and the task settles with what it gives", async () => {
 		let t;
 		const r = root((r) => {
-			const bad = r.task(async (cx) => {
-				await cx.suspend(tick());
+			const bad = r.task((cx) => cx.suspend(tick(), () => {
 				throw new Error("bad");
-			});
+			}));
 			t = r.task((cx) =>
 				cx.suspend(
 					bad,
@@ -649,10 +601,7 @@ describe("a run that ends before its callbacks run", () => {
 
 	test("a refused task hands onReject its REFUSE Defect; without one, a spawn's recover gets a PANIC and a task fails with the same Defect", async () => {
 		const d = deferred();
-		const t = c.task(async (c) => {
-			await c.suspend(d.promise);
-			return c.refuse("nope");
-		});
+		const t = c.task((c) => c.suspend(d.promise, () => c.refuse("nope")));
 		const seen = [];
 		c.spawn((c) => {
 			c.suspend(t, () => {}, (e) => {
@@ -665,7 +614,7 @@ describe("a run that ends before its callbacks run", () => {
 			});
 			c.suspend(t, () => seen.push("resolved"));
 		});
-		const w = c.task(async (c) => await c.suspend(t));
+		const w = c.task((c) => c.suspend(t, (v) => v));
 		d.resolve();
 		await settle();
 		expect(seen).toEqual([["onReject", Defect.Refuse, "nope"], ["recover", Defect.Panic, "nope"]]);
@@ -706,18 +655,23 @@ describe("callback waiters across the task's re-runs", () => {
 		c.dispose(r);
 	});
 
-	test("a callback waiter that writes the task's dep moves the other waiters on to the new value", async () => {
+	/** Every waiter of one settle is resumed in one transaction, so a
+	 *  write one of them makes lands after all have seen the value; then
+	 *  each follows the task to its new value. */
+	test("a callback waiter that writes the task's dep: every waiter sees the settled value, then all follow the task to the new one", async () => {
 		const s = signal(0);
 		const ds = [deferred(), deferred()];
 		const log = [];
 		let t;
 		const r = root((r) => {
-			t = r.task(async (cx) => {
+			t = r.task((cx) => {
 				const n = cx.get(s);
-				return await cx.suspend(ds[n].promise);
+				return cx.suspend(ds[n].promise, (v) => v);
 			});
-			r.spawn(async (cx) => {
-				log.push("A" + (await cx.suspend(t)));
+			r.spawn((cx) => {
+				cx.suspend(t, (v) => {
+					log.push("A" + v);
+				});
 			});
 			r.spawn((cx) => {
 				cx.suspend(t, (v) => {
@@ -727,17 +681,19 @@ describe("callback waiters across the task's re-runs", () => {
 					}
 				});
 			});
-			r.spawn(async (cx) => {
-				log.push("C" + (await cx.suspend(t)));
+			r.spawn((cx) => {
+				cx.suspend(t, (v) => {
+					log.push("C" + v);
+				});
 			});
 		});
 		ds[0].resolve("x");
 		await settle();
-		expect(log).toEqual(["Bx"]);
+		expect(log).toEqual(["Ax", "Bx", "Cx"]);
 		expect(t.is(Status.Loading)).toBe(true);
 		ds[1].resolve("y");
 		await settle();
-		expect(log.slice().sort()).toEqual(["Ay", "Bx", "By", "Cy"]);
+		expect(log.slice().sort()).toEqual(["Ax", "Ay", "Bx", "By", "Cx", "Cy"]);
 		c.dispose(r);
 	});
 

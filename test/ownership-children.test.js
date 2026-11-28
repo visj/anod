@@ -223,17 +223,18 @@ describe("children an owner's re-run replaces", () => {
         c.dispose(r);
     });
 
-    test("a child a spawn creates after its await goes with the spawn's re-run, before the spawn's cleanup", async () => {
+    test("a child a spawn creates in its step goes with the spawn's re-run, before the spawn's cleanup", async () => {
         const s = signal(0);
         const log = [];
         const r = root((r) => {
-            r.spawn(async (cx) => {
+            r.spawn((cx) => {
                 const v = cx.get(s);
                 cx.cleanup(() => log.push("sp-clean" + v));
-                await cx.suspend(tick());
-                cx.effect((cx2) => {
-                    log.push("child" + v);
-                    cx2.cleanup(() => log.push("child-clean" + v));
+                cx.suspend(tick(), () => {
+                    cx.effect((cx2) => {
+                        log.push("child" + v);
+                        cx2.cleanup(() => log.push("child-clean" + v));
+                    });
                 });
             });
         });
@@ -559,11 +560,12 @@ describe("lists of item effects", () => {
         root((r) => {
             r.effect((cx) => {
                 for (const it of cx.get(items)) {
-                    cx.spawn(async (cx2) => {
+                    cx.spawn((cx2) => {
                         cx2.cleanup(() => log.push("row" + it));
-                        await cx2.suspend(d.promise);
-                        cx2.effect((cx3) => cx3.cleanup(() => log.push("child" + it)));
-                        log.push("mounted" + it);
+                        cx2.suspend(d.promise, () => {
+                            cx2.effect((cx3) => cx3.cleanup(() => log.push("child" + it)));
+                            log.push("mounted" + it);
+                        });
                     });
                 }
             });

@@ -267,12 +267,13 @@ describeSrc("subscriptions left after disposal", () => {
 		const r = root((r) => {
 			r.effect((cx) => cx.get(s));
 			r.on(s, () => {});
-			r.spawn(async (cx) => {
+			r.spawn((cx) => {
 				cx.get(s);
 				cx.shield(true);
-				await cx.suspend(new Promise((res) => (release = res)));
-				cx.get(s);
-				cx.effect((cx2) => cx2.get(s));
+				cx.suspend(new Promise((res) => (release = res)), () => {
+					cx.get(s);
+					cx.effect((cx2) => cx2.get(s));
+				});
 			});
 		});
 		expect(subs(s)).toBe(3);
@@ -284,13 +285,13 @@ describeSrc("subscriptions left after disposal", () => {
 		expect(subs(s)).toBe(0);
 	});
 
-	test("disposing a root while its spawn awaits its task leaves no subscription", async () => {
+	test("disposing a root while its spawn waits on its task leaves no subscription", async () => {
 		const id = signal(1);
 		let release;
 		const r = root((r) => {
-			const t = r.task(id, async (v, cx) => await cx.suspend(new Promise((res) => (release = res))));
-			r.spawn(async (cx) => {
-				await cx.suspend(t);
+			const t = r.task(id, (v, cx) => { cx.suspend(new Promise((res) => (release = res)), (w) => w); });
+			r.spawn((cx) => {
+				cx.suspend(t, () => { });
 			});
 		});
 		c.dispose(r);
@@ -300,15 +301,16 @@ describeSrc("subscriptions left after disposal", () => {
 		expect(subs(id)).toBe(0);
 	});
 
-	test("a spawn re-run 50 times before its await settles keeps one subscription per signal it read", async () => {
+	test("a spawn re-run 50 times before its suspend settles keeps one subscription per signal it read", async () => {
 		const q = signal("");
 		const page = signal(0);
 		let sp;
 		root((r) => {
-			sp = r.spawn(async (cx) => {
+			sp = r.spawn((cx) => {
 				cx.get(q);
-				await cx.suspend(new Promise(() => {}));
-				cx.get(page);
+				cx.suspend(new Promise(() => {}), () => {
+					cx.get(page);
+				});
 			});
 		});
 		for (let i = 0; i < 50; i++) {
@@ -327,11 +329,12 @@ describeSrc("subscriptions left after disposal", () => {
 		const log = [];
 		const gates = [];
 		const r = root((r) => {
-			r.spawn(async (cx) => {
+			r.spawn((cx) => {
 				const va = cx.get(a);
 				const gate = new Promise((res) => gates.push(res));
-				await cx.suspend(gate);
-				log.push("run" + va + ":" + cx.get(b));
+				cx.suspend(gate, () => {
+					log.push("run" + va + ":" + cx.get(b));
+				});
 			}, Mode.Stable);
 		});
 		c.set(a, 1);
@@ -356,9 +359,9 @@ describeSrc("subscriptions left after disposal", () => {
  */
 describeSrc("a node disposed by dispose(true) in its own run", () => {
 	function held(r) {
-		r.spawn(async (cx) => {
+		r.spawn((cx) => {
 			cx.shield(true);
-			await cx.suspend(new Promise(() => {}));
+			cx.suspend(new Promise(() => {}), () => { });
 		});
 	}
 

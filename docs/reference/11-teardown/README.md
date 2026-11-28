@@ -12,7 +12,7 @@ A live subscription to a chat channel. Switching channels closes the old socket 
 ```js
 c.effect(channel, (name, c) => {
 	const last = signal("waiting");
-	const socket = api.connect(name, (msg) => last.set(msg));
+	const socket = api.connect(name, (msg) => c.set(last, msg));
 	c.cleanup(() => socket.close());
 	c.effect(last, (msg) => show(`${name}: ${msg}`));
 });

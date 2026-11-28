@@ -149,7 +149,8 @@ describe("guarded writes", () => {
 	 *  path? no. The scenario runs in a child process, since the error
 	 *  is an expected unhandled rejection, which bun's runner reports as
 	 *  a failure of whatever test is running.
-	 *  SKEPTIC: CONFIRMED — landGuard()'s `if (queued()) flush();` sits outside the try; wrapping it in try/catch that rethrows from RESOLVED.then (as landGuards does) makes this pass with no other test changing (tried on a copy of the full suite). */
+	 *  SKEPTIC: CONFIRMED — landGuard()'s `if (queued()) flush();` sits outside the try; wrapping it in try/catch that rethrows from RESOLVED.then (as landGuards does) makes this pass with no other test changing (tried on a copy of the full suite).
+	 *  PORTED to callbacks (2026-11-28). */
 	test("a guard still lands when the writes its step queued before it fail", () => {
 		const url = pathToFileURL(fileURLToPath(new URL("../../src/index.js", import.meta.url))).href;
 		const script = `
@@ -160,10 +161,11 @@ describe("guarded writes", () => {
 				const b = signal(0);
 				root((r) => { r.effect((c) => { if (c.get(a) === 1) throw new Error("boom"); }); });
 				root((r) => {
-					r.spawn(async (c) => {
-						await c.suspend(Promise.resolve());
-						c.set(a, 1);
-						c.guard((c) => c.set(b, 1));
+					r.spawn((c) => {
+						c.suspend(Promise.resolve(), () => {
+							c.set(a, 1);
+							c.guard((c) => c.set(b, 1));
+						});
 					});
 				});
 				await new Promise((res) => setTimeout(res, 5));
@@ -296,53 +298,37 @@ describe("guarded writes", () => {
 	 *  a parked run's c.get() tracks. Hot path? no.
 	 *  SKEPTIC: DOWNGRADE (to DESIGN-QUESTION) — this matches how a listener's read on a parked run behaves everywhere else (async.md: reads track as after an await), so the engine is consistent. What's wrong is guide line "Its reads aren't tracked: the run is over", which doesn't hold for a parked task or spawn. Either fix the doc or make fn's reads untracked. */
 	/** Decided (D10): the engine is consistent, the guide changed. fn on
-	 *  a waiting spawn reads through its c as after an await: it tracks. */
-	test("a read in fn on a parked spawn's context tracks, as a read after an await does", async () => {
+	 *  a waiting spawn reads through its c as after an await: it tracks.
+	 *  PORTED to callbacks (2026-11-28). With callbacks only, a parked run
+	 *  has no code running: only its fn and its steps read through its c.
+	 *  fn's read throws, as on a sync context, and tracks nothing. */
+	test("a read in fn on a parked spawn's context throws, as on a sync context, and tracks nothing", async () => {
 		const o = signal(0);
 		let runs = 0;
+		let caught = null;
 		const r = root((r) => {
-			r.spawn(async (c) => {
+			r.spawn((c) => {
 				runs++;
 				c.guard((c) => {
 					try {
 						c.get(o);
 					} catch (e) {
-						/* throwing like a sync context would be fine too */
+						caught = e;
 					}
 				});
-				await c.suspend(new Promise(() => {}));
+				c.suspend(new Promise(() => {}), () => {});
 			});
 		});
 		await settle();
+		expect(caught && caught.message).toBe("Cannot use a context outside its run");
 		c.set(o, 1);
 		await settle();
-		expect(runs).toBe(2);
+		expect(runs).toBe(1);
 		c.dispose(r);
 	});
 });
 
 describe("pinned (passing)", () => {
-	test("an awaited task that the guarded write settles resumes after the guard: its write reaches the writer", async () => {
-		const x = signal(0);
-		const seen = [];
-		const r = root((r) => {
-			const tk = r.task((c) => c.suspend(() => {}));
-			r.spawn(async (c) => {
-				const v = await c.suspend(tk);
-				c.set(x, v);
-			});
-			r.effect((c) => {
-				seen.push(c.get(x));
-				if (seen.length === 1) {
-					c.guard((c) => c.set(tk, 7));
-				}
-			});
-		});
-		await settle();
-		expect(seen).toEqual([0, 7]);
-		c.dispose(r);
-	});
-
 	test("a writable compute that writes itself in a guard keeps the write and doesn't run again", async () => {
 		const s = signal(1);
 		let runs = 0;
