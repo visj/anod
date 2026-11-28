@@ -358,3 +358,59 @@ describeSrc("a step that reads a dep far back in _deps", () => {
 		expect(depCount(node)).toBe(12);
 	});
 });
+
+describeSrc("a task re-run while a step that linked far back still loads", () => {
+	test("drops the copy before the re-run, which ends at once", async () => {
+		const sigs = [];
+		for (let i = 0; i < 12; i++) {
+			sigs.push(signal(i));
+		}
+		const mode = signal(0);
+		let node;
+		root((r) => {
+			node = r.task((c) => {
+				for (const s of sigs) {
+					c.get(s);
+				}
+				if (c.get(mode) === 1) {
+					return 5;
+				}
+				c.suspend(Promise.resolve(1), () => {
+					c.get(sigs[1]);
+					c.suspend(new Promise(() => {}), (v) => v);
+				});
+			});
+		});
+		await settle();
+		c.set(mode, 1);
+		expect(c.peek(node)).toBe(5);
+		expect(depCount(node)).toBe(13);
+		expect(node._flag & (1 << 7)).toBe(0);
+	});
+
+	test("a spawn too", async () => {
+		const sigs = [];
+		for (let i = 0; i < 12; i++) {
+			sigs.push(signal(i));
+		}
+		const mode = signal(0);
+		let node;
+		root((r) => {
+			node = r.spawn((c) => {
+				for (const s of sigs) {
+					c.get(s);
+				}
+				if (c.get(mode) === 1) {
+					return;
+				}
+				c.suspend(Promise.resolve(1), () => {
+					c.get(sigs[1]);
+					c.suspend(new Promise(() => {}), () => {});
+				});
+			});
+		});
+		await settle();
+		c.set(mode, 1);
+		expect(depCount(node)).toBe(13);
+	});
+});

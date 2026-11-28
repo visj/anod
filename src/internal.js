@@ -3482,15 +3482,10 @@ EffectProto._update = function () {
 		this._flag &= ~FLAG_SOFT;
 	}
 
+	/** The run it replaces never settled: resetFiber dropped the
+	 *  copies its reads across steps linked. */
 	if (flag & FLAG_LOADING) {
 		this._flag &= ~(FLAG_LOADING | FLAG_SUSPEND);
-		/** The run it replaces never settled, so the duplicate links
-		 *  its reads across steps left are dropped here: the sweep
-		 *  below stamps senders, and keeps every link to one read
-		 *  again. */
-		if (flag & FLAG_LINKED) {
-			settleDeps(this);
-		}
 	}
 	/** The new run ends the previous one: its finalizers run if it was
 	 *  still in flight, after the abort, then its children and
@@ -6421,7 +6416,8 @@ function dropStep(node) {
 
 /**
  * Ends the previous activation's async state before a re-run: aborts
- * its controller, drops its deferred reads, and unbinds its waits,
+ * its controller, drops its deferred reads and the copies its steps
+ * linked (settleDeps), and unbinds its waits,
  * abandoning an array wait (FLAG_BLOCKED) and a callback's step with
  * them. Used by a re-run, and by the disposal of a task or spawn.
  * @param {AsyncReceiver} node
@@ -6429,6 +6425,11 @@ function dropStep(node) {
  */
 function resetFiber(node) {
 	let fiber = node._fib;
+	/** A run that loaded may have linked a dep twice, and never settled
+	 *  to drop the copy: the re-run's sweep counts each read once. */
+	if (node._flag & FLAG_LINKED) {
+		settleDeps(node);
+	}
 	/** Kept, aborted, for the cleanups that run next: controller()
 	 *  replaces it in the next run. */
 	if (fiber._controller !== null) {
