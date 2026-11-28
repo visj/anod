@@ -391,9 +391,9 @@ describe("pinned (passing)", () => {
 				c.suspend(t, () => { });
 			});
 		});
-		expect(t._fib._waiters.length).toBe(2);
+		expect((t._fib._wait1 !== null ? 1 : 0) + (t._fib._waiters === null ? 0 : t._fib._waiters.length)).toBe(1);
 		c.dispose(r2);
-		expect(t._fib._waiters).toBe(null);
+		expect(t._fib._wait1).toBe(null);
 		d.resolve(1);
 		await settle();
 		expect(c.peek(t)).toBe(1);
@@ -448,8 +448,8 @@ describe("pinned (passing)", () => {
 		}
 		await settle(40);
 		expect(c.peek(t)).toBe(600);
-		expect(u._fib._waiters).toBe(null);
-		expect(t._fib._waiters).toBe(null);
+		expect(u._fib._wait1).toBe(null);
+		expect(t._fib._wait1).toBe(null);
 		expect(t._fib._responds === null || t._fib._responds.length === 0).toBe(true);
 		expect(sp._fib._responds === null || sp._fib._responds.length === 0).toBe(true);
 		expect(typeof t._hooks).toBe("function");

@@ -448,7 +448,7 @@ describe("uncovered guarantees (passing): interop", () => {
 	});
 });
 
-const waiters = (node) => (node._fib !== null && node._fib._waiters !== null ? node._fib._waiters.length / 2 : 0);
+const waiters = (node) => (node._fib === null ? 0 : (node._fib._wait1 !== null ? 1 : 0) + (node._fib._waiters === null ? 0 : node._fib._waiters.length));
 
 describeSrc("uncovered guarantees (passing): long sessions", () => {
 	test("1,000 re-runs or remounts of a waiter on a task stuck loading leave at most one waiter", async () => {

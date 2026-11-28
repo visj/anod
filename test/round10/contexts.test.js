@@ -32,7 +32,7 @@ function outcome(fn) {
   }
 }
 const responds = (n) => n._fib === null ? 0 : (n._fib._res1 !== null ? 1 : 0) + (n._fib._responds !== null ? n._fib._responds.length : 0);
-const waiters = (n) => (n._fib !== null && n._fib._waiters !== null ? n._fib._waiters.length / 2 : 0);
+const waiters = (n) => (n._fib === null ? 0 : (n._fib._wait1 !== null ? 1 : 0) + (n._fib._waiters === null ? 0 : n._fib._waiters.length));
 
 describe("hooks registered during a re-run's teardown", () => {
   /** VERDICT: BUG. A cleanup that registers another cleanup through the

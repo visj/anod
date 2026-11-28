@@ -29,7 +29,9 @@ class Disposer {
  */
 class Resolver {
 	constructor() {
-		/** @type {Array<AsyncReceiver | function(*, boolean): void> | null} */
+		/** @type {AsyncReceiver | null} */
+		this._wait1;
+		/** @type {Array<AsyncReceiver> | null} */
 		this._waiters;
 	}
 }
@@ -55,6 +57,14 @@ class IFiber {
 		this._held;
 		/** @type {*} */
 		this._hval;
+		/** @type {number} */
+		this._wseq;
+		/** @type {Function | undefined} */
+		this._onres;
+		/** @type {Function | null | undefined} */
+		this._onrej;
+		/** @type {?} */
+		this._arr;
 	}
 }
 

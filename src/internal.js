@@ -471,6 +471,12 @@ var LOCKS = [];
 var POSTS = 0;
 
 /**
+ * How many waits have started: a wait's number is its waiter's _wseq.
+ * @type {number}
+ */
+var WAITS = 0;
+
+/**
  * What waits for the tick's writes to land, as [fn, node, a, b, c]
  * fives up to LATER_COUNT, run in order as fn(node, a, b, c): a write to a task, every
  * step of a post (its writes, its request, its settle), and a queued
@@ -786,8 +792,25 @@ function Fiber() {
 	this._res1 = null;
 	/** @type {Array<Compute> | null} The tasks it waits on besides _res1. */
 	this._responds = null;
-	/** @type {Array<AsyncReceiver | function(*, boolean): void> | null} The nodes waiting on this task, in pairs: [waiter, fn(value, isError)]. */
+	/** @type {AsyncReceiver | null} The first node that waits on this
+	 *  task: one usually does, which then allocates nothing. */
+	this._wait1 = null;
+	/** @type {Array<AsyncReceiver> | null} The nodes that wait on it besides _wait1. */
 	this._waiters = null;
+	/**
+	 * @type {number} The node's own wait, while it has one: a number no
+	 *  other wait gets (WAITS), 0 once it has ended. A run waits on one
+	 *  thing at a time, so this is all a task needs to know of a waiter:
+	 *  a settle takes it when it detaches its waiters, and resumes one
+	 *  only if its wait is still the same (resumeWaiters).
+	 */
+	this._wseq = 0;
+	/** @type {Function | undefined} The wait's onResolve. */
+	this._onres = void 0;
+	/** @type {Function | null | undefined} The wait's onReject. */
+	this._onrej = void 0;
+	/** @type {ArrayWait | null} The state of its array waits, kept for the next. */
+	this._arr = null;
 	/** @type {AbortController | null} */
 	this._controller = null;
 	/** @type {number} The node's activation, as runOf() reads it: the time its run started, or a write took its place. */
@@ -2424,7 +2447,7 @@ function commitTask(node, value) {
  */
 function hasWaiters(node) {
 	let fiber = node._fib;
-	return fiber !== null && fiber._waiters !== null;
+	return fiber !== null && fiber._wait1 !== null;
 }
 
 /**
@@ -3361,7 +3384,7 @@ ComputeProto._dispose = function () {
 		resetFiber(this);
 		/** Reject any nodes waiting on this task. */
 		let fiber = this._fib;
-		if (fiber._waiters !== null) {
+		if (fiber._wait1 !== null) {
 			rejectWaiters(this, fiber, new Defect(new Error("Awaited task was disposed"), PANIC));
 		}
 	}
@@ -5059,7 +5082,8 @@ function suspendTask(node, taskNode, onResolve, onReject) {
 	}
 	/** Staleness is handled by resetFiber: if the node re-runs, the
 	 *  waiter is removed, and the wait never resumes. */
-	send(node, taskNode, stepOf(node, onResolve, onReject));
+	waitOn(node, onResolve, onReject);
+	send(node, taskNode);
 	return REGRET;
 }
 
@@ -5113,8 +5137,8 @@ function listen(source, fn, a, b, c, d) {
 
 /**
  * Waits on an array of tasks, promises and plain values. Settled tasks
- * are collected synchronously. From the first loading one on, the
- * wait goes on (waitArray), and FLAG_BLOCKED keeps settleNotify from
+ * are collected synchronously. From the first loading one on, the wait
+ * goes on (ArrayWait), and FLAG_BLOCKED keeps settleNotify from
  * subscribing the node as a waiter meanwhile. Once every task has
  * settled and the promises have resolved, or something fails, the
  * waiter subscribes to the tasks in one pass (linkArray), and the
@@ -5135,12 +5159,22 @@ function listen(source, fn, a, b, c, d) {
  */
 function suspendArray(node, input, onResolve, onReject) {
 	let count = input.length;
-	let i;
+	let fiber = node._fib;
+	let wait = fiber._arr;
+	if (wait === null) {
+		wait = fiber._arr = new ArrayWait(node);
+	}
 	/** @type {Array<Compute | null>} */
-	let tasks = new Array(count);
+	let tasks = wait._tasks;
+	if (tasks === null || tasks.length !== count) {
+		tasks = wait._tasks = new Array(count);
+		wait._bound = new Array(count);
+	}
+	/** New each time: onResolve gets it, and may keep it. */
 	let results = new Array(count);
 	/** @type {Array<IThenable<*> | number> | null} */
 	let promises = null;
+	let i;
 	for (i = 0; i < count; i++) {
 		let item = input[i];
 		if (isNode(item)) {
@@ -5171,15 +5205,43 @@ function suspendArray(node, input, onResolve, onReject) {
 			}
 		}
 		linkArray(node, tasks, sync, true);
+		clearTasks(tasks);
 		throw error;
 	}
 	if (blocked === -1 && promises === null) {
 		linkArray(node, tasks, sync, false);
+		clearTasks(tasks);
 		return results;
 	}
 	node._flag |= FLAG_BLOCKED;
-	waitArray(node, tasks, results, blocked, promises, stepOf(node, onResolve, onReject));
+	waitOn(node, onResolve, onReject);
+	wait._seq = fiber._wseq;
+	wait._results = results;
+	wait._blocked = blocked;
+	wait._left = promises === null ? 0 : promises.length / 2;
+	let bound = wait._bound;
+	for (i = 0; i < count; i++) {
+		bound[i] = false;
+	}
+	if (blocked !== -1) {
+		bindWait(wait);
+	}
+	for (i = 0; promises !== null && i < promises.length; i += 2) {
+		listenSlot(wait, /** @type {!IThenable<*>} */(promises[i]), /** @type {number} */(promises[i + 1]));
+	}
 	return REGRET;
+}
+
+/**
+ * Lets go of the tasks of an array wait that ended: the array is kept
+ * for the next, but a task it held must not outlive its use.
+ * @param {Array<Compute | null>} tasks
+ * @returns {void}
+ */
+function clearTasks(tasks) {
+	for (let i = 0; i < tasks.length; i++) {
+		tasks[i] = null;
+	}
 }
 
 /**
@@ -5235,137 +5297,189 @@ function scanArray(node, tasks, results) {
 }
 
 /**
- * Waits on the tasks of an array wait, and on its promises. It is a
- * waiter of each task, settled ones too, while the wait is live (a
- * signal or a sync compute never loads, so it is only read): a
- * task with a waiter runs again as soon as its dep changes, so the
+ * The state of a node's array wait, kept on its fiber for the next
+ * (_arr). It is a waiter of each task, settled ones too, while the wait
+ * is live (a signal or a sync compute never loads, so it is only read):
+ * a task with a waiter runs again as soon as its dep changes, so the
  * tasks reload side by side, and the disposal of any one rejects the
- * wait with the disposal's PANIC, as it rejects every waiter. A
- * settle of the task it is blocked on, or the promises resolving,
- * rescans from the start: a task that had settled may be loading again.
- * Only a full scan that finds nothing loading, once the promises have
- * resolved, resolves it, so the values are a consistent snapshot, as
- * c.loading() would see them. A task that rejected fails it, and so
- * does a promise that rejected, at once. A settle of a later task is
- * picked up by that scan. Either way the waiter leaves the tasks it
- * still waits on, and subscribes to them (linkArray).
+ * wait with the disposal's PANIC, as it rejects every waiter. A settle
+ * of the task it is blocked on, or the promises resolving, rescans from
+ * the start: a task that had settled may be loading again. Only a full
+ * scan that finds nothing loading, once the promises have resolved,
+ * resolves it, so the values are a consistent snapshot, as c.loading()
+ * would see them. A task that rejected fails it, and so does a promise
+ * that rejected, at once. A settle of a later task is picked up by that
+ * scan. Either way the waiter leaves the tasks it still waits on, and
+ * subscribes to them (linkArray).
  *
- * A promise's reaction can't be taken back: it checks that this wait
- * is still the node's, in the same activation, when it runs. A re-run,
- * a disposal or a dropped step ends the wait (FLAG_BLOCKED).
+ * It is live while its node's _wseq is its _seq: a re-run, a disposal,
+ * a dropped step or its own end changes that, and what answers later
+ * finds it over. A promise's reaction can't be taken back: it checks.
+ * @constructor
  * @param {AsyncReceiver} node
- * @param {Array<Compute | null>} tasks
- * @param {Array} results
- * @param {number} blocked
- * @param {Array<IThenable<*> | number> | null} promises - [thenable, slot, ...]
- * @param {function(*, boolean): void} fn - resumes the wait
+ */
+function ArrayWait(node) {
+	/** @type {AsyncReceiver} */
+	this._node = node;
+	/** @type {number} The wait's number, its node's _wseq while it lasts. */
+	this._seq = 0;
+	/** @type {Array<Compute | null> | null} */
+	this._tasks = null;
+	/** @type {Array<boolean> | null} Task i has the node as a waiter. A
+	 *  task drops its waiters when it settles or is disposed. */
+	this._bound = null;
+	/** @type {Array | null} */
+	this._results = null;
+	/** @type {number} The first loading task, or -1. */
+	this._blocked = -1;
+	/** @type {number} The thenables that have not resolved yet. */
+	this._left = 0;
+}
+
+/**
+ * Ends an array wait: it leaves only its own waits, as the node may
+ * wait on other things, a wait started before this one. A scan pulls a
+ * task, whose settle may resume this wait and end it, inside the scan:
+ * the outer scan then finds it over.
+ * @param {ArrayWait} wait
+ * @param {*} value
+ * @param {boolean} isError
+ * @param {boolean} failed - a task's failure ended it
  * @returns {void}
  */
-function waitArray(node, tasks, results, blocked, promises, fn) {
-	let count = tasks.length;
-	let time = runOf(node);
-	/** The thenables that have not resolved yet. */
-	let left = promises === null ? 0 : promises.length / 2;
-	/** bound[i]: the waiter of task i, while it is one. A task drops its
-	 *  waiters when it settles or is disposed, and calls it. */
-	let bound = new Array(count);
-	let done = false;
-	/** Leaves only its own waits: the node may wait on other things,
-	 *  a wait started before this one, or another array. */
-	let end = function (value, isError, failed) {
-		/** A scan pulls a task, whose settle may resume this wait and end
-		 *  it, inside the scan: the outer scan then finds it over. */
-		if (done) {
-			return;
-		}
-		done = true;
-		node._flag &= ~FLAG_BLOCKED;
-		for (let i = 0; i < count; i++) {
-			if (bound[i]) {
-				let task = tasks[i];
-				if (hasWaiters(task)) {
-					removeWaiter(task, node, bound[i]);
-				}
-				clearRespond(node, task);
-			}
-		}
-		linkArray(node, tasks, false, failed);
-		deliver(node, fn, value, isError);
-	};
-	let bind = function () {
-		for (let i = 0; i < count; i++) {
-			let task = tasks[i];
-			if (task === null) {
-				continue;
-			}
-			if (i > blocked && task._flag & (FLAG_STALE | FLAG_PENDING)) {
-				pull(task);
-			}
-			if (!bound[i] && task._flag & FLAG_ASYNC) {
-				send(node, task, bound[i] = settleOf(i));
-			}
-		}
-	};
-	let scan = function () {
-		try {
-			blocked = scanArray(node, tasks, results);
-		} catch (error) {
-			end(error, true, true);
-			return;
-		}
-		if (blocked !== -1) {
-			bind();
-		} else if (left === 0) {
-			end(results, false, false);
-		}
-	};
-	/** Task i settled, or was disposed, which rejects the wait with its
-	 *  PANIC. A settle of any task but the one it is blocked on only
-	 *  binds it again. */
-	let settleOf = function (i) {
-		return function (value, isError) {
-			if (done) {
-				return;
-			}
-			bound[i] = null;
-			if (isError && tasks[i]._flag & FLAG_DISPOSED) {
-				end(value, true, true);
-				return;
-			}
-			if (blocked !== -1 && bound[blocked]) {
-				bind();
-				return;
-			}
-			scan();
-		};
-	};
-	/** A thenable fills its slot, and the last one rescans. A rejection
-	 *  fails the wait, and rules no task out: a thenable's failure says
-	 *  nothing of the next run, which makes new ones, so a change of any
-	 *  task re-runs the node. Reactions run at idle, so they run in a
-	 *  transaction. */
-	let onValue = function (slot, value, failed) {
-		if (failed) {
-			end(defect(value), true, false);
-		} else {
-			results[slot] = value;
-			if (--left === 0) {
-				scan();
-			}
-		}
-	};
-	let listenAt = function (slot) {
-		return function (value, failed) {
-			if (!done && isLive(node, time) && node._flag & FLAG_BLOCKED) {
-				transact(onValue, slot, value, failed);
-			}
-		};
-	};
-	if (blocked !== -1) {
-		bind();
+function endWait(wait, value, isError, failed) {
+	let node = wait._node;
+	if (!isWaiting(node, wait._seq)) {
+		return;
 	}
-	for (let k = 0; promises !== null && k < promises.length; k += 2) {
-		listen(/** @type {!IThenable<*>} */(promises[k]), listenAt(/** @type {number} */(promises[k + 1])));
+	node._fib._wseq = 0;
+	node._flag &= ~FLAG_BLOCKED;
+	let tasks = /** @type {Array<Compute | null>} */(wait._tasks);
+	let bound = /** @type {Array<boolean>} */(wait._bound);
+	for (let i = 0; i < tasks.length; i++) {
+		if (bound[i]) {
+			bound[i] = false;
+			let task = /** @type {Compute} */(tasks[i]);
+			if (hasWaiters(task)) {
+				removeWaiter(task, node);
+			}
+			clearRespond(node, task);
+		}
+	}
+	linkArray(node, tasks, false, failed);
+	clearTasks(tasks);
+	wait._results = null;
+	deliverWait(node, value, isError);
+}
+
+/**
+ * Makes the node a waiter of each async task it is not one of yet, and
+ * brings the tasks after the one it is blocked on up to date.
+ * @param {ArrayWait} wait
+ * @returns {void}
+ */
+function bindWait(wait) {
+	let node = wait._node;
+	let tasks = /** @type {Array<Compute | null>} */(wait._tasks);
+	let bound = /** @type {Array<boolean>} */(wait._bound);
+	for (let i = 0; i < tasks.length; i++) {
+		let task = tasks[i];
+		if (task === null) {
+			continue;
+		}
+		if (i > wait._blocked && task._flag & (FLAG_STALE | FLAG_PENDING)) {
+			pull(task);
+		}
+		if (!bound[i] && task._flag & FLAG_ASYNC) {
+			bound[i] = true;
+			send(node, task);
+		}
+	}
+}
+
+/**
+ * @param {ArrayWait} wait
+ * @returns {void}
+ */
+function scanWait(wait) {
+	let blocked;
+	try {
+		blocked = scanArray(wait._node, /** @type {Array<Compute | null>} */(wait._tasks), /** @type {Array} */(wait._results));
+	} catch (error) {
+		endWait(wait, error, true, true);
+		return;
+	}
+	wait._blocked = blocked;
+	if (blocked !== -1) {
+		bindWait(wait);
+	} else if (wait._left === 0) {
+		endWait(wait, wait._results, false, false);
+	}
+}
+
+/**
+ * A task of the wait settled, or was disposed, which rejects the wait
+ * with its PANIC (wake). A settle of any task but the one it is blocked
+ * on only binds it again.
+ * @param {ArrayWait} wait
+ * @param {Compute} task
+ * @param {*} value
+ * @param {boolean} isError
+ * @returns {void}
+ */
+function settleSlot(wait, task, value, isError) {
+	let tasks = /** @type {Array<Compute | null>} */(wait._tasks);
+	let bound = /** @type {Array<boolean>} */(wait._bound);
+	for (let i = 0; i < tasks.length; i++) {
+		if (tasks[i] === task) {
+			bound[i] = false;
+		}
+	}
+	if (isError && task._flag & FLAG_DISPOSED) {
+		endWait(wait, value, true, true);
+	} else if (wait._blocked !== -1 && bound[wait._blocked]) {
+		bindWait(wait);
+	} else {
+		scanWait(wait);
+	}
+}
+
+/**
+ * Waits on the thenable for a slot of the wait. Reactions run at idle,
+ * so they run in a transaction.
+ * @param {ArrayWait} wait
+ * @param {!IThenable<*>} thenable
+ * @param {number} slot
+ * @returns {void}
+ */
+function listenSlot(wait, thenable, slot) {
+	let seq = wait._seq;
+	listen(thenable, function (value, failed) {
+		if (isWaiting(wait._node, seq)) {
+			transact(fillSlot, wait, slot, value, failed);
+		}
+	});
+}
+
+/**
+ * A thenable fills its slot, and the last one rescans. A rejection
+ * fails the wait, and rules no task out: a thenable's failure says
+ * nothing of the next run, which makes new ones, so a change of any
+ * task re-runs the node.
+ * @param {ArrayWait} wait
+ * @param {number} slot
+ * @param {*} value
+ * @param {boolean} failed
+ * @returns {void}
+ */
+function fillSlot(wait, slot, value, failed) {
+	if (failed) {
+		endWait(wait, defect(value), true, false);
+	} else {
+		/** @type {Array} */(wait._results)[slot] = value;
+		if (--wait._left === 0) {
+			scanWait(wait);
+		}
 	}
 }
 
@@ -5731,11 +5845,12 @@ function settlePromise(val, failed, node, time, setup) {
  */
 function settleNotify(node, quiet, rerun) {
 	let fiber = node._fib;
-	let waiters = /** @type {Array<AsyncReceiver | Function>} */(fiber._waiters);
-	let waiterCount = waiters.length;
+	let wait1 = /** @type {AsyncReceiver} */(fiber._wait1);
+	let waiters = fiber._waiters;
+	let count = waiters === null ? 0 : waiters.length;
 	let isError = (node._flag & FLAG_ERROR) !== 0;
 	let value = isError ? node._value._err : node._value;
-	fiber._waiters = null;
+	fiber._wait1 = fiber._waiters = null;
 
 	/** Pass 1: mark all sync subs. */
 	let sub = node._sub1;
@@ -5751,22 +5866,13 @@ function settleNotify(node, quiet, rerun) {
 	}
 
 	/** Pass 2: subscribe each waiter that is not a sync sub already,
-	 *  and unmark the ones that are, so pass 3 does not notify them. */
-	for (let i = 0; i < waiterCount; i += 2) {
-		let waiter = /** @type {AsyncReceiver} */(waiters[i]);
-		if (waiter._flag & FLAG_VISIT) {
-			waiter._flag &= ~FLAG_VISIT;
-			if (
-				rerun &&
-				waiter._flag & (FLAG_STALE | FLAG_PENDING) &&
-				!(waiter._flag & (FLAG_SHIELD | FLAG_DISPOSING))
-			) {
-				waiters[i] = null;
-			}
-		} else if (waiter._flag & (FLAG_TRACKING | FLAG_SETUP) && !(waiter._flag & FLAG_BLOCKED)) {
-			link(waiter, node);
-		}
-		clearRespond(waiter, node);
+	 *  and unmark the ones that are, so pass 3 does not notify them.
+	 *  Each one's wait is taken now: one that a step re-runs before
+	 *  pass 4 reaches it waits on something else by then. The detached
+	 *  list keeps them after its waiters. */
+	let seq1 = waitOf(node, wait1, rerun);
+	for (let i = 0; i < count; i++) {
+		/** @type {Array<AsyncReceiver | number>} */(waiters)[count + i] = waitOf(node, /** @type {Array<AsyncReceiver>} */(waiters)[i], rerun);
 	}
 
 	/** Pass 3: unmark, and notify the subs that are not waiters. A
@@ -5784,34 +5890,71 @@ function settleNotify(node, quiet, rerun) {
 
 	/** Pass 4: resume the waiters. At idle, a callback continues its
 	 *  run as in the drain: what it writes is queued until it returns. */
-	transact(resumeWaiters, waiters, waiterCount, value, isError);
+	transact(resumeWaiters, node, value, isError, wait1, seq1, waiters);
 }
 
 /**
- * Pass 4 of settleNotify(): resumes each waiter left in the list. One
- * whose resumption throws, such as a flush a reader fails, does not
- * keep the rest from resuming: its error is collected, for the flush or
- * the transaction it runs in to throw.
- * @param {Array<AsyncReceiver | Function | null>} waiters
- * @param {number} count
+ * Pass 2 of settleNotify() for one waiter: returns its wait, or 0 if
+ * its re-run takes over from the settle.
+ * @param {Compute} node
+ * @param {AsyncReceiver} waiter
+ * @param {boolean=} rerun
+ * @returns {number}
+ */
+function waitOf(node, waiter, rerun) {
+	let seq = waiter._fib._wseq;
+	if (waiter._flag & FLAG_VISIT) {
+		waiter._flag &= ~FLAG_VISIT;
+		if (
+			rerun &&
+			waiter._flag & (FLAG_STALE | FLAG_PENDING) &&
+			!(waiter._flag & (FLAG_SHIELD | FLAG_DISPOSING))
+		) {
+			seq = 0;
+		}
+	} else if (waiter._flag & (FLAG_TRACKING | FLAG_SETUP) && !(waiter._flag & FLAG_BLOCKED)) {
+		link(waiter, node);
+	}
+	clearRespond(waiter, node);
+	return seq;
+}
+
+/**
+ * Pass 4 of settleNotify(): resumes each waiter whose wait is still the
+ * one pass 2 took. One whose resumption throws, such as a flush a
+ * reader fails, does not keep the rest from resuming: its error is
+ * collected, for the flush or the transaction it runs in to throw.
+ * @param {Compute} node
+ * @param {*} value
+ * @param {boolean} isError
+ * @param {AsyncReceiver} wait1
+ * @param {number} seq1
+ * @param {Array<AsyncReceiver | number> | null} waiters - the waiters, then their waits
+ * @returns {void}
+ */
+function resumeWaiters(node, value, isError, wait1, seq1, waiters) {
+	resume(wait1, seq1, node, value, isError);
+	let count = waiters === null ? 0 : waiters.length / 2;
+	for (let i = 0; i < count; i++) {
+		resume(/** @type {AsyncReceiver} */(waiters[i]), /** @type {number} */(waiters[count + i]), node, value, isError);
+	}
+}
+
+/**
+ * @param {AsyncReceiver} waiter
+ * @param {number} seq
+ * @param {Compute} node
  * @param {*} value
  * @param {boolean} isError
  * @returns {void}
  */
-function resumeWaiters(waiters, count, value, isError) {
-	for (let i = 0; i < count; i += 2) {
-		if (waiters[i] !== null) {
-			try {
-				deliver(
-					/** @type {AsyncReceiver} */(waiters[i]),
-					/** @type {Function} */(waiters[i + 1]),
-					value,
-					isError
-				);
-			} catch (err) {
-				/** Each waiter's settle may flush, and throw its own. */
-				collect(err);
-			}
+function resume(waiter, seq, node, value, isError) {
+	if (isWaiting(waiter, seq)) {
+		try {
+			wake(waiter, node, value, isError);
+		} catch (err) {
+			/** Each waiter's settle may flush, and throw its own. */
+			collect(err);
 		}
 	}
 }
@@ -5941,43 +6084,70 @@ function unhold(node) {
 }
 
 /**
- * Hands a settled value to one waiter's callback, unless the waiter
- * has been disposed. The callback gets whether it is the error, as the
- * waiter of a callback suspend takes both (stepOf).
+ * Resumes a waiter with what a task it waits on settled to: its array
+ * wait (settleSlot), or its single wait (deliverWait). The caller has
+ * checked that the wait is the one that waited on the task.
  * @param {AsyncReceiver} waiter
- * @param {Function} fn
+ * @param {Compute} task
  * @param {*} value
  * @param {boolean} isError
  * @returns {void}
  */
-function deliver(waiter, fn, value, isError) {
-	/** A disposed node never resumes, nor one in a tree a c.fatal()
-	 *  ended. A locked one is held, not disposed, so it runs to the end. */
-	if (!(waiter._flag & FLAG_DISPOSED) && (KILLED.length === 0 || !isKilled(waiter))) {
-		fn(value, isError);
+function wake(waiter, task, value, isError) {
+	if (waiter._flag & FLAG_BLOCKED) {
+		if (isAwake(waiter)) {
+			settleSlot(/** @type {ArrayWait} */(waiter._fib._arr), task, value, isError);
+		}
+	} else {
+		deliverWait(waiter, value, isError);
 	}
 }
 
 /**
- * The waiter of c.suspend(task, onResolve, onReject) on a task that is
- * loading, which works like `.then(onResolve, onReject)`. It continues
- * the run that made the suspend, and only that one (runDelivery).
- * onReject gets a Defect. The node waits on a callback from here on
- * (callbackFlags).
+ * Whether a waiter may still resume: a disposed node never does, nor
+ * one in a tree a c.fatal() ended. A locked one is held, not disposed,
+ * so it runs to the end.
+ * @param {AsyncReceiver} waiter
+ * @returns {boolean}
+ */
+function isAwake(waiter) {
+	return !(waiter._flag & FLAG_DISPOSED) && (KILLED.length === 0 || !isKilled(waiter));
+}
+
+/**
+ * Starts the node's wait with c.suspend(source, onResolve, onReject) on
+ * a task or an array that is loading, which works like
+ * `.then(onResolve, onReject)`. It continues the run that made the
+ * suspend, and only that one (deliverWait). The node waits on a
+ * callback from here on (callbackFlags).
  * @param {AsyncReceiver} node
  * @param {Function | undefined} onResolve
  * @param {Function | null | undefined} onReject
- * @returns {function(*, boolean): void}
+ * @returns {void}
  */
-function stepOf(node, onResolve, onReject) {
-	let time = runOf(node);
+function waitOn(node, onResolve, onReject) {
+	let fiber = node._fib;
+	fiber._onres = onResolve;
+	fiber._onrej = onReject;
+	fiber._wseq = ++WAITS;
 	node._flag |= callbackFlags(node);
-	return function (value, isError) {
-		let fn = isError ? onReject : onResolve;
-		if (isLive(node, time)) {
-			runDelivery(node, time, fn, fn !== null && isError ? defect(value) : value);
-		}
-	};
+}
+
+/**
+ * Ends the node's wait with its outcome: onReject gets a Defect.
+ * @param {AsyncReceiver} node
+ * @param {*} value
+ * @param {boolean} isError
+ * @returns {void}
+ */
+function deliverWait(node, value, isError) {
+	let fiber = node._fib;
+	let fn = isError ? fiber._onrej : fiber._onres;
+	fiber._onres = fiber._onrej = void 0;
+	fiber._wseq = 0;
+	if (isAwake(node)) {
+		runDelivery(node, fiber._run, fn, fn !== null && isError ? defect(value) : value);
+	}
 }
 
 /**
@@ -6244,22 +6414,22 @@ function abortCtrl(node) {
 }
 
 /**
- * Creates a two-way binding between an waiter and a task.
- * Stores the task in the waiter's responds list and the waiter
- * in the task's waiters list.
- * The task calls fn(value, isError) once it settles (deliver).
+ * Creates a two-way binding between a waiter and a task. Stores the
+ * task in the waiter's responds list and the waiter in the task's
+ * waiters, which resume it once the task settles (resumeWaiters).
  * @param {AsyncReceiver} waiter
  * @param {Compute} task
- * @param {function(*, boolean): void} fn
  * @returns {void}
  */
-function send(waiter, task, fn) {
+function send(waiter, task) {
 	let waiterCh = waiter._fiber();
 	let responderCh = task._fiber();
-	if (responderCh._waiters === null) {
-		responderCh._waiters = [waiter, fn];
+	if (responderCh._wait1 === null) {
+		responderCh._wait1 = waiter;
+	} else if (responderCh._waiters === null) {
+		responderCh._waiters = [waiter];
 	} else {
-		responderCh._waiters.push(waiter, fn);
+		responderCh._waiters.push(waiter);
 	}
 	if (waiterCh._res1 === null) {
 		waiterCh._res1 = task;
@@ -6323,32 +6493,31 @@ function waitsOn(task, node) {
 }
 
 /**
- * Removes a single waiter from a responder's _waiters array.
- * Linear scan for identity match, then 2-stride swap-with-last.
- * The responder's list is nulled once its last waiter is removed.
+ * Removes one entry of a waiter from a responder's waiters: _wait1
+ * takes the last of _waiters when it goes, and an entry in _waiters
+ * the last one's place. _waiters is nulled once empty.
  * @param {AsyncSender} responder
  * @param {AsyncReceiver} waiter
- * @param {Function=} fn - only the entry with this fn
  * @returns {void}
  */
-function removeWaiter(responder, waiter, fn) {
-	let responderCh = responder._fib;
-	let waiters = responderCh._waiters;
-	let count = waiters.length;
-	for (let i = 0; i < count; i += 2) {
-		if (waiters[i] !== waiter || (fn !== void 0 && waiters[i + 1] !== fn)) {
-			continue;
+function removeWaiter(responder, waiter) {
+	let fiber = responder._fib;
+	let waiters = fiber._waiters;
+	if (fiber._wait1 === waiter) {
+		fiber._wait1 = waiters === null ? null : /** @type {AsyncReceiver} */(waiters.pop());
+	} else if (waiters !== null) {
+		for (let i = 0; i < waiters.length; i++) {
+			if (waiters[i] === waiter) {
+				let last = /** @type {AsyncReceiver} */(waiters.pop());
+				if (i < waiters.length) {
+					waiters[i] = last;
+				}
+				break;
+			}
 		}
-		let lastFn = waiters.pop();
-		let lastWaiter = waiters.pop();
-		if (i < waiters.length) {
-			waiters[i] = lastWaiter;
-			waiters[i + 1] = lastFn;
-		}
-		break;
 	}
-	if (waiters.length === 0) {
-		responderCh._waiters = null;
+	if (waiters !== null && waiters.length === 0) {
+		fiber._waiters = null;
 	}
 }
 
@@ -6359,6 +6528,8 @@ function removeWaiter(responder, waiter, fn) {
  * @returns {void}
  */
 function clearFiber(fiber, waiter) {
+	/** Its wait ends: what answers it later finds it over. */
+	fiber._wseq = 0;
 	let res = fiber._res1;
 	if (res !== null) {
 		fiber._res1 = null;
@@ -6396,8 +6567,8 @@ function clearRespond(waiter, responder) {
  * first, so nothing a reject does can reach the list. The rejections
  * are steps (later): every dispose runs inside a flush or a
  * transaction, whose flush delivers them once the disposal has
- * finished. Each carries the waiter's activation, so a waiter that
- * re-ran before the delivery never sees it.
+ * finished. Each carries the waiter's wait, so a waiter that waits on
+ * something else by then never sees it.
  * @param {Compute} responder
  * @param {Resolver} responderCh
  * @param {Defect} error
@@ -6405,29 +6576,41 @@ function clearRespond(waiter, responder) {
  */
 function rejectWaiters(responder, responderCh, error) {
 	let waiters = responderCh._waiters;
-	let count = waiters.length;
-	responderCh._waiters = null;
-	for (let i = 0; i < count; i += 2) {
-		let waiter = /** @type {AsyncReceiver} */(waiters[i]);
-		clearRespond(waiter, responder);
-		later(rejectLater, waiter, error, waiters[i + 1], runOf(waiter));
+	rejectLater(/** @type {AsyncReceiver} */(responderCh._wait1), error, responder, -1);
+	responderCh._wait1 = responderCh._waiters = null;
+	for (let i = 0; waiters !== null && i < waiters.length; i++) {
+		rejectLater(waiters[i], error, responder, -1);
 	}
 }
 
 /**
- * Delivers one rejection queued by rejectWaiters(), once the teardown
- * that queued it has finished: a waiter that ran again since never
- * sees it, and deliver() skips one disposed since.
+ * Queues one rejection of rejectWaiters() (seq -1), and delivers it
+ * once the teardown that queued it has finished: a waiter whose wait
+ * has ended since never sees it, and one disposed since doesn't wake.
  * @param {AsyncReceiver} waiter
  * @param {Defect} error
- * @param {Function} fn
- * @param {number} time - the waiter's activation when it was queued
+ * @param {Compute} task
+ * @param {number} seq - the waiter's wait, or -1 to queue it
  * @returns {void}
  */
-function rejectLater(waiter, error, fn, time) {
-	if (runOf(waiter) === time) {
-		deliver(waiter, fn, error, true);
+function rejectLater(waiter, error, task, seq) {
+	if (seq === -1) {
+		clearRespond(waiter, task);
+		later(rejectLater, waiter, error, task, waiter._fib._wseq);
+	} else if (isWaiting(waiter, seq)) {
+		wake(waiter, task, error, true);
 	}
+}
+
+/**
+ * Whether the waiter's wait is still `seq`: a disposal drops its fiber.
+ * @param {AsyncReceiver} waiter
+ * @param {number} seq
+ * @returns {boolean}
+ */
+function isWaiting(waiter, seq) {
+	let fiber = waiter._fib;
+	return seq !== 0 && fiber !== null && fiber._wseq === seq;
 }
 
 /* Ownership and teardown. */
@@ -8109,11 +8292,13 @@ function flush() {
  * @param {*=} b
  * @param {*=} c
  * @param {*=} d
+ * @param {*=} e
+ * @param {*=} f
  * @returns {*} what fn returned
  */
-function transact(fn, a, b, c, d) {
+function transact(fn, a, b, c, d, e, f) {
 	if (!IDLE) {
-		return fn(a, b, c, d);
+		return fn(a, b, c, d, e, f);
 	}
 	IDLE = false;
 	FENCE = SEED;
@@ -8121,7 +8306,7 @@ function transact(fn, a, b, c, d) {
 	TIME++;
 	let result;
 	try {
-		result = fn(a, b, c, d);
+		result = fn(a, b, c, d, e, f);
 	} catch (err) {
 		/** It came first, so it is the first error of the flush, which
 		 *  commits the writes made before the throw. */

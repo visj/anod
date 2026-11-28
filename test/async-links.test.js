@@ -43,7 +43,7 @@ function subCount(sender, receiver) {
 
 /** How many waiter entries a node holds. */
 function waiterCount(node) {
-	return node._fib === null || node._fib._waiters === null ? 0 : node._fib._waiters.length / 2;
+	return node._fib === null ? 0 : (node._fib._wait1 !== null ? 1 : 0) + (node._fib._waiters === null ? 0 : node._fib._waiters.length);
 }
 
 describeSrc("reads across steps keep one link", () => {

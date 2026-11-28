@@ -445,9 +445,9 @@ describeSrc("engine state after a write to a loading task", () => {
             c.spawn((c) => { c.suspend(t, () => {}); });
         });
         await tick();
-        expect(t._fib._waiters.length).toBe(4);
+        expect((t._fib._wait1 !== null ? 1 : 0) + (t._fib._waiters === null ? 0 : t._fib._waiters.length)).toBe(2);
         c.set(t, 1);
-        expect(t._fib._waiters).toBe(null);
+        expect(t._fib._wait1).toBe(null);
         c.dispose(r);
     });
 
