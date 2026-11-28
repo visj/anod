@@ -6,11 +6,11 @@ anod has these primitives:
 
 | Sync | Async | Role |
 | --- | --- | --- |
-| Signal | | A value you write. |
+| Signal | Channel | A value you write. A channel is written by posts too, and holds their error if one fails. |
 | Compute | Task | A derived value. It runs when created, then only when read after a dependency changed. Both can be written too. |
 | Effect | Spawn | A side effect. It runs again whenever what it reads changes, and owns the nodes it creates. |
 | Action | | The slimmest node: it passes one dependency's value to a function, for small writes like setting a DOM property. |
-| `c.set()` | `c.post()` | A write. A post is a write that takes time: what it writes to a task is shown at once, and confirmed or dropped later. |
+| `c.set()` | `c.post()` | A write. A post is a write to a channel that takes time: what it writes there is shown at once, and confirmed or dropped later. |
 
 A **root** owns the nodes created inside it and disposes them together.
 
@@ -123,7 +123,7 @@ console.log("after the write:", c.peek(fahrenheit));
 A few rules follow from this:
 
 * **Nothing reads half of a change.** Computes and effects run only once a tick's writes have all landed.
-* **An updater runs at the call**, on the value that the writes queued before it will leave. Two updaters in one tick both count. A task's updater is the exception: it runs when its write lands (see [Writing to a task](posts-and-guards.md#writing-to-a-task-cpost)).
+* **An updater runs at the call**, on the value that the writes queued before it will leave. Two updaters in one tick both count. A task's or a channel's updater is the exception: it runs when its write lands (see [Channels and posts](posts-and-guards.md#channels-and-posts-channel-cpost)).
 * **A node that writes what it reads runs again** in the next tick. One that never stops is stopped with a `"Cycle detected"` error. A write made with [`c.guard()`](posts-and-guards.md#guarded-writes-cguard) doesn't run its writer again.
 * **A step of a task or a spawn is one run too**: the callback that `c.suspend()` runs once what it waited on is ready ([Async](async.md#steps-csuspend)). Its writes land together when it returns. If its next step is ready at once, that step waits until they have landed and their effects have run.
 * **`c.dispose()` and `c.refresh()` follow the same rule**: called from a run, they take effect when the run ends, and in a step, when the step ends, with its writes.

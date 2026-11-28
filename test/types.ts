@@ -2,9 +2,10 @@
  * Type tests, checked by `tsc -p .`: each line fails to compile if a
  * type is wrong. Nothing here runs.
  */
-import { c, root, Mode, Status, Defect } from "../types/index.js";
+import { c, root, signal, channel, Mode, Status, Defect } from "../types/index.js";
 import type {
 	Signal,
+	Channel,
 	Task,
 	Post,
 	Spawn,
@@ -206,7 +207,7 @@ root((r) => {
 	c.refresh(r.on(count, () => {}));
 });
 
-// A task, written by posts and by plain writes
+// A task, written by plain writes; a channel, written by posts
 root((r) => {
 	const count = r.task((c) => {
 		const signal = c.controller().signal;
@@ -216,46 +217,71 @@ root((r) => {
 	c.refresh(count);
 	// A plain write, as a server's push
 	c.set(count, 5);
+	const likes = channel(0);
+	expectType<Channel<number>>()(likes);
+	c.set(likes, 5);
+	// A channel, like a signal, has nothing to run again
+	// @ts-expect-error
+	c.refresh(likes);
 	// A post: the arg's type comes from the fn's parameter, or from the arg
 	const like = (c: Post, by: number) => {
-		c.set(count, (n) => n + by);
+		c.set(likes, (n) => n + by);
 		c.suspend(() => fetch("/like", { method: "POST" }).then((res) => res.json() as Promise<number>), (answer) => {
 			expectType<number>()(answer);
-			c.set(count, answer);
+			c.set(likes, answer);
 		});
 	};
-	r.post(like, 1);
+	r.post(likes, like, 1);
 	// @ts-expect-error
-	r.post(like, "one");
-	c.post((c, id) => {
+	r.post(likes, like, "one");
+	c.post(likes, (c, id) => {
 		expectType<string>()(id);
-		c.set(count, 1);
+		c.set(likes, 1);
 	}, "id");
 	// Without callbacks, the request's answer ends the post
-	c.post((c) => {
-		c.set(count, 2);
+	c.post(likes, (c) => {
+		c.set(likes, 2);
 		c.suspend((resolve, reject) => {
 			fetch("/like").then(() => resolve(), reject);
 		});
 	});
-	// A post writes a task with its own value type
-	c.post((c) => {
+	// A post writes its channel with the channel's value type
+	c.post(likes, (c) => {
 		// @ts-expect-error
-		c.set(count, "two");
+		c.set(likes, "two");
 	});
+	// A post's write elsewhere is a plain write, still typed
+	c.post(likes, (c) => {
+		c.set(count, 1);
+		c.set(plain, 2);
+		// @ts-expect-error
+		c.set(count, "one");
+	});
+	// A post names a channel: not a signal, a compute or a task
+	// @ts-expect-error
+	c.post(plain, (c) => {});
+	// @ts-expect-error
+	c.post(count, (c) => {});
+	// @ts-expect-error
+	c.post(r.compute(() => 1), (c) => {});
+	// @ts-expect-error
+	c.post((c: Post) => {});
 	// A post has no controller: it runs to completion
-	c.post((c) => {
+	c.post(likes, (c) => {
 		// @ts-expect-error
 		c.controller();
 		expectType<number>()(c.version());
 	});
 	// A post can post
-	c.post((c) => {
-		c.post(like, 2);
+	c.post(likes, (c) => {
+		c.post(likes, like, 2);
 	});
 	r.effect((c) => {
 		expectType<Defect | null>()(c.error(count));
-		c.post(like, 3);
+		expectType<Defect | null>()(c.error(likes));
+		expectType<boolean>()(c.loading(likes));
+		expectType<number>()(c.get(likes));
+		c.post(likes, like, 3);
 	});
 });
 
@@ -328,22 +354,29 @@ c.set(c.compute(() => 1), "two");
 // @ts-expect-error
 c.compute((c, prev, args) => 1, 0, void 0, {});
 
-// A task made from a value: written like a signal, waited on like a task
-const cart = c.task([] as User[]);
-expectType<Task<User[]>>()(cart);
-expectType<Task<number>>()(c.task(1));
-// A function or a node is not a value
+// A channel: written like a signal, waited on like a task
+const cart = channel([] as User[]);
+expectType<Channel<User[]>>()(cart);
+expectType<Channel<number>>()(channel(1));
+// A channel is a signal to write and read
+const asSignal: Signal<User[]> = cart;
+// A signal is not a channel
 // @ts-expect-error
-c.task(plain);
+const asChannel: Channel<number> = signal(1);
+// A task takes a fn: there is no task made from a value
+// @ts-expect-error
+c.task(1);
+// @ts-expect-error
+c.task([] as User[]);
 c.set(cart, (list) => [...list, { name: "Ada", orgId: 1 }]);
 // @ts-expect-error
 c.set(cart, 1);
-c.post((c) => {
+c.post(cart, (c) => {
 	c.set(cart, []);
 	c.suspend(Promise.resolve());
 });
 // A post's suspend returns nothing
-c.post((c) => {
+c.post(cart, (c) => {
 	// @ts-expect-error
 	c.suspend(Promise.resolve(1)).then;
 });
@@ -355,8 +388,6 @@ root((r) => {
 		expectType<boolean>()(c.loading(cart));
 	});
 });
-// It is a task: its owner disposes it, or it is disposed by hand
-c.dispose(cart);
 // A signal is not waited on
 // @ts-expect-error
 c.task((c) => c.suspend(plain, (n) => n));
@@ -386,7 +417,7 @@ root((r) => {
 });
 
 // dispose() returns nothing
-expectType<void>()(c.dispose(cart));
+expectType<void>()(c.dispose(c.task(async () => 1)));
 
 // c.get() reads and subscribes where a node tracks; c.peek() reads anywhere
 expectType<number>()(c.peek(count));
@@ -401,7 +432,7 @@ root((r) => {
 		expectType<number>()(c.get(count));
 		expectType<number>()(c.peek(count));
 	});
-	r.post((c) => {
+	r.post(channel(0), (c) => {
 		expectType<number>()(c.peek(count));
 	});
 });
@@ -426,7 +457,7 @@ root((r) => {
 	r.spawn((c) => {
 		c.batch((c) => c.touch(list, (l) => l.push(c.get(plain))));
 	});
-	r.post((c) => {
+	r.post(channel(0), (c) => {
 		c.batch((c) => c.set(plain, 1));
 		// A post's touch takes no fn: a failed post can't undo a change made in place
 		// @ts-expect-error

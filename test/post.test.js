@@ -1,10 +1,11 @@
 import { describe, test, expect, describeSrc } from "#test-runner";
-import { signal, root, c, Mode, Status } from "#anod";
+import { signal, channel, root, c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import { spawnSync } from "node:child_process";
 
-/* c.post(fn, arg): a write that takes time. What it writes to a task  */
-/* is shown at once, kept when the post settles, dropped if it fails.  */
+/* c.post(channel, fn, arg): a write that takes time. What it writes to */
+/* its channel is shown at once, kept when the post settles, dropped if */
+/* it fails, and then the channel holds the error.                      */
 /* -------------------------------------------------------------------- */
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -14,7 +15,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 function runIsolated(body) {
     const src = new URL("../src/index.js", import.meta.url).href;
     const script =
-        `import { root, signal, c } from ${JSON.stringify(src)};\n` +
+        `import { root, signal, channel, c, Status } from ${JSON.stringify(src)};\n` +
         `const rejected = []; process.on("unhandledRejection", (r) => { rejected.push(r !== null && typeof r === "object" && "error" in r ? String(r.error.message) : String(r)); });\n` +
         body;
     const args = process.versions.bun !== void 0 ? ["-e", script] : ["--input-type=module", "-e", script];
@@ -63,14 +64,36 @@ function requests() {
     return { request, sent, take };
 }
 
+/** A reader of a channel: each value it shows, or its error's message,
+ *  and whether it is loading. */
+function watch(ch) {
+    const seen = [];
+    c.effect((c) => {
+        const err = c.error(ch);
+        seen.push([err !== null ? "error: " + err.error.message : c.get(ch), c.loading(ch)]);
+    });
+    return seen;
+}
+
+/** The value a channel holds under its error, which an updater is
+ *  given. The write ends the error. */
+function under(ch) {
+    let value;
+    c.set(ch, (v) => {
+        value = v;
+        return v;
+    });
+    return value;
+}
+
 describe("c.post()", () => {
     describe("a post with no request", () => {
-        test("writes its values as plain writes, in one tick", () => {
-            const a = c.task(() => 1);
-            const b = c.task(() => 2);
+        test("writes its values in one tick, and settles in it", () => {
+            const a = channel(1);
+            const b = channel(2);
             const seen = [];
             c.effect((c) => { seen.push([c.get(a), c.get(b)]); });
-            c.post((c, n) => {
+            c.post(a, (c, n) => {
                 c.set(a, n);
                 c.set(b, n + 1);
             }, 10);
@@ -79,18 +102,19 @@ describe("c.post()", () => {
         });
 
         test("passes its arg, and a context with set, suspend, post and version", () => {
+            const ch = channel(0);
             let got;
-            c.post((c, arg) => {
+            c.post(ch, (c, arg) => {
                 got = [arg, typeof c.set, typeof c.suspend, typeof c.post, typeof c.version()];
             }, "arg");
             expect(got).toEqual(["arg", "function", "function", "function", "number"]);
         });
 
         test("that throws writes nothing, and throws to the caller of c.post()", () => {
-            const a = c.task(() => 1);
+            const a = channel(1);
             let caught;
             try {
-                c.post((c) => {
+                c.post(a, (c) => {
                     c.set(a, 2);
                     throw new Error("boom");
                 });
@@ -100,25 +124,38 @@ describe("c.post()", () => {
             expect(caught.type).toBe(Defect.Panic);
             expect(caught.error.message).toBe("boom");
             expect(c.peek(a)).toBe(1);
-            expect(a.is(Status.Loading)).toBe(false);
+            expect([a.is(Status.Loading), a.is(Status.Error)]).toEqual([false, false]);
         });
 
         test("writes a signal and a compute as any run does", () => {
+            const ch = channel(0);
             const s = signal(1);
             const d = c.compute(() => 1);
-            c.post((c) => {
+            c.post(ch, (c) => {
                 c.set(s, 2);
                 c.set(d, 3);
             });
             expect([c.peek(s), c.peek(d)]).toEqual([2, 3]);
         });
+
+        /** A post's writes sit where it started: a plain write made in
+         *  its fn is newer than that, and lands over them, whatever order
+         *  the fn made them in. */
+        test("a plain write to its channel made in its fn lands over its own write", () => {
+            const ch = channel("base");
+            c.post(ch, (pc) => {
+                c.set(ch, "plain");
+                pc.set(ch, "post");
+            });
+            expect([c.peek(ch), ch.is(Status.Loading)]).toEqual(["plain", false]);
+        });
     });
 
     describe("a post with a request", () => {
-        test("shows its write at once, and the task is loading until it settles", () => {
+        test("shows its write at once, and the channel is loading until it settles", () => {
             const { request, sent, take } = requests();
-            const qty = c.task(() => 1);
-            c.post((c, n) => {
+            const qty = channel(1);
+            c.post(qty, (c, n) => {
                 c.set(qty, n);
                 request(c, n);
             }, 2);
@@ -130,24 +167,48 @@ describe("c.post()", () => {
             expect(qty.is(Status.Loading)).toBe(false);
         });
 
-        test("does not run the task's fn, before or after", () => {
+        test("the channel starts loading when the tick that started the post commits", () => {
             const { request, take } = requests();
-            let runs = 0;
-            const qty = c.task(() => { runs++; return 1; });
-            c.post((c) => {
-                c.set(qty, 2);
-                request(c, "a");
+            const ch = channel(1);
+            let inside;
+            c.batch(() => {
+                c.post(ch, (c) => {
+                    c.set(ch, 2);
+                    request(c, "a");
+                });
+                inside = [c.peek(ch), ch.is(Status.Loading)];
             });
+            expect(inside).toEqual([1, false]);
+            expect([c.peek(ch), ch.is(Status.Loading)]).toEqual([2, true]);
             take("a").ok();
-            expect([c.peek(qty), runs]).toEqual([2, 1]);
+            expect(ch.is(Status.Loading)).toBe(false);
+        });
+
+        test("a post made in another post's fn queues after it", () => {
+            const { request, sent, take } = requests();
+            const ch = channel("");
+            c.post(ch, (c) => {
+                c.post(ch, (c) => {
+                    c.set(ch, (v) => v + "inner");
+                    request(c, "inner");
+                });
+                c.set(ch, (v) => v + "outer");
+                request(c, "outer");
+            });
+            expect(sent).toEqual(["outer"]);
+            expect(c.peek(ch)).toBe("outerinner");
+            take("outer").ok();
+            expect(sent).toEqual(["outer", "inner"]);
+            take("inner").ok();
+            expect([c.peek(ch), ch.is(Status.Loading)]).toEqual(["outerinner", false]);
         });
 
         test("a reader runs for the write, and once more when loading ends", () => {
             const { request, take } = requests();
-            const qty = c.task(() => 1);
+            const qty = channel(1);
             const seen = [];
             c.effect((c) => { seen.push([c.get(qty), c.loading(qty)]); });
-            c.post((c) => {
+            c.post(qty, (c) => {
                 c.set(qty, 2);
                 request(c, "a");
             });
@@ -156,64 +217,54 @@ describe("c.post()", () => {
             expect(seen).toEqual([[1, false], [2, true], [2, false]]);
         });
 
-        test("that fails takes its write back", () => {
+        test("that fails takes its write back, and the channel holds the error", () => {
             const { request, take } = requests();
-            const qty = c.task(() => 1);
-            const seen = [];
-            c.effect((c) => { seen.push(c.get(qty)); });
-            c.post((c) => {
+            const qty = channel(1);
+            const seen = watch(qty);
+            c.post(qty, (c) => {
                 c.set(qty, 2);
                 request(c, "a");
             });
-            let caught;
-            try {
-                take("a").fail(new Error("offline"));
-            } catch (err) {
-                caught = err;
-            }
-            expect(caught.error.message).toBe("offline");
-            expect(c.peek(qty)).toBe(1);
-            expect(qty.is(Status.Loading)).toBe(false);
-            expect(seen[seen.length - 1]).toBe(1);
+            /** Nothing is thrown to the caller of reject. */
+            take("a").fail(new Error("offline"));
+            expect(seen).toEqual([[1, false], [2, true], ["error: offline", false]]);
+            expect([qty.is(Status.Error), qty.is(Status.Loading)]).toEqual([true, false]);
+            expect(under(qty)).toBe(1);
         });
 
         test("the server's answer and the settle reach a reader in one run", () => {
             const { request, take } = requests();
-            const qty = c.task(() => 1);
-            const total = c.task(() => 100);
+            const qty = channel(1);
+            const total = signal(100);
             const seen = [];
-            c.effect((c) => { seen.push([c.get(qty), c.get(total)]); });
-            c.post((c) => {
+            c.effect((c) => { seen.push([c.get(qty), c.get(total), c.loading(qty)]); });
+            c.post(qty, (c) => {
                 c.set(qty, 4);
                 request(c, "a", (answer) => {
                     c.set(qty, answer.qty);
                     c.set(total, answer.total);
                 });
             });
-            expect(seen).toEqual([[1, 100], [4, 100]]);
+            expect(seen).toEqual([[1, 100, false], [4, 100, true]]);
             take("a").ok({ qty: 3, total: 300 });
-            expect(seen).toEqual([[1, 100], [4, 100], [3, 300]]);
+            expect(seen).toEqual([[1, 100, false], [4, 100, true], [3, 300, false]]);
         });
 
-        test("a request that throws fails the post", () => {
-            const qty = c.task(() => 1);
-            let caught;
-            try {
-                c.post((c) => {
-                    c.set(qty, 2);
-                    c.suspend(() => { throw new Error("bad request"); });
-                });
-            } catch (err) {
-                caught = err;
-            }
-            expect(caught.error.message).toBe("bad request");
-            expect(c.peek(qty)).toBe(1);
+        test("a request that throws fails the post: the channel holds the error, and nothing is thrown", () => {
+            const qty = channel(1);
+            c.post(qty, (c) => {
+                c.set(qty, 2);
+                c.suspend(() => { throw new Error("bad request"); });
+            });
+            expect(qty.is(Status.Error)).toBe(true);
+            expect(c.peek(qty).error.message).toBe("bad request");
+            expect(under(qty)).toBe(1);
         });
 
         test("a request that returns a promise is adopted", async () => {
             const api = endpoint();
-            const qty = c.task(() => 1);
-            c.post((c, n) => {
+            const qty = channel(1);
+            c.post(qty, (c, n) => {
                 c.set(qty, n);
                 c.suspend(() => api(n));
             }, 2);
@@ -225,9 +276,9 @@ describe("c.post()", () => {
         });
 
         test("resolves once: a second resolve or a late reject is ignored", () => {
-            const qty = c.task(() => 1);
+            const qty = channel(1);
             let res, rej;
-            c.post((c) => {
+            c.post(qty, (c) => {
                 c.set(qty, 2);
                 c.suspend((resolve, reject) => { res = resolve; rej = reject; });
             });
@@ -235,12 +286,14 @@ describe("c.post()", () => {
             res();
             rej(new Error("late"));
             expect(c.peek(qty)).toBe(2);
+            expect(qty.is(Status.Error)).toBe(false);
         });
 
-        test("a second suspend while the request is open throws", () => {
+        test("a second suspend while the request is open throws to the caller of c.post()", () => {
+            const ch = channel(1);
             let caught;
             try {
-                c.post((c) => {
+                c.post(ch, (c) => {
                     c.suspend(() => {});
                     c.suspend(() => {});
                 });
@@ -248,49 +301,70 @@ describe("c.post()", () => {
                 caught = err;
             }
             expect(String(caught.error.message)).toContain("suspend");
+            expect([ch.is(Status.Loading), ch.is(Status.Error)]).toEqual([false, false]);
         });
     });
 
-    describe("several posts on one task", () => {
+    describe("several posts on one channel", () => {
+        test("a post that settles in front of a post that has written nothing yet runs its updater once", () => {
+            const { request, take } = requests();
+            const qty = channel(1);
+            let runs = 0;
+            c.batch(() => {
+                c.post(qty, (c) => {
+                    c.set(qty, (n) => {
+                        runs++;
+                        return n + 1;
+                    });
+                });
+                c.post(qty, (c) => {
+                    request(c, "b", () => {
+                        c.set(qty, (n) => n * 10);
+                    });
+                });
+            });
+            expect([c.peek(qty), qty.is(Status.Loading), runs]).toEqual([2, true, 1]);
+            take("b").ok();
+            expect([c.peek(qty), qty.is(Status.Loading), runs]).toEqual([20, false, 1]);
+        });
+
         test("the cart: three clicks, the second fails, the server clamps the third", () => {
             const { request, sent, take } = requests();
-            const qty = c.task(() => 1);
-            const seen = [];
-            c.effect((c) => { seen.push(c.get(qty)); });
+            const qty = channel(1);
+            const seen = watch(qty);
             const setQty = (c, n) => {
                 c.set(qty, n);
                 request(c, n, (answer) => { c.set(qty, answer); });
             };
-            c.post(setQty, 2);
-            c.post(setQty, 3);
-            c.post(setQty, 4);
+            c.post(qty, setQty, 2);
+            c.post(qty, setQty, 3);
+            c.post(qty, setQty, 4);
             expect(c.peek(qty)).toBe(4);
             expect(sent).toEqual([2]);
             take(2).ok(2);
             expect(c.peek(qty)).toBe(4);
             expect(sent).toEqual([2, 3]);
-            try {
-                take(3).fail(new Error("offline"));
-            } catch (err) { /* thrown to the caller of reject */ }
-            expect(c.peek(qty)).toBe(4);
+            take(3).fail(new Error("offline"));
+            expect([qty.is(Status.Error), qty.is(Status.Loading)]).toEqual([true, true]);
             expect(sent).toEqual([2, 3, 4]);
             take(4).ok(3);
             expect(c.peek(qty)).toBe(3);
-            expect(qty.is(Status.Loading)).toBe(false);
-            /** The shown value never went back, until the server's own correction. */
-            expect(seen).toEqual([1, 2, 3, 4, 3]);
+            expect([qty.is(Status.Error), qty.is(Status.Loading)]).toEqual([false, false]);
+            /** The shown value never went back: the failure showed as an
+             *  error, which the server's own correction ended. */
+            expect(seen).toEqual([[1, false], [2, true], [3, true], [4, true], ["error: offline", true], [3, false]]);
         });
 
         test("requests go one at a time, in the order the posts started", () => {
             const { request, sent, take } = requests();
-            const list = c.task(() => "");
+            const list = channel("");
             const add = (c, item) => {
                 c.set(list, (v) => v + item);
                 request(c, item);
             };
-            c.post(add, "a");
-            c.post(add, "b");
-            c.post(add, "c");
+            c.post(list, add, "a");
+            c.post(list, add, "b");
+            c.post(list, add, "c");
             expect(c.peek(list)).toBe("abc");
             expect(sent).toEqual(["a"]);
             take("a").ok();
@@ -303,34 +377,31 @@ describe("c.post()", () => {
 
         test("a failure removes its own updater, and the later ones replay", () => {
             const { request, take } = requests();
-            const list = c.task(() => "");
+            const list = channel("");
             const add = (c, item) => {
                 c.set(list, (v) => v + item);
                 request(c, item);
             };
-            c.post(add, "a");
-            c.post(add, "b");
-            c.post(add, "c");
-            try {
-                take("a").fail(new Error("no"));
-            } catch (err) { /* thrown to the caller of reject */ }
-            expect(c.peek(list)).toBe("bc");
+            c.post(list, add, "a");
+            c.post(list, add, "b");
+            c.post(list, add, "c");
+            take("a").fail(new Error("no"));
             take("b").ok();
             take("c").ok();
-            expect(c.peek(list)).toBe("bc");
+            expect(under(list)).toBe("bc");
         });
 
         test("an answer lands at its own post's place, under the later writes", () => {
             const { request, take } = requests();
-            const list = c.task(() => "");
+            const list = channel("");
             const add = (c, item) => {
                 c.set(list, (v) => v + item);
                 request(c, item, (saved) => {
                     c.set(list, (v) => v.replace(item, saved));
                 });
             };
-            c.post(add, "a");
-            c.post(add, "b");
+            c.post(list, add, "a");
+            c.post(list, add, "b");
             take("a").ok("A");
             expect(c.peek(list)).toBe("Ab");
             take("b").ok("B");
@@ -339,13 +410,13 @@ describe("c.post()", () => {
 
         test("a full value in an answer does not hide the writes after it", () => {
             const { request, take } = requests();
-            const list = c.task(() => "");
+            const list = channel("");
             const add = (c, item) => {
                 c.set(list, (v) => v + item);
                 request(c, item, (full) => { c.set(list, full); });
             };
-            c.post(add, "a");
-            c.post(add, "b");
+            c.post(list, add, "a");
+            c.post(list, add, "b");
             take("a").ok("[a]");
             expect(c.peek(list)).toBe("[a]b");
             take("b").ok("[a][b]");
@@ -354,7 +425,7 @@ describe("c.post()", () => {
 
         test("a confirmed write runs no reader for its value", () => {
             const { request, take } = requests();
-            const list = c.task(() => "");
+            const list = channel("");
             let runs = 0;
             c.compute((c) => { runs++; return c.get(list); }, void 0, 0);
             const d = c.compute((c) => { runs++; return c.get(list).length; });
@@ -363,8 +434,8 @@ describe("c.post()", () => {
                 c.set(list, (v) => v + item);
                 request(c, item);
             };
-            c.post(add, "a");
-            c.post(add, "b");
+            c.post(list, add, "a");
+            c.post(list, add, "b");
             const before = runs;
             take("a").ok();
             /** The first post settled, the second still shows: nothing changed. */
@@ -372,74 +443,69 @@ describe("c.post()", () => {
             expect(c.peek(list)).toBe("ab");
         });
 
-        test("posts on different tasks send at once", () => {
+        test("posts on different channels send at once", () => {
             const { request, sent } = requests();
-            const a = c.task(() => 1);
-            const b = c.task(() => 1);
-            c.post((c) => { c.set(a, 2); request(c, "a"); });
-            c.post((c) => { c.set(b, 2); request(c, "b"); });
+            const a = channel(1);
+            const b = channel(1);
+            c.post(a, (c) => { c.set(a, 2); request(c, "a"); });
+            c.post(b, (c) => { c.set(b, 2); request(c, "b"); });
             expect(sent).toEqual(["a", "b"]);
         });
-    });
 
-    describe("a post over several tasks", () => {
-        test("its writes land in one tick, and are kept or dropped together", () => {
+        test("its writes to the channel land in one tick, and are kept or dropped together", () => {
             const { request, take } = requests();
-            const from = c.task(() => "xy");
-            const to = c.task(() => "");
+            const board = channel({ from: "xy", to: "" });
             const seen = [];
-            c.effect((c) => { seen.push(c.get(from) + "|" + c.get(to)); });
+            c.effect((c) => {
+                if (c.error(board) === null) {
+                    seen.push(c.get(board).from + "|" + c.get(board).to);
+                }
+            });
             const move = (c, item) => {
-                c.set(from, (v) => v.replace(item, ""));
-                c.set(to, (v) => v + item);
+                c.set(board, (v) => ({ from: v.from.replace(item, ""), to: v.to }));
+                c.set(board, (v) => ({ from: v.from, to: v.to + item }));
                 request(c, item);
             };
-            c.post(move, "x");
+            c.post(board, move, "x");
             expect(seen).toEqual(["xy|", "y|x"]);
-            c.post(move, "y");
-            try {
-                take("x").fail(new Error("no"));
-            } catch (err) { /* thrown to the caller of reject */ }
-            expect(c.peek(from) + "|" + c.peek(to)).toBe("x|y");
+            c.post(board, move, "y");
+            take("x").fail(new Error("no"));
             take("y").ok();
-            expect(c.peek(from) + "|" + c.peek(to)).toBe("x|y");
-            expect([from.is(Status.Loading), to.is(Status.Loading)]).toEqual([false, false]);
+            expect(board.is(Status.Loading)).toBe(false);
+            const v = under(board);
+            expect(v.from + "|" + v.to).toBe("x|y");
         });
 
-        test("it waits for the older posts on each of its tasks", () => {
+        test("a post waits only for the older posts on its own channel, not on one it writes plainly", () => {
             const { request, sent, take } = requests();
-            const a = c.task(() => 0);
-            const b = c.task(() => 0);
-            c.post((c) => { c.set(a, 1); request(c, "A"); });
-            c.post((c) => { c.set(b, 1); request(c, "B"); });
-            c.post((c) => { c.set(a, 2); c.set(b, 2); request(c, "AB"); });
+            const a = channel(0);
+            const b = channel(0);
+            c.post(a, (c) => { c.set(a, 1); request(c, "A"); });
+            c.post(b, (c) => { c.set(a, 2); c.set(b, 2); request(c, "B"); });
             expect(sent).toEqual(["A", "B"]);
-            take("A").ok();
-            expect(sent).toEqual(["A", "B"]);
-            take("B").ok();
-            expect(sent).toEqual(["A", "B", "AB"]);
-            take("AB").ok();
+            /** Its write to a is a plain one: it lands after the guess. */
             expect([c.peek(a), c.peek(b)]).toEqual([2, 2]);
+            take("B").ok();
+            take("A").ok();
+            expect([c.peek(a), c.peek(b), a.is(Status.Loading), b.is(Status.Loading)]).toEqual([2, 2, false, false]);
         });
 
-        test("an older post that writes a task late still sends first: no two posts wait on each other", async () => {
+        test("an older post whose write comes in a later step still sends first", async () => {
             const sent = [];
             const open = {};
             const gate = {};
-            const a = c.task(() => "");
-            const b = c.task(() => "");
-            const run = (name, first, second) => c.post((c) => {
-                c.set(first, (v) => v + name);
+            const ch = channel("");
+            const run = (name) => c.post(ch, (c) => {
                 c.suspend(new Promise((resolve) => { gate[name] = resolve; }), () => {
-                    c.set(second, (v) => v + name);
+                    c.set(ch, (v) => v + name);
                     c.suspend(() => new Promise((resolve) => {
                         sent.push(name);
                         open[name] = resolve;
                     }));
                 });
             });
-            run("old", a, b);
-            run("new", b, a);
+            run("old");
+            run("new");
             gate.new();
             await tick();
             gate.old();
@@ -450,30 +516,424 @@ describe("c.post()", () => {
             expect(sent).toEqual(["old", "new"]);
             open.new();
             await tick();
-            expect([a.is(Status.Loading), b.is(Status.Loading)]).toEqual([false, false]);
+            expect([c.peek(ch), ch.is(Status.Loading)]).toEqual(["oldnew", false]);
         });
     });
 
-    describe("a plain write to a task", () => {
+    describe("a post that fails", () => {
+        test("puts its channel in the error state: a global read gives the Defect", () => {
+            const { request, take } = requests();
+            const ch = channel(1);
+            c.post(ch, (c) => {
+                c.set(ch, 2);
+                request(c, "a");
+            });
+            const err = new Error("offline");
+            take("a").fail(err);
+            const defect = c.peek(ch);
+            expect(defect).toBeInstanceOf(Defect);
+            expect(defect.type).toBe(Defect.Panic);
+            expect(defect.error).toBe(err);
+            expect(c.get(ch)).toBe(defect);
+            expect([ch.is(Status.Error), ch.is(Status.Loading)]).toEqual([true, false]);
+        });
+
+        test("c.error() gives the Defect in a run, and c.get() throws it", () => {
+            const { request, take } = requests();
+            const ch = channel(1);
+            const seen = [];
+            c.effect((c) => {
+                const err = c.error(ch);
+                let thrown = null;
+                try {
+                    c.get(ch);
+                } catch (e) {
+                    thrown = e;
+                }
+                seen.push(err === null ? "ok" : thrown === err ? "threw its error" : "threw something else");
+            });
+            c.post(ch, (c) => {
+                c.set(ch, 2);
+                request(c, "a");
+            });
+            take("a").fail(new Error("no"));
+            expect(seen).toEqual(["ok", "ok", "threw its error"]);
+        });
+
+        test("goes to no handler of the owner that posted, and is thrown to no one", () => {
+            const { request, take } = requests();
+            const qty = channel(1);
+            const errors = [];
+            const r = root((c) => {
+                c.recover((err) => { errors.push(err.error.message); });
+                c.post(qty, (c) => {
+                    c.set(qty, 2);
+                    request(c, "a");
+                });
+            });
+            let threw = false;
+            try {
+                take("a").fail(new Error("offline"));
+            } catch (err) {
+                threw = true;
+            }
+            expect([errors, threw]).toEqual([[], false]);
+            expect(c.peek(qty).error.message).toBe("offline");
+            c.dispose(r);
+        });
+
+        test("that never wrote still puts its channel in the error state", () => {
+            const { request, take } = requests();
+            const ch = channel(1);
+            const seen = watch(ch);
+            c.post(ch, (c) => { request(c, "a"); });
+            expect(ch.is(Status.Loading)).toBe(true);
+            take("a").fail(new Error("no"));
+            /** Its readers are told when it starts loading, whatever the value. */
+            expect(seen).toEqual([[1, false], [1, true], ["error: no", false]]);
+            expect([ch.is(Status.Error), ch.is(Status.Loading)]).toEqual([true, false]);
+            expect(under(ch)).toBe(1);
+        });
+
+        test("keeps the error while other posts to the channel are in flight, and through their settling", () => {
+            const { request, take } = requests();
+            const ch = channel("");
+            const seen = watch(ch);
+            const add = (c, item) => {
+                c.set(ch, (v) => v + item);
+                request(c, item);
+            };
+            c.post(ch, add, "a");
+            c.post(ch, add, "b");
+            take("a").fail(new Error("no"));
+            expect([ch.is(Status.Error), ch.is(Status.Loading)]).toEqual([true, true]);
+            take("b").ok();
+            expect([ch.is(Status.Error), ch.is(Status.Loading)]).toEqual([true, false]);
+            expect(seen).toEqual([["", false], ["a", true], ["ab", true], ["error: no", true], ["error: no", false]]);
+            expect(under(ch)).toBe("b");
+        });
+
+        test("keeps the error when an older post settles after it", async () => {
+            const api = endpoint();
+            const ch = channel("");
+            c.post(ch, (c, item) => {
+                c.set(ch, (v) => v + item);
+                return api(item);
+            }, "a");
+            c.post(ch, (c, item) => {
+                c.set(ch, (v) => v + item);
+                return api(item);
+            }, "b");
+            api.calls[1].reject(new Error("no"));
+            await tick();
+            expect([ch.is(Status.Error), ch.is(Status.Loading)]).toEqual([true, true]);
+            api.calls[0].resolve();
+            await tick();
+            expect([ch.is(Status.Error), ch.is(Status.Loading)]).toEqual([true, false]);
+            expect(under(ch)).toBe("a");
+        });
+
+        test("a plain write after the failure ends the error", () => {
+            const { request, take } = requests();
+            const ch = channel(1);
+            const seen = watch(ch);
+            c.post(ch, (c) => {
+                c.set(ch, 2);
+                request(c, "a");
+            });
+            take("a").fail(new Error("no"));
+            c.set(ch, 5);
+            expect([ch.is(Status.Error), c.peek(ch)]).toEqual([false, 5]);
+            expect(seen).toEqual([[1, false], [2, true], ["error: no", false], [5, false]]);
+        });
+
+        test("a plain write after the failure, while posts are in flight, ends the error", () => {
+            const { request, take } = requests();
+            const ch = channel("");
+            const add = (c, item) => {
+                c.set(ch, (v) => v + item);
+                request(c, item);
+            };
+            c.post(ch, add, "a");
+            c.post(ch, add, "b");
+            take("a").fail(new Error("no"));
+            c.set(ch, (v) => v + "+plain");
+            expect([ch.is(Status.Error), ch.is(Status.Loading), c.peek(ch)]).toEqual([false, true, "b+plain"]);
+            take("b").ok();
+            expect([ch.is(Status.Error), ch.is(Status.Loading), c.peek(ch)]).toEqual([false, false, "b+plain"]);
+        });
+
+        test("a plain write made before the failure does not end it", () => {
+            const { request, take } = requests();
+            const ch = channel(1);
+            c.post(ch, (c) => { c.set(ch, 2); request(c, "a"); });
+            c.set(ch, (v) => v + 10);
+            expect(c.peek(ch)).toBe(12);
+            take("a").fail(new Error("no"));
+            expect([ch.is(Status.Error), ch.is(Status.Loading)]).toEqual([true, false]);
+            expect(under(ch)).toBe(11);
+        });
+
+        test("a new post's write ends the error at once, over the last value", () => {
+            const { request, take } = requests();
+            const ch = channel("ok");
+            const seen = watch(ch);
+            c.post(ch, (c) => { c.set(ch, "guess"); request(c, "a"); });
+            take("a").fail(new Error("no"));
+            c.post(ch, (c) => {
+                c.set(ch, (v) => v + "+b");
+                request(c, "b");
+            });
+            expect([ch.is(Status.Error), ch.is(Status.Loading), c.peek(ch)]).toEqual([false, true, "ok+b"]);
+            take("b").ok();
+            expect([ch.is(Status.Error), ch.is(Status.Loading), c.peek(ch)]).toEqual([false, false, "ok+b"]);
+            expect(seen).toEqual([["ok", false], ["guess", true], ["error: no", false], ["ok+b", true], ["ok+b", false]]);
+        });
+
+        test("a new post's write in a later step ends the error then, not when the post starts", async () => {
+            const { request, take } = requests();
+            const api = endpoint();
+            const ch = channel(1);
+            c.post(ch, (c) => { c.set(ch, 2); request(c, "a"); });
+            take("a").fail(new Error("no"));
+            c.post(ch, (c) => {
+                c.suspend(() => api(), (answer) => { c.set(ch, answer); });
+            });
+            expect([ch.is(Status.Error), ch.is(Status.Loading)]).toEqual([true, true]);
+            api.calls[0].resolve(7);
+            await tick();
+            expect([ch.is(Status.Error), ch.is(Status.Loading), c.peek(ch)]).toEqual([false, false, 7]);
+        });
+
+        test("a new post that writes nothing does not end the error, starting or settling", () => {
+            const { request, take } = requests();
+            const ch = channel(1);
+            c.post(ch, (c) => { c.set(ch, 2); request(c, "a"); });
+            take("a").fail(new Error("no"));
+            c.post(ch, (c) => { request(c, "b"); });
+            expect([ch.is(Status.Error), ch.is(Status.Loading)]).toEqual([true, true]);
+            take("b").ok();
+            expect([ch.is(Status.Error), ch.is(Status.Loading)]).toEqual([true, false]);
+            c.post(ch, () => {});
+            expect(ch.is(Status.Error)).toBe(true);
+            expect(under(ch)).toBe(1);
+        });
+
+        test("a second failure replaces the first error", () => {
+            const { request, take } = requests();
+            const ch = channel(1);
+            const add = (c, n) => { c.set(ch, n); request(c, n); };
+            c.post(ch, add, 2);
+            c.post(ch, add, 3);
+            take(2).fail(new Error("first"));
+            take(3).fail(new Error("second"));
+            expect(c.peek(ch).error.message).toBe("second");
+            expect(ch.is(Status.Loading)).toBe(false);
+            expect(under(ch)).toBe(1);
+        });
+
+        test("a throw in a step fails it", async () => {
+            const api = endpoint();
+            const ch = channel(1);
+            c.post(ch, (c) => {
+                c.set(ch, 2);
+                c.suspend(() => api(), () => { throw new Error("parse"); });
+            });
+            api.calls[0].resolve();
+            await tick();
+            expect(c.peek(ch).error.message).toBe("parse");
+            expect(under(ch)).toBe(1);
+        });
+
+        test("a thenable its fn returns that rejects fails it", async () => {
+            const api = endpoint();
+            const ch = channel(1);
+            c.post(ch, (c) => {
+                c.set(ch, 2);
+                return api();
+            });
+            api.calls[0].reject(new Error("no"));
+            await tick();
+            expect(c.peek(ch).error.message).toBe("no");
+            expect(under(ch)).toBe(1);
+        });
+
+        test("a request and a returned thenable are two ends, which fail it before the channel ever loads", async () => {
+            const ch = channel(1);
+            const seen = watch(ch);
+            c.post(ch, (c) => {
+                c.set(ch, 2);
+                c.suspend(() => {});
+                return Promise.resolve();
+            });
+            await tick();
+            expect([ch.is(Status.Error), ch.is(Status.Loading)]).toEqual([true, false]);
+            expect(seen.filter((entry) => entry[1])).toEqual([]);
+            expect(under(ch)).toBe(1);
+        });
+
+        test("onReject that returns handles it: the post succeeds, and its write is kept", () => {
+            const ch = channel(1);
+            let handled;
+            let fail;
+            c.post(ch, (c) => {
+                c.set(ch, 2);
+                c.suspend((_, reject) => { fail = reject; }, () => {}, (err) => { handled = err.error.message; });
+            });
+            fail(new Error("no"));
+            expect(handled).toBe("no");
+            expect([c.peek(ch), ch.is(Status.Error), ch.is(Status.Loading)]).toEqual([2, false, false]);
+        });
+
+        test("onReject that throws fails it", () => {
+            const ch = channel(1);
+            let fail;
+            c.post(ch, (c) => {
+                c.set(ch, 2);
+                c.suspend((_, reject) => { fail = reject; }, () => {}, () => { throw new Error("rethrown"); });
+            });
+            fail(new Error("no"));
+            expect(c.peek(ch).error.message).toBe("rethrown");
+            expect(under(ch)).toBe(1);
+        });
+
+        test("a throw in its fn goes to the caller: its request is never sent, and the channel never loads or fails", () => {
+            const ch = channel(1);
+            const seen = watch(ch);
+            let sent = false;
+            let caught;
+            try {
+                c.post(ch, (c) => {
+                    c.set(ch, 2);
+                    c.suspend(() => { sent = true; });
+                    throw new Error("boom");
+                });
+            } catch (err) {
+                caught = err;
+            }
+            expect(caught.error.message).toBe("boom");
+            expect([sent, c.peek(ch), ch.is(Status.Loading), ch.is(Status.Error)]).toEqual([false, 1, false, false]);
+            expect(seen).toEqual([[1, false]]);
+        });
+
+        test("a throw in its fn leaves an error the channel holds as it was", () => {
+            const { request, take } = requests();
+            const ch = channel(1);
+            c.post(ch, (c) => { c.set(ch, 2); request(c, "a"); });
+            take("a").fail(new Error("no"));
+            expect(() => {
+                c.post(ch, (c) => {
+                    c.set(ch, 3);
+                    throw new Error("boom");
+                });
+            }).toThrow();
+            expect(c.peek(ch).error.message).toBe("no");
+        });
+
+        test("a post made in a post fails only its own channel", () => {
+            const { request, take } = requests();
+            const outer = channel(1);
+            const inner = channel(1);
+            c.post(outer, (c) => {
+                c.set(outer, 2);
+                c.post(inner, (c) => {
+                    c.set(inner, 2);
+                    request(c, "inner");
+                });
+                request(c, "outer");
+            });
+            take("inner").fail(new Error("inner failed"));
+            take("outer").ok();
+            expect(c.peek(inner).error.message).toBe("inner failed");
+            expect([c.peek(outer), outer.is(Status.Error)]).toEqual([2, false]);
+        });
+
+        test("a waiter in a batch reads the whole batch when it sees the error", () => {
+            const s = signal(1), s2 = signal(10);
+            const saw = [];
+            const x = c.compute((c) => { const v = c.get(s) + "," + c.get(s2); saw.push(v); return v; });
+            const rr = c.compute((c) => "rr(" + c.get(x) + ")");
+            saw.length = 0;
+            const t = channel("base");
+            let fail, seen;
+            c.effect((c) => {
+                if (c.error(t) !== null) {
+                    seen = c.peek(rr);
+                }
+            });
+            c.post(t, (pc) => {
+                pc.set(t, "guess");
+                pc.suspend((_, reject) => { fail = reject; });
+            });
+            c.batch(() => {
+                c.set(s, 2);
+                fail(new Error("no"));
+                c.set(s2, 20);
+            });
+            expect(seen).toBe("rr(2,20)");
+            expect(saw).toEqual(["2,20"]);
+            expect(c.peek(rr)).toBe("rr(2,20)");
+        });
+    });
+
+    describe("a post whose first argument is not a live channel", () => {
+        test("on a signal: its writes are plain, and its failure is ignored", () => {
+            const { request, take } = requests();
+            const s = signal(1);
+            c.post(s, (c) => {
+                c.set(s, 2);
+                request(c, "a");
+            });
+            expect(c.peek(s)).toBe(2);
+            take("a").fail(new Error("no"));
+            expect([c.peek(s), s.is(Status.Error)]).toEqual([2, false]);
+        });
+
+        test("on a task: its writes are plain, and it neither loads nor fails the task", () => {
+            const { request, take } = requests();
+            const t = c.task(() => 1);
+            c.post(t, (c) => {
+                c.set(t, 2);
+                request(c, "a");
+            });
+            expect([c.peek(t), t.is(Status.Loading)]).toEqual([2, false]);
+            take("a").fail(new Error("no"));
+            expect([c.peek(t), t.is(Status.Error), t.is(Status.Loading)]).toEqual([2, false, false]);
+        });
+
+        test("on a disposed channel: its request is sent, and its failure is ignored", () => {
+            const { request, sent, take } = requests();
+            const ch = channel(1);
+            const s = signal(1);
+            c.dispose(ch);
+            c.post(ch, (c) => {
+                c.set(s, 2);
+                request(c, "a");
+            });
+            expect([sent, c.peek(s)]).toEqual([["a"], 2]);
+            expect(() => take("a").fail(new Error("no"))).not.toThrow();
+        });
+    });
+
+    describe("a plain write to a channel", () => {
         test("with no post: it is the value at once", () => {
-            let runs = 0;
-            const t = c.task(() => { runs++; return 1; });
+            const t = channel(1);
             const seen = [];
             c.effect((c) => { seen.push(c.get(t)); });
             c.set(t, 5);
-            expect([c.peek(t), runs]).toEqual([5, 1]);
+            expect([c.peek(t), t.is(Status.Loading)]).toEqual([5, false]);
             expect(seen).toEqual([1, 5]);
         });
 
         test("while posts are unsettled: it shows at once, and nothing is dropped", () => {
             const { request, sent, take } = requests();
-            const qty = c.task(() => 1);
+            const qty = channel(1);
             const setQty = (c, n) => {
                 c.set(qty, n);
                 request(c, n, (answer) => { c.set(qty, answer); });
             };
-            c.post(setQty, 2);
-            c.post(setQty, 3);
+            c.post(qty, setQty, 2);
+            c.post(qty, setQty, 3);
             c.set(qty, 10);
             expect(c.peek(qty)).toBe(10);
             expect(qty.is(Status.Loading)).toBe(true);
@@ -487,22 +947,20 @@ describe("c.post()", () => {
 
         test("an updater while posts are unsettled is replayed: it is applied over what the posts leave", () => {
             const { request, take } = requests();
-            const qty = c.task(() => 1);
-            c.post((c) => { c.set(qty, 2); request(c, "a"); });
+            const qty = channel(1);
+            c.post(qty, (c) => { c.set(qty, 2); request(c, "a"); });
             c.set(qty, (v) => v + 10);
             expect(c.peek(qty)).toBe(12);
-            try {
-                take("a").fail(new Error("no"));
-            } catch (err) { /* thrown to the caller of reject */ }
-            expect(c.peek(qty)).toBe(11);
+            take("a").fail(new Error("no"));
             expect(qty.is(Status.Loading)).toBe(false);
+            expect(under(qty)).toBe(11);
         });
 
         test("an updater is applied over the server's answer to a post, not over its guess", () => {
             const { request, take } = requests();
-            const list = c.task(() => []);
+            const list = channel([]);
             const guess = { text: "sending" };
-            c.post((c) => {
+            c.post(list, (c) => {
                 c.set(list, (v) => v.concat(guess));
                 request(c, "a", (saved) => {
                     c.set(list, (v) => v.map((m) => (m === guess ? saved : m)));
@@ -513,6 +971,66 @@ describe("c.post()", () => {
             expect(c.peek(list).map((m) => m.text)).toEqual(["sending", "pushed"]);
             take("a").ok({ text: "sent" });
             expect(c.peek(list).map((m) => m.text)).toEqual(["sent", "pushed"]);
+        });
+
+        test("while a post holds a write, an updater that throws is thrown by the flush, and writes nothing", () => {
+            const { request, take } = requests();
+            const t = channel(1);
+            c.post(t, (pc) => { pc.set(t, 2); request(pc, "a"); });
+            let caught;
+            try {
+                c.set(t, () => { throw new Error("upd"); });
+            } catch (err) {
+                caught = err;
+            }
+            expect(caught.type).toBe(Defect.Panic);
+            expect(caught.error.message).toBe("upd");
+            expect(c.peek(t)).toBe(2);
+            take("a").ok();
+            expect([c.peek(t), t.is(Status.Loading)]).toEqual([2, false]);
+        });
+
+        test("in one tick with a post: the post's write, its answer and a plain updater all count", () => {
+            const t = channel("base");
+            let ok;
+            c.batch(() => {
+                c.post(t, (pc) => {
+                    pc.set(t, (v) => v + "+post");
+                    pc.suspend((resolve) => { ok = resolve; });
+                });
+                c.set(t, (v) => v + "+plain");
+            });
+            expect(c.peek(t)).toBe("base+post+plain");
+            ok();
+            expect(c.peek(t)).toBe("base+post+plain");
+            const n = channel(1);
+            let answer;
+            c.post(n, (pc) => {
+                pc.set(n, (v) => v + 1);
+                pc.suspend((resolve) => {
+                    answer = (server) => {
+                        pc.set(n, server);
+                        resolve();
+                    };
+                });
+            });
+            c.batch(() => {
+                answer(100);
+                c.set(n, (v) => v + 1);
+            });
+            expect(c.peek(n)).toBe(101);
+        });
+    });
+
+    describe("a plain write to a task", () => {
+        test("with no post: it is the value at once", () => {
+            let runs = 0;
+            const t = c.task(() => { runs++; return 1; });
+            const seen = [];
+            c.effect((c) => { seen.push(c.get(t)); });
+            c.set(t, 5);
+            expect([c.peek(t), runs]).toEqual([5, 1]);
+            expect(seen).toEqual([1, 5]);
         });
 
         test("an updater runs when its write lands, on the value the task holds then", () => {
@@ -570,54 +1088,6 @@ describe("c.post()", () => {
                 return v + "+u";
             });
             expect(() => c.peek(d)).toThrow();
-        });
-
-        test("while a post holds a write, an updater that throws is thrown by the flush, and writes nothing", () => {
-            const { request, take } = requests();
-            const t = c.task(() => 1);
-            c.post((pc) => { pc.set(t, 2); request(pc, "a"); });
-            let caught;
-            try {
-                c.set(t, () => { throw new Error("upd"); });
-            } catch (err) {
-                caught = err;
-            }
-            expect(caught.type).toBe(Defect.Panic);
-            expect(caught.error.message).toBe("upd");
-            expect(c.peek(t)).toBe(2);
-            take("a").ok();
-            expect([c.peek(t), t.is(Status.Loading)]).toEqual([2, false]);
-        });
-
-        test("in one tick with a post: the post's write, its answer and a plain updater all count", () => {
-            const t = c.task(() => "base");
-            let ok;
-            c.batch(() => {
-                c.post((pc) => {
-                    pc.set(t, (v) => v + "+post");
-                    pc.suspend((resolve) => { ok = resolve; });
-                });
-                c.set(t, (v) => v + "+plain");
-            });
-            expect(c.peek(t)).toBe("base+post+plain");
-            ok();
-            expect(c.peek(t)).toBe("base+post+plain");
-            const n = c.task(() => 1);
-            let answer;
-            c.post((pc) => {
-                pc.set(n, (v) => v + 1);
-                pc.suspend((resolve) => {
-                    answer = (server) => {
-                        pc.set(n, server);
-                        resolve();
-                    };
-                });
-            });
-            c.batch(() => {
-                answer(100);
-                c.set(n, (v) => v + 1);
-            });
-            expect(c.peek(n)).toBe(101);
         });
 
         test("to a loading task takes the load's place, and its late answer is dropped", async () => {
@@ -686,144 +1156,31 @@ describe("c.post()", () => {
         });
     });
 
-    describe("a task that loads", () => {
-        test("a write of a post drops the load in flight, and the task loads again after", async () => {
+    describe("a channel that waiters wait on", () => {
+        test("refresh() does nothing to a channel, with posts in flight or without", () => {
             const { request, take } = requests();
-            let loads = 0;
-            let aborts = 0;
-            const answers = [];
-            const t = c.task((c) => {
-                loads++;
-                c.controller().signal.addEventListener("abort", () => { aborts++; });
-                return new Promise((resolve) => { answers.push(resolve); });
-            }, "seed");
-            expect(loads).toBe(1);
-            c.post((c) => {
-                c.set(t, (v) => v + "+a");
-                request(c, "a");
-            });
-            expect([c.peek(t), aborts, loads]).toEqual(["seed+a", 1, 1]);
-            answers[0]("stale");
-            await tick();
-            expect(c.peek(t)).toBe("seed+a");
-            take("a").ok();
-            c.peek(t);
-            expect(loads).toBe(2);
-            expect(t.is(Status.Loading)).toBe(true);
-            answers[1]("fresh");
-            await tick();
-            expect([c.peek(t), t.is(Status.Loading)]).toEqual(["fresh", false]);
-        });
-
-        test("a dep that changes while posts are unsettled loads again once they settle", async () => {
-            const { request, take } = requests();
-            const id = signal(1);
-            let loads = 0;
-            const t = c.task((c) => { loads++; return Promise.resolve("list" + c.get(id)); });
-            await tick();
+            const ch = channel("v");
             const seen = [];
-            c.effect((c) => { seen.push(c.get(t)); });
-            c.post((c) => {
-                c.set(t, (v) => v + "+a");
+            c.effect((c) => { seen.push([c.get(ch), c.loading(ch)]); });
+            c.refresh(ch);
+            expect([c.peek(ch), ch.is(Status.Loading)]).toEqual(["v", false]);
+            c.post(ch, (c) => {
+                c.set(ch, "guess");
                 request(c, "a");
             });
-            c.set(id, 2);
-            expect([c.peek(t), loads]).toEqual(["list1+a", 1]);
+            c.refresh(ch);
+            expect([c.peek(ch), ch.is(Status.Loading)]).toEqual(["guess", true]);
             take("a").ok();
-            await tick();
-            expect([c.peek(t), loads]).toEqual(["list2", 2]);
-            expect(seen[seen.length - 1]).toBe("list2");
+            c.refresh(ch);
+            expect([c.peek(ch), ch.is(Status.Loading)]).toEqual(["guess", false]);
+            expect(seen).toEqual([["v", false], ["guess", true], ["guess", false]]);
         });
 
-        test("refresh() waits for the posts too", async () => {
+        test("a spawn that waits on the channel gets the value the posts leave", async () => {
             const { request, take } = requests();
-            let loads = 0;
-            const t = c.task(() => { loads++; return Promise.resolve("v" + loads); });
-            await tick();
-            c.post((c) => {
-                c.set(t, "guess");
-                request(c, "a");
-            });
-            c.refresh(t);
-            await tick();
-            expect([c.peek(t), loads]).toEqual(["guess", 1]);
-            take("a").ok();
-            c.peek(t);
-            await tick();
-            expect([c.peek(t), loads]).toEqual(["v2", 2]);
-        });
-
-        test("a post on a failed task writes over its last value, and clears the error", async () => {
-            const { request, take } = requests();
-            const fail = signal(false);
-            const t = c.task((c) => {
-                if (c.get(fail)) {
-                    return Promise.reject(new Error("boom"));
-                }
-                return Promise.resolve("ok");
-            });
-            await tick();
-            c.set(fail, true);
-            c.peek(t);
-            await tick();
-            expect(t.is(Status.Error)).toBe(true);
-            c.post((c) => {
-                c.set(t, (v) => v + "+a");
-                request(c, "a");
-            });
-            expect([t.is(Status.Error), c.peek(t)]).toEqual([false, "ok+a"]);
-            take("a").ok();
-            expect([t.is(Status.Error), c.peek(t)]).toEqual([false, "ok+a"]);
-        });
-
-        test("a spawn that waits on a task whose dep changed meanwhile gets the reloaded value", async () => {
-            const { request, take } = requests();
-            const id = signal(1);
-            const t = c.task((c) => Promise.resolve("list" + c.get(id)));
-            await tick();
-            c.post((c) => {
-                c.set(t, (v) => v + "+a");
-                request(c, "a");
-            });
-            c.set(id, 2);
-            const got = [];
-            const r = root((c) => {
-                c.spawn((c) => {
-                    c.suspend(t, (v) => { got.push(v); });
-                });
-            });
-            await tick();
-            expect(got).toEqual([]);
-            take("a").ok();
-            await tick();
-            expect(got).toEqual(["list2"]);
-            c.dispose(r);
-        });
-
-        test("an eager task with no reader loads again by itself once the posts settle", async () => {
-            const { request, take } = requests();
-            const id = signal(1);
-            let loads = 0;
-            const t = c.task((c) => { loads++; return Promise.resolve("list" + c.get(id)); }, void 0, Mode.Eager);
-            await tick();
-            c.post((c) => {
-                c.set(t, "guess");
-                request(c, "a");
-            });
-            c.set(id, 2);
-            await tick();
-            expect(loads).toBe(1);
-            take("a").ok();
-            await tick();
-            expect(loads).toBe(2);
-            expect(c.peek(t)).toBe("list2");
-        });
-
-        test("a spawn that waits on the task gets the value the posts leave", async () => {
-            const { request, take } = requests();
-            const t = c.task(() => 1);
+            const t = channel(1);
             let got;
-            c.post((c) => {
+            c.post(t, (c) => {
                 c.set(t, 2);
                 request(c, "a", (answer) => { c.set(t, answer); });
             });
@@ -844,15 +1201,15 @@ describe("c.post()", () => {
     describe("a post with steps", () => {
         test("its step gets the answer of its request, which is sent in turn, and its return ends the post", async () => {
             const api = endpoint();
-            const qty = c.task(() => 1);
+            const qty = channel(1);
             const setQty = (c, n) => {
                 c.set(qty, n);
                 c.suspend(() => api(n), (answer) => {
                     c.set(qty, answer);
                 });
             };
-            c.post(setQty, 2);
-            c.post(setQty, 3);
+            c.post(qty, setQty, 2);
+            c.post(qty, setQty, 3);
             expect(c.peek(qty)).toBe(3);
             expect(api.args()).toEqual([2]);
             api.calls[0].resolve(2);
@@ -864,35 +1221,30 @@ describe("c.post()", () => {
             expect([c.peek(qty), qty.is(Status.Loading)]).toEqual([30, false]);
         });
 
-        test("that rejects takes its writes back", async () => {
+        test("that rejects takes its writes back, and the channel holds the error", async () => {
             const api = endpoint();
-            const qty = c.task(() => 1);
-            const errors = [];
-            const r = root((c) => {
-                c.recover((err) => { errors.push(err.error.message); });
-                c.post((c, n) => {
-                    c.set(qty, n);
-                    c.suspend(() => api(n), () => {});
-                }, 2);
-            });
+            const qty = channel(1);
+            c.post(qty, (c, n) => {
+                c.set(qty, n);
+                c.suspend(() => api(n), () => {});
+            }, 2);
             expect(c.peek(qty)).toBe(2);
             api.calls[0].reject(new Error("offline"));
             await tick();
-            expect(c.peek(qty)).toBe(1);
-            expect(errors).toEqual(["offline"]);
-            c.dispose(r);
+            expect(c.peek(qty).error.message).toBe("offline");
+            expect(under(qty)).toBe(1);
         });
 
         test("a promise passed to suspend with a step is sent already, and its answer is taken in turn", async () => {
             const api = endpoint();
-            const list = c.task(() => "");
+            const list = channel("");
             const steps = [];
             const add = (c, item) => {
                 c.set(list, (v) => v + item);
                 c.suspend(api(item), () => { steps.push(item); });
             };
-            c.post(add, "a");
-            c.post(add, "b");
+            c.post(list, add, "a");
+            c.post(list, add, "b");
             expect(api.args()).toEqual(["a", "b"]);
             api.calls[1].resolve();
             await tick();
@@ -907,31 +1259,27 @@ describe("c.post()", () => {
 
         test("a promise it returns is sent already, in no order", async () => {
             const api = endpoint();
-            const list = c.task(() => "");
+            const list = channel("");
             const add = (c, item) => {
                 c.set(list, (v) => v + item);
                 return api(item);
             };
-            const r = root((c) => {
-                c.recover(() => {});
-                c.post(add, "a");
-                c.post(add, "b");
-            });
+            c.post(list, add, "a");
+            c.post(list, add, "b");
             expect(api.args()).toEqual(["a", "b"]);
-            api.calls[1].reject(new Error("no"));
-            await tick();
-            /** The newer one failed while the older is unsettled. */
-            expect([c.peek(list), list.is(Status.Loading)]).toEqual(["a", true]);
             api.calls[0].resolve();
             await tick();
-            expect([c.peek(list), list.is(Status.Loading)]).toEqual(["a", false]);
-            c.dispose(r);
+            /** The older one settled while the newer is unsettled. */
+            expect([c.peek(list), list.is(Status.Loading)]).toEqual(["ab", true]);
+            api.calls[1].resolve();
+            await tick();
+            expect([c.peek(list), list.is(Status.Loading)]).toEqual(["ab", false]);
         });
 
         test("a fn that returns a promise ends with it", async () => {
             const api = endpoint();
-            const qty = c.task(() => 1);
-            c.post((c, n) => {
+            const qty = channel(1);
+            c.post(qty, (c, n) => {
                 c.set(qty, n);
                 return api(n).then((answer) => { c.set(qty, answer); });
             }, 2);
@@ -943,11 +1291,11 @@ describe("c.post()", () => {
 
         test("a step's writes land together", async () => {
             const api = endpoint();
-            const a = c.task(() => 1);
-            const b = c.task(() => 1);
+            const a = channel(1);
+            const b = signal(1);
             const seen = [];
-            c.effect((c) => { seen.push([c.get(a), c.get(b)]); });
-            c.post((c) => {
+            c.effect((c) => { seen.push([c.get(a), c.get(b), c.loading(a)]); });
+            c.post(a, (c) => {
                 c.suspend(() => api(), () => {
                     c.set(a, 2);
                     c.set(b, 2);
@@ -955,39 +1303,32 @@ describe("c.post()", () => {
             });
             api.calls[0].resolve();
             await tick();
-            expect(seen).toEqual([[1, 1], [2, 2]]);
+            expect(seen).toEqual([[1, 1, false], [1, 1, true], [2, 2, false]]);
         });
 
         test("two requests in sequence: the second is not sent if the first fails", async () => {
             const first = endpoint();
             const second = endpoint();
-            const from = c.task(() => "x");
-            const to = c.task(() => "");
-            const errors = [];
-            const r = root((c) => {
-                c.recover((err) => { errors.push(err.error.message); });
-                c.post((c) => {
-                    c.set(from, "");
-                    c.set(to, "x");
-                    c.suspend(() => first(), () => {
-                        c.suspend(() => second());
-                    });
+            const from = channel("x");
+            c.post(from, (c) => {
+                c.set(from, "");
+                c.suspend(() => first(), () => {
+                    c.suspend(() => second());
                 });
             });
-            expect([c.peek(from), c.peek(to)]).toEqual(["", "x"]);
+            expect(c.peek(from)).toBe("");
             first.calls[0].reject(new Error("no"));
             await tick();
             expect(second.calls.length).toBe(0);
-            expect([c.peek(from), c.peek(to)]).toEqual(["x", ""]);
-            expect(errors).toEqual(["no"]);
-            c.dispose(r);
+            expect(c.peek(from).error.message).toBe("no");
+            expect(under(from)).toBe("x");
         });
 
         test("two requests in sequence: its writes show until both are done", async () => {
             const first = endpoint();
             const second = endpoint();
-            const t = c.task(() => "");
-            c.post((c) => {
+            const t = channel("");
+            c.post(t, (c) => {
                 c.set(t, "guess");
                 c.suspend(() => first(), () => {
                     c.suspend(() => second(), () => {});
@@ -1004,69 +1345,12 @@ describe("c.post()", () => {
     });
 
     describe("errors", () => {
-        test("a failed post goes to the handlers of the owner that posted", () => {
-            const { request, take } = requests();
-            const qty = c.task(() => 1);
-            const errors = [];
-            const r = root((c) => {
-                c.recover((err) => { errors.push([err.type, err.error.message]); });
-                c.post((c) => {
-                    c.set(qty, 2);
-                    request(c, "a");
-                });
-            });
-            take("a").fail(new Error("offline"));
-            expect(errors).toEqual([[Defect.Panic, "offline"]]);
-            expect(c.peek(qty)).toBe(1);
-            c.dispose(r);
-        });
-
-        test("a post made in an effect goes to the effect's handlers, then up", () => {
-            const { request, take } = requests();
-            const t = c.task(() => 1);
-            const log = [];
-            const r = root((c) => {
-                c.recover((err) => { log.push("root:" + err.error.message); });
-                c.effect((c) => {
-                    c.recover((err) => {
-                        log.push("effect:" + err.error.message);
-                        throw err;
-                    });
-                    c.post((c) => {
-                        c.set(t, 2);
-                        request(c, "a");
-                    });
-                });
-            });
-            take("a").fail(new Error("no"));
-            expect(log).toEqual(["effect:no", "root:no"]);
-            c.dispose(r);
-        });
-
-        test("a post made in a post belongs to the same owner", () => {
-            const { request, take } = requests();
-            const t = c.task(() => 1);
-            const errors = [];
-            const r = root((c) => {
-                c.recover((err) => { errors.push(err.error.message); });
-                c.post((c) => {
-                    c.post((c) => {
-                        c.set(t, 2);
-                        request(c, "inner");
-                    });
-                });
-            });
-            take("inner").fail(new Error("inner failed"));
-            expect(errors).toEqual(["inner failed"]);
-            c.dispose(r);
-        });
-
         test("an updater that throws is skipped, and its error is thrown by the flush", () => {
             const { request, take } = requests();
-            const t = c.task(() => 1);
+            const t = channel(1);
             let caught;
             try {
-                c.post((c) => {
+                c.post(t, (c) => {
                     c.set(t, () => { throw new Error("bad updater"); });
                     request(c, "a");
                 });
@@ -1085,22 +1369,36 @@ describe("c.post()", () => {
     describe("edges", () => {
         test("a write to a signal in a post is a plain write: a failure does not undo it", () => {
             const { request, take } = requests();
+            const ch = channel(1);
             const s = signal(1);
-            c.post((c) => {
+            c.post(ch, (c) => {
                 c.set(s, 2);
                 request(c, "a");
             });
-            try {
-                take("a").fail(new Error("no"));
-            } catch (err) { /* thrown to the caller of reject */ }
+            take("a").fail(new Error("no"));
             expect(c.peek(s)).toBe(2);
+            expect(ch.is(Status.Error)).toBe(true);
         });
 
-        test("a post goes on after its owner is disposed", () => {
+        test("a write to another channel in a post is a plain write: a failure does not undo it", () => {
             const { request, take } = requests();
-            const t = c.task(() => 1);
+            const ch = channel(1);
+            const other = channel(1);
+            c.post(ch, (c) => {
+                c.set(ch, 2);
+                c.set(other, 2);
+                request(c, "a");
+            });
+            expect([other.is(Status.Loading), c.peek(other)]).toEqual([false, 2]);
+            take("a").fail(new Error("no"));
+            expect([c.peek(other), other.is(Status.Error)]).toEqual([2, false]);
+        });
+
+        test("a post made in a root goes on after the root is disposed", () => {
+            const { request, take } = requests();
+            const t = channel(1);
             const r = root((c) => {
-                c.post((c) => {
+                c.post(t, (c) => {
                     c.set(t, 2);
                     request(c, "a", (answer) => { c.set(t, answer); });
                 });
@@ -1110,32 +1408,45 @@ describe("c.post()", () => {
             expect([c.peek(t), t.is(Status.Loading)]).toEqual([3, false]);
         });
 
-        test("a task disposed while a post is unsettled is left alone", () => {
+        test("a channel disposed while a post is unsettled is left alone, and the post's other writes land", () => {
             const { request, take } = requests();
-            const t = c.task(() => 1);
-            const other = c.task(() => 1);
-            c.post((c) => {
+            const t = channel(1);
+            const s = signal(1);
+            c.post(t, (c) => {
                 c.set(t, 2);
-                c.set(other, 2);
-                request(c, "a", () => { c.set(t, 3); });
+                request(c, "a", () => {
+                    c.set(t, 3);
+                    c.set(s, 3);
+                });
             });
             c.dispose(t);
             take("a").ok();
-            expect([c.peek(other), other.is(Status.Loading)]).toEqual([2, false]);
+            expect(c.peek(s)).toBe(3);
+        });
+
+        test("a channel disposed while a post that will fail is unsettled is left alone", () => {
+            const { request, take } = requests();
+            const t = channel(1);
+            c.post(t, (c) => {
+                c.set(t, 2);
+                request(c, "a");
+            });
+            c.dispose(t);
+            expect(() => take("a").fail(new Error("no"))).not.toThrow();
         });
 
         test("once a post is over, its context writes as from outside", () => {
-            const t = c.task(() => 1);
+            const t = channel(1);
             let kept;
-            c.post((c) => { kept = c; });
+            c.post(t, (c) => { kept = c; });
             kept.set(t, 5);
             expect([c.peek(t), t.is(Status.Loading)]).toEqual([5, false]);
         });
 
         test("a write its context makes after resolve(), in the same batch, is a plain write", () => {
-            const t = c.task(() => 1);
+            const t = channel(1);
             let finish;
-            c.post((c) => {
+            c.post(t, (c) => {
                 c.set(t, 2);
                 c.suspend((resolve) => {
                     finish = () => {
@@ -1149,35 +1460,42 @@ describe("c.post()", () => {
         });
 
         test("version() numbers the posts in the order they start", () => {
+            const ch = channel(0);
             const versions = [];
-            c.post((c) => { versions.push(c.version()); });
-            c.post((c) => { versions.push(c.version()); });
+            c.post(ch, (c) => { versions.push(c.version()); });
+            c.post(ch, (c) => { versions.push(c.version()); });
             expect(versions[1]).toBe(versions[0] + 1);
         });
 
         test("a post in a batch runs at once, and its writes land with the batch", () => {
-            const t = c.task(() => 1);
+            const t = channel(1);
             const s = signal(1);
             const seen = [];
             c.effect((c) => { seen.push([c.get(t), c.get(s)]); });
             c.batch(() => {
                 c.set(s, 2);
-                c.post((c) => { c.set(t, 2); });
+                c.post(t, (c) => { c.set(t, 2); });
             });
             expect(seen).toEqual([[1, 1], [2, 2]]);
         });
 
-        test("a post with a request and no write sends at once", () => {
+        test("a post with a request and no write sends at once, and the channel loads until it settles", () => {
             const { request, sent, take } = requests();
-            c.post((c) => { request(c, "ping"); });
+            const ch = channel(1);
+            const seen = [];
+            c.effect((c) => { seen.push([c.get(ch), c.loading(ch)]); });
+            c.post(ch, (c) => { request(c, "ping"); });
             expect(sent).toEqual(["ping"]);
+            expect(ch.is(Status.Loading)).toBe(true);
             take("ping").ok();
+            expect([c.peek(ch), ch.is(Status.Loading)]).toEqual([1, false]);
+            expect(seen).toEqual([[1, false], [1, true], [1, false]]);
         });
 
         test("a guess written twice by one post in one tick keeps both, in order", () => {
             const { request, take } = requests();
-            const t = c.task(() => "");
-            c.post((c) => {
+            const t = channel("");
+            c.post(t, (c) => {
                 c.set(t, (v) => v + "a");
                 c.set(t, (v) => v + "b");
                 request(c, "x");
@@ -1189,16 +1507,16 @@ describe("c.post()", () => {
     });
 
     describe("found by the break-it round", () => {
-        test("a task disposed while posts wait behind it: they are sent, and their other tasks settle", async () => {
-            const t = c.task(() => 1);
-            const u = c.task(() => 10);
+        test("a channel disposed while posts wait behind it: they are sent", async () => {
+            const t = channel(1);
+            const u = signal(10);
             const sent = [];
             let answerA;
-            c.post((c) => {
+            c.post(t, (c) => {
                 c.set(t, 2);
                 c.suspend((resolve) => { sent.push("a"); answerA = resolve; });
             });
-            c.post((c) => {
+            c.post(t, (c) => {
                 c.set(t, 3);
                 c.set(u, 11);
                 c.suspend((resolve) => { sent.push("b"); resolve(); });
@@ -1206,88 +1524,12 @@ describe("c.post()", () => {
             expect(sent).toEqual(["a"]);
             c.dispose(t);
             expect(sent).toEqual(["a", "b"]);
-            expect([c.peek(u), u.is(Status.Loading)]).toEqual([11, false]);
+            expect(c.peek(u)).toBe(11);
             answerA();
         });
 
-        test("a waiter gets a value when the log ends on a task whose dep turned out unchanged", async () => {
-            const s = signal(1);
-            const parity = c.compute((c) => c.get(s) % 2);
-            const t = c.task((c) => Promise.resolve("L" + c.get(parity)));
-            await tick();
-            let got = "never", answer;
-            c.post((pc) => {
-                pc.set(t, "guess");
-                pc.suspend((resolve) => {
-                    answer = resolve;
-                }, (n) => {
-                    pc.set(s, n);
-                });
-            });
-            const r = root((c) => {
-                c.spawn((c) => { c.suspend(t, (v) => { got = v; }); });
-            });
-            answer(3);
-            await tick();
-            expect(got).toBe("L1");
-            expect(t.is(Status.Loading)).toBe(false);
-            c.dispose(r);
-        });
-
-        test("a load that a post dropped can't hold the task by taking its next step", async () => {
-            let response, parsed, settle, runs = 0;
-            const t = c.task((c) => {
-                runs++;
-                c.suspend(new Promise((resolve) => { response = resolve; }), () => {
-                    c.suspend(new Promise((resolve) => { parsed = resolve; }), (v) => v);
-                });
-            }, "seed");
-            c.post((pc) => {
-                pc.set(t, "guess");
-                pc.suspend((resolve) => { settle = resolve; });
-            });
-            const first = response;
-            first();
-            await tick();
-            settle();
-            await tick();
-            c.peek(t);
-            expect(runs).toBe(2);
-            response();
-            await tick();
-            parsed("fresh");
-            await tick();
-            expect([c.peek(t), t.is(Status.Loading)]).toEqual(["fresh", false]);
-        });
-
-        test("a failed task written by a post that fails loads again, and is not left looking healthy", async () => {
-            let loads = 0, fail;
-            const t = c.task(() => {
-                loads++;
-                if (loads === 1) {
-                    return Promise.reject(new Error("load failed"));
-                }
-                return Promise.resolve("loaded");
-            }, "seed");
-            await tick();
-            expect(t.is(Status.Error)).toBe(true);
-            const r = root((c) => {
-                c.recover(() => {});
-                c.post((pc) => {
-                    pc.set(t, (v) => v + "+guess");
-                    pc.suspend((_, reject) => { fail = reject; });
-                });
-            });
-            expect(c.peek(t)).toBe("seed+guess");
-            fail(new Error("post failed"));
-            c.peek(t);
-            await tick();
-            expect([c.peek(t), loads]).toEqual(["loaded", 2]);
-            c.dispose(r);
-        });
-
         test("an updater that throws is thrown once, not by every later flush", () => {
-            const t = c.task(() => 1);
+            const t = channel(1);
             let done;
             const attempt = (fn) => {
                 try {
@@ -1297,11 +1539,11 @@ describe("c.post()", () => {
                     return "threw " + err.error.message;
                 }
             };
-            expect(attempt(() => c.post((pc) => {
+            expect(attempt(() => c.post(t, (pc) => {
                 pc.set(t, () => { throw new Error("upd"); });
                 pc.suspend((resolve) => { done = resolve; });
             }))).toBe("threw upd");
-            expect(attempt(() => c.post((pc) => {
+            expect(attempt(() => c.post(t, (pc) => {
                 pc.set(t, (n) => n + 1);
                 pc.suspend((resolve) => { resolve(); });
             }))).toBe("ok");
@@ -1310,9 +1552,9 @@ describe("c.post()", () => {
         });
 
         test("a reader that throws does not fail a post whose step is about to send", async () => {
-            const t = c.task(() => 1);
+            const t = channel(1);
             let bad = false, answer1;
-            const sent = [], failed = [], readerErrors = [];
+            const sent = [], readerErrors = [];
             const readers = root((c) => {
                 c.recover((err) => { readerErrors.push(err.error.message); });
                 c.effect((c) => {
@@ -1322,9 +1564,34 @@ describe("c.post()", () => {
                     }
                 });
             });
-            const r = root((c) => {
-                c.recover((err) => { failed.push(err.error.message); });
-                c.post((pc) => {
+            c.post(t, (pc) => {
+                pc.set(t, 2);
+                pc.suspend(() => new Promise((resolve) => { sent.push("r1"); answer1 = resolve; }), () => {
+                    bad = true;
+                    pc.set(t, 3);
+                    pc.suspend(() => { sent.push("r2"); return Promise.resolve(); }, () => {});
+                });
+            });
+            answer1();
+            await tick();
+            expect(sent).toEqual(["r1", "r2"]);
+            expect(readerErrors).toEqual(["reader"]);
+            expect([c.peek(t), t.is(Status.Error), t.is(Status.Loading)]).toEqual([3, false, false]);
+            c.dispose(readers);
+        });
+
+        test("an unhandled reader error at a post's suspend is an unhandled rejection, not the post's failure", () => {
+            const out = runIsolated(`
+                const t = channel(1);
+                let bad = false, answer1;
+                const sent = [];
+                c.effect((c) => {
+                    c.get(t);
+                    if (bad) {
+                        throw new Error("reader");
+                    }
+                });
+                c.post(t, (pc) => {
                     pc.set(t, 2);
                     pc.suspend(() => new Promise((resolve) => { sent.push("r1"); answer1 = resolve; }), () => {
                         bad = true;
@@ -1332,74 +1599,35 @@ describe("c.post()", () => {
                         pc.suspend(() => { sent.push("r2"); return Promise.resolve(); }, () => {});
                     });
                 });
-            });
-            answer1();
-            await tick();
-            expect(sent).toEqual(["r1", "r2"]);
-            expect(readerErrors).toEqual(["reader"]);
-            expect(failed).toEqual([]);
-            expect(c.peek(t)).toBe(3);
-            c.dispose(r);
-            c.dispose(readers);
-        });
-
-        test("an unhandled reader error at a post's suspend is an unhandled rejection, not the post's failure", () => {
-            const out = runIsolated(`
-                const t = c.task(() => 1);
-                let bad = false, answer1;
-                const sent = [], failed = [];
-                c.effect((c) => {
-                    c.get(t);
-                    if (bad) {
-                        throw new Error("reader");
-                    }
-                });
-                root((c) => {
-                    c.recover((err) => { failed.push(err.error.message); });
-                    c.post((pc) => {
-                        pc.set(t, 2);
-                        pc.suspend(() => new Promise((resolve) => { sent.push("r1"); answer1 = resolve; }), () => {
-                            bad = true;
-                            pc.set(t, 3);
-                            pc.suspend(() => { sent.push("r2"); return Promise.resolve(); }, () => {});
-                        });
-                    });
-                });
                 answer1();
-                setTimeout(() => console.log(JSON.stringify({ sent, failed, rejected, value: c.peek(t) })), 30);
+                setTimeout(() => console.log(JSON.stringify({ sent, rejected, failed: t.is(Status.Error), value: c.peek(t) })), 30);
             `);
-            expect(out).toEqual({ sent: ["r1", "r2"], failed: [], rejected: ["reader"], value: 3 });
+            expect(out).toEqual({ sent: ["r1", "r2"], rejected: ["reader"], failed: false, value: 3 });
         });
 
-        test("a failed post's writes are all taken back before the next request is sent", () => {
-            const a = c.task(() => "a0");
-            const b = c.task(() => "b0");
+        test("a failed post's error is on its channel before the next request is sent", () => {
+            const a = channel("a0");
             let fail, payload;
-            const r = root((c) => {
-                c.recover(() => {});
-                c.post((pc) => {
-                    pc.set(a, "a1");
-                    pc.set(b, "b1");
-                    pc.suspend((_, reject) => { fail = reject; });
-                });
-                c.post((pc) => {
-                    pc.set(a, (v) => v + "+x");
-                    pc.suspend((resolve) => {
-                        payload = [c.peek(a), c.peek(b)];
-                        resolve();
-                    });
+            c.post(a, (pc) => {
+                pc.set(a, "a1");
+                pc.suspend((_, reject) => { fail = reject; });
+            });
+            c.post(a, (pc) => {
+                pc.set(a, (v) => v + "+x");
+                pc.suspend((resolve) => {
+                    payload = [a.is(Status.Error), c.peek(a).error.message];
+                    resolve();
                 });
             });
             fail(new Error("no"));
-            expect(payload).toEqual(["a0+x", "b0"]);
-            expect([c.peek(a), c.peek(b)]).toEqual(["a0+x", "b0"]);
-            c.dispose(r);
+            expect(payload).toEqual([true, "no"]);
+            expect(under(a)).toBe("a0+x");
         });
 
         test("a plain write made after a post's write, outside any run, lands after it", () => {
-            const t = c.task(() => "base");
+            const t = channel("base");
             let pc, done;
-            c.post((c) => {
+            c.post(t, (c) => {
                 pc = c;
                 c.suspend((resolve) => { done = resolve; });
             });
@@ -1408,72 +1636,6 @@ describe("c.post()", () => {
             expect(c.peek(t)).toBe("plain-write");
             done();
             expect(c.peek(t)).toBe("plain-write");
-        });
-
-        test("a post with no request on a loading task drops the load, and the task loads again", async () => {
-            let loads = 0;
-            const answers = [];
-            const t = c.task(() => {
-                loads++;
-                return new Promise((resolve) => { answers.push(resolve); });
-            }, "seed");
-            let got = "never";
-            const r = root((c) => {
-                c.spawn((c) => { c.suspend(t, (v) => { got = v; }); });
-            });
-            await tick();
-            c.post((pc) => { pc.set(t, "x"); });
-            await tick();
-            expect([c.peek(t), t.is(Status.Loading), loads, got]).toEqual(["x", true, 2, "never"]);
-            answers[1]("loaded");
-            await tick();
-            expect(got).toBe("loaded");
-            c.dispose(r);
-        });
-    });
-
-    describe("a post over two tasks, one of them stale when it settles", () => {
-        test("a waiter on both resumes once, after the stale one has loaded again", async () => {
-            const { request, take } = requests();
-            const id = signal(1);
-            const a = c.task(() => Promise.resolve("a"));
-            const answers = [];
-            let loads = 0;
-            const b = c.task((c) => {
-                loads++;
-                c.get(id);
-                c.suspend(new Promise((resolve) => { answers.push(resolve); }), (v) => v);
-            }, "b0");
-            answers[0]("b1");
-            await tick();
-            const got = [];
-            const r = root((c) => {
-                c.spawn((c) => {
-                    c.suspend([a, b], (vs) => { got.push(vs.join("|")); });
-                });
-                c.spawn((c) => {
-                    c.suspend(b, (v) => { got.push("cb:" + v); });
-                });
-            });
-            await tick();
-            got.length = 0;
-            c.post((pc) => {
-                pc.set(a, "a+");
-                pc.set(b, (v) => v + "+");
-                request(pc, "x");
-            });
-            c.set(id, 2);
-            await tick();
-            expect(got).toEqual([]);
-            take("x").ok();
-            await tick();
-            expect([b.is(Status.Loading), loads]).toEqual([true, 2]);
-            expect(got).toEqual([]);
-            answers[1]("b2");
-            await tick();
-            expect(got.slice().sort()).toEqual(["a+|b2", "cb:b2"]);
-            expect([a.is(Status.Loading), b.is(Status.Loading)]).toEqual([false, false]);
-            c.dispose(r);
         });
     });
 
@@ -1489,11 +1651,11 @@ describe("c.post()", () => {
 
         test("a request is sent once every write of its batch has landed", () => {
             const { s, s2, saw, rr } = graph();
-            const t = c.task(() => "base");
+            const t = channel("base");
             let payload;
             c.batch(() => {
                 c.set(s, 2);
-                c.post((pc) => {
+                c.post(t, (pc) => {
                     pc.set(t, "guess");
                     pc.suspend(() => { payload = c.peek(rr); });
                 });
@@ -1521,28 +1683,6 @@ describe("c.post()", () => {
             expect([c.peek(x), c.peek(rr), c.peek(w)]).toEqual(["2,20", "rr(2,20)", "written/rr(2,20)"]);
         });
 
-        test("the recover handler of a post that fails in a batch reads the whole batch", () => {
-            const { s, s2, saw, rr } = graph();
-            const t = c.task(() => "base");
-            let fail, seen;
-            const r = root((c) => {
-                c.recover(() => { seen = c.peek(rr); });
-                c.post((pc) => {
-                    pc.set(t, "guess");
-                    pc.suspend((_, reject) => { fail = reject; });
-                });
-            });
-            c.batch(() => {
-                c.set(s, 2);
-                fail(new Error("no"));
-                c.set(s2, 20);
-            });
-            expect(seen).toBe("rr(2,20)");
-            expect(saw).toEqual(["2,20"]);
-            expect(c.peek(rr)).toBe("rr(2,20)");
-            c.dispose(r);
-        });
-
         test("the cleanups of a load that a write takes the place of read the whole batch", () => {
             const { s, s2 } = graph();
             const seen = [];
@@ -1558,15 +1698,15 @@ describe("c.post()", () => {
             expect(seen).toEqual(["2/20"]);
         });
 
-        test("a request made before the post's write in one fn still takes its turn on that task", () => {
-            const t = c.task(() => "base");
+        test("a request made before the post's write in one fn still takes its turn on that channel", () => {
+            const t = channel("base");
             const sent = [];
             let first;
-            c.post((pc) => {
+            c.post(t, (pc) => {
                 pc.set(t, (v) => v + "+e");
                 pc.suspend((resolve) => { sent.push("E"); first = resolve; });
             });
-            c.post((pc) => {
+            c.post(t, (pc) => {
                 pc.suspend((resolve) => { sent.push("P"); resolve(); });
                 pc.set(t, (v) => v + "+p");
             });
@@ -1579,35 +1719,36 @@ describe("c.post()", () => {
     });
 
     describe("steps that wait for the tick's writes", () => {
-        test("two requests that read a compute, around a write to a task it reads: the compute ends up right", () => {
+        test("two requests that read a compute, around a write to a channel it reads: the compute ends up right", () => {
             const s = signal(1);
-            const b = c.task(() => "b0");
+            const b = channel("b0");
+            const ch = channel(0);
             const x = c.compute((c) => c.get(s) + "," + c.get(b));
             const rr = c.compute((c) => "rr(" + c.get(x) + ")");
             const seen = [];
             const r = root((c) => { c.effect((c) => { seen.push(c.get(rr)); }); });
             c.batch(() => {
                 c.set(s, 2);
-                c.post((pc) => { pc.suspend((resolve) => { c.peek(rr); resolve(); }); });
+                c.post(ch, (pc) => { pc.suspend((resolve) => { c.peek(rr); resolve(); }); });
                 c.set(b, "b1");
-                c.post((pc) => { pc.suspend((resolve) => { c.peek(rr); resolve(); }); });
+                c.post(ch, (pc) => { pc.suspend((resolve) => { c.peek(rr); resolve(); }); });
             });
             expect([c.peek(x), c.peek(rr)]).toEqual(["2,b1", "rr(2,b1)"]);
             expect(seen[seen.length - 1]).toBe("rr(2,b1)");
             c.dispose(r);
         });
 
-        test("a request made before the post's write does not move the write ahead of one made in between", () => {
-            const t = c.task(() => "base");
+        test("a post's write lands in the place it started, under a plain write made since, before and after it settles", () => {
+            const t = channel("base");
             let ok;
-            c.post((pc) => {
+            c.post(t, (pc) => {
                 pc.suspend((resolve) => { ok = resolve; });
                 c.set(t, "plain");
-                pc.set(t, "a");
+                pc.set(t, (v) => v + "+a");
             });
-            expect(c.peek(t)).toBe("a");
+            expect(c.peek(t)).toBe("plain");
             ok();
-            expect(c.peek(t)).toBe("a");
+            expect([c.peek(t), t.is(Status.Loading)]).toEqual(["plain", false]);
         });
 
         test("a write made before the load is answered, in one batch, takes the load's place", () => {
@@ -1634,10 +1775,11 @@ describe("c.post()", () => {
 
         test("what a request writes has landed when the next step runs", () => {
             const s = signal(1);
+            const ch = channel(0);
             const t = c.task(() => new Promise(() => {}), "seed");
             let saw;
             const w = c.task((c) => { c.suspend(t, (v) => { saw = "t=" + v + ", s=" + c.peek(s); return v; }); });
-            c.post((pc) => {
+            c.post(ch, (pc) => {
                 pc.suspend((resolve) => {
                     c.set(s, 2);
                     c.set(t, "written");
@@ -1649,39 +1791,40 @@ describe("c.post()", () => {
         });
 
         test("a request that posts again without end is stopped as a cycle", () => {
+            const ch = channel(0);
             let posts = 0;
             const again = (pc) => {
                 posts++;
                 pc.suspend((resolve) => {
                     resolve();
-                    c.post(again);
+                    c.post(ch, again);
                 });
             };
             let caught;
             try {
-                c.post(again);
+                c.post(ch, again);
             } catch (err) {
                 caught = err;
             }
             expect(String(caught.error.message)).toBe("Cycle detected");
             expect(posts).toBeGreaterThan(1000);
             /** The queue is clean: a later write and a later post work. */
-            const t = c.task(() => 1);
+            const t = channel(1);
             c.set(t, 2);
             let sent = false;
-            c.post((pc) => {
+            c.post(t, (pc) => {
                 pc.set(t, 3);
                 pc.suspend((resolve) => { sent = true; resolve(); });
             });
             expect([c.peek(t), sent, t.is(Status.Loading)]).toEqual([3, true, false]);
         });
 
-        test("a batch may hold any number of task writes: only steps that queue steps count as a cycle", () => {
-            const rows = c.task(() => 0);
-            const u = c.task(() => "ubase");
+        test("a batch may hold any number of channel writes: only steps that queue steps count as a cycle", () => {
+            const rows = channel(0);
+            const u = channel("ubase");
             let done, ok;
             const l = c.task((c) => { c.suspend((resolve) => { done = resolve; }); }, "lseed");
-            c.post((pc) => {
+            c.post(u, (pc) => {
                 pc.set(u, "guess");
                 pc.suspend((resolve) => { ok = resolve; });
             });
@@ -1698,40 +1841,43 @@ describe("c.post()", () => {
         });
 
         test("a long chain of posts that each start the next is no cycle", () => {
-            const t = c.task(() => 0);
+            const t = channel(0);
             let left = 20000;
             const next = (pc) => {
                 pc.set(t, (n) => n + 1);
                 pc.suspend((resolve) => {
                     resolve();
                     if (--left > 0) {
-                        c.post(next);
+                        c.post(t, next);
                     }
                 });
             };
-            c.post(next);
+            c.post(t, next);
             expect([c.peek(t), t.is(Status.Loading)]).toEqual([20000, false]);
         });
 
-        test("an updater of a settling post and a waiter of another of its tasks: a compute both pull ends up right", () => {
+        test("an updater of a settling post and a waiter of another channel settled with it: a compute both pull ends up right", () => {
             const s = signal(1);
-            const t1 = c.task(() => "b1");
-            const t2 = c.task(() => "b2");
+            const t1 = channel("b1");
+            const t2 = channel("b2");
             const m = c.compute((c) => c.get(t2) + (c.loading(t2) ? "(loading)" : ""));
             const rr = c.compute((c) => "rr(" + c.get(s) + "," + c.get(m) + ")");
-            let armed = false, ok;
-            c.post((pc) => {
+            let armed = false, ok1, ok2;
+            c.post(t1, (pc) => {
                 pc.set(t1, (v) => {
                     if (armed) {
                         c.peek(rr);
                     }
                     return v + "+p";
                 });
-                pc.set(t2, "g2");
-                pc.suspend((resolve) => { ok = resolve; });
+                pc.suspend((resolve) => { ok1 = resolve; });
             });
-            /** A younger post keeps the first task's log open, so the settled front folds. */
-            c.post((pc) => {
+            c.post(t2, (pc) => {
+                pc.set(t2, "g2");
+                pc.suspend((resolve) => { ok2 = resolve; });
+            });
+            /** A younger post keeps the first channel's log open, so the settled front folds. */
+            c.post(t1, (pc) => {
                 pc.set(t1, "q");
                 pc.suspend(() => {});
             });
@@ -1740,15 +1886,16 @@ describe("c.post()", () => {
             armed = true;
             c.batch(() => {
                 c.set(s, 2);
-                ok();
+                ok1();
+                ok2();
             });
             expect([c.peek(m), c.peek(rr), c.peek(w)]).toEqual(["g2", "rr(2,g2)", "g2"]);
         });
 
-        test("after a flush stopped as a cycle, task writes and posts still work", () => {
+        test("after a flush stopped as a cycle, channel writes and posts still work", () => {
             const s = signal(0);
-            const t = c.task(() => "base");
-            const other = c.task(() => "o");
+            const t = channel("base");
+            const other = channel("o");
             const r = root((c) => {
                 c.effect((c) => {
                     const v = c.get(s);
@@ -1769,7 +1916,7 @@ describe("c.post()", () => {
             c.set(other, "o2");
             expect(c.peek(other)).toBe("o2");
             let sent = false;
-            c.post((pc) => {
+            c.post(other, (pc) => {
                 pc.set(other, "g");
                 pc.suspend((resolve) => { sent = true; resolve(); });
             });
@@ -1780,17 +1927,18 @@ describe("c.post()", () => {
     describeSrc("engine state", () => {
         test("a settled log leaves nothing behind", () => {
             const { request, take } = requests();
-            const t = c.task(() => 1);
+            const t = channel(1);
             let post;
-            c.post((c) => {
+            c.post(t, (c) => {
                 post = c;
                 c.set(t, 2);
                 request(c, "a");
             });
-            expect(t._chan._log.length).toBe(3);
+            /** Its place, entered when its fn returned, and its write. */
+            expect(t._chan._log.length).toBe(5);
             take("a").ok();
             expect(t._chan._log).toBe(null);
-            expect(post._tasks).toBe(null);
+            expect(post._target).toBe(null);
             expect(post._send).toBe(null);
             expect(post._resolve).toBe(null);
             expect(post._pending).toBe(null);
@@ -1798,18 +1946,18 @@ describe("c.post()", () => {
 
         test("settled writes fold into the first slot of the log", () => {
             const { request, take } = requests();
-            const t = c.task(() => "");
+            const t = channel("");
             const add = (c, item) => {
                 c.set(t, (v) => v + item);
                 request(c, item);
             };
-            c.post(add, "a");
-            c.post(add, "b");
-            c.post(add, "c");
-            expect(t._chan._log.length).toBe(7);
+            c.post(t, add, "a");
+            c.post(t, add, "b");
+            c.post(t, add, "c");
+            expect(t._chan._log.length).toBe(13);
             take("a").ok();
             expect(t._chan._log[0]).toBe("a");
-            expect(t._chan._log.length).toBe(5);
+            expect(t._chan._log.length).toBe(9);
         });
     });
 });

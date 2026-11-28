@@ -1062,7 +1062,8 @@ function task(depOrFn, fnOrSeed, optsOrSeed, opts) {
  * @returns {Compute<T>}
  */
 function channel(value) {
-	return makeCompute(c, FLAG_ASYNC, keepPrev, value);
+	/** The global clock owns nothing: own() reads its flags alone. */
+	return makeCompute(/** @type {Owner} */(/** @type {*} */(c)), FLAG_ASYNC, keepPrev, value);
 }
 
 /** @this {Owner} */
@@ -4209,8 +4210,8 @@ SpawnContextProto.on = function (dep, fn, args) {
  * fails, they are dropped, and the channel holds the error, as a failed
  * task does, until it is written again. What the post writes elsewhere
  * is a plain write. A throw in fn is thrown to the caller, as a throw in
- * an updater of c.set() is: the post writes nothing, and the channel
- * keeps no error.
+ * an updater of c.set() is: its writes to the channel are dropped, and
+ * the channel keeps no error. Its plain writes land, as in c.batch().
  *
  * A post ends with what its fn does:
  * - nothing: it settles in the tick it started in;
@@ -4246,6 +4247,14 @@ function post(target, fn, arg) {
  * @returns {void}
  */
 function runPost(node, fn, arg) {
+	let target = node._target;
+	/** Its place, taken before a post its fn makes takes one. The
+	 *  channel loads when the tick's writes land, with the post's. */
+	if (target !== null) {
+		enterPost(node, target);
+		node._pending = [];
+		later(landPost, node, null);
+	}
 	let result;
 	try {
 		result = fn(node, arg);
@@ -4255,10 +4264,10 @@ function runPost(node, fn, arg) {
 		 *  channel never sees the post. */
 		node._flag = FLAG_ERROR;
 		node._send = node._target = null;
+		if (target !== null) {
+			leavePost(node, target);
+		}
 		throw err;
-	}
-	if (node._target !== null) {
-		enterPost(node, node._target);
 	}
 	/** What the fn pulled ran at this time (see commitCompute). */
 	TIME++;
@@ -4389,8 +4398,10 @@ ClockProto.post = EffectProto.post = PostProto.post = SpawnContextProto.post = p
 
 /**
  * Lands what a post wrote to its channel in one tick: each write enters
- * the channel's log, and the channel shows it. A post that failed since
- * writes nothing.
+ * the channel's log, and the channel shows it. The first lands as the
+ * tick that started the post commits, and starts the channel loading,
+ * which its readers are told whatever the value. A post that failed
+ * since writes nothing.
  * @param {Post} node
  * @returns {void}
  */
@@ -4398,8 +4409,14 @@ function landPost(node) {
 	let writes = node._pending;
 	node._pending = null;
 	let target = node._target;
-	if (writes === null || node._flag & FLAG_ERROR || target === null || target._chan._log === null) {
+	/** A disposed channel drops its async state (_chan). */
+	if (writes === null || node._flag & FLAG_ERROR || target === null || target._chan === null || target._chan._log === null) {
 		return;
+	}
+	if (!(target._flag & FLAG_LOADING)) {
+		target._flag |= FLAG_LOADING;
+		target._ctime = TIME;
+		notify(target, FLAG_STALE);
 	}
 	for (let i = 0; i < writes.length; i++) {
 		guess(node, target, writes[i]);
@@ -4408,25 +4425,41 @@ function landPost(node) {
 
 /**
  * Enters a post into its channel's log, in the order the posts started,
- * with no write yet: from then on the channel loads, until every post in
- * the log has settled. An error the channel holds stays: a post that
- * starts is no write.
+ * with no write yet, before its fn runs. The channel loads from the
+ * tick's commit (landPost) until every post in the log has settled. An
+ * error the channel holds stays: a post that starts is no write.
  * @param {Post} node
  * @param {Compute} target
  * @returns {void}
  */
 function enterPost(node, target) {
 	let chan = target._channel();
-	let log = chan._log;
-	if (log === null) {
+	if (chan._log === null) {
 		let value = target._value;
-		log = chan._log = [target._flag & FLAG_ERROR ? value._val : value];
-		target._flag |= FLAG_LOADING;
-		/** It starts loading: its readers are told, whatever the value. */
-		target._ctime = TIME;
-		notify(target, FLAG_STALE);
+		chan._log = [target._flag & FLAG_ERROR ? value._val : value];
 	}
-	log.push(node, keep);
+	chan._log.push(node, keep);
+}
+
+/**
+ * Takes a post whose fn threw back out of its channel's log: the
+ * channel never saw it. A log it leaves empty ends.
+ * @param {Post} node
+ * @param {Compute} target
+ * @returns {void}
+ */
+function leavePost(node, target) {
+	let chan = target._chan;
+	let log = chan._log;
+	for (let i = 1; i < log.length; i += 2) {
+		if (log[i] === node) {
+			log.splice(i, 2);
+			break;
+		}
+	}
+	if (log.length === 1) {
+		chan._log = null;
+	}
 }
 
 /**
@@ -4670,47 +4703,35 @@ function endPost(node, value, failed) {
 }
 
 /**
- * Settles a post that ended, once the tick's writes have landed: its
- * writes in its channel's log are kept, or removed if it failed, and a
- * failure is the channel's error from then on (endWrites). A request
- * that still waited is never sent.
+ * Settles a post that ended, once the tick's writes have landed, and
+ * takes it out of its channel's log: its writes stay, settled, or are
+ * removed if it failed. A failure is the channel's error from then on,
+ * over the value it shows, until it is written again: c.get() throws
+ * it, as for a task that failed. A log with nothing left ends: the
+ * channel stops loading, which its readers are told whatever the value,
+ * and its waiters resume. Otherwise its readers are told of the error,
+ * and the posts the log held back may send. A request that still waited
+ * is never sent.
  * @param {Post} node
  * @returns {void}
  */
 function settlePost(node) {
 	let flag = node._flag;
 	let failed = (flag & FLAG_ERROR) !== 0;
-	node._flag = flag & FLAG_ERROR;
-	node._send = node._resolve = node._reject = null;
-	/** UNWIND, from a c.fatal() in its fn or its request, is no error. */
-	endWrites(node, failed, failed && node._value !== UNWIND ? failure(node._value) : null);
-}
-
-/**
- * Takes a post out of its channel's log: its writes stay, settled, or
- * are removed if it failed. With an error, the channel holds it from
- * then on, over the value it shows, until it is written again: c.get()
- * throws it, as for a task that failed. A log with nothing left ends:
- * the channel stops loading, which its readers are told whatever the
- * value, and its waiters resume. Otherwise its readers are told of the
- * error, and the posts the log held back may send.
- * @param {Post} node
- * @param {boolean} failed
- * @param {Defect | null} error
- * @returns {void}
- */
-function endWrites(node, failed, error) {
 	let target = node._target;
 	let chan = target !== null ? target._chan : null;
 	let log = chan !== null ? chan._log : null;
-	node._target = null;
+	node._flag = flag & FLAG_ERROR;
+	node._send = node._resolve = node._reject = node._target = null;
 	if (log === null) {
 		return;
 	}
 	settleLog(target, log, node, failed);
-	if (error !== null) {
+	/** UNWIND, from a c.fatal() in its fn or its request, is no error. */
+	let error = failed && node._value !== UNWIND;
+	if (error) {
 		let value = target._value;
-		target._value = new Fault(error, target._flag & FLAG_ERROR ? value._val : value);
+		target._value = new Fault(failure(node._value), target._flag & FLAG_ERROR ? value._val : value);
 		target._flag |= FLAG_ERROR;
 	}
 	/** What the updaters pulled while the log folded ran at this time:
@@ -4724,7 +4745,7 @@ function endWrites(node, failed, error) {
 		/** What its waiters pulled ran at this time. */
 		TIME++;
 	} else {
-		if (error !== null) {
+		if (error) {
 			target._ctime = TIME;
 			notify(target, FLAG_STALE);
 		}
@@ -4772,7 +4793,14 @@ function settleLog(task, log, node, failed) {
 		 *  ends (settlePost). */
 		log.length = 1;
 	} else if (end > 1) {
-		log[0] = fold(log, end);
+		/** Posts after the front that have written nothing yet: the value
+		 *  shown is the front folded, and no updater runs again. */
+		let rest = end;
+		while (rest < log.length && log[rest + 1] === keep) {
+			rest += 2;
+		}
+		let value = task._value;
+		log[0] = rest < log.length ? fold(log, end) : task._flag & FLAG_ERROR ? value._val : value;
 		log.splice(1, end - 1);
 	}
 }

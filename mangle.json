@@ -481,7 +481,21 @@
       "$refreshNode": "Qf",
       "$disposeNode": "Rf",
       "$stamp": "Tf",
-      "$failTeardown": "Uf"
+      "$failTeardown": "Uf",
+      "$channel": "to",
+      "$STEPS": "Vf",
+      "$NOTHING": "Wf",
+      "$Async": "Xf",
+      "$ended": "Yf",
+      "$enterPost": "Zf",
+      "$stepPost": "$f",
+      "$endWrites": "no",
+      "$listen": "lo",
+      "$stepWait": "io",
+      "$settlePromise": "uo",
+      "$queuedWork": "eo",
+      "$runSteps": "fo",
+      "$leavePost": "ho"
     }
   },
   "props": {
@@ -556,7 +570,10 @@
       "$_fresh": "qt",
       "$_result": "zt",
       "$_peek": "Bt",
-      "$_run": "Lt"
+      "$_run": "Lt",
+      "$_base": "Dt",
+      "$_hval": "Ft",
+      "$_target": "Gt"
     }
   }
 }

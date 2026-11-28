@@ -1,0 +1,473 @@
+import { describe, test, expect, expectCollected } from "#test-runner";
+import { root, c, channel, Status, Defect } from "#anod";
+
+/* channel(value): a value with no fn, which changes only by writes. A  */
+/* post's write to it is shown on top of it until the post settles.    */
+/* -------------------------------------------------------------------- */
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** A post in the callback form: the request waits for the test. */
+function requests() {
+    const open = [];
+    /** The answer is the post's step: what onAnswer writes is the post's. */
+    const request = (c, tag, onAnswer) => {
+        c.suspend((resolve, reject) => {
+            open.push({
+                tag,
+                ok(answer) {
+                    resolve(answer);
+                },
+                fail(err) {
+                    reject(err);
+                },
+            });
+        }, onAnswer);
+    };
+    const take = (tag) => {
+        const i = open.findIndex((r) => r.tag === tag);
+        return open.splice(i, 1)[0];
+    };
+    return { request, take };
+}
+
+/** Fails a request: the failure is the channel's, and not thrown. */
+function failed(req) {
+    req.fail(new Error("offline"));
+}
+
+/**
+ * The value under a channel's error, read with an updater that keeps it.
+ * It is a write, so it ends the error: call it last.
+ */
+function beneath(ch) {
+    let value;
+    c.set(ch, (v) => (value = v));
+    return value;
+}
+
+describe("channel(value)", () => {
+    test("holds its value, and is not loading", () => {
+        const cart = channel(["a"]);
+        expect(c.peek(cart)).toEqual(["a"]);
+        expect(cart.is(Status.Loading)).toBe(false);
+    });
+
+    test("a plain write is its value, and an updater gets the current one", () => {
+        const count = channel(1);
+        const seen = [];
+        c.effect((c) => { seen.push(c.get(count)); });
+        c.set(count, 2);
+        c.set(count, (n) => n * 10);
+        expect(seen).toEqual([1, 2, 20]);
+    });
+
+    test("a post's write is shown at once, loading, and kept when the post settles", () => {
+        const { request, take } = requests();
+        const cart = channel(["a"]);
+        const seen = [];
+        c.effect((c) => { seen.push(c.get(cart).join(",")); });
+        c.post(cart, (c) => {
+            c.set(cart, (l) => [...l, "b"]);
+            request(c, "b");
+        });
+        expect(c.peek(cart)).toEqual(["a", "b"]);
+        expect(cart.is(Status.Loading)).toBe(true);
+        take("b").ok();
+        expect(c.peek(cart)).toEqual(["a", "b"]);
+        expect(cart.is(Status.Loading)).toBe(false);
+        /** The settle notifies too, so a reader sees the loading end. */
+        expect(seen).toEqual(["a", "a,b", "a,b"]);
+    });
+
+    test("a post that writes nothing still makes the channel load until it settles", () => {
+        const { request, take } = requests();
+        const cart = channel(["a"]);
+        const seen = [];
+        c.effect((c) => { seen.push(c.loading(cart)); });
+        c.post(cart, (c) => { request(c, "b"); });
+        expect(cart.is(Status.Loading)).toBe(true);
+        take("b").ok();
+        expect(cart.is(Status.Loading)).toBe(false);
+        expect(c.peek(cart)).toEqual(["a"]);
+        expect(seen).toEqual([false, true, false]);
+    });
+
+    test("a failed post takes its write back, and the channel holds the error", () => {
+        const { request, take } = requests();
+        const cart = channel(["a"]);
+        c.post(cart, (c) => {
+            c.set(cart, (l) => [...l, "b"]);
+            request(c, "b");
+        });
+        failed(take("b"));
+        expect(cart.is(Status.Loading)).toBe(false);
+        expect(cart.is(Status.Error)).toBe(true);
+        /** The global c.peek() gives the Defect, as for a failed task. */
+        expect(c.peek(cart) instanceof Defect).toBe(true);
+        expect(c.peek(cart).error.message).toBe("offline");
+        expect(beneath(cart)).toEqual(["a"]);
+    });
+
+    test("a reader's c.get() of a failed channel throws its error", () => {
+        const { request, take } = requests();
+        const cart = channel(["a"]);
+        const seen = [];
+        const r = root((c) => {
+            c.effect((c) => {
+                try {
+                    seen.push(c.get(cart).join(","));
+                } catch (err) {
+                    seen.push(err.error.message);
+                }
+            });
+        });
+        c.post(cart, (c) => {
+            c.set(cart, (l) => [...l, "b"]);
+            request(c, "b");
+        });
+        failed(take("b"));
+        expect(seen).toEqual(["a", "a,b", "offline"]);
+        c.dispose(r);
+    });
+
+    test("the error stays while a new post starts and an older post settles, and a plain write ends it", () => {
+        const { request, take } = requests();
+        const qty = channel(1);
+        c.post(qty, (c) => {
+            c.set(qty, 2);
+            request(c, "A");
+        });
+        c.post(qty, (c) => {
+            c.set(qty, (n) => n + 10);
+            request(c, "B");
+        });
+        failed(take("A"));
+        expect(qty.is(Status.Error)).toBe(true);
+        /** Starts, and writes nothing yet. */
+        c.post(qty, (c) => { request(c, "C"); });
+        expect(qty.is(Status.Error)).toBe(true);
+        take("B").ok();
+        expect(qty.is(Status.Error)).toBe(true);
+        take("C").ok();
+        expect(qty.is(Status.Error)).toBe(true);
+        expect(qty.is(Status.Loading)).toBe(false);
+        c.set(qty, 5);
+        expect(qty.is(Status.Error)).toBe(false);
+        expect(c.peek(qty)).toBe(5);
+    });
+
+    test("a new post's write to the channel ends the error", () => {
+        const { request, take } = requests();
+        const qty = channel(1);
+        c.post(qty, (c) => {
+            c.set(qty, 2);
+            request(c, "A");
+        });
+        failed(take("A"));
+        expect(qty.is(Status.Error)).toBe(true);
+        c.post(qty, (c) => {
+            c.set(qty, (n) => n + 10);
+            request(c, "B");
+        });
+        expect(qty.is(Status.Error)).toBe(false);
+        expect(c.peek(qty)).toBe(11);
+        take("B").ok();
+        expect([c.peek(qty), qty.is(Status.Loading)]).toEqual([11, false]);
+    });
+
+    test("a throw in the post's fn is thrown to the caller of c.post(): nothing lands, and the channel never sees the post", () => {
+        const qty = channel(1);
+        const seen = [];
+        c.effect((c) => { seen.push([c.get(qty), c.loading(qty)]); });
+        let sent = 0;
+        let caught = null;
+        try {
+            c.post(qty, (c) => {
+                c.set(qty, 2);
+                c.suspend(() => { sent++; });
+                throw new Error("invalid");
+            });
+        } catch (err) {
+            caught = err;
+        }
+        /** A Defect, as for an updater that throws in c.set() on a channel. */
+        expect(caught.error.message).toBe("invalid");
+        expect([c.peek(qty), qty.is(Status.Loading), qty.is(Status.Error), sent]).toEqual([1, false, false, 0]);
+        expect(seen).toEqual([[1, false]]);
+    });
+
+    test("a write to anything but its channel is a plain write, kept when the post fails", () => {
+        const { request, take } = requests();
+        const qty = channel(1);
+        const other = channel(1);
+        c.post(qty, (c) => {
+            c.set(qty, 2);
+            c.set(other, 2);
+            request(c, "A");
+        });
+        expect(other.is(Status.Loading)).toBe(false);
+        failed(take("A"));
+        expect([c.peek(other), other.is(Status.Error)]).toEqual([2, false]);
+        expect(qty.is(Status.Error)).toBe(true);
+    });
+
+    test("the server's answer takes the place of the post's guess", async () => {
+        let answer;
+        const cart = channel([]);
+        c.post(cart, (c) => {
+            c.set(cart, (l) => [...l, { id: null, name: "pen" }]);
+            c.suspend(new Promise((resolve) => { answer = resolve; }), (saved) => {
+                c.set(cart, (l) => l.map((item) => item.id === null ? saved : item));
+            });
+        });
+        expect(c.peek(cart)).toEqual([{ id: null, name: "pen" }]);
+        answer({ id: 7, name: "pen" });
+        await tick();
+        expect(c.peek(cart)).toEqual([{ id: 7, name: "pen" }]);
+        expect(cart.is(Status.Loading)).toBe(false);
+    });
+
+    test("of two posts, the one that fails is taken back and the other kept", () => {
+        const { request, take } = requests();
+        const qty = channel(1);
+        const shown = () => c.peek(qty);
+        c.post(qty, (c) => {
+            c.set(qty, (n) => n + 1);
+            request(c, "A", (n) => c.set(qty, n));
+        });
+        c.post(qty, (c) => {
+            c.set(qty, (n) => n + 1);
+            request(c, "B");
+        });
+        expect(shown()).toBe(3);
+        take("A").ok(2);
+        expect(shown()).toBe(3);
+        failed(take("B"));
+        expect(qty.is(Status.Loading)).toBe(false);
+        expect(c.peek(qty).error.message).toBe("offline");
+        expect(beneath(qty)).toBe(2);
+    });
+
+    test("posts to one channel send their requests one at a time, in the order they started", () => {
+        const qty = channel(1);
+        const sent = [];
+        const answers = {};
+        const send = (tag) => {
+            c.post(qty, (c) => {
+                c.set(qty, (n) => n + 1);
+                c.suspend((resolve) => {
+                    sent.push(tag);
+                    answers[tag] = resolve;
+                });
+            });
+        };
+        send("A");
+        send("B");
+        expect([sent, c.peek(qty)]).toEqual([["A"], 3]);
+        answers.A();
+        expect(sent).toEqual(["A", "B"]);
+        answers.B();
+        expect([c.peek(qty), qty.is(Status.Loading)]).toEqual([3, false]);
+    });
+
+    test("a plain write while a post is unsettled joins its order, and outlives the post", () => {
+        const { request, take } = requests();
+        const qty = channel(1);
+        c.post(qty, (c) => {
+            c.set(qty, 2);
+            request(c, "A");
+        });
+        c.set(qty, 10);
+        expect(c.peek(qty)).toBe(10);
+        failed(take("A"));
+        expect(qty.is(Status.Loading)).toBe(false);
+        /** The plain write came before the failure: the error stays. */
+        expect(qty.is(Status.Error)).toBe(true);
+        expect(beneath(qty)).toBe(10);
+    });
+
+    test("a refresh does nothing, during a post or after", () => {
+        const { request, take } = requests();
+        const cart = channel(["a"]);
+        c.post(cart, (c) => {
+            c.set(cart, (l) => [...l, "b"]);
+            request(c, "b");
+        });
+        c.refresh(cart);
+        expect([c.peek(cart), cart.is(Status.Loading)]).toEqual([["a", "b"], true]);
+        take("b").ok();
+        expect(c.peek(cart)).toEqual(["a", "b"]);
+        c.refresh(cart);
+        expect([c.peek(cart), cart.is(Status.Loading)]).toEqual([["a", "b"], false]);
+    });
+
+    test("a task that suspends on it waits for the settled value", async () => {
+        const { request, take } = requests();
+        const cart = channel(["a"]);
+        const size = c.task((c) => { c.suspend(cart, (l) => l.length); });
+        const seen = [];
+        c.effect((c) => { seen.push([c.get(size), size.is(Status.Loading)]); });
+        await tick();
+        c.post(cart, (c) => {
+            c.set(cart, (l) => [...l, "b"]);
+            request(c, "b");
+        });
+        await tick();
+        take("b").ok();
+        await tick();
+        /** cart is settled at the first run: the step runs before the
+         *  run ends, so size starts settled. */
+        expect(seen).toEqual([[1, false], [1, true], [2, false]]);
+    });
+
+    test("a task that suspends on it while posts are in flight resumes once the last one settles", async () => {
+        const { request, take } = requests();
+        const qty = channel(1);
+        c.post(qty, (c) => {
+            c.set(qty, 2);
+            request(c, "A");
+        });
+        c.post(qty, (c) => {
+            c.set(qty, (n) => n * 10);
+            request(c, "B");
+        });
+        let steps = 0;
+        const read = c.task((c) => {
+            c.suspend(qty, (n) => {
+                steps++;
+                return n;
+            });
+        });
+        c.effect((c) => { c.get(read); });
+        await tick();
+        expect([read.is(Status.Loading), steps]).toEqual([true, 0]);
+        take("A").ok();
+        await tick();
+        expect([read.is(Status.Loading), steps]).toEqual([true, 0]);
+        take("B").ok();
+        await tick();
+        expect([c.peek(read), read.is(Status.Loading), steps]).toEqual([20, false, 1]);
+    });
+
+    test("a task that suspends on it while posts are in flight resumes with onReject if the last leaves it in error", async () => {
+        const { request, take } = requests();
+        const qty = channel(1);
+        c.post(qty, (c) => {
+            c.set(qty, 2);
+            request(c, "A");
+        });
+        c.post(qty, (c) => {
+            c.set(qty, (n) => n * 10);
+            request(c, "B");
+        });
+        const log = [];
+        const read = c.task((c) => {
+            c.suspend(qty, (n) => {
+                log.push("resolve " + n);
+                return n;
+            }, (err) => {
+                log.push("reject " + err.error.message);
+                return -1;
+            });
+        });
+        c.effect((c) => { c.get(read); });
+        await tick();
+        failed(take("A"));
+        await tick();
+        expect([read.is(Status.Loading), log]).toEqual([true, []]);
+        take("B").ok();
+        await tick();
+        expect(log).toEqual(["reject offline"]);
+        expect([c.peek(read), read.is(Status.Loading), read.is(Status.Error)]).toEqual([-1, false, false]);
+    });
+
+    test("a bound compute and a bound effect read it", () => {
+        const cart = channel(["a"]);
+        const size = c.compute(cart, (l) => l.length);
+        const seen = [];
+        c.effect(cart, (l) => { seen.push(l.length); });
+        c.set(cart, (l) => [...l, "b"]);
+        expect(c.peek(size)).toBe(2);
+        expect(seen).toEqual([1, 2]);
+    });
+
+    test("one made in a root is not owned by it, and outlives it", () => {
+        let count;
+        const seen = [];
+        const app = root((c) => {
+            count = channel(1);
+            c.effect(count, (n) => { seen.push(n); });
+        });
+        c.set(count, 2);
+        expect(seen).toEqual([1, 2]);
+        c.dispose(app);
+        expect(count.is(Status.Disposed)).toBe(false);
+        c.set(count, 3);
+        expect(c.peek(count)).toBe(3);
+        expect(seen).toEqual([1, 2]);
+    });
+
+    test("one made on the global c has no owner, and outlives a root that reads it", () => {
+        const count = channel(1);
+        const seen = [];
+        const app = root((c) => {
+            c.effect(count, (n) => { seen.push(n); });
+        });
+        c.dispose(app);
+        c.set(count, 2);
+        expect(c.peek(count)).toBe(2);
+        expect(count.is(Status.Disposed)).toBe(false);
+        expect(seen).toEqual([1]);
+    });
+
+    test("a function is a value: channel(fn) holds it", () => {
+        const fn = () => 1;
+        const held = channel(fn);
+        expect(c.peek(held)).toBe(fn);
+    });
+
+    test("is collected like a signal once nothing holds it", async () => {
+        let free, read;
+        (() => {
+            free = new WeakRef(channel(1));
+            const count = channel(1);
+            read = new WeakRef(count);
+            const app = root((c) => {
+                c.effect((c) => { c.get(count); });
+            });
+            c.dispose(app);
+        })();
+        await expectCollected([free, read]);
+    });
+
+    test("is collected once a post on it has settled", async () => {
+        let ref;
+        const { request, take } = requests();
+        (() => {
+            const cart = channel(["a"]);
+            ref = new WeakRef(cart);
+            c.post(cart, (c) => {
+                c.set(cart, (l) => [...l, "b"]);
+                request(c, "b");
+            });
+        })();
+        take("b").ok();
+        await expectCollected([ref]);
+    });
+
+    test("is collected once a post on it has failed", async () => {
+        let ref;
+        const { request, take } = requests();
+        (() => {
+            const cart = channel(["a"]);
+            ref = new WeakRef(cart);
+            c.post(cart, (c) => {
+                c.set(cart, (l) => [...l, "b"]);
+                request(c, "b");
+            });
+        })();
+        failed(take("b"));
+        await expectCollected([ref]);
+    });
+});

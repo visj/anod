@@ -1,5 +1,5 @@
 import { describe, test, expect, expectCollected } from "#test-runner";
-import { signal, root, c, Mode } from "#anod";
+import { signal, channel, root, c, Mode, Status } from "#anod";
 
 /**
  * The context of a task or a spawn belongs to one activation. It ends
@@ -192,7 +192,10 @@ describe("an ended context", () => {
 		expect(() => spawnCtx.effect(() => {})).toThrow(ENDED);
 		expect(() => spawnCtx.spawn(() => {})).toThrow(ENDED);
 		expect(() => spawnCtx.on(s, () => {})).toThrow(ENDED);
-		expect(() => spawnCtx.post(() => {})).toThrow(ENDED);
+		const ch = channel(0);
+		let posted = false;
+		expect(() => spawnCtx.post(ch, () => { posted = true; })).toThrow(ENDED);
+		expect([posted, ch.is(Status.Loading)]).toEqual([false, false]);
 		expect(() => spawnCtx.recover(() => {})).toThrow(ENDED);
 		expect(() => spawnCtx.shield(true)).toThrow(ENDED);
 		expect(() => spawnCtx.fatal("x")).toThrow(ENDED);

@@ -5,7 +5,7 @@
  * requests ran, which were aborted, and what the UI showed.
  */
 import { describe, test, expect, describeSrc } from "#test-runner";
-import { signal, root, c } from "#anod";
+import { signal, channel, root, c } from "#anod";
 
 /* ------------------------------------------------------------------ */
 /* Harness                                                             */
@@ -200,16 +200,16 @@ describe("findings", () => {
 /* ------------------------------------------------------------------ */
 
 describe("uncovered guarantees (passing)", () => {
-	/** Replaces the round's autosave finding, whose effect posted to doc and read c.loading(doc) in one run: a loop of its own making. The effect that posts is bound to its input, and the saving state is read beside it.
+	/** Replaces the round's autosave finding, whose effect posted to doc and read c.loading(doc) in one run: a loop of its own making. The effect that posts is bound to its input, and the saving state is read beside it. doc is a channel, which the post names.
 	 *  PORTED to callbacks (2026-11-28). */
 	test("an autosave bound to the draft saves each draft once, and a sibling shows the saving state", async () => {
 		const api = makeApi();
 		const draft = signal("a");
-		const doc = c.task(() => "");
+		const doc = channel("");
 		const ui = [];
 		root((c) => {
 			c.effect(draft, (d, c) => {
-				c.post((c) => {
+				c.post(doc, (c) => {
 					c.set(doc, d);
 					c.suspend(api.call("save " + d), () => {});
 				});

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { signal, channel, root, c, Status } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -285,17 +285,17 @@ describe("a post made from a node's context", () => {
     }
 
     test("readers see the write already loading, as with a post made from outside", async () => {
-        const viaTop = c.task(() => 0);
-        const viaCtx = c.task(() => 0);
+        const viaTop = channel(0);
+        const viaCtx = channel(0);
         const log = { top: [], ctx: [] };
         root((c) => {
             c.effect((c) => { log.top.push(c.get(viaTop) + ":" + c.loading(viaTop)); });
             c.effect((c) => { log.ctx.push(c.get(viaCtx) + ":" + c.loading(viaCtx)); });
         });
         const slow = (c, t) => { c.set(t, 5); return settle(); };
-        c.post(slow, viaTop);
+        c.post(viaTop, slow, viaTop);
         await whenIdle((c) => {
-            c.post(slow, viaCtx);
+            c.post(viaCtx, slow, viaCtx);
         });
         await settle();
         expect(log.ctx).toEqual(log.top);
@@ -304,7 +304,7 @@ describe("a post made from a node's context", () => {
 
     test("the writer runs again because its own post started loading", async () => {
         /** Changed 2026-11-23 (snapshot): the contextual-write guard is dropped. */
-        const r = c.task(() => 0);
+        const r = channel(0);
         let runs = 0;
         root((c) => {
             c.spawn((c) => {
@@ -312,7 +312,7 @@ describe("a post made from a node's context", () => {
                 c.loading(r);
                 c.suspend(tick(), () => {
                     if (runs === 1) {
-                        c.post((c) => { c.set(r, 1); return settle(); });
+                        c.post(r, (c) => { c.set(r, 1); return settle(); });
                     }
                 });
             });
@@ -325,13 +325,13 @@ describe("a post made from a node's context", () => {
         expect(r.is(Status.Loading)).toBe(false);
     });
 
-    test("inside a flush, a post's updater sees the value the task shows", async () => {
-        const r = c.task(() => ({ n: 1 }));
+    test("inside a flush, a post's updater sees the value the channel shows", async () => {
+        const r = channel({ n: 1 });
         const trigger = signal(0);
         root((c) => {
             c.effect(trigger, (t, c) => {
                 if (t === 1) {
-                    c.post((c) => { c.set(r, (v) => ({ n: v.n + 1 })); });
+                    c.post(r, (c) => { c.set(r, (v) => ({ n: v.n + 1 })); });
                 }
             });
         });

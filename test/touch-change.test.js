@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c } from "#anod";
+import { signal, channel, root, c } from "#anod";
 
 /* c.touch(s, fn): changes a value in place, and notifies. fn gets what */
 /* a read would now, the writes queued for it included, and runs at     */
@@ -133,8 +133,9 @@ describe("c.touch(s, fn)", () => {
     const m = signal({ n: 0 });
     let runs = 0;
     c.effect(m, () => { runs++; });
+    const ch = channel(0);
     let called = false;
-    c.post((pc) => {
+    c.post(ch, (pc) => {
       pc.touch(m, () => { called = true; });
     });
     expect(called).toBe(false);

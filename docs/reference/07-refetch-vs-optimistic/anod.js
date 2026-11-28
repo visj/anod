@@ -1,28 +1,27 @@
-import { root, c } from "anod";
+import { root, channel, c } from "anod";
 
 export function mount({ api, show }) {
-	let todos, post;
+	/** Starts as the list the page was rendered with. */
+	const todos = channel(["a"]);
 	const app = root((c) => {
-		/**
-		 * The list starts as the one the page was rendered with: the first
-		 * run gives it back, and every later run is a refetch.
-		 */
-		let rendered = false;
-		todos = c.task((c, list) => {
-			if (!rendered) {
-				rendered = true;
-				return list;
-			}
-			return c.suspend(api.list(c.controller().signal));
-		}, ["a"]);
 		c.effect(todos, (list) => show(list.join(", ")));
-		post = (fn, arg) => c.post(fn, arg);
 	});
 
 	/**
-	 * A post: its write is shown at once, on top of the list. It drops
-	 * the load in flight, whose old snapshot is never shown, and the
-	 * server's list replaces the guess when the save answers.
+	 * A refetch is a post that guesses nothing: the server's list is
+	 * written at its own place, under the writes posted since, so the old
+	 * snapshot never overwrites them.
+	 */
+	const refetch = (c) => {
+		c.suspend(() => api.list(), (list) => {
+			c.set(todos, list);
+		});
+	};
+
+	/**
+	 * A post: its write is shown at once, on top of the list. Its request
+	 * is sent after the refetch's, and the server's list replaces the
+	 * guess when the save answers.
 	 */
 	const add = (c, text) => {
 		c.set(todos, (list) => [...list, text]);
@@ -32,8 +31,8 @@ export function mount({ api, show }) {
 	};
 
 	return {
-		refetch: () => c.refresh(todos),
-		add: (text) => post(add, text),
+		refetch: () => c.post(todos, refetch),
+		add: (text) => c.post(todos, add, text),
 		unmount: () => c.dispose(app)
 	};
 }

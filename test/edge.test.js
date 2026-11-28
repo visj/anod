@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Mode, Status } from "#anod";
+import { signal, channel, root, c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -935,11 +935,12 @@ describe("edge cases", () => {
             /** A post that runs inside an effect moves the time on. */
             const s1 = signal(0);
             const s2 = signal(0);
+            const ch = channel(0);
             let runs = 0;
             const r = root(r => {
                 r.effect(c => {
                     c.get(s1);
-                    c.post(() => {});
+                    c.post(ch, () => {});
                 });
                 const x = r.compute(c => c.get(s1) * 2);
                 const y = r.compute(c => c.get(s2) > 100);

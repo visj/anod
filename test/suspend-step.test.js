@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Status, Mode } from "#anod";
+import { signal, channel, root, c, Status, Mode } from "#anod";
 import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -623,9 +623,9 @@ describe("promises and plain values in suspend", () => {
 	});
 });
 
-describe("a post tells readers the task is loading", () => {
-	test("a post that waits on a promise makes c.loading(t) true for its readers", async () => {
-		const res = c.task(() => 1);
+describe("a post tells readers the channel is loading", () => {
+	test("a post that waits on a promise makes c.loading(channel) true for its readers", async () => {
+		const res = channel(1);
 		const d = deferred();
 		const seen = [];
 		const r = root((r) => {
@@ -633,7 +633,7 @@ describe("a post tells readers the task is loading", () => {
 				seen.push(cx.loading(res));
 			});
 		});
-		c.post((cx) => {
+		c.post(res, (cx) => {
 			cx.set(res, 1);
 			cx.suspend(d.promise, (v) => {
 				cx.set(res, v);
@@ -647,8 +647,8 @@ describe("a post tells readers the task is loading", () => {
 		c.dispose(r);
 	});
 
-	test("a post with a callback request makes c.loading(t) true for its readers", async () => {
-		const res = c.task(() => 1);
+	test("a post with a callback request makes c.loading(channel) true for its readers", async () => {
+		const res = channel(1);
 		let finish;
 		const seen = [];
 		const r = root((r) => {
@@ -656,7 +656,7 @@ describe("a post tells readers the task is loading", () => {
 				seen.push(cx.loading(res));
 			});
 		});
-		c.post((cx) => {
+		c.post(res, (cx) => {
 			cx.set(res, 1);
 			cx.suspend((resolve) => {
 				finish = resolve;
@@ -672,8 +672,8 @@ describe("a post tells readers the task is loading", () => {
 		c.dispose(r);
 	});
 
-	test("a post on a task that is already loading for a post doesn't tell its readers again", async () => {
-		const res = c.task(() => 1);
+	test("a post on a channel that is already loading for a post doesn't tell its readers again", async () => {
+		const res = channel(1);
 		const d1 = deferred();
 		const d2 = deferred();
 		let runs = 0;
@@ -689,9 +689,9 @@ describe("a post tells readers the task is loading", () => {
 				cx.set(res, v);
 			});
 		};
-		c.post(write, d1);
+		c.post(res, write, d1);
 		expect(runs).toBe(2);
-		c.post(write, d2);
+		c.post(res, write, d2);
 		expect(runs).toBe(2);
 		d1.resolve(1);
 		d2.resolve(1);
@@ -701,7 +701,7 @@ describe("a post tells readers the task is loading", () => {
 	});
 
 	test("a post made in a batch tells readers when the batch ends", async () => {
-		const res = c.task(() => 1);
+		const res = channel(1);
 		const d = deferred();
 		const seen = [];
 		const r = root((r) => {
@@ -710,7 +710,7 @@ describe("a post tells readers the task is loading", () => {
 			});
 		});
 		c.batch(() => {
-			c.post((cx) => {
+			c.post(res, (cx) => {
 				cx.set(res, 1);
 				cx.suspend(d.promise, (v) => {
 					cx.set(res, v);
@@ -724,8 +724,8 @@ describe("a post tells readers the task is loading", () => {
 		c.dispose(r);
 	});
 
-	test("a post with no request leaves the task not loading", () => {
-		const res = c.task(() => 1);
+	test("a post with no request leaves the channel not loading", () => {
+		const res = channel(1);
 		let runs = 0;
 		const r = root((r) => {
 			r.effect((cx) => {
@@ -734,7 +734,7 @@ describe("a post tells readers the task is loading", () => {
 				runs++;
 			});
 		});
-		c.post((cx) => {
+		c.post(res, (cx) => {
 			cx.set(res, 2);
 		});
 		expect(res.is(Status.Loading)).toBe(false);
@@ -850,7 +850,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 			promise: (r, d) => d.resolve(5),
 			"plain write to the task": (r) => c.set(r, 5),
 			"refresh with a sync result": (r) => c.refresh(r),
-			"a post with no request": (r) => c.post((cx) => cx.set(r, 5))
+			"a post to the task, which is no channel, so its write is plain": (r) => c.post(r, (cx) => cx.set(r, 5))
 		};
 		for (const name in deliveries) {
 			let first = true;
@@ -1382,8 +1382,8 @@ describe("glitch free: a step's writes land, and their effects run, before a set
 
 describe("posts: request forms and a step's ends", () => {
 	test("a plain value as the request is its own answer, taken in the post's turn", () => {
-		const t = c.task(0);
-		c.post((c) => {
+		const t = channel(0);
+		c.post(t, (c) => {
 			c.set(t, 1);
 			c.suspend(5, (v) => {
 				c.set(t, v);
@@ -1394,8 +1394,8 @@ describe("posts: request forms and a step's ends", () => {
 	});
 
 	test("a request that resolves with a thenable gives the step what it resolves to", async () => {
-		const t = c.task(0);
-		c.post((c) => {
+		const t = channel(0);
+		c.post(t, (c) => {
 			c.suspend((resolve) => {
 				resolve(Promise.resolve(7));
 			}, (v) => {
@@ -1408,9 +1408,9 @@ describe("posts: request forms and a step's ends", () => {
 	});
 
 	test("a post step that returns a thenable ends the post once it settles", async () => {
-		const t = c.task(0);
+		const t = channel(0);
 		const d = deferred();
-		c.post((c) => {
+		c.post(t, (c) => {
 			c.set(t, 1);
 			c.suspend(2, (v) => {
 				c.set(t, v);
@@ -1425,34 +1425,40 @@ describe("posts: request forms and a step's ends", () => {
 		expect(c.peek(t)).toBe(2);
 	});
 
-	test("a post step, or a post fn, that suspends and returns a thenable fails the post", async () => {
+	/** Changed 2026-11-28 (channels): a post's failure is its channel's
+	 *  error, not a c.recover() handler's. */
+	test("a post step, or a post fn, that suspends and returns a thenable fails the post, on its channel", async () => {
 		const errors = [];
-		const t = c.task(0);
+		const t = channel(0);
+		const u = channel(0);
 		const r = root((r) => {
 			r.recover((e) => {
 				errors.push(e.error.message);
 				return true;
 			});
-			r.post((c) => {
+			r.post(t, (c) => {
 				c.set(t, 1);
 				c.suspend(2, () => {
 					c.suspend(3);
 					return Promise.resolve();
 				});
 			});
-			r.post((c) => {
-				c.set(t, 4);
+			r.post(u, (c) => {
+				c.set(u, 4);
 				c.suspend(5);
 				return Promise.resolve();
 			});
 		});
 		await settle();
-		expect(errors).toEqual([
-			"Cannot both suspend() and return a thenable",
-			"Cannot both suspend() and return a thenable",
-		]);
-		expect(c.peek(t)).toBe(0);
-		expect(t.is(Status.Loading)).toBe(false);
+		expect(errors).toEqual([]);
+		for (const ch of [t, u]) {
+			expect([ch.is(Status.Error), ch.is(Status.Loading)]).toEqual([true, false]);
+			expect(c.peek(ch).error.message).toBe("Cannot both suspend() and return a thenable");
+			/** Its write is taken back: an updater gets the value from before. */
+			let under;
+			c.set(ch, (v) => (under = v));
+			expect(under).toBe(0);
+		}
 		c.dispose(r);
 	});
 });

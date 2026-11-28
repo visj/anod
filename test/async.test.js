@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Mode, Status } from "#anod";
+import { signal, channel, root, c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -2625,24 +2625,24 @@ describe("waiting on a task that is written", () => {
     expect(c.peek(r)).toBe(5);
   });
 
-  test("a spawn waiting on a task whose post fails resumes with the value the task had", async () => {
-    const r = c.task(() => 1);
+  test("a spawn waiting on a channel whose post fails gets the channel's error, and runs again once the channel is written", async () => {
+    const r = channel(1);
     const d = deferred();
     const failed = [];
     const owner = root((c) => {
       c.recover((e) => {
         failed.push(e.error.message);
       });
-      c.post((c) => {
+      c.post(r, (c) => {
         c.set(r, 2);
         return d.promise;
       });
     });
     const got = [];
     const errs = [];
-    c.spawn((c) => {
+    const sp = c.spawn((c) => {
       c.recover((e) => {
-        errs.push(e);
+        errs.push(e.error.message);
       });
       c.suspend(r, (v) => {
         got.push(v);
@@ -2651,10 +2651,37 @@ describe("waiting on a task that is written", () => {
     expect(got).toEqual([]);
     d.reject(new Error("nope"));
     await flush();
-    expect(errs).toEqual([]);
-    expect(got).toEqual([1]);
-    expect(failed).toEqual(["nope"]);
+    /** The failure is the channel's: the waiter gets it, the owner that posted does not. */
+    expect(errs).toEqual(["nope"]);
+    expect(got).toEqual([]);
+    expect(failed).toEqual([]);
+    c.set(r, 3);
+    await flush();
+    expect(got).toEqual([3]);
+    expect(errs).toEqual(["nope"]);
+    c.dispose(sp);
     c.dispose(owner);
+  });
+
+  test("a spawn waiting on a channel whose post fails gets the Defect in its onReject", async () => {
+    const r = channel(1);
+    const d = deferred();
+    c.post(r, (c) => {
+      c.set(r, 2);
+      return d.promise;
+    });
+    const log = [];
+    const sp = c.spawn((c) => {
+      c.suspend(r, (v) => {
+        log.push("got " + v);
+      }, (e) => {
+        log.push((e instanceof Defect) + " " + e.error.message);
+      });
+    });
+    d.reject(new Error("nope"));
+    await flush();
+    expect(log).toEqual(["true nope"]);
+    c.dispose(sp);
   });
 });
 

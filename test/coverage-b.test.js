@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { signal, channel, root, c, Status } from "#anod";
 
 /** Branches of guards and posts that only unusual code reaches. */
 
@@ -38,11 +38,12 @@ describe("a post's context at idle", () => {
         seen.push([c.get(m).n, c.get(x)]);
       });
     });
+    const ch = channel(0);
     const d = deferred();
     let between;
     /** The post waits on the thenable it returns: the reaction is no
      *  step of the post, and its context writes there as from outside. */
-    c.post((pc) => d.promise.then(() => {
+    c.post(ch, (pc) => d.promise.then(() => {
       c.peek(m).n = 1;
       pc.touch(m);
       between = seen.length;
@@ -64,8 +65,9 @@ describe("a post's context at idle", () => {
         seen.push(c.get(m).n);
       });
     });
+    const ch = channel(0);
     let kept;
-    c.post((pc) => {
+    c.post(ch, (pc) => {
       kept = pc;
     });
     await settle();
@@ -76,8 +78,9 @@ describe("a post's context at idle", () => {
   });
 
   test("c.suspend(request) through a post's context once the post has ended throws, and sends nothing", async () => {
+    const ch = channel(0);
     let kept;
-    c.post((pc) => {
+    c.post(ch, (pc) => {
       kept = pc;
     });
     await settle();

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Mode, Status } from "#anod";
+import { signal, channel, root, c, Mode, Status } from "#anod";
 import { Defect, flush } from "#anod-internal";
 
 const refuse = (error) => new Defect(error, Defect.Refuse);
@@ -529,11 +529,11 @@ describe("c.controller()", () => {
 });
 
 describe("c.suspend([...])", () => {
-    test("mixed array of a task a post has written and a loading task resolves once both settle", async () => {
-        const res = c.task(() => "r0");
+    test("mixed array of a channel a post has written and a loading task resolves once both settle", async () => {
+        const res = channel("r0");
         const dr = deferred();
         let out = null;
-        c.post((cx) => {
+        c.post(res, (cx) => {
             cx.set(res, "r0");
             cx.suspend(dr.promise, (v) => {
                 cx.set(res, v);

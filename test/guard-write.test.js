@@ -805,35 +805,6 @@ describe("after a guard, the writer has seen its writes", () => {
 		c.dispose(tk);
 	});
 
-	test("a task with steps that a post writes, once the guard has landed: the next step is dropped", async () => {
-		const { s, b } = graph();
-		const gate = [];
-		const next = () => new Promise((res) => gate.push(res));
-		const tk = c.task((c) => {
-			c.get(b);
-			if (c.peek(s) === 0) {
-				c.guard((c) => c.set(s, 1));
-			}
-			return c.suspend(next(), () => c.suspend(next(), (y) => y));
-		});
-		c.peek(tk);
-		await settle();
-		gate[0]("a");
-		await settle();
-		const saved = deferred();
-		c.post((pc) => {
-			pc.set(tk, "g");
-			return saved.promise;
-		});
-		gate[1]("b");
-		await settle();
-		expect(c.peek(tk)).toBe("g");
-		saved.resolve();
-		await settle();
-		expect(c.peek(tk)).toBe("g");
-		c.dispose(tk);
-	});
-
 });
 
 /**

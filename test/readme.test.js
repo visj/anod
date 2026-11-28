@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c } from "#anod";
+import { signal, channel, root, c, Status } from "#anod";
 
 /**
  * The README's examples, with the network faked: each checks what the
@@ -53,7 +53,7 @@ describe("README", () => {
 		c.dispose(r);
 	});
 
-	test("the like button: two clicks, the second fails, and only its +1 is taken back", async () => {
+	test("the like button: two clicks, the second fails, only its +1 is taken back, and the next click counts from there", async () => {
 		const answers = [];
 		const api = {
 			like: () => {
@@ -62,32 +62,34 @@ describe("README", () => {
 				return d.promise;
 			}
 		};
+		const button = { textContent: "", onclick: null };
+		const likes = channel(0);
+		function like(c) {
+			c.set(likes, (n) => n + 1);
+			c.suspend(() => api.like(), (n) => c.set(likes, n));
+		}
 		const shown = [];
-		const errors = [];
-		let click;
 		const r = root((c) => {
-			c.recover((err) => errors.push(err.error.message));
-			const likes = c.task(0);
-			function like(c) {
-				c.set(likes, (n) => n + 1);
-				c.suspend(api.like(), (n) => {
-					c.set(likes, n);
-				});
-			}
 			c.effect((c) => {
-				shown.push(c.get(likes) + (c.loading(likes) ? " (saving)" : ""));
+				button.textContent = c.error(likes)
+					? "Couldn't save"
+					: c.get(likes) + (c.loading(likes) ? " (saving)" : "");
+				shown.push(button.textContent);
 			});
-			click = () => c.post(like);
 		});
-		click();
-		click();
+		button.onclick = () => c.post(likes, like);
+		button.onclick();
+		button.onclick();
 		await settle();
 		answers[0].resolve(1);
 		await settle();
 		answers[1].reject(new Error("Network error"));
 		await settle();
-		expect(shown).toEqual(["0", "1 (saving)", "2 (saving)", "1"]);
-		expect(errors).toEqual(["Network error"]);
+		expect(likes.is(Status.Error)).toBe(true);
+		button.onclick();
+		await settle();
+		expect(shown).toEqual(["0", "1 (saving)", "2 (saving)", "Couldn't save", "2 (saving)"]);
+		expect(answers.length).toBe(3);
 		c.dispose(r);
 	});
 

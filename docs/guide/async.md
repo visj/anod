@@ -1,6 +1,6 @@
 # Async
 
-A task is an async compute and a spawn is an async effect. Each can wait on thenables and on each other, and only they can: `c.suspend()` in a compute or an effect throws. They share one rule: when a node runs again or is disposed, whatever its previous run was waiting on is dropped. A write has an async counterpart too: `c.post()`, a write that takes time ([Posts and guards](posts-and-guards.md)).
+A task is an async compute and a spawn is an async effect. Each can wait on thenables and on each other, and only they can: `c.suspend()` in a compute or an effect throws. They share one rule: when a node runs again or is disposed, whatever its previous run was waiting on is dropped. A write has an async counterpart too: `c.post()`, a write to a channel that takes time ([Posts and guards](posts-and-guards.md)).
 
 anod takes callbacks and thenables, anything with a `then` method. It never returns a promise, never awaits, and queues no microtasks of its own.
 
@@ -41,6 +41,14 @@ c.set(userId, 2);
 ```
 
 Readers of a task run when it starts loading again, while it keeps its old value, so `c.loading(task)` sees the reload. They run again when it settles, even to an equal value. A task that re-runs while it is still loading doesn't tell them twice.
+
+`c.set(task, value)` is the task's value from now on, as a message pushed by the server or a cached answer is:
+
+* It takes the place of the task's own load, if the fn is loading at that moment. That load started before the write, so it can only bring older data: its controller is aborted, and what it delivers later is dropped. Nodes waiting on the task resume with the written value.
+* It never runs the task. A task whose dependency has changed still loads when it is next read, and gets the written value as `prev`.
+* An updater, `c.set(task, (value) => next)`, runs when the write lands, not at the call as a signal's does.
+
+For state that posts write, with guesses shown until the server answers, use a [channel](posts-and-guards.md#channels-and-posts-channel-cpost).
 
 ## Spawn
 

@@ -1,5 +1,5 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
-import { signal, root, c, Mode, Status, Defect } from "#anod";
+import { signal, channel, root, c, Mode, Status, Defect } from "#anod";
 
 /**
  * Round 10, activation contexts and the 4b7dc44 refactor: nodeOf/liveOf
@@ -315,13 +315,14 @@ describe("pinned (passing)", () => {
     });
     c.set(s, 2);
     await tick();
+    const ch = channel(0);
     const ended = {
-      post: () => ctx.post(() => {}),
+      post: () => ctx.post(ch, () => {}),
       fatal: () => ctx.fatal(1),
       shield: () => ctx.shield(true),
       recover: () => ctx.recover(() => {}),
       compute: () => ctx.compute(() => 1),
-      task: () => ctx.task(1),
+      task: () => ctx.task(() => 1),
       effect: () => ctx.effect(() => {}),
       spawn: () => ctx.spawn(() => {}),
       on: () => ctx.on(s, () => {}),
@@ -329,6 +330,7 @@ describe("pinned (passing)", () => {
     for (const k in ended) {
       expect([k, outcome(ended[k])]).toEqual([k, ["throw", ENDED]]);
     }
+    expect(ch.is(Status.Loading)).toBe(false);
     c.dispose(r);
   });
 

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Mode } from "#anod";
+import { signal, channel, root, c, Mode } from "#anod";
 
 /* Fuzz: layered graphs whose effects write signals the layers above   */
 /* read, with updaters that pull computes mid-drain.                   */
@@ -326,7 +326,7 @@ function writerFuzz(seed, steps, o = {}) {
         });
     };
     const computeIdx = [];
-    const drainTask = c.task(() => 0);
+    const drainTask = channel(0);
     for (let i = NS; i < N; i++) if (nodes[i].type === "cmp") computeIdx.push(i);
     for (let step = 0; step < steps; step++) {
         const doBatch = rnd() < 0.5;
@@ -358,8 +358,11 @@ function writerFuzz(seed, steps, o = {}) {
         }
         where = `step ${step} ${doBatch ? "batch " : ""}${JSON.stringify(ops)}`;
         /** Changed 2026-11-23 (snapshot): a signal's updater runs at the c.set call, so "when the drain reaches the op" is
-         *  the updater of a post's write to a task, which runs in the drain, in queue order. */
-        const atDrain = (fn) => c.post((cx) => { cx.set(drainTask, (v) => { fn(); return v + 1; }); });
+         *  the updater of a post's write to its channel, which runs in the drain, in queue order. A post that settles in
+         *  front of posts that have written nothing yet replays no updater, so each mark goes in once. */
+        const atDrain = (fn) => {
+            c.post(drainTask, (cx) => { cx.set(drainTask, (v) => { fn(); return v + 1; }); });
+        };
         const before = Object.assign({}, runs);
         const apply = () => {
             for (const op of ops) {

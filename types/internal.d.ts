@@ -409,8 +409,8 @@ export interface Toucher extends Writer {
  * those writes are its value for good. If the post fails, they are
  * dropped, and the channel holds the error until it is written again.
  * What fn writes elsewhere is a plain write. A throw in fn is thrown to
- * the caller, as one in an updater of c.set() is, and the post writes
- * nothing.
+ * the caller, as one in an updater of c.set() is: its writes to the
+ * channel are dropped, and its plain writes land, as in c.batch().
  *
  * A post ends with what fn does: nothing, and it settles at once; a
  * request made with `c.suspend(request, onResolve, onReject)`, and it

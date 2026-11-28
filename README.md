@@ -57,22 +57,24 @@ Most modern libraries get this far. The rest of this page is what they leave you
 <!-- omit in toc -->
 ### Two quick clicks, and the second save fails
 
-A like button shows +1 at once and saves in the background. A post is a write that takes time: its guess is shown now, and kept or dropped when the server answers.
+A like button shows +1 at once and saves in the background. A channel holds the count, and a post is a write to it that takes time: its guess is shown now, and kept or dropped when the server answers.
 
 ```ts
+const likes = channel(0); // the count the page was rendered with
+
+function like(c) {
+	c.set(likes, (n) => n + 1);
+	c.suspend(() => api.like(), (n) => c.set(likes, n));
+}
+
 root((c) => {
-	const likes = c.task(0); // the count the page was rendered with
-
-	function like(c) {
-		c.set(likes, (n) => n + 1);
-		c.suspend(() => api.like(), (n) => c.set(likes, n));
-	}
-
 	c.effect((c) => {
-		button.textContent = c.get(likes) + (c.loading(likes) ? " (saving)" : "");
+		button.textContent = c.error(likes)
+			? "Couldn't save"
+			: c.get(likes) + (c.loading(likes) ? " (saving)" : "");
 	});
-	button.onclick = () => c.post(like);
 });
+button.onclick = () => c.post(likes, like);
 ```
 
 | | Shown |
@@ -81,9 +83,10 @@ root((c) => {
 | Click | 1 (saving) |
 | Click | 2 (saving) |
 | The first save answers 1 | 2 (saving) |
-| The second save fails | 1 |
+| The second save fails | Couldn't save |
+| Click | 2 (saving) |
 
-The first answer lands in its own click's place, under the second click's +1, and the failure takes back only its own +1. There's no rollback code and no request queue, and saves to the same task are sent one at a time, in order.
+The first answer lands in its own click's place, under the second click's +1, and the failure takes back only its own +1: the next click counts from 1. There's no rollback code and no request queue, and the posts to a channel send one at a time, in order.
 
 **Elsewhere:** TanStack Query's documented snapshot-and-rollback recipe rolls back to a stale guess here. The pattern that works is a blog post and about 20 lines. Solid 2.0's `createOptimistic` gets it right too.
 
@@ -212,7 +215,7 @@ The full tables and the method are in [Benchmarks](docs/guide/benchmarks.md).
 
 * **[Basics](docs/guide/basics.md)**: the context `c`, roots, signals, computes, effects and actions, and when a write lands.
 * **[Async](docs/guide/async.md)**: tasks and spawns, `c.suspend()` and its steps, `c.controller()`, `c.shield()`.
-* **[Posts and guards](docs/guide/posts-and-guards.md)**: `c.post()` and `c.guard()`.
+* **[Posts and guards](docs/guide/posts-and-guards.md)**: `channel()`, `c.post()` and `c.guard()`.
 * **[Errors](docs/guide/errors.md)**: `Defect`, `c.recover()`, `c.finalize()`, `c.fatal()`.
 * **[The reactive graph](docs/guide/graph.md)**: evaluation, `c.cleanup()`, `c.refresh()`, and the creation options.
 * **[Bundling and limitations](docs/guide/notes.md)**.

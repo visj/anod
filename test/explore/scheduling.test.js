@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { signal, channel, root, c, Status } from "#anod";
 import { flush, Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -399,10 +399,10 @@ describe("writes scheduled while the sender queue drains", () => {
      * PORTED to callbacks (2026-11-28).
      */
     test("a write made synchronously by a post in a batch is applied", async () => {
-        const r = c.task(() => "a");
+        const r = channel("a");
         const saving = signal(false);
         c.batch(() => {
-            c.post((cx) => {
+            c.post(r, (cx) => {
                 cx.set(r, "b");
                 c.set(saving, true);
                 return new Promise(() => {});

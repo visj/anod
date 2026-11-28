@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c } from "#anod";
+import { signal, channel, root, c } from "#anod";
 
 /* c.batch(fn) is on every context: fn gets that context, and what it   */
 /* writes lands together. A disposed compute's, effect's or root's      */
@@ -97,9 +97,9 @@ describe("c.batch(fn)", () => {
   });
 
   test("in a post, fn gets the post's c, and its writes are the post's", () => {
-    const t = c.task(0);
+    const t = channel(0);
     let inner;
-    c.post((pc) => {
+    c.post(t, (pc) => {
       pc.batch((cx) => {
         inner = cx;
         cx.set(t, 1);

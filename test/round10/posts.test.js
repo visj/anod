@@ -1,10 +1,12 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { signal, channel, root, c, Status } from "#anod";
 
 /**
- * Round 10, writable tasks, c.task(value) and posts: the post log under
- * out-of-order settles, posts over tasks that wait on tasks or are
- * parked at a step, contexts that ended, and what a value task holds.
+ * Round 10, writable tasks, channels and posts: the post log under
+ * out-of-order settles, where a post's failure goes, contexts that ended,
+ * and what a channel holds. Ported to channel(value) and
+ * c.post(channel, fn, arg) (2026-11-28): the tests of posts to computed
+ * tasks were deleted, as posts write optimistically only to a channel.
  */
 
 const settle = async (n = 20) => {
@@ -31,29 +33,27 @@ function catching(fn) {
     return null;
 }
 
-describe("c.task(value)", () => {
-    /** VERDICT: BUG. c.task(promise) does not hold the promise: the task
-     *  is loading at once, and later holds what the promise resolves to (a
-     *  rejecting one fails it). The same happens to a value task that holds
-     *  a promise from a plain write, on its next refresh(). Why wrong: the
-     *  guide (posts-and-guards, "Writing to a task") and the d.ts overload
-     *  `task<T>(value: T): Task<T>` say "A task made from a value, with no
-     *  fn: only writes change it"; here the promise's settle changes it,
-     *  and the type says Task<Promise<T>> while c.get() gives T. Only a
-     *  function and a node are excluded as values. Root cause: task() makes
-     *  the value task with keepPrev as its fn and the value as its seed;
-     *  keepPrev returns prev, and the settle path (startAsync) adopts any
-     *  thenable a task's fn returns, at the first pull and at every rerun
-     *  (refresh, or a post's guess on a failed task). Fix idea: give value
-     *  tasks a run that returns the value without the async adoption (or
-     *  box it). Hot path? no (creation and refresh of value tasks).
-     *  SKEPTIC: CONFIRMED — keepPrev's own comment says a value task "never loads" and the
-     *  d.ts type allows any non-function value, yet it loads and adopts the promise; the
-     *  user may instead choose to document a promise seed as a one-time load, but code and
-     *  docs disagree today. */
-    test("a promise is a value: c.task(promise) holds it, and is not loading", async () => {
+/**
+ * The value under a channel's error, read with an updater that keeps it.
+ * It is a write, so it ends the error: call it last.
+ */
+function beneath(ch) {
+    let value;
+    c.set(ch, (v) => (value = v));
+    return value;
+}
+
+describe("channel(value)", () => {
+    /** VERDICT: BUG. c.task(promise) did not hold the promise: the task
+     *  was loading at once, and later held what the promise resolved to (a
+     *  rejecting one failed it). Why wrong: "A task made from a value, with
+     *  no fn: only writes change it". Root cause: keepPrev returned the
+     *  seed, and startAsync adopted any thenable a task's fn returned.
+     *  SKEPTIC: CONFIRMED.
+     *  PORTED to channel(value) (2026-11-28): c.task(value) is gone. */
+    test("a promise is a value: channel(promise) holds it, and is not loading", async () => {
         const d = deferred();
-        const t = c.task(d.promise);
+        const t = channel(d.promise);
         expect(t.is(Status.Loading)).toBe(false);
         d.resolve(5);
         await settle();
@@ -61,88 +61,74 @@ describe("c.task(value)", () => {
     });
 
     /** VERDICT: BUG (same root cause as above). A value task made from a
-     *  fetch body (a ReadableStream, which has Symbol.asyncIterator in Bun,
-     *  Node and browsers) consumes the stream: the task holds its chunks,
-     *  and the body is locked and drained. Why wrong: "only writes change
-     *  it" (guide, d.ts). Root cause: keepPrev returns the seed, and
-     *  startAsync treats any async iterable a task's fn returns as a stream
-     *  (resolveIterator). Hot path? no.
-     *  SKEPTIC: CONFIRMED — same root cause as the promise test; silently draining a
-     *  stream given as a value is worse than the promise case. One finding with it. */
-    test("an async iterable is a value: c.task(response.body) holds the stream untouched", async () => {
+     *  fetch body (a ReadableStream, which has Symbol.asyncIterator)
+     *  consumed the stream. SKEPTIC: CONFIRMED.
+     *  PORTED to channel(value) (2026-11-28). */
+    test("an async iterable is a value: channel(response.body) holds the stream untouched", async () => {
         const body = new Response("abc").body;
-        const t = c.task(body);
+        const t = channel(body);
         await settle();
         expect(c.peek(t)).toBe(body);
         expect(body.locked).toBe(false);
     });
 
     describe("pinned (passing)", () => {
-        test("one made in an effect is disposed when the effect runs again, with a post on it unsettled: the post ends cleanly", () => {
+        /** Changed 2026-11-28 (channels): a channel has no owner, so the
+         *  effect running again does not dispose the one it made. */
+        test("one made in an effect is not disposed when the effect runs again, and a post on it settles as usual", () => {
             const s = signal(0);
-            const tasks = [];
+            const chans = [];
             const answers = [];
             c.effect((c) => {
                 c.get(s);
-                const t = c.task(1);
-                tasks.push(t);
-                c.post((c) => {
+                const t = channel(1);
+                chans.push(t);
+                c.post(t, (c) => {
                     c.set(t, 2);
                     c.suspend((resolve) => { answers.push(resolve); });
                 });
             });
             c.set(s, 1);
-            expect(tasks[0].is(Status.Disposed)).toBe(true);
+            expect(chans[0].is(Status.Disposed)).toBe(false);
             expect(answers.length).toBe(2);
             expect(catching(() => answers[0]())).toBe(null);
             answers[1]();
-            expect([c.peek(tasks[1]), tasks[1].is(Status.Loading)]).toEqual([2, false]);
+            expect([c.peek(chans[0]), chans[0].is(Status.Loading)]).toEqual([2, false]);
+            expect([c.peek(chans[1]), chans[1].is(Status.Loading)]).toEqual([2, false]);
         });
 
-        test("waited on by a task: a failed post resumes the waiter with the value from before the post", async () => {
-            const v = c.task(1);
-            const t2 = c.task((c) => c.suspend(v, (x) => x * 10));
+        /** Changed 2026-11-28 (channels): a failed post leaves its error on
+         *  the channel, so the waiter resumes with its onReject. */
+        test("waited on by a task: a failed post resumes the waiter with its onReject", async () => {
+            const v = channel(1);
+            const t2 = c.task((c) => c.suspend(v, (x) => x * 10, (e) => e.error.message));
             c.effect((c) => { c.get(t2); });
             await settle();
             expect(c.peek(t2)).toBe(10);
             let fail;
-            root((c) => {
-                c.recover(() => true);
-                c.post((c) => {
-                    c.set(v, 2);
-                    c.suspend((resolve, reject) => { fail = reject; });
-                });
+            c.post(v, (c) => {
+                c.set(v, 2);
+                c.suspend((resolve, reject) => { fail = reject; });
             });
             await settle();
             expect(t2.is(Status.Loading)).toBe(true);
             fail(new Error("offline"));
             await settle();
-            expect([c.peek(t2), t2.is(Status.Loading)]).toEqual([10, false]);
+            expect([c.peek(t2), t2.is(Status.Loading), v.is(Status.Error)]).toEqual(["offline", false, true]);
         });
     });
 });
 
 describe("a post through a context that has ended", () => {
     /** VERDICT: BUG. A root's or a sync effect's `c` that was disposed
-     *  still posts: fn runs and its writes land (here the task shows 2),
-     *  while c.set() and c.batch() on the same `c` throw ENDED. Why wrong:
-     *  guide basics ("The context of a node that has run again or was
-     *  disposed has ended, and its c.batch() throws without running fn, as
-     *  its c.set() does"), and async.md ("Anything else it does with an
-     *  ended c throws ... so stale code stops at its next use of it"). A
-     *  post is a write; a listener an unmounted component left behind keeps
-     *  writing through it. A spawn's ended `c` does throw (nodeOf on a
-     *  SpawnContext). Its failure then goes to a disposed owner, and the
-     *  flush throws it. Root cause: post() calls nodeOf(this), which for a
-     *  node returns the node itself with no disposed check; contextSet,
-     *  contextTouch and batch go through isStep(), which throws ENDED for a
-     *  disposed node. Hot path? no.
-     *  SKEPTIC: CONFIRMED — reproduced (fn runs, task shows 3); basics.md/async.md say an
-     *  ended `c` throws on use, a spawn's ended `c` does, and post() skips the disposed
-     *  check that isStep() gives set/touch/batch. "A post runs to completion" covers a post
-     *  already started, not a new one. */
+     *  still posted, while c.set() and c.batch() on the same `c` threw
+     *  ENDED. Why wrong: guide basics ("The context of a node that has run
+     *  again or was disposed has ended, and its c.batch() throws without
+     *  running fn, as its c.set() does"). Root cause: post() skipped the
+     *  disposed check that isStep() gives set/touch/batch.
+     *  SKEPTIC: CONFIRMED. */
     test("a disposed root's or effect's c.post() throws, and fn never runs", () => {
-        const t = c.task(1);
+        const t = channel(1);
         let rc, ec;
         const r = root((c) => { rc = c; });
         const e = c.effect((c) => { ec = c; });
@@ -151,65 +137,56 @@ describe("a post through a context that has ended", () => {
         expect(catching(() => rc.set(t, 9))).not.toBe(null);
         expect(catching(() => rc.batch(() => {}))).not.toBe(null);
         let ran = 0;
-        const fromRoot = catching(() => rc.post((c) => { ran++; c.set(t, 2); }));
-        const fromEffect = catching(() => ec.post((c) => { ran++; c.set(t, 3); }));
-        expect([fromRoot !== null, fromEffect !== null, ran, c.peek(t)]).toEqual([true, true, 0, 1]);
+        const fromRoot = catching(() => rc.post(t, (c) => { ran++; c.set(t, 2); }));
+        const fromEffect = catching(() => ec.post(t, (c) => { ran++; c.set(t, 3); }));
+        expect([fromRoot !== null, fromEffect !== null, ran, c.peek(t), t.is(Status.Loading)]).toEqual([true, true, 0, 1, false]);
     });
 });
 
 describe("posts and their request", () => {
     describe("pinned (passing)", () => {
         /** The callback form of D5 (dropped with async fns): a fn or a step
-         *  that throws after c.suspend(request) has failed, and sends no
-         *  request. */
+         *  that throws after c.suspend(request) sends no request.
+         *  Changed 2026-11-28 (channels): the fn's throw goes to the caller
+         *  of c.post(), and the channel never sees that post; the step's
+         *  fails its post, which is the channel's error. */
         test("a fn or a step that throws after c.suspend() sends no request", async () => {
-            const t = c.task(1);
+            const t = channel(1);
             let sent = 0;
-            const caught = [];
             let answer;
-            root((c) => {
-                c.recover((e) => { caught.push(e); return true; });
-                c.post((c) => {
+            const thrown = catching(() => {
+                c.post(t, (c) => {
                     c.set(t, 2);
                     c.suspend(() => { sent++; });
                     throw new Error("invalid");
                 });
-                c.post((c) => {
-                    c.suspend((resolve) => { answer = resolve; }, () => {
-                        c.set(t, 3);
-                        c.suspend(() => { sent++; });
-                        throw new Error("invalid");
-                    });
+            });
+            expect(thrown.error.message).toBe("invalid");
+            expect([c.peek(t), t.is(Status.Loading), t.is(Status.Error)]).toEqual([1, false, false]);
+            c.post(t, (c) => {
+                c.suspend((resolve) => { answer = resolve; }, () => {
+                    c.set(t, 3);
+                    c.suspend(() => { sent++; });
+                    throw new Error("invalid");
                 });
             });
-            answer();
+            expect(catching(() => answer())).toBe(null);
             await settle();
-            expect([c.peek(t), t.is(Status.Loading), caught.length]).toEqual([1, false, 2]);
+            expect([t.is(Status.Loading), t.is(Status.Error), c.peek(t).error.message]).toEqual([false, true, "invalid"]);
             expect(sent).toBe(0);
         });
     });
 
-    /** VERDICT: UNCLEAR. A listener that writes through the `c` of an
-     *  async post parked at `await c.suspend(...)` does not land at once:
-     *  PostProto.set queues it (later(landPost)) and holdTick() lands it two
-     *  microtasks on, so a c.peek() right after shows the old value. A
-     *  node's `c` parked at a suspend writes at once (the B4 rule, isStep
-     *  in contextSet). The guide promises B4 for node contexts only; a post
-     *  has no notion of "parked" (FLAG_LOADING covers both a step and the
-     *  wait). Signals written through it are deferred the same way. Root
-     *  cause: PostProto.set treats every write while FLAG_LOADING as a
-     *  step's. Hot path? no.
-     *  SKEPTIC: DOWNGRADE (to DESIGN-QUESTION), TEST FIXED — as written it parked at
-     *  c.suspend(promise), which a post returns as is: anod can't see that park, the
-     *  documented plain-await case (async.md). Now it parks at a function request
-     *  (FLAG_SUSPEND set), and the write still lands two microtasks late, so the gap is
-     *  real; but the guide promises the B4 rule for node runs only.
-     *  PORTED to callbacks (2026-11-28): parked at a request with a step,
-     *  the write still lands two microtasks late. */
+    /** VERDICT: UNCLEAR. A listener that writes through the `c` of a post
+     *  parked at a request did not land at once (PostProto.set queued
+     *  every write while FLAG_LOADING as a step's).
+     *  SKEPTIC: DOWNGRADE (to DESIGN-QUESTION).
+     *  PORTED to callbacks (2026-11-28), and to channels (2026-11-28):
+     *  outside its fn and steps, a post's context writes as from outside. */
     test("a listener's write through a parked post's c lands at once, as through a parked node's", async () => {
-        const t = c.task(1);
+        const t = channel(1);
         let pc;
-        c.post((c) => {
+        c.post(t, (c) => {
             pc = c;
             c.set(t, 2);
             c.suspend(() => {}, () => {});
@@ -223,20 +200,19 @@ describe("posts and their request", () => {
 });
 
 describe("failure routing", () => {
-    /** D7, decided (2026-11-28): a post outlives the owner that posted,
-     *  so its failure goes to the live owners above it. The post takes
-     *  the owners above its owner when it starts, and lets them go when it
-     *  settles: a disposed effect keeps no owner. A component that posts and unmounts has
-     *  its failure reach the app's handler. */
-    test("a post whose effect was disposed fails to the live root above it", () => {
-        const qty = c.task(1);
+    /** Changed 2026-11-28 (channels), replacing D7: a post has no owner.
+     *  Its failure is its channel's error, and goes to no c.recover()
+     *  handler, whether the owner that posted is alive or disposed, and is
+     *  not thrown to the caller of reject(). */
+    test("a post whose effect was disposed fails on its channel, and the live root's handler is not called", () => {
+        const qty = channel(1);
         let fail;
         const errs = [];
         let eff;
-        root((c) => {
+        const r = root((c) => {
             c.recover((e) => { errs.push(e); return true; });
             eff = c.effect((c) => {
-                c.post((c) => {
+                c.post(qty, (c) => {
                     c.set(qty, 2);
                     c.suspend((resolve, reject) => { fail = reject; });
                 });
@@ -244,41 +220,42 @@ describe("failure routing", () => {
         });
         c.dispose(eff);
         const thrown = catching(() => fail(new Error("offline")));
-        expect(c.peek(qty)).toBe(1);
-        expect([thrown, errs.length]).toEqual([null, 1]);
-    });
-
-    test("a post from an effect inside a disposed effect fails to the live root", () => {
-        const qty = c.task(1);
-        let fail;
-        const errs = [];
-        let outer;
-        const r = root((c) => {
-            c.recover((e) => { errs.push(e); return true; });
-            outer = c.effect((c) => {
-                c.effect((c) => {
-                    c.post((c) => {
-                        c.set(qty, 2);
-                        c.suspend((resolve, reject) => { fail = reject; });
-                    });
-                });
-            });
-        });
-        c.dispose(outer);
-        const thrown = catching(() => fail(new Error("offline")));
-        expect(c.peek(qty)).toBe(1);
-        expect([thrown, errs.length]).toEqual([null, 1]);
+        expect([thrown, errs.length]).toEqual([null, 0]);
+        expect([qty.is(Status.Error), c.peek(qty).error.message]).toEqual([true, "offline"]);
+        expect(beneath(qty)).toBe(1);
         c.dispose(r);
     });
 
-    test("a post whose whole tree was disposed is thrown to the caller of reject(): a disposed root's handler is not called", () => {
-        const qty = c.task(1);
+    test("a post from a live effect fails on its channel: the effect neither fails nor runs again, and its handler is not called", () => {
+        const qty = channel(1);
+        let fail;
+        const errs = [];
+        let runs = 0;
+        let eff;
+        const r = root((c) => {
+            eff = c.effect((c) => {
+                runs++;
+                c.recover((e) => { errs.push(e); return true; });
+                c.post(qty, (c) => {
+                    c.set(qty, 2);
+                    c.suspend((resolve, reject) => { fail = reject; });
+                });
+            });
+        });
+        const thrown = catching(() => fail(new Error("offline")));
+        expect([thrown, errs.length, runs, eff.is(Status.Error)]).toEqual([null, 0, 1, false]);
+        expect([qty.is(Status.Error), c.peek(qty).error.message]).toEqual([true, "offline"]);
+        c.dispose(r);
+    });
+
+    test("a post whose whole tree was disposed fails on its channel: reject() throws nothing, and a disposed root's handler is not called", () => {
+        const qty = channel(1);
         let fail;
         const errs = [];
         const r = root((c) => {
             c.recover((e) => { errs.push(e); return true; });
             c.effect((c) => {
-                c.post((c) => {
+                c.post(qty, (c) => {
                     c.set(qty, 2);
                     c.suspend((resolve, reject) => { fail = reject; });
                 });
@@ -286,74 +263,93 @@ describe("failure routing", () => {
         });
         c.dispose(r);
         const thrown = catching(() => fail(new Error("offline")));
-        expect(c.peek(qty)).toBe(1);
-        expect(thrown.error.message).toBe("offline");
-        expect(errs.length).toBe(0);
+        expect([thrown, errs.length]).toEqual([null, 0]);
+        expect([qty.is(Status.Error), c.peek(qty).error.message]).toEqual([true, "offline"]);
+        expect(beneath(qty)).toBe(1);
     });
 
     describe("pinned (passing)", () => {
-        test("a failed post leaves no error on the task: c.error(task) stays null", () => {
-            const qty = c.task(1);
+        /** Changed 2026-11-28 (channels): flipped, a failed post leaves its
+         *  error on the channel. */
+        test("a failed post leaves its error on the channel: a reader's c.error() gives it", () => {
+            const qty = channel(1);
             let fail;
             const seen = [];
             root((c) => {
-                c.recover(() => true);
                 c.effect((c) => { seen.push(c.error(qty)); });
-                c.post((c) => {
+                c.post(qty, (c) => {
                     c.set(qty, 2);
                     c.suspend((resolve, reject) => { fail = reject; });
                 });
             });
             fail(new Error("offline"));
             expect(seen.length).toBeGreaterThan(1);
-            expect(seen.every((e) => e === null)).toBe(true);
+            expect(seen.slice(0, -1).every((e) => e === null)).toBe(true);
+            expect(seen[seen.length - 1].error.message).toBe("offline");
         });
 
-        test("the recover handler reads the task rolled back and no longer loading", () => {
-            const t = c.task(1);
+        /** Changed 2026-11-28 (channels): read by a reader of the error,
+         *  not by a recover handler. */
+        test("a reader told of the failure reads the channel no longer loading, and the write taken back", () => {
+            const t = channel(1);
             let fail;
             const seen = [];
             root((c) => {
-                c.recover(() => { seen.push([c.peek(t), t.is(Status.Loading)]); return true; });
-                c.post((c) => {
+                c.effect((c) => {
+                    const err = c.error(t);
+                    if (err !== null) {
+                        seen.push([err.error.message, c.loading(t)]);
+                    }
+                });
+                c.post(t, (c) => {
                     c.set(t, 2);
                     c.suspend((resolve, reject) => { fail = reject; });
                 });
             });
             fail(new Error("offline"));
-            expect(seen).toEqual([[1, false]]);
+            expect(seen).toEqual([["offline", false]]);
+            expect(beneath(t)).toBe(1);
         });
 
-        test("a retry posted from the recover handler takes over cleanly", () => {
-            const t = c.task(1);
+        /** Changed 2026-11-28 (channels): posted from a reader of the
+         *  error, not from a recover handler. */
+        test("a retry posted from a reader of the error takes over cleanly, and its write ends the error", () => {
+            const t = channel(1);
             const open = [];
             function inc(c, attempt) {
                 c.set(t, (n) => n + 1);
                 c.suspend((resolve, reject) => { open.push({ attempt, resolve, reject }); });
             }
             root((c) => {
-                c.recover(() => { c.post(inc, 2); return true; });
-                c.post(inc, 1);
+                c.effect((c) => {
+                    if (c.error(t) !== null && open.length === 1) {
+                        c.post(t, inc, 2);
+                    }
+                });
+                c.post(t, inc, 1);
             });
             open[0].reject(new Error("offline"));
             expect(open.length).toBe(2);
-            expect([c.peek(t), t.is(Status.Loading)]).toEqual([2, true]);
+            expect([c.peek(t), t.is(Status.Loading), t.is(Status.Error)]).toEqual([2, true, false]);
             open[1].resolve();
             expect([c.peek(t), t.is(Status.Loading)]).toEqual([2, false]);
         });
 
-        test("a post made in a spawn that ran again fails to the spawn's handlers", async () => {
+        /** Changed 2026-11-28 (channels): the spawn's handlers are not
+         *  called; the failure is the channel's, and the other post's
+         *  later settle, whose write came before the failure, keeps it. */
+        test("a post made in a spawn that ran again fails on its channel, and the spawn's handlers are not called", async () => {
             const s = signal(0);
-            const t = c.task(1);
-            const fails = [];
+            const t = channel(1);
+            const answers = [];
             const errs = [];
             root((c) => {
                 c.spawn((c) => {
                     c.recover(() => { errs.push(1); return true; });
                     c.get(s);
-                    c.post((c) => {
+                    c.post(t, (c) => {
                         c.set(t, (n) => n + 1);
-                        c.suspend((resolve, reject) => { fails.push(reject); });
+                        c.suspend((resolve, reject) => { answers.push({ resolve, reject }); });
                     });
                 });
             });
@@ -361,116 +357,114 @@ describe("failure routing", () => {
             c.set(s, 1);
             await settle();
             expect(c.peek(t)).toBe(3);
-            fails[0](new Error("offline"));
+            answers[0].reject(new Error("offline"));
             await settle();
-            expect([c.peek(t), errs.length]).toEqual([2, 1]);
+            expect([t.is(Status.Error), t.is(Status.Loading), errs.length]).toEqual([true, true, 0]);
+            answers[1].resolve();
+            await settle();
+            expect([t.is(Status.Error), t.is(Status.Loading)]).toEqual([true, false]);
+            expect(beneath(t)).toBe(2);
         });
     });
 });
 
 describe("pinned (passing): posts that settle out of order", () => {
-    /** Promise requests are sent at once, so posts on one task can settle
-     *  in any order: the log keeps each post's writes in its own place.
-     *  A promise the fn returns ends the post when it settles, in no order;
-     *  one given to c.suspend() with a step is answered in the post's turn. */
+    /** A promise the fn returns ends the post when it settles, in no
+     *  order: the log keeps each post's writes in its own place. A request
+     *  given to c.suspend() is sent in the post's turn.
+     *  Changed 2026-11-28 (channels): a failure leaves the channel in
+     *  error over the value with the post's writes taken back. */
     test("the newer post settles, then the older fails: only the older's updater is taken back", async () => {
-        const qty = c.task(1);
+        const qty = channel(1);
         const d1 = deferred(), d2 = deferred();
-        const errs = [];
-        root((c) => {
-            c.recover((e) => { errs.push(e); return true; });
-            c.post((c) => { c.set(qty, (n) => n + 1); return d1.promise; });
-            c.post((c) => { c.set(qty, (n) => n + 10); return d2.promise; });
-        });
+        c.post(qty, (c) => { c.set(qty, (n) => n + 1); return d1.promise; });
+        c.post(qty, (c) => { c.set(qty, (n) => n + 10); return d2.promise; });
         expect(c.peek(qty)).toBe(12);
         d2.resolve();
         await settle();
         expect([c.peek(qty), qty.is(Status.Loading)]).toEqual([12, true]);
         d1.reject(new Error("offline"));
         await settle();
-        expect([c.peek(qty), qty.is(Status.Loading), errs.length]).toEqual([11, false, 1]);
+        expect([qty.is(Status.Error), qty.is(Status.Loading), c.peek(qty).error.message]).toEqual([true, false, "offline"]);
+        expect(beneath(qty)).toBe(11);
     });
 
-    test("values: the newer fails first, the older's value shows, and is kept", async () => {
-        const qty = c.task(1);
+    test("values: the newer fails first, the older's value is under the error, and the older's settle keeps the error", async () => {
+        const qty = channel(1);
         const d1 = deferred(), d2 = deferred();
-        root((c) => {
-            c.recover(() => true);
-            c.post((c) => { c.set(qty, 5); return d1.promise; });
-            c.post((c) => { c.set(qty, 7); return d2.promise; });
-        });
+        c.post(qty, (c) => { c.set(qty, 5); return d1.promise; });
+        c.post(qty, (c) => { c.set(qty, 7); return d2.promise; });
         expect(c.peek(qty)).toBe(7);
         d2.reject(new Error("offline"));
         await settle();
-        expect(c.peek(qty)).toBe(5);
+        expect([qty.is(Status.Error), qty.is(Status.Loading)]).toEqual([true, true]);
         d1.resolve();
         await settle();
-        expect([c.peek(qty), qty.is(Status.Loading)]).toEqual([5, false]);
+        expect([qty.is(Status.Error), qty.is(Status.Loading)]).toEqual([true, false]);
+        expect(beneath(qty)).toBe(5);
     });
 
-    test("both fail, newer first: the value from before both", async () => {
-        const qty = c.task(1);
+    test("both fail, newer first: the value from before both, with the last error", async () => {
+        const qty = channel(1);
         const d1 = deferred(), d2 = deferred();
-        root((c) => {
-            c.recover(() => true);
-            c.post((c) => { c.set(qty, (n) => n * 2); return d1.promise; });
-            c.post((c) => { c.set(qty, (n) => n + 3); return d2.promise; });
-        });
+        c.post(qty, (c) => { c.set(qty, (n) => n * 2); return d1.promise; });
+        c.post(qty, (c) => { c.set(qty, (n) => n + 3); return d2.promise; });
         expect(c.peek(qty)).toBe(5);
         d2.reject(new Error("a"));
         await settle();
-        expect(c.peek(qty)).toBe(2);
+        expect(c.peek(qty).error.message).toBe("a");
         d1.reject(new Error("b"));
         await settle();
-        expect([c.peek(qty), qty.is(Status.Loading)]).toEqual([1, false]);
+        expect([c.peek(qty).error.message, qty.is(Status.Loading)]).toEqual(["b", false]);
+        expect(beneath(qty)).toBe(1);
     });
 
     test("a plain updater between two posts is replayed on the new base when the first fails", () => {
-        const t = c.task(1);
+        const t = channel(1);
         const r = [];
-        root((c) => {
-            c.recover(() => true);
-            c.post((c) => { c.set(t, (n) => n + 1); c.suspend((a, b) => { r.push([a, b]); }); });
-            c.set(t, (n) => n * 2);
-            c.post((c) => { c.set(t, (n) => n + 10); c.suspend((a, b) => { r.push([a, b]); }); });
-        });
+        c.post(t, (c) => { c.set(t, (n) => n + 1); c.suspend((a, b) => { r.push([a, b]); }); });
+        c.set(t, (n) => n * 2);
+        c.post(t, (c) => { c.set(t, (n) => n + 10); c.suspend((a, b) => { r.push([a, b]); }); });
         expect(c.peek(t)).toBe(14);
         r[0][1](new Error("offline"));
-        expect(c.peek(t)).toBe(12);
+        expect([t.is(Status.Error), t.is(Status.Loading)]).toEqual([true, true]);
         r[1][0]();
-        expect([c.peek(t), t.is(Status.Loading)]).toEqual([12, false]);
+        expect([t.is(Status.Error), t.is(Status.Loading)]).toEqual([true, false]);
+        expect(beneath(t)).toBe(12);
     });
 
-    test("a batch in a post's step lands together, and its writes are taken back together", async () => {
-        const t = c.task(1);
-        const u = c.task(1);
+    /** Changed 2026-11-28 (channels): a post writes optimistically only to
+     *  its own channel, so only that write is taken back. */
+    test("a batch in a post's step lands together, and on failure only the write to its channel is taken back", async () => {
+        const t = channel(1);
+        const u = channel(1);
         const seen = [];
-        c.effect((c) => { seen.push([c.get(t), c.get(u)]); });
+        c.effect((c) => { seen.push([c.error(t) !== null ? "error" : c.get(t), c.get(u)]); });
         const d = deferred();
         let fail;
-        root((c) => {
-            c.recover(() => true);
-            c.post((c) => {
-                c.suspend(d.promise, () => {
-                    c.batch((c) => { c.set(t, 2); c.set(u, 2); });
-                    c.suspend((resolve, reject) => { fail = reject; });
-                });
+        c.post(t, (c) => {
+            c.suspend(d.promise, () => {
+                c.batch((c) => { c.set(t, 2); c.set(u, 2); });
+                c.suspend((resolve, reject) => { fail = reject; });
             });
         });
         d.resolve();
         await settle();
-        expect(seen).toEqual([[1, 1], [2, 2]]);
+        /** The post starts t loading, which its reader is told of; the
+         *  batch then lands t and u together. */
+        expect(seen).toEqual([[1, 1], [1, 1], [2, 2]]);
         fail(new Error("offline"));
         await settle();
-        expect(seen[seen.length - 1]).toEqual([1, 1]);
+        expect(seen[seen.length - 1]).toEqual(["error", 2]);
+        expect(beneath(t)).toBe(1);
     });
 
     test("a post made inside a post sends after it, and both writes stay in order", () => {
-        const qty = c.task(1);
+        const qty = channel(1);
         const answers = [];
-        c.post((c) => {
+        c.post(qty, (c) => {
             c.set(qty, 2);
-            c.post((c) => {
+            c.post(qty, (c) => {
                 c.set(qty, (n) => n * 10);
                 c.suspend((resolve) => { answers.push(resolve); });
             });
@@ -527,45 +521,5 @@ describe("pinned (passing): writes to tasks mid-run", () => {
         d.resolve(1);
         await settle();
         expect([c.peek(t2), runs, t2.is(Status.Loading)]).toEqual([50, 1, false]);
-    });
-
-    test("a post on a task that waits on another: it loads again once the post settles, and waits again", async () => {
-        const d = deferred();
-        const t1 = c.task((c) => c.suspend(d.promise, (v) => v));
-        let runs = 0;
-        const t2 = c.task((c) => { runs++; c.suspend(t1, (v) => v + 1); });
-        c.effect((c) => { c.get(t2); });
-        let answer;
-        c.post((c) => { c.set(t2, 50); c.suspend((resolve) => { answer = resolve; }); });
-        d.resolve(1);
-        await settle();
-        expect([c.peek(t2), runs]).toEqual([50, 1]);
-        answer();
-        await settle();
-        expect([c.peek(t2), runs, t2.is(Status.Loading)]).toEqual([2, 2, false]);
-    });
-
-    test("a post on a task parked at a step ends its run, drops the step, and it runs again after", async () => {
-        const d = deferred();
-        const fin = [];
-        const ctrls = [];
-        let runs = 0;
-        let stepped = 0;
-        const t = c.task((c) => {
-            runs++;
-            ctrls.push(c.controller());
-            c.finalize(() => { fin.push(runs); });
-            c.suspend(d.promise, (v) => { stepped++; return v; });
-        });
-        c.effect((c) => { c.get(t); });
-        let answer;
-        c.post((c) => { c.set(t, 5); c.suspend((resolve) => { answer = resolve; }); });
-        expect([fin, c.peek(t), ctrls[0].signal.aborted]).toEqual([[1], 5, true]);
-        d.resolve(9);
-        await settle();
-        expect([c.peek(t), stepped]).toEqual([5, 0]);
-        answer();
-        await settle();
-        expect(runs).toBe(2);
     });
 });

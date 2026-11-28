@@ -1,5 +1,5 @@
 import { describe, describeSrc, test, expect, expectCollected, isFatal } from "#test-runner";
-import { signal, root, c, Mode, Status } from "#anod";
+import { signal, channel, root, c, Mode, Status } from "#anod";
 import { inspect } from "node:util";
 
 /**
@@ -713,30 +713,34 @@ describe("what a disposed node's handle keeps alive", () => {
 		expect(held.is(Status.Disposed)).toBe(true);
 	});
 
-	test("a settled post does not keep the owners above the owner that posted", async () => {
+	/** Changed 2026-11-28 (channels): a post has no owner, so the test of
+	 *  the owners a post took when it started is gone. What is left to hold
+	 *  is its steps and what they close over. */
+	test("a settled post lets go of its steps: holding its c and its failed channel keeps neither the root that posted nor what a step closed over", async () => {
 		let pc;
+		let ch;
 		let fail;
 		const refs = capture(() => {
-			const qty = c.task(1);
+			const data = new Array(1000).fill(1);
+			ch = channel(1);
 			let eff;
 			const r = root((c) => {
-				c.recover(() => true);
 				eff = c.effect((c) => {
-					c.post((c) => {
+					c.post(ch, (c) => {
 						pc = c;
-						c.set(qty, 2);
-						c.suspend((resolve, reject) => { fail = reject; });
+						c.set(ch, 2);
+						c.suspend((resolve, reject) => { fail = reject; }, () => data.length);
 					});
 				});
 			});
 			c.dispose(eff);
 			fail(new Error("offline"));
-			c.dispose(r);
-			return [r];
+			return [r, data];
 		});
 		await expectCollected(refs);
-		expect(refs[0].deref()).toBeUndefined();
-		/** The post's context is still held: only what is above it went. */
+		expect(refs.map((r) => r.deref())).toEqual([void 0, void 0]);
+		/** The post's context and its channel are still held. */
 		expect(pc === void 0).toBe(false);
+		expect([ch.is(Status.Error), ch.is(Status.Loading)]).toEqual([true, false]);
 	});
 });

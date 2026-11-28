@@ -9,14 +9,13 @@ A refetch reads the server, and while it is in flight the user adds a todo, whic
 ## anod
 
 ```js
-let rendered = false;
-const todos = c.task((c, list) => {
-	if (!rendered) {
-		rendered = true;
-		return list;
-	}
-	return c.suspend(api.list(c.controller().signal));
-}, ["a"]);
+const todos = channel(["a"]);
+
+const refetch = (c) => {
+	c.suspend(() => api.list(), (list) => {
+		c.set(todos, list);
+	});
+};
 
 const add = (c, text) => {
 	c.set(todos, (list) => [...list, text]);
@@ -25,11 +24,13 @@ const add = (c, text) => {
 	});
 };
 
-refetch: () => c.refresh(todos),
-add: (text) => c.post(add, text),
+refetch: () => c.post(todos, refetch),
+add: (text) => c.post(todos, add, text),
 ```
 
-The list is a task, and `c.refresh(todos)` runs it again: the refetch. Its first run gives back the list the page was rendered with, as `initialData` with `staleTime: Infinity` does in TanStack, and the `prev` check does in Solid. The add is a post: what it writes to the task is shown at once, on top of the task's value. A post's first write drops the load in flight and aborts its controller, so the old snapshot is never shown, and the task loads again once the post has settled. What the save returns is the server's list, written in place of the guess.
+The list is a channel, and both the refetch and the add are posts to it. The add's write is shown at once, on top of the channel's value. The refetch guesses nothing, and its answer is written at its own place, the start of the list of writes, under the add: the old snapshot never shows. The posts to a channel send their requests one at a time, in order, so the save is sent once the refetch has answered, and what it returns is the server's list, written in place of the guess.
+
+- **Cost:** the save waits for the refetch in flight. A thenable passed to `c.suspend()` instead of a function is sent at once, and its answer still lands in the post's place.
 
 ## React + TanStack Query
 

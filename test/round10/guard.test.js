@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Mode, Status } from "#anod";
+import { signal, channel, root, c, Mode, Status } from "#anod";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -391,12 +391,12 @@ describe("pinned (passing)", () => {
 		let t;
 		let answer;
 		const r = root((r) => {
-			t = r.task(0);
+			t = channel(0);
 			r.effect((c) => {
 				runs++;
 				c.get(t);
 				if (runs === 1) {
-					c.guard((c) => c.post((c) => {
+					c.guard((c) => c.post(t, (c) => {
 						c.set(t, 5);
 						c.suspend(() => new Promise((res) => {
 							answer = res;
@@ -416,12 +416,12 @@ describe("pinned (passing)", () => {
 		c.dispose(r);
 	});
 
-	test("c.touch() and a write to a value task in fn are guarded", async () => {
+	test("c.touch() and a write to a channel in fn are guarded", async () => {
 		const s = signal({ n: 0 });
 		let runs = 0;
 		let t;
 		const r = root((r) => {
-			t = r.task(0);
+			t = channel(0);
 			r.effect((c) => {
 				runs++;
 				c.get(s);

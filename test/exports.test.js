@@ -107,8 +107,9 @@ describe("declarations", () => {
 
     test("options, states and Defect types type-check where they belong", () => {
         const { diagnostics } = compile(`
-            import { c, signal, root, Mode, Status, Defect } from "./index.js";
+            import { c, signal, channel, root, Mode, Status, Defect } from "./index.js";
             const s = signal(1);
+            const m = signal({ n: 0 });
             const n = c.compute((cx) => cx.get(s), void 0, Mode.Stable);
             c.compute((cx) => cx.get(s), void 0, Mode.Eager);
             c.compute((cx) => cx.get(s), void 0, Mode.Lazy | Mode.Stable);
@@ -123,7 +124,9 @@ describe("declarations", () => {
             c.refresh(a);
             c.dispose(a);
             c.peek(n);
-            c.task(0).is(Status.Loading);
+            const ch = channel(0);
+            ch.is(Status.Loading);
+            c.post(ch, (pc) => { pc.set(ch, 1); pc.touch(m); });
             n.is(Status.Loading);
             s.is(Status.Error);
             root((cx) => cx.is(Status.Disposed));
@@ -145,8 +148,8 @@ describe("declarations", () => {
                 cx.peek(s);
             });
             try { c.set(s, 2); } catch (e) { if (e instanceof Defect && e.type !== Defect.Panic) { const inner: Defect[] | null = e.inner; } }
-            const m = signal({ n: 0 });
             c.touch(m, (o) => { o.n++; });
+            c.set(ch, (v) => v + 1);
             const k: number = c.batch((cx) => { cx.touch(m); return 1; });
         `);
         expect(diagnostics).toEqual([]);
@@ -168,7 +171,11 @@ describe("declarations", () => {
             "if (d.type === Status.Error) {}",
             "new Defect('x', 3);",
             "signal(1, false);",
-            "c.post((pc) => { pc.touch(n, () => {}); });",
+            "c.post(ch, (pc) => { pc.touch(n, () => {}); });",
+            "c.post(() => {});",
+            "c.post(n, (pc) => {});",
+            "c.post(signal(0), (pc) => {});",
+            "c.task(1);",
             "n.is(Defect.Fatal);",
             "c.compute((cx) => { cx.panic('x'); });",
             "n.get();",
@@ -195,8 +202,9 @@ describe("declarations", () => {
             "c.effect((cx) => { cx.suspend(() => {}); });"
         ];
         const header = [
-            `import { c, signal, Mode, Status, Defect } from "./index.js";`,
+            `import { c, signal, channel, Mode, Status, Defect } from "./index.js";`,
             "const n = c.compute(() => 1);",
+            "const ch = channel(0);",
             `declare const d: import("./index.js").Defect;`
         ];
         /** One program for all the cases: each sits on its own line, in its own block. */

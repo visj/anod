@@ -169,15 +169,15 @@ Example 12 needed no engine change. Its task is still loading `"A"` when the use
 
 It covers a retry (13) and any value derived from outside the graph, such as `localStorage`, sync or async.
 
-### 3. Writable tasks and posts (07, 08): done
+### 3. Channels and posts (07, 08): done
 
-A value the server owns is a task, and a write to the server is a post: `c.post(fn, arg)` runs `fn(c, arg)` as a write that takes time. The earlier resource, with its loader, saves and server value, is gone.
+State a server owns, written by the page, is a channel, and a write to the server is a post: `c.post(channel, fn, arg)` runs `fn(c, arg)` as a write that takes time. The earlier resource, with its loader, saves and server value, is gone, and so are posts to tasks.
 
-- **A plain `c.set(task, value)`** is the task's value from now on, as a server's push is. It takes the place of a load in flight, whose controller is aborted.
-- **A post's `c.set(task, value)`** is shown at once, on top of the task's value, and is the value for good once the post settles. If the post fails, its writes are dropped and the ones after them replayed. The task is loading meanwhile, and doesn't run until every post that wrote it has settled.
-- **Requests** made with `c.suspend(request, onResolve)` are sent one at a time for posts that write the same task, in the order the posts started. A post runs to completion.
+- **A plain `c.set(channel, value)`** is the channel's value from now on, as a server's push is.
+- **A post's `c.set(channel, value)`** is shown at once, on top of the channel's value, and is the value for good once the post settles. If the post fails, its writes are dropped and the ones after them replayed, and the channel holds the error until it is written again. The channel is loading meanwhile.
+- **Requests** made with `c.suspend(request, onResolve)` are sent one at a time for the posts to a channel, in the order the posts started. A post runs to completion.
 
-08 needs no rollback code and no extra request. In 07, the task's first run gives back the list the page was rendered with.
+08 needs no rollback code and no extra request. In 07, the refetch is a post too, so its answer lands under the add.
 
 ### 5. Concurrency policies (09)
 

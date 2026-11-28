@@ -92,7 +92,7 @@ are green apart from the open items; dist gzip went from 14,450 to 14,653
   teardown reports it as a cleanup's error (FINALLY_YIELD); the guide
   says a finally must not yield.
 
-Open: D3–D5, D6 (keep, document?). D7 decided 2026-11-28: route to the live owners above (the post takes the owners above its owner when it starts, and lets them go when it settles).
+Open: D3–D5, D6 (keep, document?). D7 decided 2026-11-28: route to the live owners above (the post takes the owners above its owner when it starts, and lets them go when it settles). Superseded the same day by the channel redesign (`feat/channel`): a post has no owner, and its failure is the error of the channel it posts to.
 
 **The guard, settled (2026-11-27, uncommitted on fix/guard-time):**
 - **B2 fixed.** `_time` means what a node has seen its deps up to, and
@@ -145,7 +145,7 @@ Open: D3–D5, D6 (keep, document?). D7 decided 2026-11-28: route to the live ow
 | D4 | posts: "a request it never awaits is sent even when it waits behind an older post" | An unawaited `c.suspend(request)` behind an older post is dropped, and the post still succeeds. | Decide: send it, or fail the post. |
 | D5 | posts: "an async fn that throws after c.suspend() before its first await sends no request" | The request goes out though the post failed; a fix delays every async post's request. | Keep; document. |
 | D6 | posts: "a listener's write through a parked post's c lands at once…" | B4's rule (a listener's write while parked lands at once) isn't applied to posts. | Apply it (`PostProto.set` honours `FLAG_SUSPEND`). |
-| D7 | posts: "a post whose effect was disposed fails to the live root above it" | A post outlives its owner, but its failure doesn't reach a live ancestor's handler. | Route to the nearest live owner. **Done 2026-11-28.** |
+| D7 | posts: "a post whose effect was disposed fails to the live root above it" | A post outlives its owner, but its failure doesn't reach a live ancestor's handler. | Route to the nearest live owner. **Done 2026-11-28**, then superseded by channels: the failure is the channel's error. |
 | D8 | guard: "a sync effect's guard from a run that has run again is dropped" | A sync node's `c` is the node, so an old run's guard lands after a re-run and can overwrite the user's newer write. | Record `node._time` at queue time and compare. |
 | D9 | guard: "a pending lazy writer whose deps didn't change isn't run by its own guard" | Deliberate per landGuard's comment; only a reader-less lazy compute; the value is right. | Keep. |
 | D10 | guard: "a read in fn on a parked spawn's context isn't tracked" | The guide says fn's reads aren't tracked; on a parked spawn they are. | Fix the guide (matches the listener-read rule). |

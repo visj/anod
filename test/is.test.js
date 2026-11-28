@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Mode, Status, Defect } from "#anod";
+import { signal, channel, root, c, Mode, Status, Defect } from "#anod";
 import { FLAG_STALE, FLAG_SHIELD, TRACKING } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -99,24 +99,32 @@ describe("is()", () => {
         expect(c.peek(t)).toBe(5);
     });
 
-    test("LOADING on a task a post has written, until the post settles", async () => {
-        const t = c.task(() => 1);
+    test("LOADING on a channel a post has written, until the post settles, and ERROR once the post fails", async () => {
+        const t = channel(1);
         let reject;
         const errors = [];
         const r = root((r) => {
             r.recover((err) => { errors.push(err.error.message); });
-            r.post((cx) => {
+            r.post(t, (cx) => {
                 cx.set(t, 2);
                 cx.suspend((_, rej) => (reject = rej));
             });
         });
-        expect(t.is(Status.Loading)).toBe(true);
+        expect([t.is(Status.Loading), c.peek(t)]).toEqual([true, 2]);
         reject(new Error("failed"));
         await settle();
         expect(t.is(Status.Loading)).toBe(false);
-        /** The post failed, not the task: its value is back, and it has no error. */
-        expect([t.is(Status.Error), c.peek(t)]).toEqual([false, 1]);
-        expect(errors).toEqual(["failed"]);
+        /** The post's write is taken back, and the channel holds the error, which no owner's recover sees. */
+        const seen = [];
+        const e = c.effect((cx) => { seen.push(cx.error(t)); });
+        expect(t.is(Status.Error)).toBe(true);
+        expect(seen[0] instanceof Defect && seen[0].error.message).toBe("failed");
+        expect(c.peek(t)).toBe(seen[0]);
+        expect(errors).toEqual([]);
+        /** A write made after the failure clears it. */
+        c.set(t, 3);
+        expect([t.is(Status.Error), c.peek(t), seen.length, seen[1]]).toEqual([false, 3, 2, null]);
+        c.dispose(e);
         c.dispose(r);
     });
 

@@ -1,30 +1,43 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { signal, root, c, channel, Status } from "#anod";
 
-/* Fuzz: posts on tasks that load from a server, with loads, reloads,  */
-/* pushes and posts answered in any order.                             */
+/* Fuzz: posts to channels that mirror a server, read by tasks that   */
+/* load, with loads, reloads, pushes and posts answered in any order. */
 /* -------------------------------------------------------------------- */
 
 /**
- * Each run has a fake server that holds one string per task, and one
- * client: tasks that load their string, and posts that append a token to
- * it. A load gets the server's string as it was when the load started,
- * however late it answers: the stale snapshot of a real refetch. A post
- * shows its token at once and sends its request in turn; the test
- * answers it later, which is when the server appends the token, or fails
- * it. An answer may bring the server's whole string, which the post
- * writes in place of its guess.
+ * Each run has a fake server that holds one string per channel, and one
+ * client: a channel per string, and posts that append a token to it. A
+ * post shows its token at once, as an updater, and sends its request in
+ * turn; the test answers it later, which is when the server appends the
+ * token, or fails it. An answer may bring the server's whole string,
+ * which the post writes in place of its guess; a post that will get the
+ * whole string may skip the guess. A post's answer may also push the
+ * server's string of another channel that no post is writing: a plain
+ * write, as a post's write to anything but its own channel is.
+ *
+ * Tasks that load read the channels, as ordinary readers: one per
+ * channel refetches the server's string whenever the channel changes or
+ * a dep changes; one per channel loads a value made from the client's
+ * string. A load gets what it asked for as it was when it started,
+ * however late it answers: the stale snapshot of a real fetch.
  *
  * Steps start posts, answer or fail requests that were sent, answer
- * loads (also ones a write or a re-run dropped long ago), change a dep
- * the tasks read, refresh a task, and write the server's string to a
- * task as a push.
+ * loads (also ones a re-run dropped long ago), change a dep the tasks
+ * read, refresh a task or a channel, write the server's string to a
+ * channel as a push, and acknowledge a channel (an updater that keeps
+ * its value).
  *
- * Checked: a task never shows a token twice, and never one of a post
- * that failed; and whenever nothing is in flight, each task holds
- * exactly what the server holds, and every spawn that waits on tasks
- * (from a step, with an array, with a callback) has resumed with it. One client that sends in turn never
- * needs a refetch to agree with the server.
+ * Checked: a channel never shows a token twice, and never one of a post
+ * that failed; it holds an error exactly from the failure of a post to
+ * it until the next write to it lands, and no failure reaches a recover
+ * handler; and whenever nothing is in flight, each channel holds exactly
+ * what the server holds (or its error), each refetch task holds the
+ * server's string, each task made from a channel holds what it makes of
+ * it (or the channel's error), and every spawn that waits on a channel
+ * or a task (from a step, with an array, with a callback) has resumed
+ * with it. One client that sends in turn never needs a refetch to agree
+ * with the server.
  */
 function mulberry32(a) {
     return function () {
@@ -42,6 +55,26 @@ async function micro() {
     }
 }
 
+function errMark(error) {
+    return { error };
+}
+
+function same(got, want) {
+    if (want !== null && typeof want === "object") {
+        return got !== null && typeof got === "object" && got.error === want.error;
+    }
+    return got === want;
+}
+
+function show(v) {
+    return v !== null && typeof v === "object" ? "error(" + (v.error && v.error.message) + ")" : String(v);
+}
+
+/** What a task makes of a client's string. */
+function made(v) {
+    return "<" + v + ">";
+}
+
 async function runServer(seed, steps) {
     const rnd = mulberry32(seed);
     const ri = (n) => Math.floor(rnd() * n);
@@ -52,133 +85,174 @@ async function runServer(seed, steps) {
 
     const NT = 1 + ri(2);
     const server = [];
-    const tasks = [];
+    const chans = [];
+    /** The error each channel should hold, or null. */
+    const error = [];
+    /** Refetch tasks, and tasks made from the client's string. */
+    const remote = [];
+    const derived = [];
     /** Loads that have not been answered: some belong to runs long dropped. */
     const loads = [];
     const rev = signal(0);
     const failedTokens = [];
+    const errors = [];
+    for (let i = 0; i < NT; i++) {
+        server.push("s" + i);
+        chans.push(channel("s" + i));
+        error.push(null);
+    }
     let rc;
     const r = root((cx) => {
         rc = cx;
-        cx.recover(() => {});
+        cx.recover((err) => { errors.push(err); });
         for (let i = 0; i < NT; i++) {
-            server.push("s" + i);
-            tasks.push(cx.task((c) => {
+            /** Runs again on any change of the channel: its value, its error, its loading. */
+            remote.push(cx.task((c) => {
                 c.get(rev);
+                c.error(chans[i]);
                 c.suspend(new Promise((resolve) => {
                     loads.push({ snapshot: server[i], resolve });
                 }), (v) => v);
             }, "s" + i));
+            /** Fails with the channel's error, as any reader of it does. */
+            derived.push(cx.task((c) => {
+                c.get(rev);
+                const v = c.get(chans[i]);
+                c.suspend(new Promise((resolve) => {
+                    loads.push({ snapshot: made(v), resolve });
+                }), (v) => v);
+            }, made("s" + i)));
         }
     });
     /** Watching effects, so loads start and settle as in an app. */
     const seen = [];
-    for (let i = 0; i < NT; i++) {
-        c.effect((c) => { seen[i] = c.get(tasks[i]); });
-    }
-    /** Waiters of every form: each run must resume, with what the tasks hold. */
+    const seenRemote = [];
+    const seenDerived = [];
+    const read = (c, node) => {
+        try {
+            return c.get(node);
+        } catch (e) {
+            return errMark(e.error);
+        }
+    };
+    const watchRoot = root((cx) => {
+        cx.recover((err) => { errors.push(err); });
+        for (let i = 0; i < NT; i++) {
+            cx.effect((c) => { seen[i] = read(c, chans[i]); });
+            cx.effect((c) => { seenRemote[i] = read(c, remote[i]); });
+            cx.effect((c) => { seenDerived[i] = read(c, derived[i]); });
+        }
+    });
+    /** What each channel should show when nothing is in flight. */
+    const truth = (i) => (error[i] !== null ? errMark(error[i]) : server[i]);
+    const truthDerived = (i) => (error[i] !== null ? errMark(error[i]) : made(server[i]));
+    /** Waiters of every form: each run must resume, with what they wait on holds. */
     const waiters = [];
     const waitRoot = root((cx) => {
+        cx.recover((err) => { errors.push(err); });
+        const got = (w) => (v) => {
+            w.got = v;
+            w.done++;
+        };
+        const rejected = (w) => (e) => {
+            w.got = errMark(e.error);
+            w.done++;
+        };
         for (let i = 0; i < NT; i++) {
             const j = ri(NT);
-            const single = { runs: 0, done: 0, got: null, want: () => server[i] };
-            /** Waits on the task from a step, after a promise. */
+            const single = { runs: 0, done: 0, got: null, want: () => truth(i) };
+            /** Waits on the channel from a step, after a promise. */
             cx.spawn((c) => {
                 single.runs++;
                 c.suspend(Promise.resolve(), () => {
-                    c.suspend(tasks[i], (v) => {
-                        single.got = v;
-                        single.done++;
-                    });
+                    c.suspend(chans[i], got(single), rejected(single));
                 });
             });
-            const both = { runs: 0, done: 0, got: null, want: () => server[i] + "|" + server[j] };
+            /** An array fails with the first of its channels that holds an error. */
+            const both = {
+                runs: 0, done: 0, got: null,
+                want: () => (error[i] !== null ? errMark(error[i]) : error[j] !== null ? errMark(error[j]) : server[i] + "|" + server[j])
+            };
             cx.spawn((c) => {
                 both.runs++;
-                c.suspend([tasks[i], tasks[j]], (vs) => {
+                c.suspend([chans[i], chans[j]], (vs) => {
                     both.got = vs.join("|");
                     both.done++;
-                });
+                }, rejected(both));
             });
-            const called = { runs: 0, done: 0, got: null, want: () => server[i] };
+            const called = { runs: 0, done: 0, got: null, want: () => truth(i) };
             cx.spawn((c) => {
                 called.runs++;
-                c.suspend(tasks[i], (v) => {
-                    called.got = v;
-                    called.done++;
-                });
+                c.suspend(chans[i], got(called), rejected(called));
             });
-            waiters.push(single, both, called);
+            /** Waits on the refetch task, which never fails. */
+            const fetched = { runs: 0, done: 0, got: null, want: () => server[i] };
+            cx.spawn((c) => {
+                fetched.runs++;
+                c.suspend(remote[i], got(fetched), rejected(fetched));
+            });
+            waiters.push(single, both, called, fetched);
         }
     });
 
-    /** @type {{ state: string, send: Function | null }[]} */
+    /** @type {{ target: number, state: string, send: Function | null }[]} */
     const posts = [];
+    const openOn = (i) => posts.some((p) => p.target === i && p.state === "open");
     const startPost = () => {
         const i = ri(NT);
-        const j = rnd() < 0.3 ? ri(NT) : i;
+        const j = rnd() < 0.3 ? ri(NT) : -1;
         const tok = token();
-        const post = { state: "open", send: null };
+        const post = { target: i, state: "open", send: null };
         posts.push(post);
         const full = rnd() < 0.5;
+        const guessing = !full || rnd() < 0.7;
         const guess = (cx) => {
-            cx.set(tasks[i], (v) => v + tok);
-            if (j !== i) {
-                cx.set(tasks[j], (v) => v + tok);
+            if (guessing) {
+                cx.set(chans[i], (v) => v + tok);
+                error[i] = null;
             }
         };
         /** The server takes the token when the request is answered. */
         const process = () => {
             server[i] += tok;
-            if (j !== i) {
-                server[j] += tok;
-            }
-            return [server[i], server[j]];
+            return server[i];
         };
-        const answer = (cx, strings) => {
+        const answer = (cx, string) => {
             if (full) {
-                cx.set(tasks[i], strings[0]);
-                if (j !== i) {
-                    cx.set(tasks[j], strings[1]);
-                }
+                cx.set(chans[i], string);
+                error[i] = null;
             }
+            /** A push of another channel: only when the client isn't ahead of the server there. */
+            if (j !== -1 && j !== i && !openOn(j)) {
+                cx.set(chans[j], server[j]);
+                error[j] = null;
+            }
+            post.state = "ok";
         };
+        const settle = (resolve, reject) => {
+            post.send = (ok) => {
+                if (ok) {
+                    resolve(process());
+                } else {
+                    const e = new Error("failed " + tok);
+                    post.state = "failed";
+                    failedTokens.push(tok);
+                    error[i] = e;
+                    reject(e);
+                }
+            };
+        };
+        const ctx = rnd() < 0.5 ? rc : c;
         if (rnd() < 0.5) {
-            rc.post((cx) => {
+            ctx.post(chans[i], (cx) => {
                 guess(cx);
                 /** The setup form: the answer is the post's step. */
-                cx.suspend((resolve, reject) => {
-                    post.send = (ok) => {
-                        if (ok) {
-                            resolve(process());
-                        } else {
-                            post.state = "failed";
-                            failedTokens.push(tok);
-                            reject(new Error("failed"));
-                        }
-                    };
-                }, (strings) => {
-                    answer(cx, strings);
-                    post.state = "ok";
-                });
+                cx.suspend(settle, (string) => answer(cx, string));
             });
         } else {
-            rc.post((cx) => {
+            ctx.post(chans[i], (cx) => {
                 guess(cx);
-                cx.suspend(() => new Promise((resolve, reject) => {
-                    post.send = (ok) => {
-                        if (ok) {
-                            resolve(process());
-                        } else {
-                            post.state = "failed";
-                            failedTokens.push(tok);
-                            reject(new Error("failed"));
-                        }
-                    };
-                }), (strings) => {
-                    answer(cx, strings);
-                    post.state = "ok";
-                });
+                cx.suspend(() => new Promise(settle), (string) => answer(cx, string));
             });
         }
     };
@@ -204,34 +278,60 @@ async function runServer(seed, steps) {
 
     const check = (step) => {
         for (let i = 0; i < NT; i++) {
-            const value = c.peek(tasks[i]);
+            if (chans[i].is(Status.Error) !== (error[i] !== null)) {
+                fail(step, `channel ${i} error is ${chans[i].is(Status.Error)}, want ${error[i] !== null}`);
+            }
+            const value = c.peek(chans[i]);
+            if (error[i] !== null) {
+                if (!same(value, errMark(error[i]))) {
+                    fail(step, `channel ${i} is ${show(value)}, want ${show(errMark(error[i]))}`);
+                }
+                continue;
+            }
+            if (typeof value !== "string") {
+                fail(step, `channel ${i} is ${show(value)}, want a string`);
+                continue;
+            }
             const parts = value.split("+").slice(1);
             if (new Set(parts).size !== parts.length) {
-                fail(step, `task ${i} shows a token twice: ${value}`);
+                fail(step, `channel ${i} shows a token twice: ${value}`);
             }
             for (let k = 0; k < failedTokens.length; k++) {
                 if (parts.includes(failedTokens[k].slice(1))) {
-                    fail(step, `task ${i} shows the token of a failed post: ${value}`);
+                    fail(step, `channel ${i} shows the token of a failed post: ${value}`);
                 }
             }
         }
+        if (errors.length !== 0) {
+            fail(step, `${errors.length} errors reached an owner: ${show(errors[0])}`);
+        }
         const quiet = loads.length === 0 && posts.every((p) => p.state !== "open") &&
-            tasks.every((t) => !t.is(Status.Loading));
+            chans.every((t) => !t.is(Status.Loading)) &&
+            remote.every((t) => !t.is(Status.Loading)) &&
+            derived.every((t) => !t.is(Status.Loading));
         if (quiet) {
             for (let i = 0; i < NT; i++) {
-                if (c.peek(tasks[i]) !== server[i]) {
-                    fail(step, `task ${i} holds ${c.peek(tasks[i])}, the server ${server[i]}`);
+                if (!same(c.peek(chans[i]), truth(i))) {
+                    fail(step, `channel ${i} holds ${show(c.peek(chans[i]))}, the server ${show(truth(i))}`);
                 }
-                if (seen[i] !== server[i]) {
-                    fail(step, `task ${i}'s reader saw ${seen[i]}, the server ${server[i]}`);
+                if (!same(seen[i], truth(i))) {
+                    fail(step, `channel ${i}'s reader saw ${show(seen[i])}, the server ${show(truth(i))}`);
+                }
+                if (c.peek(remote[i]) !== server[i] || seenRemote[i] !== server[i]) {
+                    fail(step, `refetch task ${i} holds ${show(c.peek(remote[i]))} (its reader saw ${show(seenRemote[i])}), the server ${server[i]}`);
+                }
+                const want = truthDerived(i);
+                const got = derived[i].is(Status.Error) ? errMark(c.peek(derived[i]).error) : c.peek(derived[i]);
+                if (!same(got, want) || !same(seenDerived[i], want)) {
+                    fail(step, `task ${i} made from the channel holds ${show(got)} (its reader saw ${show(seenDerived[i])}), want ${show(want)}`);
                 }
             }
             for (let k = 0; k < waiters.length; k++) {
                 const w = waiters[k];
                 if (w.done !== w.runs) {
                     fail(step, `waiter ${k} ran ${w.runs} times and resumed ${w.done}`);
-                } else if (w.got !== w.want()) {
-                    fail(step, `waiter ${k} got ${w.got}, the server holds ${w.want()}`);
+                } else if (!same(w.got, w.want())) {
+                    fail(step, `waiter ${k} got ${show(w.got)}, want ${show(w.want())}`);
                 }
             }
         }
@@ -239,23 +339,34 @@ async function runServer(seed, steps) {
 
     await micro();
     for (let step = 0; step < steps && failures.length === 0; step++) {
-        const op = ri(12);
-        if (op < 3) {
-            startPost();
-        } else if (op < 6) {
-            answerPost(rnd() < 0.75);
-        } else if (op < 9) {
-            answerLoad();
-        } else if (op === 9) {
-            c.set(rev, step + 1);
-        } else if (op === 10) {
-            c.refresh(tasks[ri(NT)]);
-        } else {
-            const i = ri(NT);
-            /** A push: only when the client isn't ahead of the server. */
-            if (posts.every((p) => p.state !== "open")) {
-                c.set(tasks[i], server[i]);
+        const op = ri(14);
+        try {
+            if (op < 3) {
+                startPost();
+            } else if (op < 6) {
+                answerPost(rnd() < 0.75);
+            } else if (op < 9) {
+                answerLoad();
+            } else if (op === 9) {
+                c.set(rev, step + 1);
+            } else if (op === 10) {
+                const k = ri(3);
+                c.refresh((k === 0 ? remote : k === 1 ? derived : chans)[ri(NT)]);
+            } else if (op < 13) {
+                const i = ri(NT);
+                /** A push: only when the client isn't ahead of the server. */
+                if (!openOn(i)) {
+                    c.set(chans[i], server[i]);
+                    error[i] = null;
+                }
+            } else {
+                /** An acknowledgement: a write that keeps the value, and ends an error. */
+                const i = ri(NT);
+                c.set(chans[i], (v) => v);
+                error[i] = null;
             }
+        } catch (e) {
+            fail(step, `threw ${show(e)}`);
         }
         await micro();
         check(step);
@@ -275,12 +386,33 @@ async function runServer(seed, steps) {
             fail(steps, "a post never settled");
         }
         for (let i = 0; i < NT; i++) {
-            if (tasks[i].is(Status.Loading) || c.peek(tasks[i]) !== server[i]) {
-                fail(steps, `in the end task ${i} holds ${c.peek(tasks[i])} (loading ${tasks[i].is(Status.Loading)}), the server ${server[i]}`);
+            if (chans[i].is(Status.Loading) || !same(c.peek(chans[i]), truth(i))) {
+                fail(steps, `in the end channel ${i} holds ${show(c.peek(chans[i]))} (loading ${chans[i].is(Status.Loading)}), the server ${show(truth(i))}`);
+            }
+        }
+        /** Under an error, the channel kept what the server holds: an acknowledgement shows it. */
+        for (let i = 0; i < NT; i++) {
+            if (error[i] !== null) {
+                c.set(chans[i], (v) => v);
+                error[i] = null;
+            }
+        }
+        for (let guard = 0; guard < 10000 && failures.length === 0; guard++) {
+            const moved = answerLoad();
+            await micro();
+            if (!moved) {
+                break;
+            }
+        }
+        check(steps + 1);
+        for (let i = 0; i < NT; i++) {
+            if (c.peek(chans[i]) !== server[i]) {
+                fail(steps + 1, `acknowledged, channel ${i} holds ${show(c.peek(chans[i]))}, the server ${server[i]}`);
             }
         }
     }
     c.dispose(waitRoot);
+    c.dispose(watchRoot);
     c.dispose(r);
     return failures;
 }

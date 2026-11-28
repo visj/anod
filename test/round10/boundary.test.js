@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Mode, Status, Defect } from "#anod";
+import { signal, channel, root, c, Mode, Status, Defect } from "#anod";
 
 /**
  * Round 10, the sync/async boundary: steps after an await (a tick of
@@ -74,7 +74,7 @@ describe("a step's queued writes land early", () => {
 	 *  "Writing", async.md "a step is one run"). Root cause:
 	 *  SpawnContextProto.effect -> EffectProto.effect -> startEffect ->
 	 *  transact(runStart) at IDLE, whose flush lands the step's held
-	 *  writes. c.compute, c.task, c.spawn, c.on, c.task(value) and c.post
+	 *  writes. c.compute, c.task, c.spawn, c.on, channel(value) and c.post
 	 *  do the same (see the table below). A generator step does not
 	 *  (pinned below): it runs inside anod's transaction. Hot path? no.
 	 *  SKEPTIC: CONFIRMED — same root cause; a sync run creates children without landing
@@ -118,7 +118,7 @@ describe("a step's queued writes land early", () => {
 	 * SKEPTIC: CONFIRMED — one finding. Checked c.peek (peek pulls; nothing says a read
 	 * lands writes), c.refresh (graph.md: "While the engine is busy, the node's own run
 	 * included, the refresh is queued"; async.md: a re-run "waits until the step ends"),
-	 * c.task(value) (plain child creation) and c.post (posts guide: sent "once every
+	 * channel(value) (plain node creation) and c.post (posts guide: sent "once every
 	 * write of the tick that started it has landed", so it joins the step's tick).
 	 * PORTED to callbacks (2026-11-28).
 	 */
@@ -131,8 +131,8 @@ describe("a step's queued writes land early", () => {
 		["c.task(fn)", (c, e) => c.task((c) => Promise.resolve(c.get(e.x)))],
 		["c.spawn(fn)", (c, e) => c.spawn((c) => { c.get(e.x); })],
 		["c.on(dep, fn)", (c, e) => c.on(e.x, () => {})],
-		["c.task(value)", (c) => c.task(5)],
-		["c.post(fn)", (c) => c.post(() => {})],
+		["channel(value)", () => channel(5)],
+		["c.post(channel, fn)", (c, e) => c.post(e.ch, () => {})],
 		["c.refresh()", (c) => c.refresh()],
 	];
 	for (const [name, action] of entries) {
@@ -142,7 +142,7 @@ describe("a step's queued writes land early", () => {
 			const log = [];
 			let first = true;
 			root((c) => {
-				const e = { x: signal(0) };
+				const e = { x: signal(0), ch: channel(0) };
 				e.lazy = c.compute((c) => c.get(e.x), 0, Mode.Lazy);
 				e.task = c.task((c) => Promise.resolve(c.get(e.x)), 0, Mode.Lazy);
 				c.spawn((c) => {
