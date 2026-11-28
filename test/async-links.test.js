@@ -306,3 +306,32 @@ describeSrc("waiter entries", () => {
 		c.dispose(holder);
 	});
 });
+
+describeSrc("steps that read the same signals", () => {
+	test("link each signal once, however many steps read it", async () => {
+		const a = signal(1);
+		const b = signal(2);
+		const d = signal(3);
+		const gate = deferred();
+		let node;
+		root((r) => {
+			node = r.spawn((c) => {
+				const step = (i) => {
+					c.get(a);
+					c.get(b);
+					c.get(d);
+					if (i === 20) {
+						c.suspend(gate.promise, () => {});
+					} else {
+						c.suspend(Promise.resolve(i + 1), step);
+					}
+				};
+				c.suspend(Promise.resolve(0), step);
+			});
+		});
+		await settle(60);
+		expect(depCount(node)).toBe(3);
+		gate.resolve();
+		await settle();
+	});
+});

@@ -422,6 +422,16 @@ var GUARD = null;
  */
 var GUARD_STEPS = [];
 
+/** @type {number} How much of GUARD_STEPS is queued. */
+var GUARD_STEP_COUNT = 0;
+
+/**
+ * The array the last guard landing collected its fns in, emptied, for
+ * the next (landGuard).
+ * @type {Array | null}
+ */
+var LANDING = null;
+
 /* Engine state: callback suspends and shields. */
 
 /**
@@ -432,6 +442,16 @@ var GUARD_STEPS = [];
  * @type {Array<AsyncReceiver | Function | number | *>}
  */
 var STEPS = [];
+
+/** @type {number} How much of STEPS is queued. */
+var STEP_COUNT = 0;
+
+/**
+ * The array of the last STEPS or GUARD_STEPS drained, emptied, for the
+ * next to queue in: what a drain queues goes to the other.
+ * @type {Array | null}
+ */
+var SPARE_STEPS = null;
 
 
 /**
@@ -451,8 +471,8 @@ var LOCKS = [];
 var POSTS = 0;
 
 /**
- * What waits for the tick's writes to land, as [fn, node, payload]
- * triples, run in order as fn(node, payload): a write to a task, every
+ * What waits for the tick's writes to land, as [fn, node, a, b, c]
+ * fives up to LATER_COUNT, run in order as fn(node, a, b, c): a write to a task, every
  * step of a post (its writes, its request, its settle), and a queued
  * settle of a task or spawn. These run user code, a request, an
  * updater, a waiter's callback, a recover handler, which must see the
@@ -461,6 +481,9 @@ var POSTS = 0;
  * @const @type {Array}
  */
 var LATERS = [];
+
+/** @type {number} How much of LATERS is queued. */
+var LATER_COUNT = 0;
 
 /**
  * How many steps were queued by steps since LATERS was last empty. A
@@ -1270,9 +1293,10 @@ function track(node, sender) {
 
 /**
  * Links sender to receiver outside receiver's sync run (reads in a
- * step, settled waiters). A sender linked first or last already
- * is not linked again, as when each step waits on the same task; any
- * other duplicate is dropped when the run settles (settleDeps).
+ * step, settled waiters). A sender linked first, or among the last
+ * LINK_SCAN, is not linked again, as when each step reads the same few
+ * signals or waits on the same task; any other duplicate is dropped
+ * when the run settles (settleDeps).
  * @param {Receiver} receiver
  * @param {Sender} sender
  */
@@ -1285,12 +1309,21 @@ function link(receiver, sender) {
 		let deps = receiver._deps;
 		if (deps === null) {
 			receiver._deps = [sender, connect(sender, receiver, 0)];
-		} else if (deps[deps.length - 2] !== sender) {
+		} else {
 			let depslot = deps.length;
+			let stop = depslot > LINK_SCAN ? depslot - LINK_SCAN : 0;
+			for (let i = depslot - 2; i >= stop; i -= 2) {
+				if (deps[i] === sender) {
+					return;
+				}
+			}
 			deps.push(sender, connect(sender, receiver, depslot));
 		}
 	}
 }
+
+/** How far back link() looks for a sender in _deps: 8 pairs. */
+const LINK_SCAN = 16;
 
 /**
  * Links receiver into the sender's subscriber list. Most senders have
@@ -2219,19 +2252,27 @@ function writeTask(node, value) {
 }
 
 /**
- * Queues fn(node, payload) to run once the tick's writes have landed
+ * Queues fn(node, a, b, c) to run once the tick's writes have landed
  * (LATERS). LATER carries FLAG_SCHEDULED while it is on the write
  * queue, and the drain clears it with the queue. So when a drain is
  * stopped as a cycle, the steps it left behind are not lost: a post's
  * settle among them would leave its tasks loading for good. They run
  * with the next step that is queued, before it.
- * @param {function(?, ?): void} fn
+ * @param {function(?, ?, ?, ?): void} fn
  * @param {AsyncReceiver | Post} node
- * @param {*} payload
+ * @param {*} a
+ * @param {*=} b
+ * @param {*=} c
  * @returns {void}
  */
-function later(fn, node, payload) {
-	LATERS.push(fn, node, payload);
+function later(fn, node, a, b, c) {
+	let n = LATER_COUNT;
+	LATERS[n] = fn;
+	LATERS[n + 1] = node;
+	LATERS[n + 2] = a;
+	LATERS[n + 3] = b;
+	LATERS[n + 4] = c;
+	LATER_COUNT = n + 5;
 	if (!(LATER._flag & FLAG_SCHEDULED)) {
 		LATER._flag |= FLAG_SCHEDULED;
 		postSettle(LATER, runLater);
@@ -2257,30 +2298,36 @@ function runLater(node) {
 	}
 	let laters = LATERS;
 	let i = 0;
-	while (i < laters.length) {
+	while (i < LATER_COUNT) {
 		/** What the step queues is queued by a step: runLater never
 		 *  nests, as a flush in a step leaves the work to this one. */
-		let before = laters.length;
+		let before = LATER_COUNT;
 		try {
-			laters[i](laters[i + 1], laters[i + 2]);
+			laters[i](laters[i + 1], laters[i + 2], laters[i + 3], laters[i + 4]);
 		} catch (err) {
 			collect(err);
 		}
-		CHAIN += (laters.length - before) / 3;
+		CHAIN += (LATER_COUNT - before) / 5;
 		TIME++;
-		i += 3;
+		i += 5;
 		if (CHAIN > 1e5) {
-			laters.length = i = CHAIN = 0;
+			i = LATER_COUNT;
+			CHAIN = 0;
 			collect(new Error(CYCLE));
 		} else if (SENDERS[SENDER_COUNT - 1] !== node) {
 			break;
 		}
 	}
-	if (i < laters.length) {
-		laters.splice(0, i);
+	/** What ran lets go of what it held; what is left moves up. */
+	let count = LATER_COUNT;
+	let left = count - i;
+	for (let j = 0; j < count; j++) {
+		laters[j] = j < left ? laters[j + i] : null;
+	}
+	LATER_COUNT = left;
+	if (left > 0) {
 		postSettle(node, runLater);
 	} else {
-		laters.length = 0;
 		CHAIN = 0;
 		node._flag &= ~FLAG_SCHEDULED;
 	}
@@ -2660,11 +2707,17 @@ function guard(node, ctx, fn) {
 function landGuard() {
 	let node = /** @type {Receiver} */(GUARDS[0]);
 	let count = GUARD_COUNT;
-	let fns = [];
+	/** The last landing's array, emptied: a landing inside this one
+	 *  makes its own. */
+	let fns = LANDING === null ? [] : LANDING;
+	LANDING = null;
+	let n = 0;
 	let rest = 0;
 	for (let i = 0; i < count; i += 4) {
 		if (GUARDS[i] === node) {
-			fns.push(GUARDS[i + 1], GUARDS[i + 2], GUARDS[i + 3]);
+			fns[n++] = GUARDS[i + 1];
+			fns[n++] = GUARDS[i + 2];
+			fns[n++] = GUARDS[i + 3];
 		} else {
 			for (let j = 0; j < 4; j++) {
 				GUARDS[rest++] = GUARDS[i + j];
@@ -2676,7 +2729,7 @@ function landGuard() {
 	}
 	GUARD_COUNT = rest;
 	GUARD = node;
-	for (let i = 0; i < fns.length; i += 3) {
+	for (let i = 0; i < n; i += 3) {
 		let ctx = fns[i];
 		if (
 			!(node._flag & FLAG_DISPOSED) &&
@@ -2694,13 +2747,17 @@ function landGuard() {
 			}
 		}
 	}
+	for (let i = 0; i < n; i++) {
+		fns[i] = null;
+	}
+	LANDING = fns;
 	/** A disposal's cleanups write once the flush runs: they are fn's too. */
 	if (SENDER_COUNT + DISPOSER_COUNT > 0 && !(node._flag & (FLAG_STALE | FLAG_PENDING | FLAG_DISPOSED))) {
 		node._flag |= FLAG_STALE;
 	} else {
 		GUARD = null;
 		/** A task fn pulled may have settled and resumed a step. */
-		if (GUARD_STEPS.length > 0) {
+		if (GUARD_STEP_COUNT > 0) {
 			runGuardSteps();
 		}
 	}
@@ -2743,7 +2800,7 @@ function unguard() {
 	}
 	node._time = TIME;
 	node._flag &= ~(FLAG_STALE | FLAG_PENDING);
-	if (GUARD_STEPS.length > 0) {
+	if (GUARD_STEP_COUNT > 0) {
 		runGuardSteps();
 	}
 }
@@ -2757,10 +2814,25 @@ function unguard() {
  */
 function runGuardSteps() {
 	let steps = GUARD_STEPS;
-	GUARD_STEPS = [];
-	for (let i = 0; i < steps.length; i += 2) {
-		relay(/** @type {AsyncReceiver} */(steps[i]), /** @type {number} */(steps[i + 1]));
+	let count = GUARD_STEP_COUNT;
+	GUARD_STEPS = takeSpare();
+	GUARD_STEP_COUNT = 0;
+	for (let i = 0; i < count; i += 2) {
+		let node = /** @type {AsyncReceiver} */(steps[i]);
+		steps[i] = null;
+		relay(node, /** @type {number} */(steps[i + 1]));
 	}
+	SPARE_STEPS = steps;
+}
+
+/**
+ * The spare step queue, or a new one while a drain holds it.
+ * @returns {Array}
+ */
+function takeSpare() {
+	let spare = SPARE_STEPS;
+	SPARE_STEPS = null;
+	return spare === null ? [] : spare;
 }
 
 /**
@@ -5586,18 +5658,7 @@ function settleOrQueue(node, value, time, failed) {
  * @returns {void}
  */
 function queueSettle(node, value, time, failed) {
-	later(settleLater, node, { _value: value, _time: time, _failed: failed });
-}
-
-/**
- * Delivers a queued resolve or reject, once the tick's writes have
- * landed (later).
- * @param {AsyncReceiver} node
- * @param {{ _value: *, _time: number, _failed: boolean }} payload
- * @returns {void}
- */
-function settleLater(node, payload) {
-	settleIf(node, payload._value, payload._time, payload._failed);
+	later(settleIf, node, value, time, failed);
 }
 
 /**
@@ -5786,6 +5847,10 @@ function notifyMarked(sub, quiet) {
 function settleDeps(node) {
 	let dep1 = node._dep1;
 	let deps = node._deps;
+	/** One pair is never a copy: link() never adds dep1 again. */
+	if (deps !== null && deps.length === 2 && deps[0] !== dep1) {
+		return;
+	}
 
 	/** Mark dep1. */
 	if (dep1 !== null) {
@@ -5924,7 +5989,8 @@ function runDelivery(node, time, fn, value) {
 	hold(node, fn, value);
 	if (!isHolding(node)) {
 		if (GUARD !== null) {
-			GUARD_STEPS.push(node, time);
+			GUARD_STEPS[GUARD_STEP_COUNT++] = node;
+			GUARD_STEPS[GUARD_STEP_COUNT++] = time;
 		} else {
 			relay(node, time);
 		}
@@ -6039,7 +6105,12 @@ function runStep(node, base) {
 			throw value;
 		}
 		if (queuedWork() !== base) {
-			STEPS.push(node, fn, value, time);
+			let n = STEP_COUNT;
+			STEPS[n] = node;
+			STEPS[n + 1] = fn;
+			STEPS[n + 2] = value;
+			STEPS[n + 3] = time;
+			STEP_COUNT = n + 4;
 			return REGRET;
 		}
 		node._flag = (node._flag & ~FLAG_SUSPEND) | FLAG_LOADING | FLAG_CALLBACK;
@@ -6065,7 +6136,7 @@ function runStep(node, base) {
  * @returns {number}
  */
 function queuedWork() {
-	return SENDER_COUNT + DISPOSER_COUNT + LATERS.length + GUARD_COUNT;
+	return SENDER_COUNT + DISPOSER_COUNT + LATER_COUNT + GUARD_COUNT;
 }
 
 /**
@@ -6076,12 +6147,17 @@ function queuedWork() {
  */
 function runSteps() {
 	let steps = STEPS;
-	STEPS = [];
-	for (let i = 0; i < steps.length; i += 4) {
+	let count = STEP_COUNT;
+	STEPS = takeSpare();
+	STEP_COUNT = 0;
+	for (let i = 0; i < count; i += 4) {
 		let node = /** @type {AsyncReceiver} */(steps[i]);
+		let fn = /** @type {Function} */(steps[i + 1]);
+		let value = steps[i + 2];
 		let time = /** @type {number} */(steps[i + 3]);
+		steps[i] = steps[i + 1] = steps[i + 2] = null;
 		if (isLive(node, time) && node._flag & FLAG_SUSPEND) {
-			hold(node, /** @type {Function} */(steps[i + 1]), steps[i + 2]);
+			hold(node, fn, value);
 			try {
 				relay(node, time);
 			} catch (err) {
@@ -6089,6 +6165,7 @@ function runSteps() {
 			}
 		}
 	}
+	SPARE_STEPS = steps;
 }
 
 /**
@@ -7963,7 +8040,9 @@ function flush() {
 					SCOPES[i].length = 0;
 				}
 				DISPOSER_COUNT = SENDER_COUNT = COMPUTE_COUNT = SCOPE_COUNT = RECEIVER_COUNT = SUBSCRIBE_COUNT = 0;
-				GUARDS.length = GUARD_COUNT = GUARD_STEPS.length = STEPS.length = 0;
+				GUARDS.length = GUARD_COUNT = GUARD_STEP_COUNT = STEP_COUNT = 0;
+				GUARD_STEPS = [];
+				STEPS = [];
 				if (GUARD !== null) {
 					GUARD._flag &= ~(FLAG_STALE | FLAG_PENDING);
 					GUARD = null;
@@ -7985,7 +8064,7 @@ function flush() {
 			unguard();
 		} else if (GUARD_COUNT > 0) {
 			landGuard();
-		} else if (STEPS.length > 0) {
+		} else if (STEP_COUNT > 0) {
 			runSteps();
 		} else {
 			break;
@@ -8076,7 +8155,7 @@ function queued() {
 	return (
 		ERRORS.length !== 0 ||
 		GUARD_COUNT > 0 ||
-		STEPS.length > 0 ||
+		STEP_COUNT > 0 ||
 		SENDER_COUNT > 0 ||
 		DISPOSER_COUNT > 0 ||
 		COMPUTE_COUNT > 0 ||
