@@ -485,6 +485,9 @@ var LATERS = [];
 /** @type {number} How much of LATERS is queued. */
 var LATER_COUNT = 0;
 
+/** @type {number} Where runLater goes on from, once a write stopped it. */
+var LATER_HEAD = 0;
+
 /**
  * How many steps were queued by steps since LATERS was last empty. A
  * step that queues another, which queues another, without end, is
@@ -2297,37 +2300,40 @@ function runLater(node) {
 		return;
 	}
 	let laters = LATERS;
-	let i = 0;
+	let i = LATER_HEAD;
 	while (i < LATER_COUNT) {
+		/** What ran lets go of what it held. */
+		let fn = laters[i];
+		let a = laters[i + 1];
+		let b = laters[i + 2];
+		let c = laters[i + 3];
+		let d = laters[i + 4];
+		laters[i] = laters[i + 1] = laters[i + 2] = laters[i + 3] = laters[i + 4] = null;
+		LATER_HEAD = i += 5;
 		/** What the step queues is queued by a step: runLater never
 		 *  nests, as a flush in a step leaves the work to this one. */
 		let before = LATER_COUNT;
 		try {
-			laters[i](laters[i + 1], laters[i + 2], laters[i + 3], laters[i + 4]);
+			fn(a, b, c, d);
 		} catch (err) {
 			collect(err);
 		}
 		CHAIN += (LATER_COUNT - before) / 5;
 		TIME++;
-		i += 5;
 		if (CHAIN > 1e5) {
-			i = LATER_COUNT;
+			for (; i < LATER_COUNT; i++) {
+				laters[i] = null;
+			}
 			CHAIN = 0;
 			collect(new Error(CYCLE));
 		} else if (SENDERS[SENDER_COUNT - 1] !== node) {
 			break;
 		}
 	}
-	/** What ran lets go of what it held; what is left moves up. */
-	let count = LATER_COUNT;
-	let left = count - i;
-	for (let j = 0; j < count; j++) {
-		laters[j] = j < left ? laters[j + i] : null;
-	}
-	LATER_COUNT = left;
-	if (left > 0) {
+	if (i < LATER_COUNT) {
 		postSettle(node, runLater);
 	} else {
+		LATER_HEAD = LATER_COUNT = 0;
 		CHAIN = 0;
 		node._flag &= ~FLAG_SCHEDULED;
 	}
@@ -6402,8 +6408,9 @@ function rejectWaiters(responder, responderCh, error) {
 	let count = waiters.length;
 	responderCh._waiters = null;
 	for (let i = 0; i < count; i += 2) {
-		clearRespond(/** @type {AsyncReceiver} */(waiters[i]), responder);
-		later(rejectLater, /** @type {AsyncReceiver} */(waiters[i]), { _value: error, _fn: waiters[i + 1], _time: runOf(/** @type {AsyncReceiver} */(waiters[i])) });
+		let waiter = /** @type {AsyncReceiver} */(waiters[i]);
+		clearRespond(waiter, responder);
+		later(rejectLater, waiter, error, waiters[i + 1], runOf(waiter));
 	}
 }
 
@@ -6412,12 +6419,14 @@ function rejectWaiters(responder, responderCh, error) {
  * that queued it has finished: a waiter that ran again since never
  * sees it, and deliver() skips one disposed since.
  * @param {AsyncReceiver} waiter
- * @param {{ _value: Defect, _fn: Function, _time: number }} payload
+ * @param {Defect} error
+ * @param {Function} fn
+ * @param {number} time - the waiter's activation when it was queued
  * @returns {void}
  */
-function rejectLater(waiter, payload) {
-	if (runOf(waiter) === payload._time) {
-		deliver(waiter, payload._fn, payload._value, true);
+function rejectLater(waiter, error, fn, time) {
+	if (runOf(waiter) === time) {
+		deliver(waiter, fn, error, true);
 	}
 }
 
