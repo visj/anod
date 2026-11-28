@@ -5329,9 +5329,6 @@ ComputeProto.suspend = EffectProto.suspend = TaskContextProto.suspend = SpawnCon
  * @returns {void}
  */
 function suspendWith(node, setup) {
-	if (node._flag & FLAG_SUSPEND) {
-		throw new Error(SUSPEND_TWICE);
-	}
 	node._flag |= callbackFlags(node);
 	resolvePromise(node, setup, runOf(node));
 }
@@ -5520,18 +5517,13 @@ function settleIf(node, value, time, failed) {
  * @returns {void}
  */
 function settleOrQueue(node, value, time, failed) {
-	if (IDLE ? SENDER_COUNT === 0 : node._flag & FLAG_CALLBACK) {
+	if (IDLE || node._flag & FLAG_CALLBACK) {
 		transact(settleIf, node, value, time, failed);
 	} else {
 		/** Once the tick's writes have landed, in order with the writes
 		 *  to tasks: one made before the answer takes the load's place,
-		 *  and the answer is dropped. At idle, those are a step's writes:
-		 *  they land in the same tick, before the settle, so a write that
-		 *  re-runs the node drops its result. */
+		 *  and the answer is dropped. */
 		queueSettle(node, value, time, failed);
-		if (IDLE) {
-			flush();
-		}
 	}
 }
 
@@ -5902,12 +5894,6 @@ function relay(node, time) {
 	try {
 		result = runStep(node, queuedWork());
 	} catch (err) {
-		/** A step whose activation was replaced or disposed while it
-		 *  ran owns nothing: its error is dropped.
-		 *  (A step that returns is checked by runStep.) */
-		if (!isLive(node, time)) {
-			return;
-		}
 		dropStep(node);
 		result = err;
 		failed = true;
@@ -5997,13 +5983,9 @@ function runStep(node, base) {
 			return REGRET;
 		}
 		node._flag = (node._flag & ~FLAG_SUSPEND) | FLAG_LOADING | FLAG_CALLBACK;
+		/** The callback runs in a transaction: a re-run or a disposal it
+		 *  makes waits until it returns, so its run is still live then. */
 		value = fn(value);
-		/** Re-run or disposed while the callback ran: the steps after it
-		 *  are dropped, and what it held for the next one with them. */
-		if (!isLive(node, time)) {
-			unhold(node);
-			return REGRET;
-		}
 		/** No next step: the callback made no suspend. */
 		if (!isHolding(node)) {
 			return startAsync(node, value) ? REGRET : value;

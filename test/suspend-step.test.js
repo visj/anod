@@ -1215,3 +1215,308 @@ describe("what a step registers and creates belongs to the run", () => {
 		c.dispose(r);
 	});
 });
+
+describe("glitch free: a step's writes land, and their effects run, before a settled next step", () => {
+	test("the fn's write is seen by an effect and a compute before the step on a settled task runs", () => {
+		const s = signal(0);
+		const out = signal(0);
+		const seen = [];
+		const r = root((r) => {
+			const double = r.compute((c) => c.get(out) * 2);
+			let shown = 0;
+			r.effect((c) => {
+				shown = c.get(double);
+			});
+			const one = r.task(() => 1);
+			r.spawn((c) => {
+				const x = c.get(s);
+				c.set(out, x);
+				c.suspend(one, () => {
+					seen.push([shown, c.peek(double)]);
+				});
+			});
+		});
+		c.set(s, 5);
+		expect(seen).toEqual([[0, 0], [10, 10]]);
+		c.dispose(r);
+	});
+
+	test("a chain of steps that each write and wait on a settled task sees each write landed", () => {
+		const s = signal(0);
+		const out = signal(0);
+		const seen = [];
+		const r = root((r) => {
+			let shown = 0;
+			r.effect((c) => {
+				shown = c.get(out);
+			});
+			const one = r.task(() => 1);
+			r.spawn((c) => {
+				const x = c.get(s);
+				const next = (k) => {
+					if (k > 0) {
+						seen.push(shown);
+					}
+					if (k === 3) {
+						return;
+					}
+					c.set(out, x * 10 + k);
+					c.suspend(one, () => next(k + 1));
+				};
+				next(0);
+			});
+		});
+		seen.length = 0;
+		c.set(s, 1);
+		expect(seen).toEqual([10, 11, 12]);
+		c.dispose(r);
+	});
+
+	test("a step that waits on a plain value or a settled array after a write waits for the write too", () => {
+		const out = signal(0);
+		const seen = [];
+		const r = root((r) => {
+			let shown = 0;
+			r.effect((c) => {
+				shown = c.get(out);
+			});
+			const one = r.task(() => 1);
+			r.spawn((c) => {
+				c.set(out, 1);
+				c.suspend(2, () => {
+					seen.push(shown);
+					c.set(out, 3);
+					c.suspend([one, 4], () => {
+						seen.push(shown);
+					});
+				});
+			});
+		});
+		expect(seen).toEqual([1, 3]);
+		c.dispose(r);
+	});
+
+	test("the deferred steps of two spawns run in the order they deferred, each once", () => {
+		const s = signal(0);
+		const log = [];
+		const r = root((r) => {
+			const one = r.task(() => 1);
+			for (const name of ["a", "b"]) {
+				const own = signal(0);
+				r.spawn((c) => {
+					const x = c.get(s);
+					c.set(own, x);
+					c.suspend(one, () => {
+						log.push(name + c.peek(own));
+					});
+				});
+			}
+		});
+		log.length = 0;
+		c.set(s, 1);
+		expect(log).toEqual(["a1", "b1"]);
+		c.dispose(r);
+	});
+
+	test("a task's deferred step settles it with what it computed from the landed write", () => {
+		const s = signal(1);
+		const out = signal(0);
+		let t;
+		const r = root((r) => {
+			const double = r.compute((c) => c.get(out) * 2);
+			t = r.task((c) => {
+				const x = c.get(s);
+				c.set(out, x);
+				return c.suspend(0, () => c.peek(double) + 1);
+			});
+		});
+		expect(c.peek(t)).toBe(3);
+		c.set(s, 4);
+		expect(c.peek(t)).toBe(9);
+		c.dispose(r);
+	});
+
+	test("a deferred step's error that nothing handles is thrown to the caller of the write that started the run", () => {
+		const s = signal(0);
+		const out = signal(0);
+		const r = root((r) => {
+			r.spawn((c) => {
+				if (c.get(s) === 0) {
+					return;
+				}
+				c.set(out, 1);
+				c.suspend(2, () => {
+					throw new Error("late");
+				});
+			});
+		});
+		let caught = null;
+		try {
+			c.set(s, 1);
+		} catch (err) {
+			caught = err;
+		}
+		expect(caught instanceof Defect && caught.error.message).toBe("late");
+		c.dispose(r);
+	});
+
+	test("a deferred step that throws fails its run, and the error goes to c.recover()", () => {
+		const out = signal(0);
+		const errors = [];
+		const r = root((r) => {
+			r.recover((e) => {
+				errors.push(e.error.message);
+				return true;
+			});
+			r.spawn((c) => {
+				c.set(out, 1);
+				c.suspend(2, () => {
+					throw new Error("late");
+				});
+			});
+		});
+		expect(errors).toEqual(["late"]);
+		c.dispose(r);
+	});
+});
+
+describe("posts: request forms and a step's ends", () => {
+	test("a plain value as the request is its own answer, taken in the post's turn", () => {
+		const t = c.task(0);
+		c.post((c) => {
+			c.set(t, 1);
+			c.suspend(5, (v) => {
+				c.set(t, v);
+			});
+		});
+		expect(c.peek(t)).toBe(5);
+		expect(t.is(Status.Loading)).toBe(false);
+	});
+
+	test("a request that resolves with a thenable gives the step what it resolves to", async () => {
+		const t = c.task(0);
+		c.post((c) => {
+			c.suspend((resolve) => {
+				resolve(Promise.resolve(7));
+			}, (v) => {
+				c.set(t, v);
+			});
+		});
+		await settle();
+		expect(c.peek(t)).toBe(7);
+		expect(t.is(Status.Loading)).toBe(false);
+	});
+
+	test("a post step that returns a thenable ends the post once it settles", async () => {
+		const t = c.task(0);
+		const d = deferred();
+		c.post((c) => {
+			c.set(t, 1);
+			c.suspend(2, (v) => {
+				c.set(t, v);
+				return d.promise;
+			});
+		});
+		expect(c.peek(t)).toBe(2);
+		expect(t.is(Status.Loading)).toBe(true);
+		d.resolve();
+		await settle();
+		expect(t.is(Status.Loading)).toBe(false);
+		expect(c.peek(t)).toBe(2);
+	});
+
+	test("a post step, or a post fn, that suspends and returns a thenable fails the post", async () => {
+		const errors = [];
+		const t = c.task(0);
+		const r = root((r) => {
+			r.recover((e) => {
+				errors.push(e.error.message);
+				return true;
+			});
+			r.post((c) => {
+				c.set(t, 1);
+				c.suspend(2, () => {
+					c.suspend(3);
+					return Promise.resolve();
+				});
+			});
+			r.post((c) => {
+				c.set(t, 4);
+				c.suspend(5);
+				return Promise.resolve();
+			});
+		});
+		await settle();
+		expect(errors).toEqual([
+			"Cannot both suspend() and return a thenable",
+			"Cannot both suspend() and return a thenable",
+		]);
+		expect(c.peek(t)).toBe(0);
+		expect(t.is(Status.Loading)).toBe(false);
+		c.dispose(r);
+	});
+});
+
+describe("two ends, and setups with steps", () => {
+	test("a step, or a spawn's fn, that suspends and returns a thenable fails the run", async () => {
+		const errors = [];
+		let t;
+		const r = root((r) => {
+			r.recover((e) => {
+				errors.push(e.error.message);
+				return true;
+			});
+			t = r.task((c) => c.suspend(1, () => {
+				c.suspend(2);
+				return Promise.resolve(3);
+			}));
+			r.spawn((c) => {
+				c.suspend(Promise.resolve(1), () => {});
+				return Promise.resolve(2);
+			});
+		});
+		await settle();
+		expect(t.is(Status.Error)).toBe(true);
+		expect(c.peek(t).error.message).toBe("Cannot both suspend() and return a thenable");
+		expect(errors).toEqual(["Cannot both suspend() and return a thenable"]);
+		c.dispose(r);
+	});
+
+	test("a setup with a step that returns a thenable gives the step what it resolves to", async () => {
+		let t;
+		const r = root((r) => {
+			t = r.task((c) => c.suspend(() => Promise.resolve(4), (v) => v * 10));
+		});
+		await settle();
+		expect(c.peek(t)).toBe(40);
+		c.dispose(r);
+	});
+});
+
+describe("c.fatal() in a step", () => {
+	test("ends the tree, and its Defect is thrown to the caller of the setup's resolve", () => {
+		let go, sp;
+		const log = [];
+		const r = root((r) => {
+			r.cleanup(() => log.push("root cleanup"));
+			sp = r.spawn((c) => {
+				c.suspend((resolve) => {
+					go = resolve;
+				}, () => {
+					c.fatal("boom");
+				});
+			});
+		});
+		let caught = null;
+		try {
+			go();
+		} catch (err) {
+			caught = err;
+		}
+		expect(caught instanceof Defect).toBe(true);
+		expect(caught.type).toBe(Defect.Fatal);
+		expect(caught.error).toBe("boom");
+		expect(log).toEqual(["root cleanup"]);
+		expect(sp.is(Status.Disposed) && r.is(Status.Disposed)).toBe(true);
+	});
+});
