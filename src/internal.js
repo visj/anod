@@ -5452,12 +5452,10 @@ function isCurrent(node, time) {
 		return false;
 	}
 	let flag = node._flag;
-	/** Locked, or settled by a callback in the fn. */
-	if (flag & (FLAG_SHIELD | FLAG_CALLBACK)) {
-		return true;
-	}
-	/** A soft shield's run settles stale, and runs again after. */
-	return (flag & FLAG_SOFT) !== 0 || !isStale(node);
+	/** Locked, settled by a callback in the fn, or a soft shield's run,
+	 *  which settles stale and runs again after. Neither stale nor
+	 *  pending, it is current without a check. */
+	return (flag & (FLAG_SHIELD | FLAG_CALLBACK | FLAG_SOFT)) !== 0 || (flag & (FLAG_STALE | FLAG_PENDING)) === 0 || !isStale(node);
 }
 
 /**
@@ -5562,14 +5560,24 @@ function settleLater(node, payload) {
  * @returns {void}
  */
 function resolvePromise(node, source, time) {
-	let setup = typeof source === "function";
-	listen(/** @type {!IThenable<*> | function(function(*): void, function(*): void)} */(source), function (val, failed) {
-		/** A setup counts only while the node waits on it: a run that
-		 *  threw after it no longer does (dropStep). */
-		if (!setup || node._flag & FLAG_SUSPEND) {
-			settleOrQueue(node, val, time, failed);
-		}
-	});
+	listen(/** @type {!IThenable<*> | function(function(*): void, function(*): void)} */(source), settlePromise, node, time, typeof source === "function");
+}
+
+/**
+ * The reaction of resolvePromise.
+ * @param {*} val
+ * @param {boolean} failed
+ * @param {AsyncReceiver} node
+ * @param {number} time
+ * @param {boolean} setup
+ * @returns {void}
+ */
+function settlePromise(val, failed, node, time, setup) {
+	/** A setup counts only while the node waits on it: a run that
+	 *  threw after it no longer does (dropStep). */
+	if (!setup || node._flag & FLAG_SUSPEND) {
+		settleOrQueue(node, val, time, failed);
+	}
 }
 
 /**
@@ -5823,7 +5831,7 @@ function unhold(node) {
 function deliver(awaiter, fn, value, isError) {
 	/** A disposed node never resumes, nor one in a tree a c.fatal()
 	 *  ended. A locked one runs to the end. */
-	if ((awaiter._flag & (FLAG_DISPOSED | FLAG_SHIELD)) !== FLAG_DISPOSED && !isKilled(awaiter)) {
+	if ((awaiter._flag & (FLAG_DISPOSED | FLAG_SHIELD)) !== FLAG_DISPOSED && (KILLED.length === 0 || !isKilled(awaiter))) {
 		fn(value, isError);
 	}
 }
@@ -6072,7 +6080,9 @@ function resetChannel(node) {
 	let chan = node._chan;
 	/** Kept, aborted, for the cleanups that run next: controller()
 	 *  replaces it in the next run. */
-	abortCtrl(node);
+	if (chan._controller !== null) {
+		abortCtrl(node);
+	}
 	clearChannel(chan, node);
 	node._flag &= ~FLAG_BLOCKED;
 }
