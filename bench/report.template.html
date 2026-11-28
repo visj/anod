@@ -1,0 +1,941 @@
+<title>Anod Benchmark Run</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Public+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one column of instrument panels. A summary pair (overall, losses) above a full matrix; colour lives only in the data. */
+:root {
+    --bg: #f3f4f6;
+    --surface: #ffffff;
+    --sunk: #f7f8fa;
+    --ink: #13161b;
+    --ink-2: #4b5260;
+    --muted: #7c8392;
+    --line: #e3e6eb;
+    --line-2: #cfd4dc;
+    --pos: #2a78d6;
+    --neg: #e34948;
+    --mid: #eceef1;
+    --chip: #ffffff;
+    --chip-on: #13161b;
+    --chip-on-ink: #ffffff;
+    --shadow: 0 1px 2px rgba(19, 22, 27, 0.05), 0 0 0 1px rgba(19, 22, 27, 0.06);
+    --display: "Bricolage Grotesque", "Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --body: "Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+        --bg: #0e1014;
+        --surface: #161920;
+        --sunk: #1b1f27;
+        --ink: #e9ebef;
+        --ink-2: #aab1bd;
+        --muted: #7f8795;
+        --line: #252a33;
+        --line-2: #343a45;
+        --pos: #3987e5;
+        --neg: #e66767;
+        --mid: #232831;
+        --chip: #161920;
+        --chip-on: #e9ebef;
+        --chip-on-ink: #0e1014;
+        --shadow: 0 0 0 1px rgba(255, 255, 255, 0.07);
+        color-scheme: dark;
+    }
+}
+:root[data-theme="dark"] {
+    --bg: #0e1014;
+    --surface: #161920;
+    --sunk: #1b1f27;
+    --ink: #e9ebef;
+    --ink-2: #aab1bd;
+    --muted: #7f8795;
+    --line: #252a33;
+    --line-2: #343a45;
+    --pos: #3987e5;
+    --neg: #e66767;
+    --mid: #232831;
+    --chip: #161920;
+    --chip-on: #e9ebef;
+    --chip-on-ink: #0e1014;
+    --shadow: 0 0 0 1px rgba(255, 255, 255, 0.07);
+    color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 400 14px/1.5 var(--body);
+    -webkit-font-smoothing: antialiased;
+}
+.page {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding-block: 28px 48px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    display: grid;
+    gap: 20px;
+}
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+/* Header */
+.top { display: grid; gap: 6px; }
+.eyebrow {
+    margin: 0;
+    font: 500 11px/1 var(--mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+h1 {
+    margin: 0;
+    font: 700 clamp(26px, 4vw, 38px)/1.08 var(--display);
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+}
+.meta { margin: 0; color: var(--ink-2); max-width: 90ch; }
+.meta b { font-weight: 600; color: var(--ink); }
+
+/* Controls */
+.bar { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
+.seg {
+    display: inline-flex;
+    padding: 3px;
+    border-radius: 9px;
+    background: var(--mid);
+    gap: 2px;
+}
+.seg button {
+    border: 0;
+    background: transparent;
+    color: var(--ink-2);
+    font: 500 13px/1 var(--body);
+    padding: 7px 14px;
+    border-radius: 7px;
+    cursor: pointer;
+}
+.seg button[aria-pressed="true"], .seg button[aria-selected="true"] {
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--shadow);
+}
+.field { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 13px; }
+select, input[type="search"] {
+    font: 400 13px/1.2 var(--body);
+    color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--line-2);
+    border-radius: 8px;
+    padding: 7px 10px;
+}
+input[type="search"] { width: min(240px, 100%); }
+.grow { flex: 1 1 auto; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chips .label {
+    font: 500 11px/1 var(--mono);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+    min-width: 92px;
+}
+.chip {
+    border: 1px solid var(--line-2);
+    background: var(--chip);
+    color: var(--ink-2);
+    font: 500 12.5px/1 var(--body);
+    padding: 6px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+}
+.chip[aria-pressed="true"] { background: var(--chip-on); border-color: var(--chip-on); color: var(--chip-on-ink); }
+.chip[disabled] { cursor: default; opacity: 1; }
+.chip .ver { font: 400 11px/1 var(--mono); opacity: 0.6; }
+.chip.ghost { border-style: dashed; }
+button:focus-visible, select:focus-visible, input:focus-visible, .row-head:focus-visible {
+    outline: 2px solid var(--pos);
+    outline-offset: 2px;
+}
+
+/* Panels */
+.panels { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); }
+.panel {
+    background: var(--surface);
+    border-radius: 12px;
+    box-shadow: var(--shadow);
+    padding: 18px 18px 16px;
+    min-width: 0;
+    display: grid;
+    gap: 12px;
+    align-content: start;
+}
+.panel h2 {
+    margin: 0;
+    font: 600 17px/1.2 var(--display);
+    letter-spacing: -0.01em;
+}
+.panel .hint { margin: 0; color: var(--muted); font-size: 12.5px; max-width: 70ch; }
+.headline { margin: 0; font-size: 14px; color: var(--ink-2); }
+.headline b { color: var(--ink); font-weight: 600; }
+
+/* Bar rows: label | track | value */
+.rows { display: grid; gap: 4px; }
+.brow {
+    display: grid;
+    grid-template-columns: minmax(96px, 150px) minmax(0, 1fr) 84px;
+    align-items: center;
+    gap: 10px;
+    min-height: 24px;
+    font-size: 13px;
+}
+.brow .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.brow.base .name { color: var(--ink); font-weight: 600; }
+.brow .val { text-align: right; font: 400 12.5px/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--ink); }
+.brow .val small { color: var(--muted); font-size: 11px; }
+.track { position: relative; height: 16px; }
+.track .axis { position: absolute; top: -3px; bottom: -3px; width: 1px; background: var(--line-2); }
+.track .bar {
+    position: absolute;
+    top: 3px;
+    height: 10px;
+    border-radius: 3px;
+}
+.track .bar.pos { background: var(--pos); }
+.track .bar.neg { background: var(--neg); }
+.track .bar.floor { background: repeating-linear-gradient(135deg, var(--muted) 0 2px, transparent 2px 5px); opacity: 0.8; }
+.losses .brow { grid-template-columns: minmax(0, 1.4fr) minmax(60px, 1fr) minmax(120px, auto); }
+.losses .brow .name { white-space: normal; line-height: 1.3; }
+.losses .val { white-space: nowrap; }
+.more {
+    justify-self: start;
+    border: 0;
+    background: none;
+    color: var(--pos);
+    font: 500 13px/1 var(--body);
+    padding: 4px 0;
+    cursor: pointer;
+}
+
+/* Matrix */
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; font-size: 12.5px; color: var(--ink-2); }
+.scale { display: inline-flex; align-items: center; gap: 8px; }
+.scale .ramp { display: inline-grid; grid-auto-flow: column; gap: 2px; }
+.scale .ramp i { width: 18px; height: 12px; border-radius: 2px; display: block; }
+.scale .ends { font: 400 11px/1 var(--mono); color: var(--muted); }
+.key-unsure { font-style: italic; color: var(--muted); text-decoration: underline dotted; text-underline-offset: 3px; }
+.scroll { overflow-x: auto; margin: 0 -18px; padding: 0 18px; }
+table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 13px; }
+th, td { padding: 0; }
+thead th {
+    position: sticky;
+    top: 0;
+    background: var(--surface);
+    z-index: 2;
+    font: 500 11.5px/1.2 var(--body);
+    color: var(--ink-2);
+    text-align: right;
+    vertical-align: bottom;
+    border-bottom: 1px solid var(--line-2);
+}
+thead th button {
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    padding: 10px 8px 8px;
+    width: 100%;
+    text-align: right;
+    display: grid;
+    gap: 2px;
+    justify-items: end;
+}
+thead th button .k { font: 400 10.5px/1 var(--mono); color: var(--muted); }
+thead th.base button { color: var(--ink); font-weight: 600; }
+thead th[aria-sort="ascending"] button::after { content: "↑"; color: var(--muted); }
+thead th[aria-sort="descending"] button::after { content: "↓"; color: var(--muted); }
+thead th.first { text-align: left; left: 0; z-index: 3; }
+thead th.first button { text-align: left; justify-items: start; }
+tbody th {
+    position: sticky;
+    left: 0;
+    background: var(--surface);
+    z-index: 1;
+    text-align: left;
+    font-weight: 400;
+    min-width: 230px;
+    max-width: 330px;
+    border-bottom: 1px solid var(--line);
+}
+.row-head {
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    width: 100%;
+    border: 0;
+    background: none;
+    color: var(--ink);
+    font: 400 13px/1.3 var(--body);
+    text-align: left;
+    padding: 7px 10px 7px 2px;
+    cursor: pointer;
+}
+.row-head .caret { color: var(--muted); font-size: 10px; width: 10px; flex: none; transition: transform 120ms; }
+tr.open .row-head .caret { transform: rotate(90deg); }
+tbody td {
+    text-align: right;
+    border-bottom: 1px solid var(--line);
+    border-left: 2px solid var(--surface);
+    padding: 0;
+    white-space: nowrap;
+}
+.cell { display: block; padding: 7px 8px; font: 400 12.5px/1.3 var(--mono); font-variant-numeric: tabular-nums; }
+.cell.unsure { font-style: italic; color: var(--ink-2); }
+.cell.unsure span { text-decoration: underline dotted; text-underline-offset: 3px; }
+.cell.none { color: var(--line-2); }
+.cell.flag::before { content: "⚑ "; font-style: normal; color: var(--ink-2); font-size: 10px; }
+td.base .cell { color: var(--ink); font-weight: 500; }
+td.best .cell { color: var(--ink-2); font-family: var(--body); font-size: 12.5px; text-align: left; }
+td.best .cell b { color: var(--ink); font-weight: 600; }
+tr.group th, tr.group td {
+    background: var(--sunk);
+    font: 500 11px/1 var(--mono);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+    padding: 9px 10px 8px 2px;
+    border-bottom: 1px solid var(--line);
+    text-align: left;
+}
+tr.group th { padding-left: 2px; }
+tbody tr:not(.group):not(.detail):hover th, tbody tr:not(.group):not(.detail):hover .cell { box-shadow: inset 0 1px 0 var(--line-2), inset 0 -1px 0 var(--line-2); }
+tr.detail td { text-align: left; white-space: normal; background: var(--sunk); border-left: 0; }
+.detail-body {
+    position: sticky;
+    left: 0;
+    width: min(100%, calc(100vw - 72px));
+    max-width: 900px;
+    padding: 14px 12px 18px 22px;
+    display: grid;
+    gap: 12px;
+}
+.detail-body p { margin: 0; color: var(--ink-2); max-width: 75ch; }
+.notes { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 12.5px; color: var(--ink-2); }
+.notes b { color: var(--ink); font-weight: 600; }
+
+/* Dot plot */
+.dots { display: grid; gap: 3px; }
+.dots .ticks { position: relative; height: 16px; margin-left: calc(var(--labelw) + 10px); margin-right: 94px; }
+.dots .ticks span { position: absolute; transform: translateX(-50%); font: 400 10.5px/1 var(--mono); color: var(--muted); white-space: nowrap; }
+.drow { --labelw: 130px; display: grid; grid-template-columns: var(--labelw) minmax(0, 1fr) 84px; gap: 10px; align-items: center; font-size: 12.5px; min-height: 20px; }
+.dots { --labelw: 130px; }
+.drow .name { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drow.base .name { color: var(--ink); font-weight: 600; }
+.drow .val { text-align: right; font: 400 12px/1 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.drow .val small { color: var(--muted); }
+.dtrack { position: relative; height: 14px; }
+.dtrack .grid { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); }
+.dtrack .whisker { position: absolute; top: 6px; height: 2px; background: var(--line-2); border-radius: 1px; }
+.dtrack .dot {
+    position: absolute;
+    top: 2px;
+    width: 10px;
+    height: 10px;
+    margin-left: -5px;
+    border-radius: 50%;
+    background: var(--muted);
+    box-shadow: 0 0 0 2px var(--sunk);
+}
+.drow.base .dot { background: var(--ink); }
+.drow.faster .dot { background: var(--neg); }
+.drow.floor .dot { background: transparent; border: 2px solid var(--muted); }
+
+/* Libraries */
+.libs { display: grid; gap: 0; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); column-gap: 28px; }
+.lib { padding: 10px 0; border-bottom: 1px solid var(--line); display: grid; gap: 3px; min-width: 0; }
+.lib .h { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.lib .h b { font-weight: 600; }
+.lib .h code { font: 400 11.5px/1 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.lib p { margin: 0; color: var(--ink-2); font-size: 13px; }
+footer { color: var(--muted); font-size: 12.5px; max-width: 95ch; display: grid; gap: 6px; }
+footer p { margin: 0; }
+
+.tip {
+    position: fixed;
+    z-index: 20;
+    pointer-events: none;
+    background: var(--ink);
+    color: var(--surface);
+    border-radius: 8px;
+    padding: 9px 11px;
+    font-size: 12px;
+    line-height: 1.45;
+    max-width: 300px;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+}
+.tip .v { font: 500 15px/1.2 var(--mono); }
+.tip .s { opacity: 0.72; }
+.tip .r { font-family: var(--mono); opacity: 0.85; }
+.empty { color: var(--muted); padding: 10px 0; margin: 0; }
+@media (max-width: 560px) {
+    .chips .label { min-width: 0; width: 100%; }
+    tbody th { min-width: 170px; }
+    .brow { grid-template-columns: minmax(80px, 110px) minmax(0, 1fr) 72px; }
+    .drow, .dots { --labelw: 96px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; }
+}
+</style>
+
+<div class="page">
+    <header class="top">
+        <p class="eyebrow" id="eyebrow">anod · benchmark run</p>
+        <h1>How anod compares</h1>
+        <p class="meta" id="meta"></p>
+    </header>
+
+    <div class="bar">
+        <div class="seg" role="tablist" aria-label="Suite" id="tabs"></div>
+        <label class="field" for="baseline">Compare against
+            <select id="baseline"></select>
+        </label>
+        <div class="seg" aria-label="Cell values" id="mode">
+            <button type="button" data-mode="factor" aria-pressed="true">Ratios</button>
+            <button type="button" data-mode="time" aria-pressed="false">Times</button>
+        </div>
+        <span class="grow"></span>
+        <input type="search" id="search" placeholder="Filter benchmarks" aria-label="Filter benchmarks">
+    </div>
+    <div class="chips" id="lib-chips"></div>
+    <div class="chips" id="group-chips"></div>
+
+    <div class="panels">
+        <section class="panel">
+            <h2>Overall</h2>
+            <p class="headline" id="overall-head"></p>
+            <div class="rows" id="ranking"></div>
+            <p class="hint" id="overall-hint"></p>
+        </section>
+        <section class="panel losses">
+            <h2 id="losses-title">Where anod is slower</h2>
+            <p class="headline" id="losses-head"></p>
+            <div class="rows" id="losses"></div>
+            <button type="button" class="more" id="losses-more" hidden></button>
+        </section>
+    </div>
+
+    <section class="panel">
+        <h2>Every benchmark</h2>
+        <div class="legend" id="legend"></div>
+        <div class="scroll"><table id="matrix"></table></div>
+    </section>
+
+    <section class="panel">
+        <h2>Libraries</h2>
+        <div class="libs" id="libs"></div>
+    </section>
+
+    <footer id="method"></footer>
+</div>
+<div class="tip" id="tip" role="tooltip" hidden></div>
+
+<script>
+const DATA = /*__DATA__*/null;
+
+/* === State === */
+
+const KEY = 'anod-bench-view';
+const state = { suite: 'sync', mode: 'factor', baseline: {}, hidden: {}, groups: {}, query: '', sort: null, open: new Set(), allLosses: false };
+try {
+    const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+    Object.assign(state, {
+        suite: saved.suite || state.suite,
+        mode: saved.mode || state.mode,
+        baseline: saved.baseline || {},
+        hidden: saved.hidden || {},
+    });
+} catch (e) { }
+if (location.hash === '#sync' || location.hash === '#async') {
+    state.suite = location.hash.slice(1);
+}
+if (!DATA.suites[state.suite]) {
+    state.suite = Object.keys(DATA.suites)[0];
+}
+function remember() {
+    try {
+        localStorage.setItem(KEY, JSON.stringify({ suite: state.suite, mode: state.mode, baseline: state.baseline, hidden: state.hidden }));
+    } catch (e) { }
+}
+
+/* === Helpers === */
+
+const $ = id => document.getElementById(id);
+function h(tag, attrs, children) {
+    const node = document.createElement(tag);
+    if (attrs) {
+        for (const k in attrs) {
+            const v = attrs[k];
+            if (v == null || v === false) continue;
+            if (k === 'class') node.className = v;
+            else if (k === 'text') node.textContent = v;
+            else if (k === 'style') node.setAttribute('style', v);
+            else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+            else node.setAttribute(k, v === true ? '' : v);
+        }
+    }
+    if (children != null) {
+        for (const c of [].concat(children)) {
+            if (c == null || c === false) continue;
+            node.append(c);
+        }
+    }
+    return node;
+}
+function fmtTime(ns) {
+    if (ns >= 1e6) return (ns / 1e6).toFixed(ns >= 1e8 ? 0 : 2) + ' ms';
+    if (ns >= 1e3) return (ns / 1e3).toFixed(ns >= 1e5 ? 0 : ns >= 1e4 ? 1 : 2) + ' µs';
+    return ns.toFixed(ns >= 100 ? 0 : 1) + ' ns';
+}
+function fmtX(f) {
+    return (f >= 100 ? f.toFixed(0) : f >= 10 ? f.toFixed(1) : f.toFixed(2)) + '×';
+}
+const geo = xs => xs.length ? Math.exp(xs.reduce((s, x) => s + Math.log(x), 0) / xs.length) : null;
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+
+/** Background for a ratio: blue where the baseline is faster, red where the other library is. */
+function tint(f, soft) {
+    const l = Math.log2(f);
+    if (Math.abs(l) < 0.04) return '';
+    const t = clamp(Math.abs(l) / 2, 0, 1);
+    const pct = Math.round((soft ? 6 : 10) + t * (soft ? 24 : 52));
+    return 'background: color-mix(in oklab, var(' + (l > 0 ? '--pos' : '--neg') + ') ' + pct + '%, var(--surface))';
+}
+
+/* === Derived view === */
+
+function view() {
+    const s = DATA.suites[state.suite];
+    const base = state.baseline[state.suite] && s.libs.some(l => l.label === state.baseline[state.suite])
+        ? state.baseline[state.suite] : s.baseline;
+    const hidden = new Set(state.hidden[state.suite] || []);
+    hidden.delete(base);
+    const libs = s.libs.filter(l => !hidden.has(l.label));
+    const groups = state.groups[state.suite] || [];
+    const q = state.query.trim().toLowerCase();
+    const benches = s.benches.filter(b =>
+        (!groups.length || groups.includes(b.group)) && (!q || b.name.toLowerCase().includes(q) || b.group.toLowerCase().includes(q)));
+    return { s, base, libs, benches, baseLib: s.libs.find(l => l.label === base) };
+}
+
+/** Ratio of one cell against the baseline, with the per-round range. */
+function ratio(b, label, base) {
+    const r = b.results[label], r0 = b.results[base];
+    if (!r || !r0 || r.median == null || r0.median == null) return null;
+    const per = [];
+    for (let i = 0; i < Math.min(r.rounds.length, r0.rounds.length); i++) per.push(r.rounds[i] / r0.rounds[i]);
+    const lo = Math.min(...per), hi = Math.max(...per);
+    return { f: r.median / r0.median, lo, hi, unsure: per.length > 1 && lo < 1 && hi > 1, r };
+}
+
+/** Column order: baseline first, then by overall geometric mean over every benchmark. */
+function columnOrder(v) {
+    const g = new Map();
+    for (const l of v.libs) {
+        if (l.label === v.base) continue;
+        const xs = [];
+        for (const b of v.s.benches) {
+            const x = ratio(b, l.label, v.base);
+            if (x && !x.r.exclude) xs.push(x.f);
+        }
+        g.set(l.label, geo(xs) ?? Infinity);
+    }
+    const rank = l => l.kind === 'floor' ? 1 : 0;
+    return [v.baseLib, ...v.libs.filter(l => l.label !== v.base).sort((a, b) => rank(a) - rank(b) || g.get(a.label) - g.get(b.label))];
+}
+
+/* === Render === */
+
+function render() {
+    const v = view();
+    renderHeader(v);
+    renderControls(v);
+    renderOverall(v);
+    renderLosses(v);
+    renderMatrix(v);
+    renderLibs(v);
+    renderMethod(v);
+}
+
+function renderHeader(v) {
+    const s = v.s;
+    const date = new Date(s.date);
+    const competitors = s.libs.filter(l => l.kind !== 'floor').length;
+    $('eyebrow').textContent = 'anod ' + (v.baseLib.version || '') + ' · ' + (state.suite === 'sync' ? 'sync suite' : 'async suite');
+    $('meta').replaceChildren(
+        h('b', { text: s.benches.length + ' benchmarks' }), ', ',
+        h('b', { text: competitors + ' libraries' }),
+        (s.libs.length > competitors ? ' and ' + (s.libs.length - competitors) + ' plain-JS floors' : ''),
+        ', ' + s.rounds + ' rounds. ' + s.cpu + ', ' + s.runtime + (DATA.conditions ? ', ' + DATA.conditions : '') + '. Measured ' +
+        date.toLocaleDateString(void 0, { day: 'numeric', month: 'long', year: 'numeric' }) + '.' +
+        (s.failures ? ' ' + s.failures + ' runs failed.' : '')
+    );
+}
+
+function renderControls(v) {
+    $('tabs').replaceChildren(...Object.keys(DATA.suites).map(k => h('button', {
+        type: 'button', role: 'tab', 'aria-selected': String(k === state.suite),
+        text: k === 'sync' ? 'Sync' : 'Async',
+        onclick: () => { state.suite = k; state.sort = null; state.open.clear(); state.allLosses = false; remember(); history.replaceState(null, '', '#' + k); render(); },
+    })));
+    const sel = $('baseline');
+    sel.replaceChildren(...v.s.libs.filter(l => l.kind !== 'floor').map(l => h('option', { value: l.label, text: l.name, selected: l.label === v.base })));
+    sel.onchange = () => { state.baseline[state.suite] = sel.value; remember(); render(); };
+    for (const b of $('mode').querySelectorAll('button')) {
+        b.setAttribute('aria-pressed', String(b.dataset.mode === state.mode));
+        b.onclick = () => { state.mode = b.dataset.mode; remember(); renderMatrix(view()); };
+    }
+    const hidden = new Set(state.hidden[state.suite] || []);
+    $('lib-chips').replaceChildren(h('span', { class: 'label', text: 'Libraries' }), ...v.s.libs.map(l => h('button', {
+        type: 'button', class: 'chip' + (l.kind === 'floor' ? ' ghost' : ''),
+        'aria-pressed': String(l.label === v.base || !hidden.has(l.label)),
+        disabled: l.label === v.base, title: l.label === v.base ? 'The baseline is always shown' : null,
+        onclick: () => {
+            const list = new Set(state.hidden[state.suite] || []);
+            list.has(l.label) ? list.delete(l.label) : list.add(l.label);
+            state.hidden[state.suite] = [...list];
+            remember();
+            render();
+        },
+    }, [l.name, l.version && l.kind !== 'floor' ? h('span', { class: 'ver', text: l.version.split(' ')[0] }) : null])));
+    const all = [...new Set(v.s.benches.map(b => b.group))];
+    const on = state.groups[state.suite] || [];
+    $('group-chips').replaceChildren(h('span', { class: 'label', text: 'Benchmarks' }),
+        h('button', { type: 'button', class: 'chip', 'aria-pressed': String(!on.length), text: 'All', onclick: () => { state.groups[state.suite] = []; render(); } }),
+        ...all.map(g => h('button', {
+            type: 'button', class: 'chip', 'aria-pressed': String(on.includes(g)), text: g,
+            onclick: () => {
+                const set = new Set(on);
+                set.has(g) ? set.delete(g) : set.add(g);
+                state.groups[state.suite] = [...set];
+                render();
+            },
+        })));
+    const search = $('search');
+    if (search.value !== state.query) search.value = state.query;
+    search.oninput = () => { state.query = search.value; renderOverall(view()); renderLosses(view()); renderMatrix(view()); };
+}
+
+function renderOverall(v) {
+    const cols = columnOrder(v).slice(1);
+    const rows = [];
+    for (const l of cols) {
+        const xs = [];
+        let wins = 0, n = 0;
+        for (const b of v.benches) {
+            const x = ratio(b, l.label, v.base);
+            if (!x || x.r.exclude) continue;
+            xs.push(x.f);
+            n++;
+            if (x.f < 1) wins++;
+        }
+        if (xs.length) rows.push({ l, g: geo(xs), wins, n });
+    }
+    rows.sort((a, b) => (a.l.kind === 'floor') - (b.l.kind === 'floor') || a.g - b.g);
+    const bound = Math.max(0.6, ...rows.map(r => Math.abs(Math.log2(r.g))));
+    const pos = f => 50 + clamp(Math.log2(f) / bound, -1, 1) * 50;
+    const bestOther = rows.find(r => r.l.kind === 'lib');
+    let fastest = 0, total = 0;
+    for (const b of v.benches) {
+        const r0 = b.results[v.base];
+        if (!r0) continue;
+        total++;
+        if (v.libs.every(l => l.kind !== 'lib' || !b.results[l.label] || b.results[l.label].exclude || b.results[l.label].median >= r0.median)) fastest++;
+    }
+    $('overall-head').replaceChildren(
+        h('b', { text: v.baseLib.name }), ' beats every other library shown on ',
+        h('b', { text: fastest + ' of ' + total }), ' benchmarks' +
+        (bestOther ? '. The closest overall is ' + bestOther.l.name + ', at ' + fmtX(bestOther.g) + ' its time.' : '.'));
+    $('ranking').replaceChildren(
+        h('div', { class: 'brow base' }, [
+            h('span', { class: 'name', text: v.baseLib.name }),
+            h('span', { class: 'track' }, [h('span', { class: 'axis', style: 'left:50%' })]),
+            h('span', { class: 'val', text: '1.00×' }),
+        ]),
+        ...rows.map(r => {
+            const p = pos(r.g);
+            const floor = r.l.kind === 'floor';
+            return h('div', {
+                class: 'brow',
+                onpointermove: e => tip(e, [
+                    h('div', { class: 'v', text: fmtX(r.g) }),
+                    h('div', { text: r.l.name + ' takes ' + fmtX(r.g) + ' ' + v.baseLib.name + '’s time, on average' }),
+                    h('div', { class: 's', text: floor ? 'A plain-JS floor, not a library.' : 'Faster on ' + r.wins + ' of ' + r.n + ' benchmarks.' }),
+                ]),
+                onpointerleave: hideTip,
+            }, [
+                h('span', { class: 'name', text: r.l.name }),
+                h('span', { class: 'track' }, [
+                    h('span', { class: 'axis', style: 'left:50%' }),
+                    h('span', { class: 'bar ' + (floor ? 'floor' : r.g >= 1 ? 'pos' : 'neg'), style: 'left:' + Math.min(50, p) + '%;width:' + Math.abs(p - 50) + '%' }),
+                ]),
+                h('span', { class: 'val' }, [fmtX(r.g), ' ', h('small', { text: floor ? 'floor' : r.wins + '/' + r.n })]),
+            ]);
+        }));
+    $('overall-hint').textContent = 'Geometric mean of each library’s time divided by ' + v.baseLib.name +
+        '’s, over the benchmarks shown. Right of the line (blue): ' + v.baseLib.name + ' is faster. The small figure counts the benchmarks where the library beats it.';
+}
+
+function renderLosses(v) {
+    const items = [];
+    for (const b of v.benches) {
+        const r0 = b.results[v.base];
+        if (!r0) continue;
+        let best = null;
+        /** Only other libraries: anod's own builds and the floors are not rivals. */
+        for (const l of v.libs) {
+            const r = b.results[l.label];
+            if (l.kind !== 'lib' || !r || r.exclude) continue;
+            if (!best || r.median < best.r.median) best = { l, r };
+        }
+        if (best && best.r.median < r0.median) {
+            const x = ratio(b, best.l.label, v.base);
+            items.push({ b, best, f: r0.median / best.r.median, unsure: x.unsure, x });
+        }
+    }
+    items.sort((a, b) => b.f - a.f);
+    $('losses-title').textContent = 'Where ' + v.baseLib.name + ' is slower';
+    $('losses-head').replaceChildren(items.length
+        ? h('span', {}, ['Another library is faster on ', h('b', { text: items.length + ' of ' + v.benches.filter(b => b.results[v.base]).length }), ' benchmarks. Bars show how many times longer ' + v.baseLib.name + ' takes than the fastest of them.'])
+        : h('span', { text: v.baseLib.name + ' beats every other library on every benchmark shown.' }));
+    const max = Math.max(1.5, ...items.map(i => i.f));
+    const shown = state.allLosses ? items : items.slice(0, 10);
+    $('losses').replaceChildren(...shown.map(i => h('div', {
+        class: 'brow',
+        onpointermove: e => tip(e, [
+            h('div', { class: 'v', text: fmtX(i.f) + ' slower' }),
+            h('div', { text: i.b.name }),
+            h('div', { class: 's', text: v.baseLib.name + ' ' + fmtTime(i.b.results[v.base].median) + ' · ' + i.best.l.name + ' ' + fmtTime(i.best.r.median) }),
+            h('div', { class: 'r', text: 'rounds: ' + fmtX(1 / i.x.hi) + ' – ' + fmtX(1 / i.x.lo) + (i.unsure ? ', the rounds disagree' : '') }),
+            i.best.r.caveat ? h('div', { class: 's', text: '⚑ ' + i.best.r.caveat }) : null,
+        ]),
+        onpointerleave: hideTip,
+    }, [
+        h('span', { class: 'name', text: i.b.name }),
+        h('span', { class: 'track' }, [
+            h('span', { class: 'axis', style: 'left:0' }),
+            h('span', { class: 'bar neg', style: 'left:0;width:' + (Math.log(i.f) / Math.log(max) * 100) + '%' + (i.unsure ? ';opacity:0.45' : '') }),
+        ]),
+        h('span', { class: 'val' }, [fmtX(i.f), ' ', h('small', { text: i.best.l.name })]),
+    ])));
+    const more = $('losses-more');
+    more.hidden = items.length <= 10;
+    more.textContent = state.allLosses ? 'Show the top 10' : 'Show all ' + items.length;
+    more.onclick = () => { state.allLosses = !state.allLosses; renderLosses(view()); };
+}
+
+function renderLegend(v) {
+    const steps = [-2, -1.25, -0.5, 0, 0.5, 1.25, 2];
+    $('legend').replaceChildren(
+        h('span', { class: 'scale' }, [
+            h('span', { class: 'ends', text: 'other faster' }),
+            h('span', { class: 'ramp' }, steps.map(l => h('i', { style: l === 0 ? 'background: var(--mid)' : tint(Math.pow(2, l)) }))),
+            h('span', { class: 'ends', text: v.baseLib.name + ' faster' }),
+        ]),
+        h('span', { text: state.mode === 'factor'
+            ? 'Each cell is the library’s time divided by ' + v.baseLib.name + '’s; the ' + v.baseLib.name + ' column is its own time.'
+            : 'Each cell is the median time of one iteration; the colour still compares it with ' + v.baseLib.name + '.' }),
+        h('span', {}, [h('span', { class: 'key-unsure', text: 'Italic' }), ': the rounds disagree on who is faster.']),
+        h('span', { text: '⚑ read with care. Click a row for its chart.' })
+    );
+}
+
+function renderMatrix(v) {
+    renderLegend(v);
+    const cols = columnOrder(v);
+    const table = $('matrix');
+    const sortHead = (key, label, sub, cls) => {
+        const dir = state.sort && state.sort.key === key ? state.sort.dir : null;
+        return h('th', { scope: 'col', class: cls, 'aria-sort': dir ? (dir > 0 ? 'ascending' : 'descending') : null }, h('button', {
+            type: 'button',
+            title: 'Sort by ' + label,
+            onclick: () => {
+                if (!state.sort || state.sort.key !== key) state.sort = { key, dir: 1 };
+                else if (state.sort.dir === 1) state.sort.dir = -1;
+                else state.sort = null;
+                renderMatrix(view());
+            },
+        }, [h('span', { text: label }), sub ? h('span', { class: 'k', text: sub }) : null]));
+    };
+    const thead = h('thead', {}, h('tr', {}, [
+        sortHead('name', 'Benchmark', null, 'first'),
+        ...cols.map((l, i) => sortHead(l.label, l.name, i === 0 ? 'baseline' : l.kind === 'floor' ? 'floor' : null, i === 0 ? 'base' : '')),
+        sortHead('best', 'Fastest', null, ''),
+    ]));
+    const fastestOf = b => {
+        let best = null;
+        for (const l of cols) {
+            const r = b.results[l.label];
+            if (!r || l.kind === 'floor' || r.exclude) continue;
+            if (!best || r.median < best.r.median) best = { l, r };
+        }
+        return best;
+    };
+    let list = v.benches.slice();
+    if (state.sort) {
+        const { key, dir } = state.sort;
+        const val = b => {
+            if (key === 'name') return b.name;
+            if (key === 'best') { const f = fastestOf(b); const r0 = b.results[v.base]; return f && r0 ? r0.median / f.r.median : Infinity; }
+            if (key === v.base) return b.results[v.base]?.median ?? Infinity;
+            const x = ratio(b, key, v.base);
+            return x ? x.f : Infinity;
+        };
+        list.sort((a, b) => {
+            const x = val(a), y = val(b);
+            if (x === Infinity) return 1;
+            if (y === Infinity) return -1;
+            return (typeof x === 'string' ? x.localeCompare(y) : x - y) * dir;
+        });
+    }
+    const body = h('tbody');
+    let group = null;
+    for (const b of list) {
+        if (!state.sort && b.group !== group) {
+            group = b.group;
+            body.append(h('tr', { class: 'group' }, [h('th', { scope: 'rowgroup', text: group }), h('td', { colspan: cols.length + 1 })]));
+        }
+        const open = state.open.has(b.name);
+        const best = fastestOf(b);
+        const r0 = b.results[v.base];
+        const tr = h('tr', { class: open ? 'open' : null });
+        tr.append(h('th', { scope: 'row' }, h('button', {
+            type: 'button', class: 'row-head', 'aria-expanded': String(open),
+            onclick: () => { open ? state.open.delete(b.name) : state.open.add(b.name); renderMatrix(view()); },
+        }, [h('span', { class: 'caret', 'aria-hidden': 'true', text: '▶' }), h('span', { text: b.name })])));
+        cols.forEach((l, i) => {
+            const r = b.results[l.label];
+            if (i === 0) {
+                tr.append(h('td', { class: 'base' }, h('span', { class: 'cell', text: r ? fmtTime(r.median) : '—' })));
+                return;
+            }
+            const x = ratio(b, l.label, v.base);
+            if (!x) {
+                tr.append(h('td', {}, h('span', { class: 'cell none', text: '—', title: r ? null : l.name + ' does not define this benchmark' })));
+                return;
+            }
+            const text = state.mode === 'factor' ? fmtX(x.f) : fmtTime(r.median);
+            const td = h('td', {
+                style: tint(x.f, x.unsure || r.exclude),
+                onpointermove: e => tip(e, [
+                    h('div', { class: 'v', text: fmtX(x.f) }),
+                    h('div', { text: l.name + ' · ' + b.name }),
+                    h('div', { class: 's', text: fmtTime(r.median) + ' vs ' + fmtTime(r0.median) + ' for ' + v.baseLib.name }),
+                    h('div', { class: 'r', text: 'rounds: ' + x.r.rounds.map(fmtTime).join(', ') }),
+                    h('div', { class: 'r', text: 'per-round ratio ' + fmtX(x.lo) + ' – ' + fmtX(x.hi) + (x.unsure ? ' (disagree)' : '') }),
+                    r.caveat ? h('div', { class: 's', text: '⚑ ' + r.caveat }) : null,
+                ]),
+                onpointerleave: hideTip,
+            }, h('span', { class: 'cell' + (x.unsure ? ' unsure' : '') + (r.caveat ? ' flag' : '') }, h('span', { text })));
+            tr.append(td);
+        });
+        tr.append(h('td', { class: 'best' }, h('span', { class: 'cell' }, !best || !r0 ? '—'
+            : best.l.label === v.base ? h('b', { text: v.baseLib.name })
+                : [best.l.name, ' ', h('span', { class: 'num', text: fmtX(r0.median / best.r.median) })])));
+        body.append(tr);
+        if (open) {
+            body.append(h('tr', { class: 'detail' }, h('td', { colspan: cols.length + 2 }, detail(b, cols, v))));
+        }
+    }
+    if (!list.length) {
+        body.append(h('tr', {}, h('td', { colspan: cols.length + 2 }, h('p', { class: 'empty', text: 'No benchmarks match the filter.' }))));
+    }
+    table.replaceChildren(thead, body);
+}
+
+/** One benchmark's times on a log axis, fastest first, with each library's range over the rounds. */
+function detail(b, cols, v) {
+    const rows = cols.map(l => ({ l, r: b.results[l.label] })).filter(x => x.r && x.r.median != null).sort((a, c) => a.r.median - c.r.median);
+    const all = rows.flatMap(x => x.r.rounds);
+    let lo = Math.min(...all), hi = Math.max(...all);
+    const pad = Math.max(Math.log10(hi / lo) * 0.06, 0.02);
+    lo = lo / Math.pow(10, pad);
+    hi = hi * Math.pow(10, pad);
+    const x = t => (Math.log10(t / lo) / Math.log10(hi / lo)) * 100;
+    const ticks = [];
+    for (let e = Math.floor(Math.log10(lo)); e <= Math.ceil(Math.log10(hi)); e++) {
+        for (const m of [1, 2, 5]) {
+            const t = m * Math.pow(10, e);
+            if (t >= lo && t <= hi) ticks.push(t);
+        }
+    }
+    const thin = ticks.length > 8 ? ticks.filter(t => /^1/.test(String(t / Math.pow(10, Math.floor(Math.log10(t)))))) : ticks;
+    const r0 = b.results[v.base];
+    const notes = rows.filter(x => x.r.caveat).map(x => h('li', {}, [h('b', { text: x.l.name + ': ' }), x.r.caveat]));
+    return h('div', { class: 'detail-body' }, [
+        h('p', { text: b.desc }),
+        h('div', { class: 'dots' }, [
+            h('div', { class: 'ticks', 'aria-hidden': 'true' }, thin.map(t => h('span', { style: 'left:' + x(t) + '%', text: fmtTime(t) }))),
+            ...rows.map(({ l, r }) => {
+                const lo2 = Math.min(...r.rounds), hi2 = Math.max(...r.rounds);
+                const f = r0 ? r.median / r0.median : null;
+                const cls = 'drow' + (l.label === v.base ? ' base' : '') + (l.kind === 'floor' ? ' floor' : f != null && f < 1 && l.label !== v.base ? ' faster' : '');
+                return h('div', { class: cls }, [
+                    h('span', { class: 'name', text: l.name }),
+                    h('span', { class: 'dtrack' }, [
+                        ...thin.map(t => h('span', { class: 'grid', style: 'left:' + x(t) + '%' })),
+                        h('span', { class: 'whisker', style: 'left:' + x(lo2) + '%;width:' + Math.max(0.4, x(hi2) - x(lo2)) + '%' }),
+                        h('span', { class: 'dot', style: 'left:' + x(r.median) + '%' }),
+                    ]),
+                    h('span', { class: 'val' }, [fmtTime(r.median), l.label === v.base || f == null ? null : h('small', { text: ' ' + fmtX(f) })]),
+                ]);
+            }),
+        ]),
+        notes.length ? h('ul', { class: 'notes' }, notes) : null,
+    ]);
+}
+
+function renderLibs(v) {
+    $('libs').replaceChildren(...v.s.libs.map(l => h('div', { class: 'lib' }, [
+        h('div', { class: 'h' }, [
+            h('b', { text: l.name }),
+            l.pkg ? h('code', { text: l.pkg + (l.version ? '@' + l.version.split(' ')[0] : '') }) : h('code', { text: 'no framework' }),
+            l.label === v.base ? h('code', { text: '· baseline' }) : null,
+        ]),
+        h('p', { text: l.note }),
+    ])));
+}
+
+function renderMethod(v) {
+    $('method').replaceChildren(
+        h('p', { text: 'Method: every benchmark runs in a fresh node process per library (node --expose-gc), so no other benchmark’s graphs, garbage or JIT feedback share its heap. Each round visits the benchmarks in order with the libraries in a new shuffle. A time is the median over ' + v.s.rounds + ' rounds of the process’s mitata p50; a ratio’s range is the lowest and highest ratio of runs made in the same round.' }),
+        h('p', { text: 'Every suite checks, before timing, that each benchmark runs the expected number of computations and effects. Where a library’s semantics give a different count, the cell carries a ⚑ note.' }),
+        h('p', { text: 'Data generated ' + new Date(DATA.generated).toLocaleString() + '.' })
+    );
+}
+
+/* === Tooltip === */
+
+const tipEl = $('tip');
+function tip(e, children) {
+    tipEl.replaceChildren(...children.filter(Boolean));
+    tipEl.hidden = false;
+    const w = tipEl.offsetWidth, ht = tipEl.offsetHeight;
+    let x = e.clientX + 14, y = e.clientY + 14;
+    if (x + w > innerWidth - 8) x = e.clientX - w - 14;
+    if (y + ht > innerHeight - 8) y = e.clientY - ht - 14;
+    tipEl.style.left = Math.max(8, x) + 'px';
+    tipEl.style.top = Math.max(8, y) + 'px';
+}
+function hideTip() { tipEl.hidden = true; }
+addEventListener('scroll', hideTip, { passive: true });
+
+render();
+</script>
