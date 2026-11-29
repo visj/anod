@@ -5,9 +5,9 @@ import { Defect } from "#anod-internal";
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
 
-function capture(fn: any) {
+function capture(fn: () => object[]) {
 	const nodes = fn();
-	return nodes.map((n: any) => new WeakRef(n));
+	return nodes.map((n) => new WeakRef(n));
 }
 
 // ─── 1. Pull-flow: c.loading() + c.get() ────────────────────────────────────

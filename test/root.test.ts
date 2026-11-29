@@ -229,10 +229,10 @@ describe("a root fn that throws", () => {
 
     test("inside a run or a batch, root() passes the raw error to the code around it, and the root is disposed", () => {
         const items = c.signal(0);
-        const log: any[] = [];
-        const caught: any[] = [];
-        const made: any[] = [];
-        const attempt = (name: any) => {
+        const log: string[] = [];
+        const caught: unknown[] = [];
+        const made: Root[] = [];
+        const attempt = (name: string) => {
             try {
                 c.root((r) => {
                     made.push(r);

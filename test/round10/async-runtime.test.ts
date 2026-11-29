@@ -19,7 +19,8 @@ const settle = async (n = 20) => {
 
 
 /** Runs body in a fresh process, for an unhandled rejection anod throws by design. Prints JSON. */
-function runIsolated(body: any) {
+/** T is the shape of what the body prints. */
+function runIsolated<T = unknown>(body: string): T {
 	const src = new URL("../../src/index.js", import.meta.url).href;
 	const script =
 		`import { c, Status, Defect } from ${JSON.stringify(src)};\n` +
@@ -106,7 +107,7 @@ describe("findings", () => {
 	 * after the fatal ended the tree, so it never runs.
 	 */
 	test("after c.fatal() in a step, a sibling's step of the same tree does not run nor write", () => {
-		const res = runIsolated(`
+		const res = runIsolated<{ log: string[]; rejected: unknown[] }>(`
 			const out = c.signal(0);
 			const log = [];
 			const rejected = [];
@@ -267,7 +268,7 @@ describe("findings", () => {
 	 *  PORTED to callbacks (2026-11-28). There is no held window: the step
 	 *  runs, then the owner re-runs and disposes the spawn in its teardown. */
 	test("a spawn whose step ran, disposed by its owner's re-run: its cleanup's error does not reach the owner's new run's handler", () => {
-		const res = runIsolated(`
+		const res = runIsolated<{ log: string[]; rejected: unknown[] }>(`
 			const route = c.signal(0);
 			const log = [];
 			const rejected = [];

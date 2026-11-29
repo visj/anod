@@ -71,11 +71,12 @@ describe("callback steps", () => {
 
 describe("thenables", () => {
 	test("a thenable is adopted wherever a promise is: a fn's return, a step's wait, an array, a step's return, a setup's resolve", async () => {
-		const later = (v: any): PromiseLike<any> => ({
-			then(res: any) {
+		/** A bare thenable: its then takes only a fulfill callback, which PromiseLike does not type. */
+		const later = <T,>(v: T): PromiseLike<T> => ({
+			then(res: (value: T) => void) {
 				setTimeout(() => res(v), 0);
 			}
-		} as any);
+		} as unknown as PromiseLike<T>);
 		let fromFn!: Task<any>, fromStep!: Task<any>, fromSetup!: Task<any>, resolve: any;
 		const got: any[] = [];
 		const r = c.root((r) => {

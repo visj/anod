@@ -16,9 +16,9 @@ const flush = async (n = 10) => {
  * be whatever the library itself still holds -- the caller can GC and
  * inspect what leaked.
  */
-function capture(fn: any) {
+function capture(fn: () => object[]) {
 	const nodes = fn();
-	return nodes.map((n: any) => new WeakRef(n));
+	return nodes.map((n) => new WeakRef(n));
 }
 
 describe("equal()", () => {

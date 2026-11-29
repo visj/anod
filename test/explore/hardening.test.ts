@@ -43,14 +43,14 @@ function subCount(sender: SenderFields, node: ReceiverFields) {
 }
 
 /** Collects `_dep1` + `_deps` of a receiver. */
-function depsOf(node: any) {
-    const out = [];
+function depsOf(node: ReceiverFields) {
+    const out: SenderFields[] = [];
     if (node._dep1 !== null) {
         out.push(node._dep1);
     }
     if (node._deps !== null) {
         for (let i = 0; i < node._deps.length; i += 2) {
-            out.push(node._deps[i]);
+            out.push(node._deps[i] as SenderFields);
         }
     }
     return out;

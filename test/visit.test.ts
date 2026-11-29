@@ -1,5 +1,6 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
 import { c, FLAG_VISIT } from "#anod-internal";
+import type { NodeFields } from "#anod-internal";
 
 /**
  * FLAG_VISIT is a scratch mark: every pass that sets it clears it again
@@ -19,8 +20,8 @@ function later() {
   return { promise, resolve };
 }
 
-function marked(nodes: any) {
-  return nodes.filter((node: any) => (node._flag & FLAG_VISIT) !== 0);
+function marked(nodes: NodeFields[]) {
+  return nodes.filter((node) => (node._flag & FLAG_VISIT) !== 0);
 }
 
 describeSrc("FLAG_VISIT", () => {

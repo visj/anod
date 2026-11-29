@@ -198,7 +198,7 @@ describeSrc("FLAG_SCOPE", () => {
 	/** A driver that owns no children is flat, and drains after every
 	 *  level: a scoped effect in a scope it is about to dispose runs on
 	 *  stale state first. FLAG_SCOPE queues it by level. */
-	function zombie(flag: any) {
+	function zombie(flag: number) {
 		const selected = c.signal(0);
 		const items = c.signal([1, 2]);
 		const seen: any[] = [];

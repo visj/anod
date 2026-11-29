@@ -32,7 +32,8 @@ const flush = async (n = 20) => {
 };
 
 /** Runs body in its own process and parses the JSON it prints. */
-function runIsolated(body: any) {
+/** T is the shape of what the body prints. */
+function runIsolated<T = unknown>(body: string): T {
 	const src = new URL("../../src/index.js", import.meta.url).href;
 	const script =
 		`import { c } from ${JSON.stringify(src)};\n` +

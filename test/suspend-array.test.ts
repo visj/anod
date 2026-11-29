@@ -507,9 +507,9 @@ describe("suspend([tasks]) reloads side by side", () => {
   /** B3 of break-it round 9: a member that settled stayed lazy while the await waited on another, so a change reloaded the two one after the other. The awaiter now stays a waiter of every task while the await is live. */
   for (const order of ["settled first", "settled last"]) {
     test(`a member that settled reloads at once when its dep changes, ${order} in the array`, async () => {
-      const sent: any[] = [];
-      const open: any = {};
-      const call = (key: any) => new Promise<any>((resolve) => { sent.push(key); open[key] = resolve; });
+      const sent: string[] = [];
+      const open: Record<string, (value: string) => void> = {};
+      const call = (key: string) => new Promise<string>((resolve) => { sent.push(key); open[key] = resolve; });
       const id = c.signal(1);
       const shown: any[] = [];
       const app = c.root((c) => {
