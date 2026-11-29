@@ -515,7 +515,6 @@ export interface Factory extends Toucher, Creator {
 	 */
 	loading(senders: ReadonlySignal | ReadonlySignal[]): boolean;
 	// Unbound compute
-	compute<U>(fn: (c: ComputeReader) => U | Defect<any>): Compute<U>;
 	compute<U>(fn: (c: ComputeReader, prev: U) => U | Defect<any>, seed: U, opts?: Mode): Compute<U>;
 	compute<U>(
 		fn: (c: ComputeReader, prev: U | undefined) => U | Defect<any>,
@@ -523,10 +522,6 @@ export interface Factory extends Toucher, Creator {
 		opts?: Mode
 	): Compute<U>;
 	// Bound compute
-	compute<T, U>(
-		dep: ReadonlySignal<T>,
-		fn: (val: T, c: ComputeContext) => U | Defect<any>
-	): Compute<U>;
 	compute<T, U>(
 		dep: ReadonlySignal<T>,
 		fn: (val: T, c: ComputeContext, prev: U) => U | Defect<any>,

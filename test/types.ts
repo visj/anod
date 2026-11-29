@@ -587,3 +587,14 @@ c.root((r) => {
 	// @ts-expect-error: a compute takes no args
 	r.compute(plain, (n) => n, 0, void 0, "a");
 });
+
+/* A fn that takes prev: c and prev are typed from context. U comes from
+ * the seed, or is named: without either, prev fixes it as unknown. */
+c.root((r) => {
+	expectType<Compute<number>>()(r.compute<number>((c, prev) => c.get(plain) + (prev ?? 0)));
+	expectType<Compute<number>>()(r.compute((c, prev) => c.get(plain) + prev, 0));
+	expectType<Compute<number>>()(r.compute<number, number>(plain, (n, c, prev) => n + (prev ?? 0)));
+	r.compute((c, prev) => { expectType<ComputeReader>()(c); return 1; });
+	expectType<Compute<string>>()(r.compute(() => "x"));
+	expectType<Compute<number>>()(r.compute((c) => c.get(plain)));
+});
