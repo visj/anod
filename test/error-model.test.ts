@@ -2,7 +2,7 @@ import { describe, test, expect, isFatal, errorsOf, thrown } from "#test-runner"
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import { spawnSync } from "node:child_process";
-import type { Compute, Effect, Root, RootContext } from "#anod";
+import type { Compute, ComputeReader, Effect, EffectReader, Root, RootContext, Task } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -148,7 +148,7 @@ describe("failing goes through c", () => {
         const e = new Error("oh no");
         const a = c.compute((cx) => cx.refuse(e));
         expect(c.peek(a).error).toBe(e);
-        expect(typeof (c.peek(a).error as any).stack).toBe("string");
+        expect(typeof (c.peek(a).error as Error).stack).toBe("string");
     });
 
     test("a thrown REFUSE passes on as it is, throwing its error makes a PANIC of it, and a PANIC passes on", () => {
@@ -245,7 +245,7 @@ describe("failing goes through c", () => {
         }
         expect(isFatal(caught)).toBe(true);
         expect(errorsOf(caught).length).toBe(1);
-        expect((errorsOf(caught)[0] as any).message).toBe("boom");
+        expect((errorsOf(caught)[0] as Error).message).toBe("boom");
     });
 });
 
@@ -718,7 +718,7 @@ describe("the error methods each context has", () => {
     });
 
     test("a root and an effect end trees, a compute refuses, none has panic, a subscription has no context", () => {
-        let rc!: RootContext, ec: any, cc: any, args;
+        let rc!: RootContext, ec!: EffectReader, cc!: ComputeReader, args;
         c.root((r) => {
             rc = r;
             r.effect((cx) => {
@@ -736,12 +736,17 @@ describe("the error methods each context has", () => {
         expect(typeof rc.fatal).toBe("function");
         // @ts-expect-error: not a method of this context; this pins that it's absent
         expect(rc.refuse).toBe(void 0);
+        // @ts-expect-error: not a method of this context; this pins that it's absent
         expect(ec.panic).toBe(void 0);
         expect(typeof ec.fatal).toBe("function");
+        // @ts-expect-error: not a method of this context; this pins that it's absent
         expect(ec.refuse).toBe(void 0);
         expect(typeof cc.refuse).toBe("function");
+        // @ts-expect-error: not a method of this context; this pins that it's absent
         expect(cc.panic).toBe(void 0);
+        // @ts-expect-error: not a method of this context; this pins that it's absent
         expect(cc.fatal).toBe(void 0);
+        // @ts-expect-error: not a method of this context; this pins that it's absent
         expect(cc.recover).toBe(void 0);
         expect(args).toBe("args");
     });
@@ -1472,7 +1477,7 @@ describe("c.fatal() wherever it is called", () => {
 
     test("a compute that ends its tree, read by another tree: that tree sees a disposed-read PANIC, never the FATAL", () => {
         const s = c.signal(0);
-        const seen: any[] = [];
+        const seen: Defect<Error>[] = [];
         let comp!: Compute<number>;
         const a = c.root((r) => {
             comp = r.compute((cx) => {
@@ -1484,7 +1489,7 @@ describe("c.fatal() wherever it is called", () => {
         });
         const b = c.root((r) => {
             r.recover((err) => {
-                seen.push(err);
+                seen.push(err as Defect<Error>);
             });
             r.effect((cx) => {
                 cx.get(comp);
@@ -1638,7 +1643,7 @@ describe("c.refuse() without returning its Defect", () => {
         });
         c.peek(t);
         await settle();
-        for (const [node, value] of [[cm, 5], [t, 6]] as [any, number][]) {
+        for (const [node, value] of [[cm, 5], [t, 6]] as [Compute<number> | Task<number>, number][]) {
             const err = c.peek(node);
             expect(err).toBeInstanceOf(Defect);
             expect((err as Defect).type).toBe(Defect.Refuse);
