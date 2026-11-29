@@ -1,5 +1,14 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
+import type { Signal, Step, Task, TaskReader } from "#anod";
+import type { Deferred } from "#test-runner";
+
+/** A task's dep: a signal it reads, or an earlier task it waits on. */
+type Dep = { sig: true; n: Signal<number>; idx: number } | { sig: false; n: Task<number>; idx: number };
+type Spec = { node: Task<number>; deps: Dep[]; id: number };
+/** A reader of two tasks, and the last pair it saw. */
+type Rec = { a: Spec; b: Spec; last: unknown };
+type Run = Step<number> | PromiseLike<number>;
 
 /**
  * Seeded random async graphs: whatever order the writes, refreshes,
@@ -13,16 +22,8 @@ const settle = async (n = 10) => {
 		await tick();
 	}
 };
-const macro = () => new Promise((r) => setTimeout(r, 0));
+const macro = () => new Promise<void>((r) => setTimeout(r, 0));
 
-function deferred() {
-	let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-	const promise = new Promise<any>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-}
 
 /**
  * A seeded random graph of tasks over signals and earlier tasks, read by
@@ -34,7 +35,7 @@ function deferred() {
  * form, 7 a chain of steps whose last returns a thenable, 8 a fn that returns
  * a thenable.
  */
-async function fuzz(seed: any) {
+async function fuzz(seed: number) {
 	let x = seed >>> 0 || 1;
 	const R = () => {
 		x ^= x << 13;
@@ -44,20 +45,20 @@ async function fuzz(seed: any) {
 		x >>>= 0;
 		return x / 4294967296;
 	};
-	const ri = (n: any) => Math.floor(R() * n);
-	const pending: any[] = [];
-	const delay = () => new Promise<any>((res) => pending.push(res));
-	const comb = (vals: any, id: any) => vals.reduce((a: any, b: any) => (a * 7 + b) % 100003, id);
+	const ri = (n: number) => Math.floor(R() * n);
+	const pending: (() => void)[] = [];
+	const delay = () => new Promise<void>((res) => pending.push(() => res()));
+	const comb = (vals: number[], id: number) => vals.reduce((a, b) => (a * 7 + b) % 100003, id);
 	const KINDS = [0, 2, 3, 5, 6, 7, 8];
 	/** Reads deps in order, a signal with c.get(), a task as a step, then
 	 *  ends with last(c, vals). */
-	const chain = (c: any, deps: any, last: any) => {
-		const vals: any[] = [];
-		const next = (k: any) => {
+	const chain = (c: TaskReader, deps: Dep[], last: (c: TaskReader, vals: number[]) => Run) => {
+		const vals: number[] = [];
+		const next = (k: number): Run => {
 			for (; k < deps.length; k++) {
 				const d = deps[k];
 				if (!d.sig) {
-					return c.suspend(d.n, (v: any) => {
+					return c.suspend(d.n, (v) => {
 						vals.push(v);
 						return next(k + 1);
 					});
@@ -70,19 +71,19 @@ async function fuzz(seed: any) {
 	};
 	const NS = 2 + ri(3);
 	const NT = 3 + ri(6);
-	const sigs: any[] = [];
+	const sigs: Signal<number>[] = [];
 	for (let i = 0; i < NS; i++) {
 		sigs.push(c.signal(ri(5)));
 	}
-	const specs: any[] = [];
-	const recs: any[] = [];
-	const errors = [];
+	const specs: Spec[] = [];
+	const recs: Rec[] = [];
+	const errors: unknown[] = [];
 	const r = c.root((rc) => {
 		rc.recover((e) => {
 			errors.push(e);
 		});
 		for (let i = 0; i < NT; i++) {
-			const deps: any[] = [];
+			const deps: Dep[] = [];
 			const nd = 1 + ri(3);
 			for (let k = 0; k < nd; k++) {
 				const j = ri(NS + i);
@@ -93,46 +94,46 @@ async function fuzz(seed: any) {
 			const kind = KINDS[ri(KINDS.length)];
 			const opt = R() < 0.2 ? Mode.Stable : R() < 0.2 ? Mode.Eager : void 0;
 			const id = i + 1;
-			let fn!: (c: any) => any;
+			let fn!: (c: TaskReader) => Run | number | void;
 			if (kind === 0) {
-				fn = (c: any) => chain(c, deps, (c: any, vals: any) => c.suspend(delay(), () => comb(vals, id)));
+				fn = (c) => chain(c, deps, (c, vals) => c.suspend(delay(), () => comb(vals, id)));
 			} else if (kind === 2) {
-				fn = (c: any) => comb(deps.map((d) => c.get(d.n)), id);
+				fn = (c) => comb(deps.map((d) => c.get(d.n)), id);
 			} else if (kind === 3) {
-				fn = (c: any) => c.suspend(delay(), () => c.suspend(deps.map((d) => d.n), (vs: any) => comb(vs, id)));
+				fn = (c) => c.suspend(delay(), () => c.suspend(deps.map((d) => d.n), (vs) => comb(vs, id)));
 			} else if (kind === 5) {
-				fn = (c: any) => {
+				fn = (c) => {
 					const vals = deps.map((d) => (d.sig ? c.get(d.n) : 0));
 					c.shield();
 					return c.suspend(delay(), () =>
-						c.suspend(deps.filter((d) => !d.sig).map((d) => d.n), (tasks: any) => {
+						c.suspend(deps.filter((d) => !d.sig).map((d) => d.n), (tasks) => {
 							let k = 0;
 							return comb(deps.map((d, i) => (d.sig ? vals[i] : tasks[k++])), id);
 						})
 					);
 				};
 			} else if (kind === 6) {
-				fn = (c: any) => {
+				fn = (c) => {
 					const vals = deps.map((d) => c.get(d.n));
-					c.suspend((res: any) => {
+					c.suspend<number>((res) => {
 						pending.push(() => res(comb(vals, id)));
 					});
 				};
 			} else if (kind === 7) {
-				fn = (c: any) => chain(c, deps, (c: any, vals: any) => delay().then(() => comb(vals, id)));
+				fn = (c) => chain(c, deps, (c, vals) => delay().then(() => comb(vals, id)));
 			} else {
-				fn = (c: any) => {
+				fn = (c) => {
 					const vals = deps.map((d) => c.get(d.n));
 					return delay().then(() => comb(vals, id));
 				};
 			}
-			specs.push({ node: rc.task(fn, void 0, opt), deps, id });
+			specs.push({ node: rc.task<number>(fn, void 0, opt), deps, id });
 		}
 		const NE = 1 + ri(3);
 		for (let e = 0; e < NE; e++) {
 			const a = specs[ri(NT)];
 			const b = specs[ri(NT)];
-			const rec = { a, b, last: null as any };
+			const rec: Rec = { a, b, last: null };
 			recs.push(rec);
 			const ek = ri(4);
 			if (ek === 0) {
@@ -214,11 +215,11 @@ async function fuzz(seed: any) {
 			await settle(2);
 		}
 	}
-	const exp: any[] = [];
+	const exp: number[] = [];
 	for (const s of specs) {
-		exp.push(comb(s.deps.map((d: any) => (d.sig ? c.peek(sigs[d.idx]) : exp[d.idx - NS])), s.id));
+		exp.push(comb(s.deps.map((d) => (d.sig ? c.peek(sigs[d.idx]) : exp[d.idx - NS])), s.id));
 	}
-	const problems = [];
+	const problems: string[] = [];
 	specs.forEach((s, i) => {
 		if (s.node.is(Status.Loading) || s.node.is(Status.Error) || c.peek(s.node) !== exp[i]) {
 			problems.push(`T${i}`);
@@ -239,7 +240,7 @@ async function fuzz(seed: any) {
 
 describe("seeded random async graphs", () => {
 	test("tasks, spawns and readers end consistent after random writes, refreshes and resolutions (seeds 1-120)", async () => {
-		const bad = [];
+		const bad: string[] = [];
 		for (let seed = 1; seed <= 120; seed++) {
 			const p = await fuzz(seed);
 			if (p.length) {
@@ -264,7 +265,7 @@ describe("seeded random async graphs", () => {
 
 
 describe("randomized: every activation ends exactly once", () => {
-	function rng(seed: any) {
+	function rng(seed: number) {
 		let x = seed >>> 0 || 1;
 		return () => {
 			x ^= x << 13;
@@ -279,15 +280,15 @@ describe("randomized: every activation ends exactly once", () => {
 			for (let seed = 1; seed <= 25; seed++) {
 				const rand = rng(seed * 7919);
 				const s = c.signal(0);
-				const finals = new Map();
-				const completed: any[] = [];
-				const pending: any[] = [];
+				const finals = new Map<number, number>();
+				const completed: (string | number)[] = [];
+				const pending: { n: number; d: Deferred<number>; kind: string }[] = [];
 				let latest = -1;
 				const r = c.root((r) => {
 					/** One gated task per run, so the task form re-runs too. */
 					const src = r.task((cx) => {
 						const n = cx.get(s);
-						const d = deferred();
+						const d = deferred<number>();
 						pending.push({ n, d, kind: "task" });
 						return cx.suspend(d.promise, (v) => v);
 					});
@@ -296,7 +297,7 @@ describe("randomized: every activation ends exactly once", () => {
 						latest = n;
 						cx.finalize(() => finals.set(n, (finals.get(n) || 0) + 1));
 						if (form === "promise") {
-							const d = deferred();
+							const d = deferred<number>();
 							pending.push({ n, d, kind: "own" });
 							cx.suspend(d.promise, (v) => {
 								completed.push(n === latest ? n : "STALE" + n);
@@ -306,7 +307,7 @@ describe("randomized: every activation ends exactly once", () => {
 						if (form === "chain") {
 							/** A task step, then a promise step. */
 							cx.suspend(src, () => {
-								const d = deferred();
+								const d = deferred<number>();
 								pending.push({ n, d, kind: "own" });
 								cx.suspend(d.promise, () => {
 									completed.push(n === latest ? n : "STALE" + n);
@@ -321,7 +322,7 @@ describe("randomized: every activation ends exactly once", () => {
 							return;
 						}
 						if (form === "array") {
-							const d = deferred();
+							const d = deferred<number>();
 							pending.push({ n, d, kind: "own" });
 							cx.suspend([src, d.promise], () => {
 								completed.push(n === latest ? n : "STALE" + n);
@@ -329,7 +330,7 @@ describe("randomized: every activation ends exactly once", () => {
 							return;
 						}
 						cx.suspend<void>((res) => {
-							const d = deferred();
+							const d = deferred<number>();
 							pending.push({ n, d, kind: "own" });
 							d.promise.then(() => {
 								res();
@@ -351,7 +352,7 @@ describe("randomized: every activation ends exactly once", () => {
 					await settle();
 				}
 				while (pending.length > 0) {
-					pending.shift().d.resolve(-1);
+					pending.shift()!.d.resolve(-1);
 					await settle();
 				}
 				await settle();
