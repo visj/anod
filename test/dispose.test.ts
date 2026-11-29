@@ -1,15 +1,15 @@
 import { describe, test, expect, expectCollected, thrown, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Effect } from "#anod";
+import type { Effect, RootContext } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
 
 
 /** A spawn that shields and waits on `promise`, logging its cleanup. */
-function shielded(c: any, promise: any, log: any, name: any) {
-    return c.spawn((c: any) => {
+function shielded(c: RootContext, promise: PromiseLike<unknown>, log: unknown[], name: string) {
+    return c.spawn((c) => {
         c.shield(true);
         c.cleanup(() => log.push("clean:" + name));
         c.suspend(promise, () => {
@@ -1031,7 +1031,7 @@ describe("dispose(true)", () => {
     test("dispose() and dispose(true) in one batch, in either order: one forced teardown", async () => {
         const d = deferred();
         const log: any[] = [];
-        const make = (name: any) => c.root((r) => {
+        const make = (name: string) => c.root((r) => {
             r.cleanup(() => log.push(name));
             shielded(r, d.promise, log, name);
         });
@@ -1266,7 +1266,7 @@ describe("dispose(true)", () => {
 
     test("a throwing cleanup goes to the root's handler after the root's cleanups, or is thrown once the disposal has finished", () => {
         const log: any[] = [];
-        const make = (handle: any) => c.root((r) => {
+        const make = (handle: boolean) => c.root((r) => {
             if (handle) {
                 r.recover((e) => log.push("rec:" + e.error));
             }

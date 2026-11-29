@@ -1,7 +1,7 @@
 import { describe, test, expect, isFatal, thrown, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { TRACKING } from "#anod-internal";
-import type { Compute, Effect, EffectReader } from "#anod";
+import type { Compute, Effect, EffectReader, RootContext, Signal } from "#anod";
 
 /**
  * How c.shield(true) holds the lifecycle of the nodes around it: an owner
@@ -19,8 +19,8 @@ const settle = async (n = 10) => {
 
 
 /** A spawn that shields and waits on `promise`, logging its cleanup and its end. */
-function shielded(c: any, promise: any, log: any, name: any) {
-    return c.spawn((c: any) => {
+function shielded(c: RootContext, promise: PromiseLike<unknown>, log: unknown[] | null, name: string) {
+    return c.spawn((c) => {
         c.shield(true);
         if (log) {
             c.cleanup(() => log.push("clean:" + name));
@@ -869,17 +869,17 @@ describe("a disposal held by a shield", () => {
 
 describe("computes of a held tree", () => {
     /** The shielded step reads `k` twice after the tree was swept. */
-    async function heldRead(make: any) {
+    async function heldRead(make: (r: RootContext, s: Signal<number>, count: () => void) => Compute<number>) {
         const s = c.signal(1);
-        let release: any;
+        let release!: () => void;
         let runs = 0;
-        const seen: any[] = [];
-        let k: any;
+        const seen: number[] = [];
+        let k!: Compute<number>;
         const r = c.root((r) => {
             k = make(r, s, () => runs++);
             r.spawn((cx) => {
                 cx.shield(true);
-                cx.suspend(new Promise<any>((res) => (release = res)), () => {
+                cx.suspend(new Promise<void>((res) => (release = res)), () => {
                     seen.push(cx.get(k), cx.get(k));
                 });
             });
@@ -888,7 +888,7 @@ describe("computes of a held tree", () => {
     }
 
     test("one up to date when swept keeps its value", async () => {
-        const h = await heldRead((r: any, s: any, count: any) => r.compute((cx: any) => {
+        const h = await heldRead((r, s, count) => r.compute((cx) => {
             count();
             return cx.get(s) * 100;
         }));
@@ -904,7 +904,7 @@ describe("computes of a held tree", () => {
     });
 
     test("one stale when swept computes once when read, on the values then, and keeps that value", async () => {
-        const h = await heldRead((r: any, s: any, count: any) => r.compute((cx: any) => {
+        const h = await heldRead((r, s, count) => r.compute((cx) => {
             count();
             return cx.get(s) * 100;
         }));
@@ -919,7 +919,7 @@ describe("computes of a held tree", () => {
     });
 
     test("a LAZY compute never read, bound or not, computes once when read", async () => {
-        const bound = await heldRead((r: any, s: any, count: any) => r.compute(s, (v: any) => {
+        const bound = await heldRead((r, s, count) => r.compute(s, (v) => {
             count();
             return v * 10;
         }, void 0, Mode.Lazy));
@@ -931,7 +931,7 @@ describe("computes of a held tree", () => {
         expect(bound.runs()).toBe(1);
         expect(bound.k().is(Status.Disposed)).toBe(true);
 
-        const unbound = await heldRead((r: any, s: any, count: any) => r.compute((cx: any) => {
+        const unbound = await heldRead((r, s, count) => r.compute((cx) => {
             count();
             return cx.get(s) + 1;
         }, void 0, Mode.Lazy));

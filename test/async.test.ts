@@ -1,7 +1,7 @@
 import { describe, test, expect, msg, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Spawn, Task } from "#anod";
+import type { RootContext, Spawn, Task } from "#anod";
 
 const tick = () => Promise.resolve();
 /** Three microtasks: enough for a returned promise or a step to settle. */
@@ -15,18 +15,20 @@ const flush = async (n = 10) => {
 
 
 /** A task in root r that waits on a promise the test settles. */
-function gate(r: any, opts?: any) {
-  const d = deferred();
+function gate<T = unknown>(r: RootContext, opts?: number) {
+  const d = deferred<T>();
   const task = r.task(() => d.promise, void 0, opts);
   return { task, resolve: d.resolve, reject: d.reject };
 }
 
 /** A fake fetch: each call is a deferred, kept in calls, aborted with its signal. */
+interface ApiCall { arg: unknown; signal: AbortSignal | undefined; resolve(value?: unknown): void; reject(error: unknown): void; aborted: boolean }
+
 function fakeApi() {
-  const calls: any[] = [];
-  const api = function (arg: any, signal?: any) {
+  const calls: ApiCall[] = [];
+  const api = function (arg: unknown, signal?: AbortSignal) {
     const d = deferred();
-    const call = { arg, signal, resolve: d.resolve, reject: d.reject, aborted: false };
+    const call: ApiCall = { arg, signal, resolve: d.resolve, reject: d.reject, aborted: false };
     if (signal) {
       signal.addEventListener("abort", () => {
         call.aborted = true;
@@ -1696,7 +1698,7 @@ describe("c.loading() and c.error() over tasks", () => {
 
   test("c.loading([failed, loading]) is true and does not throw", () => {
     let got;
-    let g: any;
+    let g!: ReturnType<typeof gate>;
     const r = c.root((r) => {
       const bad = r.task(() => {
         throw new Error("x");
@@ -1724,7 +1726,7 @@ describe("c.loading() and c.error() over tasks", () => {
   test("c.loading(task) in a step subscribes: the spawn runs again when the task settles", async () => {
     /** README: "c.loading(sender) subscribes to a sender and returns true if it is loading." */
     const log: any[] = [];
-    let g: any;
+    let g!: ReturnType<typeof gate>;
     const r = c.root((r) => {
       g = gate(r);
       r.spawn((cx) => {
@@ -2672,8 +2674,8 @@ describe("waiting on a task that is written", () => {
 
 describe("a lazy task whose dep changes while it loads", () => {
   /** U2 of break-it round 9: the run is dead once a dep changes, so its request is aborted then, not at the next read. */
-  function fakeFetch(log: any) {
-    return (key: any, signal: any) => new Promise<any>((resolve, reject) => {
+  function fakeFetch(log: string[]) {
+    return (key: unknown, signal: AbortSignal) => new Promise<never>((resolve, reject) => {
       log.push("req " + key);
       signal.addEventListener("abort", () => {
         log.push("abort " + key);
@@ -2686,8 +2688,8 @@ describe("a lazy task whose dep changes while it loads", () => {
     const log: any[] = [];
     const fetch = fakeFetch(log);
     const id = c.signal(1);
-    const rejected: any[] = [];
-    const onRejection = (e: any) => rejected.push(e);
+    const rejected: unknown[] = [];
+    const onRejection = (e: unknown) => rejected.push(e);
     process.on("unhandledRejection", onRejection);
     try {
       const details = c.task(id, (v, c) => {
