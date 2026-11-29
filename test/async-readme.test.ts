@@ -19,8 +19,8 @@ const settle = async (n = 10) => {
 
 /** A fake fetch: each call is a deferred, kept in `calls`, aborted with its signal. */
 function fakeApi() {
-    const calls: any[] = [];
-    const api = function (arg: unknown, signal: any) {
+    const calls: { arg: unknown; signal: AbortSignal | undefined; resolve: (value: unknown) => void; reject: (error: unknown) => void; aborted: boolean }[] = [];
+    const api = function (arg: unknown, signal?: AbortSignal) {
         const d = deferred();
         const call = { arg, signal, resolve: d.resolve, reject: d.reject, aborted: false };
         if (signal) {
@@ -224,20 +224,20 @@ describe("README examples", () => {
     });
     test("the WebSocket example: the child effect made in the open listener forwards messages until the url changes", () => {
         /** README §3: "If url changes, the spawn re-runs: the child effect is disposed, cleanup closes the old websocket, and the old resolve becomes stale". */
-        const sockets: any[] = [];
+        const sockets: FakeSocket[] = [];
         class FakeSocket {
             url: string;
-            sent: any[];
+            sent: unknown[];
             closed: boolean;
-            listeners: Record<string, any>;
-            constructor(u: any) {
+            listeners: Record<string, (ev?: unknown) => void>;
+            constructor(u: string) {
                 this.url = u;
                 this.sent = [];
                 this.closed = false;
                 this.listeners = {};
                 sockets.push(this);
             }
-            addEventListener(type: any, fn: unknown) {
+            addEventListener(type: string, fn: (ev?: unknown) => void) {
                 this.listeners[type] = fn;
             }
             send(m: unknown) {
