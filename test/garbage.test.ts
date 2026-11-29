@@ -8,13 +8,13 @@ const settle = () => tick().then(tick).then(tick);
 describe("garbage collection", () => {
     test("should not be collected when referenced", async () => {
         const s1 = c.signal(1);
-        let ref: any;
+        let ref!: WeakRef<Compute<number>>;
         c.root((_c) => {
             ref = new WeakRef(_c.compute(c => c.get(s1)));
         });
 
         // Bind dependencies to ensure bidirectional link exists.
-        c.peek(ref.deref());
+        c.peek(ref.deref()!);
 
         await new Promise<void>((resolve) => {
             collect(() => {
@@ -68,7 +68,7 @@ describe("collection after disposal", () => {
     test("a root disposed while a shielded spawn waits is collected with its subtree once released", async () => {
         const s = c.signal(0);
         const refs = [];
-        let release: any;
+        let release = null as (() => void) | null;
         (() => {
             const r = c.root((r) => {
                 refs.push(new WeakRef(r.subscribe(s, () => {})));
@@ -81,7 +81,7 @@ describe("collection after disposal", () => {
             refs.push(new WeakRef(r));
             c.dispose(r);
         })();
-        release();
+        release!();
         release = null;
         await settle();
         await expectCollected(refs);
@@ -162,7 +162,7 @@ describe("a signal's old values", () => {
     });
 
     test("a value a batch committed is collected once a write at idle replaces it", async () => {
-        const s = c.signal(null);
+        const s = c.signal<{ big: boolean } | null>(null);
         let ref;
         (() => {
             const value = { big: true };
@@ -172,6 +172,6 @@ describe("a signal's old values", () => {
         c.set(s, { big: false });
         await expectCollected([ref]);
         expect(ref.deref()).toBe(void 0);
-        expect((c.peek(s) as any).big).toBe(false);
+        expect(c.peek(s)!.big).toBe(false);
     });
 });

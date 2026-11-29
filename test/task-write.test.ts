@@ -130,18 +130,18 @@ describe("a plain write to a loading task", () => {
         const id = c.signal(1);
         const cache: Record<number, string> = { 2: "cached two" };
         let loads = 0;
-        const t = c.task((c) => {
+        const t = c.task<string>((c) => {
             loads++;
             const key = c.get(id);
             c.suspend(tick(), () => "loaded " + key);
         });
         await tick();
         await tick();
-        const seen: void[] = [];
+        const seen: string[] = [];
         const r = c.root((c) => {
             c.effect((c) => {
                 if (c.loading(t) && cache[c.peek(id)] !== void 0) {
-                    c.set(t as any, cache[c.peek(id)]);
+                    c.set(t, cache[c.peek(id)]);
                 }
                 seen.push(c.get(t));
             });
@@ -230,11 +230,11 @@ describe("a plain write to a stale task", () => {
         for (const opts of [void 0, Mode.Stable]) {
             const s = c.signal(1);
             let loads = 0;
-            const answers: any[] = [];
+            const answers: ((value: string) => void)[] = [];
             const t = c.task((c) => {
                 loads++;
                 c.get(s);
-                c.suspend(new Promise<void>((resolve) => { answers.push(resolve); }), (v) => v);
+                c.suspend(new Promise<string>((resolve) => { answers.push(resolve); }), (v) => v);
             }, "seed", opts);
             const got = ["never", "never", "never"];
             const r = c.root((c) => {
@@ -382,7 +382,7 @@ describe("a plain write to a failed task", () => {
 
 describe("a task that fails twice in a row", () => {
     test("keeps the value from before the first failure: for prev, and for an updater", async () => {
-        let res!: (value: unknown) => void, rej: any;
+        let res!: (value: unknown) => void, rej!: (error: unknown) => void;
         const prevs: string[] = [];
         const t = c.task((c, prev) => {
             prevs.push(prev);
