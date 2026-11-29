@@ -210,6 +210,9 @@ function Effect(flag, fn, dep1, owner, args) {
 	/** @type {W | undefined} */
 	this._args = args;
 }
+/** An effect is a context that owns, as a root is: it inherits the
+ *  global `c`'s factories, and overrides what it does differently. */
+Effect.prototype = Object.create(Clock.prototype);
 
 /**
  * The slimmest receiver, made by c.subscribe(): bound to one dep at

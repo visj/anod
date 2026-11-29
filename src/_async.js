@@ -366,8 +366,8 @@ function channel(value) {
 function spawn(depOrFn, fnOrOpts, optsOrArgs, args) {
 	return makeEffect(this, FLAG_ASYNC, depOrFn, fnOrOpts, optsOrArgs, args);
 }
-EffectProto.task = ClockProto.task = task;
-EffectProto.spawn = ClockProto.spawn = spawn;
+ClockProto.task = task;
+ClockProto.spawn = spawn;
 
 /**
  * @template T
@@ -1289,7 +1289,7 @@ PostProto.batch = function (fn) {
 /** A post is no node: it owns nothing, and has no owner. */
 PostProto._type = 0;
 
-ClockProto.post = EffectProto.post = PostProto.post = SpawnContextProto.post = post;
+ClockProto.post = PostProto.post = SpawnContextProto.post = post;
 
 /**
  * Lands what a post wrote to its channel in one tick: each write enters

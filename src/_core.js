@@ -651,10 +651,10 @@ function subscribe(dep, fn, args) {
 	return node;
 }
 
-/** Install factory methods on Clock, which Root inherits, and Effect */
-EffectProto.compute = ClockProto.compute = compute;
-EffectProto.effect = ClockProto.effect = effect;
-EffectProto.subscribe = ClockProto.subscribe = subscribe;
+/** Install factory methods on Clock, which Root and Effect inherit. */
+ClockProto.compute = compute;
+ClockProto.effect = effect;
+ClockProto.subscribe = subscribe;
 
 
 /* Reading and tracking: c.get(), and the links between nodes. */
@@ -1838,7 +1838,7 @@ function refreshNode(node) {
 	}
 }
 
-ClockProto.refresh = RootProto.refresh = ComputeProto.refresh = EffectProto.refresh = contextRefresh;
+ClockProto.refresh = ComputeProto.refresh = contextRefresh;
 
 /* Writes: c.set(), c.touch(), and the write queue. */
 
@@ -2182,7 +2182,7 @@ ClockProto.set = clockSet;
  *  a root has no run of its own). During the disposal, its cleanups
  *  still write through it. */
 RootProto.set = ComputeProto.set = EffectProto.set = contextSet;
-ClockProto.touch = ComputeProto.touch = EffectProto.touch = contextTouch;
+ClockProto.touch = ComputeProto.touch = contextTouch;
 
 /**
  * c.batch(fn): fn(c) runs, and its writes land together. In a run or a
@@ -2194,7 +2194,7 @@ ClockProto.touch = ComputeProto.touch = EffectProto.touch = contextTouch;
  * @param {function(?): R} fn
  * @returns {R}
  */
-ClockProto.batch = ComputeProto.batch = EffectProto.batch = function (fn) {
+ClockProto.batch = ComputeProto.batch = function (fn) {
 	if (IDLE) {
 		ended(nodeOf(this));
 	}
@@ -2392,7 +2392,7 @@ function peek(sender) {
 	return sender._peek();
 }
 
-ClockProto.peek = ComputeProto.peek = EffectProto.peek = peek;
+ClockProto.peek = ComputeProto.peek = peek;
 
 /** On the global `c` and a root, which track nothing, c.get() is
  *  c.peek(): code that takes a context reads through c.get() whichever
@@ -3261,8 +3261,8 @@ function errorOf(sender) {
 	return sender._flag & FLAG_ERROR ? sender._value._err : null;
 }
 
-ClockProto.loading = RootProto.loading = ComputeProto.loading = EffectProto.loading = loadingOf;
-ClockProto.error = RootProto.error = ComputeProto.error = EffectProto.error = errorOf;
+ClockProto.loading = ComputeProto.loading = loadingOf;
+ClockProto.error = ComputeProto.error = errorOf;
 
 /**
  * Returns the current activation's sequence number. It grows with
