@@ -3,6 +3,7 @@ import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import { spawnSync } from "node:child_process";
 import type { Effect, Spawn, Task } from "#anod";
+import type { Deferred } from "#test-runner";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -239,7 +240,7 @@ describe("shield", () => {
     test("an owner's re-run waits for a shielded child", async () => {
       const route = c.signal("a");
       const log: string[] = [];
-      const saves: any[] = [];
+      const saves: Deferred<unknown>[] = [];
       c.root((r) => {
         r.effect((cx) => {
           const page = cx.get(route);
@@ -644,7 +645,7 @@ describe("shield", () => {
           sc.shield(true);
           ctrl = sc.controller();
           /** Waits for its own abort, which a graceful dispose never sends. */
-          sc.suspend(new Promise<any>((res) => {
+          sc.suspend(new Promise<Event>((res) => {
             ctrl.signal.addEventListener("abort", res, { once: true });
           }), () => {});
         });
@@ -981,7 +982,7 @@ describe("errors under a shield", () => {
   });
 
   test("reject() of a shielded spawn whose owner's re-run waits for it: it throws the run's error, the cleanup's behind", () => {
-    let rej: any;
+    let rej!: (error: unknown) => void;
     const s = c.signal(0);
     const log: string[] = [];
     c.root((r) => {
@@ -1226,7 +1227,7 @@ describe("dispose(true) errors", () => {
 
   test("of a root whose task a waiter task elsewhere waits on: nothing is thrown, and the waiter recovers through onReject", () => {
     const rB = c.root(() => {});
-    let W!: Task<any>;
+    let W!: Task<unknown>;
     const R = c.root((r) => {
       const T = r.task((cx) => {
         cx.suspend(() => {});
@@ -1244,7 +1245,7 @@ describe("dispose(true) errors", () => {
 
   test("a cleanup that resolves another node, then a cleanup that calls c.fatal(): dispose(true) throws the Fatal", () => {
     const log: string[] = [];
-    let resolveB: any;
+    let resolveB!: (value: unknown) => void;
     const b = c.root((r) => {
       r.spawn((cx) => {
         cx.suspend((res) => {
