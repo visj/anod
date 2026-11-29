@@ -300,6 +300,8 @@ tbody td {
 .cell.unsure { font-style: italic; color: var(--ink-2); }
 .cell.unsure span { text-decoration: underline dotted; text-underline-offset: 3px; }
 .cell.none { color: var(--line-2); }
+.cell.status { color: var(--ink-2); font-size: 11.5px; }
+.cell.status.unsupported, .cell.status.failed { color: var(--muted); }
 .cell.flag::before { content: "⚑ "; font-style: normal; color: var(--ink-2); font-size: 10px; }
 td.base .cell { color: var(--ink); font-weight: 500; }
 td.best .cell { color: var(--ink-2); font-family: var(--body); font-size: 12.5px; text-align: left; }
@@ -545,7 +547,21 @@ function ratio(b, label, base) {
     return { f: r.median / r0.median, lo, hi, unsure: per.length > 1 && lo < 1 && hi > 1, r };
 }
 
-/** Column order: baseline first, then by overall geometric mean over every benchmark. */
+/** Whether a cell has a time; a cell without one carries a status. */
+const timed = r => !!r && r.median != null;
+
+/** What a cell without a time says, and its longer explanation. */
+function statusLabel(r, s) {
+    if (r.status === 'timeout') return s.timeout ? '>' + s.timeout + ' s' : 'timeout';
+    return r.status;
+}
+function statusWhy(r, s, l) {
+    if (r.status === 'timeout') return l.name + ' did not finish this benchmark within ' + (s.timeout ? s.timeout + ' s' : 'the timeout') + ': the process was stopped, and it was not run again in later rounds.';
+    if (r.status === 'failed') return l.name + ' crashed on this benchmark in every round.';
+    return r.why || l.name + ' has no version of this benchmark.';
+}
+
+/** Column order: baseline first, then anod's other builds beside it, then by overall geometric mean over every benchmark. */
 function columnOrder(v) {
     const g = new Map();
     for (const l of v.libs) {
@@ -557,7 +573,7 @@ function columnOrder(v) {
         }
         g.set(l.label, geo(xs) ?? Infinity);
     }
-    const rank = l => l.kind === 'floor' ? 1 : 0;
+    const rank = l => l.kind === 'anod' ? -1 : l.kind === 'floor' ? 1 : 0;
     return [v.baseLib, ...v.libs.filter(l => l.label !== v.base).sort((a, b) => rank(a) - rank(b) || g.get(a.label) - g.get(b.label))];
 }
 
@@ -585,6 +601,7 @@ function renderHeader(v) {
         (s.libs.length > competitors ? ' and ' + (s.libs.length - competitors) + ' plain-JS floors' : ''),
         ', ' + s.rounds + ' rounds. ' + s.cpu + ', ' + s.runtime + (DATA.conditions ? ', ' + DATA.conditions : '') + '. Measured ' +
         date.toLocaleDateString(void 0, { day: 'numeric', month: 'long', year: 'numeric' }) + '.' +
+        (s.timeouts ? ' ' + s.timeouts + (s.timeouts === 1 ? ' run' : ' runs') + ' stopped at the ' + s.timeout + ' s timeout.' : '') +
         (s.failures ? ' ' + s.failures + ' runs failed.' : '')
     );
 }
@@ -639,14 +656,17 @@ function renderOverall(v) {
     for (const l of cols) {
         const xs = [];
         let wins = 0, n = 0;
+        const missing = { timeout: 0, failed: 0, unsupported: 0 };
         for (const b of v.benches) {
+            const r = b.results[l.label];
+            if (r && r.status && timed(b.results[v.base])) missing[r.status]++;
             const x = ratio(b, l.label, v.base);
             if (!x || x.r.exclude) continue;
             xs.push(x.f);
             n++;
             if (x.f < 1) wins++;
         }
-        if (xs.length) rows.push({ l, g: geo(xs), wins, n });
+        if (xs.length) rows.push({ l, g: geo(xs), wins, n, missing });
     }
     rows.sort((a, b) => (a.l.kind === 'floor') - (b.l.kind === 'floor') || a.g - b.g);
     const bound = Math.max(0.6, ...rows.map(r => Math.abs(Math.log2(r.g))));
@@ -655,9 +675,9 @@ function renderOverall(v) {
     let fastest = 0, total = 0;
     for (const b of v.benches) {
         const r0 = b.results[v.base];
-        if (!r0) continue;
+        if (!timed(r0)) continue;
         total++;
-        if (v.libs.every(l => l.kind !== 'lib' || !b.results[l.label] || b.results[l.label].exclude || b.results[l.label].median >= r0.median)) fastest++;
+        if (v.libs.every(l => l.kind !== 'lib' || !timed(b.results[l.label]) || b.results[l.label].exclude || b.results[l.label].median >= r0.median)) fastest++;
     }
     $('overall-head').replaceChildren(
         h('b', { text: v.baseLib.name }), ' beats every other library shown on ',
@@ -678,6 +698,9 @@ function renderOverall(v) {
                     h('div', { class: 'v', text: fmtX(r.g) }),
                     h('div', { text: r.l.name + ' takes ' + fmtX(r.g) + ' ' + v.baseLib.name + '’s time, on average' }),
                     h('div', { class: 's', text: floor ? 'A plain-JS floor, not a library.' : 'Faster on ' + r.wins + ' of ' + r.n + ' benchmarks.' }),
+                    r.missing.timeout ? h('div', { class: 's', text: 'Did not finish ' + r.missing.timeout + ' within ' + v.s.timeout + ' s; those are not in the mean.' }) : null,
+                    r.missing.unsupported ? h('div', { class: 's', text: 'Unsupported on ' + r.missing.unsupported + '.' }) : null,
+                    r.missing.failed ? h('div', { class: 's', text: 'Failed on ' + r.missing.failed + '.' }) : null,
                 ]),
                 onpointerleave: hideTip,
             }, [
@@ -686,7 +709,7 @@ function renderOverall(v) {
                     h('span', { class: 'axis', style: 'left:50%' }),
                     h('span', { class: 'bar ' + (floor ? 'floor' : r.g >= 1 ? 'pos' : 'neg'), style: 'left:' + Math.min(50, p) + '%;width:' + Math.abs(p - 50) + '%' }),
                 ]),
-                h('span', { class: 'val' }, [fmtX(r.g), ' ', h('small', { text: floor ? 'floor' : r.wins + '/' + r.n })]),
+                h('span', { class: 'val' }, [fmtX(r.g), ' ', h('small', { text: floor ? 'floor' : r.wins + '/' + r.n + (r.missing.timeout ? ' · ' + r.missing.timeout + ' >' + v.s.timeout + ' s' : '') })]),
             ]);
         }));
     $('overall-hint').textContent = 'Geometric mean of each library’s time divided by ' + v.baseLib.name +
@@ -697,12 +720,12 @@ function renderLosses(v) {
     const items = [];
     for (const b of v.benches) {
         const r0 = b.results[v.base];
-        if (!r0) continue;
+        if (!timed(r0)) continue;
         let best = null;
         /** Only other libraries: anod's own builds and the floors are not rivals. */
         for (const l of v.libs) {
             const r = b.results[l.label];
-            if (l.kind !== 'lib' || !r || r.exclude) continue;
+            if (l.kind !== 'lib' || !timed(r) || r.exclude) continue;
             if (!best || r.median < best.r.median) best = { l, r };
         }
         if (best && best.r.median < r0.median) {
@@ -713,7 +736,7 @@ function renderLosses(v) {
     items.sort((a, b) => b.f - a.f);
     $('losses-title').textContent = 'Where ' + v.baseLib.name + ' is slower';
     $('losses-head').replaceChildren(items.length
-        ? h('span', {}, ['Another library is faster on ', h('b', { text: items.length + ' of ' + v.benches.filter(b => b.results[v.base]).length }), ' benchmarks. Bars show how many times longer ' + v.baseLib.name + ' takes than the fastest of them.'])
+        ? h('span', {}, ['Another library is faster on ', h('b', { text: items.length + ' of ' + v.benches.filter(b => timed(b.results[v.base])).length }), ' benchmarks. Bars show how many times longer ' + v.baseLib.name + ' takes than the fastest of them.'])
         : h('span', { text: v.baseLib.name + ' beats every other library on every benchmark shown.' }));
     const max = Math.max(1.5, ...items.map(i => i.f));
     const shown = state.allLosses ? items : items.slice(0, 10);
@@ -753,7 +776,8 @@ function renderLegend(v) {
             ? 'Each cell is the library’s time divided by ' + v.baseLib.name + '’s; the ' + v.baseLib.name + ' column is its own time.'
             : 'Each cell is the median time of one iteration; the colour still compares it with ' + v.baseLib.name + '.' }),
         h('span', {}, [h('span', { class: 'key-unsure', text: 'Italic' }), ': the rounds disagree on who is faster.']),
-        h('span', { text: '⚑ read with care. Click a row for its chart.' })
+        h('span', { text: '⚑ read with care. Click a row for its chart.' }),
+        h('span', { text: (v.s.timeout ? '>' + v.s.timeout + ' s: did not finish within the timeout. ' : '') + 'unsupported: the library has no version of the benchmark. failed: it crashed. None of these count in the averages.' })
     );
 }
 
@@ -783,7 +807,7 @@ function renderMatrix(v) {
         let best = null;
         for (const l of cols) {
             const r = b.results[l.label];
-            if (!r || l.kind === 'floor' || r.exclude) continue;
+            if (!timed(r) || l.kind === 'floor' || r.exclude) continue;
             if (!best || r.median < best.r.median) best = { l, r };
         }
         return best;
@@ -793,7 +817,7 @@ function renderMatrix(v) {
         const { key, dir } = state.sort;
         const val = b => {
             if (key === 'name') return b.name;
-            if (key === 'best') { const f = fastestOf(b); const r0 = b.results[v.base]; return f && r0 ? r0.median / f.r.median : Infinity; }
+            if (key === 'best') { const f = fastestOf(b); const r0 = b.results[v.base]; return f && timed(r0) ? r0.median / f.r.median : Infinity; }
             if (key === v.base) return b.results[v.base]?.median ?? Infinity;
             const x = ratio(b, key, v.base);
             return x ? x.f : Infinity;
@@ -822,13 +846,27 @@ function renderMatrix(v) {
         }, [h('span', { class: 'caret', 'aria-hidden': 'true', text: '▶' }), h('span', { text: b.name })])));
         cols.forEach((l, i) => {
             const r = b.results[l.label];
+            if (r && r.status) {
+                tr.append(h('td', {
+                    class: i === 0 ? 'base' : null,
+                    style: r.status === 'timeout' && timed(r0) ? tint(1e9, true) : null,
+                    onpointermove: e => tip(e, [
+                        h('div', { class: 'v', text: statusLabel(r, v.s) }),
+                        h('div', { text: l.name + ' · ' + b.name }),
+                        h('div', { class: 's', text: statusWhy(r, v.s, l) }),
+                        r.caveat ? h('div', { class: 's', text: '⚑ ' + r.caveat }) : null,
+                    ]),
+                    onpointerleave: hideTip,
+                }, h('span', { class: 'cell status ' + r.status + (r.caveat ? ' flag' : ''), text: statusLabel(r, v.s) })));
+                return;
+            }
             if (i === 0) {
                 tr.append(h('td', { class: 'base' }, h('span', { class: 'cell', text: r ? fmtTime(r.median) : '—' })));
                 return;
             }
             const x = ratio(b, l.label, v.base);
             if (!x) {
-                tr.append(h('td', {}, h('span', { class: 'cell none', text: '—', title: r ? null : l.name + ' does not define this benchmark' })));
+                tr.append(h('td', {}, h('span', { class: 'cell none', text: '—', title: r ? 'No time for ' + v.baseLib.name + ' to compare with' : l.name + ' does not define this benchmark' })));
                 return;
             }
             const text = state.mode === 'factor' ? fmtX(x.f) : fmtTime(r.median);
@@ -846,7 +884,7 @@ function renderMatrix(v) {
             }, h('span', { class: 'cell' + (x.unsure ? ' unsure' : '') + (r.caveat ? ' flag' : '') }, h('span', { text })));
             tr.append(td);
         });
-        tr.append(h('td', { class: 'best' }, h('span', { class: 'cell' }, !best || !r0 ? '—'
+        tr.append(h('td', { class: 'best' }, h('span', { class: 'cell' }, !best || !timed(r0) ? '—'
             : best.l.label === v.base ? h('b', { text: v.baseLib.name })
                 : [best.l.name, ' ', h('span', { class: 'num', text: fmtX(r0.median / best.r.median) })])));
         body.append(tr);
@@ -862,7 +900,7 @@ function renderMatrix(v) {
 
 /** One benchmark's times on a log axis, fastest first, with each library's range over the rounds. */
 function detail(b, cols, v) {
-    const rows = cols.map(l => ({ l, r: b.results[l.label] })).filter(x => x.r && x.r.median != null).sort((a, c) => a.r.median - c.r.median);
+    const rows = cols.map(l => ({ l, r: b.results[l.label] })).filter(x => timed(x.r)).sort((a, c) => a.r.median - c.r.median);
     const all = rows.flatMap(x => x.r.rounds);
     let lo = Math.min(...all), hi = Math.max(...all);
     const pad = Math.max(Math.log10(hi / lo) * 0.06, 0.02);
@@ -879,13 +917,17 @@ function detail(b, cols, v) {
     const thin = ticks.length > 8 ? ticks.filter(t => /^1/.test(String(t / Math.pow(10, Math.floor(Math.log10(t)))))) : ticks;
     const r0 = b.results[v.base];
     const notes = rows.filter(x => x.r.caveat).map(x => h('li', {}, [h('b', { text: x.l.name + ': ' }), x.r.caveat]));
+    for (const l of cols) {
+        const r = b.results[l.label];
+        if (r && r.status) notes.push(h('li', {}, [h('b', { text: l.name + ' (' + statusLabel(r, v.s) + '): ' }), statusWhy(r, v.s, l) + (r.caveat ? ' ⚑ ' + r.caveat : '')]));
+    }
     return h('div', { class: 'detail-body' }, [
         h('p', { text: b.desc }),
         h('div', { class: 'dots' }, [
             h('div', { class: 'ticks', 'aria-hidden': 'true' }, thin.map(t => h('span', { style: 'left:' + x(t) + '%', text: fmtTime(t) }))),
             ...rows.map(({ l, r }) => {
                 const lo2 = Math.min(...r.rounds), hi2 = Math.max(...r.rounds);
-                const f = r0 ? r.median / r0.median : null;
+                const f = timed(r0) ? r.median / r0.median : null;
                 const cls = 'drow' + (l.label === v.base ? ' base' : '') + (l.kind === 'floor' ? ' floor' : f != null && f < 1 && l.label !== v.base ? ' faster' : '');
                 return h('div', { class: cls }, [
                     h('span', { class: 'name', text: l.name }),
@@ -903,7 +945,7 @@ function detail(b, cols, v) {
 }
 
 function renderLibs(v) {
-    $('libs').replaceChildren(...v.s.libs.map(l => h('div', { class: 'lib' }, [
+    $('libs').replaceChildren(...[v.baseLib, ...v.s.libs.filter(l => l !== v.baseLib)].map(l => h('div', { class: 'lib' }, [
         h('div', { class: 'h' }, [
             h('b', { text: l.name }),
             l.pkg ? h('code', { text: l.pkg + (l.version ? '@' + l.version.split(' ')[0] : '') }) : h('code', { text: 'no framework' }),
@@ -914,11 +956,12 @@ function renderLibs(v) {
 }
 
 function renderMethod(v) {
-    $('method').replaceChildren(
+    $('method').replaceChildren(...[
         h('p', { text: 'Method: every benchmark runs in a fresh node process per library (node --expose-gc), so no other benchmark’s graphs, garbage or JIT feedback share its heap. Each round visits the benchmarks in order with the libraries in a new shuffle. A time is the median over ' + v.s.rounds + ' rounds of the process’s mitata p50; a ratio’s range is the lowest and highest ratio of runs made in the same round.' }),
         h('p', { text: 'Every suite checks, before timing, that each benchmark runs the expected number of computations and effects. Where a library’s semantics give a different count, the cell carries a ⚑ note.' }),
-        h('p', { text: 'Data generated ' + new Date(DATA.generated).toLocaleString() + '.' })
-    );
+        v.s.timeout ? h('p', { text: 'A process that runs longer than ' + v.s.timeout + ' s is stopped, and its cell reads >' + v.s.timeout + ' s; a finished process takes about 5 s, most of it mitata’s sampling. A benchmark that times out is not run again in later rounds. Cells that time out, crash or are unsupported are left out of every average.' }) : null,
+        h('p', { text: 'Data generated ' + new Date(DATA.generated).toLocaleString() + '.' }),
+    ].filter(Boolean));
 }
 
 /* === Tooltip === */

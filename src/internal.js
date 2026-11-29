@@ -88,6 +88,13 @@ const FLAG_SHIELD = 1 << 19;
 /** c.suspend() was called in this activation. With the callback form,
  *  the callback settles it. */
 const FLAG_SUSPEND = 1 << 20;
+/** A dynamic compute whose last cursor run missed: its runs sweep and
+ *  track by stamp, until one keeps the deps it had (see leaveCursor). */
+const FLAG_SHUFFLE = 1 << 21;
+/** A dynamic compute's run whose reads have so far matched its last
+ *  run's deps, in order: it tracks by moving CURSOR, and stamps
+ *  nothing until its first miss. */
+const FLAG_CURSOR = 1 << 22;
 /** Creation option: a compute re-runs in the flush when notified,
  *  instead of waiting for a read. */
 const FLAG_EAGER = 1 << 23;
@@ -270,12 +277,15 @@ var TIME = 1;
 
 /**
  * The stamp source for dependency tracking. Each setup or dynamic run
- * does SEED += 2 and STAMP = SEED. A dynamic run first stamps its
- * existing deps STAMP - 1 (sweepDeps). A read then tags its sender
- * with STAMP: a sender found at STAMP - 1 is a reused dep, counted in
- * REUSED, and any other is new. patchDeps reconciles the deps if the
- * counts differ. STAMP is restored when the run returns; SEED only
- * grows.
+ * does SEED += 2 and STAMP = SEED. A dynamic compute's run first tries
+ * the cursor (FLAG_CURSOR): while its reads match its last run's deps,
+ * in order, it only moves CURSOR and stamps nothing. On its first miss
+ * it stamps as if it had tracked by stamp from the start (leaveCursor),
+ * and goes on by stamp. A run by stamp first stamps its existing deps
+ * STAMP - 1 (sweepDeps). A read then tags its sender with STAMP: a
+ * sender found at STAMP - 1 is a reused dep, counted in REUSED, and any
+ * other is new. patchDeps reconciles the deps if the counts differ.
+ * STAMP is restored when the run returns; SEED only grows.
  * @type {number}
  */
 var SEED = 1;
@@ -305,6 +315,13 @@ var VSTACK = [];
 var VCOUNT = 0;
 /** @type {number} Count of existing deps confirmed during dynamic re-execution */
 var REUSED = 0;
+/**
+ * Where a FLAG_CURSOR run's next expected read is in its deps: -1 for
+ * _dep1, k >= 0 for _deps[k]. Saved and restored around each dynamic
+ * run, as REUSED is.
+ * @type {number}
+ */
+var CURSOR = -1;
 
 /**
  * Pre-allocated stack for the deps of a setup run (FLAG_SETUP). Its
@@ -1208,29 +1225,25 @@ function val(sender) {
 	let state = sender._flag;
 	/** A sender that runs is read by its own run, through others. */
 	if (state & (FLAG_DISPOSED | FLAG_RUNNING) || sender === /** @type {Sender} */(this)) {
-		throw new Error(state & FLAG_DISPOSED || sender === /** @type {Sender} */(this) ? ILLEGAL_READ : CYCLE);
+		throw readError(this, sender, state);
 	}
 	if ((flag & (FLAG_RUNNING | FLAG_LOADING | FLAG_TRACKING)) !== (FLAG_RUNNING | FLAG_TRACKING)) {
 		if (!(flag & FLAG_RUNNING)) {
-			/** After the run: in a step, which links as it reads.
-			 *  Outside the activation, there is none. */
-			if (!isActive(this)) {
-				throw new Error(INACTIVE);
-			}
-			return this._readAsync(sender);
+			return readOutside(this, sender);
 		}
-		/** Stable after setup: nothing to track, and a stable run never
-		 *  stamps, so skip the stamp compare that would always miss. */
 		if (!(flag & FLAG_SETUP)) {
-			if (state & (FLAG_STALE | FLAG_PENDING)) {
-				sender._refresh();
-				state = sender._flag;
-			}
-			if (state & FLAG_ERROR) {
-				return failed(sender);
-			}
-			return sender._value;
+			return readStable(sender, state);
 		}
+	}
+	/** Cursor path: a read that matches the last run's deps needs no stamp. */
+	if (flag & FLAG_CURSOR && cursorRead(this, sender)) {
+		if (state & (FLAG_STALE | FLAG_PENDING)) {
+			sender._refresh();
+		}
+		if (sender._flag & FLAG_ERROR) {
+			return failed(sender);
+		}
+		return sender._value;
 	}
 	/** Sync path: version-tagged dep tracking with VSTACK restore. */
 	let version = STAMP;
@@ -1256,6 +1269,54 @@ function val(sender) {
 		return failed(sender);
 	}
 	return sender._value;
+}
+
+/**
+ * c.get() in a run that tracks nothing: a stable one past setup, or one
+ * that is loading. A stable run never stamps, so it skips the stamp
+ * compare that would always miss. Kept out of val(), which compute fns
+ * inline: each byte of it counts against V8's inlining budget.
+ * @template T
+ * @param {Sender<T>} sender
+ * @param {number} state - sender's flags
+ * @returns {T}
+ */
+function readStable(sender, state) {
+	if (state & (FLAG_STALE | FLAG_PENDING)) {
+		sender._refresh();
+		state = sender._flag;
+	}
+	if (state & FLAG_ERROR) {
+		return failed(sender);
+	}
+	return sender._value;
+}
+
+/**
+ * The error c.get() throws for a sender that is disposed, that runs, or
+ * that is the reader itself. Kept out of val(), as readStable() is.
+ * @param {Receiver} node
+ * @param {Sender} sender
+ * @param {number} state - sender's flags
+ * @returns {Error}
+ */
+function readError(node, sender, state) {
+	return new Error(state & FLAG_DISPOSED || sender === node ? ILLEGAL_READ : CYCLE);
+}
+
+/**
+ * c.get() after the run: in a step, which links as it reads. Outside the
+ * activation, there is none. Kept out of val(), as readStable() is.
+ * @template T
+ * @param {AsyncReceiver} node
+ * @param {Sender<T>} sender
+ * @returns {T}
+ */
+function readOutside(node, sender) {
+	if (!isActive(node)) {
+		throw new Error(INACTIVE);
+	}
+	return node._readAsync(sender);
 }
 
 /**
@@ -1340,6 +1401,9 @@ function _readAsync(sender) {
 function track(node, sender) {
 	if (!(node._flag & (FLAG_TRACKING | FLAG_SETUP))) {
 		return;
+	}
+	if (node._flag & FLAG_CURSOR) {
+		leaveCursor(node);
 	}
 	let version = STAMP;
 	let stamp = sender._stamp;
@@ -1692,15 +1756,20 @@ function patchDeps(node, version, depCount, newLen) {
 }
 
 /**
- * Stamps a receiver's existing deps with `stamp` (the run's STAMP - 1)
- * before a dynamic run, saving any stamp above FENCE to VSTACK. A dep
- * that the run reads again is then counted in REUSED.
- * @param {number} stamp
+ * Stamps a receiver's existing deps for a dynamic run by stamp, saving
+ * any stamp above FENCE to VSTACK. The deps before `cur`, which the run
+ * has read already, get the run's stamp `version`, and the rest
+ * version - 1: a dep the run reads again is then counted in REUSED.
+ * `cur` is a cursor position, as CURSOR: -1 before a run (an effect's,
+ * or a FLAG_SHUFFLE compute's), where nothing is read yet, or where a
+ * cursor run missed (leaveCursor).
+ * @param {number} version
+ * @param {number} cur
  * @param {Sender | null} dep1
  * @param {Array<Sender> | null} deps
  * @returns {number} the number of deps
  */
-function sweepDeps(stamp, dep1, deps) {
+function sweepDeps(version, cur, dep1, deps) {
 	let depCount = 0;
 	let vstack = VSTACK;
 	let vcount = VCOUNT;
@@ -1711,7 +1780,7 @@ function sweepDeps(stamp, dep1, deps) {
 			vstack[vcount++] = dep1;
 			vstack[vcount++] = depver;
 		}
-		dep1._stamp = stamp;
+		dep1._stamp = cur === -1 ? version - 1 : version;
 		depCount = 1;
 	}
 	if (deps !== null) {
@@ -1723,12 +1792,58 @@ function sweepDeps(stamp, dep1, deps) {
 				vstack[vcount++] = dep;
 				vstack[vcount++] = depver;
 			}
-			dep._stamp = stamp;
+			dep._stamp = i < cur ? version : version - 1;
 		}
 		depCount += count >> 1;
 	}
 	VCOUNT = vcount;
 	return depCount;
+}
+
+/**
+ * A read in a FLAG_CURSOR run: true when the sender is the next dep its
+ * last run read, or the one this run read just before, a repeat. The
+ * read then needs no stamp. Any other read is the run's first miss: it
+ * leaves the cursor (leaveCursor), and the read goes on by stamp.
+ * @param {Receiver} node
+ * @param {Sender} sender
+ * @returns {boolean}
+ */
+function cursorRead(node, sender) {
+	let cur = CURSOR;
+	if (cur === -1) {
+		if (node._dep1 === sender) {
+			CURSOR = 0;
+			return true;
+		}
+	} else {
+		let deps = node._deps;
+		if (deps !== null && cur < deps.length && deps[cur] === sender) {
+			CURSOR = cur + 2;
+			return true;
+		}
+		if ((cur === 0 ? node._dep1 : deps[cur - 2]) === sender) {
+			return true;
+		}
+	}
+	leaveCursor(node);
+	return false;
+}
+
+/**
+ * The first miss of a cursor run pays for the stamps it skipped: the
+ * deps before the cursor, which it read, are stamped as the reads would
+ * have, and the rest swept (sweepDeps). REUSED counts the deps read, so
+ * the run goes on by stamp as if it had started that way. The node is
+ * marked FLAG_SHUFFLE: its next runs track by stamp, and skip the
+ * cursor that would miss again.
+ * @param {Receiver} node
+ */
+function leaveCursor(node) {
+	let cur = CURSOR;
+	sweepDeps(STAMP, cur, node._dep1, node._deps);
+	REUSED = cur === -1 ? 0 : 1 + (cur >> 1);
+	node._flag = (node._flag & ~FLAG_CURSOR) | FLAG_SHUFFLE;
 }
 
 /**
@@ -1758,6 +1873,9 @@ function depsLoading(node) {
 				}
 			}
 			return false;
+		}
+		if (node._flag & FLAG_CURSOR) {
+			leaveCursor(node);
 		}
 		version = STAMP;
 	}
@@ -3128,6 +3246,8 @@ ComputeProto._update = function () {
 		let dbase;
 		/** @type {number} */
 		let reused;
+		/** @type {number} */
+		let cursor = CURSOR;
 		if (flag & FLAG_SETUP) {
 			if (this._dep1 !== null || this._deps !== null) {
 				restartSetup(this);
@@ -3137,8 +3257,17 @@ ComputeProto._update = function () {
 		} else {
 			reused = REUSED;
 			REUSED = 0;
-			depCount = sweepDeps(version - 1, this._dep1, this._deps);
-			depsLen = this._deps !== null ? this._deps.length : 0;
+			/** A node whose last cursor run missed tracks by stamp. Any
+			 *  other starts on the cursor, and sweeps nothing up front. */
+			if (flag & FLAG_SHUFFLE) {
+				depCount = sweepDeps(version, -1, this._dep1, this._deps);
+				depsLen = this._deps !== null ? this._deps.length : 0;
+			} else {
+				depsLen = this._deps !== null ? this._deps.length : 0;
+				depCount = (this._dep1 !== null ? 1 : 0) + (depsLen >> 1);
+				this._flag |= FLAG_CURSOR;
+				CURSOR = -1;
+			}
 		}
 
 		/** A stable node that throws in setup stays in setup: its deps are
@@ -3168,11 +3297,27 @@ ComputeProto._update = function () {
 				this._flag &= ~FLAG_SETUP;
 			}
 		} else {
-			let newLen = this._deps !== null ? this._deps.length : 0;
-			if (REUSED !== depCount || newLen !== depsLen) {
-				patchDeps(this, version, depCount, newLen);
+			if (this._flag & FLAG_CURSOR) {
+				/** Every read matched. Deps left unread past the cursor are
+				 *  dropped, which is a miss too: it stamps, so patchDeps can
+				 *  tell them from the deps the run read. */
+				if ((CURSOR === -1 ? 0 : 1 + (CURSOR >> 1)) !== depCount) {
+					leaveCursor(this);
+					patchDeps(this, version, depCount, depsLen);
+				} else {
+					this._flag &= ~FLAG_CURSOR;
+				}
+			} else {
+				let newLen = this._deps !== null ? this._deps.length : 0;
+				if (REUSED !== depCount || newLen !== depsLen) {
+					patchDeps(this, version, depCount, newLen);
+				} else if (flag & FLAG_SHUFFLE) {
+					/** It kept its deps: its next run tries the cursor again. */
+					this._flag &= ~FLAG_SHUFFLE;
+				}
 			}
 			REUSED = reused;
+			CURSOR = cursor;
 		}
 
 		if (VCOUNT > saveStart) {
@@ -3558,7 +3703,7 @@ EffectProto._update = function () {
 			reused = REUSED;
 			REUSED = 0;
 			let deps = this._deps;
-			depCount = sweepDeps(version - 1, this._dep1, deps);
+			depCount = sweepDeps(version, -1, this._dep1, deps);
 			depsLen = deps !== null ? deps.length : 0;
 		}
 

@@ -410,9 +410,9 @@ function setupErrors() {
             effect(v) {
                 gate.hit(v);
             },
-            /** Solid wraps the error in a StatusError, with the original as its cause. */
+            /** Solid 2.0.4 passes the thrown error; earlier builds wrapped it in a StatusError, with the original as its cause. */
             error(err) {
-                gate.hit(-err.cause.v);
+                gate.hit(-(err instanceof LoadError ? err : err.cause).v);
             },
         });
     });

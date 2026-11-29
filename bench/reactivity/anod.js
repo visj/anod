@@ -1,6 +1,8 @@
+/** Set ANOD_DIST to a built index.js to measure another build. */
 import { EXPECTED } from './expected.js';
-import { signal, c, root } from '../../dist/index.js';
 import { selectBenches, addBench, once, finish, fanSchedule, layeredSources, meshSources } from './shared.js';
+
+const { signal, c, root } = await import(process.env.ANOD_DIST || '../../dist/index.js');
 
 let sink = 0;
 let counter = 0;

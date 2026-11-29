@@ -809,10 +809,12 @@ function validate(name, setupFn) {
 /**
  * `[name, expected counter key, setup]`; a null key skips validation.
  *
- * Left out: CellX 1000/2500 layers, the three Layered/Diamond mesh graphs,
- * and Dynamic update: deep and very dynamic. thane pushes every change down
- * every path, and the work doubles at each diamond it passes, so one
- * iteration of these doesn't finish in minutes (see EXPECTED_THANE).
+ * CellX 1000/2500 layers, the three Layered/Diamond mesh graphs, and
+ * Dynamic update: deep and very dynamic have no key: thane pushes every
+ * change down every path, and the work doubles at each diamond it passes,
+ * so one iteration of these doesn't finish in minutes and there is no count
+ * to check. They build in well under a second; run.js kills the process at
+ * its timeout and the cell reads `>30 s`.
  */
 const BENCHES = [
     ['Kairo: deep propagation', 'deep', setupDeep],
@@ -824,6 +826,8 @@ const BENCHES = [
     ['Kairo: avoidable propagation', 'avoidable', setupAvoidable],
     ['Kairo: repeated observers', 'repeatedObservers', setupRepeatedObservers],
     ['CellX 10 layers', 'cellx10', () => setupCellx(10)],
+    ['CellX 1000 layers', null, () => setupCellx(1000)],
+    ['CellX 2500 layers', null, () => setupCellx(2500)],
     ['$mol_wire', 'molWire', setupMolWire],
     ['Create 1k signals', null, () => benchCreateSignals(1_000)],
     ['Create 1k computations', 'createComputations1k', () => benchCreateComputations(1_000)],
@@ -837,6 +841,9 @@ const BENCHES = [
     ['Object: immutable replacement', 'objectReplace', setupObjectReplace],
     ['Object: in-place versioned', 'objectVersioned', setupObjectVersioned],
     ['Push: 32x8 graph, effect per leaf', 'pushRect', setupPushRect],
+    ['Layered: full drain, fan-in 4', null, () => setupLayered(4, false, 1)],
+    ['Layered: burst of 16 writes, fan-in 8', null, () => setupLayered(8, false, 16)],
+    ['Diamond mesh: fan-in 8', null, () => setupLayered(8, true, 1)],
     ['Dynamic build: simple component', 'dynBuildSimple', () => setupDynBuild(10, 5, 1, 2)],
     ['Dynamic build: large web app', 'dynBuildLargeWebApp', () => setupDynBuild(1000, 12, 0.95, 4)],
     ['Dynamic build: wide dense', null, () => setupDynBuild(1000, 5, 1, 25)],
@@ -844,7 +851,9 @@ const BENCHES = [
     ['Dynamic update: dynamic component', 'dynUpdateDynamic', () => setupDynUpdate(10, 10, 0.75, 6, 0.2)],
     ['Dynamic update: large web app', 'dynUpdateLargeWebApp', () => setupDynUpdate(1000, 12, 0.95, 4, 1)],
     ['Dynamic update: wide dense', 'dynUpdateWideDense', () => setupDynUpdate(1000, 5, 1, 25, 1)],
+    ['Dynamic update: deep', null, () => setupDynUpdate(5, 500, 1, 3, 1)],
     ['Dynamic update: dashboard selective reads', 'dynUpdateDashboard', () => setupDynUpdate(64, 6, 0.95, 4, 0.12)],
+    ['Dynamic update: very dynamic', null, () => setupDynUpdate(100, 15, 0.5, 6, 1)],
 ];
 
 for (const [name, key, setup] of selectBenches(BENCHES)) {

@@ -91,10 +91,12 @@ How the runner works (`bench/reactivity/run.js`):
 - Each round visits the benchmarks in order, with the libraries in a new seeded shuffle.
 - The table shows the median over rounds of each process's mitata p50, and the range of the per-round ratios against the first library.
 - The first library (`anod-ref`) is the baseline of the terminal table only; the page lets you pick any library as the baseline.
-- A library runs only the benchmarks it defines. thane leaves out the 7 deepest graphs, and its column shows `-` there.
+- A process that runs past `--timeout` seconds (default 30) is killed, and its cell reads `>30 s`. It is not run again in later rounds. A normal process takes about 5–8 s, most of it mitata's sampling, so only a benchmark that blows up hits the timeout: thane on the 7 deepest graphs, where one iteration doesn't finish in minutes.
+- A library runs only the benchmarks it defines; its cell reads `unsupported` on the others (async: Post for anod-sync, Solid and reflex; six shapes for the floors). A cell reads `failed` when every round crashed.
+- Timed-out, failed and unsupported cells are saved in the run's `status` (and `timeouts`, `failures`), shown as such on the page, and left out of every average.
 - Results are saved only when a run finishes. Cancelling midway loses that suite's run.
 
-How long it takes, from the M1 Pro: about 8 s per process. Sync is 1,311 processes (12 libraries × 37 benchmarks × 3 rounds, less thane's 7 × 3), about 2.5–3 hours. Async is 243 processes, about 35 minutes. `sync.err` shows progress and an ETA (`[n/1311] … eta …s`); check it now and then instead of waiting blindly.
+How long it takes, from the M1 Pro: about 8 s per process (about 5.5 s on an i7-14700). Sync is 1,332 slots (12 libraries × 37 benchmarks × 3 rounds): 1,311 that finish, thane's 7 that run once into the 30 s timeout, and 14 skipped after it, about 2–3 hours. Async is 243 processes, about 25–35 minutes. `sync.err` shows progress and an ETA (`[n/1332] … eta …s`); check it now and then instead of waiting blindly.
 
 Don't run anything else heavy on the machine meanwhile: no tests, no builds, no browser.
 
@@ -122,7 +124,7 @@ What the page shows:
 Send the user:
 1. The overall table: geometric mean per library against `anod-ref`, and against `anod` for the bound API. Also, for async, against `anod` and `anod-sync`.
 2. The benchmarks where another library beats anod, with the factor and whether the rounds agree.
-3. Any failed runs (listed at the end of `sync.txt` and `async.txt`).
+3. Any timed-out and failed runs (listed at the end of `sync.txt` and `async.txt`, with the slowest finished process, which shows the margin to the timeout).
 4. The `--conditions` you used, plus the load average before and after.
 5. The path of the two JSON files and of `report.html`.
 
@@ -144,7 +146,7 @@ Every suite is a line-for-line translation of `bench/reactivity/alien-signals.js
 | uSignal | No equality cutoff (mux 301 runs, avoidable 6, $mol_wire 15). **Lifecycle leaks:** disposing an effect leaves it subscribed to the computed it read, so its time grows with the run. Left out of all averages. |
 | Reactively | Effects run at `stabilize()`. No disposal: Lifecycle detaches each node with `set(void 0)`. |
 | S.js | Push-only and eager: no equality cutoff, no lazy pull (mux 301, avoidable 6, $mol_wire 16, dashboard 50). |
-| thane | Not glitch-free: a node runs once per path from a write. The 7 deepest graphs never finish and are left out. |
+| thane | Not glitch-free: a node runs once per path from a write. The 7 deepest graphs never finish: they run into the timeout and read `>30 s`. |
 
 Async (`bench/async/README.md` has the details):
 - `anod` is the callback form, with `c.suspend` steps.
