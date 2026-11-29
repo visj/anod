@@ -25,7 +25,7 @@ describe("cycles between computes", () => {
         let a: any;
         a = c.compute((c) => (c.get(s) > 0 ? c.get(a) : 0));
         c.set(s, 1);
-        expect((c.peek(a) as any).error.message).toBe("Cannot read a disposed node or yourself");
+        expect((c.peek(a) as Defect<Error>).error.message).toBe("Cannot read a disposed node or yourself");
 
         let b: any;
         b = c.compute((c) => {
@@ -37,7 +37,7 @@ describe("cycles between computes", () => {
         c.peek(b);
         c.refresh(b);
         expect(b.is(Status.Error)).toBe(true);
-        expect((c.peek(b) as any).error.message).toBe("Cannot read a disposed node or yourself");
+        expect((c.peek(b) as Defect<Error>).error.message).toBe("Cannot read a disposed node or yourself");
     });
 
     test("a cycle closed by a write is a Cycle detected PANIC", () => {

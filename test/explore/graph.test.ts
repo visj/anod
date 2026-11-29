@@ -981,7 +981,7 @@ describe("nested creation and disposed deps", () => {
         let runs = 0;
         const app = c.root((r) => {
             r.recover((err) => {
-                errors.push((err.error as any).message);
+                errors.push((err.error as Error).message);
                 return true;
             });
             r.effect((cx) => {

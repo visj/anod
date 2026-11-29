@@ -112,7 +112,7 @@ describe("finalize", () => {
             c.root((r) => {
                 r.effect((cx) => {
                     cx.finalize(() => { throw new Error("finalizer-boom"); });
-                    cx.recover((e) => { log.push((e.error as any).message); return true; });
+                    cx.recover((e) => { log.push((e.error as Error).message); return true; });
                     throw new Error("original");
                 });
             });

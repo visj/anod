@@ -346,7 +346,7 @@ describe("suspend([tasks]) members", () => {
     const b = c.signal(0);
     const c3 = c.signal(0);
     const c4 = c.signal(0);
-    let d1!: { promise: Promise<any>; resolve: (value?: any) => void; reject: (error?: any) => void; }, d2: any;
+    let d1!: { promise: Promise<any>; resolve: (value?: any) => void; reject: (error?: unknown) => void; }, d2: any;
     const log: any[] = [];
     c.root((r) => {
       const t1 = r.task((cx) => {
@@ -439,7 +439,7 @@ describe("suspend([tasks]) disposed members", () => {
       c.dispose(holder);
       await settle(10);
       expect(caught !== null && caught.type).toBe(Defect.Panic);
-      expect((caught!.error as any).message).toBe("Awaited task was disposed");
+      expect((caught!.error as Error).message).toBe("Awaited task was disposed");
       expect(cb !== null && cb.type).toBe(Defect.Panic);
       c.dispose(r);
       c.dispose(other);
@@ -460,7 +460,7 @@ describe("suspend([tasks]) disposed members", () => {
     });
     c.spawn((c) => {
       c.recover((e) => {
-        calls.push("twice " + (e.error as any).message);
+        calls.push("twice " + (e.error as Error).message);
         return true;
       });
       c.suspend([a, 1, a], () => { });

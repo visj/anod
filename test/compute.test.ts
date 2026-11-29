@@ -709,7 +709,7 @@ describe("prev after a failed run", () => {
             throw new Error("x");
         });
         const d = c.peek(a);
-        expect((d.error as any).message).toBe("x");
+        expect((d.error as Error).message).toBe("x");
         let caught;
         c.peek(c.compute((c) => {
             try {

@@ -97,11 +97,11 @@ describe("channel(value)", () => {
          *  the channel, so the waiter resumes with its onReject. */
         test("waited on by a task: a failed post resumes the waiter with its onReject", async () => {
             const v = c.channel(1);
-            const t2 = c.task((c) => c.suspend(v, (x) => x * 10, (e) => (e.error as any).message));
+            const t2 = c.task((c) => c.suspend(v, (x) => x * 10, (e) => (e.error as Error).message));
             c.effect((c) => { c.get(t2); });
             await settle();
             expect(c.peek(t2)).toBe(10);
-            let fail!: (error?: any) => void;
+            let fail!: (error?: unknown) => void;
             c.post(v, (c) => {
                 c.set(v, 2);
                 c.suspend((resolve, reject) => { fail = reject; });
@@ -168,7 +168,7 @@ describe("posts and their request", () => {
             });
             expect(catching(() => answer())).toBe(null);
             await settle();
-            expect([t.is(Status.Loading), t.is(Status.Error), (c.error(t)!.error as any).message]).toEqual([false, true, "invalid"]);
+            expect([t.is(Status.Loading), t.is(Status.Error), (c.error(t)!.error as Error).message]).toEqual([false, true, "invalid"]);
             expect(sent).toBe(0);
             expect(beneath(t)).toBe(1);
         });
@@ -218,7 +218,7 @@ describe("failure routing", () => {
         c.dispose(eff);
         const thrown = catching(() => fail(new Error("offline")));
         expect([thrown, errs.length]).toEqual([null, 0]);
-        expect([qty.is(Status.Error), (c.error(qty)!.error as any).message]).toEqual([true, "offline"]);
+        expect([qty.is(Status.Error), (c.error(qty)!.error as Error).message]).toEqual([true, "offline"]);
         expect(beneath(qty)).toBe(1);
         c.dispose(r);
     });
@@ -241,7 +241,7 @@ describe("failure routing", () => {
         });
         const thrown = catching(() => fail(new Error("offline")));
         expect([thrown, errs.length, runs, eff.is(Status.Error)]).toEqual([null, 0, 1, false]);
-        expect([qty.is(Status.Error), (c.error(qty)!.error as any).message, c.peek(qty)]).toEqual([true, "offline", 1]);
+        expect([qty.is(Status.Error), (c.error(qty)!.error as Error).message, c.peek(qty)]).toEqual([true, "offline", 1]);
         c.dispose(r);
     });
 
@@ -261,7 +261,7 @@ describe("failure routing", () => {
         c.dispose(r);
         const thrown = catching(() => fail(new Error("offline")));
         expect([thrown, errs.length]).toEqual([null, 0]);
-        expect([qty.is(Status.Error), (c.error(qty)!.error as any).message]).toEqual([true, "offline"]);
+        expect([qty.is(Status.Error), (c.error(qty)!.error as Error).message]).toEqual([true, "offline"]);
         expect(beneath(qty)).toBe(1);
     });
 
@@ -270,7 +270,7 @@ describe("failure routing", () => {
          *  error on the channel. */
         test("a failed post leaves its error on the channel: a reader's c.error() gives it", () => {
             const qty = c.channel(1);
-            let fail!: (error?: any) => void;
+            let fail!: (error?: unknown) => void;
             const seen: any[] = [];
             c.root((c) => {
                 c.effect((c) => { seen.push(c.error(qty)); });
@@ -289,13 +289,13 @@ describe("failure routing", () => {
          *  not by a recover handler. */
         test("a reader told of the failure reads the channel no longer loading, and the write taken back", () => {
             const t = c.channel(1);
-            let fail!: (error?: any) => void;
+            let fail!: (error?: unknown) => void;
             const seen: any[] = [];
             c.root((c) => {
                 c.effect((c) => {
                     const err = c.error(t);
                     if (err !== null) {
-                        seen.push([(err.error as any).message, c.loading(t)]);
+                        seen.push([(err.error as Error).message, c.loading(t)]);
                     }
                 });
                 c.post(t, (c) => {
@@ -382,7 +382,7 @@ describe("pinned (passing): posts that settle out of order", () => {
         expect([c.peek(qty), qty.is(Status.Loading)]).toEqual([12, true]);
         d1.reject(new Error("offline"));
         await settle();
-        expect([qty.is(Status.Error), qty.is(Status.Loading), (c.error(qty)!.error as any).message]).toEqual([true, false, "offline"]);
+        expect([qty.is(Status.Error), qty.is(Status.Loading), (c.error(qty)!.error as Error).message]).toEqual([true, false, "offline"]);
         expect(beneath(qty)).toBe(11);
     });
 
@@ -409,10 +409,10 @@ describe("pinned (passing): posts that settle out of order", () => {
         expect(c.peek(qty)).toBe(5);
         d2.reject(new Error("a"));
         await settle();
-        expect([(c.error(qty)!.error as any).message, c.peek(qty)]).toEqual(["a", 2]);
+        expect([(c.error(qty)!.error as Error).message, c.peek(qty)]).toEqual(["a", 2]);
         d1.reject(new Error("b"));
         await settle();
-        expect([(c.error(qty)!.error as any).message, qty.is(Status.Loading)]).toEqual(["b", false]);
+        expect([(c.error(qty)!.error as Error).message, qty.is(Status.Loading)]).toEqual(["b", false]);
         expect(beneath(qty)).toBe(1);
     });
 
@@ -438,7 +438,7 @@ describe("pinned (passing): posts that settle out of order", () => {
         const seen: any[] = [];
         c.effect((c) => { seen.push([c.error(t) !== null ? "error" : c.get(t), c.get(u)]); });
         const d = deferred();
-        let fail!: (error?: any) => void;
+        let fail!: (error?: unknown) => void;
         c.post(t, (c) => {
             c.suspend(d.promise, () => {
                 c.batch((c) => { c.set(t, 2); c.set(u, 2); });

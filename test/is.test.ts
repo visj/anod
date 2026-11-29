@@ -107,10 +107,10 @@ describe("is()", () => {
 
     test("LOADING on a channel a post has written, until the post settles, and ERROR once the post fails", async () => {
         const t = c.channel(1);
-        let reject!: (error?: any) => void;
+        let reject!: (error?: unknown) => void;
         const errors: any[] = [];
         const r = c.root((r) => {
-            r.recover((err) => { errors.push((err.error as any).message); });
+            r.recover((err) => { errors.push((err.error as Error).message); });
             r.post(t, (cx) => {
                 cx.set(t, 2);
                 cx.suspend((_, rej) => (reject = rej));

@@ -760,7 +760,7 @@ describe("error propagation", () => {
         let failed!: Effect;
         const r1 = c.root((r) => {
             r.recover((e) => {
-                log.push("recovered:" + (e.error as any).message);
+                log.push("recovered:" + (e.error as Error).message);
                 return true;
             });
             failed = r.effect(() => {
@@ -782,7 +782,7 @@ describe("error propagation", () => {
         let leaf!: Effect;
         c.root((r) => {
             r.recover((e) => {
-                log.push("root:" + (e.error as any).message);
+                log.push("root:" + (e.error as Error).message);
                 return true;
             });
             r.effect((cx) => {

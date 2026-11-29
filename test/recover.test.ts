@@ -428,7 +428,7 @@ describe("recover", () => {
                     r.effect(c => {
                         c.cleanup(() => { log.push("clean"); });
                         c.recover(err => {
-                            log.push("rec:" + (err.error as any).message);
+                            log.push("rec:" + (err.error as Error).message);
                             throw err;
                         });
                         c.effect(() => { throw new Error("boom"); });

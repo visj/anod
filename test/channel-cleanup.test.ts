@@ -259,7 +259,7 @@ describe("waiters of a disposed task", () => {
         return cx.suspend(new Promise(() => {}), (v) => v);
       });
       r.spawn((cx) => {
-        cx.recover((e) => log.push("spawn " + e.type + " " + (e.error as any).message));
+        cx.recover((e) => log.push("spawn " + e.type + " " + (e.error as Error).message));
         cx.suspend(t, () => {
           log.push("never");
         });

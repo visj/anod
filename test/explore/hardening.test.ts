@@ -398,7 +398,7 @@ describeSrc("27: a callback that settles synchronously ends a spawn's activation
         const seen: any[] = [];
         c.root((r) => {
             r.recover((err) => {
-                seen.push((err.error as any).message);
+                seen.push((err.error as Error).message);
                 return true;
             });
             r.spawn((cx) => {
@@ -578,7 +578,7 @@ describeSrc("D4: a bound node whose dep was disposed", () => {
         let e;
         c.root((r) => {
             r.recover((err) => {
-                errors.push((err.error as any).message);
+                errors.push((err.error as Error).message);
                 return true;
             });
             e = r.effect(dep, () => {
@@ -702,7 +702,7 @@ describe("D2: an owner's children are disposed before its cleanups run", () => {
             runs++;
             const v = cx.get(s);
             cx.recover((err) => {
-                caught.push(v + ":" + (err.error as any).message);
+                caught.push(v + ":" + (err.error as Error).message);
                 return true;
             });
             cx.effect((cx2) => {
@@ -1203,8 +1203,8 @@ describe("D10: a wait that closes a wait cycle is rejected", () => {
         expect(b.is(Status.Loading)).toBe(false);
         expect(a.is(Status.Error)).toBe(true);
         expect(b.is(Status.Error)).toBe(true);
-        expect((c.peek(b) as any).error.message).toBe("Cycle detected");
-        expect((c.peek(a) as any).error.message).toBe("Cycle detected");
+        expect((c.peek(b) as Defect<Error>).error.message).toBe("Cycle detected");
+        expect((c.peek(a) as Defect<Error>).error.message).toBe("Cycle detected");
     });
 
     /** PORTED to callbacks (2026-11-28). */

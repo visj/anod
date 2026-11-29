@@ -152,7 +152,7 @@ describe("a scope in its owner's tree", () => {
 		let caught = null;
 		c.root((r) => {
 			r.recover((err) => {
-				caught = (err.error as any).message;
+				caught = (err.error as Error).message;
 			});
 			r.effect((e) => {
 				makeScope(e, (sc) => {

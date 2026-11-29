@@ -170,7 +170,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
             runs++;
             const v = cx.get(s);
             cx.recover((err) => {
-                caught.push(v + ": " + (err.error as any).message);
+                caught.push(v + ": " + (err.error as Error).message);
             });
             cx.cleanup(() => {
                 throw new Error("own " + v);
@@ -203,13 +203,13 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
         let e!: Effect;
         c.root((r) => {
             r.recover((err) => {
-                caught.push("root: " + (err.error as any).message);
+                caught.push("root: " + (err.error as Error).message);
             });
             e = r.effect((cx) => {
                 runs++;
                 cx.get(s);
                 cx.recover((err) => {
-                    caught.push("own: " + (err.error as any).message);
+                    caught.push("own: " + (err.error as Error).message);
                     throw err;
                 });
                 cx.cleanup(() => {
@@ -261,7 +261,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
         const caught: any[] = [];
         const r = c.root((r) => {
             r.recover((err) => {
-                caught.push((err.error as any).message);
+                caught.push((err.error as Error).message);
             });
             r.effect((cx) => {
                 cx.cleanup(() => {
@@ -300,7 +300,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
         const caught: any[] = [];
         c.root((r) => {
             r.recover((err) => {
-                caught.push((err.error as any).message);
+                caught.push((err.error as Error).message);
             });
             r.effect((cx) => {
                 const v = cx.get(s);
@@ -333,7 +333,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
         let e!: Effect;
         c.root((r) => {
             r.recover((err) => {
-                caught.push((err.error as any).message);
+                caught.push((err.error as Error).message);
             });
             e = r.effect((cx) => {
                 const v = cx.get(s);
@@ -1107,7 +1107,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
         const err = thrown(() => c.dispose(r));
         expect(log).toEqual(["subscribe", "spawn", "effect", "task", "compute"]);
         expect(err.type).toBe(Defect.Panic);
-        expect(errorsOf(err).map((e) => (e as any).message)).toEqual(Array(5).fill("Cannot read a disposed node or yourself"));
+        expect(errorsOf(err).map((e) => (e as Error).message)).toEqual(Array(5).fill("Cannot read a disposed node or yourself"));
     });
 
     test("a root's handler that creates a child while the root is being disposed: the creation error reaches the caller", () => {

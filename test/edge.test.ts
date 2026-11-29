@@ -811,7 +811,7 @@ describe("edge cases", () => {
             const c1 = c.compute(() => { throw new Error("rethrow me"); });
             expect(c1.is(Status.Error)).toBe(true);
             expect(c.peek(c1).type).toBe(2);
-            expect((c.peek(c1).error as any).message).toBe("rethrow me");
+            expect((c.peek(c1).error as Error).message).toBe("rethrow me");
         });
     });
 

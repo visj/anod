@@ -245,7 +245,7 @@ describe("c.post()", () => {
             c.effect((c) => { seen.push([c.get(qty), c.get(total), c.loading(qty)]); });
             c.post(qty, (c) => {
                 c.set(qty, 4);
-                request(c, "a", (answer: any) => {
+                request(c, "a", (answer: { qty: number; total: number }) => {
                     c.set(qty, answer.qty);
                     c.set(total, answer.total);
                 });
@@ -262,7 +262,7 @@ describe("c.post()", () => {
                 c.suspend(() => { throw new Error("bad request"); });
             });
             expect(qty.is(Status.Error)).toBe(true);
-            expect((c.error(qty)!.error as any).message).toBe("bad request");
+            expect((c.error(qty)!.error as Error).message).toBe("bad request");
             expect(under(qty)).toBe(1);
         });
 
@@ -337,9 +337,9 @@ describe("c.post()", () => {
             const { request, sent, take } = requests();
             const qty = c.channel(1);
             const seen = watch(qty);
-            const setQty = (c: any, n: any) => {
+            const setQty = (c: Post, n: number) => {
                 c.set(qty, n);
-                request(c, n, (answer: any) => { c.set(qty, answer); });
+                request(c, n, (answer) => { c.set(qty, answer); });
             };
             c.post(qty, setQty, 2);
             c.post(qty, setQty, 3);
@@ -363,8 +363,8 @@ describe("c.post()", () => {
         test("requests go one at a time, in the order the posts started", () => {
             const { request, sent, take } = requests();
             const list = c.channel("");
-            const add = (c: any, item: any) => {
-                c.set(list, (v: any) => v + item);
+            const add = (c: Post, item: string) => {
+                c.set(list, (v) => v + item);
                 request(c, item);
             };
             c.post(list, add, "a");
@@ -383,8 +383,8 @@ describe("c.post()", () => {
         test("a failure removes its own updater, and the later ones replay", () => {
             const { request, take } = requests();
             const list = c.channel("");
-            const add = (c: any, item: any) => {
-                c.set(list, (v: any) => v + item);
+            const add = (c: Post, item: string) => {
+                c.set(list, (v) => v + item);
                 request(c, item);
             };
             c.post(list, add, "a");
@@ -399,10 +399,10 @@ describe("c.post()", () => {
         test("an answer lands at its own post's place, under the later writes", () => {
             const { request, take } = requests();
             const list = c.channel("");
-            const add = (c: any, item: any) => {
-                c.set(list, (v: any) => v + item);
-                request(c, item, (saved: any) => {
-                    c.set(list, (v: any) => v.replace(item, saved));
+            const add = (c: Post, item: string) => {
+                c.set(list, (v) => v + item);
+                request(c, item, (saved) => {
+                    c.set(list, (v) => v.replace(item, saved));
                 });
             };
             c.post(list, add, "a");
@@ -416,9 +416,9 @@ describe("c.post()", () => {
         test("a full value in an answer does not hide the writes after it", () => {
             const { request, take } = requests();
             const list = c.channel("");
-            const add = (c: any, item: any) => {
-                c.set(list, (v: any) => v + item);
-                request(c, item, (full: any) => { c.set(list, full); });
+            const add = (c: Post, item: string) => {
+                c.set(list, (v) => v + item);
+                request(c, item, (full) => { c.set(list, full); });
             };
             c.post(list, add, "a");
             c.post(list, add, "b");
@@ -432,11 +432,11 @@ describe("c.post()", () => {
             const { request, take } = requests();
             const list = c.channel("");
             let runs = 0;
-            c.compute((c: any) => { runs++; return c.get(list); }, void 0, void 0);
+            c.compute((c) => { runs++; return c.get(list); }, void 0, void 0);
             const d = c.compute((c) => { runs++; return c.get(list).length; });
             c.effect((c) => { c.get(d); });
-            const add = (c: any, item: any) => {
-                c.set(list, (v: any) => v + item);
+            const add = (c: Post, item: string) => {
+                c.set(list, (v) => v + item);
                 request(c, item);
             };
             c.post(list, add, "a");
@@ -466,9 +466,9 @@ describe("c.post()", () => {
                     seen.push(c.get(board).from + "|" + c.get(board).to);
                 }
             });
-            const move = (c: any, item: any) => {
-                c.set(board, (v: any) => ({ from: v.from.replace(item, ""), to: v.to }));
-                c.set(board, (v: any) => ({ from: v.from, to: v.to + item }));
+            const move = (c: Post, item: string) => {
+                c.set(board, (v) => ({ from: v.from.replace(item, ""), to: v.to }));
+                c.set(board, (v) => ({ from: v.from, to: v.to + item }));
                 request(c, item);
             };
             c.post(board, move, "x");
@@ -556,7 +556,7 @@ describe("c.post()", () => {
                 } catch (e) {
                     value = "threw";
                 }
-                seen.push([err === null ? null : (err.error as any).message, value]);
+                seen.push([err === null ? null : (err.error as Error).message, value]);
             });
             c.post(ch, (c) => {
                 c.set(ch, 2);
@@ -571,7 +571,7 @@ describe("c.post()", () => {
             const qty = c.channel(1);
             const errors: any[] = [];
             const r = c.root((c) => {
-                c.recover((err) => { errors.push((err.error as any).message); });
+                c.recover((err) => { errors.push((err.error as Error).message); });
                 c.post(qty, (c) => {
                     c.set(qty, 2);
                     request(c, "a");
@@ -584,7 +584,7 @@ describe("c.post()", () => {
                 threw = true;
             }
             expect([errors, threw]).toEqual([[], false]);
-            expect((c.error(qty)!.error as any).message).toBe("offline");
+            expect((c.error(qty)!.error as Error).message).toBe("offline");
             expect(c.peek(qty)).toBe(1);
             c.dispose(r);
         });
@@ -606,8 +606,8 @@ describe("c.post()", () => {
             const { request, take } = requests();
             const ch = c.channel("");
             const seen = watch(ch);
-            const add = (c: any, item: any) => {
-                c.set(ch, (v: any) => v + item);
+            const add = (c: Post, item: string) => {
+                c.set(ch, (v) => v + item);
                 request(c, item);
             };
             c.post(ch, add, "a");
@@ -657,8 +657,8 @@ describe("c.post()", () => {
         test("a plain write after the failure, while posts are in flight, ends the error", () => {
             const { request, take } = requests();
             const ch = c.channel("");
-            const add = (c: any, item: any) => {
-                c.set(ch, (v: any) => v + item);
+            const add = (c: Post, item: string) => {
+                c.set(ch, (v) => v + item);
                 request(c, item);
             };
             c.post(ch, add, "a");
@@ -729,12 +729,12 @@ describe("c.post()", () => {
         test("a second failure replaces the first error", () => {
             const { request, take } = requests();
             const ch = c.channel(1);
-            const add = (c: any, n: any) => { c.set(ch, n); request(c, n); };
+            const add = (c: Post, n: number) => { c.set(ch, n); request(c, n); };
             c.post(ch, add, 2);
             c.post(ch, add, 3);
             take(2).fail(new Error("first"));
             take(3).fail(new Error("second"));
-            expect((c.error(ch)!.error as any).message).toBe("second");
+            expect((c.error(ch)!.error as Error).message).toBe("second");
             expect(ch.is(Status.Loading)).toBe(false);
             expect(under(ch)).toBe(1);
         });
@@ -748,7 +748,7 @@ describe("c.post()", () => {
             });
             api.calls[0].resolve();
             await tick();
-            expect((c.error(ch)!.error as any).message).toBe("parse");
+            expect((c.error(ch)!.error as Error).message).toBe("parse");
             expect(under(ch)).toBe(1);
         });
 
@@ -761,7 +761,7 @@ describe("c.post()", () => {
             });
             api.calls[0].reject(new Error("no"));
             await tick();
-            expect((c.error(ch)!.error as any).message).toBe("no");
+            expect((c.error(ch)!.error as Error).message).toBe("no");
             expect(under(ch)).toBe(1);
         });
 
@@ -782,10 +782,10 @@ describe("c.post()", () => {
         test("onReject that returns handles it: the post succeeds, and its write is kept", () => {
             const ch = c.channel(1);
             let handled;
-            let fail!: (error?: any) => void;
+            let fail!: (error?: unknown) => void;
             c.post(ch, (c) => {
                 c.set(ch, 2);
-                c.suspend((_, reject) => { fail = reject; }, () => {}, (err) => { handled = (err.error as any).message; });
+                c.suspend((_, reject) => { fail = reject; }, () => {}, (err) => { handled = (err.error as Error).message; });
             });
             fail(new Error("no"));
             expect(handled).toBe("no");
@@ -794,13 +794,13 @@ describe("c.post()", () => {
 
         test("onReject that throws fails it", () => {
             const ch = c.channel(1);
-            let fail!: (error?: any) => void;
+            let fail!: (error?: unknown) => void;
             c.post(ch, (c) => {
                 c.set(ch, 2);
                 c.suspend((_, reject) => { fail = reject; }, () => {}, () => { throw new Error("rethrown"); });
             });
             fail(new Error("no"));
-            expect((c.error(ch)!.error as any).message).toBe("rethrown");
+            expect((c.error(ch)!.error as Error).message).toBe("rethrown");
             expect(under(ch)).toBe(1);
         });
 
@@ -834,7 +834,7 @@ describe("c.post()", () => {
                     throw new Error("boom");
                 });
             }).toThrow();
-            expect((c.error(ch)!.error as any).message).toBe("no");
+            expect((c.error(ch)!.error as Error).message).toBe("no");
             expect(under(ch)).toBe(1);
         });
 
@@ -852,7 +852,7 @@ describe("c.post()", () => {
             });
             take("inner").fail(new Error("inner failed"));
             take("outer").ok();
-            expect((c.error(inner)!.error as any).message).toBe("inner failed");
+            expect((c.error(inner)!.error as Error).message).toBe("inner failed");
             expect(c.peek(inner)).toBe(1);
             expect([c.peek(outer), outer.is(Status.Error)]).toEqual([2, false]);
         });
@@ -939,9 +939,9 @@ describe("c.post()", () => {
         test("while posts are unsettled: it shows at once, and nothing is dropped", () => {
             const { request, sent, take } = requests();
             const qty = c.channel(1);
-            const setQty = (c: any, n: any) => {
+            const setQty = (c: Post, n: number) => {
                 c.set(qty, n);
-                request(c, n, (answer: any) => { c.set(qty, answer); });
+                request(c, n, (answer) => { c.set(qty, answer); });
             };
             c.post(qty, setQty, 2);
             c.post(qty, setQty, 3);
@@ -973,7 +973,7 @@ describe("c.post()", () => {
             const guess = { text: "sending" };
             c.post(list, (c) => {
                 c.set(list, (v) => v.concat(guess));
-                request(c, "a", (saved: any) => {
+                request(c, "a", (saved) => {
                     c.set(list, (v) => v.map((m) => (m === guess ? saved : m)));
                 });
             });
@@ -1196,7 +1196,7 @@ describe("c.post()", () => {
             let got;
             c.post(t, (c) => {
                 c.set(t, 2);
-                request(c, "a", (answer: any) => { c.set(t, answer); });
+                request(c, "a", (answer: number) => { c.set(t, answer); });
             });
             const r = c.root((c) => {
                 c.spawn((c) => {
@@ -1216,9 +1216,9 @@ describe("c.post()", () => {
         test("its step gets the answer of its request, which is sent in turn, and its return ends the post", async () => {
             const api = endpoint();
             const qty = c.channel(1);
-            const setQty = (c: any, n: any) => {
+            const setQty = (c: Post, n: number) => {
                 c.set(qty, n);
-                c.suspend(() => api(n), (answer: any) => {
+                c.suspend(() => api(n), (answer) => {
                     c.set(qty, answer);
                 });
             };
@@ -1245,7 +1245,7 @@ describe("c.post()", () => {
             expect(c.peek(qty)).toBe(2);
             api.calls[0].reject(new Error("offline"));
             await tick();
-            expect((c.error(qty)!.error as any).message).toBe("offline");
+            expect((c.error(qty)!.error as Error).message).toBe("offline");
             expect(under(qty)).toBe(1);
         });
 
@@ -1253,8 +1253,8 @@ describe("c.post()", () => {
             const api = endpoint();
             const list = c.channel("");
             const steps: any[] = [];
-            const add = (c: any, item: any) => {
-                c.set(list, (v: any) => v + item);
+            const add = (c: Post, item: string) => {
+                c.set(list, (v) => v + item);
                 c.suspend(api(item), () => { steps.push(item); });
             };
             c.post(list, add, "a");
@@ -1274,8 +1274,8 @@ describe("c.post()", () => {
         test("a promise it returns is sent already, in no order", async () => {
             const api = endpoint();
             const list = c.channel("");
-            const add = (c: any, item: any) => {
-                c.set(list, (v: any) => v + item);
+            const add = (c: Post, item: string) => {
+                c.set(list, (v) => v + item);
                 return api(item);
             };
             c.post(list, add, "a");
@@ -1334,7 +1334,7 @@ describe("c.post()", () => {
             first.calls[0].reject(new Error("no"));
             await tick();
             expect(second.calls.length).toBe(0);
-            expect((c.error(from)!.error as any).message).toBe("no");
+            expect((c.error(from)!.error as Error).message).toBe("no");
             expect(under(from)).toBe("x");
         });
 
@@ -1513,7 +1513,7 @@ describe("c.post()", () => {
             const r = c.root((c) => {
                 c.post(t, (c) => {
                     c.set(t, 2);
-                    request(c, "a", (answer: any) => { c.set(t, answer); });
+                    request(c, "a", (answer: number) => { c.set(t, answer); });
                 });
             });
             c.dispose(r);
@@ -1669,7 +1669,7 @@ describe("c.post()", () => {
             let bad = false, answer1: any;
             const sent: any[] = [], readerErrors: any[] = [];
             const readers = c.root((c) => {
-                c.recover((err) => { readerErrors.push((err.error as any).message); });
+                c.recover((err) => { readerErrors.push((err.error as Error).message); });
                 c.effect((c) => {
                     c.get(t);
                     if (bad) {
@@ -1720,7 +1720,7 @@ describe("c.post()", () => {
 
         test("a failed post's error is on its channel before the next request is sent", () => {
             const a = c.channel("a0");
-            let fail!: (error?: any) => void, payload;
+            let fail!: (error?: unknown) => void, payload;
             c.post(a, (pc) => {
                 pc.set(a, "a1");
                 pc.suspend((_, reject) => { fail = reject; });
@@ -1728,7 +1728,7 @@ describe("c.post()", () => {
             c.post(a, (pc) => {
                 pc.set(a, (v) => v + "+x");
                 pc.suspend((resolve) => {
-                    payload = [a.is(Status.Error), (c.error(a)!.error as any).message, c.peek(a)];
+                    payload = [a.is(Status.Error), (c.error(a)!.error as Error).message, c.peek(a)];
                     resolve();
                 });
             });
@@ -1906,9 +1906,9 @@ describe("c.post()", () => {
         test("a request that posts again without end is stopped as a cycle", () => {
             const ch = c.channel(0);
             let posts = 0;
-            const again = (pc: any) => {
+            const again = (pc: Post) => {
                 posts++;
-                pc.suspend((resolve: any) => {
+                pc.suspend((resolve) => {
                     resolve();
                     c.post(ch, again);
                 });
@@ -1956,9 +1956,9 @@ describe("c.post()", () => {
         test("a long chain of posts that each start the next is no cycle", () => {
             const t = c.channel(0);
             let left = 20000;
-            const next = (pc: any) => {
-                pc.set(t, (n: any) => n + 1);
-                pc.suspend((resolve: any) => {
+            const next = (pc: Post) => {
+                pc.set(t, (n) => n + 1);
+                pc.suspend((resolve) => {
                     resolve();
                     if (--left > 0) {
                         c.post(t, next);
@@ -2061,8 +2061,8 @@ describe("c.post()", () => {
         test("settled writes fold into the first slot of the log", () => {
             const { request, take } = requests();
             const t = c.channel("");
-            const add = (c: any, item: any) => {
-                c.set(t, (v: any) => v + item);
+            const add = (c: Post, item: string) => {
+                c.set(t, (v) => v + item);
                 request(c, item);
             };
             c.post(t, add, "a");

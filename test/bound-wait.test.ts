@@ -235,7 +235,7 @@ describe("a setup and the thenable it returns race", () => {
 		c.effect((c) => { c.error(t); });
 		await settle();
 		expect(t.is(Status.Error)).toBe(true);
-		expect((c.error(t)!.error as any).message).toBe("boom");
+		expect((c.error(t)!.error as Error).message).toBe("boom");
 	});
 
 	test("the first answer wins: a reject before the promise settles fails the run", async () => {
@@ -249,7 +249,7 @@ describe("a setup and the thenable it returns race", () => {
 		});
 		c.effect((c) => { c.error(t); });
 		await settle();
-		expect((c.error(t)!.error as any).message).toBe("first");
+		expect((c.error(t)!.error as Error).message).toBe("first");
 	});
 
 	test("a stale async setup's resolve is dropped: the run that re-ran settles", async () => {

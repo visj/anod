@@ -159,7 +159,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
                 });
             });
             list.recover((e: any) => { caught.push("list: " + e.error.message); });
-            r.recover((e) => { caught.push("root: " + (e.error as any).message); });
+            r.recover((e) => { caught.push("root: " + (e.error as Error).message); });
         });
         c.set(bad, true);
         expect(caught).toEqual(["list: item failed"]);
@@ -177,7 +177,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
                     }
                 });
             });
-            r.recover((e) => { caught.push("root: " + (e.error as any).message); });
+            r.recover((e) => { caught.push("root: " + (e.error as Error).message); });
         });
         c.set(bad, true);
         expect(caught).toEqual(["root: item failed"]);

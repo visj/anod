@@ -143,7 +143,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		await settle();
 		expect(dst.is(Status.Error)).toBe(true);
 		expect(c.peek(dst)).toBe(c.peek(src));
-		expect((c.peek(dst) as any).type).toBe(Defect.Refuse);
+		expect((c.peek(dst) as Defect).type).toBe(Defect.Refuse);
 		c.dispose(r);
 	});
 
@@ -179,8 +179,8 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		g.resolve(1);
 		await settle();
 		expect(dst.is(Status.Error)).toBe(true);
-		expect((c.peek(dst) as any).type).toBe(Defect.Panic);
-		expect((c.peek(dst) as any).error).toBeInstanceOf(TypeError);
+		expect((c.peek(dst) as Defect).type).toBe(Defect.Panic);
+		expect((c.peek(dst) as Defect).error).toBeInstanceOf(TypeError);
 		c.dispose(r);
 	});
 
@@ -253,7 +253,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 			});
 			r.spawn((cx) => {
 				cx.recover((err) => {
-					errors.push((err.error as any).message);
+					errors.push((err.error as Error).message);
 					return true;
 				});
 				cx.suspend(task, () => {});
@@ -274,7 +274,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 			});
 			r.spawn((cx) => {
 				cx.suspend(task, () => {}, (err) => {
-					errors.push([err.type, (err.error as any).message]);
+					errors.push([err.type, (err.error as Error).message]);
 				});
 			});
 		});
@@ -517,7 +517,7 @@ describe("a run that ends before its callbacks run", () => {
 		});
 		const sp = c.spawn((c) => {
 			c.recover((e) => {
-				log.push("recover " + (e.error as any).message);
+				log.push("recover " + (e.error as Error).message);
 			});
 			c.suspend(src, (v) => {
 				log.push("spawn cb " + v);
@@ -531,7 +531,7 @@ describe("a run that ends before its callbacks run", () => {
 		expect(log).toEqual(["recover boom"]);
 		for (const t of [onTask, onPromise, onSetup]) {
 			expect(t.is(Status.Error)).toBe(true);
-			expect((c.peek(t) as any).error.message).toBe("boom");
+			expect((c.peek(t) as Defect<Error>).error.message).toBe("boom");
 		}
 		expect(sp.is(Status.Loading)).toBe(false);
 	});
@@ -581,7 +581,7 @@ describe("a run that ends before its callbacks run", () => {
 				cx.suspend(
 					bad,
 					(v) => v,
-					(e) => Promise.resolve("recovered:" + (e.error as any).message)
+					(e) => Promise.resolve("recovered:" + (e.error as Error).message)
 				)
 			);
 			r.effect((cx) => cx.get(t));

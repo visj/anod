@@ -87,7 +87,7 @@ describe("what waited for a shielded run", () => {
       r.recover(() => log.push("root recover"));
       sp = r.spawn((cx) => {
         cx.shield(true);
-        cx.recover((e) => log.push("own recover " + (e.error as any).message));
+        cx.recover((e) => log.push("own recover " + (e.error as Error).message));
         cx.cleanup(() => log.push("clean"));
         cx.suspend(d.promise, () => {
           log.push("continued");

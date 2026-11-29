@@ -1554,7 +1554,7 @@ describe("c.fatal() ends a held disposal", () => {
             t = r.task((cx) => cx.suspend(d.promise, (v) => v));
         });
         const r = c.root((r) => {
-            r.recover((e) => log.push("caught " + (e.error as any).message));
+            r.recover((e) => log.push("caught " + (e.error as Error).message));
             r.cleanup(() => log.push("root"));
             r.spawn((cx) => {
                 cx.shield(true);

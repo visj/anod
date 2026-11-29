@@ -1003,7 +1003,7 @@ describe("stale results are dropped", () => {
 				const X = r.compute((cx) => (cx.error(T) ? "failed" : "ok"));
 				r.spawn((cx) => {
 					cx.recover((e) => {
-						log.push("recover:" + (e.error as any).message);
+						log.push("recover:" + (e.error as Error).message);
 					});
 					if (cx.get(X) === "failed") {
 						log.push("fallback");

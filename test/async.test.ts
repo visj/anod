@@ -110,7 +110,7 @@ describe("async", () => {
 
       expect(c1.is(Status.Error)).toBe(true);
       expect(c.peek(c1).type).toBe(2);
-      expect((c.peek(c1).error as any).message).toBe("async error");
+      expect((c.peek(c1).error as Error).message).toBe("async error");
     });
 
     test("clears error on subsequent successful resolution", async () => {
@@ -1609,7 +1609,7 @@ describe("a loading task whose re-run ends synchronously", () => {
     const got: any[] = [];
     c.spawn((c) => {
       c.recover((e) => {
-        errs.push((e.error as any).message);
+        errs.push((e.error as Error).message);
         return true;
       });
       c.suspend(t, (v) => {
@@ -1638,7 +1638,7 @@ describe("a loading task whose re-run ends synchronously", () => {
     });
     const seen: any[] = [];
     c.effect((c) => {
-      seen.push([c.loading(t), c.error(t) ? (c.error(t)!.error as any).message : null]);
+      seen.push([c.loading(t), c.error(t) ? (c.error(t)!.error as Error).message : null]);
     });
     expect(seen).toEqual([[false, "first"]]);
     c.set(mode, 1);
@@ -2203,7 +2203,7 @@ describe("waiting on a task", () => {
     const log: any[] = [];
     c.spawn((c) => {
       c.recover((e) => {
-        log.push("recover " + (e.error as any).message);
+        log.push("recover " + (e.error as Error).message);
       });
       const v = c.get(s);
       const child = c.task((c) => {
@@ -2330,7 +2330,7 @@ describe("wait cycles", () => {
     c.peek(a);
     await flush(20);
     expect(a.is(Status.Loading) || b.is(Status.Loading)).toBe(false);
-    const errs = [a, b].filter((t) => t.is(Status.Error)).map((t) => String((c.peek(t) as any).error.message));
+    const errs = [a, b].filter((t) => t.is(Status.Error)).map((t) => String((c.peek(t) as Defect<Error>).error.message));
     expect(errs.some((m) => m.includes("Cycle detected"))).toBe(true);
   });
 
@@ -2363,7 +2363,7 @@ describe("wait cycles", () => {
     expect(cc.is(Status.Error)).toBe(true);
     expect(c.peek(c.task((c) => {
       const e = c.error(cc);
-      return e && (e.error as any).message;
+      return e && (e.error as Error).message;
     }))).toBe("Cycle detected");
   });
 
@@ -2428,7 +2428,7 @@ describe("wait cycles", () => {
     c.peek(t);
     await flush();
     expect(t.is(Status.Error)).toBe(true);
-    expect((c.peek(c.compute((c) => c.error(t)))!.error as any).message).toBe("Cycle detected");
+    expect((c.peek(c.compute((c) => c.error(t)))!.error as Error).message).toBe("Cycle detected");
   });
 
   test("a task that waits on itself in a step fails instead of loading forever", async () => {
@@ -2616,7 +2616,7 @@ describe("waiting on a task that is written", () => {
     const failed: any[] = [];
     const owner = c.root((c) => {
       c.recover((e) => {
-        failed.push((e.error as any).message);
+        failed.push((e.error as Error).message);
       });
       c.post(r, (c) => {
         c.set(r, 2);
@@ -2627,7 +2627,7 @@ describe("waiting on a task that is written", () => {
     const errs: any[] = [];
     const sp = c.spawn((c) => {
       c.recover((e) => {
-        errs.push((e.error as any).message);
+        errs.push((e.error as Error).message);
       });
       c.suspend(r, (v) => {
         got.push(v);
@@ -2660,7 +2660,7 @@ describe("waiting on a task that is written", () => {
       c.suspend(r, (v) => {
         log.push("got " + v);
       }, (e) => {
-        log.push((e instanceof Defect) + " " + (e.error as any).message);
+        log.push((e instanceof Defect) + " " + (e.error as Error).message);
       });
     });
     d.reject(new Error("nope"));

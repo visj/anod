@@ -97,7 +97,7 @@ describe("channel(value)", () => {
         /** The global c.error() gives the Defect; c.peek() the value
          *  the failed write was taken out of. */
         expect(c.error(cart) instanceof Defect).toBe(true);
-        expect((c.error(cart)!.error as any).message).toBe("offline");
+        expect((c.error(cart)!.error as Error).message).toBe("offline");
         expect(c.peek(cart)).toEqual(["a"]);
         expect(cart.is(Status.Error)).toBe(true);
     });
@@ -115,7 +115,7 @@ describe("channel(value)", () => {
                     value = "threw " + err.error.message;
                 }
                 const err = c.error(cart);
-                seen.push(err === null ? value : value + " " + (err.error as any).message);
+                seen.push(err === null ? value : value + " " + (err.error as Error).message);
             });
         });
         c.post(cart, (c) => {
@@ -241,7 +241,7 @@ describe("channel(value)", () => {
         expect(shown()).toBe(3);
         failed(take("B"));
         expect(qty.is(Status.Loading)).toBe(false);
-        expect((c.error(qty)!.error as any).message).toBe("offline");
+        expect((c.error(qty)!.error as Error).message).toBe("offline");
         expect(c.peek(qty)).toBe(2);
     });
 
@@ -365,7 +365,7 @@ describe("channel(value)", () => {
                 log.push("resolve " + n);
                 return n;
             }, (err) => {
-                log.push("reject " + (err.error as any).message);
+                log.push("reject " + (err.error as Error).message);
                 return -1;
             });
         });
@@ -558,7 +558,7 @@ describe("channel(value)", () => {
                 log.push("resolve " + n);
                 return n;
             }, (err) => {
-                log.push("reject " + (err instanceof Defect) + " " + (err.error as any).message);
+                log.push("reject " + (err instanceof Defect) + " " + (err.error as Error).message);
                 return -1;
             });
         });

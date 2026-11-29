@@ -82,7 +82,7 @@ describe("recover: handled unless the handler throws", () => {
             });
             r.effect((cx) => {
                 cx.recover((err) => {
-                    seen.push("first: " + (err.error as any).message);
+                    seen.push("first: " + (err.error as Error).message);
                     throw "replaced";
                 });
                 cx.recover((err) => {
@@ -667,7 +667,7 @@ describe("a FATAL a handler escalates to during a disposal", () => {
             });
             r.effect((cx) => {
                 cx.recover((err) => {
-                    seen.push("own: " + (err.error as any).message);
+                    seen.push("own: " + (err.error as Error).message);
                     cx.fatal(err);
                 });
                 cx.cleanup(() => {
@@ -677,7 +677,7 @@ describe("a FATAL a handler escalates to during a disposal", () => {
         });
         const err = thrown(() => c.dispose(r1));
         expect(isFatal(err)).toBe(true);
-        expect(errorsOf(err).map((e) => (e as any).message)).toEqual(["cleanup"]);
+        expect(errorsOf(err).map((e) => (e as Error).message)).toEqual(["cleanup"]);
         expect(seen).toEqual(["own: cleanup"]);
         expect(r1.is(Status.Disposed)).toBe(true);
     });

@@ -264,7 +264,7 @@ describe("dispose", () => {
 
             let cleanups = 0;
             const r = c.root((r) => {
-                r.recover((err) => { errors.push((err.error as any).message); });
+                r.recover((err) => { errors.push((err.error as Error).message); });
                 r.spawn((cx) => {
                     cx.cleanup(() => { cleanups++; });
                     cx.suspend(taskB, () => { });
@@ -819,7 +819,7 @@ describe("disposing a node others read", () => {
         const errs: any[] = [];
         const seen: any[] = [];
         c.root((r) => {
-            r.recover((e) => errs.push((e.error as any).message));
+            r.recover((e) => errs.push((e.error as Error).message));
             k = r.compute((cx) => cx.get(s) + 1);
             r.effect((cx) => {
                 cx.get(t);

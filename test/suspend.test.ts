@@ -1159,7 +1159,7 @@ describe("suspend(setupFn): resolve and reject", () => {
 	});
 
 	test("a reject fails the run with a PANIC holding what it was given, called later or before the fn returns", () => {
-		let rej!: (error?: any) => void;
+		let rej!: (error?: unknown) => void;
 		const t = c.task((c) =>
 			c.suspend((_, reject) => {
 				rej = reject;

@@ -167,7 +167,7 @@ describe("error types", () => {
         throw new Error("oops");
       });
       expect(c.peek(c1).type).toBe(Defect.Panic);
-      expect((c.peek(c1).error as any).message).toBe("oops");
+      expect((c.peek(c1).error as Error).message).toBe("oops");
     });
 
     test("throwing a non-Error produces PANIC wrapping the value", () => {
@@ -228,7 +228,7 @@ describe("Defect identity", () => {
       });
     });
     c.set(s, 1);
-    expect((c.peek(a) as any).type).toBe(Defect.Panic);
+    expect((c.peek(a) as Defect).type).toBe(Defect.Panic);
     expect(seen).toBe(c.peek(a));
   });
 

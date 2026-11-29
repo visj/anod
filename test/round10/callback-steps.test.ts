@@ -182,7 +182,7 @@ describe("pinned (passing)", () => {
 		const loading = c.task((c) => c.suspend(new Promise(() => {}), () => {}));
 		const seen: any[] = [];
 		const t = c.task((c) => c.suspend(bad, () => { }, (err) => {
-			seen.push(err instanceof Defect ? (err.error as any).message : "raw");
+			seen.push(err instanceof Defect ? (err.error as Error).message : "raw");
 			return c.suspend(loading, () => { }, (err) => {
 				seen.push(err instanceof Defect && err.type === Defect.Panic ? "panic" : "other");
 				return c.suspend(Promise.resolve(7), (v) => v + 1);
@@ -202,7 +202,7 @@ describe("pinned (passing)", () => {
 			then() {
 				throw new Error("then threw");
 			}
-		}, () => "no", (err) => err instanceof Defect ? (err.error as any).message : "raw"));
+		}, () => "no", (err) => err instanceof Defect ? (err.error as Error).message : "raw"));
 		expect(c.peek(t)).toBe("then threw");
 		c.dispose(t);
 	});

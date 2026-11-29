@@ -483,7 +483,7 @@ describe("pinned (passing)", () => {
             got.push(v);
             c.suspend([d1.promise, d2.promise], () => { }, (e) => {
               got.push(e.error);
-              c.suspend([bad, 1], () => { }, (e) => { got.push(e instanceof Defect && (e.error as any).message); });
+              c.suspend([bad, 1], () => { }, (e) => { got.push(e instanceof Defect && (e.error as Error).message); });
             });
           });
         });
@@ -674,7 +674,7 @@ describe("pinned (passing)", () => {
     await tick();
     expect(c.peek(a)).toBe(4);
     expect(b.is(Status.Error)).toBe(true);
-    expect((c.peek(b) as any).error).toBe("no");
+    expect((c.peek(b) as Defect).error).toBe("no");
     c.dispose(r);
   });
 });

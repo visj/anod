@@ -76,7 +76,7 @@ describe("README", () => {
 		await settle();
 		answers[1].reject(new Error("Network error"));
 		await settle();
-		expect((c.error(likes)!.error as any).message).toBe("Network error");
+		expect((c.error(likes)!.error as Error).message).toBe("Network error");
 		button.onclick!();
 		await settle();
 		expect(shown).toEqual(["0", "1 (saving)", "2 (saving)", "1 (couldn't save)", "2 (saving)"]);

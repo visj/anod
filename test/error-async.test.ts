@@ -505,8 +505,8 @@ describe("a task that fails", () => {
         });
         expect(t.is(Status.Error)).toBe(true);
         expect(t.is(Status.Loading)).toBe(false);
-        expect((c.peek(t) as any).type).toBe(Defect.Panic);
-        expect((c.peek(t) as any).error).toBe("now");
+        expect((c.peek(t) as Defect).type).toBe(Defect.Panic);
+        expect((c.peek(t) as Defect).error).toBe("now");
     });
 });
 
@@ -573,7 +573,7 @@ describe("callback suspends that fail", () => {
 
     test("an array await stops at the first member that failed: a later member's failure runs nothing", async () => {
         const log: any[] = [];
-        let rej1!: (error?: any) => void, rej2: any;
+        let rej1!: (error?: unknown) => void, rej2: any;
         c.root((r) => {
             const t1 = r.task((cx) => {
                 cx.suspend((ok, no) => {
@@ -773,7 +773,7 @@ describe("whoever settled it gets what no handler took", () => {
             t = r.task((cx) => cx.suspend(never(), () => {}));
         });
         c.root((r2) => {
-            r2.recover((err) => seen.push((err.error as any).message));
+            r2.recover((err) => seen.push((err.error as Error).message));
             sp = r2.spawn((cx) => {
                 cx.suspend(t, () => {});
             });

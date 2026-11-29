@@ -245,7 +245,7 @@ describe("an owner's teardown and the waiters inside it", () => {
         const seen = [];
         const r = c.root((r) => {
             r.recover((err) => {
-                seen.push("root recover: " + (err.error as any).message);
+                seen.push("root recover: " + (err.error as Error).message);
                 return true;
             });
             waitOnTask(r, false, (cx: any, task: any) => {
@@ -335,7 +335,7 @@ describe("an owner's teardown and the waiters inside it", () => {
                 cx.suspend(task, () => {
                     seen.push("body finished");
                 }, (err) => {
-                    seen.push("catch: " + (err.error as any).message);
+                    seen.push("catch: " + (err.error as Error).message);
                     seen.push("body finished");
                 });
             });
@@ -534,7 +534,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
      * rejectTask() is the bug. Expected: nothing is thrown.
      */
     test("a callback waiter without onReject, disposed during a failing settle, is skipped", async () => {
-        let rejectTask!: (error?: any) => void;
+        let rejectTask!: (error?: unknown) => void;
         let other: any;
         let thrown = null;
         const r = c.root((r) => {
@@ -853,8 +853,8 @@ describe("the error a disposed task hands its waiters", () => {
         await wait();
         expect(waiter.is(Status.Error)).toBe(true);
         expect(c.peek(waiter)).toBeInstanceOf(Defect);
-        expect((c.peek(waiter) as any).type).toBe(Defect.Panic);
-        expect((c.peek(waiter) as any).error.message).toBe("Awaited task was disposed");
+        expect((c.peek(waiter) as Defect).type).toBe(Defect.Panic);
+        expect((c.peek(waiter) as Defect<Error>).error.message).toBe("Awaited task was disposed");
         c.dispose(r);
     });
 });

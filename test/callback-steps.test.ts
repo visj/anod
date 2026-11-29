@@ -80,7 +80,7 @@ describe("a spawn with callback steps", () => {
 		const errors: any[] = [];
 		const r = c.root((r) => {
 			r.recover((err) => {
-				errors.push((err.error as any).message);
+				errors.push((err.error as Error).message);
 				return true;
 			});
 			r.spawn((c) => {

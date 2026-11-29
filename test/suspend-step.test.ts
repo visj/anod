@@ -746,7 +746,7 @@ describe("a step that suspends on a task without callbacks before its callback s
 		const db = deferred();
 		c.root((r) => {
 			r.recover((err) => {
-				log.push((err.error as any).message);
+				log.push((err.error as Error).message);
 				return true;
 			});
 			const settled = r.task(() => 1);
@@ -785,7 +785,7 @@ describe("a step that suspends on a task without callbacks before its callback s
 		db.resolve("b");
 		await settle();
 		expect(t.is(Status.Error)).toBe(true);
-		expect((c.peek(c.compute((cx) => cx.error(t)))!.error as any).message).toBe("Cannot call suspend() on a node that is already suspended");
+		expect((c.peek(c.compute((cx) => cx.error(t)))!.error as Error).message).toBe("Cannot call suspend() on a node that is already suspended");
 	});
 });
 
@@ -934,7 +934,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 			const a = c.task(() => "a");
 			c.suspend(a, () => {
 				const b = c.task((c) => c.suspend(d.promise));
-				const step = c.suspend(b, () => seen.push("resolved"), (e) => seen.push(e.type + ":" + (e.error as any).message));
+				const step = c.suspend(b, () => seen.push("resolved"), (e) => seen.push(e.type + ":" + (e.error as Error).message));
 				c.dispose(b);
 				return step;
 			});
@@ -1194,7 +1194,7 @@ describe("what a step registers and creates belongs to the run", () => {
 		const errors: any[] = [];
 		const r = c.root((r) => {
 			r.recover((e) => {
-				errors.push((e.error as any).message);
+				errors.push((e.error as Error).message);
 				return true;
 			});
 			r.spawn((c) => {
@@ -1358,7 +1358,7 @@ describe("glitch free: a step's writes land, and their effects run, before a set
 		const errors: any[] = [];
 		const r = c.root((r) => {
 			r.recover((e) => {
-				errors.push((e.error as any).message);
+				errors.push((e.error as Error).message);
 				return true;
 			});
 			r.spawn((c) => {
@@ -1426,7 +1426,7 @@ describe("posts: request forms and a step's ends", () => {
 		const u = c.channel(0);
 		const r = c.root((r) => {
 			r.recover((e) => {
-				errors.push((e.error as any).message);
+				errors.push((e.error as Error).message);
 				return true;
 			});
 			r.post(t, (c) => {
@@ -1446,7 +1446,7 @@ describe("posts: request forms and a step's ends", () => {
 		expect(errors).toEqual([]);
 		for (const ch of [t, u]) {
 			expect([ch.is(Status.Error), ch.is(Status.Loading)]).toEqual([true, false]);
-			expect((c.error(ch)!.error as any).message).toBe("Cannot both suspend() and return a thenable");
+			expect((c.error(ch)!.error as Error).message).toBe("Cannot both suspend() and return a thenable");
 			/** Its write is taken back: c.peek() and an updater get the value from before. */
 			expect(c.peek(ch)).toBe(0);
 			let under;
@@ -1463,7 +1463,7 @@ describe("two ends, and setups with steps", () => {
 		let t!: Task<number>;
 		const r = c.root((r) => {
 			r.recover((e) => {
-				errors.push((e.error as any).message);
+				errors.push((e.error as Error).message);
 				return true;
 			});
 			t = r.task((c) => c.suspend(1, () => {

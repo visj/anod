@@ -350,7 +350,7 @@ describe("c.pending / c.rejected", () => {
                 }
                 const err = c.error(t);
                 if (err) {
-                    log.push("error:" + (err.error as any).message);
+                    log.push("error:" + (err.error as Error).message);
                     return;
                 }
                 log.push("data");
