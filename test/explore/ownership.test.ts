@@ -1,10 +1,10 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect, flush } from "#anod-internal";
-import type { Compute, Effect, RootContext } from "#anod";
+import type { Compute, Effect, EffectReader, RootContext } from "#anod";
 
-const refuse = (error: any) => new Defect(error, Defect.Refuse);
-const panic = (error: any) => new Defect(error, Defect.Panic);
+const refuse = (error: unknown) => new Defect(error, Defect.Refuse);
+const panic = (error: unknown) => new Defect(error, Defect.Panic);
 
 /**
  * Exploratory tests: ownership, disposal, cleanup/finalize and error
@@ -59,11 +59,11 @@ describeSrc("ownership", () => {
 
     test("effects nested beyond the initial level table update and dispose", () => {
         const s = c.signal(0);
-        const runs: any[] = [];
-        let leaf: any;
+        const runs: number[] = [];
+        let leaf!: EffectReader;
         const r1 = c.root((r) => {
-            const nest = (owner: any, depth: any) => {
-                owner.effect((cx: any) => {
+            const nest = (owner: RootContext, depth: number) => {
+                owner.effect((cx) => {
                     if (depth === 6) {
                         runs.push(cx.get(s));
                         leaf = cx;
@@ -849,7 +849,7 @@ describe("error propagation", () => {
 
     test("stable and plain computes recover once their dep stops throwing", () => {
         const s = c.signal(-1);
-        const make = (opts: any) => c.compute((cx) => {
+        const make = (opts: number) => c.compute((cx) => {
             const v = cx.get(s);
             if (v < 0) {
                 throw new Error("neg");
