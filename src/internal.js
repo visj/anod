@@ -1243,6 +1243,7 @@ function val(sender) {
 	}
 	if (state & (FLAG_STALE | FLAG_PENDING)) {
 		sender._refresh();
+		state = sender._flag;
 	}
 	let stamp = sender._stamp;
 	sender._stamp = version;
@@ -1251,7 +1252,7 @@ function val(sender) {
 	} else {
 		this._read(sender, stamp);
 	}
-	if (sender._flag & FLAG_ERROR) {
+	if (state & FLAG_ERROR) {
 		return failed(sender);
 	}
 	return sender._value;
@@ -4146,6 +4147,21 @@ function liveOf(ctx) {
 	return node === void 0 ? ctx : node;
 }
 
+/**
+ * The node of a task's or a spawn's context, as nodeOf(): the methods
+ * only a context has read it here, where it has two shapes, not every
+ * kind of node that liveOf() sees.
+ * @param {Context} ctx
+ * @returns {?}
+ */
+function ctxNode(ctx) {
+	let node = ctx._node;
+	if (node === null) {
+		throw new Error(ENDED);
+	}
+	return node;
+}
+
 /*
  * The methods of a context call the node's own, on the node. Written
  * out one by one, not copied in a loop, so that a compiler that renames
@@ -4175,7 +4191,7 @@ TaskContextProto.current = SpawnContextProto.current = function () {
  * @returns {T}
  */
 TaskContextProto.get = SpawnContextProto.get = function (sender) {
-	return nodeOf(this).get(sender);
+	return ctxNode(this).get(sender);
 };
 
 /** Reads as peek() does anywhere, an ended context's too. */
@@ -4190,7 +4206,7 @@ TaskContextProto.peek = SpawnContextProto.peek = peek;
  * @returns {boolean}
  */
 TaskContextProto.is = SpawnContextProto.is = function (flag) {
-	return nodeOf(this).is(flag);
+	return ctxNode(this).is(flag);
 };
 
 /**
@@ -4198,7 +4214,7 @@ TaskContextProto.is = SpawnContextProto.is = function (flag) {
  * @returns {void}
  */
 TaskContextProto.refresh = SpawnContextProto.refresh = function (node) {
-	nodeOf(this).refresh(node);
+	ctxNode(this).refresh(node);
 };
 
 /**
@@ -4207,7 +4223,7 @@ TaskContextProto.refresh = SpawnContextProto.refresh = function (node) {
  * @returns {boolean}
  */
 TaskContextProto.loading = SpawnContextProto.loading = function (tasks) {
-	return nodeOf(this).loading(tasks);
+	return ctxNode(this).loading(tasks);
 };
 
 /**
@@ -4234,7 +4250,7 @@ TaskContextProto.finalize = SpawnContextProto.finalize = function (fn) {
  * @returns {void}
  */
 TaskContextProto.equal = function (eq) {
-	nodeOf(this).equal(eq);
+	ctxNode(this).equal(eq);
 };
 
 /**
@@ -4243,7 +4259,7 @@ TaskContextProto.equal = function (eq) {
  * @returns {Defect}
  */
 TaskContextProto.refuse = function (val) {
-	return nodeOf(this).refuse(val);
+	return ctxNode(this).refuse(val);
 };
 
 /**
@@ -4252,7 +4268,7 @@ TaskContextProto.refuse = function (val) {
  * @returns {void}
  */
 SpawnContextProto.recover = function (fn) {
-	nodeOf(this).recover(fn);
+	ctxNode(this).recover(fn);
 };
 
 /**
@@ -4263,7 +4279,7 @@ SpawnContextProto.recover = function (fn) {
  * @returns {void}
  */
 TaskContextProto.set = SpawnContextProto.set = function (sender, value) {
-	nodeOf(this).set(sender, value);
+	ctxNode(this).set(sender, value);
 };
 
 /**
@@ -4274,7 +4290,7 @@ TaskContextProto.set = SpawnContextProto.set = function (sender, value) {
  * @returns {void}
  */
 TaskContextProto.touch = SpawnContextProto.touch = function (sender, fn) {
-	nodeOf(this).touch(sender, fn);
+	ctxNode(this).touch(sender, fn);
 };
 
 /**
@@ -4286,7 +4302,7 @@ TaskContextProto.touch = SpawnContextProto.touch = function (sender, fn) {
  * @returns {Compute}
  */
 SpawnContextProto.compute = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
-	return nodeOf(this).compute(depOrFn, fnOrSeed, optsOrSeed, opts);
+	return ctxNode(this).compute(depOrFn, fnOrSeed, optsOrSeed, opts);
 };
 
 /**
@@ -4298,7 +4314,7 @@ SpawnContextProto.compute = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
  * @returns {Compute}
  */
 SpawnContextProto.task = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
-	return nodeOf(this).task(depOrFn, fnOrSeed, optsOrSeed, opts);
+	return ctxNode(this).task(depOrFn, fnOrSeed, optsOrSeed, opts);
 };
 
 /**
@@ -4310,7 +4326,7 @@ SpawnContextProto.task = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
  * @returns {Effect}
  */
 SpawnContextProto.effect = function (depOrFn, fnOrOpts, optsOrArgs, args) {
-	return nodeOf(this).effect(depOrFn, fnOrOpts, optsOrArgs, args);
+	return ctxNode(this).effect(depOrFn, fnOrOpts, optsOrArgs, args);
 };
 
 /**
@@ -4322,7 +4338,7 @@ SpawnContextProto.effect = function (depOrFn, fnOrOpts, optsOrArgs, args) {
  * @returns {Effect}
  */
 SpawnContextProto.spawn = function (depOrFn, fnOrOpts, optsOrArgs, args) {
-	return nodeOf(this).spawn(depOrFn, fnOrOpts, optsOrArgs, args);
+	return ctxNode(this).spawn(depOrFn, fnOrOpts, optsOrArgs, args);
 };
 
 /**
@@ -4334,7 +4350,7 @@ SpawnContextProto.spawn = function (depOrFn, fnOrOpts, optsOrArgs, args) {
  * @returns {Subscribe}
  */
 SpawnContextProto.subscribe = function (dep, fn, args) {
-	return nodeOf(this).subscribe(dep, fn, args);
+	return ctxNode(this).subscribe(dep, fn, args);
 };
 
 /* Posts: writes to a channel that take time. */
@@ -6764,7 +6780,7 @@ RootProto.dispose = ComputeProto.dispose = EffectProto.dispose = contextDispose;
  * @returns {void}
  */
 TaskContextProto.dispose = SpawnContextProto.dispose = function (node, force) {
-	nodeOf(this).dispose(node, force);
+	ctxNode(this).dispose(node, force);
 };
 
 /**
