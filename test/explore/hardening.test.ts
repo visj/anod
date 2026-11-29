@@ -1,7 +1,7 @@
 import { describe, describeSrc, test, expect, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Compute, Spawn, Task } from "#anod";
+import type { Compute, Effect, Spawn, Task } from "#anod";
 import type { ReceiverFields, SenderFields } from "#anod-internal";
 
 /**
@@ -980,7 +980,7 @@ describe("35: a throwing cleanup on re-run leaves the previous run's children al
         const s = c.signal(0);
         const other = c.signal(0);
         const log: string[] = [];
-        let child: any = null;
+        let child = null as Effect | null;
         c.effect((cx) => {
             cx.recover(() => true);
             const v = cx.get(s);
@@ -1313,7 +1313,7 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
         const s = c.signal(1);
         const u = c.signal(100);
         const k = c.signal(0);
-        let resolveT: any = null;
+        let resolveT: (() => void) | null = null;
         const t = c.task((cx) => {
             const v = cx.get(s) + cx.get(u);
             cx.suspend((resolve) => {
@@ -1357,7 +1357,7 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
         const u = c.signal(100);
         const k = c.signal(0);
         const w = c.signal(7);
-        let resolveT: any = null;
+        let resolveT: (() => void) | null = null;
         c.task((cx) => {
             const v = cx.get(s) + cx.get(u);
             cx.suspend((resolve) => {
@@ -1391,7 +1391,7 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
         const u = c.signal(100);
         const k = c.signal(0);
         const w = c.signal(7);
-        let resolveT: any = null;
+        let resolveT: (() => void) | null = null;
         c.task((cx) => {
             const v = cx.get(s) + cx.get(u);
             cx.suspend((resolve) => {
@@ -1436,7 +1436,7 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
     test("a compute keeps a subscriber of the task it resolves", async () => {
         const k = c.signal(0);
         const w = c.signal(7);
-        let resolveT: any = null;
+        let resolveT: ((value: number | PromiseLike<number>) => void) | null = null;
         const t = c.task((cx) => {
             cx.suspend<number>((resolve) => {
                 resolveT = resolve;
@@ -1480,7 +1480,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
      */
     test("a task resolved in another node's run settles after it, like a write", () => {
         const k = c.signal(0);
-        let resolveT: any = null;
+        let resolveT: ((value: number | PromiseLike<number>) => void) | null = null;
         const t = c.task((cx) => {
             cx.suspend<number>((resolve) => {
                 resolveT = resolve;
