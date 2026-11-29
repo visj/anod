@@ -1,6 +1,6 @@
 import { describe, test, expect, deferred } from "#test-runner";
 import { c, Mode, Status, Defect } from "#anod";
-import type { Task } from "#anod";
+import type { Channel, Compute, Signal, SpawnReader, Task } from "#anod";
 
 /**
  * Round 10, the sync/async boundary: steps, each a transaction of its
@@ -116,14 +116,16 @@ describe("a step's queued writes land early", () => {
 	 * write of the tick that started it has landed", so it joins the step's tick).
 	 * PORTED to callbacks (2026-11-28).
 	 */
-	const entries: [string, (c: any, e?: any) => unknown][] = [
+	/** The nodes each entry acts on, made in the test's root. */
+	interface Env { x: Signal<number>; ch: Channel<number>; lazy: Compute<number>; task: Task<number> }
+	const entries: [string, (c: SpawnReader, e: Env) => unknown][] = [
 		["c.get(a stale compute)", (c, e) => c.get(e.lazy)],
 		["c.peek(a stale compute)", (c, e) => c.peek(e.lazy)],
 		["c.loading(a lazy task)", (c, e) => c.loading(e.task)],
-		["c.compute(fn)", (c, e) => c.compute((c: any) => c.get(e.x))],
-		["c.effect(fn)", (c, e) => c.effect((c: any) => c.get(e.x))],
-		["c.task(fn)", (c, e) => c.task((c: any) => Promise.resolve(c.get(e.x)))],
-		["c.spawn(fn)", (c, e) => c.spawn((c: any) => { c.get(e.x); })],
+		["c.compute(fn)", (c, e) => c.compute((c) => c.get(e.x))],
+		["c.effect(fn)", (c, e) => c.effect((c) => c.get(e.x))],
+		["c.task(fn)", (c, e) => c.task((c) => Promise.resolve(c.get(e.x)))],
+		["c.spawn(fn)", (c, e) => c.spawn((c) => { c.get(e.x); })],
 		["c.subscribe(dep, fn)", (c, e) => c.subscribe(e.x, () => {})],
 		["channel(value)", () => c.channel(5)],
 		["c.post(channel, fn)", (c, e) => c.post(e.ch, () => {})],
@@ -136,9 +138,13 @@ describe("a step's queued writes land early", () => {
 			const log: number[] = [];
 			let first = true;
 			c.root((c) => {
-				const e: any = { x: c.signal(0), ch: c.channel(0) };
-				e.lazy = c.compute((c) => c.get(e.x), 0, Mode.Lazy);
-				e.task = c.task((c) => Promise.resolve(c.get(e.x)), 0, Mode.Lazy);
+				const x = c.signal(0);
+				const e: Env = {
+					x,
+					ch: c.channel(0),
+					lazy: c.compute((c) => c.get(x), 0, Mode.Lazy),
+					task: c.task((c) => Promise.resolve(c.get(x)), 0, Mode.Lazy),
+				};
 				c.spawn((c) => {
 					if (!first) {
 						return;
