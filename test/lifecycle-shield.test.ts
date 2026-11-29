@@ -1,4 +1,4 @@
-import { describe, test, expect, isFatal } from "#test-runner";
+import { describe, test, expect, isFatal, thrown } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { TRACKING } from "#anod-internal";
 import type { Compute, Effect, EffectReader } from "#anod";
@@ -41,15 +41,6 @@ function shielded(c: any, promise: any, log: any, name: any) {
     });
 }
 
-/** Runs fn, and returns what it threw, or null. */
-function thrown(fn: any) {
-    try {
-        fn();
-    } catch (err) {
-        return err;
-    }
-    return null;
-}
 
 describe("owners held by a shield", () => {
     test("two shields under one owner: the owner re-runs once both have ended", async () => {

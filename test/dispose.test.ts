@@ -1,4 +1,4 @@
-import { describe, test, expect, expectCollected } from "#test-runner";
+import { describe, test, expect, expectCollected, thrown } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import type { Effect } from "#anod";
@@ -26,15 +26,6 @@ function shielded(c: any, promise: any, log: any, name: any) {
     });
 }
 
-/** Runs fn, and returns what it threw, or null. */
-function thrown(fn: any) {
-    try {
-        fn();
-    } catch (err) {
-        return err;
-    }
-    return null;
-}
 
 describe("dispose", () => {
     describe("scope", () => {

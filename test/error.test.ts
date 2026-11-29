@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, thrown } from "#test-runner";
 import { c, Mode, Status, Defect } from "#anod";
 import {  } from "#anod-internal";
 import type { Compute, Effect } from "#anod";
@@ -6,15 +6,6 @@ import type { Compute, Effect } from "#anod";
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
 
-/** Runs fn, and returns what it threw, or null. */
-function thrown(fn: any) {
-  try {
-    fn();
-  } catch (err) {
-    return err;
-  }
-  return null;
-}
 
 describe("error types", () => {
   describe("constants", () => {
@@ -412,7 +403,7 @@ describe("reading a failed compute", () => {
         cx.get(comp);
       });
     });
-    expect(thrown(() => c.set(s, 1))).toBe(null);
+    expect(() => c.set(s, 1)).not.toThrow();
     expect(seen.length).toBe(1);
     expect(seen[0]).toBe(c.peek(comp));
     expect(seen[0].error).toBe("eager");
@@ -430,18 +421,17 @@ describe("reading a failed compute", () => {
         cx.get(b);
       });
     });
-    expect(thrown(() => c.set(s, 1))).toBe(null);
+    expect(() => c.set(s, 1)).not.toThrow();
     expect(log).toEqual([Defect.Panic + " Cycle detected"]);
   });
 
   test("a compute created in root() that fails does not make root() throw", () => {
     let comp!: Compute<never>;
-    const err = thrown(() =>
+    expect(() =>
       c.root((r) => {
         comp = r.compute((cx) => { throw "x"; });
       })
-    );
-    expect(err).toBe(null);
+    ).not.toThrow();
     expect(comp.is(Status.Error)).toBe(true);
     expect(c.peek(comp).error).toBe("x");
   });

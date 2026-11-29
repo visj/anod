@@ -1,4 +1,4 @@
-import { describe, test, expect, errorsOf } from "#test-runner";
+import { describe, test, expect, errorsOf, thrown } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import type { Effect } from "#anod";
@@ -15,15 +15,6 @@ function deferred() {
     return { promise, resolve, reject };
 }
 
-/** Runs fn, and returns what it threw, or null. */
-function thrown(fn: any) {
-    try {
-        fn();
-    } catch (err) {
-        return err;
-    }
-    return null;
-}
 
 describe("the controller is aborted before cleanups run", () => {
     test("compute re-run", () => {
@@ -1155,7 +1146,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
                 });
             });
         });
-        expect(thrown(() => c.dispose(a))).toBe(null);
+        expect(() => c.dispose(a)).not.toThrow();
         expect(errs).toEqual(["dz"]);
         expect(a.is(Status.Disposed)).toBe(true);
     });
@@ -1197,7 +1188,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
         });
         expect(thrown(() => c.dispose(k)).error).toBe("kc");
         expect(errs).toEqual([]);
-        expect(thrown(() => c.dispose(r))).toBe(null);
+        expect(() => c.dispose(r)).not.toThrow();
         expect(errs).toEqual(["kc2"]);
     });
 

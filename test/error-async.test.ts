@@ -1,4 +1,4 @@
-import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
+import { describe, test, expect, isFatal, errorsOf, thrown } from "#test-runner";
 import { c, Status, Defect } from "#anod";
 import {  } from "#anod-internal";
 import { spawnSync } from "node:child_process";
@@ -9,15 +9,6 @@ const settle = () => tick().then(tick).then(tick).then(tick);
 const later = (ms: any) => new Promise((r) => setTimeout(r, ms || 0));
 const never = () => new Promise(() => {});
 
-/** Runs fn, and returns what it threw, or null. */
-function thrown(fn: any) {
-    try {
-        fn();
-    } catch (err) {
-        return err;
-    }
-    return null;
-}
 
 /** A promise with its resolve and reject. */
 function deferred() {
@@ -156,13 +147,12 @@ describe("a spawn that fails in a step", () => {
     test("one whose fn returns a rejected promise: the creator gets nothing, the handler sees it once the rejection settles", async () => {
         const log: any[] = [];
         let sp!: Spawn;
-        const err = thrown(() =>
+        expect(() =>
             c.root((r) => {
                 r.recover((err) => log.push("root:" + err.error));
                 sp = r.spawn(() => Promise.reject("sync part"));
             })
-        );
-        expect(err).toBe(null);
+        ).not.toThrow();
         await settle();
         expect(log).toEqual(["root:sync part"]);
         expect(sp.is(Status.Disposed)).toBe(true);
@@ -504,9 +494,9 @@ describe("a task that fails", () => {
     test("a fn that returns a rejected promise: the creator gets nothing, a reader's handler sees it once it settles", async () => {
         const log: any[] = [];
         let t: any;
-        expect(thrown(() => {
+        expect(() => {
             t = c.task(() => Promise.reject("sync part"));
-        })).toBe(null);
+        }).not.toThrow();
         c.root((r) => {
             r.effect((cx) => {
                 cx.recover((e) => log.push("rec:" + e.error));
@@ -672,7 +662,7 @@ describe("whoever settled it gets what no handler took", () => {
                 cx.get(s);
             });
         });
-        expect(thrown(() => c.set(s, 1))).toBe(null);
+        expect(() => c.set(s, 1)).not.toThrow();
     });
 
     test("a task rejected with two waiters whose onReject throws: both are resumed, reject() throws once", () => {
@@ -797,7 +787,7 @@ describe("whoever settled it gets what no handler took", () => {
                 cx.suspend(t, () => {});
             });
         });
-        expect(thrown(() => c.dispose(a))).toBe(null);
+        expect(() => c.dispose(a)).not.toThrow();
         await settle();
         expect(seen).toEqual(["Awaited task was disposed"]);
         expect(sp.is(Status.Disposed)).toBe(true);
@@ -874,7 +864,7 @@ describe("whoever settled it gets what no handler took", () => {
         );
         expect(log).toEqual(["reader fails"]);
         expect(errorsOf(err)).toEqual(["E fails", "reader"]);
-        expect(err.inner[0].type).toBe(Defect.Panic);
+        expect(err.inner![0].type).toBe(Defect.Panic);
     });
 });
 

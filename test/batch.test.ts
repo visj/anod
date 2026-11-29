@@ -1,17 +1,8 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, thrown } from "#test-runner";
 import { c, Mode } from "#anod";
 import { flush, Defect } from "#anod-internal";
 import type { Compute } from "#anod";
 
-/** Runs fn, and returns what it threw, or null. */
-function thrown(fn: any) {
-    try {
-        fn();
-    } catch (err) {
-        return err;
-    }
-    return null;
-}
 
 describe("batch", () => {
     test("batches changes until end", () => {

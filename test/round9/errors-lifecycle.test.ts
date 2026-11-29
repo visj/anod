@@ -1,16 +1,7 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, thrown } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 
-/** Runs fn, and returns what it threw, or null. */
-function thrown(fn: any) {
-    try {
-        fn();
-    } catch (err) {
-        return err;
-    }
-    return null;
-}
 
 describe("recover and finalize as catch and finally", () => {
     /** Was DOC: README §c.finalize() said recover and finalize "behave just like a try/catch/finally clause", but finalizers run first (pinned in test/error-async.test.js "a finalizer that writes: it runs before the handler"). The README now names the order. */

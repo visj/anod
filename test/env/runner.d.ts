@@ -1,3 +1,5 @@
+import type { Defect } from "#anod";
+
 /**
  * Types for "#test-runner": what bun.js and node.js both export. The
  * matchers are the ones node.js implements, so a test typed against them
@@ -60,3 +62,8 @@ export interface Deferred<T> {
 	reject(error?: unknown): void;
 }
 export declare function deferred<T = unknown>(): Deferred<T>;
+/**
+ * The Defect fn throws; fails the test if fn returns. E is what the
+ * Defect holds: an Error unless named.
+ */
+export declare function thrown<E = Error>(fn: () => unknown): Defect<E>;

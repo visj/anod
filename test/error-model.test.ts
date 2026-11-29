@@ -1,4 +1,4 @@
-import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
+import { describe, test, expect, isFatal, errorsOf, thrown } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import { spawnSync } from "node:child_process";
@@ -7,15 +7,6 @@ import type { Effect, Root, RootContext } from "#anod";
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
 
-/** Runs fn, and returns what it threw, or null. */
-function thrown(fn: any) {
-    try {
-        fn();
-    } catch (err) {
-        return err;
-    }
-    return null;
-}
 
 /**
  * Builds a fresh graph and checks it propagates: a signal, a compute
@@ -50,8 +41,8 @@ function flatInner(err: any) {
     if (err.inner === null) {
         return true;
     }
-    for (let i = 0; i < err.inner.length; i++) {
-        const e = err.inner[i];
+    for (let i = 0; i < err.inner!.length; i++) {
+        const e = err.inner![i];
         if (e === null || typeof e !== "object" || e.inner !== null || e === err) {
             return false;
         }
@@ -393,10 +384,10 @@ describe("FATAL tears its tree down", () => {
         });
         const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
-        expect(errorsOf(err)).toEqual(["first", err.inner[0].error, "second"]);
-        expect(err.inner[0].type).toBe(Defect.Panic);
-        expect(err.inner[0].error.message).toBe("a panic");
-        expect(err.inner[1].type).toBe(Defect.Fatal);
+        expect(errorsOf(err)).toEqual(["first", err.inner![0].error, "second"]);
+        expect(err.inner![0].type).toBe(Defect.Panic);
+        expect((err.inner![0].error as Error).message).toBe("a panic");
+        expect(err.inner![1].type).toBe(Defect.Fatal);
         /** The next flush starts clean. */
         expect(() => c.set(s, 2)).not.toThrow();
     });
@@ -475,11 +466,11 @@ describe("FATAL tears its tree down", () => {
         const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(err.error).toBe("fatal");
-        expect(err.inner.length).toBe(2);
-        expect(err.inner[0].type).toBe(Defect.Panic);
-        expect(err.inner[0].error.message).toBe("sibling cleanup");
-        expect(err.inner[1].type).toBe(Defect.Panic);
-        expect(err.inner[1].error.message).toBe("cleanup");
+        expect(err.inner!.length).toBe(2);
+        expect(err.inner![0].type).toBe(Defect.Panic);
+        expect((err.inner![0].error as Error).message).toBe("sibling cleanup");
+        expect(err.inner![1].type).toBe(Defect.Panic);
+        expect((err.inner![1].error as Error).message).toBe("cleanup");
         expect(seen).toEqual(["sibling cleanup", "cleanup", "root cleanup"]);
         expect(r1.is(Status.Disposed)).toBe(true);
     });
@@ -954,8 +945,8 @@ describe("what the caller gets", () => {
             });
         });
         const err = thrown(() => c.set(s, 1));
-        expect(err.inner.length).toBe(1);
-        expect(err.inner[0]).toBe(c.peek(b));
+        expect(err.inner!.length).toBe(1);
+        expect(err.inner![0]).toBe(c.peek(b));
     });
 
     test("a panic first and a fatal second in one flush: the FATAL is the main error, the panic follows", () => {
@@ -975,7 +966,7 @@ describe("what the caller gets", () => {
         const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["fatal second", "panic first"]);
-        expect(err.inner[0].type).toBe(Defect.Panic);
+        expect(err.inner![0].type).toBe(Defect.Panic);
         expect(flatInner(err)).toBe(true);
         expect(() => c.set(s, 2)).not.toThrow();
     });
@@ -1052,8 +1043,8 @@ describe("what the caller gets", () => {
         expect(err).not.toBe(null);
         expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe(void 0);
-        expect(err.inner.length).toBe(1);
-        expect(err.inner[0].error).toBe(void 0);
+        expect(err.inner!.length).toBe(1);
+        expect(err.inner![0].error).toBe(void 0);
     });
 
     test("a root fn that throws a REFUSE it read: c.root() throws a PANIC with the same error", () => {
@@ -1078,7 +1069,7 @@ describe("what the caller gets", () => {
         );
         expect(err.type).toBe(Defect.Panic);
         expect(errorsOf(err)).toEqual(["setup", "cleanup"]);
-        expect(err.inner[0].type).toBe(Defect.Panic);
+        expect(err.inner![0].type).toBe(Defect.Panic);
     });
 
     test("a root fn that throws, whose cleanup ends another tree: the FATAL is main, the setup error behind it", () => {
@@ -1094,7 +1085,7 @@ describe("what the caller gets", () => {
         expect(b.is(Status.Disposed)).toBe(true);
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["b ends", "setup"]);
-        expect(err.inner[0].type).toBe(Defect.Panic);
+        expect(err.inner![0].type).toBe(Defect.Panic);
     });
 
     test("batch(): when the fn and its flush both throw, the fn's error comes first and the writes land", () => {
@@ -1114,7 +1105,7 @@ describe("what the caller gets", () => {
         );
         expect(err.type).toBe(Defect.Panic);
         expect(errorsOf(err)).toEqual(["fn error", "flush error"]);
-        expect(err.inner[0].type).toBe(Defect.Panic);
+        expect(err.inner![0].type).toBe(Defect.Panic);
         expect(log).toEqual([0, 1]);
         expect(c.peek(s)).toBe(1);
         expect(e.is(Status.Disposed)).toBe(true);
@@ -1137,7 +1128,7 @@ describe("what the caller gets", () => {
         );
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["tree ends", "fn error"]);
-        expect(err.inner[0].type).toBe(Defect.Panic);
+        expect(err.inner![0].type).toBe(Defect.Panic);
         expect(r.is(Status.Disposed)).toBe(true);
     });
 
@@ -1596,7 +1587,7 @@ describe("c.fatal() while a root fn runs", () => {
     test("an inner c.root()'s Fatal reaches the outer root fn, which can catch it and go on", () => {
         const log: any[] = [];
         let outer!: Root;
-        const err = thrown(() => {
+        expect(() => {
             outer = c.root(() => {
                 try {
                     c.root((ir) => {
@@ -1607,8 +1598,7 @@ describe("c.fatal() while a root fn runs", () => {
                 }
                 log.push("goes on");
             });
-        });
-        expect(err).toBe(null);
+        }).not.toThrow();
         expect(log).toEqual(["fatal:inner", "goes on"]);
         expect(outer.is(Status.Disposed)).toBe(false);
     });

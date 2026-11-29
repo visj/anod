@@ -16,3 +16,18 @@ export function deferred() {
 	});
 	return { promise, resolve, reject };
 }
+
+/**
+ * What fn throws. A test that calls this expects a throw, so it fails
+ * if fn returns: to pin that fn returns, use expect(fn).not.toThrow().
+ * @param {function(): *} fn
+ * @returns {*}
+ */
+export function thrown(fn) {
+	try {
+		fn();
+	} catch (err) {
+		return err;
+	}
+	throw new Error("expected a throw, but the fn returned");
+}

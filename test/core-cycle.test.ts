@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, thrown } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 
@@ -8,15 +8,6 @@ import { Defect } from "#anod-internal";
  * holding Error("Cycle detected"), and recovers once the cycle is broken.
  */
 
-/** Runs fn, and returns what it threw, or null. */
-function thrown(fn: any) {
-    try {
-        fn();
-    } catch (err) {
-        return err;
-    }
-    return null;
-}
 
 /** Whether x looks like a Defect: a value anod hands out for an error. */
 function isDefect(x: any) {
@@ -208,7 +199,7 @@ describe("cycles between computes", () => {
         let b: any;
         const a = c.compute((c) => (c.get(on) ? (c.get(b) as any) + 1 : 0), void 0, Mode.Eager);
         b = c.compute((c) => c.get(a) + 1, void 0, Mode.Eager);
-        thrown(() => c.set(on, true));
+        expect(() => c.set(on, true)).not.toThrow();
         expect(isCycle(c.peek(a))).toBe(true);
         expect(isCycle(c.peek(b))).toBe(true);
     });

@@ -1,4 +1,4 @@
-import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
+import { describe, test, expect, isFatal, errorsOf, thrown } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import { spawnSync } from "node:child_process";
@@ -18,15 +18,6 @@ function deferred() {
 
 const never = () => new Promise(() => {});
 
-/** Runs fn, and returns what it threw, or null. */
-function thrown(fn: any) {
-  try {
-    fn();
-  } catch (err) {
-    return err;
-  }
-  return null;
-}
 
 /** A root held by a shielded spawn that never ends on its own. */
 function lockedRoot(onCleanup: any) {
@@ -39,13 +30,18 @@ function lockedRoot(onCleanup: any) {
   });
 }
 
-/** A write no earlier error could belong to: returns what it threw. */
-function unrelatedWrite() {
+/** A write no earlier error could belong to: returns what it threw, or null. */
+function unrelatedWrite(): unknown {
   const x = c.signal(0);
   const e = c.effect((cx) => {
     cx.get(x);
   });
-  const err = thrown(() => c.set(x, 1));
+  let err: unknown = null;
+  try {
+    c.set(x, 1);
+  } catch (caught) {
+    err = caught;
+  }
   c.dispose(e);
   return err;
 }
@@ -1192,9 +1188,9 @@ describe("dispose(true) errors", () => {
         cx.suspend(never(), () => {});
       });
     });
-    expect(thrown(() => c.dispose(a))).toBe(null);
+    expect(() => c.dispose(a)).not.toThrow();
     expect(a.is(Status.Disposed)).toBe(false);
-    expect(thrown(() => c.dispose(a, true))).toBe(null);
+    expect(() => c.dispose(a, true)).not.toThrow();
     expect(seen).toEqual(["boom"]);
     expect(a.is(Status.Disposed)).toBe(true);
   });
@@ -1249,7 +1245,7 @@ describe("dispose(true) errors", () => {
         cx.suspend(never(), () => {});
       });
     });
-    expect(thrown(() => c.dispose(R, true))).toBe(null);
+    expect(() => c.dispose(R, true)).not.toThrow();
     expect(R.is(Status.Disposed)).toBe(true);
     expect(c.peek(W)).toBe("recovered");
   });

@@ -1,17 +1,8 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, thrown } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import type { Effect, RootContext } from "#anod";
 
-/** Runs fn, and returns what it threw, or null. */
-function thrown(fn: any) {
-    try {
-        fn();
-    } catch (err) {
-        return err;
-    }
-    return null;
-}
 
 describe("recover", () => {
     describe("root recovery", () => {
@@ -569,7 +560,7 @@ describe("the handler walk", () => {
                 }
             });
         });
-        expect(thrown(() => c.set(s, 1))).toBe(null);
+        expect(() => c.set(s, 1)).not.toThrow();
         expect(eff.is(Status.Disposed)).toBe(false);
         c.set(s, 2);
         expect(log).toEqual(["run0", "run1", "async handler", "run2"]);
@@ -607,7 +598,7 @@ describe("the handler walk", () => {
             });
         });
         a.recover((err) => log.push(err.error));
-        expect(thrown(() => c.set(s, 1))).toBe(null);
+        expect(() => c.set(s, 1)).not.toThrow();
         expect(log).toEqual(["later"]);
     });
 });
@@ -783,7 +774,7 @@ describe("handlers that act", () => {
                 log.push("ok " + v);
             });
         });
-        expect(thrown(() => c.set(s, 1))).toBe(null);
+        expect(() => c.set(s, 1)).not.toThrow();
         expect(log).toEqual(["ok 0", "retry", "ok 1"]);
     });
 
@@ -830,7 +821,7 @@ describe("handlers that act", () => {
                 }
             });
         });
-        expect(thrown(() => c.set(s, 1))).toBe(null);
+        expect(() => c.set(s, 1)).not.toThrow();
         expect(e.is(Status.Disposed)).toBe(true);
         c.set(s, 2);
         expect(log).toEqual(["cleanup 0", "cleanup 1"]);
@@ -854,7 +845,7 @@ describe("handlers that act", () => {
                 log.push("sib" + cx.get(s));
             });
         });
-        expect(thrown(() => c.set(s, 1))).toBe(null);
+        expect(() => c.set(s, 1)).not.toThrow();
         expect(r1.is(Status.Disposed)).toBe(true);
         expect(e.is(Status.Disposed)).toBe(true);
         expect(log).toContain("root cleanup");
@@ -908,8 +899,7 @@ describe("creation errors", () => {
         const s = c.signal(0);
         let r0;
         let e!: Effect;
-        expect(
-            thrown(() => {
+        expect(() => {
                 r0 = c.root((r) => {
                     r.recover((err) => log.push("root " + err.error));
                     e = r.effect(() => {
@@ -919,8 +909,7 @@ describe("creation errors", () => {
                         log.push("second " + cx.get(s));
                     });
                 });
-            })
-        ).toBe(null);
+            }).not.toThrow();
         c.set(s, 1);
         expect(log).toEqual(["root first", "second 0", "second 1"]);
         expect(e.is(Status.Disposed)).toBe(true);
@@ -955,7 +944,7 @@ describe("creation errors", () => {
     test("an owner that rethrows a child's creation error: the handler that declined it is not asked again, one registered after is", () => {
         const seen: any[] = [];
         let parent!: Effect;
-        const err = thrown(() =>
+        expect(() =>
             c.root((r) => {
                 parent = r.effect((cx) => {
                     cx.recover((err) => {
@@ -976,9 +965,8 @@ describe("creation errors", () => {
                     throw saved;
                 });
             })
-        );
+        ).not.toThrow();
         expect(seen).toEqual(["first:child", "second:child"]);
-        expect(err).toBe(null);
         expect(parent.is(Status.Disposed)).toBe(false);
     });
 
@@ -1006,8 +994,7 @@ describe("creation errors", () => {
                 }
             });
         });
-        const err = thrown(() => c.set(s, 1));
-        expect(err).toBe(null);
+        expect(() => c.set(s, 1)).not.toThrow();
         expect(log).toEqual(["h1:child", "h2:child"]);
         expect(a.is(Status.Disposed)).toBe(false);
     });
@@ -1145,7 +1132,7 @@ describe("creation errors", () => {
                 r.effect(() => {});
             });
         });
-        expect(thrown(() => c.dispose(a))).toBe(null);
+        expect(() => c.dispose(a)).not.toThrow();
         expect(seen.length).toBe(1);
         expect(seen[0].type).toBe(Defect.Panic);
         expect(seen[0].error).toBeInstanceOf(Error);

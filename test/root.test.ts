@@ -1,4 +1,4 @@
-import { describe, test, expect, errorsOf } from "#test-runner";
+import { describe, test, expect, errorsOf, thrown } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import type { Compute, Effect, Root } from "#anod";
@@ -6,15 +6,6 @@ import type { Compute, Effect, Root } from "#anod";
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
 
-/** Runs fn, and returns what it threw, or null. */
-function thrown(fn: any) {
-    try {
-        fn();
-    } catch (err) {
-        return err;
-    }
-    return null;
-}
 
 describe("root", () => {
     test("allows subcomputations to escape their parents via nested scope", () => {
@@ -286,15 +277,14 @@ describe("a root fn is a run: its disposals land when it returns", () => {
     test("a root fn that disposes its own root can still create: the teardown lands when the fn returns, its cleanup once", () => {
         const log: any[] = [];
         let r!: Root;
-        const err = thrown(() => {
+        expect(() => {
             r = c.root((r) => {
                 r.cleanup(() => log.push("rc"));
                 c.dispose(r);
                 log.push(r.is(Status.Disposed));
                 r.effect(() => log.push("child"));
             });
-        });
-        expect(err).toBe(null);
+        }).not.toThrow();
         expect(log).toEqual([false, "child", "rc"]);
         expect(r.is(Status.Disposed)).toBe(true);
     });

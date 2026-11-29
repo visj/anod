@@ -1,4 +1,4 @@
-import { describe, test, expect, errorsOf } from "#test-runner";
+import { describe, test, expect, errorsOf, thrown } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import type { Effect, EffectReader, Spawn } from "#anod";
@@ -6,15 +6,6 @@ import type { Effect, EffectReader, Spawn } from "#anod";
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick).then(tick);
 
-/** Runs fn, and returns what it threw, or null. */
-function thrown(fn: any) {
-    try {
-        fn();
-    } catch (err) {
-        return err;
-    }
-    return null;
-}
 
 /**
  * Errors thrown by cleanups and finalizers: which handlers are asked,
@@ -33,7 +24,7 @@ describe("a cleanup error on dispose", () => {
                 });
             });
         });
-        expect(thrown(() => c.dispose(r))).toBe(null);
+        expect(() => c.dispose(r)).not.toThrow();
         expect(seen).toEqual(["own:c"]);
     });
 
@@ -51,7 +42,7 @@ describe("a cleanup error on dispose", () => {
                 });
             });
         });
-        expect(thrown(() => c.dispose(r))).toBe(null);
+        expect(() => c.dispose(r)).not.toThrow();
         expect(seen.length).toBe(2);
         expect(seen[1]).toBe(seen[0]);
         expect(r.is(Status.Disposed)).toBe(true);
@@ -128,7 +119,7 @@ describe("a cleanup error on dispose", () => {
         });
         expect(thrown(() => c.dispose(d2)).error).toBe("alone");
         expect(log).toEqual([]);
-        expect(thrown(() => c.dispose(r))).toBe(null);
+        expect(() => c.dispose(r)).not.toThrow();
         expect(log).toEqual(["root with root"]);
     });
 
@@ -229,9 +220,9 @@ describe("a cleanup error on dispose", () => {
         });
         const err = thrown(() => c.dispose(r));
         expect(err.error).toBe("rc");
-        expect(err.inner.length).toBe(1);
-        expect(err.inner[0].type).toBe(Defect.Panic);
-        expect(err.inner[0].error.message).toBe("Awaited task was disposed");
+        expect(err.inner!.length).toBe(1);
+        expect(err.inner![0].type).toBe(Defect.Panic);
+        expect((err.inner![0].error as Error).message).toBe("Awaited task was disposed");
     });
 
     test("on a disposed node's kept context, a cleanup or finalizer runs at once, and a handler is never asked", () => {
@@ -431,7 +422,7 @@ describe("a finalizer error", () => {
                 });
             });
         });
-        expect(thrown(() => c.set(s, 1))).toBe(null);
+        expect(() => c.set(s, 1)).not.toThrow();
         await settle();
         expect(log).toEqual(["fin 0", "rec0 fin0", "done 1", "fin 1"]);
     });

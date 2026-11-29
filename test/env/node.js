@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import { Defect } from '#anod';
-export { deferred } from './shared.js';
+export { deferred, thrown } from './shared.js';
 import { strict as assert } from 'node:assert';
 
 export { describe, test };

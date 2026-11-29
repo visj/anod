@@ -1,4 +1,4 @@
-import { describe, test, expect, SRC } from "#test-runner";
+import { describe, test, expect, SRC, thrown } from "#test-runner";
 import { c, Status } from "#anod";
 import type { Compute } from "#anod";
 
@@ -26,14 +26,6 @@ function deferred() {
 	return { promise, resolve, reject };
 }
 
-function thrown(fn: any) {
-	try {
-		fn();
-	} catch (err) {
-		return err;
-	}
-	return null;
-}
 
 describe("a compute has no owner to raise to", () => {
 	test("disposed on its own, its teardown's error is thrown by the flush, and the owner's handler is not asked", () => {

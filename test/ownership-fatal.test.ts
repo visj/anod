@@ -1,4 +1,4 @@
-import { describe, test, expect, isFatal } from "#test-runner";
+import { describe, test, expect, isFatal, thrown } from "#test-runner";
 import { c, Status, Defect } from "#anod";
 import type { Effect } from "#anod";
 
@@ -7,15 +7,6 @@ import type { Effect } from "#anod";
  * and how the Fatal reaches the caller are in error-model.test.js.
  */
 
-/** Runs fn, and returns what it threw, or null. */
-function thrown(fn: any) {
-    try {
-        fn();
-    } catch (err) {
-        return err;
-    }
-    return null;
-}
 
 describe("the tree a c.fatal() ends", () => {
     test("c.fatal() in a root nested in an effect ends only the nested root: the effect lives and re-runs", () => {
