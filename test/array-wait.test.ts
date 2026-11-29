@@ -1,6 +1,7 @@
-import { describe, test, expect, describeSrc } from "#test-runner";
+import { describe, test, expect, describeSrc, deferred } from "#test-runner";
 import { c } from "#anod";
-import type { Defect } from "#anod";
+import type { Defect, Spawn, Task } from "#anod";
+import type { ReceiverFields } from "#anod-internal";
 
 /**
  * Decided 2026-11-24: an array wait with tasks and promises listens to
@@ -18,17 +19,9 @@ const settle = async (n = 10) => {
 	}
 };
 
-function deferred() {
-	let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-	const promise = new Promise<any>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-}
 
 /** How many senders a node is linked to. */
-function depCount(node: any) {
+function depCount(node: ReceiverFields) {
 	return (node._dep1 !== null ? 1 : 0) + (node._deps !== null ? node._deps.length / 2 : 0);
 }
 
@@ -117,7 +110,7 @@ describe("an array wait of tasks, promises and plain values", () => {
 		const p = deferred();
 		let runs = 0;
 		let err = null;
-		let node = null;
+		let node!: Spawn;
 		c.root((r) => {
 			const bad = r.task((c) => {
 				c.get(a);
@@ -147,7 +140,7 @@ describe("an array wait of tasks, promises and plain values", () => {
 	test("a re-run during the wait drops the old wait's promises", async () => {
 		const s = c.signal(0);
 		const first = deferred();
-		const seen: any[] = [];
+		const seen: unknown[] = [];
 		c.root((r) => {
 			const t = r.task((c) => Promise.resolve(c.get(s)));
 			r.spawn((c) => {
@@ -170,7 +163,7 @@ describe("an array wait of tasks, promises and plain values", () => {
 describeSrc("an array wait's promises link nothing", () => {
 	test("a resolved wait is linked to its tasks only", async () => {
 		const a = c.signal(1);
-		let node = null;
+		let node!: Spawn;
 		c.root((r) => {
 			const t = r.task((c) => Promise.resolve(c.get(a)));
 			node = r.spawn((c) => {
@@ -186,7 +179,7 @@ describe("an array wait blocked on a slow task", () => {
 	test("a fast task that settles, reloads and settles again shows its last value, in both its places", async () => {
 		const n = c.signal(1);
 		const slow = deferred();
-		const log: any[] = [];
+		const log: unknown[][] = [];
 		c.root((r) => {
 			const s = r.task((c) => c.suspend(slow.promise));
 			const f = r.task((c) => c.suspend(Promise.resolve(c.get(n) * 10)));
@@ -209,8 +202,8 @@ describeSrc("a task in two slots of an array wait", () => {
 	test("lists the waiter once per slot, however often it settles", async () => {
 		const n = c.signal(1);
 		const slow = deferred();
-		const log: any[] = [];
-		let f: any;
+		const log: unknown[][] = [];
+		let f!: Task<number>;
 		c.root((r) => {
 			const s = r.task((c) => c.suspend(slow.promise));
 			f = r.task((c) => c.suspend(Promise.resolve(c.get(n))));
@@ -218,7 +211,10 @@ describeSrc("a task in two slots of an array wait", () => {
 				c.suspend([s, f, f], (xs) => log.push(xs));
 			});
 		});
-		const count = () => (f._fib._wait1 !== null ? 1 : 0) + (f._fib._waiters === null ? 0 : f._fib._waiters.length);
+		const count = () => {
+			const fib = f._fib!;
+			return (fib._wait1 !== null ? 1 : 0) + (fib._waiters === null ? 0 : fib._waiters.length);
+		};
 		await settle();
 		expect(count()).toBe(2);
 		for (let i = 2; i < 6; i++) {
@@ -239,10 +235,10 @@ describe("an array wait that ends during its own scan", () => {
 	 *  a new wait on the same node. The outer scan must leave that one
 	 *  alone. */
 	test("a rescan that a nested settle ended never ends the next wait", async () => {
-		const never = new Promise(() => { });
+		const never = new Promise<never>(() => { });
 		const s = c.signal(0);
-		const log: any[] = [];
-		let t1: any;
+		const log: [string, unknown[]][] = [];
+		let t1!: Task<unknown>;
 		c.root((r) => {
 			t1 = r.task((c) => c.suspend(never));
 			const t2 = r.task((c) => c.get(s));
@@ -272,14 +268,14 @@ describeSrc("an array wait that ends while it binds its tasks", () => {
 	 *  callback starts a new one. The outer bind must not make the node a
 	 *  waiter of a task the new wait never named. */
 	test("binds no task to a wait that ended meanwhile", async () => {
-		const never = new Promise(() => { });
+		const never = new Promise<never>(() => { });
 		const s = c.signal(0);
 		const so = c.signal(0);
-		const log: any[] = [];
-		let ti: any, sp;
+		const log: [string, unknown[]][] = [];
+		let ti!: Task<number>, sp!: Spawn;
 		c.root((r) => {
 			const old = r.task((c) => (c.get(so) === 0 ? c.suspend(never) : "a"));
-			ti = r.task((c) => {
+			ti = r.task<number>((c) => {
 				const v = c.get(s);
 				return v === 0 ? c.suspend(never) : v;
 			});
@@ -302,7 +298,7 @@ describeSrc("an array wait that ends while it binds its tasks", () => {
 		await settle();
 		expect(log).toEqual([["first", ["a", 1, 1]]]);
 		const fib = ti._fib;
-		const waiters = fib === null ? [] as any[] : [fib._wait1].concat(fib._waiters || []);
+		const waiters = fib === null ? [] : [fib._wait1, ...(fib._waiters || [])];
 		expect(waiters.includes(sp)).toBe(false);
 	});
 });

@@ -43,7 +43,7 @@ export declare const describeSrc: Suite;
 /** Whether `err` is a Defect of type FATAL, what a c.fatal() throws. */
 export declare function isFatal(err: unknown): boolean;
 /** What each error a Defect holds was given: its own, then its inner ones. */
-export declare function errorsOf(err: any): unknown[];
+export declare function errorsOf(err: unknown): unknown[];
 /** Forces a full garbage collection. */
 export declare function forceGC(): void;
 /** Lets the microtask queue drain, then forces GC and calls back. */
@@ -52,3 +52,11 @@ export declare function collect(callback: () => void): void;
 export declare function collectAsync(): Promise<void>;
 /** Forces GC until every ref is cleared, or gives up. */
 export declare function expectCollected(refs: WeakRef<object>[]): Promise<void>;
+
+/** A promise with its resolve and reject, for a test to settle by hand. */
+export interface Deferred<T> {
+	promise: Promise<T>;
+	resolve(value?: T | PromiseLike<T>): void;
+	reject(error?: unknown): void;
+}
+export declare function deferred<T = unknown>(): Deferred<T>;
