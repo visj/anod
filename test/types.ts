@@ -598,3 +598,8 @@ c.root((r) => {
 	expectType<Compute<string>>()(r.compute(() => "x"));
 	expectType<Compute<number>>()(r.compute((c) => c.get(plain)));
 });
+
+/* A task that steps in one branch and returns a value in another: name U. */
+c.root((r) => {
+	expectType<Task<number>>()(r.task<number>((c) => (c.get(plain) > 0 ? c.suspend(fetchUser(1), (u) => u.orgId) : 0)));
+});

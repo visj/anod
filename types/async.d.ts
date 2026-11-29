@@ -279,7 +279,7 @@ declare module "./internal.js" {
 		dispose(channel: Channel, force?: boolean): void;
 		// Unbound task
 		task<U>(
-			fn: (c: TaskReader, prev: Resolve<U>) => PromiseLike<U> | Step<U> | Defect<any>,
+			fn: (c: TaskReader, prev: Resolve<U>) => PromiseLike<U> | Step<U> | U | Defect<any>,
 			seed?: Resolve<U>,
 			opts?: Mode
 		): Task<Resolve<U>>;
@@ -299,7 +299,7 @@ declare module "./internal.js" {
 		// Bound task
 		task<T, U>(
 			dep: ReadonlySignal<T>,
-			fn: (val: T, c: TaskContext, prev: Resolve<U>) => PromiseLike<U> | Step<U> | Defect<any>,
+			fn: (val: T, c: TaskContext, prev: Resolve<U>) => PromiseLike<U> | Step<U> | U | Defect<any>,
 			seed?: Resolve<U>,
 			opts?: Mode
 		): Task<Resolve<U>>;
