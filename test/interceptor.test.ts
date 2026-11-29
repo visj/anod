@@ -204,11 +204,11 @@ describe("optimistic update interceptor (async)", () => {
                     let snapshot = val;
                     /** Simulate server latency. */
                     c.suspend(
-                        new Promise((r) => setTimeout(() => r({ value: val }), 10)),
+                        new Promise<{ value: string }>((r) => setTimeout(() => r({ value: val }), 10)),
                         (response) => {
-                            saves.push((response as any).value);
-                            if ((response as any).value !== snapshot) {
-                                c.set(value, (response as any).value);
+                            saves.push(response.value);
+                            if (response.value !== snapshot) {
+                                c.set(value, response.value);
                             }
                         },
                         (e) => {
@@ -288,7 +288,7 @@ describe("a post made from a node's context", () => {
     test("readers see the write already loading, as with a post made from outside", async () => {
         const viaTop = c.channel(0);
         const viaCtx = c.channel(0);
-        const log = { top: [] as any[], ctx: [] as any[] };
+        const log = { top: [] as string[], ctx: [] as string[] };
         c.root((c) => {
             c.effect((c) => { log.top.push(c.get(viaTop) + ":" + c.loading(viaTop)); });
             c.effect((c) => { log.ctx.push(c.get(viaCtx) + ":" + c.loading(viaCtx)); });
