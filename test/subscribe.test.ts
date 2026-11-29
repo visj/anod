@@ -263,14 +263,14 @@ describe("subscription ownership", () => {
     const outer = c.signal(0);
     const s = c.signal("a");
     let a!: Subscribe;
-    /** The global c can't be used in the effect: a root that isn't
-     *  running makes the subscription there instead. */
-    let rc!: RootContext;
-    const r = c.root((r) => { rc = r; });
-    c.effect(outer, (o) => {
-      if (o === 0) {
-        a = rc.subscribe(s, () => { });
-      }
+    /** Made through the root's c from an effect in its tree: the root
+     *  owns it, not the effect. */
+    const r = c.root((rc) => {
+      rc.effect(outer, (o) => {
+        if (o === 0) {
+          a = rc.subscribe(s, () => { });
+        }
+      });
     });
     c.set(outer, 1);
     expect(a.is(Status.Disposed)).toBe(false);

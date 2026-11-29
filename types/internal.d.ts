@@ -203,10 +203,11 @@ export interface OwnerHandle {
 }
 
 /**
- * A root is its own context: what c.root() returns can create nodes in
- * it later, and end it with fatal().
+ * What c.root() returns: a handle, to check with is() and to end with
+ * c.dispose(). Its context is the one its fn is given, for the code in
+ * its tree.
  */
-export interface Root extends OwnerHandle, RootContext {}
+export interface Root extends OwnerHandle {}
 
 export interface RootConstructor {
 	new (): Root;

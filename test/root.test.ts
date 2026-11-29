@@ -1,7 +1,7 @@
 import { describe, test, expect, errorsOf, thrown } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Compute, Creator, Effect, Root, RootContext } from "#anod";
+import type { Compute, Creator, Effect, Root } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -105,75 +105,39 @@ describe("a root is its own tree", () => {
         expect(log).toEqual(["outer", "inner"]);
     });
 
-    test("a root and an effect on another root's context that a cleanup creates both outlive the teardown", () => {
+    test("a root that a cleanup creates outlives the teardown", () => {
+        /** Changed 2026-11-29 (dev build): only a root made in the cleanup is
+         *  free of the tree; the global c throws there. */
         const s = c.signal(0);
         const log: string[] = [];
         let inner;
-        let free;
-        /** Changed 2026-11-29 (dev build): the global c throws in a cleanup, so the free effect is made on a root that isn't running. */
-        let other!: RootContext;
-        const otherRoot = c.root((r) => {
-            other = r;
-        });
         const r = c.root((r) => {
             r.effect((cx) => cx.cleanup(() => log.push("child")));
             r.cleanup(() => {
                 inner = r.root((r2) => {
                     r2.effect((cx) => log.push("inner" + cx.get(s)));
                 });
-                free = other.effect((cx) => log.push("free" + cx.get(s)));
             });
         });
         c.dispose(r);
-        expect(log).toEqual(["child", "inner0", "free0"]);
+        expect(log).toEqual(["child", "inner0"]);
         c.set(s, 1);
-        expect(log).toEqual(["child", "inner0", "free0", "inner1", "free1"]);
+        expect(log).toEqual(["child", "inner0", "inner1"]);
         c.dispose(inner);
-        c.dispose(free);
         c.set(s, 2);
-        expect(log.length).toBe(5);
-        c.dispose(otherRoot);
+        expect(log.length).toBe(3);
     });
 
-    test("an effect created on another root's context inside an effect's run is not owned by the run", () => {
+    test("an effect created through the root's context inside one of its effects' runs belongs to the root", () => {
+        /** Changed 2026-11-29: the root's context is used in its own tree,
+         *  from the effect its fn defines, not kept in a variable. */
         const s = c.signal(0);
         const log: string[] = [];
-        let outer;
-        let inner = null as Effect | null;
-        /** Changed 2026-11-29 (dev build): the global c throws in a run, so the effect is made on a root that isn't running. */
-        let other!: RootContext;
-        const otherRoot = c.root((r) => {
-            other = r;
-        });
-        c.root((r) => {
-            outer = r.effect((cx) => {
-                cx.get(s);
-                if (inner === null) {
-                    inner = other.effect((cx2) => {
-                        log.push("g" + cx2.get(s));
-                    });
-                }
-            });
-        });
-        c.set(s, 1);
-        c.dispose(outer);
-        c.set(s, 2);
-        expect(log).toEqual(["g0", "g1", "g2"]);
-        expect(inner!.is(Status.Disposed)).toBe(false);
-        c.dispose(inner!);
-        c.dispose(otherRoot);
-    });
-
-    test("an effect created through the root's kept context inside another effect's run belongs to the root", () => {
-        const s = c.signal(0);
-        const log: string[] = [];
-        let keep!: RootContext;
         let made = null as Effect | null;
         const r = c.root((r) => {
-            keep = r;
             r.effect((cx) => {
                 if (cx.get(s) === 1 && made === null) {
-                    made = keep.effect((cx2) => {
+                    made = r.effect((cx2) => {
                         log.push("made" + cx2.get(s));
                         cx2.cleanup(() => log.push("made-clean"));
                     });

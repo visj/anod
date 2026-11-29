@@ -1,6 +1,6 @@
 import { describe, describeDev, test, expect, expectCollected } from "#test-runner";
 import { c, Status, Defect } from "#anod";
-import type { Channel, Post, RootContext } from "#anod";
+import type { Channel, Post } from "#anod";
 
 /* channel(value): a value with no fn, which changes only by writes. A  */
 /* post's write to it is shown on top of it until the post settles.    */
@@ -495,14 +495,17 @@ describe("channel(value)", () => {
         const qty = c.channel(1);
         const fromRoot: unknown[] = [];
         const inRun: unknown[] = [];
-        let rc!: RootContext;
+        /** Changed 2026-11-29: a root's context is for the code in its
+         *  tree: the reads at idle go through a closure its fn defines,
+         *  as a listener's would. */
+        let read!: () => [Defect | null, number];
         const r = c.root((r) => {
-            rc = r;
             fromRoot.push(r.error(qty));
+            read = () => [r.error(qty), r.peek(qty)];
             /** Reads the channel through the root's c only. The global
              *  c can't be used in a run (see the dev build's test below). */
             r.effect(() => {
-                fromRoot.push(rc.error(qty));
+                fromRoot.push(r.error(qty));
             });
             /** The run's own c.error() subscribes. */
             r.effect((cx) => { inRun.push(cx.error(qty)); });
@@ -519,33 +522,34 @@ describe("channel(value)", () => {
         const defect = inRun[2];
         expect(defect instanceof Defect && defect.error.message).toBe("offline");
         expect(c.error(qty)).toBe(defect);
-        expect(rc.error(qty)).toBe(defect);
+        const [rootError, rootValue] = read();
+        expect(rootError).toBe(defect);
         /** c.peek() gives the value taken back, on either. */
-        expect([c.peek(qty), rc.peek(qty)]).toEqual([1, 1]);
+        expect([c.peek(qty), rootValue]).toEqual([1, 1]);
         /** A write ends the error, for them too. */
         c.set(qty, 3);
-        expect([c.error(qty), rc.error(qty)]).toEqual([null, null]);
+        expect([c.error(qty), read()[0]]).toEqual([null, null]);
         c.dispose(r);
     });
 
     test("the global c.loading() at idle and a root's c.loading() in a run read a channel's loading without subscribing, and with no sender are false", () => {
         const { request, take } = requests();
         const qty = c.channel(1);
-        const seen: boolean[] = [];
-        let rc!: RootContext;
-        const r = c.root((r) => { rc = r; });
-        /** The global c can't be used in a run: the effect reads through the root's c. */
-        const e = c.effect(() => { seen.push(rc.loading(qty)); });
-        expect([c.loading(qty), rc.loading(qty), c.loading(), rc.loading()]).toEqual([false, false, false, false]);
+        const seen: boolean[][] = [];
+        /** The global c can't be used in a run: an effect in the root's
+         *  tree reads through the root's c. */
+        const r = c.root((rc) => {
+            rc.effect(() => { seen.push([rc.loading(qty), rc.loading()]); });
+        });
+        expect([c.loading(qty), c.loading()]).toEqual([false, false]);
         c.post(qty, (c) => {
             c.set(qty, 2);
             request(c, "A");
         });
-        expect([c.loading(qty), rc.loading(qty), c.loading([qty]), c.loading()]).toEqual([true, true, true, false]);
+        expect([c.loading(qty), c.loading([qty]), c.loading()]).toEqual([true, true, false]);
         failed(take("A"));
-        expect([c.loading(qty), rc.loading(qty), c.loading(), rc.loading()]).toEqual([false, false, false, false]);
-        expect(seen).toEqual([false]);
-        c.dispose(e);
+        expect([c.loading(qty), c.loading()]).toEqual([false, false]);
+        expect(seen).toEqual([[false, false]]);
         c.dispose(r);
     });
 

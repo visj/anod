@@ -117,13 +117,18 @@ describeSrc("ownership", () => {
      * (src/internal.js:3118) only ever appends.
      */
     test("disposed children are not retained by a long-lived root", () => {
-        let ctx!: RootContext;
+        /** Changed 2026-11-29: a root's context is for the code in its
+         *  tree: the effects are made on demand by a listener its fn
+         *  defines. */
+        let make!: () => void;
         const r1 = c.root((r) => {
-            ctx = r;
+            make = () => {
+                const e = r.effect(() => { });
+                c.dispose(e);
+            };
         });
         for (let i = 0; i < 100; i++) {
-            const e = ctx.effect(() => { });
-            c.dispose(e);
+            make();
         }
         expect(r1._owned === null || r1._owned.length < 100).toBe(true);
         c.dispose(r1);
@@ -658,7 +663,7 @@ describe("error propagation", () => {
         } catch (err) {
             got = err.message;
         }
-        r1.effect((cx) => {
+        const e = c.effect((cx) => {
             cx.recover((e: unknown) => {
                 seen = e;
                 return true;
@@ -669,6 +674,7 @@ describe("error propagation", () => {
         expect(got).toBe("Cannot read a disposed node or yourself");
         expect(seen!.type).toBe(Defect.Panic);
         expect(seen!.error.message).toBe("Cannot read a disposed node or yourself");
+        c.dispose(e);
         c.dispose(r1);
     });
 
@@ -725,7 +731,6 @@ describe("error propagation", () => {
     test("an effect is not disposed for an error thrown by an effect it triggered", () => {
         const trigger = c.signal(0);
         const s = c.signal(0);
-        const seen = [];
         const runs: number[] = [];
         c.root((r) => {
             r.effect((cx) => {
@@ -734,17 +739,11 @@ describe("error propagation", () => {
                 }
             });
         });
-        /** Created after setup: an error escaping root() would dispose the root. */
-        const r2 = c.root((r2) => {
-            r2.recover((e) => {
-                seen.push(e);
-                return true;
-            });
-        });
         let creator!: EffectReader;
         try {
-            /** The downstream error escapes this call, so capture the node from its context. */
-            r2.effect((cx) => {
+            /** Made at idle, as in the bug: the downstream error escapes
+             *  this call, so capture the node from its context. */
+            c.effect((cx) => {
                 creator = cx;
                 runs.push(cx.get(s));
                 cx.set(trigger, 1);

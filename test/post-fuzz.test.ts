@@ -126,9 +126,13 @@ async function runPosts(seed: number, steps: number) {
         chans.push(c.channel("t" + i));
     }
     truth.push({ base: "k", entries: [], error: null });
-    let rc!: RootContext;
+    /** Code of the root's tree that runs later, as a listener in its fn
+     *  would: it posts, and a post it made writes plain through it. */
+    let rootPost!: (target: Channel<string>, fn: (cx: Post) => void | PromiseLike<unknown>) => void;
+    let rootSet!: (target: Channel<string>, w: Write) => void;
     const r = c.root((cx) => {
-        rc = cx;
+        rootPost = (target, fn) => cx.post(target, fn);
+        rootSet = (target, w) => cx.set(target, w);
         cx.recover((err) => { errors.push(err); });
         chans.push(cx.task(() => "k"));
         for (let i = 0; i < NN; i++) {
@@ -231,8 +235,11 @@ async function runPosts(seed: number, steps: number) {
         for (let k = 0, n = ri(3); k < n; k++) {
             first.push([target, makeWrite(), false]);
         }
+        /** Posted by the root, or by the global c: only the root's c can
+         *  write plain from the fn, as the global c throws in it. */
+        const byRoot = rnd() < 0.5;
         if (rnd() < 0.3) {
-            first.splice(ri(first.length + 1), 0, [ri(NN), makeWrite(), rnd() < 0.5]);
+            first.splice(ri(first.length + 1), 0, [ri(NN), makeWrite(), byRoot && rnd() < 0.5]);
         }
         /** What it writes when its request is answered, if anything. */
         const answer: Planned = [];
@@ -253,7 +260,7 @@ async function runPosts(seed: number, steps: number) {
                 const [i, w, viaRoot] = list[k];
                 if (viaRoot) {
                     /** Not the post's context, so a plain write, even to its channel. */
-                    rc.set(chans[i], w);
+                    rootSet(chans[i] as Channel<string>, w);
                 } else {
                     cx.set(chans[i], w);
                 }
@@ -306,9 +313,12 @@ async function runPosts(seed: number, steps: number) {
             };
         };
         const start = (fn: (cx: Post) => void | PromiseLike<unknown>) => {
-            const ctx = rnd() < 0.5 ? rc : c;
             try {
-                ctx.post(channel, fn);
+                if (byRoot) {
+                    rootPost(channel, fn);
+                } else {
+                    c.post(channel, fn);
+                }
             } catch (e) {
                 if (!fnThrows || (e !== thrown && (e === null || e.error !== thrown))) {
                     fail(stepNow, `post ${post.seq} threw ${e && (e.message || (e.error && e.error.message))}`);
@@ -449,14 +459,10 @@ async function runPosts(seed: number, steps: number) {
             if (!same(seen[i], want)) {
                 fail(step, `channel ${i}'s reader saw ${show(seen[i])}, want ${show(want)}`);
             }
-            /** The global c and a root read the error without subscribing. */
+            /** The global c reads the error without subscribing. */
             const globalErr = errorOf(c.error(chans[i]));
             if (globalErr !== truth[i].error) {
                 fail(step, `channel ${i}'s global c.error() is ${show(errMark(globalErr))}, want ${show(errMark(truth[i].error))}`);
-            }
-            const rootErr = errorOf(rc.error(chans[i]));
-            if (rootErr !== truth[i].error) {
-                fail(step, `channel ${i}'s root c.error() is ${show(errMark(rootErr))}, want ${show(errMark(truth[i].error))}`);
             }
             if (c.loading(chans[i]) !== loading(i)) {
                 fail(step, `channel ${i}'s global c.loading() is ${c.loading(chans[i])}, want ${loading(i)}`);
@@ -545,20 +551,18 @@ describe("post fuzz: a post fn that throws", () => {
     test("writes nothing to its channel, and lands its plain writes", () => {
         const a = c.channel("a");
         const b = c.channel("b");
-        /** A root's context writes from inside the post fn, as the global c did. */
-        let rc!: RootContext;
-        c.root((r) => {
-            rc = r;
-        });
+        /** The c of the root that posts writes plain from the post fn. */
         const err = new Error("x");
         let caught: unknown = null;
         try {
-            c.post(a, (cx) => {
-                cx.set(a, "a1");
-                cx.set(b, "b1");
-                rc.set(b, (v) => v + "2");
-                cx.set(a, (v) => v + "4");
-                throw err;
+            c.root((rc) => {
+                rc.post(a, (cx) => {
+                    cx.set(a, "a1");
+                    cx.set(b, "b1");
+                    rc.set(b, (v) => v + "2");
+                    cx.set(a, (v) => v + "4");
+                    throw err;
+                });
             });
         } catch (e) {
             caught = e;

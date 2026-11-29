@@ -52,6 +52,8 @@ const app = c.root((c: RootContext) => {
 c.dispose(app);
 ```
 
+What `c.root()` returns is a handle, not a context: check it with `is()`, and end it with `c.dispose()`. Its context is the `c` its fn is given, for the code in its tree. In the development build, a root's `c` used from a run of another tree throws.
+
 Create nodes in the run of their owner: the root's fn, or an effect's. A root's or an effect's `c` kept past its run and used to create nodes later, from an event handler or a timer, is not supported: each node it creates stays in its owner's list until the owner runs again or is disposed, so an owner that lives long keeps every one of them, even those disposed on their own. For nodes made on demand, create an effect for them, or use the global `c`, whose nodes nothing owns.
 
 ## Signal

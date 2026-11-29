@@ -1,4 +1,4 @@
-import { describe, test, expect, isFatal, errorsOf, thrown } from "#test-runner";
+import { describe, describeDev, describeProd, test, expect, isFatal, errorsOf, thrown } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import { spawnSync } from "node:child_process";
@@ -415,32 +415,6 @@ describe("FATAL tears its tree down", () => {
         });
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["first run"]);
-    });
-
-    test("a creator in another tree is not stopped, and the flush throws the Fatal", () => {
-        const s = c.signal(0);
-        let after = false;
-        let child!: Effect;
-        /** The child's tree: a root made at idle, not the creator's. */
-        let other!: RootContext;
-        c.root((r) => {
-            other = r;
-        });
-        const outer = c.root((r) => {
-            r.effect((cx) => {
-                if (cx.get(s) === 1) {
-                    child = other.effect((cx2) => {
-                        cx2.fatal("child tree");
-                    });
-                    after = true;
-                }
-            });
-        });
-        const err = thrown(() => c.set(s, 1));
-        expect(isFatal(err)).toBe(true);
-        expect(after).toBe(true);
-        expect(child.is(Status.Disposed)).toBe(true);
-        expect(outer.is(Status.Disposed)).toBe(false);
     });
 
     test("a cleanup that throws during the teardown reaches the writer behind the FATAL, and asks no handler", () => {
@@ -1082,22 +1056,6 @@ describe("what the caller gets", () => {
         expect(err.inner![0].type).toBe(Defect.Panic);
     });
 
-    test("a root fn that throws, whose cleanup ends another tree: the FATAL is main, the setup error behind it", () => {
-        const b = c.root(() => {});
-        const err = thrown(() =>
-            c.root((r) => {
-                r.cleanup(() => {
-                    b.fatal("b ends");
-                });
-                throw "setup";
-            })
-        );
-        expect(b.is(Status.Disposed)).toBe(true);
-        expect(isFatal(err)).toBe(true);
-        expect(errorsOf(err)).toEqual(["b ends", "setup"]);
-        expect(err.inner![0].type).toBe(Defect.Panic);
-    });
-
     test("batch(): when the fn and its flush both throw, the fn's error comes first and the writes land", () => {
         const s = c.signal(0);
         const log: number[] = [];
@@ -1325,17 +1283,23 @@ describe("c.fatal() wherever it is called", () => {
 
     test("at idle, on a live root or one already disposed, the call throws the Fatal", () => {
         const log: string[] = [];
+        /** Code of the tree's that runs at idle, as a listener would. */
+        let end1!: (val: unknown) => never;
         const r1 = c.root((r) => {
             r.cleanup(() => log.push("cleanup"));
+            end1 = (val) => r.fatal(val);
         });
-        const err = thrown(() => r1.fatal("idle"));
+        const err = thrown(() => end1("idle"));
         expect(isFatal(err)).toBe(true);
         expect(errorsOf(err)).toEqual(["idle"]);
         expect(r1.is(Status.Disposed)).toBe(true);
         expect(log).toEqual(["cleanup"]);
-        const r2 = c.root(() => {});
+        let end2!: (val: unknown) => never;
+        const r2 = c.root((r) => {
+            end2 = (val) => r.fatal(val);
+        });
         c.dispose(r2);
-        const err2 = thrown(() => r2.fatal("late"));
+        const err2 = thrown(() => end2("late"));
         expect(isFatal(err2)).toBe(true);
         expect(errorsOf(err2)).toEqual(["late"]);
         expect(healthy()).toEqual(HEALTHY);
@@ -1349,13 +1313,15 @@ describe("c.fatal() wherever it is called", () => {
                 log.push("other " + cx.get(s));
             });
         });
+        let end!: (val: unknown) => never;
         const r1 = c.root((r) => {
             r.cleanup(() => log.push("cleanup"));
+            end = (val) => r.fatal(val);
         });
         const err = thrown(() =>
             c.batch(() => {
                 c.set(s, 1);
-                r1.fatal("in batch");
+                end("in batch");
             })
         );
         expect(isFatal(err)).toBe(true);
@@ -1383,41 +1349,19 @@ describe("c.fatal() wherever it is called", () => {
         expect(a.is(Status.Disposed)).toBe(true);
     });
 
-    test("an effect of one tree that ends another: the effect's tree is left alone and keeps reacting", () => {
-        const s = c.signal(0);
-        const log: string[] = [];
-        const b = c.root((r) => {
-            r.effect((cx) => {
-                log.push("b" + cx.get(s));
-            });
-        });
-        const a = c.root((r) => {
-            r.effect((cx) => {
-                const v = cx.get(s);
-                log.push("a" + v);
-                if (v === 1) {
-                    b.fatal("B ends");
-                }
-            });
-        });
-        const err = thrown(() => c.set(s, 1));
-        expect(isFatal(err)).toBe(true);
-        expect(errorsOf(err)).toEqual(["B ends"]);
-        expect(b.is(Status.Disposed)).toBe(true);
-        expect(a.is(Status.Disposed)).toBe(false);
-        c.set(s, 2);
-        expect(log.slice(-1)).toEqual(["a2"]);
-    });
-
     test("a subscription whose fn ends another tree survives and keeps reacting", () => {
         const s = c.signal(0);
         const log: string[] = [];
-        const other = c.root(() => {});
+        /** A subscription's fn is code from outside, as a listener is. */
+        let end!: (val: unknown) => never;
+        const other = c.root((r) => {
+            end = (val) => r.fatal(val);
+        });
         const a = c.root((r) => {
             r.subscribe(s, (v) => {
                 log.push("act" + v);
                 if (v === 1) {
-                    other.fatal("other ends");
+                    end("other ends");
                 }
             });
         });
@@ -1575,25 +1519,6 @@ describe("c.fatal() while a root fn runs", () => {
         expect(log).toEqual(["fn unwinds", "cleanup"]);
     });
 
-    test("a root fn that ends another tree: the call throws only a stop signal, the teardown lands when the fn returns", () => {
-        const log: string[] = [];
-        const other = c.root((r) => {
-            r.cleanup(() => log.push("other"));
-        });
-        let caught = null;
-        const err = thrown(() =>
-            c.root(() => {
-                caught = thrown(() => other.fatal("F"));
-                log.push("after");
-            })
-        );
-        expect(log).toEqual(["after", "other"]);
-        expect(caught).not.toBe(null);
-        expect(isFatal(caught)).toBe(false);
-        expect(isFatal(err)).toBe(true);
-        expect(err.error).toBe("F");
-    });
-
     test("an inner c.root()'s Fatal reaches the outer root fn, which can catch it and go on", () => {
         const log: string[] = [];
         let outer!: Root;
@@ -1656,5 +1581,196 @@ describe("c.refuse() without returning its Defect", () => {
             expect(node.is(Status.Error)).toBe(true);
         }
         c.dispose(t);
+    });
+});
+
+/**
+ * A child whose first run ends its creator's tree stops the creator's
+ * code, as a c.fatal() in it would: the creator runs in that tree. The
+ * code after the call that made the child does not run, whatever the
+ * creator is.
+ */
+describe("a child that ends its creator's tree stops the creator", () => {
+    test("an effect's run", () => {
+        const s = c.signal(0);
+        let after = false;
+        const r = c.root((r) => {
+            r.effect((cx) => {
+                if (cx.get(s) === 1) {
+                    cx.effect((cx2) => cx2.fatal("tree ends"));
+                    after = true;
+                }
+            });
+        });
+        const err = thrown(() => c.set(s, 1));
+        expect(isFatal(err)).toBe(true);
+        expect(after).toBe(false);
+        expect(r.is(Status.Disposed)).toBe(true);
+    });
+
+    test("a spawn's step", () => {
+        let after = false;
+        let resolve!: (value: number) => void;
+        const r = c.root((r) => {
+            r.spawn((cx) => {
+                cx.suspend<number, void>((res) => { resolve = res; }, () => {
+                    cx.effect((cx2) => cx2.fatal("tree ends"));
+                    after = true;
+                });
+            });
+        });
+        /** The step runs in resolve(): its caller gets the Fatal. */
+        const err = thrown(() => resolve(1));
+        expect(isFatal(err)).toBe(true);
+        expect(after).toBe(false);
+        expect(r.is(Status.Disposed)).toBe(true);
+    });
+
+    test("a guard's fn", () => {
+        const s = c.signal(0);
+        let after = false;
+        const r = c.root((r) => {
+            r.effect((cx) => {
+                if (cx.get(s) === 1) {
+                    cx.guard((g) => {
+                        g.effect((cx2) => cx2.fatal("tree ends"));
+                        after = true;
+                    });
+                }
+            });
+        });
+        const err = thrown(() => c.set(s, 1));
+        expect(isFatal(err)).toBe(true);
+        expect(after).toBe(false);
+        expect(r.is(Status.Disposed)).toBe(true);
+    });
+});
+
+/**
+ * A root's context is for the code in its tree. Kept past its fn, and
+ * used from a run of another tree, it throws in the development build.
+ * In production nothing can tell: what that does is below, and it must
+ * not break either tree. A c.fatal() ends the tree the context is of,
+ * and stops only code in that tree.
+ */
+const OUTSIDE = /context from a run outside its tree/;
+
+describeDev("a root's context kept past its fn, used from a run of another tree", () => {
+    test("throws, and the tree it is of is left alone", () => {
+        const s = c.signal(0);
+        let end!: (val: unknown) => never;
+        const b = c.root((r) => {
+            end = (val) => r.fatal(val);
+        });
+        let error: unknown = null;
+        c.root((r) => {
+            r.effect((cx) => {
+                if (cx.get(s) === 1) {
+                    try {
+                        end("B ends");
+                    } catch (err) {
+                        error = err;
+                    }
+                }
+            });
+        });
+        c.set(s, 1);
+        expect(String((error as Error).message)).toMatch(OUTSIDE);
+        expect(b.is(Status.Disposed)).toBe(false);
+    });
+});
+
+describeProd("a root's context kept past its fn, used from a run of another tree, in production", () => {
+    test("a node made through it whose first run ends that tree: the run that made it is not stopped, and the flush throws the Fatal", () => {
+        const s = c.signal(0);
+        let after = false;
+        let child!: Effect;
+        let make!: () => Effect;
+        c.root((r) => {
+            make = () => r.effect((cx2) => {
+                cx2.fatal("child tree");
+            });
+        });
+        const outer = c.root((r) => {
+            r.effect((cx) => {
+                if (cx.get(s) === 1) {
+                    child = make();
+                    after = true;
+                }
+            });
+        });
+        const err = thrown(() => c.set(s, 1));
+        expect(isFatal(err)).toBe(true);
+        expect(after).toBe(true);
+        expect(child.is(Status.Disposed)).toBe(true);
+        expect(outer.is(Status.Disposed)).toBe(false);
+    });
+
+    test("an effect that ends the other tree: its own tree is left alone and keeps reacting", () => {
+        const s = c.signal(0);
+        const log: string[] = [];
+        let end!: (val: unknown) => never;
+        const b = c.root((r) => {
+            end = (val) => r.fatal(val);
+            r.effect((cx) => {
+                log.push("b" + cx.get(s));
+            });
+        });
+        const a = c.root((r) => {
+            r.effect((cx) => {
+                const v = cx.get(s);
+                log.push("a" + v);
+                if (v === 1) {
+                    end("B ends");
+                }
+            });
+        });
+        const err = thrown(() => c.set(s, 1));
+        expect(isFatal(err)).toBe(true);
+        expect(errorsOf(err)).toEqual(["B ends"]);
+        expect(b.is(Status.Disposed)).toBe(true);
+        expect(a.is(Status.Disposed)).toBe(false);
+        c.set(s, 2);
+        expect(log.slice(-1)).toEqual(["a2"]);
+    });
+
+    test("a root fn that throws, whose cleanup ends the other tree: the FATAL is main, the setup error behind it", () => {
+        let end!: (val: unknown) => never;
+        const b = c.root((r) => {
+            end = (val) => r.fatal(val);
+        });
+        const err = thrown(() =>
+            c.root((r) => {
+                r.cleanup(() => {
+                    end("b ends");
+                });
+                throw "setup";
+            })
+        );
+        expect(b.is(Status.Disposed)).toBe(true);
+        expect(isFatal(err)).toBe(true);
+        expect(errorsOf(err)).toEqual(["b ends", "setup"]);
+        expect(err.inner![0].type).toBe(Defect.Panic);
+    });
+
+    test("a root fn that ends the other tree: the call throws only a stop signal, the teardown lands when the fn returns", () => {
+        const log: string[] = [];
+        let end!: (val: unknown) => never;
+        c.root((r) => {
+            r.cleanup(() => log.push("other"));
+            end = (val) => r.fatal(val);
+        });
+        let caught = null;
+        const err = thrown(() =>
+            c.root(() => {
+                caught = thrown(() => end("F"));
+                log.push("after");
+            })
+        );
+        expect(log).toEqual(["after", "other"]);
+        expect(caught).not.toBe(null);
+        expect(isFatal(caught)).toBe(false);
+        expect(isFatal(err)).toBe(true);
+        expect(err.error).toBe("F");
     });
 });

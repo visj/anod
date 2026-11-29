@@ -708,21 +708,20 @@ describe("the controller in a teardown", () => {
     });
 
     test("a cleanup that reads another live node's controller gets its live one", () => {
+        /** Changed 2026-11-29: a context is only for the code in its fn:
+         *  the cleanup is a child's, made in the other node's fn, which
+         *  re-runs alone, and reads that node's controller. */
         const s = c.signal(0);
-        let other!: EffectReader;
-        let otherCtrl: unknown;
         const seen: unknown[] = [];
         const keep = c.effect((cx) => {
-            other = cx;
-            otherCtrl = cx.controller();
-        });
-        const e = c.effect((cx) => {
-            cx.get(s);
-            cx.cleanup(() => seen.push(other.controller() === otherCtrl, other.controller().signal.aborted));
+            const otherCtrl = cx.controller();
+            cx.effect((cx2) => {
+                cx2.get(s);
+                cx2.cleanup(() => seen.push(cx.controller() === otherCtrl, cx.controller().signal.aborted));
+            });
         });
         c.set(s, 1);
         expect(seen).toEqual([true, false]);
-        c.dispose(e);
         c.dispose(keep);
     });
 

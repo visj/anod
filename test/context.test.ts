@@ -843,3 +843,157 @@ describeDev("the global c inside a callback anod runs", () => {
 		c.dispose(sub);
 	});
 });
+
+const OUTSIDE = /context from a run outside its tree/;
+
+/** What a call throws: its message, raw or in the Defect it is wrapped in. */
+function messageOf(fn: () => unknown): string {
+	try {
+		fn();
+	} catch (err) {
+		const e = err as { error?: { message?: string }; message?: string };
+		return String(e.error !== void 0 ? e.error.message : e.message);
+	}
+	return "";
+}
+
+/**
+ * A root's context is for the code in its tree: its fn, and the runs,
+ * steps, posts and hooks of what it owns. Kept past its fn and used from
+ * a run of another tree, it throws.
+ */
+describeDev("a root's context from a run outside its tree", () => {
+	test("a root's c in a compute, a step and a post of its tree does not throw", async () => {
+		const s = c.signal(1);
+		const ch = c.channel(0);
+		const seen: unknown[] = [];
+		const r = c.root((r) => {
+			const k = r.compute(() => r.get(s) + 1);
+			seen.push(c.peek(k));
+			r.spawn((cx) => {
+				cx.suspend(Promise.resolve(1), () => {
+					r.set(s, 2);
+				});
+			});
+			r.post(ch, () => {
+				seen.push(r.get(s));
+			});
+		});
+		await settle();
+		expect(seen).toEqual([2, 1]);
+		expect(c.peek(s)).toBe(2);
+		c.dispose(r);
+	});
+
+	test("a root's c kept past its fn throws in an effect of another tree, and makes nothing", () => {
+		const s = c.signal(0);
+		let make!: () => unknown;
+		let ran = false;
+		const b = c.root((r) => {
+			make = () => r.effect(() => {
+				ran = true;
+			});
+		});
+		let message = "";
+		const a = c.root((r) => {
+			r.effect((cx) => {
+				if (cx.get(s) === 1) {
+					message = messageOf(make);
+				}
+			});
+		});
+		c.set(s, 1);
+		expect(message).toMatch(OUTSIDE);
+		expect(ran).toBe(false);
+		c.dispose(a);
+		c.dispose(b);
+	});
+
+	test("a root's c kept past its fn throws in an unowned effect and in a step elsewhere", async () => {
+		let write!: () => unknown;
+		const s = c.signal(0);
+		const r = c.root((r) => {
+			write = () => r.set(s, 1);
+		});
+		const messages: string[] = [];
+		const e = c.effect(() => {
+			messages.push(messageOf(write));
+		});
+		c.spawn((cx) => {
+			cx.suspend(Promise.resolve(1), () => {
+				messages.push(messageOf(write));
+			});
+		});
+		await settle();
+		expect(messages.length).toBe(2);
+		expect(messages.every((m) => OUTSIDE.test(m))).toBe(true);
+		expect(c.peek(s)).toBe(0);
+		c.dispose(e);
+		c.dispose(r);
+	});
+
+	test("a root's cleanup uses its c when another tree's run disposes it", () => {
+		const s = c.signal(0);
+		const t = c.signal(0);
+		const r = c.root((r) => {
+			r.cleanup(() => {
+				r.set(t, 1);
+			});
+		});
+		const e = c.effect((cx) => {
+			if (cx.get(s) === 1) {
+				cx.dispose(r);
+			}
+		});
+		c.set(s, 1);
+		expect(c.peek(t)).toBe(1);
+		c.dispose(e);
+	});
+
+	test("a recover handler uses its owner's root c when a child fails", () => {
+		const s = c.signal(0);
+		const r = c.root((r) => {
+			r.recover(() => {
+				r.set(s, 1);
+				return true;
+			});
+			r.effect(() => {
+				throw new Error("boom");
+			});
+		});
+		expect(c.peek(s)).toBe(1);
+		c.dispose(r);
+	});
+
+	test("a spawn's finalizer, run as its async run ends, throws through the global c", async () => {
+		const s = c.signal(0);
+		let error: unknown = null;
+		const sp = c.spawn((cx) => {
+			cx.finalize(() => {
+				try {
+					c.set(s, 1);
+				} catch (err) {
+					error = err;
+				}
+			});
+			cx.suspend(Promise.resolve(1), () => {});
+		});
+		await settle();
+		expect(isInside(error)).toBe(true);
+		expect(c.peek(s)).toBe(0);
+		c.dispose(sp);
+	});
+
+	test("a compute's run, through what made it, is in its root's tree", () => {
+		const s = c.signal(1);
+		let seen = 0;
+		const r = c.root((r) => {
+			r.effect((cx) => {
+				const k = cx.compute(() => r.get(s) * 10);
+				seen = cx.get(k);
+			});
+		});
+		expect(seen).toBe(10);
+		c.dispose(r);
+	});
+});

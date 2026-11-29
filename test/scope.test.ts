@@ -1,5 +1,6 @@
 import { describe, describeSrc, test, expect, isFatal } from "#test-runner";
 import { c, Status } from "#anod";
+import type { RootContext } from "#anod";
 import { Scope, makeScope, disposeScope, FLAG_SCOPE } from "#anod-internal";
 
 /*
@@ -87,9 +88,11 @@ describe("makeScope", () => {
 	});
 
 	test("a disposed owner makes no scope", () => {
-		const r = c.root(() => {});
+		/** Its context kept past its fn, on purpose: what misuse gets. */
+		let rc!: RootContext;
+		const r = c.root((x) => { rc = x; });
 		c.dispose(r);
-		expect(() => makeScope(r, () => {})).toThrow();
+		expect(() => makeScope(rc, () => {})).toThrow();
 	});
 
 	test("an error in its fn goes to the creator, and the scope is disposed", () => {

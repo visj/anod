@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Status, Defect } from "#anod";
-import type { EffectReader, Spawn, Task } from "#anod";
+import type { Spawn, Task } from "#anod";
 
 /**
  * c.guard(fn): fn runs once the flush its writer ran in has drained, and
@@ -1055,17 +1055,19 @@ describe("a change from elsewhere around a guard", () => {
  */
 describe("when a guard lands", () => {
 	test("made through a sync node's c at idle, outside its run: at once", () => {
+		/** Changed 2026-11-29: a context is for the code in its fn: the
+		 *  guard is made through a listener the effect's fn defines. */
 		const s = c.signal(0);
-		let ctx!: EffectReader;
+		let listener!: () => void;
 		let runs = 0;
 		const r = c.root((r) => {
 			r.effect((c) => {
 				runs++;
-				ctx = c;
+				listener = () => c.guard((c) => c.set(s, 1));
 				c.get(s);
 			});
 		});
-		ctx.guard((c) => c.set(s, 1));
+		listener();
 		expect(c.peek(s)).toBe(1);
 		expect(runs).toBe(1);
 		c.dispose(r);

@@ -12,11 +12,15 @@
  *   c.effect((c) => { c.compute(() => c.get(s)); });
  *
  * Unchecked, the read links s to the effect, not the compute: the
- * compute never runs again, and the effect runs again for it. The
- * global c, the one `anod` exports, is the wrong context anywhere anod
- * runs user code: it throws there too (INSIDE), and is for code outside
- * anod, such as a listener, a timer or a module's top level.
+ * compute never runs again, and the effect runs again for it. A root's
+ * or a scope's context is for code in its tree: from a run outside it,
+ * it was kept past its fn, and throws (OUTSIDE). The global c, the one
+ * `anod` exports, is the wrong context anywhere anod runs user code: it
+ * throws there too (INSIDE), and is for code outside anod, such as a
+ * listener, a timer or a module's top level.
  */
+
+import { TYPE_OWNER, TYPE_RECEIVER } from "./_flags.js";
 
 /**
  * Whether this is the development build. A closure compiler build sets
@@ -33,6 +37,9 @@ export const DEV = true;
 
 /** @const */
 const OUTER = "Cannot use an outer context inside an inner run";
+
+/** @const */
+const OUTSIDE = "Cannot use a root's or a scope's context from a run outside its tree";
 
 /** @const */
 const INSIDE = "Cannot use the global c inside a callback anod runs: use the context it gives";
@@ -82,14 +89,45 @@ export function devCall(fn, a, b) {
 
 /**
  * The runs in progress, the innermost last: a node's fn, a step, a
- * guard and a post. A root's or a scope's fn is none: they own a part
- * of the tree, and their context makes nodes in it, or ends it, from
- * whatever run on purpose. Development only: a global that holds nodes,
- * written at each run, costs the engine up to 18% where it makes nodes,
- * even if nothing reads it.
+ * guard, a post, a root's or a scope's fn, and a node's cleanups,
+ * finalizers and recover handlers. Development only: a global that
+ * holds nodes, written at each run, costs the engine up to 18% where it
+ * makes nodes, even if nothing reads it.
  * @type {!Array<Object>}
  */
 const RUNS = [];
+
+/**
+ * The context a node was made through (devOwn), where its _owner does
+ * not say: a compute keeps no owner, a node a compute made is not owned,
+ * and a post has none. What tree a run is in. Weak both ways: a node's
+ * handle keeps what made it alive no more than it does in production.
+ * @type {!WeakMap<Object, !WeakRef<Object>>}
+ */
+const OWNERS = new WeakMap();
+
+/**
+ * Records the context a node was made through, see OWNERS.
+ * @param {Object} owner
+ * @param {Object} node
+ * @returns {void}
+ */
+export function devOwn(owner, node) {
+	if (owner !== GLOBAL && node._owner !== owner) {
+		OWNERS.set(node, new WeakRef(owner));
+	}
+}
+
+/**
+ * What made `node`, or what owns it: the next one up its tree.
+ * @param {Object} node
+ * @returns {Object}
+ */
+function parentOf(node) {
+	let ref = OWNERS.get(node);
+	let parent = ref !== void 0 ? ref.deref() : node._owner;
+	return parent === void 0 ? null : /** @type {Object} */(parent);
+}
 
 /**
  * Enters `node` as the innermost run. Returns the depth to restore.
@@ -131,8 +169,9 @@ export function devRun(node, fn, a, b) {
 
 /**
  * Throws if `ctx` is the context of a run that is in progress, but not
- * the innermost one (OUTER), or is the global c, while anod runs any
- * user code (INSIDE). Every context method checks, but peek(),
+ * the innermost one (OUTER), a root's or a scope's context while the
+ * innermost run is outside its tree (OUTSIDE), or the global c, while
+ * anod runs any user code (INSIDE). Every context method checks, but peek(),
  * is(), current() and version(): they don't track, and work on a
  * context that has ended. A context whose node isn't running at all,
  * parked in a wait, idle or ended, is left to the method: it reads from
@@ -149,14 +188,28 @@ export function checkCurrent(ctx) {
 		return;
 	}
 	let top = RUNS.length - 1;
-	if (top > 0) {
-		/** A task's or a spawn's context: its node, or null once ended. */
-		let node = /** @type {Object} */ (ctx._node);
-		if (node === void 0) {
-			node = /** @type {Object} */ (ctx);
+	if (top < 0) {
+		return;
+	}
+	/** A task's or a spawn's context: its node, or null once ended. */
+	let node = /** @type {Object} */ (ctx._node);
+	if (node === void 0) {
+		node = /** @type {Object} */ (ctx);
+	}
+	let run = RUNS[top];
+	if (node === null || node === run) {
+		return;
+	}
+	if ((node._type & (TYPE_OWNER | TYPE_RECEIVER)) === TYPE_OWNER) {
+		/** A root or a scope: the innermost run is in its tree. */
+		for (let next = parentOf(run); next !== null; next = parentOf(next)) {
+			if (next === node) {
+				return;
+			}
 		}
-		if (node !== RUNS[top] && RUNS.lastIndexOf(node, top - 1) !== -1) {
-			throw new Error(OUTER);
-		}
+		throw new Error(OUTSIDE);
+	}
+	if (top > 0 && RUNS.lastIndexOf(node, top - 1) !== -1) {
+		throw new Error(OUTER);
 	}
 }

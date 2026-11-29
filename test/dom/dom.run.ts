@@ -678,6 +678,24 @@ describe("html views", () => {
 	});
 });
 
+describe("a scope's fn is a run", () => {
+	test("a child made in a mount's fn that ends the tree stops the fn", () => {
+		page(`<div id="a"></div>`);
+		let after = false;
+		let caught: unknown = null;
+		try {
+			c.mount("#a", (c) => {
+				c.effect((cx) => cx.fatal("tree ends"));
+				after = true;
+			});
+		} catch (err) {
+			caught = err;
+		}
+		expect(after).toBe(false);
+		expect(isFatal(caught)).toBe(true);
+	});
+});
+
 describeDev("the global c inside a scope", () => {
 	test("every anod/dom method throws at once through the global c in a run", () => {
 		page(`<div id="a"><b></b><input><form></form></div>`);
