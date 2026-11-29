@@ -8,6 +8,10 @@ const settle = () => tick().then(tick).then(tick);
 
 
 
+
+/** A sync effect's context is the node itself, so the node creates as its context does. */
+type EffectNode = Effect & EffectReader;
+
 describe("the controller is aborted before cleanups run", () => {
     test("compute re-run", () => {
         const s = c.signal(0);
@@ -80,7 +84,7 @@ describe("teardown runs abort, then finalize, then children, then cleanups", () 
 
     test("re-run of a run still in flight", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         inflight(s, log);
         c.set(s, 1);
         expect(log).toEqual(["abort0", "finalize0", "child0", "cleanup0"]);
@@ -88,7 +92,7 @@ describe("teardown runs abort, then finalize, then children, then cleanups", () 
 
     test("dispose of a run still in flight", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         const e = inflight(s, log);
         c.dispose(e);
         expect(log).toEqual(["abort0", "finalize0", "child0", "cleanup0"]);
@@ -528,7 +532,7 @@ describe("teardown order across a tree", () => {
 
 describe("what a cleanup sees", () => {
     test("in a root's cleanup every child of every kind already reads DISPOSED", () => {
-        const kids: any[] = [];
+        const kids: { is(status: Status): boolean }[] = [];
         let seen;
         const r = c.root((r) => {
             kids.push(r.compute(() => 1), r.task(() => Promise.resolve(1)), r.effect(() => {}), r.spawn(() => Promise.resolve()), r.subscribe(c.signal(0), () => {}));
@@ -725,14 +729,14 @@ describe("the controller in a teardown", () => {
     test("a node a cleanup creates during its owner's re-run gets a live controller", () => {
         const s = c.signal(0);
         const log: string[] = [];
-        let O: any;
+        let O!: EffectNode;
         c.root((r) => {
-            O = r.effect((cx) => {
+            (O as Effect) = r.effect((cx) => {
                 const v = cx.get(s);
                 cx.effect((cx2) => {
                     cx2.cleanup(() => {
                         if (v === 0) {
-                            O.effect((n: any) => log.push("new:" + n.controller().signal.aborted));
+                            O.effect((n) => log.push("new:" + n.controller().signal.aborted));
                         }
                     });
                 });
@@ -798,16 +802,16 @@ describe("nodes and registrations a teardown makes", () => {
     test("a node a child's cleanup creates on the re-running owner survives that re-run and goes with the next", () => {
         const s = c.signal(0);
         const log: string[] = [];
-        let O: any;
+        let O!: EffectNode;
         const r = c.root((r) => {
-            O = r.effect((cx) => {
+            (O as Effect) = r.effect((cx) => {
                 const v = cx.get(s);
                 cx.effect((cx2) => {
                     cx2.cleanup(() => {
                         if (O.is(Status.Disposed)) {
                             return;
                         }
-                        O.effect((n: any) => {
+                        O.effect((n) => {
                             log.push("n" + v);
                             n.cleanup(() => log.push("nclean" + v));
                         });
@@ -858,15 +862,15 @@ describe("nodes and registrations a teardown makes", () => {
     test("during a root's dispose, a cleanup that creates a child on a sibling not yet torn down: the child runs, and goes before that sibling's cleanups", () => {
         const log: string[] = [];
         const s = c.signal(0);
-        let A: any;
+        let A!: EffectNode;
         const r = c.root((r) => {
-            A = r.effect((cx) => {
+            (A as Effect) = r.effect((cx) => {
                 cx.cleanup(() => log.push("A"));
             });
             r.effect((cx) => {
                 cx.cleanup(() => {
                     log.push("B");
-                    A.effect((cx2: any) => {
+                    A.effect((cx2) => {
                         log.push("N" + cx2.get(s));
                         cx2.cleanup(() => log.push("Nclean"));
                     });
@@ -1091,7 +1095,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
 
     test("each kind created from a root's cleanups during its disposal throws, and dispose() throws them all", () => {
         const log: string[] = [];
-        const kinds = ["compute", "task", "effect", "spawn", "subscribe"];
+        const kinds = ["compute", "task", "effect", "spawn", "subscribe"] as const;
         const r = c.root((r) => {
             for (const k of kinds) {
                 r.cleanup(() => {
@@ -1099,7 +1103,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
                     if (k === "subscribe") {
                         r.subscribe(c.signal(0), () => log.push("ran " + k));
                     } else {
-                        (r as any)[k](() => log.push("ran " + k));
+                        (r[k] as (fn: () => void) => unknown)(() => log.push("ran " + k));
                     }
                 });
             }
