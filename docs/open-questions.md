@@ -227,7 +227,7 @@ Cold path (errors only).
 **The case.**
 
 ```js
-root((c) => {
+c.root((c) => {
 	c.cleanup(() => log("root cleanup"));
 	c.effect((c) => { if (c.val(s) === 1) c.fatal("F"); });
 	try { s.set(1); } catch (e) { log("write threw"); }
@@ -238,11 +238,11 @@ root((c) => {
 **What happens.** The write flushes at once, the effect calls
 `c.fatal()`, and the tree is torn down right there, while the root's fn
 is still running. The write throws the FATAL, the fn catches it and goes
-on in a tree that is already gone, and `root()` returns normally, giving
+on in a tree that is already gone, and `c.root()` returns normally, giving
 back a dead root.
 
 **Why.** A `c.fatal()` called in the fn itself waits for the fn to
-unwind, and then `root()` throws it. But a flush started by a write
+unwind, and then `c.root()` throws it. But a flush started by a write
 inside the fn treats the write as the flush's starter, and tears down
 then.
 
@@ -254,10 +254,10 @@ in the tree.
 - The tree is frozen at once: nothing in it runs again.
 - The write returns. The code that called `c.fatal()`, the effect, is
   what was stopped, not the fn.
-- When the fn returns, `root()` tears the tree down and throws the
+- When the fn returns, `c.root()` tears the tree down and throws the
   FATAL, to the one caller that holds the root.
 
-That gives `["fn end", "root cleanup"]` and a FATAL from `root()`, which
+That gives `["fn end", "root cleanup"]` and a FATAL from `c.root()`, which
 is what the test asks for, and the FATAL is delivered once instead of to
-both the write and `root()`. The engine can tell the fn is running from
+both the write and `c.root()`. The engine can tell the fn is running from
 `FLAG_RUNNING` on the top node, which replaced `ROOTING`. Cold path.

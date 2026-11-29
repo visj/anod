@@ -12,10 +12,10 @@ npm install anod
 About 15 kB minified and gzipped, with no dependencies.
 
 ```ts
-import { c, signal } from "anod";
+import { c } from "anod";
 
-const price = signal(10);
-const quantity = signal(2);
+const price = c.signal(10);
+const quantity = c.signal(2);
 const total = c.compute((c) => c.get(price) * c.get(quantity));
 
 c.effect((c) => console.log("Total:", c.get(total)));
@@ -31,11 +31,11 @@ Every callback gets a context, `c`, and reads, writes and creates through it. Th
 A task is an async compute. When what it reads changes, the run in flight is dropped: its request is aborted, and a response that arrives anyway never lands.
 
 ```ts
-import { c, root, signal } from "anod";
+import { c } from "anod";
 
-const query = signal("");
+const query = c.signal("");
 
-root((c) => {
+c.root((c) => {
 	const results = c.task(query, (q, c) =>
 		fetch(`/search?q=${q}`, { signal: c.controller().signal }).then((res) => res.json())
 	);
@@ -60,14 +60,14 @@ Most modern libraries get this far. The rest of this page is what they leave you
 A like button shows +1 at once and saves in the background. A channel holds the count, and a post is a write to it that takes time: its guess is shown now, and kept or dropped when the server answers.
 
 ```ts
-const likes = channel(0); // the count the page was rendered with
+const likes = c.channel(0); // the count the page was rendered with
 
 function like(c) {
 	c.set(likes, (n) => n + 1);
 	c.suspend(() => api.like(), (n) => c.set(likes, n));
 }
 
-root((c) => {
+c.root((c) => {
 	c.effect((c) => {
 		const n = c.get(likes);
 		button.textContent = c.loading(likes) ? `${n} (saving)` : c.error(likes) ? `${n} (couldn't save)` : String(n);
@@ -95,7 +95,7 @@ The first answer lands in its own click's place, under the second click's +1, an
 Most async work should be cancelled when its inputs change. A save of a list, one item at a time, should not: it finishes, and then one more save runs with the latest list.
 
 ```ts
-const app = root((c) => {
+const app = c.root((c) => {
 	c.cleanup(() => console.log("shutdown complete"));
 	c.spawn(items, (list, c) => {
 		c.shield(true);
@@ -214,7 +214,7 @@ The full tables and the method are in [Benchmarks](docs/guide/benchmarks.md).
 
 * **[Basics](docs/guide/basics.md)**: the context `c`, roots, signals, computes, effects and subscriptions, and when a write lands.
 * **[Async](docs/guide/async.md)**: tasks and spawns, `c.suspend()` and its steps, `c.controller()`, `c.shield()`.
-* **[Posts and guards](docs/guide/posts-and-guards.md)**: `channel()`, `c.post()` and `c.guard()`.
+* **[Posts and guards](docs/guide/posts-and-guards.md)**: `c.channel()`, `c.post()` and `c.guard()`.
 * **[Errors](docs/guide/errors.md)**: `Defect`, `c.recover()`, `c.finalize()`, `c.fatal()`.
 * **[The reactive graph](docs/guide/graph.md)**: evaluation, `c.cleanup()`, `c.refresh()`, and the creation options.
 * **[Bundling and limitations](docs/guide/notes.md)**.

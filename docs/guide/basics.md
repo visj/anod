@@ -26,25 +26,26 @@ Every callback that anod calls gets a context as `c`. Whatever depends on who is
 | `c.touch(x, fn)` | Changes `x` in place, and tells its subscribers. |
 | `c.batch(fn)` | Makes the writes in `fn` one tick. |
 | `c.guard(fn)` | Writes without running this node again ([Posts and guards](posts-and-guards.md#guarded-writes-cguard)). |
+| `c.signal()`, `c.channel()`, `c.root()` | Create a node that nothing owns: a signal or a channel is collected when nothing reads it, and a root is a tree of its own. On every context. |
 | `c.compute()`, `c.task()`, `c.effect()`, `c.spawn()`, `c.subscribe()` | Create a node. A root, effect or spawn owns the nodes it creates, and disposes them when it runs again or is disposed. |
 | `c.cleanup()`, `c.recover()`, `c.finalize()`, ... | Register what this run needs done later. |
 
-Every read and write goes through a `c`; a node has no `get()` of its own. `c.get()` subscribes on the contexts of nodes that track what they read. `c.peek()` is on every context, and reads the same value without subscribing.
+Every node is made through a `c`, and every read and write goes through one; a node has no `get()` of its own. `c.get()` subscribes on the contexts of nodes that track what they read. `c.peek()` is on every context, and reads the same value without subscribing.
 
-anod also exports a global `c`, for code that runs outside any callback: top-level code, event handlers, timers. It reads with `c.peek()`, writes with `c.set()` and posts with `c.post()`. The global `c` and a root's `c` track nothing, so on them `c.get()`, `c.error()` and `c.loading()` read without subscribing: code that takes a context, such as a component, can read through them whether it is given an effect's `c`, a root's or the global one. It can create nodes too, but nothing owns them: they live until they are garbage collected, or until you dispose them.
+anod exports a global `c`, for code that runs outside any callback: top-level code, event handlers, timers. It reads with `c.peek()`, writes with `c.set()` and posts with `c.post()`. The global `c` and a root's `c` track nothing, so on them `c.get()`, `c.error()` and `c.loading()` read without subscribing: code that takes a context, such as a component, can read through them whether it is given an effect's `c`, a root's or the global one. It can create nodes too, but nothing owns them: they live until they are garbage collected, or until you dispose them.
 
 Inside a callback, use the callback's own `c`. Naming the parameter `c` in every callback, as the examples here do, shadows the outer one, so the nearest context is always the one in reach.
 
-The examples below use the global `c` where they can, to stay short. An app creates its nodes inside a `root()`.
+The examples below use the global `c` where they can, to stay short. An app creates its nodes inside a `c.root()`.
 
 ## Root
 
 A root owns everything created through its `c`, and handles the errors that nothing below it handled.
 
 ```ts
-import { c, root, type RootContext } from "anod";
+import { c, type RootContext } from "anod";
 
-const app = root((c: RootContext) => {
+const app = c.root((c: RootContext) => {
 	// Create signals, computes and effects here
 });
 // Later, when you're done with it
@@ -62,10 +63,10 @@ A write notifies subscribers when the new value is not `===` the current one. Fo
 There is no custom equality function. To react only when part of an object changes, read that part through a compute: `c.compute(user, (u) => u.name)` re-runs its readers only when the name changes. Different readers can care about different parts, and `c.equal()` covers anything more custom.
 
 ```ts
-import { c, signal } from "anod";
+import { c } from "anod";
 
-const name = signal("Vilhelm");
-const shape = signal({ job: "dev", hobby: "fidology" });
+const name = c.signal("Vilhelm");
+const shape = c.signal({ job: "dev", hobby: "fidology" });
 
 /** c.peek() returns the current value, and subscribes to nothing. */
 console.log(c.peek(name));
@@ -101,10 +102,10 @@ When the write lands depends on where it is made:
 * **From a run**, the write is queued. It lands when the run ends, in one tick with every other write queued by then. A run is any code that anod calls: the fn of a compute, an effect, a root or a `batch()`, a cleanup, a handler. Until the run ends the graph holds still, so a read after your own write still gives the old value.
 
 ```ts
-import { c, signal } from "anod";
+import { c } from "anod";
 
-const celsius = signal(20);
-const fahrenheit = signal(68);
+const celsius = c.signal(20);
+const fahrenheit = c.signal(68);
 
 c.effect(fahrenheit, (f) => console.log("fahrenheit:", f));
 c.effect((c) => {
@@ -135,9 +136,9 @@ A few rules follow from this:
 A compute is a derived value. It subscribes to the signals and computes it reads, and is out of date when any of them changes.
 
 ```ts
-import { c, signal, Mode } from "anod";
+import { c, Mode } from "anod";
 
-const temp = signal(10);
+const temp = c.signal(10);
 
 /**
  * A compute runs when it is created: this prints at once. After
@@ -168,9 +169,9 @@ c.set(temp, -10); // from warm to cold: the effect prints 'Feels cold Brr'
 Every node also has a single-dependency form: `c.compute(dep, (value, c) => ...)`. It is bound to that one dependency for good and tracks nothing else, which makes it both faster and simpler. Prefer it whenever a node reads one thing.
 
 ```ts
-import { c, signal } from "anod";
+import { c } from "anod";
 
-const name = signal("Vilhelm");
+const name = c.signal("Vilhelm");
 const isSelf = c.compute(name, (val) => val === "Vilhelm");
 c.effect(isSelf, (self) => console.log(`Is it me? ${self}`));
 ```
@@ -178,9 +179,9 @@ c.effect(isSelf, (self) => console.log(`Is it me? ${self}`));
 A compute can be written with `c.set()`, as a signal can. The write overrides what the fn derived, until a dependency changes: the fn then runs again, and gets the written value as `prev`, so it can keep it. This is derived state that the user can also edit, such as an input that starts from a server value, or a selection that survives while its item is still in the list:
 
 ```ts
-import { c, signal } from "anod";
+import { c } from "anod";
 
-const items = signal(["a", "b", "c"]);
+const items = c.signal(["a", "b", "c"]);
 const selected = c.compute((c, prev) => {
 	const list = c.get(items);
 	return list.includes(prev) ? prev : list[0];
@@ -200,9 +201,9 @@ c.set(items, ["x", "y"]); // "c" is gone: "x"
 An effect is a side effect that runs again when what it reads changes.
 
 ```ts
-import { c, signal } from "anod";
+import { c } from "anod";
 
-const counter = signal(0);
+const counter = c.signal(0);
 c.effect(counter, (val) => {
 	console.log(`Val is ${val}`);
 });
@@ -219,12 +220,12 @@ for (let i = 0; i < 10; i++) {
 An effect owns the nodes it creates. When it runs again or is disposed, they are disposed first.
 
 ```ts
-import { c, root, signal } from "anod";
+import { c } from "anod";
 
-const allow = signal(false);
-const message = signal("hello");
+const allow = c.signal(false);
+const message = c.signal("hello");
 
-root((c) => {
+c.root((c) => {
 	c.effect(allow, (allowed, c) => {
 		if (allowed) {
 			c.cleanup(() => {
@@ -248,9 +249,9 @@ c.set(message, "ignored"); // nothing happens: no inner effect exists
 A subscription is the slimmest node, for the most common job in a UI: passing one value to the DOM. `c.subscribe(dep, fn, args)` calls `fn(value, args, prev)` with the dependency's value now, and again each time it changes. That's all it does.
 
 ```ts
-import { root, signal } from "anod";
-root((c) => {
-	const name = signal("anod");
+import { c } from "anod";
+c.root((c) => {
+	const name = c.signal("anod");
 	const el = document.createElement("span");
 	c.subscribe(name, (val) => {
 		el.textContent = val;
@@ -293,10 +294,10 @@ Use an effect for anything that reads more than one value, or needs cleanups, ch
 `c.batch(fn)` makes the writes in `fn` one tick, and returns what `fn` returns. Without it, each `c.set()` from outside a run is a tick of its own.
 
 ```ts
-import { c, signal } from "anod";
+import { c } from "anod";
 
-const first = signal("Ada");
-const last = signal("Lovelace");
+const first = c.signal("Ada");
+const last = c.signal("Lovelace");
 c.effect((c) => {
 	console.log(`${c.get(first)} ${c.get(last)}`);
 });

@@ -8,7 +8,7 @@
  * the unbound build, is an effect. Each row's root disposes its own.
  */
 import { bench, run } from 'mitata';
-import { signal, root, c, Mode } from '../../dist/index.js';
+import { c, Mode } from '../../dist/index.js';
 import { ROWS, REMOUNT, BATCH, FILTERS, LABELS_A, LABELS_B, makeEls, makeEl, initialDone, validate, measureAlloc, printAlloc } from './shared.js';
 import { saveRun } from '../reactivity/save-run.js';
 
@@ -22,13 +22,13 @@ let storage = '';
 function createStore(n) {
     const rows = new Array(n);
     for (let i = 0; i < n; i++) {
-        rows[i] = { id: i, label: signal(LABELS_A[i]), count: signal(0), done: signal(initialDone(i)) };
+        rows[i] = { id: i, label: c.signal(LABELS_A[i]), count: c.signal(0), done: c.signal(initialDone(i)) };
     }
     return {
         rows,
-        theme: signal('light'),
-        filter: signal('all'),
-        selected: signal(-1),
+        theme: c.signal('light'),
+        filter: c.signal('all'),
+        selected: c.signal(-1),
     };
 }
 
@@ -56,7 +56,7 @@ function createSelector(r, source) {
     return (id) => {
         let s = keys.get(id);
         if (s === void 0) {
-            s = signal(id === prev);
+            s = c.signal(id === prev);
             keys.set(id, s);
         }
         return s;
@@ -144,14 +144,14 @@ function createApp(n, naive = false) {
     const els = makeEls(n);
     const views = new Array(n);
     let isSelected = null;
-    const app = root((r) => {
+    const app = c.root((r) => {
         if (!naive) {
             isSelected = createSelector(r, store.selected);
         }
         mountApp(r, store, makeEl());
     });
     for (let i = 0; i < n; i++) {
-        views[i] = root((r) => mountRow(r, store, store.rows[i], els[i], isSelected));
+        views[i] = c.root((r) => mountRow(r, store, store.rows[i], els[i], isSelected));
     }
     return {
         store,
@@ -169,7 +169,7 @@ function createApp(n, naive = false) {
 
 const scenarios = {
     'Mount + unmount 1k rows': () => {
-        c.dispose(createApp(ROWS));
+        createApp(ROWS).dispose();
     },
     'Edit one row': (() => {
         const { store } = createApp(ROWS);
@@ -235,7 +235,7 @@ const scenarios = {
             const base = (iter++ * REMOUNT) % ROWS;
             for (let k = base; k < base + REMOUNT; k++) {
                 c.dispose(views[k]);
-                views[k] = root((r) => mountRow(r, store, store.rows[k], els[k], isSelected));
+                views[k] = c.root((r) => mountRow(r, store, store.rows[k], els[k], isSelected));
             }
         };
     })(),

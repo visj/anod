@@ -8,28 +8,59 @@
     ".": {
       "types": "./dist/index.d.ts",
       "src": "./src/index.js",
+      "development": "./dist/dev/index.js",
       "import": "./dist/index.js"
+    },
+    "./core": {
+      "types": "./dist/core.d.ts",
+      "src": "./src/core.js",
+      "development": "./dist/dev/core.js",
+      "import": "./dist/core.js"
+    },
+    "./async": {
+      "types": "./dist/async.d.ts",
+      "src": "./src/async.js",
+      "development": "./dist/dev/async.js",
+      "import": "./dist/async.js"
     },
     "./internal": {
       "types": "./dist/internal.d.ts",
       "src": "./src/internal.js",
+      "development": "./dist/dev/internal.js",
       "import": "./dist/internal.js"
+    },
+    "./dom": {
+      "types": "./dist/dom.d.ts",
+      "src": "./src/dom.js",
+      "development": "./dist/dev/dom.js",
+      "import": "./dist/dom.js"
     },
     "./mangle.json": "./mangle.json"
   },
   "files": [
     "dist/index.js",
     "dist/index.d.ts",
+    "dist/core.js",
+    "dist/core.d.ts",
+    "dist/async.js",
+    "dist/async.d.ts",
     "dist/internal.js",
     "dist/internal.d.ts",
+    "dist/dom.js",
+    "dist/dom.d.ts",
+    "dist/_core.js",
+    "dist/dev",
     "mangle.json",
+    "externs",
     "src"
   ],
   "scripts": {
     "make": "bun scripts/build.js",
+    "closure": "bun scripts/closure.js",
     "test": "bun test",
     "test:all": "bun scripts/test.js",
-    "test:coverage": "node --expose-gc --test --experimental-test-coverage --test-coverage-include='src/**' test/*.test.js test/*/*.test.js",
+    "test:dom": "bun test ./test/dom/dom.run.ts",
+    "test:coverage": "node --expose-gc --test --experimental-test-coverage --test-coverage-include='src/**' test/*.test.ts test/*/*.test.ts",
     "docs:check": "bun --preload ./docs/reference/_harness/svelte-plugin.js --conditions browser docs/reference/_harness/run.js"
   },
   "keywords": ["signals", "reactive", "async", "state", "compute", "effect"],
@@ -51,12 +82,14 @@
     "@reactively/core": "^0.0.8",
     "@solidjs/signals": "2.0.4",
     "@tanstack/react-query": "^5.107.1",
+    "@types/node": "26.6.6",
     "@volynets/reflex": "3.0.3",
     "@volynets/reflex-async": "0.2.3",
     "@volynets/reflex-runtime": "1.2.2",
     "@vue/reactivity": "3.5.46",
     "@zeix/cause-effect": "1.6.1",
     "alien-signals": "3.2.1",
+    "google-closure-compiler": "20261109.0.0",
     "jotai": "^3.0.2",
     "mitata": "^1.0.34",
     "react": "^19.3.1",
@@ -73,12 +106,36 @@
     "#anod": {
       "types": "./types/index.d.ts",
       "dist": "./dist/index.js",
+      "closure": "./dist/closure/index.js",
+      "development": "./dist/dev/index.js",
       "default": "./src/index.js"
+    },
+    "#anod-core": {
+      "types": "./types/core.d.ts",
+      "dist": "./dist/core.js",
+      "closure": "./dist/closure/core.js",
+      "development": "./dist/dev/core.js",
+      "default": "./src/core.js"
+    },
+    "#anod-async": {
+      "types": "./types/async.d.ts",
+      "dist": "./dist/async.js",
+      "closure": "./dist/closure/async.js",
+      "development": "./dist/dev/async.js",
+      "default": "./src/async.js"
     },
     "#anod-internal": {
       "types": "./types/internal.d.ts",
       "dist": "./dist/internal.js",
+      "closure": "./dist/closure/internal.js",
+      "development": "./dist/dev/internal.js",
       "default": "./src/internal.js"
+    },
+    "#anod-dom": {
+      "types": "./types/dom.d.ts",
+      "dist": "./dist/dom.js",
+      "development": "./dist/dev/dom.js",
+      "default": "./src/dom.js"
     },
     "#test-runner": {
       "types": "./test/env/runner.d.ts",

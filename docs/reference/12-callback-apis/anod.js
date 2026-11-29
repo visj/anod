@@ -1,9 +1,9 @@
-import { c, root, signal } from "anod";
+import { c } from "anod";
 
 export function mount({ api, show }) {
-	const name = signal("A");
+	const name = c.signal("A");
 
-	const app = root((c) => {
+	const app = c.root((c) => {
 		/**
 		 * No promise: the task settles when resolve is called, and a
 		 * resolve from a run that has been replaced is ignored.

@@ -1,8 +1,10 @@
 /**
- * The full surface of anod, for libraries that build on its engine:
- * everything "anod" exports, plus the node constructors, the flags an
- * extension needs and the steps the factories take to start a node. "anod"
- * re-exports a selection of these.
+ * The engine, anod/internal, for libraries that build on it: everything
+ * "anod/core" exports, plus the node constructors, the flags an
+ * extension needs and the steps the factories take to start a node.
+ * "anod/core" re-exports a selection of these. The async runtime's
+ * declarations, and what it adds to these, are in async.d.ts: they exist
+ * once a program imports "anod" or "anod/async".
  *
  * Nodes are ES5 constructors, so a derived type initializes itself with
  * the base constructor and inherits its prototype:
@@ -12,9 +14,6 @@
  *     }
  *     Derived.prototype = Object.create(Effect.prototype);
  */
-
-/** What a value settles a run with: a thenable's value, or itself. */
-export type Resolve<T> = T extends PromiseLike<infer U> ? U : T;
 
 /* Sender flags (bits 0-6) — readable on any Sender (Signal or Compute).
  * Bits 7+ on a plain Signal are free for extension, except FLAG_VISIT,
@@ -36,6 +35,10 @@ export declare const FLAG_ASYNC: number;
 export declare const FLAG_BOUND: number;
 export declare const FLAG_SHIELD: number;
 export declare const FLAG_DISPOSING: number;
+/** On an effect: queued by level, as an effect that owns children is,
+ *  though it owns none. Set it on an effect that disposes scopes it made,
+ *  so that it runs before their effects do. */
+export declare const FLAG_SCOPE: number;
 export declare const TYPE_OWNER: number;
 /** A scratch mark on any node, set and cleared within one engine call:
  *  cycle checks and the dedupe passes of an async settle. */
@@ -88,7 +91,7 @@ export type DefectType = 1 | 2 | 4;
  * throwing, or through `c.refuse()` and `c.fatal()`.
  *
  * A node's Defect is single: `inner` is null. Where errors leave anod,
- * from a write, `dispose()`, `root()`, `c.batch()` or a flush, several are
+ * from a write, `dispose()`, `c.root()`, `c.batch()` or a flush, several are
  * joined into one Defect for the main error, the first of the highest
  * type, and `inner` holds the others, in order.
  */
@@ -187,30 +190,8 @@ export interface ComputeConstructor {
 
 export declare var Compute: ComputeConstructor;
 
-/**
- * An async compute: a value that comes from elsewhere, over time. A
- * plain c.set() is its value from now on, and takes the place of the
- * task's own load, if its fn is loading.
- */
-export interface Task<T = any> extends Compute<T> {}
-
-declare const CHANNEL: unique symbol;
-
-/**
- * A channel: a value that posts write to, `c.post(channel, fn)`. It
- * holds its last value, as a signal does, and changes only by writes.
- * While posts to it are in flight it is loading, and shows what they
- * wrote on top of its value. A post that fails takes its writes back,
- * and the channel holds the error until it is written again:
- * `c.error()` gives it, while `c.get()` gives the value with the failed
- * writes taken back. Like a signal, it has no owner.
- */
-export interface Channel<T = any> extends Signal<T> {
-	/** For the type checker only: what c.post() targets. */
-	readonly [CHANNEL]: T;
-}
-
-export interface Root {
+/** An owner's handle: what Root and Effect share. */
+export interface OwnerHandle {
 	/** Whether the node has `flag` set: a creation option or a state. */
 	is(status: Status): boolean;
 	/**
@@ -221,6 +202,12 @@ export interface Root {
 	cleanup(fn: () => void): void;
 }
 
+/**
+ * A root is its own context: what c.root() returns can create nodes in
+ * it later, and end it with fatal().
+ */
+export interface Root extends OwnerHandle, RootContext {}
+
 export interface RootConstructor {
 	new (): Root;
 	call(self: Root): void;
@@ -229,7 +216,26 @@ export interface RootConstructor {
 
 export declare var Root: RootConstructor;
 
-export interface Effect extends Root {
+/**
+ * A part of its owner's tree that outlives its owner's runs, for
+ * libraries such as anod/dom. Its errors go to its owner's handlers, a
+ * c.fatal() in it ends its owner's tree, and its effects sit a level
+ * below its owner, but its owner's re-run leaves it alone: whoever made
+ * it disposes it, with disposeScope(). Its context is a root's.
+ */
+export interface Scope extends RootContext {
+	/** What makeScope() gave its fn; null once disposed. */
+	readonly _args: unknown;
+}
+
+export interface ScopeConstructor {
+	new (owner: Root | Effect | Scope | null, level: number, args?: unknown): Scope;
+	readonly prototype: Scope;
+}
+
+export declare var Scope: ScopeConstructor;
+
+export interface Effect extends OwnerHandle {
 	/** For the type checker only: what c.refresh() takes. */
 	readonly [RECEIVER]: true;
 }
@@ -271,8 +277,6 @@ export interface EffectConstructor {
 
 export declare var Effect: EffectConstructor;
 
-export interface Spawn extends Effect {}
-
 /**
  * The slimmest receiver, made by `c.subscribe()`: it calls its fn with
  * its dep's value, its args and what fn returned the time before (its
@@ -306,34 +310,10 @@ export interface SubscribeConstructor {
 
 export declare var Subscribe: SubscribeConstructor;
 
-export type Sender<T = any> = Signal<T> | Compute<T> | Task<T>;
+/** A node that holds a value; a task is a compute, a channel a signal. */
+export type Sender<T = any> = Signal<T> | Compute<T>;
 /** What a contextual set() writes to: a signal, a compute or a task. */
 export type Writable<T = any> = Signal<T> | Compute<T>;
-export type AsyncSender<T = any> = Task<T> | Channel<T>;
-/**
- * What suspend() gives for one of its inputs: a sender's or a promise's
- * value, or a plain value as it is.
- */
-export type Settled<T> = T extends AsyncSender<infer U>
-	? U
-	: T extends PromiseLike<infer U>
-		? U
-		: T;
-
-declare const STEP: unique symbol;
-/**
- * What a callback-form suspend returns, for the type checker only: at run
- * time it is undefined. Return it from the fn or a callback, and the task
- * is typed with the value the steps settle with.
- */
-export interface Step<T> {
-	readonly [STEP]: T;
-}
-/**
- * What a run settles with when a callback returns R: a step's value, what
- * a thenable gives, or R as it is.
- */
-export type Outcome<R> = R extends Step<infer U> ? U : Resolve<R>;
 export type Receiver = Compute | Effect | Subscribe;
 export type Owner = Root | Effect;
 export type Disposer = Sender | Receiver | Root;
@@ -359,6 +339,7 @@ export interface Writer {
 	 * date runs first, and a failed one gives its Defect. Every context
 	 * has it, an ended one too.
 	 */
+	peek<T>(sender: Compute<T>): T | Defect;
 	peek<T>(sender: ReadonlySignal<T>): T;
 	set<T>(sender: Writable<T>, value: T | ((prev: T) => T)): void;
 	/**
@@ -384,55 +365,6 @@ export interface Writer {
 export interface Toucher extends Writer {
 	touch(sender: ReadonlySignal): void;
 	touch<T>(sender: ReadonlySignal<T>, fn: (value: T) => void): void;
-}
-
-/**
- * c.post(channel, fn, arg): a write to a channel that takes time. It
- * runs fn(c, arg) now. The channel loads until the post settles, and
- * what fn writes to it is shown at once, on top of its value; settled,
- * those writes are its value for good. If the post fails, they are
- * dropped, and the channel holds the error until it is written again.
- * What fn writes elsewhere is a plain write. A throw in fn is thrown to
- * the caller, as one in an updater of c.set() is: its writes to the
- * channel are dropped, and its plain writes land, as in c.batch().
- *
- * A post ends with what fn does: nothing, and it settles at once; a
- * request made with `c.suspend(request, onResolve, onReject)`, and it
- * ends with its last step; or a thenable it returns, once that settles.
- */
-export interface Poster {
-	post<T>(channel: Channel<T>, fn: (c: Post) => void | PromiseLike<unknown>): void;
-	post<T, A>(channel: Channel<T>, fn: (c: Post, arg: A) => void | PromiseLike<unknown>, arg: A): void;
-}
-
-/**
- * The context of one post. A post runs to completion: nothing re-runs
- * or disposes it. It has no owner: its failure is its channel's.
- */
-export interface Post extends Writer, Poster {
-	/**
-	 * The post's request: `request(resolve, reject)` is called when it is
-	 * the post's turn, so the posts to a channel send one at a time, in
-	 * the order they started. An async fn returns its answer instead, and
-	 * takes no resolve or reject;
-	 * a thenable passed instead is a request already sent, whose answer
-	 * is taken in the post's turn. Without callbacks, the answer ends the
-	 * post. With them, it runs `onResolve`, or `onReject` with a Defect,
-	 * as the post's next step: what it writes is the post's, a request it
-	 * makes is the next step, and its return ends the post.
-	 */
-	suspend<T = void>(
-		request: Setup<T> | PromiseLike<T>,
-		onResolve?: (value: T) => unknown,
-		onReject?: (error: Defect) => unknown
-	): void;
-	suspend<T = void>(
-		request: Request<T>,
-		onResolve?: (value: T) => unknown,
-		onReject?: (error: Defect) => unknown
-	): void;
-	/** The post's number: posts send in this order. */
-	version(): number;
 }
 
 export interface Context extends Toucher {
@@ -464,7 +396,6 @@ export interface Context extends Toucher {
 	 * disposal's. -1 once the context has ended.
 	 */
 	version(): number;
-	controller(): AbortController;
 	/**
 	 * Writes that never run this node again. fn runs once the flush this
 	 * node ran in has drained, before the write that started it returns,
@@ -482,8 +413,28 @@ export interface Reader {
 	get<T>(sender: ReadonlySignal<T>): T;
 }
 
+/**
+ * Every node is made through a context. c.signal() and c.root() are on
+ * every one: a signal has no owner and a root is a tree of its own, so
+ * the context only decides where they are made. Through a task's or a
+ * spawn's context, they throw once its activation has ended.
+ */
+export interface Creator {
+	/**
+	 * Creates a signal. A write notifies when the value is not `===` the
+	 * current one; for an object changed in place, c.touch() notifies.
+	 */
+	signal<T>(value: T): Signal<T>;
+	/**
+	 * Creates a root: a tree of its own that lives until it is disposed.
+	 * Nothing owns it, whichever context makes it: its errors, and a
+	 * c.fatal() in it, end at the root.
+	 */
+	root(fn: (c: RootContext) => void): Root;
+}
+
 /** Bound compute callback context. */
-export interface ComputeContext extends Context {
+export interface ComputeContext extends Context, Creator {
 	equal(equal?: boolean): void;
 	/**
 	 * Fails the compute with a Defect.Refuse without throwing: return what it
@@ -518,118 +469,13 @@ export interface RootContext extends Factory {
 /** Bound effect callback context. */
 export interface EffectContext extends RootContext, Context {
 	finalize(fn: () => void): void;
-	/**
-	 * Shields the current activation, from the call on. A soft shield, by
-	 * default: while the run loads, a change does not end it; the run
-	 * settles or fails, and then runs once more. Its disposal does not
-	 * wait, nor does an owner that runs again, which disposes it. With
-	 * `true`, the run goes to completion: its re-run and disposal, and
-	 * those of every owner above it, wait until it ends. Only
-	 * `dispose(true)` ends it early. A soft shield of a run that never
-	 * loads holds nothing back.
-	 */
-	shield(hard?: boolean): void;
 }
 
 /** Unbound effect callback context. */
 export interface EffectReader extends EffectContext, Reader {}
 
-/** Anything but a thenable: what a setup may return. */
-export type NotThenable = void | undefined | null | string | number | boolean | symbol | bigint | (object & { then?: never });
-
-/**
- * The setup form of a wait, for callback APIs: it calls resolve or
- * reject once. What it returns is ignored, and can't be a thenable: an
- * async fn returns its answer instead (Request), so there is one way to
- * answer.
- */
-export type Setup<T> = (resolve: (value: T | PromiseLike<T>) => void, reject: (error?: any) => void) => NotThenable;
-
-/** A request: an async fn, or any fn that returns a thenable. Its answer is the wait's. */
-export type Request<T> = () => PromiseLike<T>;
-
-/**
- * c.suspend(): waits on a task, a thenable, an array of them, or a setup,
- * and runs the run's next step with what it gives. Without callbacks,
- * the run ends with that. With them, `onResolve`, or `onReject` with a
- * Defect, is the run's next step: it reads and subscribes as the fn
- * does, its writes land when it returns, a suspend it makes is the step
- * after, and what it returns settles the run (a thenable is adopted).
- * A step runs only while its run is current: a re-run or a disposal
- * drops it. Return the step to type the run's value.
- */
-export interface Suspender {
-	suspend<T>(input: AsyncSender<T> | PromiseLike<T>): Step<T>;
-	suspend<T, R, E = never>(
-		input: AsyncSender<T> | PromiseLike<T>,
-		onResolve: (value: T) => R,
-		onReject?: (error: Defect) => E
-	): Step<Outcome<R> | Outcome<E>>;
-	/* A setup before a request: in this order, resolve keeps its type. */
-	suspend<T, R, E = never>(
-		setup: Setup<T>,
-		onResolve: (value: T) => R,
-		onReject?: (error: Defect) => E
-	): Step<Outcome<R> | Outcome<E>>;
-	suspend<T, R, E = never>(
-		request: Request<T>,
-		onResolve: (value: T) => R,
-		onReject?: (error: Defect) => E
-	): Step<Outcome<R> | Outcome<E>>;
-	suspend<T extends readonly unknown[]>(
-		inputs: [...T]
-	): Step<{ [K in keyof T]: Settled<T[K]> }>;
-	suspend<T extends readonly unknown[], R, E = never>(
-		inputs: [...T],
-		onResolve: (values: { [K in keyof T]: Settled<T[K]> }) => R,
-		onReject?: (error: Defect) => E
-	): Step<Outcome<R> | Outcome<E>>;
-	suspend<T = any>(setup: Setup<T>): Step<T>;
-	suspend<T>(request: Request<T>): Step<T>;
-}
-
-/** Bound task callback context. It belongs to one activation of the task. */
-export interface TaskContext extends ComputeContext, Suspender {
-	/**
-	 * Whether this run is still the node's current one: false once the
-	 * node has run again, a write took the place of its load, or it was
-	 * disposed. Once it is false, the context throws, except for
-	 * current(), peek(), suspend() (a wait that never resumes),
-	 * controller() (an aborted one), cleanup() and finalize() (their fn
-	 * runs at once) and version() (-1).
-	 */
-	current(): boolean;
-	/**
-	 * A soft shield, from the call on: while the run loads, a change does
-	 * not end it; the run settles or fails, its readers and waiters see
-	 * what it landed, and then it runs once more. Its disposal does not
-	 * wait, nor does an owner that runs again, which disposes it. A task
-	 * only produces data, so it takes no other shield.
-	 */
-	shield(): void;
-}
-
-/** Unbound task callback context. */
-export interface TaskReader extends TaskContext, Reader {}
-
-/** Bound spawn callback context. It belongs to one activation of the spawn. */
-export interface SpawnContext extends EffectContext, Suspender {
-	/**
-	 * Whether this run is still the node's current one: false once the
-	 * node has run again, a write took the place of its load, or it was
-	 * disposed. Once it is false, the context throws, except for
-	 * current(), peek(), suspend() (a wait that never resumes),
-	 * controller() (an aborted one), cleanup() and finalize() (their fn
-	 * runs at once) and version() (-1).
-	 */
-	current(): boolean;
-}
-
-/** Unbound spawn callback context. */
-export interface SpawnReader extends SpawnContext, Reader {}
-
 /** Base factory — unowned node creation. Root and Effect extend this. */
-export interface Factory extends Toucher, Poster {
+export interface Factory extends Toucher, Creator {
 	/**
 	 * Disposes a node and everything it owns. A shielded effect under it
 	 * (`c.shield(true)`) makes the disposal wait until its run ends;
@@ -669,74 +515,24 @@ export interface Factory extends Toucher, Poster {
 	 */
 	loading(senders: ReadonlySignal | ReadonlySignal[]): boolean;
 	// Unbound compute
-	compute<U>(fn: (c: ComputeReader) => U): Compute<U>;
-	compute<U>(fn: (c: ComputeReader, prev: U) => U, seed: U, opts?: Mode): Compute<U>;
+	compute<U>(fn: (c: ComputeReader, prev: U) => U | Defect<any>, seed: U & ({} | null), opts?: Mode): Compute<U>;
 	compute<U>(
-		fn: (c: ComputeReader, prev: U | undefined) => U,
-		seed?: U,
+		fn: (c: ComputeReader, prev: U | undefined) => U | Defect<any>,
+		seed?: NoInfer<U>,
 		opts?: Mode
 	): Compute<U>;
 	// Bound compute
 	compute<T, U>(
 		dep: ReadonlySignal<T>,
-		fn: (val: T, c: ComputeContext) => U
+		fn: (val: T, c: ComputeContext, prev: U) => U | Defect<any>,
+		seed: U & ({} | null)
 	): Compute<U>;
 	compute<T, U>(
 		dep: ReadonlySignal<T>,
-		fn: (val: T, c: ComputeContext, prev: U) => U,
-		seed: U
-	): Compute<U>;
-	compute<T, U>(
-		dep: ReadonlySignal<T>,
-		fn: (val: T, c: ComputeContext, prev: U | undefined) => U,
-		seed?: U,
+		fn: (val: T, c: ComputeContext, prev: U | undefined) => U | Defect<any>,
+		seed?: NoInfer<U>,
 		opts?: Mode
 	): Compute<U>;
-
-	// Unbound task
-	task<U>(
-		fn: (c: TaskReader, prev: Resolve<U>) => PromiseLike<U> | Step<U>,
-		seed?: Resolve<U>,
-		opts?: Mode
-	): Task<Resolve<U>>;
-	/** A fn that returns its value at once. */
-	task<U>(fn: (c: TaskReader, prev: U) => U, seed: U, opts?: Mode): Task<U>;
-	task<U>(
-		fn: (c: TaskReader, prev: U | undefined) => U,
-		seed?: U,
-		opts?: Mode
-	): Task<U>;
-	/** A callback-form fn that doesn't return its step: name U. */
-	task<U>(
-		fn: (c: TaskReader, prev: U) => void,
-		seed?: U,
-		opts?: Mode
-	): Task<U>;
-	// Bound task
-	task<T, U>(
-		dep: ReadonlySignal<T>,
-		fn: (val: T, c: TaskContext, prev: Resolve<U>) => PromiseLike<U> | Step<U>,
-		seed?: Resolve<U>,
-		opts?: Mode
-	): Task<Resolve<U>>;
-	task<T, U>(
-		dep: ReadonlySignal<T>,
-		fn: (val: T, c: TaskContext, prev: U) => U,
-		seed: U,
-		opts?: Mode
-	): Task<U>;
-	task<T, U>(
-		dep: ReadonlySignal<T>,
-		fn: (val: T, c: TaskContext, prev: U | undefined) => U,
-		seed?: U,
-		opts?: Mode
-	): Task<U>;
-	task<T, U>(
-		dep: ReadonlySignal<T>,
-		fn: (val: T, c: TaskContext, prev: U) => void,
-		seed?: U,
-		opts?: Mode
-	): Task<U>;
 
 	// Unbound effect
 	effect(fn: (c: EffectReader) => void, opts?: Mode.Stable): Effect;
@@ -751,23 +547,12 @@ export interface Factory extends Toucher, Poster {
 		fn: (val: T, c: EffectContext) => void,
 		opts?: Mode.Lazy | Mode.Stable
 	): Effect;
-
-	// Unbound spawn
-	spawn(
-		fn: (c: SpawnReader) => PromiseLike<unknown> | Step<unknown> | void,
-		opts?: Mode.Stable
-	): Spawn;
-	spawn<W>(
-		fn: (c: SpawnReader, args: W) => PromiseLike<unknown> | Step<unknown> | void,
-		opts?: Mode.Stable,
-		args?: W
-	): Spawn;
-	// Bound spawn
-	spawn<T>(
+	effect<T, W>(
 		dep: ReadonlySignal<T>,
-		fn: (val: T, c: SpawnContext) => PromiseLike<unknown> | Step<unknown> | void,
-		opts?: Mode.Lazy | Mode.Stable
-	): Spawn;
+		fn: (val: T, c: EffectContext, args: W) => void,
+		opts: Mode.Lazy | Mode.Stable | undefined,
+		args: W
+	): Effect;
 
 	/**
 	 * Calls fn with the dep's value, args and prev now, and again each
@@ -796,7 +581,7 @@ export declare const c: Factory;
 /* What the factories do once a node is constructed: connect() a bound
  * node to its dep, addOwned() it to an owning root or effect, then run an
  * effect (a subscription too) with startEffect(). A compute made by hand runs
- * on its first read. An effect also takes its owner's level + 1. root() is startRoot() on
+ * on its first read. An effect also takes its owner's level + 1. c.root() is startRoot() on
  * a new Root.
  *
  * connect() links receiver into send's subscribers and returns the slot
@@ -807,8 +592,13 @@ export declare function connect(send: Sender, receiver: Receiver, depslot: numbe
 export declare function addOwned(owner: Owner, child: Receiver): void;
 export declare function startRoot(root: Root, fn: (c: RootContext) => void): void;
 export declare function startEffect(node: Effect | Subscribe): void;
+/**
+ * Makes a scope under `owner`, a root's or an effect's context or the
+ * global `c`, and runs fn(scope, args) at once. If fn throws, the scope
+ * is disposed and the error passes on.
+ */
+export declare function makeScope<W>(owner: RootContext | Factory, fn: (scope: Scope, args: W) => void, args?: W): Scope;
+/** Disposes a scope now, even in a run. Disposing it again does nothing. */
+export declare function disposeScope(scope: Scope): void;
 
-export declare function signal<T>(value: T): Signal<T>;
-export declare function channel<T>(value: T): Channel<T>;
-export declare function root(fn: (c: RootContext) => void): Root;
 export declare function flush(): void;

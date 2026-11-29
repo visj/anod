@@ -1,11 +1,11 @@
-import { c, root, signal } from "anod";
+import { c } from "anod";
 
 export function mount({ api, show }) {
-	const price = signal(10);
-	const quantity = signal(1);
+	const price = c.signal(10);
+	const quantity = c.signal(1);
 	let total;
 
-	const app = root((c) => {
+	const app = c.root((c) => {
 		total = c.compute((c) => c.get(price) * c.get(quantity));
 		c.effect(total, (t) => show(`total ${t}`));
 	});

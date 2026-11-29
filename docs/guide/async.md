@@ -9,11 +9,11 @@ anod takes callbacks and thenables, anything with a `then` method. It never retu
 A task is an async compute. Like a compute, it runs when it is created, and after that only when it is read after a dependency changed.
 
 ```ts
-import { c, root, signal } from "anod";
+import { c } from "anod";
 
-const userId = signal(1);
+const userId = c.signal(1);
 
-root((c) => {
+c.root((c) => {
 	/**
 	 * A task's fn returns a thenable. While it loads, reads give
 	 * the previous value: the seed, or undefined, on the first run.
@@ -55,11 +55,11 @@ For state that posts write, with guesses shown until the server answers, use a [
 A spawn is an async effect. It runs when created, runs again when what it reads changes, and can wait on thenables and tasks. When it runs again, whatever its previous run was waiting on is dropped: the steps it had not reached never run.
 
 ```ts
-import { c, root, signal } from "anod";
+import { c } from "anod";
 
-const url = signal("/api/data");
+const url = c.signal("/api/data");
 
-root((c) => {
+c.root((c) => {
 	c.spawn((c) => {
 		const endpoint = c.get(url);
 		c.cleanup(() => {
@@ -84,12 +84,12 @@ c.set(url, "/api/other");
 It is the easiest way to handle staleness, not the only one. When you need the stale code to run, you can check `c.version()` yourself (see [Manual versioning](#manual-versioning-with-cversion)).
 
 ```ts
-import { c, root, signal } from "anod";
+import { c } from "anod";
 
 const load = (url) => new Promise((r) => setTimeout(() => r(`data from ${url}`), 100));
-const url = signal("/a");
+const url = c.signal("/a");
 
-root((c) => {
+c.root((c) => {
 	/** A plain then(): nothing stops the stale run's reaction. */
 	c.spawn((c) => {
 		load(c.get(url)).then((data) => console.log("then:   ", data));
@@ -133,11 +133,11 @@ anod provides four ways to consume async values, each suited to a different use 
 `c.loading(task)` returns `true` if the task is still loading. This lets you branch synchronously without waiting. The current node subscribes to the task for future updates but does not block.
 
 ```ts
-import { root, signal } from "anod";
+import { c } from "anod";
 const fetchData = () =>
 	new Promise((r) => setTimeout(() => r({ name: "anod" }), 50));
 
-root((c) => {
+c.root((c) => {
 	const data = c.task(() => fetchData());
 	c.effect((c) => {
 		if (c.loading(data)) {
@@ -155,9 +155,9 @@ root((c) => {
 A task's or a spawn's fn may return a thenable: it is adopted. The node is loading until it settles, and a task settles with what it gives, or fails with its rejection, as a panic. This is the shortest form for a single request:
 
 ```ts
-import { root, signal } from "anod";
-root((c) => {
-	const id = signal(1);
+import { c } from "anod";
+c.root((c) => {
+	const id = c.signal(1);
 	/** A re-run aborts the request in flight, and drops its response. */
 	const user = c.task(id, (id, c) => api.user(id, c.controller().signal));
 });
@@ -183,8 +183,8 @@ async function loadUser(id, signal) {
 	return user;
 }
 
-root((c) => {
-	const userId = signal(1);
+c.root((c) => {
+	const userId = c.signal(1);
 	const user = c.task(userId, (id, c) => loadUser(id, c.controller().signal));
 });
 ```
@@ -198,9 +198,9 @@ root((c) => {
 A task or a spawn bound to a task waits for it. Its fn runs on the value each load settles with, as a step of `c.suspend(dep)` would, so a value that depends on another async value is one more task, with no check for a value that isn't there yet:
 
 ```ts
-import { root, signal } from "anod";
-root((c) => {
-	const userId = signal(1);
+import { c } from "anod";
+c.root((c) => {
+	const userId = c.signal(1);
 	const user = c.task(userId, (id, c) => api.user(id, c.controller().signal));
 	const projects = c.task(user, ({ team }, c) => api.projects(team, c.controller().signal));
 });
@@ -217,12 +217,12 @@ Only a task or a spawn waits, and only for a task. A compute or an effect bound 
 **Thenable**: the step runs when it calls back, in that reaction: nothing is queued. If the node has run again or been disposed by then, the step is dropped.
 
 ```ts
-import { c, root, signal } from "anod";
+import { c } from "anod";
 const fetchData = (url) => new Promise((r) => setTimeout(() => r({ url }), 50));
 
-const url = signal("/api/data");
+const url = c.signal("/api/data");
 
-root((c) => {
+c.root((c) => {
 	c.spawn((c) => {
 		// If the spawn runs again while fetchData is pending,
 		// the old run's step never runs.
@@ -242,9 +242,9 @@ c.set(url, "/api/other"); // the first run is dropped
 * **Re-runs**: if the task settles again later, the node runs again, and calls `c.suspend()` again.
 
 ```ts
-import { root, signal } from "anod";
-root((c) => {
-	const id = signal(1);
+import { c } from "anod";
+c.root((c) => {
+	const id = c.signal(1);
 	const fetchTask = c.task(id, (id) =>
 		new Promise((r) => setTimeout(() => r({ id, name: "user_" + id }), 50))
 	);
@@ -258,15 +258,15 @@ root((c) => {
 
 A task that waits on a task which, directly or through other tasks, waits on it back would never settle. The `c.suspend()` that closes such a cycle throws `"Cycle detected"` instead, so the tasks fail rather than stay loading. The same goes for an array, and with callbacks, `onReject` receives the error.
 
-**Array**: waits on several tasks and thenables at once. The step runs when all of them have settled, with the values in the same order. A plain value in the array is passed as it is. A thenable is waited on like a task, so a rejection reaches you as a `Defect`. The tasks' values are a consistent snapshot: a task that loads again meanwhile is waited for again.
+**Array**: waits on several tasks and thenables at once. The step runs when all of them have settled, with the values in the same order. A plain value in the array is passed as it is, and a signal is read when the last of the others has settled, and a write to it runs the waiting node again. A thenable is waited on like a task, so a rejection reaches you as a `Defect`. The tasks' values are a consistent snapshot: a task that loads again meanwhile is waited for again.
 
 A node waits on one thing at a time: the fn and each step may suspend once, and a second `c.suspend()` in the same place throws. Wait on several things with an array instead: `c.suspend([a, b], ([x, y]) => ...)`.
 
 ```ts
-import { root } from "anod";
+import { c } from "anod";
 const delay = (val, ms) => new Promise((r) => setTimeout(() => r(val), ms));
 
-root((c) => {
+c.root((c) => {
 	const usersTask = c.task(() => delay(["Alice"], 50));
 	const postsTask = c.task(() => delay(["Hello"], 30));
 
@@ -281,9 +281,9 @@ root((c) => {
 A task built from other tasks settles with what its last step returns, and a step can make the next request:
 
 ```ts
-import { root, signal } from "anod";
-root((c) => {
-	const id = signal(1);
+import { c } from "anod";
+c.root((c) => {
+	const id = c.signal(1);
 	const user = c.task(id, (id, c) =>
 		fetch(`/api/users/${id}`, { signal: c.controller().signal }).then((res) => res.json())
 	);
@@ -306,9 +306,9 @@ Whether a step runs now or later depends on whether what it waits on has settled
 A step that waits on a value computed by the step before it:
 
 ```ts
-import { root, signal } from "anod";
-root((c) => {
-	const order = signal({ address: "Main St 1", coupon: "SPRING" });
+import { c } from "anod";
+c.root((c) => {
+	const order = c.signal({ address: "Main St 1", coupon: "SPRING" });
 	const getShipping = (address) => Promise.resolve([{ id: "q1", price: 10 }]);
 	const getTax = (quote) => Promise.resolve(2);
 	const getDiscount = (quote, coupon) => Promise.resolve(1);
@@ -362,11 +362,11 @@ A setup answers through `resolve` or `reject`; an async function answers by retu
 The callbacks are guarded with the same staleness protection as steps: if the node is disposed or re-run before `resolve` fires, the call is silently ignored. Like a promise, the pair settles once: the first call to `resolve` or `reject` wins, and later calls do nothing.
 
 ```ts
-import { root, signal, Mode } from "anod";
-root((c) => {
-	const url = signal("ws://localhost");
-	const outgoing = signal("");
-	const incoming = signal(null);
+import { c, Mode } from "anod";
+c.root((c) => {
+	const url = c.signal("ws://localhost");
+	const outgoing = c.signal("");
+	const incoming = c.signal(null);
 
 	c.spawn((c) => {
 		const ws = new WebSocket(c.get(url));
@@ -412,12 +412,12 @@ By default, a change to a dependency while a task or spawn waits ends the run: i
 Tasks and spawns both take it, from the call on until the run ends: there is no way to unshield. A run that never loads has nothing to hold back.
 
 ```ts
-import { c, root, signal } from "anod";
+import { c } from "anod";
 const fetchWithAuth = (token) =>
 	new Promise((r) => setTimeout(() => r({ token, data: "ok" }), 50));
 
-const authToken = signal("token_abc");
-root((c) => {
+const authToken = c.signal("token_abc");
+c.root((c) => {
 	const data = c.task((c) => {
 		const token = c.get(authToken);
 		/** From here on, a new token doesn't abort the request. */
@@ -444,11 +444,11 @@ The token changes while the first request is in flight. That request lands, and 
 Every call within one activation returns the same controller, so several requests can share its signal. If you abort it yourself, the next call returns a fresh one.
 
 ```ts
-import { c, root, signal } from "anod";
+import { c } from "anod";
 
-const url = signal("/api/data");
+const url = c.signal("/api/data");
 
-root((c) => {
+c.root((c) => {
 	c.spawn((c) => {
 		const endpoint = c.get(url);
 		const ctrl = c.controller();
@@ -479,7 +479,7 @@ By default, when a spawn's dependencies change during async work, the spawn re-r
 Only effects and spawns take it, because they perform the side effects that must finish. A task only produces data: its `c.shield(true)` is a soft `c.shield()`, and a disposed task simply stops. `c.shield(true)` after a `c.shield()` in the same run makes it a full shield.
 
 ```ts
-import { c, root, signal } from "anod";
+import { c } from "anod";
 
 /** A stand-in for a database: an insert takes 10 ms and returns the new row's id. */
 let nextId = 1;
@@ -492,9 +492,9 @@ const insert = (table, row) =>
 		}, 10)
 	);
 
-const order = signal({ customer: "Ada", items: ["milk", "bread"] });
+const order = c.signal({ customer: "Ada", items: ["milk", "bread"] });
 
-const app = root((c) => {
+const app = c.root((c) => {
 	c.cleanup(() => console.log("shut down"));
 	c.spawn((c) => {
 		const { customer, items } = c.get(order);

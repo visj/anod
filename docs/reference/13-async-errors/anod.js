@@ -1,9 +1,9 @@
-import { root, c } from "anod";
+import { c } from "anod";
 
 export function mount({ api, show }) {
 	let data;
 
-	const app = root((c) => {
+	const app = c.root((c) => {
 		/** The app-level handler: whatever nothing below handles. */
 		c.recover((err) => api.report(err.error));
 

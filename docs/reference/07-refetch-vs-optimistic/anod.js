@@ -1,9 +1,9 @@
-import { root, channel, c } from "anod";
+import { c } from "anod";
 
 export function mount({ api, show }) {
 	/** Starts as the list the page was rendered with. */
-	const todos = channel(["a"]);
-	const app = root((c) => {
+	const todos = c.channel(["a"]);
+	const app = c.root((c) => {
 		c.effect(todos, (list) => show(list.join(", ")));
 	});
 

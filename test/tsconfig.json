@@ -1,18 +1,28 @@
 {
-  /* For the editor: the test files are JavaScript, typed through the
-   * "types" condition of "#anod", "#anod-internal" and "#test-runner" in
-   * package.json. Not type-checked: add // @ts-check to a file to check it.
-   * Strict as the root config is, which checks types.ts: without
-   * strictNullChecks, null widens to any and its expectations fail. */
+  /* The tests are TypeScript, run as they are by Bun and by Node (which
+   * strips the types), so only erasable syntax: no enums, namespaces or
+   * parameter properties, and `import type` for types. "#anod" and the
+   * other entries resolve through the "types" condition in package.json
+   * to the shipped declarations; types/_core.d.ts and types/_async.d.ts
+   * add the engine's fields, which only the tests see. Strict, as the
+   * declarations are: without strictNullChecks, null widens to any. */
   "compilerOptions": {
     "target": "ES2022",
     "lib": ["ES2022", "DOM"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "allowJs": true,
-    "checkJs": false,
     "strict": true,
-    "noEmit": true
+    "useUnknownInCatchVariables": false,
+    "noEmit": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "allowJs": false,
+    "skipLibCheck": true,
+    "types": ["node"]
   },
-  "include": ["**/*.js", "types.ts", "../global.d.ts"]
+  "include": ["**/*.ts", "../global.d.ts", "../types/_core.d.ts", "../types/_async.d.ts"],
+  /* types.ts checks the public declarations alone: the root tsconfig.
+   * dom/ has its own: importing anod/dom adds methods to every context's
+   * type, which the core tests pin as absent. */
+  "exclude": ["types.ts", "dom"]
 }

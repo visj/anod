@@ -9,7 +9,7 @@
 import { EXPECTED } from './expected.js';
 import { selectBenches, addBench, once, finish, fanSchedule, layeredSources, meshSources } from './shared.js';
 
-const { signal, c, root } = await import(process.env.ANOD_DIST || '../../dist/index.js');
+const { c } = await import(process.env.ANOD_DIST || '../../dist/index.js');
 
 let sink = 0;
 let counter = 0;
@@ -26,7 +26,7 @@ const hard = (n, _log) => n + fib(16);
 
 function setupDeep() {
     const len = 50;
-    const head = signal(0);
+    const head = c.signal(0);
     let current = head;
     for (let i = 0; i < len; i++) {
         const prev = current;
@@ -47,7 +47,7 @@ function setupDeep() {
 }
 
 function setupBroad() {
-    const head = signal(0);
+    const head = c.signal(0);
     for (let i = 0; i < 50; i++) {
         const current = c.compute(cx => {
             counter++;
@@ -70,7 +70,7 @@ function setupBroad() {
 
 function setupDiamond() {
     const width = 5;
-    const head = signal(0);
+    const head = c.signal(0);
     const branches = [];
     for (let i = 0; i < width; i++) {
         branches.push(c.compute(cx => {
@@ -94,7 +94,7 @@ function setupDiamond() {
 
 function setupTriangle() {
     const width = 10;
-    const head = signal(0);
+    const head = c.signal(0);
     let current = head;
     const list = [];
     for (let i = 0; i < width - 1; i++) {
@@ -121,7 +121,7 @@ function setupTriangle() {
 }
 
 function setupMux() {
-    const heads = new Array(100).fill(null).map(() => signal(0));
+    const heads = new Array(100).fill(null).map(() => c.signal(0));
     const mux = c.compute(cx => {
         counter++;
         return heads.map(h => cx.get(h));
@@ -149,7 +149,7 @@ function setupMux() {
 }
 
 function setupUnstable() {
-    const head = signal(0);
+    const head = c.signal(0);
     const double = c.compute(cx => {
         counter++;
         return cx.get(head) * 2;
@@ -177,7 +177,7 @@ function setupUnstable() {
 }
 
 function setupAvoidable() {
-    const head = signal(0);
+    const head = c.signal(0);
     const computed1 = c.compute(cx => {
         counter++;
         return cx.get(head);
@@ -211,7 +211,7 @@ function setupAvoidable() {
 
 function setupRepeatedObservers() {
     const size = 30;
-    const head = signal(0);
+    const head = c.signal(0);
     const current = c.compute(cx => {
         counter++;
         let result = 0;
@@ -234,10 +234,10 @@ function setupRepeatedObservers() {
 
 function setupCellx(layers) {
     const start = {
-        prop1: signal(1),
-        prop2: signal(2),
-        prop3: signal(3),
-        prop4: signal(4),
+        prop1: c.signal(1),
+        prop2: c.signal(2),
+        prop3: c.signal(3),
+        prop4: c.signal(4),
     };
     let layer = start;
     for (let i = layers; i > 0; i--) {
@@ -291,8 +291,8 @@ function setupCellx(layers) {
 
 function setupMolWire() {
     const numbers = Array.from({ length: 5 }, (_, i) => i);
-    const A = signal(0);
-    const B = signal(0);
+    const A = c.signal(0);
+    const B = c.signal(0);
     const C = c.compute(cx => {
         counter++;
         return (cx.get(A) % 2) + (cx.get(B) % 2);
@@ -345,7 +345,7 @@ function benchCreateSignals(count) {
     return () => {
         let signals = [];
         for (let i = 0; i < count; i++) {
-            signals[i] = signal(i);
+            signals[i] = c.signal(i);
         }
         return signals;
     };
@@ -353,7 +353,7 @@ function benchCreateSignals(count) {
 
 function benchCreateComputations(count) {
     return () => {
-        const src = signal(0);
+        const src = c.signal(0);
         for (let i = 0; i < count; i++) {
             const comp = c.compute(cx => {
                 counter++;
@@ -382,7 +382,7 @@ function setupCreateFan(nodes, fanIn, fanOut) {
         prepare() {
             const sources = new Array(count);
             for (let i = 0; i < count; i++) {
-                sources[i] = signal(i);
+                sources[i] = c.signal(i);
             }
             return sources;
         },
@@ -419,7 +419,7 @@ function setupCreateFan(nodes, fanIn, fanOut) {
 
 /** One source, a computed over it, and 96 effects split between the two. */
 function setupFanEffects() {
-    const head = signal(0);
+    const head = c.signal(0);
     const doubled = c.compute(cx => {
         counter++;
         return cx.get(head) * 2;
@@ -450,7 +450,7 @@ function setupFanEffects() {
 function setupFanSources() {
     const sources = new Array(128);
     for (let i = 0; i < 128; i++) {
-        sources[i] = signal(i);
+        sources[i] = c.signal(i);
     }
     const total = c.compute(cx => {
         counter++;
@@ -496,10 +496,10 @@ function setupFanSources() {
  */
 function setupLifecycle() {
     const width = 32;
-    const head = signal(0);
+    const head = c.signal(0);
     let cycle = 0;
     return () => {
-        const owner = root(r => {
+        const owner = c.root(r => {
             for (let i = 0; i < width; i++) {
                 const node = r.compute(cx => {
                     counter++;
@@ -521,7 +521,7 @@ function setupLifecycle() {
 
 /** Write a new object to a signal every iteration. */
 function setupObjectReplace() {
-    const payload = signal({ count: 0 });
+    const payload = c.signal({ count: 0 });
     const derived = c.compute(cx => {
         counter++;
         return cx.get(payload).count * 2;
@@ -539,8 +539,8 @@ function setupObjectReplace() {
 /** Mutate one object in place and publish it through a version signal. */
 function setupObjectVersioned() {
     const shared = { count: 0 };
-    const payload = signal(shared);
-    const version = signal(0);
+    const payload = c.signal(shared);
+    const version = c.signal(0);
     const derived = c.compute(cx => {
         counter++;
         cx.get(version);
@@ -587,7 +587,7 @@ function setupPushRect() {
 function makeLayeredGraph(fanIn, mesh) {
     const sources = new Array(256);
     for (let i = 0; i < 256; i++) {
-        sources[i] = signal(i);
+        sources[i] = c.signal(i);
     }
     let prevRow = sources;
     for (let layer = 0; layer < 32; layer++) {
@@ -703,7 +703,7 @@ function removeElems(src, rmCount, rand) {
 function makeDynGraph(width, totalLayers, staticFraction, nSources) {
     const sources = new Array(width);
     for (let i = 0; i < width; i++) {
-        sources[i] = signal(i);
+        sources[i] = c.signal(i);
     }
     const random = pseudoRandom('seed');
     let prevRow = sources;

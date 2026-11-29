@@ -1,0 +1,169 @@
+import { describe, test, expect } from "#test-runner";
+import { c } from "#anod";
+import type { ComputeReader, EffectReader, RootContext, SpawnReader } from "#anod";
+
+/* c.batch(fn) is on every context: fn gets that context, and what it   */
+/* writes lands together. A disposed compute's, effect's or root's      */
+/* context has ended, as an ended task's or spawn's has: from outside a */
+/* run, its writes throw.                                               */
+/* -------------------------------------------------------------------- */
+
+const ENDED = "Cannot use the context of a run that has ended";
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+describe("c.batch(fn)", () => {
+  test("on the global c, writes land together, and it returns what fn returns", () => {
+    const a = c.signal(1);
+    const b = c.signal(1);
+    const seen: number[] = [];
+    c.effect((c) => { seen.push(c.get(a) + c.get(b)); });
+    const out = c.batch((cx) => {
+      expect(cx).toBe(c);
+      c.set(a, 2);
+      c.set(b, 2);
+      return "done";
+    });
+    expect(out).toBe("done");
+    expect(seen).toEqual([2, 4]);
+  });
+
+  test("a listener's batch through an effect's c is one transaction, and fn gets that c", () => {
+    const a = c.signal(1);
+    const b = c.signal(1);
+    const seen: number[] = [];
+    let listener!: () => void;
+    const r = c.root((r) => {
+      r.effect((c) => { seen.push(c.get(a) + c.get(b)); });
+      r.effect((c) => {
+        listener = () => c.batch((cx) => {
+          expect(cx).toBe(c);
+          cx.set(a, 2);
+          cx.set(b, 2);
+        });
+      });
+    });
+    listener();
+    expect(seen).toEqual([2, 4]);
+    c.dispose(r);
+  });
+
+  test("in a run it just runs fn: the run's writes land together anyway", () => {
+    const a = c.signal(0);
+    const b = c.signal(0);
+    const s = c.signal(0);
+    const seen: number[][] = [];
+    c.effect((c) => { seen.push([c.get(a), c.get(b)]); });
+    c.effect(s, (v, cx) => {
+      if (v === 1) {
+        cx.batch((cx) => { cx.set(a, 1); });
+        cx.set(b, 1);
+      }
+    });
+    c.set(s, 1);
+    expect(seen).toEqual([[0, 0], [1, 1]]);
+  });
+
+  test("in a step, its writes land with the step's", async () => {
+    const a = c.signal(0);
+    const b = c.signal(0);
+    const seen: number[][] = [];
+    const r = c.root((r) => {
+      r.effect((c) => { seen.push([c.get(a), c.get(b)]); });
+      r.spawn((c) => {
+        c.suspend(Promise.resolve(), () => {
+          c.batch((c) => { c.set(a, 1); });
+          c.set(b, 1);
+        });
+      });
+    });
+    await tick();
+    expect(seen).toEqual([[0, 0], [1, 1]]);
+    c.dispose(r);
+  });
+
+  test("on an ended spawn's c, it throws and fn never runs", async () => {
+    const s = c.signal(0);
+    let old!: SpawnReader;
+    const sp = c.spawn((c) => {
+      c.get(s);
+      if (old === void 0) {
+        old = c;
+      }
+    });
+    c.set(s, 1);
+    let ran = false;
+    expect(() => old.batch(() => { ran = true; })).toThrow(ENDED);
+    expect(ran).toBe(false);
+    c.dispose(sp);
+  });
+
+  test("in a post, fn gets the post's c, and its writes are the post's", () => {
+    const t = c.channel(0);
+    let inner: unknown;
+    c.post(t, (pc) => {
+      pc.batch((cx) => {
+        inner = cx;
+        cx.set(t, 1);
+      });
+      expect(inner).toBe(pc);
+    });
+    expect(c.peek(t)).toBe(1);
+  });
+});
+
+describe("a disposed node's context", () => {
+  test("an effect's c throws on set, touch and batch from outside a run", () => {
+    const s = c.signal(0);
+    let ctx!: EffectReader;
+    const e = c.effect((c) => { ctx = c; });
+    c.dispose(e);
+    let ran = false;
+    expect(() => ctx.set(s, 1)).toThrow(ENDED);
+    expect(() => ctx.touch(s)).toThrow(ENDED);
+    expect(() => ctx.batch(() => { ran = true; })).toThrow(ENDED);
+    expect(ran).toBe(false);
+    expect(c.peek(s)).toBe(0);
+    expect(ctx.peek(s)).toBe(0);
+  });
+
+  test("a compute's c throws on set from outside a run", () => {
+    const s = c.signal(0);
+    let ctx!: ComputeReader;
+    const k = c.compute((c) => { ctx = c; return 1; });
+    c.dispose(k);
+    expect(() => ctx.set(s, 1)).toThrow(ENDED);
+  });
+
+  test("a root's c throws on set, touch and batch from outside a run", () => {
+    const s = c.signal(0);
+    let ctx!: RootContext;
+    const r = c.root((r) => { ctx = r; });
+    c.dispose(r);
+    expect(() => ctx.set(s, 1)).toThrow(ENDED);
+    expect(() => ctx.touch(s)).toThrow(ENDED);
+    expect(() => ctx.batch(() => {})).toThrow(ENDED);
+  });
+
+  test("cleanups that run during the disposal still write through it", () => {
+    const s = c.signal(0);
+    const r = c.root((r) => {
+      r.cleanup(() => { r.set(s, (n) => n + 1); });
+      r.effect((c) => {
+        c.cleanup(() => { c.set(s, (n) => n + 10); });
+      });
+    });
+    c.dispose(r);
+    expect(c.peek(s)).toBe(11);
+  });
+
+  test("a live effect's listener still writes", () => {
+    const s = c.signal(0);
+    let listener!: () => void;
+    const r = c.root((r) => {
+      r.effect((c) => { listener = () => c.set(s, 1); });
+    });
+    listener();
+    expect(c.peek(s)).toBe(1);
+    c.dispose(r);
+  });
+});

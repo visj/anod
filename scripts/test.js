@@ -5,14 +5,17 @@ import { spawnSync } from 'child_process';
 
 /**
  * The full test suite: Bun and Node, each against the source and against
- * the minified build in dist/. `bun test` alone is the quick run (Bun,
+ * the minified build in dist/, and Bun against the closure compiler's
+ * build in dist/closure/ and the development build in dist/dev/. `bun test` alone is the quick run (Bun,
  * source). Tests import "#anod", which resolves to src/ unless the "dist"
- * condition is set; tests that read engine fields use describeSrc() from
- * "#test-runner" and are skipped against dist, where the fields are
- * renamed.
+ * or "closure" condition is set; tests that read engine fields use
+ * describeSrc() from "#test-runner" and are skipped against the builds,
+ * where the fields are renamed. The closure build runs under Bun only:
+ * what can break there is the compiler's output, not the runtime, and
+ * the dist runs cover both runtimes.
  *
- *   bun scripts/test.js             build dist/, then run all four
- *   bun scripts/test.js --no-build  test the dist/ already there
+ *   bun scripts/test.js             type check, build dist/ and dist/closure/, then run all five
+ *   bun scripts/test.js --no-build  test the builds already there
  *   bun scripts/test.js --verbose   print each run's whole output too
  *
  * Results are read from each runner's JUnit report, not from its console
@@ -24,7 +27,7 @@ import { spawnSync } from 'child_process';
 const args = process.argv.slice(2);
 const verbose = args.includes('--verbose');
 const nameCachePath = path.resolve('./mangle.json');
-const nodeFiles = ['test/*.test.js', 'test/*/*.test.js'];
+const nodeFiles = ['test/*.test.ts', 'test/*/*.test.ts'];
 const reportDir = fs.mkdtempSync(path.join(os.tmpdir(), 'anod-test-'));
 
 const runs = [
@@ -32,7 +35,36 @@ const runs = [
     { name: 'bun dist', cmd: 'bun', args: ['test', '--conditions=dist'] },
     { name: 'node src', cmd: 'node', args: ['--expose-gc', '--test', ...nodeFiles] },
     { name: 'node dist', cmd: 'node', args: ['--expose-gc', '--conditions=dist', '--test', ...nodeFiles] },
+    { name: 'bun closure', cmd: 'bun', args: ['test', '--conditions=closure'] },
+    /**
+     * The development build, dist/dev/: the production runs skip what
+     * needs its checks (describeDev), so this runs them against a build.
+     */
+    { name: 'bun dev', cmd: 'bun', args: ['test', '--conditions=development'] },
+    /**
+     * anod/dom runs in a process of its own: Bun shares modules across
+     * test files, and importing it installs methods every context has.
+     */
+    { name: 'bun dom', cmd: 'bun', args: ['test', './test/dom/dom.run.ts'] },
+    { name: 'bun dom dist', cmd: 'bun', args: ['test', '--conditions=dist', './test/dom/dom.run.ts'] },
+    { name: 'bun dom dev', cmd: 'bun', args: ['test', '--conditions=development', './test/dom/dom.run.ts'] },
 ];
+
+/**
+ * The type checks: the public declarations against test/types.ts, and the
+ * suite against the declarations with the engine's fields added
+ * (types/_core.d.ts, types/_async.d.ts). A test that misuses the API on
+ * purpose says so with @ts-expect-error.
+ */
+for (const [label, project] of [['Public types', 'tsconfig.json'], ['Test types', 'test/tsconfig.json'], ['DOM test types', 'test/dom/tsconfig.json']]) {
+    const tsc = spawnSync('bun', ['x', 'tsc', '-p', project, '--noEmit'], { encoding: 'utf8' });
+    if (tsc.status !== 0) {
+        console.error(tsc.stdout + tsc.stderr);
+        console.error(`${label} failed to check.`);
+        process.exit(1);
+    }
+    console.log(`${label} checked.`);
+}
 
 if (!args.includes('--no-build')) {
     /**
@@ -48,6 +80,21 @@ if (!args.includes('--no-build')) {
         process.exit(1);
     }
     console.log('Built dist/.');
+    /** The closure compiler's type check, of the whole program: any warning fails it. */
+    const check = spawnSync('bun', ['scripts/closure.js', '--check'], { encoding: 'utf8' });
+    if (check.status !== 0) {
+        console.error(check.stdout + check.stderr);
+        console.error('Closure type check failed.');
+        process.exit(1);
+    }
+    console.log('Closure type check passed.');
+    const closure = spawnSync('bun', ['scripts/closure.js'], { encoding: 'utf8' });
+    if (closure.status !== 0) {
+        console.error(closure.stdout + closure.stderr);
+        console.error('Closure build failed.');
+        process.exit(1);
+    }
+    console.log('Built dist/closure/.');
 }
 
 let failed = false;
@@ -85,7 +132,7 @@ console.log();
 for (const { run, summary, status } of rows) {
     const counts = `${pad(summary.pass)} pass  ${pad(summary.skip)} skip  ${pad(summary.fail)} fail`;
     const note = summary.fail === 0 && status !== 0 ? `  (exit ${status})` : '';
-    console.log(`${run.name.padEnd(9)}  ${counts}${note}    ${run.cmd} ${run.args.join(' ')}`);
+    console.log(`${run.name.padEnd(12)}  ${counts}${note}    ${run.cmd} ${run.args.join(' ')}`);
 }
 console.log('(Node counts a skipped describe as one test, not the tests inside it.)');
 

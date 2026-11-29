@@ -1,5 +1,6 @@
 import { describe, test } from 'node:test';
 import { Defect } from '#anod';
+export { deferred, msg, thrown } from './shared.js';
 import { strict as assert } from 'node:assert';
 
 export { describe, test };
@@ -13,6 +14,15 @@ export const SRC = import.meta.resolve('#anod').endsWith('/src/index.js');
 
 /** A describe whose tests read engine fields: skipped against dist. */
 export const describeSrc = SRC ? describe : describe.skip;
+
+/**
+ * Whether "#anod" is a development build, with its checks (src/_dev.js):
+ * the source files, or dist/dev/ under the "development" condition.
+ */
+export const DEV = SRC || import.meta.resolve('#anod').includes('/dist/dev/');
+
+/** A describe whose tests need the development build's checks: skipped against the production builds. */
+export const describeDev = DEV ? describe : describe.skip;
 
 /** Whether `err` is a Defect of type FATAL, what a c.fatal() throws. */
 export function isFatal(err) {
