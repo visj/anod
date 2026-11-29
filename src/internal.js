@@ -44,8 +44,8 @@ const FLAG_RUNNING = 1 << 6;
  * The owners (Root, Effect) carry PURGE, HELD, SHIELD and RECOVER, any
  * owned node DISPOSING, and FLAG_VISIT goes on any node. A post's flags
  * are a few of a task's (see Post). A bit that only one kind of node
- * carries is shared with one only another kind carries. Bits 16, 21
- * and 22 are free; 10 is LAZY's, read at creation alone. */
+ * carries is shared with one only another kind carries. Bit 16 is
+ * free; 10 is LAZY's, read at creation alone. */
 /** link() added a sender past the part of _deps it looks through: _deps
  *  may hold a copy, which settleDeps() drops when the activation ends.
  *  Otherwise it holds none, and the settle skips the sweep. A bit left
