@@ -1,6 +1,6 @@
 import { describe, test, expect, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
-import type { Effect, EffectReader } from "#anod";
+import type { Compute, Effect, EffectReader, RootContext, Signal } from "#anod";
 
 /**
  * Children made in runs: which run owns them, when they are replaced, and
@@ -18,18 +18,18 @@ const settle = async (n = 10) => {
 
 /** A tiny event source to count listeners. */
 function source() {
-    const fns: any[] = [];
+    const fns: ((v: unknown) => void)[] = [];
     return {
-        add(fn: any) {
+        add(fn: (v: unknown) => void) {
             fns.push(fn);
         },
-        remove(fn: any) {
+        remove(fn: (v: unknown) => void) {
             const i = fns.indexOf(fn);
             if (i !== -1) {
                 fns.splice(i, 1);
             }
         },
-        emit(v: any) {
+        emit(v: unknown) {
             fns.slice().forEach((fn) => fn(v));
         },
         count() {
@@ -51,7 +51,7 @@ describe("children an owner's re-run replaces", () => {
                 if (!cx.get(go)) {
                     return;
                 }
-                const chain = (cx: any, d: any) => cx.effect((cx2: any) => {
+                const chain = (cx: RootContext, d: number): Effect => cx.effect((cx2) => {
                     if (d < 12) {
                         chain(cx2, d + 1);
                     } else {
@@ -245,8 +245,8 @@ describe("children an owner's re-run replaces", () => {
         const s = c.signal(0);
         let cleans = 0;
         let runs = 0;
-        const build = (cx: any, d: any) => {
-            cx.effect((cx2: any) => {
+        const build = (cx: RootContext, d: number) => {
+            cx.effect((cx2) => {
                 cx2.get(s);
                 runs++;
                 cx2.cleanup(() => cleans++);
@@ -354,12 +354,12 @@ describe("lists of item effects", () => {
     test("items that add a listener in their run: the listener count follows the list, and is zero after unmount", () => {
         const items = c.signal([1, 2, 3]);
         const src = source();
-        const seen = [];
+        const seen: string[] = [];
         const app = c.root((r) => {
             r.effect((cx) => {
                 for (const it of cx.get(items)) {
                     cx.effect((cx2) => {
-                        const fn = (v: any) => seen.push(it + ":" + v);
+                        const fn = (v: unknown) => seen.push(it + ":" + v);
                         src.add(fn);
                         cx2.cleanup(() => src.remove(fn));
                     });
@@ -598,7 +598,7 @@ describe("lists of item effects", () => {
 });
 
 describe("randomized owned trees", () => {
-    function rng(seed: any) {
+    function rng(seed: number) {
         let x = seed >>> 0 || 1;
         return () => {
             x ^= x << 13;
@@ -621,17 +621,18 @@ describe("randomized owned trees", () => {
         for (let seed = 1; seed <= SEEDS; seed++) {
             const rand = rng(seed * 15485863);
             const NS = 4;
-            const sigs: any[] = [];
+            const sigs: Signal<number>[] = [];
             for (let i = 0; i < NS; i++) {
                 sigs.push(c.signal(0));
             }
-            const infos: any[] = [];
-            let violation: any = null;
+            interface Info { read: number; cond: number; kids: number; copt: number; eopt: number | undefined; last: number | null; e?: Effect }
+            const infos: Info[] = [];
+            let violation: string | null = null;
             let registered = 0;
             let ran = 0;
 
-            const makeEffect = (cx: any, depth: any, parentComp: any, parentRead: any) => {
-                const info: any = {
+            const makeEffect = (cx: RootContext, depth: number, parentComp: Compute<number> | null, parentRead: number | null) => {
+                const info: Info = {
                     read: Math.floor(rand() * NS),
                     cond: Math.floor(rand() * NS),
                     kids: depth < 3 ? 1 + Math.floor(rand() * 2) : 0,
@@ -639,17 +640,17 @@ describe("randomized owned trees", () => {
                     eopt: rand() < 0.3 ? Mode.Stable : void 0,
                     last: null
                 };
-                info.e = cx.effect((cx2: any) => {
+                info.e = cx.effect((cx2) => {
                     const v = cx2.get(sigs[info.read]);
                     const pv = parentComp ? cx2.get(parentComp) : 0;
-                    const want = parentRead === null ? 0 : (c.peek(sigs[parentRead]) as any) + 1;
+                    const want = parentRead === null ? 0 : c.peek(sigs[parentRead]) + 1;
                     if (pv !== want && violation === null) {
                         violation = "seed " + seed + ": parent compute " + pv + " vs " + want;
                     }
                     info.last = v;
                     registered++;
                     cx2.cleanup(() => ran++);
-                    const comp = cx2.compute((cx3: any) => cx3.get(sigs[info.read]) + 1, void 0, info.copt);
+                    const comp = cx2.compute((cx3) => cx3.get(sigs[info.read]) + 1, void 0, info.copt);
                     if (cx2.get(sigs[info.cond]) % 2 === 0) {
                         for (let k = 0; k < info.kids; k++) {
                             makeEffect(cx2, depth + 1, comp, info.read);
@@ -673,7 +674,7 @@ describe("randomized owned trees", () => {
                 });
                 expect(violation).toBe(null);
                 for (const info of infos) {
-                    if (!info.e.is(Status.Disposed)) {
+                    if (!info.e!.is(Status.Disposed)) {
                         expect(info.last).toBe(c.peek(sigs[info.read]));
                     }
                 }
