@@ -146,8 +146,11 @@ c.task(fn, seed, opts);
 c.effect(fn, opts, args);
 c.spawn(fn, opts, args);
 c.compute(dep, fn, seed, opts); // bound
-c.effect(dep, fn, opts); // bound
+c.effect(dep, fn, opts, args); // bound
+c.spawn(dep, fn, opts, args); // bound
 ```
+
+An effect's or a spawn's `args` is passed to its fn after the context, `fn(c, args)`, or `fn(value, c, args)` when it is bound, so one shared fn can serve many nodes without a closure for each. Pass `undefined` as `opts` to give args without options.
 
 The options are the members of `Mode`: `Mode.Stable` and `Mode.Eager` below, and `Mode.Lazy`, which skips a node's first run: a compute or task then runs when it is first read (see [Compute](basics.md#compute)), and a bound effect or spawn when its dependency first changes. `Mode.Eager` only applies to computes and tasks, and `Mode.Lazy` doesn't apply to an unbound effect or spawn, which has no dependency before its first run. Combine options with `|`: `Mode.Lazy | Mode.Stable`. TypeScript checks a single option against the factory, and types a combination as a number.
 

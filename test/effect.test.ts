@@ -157,7 +157,6 @@ describe("effect", () => {
         const s1 = c.signal(1);
         const got: any[] = [];
         c.effect((c, args) => { got.push(["u", args]); }, void 0, "A1");
-        // @ts-expect-error: a bound effect takes no args in the types or the guide; this pins that it gets them
         c.effect(s1, (v: any, c: any, args: any) => { got.push(["b", v, args]); }, void 0, "A2");
         expect(got).toEqual([["u", "A1"], ["b", 1, "A2"]]);
     });

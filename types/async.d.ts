@@ -338,6 +338,12 @@ declare module "./internal.js" {
 			fn: (val: T, c: SpawnContext) => PromiseLike<unknown> | Step<unknown> | void,
 			opts?: Mode.Lazy | Mode.Stable
 		): Spawn;
+		spawn<T, W>(
+			dep: ReadonlySignal<T>,
+			fn: (val: T, c: SpawnContext, args: W) => PromiseLike<unknown> | Step<unknown> | void,
+			opts: Mode.Lazy | Mode.Stable | undefined,
+			args: W
+		): Spawn;
 	}
 }
 

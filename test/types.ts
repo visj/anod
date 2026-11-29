@@ -576,3 +576,14 @@ const ch = c.channel(1);
 c.dispose(ch);
 // @ts-expect-error: a channel never runs
 c.refresh(ch);
+
+/* Args: an effect's and a spawn's, bound or not, come after the context. */
+c.root((r) => {
+	r.effect((c, el: { id: number }) => { expectType<number>()(el.id); }, void 0, { id: 1 });
+	r.effect(plain, (n, c, el: string) => { expectType<number>()(n); expectType<string>()(el); }, void 0, "a");
+	r.spawn(plain, (n, c, el: string) => { expectType<string>()(el); }, Mode.Lazy, "a");
+	// @ts-expect-error: args of the wrong type
+	r.effect(plain, (n, c, el: string) => {}, void 0, 5);
+	// @ts-expect-error: a compute takes no args
+	r.compute(plain, (n) => n, 0, void 0, "a");
+});

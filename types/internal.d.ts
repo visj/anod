@@ -552,6 +552,12 @@ export interface Factory extends Toucher, Creator {
 		fn: (val: T, c: EffectContext) => void,
 		opts?: Mode.Lazy | Mode.Stable
 	): Effect;
+	effect<T, W>(
+		dep: ReadonlySignal<T>,
+		fn: (val: T, c: EffectContext, args: W) => void,
+		opts: Mode.Lazy | Mode.Stable | undefined,
+		args: W
+	): Effect;
 
 	/**
 	 * Calls fn with the dep's value, args and prev now, and again each
