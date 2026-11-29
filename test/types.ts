@@ -13,6 +13,7 @@ import type {
 	ReadonlySignal,
 	Context,
 	ComputeReader,
+	ComputeContext,
 } from "../types/index.js";
 
 type Equal<A, B> =
@@ -611,4 +612,10 @@ c.root((r) => {
 	expectType<Compute<number>>()(r.compute((c, prev) => prev + 1, 0));
 	expectType<Compute<number>>()(r.compute(plain, (n, c, prev) => n + prev, 0));
 	expectType<Task<number>>()(r.task((c) => c.suspend(Promise.resolve(c.get(plain))), void 0, Mode.Eager));
+});
+/* A void 0 seed with a named U, and a bound fn typed apart. */
+declare function stepBound(n: number, c: ComputeContext, prev: number | undefined): number;
+c.root((r) => {
+	expectType<Compute<number>>()(r.compute<number>((c, prev) => c.get(plain) + (prev ?? 0), void 0, Mode.Eager));
+	expectType<Compute<number>>()(r.compute(plain, stepBound, void 0, Mode.Eager));
 });
