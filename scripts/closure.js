@@ -1,50 +1,188 @@
-import { rmSync, mkdirSync } from "node:fs";
+import { rmSync, mkdirSync, writeFileSync, readdirSync } from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
 
-const tempDir = './temp';
+/**
+ * The closure compiler build: the engine compiled in ADVANCED mode, into
+ * dist/closure/, with the same entry points as dist/:
+ *
+ *   bun scripts/closure.js           build dist/closure/
+ *   bun scripts/closure.js --check   type-check only, as one program
+ *
+ * ADVANCED renames every property that externs don't name, removes every
+ * method nothing reads, and drops a module's exports. So:
+ *
+ * - externs/anod.js names the public API (externs/anod-async.js adds the
+ *   async runtime's), and the classes implement those interfaces;
+ * - an entry generated here hands every export to ANOD_EXPORTS, under
+ *   quoted names, and the output wrapper turns that into the module's
+ *   exports. Mode, Status and Defect's statics are copied under quoted
+ *   names too, as plain properties they would be renamed.
+ *
+ * Two engines are compiled: anod.js, with the async runtime, behind
+ * index.js, async.js and internal.js, which share it; and anod-core.js,
+ * without it, behind core.js, as anod/core alone has no async methods.
+ * The tests run against them with the "closure" condition.
+ */
 
-// Ensure temp directory is fresh
-rmSync(tempDir, { recursive: true, force: true });
-mkdirSync(tempDir, { recursive: true });
+const root = path.resolve(import.meta.dirname, "..");
+const check = process.argv.includes("--check");
+const tempDir = path.join(root, "temp");
+const outDir = path.join(root, "dist/closure");
+const compiler = path.join(root, "node_modules/.bin/google-closure-compiler");
 
-const args = [
-  'google-closure-compiler', // In Bun, we can call the binary directly if it's in node_modules
-  '--warning_level', 'VERBOSE',
-  '--compilation_level', 'ADVANCED',
-  '--assume_function_wrapper', 'true',
-  '--language_in', 'ECMASCRIPT_NEXT',
-  '--language_out', 'ECMASCRIPT_2015',
-  '--checks_only',
-  '--rewrite_polyfills', 'false',
-  '--js_output_file', 'dist/closure.js',
-  '--externs' ,'externs/externs.js',
-  '--js', 'src/types.js',
-  '--js', 'src/_flags.js',
-  '--js', 'src/_nodes.js',
-  '--js', 'src/art.js',
-  '--js', 'src/_core.js',
-  '--js', 'src/_async.js',
-  '--js', 'src/core.js',
-  '--js', 'src/async.js',
-  '--js', 'src/internal.js',
-  '--js', 'src/index.js'
+/** Every source, in dependency order. PRUNE keeps what an entry reaches. */
+const SOURCES = [
+	"src/types.js",
+	"src/_flags.js",
+	"src/_nodes.js",
+	"src/art.js",
+	"src/_core.js",
+	"src/_async.js",
+	"src/core.js",
+	"src/async.js",
+	"src/internal.js",
+	"src/index.js"
 ];
 
-console.log(`Compiling the sources with Advanced Optimizations...`);
+const FLAGS = [
+	"--warning_level", "VERBOSE",
+	"--compilation_level", "ADVANCED",
+	"--assume_function_wrapper", "true",
+	"--language_in", "ECMASCRIPT_NEXT",
+	"--language_out", "ECMASCRIPT_2020",
+	"--rewrite_polyfills", "false",
+	"--externs", "externs/externs.js",
+	"--externs", "externs/anod.js"
+];
 
-// Bun.spawn handles the stdio inheritance and process management much more cleanly
-const proc = Bun.spawn(["npx", ...args], {
-  stdout: "inherit",
-  stderr: "inherit",
-});
-
-const exitCode = await proc.exited;
-
-if (exitCode !== 0) {
-  console.error(`\nCompiler exited with code ${exitCode}`);
-  process.exit(exitCode);
+/**
+ * Runs the compiler. Exits on an error, printing what it printed.
+ * @param {string[]} args
+ * @returns {string} what it printed
+ */
+function compile(args) {
+	const result = spawnSync(compiler, args, { cwd: root, encoding: "utf8" });
+	const output = result.stdout + result.stderr;
+	if (result.status !== 0) {
+		console.error(output);
+		console.error(`Compiler exited with code ${result.status}`);
+		process.exit(result.status || 1);
+	}
+	return output;
 }
 
-console.log('\nCompiler done.');
+/**
+ * The type check of record: the whole program, async runtime included.
+ * Any warning fails it. The builds below check types too, which ADVANCED
+ * optimizes with, but don't report: the core build lacks what the async
+ * runtime installs, which the engine's interfaces list.
+ */
+if (check) {
+	const output = compile([
+		...FLAGS,
+		"--externs", "externs/anod-async.js",
+		"--checks_only",
+		...SOURCES.flatMap((file) => ["--js", file])
+	]);
+	/** A clean program prints nothing. */
+	if (output.trim() !== "") {
+		console.error(output);
+		process.exit(1);
+	}
+	console.log("Closure type check: 0 errors, 0 warnings.");
+	process.exit(0);
+}
 
-// Wipe the temp directory
+/** What each entry point exports, read from the sources themselves. */
+const internal = await import(path.join(root, "src/internal.js"));
+const names = {
+	index: Object.keys(await import(path.join(root, "src/index.js"))).sort(),
+	core: Object.keys(await import(path.join(root, "src/core.js"))).sort(),
+	async: Object.keys(await import(path.join(root, "src/async.js"))).sort(),
+	internal: Object.keys(internal).sort()
+};
+/** Both engines export every name internal.js does: the others are a part. */
+for (const entry of ["index", "core", "async"]) {
+	for (const name of names[entry]) {
+		if (!names.internal.includes(name)) {
+			throw new Error(`${entry} exports ${name}, which internal.js doesn't`);
+		}
+	}
+}
+
+/**
+ * The entry: every export under its quoted name, and the plain objects'
+ * properties under theirs.
+ * @param {boolean} async - whether it loads the async runtime
+ * @returns {string}
+ */
+function entrySource(async) {
+	const lines = [
+		"/* Generated by scripts/closure.js. */",
+		async ? 'import "../src/async.js";' : "",
+		'import * as internal from "../src/internal.js";'
+	];
+	for (const key of Object.keys(internal.Defect).filter((key) => /^[A-Z]/.test(key))) {
+		lines.push(`internal.Defect[${JSON.stringify(key)}] = internal.Defect.${key};`);
+	}
+	const fields = names.internal.map((name) => {
+		const value = internal[name];
+		if (name === "Mode" || name === "Status") {
+			const keys = Object.keys(value).map((key) => `${JSON.stringify(key)}: internal.${name}.${key}`);
+			return `\t${JSON.stringify(name)}: { ${keys.join(", ")} }`;
+		}
+		return `\t${JSON.stringify(name)}: internal.${name}`;
+	});
+	lines.push("ANOD_EXPORTS = {", fields.join(",\n"), "};", "");
+	return lines.join("\n");
+}
+
+/**
+ * Compiles one engine into dist/closure/<file>.
+ * @param {string} file
+ * @param {boolean} async
+ */
+function build(file, async) {
+	const entry = path.join("temp", file);
+	writeFileSync(path.join(root, entry), entrySource(async));
+	const wrapper = [
+		"let ANOD_EXPORTS;",
+		"%output%",
+		`export const { ${names.internal.join(", ")} } = ANOD_EXPORTS;`
+	].join("\n");
+	console.log(`Compiling ${file}${async ? "" : ", without the async runtime"}...`);
+	compile([
+		...FLAGS,
+		...(async ? ["--externs", "externs/anod-async.js"] : []),
+		"--dependency_mode", "PRUNE",
+		"--entry_point", entry,
+		"--output_wrapper", wrapper,
+		"--js_output_file", path.join("dist/closure", file),
+		...SOURCES.flatMap((source) => ["--js", source]),
+		"--js", entry
+	]);
+}
+
 rmSync(tempDir, { recursive: true, force: true });
+mkdirSync(tempDir, { recursive: true });
+rmSync(outDir, { recursive: true, force: true });
+mkdirSync(outDir, { recursive: true });
+
+try {
+	build("anod.js", true);
+	build("anod-core.js", false);
+} finally {
+	rmSync(tempDir, { recursive: true, force: true });
+}
+
+/** The entry points: each re-exports its names from its engine. */
+const reexport = (list, from) => list.length === 0
+	? `import "./${from}";\n`
+	: `export { ${list.join(", ")} } from "./${from}";\n`;
+writeFileSync(path.join(outDir, "index.js"), reexport(names.index, "anod.js"));
+writeFileSync(path.join(outDir, "async.js"), reexport(names.async, "anod.js"));
+writeFileSync(path.join(outDir, "internal.js"), reexport(names.internal, "anod.js"));
+writeFileSync(path.join(outDir, "core.js"), reexport(names.core, "anod-core.js"));
+
+console.log(`Done: ${readdirSync(outDir).sort().join(", ")} in dist/closure/.`);

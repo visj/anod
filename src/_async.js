@@ -268,6 +268,7 @@ function Fiber() {
  * node itself, as nothing of its run outlives it but its cleanups.
  * @constructor
  * @implements {Context}
+ * @implements {anod.TaskReader}
  * @param {Compute} node
  */
 function TaskContext(node) {
@@ -279,6 +280,7 @@ function TaskContext(node) {
  * The `c` of one activation of a spawn, as TaskContext is a task's.
  * @constructor
  * @implements {Context}
+ * @implements {anod.SpawnReader}
  * @param {Effect} node
  */
 function SpawnContext(node) {
@@ -293,6 +295,7 @@ function SpawnContext(node) {
  * fails. A post runs to completion: nothing re-runs or disposes it. It
  * has no owner: its failure is its channel's.
  * @constructor
+ * @implements {anod.Post}
  * @param {Compute | null} target - the channel
  */
 function Post(target) {
@@ -335,7 +338,12 @@ ComputeProto._readAsync = EffectProto._readAsync = _readAsync;
 
 /**
  * c.task(fn) and c.task(dep, fn).
- * @this {Owner}
+ * @this {Owner | Clock}
+ * @param {?} depOrFn
+ * @param {?=} fnOrSeed
+ * @param {?=} optsOrSeed
+ * @param {?=} opts
+ * @returns {Compute}
  */
 function task(depOrFn, fnOrSeed, optsOrSeed, opts) {
 	return makeCompute(this, FLAG_ASYNC, depOrFn, fnOrSeed, optsOrSeed, opts);
@@ -365,7 +373,14 @@ function channel(value) {
 /** Root and Effect inherit it from Clock; a compute's context has it too. */
 ClockProto.channel = ComputeProto.channel = channel;
 
-/** @this {Owner} */
+/**
+ * @this {Owner | Clock}
+ * @param {?} depOrFn
+ * @param {?=} fnOrOpts
+ * @param {?=} optsOrArgs
+ * @param {?=} args
+ * @returns {Effect}
+ */
 function spawn(depOrFn, fnOrOpts, optsOrArgs, args) {
 	return makeEffect(this, FLAG_ASYNC, depOrFn, fnOrOpts, optsOrArgs, args);
 }
@@ -820,7 +835,7 @@ ComputeProto._fiber = EffectProto._fiber = _fiber;
  * the same controller, since they would all be aborted together.
  * A controller the user aborted is replaced with a fresh one.
  * @this {AsyncReceiver}
- * @returns {AbortController}
+ * @returns {!AbortController}
  */
 function controller() {
 	let node = liveOf(this);
@@ -847,7 +862,7 @@ ComputeProto.controller = EffectProto.controller = TaskContextProto.controller =
 
 /**
  * A new AbortController, aborted: what a run that has ended gets.
- * @returns {AbortController}
+ * @returns {!AbortController}
  */
 function aborted() {
 	let ctrl = new AbortController();
@@ -1517,7 +1532,7 @@ function sendPost(node) {
 	 *  the step it ran made the next request, is not that one's answer.
 	 *  A value answers itself. */
 	if (typeof request === "function" || isThenable(request)) {
-		listen(request, answerPost, node);
+		listen(/** @type {?} */(request), answerPost, node);
 	} else {
 		deliverPost(node, request, false);
 	}
@@ -3011,7 +3026,7 @@ function deliverWait(node, value, isError) {
 	fiber._arg = null;
 	fiber._wseq = 0;
 	if (isAwake(node)) {
-		runDelivery(node, fiber._run, fn, fn !== null && isError ? defect(value) : value);
+		runDelivery(node, fiber._run, /** @type {Function | null} */(fn), fn !== null && isError ? defect(value) : value);
 	}
 }
 

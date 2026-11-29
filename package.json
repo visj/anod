@@ -39,10 +39,12 @@
     "dist/_core.js",
     "dist/_async.js",
     "mangle.json",
+    "externs",
     "src"
   ],
   "scripts": {
     "make": "bun scripts/build.js",
+    "closure": "bun scripts/closure.js",
     "test": "bun test",
     "test:all": "bun scripts/test.js",
     "test:coverage": "node --expose-gc --test --experimental-test-coverage --test-coverage-include='src/**' test/*.test.js test/*/*.test.js",
@@ -73,6 +75,7 @@
     "@vue/reactivity": "3.5.46",
     "@zeix/cause-effect": "1.6.1",
     "alien-signals": "3.2.1",
+    "google-closure-compiler": "20261109.0.0",
     "jotai": "^3.0.2",
     "mitata": "^1.0.34",
     "react": "^19.3.1",
@@ -89,21 +92,25 @@
     "#anod": {
       "types": "./types/index.d.ts",
       "dist": "./dist/index.js",
+      "closure": "./dist/closure/index.js",
       "default": "./src/index.js"
     },
     "#anod-core": {
       "types": "./types/core.d.ts",
       "dist": "./dist/core.js",
+      "closure": "./dist/closure/core.js",
       "default": "./src/core.js"
     },
     "#anod-async": {
       "types": "./types/async.d.ts",
       "dist": "./dist/async.js",
+      "closure": "./dist/closure/async.js",
       "default": "./src/async.js"
     },
     "#anod-internal": {
       "types": "./types/internal.d.ts",
       "dist": "./dist/internal.js",
+      "closure": "./dist/closure/internal.js",
       "default": "./src/internal.js"
     },
     "#test-runner": {

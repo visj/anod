@@ -4,6 +4,8 @@
 
 anod is written in plain JavaScript with JSDoc types, so one source serves two type systems: TypeScript, through the shipped `.d.ts` files, and Google's Closure Compiler, with which it is safe to use ADVANCED_OPTIMIZATIONS. Closure once had experimental TypeScript support, but it was discontinued, and it reads JSDoc types only.
 
+The public API is declared in `externs/anod.js`, and the async runtime's in `externs/anod-async.js`. Both ship with the package, and the classes in `src/` implement their interfaces, so pass them to Closure with `--externs` when you compile anod's source. ADVANCED then keeps the public names and renames everything else. The test suite runs against anod compiled that way (`bun run closure`, into `dist/closure/`), as well as against the source and the minified build.
+
 The npm package ships both the minified build, in `dist/`, and the raw source, in `src/`. Bundlers pick the build by default, and the `src` export condition picks the source.
 
 The context `c` is the node itself, and its methods live on prototypes. Ordinary bundlers can't tree-shake methods out of a prototype, so they keep all of anod, which is about 14 kB minified and gzipped; to my knowledge, only Closure Compiler can drop the methods you don't call. The build mangles anod's internal property names, and the name map ships as `anod/mangle.json`, so a library that extends anod can minify its own code with the same names.

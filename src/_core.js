@@ -237,7 +237,7 @@ var DBASE = 0;
 /**
  * Pre-allocated stack for iterative checkRun.
  * CSTACK holds node references, CINDEX holds dep iteration positions.
- * @type {Array<Compute>}
+ * @type {Array<Receiver>}
  */
 var CSTACK = [];
 /**
@@ -613,7 +613,7 @@ function disposeNow(scope) {
  * Unbound: compute(fn, seed?, opts?)
  * Bound:   compute(dep, fn, seed?, opts?)
  * @template T, U
- * @param {Owner} owner
+ * @param {Owner | Clock} owner
  * @param {number} async
  * @param {Sender<U> | Function} depOrFn
  * @param {(function(U, T): T) | T=} fnOrSeed
@@ -669,7 +669,7 @@ function waitBound(fn, async, dep) {
  * Unbound: effect(fn, opts?, args?)
  * Bound:   effect(dep, fn, opts?, args?)
  * @template U, W
- * @param {Owner} owner
+ * @param {Owner | Clock} owner
  * @param {number} async
  * @param {Sender<U> | (function(W): void)} depOrFn
  * @param {(function(U, W): void) | number=} fnOrOpts
@@ -705,12 +705,26 @@ function makeEffect(owner, async, depOrFn, fnOrOpts, optsOrArgs, args) {
 	return node;
 }
 
-/** @this {Owner} */
+/**
+ * @this {Owner | Clock}
+ * @param {?} depOrFn
+ * @param {?=} fnOrSeed
+ * @param {?=} optsOrSeed
+ * @param {?=} opts
+ * @returns {Compute}
+ */
 function compute(depOrFn, fnOrSeed, optsOrSeed, opts) {
 	return makeCompute(this, 0, depOrFn, fnOrSeed, optsOrSeed, opts);
 }
 
-/** @this {Owner} */
+/**
+ * @this {Owner | Clock}
+ * @param {?} depOrFn
+ * @param {?=} fnOrOpts
+ * @param {?=} optsOrArgs
+ * @param {?=} args
+ * @returns {Effect}
+ */
 function effect(depOrFn, fnOrOpts, optsOrArgs, args) {
 	return makeEffect(this, 0, depOrFn, fnOrOpts, optsOrArgs, args);
 }
@@ -832,7 +846,8 @@ function readStable(sender, state) {
  * @returns {Error}
  */
 function readError(node, sender, state) {
-	return new Error(state & FLAG_DISPOSED || sender === node ? ILLEGAL_READ : CYCLE);
+	/** A compute reading itself: a sender is a receiver too. */
+	return new Error(state & FLAG_DISPOSED || /** @type {?} */(sender) === node ? ILLEGAL_READ : CYCLE);
 }
 
 /**
@@ -2839,8 +2854,9 @@ ComputeProto._update = function () {
  * it is only torn down when the node actually re-runs (_update) or is
  * disposed. A swept or disposed compute is never woken.
  * @this {Compute}
- * @param {number} depth - how much deeper notify() may recurse: a call
- *     from outside notify() passes NOTIFY_DEPTH
+ * @param {number=} depth - how much deeper notify() may recurse: a call
+ *     from outside notify() passes NOTIFY_DEPTH. Every call that can
+ *     reach a compute passes it: only an effect's ignores it.
  * @returns {void}
  */
 ComputeProto._receive = function (depth) {

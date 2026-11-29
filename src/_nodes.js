@@ -35,6 +35,7 @@ import {
  * (see throwCollected), several are joined into one Defect for the main
  * error, whose `inner` holds the others, each single.
  * @constructor
+ * @implements {anod.Defect}
  * @param {*} error
  * @param {number} type
  */
@@ -75,6 +76,7 @@ function Fault(err, val) {
  * Extensible via Clock.prototype for user-defined context methods.
  * @constructor
  * @implements {Factory}
+ * @implements {anod.Factory}
  */
 function Clock() { }
 /** @type {number} */
@@ -94,6 +96,8 @@ Clock.prototype._owner = null;
  * @constructor
  * @extends {Clock}
  * @implements {Owner}
+ * @implements {anod.RootContext}
+ * @implements {anod.Root}
  */
 function Root() {
 	/** @type {number} */
@@ -140,6 +144,7 @@ Scope.prototype = Object.create(Root.prototype);
  * @template T
  * @constructor
  * @implements {Sender<T>}
+ * @implements {anod.Signal}
  * @param {T} value
  */
 function Signal(value) {
@@ -165,6 +170,8 @@ function Signal(value) {
  * @param {Sender<U> | null} dep1
  * @param {T=} seed
  * @implements {ICompute<T>}
+ * @implements {anod.ComputeReader}
+ * @implements {anod.Compute}
  */
 function Compute(fn, flag, dep1, seed) {
 	/** @type {number} */
@@ -206,11 +213,14 @@ function Compute(fn, flag, dep1, seed) {
 
 /**
  * @constructor
+ * @extends {Clock}
+ * @implements {anod.EffectReader}
+ * @implements {anod.Effect}
  * @template U, W
  * @param {number} flag - FLAG_ASYNC, the setup or bound flags, and the options
  * @param {(function(U,W): void) | (function(W): void)} fn
  * @param {Sender<U> | null} dep1
- * @param {Owner | null} owner
+ * @param {Owner | Clock} owner - the global `c` for an effect made on it
  * @param {W=} args
  * @implements {IEffect}
  */
@@ -234,7 +244,7 @@ function Effect(flag, fn, dep1, owner, args) {
 	/** @type {number} */
 	this._level = 0;
 	/** @type {Owner | null} */
-	this._owner = owner;
+	this._owner = /** @type {Owner} */(owner);
 	/** @type {IFiber | null} */
 	this._fib = null;
 	/** @type {W | undefined} */
@@ -258,6 +268,7 @@ Effect.prototype = Object.create(Clock.prototype);
  * @param {Owner | Clock} owner
  * @param {W=} args
  * @implements {ISubscribe}
+ * @implements {anod.Subscribe}
  */
 function Subscribe(fn, dep1, owner, args) {
 	/** @type {number} */
