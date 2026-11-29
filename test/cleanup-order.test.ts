@@ -1,7 +1,7 @@
 import { describe, test, expect, errorsOf, thrown, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Compute, Effect, ReadonlySignal, Root } from "#anod";
+import type { Compute, Effect, EffectReader, ReadonlySignal, Root } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -705,7 +705,7 @@ describe("the controller in a teardown", () => {
 
     test("a cleanup that reads another live node's controller gets its live one", () => {
         const s = c.signal(0);
-        let other: any;
+        let other!: EffectReader;
         let otherCtrl: unknown;
         const seen: unknown[] = [];
         const keep = c.effect((cx) => {
@@ -881,7 +881,7 @@ describe("nodes and registrations a teardown makes", () => {
 
     test("a child's cleanup that disposes an earlier sibling not yet torn down: each is torn down once", () => {
         const log: string[] = [];
-        let a: any;
+        let a!: Effect;
         const r = c.root((r) => {
             a = r.effect((cx) => {
                 cx.cleanup(() => log.push("a"));
@@ -918,7 +918,7 @@ describe("nodes and registrations a teardown makes", () => {
     test("a child's cleanup that disposes its owner during the owner's re-run: the re-run happens, then one teardown", () => {
         const s = c.signal(0);
         const log: string[] = [];
-        let o: any;
+        let o!: Effect;
         c.root((r) => {
             o = r.effect((cx) => {
                 const v = cx.get(s);

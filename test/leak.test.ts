@@ -117,14 +117,14 @@ describe("stack retention after disposal", () => {
 		 * c4 onto CSTACK.
 		 */
 		const holders = capture(() => {
-			let s1!: Signal<number>, s2!: Signal<number>, c1: any, c2: any, c3!: Compute<number>, c4: any;
+			let s1!: Signal<number>, s2!: Signal<number>, c1!: Compute<number>, c2!: Compute<number>, c3!: Compute<number>, c4!: Compute<number>;
 			const r = c.root((r) => {
 				s1 = c.signal(1);
 				s2 = c.signal(10);
 				c1 = r.compute((c) => c.get(s1));
 				c2 = r.compute((c) => c.get(c1));
 				c3 = r.compute((c) => c.get(s2));
-				c4 = r.compute((c) => (c.get(c2) as any) + c.get(c3));
+				c4 = r.compute((c) => c.get(c2) + c.get(c3));
 				r.effect((c) => c.get(c4));
 				c.set(s1, 2); // effect re-runs in transaction, drives checkRun
 			});

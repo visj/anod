@@ -388,7 +388,7 @@ describe("pinned (passing)", () => {
 
 	test("a post's first write, made in fn, is guarded; its settle is a change of its own", async () => {
 		let runs = 0;
-		let t: any;
+		let t!: Channel<number>;
 		let answer!: () => void;
 		const r = c.root((r) => {
 			t = c.channel(0);

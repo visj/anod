@@ -133,7 +133,7 @@ describe("a post through a context that has ended", () => {
         expect(catching(() => rc.set(t, 9))).not.toBe(null);
         expect(catching(() => rc.batch(() => {}))).not.toBe(null);
         let ran = 0;
-        const fromRoot = catching(() => rc.post(t, (c: any) => { ran++; c.set(t, 2); }));
+        const fromRoot = catching(() => rc.post(t, (c) => { ran++; c.set(t, 2); }));
         const fromEffect = catching(() => ec.post(t, (c) => { ran++; c.set(t, 3); }));
         expect([fromRoot !== null, fromEffect !== null, ran, c.peek(t), t.is(Status.Loading)]).toEqual([true, true, 0, 1, false]);
     });

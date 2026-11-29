@@ -1,6 +1,6 @@
 import { describe, test, expect, SRC, thrown, deferred } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Compute, Effect, Root } from "#anod";
+import type { Compute, Effect, Root, Subscribe, Task } from "#anod";
 import type { Reader } from "#anod-internal";
 
 /**
@@ -23,7 +23,7 @@ const settle = async (n = 12) => {
 describe("a compute has no owner to raise to", () => {
 	test("disposed on its own, its teardown's error is thrown by the flush, and the owner's handler is not asked", () => {
 		const errs: unknown[] = [];
-		let k: any;
+		let k!: Compute<number>;
 		c.root((r) => {
 			r.recover((e) => errs.push(e.error));
 			k = r.compute((cx) => {
@@ -82,7 +82,7 @@ describe("a compute has no owner to raise to", () => {
 	test("a task's guard fn that throws is thrown by the flush, and the owner's handler is not asked", async () => {
 		const errs: unknown[] = [];
 		const s = c.signal(0);
-		let t: any;
+		let t!: Task<number>;
 		c.root((r) => {
 			r.recover((e) => errs.push(e.error));
 			t = r.task((cx) => {
@@ -119,7 +119,7 @@ describe("dispose() returns nothing: a cleanup tells when the teardown is done",
 	});
 
 	test("every node's dispose() disposes it at once at idle", () => {
-		let k!: Compute<number>, e!: Effect, a: any;
+		let k!: Compute<number>, e!: Effect, a!: Subscribe;
 		const s = c.signal(0);
 		c.root((r) => {
 			k = r.compute((cx) => cx.get(s));

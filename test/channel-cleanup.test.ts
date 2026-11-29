@@ -17,7 +17,7 @@ describe("channel cleanup", () => {
      * _res1 is null, otherwise taskB still references the
      * stale activation.
      */
-    let resolveA!: (value: unknown) => void, resolveB: any;
+    let resolveA!: (value: unknown) => void, resolveB!: (value: unknown) => void;
     const taskA = c.task((cx) => cx.suspend(new Promise((r) => { resolveA = r; }), (v) => v));
     const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolveB = r; }), (v) => v));
     await settle();
@@ -65,7 +65,7 @@ describe("channel cleanup", () => {
      * _res1 via clearRespond. Then the awaiting task is disposed.
      * _dispose must still clear _responds (taskB's waiter entry).
      */
-    let resolveA!: (value: unknown) => void, resolveB: any;
+    let resolveA!: (value: unknown) => void, resolveB!: (value: unknown) => void;
     const taskA = c.task((cx) => cx.suspend(new Promise((r) => { resolveA = r; }), (v) => v));
     const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolveB = r; }), (v) => v));
     await settle();
@@ -95,7 +95,7 @@ describe("channel cleanup", () => {
      * _res1. Then the parent root is disposed. Effect._dispose
      * must still clear _responds (taskB's waiter entry).
      */
-    let resolveA!: (value: unknown) => void, resolveB: any;
+    let resolveA!: (value: unknown) => void, resolveB!: (value: unknown) => void;
     const taskA = c.task((cx) => cx.suspend(new Promise((r) => { resolveA = r; }), (v) => v));
     const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolveB = r; }), (v) => v));
     await settle();
@@ -128,7 +128,7 @@ describe("channel cleanup", () => {
      * result should be produced.
      */
     const s1 = c.signal(1);
-    let resolveA!: (value: unknown) => void, resolveB: any;
+    let resolveA!: (value: unknown) => void, resolveB!: (value: unknown) => void;
 
     const taskA = c.task((cx) => cx.suspend(new Promise((r) => { resolveA = r; }), (v) => v));
     const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolveB = r; }), (v) => v));
@@ -172,7 +172,7 @@ describe("channel cleanup", () => {
      * tasks settle, the current activation's stepArray walk proceeds.
      */
     const s1 = c.signal(1);
-    let resolveA!: (value: unknown) => void, resolveB: any;
+    let resolveA!: (value: unknown) => void, resolveB!: (value: unknown) => void;
     const taskA = c.task((cx) => cx.suspend(new Promise((r) => { resolveA = r; }), (v) => v));
     const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolveB = r; }), (v) => v));
     await settle();
@@ -253,7 +253,7 @@ describe("waiters of a disposed task", () => {
 
   test("a task disposed on its own while a sibling spawn waits on it: the spawn's handler gets the PANIC after the task's cleanup", async () => {
     const log: string[] = [];
-    let t: any;
+    let t!: Task<unknown>;
     c.root((r) => {
       t = r.task((cx) => {
         cx.cleanup(() => log.push("task cleanup"));

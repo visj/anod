@@ -327,7 +327,7 @@ describe("owners held by a shield", () => {
     test("dispose(true) of the shielded child releases the owner's deferred re-run at once", () => {
         const route = c.signal(0);
         const log: string[] = [];
-        let sp: any;
+        let sp!: Spawn;
         c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(route);
@@ -445,7 +445,7 @@ describe("owners held by a shield", () => {
         const s = c.signal(0);
         const t = c.signal(0);
         const log: string[] = [];
-        let release: any;
+        let release!: (value: unknown) => void;
         c.root((r) => {
             r.effect((cx) => {
                 log.push("A" + cx.get(s) + ":" + cx.get(t));
@@ -742,7 +742,7 @@ describe("a disposal held by a shield", () => {
         const s = c.signal(0);
         const d = deferred();
         const log: unknown[] = [];
-        let comp: any;
+        let comp!: Compute<number>;
         const r = c.root((r) => {
             comp = r.compute((cx) => cx.get(s) * 10, void 0, Mode.Eager);
             shielded(r, d.promise, null, "s");
@@ -974,7 +974,7 @@ describe("computes of a held tree", () => {
         const d = deferred();
         const s = c.signal(1);
         const t = c.signal(0);
-        let k: any;
+        let k!: Compute<number>;
         const log: unknown[] = [];
         const r = c.root((r) => {
             k = r.compute((cx) => cx.get(s) * 10);
@@ -1068,7 +1068,7 @@ describe("async work in a held tree", () => {
     test("refresh() of a task in flight that the held spawn waits on: its step still gets the value, and the root goes", async () => {
         const d = deferred();
         const log: string[] = [];
-        let t: any;
+        let t!: Task<unknown>;
         const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
             t = r.task((cx) => cx.suspend(d.promise, (v) => v));
@@ -1120,7 +1120,7 @@ describe("async work in a held tree", () => {
         const s = c.signal(0);
         const d = deferred();
         const log: string[] = [];
-        let k: any;
+        let k!: Task<number>;
         const r = c.root((r) => {
             k = r.task((cx) => {
                 const v = cx.get(s);

@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c } from "#anod";
-import type { ComputeReader, RootContext } from "#anod";
+import type { ComputeReader, EffectReader, RootContext, SpawnReader } from "#anod";
 
 /* c.batch(fn) is on every context: fn gets that context, and what it   */
 /* writes lands together. A disposed compute's, effect's or root's      */
@@ -83,7 +83,7 @@ describe("c.batch(fn)", () => {
 
   test("on an ended spawn's c, it throws and fn never runs", async () => {
     const s = c.signal(0);
-    let old: any;
+    let old!: SpawnReader;
     const sp = c.spawn((c) => {
       c.get(s);
       if (old === void 0) {
@@ -114,7 +114,7 @@ describe("c.batch(fn)", () => {
 describe("a disposed node's context", () => {
   test("an effect's c throws on set, touch and batch from outside a run", () => {
     const s = c.signal(0);
-    let ctx: any;
+    let ctx!: EffectReader;
     const e = c.effect((c) => { ctx = c; });
     c.dispose(e);
     let ran = false;

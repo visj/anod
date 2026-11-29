@@ -1,6 +1,6 @@
 import { describe, describeSrc, test, expect, deferred } from "#test-runner";
 import { c, Mode, Status, Defect } from "#anod";
-import type { Compute, Root, RootContext, Spawn, SpawnReader, Step, Task } from "#anod";
+import type { Compute, ComputeReader, Root, RootContext, Spawn, SpawnReader, Step, Task, TaskReader } from "#anod";
 import type { SenderFields } from "#anod-internal";
 import type { Deferred } from "#test-runner";
 
@@ -301,7 +301,7 @@ describe("pinned (passing)", () => {
 
   test("an ended spawn context throws ENDED for its owner methods too", async () => {
     const s = c.signal(1);
-    let ctx: any;
+    let ctx!: SpawnReader;
     const r = c.root((r) => {
       r.spawn((c) => {
         if (c.get(s) === 1) ctx = c;
@@ -332,7 +332,7 @@ describe("pinned (passing)", () => {
   test("a write that takes the place of a load ends the context after its cleanups ran with it", async () => {
     const d = deferred();
     const log: string[] = [];
-    let ctx: any, t!: Task<any>;
+    let ctx!: TaskReader, t!: Task<any>;
     const r = c.root((r) => {
       t = r.task((c) => {
         ctx = c;
@@ -356,7 +356,7 @@ describe("pinned (passing)", () => {
   test("a disposed compute's c writes inside another node's run, and throws ENDED from outside", () => {
     const s = c.signal(0);
     const t = c.signal(0);
-    let cc: any;
+    let cc!: ComputeReader;
     const comp = c.compute((c) => { cc = c; return c.get(s); });
     c.dispose(comp);
     const inside: unknown[] = [];

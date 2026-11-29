@@ -354,7 +354,7 @@ describe("suspend(task): two-way binding lifecycle", () => {
 		const taskA = c.task((cx) => cx.suspend(new Promise((r) => { resolve = r; }), (v) => v));
 
 		const refs = capture(() => {
-			const nodes: any[] = [];
+			const nodes: RootContext[] = [];
 			const r = c.root((r) => {
 				r.spawn((cx) => {
 					cx.suspend(taskA, () => {});
@@ -378,7 +378,7 @@ describe("suspend(task): two-way binding lifecycle", () => {
 
 	test("responder disposed while awaiter waiting: awaiter freed", async () => {
 		const refs = capture(() => {
-			const nodes: any[] = [];
+			const nodes: (RootContext | Task<unknown>)[] = [];
 			let taskA!: Task<unknown>;
 			const r = c.root((r) => {
 				taskA = r.task((cx) => cx.suspend(new Promise(() => {}), (v) => v)); // never resolves
@@ -402,7 +402,7 @@ describe("suspend(task): two-way binding lifecycle", () => {
 		const taskA = c.task((cx) => cx.suspend(new Promise((r) => { resolve = r; }), (v) => v));
 
 		const refs = capture(() => {
-			const nodes: any[] = [];
+			const nodes: RootContext[] = [];
 			const r = c.root((r) => {
 				for (let i = 0; i < 5; i++) {
 					r.spawn((cx) => {
@@ -454,7 +454,7 @@ describe("suspend(task): two-way binding lifecycle", () => {
 
 	test("chained tasks: A awaits B awaits C — all freed on dispose", async () => {
 		const refs = capture(() => {
-			const nodes: any[] = [];
+			const nodes: (RootContext | Task<number>)[] = [];
 			const r = c.root((r) => {
 				const taskC = r.task((cx) => cx.suspend(Promise.resolve(1), (v) => v));
 				const taskB = r.task((cx) => {
