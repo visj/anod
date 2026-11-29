@@ -1,5 +1,7 @@
 import { describe, test, expect, describeSrc } from "#test-runner";
 import { c, Mode, Status } from "#anod";
+import type { Compute } from "#anod";
+import type { ReceiverFields, SenderFields } from "#anod-internal";
 
 /* Writable computes: c.set(compute, value) overrides what the fn       */
 /* derived, until a dep changes and the fn runs again.                  */
@@ -19,7 +21,7 @@ describe("writable compute", () => {
         test("runs the readers once, with the written value", () => {
             const s = c.signal(1);
             const d = c.compute((c) => c.get(s) * 10);
-            const seen: any[] = [];
+            const seen: number[] = [];
             c.effect((c) => { seen.push(c.get(d)); });
             c.set(d, 5);
             expect(seen).toEqual([10, 5]);
@@ -40,7 +42,7 @@ describe("writable compute", () => {
             let leftRuns = 0, rightRuns = 0;
             const left = c.compute((c) => { leftRuns++; return c.get(d) + 1; });
             const right = c.compute((c) => { rightRuns++; return c.get(d) + 2; });
-            const seen: any[] = [];
+            const seen: number[] = [];
             c.effect((c) => { seen.push(c.get(left) + c.get(right)); });
             c.set(d, 100);
             expect(seen).toEqual([23, 203]);
@@ -49,8 +51,8 @@ describe("writable compute", () => {
 
         test("is undone by the next change of a dep, whose run gets it as prev", () => {
             const s = c.signal(1);
-            const prevs: any[] = [];
-            const d = c.compute((c: any, prev: any) => { prevs.push(prev); return c.get(s) * 10; });
+            const prevs: (number | undefined)[] = [];
+            const d = c.compute<number>((c, prev) => { prevs.push(prev); return c.get(s) * 10; });
             c.set(d, 5);
             c.set(s, 2);
             expect(c.peek(d)).toBe(20);
@@ -59,9 +61,9 @@ describe("writable compute", () => {
 
         test("can be kept by the fn, which sees it as prev", () => {
             const items = c.signal(["a", "b", "c"]);
-            const selected = c.compute((c: any, prev: any) => {
+            const selected = c.compute<string>((c, prev) => {
                 const list = c.get(items);
-                return list.includes(prev) ? prev : list[0];
+                return prev !== void 0 && list.includes(prev) ? prev : list[0];
             });
             expect(c.peek(selected)).toBe("a");
             c.set(selected, "c");
@@ -73,8 +75,8 @@ describe("writable compute", () => {
 
         test("works on a bound compute, whose next run gets the dep, then prev", () => {
             const s = c.signal(1);
-            const calls: any[] = [];
-            const d = c.compute(s, (v: any, c: any, prev: any) => { calls.push([v, prev]); return v * 10; });
+            const calls: unknown[][] = [];
+            const d = c.compute(s, (v, c, prev) => { calls.push([v, prev]); return v * 10; });
             c.set(d, 5);
             expect(c.peek(d)).toBe(5);
             c.set(s, 2);
@@ -178,7 +180,7 @@ describe("writable compute", () => {
 
         test("a compute written by the run that an updater's pull starts is not queued twice", () => {
             const s = c.signal(1);
-            let target: any;
+            let target: Compute<number> | undefined;
             const writer = c.compute((c) => {
                 const v = c.get(s);
                 if (target) {
@@ -188,9 +190,9 @@ describe("writable compute", () => {
             });
             target = c.compute((c) => c.get(writer) + 1);
             c.set(s, 2);
-            const got: any[] = [];
+            const got: number[] = [];
             c.batch(() => {
-                c.set(target, (v) => { got.push(v); return (v as any) + 1; });
+                c.set(target!, (v) => { got.push(v); return v + 1; });
             });
             expect(got).toEqual([200]);
             expect(c.peek(target)).toBe(201);
@@ -198,14 +200,14 @@ describe("writable compute", () => {
 
         test("an updater on a compute that runs after it failed gets the value it had before", () => {
             const s = c.signal(0);
-            let d: any, got;
+            let d: Compute<number>, got: number | undefined;
             d = c.compute((c) => {
                 const v = c.get(s);
                 if (v === 1) {
                     throw new Error("boom");
                 }
                 if (v === 2) {
-                    c.set(d, (cur) => { got = cur; return (cur as any) + 100; });
+                    c.set(d, (cur) => { got = cur; return cur + 100; });
                 }
                 return v;
             });
@@ -225,7 +227,7 @@ describe("writable compute", () => {
                 }
                 return v;
             });
-            let d: any;
+            let d!: Compute<number>;
             c.effect((c) => {
                 c.get(t);
                 d = c.compute((c) => c.get(up) * 10);
@@ -240,8 +242,8 @@ describe("writable compute", () => {
 
         test("a compute written by a dep's fn while it is being checked takes the write as prev", () => {
             const s = c.signal(1);
-            let b: any;
-            const prevs = [];
+            let b: Compute<string> | undefined;
+            const prevs: (string | undefined)[] = [];
             const a = c.compute((c) => {
                 const v = c.get(s);
                 if (b) {
@@ -249,7 +251,7 @@ describe("writable compute", () => {
                 }
                 return v;
             });
-            b = c.compute((c: any, prev: any) => { prevs.push(prev); return "b" + c.get(a); });
+            b = c.compute<string>((c, prev) => { prevs.push(prev); return "b" + c.get(a); });
             c.set(s, 2);
             expect(c.peek(b)).toBe("from a2");
             expect(a.is(Status.Error)).toBe(false);
@@ -284,7 +286,7 @@ describe("writable compute", () => {
 
         test("several writes run the readers once, with the last value", () => {
             const d = c.compute(() => 1);
-            const seen: any[] = [];
+            const seen: number[] = [];
             c.effect((c) => { seen.push(c.get(d)); });
             c.batch(() => {
                 c.set(d, 2);
@@ -369,7 +371,7 @@ describe("writable compute", () => {
 
         test("two computes that swap which reads the other: a write to the stale one neither throws nor loops", () => {
             const flag = c.signal(true), x = c.signal("x");
-            let later: any;
+            let later: Compute<string>;
             const first = c.compute((c) => (c.get(flag) ? "f" : "F(" + c.get(later) + ")"));
             later = c.compute((c) => (c.get(flag) ? "L(" + c.get(first) + c.get(x) + ")" : "L(" + c.get(x) + ")"));
             c.set(flag, false);
@@ -383,8 +385,8 @@ describe("writable compute", () => {
 
         test("in one batch, a dep's change runs the fn again, whichever came first, with the write as prev", () => {
             const s = c.signal(1);
-            const prevs: any[] = [];
-            const d = c.compute((c: any, prev: any) => { prevs.push(prev); return c.get(s) * 10; });
+            const prevs: (number | undefined)[] = [];
+            const d = c.compute<number>((c, prev) => { prevs.push(prev); return c.get(s) * 10; });
             c.batch(() => {
                 c.set(s, 2);
                 c.set(d, 99);
@@ -416,7 +418,7 @@ describe("writable compute", () => {
 
         test("no fn runs while a batch's writes land: a compute sees the whole batch or none of it", () => {
             const s = c.signal(1), x = c.signal(10);
-            const views: any[] = [];
+            const views: string[] = [];
             const a = c.compute((c) => { const v = c.get(s) + "," + c.get(x); views.push(v); return v; });
             const b = c.compute((c) => "b(" + c.get(a) + ")");
             views.length = 0;
@@ -430,11 +432,11 @@ describe("writable compute", () => {
         });
 
         test("a compute that keeps its prev is not run on half a batch by a write below it", () => {
-            const items = c.signal(["a", "b", "c"]), extra = c.signal([] as any[]);
+            const items = c.signal(["a", "b", "c"]), extra = c.signal<string[]>([]);
             const list = c.compute((c) => c.get(items).concat(c.get(extra)));
-            const selected = c.compute((c: any, prev: any) => {
+            const selected = c.compute<string>((c, prev) => {
                 const l = c.get(list);
-                return l.includes(prev) ? prev : l[0];
+                return prev !== void 0 && l.includes(prev) ? prev : l[0];
             });
             const label = c.compute((c) => "selected: " + c.get(selected));
             c.set(selected, "c");
@@ -449,7 +451,7 @@ describe("writable compute", () => {
         test("a reader sees the write and the dep's change of one batch in one run", () => {
             const s = c.signal(1);
             const d = c.compute((c) => c.get(s) * 10);
-            const seen: any[] = [];
+            const seen: number[] = [];
             c.effect((c) => { seen.push(c.get(d)); });
             c.batch(() => {
                 c.set(d, 99);
@@ -517,7 +519,7 @@ describe("writable compute", () => {
                 }
                 return "ok";
             });
-            const seen: any[] = [];
+            const seen: string[] = [];
             c.effect((c) => {
                 const err = c.error(d);
                 seen.push(err ? "error" : c.get(d));
@@ -529,8 +531,8 @@ describe("writable compute", () => {
 
         test("the next run gets the written value as prev", () => {
             const s = c.signal(0);
-            const prevs: any[] = [];
-            const d = c.compute((c: any, prev: any) => {
+            const prevs: (string | undefined)[] = [];
+            const d = c.compute<string>((c, prev) => {
                 prevs.push(prev);
                 if (c.get(s) === 1) {
                     throw new Error("boom");
@@ -564,7 +566,7 @@ describe("writable compute", () => {
         test("an effect's write lands after its run, and its readers run then", () => {
             const trigger = c.signal(0);
             const d = c.compute(() => 1);
-            const seen: any[] = [];
+            const seen: number[] = [];
             let during;
             c.root((c) => {
                 c.effect((c) => { seen.push(c.get(d)); });
@@ -591,7 +593,7 @@ describe("writable compute", () => {
                 }
                 return v;
             });
-            const seen: any[] = [];
+            const seen: number[] = [];
             c.effect((c) => { seen.push(c.get(d)); });
             c.set(s, 2);
             expect(seen).toEqual([10, 20, 21]);
@@ -609,7 +611,7 @@ describe("writable compute", () => {
                 }
                 return v;
             });
-            const seen: any[] = [];
+            const seen: number[] = [];
             c.effect((c) => { seen.push(c.get(d)); });
             c.set(s, 2);
             expect(seen).toEqual([1, 2, 101]);
@@ -648,9 +650,9 @@ describe("writable compute", () => {
 
         test("a write in a step lands when the step ends", async () => {
             const d = c.compute(() => 1);
-            const seen: any[] = [];
-            let gate!: (value?: any) => void;
-            const wait = new Promise<any>((resolve) => { gate = resolve; });
+            const seen: number[] = [];
+            let gate!: () => void;
+            const wait = new Promise<void>((resolve) => { gate = resolve; });
             const r = c.root((c) => {
                 c.effect((c) => { seen.push(c.get(d)); });
                 c.spawn((c) => {
@@ -661,7 +663,7 @@ describe("writable compute", () => {
                 });
             });
             gate();
-            await new Promise<any>((resolve) => setTimeout(resolve, 0));
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
             expect(seen).toEqual([1, 3]);
             c.dispose(r);
         });
@@ -670,7 +672,7 @@ describe("writable compute", () => {
     describe("ownership", () => {
         test("a compute written and then disposed in one batch takes no write", () => {
             const d = c.compute(() => 1);
-            const seen: any[] = [];
+            const seen: (number | string)[] = [];
             c.effect((c) => {
                 try {
                     seen.push(c.get(d));
@@ -687,7 +689,7 @@ describe("writable compute", () => {
         });
 
         test("an owned compute is writable, and goes with its owner", () => {
-            let d: any;
+            let d!: Compute<number>;
             const r = c.root((c) => {
                 d = c.compute(() => 1);
             });
@@ -701,10 +703,10 @@ describe("writable compute", () => {
 
     describeSrc("engine state", () => {
         test("the pending value is dropped once the write has landed", () => {
-            const d = c.compute(() => 1);
+            const d = c.compute(() => ({ big: false }));
             const big = { big: true };
             c.batch(() => {
-                c.set(d as any, big);
+                c.set(d, big);
                 expect(d._pending).toBe(big);
             });
             expect(d._value).toBe(big);
@@ -719,23 +721,23 @@ describe("writable compute", () => {
             c.set(outer, 0);
             c.set(b, 7);
             expect(c.peek(outer)).toBe(17);
-            const links = (node: any) => {
-                const out = [];
+            const links = (node: ReceiverFields) => {
+                const out: SenderFields[] = [];
                 if (node._dep1 !== null) {
                     out.push(node._dep1);
                 }
                 for (let i = 0; node._deps !== null && i < node._deps.length; i += 2) {
-                    out.push(node._deps[i]);
+                    out.push(node._deps[i] as SenderFields);
                 }
                 return out;
             };
-            const subsOf = (node: any) => {
-                const out = [];
+            const subsOf = (node: SenderFields) => {
+                const out: ReceiverFields[] = [];
                 if (node._sub1 !== null) {
                     out.push(node._sub1);
                 }
                 for (let i = 0; node._subs !== null && i < node._subs.length; i += 2) {
-                    out.push(node._subs[i]);
+                    out.push(node._subs[i] as ReceiverFields);
                 }
                 return out;
             };
