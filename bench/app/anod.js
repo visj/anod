@@ -169,7 +169,7 @@ function createApp(n, naive = false) {
 
 const scenarios = {
     'Mount + unmount 1k rows': () => {
-        c.dispose(createApp(ROWS));
+        createApp(ROWS).dispose();
     },
     'Edit one row': (() => {
         const { store } = createApp(ROWS);
