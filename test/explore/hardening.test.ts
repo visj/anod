@@ -353,12 +353,12 @@ describeSrc("27: a callback that settles synchronously ends a spawn's activation
     test("a spawn disposed by a synchronous reject does not stay subscribed to its deps", () => {
         const a = c.signal(0);
         const b = c.signal(0);
-        let sp: any;
+        let sp!: Effect;
         try {
             c.root((r) => {
                 r.spawn((cx) => {
                     /** Taken from the context: the creation may throw. */
-                    sp = cx._node;
+                    sp = cx._node!;
                     cx.get(a);
                     cx.get(b);
                     cx.suspend((res, rej) => rej(new Error("x")));
@@ -445,7 +445,7 @@ describe("30: an async settle notifies, whatever c.equal() says", () => {
      */
     test("c.equal(true) in a step still ends the loading its readers saw", async () => {
         const id = c.signal(1);
-        const t = c.task((cx, prev: any) => {
+        const t = c.task<{ name: string }>((cx, prev) => {
             cx.get(id);
             return cx.suspend(Promise.resolve({ name: "same" }), (data) => {
                 cx.equal(prev !== void 0 && prev!.name === data.name);
@@ -532,7 +532,7 @@ describe("31: c.refuse() in an async task exposes the previous value as its erro
         }
         await settle();
         expect(t.is(Status.Error)).toBe(true);
-        expect((c.peek(t) as Defect<any>).type).toBe(Defect.Refuse);
+        expect((c.peek(t) as Defect).type).toBe(Defect.Refuse);
     });
 });
 
@@ -618,12 +618,12 @@ describeSrc("D4: a bound node whose dep was disposed", () => {
         c.peek(s);
         c.dispose(other);
         let calls = 0;
-        const b = c.compute(s, (v: any) => {
+        const b = c.compute(s, (v) => {
             calls++;
             return v;
         });
         expect(b.is(Status.Error)).toBe(true);
-        expect(c.peek(b).error.message).toMatch(/disposed/);
+        expect((c.peek(b) as Defect<Error>).error.message).toMatch(/disposed/);
         expect(calls).toBe(0);
         expect(s._sub1).toBe(null);
     });
@@ -737,9 +737,9 @@ describe("33: an error escaping a flush's pre-run check deafens queued effects",
         const s2 = c.signal(0);
         const x = c.compute((cx) => cx.get(s));
         const y = c.compute((cx) => cx.get(s2));
-        let b: any = null;
+        let b!: Compute<number>;
         let mode = 0;
-        const a = c.compute((cx) => (mode === 0 ? cx.get(x) : (cx.get(b) as any) + cx.get(y)));
+        const a = c.compute((cx) => (mode === 0 ? cx.get(x) : cx.get(b) + cx.get(y)));
         b = c.compute((cx) => cx.get(a) + 1);
         c.peek(a);
         c.peek(b);
@@ -786,9 +786,9 @@ describe("33: an error escaping a flush's pre-run check deafens queued effects",
         const s2 = c.signal(0);
         const x = c.compute((cx) => cx.get(s));
         const y = c.compute((cx) => cx.get(s2));
-        let b: any = null;
+        let b!: Compute<number>;
         let mode = 0;
-        const a = c.compute((cx) => (mode === 0 ? cx.get(x) : (cx.get(b) as any) + cx.get(y)));
+        const a = c.compute((cx) => (mode === 0 ? cx.get(x) : cx.get(b) + cx.get(y)));
         b = c.compute((cx) => cx.get(a) + 1);
         c.peek(a);
         c.peek(b);
@@ -848,7 +848,7 @@ describeSrc("34: node functions that run while the engine is idle", () => {
         const mode = c.signal(false);
         const extra = c.signal(0);
         const busy = c.signal(0);
-        const resolvers: any[] = [];
+        const resolvers: ((value: unknown) => void)[] = [];
         let runs = 0;
         const sp = c.spawn((cx) => {
             runs++;
@@ -864,11 +864,11 @@ describeSrc("34: node functions that run while the engine is idle", () => {
             cx.get(busy);
             cx.get(s);
         });
-        resolvers.shift()(1);
+        resolvers.shift()!(1);
         await settle();
         c.set(s, 2);
         c.set(mode, true);
-        resolvers.shift()(2);
+        resolvers.shift()!(2);
         await settle();
         expect(runs).toBe(3);
         expect(depsOf(sp).includes(s)).toBe(true);
@@ -889,7 +889,7 @@ describeSrc("34: node functions that run while the engine is idle", () => {
         const mode = c.signal(false);
         const extra = c.signal(0);
         const busy = c.signal(0);
-        const resolvers: any[] = [];
+        const resolvers: ((value: unknown) => void)[] = [];
         let runs = 0;
         const t = c.task((cx) => {
             runs++;
@@ -906,12 +906,12 @@ describeSrc("34: node functions that run while the engine is idle", () => {
             cx.get(busy);
             cx.get(s);
         });
-        resolvers.shift()(1);
+        resolvers.shift()!(1);
         await settle();
         c.set(mode, true);
         c.peek(t);
         c.set(token, "b");
-        resolvers.shift()(2);
+        resolvers.shift()!(2);
         await settle();
         expect(runs).toBe(3);
         expect(depsOf(t).includes(s)).toBe(true);
@@ -1060,8 +1060,8 @@ describe("37: a cleanup error that is already a Defect is wrapped again", () => 
         c.set(s, 1);
         const err = c.peek(comp);
         expect(comp.is(Status.Error)).toBe(true);
-        expect((err as Defect<any>).type).toBe(Defect.Panic);
-        expect((err as Defect<any>).error).toBe("bye");
+        expect((err as Defect).type).toBe(Defect.Panic);
+        expect((err as Defect).error).toBe("bye");
         c.set(s, 2);
         expect(c.peek(comp)).toBe(2);
     });
@@ -1188,7 +1188,7 @@ describe("D10: a wait that closes a wait cycle is rejected", () => {
      */
     test("two tasks waiting on each other both fail", async () => {
         const gate = deferred();
-        let a: any, b: any;
+        let a!: Task<unknown>, b!: Task<unknown>;
         c.root((r) => {
             a = r.task((cx) => {
                 return cx.suspend(gate.promise, () => cx.suspend(b, (v) => v));
@@ -1210,7 +1210,7 @@ describe("D10: a wait that closes a wait cycle is rejected", () => {
     /** PORTED to callbacks (2026-11-28). */
     test("a cycle through a third task is found", async () => {
         const gate = deferred();
-        let a: any, b: any, d: any;
+        let a!: Task<unknown>, b!: Task<unknown>, d!: Task<unknown>;
         c.root((r) => {
             a = r.task((cx) => {
                 return cx.suspend(gate.promise, () => cx.suspend(b, (v) => v));
@@ -1232,7 +1232,7 @@ describe("D10: a wait that closes a wait cycle is rejected", () => {
     test("an array wait that closes a cycle fails", async () => {
         const gate = deferred();
         const other = deferred();
-        let a: any, b: any, x!: Task<unknown>;
+        let a!: Task<unknown>, b!: Task<unknown>, x!: Task<unknown>;
         c.root((r) => {
             x = r.task((cx) => cx.suspend(other.promise, (v) => v));
             a = r.task((cx) => {
@@ -1257,7 +1257,7 @@ describe("D10: a wait that closes a wait cycle is rejected", () => {
      */
     test("a diamond of waits settles", async () => {
         const gate = deferred();
-        let top!: Task<any>, left!: Task<number>, right!: Task<number>;
+        let top!: Task<number>, left!: Task<number>, right!: Task<number>;
         c.root((r) => {
             const base = r.task((cx) => {
                 return cx.suspend(gate.promise, () => 1);
@@ -1512,7 +1512,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
     /** Same for a reject. */
     test("a task rejected in another node's run errors after it", () => {
         const k = c.signal(0);
-        let rejectT: any = null;
+        let rejectT = null as ((error: unknown) => void) | null;
         const t = c.task((cx) => {
             cx.suspend((resolve, reject) => {
                 rejectT = reject;
@@ -1550,7 +1550,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
         const k = c.signal(0);
         const w = c.signal(7);
         const base = c.signal(1);
-        let resolveT: any = null;
+        let resolveT = null as ((value: number) => void) | null;
         const t = c.task((cx) => {
             cx.get(base);
             cx.suspend((resolve) => {
@@ -1582,7 +1582,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
         expect(c.peek(outer)).toBe(12);
         c.set(k, 0);
         c.set(base, 2);
-        resolveT(9);
+        resolveT!(9);
         await settle();
         expect(c.peek(outer)).toBe(9);
     });
@@ -1600,7 +1600,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
      */
     test("a settle in a drain does not leave its readers a tick behind", async () => {
         const base = c.signal(1);
-        let resolveT: any = null;
+        let resolveT!: (value: number) => void;
         const t = c.task((cx) => {
             cx.get(base);
             cx.suspend((resolve) => {
@@ -1625,7 +1625,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
     test("a settle from an effect's run does not leave its readers a tick behind", async () => {
         const base = c.signal(1);
         const go = c.signal(0);
-        let resolveT: any = null;
+        let resolveT = null as ((value: number) => void) | null;
         const t = c.task((cx) => {
             cx.get(base);
             cx.suspend((resolve) => {
@@ -1648,7 +1648,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
         c.set(go, 1);
         expect(c.peek(C)).toBe(5);
         c.set(base, 2);
-        resolveT(5);
+        resolveT!(5);
         await settle();
         expect(c.peek(C)).toBe(5);
     });
