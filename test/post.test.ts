@@ -282,7 +282,7 @@ describe("c.post()", () => {
 
         test("resolves once: a second resolve or a late reject is ignored", () => {
             const qty = c.channel(1);
-            let res!: (value: void | PromiseLike<void>) => void, rej: any;
+            let res!: (value: void | PromiseLike<void>) => void, rej!: (error: unknown) => void;
             c.post(qty, (c) => {
                 c.set(qty, 2);
                 c.suspend((resolve, reject) => { res = resolve; rej = reject; });
@@ -864,7 +864,7 @@ describe("c.post()", () => {
             const rr = c.compute((c) => "rr(" + c.get(x) + ")");
             saw.length = 0;
             const t = c.channel("base");
-            let fail: any, seen;
+            let fail!: (error: unknown) => void, seen;
             c.effect((c) => {
                 if (c.error(t) !== null) {
                     seen = c.peek(rr);
@@ -969,11 +969,11 @@ describe("c.post()", () => {
 
         test("an updater is applied over the server's answer to a post, not over its guess", () => {
             const { request, take } = requests();
-            const list = c.channel([] as any[]);
+            const list = c.channel([] as { text: string }[]);
             const guess = { text: "sending" };
             c.post(list, (c) => {
                 c.set(list, (v) => v.concat(guess));
-                request(c, "a", (saved) => {
+                request(c, "a", (saved: { text: string }) => {
                     c.set(list, (v) => v.map((m) => (m === guess ? saved : m)));
                 });
             });
@@ -1102,11 +1102,11 @@ describe("c.post()", () => {
         });
 
         test("to a loading task takes the load's place, and its late answer is dropped", async () => {
-            let answer!: (value: any) => void;
+            let answer!: (value: number) => void;
             let aborted = false;
             const t = c.task((c) => {
                 c.controller().signal.addEventListener("abort", () => { aborted = true; });
-                return new Promise<void>((resolve) => { answer = resolve; });
+                return new Promise<number>((resolve) => { answer = resolve; });
             }, 0);
             expect(t.is(Status.Loading)).toBe(true);
             c.set(t, 5);
@@ -1422,7 +1422,7 @@ describe("c.post()", () => {
                     seen.push([c.get(ch), c.loading(ch), c.error(ch) !== null]);
                 });
             });
-            let resolve!: (value?: any) => void;
+            let resolve!: (value: number) => void;
             const tree = c.root((r) => {
                 r.effect((c) => {
                     c.cleanup(() => seen.push("cleanup"));
@@ -1865,7 +1865,7 @@ describe("c.post()", () => {
         });
 
         test("a write made before the load is answered, in one batch, takes the load's place", () => {
-            let done: any;
+            let done!: (value: string) => void;
             const t = c.task((c) => { c.suspend((resolve) => { done = resolve; }); }, "seed");
             let got;
             const w = c.task((c) => { c.suspend(t, (v) => { got = v; return v; }); });
@@ -1877,7 +1877,7 @@ describe("c.post()", () => {
         });
 
         test("an answer made before a write, in one batch: the write's updater gets the answer", () => {
-            let done: any;
+            let done!: (value: string) => void;
             const t = c.task((c) => { c.suspend((resolve) => { done = resolve; }); }, "seed");
             c.batch(() => {
                 done("answer");
@@ -1935,7 +1935,7 @@ describe("c.post()", () => {
         test("a batch may hold any number of channel writes: only steps that queue steps count as a cycle", () => {
             const rows = c.channel(0);
             const u = c.channel("ubase");
-            let done: any, ok!: (value: void | PromiseLike<void>) => void;
+            let done!: (value: string) => void, ok!: (value: void | PromiseLike<void>) => void;
             const l = c.task((c) => { c.suspend((resolve) => { done = resolve; }); }, "lseed");
             c.post(u, (pc) => {
                 pc.set(u, "guess");
