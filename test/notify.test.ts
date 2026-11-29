@@ -1,4 +1,4 @@
-import { describe, test, expect, collectAsync, expectCollected } from "#test-runner";
+import { describe, test, expect, collectAsync, expectCollected, deferred } from "#test-runner";
 import { c } from "#anod";
 
 const tick = () => Promise.resolve();
@@ -9,14 +9,6 @@ const flush = async (n = 10) => {
     }
 };
 
-function deferred() {
-    let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-    const promise = new Promise<any>((res, rej) => {
-        resolve = res;
-        reject = rej;
-    });
-    return { promise, resolve, reject };
-}
 
 /**
  * Runs `fn` in a child scope and returns WeakRefs to everything `fn`

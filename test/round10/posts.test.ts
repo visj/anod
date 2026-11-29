@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import type { Effect, Post } from "#anod";
 
@@ -16,14 +16,6 @@ const settle = async (n = 20) => {
     }
 };
 
-function deferred() {
-    let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-    const promise = new Promise<any>((res, rej) => {
-        resolve = res;
-        reject = rej;
-    });
-    return { promise, resolve, reject };
-}
 
 function catching(fn: any) {
     try {
@@ -502,7 +494,7 @@ describe("pinned (passing): writes to tasks mid-run", () => {
     });
 
     test("a plain write to a task that waits on another task: the other's later settle does not run or resume it", async () => {
-        const d = deferred();
+        const d = deferred<number>();
         const t1 = c.task((c) => c.suspend(d.promise, (v) => v));
         let runs = 0;
         /** Through an array: the single callback form is the next test. */
@@ -517,7 +509,7 @@ describe("pinned (passing): writes to tasks mid-run", () => {
     });
 
     test("the same with a callback suspend on the task", async () => {
-        const d = deferred();
+        const d = deferred<number>();
         const t1 = c.task((c) => c.suspend(d.promise, (v) => v));
         let runs = 0;
         const t2 = c.task((c) => { runs++; c.suspend(t1, (v) => v + 1); });

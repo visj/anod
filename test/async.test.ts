@@ -1,4 +1,4 @@
-import { describe, test, expect, msg } from "#test-runner";
+import { describe, test, expect, msg, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import type { Spawn, Task } from "#anod";
@@ -13,14 +13,6 @@ const flush = async (n = 10) => {
   }
 };
 
-function deferred() {
-  let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-  const promise = new Promise<any>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
 
 /** A task in root r that waits on a promise the test settles. */
 function gate(r: any, opts?: any) {
@@ -2129,7 +2121,7 @@ describe("waiting on a task", () => {
     /** README Task: the spawn subscribed to the first at its settle; its reload re-runs the spawn, and the old run is dropped. */
     const id = c.signal(1);
     const reqsA: any[] = [];
-    const b = deferred();
+    const b = deferred<string>();
     const log: any[] = [];
     const r = c.root((r) => {
       const ta = r.task(id, (i, c) => {
@@ -2376,7 +2368,7 @@ describe("wait cycles", () => {
   });
 
   test("waiting on a task that once waited on you, but has settled, is not a cycle", async () => {
-    const da = deferred();
+    const da = deferred<number>();
     const s = c.signal(0);
     const a = c.task((c) => da.promise);
     const b = c.task((c) => {
@@ -2456,7 +2448,7 @@ describe("wait cycles", () => {
 
 describe("one wait at a time", () => {
   test("two suspends of the same loading task: the second throws SUSPEND_TWICE, and the first resolves", async () => {
-    const g = deferred();
+    const g = deferred<number>();
     let runs = 0;
     const log: any[] = [];
     const r = c.root((r) => {

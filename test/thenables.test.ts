@@ -1,4 +1,4 @@
-import { describe, test, expect, msg } from "#test-runner";
+import { describe, test, expect, msg, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import type { Task } from "#anod";
 
@@ -16,14 +16,6 @@ const settle = async (n = 10) => {
 	}
 };
 
-function deferred() {
-	let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-	const promise = new Promise<any>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-}
 
 
 describe("callback steps", () => {

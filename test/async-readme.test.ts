@@ -1,6 +1,7 @@
-import { describe, test, expect, msg } from "#test-runner";
+import { describe, test, expect, msg, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import type { Spawn } from "#anod";
+import type { Deferred } from "#test-runner";
 
 /**
  * Async nodes in ordinary app code, with the network faked: searches
@@ -15,14 +16,6 @@ const settle = async (n = 10) => {
     }
 };
 
-function deferred() {
-    let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-    const promise = new Promise<any>((res, rej) => {
-        resolve = res;
-        reject = rej;
-    });
-    return { promise, resolve, reject };
-}
 
 /** A fake fetch: each call is a deferred, kept in `calls`, aborted with its signal. */
 function fakeApi() {
@@ -194,9 +187,10 @@ describe("README examples", () => {
     test("the order total example: two steps over promises settle with the total, and a changed order drops the old steps", async () => {
         /** README §4: "If order changes, the task re-runs, and the steps the old run hadn't reached are dropped." */
         const order = c.signal({ address: "Main St 1", coupon: "SPRING" });
-        const shipping: any[] = [];
-        const getShipping = (address: any) => {
-            const d = deferred();
+        type Quote = { id: string; price: number };
+        const shipping: [string, Deferred<Quote[]>][] = [];
+        const getShipping = (address: string) => {
+            const d = deferred<Quote[]>();
             shipping.push([address, d]);
             return d.promise;
         };

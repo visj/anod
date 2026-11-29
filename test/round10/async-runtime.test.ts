@@ -1,7 +1,8 @@
-import { describe, test, expect, SRC, msg } from "#test-runner";
+import { describe, test, expect, SRC, msg, deferred } from "#test-runner";
 import { c, Mode, Status, Defect } from "#anod";
 import { spawnSync } from "node:child_process";
 import type { Task } from "#anod";
+import type { Deferred } from "#test-runner";
 
 /**
  * Round 10, the async runtime itself: interleavings where two things
@@ -15,14 +16,6 @@ const settle = async (n = 20) => {
 	}
 };
 
-function deferred() {
-	let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-	const promise = new Promise<any>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-}
 
 
 /** Runs body in a fresh process, for an unhandled rejection anod throws by design. Prints JSON. */
@@ -227,7 +220,7 @@ describe("findings", () => {
 	test("a lazy task whose run went stale while loading does not run its step, nor write", async () => {
 		const s = c.signal(1);
 		const out = c.signal("none");
-		const d = deferred();
+		const d = deferred<string>();
 		const log: any[] = [];
 		let ctrl!: AbortController;
 		const r = c.root((c) => {
@@ -395,8 +388,8 @@ describe("pinned (passing)", () => {
 	});
 
 	test("a chain: a callback suspend on a loading task whose callback suspends on a promise settles once both have", async () => {
-		const d = deferred();
-		const d2 = deferred();
+		const d = deferred<number>();
+		const d2 = deferred<number>();
 		let t!: Task<any>;
 		const r = c.root((c) => {
 			const u = c.task((c) => c.suspend(d.promise, (x) => x));
@@ -692,11 +685,11 @@ describe("pinned (passing)", () => {
 
 	test("two callback waiters: the first one's write re-runs the task; the second ends with the reload's value", async () => {
 		const s = c.signal(1);
-		const ds: any[] = [];
-		const got: any[] = [];
+		const ds: Deferred<string>[] = [];
+		const got: string[] = [];
 		const r = c.root((c) => {
 			const t = c.task(s, (v, c) => {
-				const d = deferred();
+				const d = deferred<string>();
 				ds.push(d);
 				return c.suspend(d.promise, (x) => v + x);
 			});

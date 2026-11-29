@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, deferred } from "#test-runner";
 import { c, Mode } from "#anod";
 
 const tick = () => Promise.resolve();
@@ -9,14 +9,6 @@ const flush = async (n = 10) => {
     }
 };
 
-function deferred() {
-    let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-    const promise = new Promise<any>((res, rej) => {
-        resolve = res;
-        reject = rej;
-    });
-    return { promise, resolve, reject };
-}
 
 describe("LAZY", () => {
     describe("compute", () => {

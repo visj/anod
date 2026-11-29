@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import type { Post } from "#anod";
 
@@ -11,14 +11,6 @@ const settle = async (n = 10) => {
   }
 };
 
-function deferred() {
-  let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-  const promise = new Promise<any>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
 
 function catching(fn: any) {
   try {

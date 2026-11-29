@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import type { Effect, EffectReader } from "#anod";
 
@@ -15,14 +15,6 @@ const settle = async (n = 10) => {
     }
 };
 
-function deferred() {
-    let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-    const promise = new Promise<any>((res, rej) => {
-        resolve = res;
-        reject = rej;
-    });
-    return { promise, resolve, reject };
-}
 
 /** A tiny event source to count listeners. */
 function source() {

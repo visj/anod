@@ -1,4 +1,4 @@
-import { describe, describeSrc, test, expect } from "#test-runner";
+import { describe, describeSrc, test, expect, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import type { Compute, Spawn, Task } from "#anod";
@@ -25,14 +25,6 @@ const settle = async (n = 10) => {
     }
 };
 
-function deferred() {
-    let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-    const promise = new Promise<any>((res, rej) => {
-        resolve = res;
-        reject = rej;
-    });
-    return { promise, resolve, reject };
-}
 
 /** Counts occurrences of `node` in `sender`'s subscriber list. */
 function subCount(sender: SenderFields, node: ReceiverFields) {

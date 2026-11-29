@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import type { Spawn } from "#anod";
 
@@ -15,14 +15,6 @@ const settle = async (n = 20) => {
   }
 };
 
-function deferred() {
-  let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-  const promise = new Promise<any>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
 
 describe("a disposal asked for while a settle runs", () => {
   test("a task disposed by a dep its settle pulls is disposed after the settle: it finalizes once", async () => {

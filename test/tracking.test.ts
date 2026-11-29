@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, deferred } from "#test-runner";
 import { c, Mode } from "#anod";
 import { TRACKING } from "#anod-internal";
 
@@ -9,11 +9,6 @@ const settle = async (n = 10) => {
     }
 };
 
-function deferred() {
-    let resolve!: (value?: any) => void;
-    const promise = new Promise((r) => (resolve = r));
-    return { promise, resolve };
-}
 
 describe("a node that is not tracking registers no deps", () => {
 

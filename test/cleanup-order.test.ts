@@ -1,4 +1,4 @@
-import { describe, test, expect, errorsOf, thrown } from "#test-runner";
+import { describe, test, expect, errorsOf, thrown, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import type { Effect } from "#anod";
@@ -6,14 +6,6 @@ import type { Effect } from "#anod";
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
 
-function deferred() {
-    let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-    const promise = new Promise<any>((res, rej) => {
-        resolve = res;
-        reject = rej;
-    });
-    return { promise, resolve, reject };
-}
 
 
 describe("the controller is aborted before cleanups run", () => {

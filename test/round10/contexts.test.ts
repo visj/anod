@@ -1,4 +1,4 @@
-import { describe, describeSrc, test, expect } from "#test-runner";
+import { describe, describeSrc, test, expect, deferred } from "#test-runner";
 import { c, Mode, Status, Defect } from "#anod";
 import type { SpawnReader, Task } from "#anod";
 
@@ -17,14 +17,6 @@ const settle = async (n = 5) => {
     await Promise.resolve();
   }
 };
-function deferred() {
-  let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-  const promise = new Promise<any>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
 function outcome(fn: any) {
   try {
     return ["ok", fn()];
@@ -529,7 +521,7 @@ describe("pinned (passing)", () => {
     });
 
     test("the callback form over promises resolves and rejects through its callbacks", async () => {
-      const d1 = deferred(), d2 = deferred(), d3 = deferred();
+      const d1 = deferred<number>(), d2 = deferred<number>(), d3 = deferred();
       let sum!: Task<any>, caught!: Task<string>;
       const r = c.root((r) => {
         sum = r.task((c) => c.suspend([d1.promise, d2.promise], ([a, b]) => a + b));

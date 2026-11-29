@@ -1,4 +1,4 @@
-import { describe, test, expect, SRC } from "#test-runner";
+import { describe, test, expect, SRC, deferred } from "#test-runner";
 import { c } from "#anod";
 
 const tick = () => Promise.resolve();
@@ -10,14 +10,6 @@ const flush = async (n = 10) => {
 	}
 };
 
-function deferred() {
-	let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-	const promise = new Promise<any>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-}
 
 /** A fake fetch: each call is a deferred, kept in calls, aborted with its signal. */
 function fakeApi() {
@@ -372,7 +364,7 @@ describe("refresh() of async nodes", () => {
 	});
 
 	test("refresh() of a task waiting with callbacks drops the old wait, and only the new run's callback settles it", async () => {
-		const d = deferred();
+		const d = deferred<number>();
 		const a = c.task((c) => c.suspend(d.promise));
 		let runs = 0;
 		const t = c.task((c) => {

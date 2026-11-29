@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 
 /**
@@ -15,19 +15,11 @@ const settle = async (n = 10) => {
 	}
 };
 
-function deferred() {
-	let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-	const promise = new Promise<any>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-}
 
 describe("a task bound to a task", () => {
 	test("waits for the task's first load: its fn never sees the value that isn't there yet", async () => {
-		const d = deferred();
-		const seen: any[] = [];
+		const d = deferred<{ team: string }>();
+		const seen: { team: string }[] = [];
 		const user = c.task(() => d.promise);
 		const projects = c.task(user, (u) => {
 			seen.push(u);

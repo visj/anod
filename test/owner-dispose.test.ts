@@ -1,4 +1,4 @@
-import { describe, test, expect, SRC, thrown } from "#test-runner";
+import { describe, test, expect, SRC, thrown, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import type { Compute } from "#anod";
 
@@ -17,14 +17,6 @@ const settle = async (n = 12) => {
 	}
 };
 
-function deferred() {
-	let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-	const promise = new Promise<any>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-}
 
 
 describe("a compute has no owner to raise to", () => {

@@ -1,4 +1,4 @@
-import { describe, test, expect, SRC } from "#test-runner";
+import { describe, test, expect, SRC, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import { spawnSync } from "node:child_process";
 import type { Effect } from "#anod";
@@ -24,14 +24,6 @@ const settle = async (n = 10) => {
 	}
 };
 
-function deferred() {
-	let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-	const promise = new Promise<any>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-}
 
 describe("owners wait for a hard-shielded run's steps", () => {
 	test("an owner's re-run waits until the step has run", async () => {

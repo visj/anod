@@ -1,4 +1,4 @@
-import { describeSrc, test, expect } from "#test-runner";
+import { describeSrc, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import type { Spawn, SpawnContext, Task } from "#anod";
 import type { ReceiverFields, SenderFields } from "#anod-internal";
@@ -16,14 +16,6 @@ const settle = async (n = 10) => {
 	}
 };
 
-function deferred() {
-	let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-	const promise = new Promise<any>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-}
 
 /** How many senders a node is linked to. */
 function depCount(node: ReceiverFields) {

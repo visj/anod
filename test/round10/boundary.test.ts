@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, deferred } from "#test-runner";
 import { c, Mode, Status, Defect } from "#anod";
 
 /**
@@ -15,14 +15,6 @@ const settle = async (n = 20) => {
 	}
 };
 
-function deferred() {
-	let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-	const promise = new Promise<any>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-}
 
 describe("a step's queued writes land early", () => {
 	/** VERDICT: BUG. A spawn's step after an await writes `a`, reads a
@@ -366,7 +358,7 @@ describe("pinned (passing)", () => {
 	});
 
 	test("an effect that reacts to a settle by creating a task and spawns over the settled task", async () => {
-		const d = deferred();
+		const d = deferred<number>();
 		const out: any[] = [];
 		c.root((c) => {
 			const t = c.task((c) => c.suspend(d.promise, (x) => x), 0);

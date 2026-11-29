@@ -1,4 +1,4 @@
-import { describe, describeSrc, test, expect, expectCollected } from "#test-runner";
+import { describe, describeSrc, test, expect, expectCollected, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import type { Task } from "#anod";
@@ -10,14 +10,6 @@ const settle = async (n = 10) => {
 	}
 };
 
-function deferred() {
-	let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-	const promise = new Promise<any>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-}
 
 /** A task that loads until the returned resolve/reject is called. */
 function gate(r: any) {

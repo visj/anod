@@ -1,4 +1,4 @@
-import { describe, test, expect, isFatal, errorsOf, thrown } from "#test-runner";
+import { describe, test, expect, isFatal, errorsOf, thrown, deferred } from "#test-runner";
 import { c, Status, Defect } from "#anod";
 import {  } from "#anod-internal";
 import { spawnSync } from "node:child_process";
@@ -10,15 +10,6 @@ const later = (ms: any) => new Promise((r) => setTimeout(r, ms || 0));
 const never = () => new Promise(() => {});
 
 
-/** A promise with its resolve and reject. */
-function deferred() {
-    let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-    const promise = new Promise<any>((res, rej) => {
-        resolve = res;
-        reject = rej;
-    });
-    return { promise, resolve, reject };
-}
 
 /**
  * Runs `body` in a process of its own, for the cases that end in an
@@ -1096,7 +1087,7 @@ describe("prev after a failed task run", () => {
         });
         c.peek(t);
         await settle();
-        const first = c.peek(t);
+        const first = c.peek(t) as Defect<Error>;
         expect(first.error.message).toBe("first");
         c.set(s, 2);
         expect(c.peek(t)).toBe(first);

@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 
@@ -9,14 +9,6 @@ const settle = async (n = 5) => {
   }
 };
 
-function deferred() {
-  let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-  const promise = new Promise<any>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
 
 describe("suspend([tasks]) consistency", () => {
   test("re-scans when a previously settled task goes back to loading", async () => {
@@ -481,7 +473,7 @@ describe("suspend([tasks]) disposed members", () => {
 
 describe("suspend([tasks]) waits left behind once it resolves", () => {
   test("an array that ends inside the settle of a member it also waits on settles with its next step", async () => {
-    const d = deferred();
+    const d = deferred<number>();
     const t0 = c.task((c) => c.suspend(d.promise, (v) => v));
     const t2 =c.task((c) => c.suspend(t0, (v) => v + 1));
     const t4 = c.task((c) => c.suspend([t2, t0], ([a, b]) => c.suspend(Promise.resolve(0), () => a + b)));

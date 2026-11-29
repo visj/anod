@@ -1,4 +1,4 @@
-import { describe, test, expect, msg } from "#test-runner";
+import { describe, test, expect, msg, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import type { Spawn, Task } from "#anod";
@@ -17,14 +17,6 @@ const settle = async (n = 10) => {
 	}
 };
 
-function deferred() {
-	let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-	const promise = new Promise<any>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-}
 
 
 describe("a step is guarded: a stale run never runs it", () => {
@@ -137,7 +129,7 @@ describe("a step is guarded: a stale run never runs it", () => {
 	test("a step that disposes its own run, or a run that re-ran, never runs its next step", async () => {
 		const log: any[] = [];
 		const s = c.signal(0);
-		const ds = [deferred(), deferred()];
+		const ds = [deferred<number>(), deferred<number>()];
 		let r1: any;
 		r1 = c.root((r) => {
 			r.spawn((c) => {
@@ -223,7 +215,7 @@ describe("a step is guarded: a stale run never runs it", () => {
 describe("a re-run or a disposal around a step's delivery", () => {
 	test("a re-run queued just after a promise resolves comes after the step it delivers, which never interleaves with it", async () => {
 		const s = c.signal(0);
-		const ds = [deferred(), deferred()];
+		const ds = [deferred<string>(), deferred<string>()];
 		const log: any[] = [];
 		const r = c.root((r) => {
 			r.spawn((cx) => {
@@ -246,7 +238,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 
 	test("a re-run made after a promise resolves but before its step is delivered drops the step", async () => {
 		const s = c.signal(0);
-		const ds = [deferred(), deferred()];
+		const ds = [deferred<string>(), deferred<string>()];
 		const log: any[] = [];
 		const r = c.root((r) => {
 			r.spawn((cx) => {
@@ -320,7 +312,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 
 	test("a shield made in a step keeps the run going past its next step when a re-run arrives", async () => {
 		const s = c.signal(0);
-		const ds = [deferred(), deferred()];
+		const ds = [deferred<string>(), deferred<string>()];
 		const log: any[] = [];
 		const r = c.root((r) => {
 			r.spawn((cx) => {
@@ -490,7 +482,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 
 	test("a task re-run after its source resolved but before its step is delivered drops the step's result", async () => {
 		const s = c.signal(0);
-		const ds = [deferred(), deferred()];
+		const ds = [deferred<number>(), deferred<number>()];
 		const seen: any[] = [];
 		let t: any;
 		const r = c.root((r) => {
@@ -601,7 +593,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 
 	test("a lazy task made stale with no readers while its step waits drops the step, and re-runs on its next read", async () => {
 		const s = c.signal(0);
-		const ds = [deferred(), deferred()];
+		const ds = [deferred<number>(), deferred<number>()];
 		let runs = 0;
 		let t!: Task<any>;
 		const r = c.root((r) => {
@@ -653,7 +645,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 
 	test("a task another node waits on, re-run before its step is delivered, drops the step, and the waiter gets the new run's value", async () => {
 		const s = c.signal(0);
-		const ds = [deferred(), deferred()];
+		const ds = [deferred<number>(), deferred<number>()];
 		const log: any[] = [];
 		const got: any[] = [];
 		const r = c.root((r) => {
@@ -683,7 +675,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 
 	test("an EAGER task re-run before its step is delivered drops the step, and re-runs without a read", async () => {
 		const s = c.signal(0);
-		const ds = [deferred(), deferred()];
+		const ds = [deferred<number>(), deferred<number>()];
 		const log: any[] = [];
 		let t!: Task<any>;
 		const r = c.root((r) => {
@@ -867,7 +859,7 @@ describe("writes from a step", () => {
 describe("a body that goes on after its run was replaced", () => {
 	test("in a plain promise callback of a replaced run, c.version() tells the stale code apart, and c.controller() is an aborted one, not the new run's", async () => {
 		const s = c.signal(0);
-		const ds = [deferred(), deferred()];
+		const ds = [deferred<number>(), deferred<number>()];
 		const log: any[] = [];
 		const ctrls: any[] = [];
 		const r = c.root((r) => {

@@ -1,6 +1,7 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Spawn } from "#anod";
+import type { Signal, Spawn } from "#anod";
+import type { Deferred } from "#test-runner";
 
 /**
  * c.shield() without `true`: a soft shield. From the call on, while the
@@ -12,22 +13,14 @@ import type { Spawn } from "#anod";
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
 
-function deferred() {
-  let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-  const promise = new Promise<any>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
 
 /** A task over `s` that loads one deferred per run, shielded softly. */
-function shieldedTask(s: any, log: any) {
-  const loads: any[] = [];
+function shieldedTask(s: Signal<number>, log: string[]) {
+  const loads: Deferred<string>[] = [];
   const t = c.task((cx) => {
     const v = cx.get(s);
     cx.shield();
-    const d = deferred();
+    const d = deferred<string>();
     loads.push(d);
     cx.controller().signal.addEventListener("abort", () => log.push("abort " + v));
     return cx.suspend(d.promise, (res) => {
@@ -74,7 +67,7 @@ describe("a soft-shielded task", () => {
       gates.push(g);
       return cx.suspend(g.promise, () => {
         cx.shield();
-        const d = deferred();
+        const d = deferred<string>();
         loads.push(d);
         return cx.suspend(d.promise, (x) => x + v);
       });
@@ -316,7 +309,7 @@ describe("a soft shield over a returned promise or a chain of steps", () => {
     const t = c.task((cx) => {
       const v = cx.get(s);
       cx.shield();
-      const d = deferred();
+      const d = deferred<string>();
       loads.push(d);
       return d.promise.then((x) => x + v);
     });
@@ -478,7 +471,7 @@ describe("a soft shield's lifetime", () => {
       // @ts-expect-error: a task's shield() takes no argument; this pins that one is ignored
       cx.shield(true);
       cx.controller().signal.addEventListener("abort", () => log.push("abort " + v));
-      const d = deferred();
+      const d = deferred<number>();
       loads.push(d);
       return cx.suspend(d.promise, (x) => x + v);
     });

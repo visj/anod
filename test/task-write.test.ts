@@ -1,4 +1,4 @@
-import { describe, test, expect, describeSrc } from "#test-runner";
+import { describe, test, expect, describeSrc, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 
@@ -9,14 +9,6 @@ import { Defect } from "#anod-internal";
 
 const tick = () => new Promise<any>((resolve) => setTimeout(resolve, 0));
 
-function deferred() {
-    let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-    const promise = new Promise<any>((res, rej) => {
-        resolve = res;
-        reject = rej;
-    });
-    return { promise, resolve, reject };
-}
 
 describe("a plain write to a loading task", () => {
     test("in a batch: loading ends at the write, and the load's answer is dropped", async () => {

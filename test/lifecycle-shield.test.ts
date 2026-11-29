@@ -1,4 +1,4 @@
-import { describe, test, expect, isFatal, thrown } from "#test-runner";
+import { describe, test, expect, isFatal, thrown, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { TRACKING } from "#anod-internal";
 import type { Compute, Effect, EffectReader } from "#anod";
@@ -17,14 +17,6 @@ const settle = async (n = 10) => {
     }
 };
 
-function deferred() {
-    let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-    const promise = new Promise<any>((res, rej) => {
-        resolve = res;
-        reject = rej;
-    });
-    return { promise, resolve, reject };
-}
 
 /** A spawn that shields and waits on `promise`, logging its cleanup and its end. */
 function shielded(c: any, promise: any, log: any, name: any) {

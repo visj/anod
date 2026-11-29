@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 
 /**
@@ -13,20 +13,12 @@ const settle = async (n = 20) => {
 	}
 };
 
-function deferred() {
-	let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-	const promise = new Promise<any>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-}
 
 describe("README", () => {
 	test("the search: only the last query shows, and the requests before it are aborted", async () => {
-		const requests: any[] = [];
-		const fetchJson = (url: any, { signal }: any) => {
-			const d = deferred();
+		const requests: { url: string; aborted: boolean; resolve: (value: string[]) => void }[] = [];
+		const fetchJson = (url: string, { signal }: { signal: AbortSignal }) => {
+			const d = deferred<string[]>();
 			const req = { url, aborted: false, resolve: d.resolve };
 			signal.addEventListener("abort", () => (req.aborted = true));
 			requests.push(req);

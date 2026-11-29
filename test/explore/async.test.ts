@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect, flush } from "#anod-internal";
 import type { Spawn, Task } from "#anod";
@@ -14,14 +14,6 @@ const settle = async (n = 10) => {
 };
 const delay = (ms: any, v?: any) => new Promise((r) => setTimeout(() => r(v), ms));
 
-function deferred() {
-    let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-    const promise = new Promise<any>((res, rej) => {
-        resolve = res;
-        reject = rej;
-    });
-    return { promise, resolve, reject };
-}
 
 describe("stale activations", () => {
     test("task: activations resolved in reverse start order keep only the latest", async () => {
