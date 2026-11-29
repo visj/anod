@@ -64,7 +64,7 @@ describe("makeScope", () => {
 	test("an owner's re-run leaves it alone: it is not in _owned", () => {
 		const s = c.signal(0);
 		const t = c.signal(0);
-		let made: any = null;
+		let made = null as Scope | null;
 		let runs = 0;
 		c.root((r) => {
 			r.effect((e) => {
@@ -82,7 +82,7 @@ describe("makeScope", () => {
 		});
 		c.set(s, 1);
 		c.set(t, 1);
-		expect(made.is(Status.Disposed)).toBe(false);
+		expect(made!.is(Status.Disposed)).toBe(false);
 		expect(runs).toBe(2);
 	});
 

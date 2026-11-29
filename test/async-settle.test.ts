@@ -1,6 +1,7 @@
 import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import type { Compute } from "#anod";
+import type { Deferred } from "#test-runner";
 
 /**
  * What readers and waiters see when a task settles: a settle inside a
@@ -330,7 +331,7 @@ describe("a node re-run inside an idle settle", () => {
 		const s = c.signal(0);
 		let du!: (value: unknown) => void;
 		const u = c.task((c) => (c.get(s) === 0 ? "u0" : c.suspend(new Promise((r) => (du = r)))));
-		const ds: any[] = [];
+		const ds: Deferred<unknown>[] = [];
 		const versions: number[] = [];
 		const X = c.task((c) => {
 			const v = c.get(u);
@@ -415,7 +416,7 @@ describe("a spawn blocked on an array", () => {
 
 describe("a write whose change is absorbed", () => {
 	test("a keystroke in the same tick as the response, absorbed by a compute, does not drop the response", async () => {
-		const reqs: any[] = [];
+		const reqs: Deferred<unknown>[] = [];
 		const query = c.signal("abc");
 		const shown: unknown[] = [];
 		const r = c.root((r) => {

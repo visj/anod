@@ -2,6 +2,7 @@ import { describe, test, expect, SRC, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import { spawnSync } from "node:child_process";
 import type { Effect } from "#anod";
+import type { Deferred } from "#test-runner";
 
 /**
  * A spawn's run under c.shield(true) goes to its end through its callback
@@ -346,7 +347,7 @@ describe("many shielded runs", () => {
 	test("the owner runs again once, after every step has run", async () => {
 		const route = c.signal(0);
 		const log: string[] = [];
-		const loads: any[] = [];
+		const loads: Deferred<unknown>[] = [];
 		for (let i = 0; i < 50; i++) {
 			loads.push(deferred());
 		}

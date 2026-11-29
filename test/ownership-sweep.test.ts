@@ -388,11 +388,11 @@ describeSrc("a swept node is unlinked exactly once", () => {
 
 describe("an eager compute swept after it was queued", () => {
     test("does not run in the flush that sweeps it", async () => {
-        let resolveT!: (value: any) => void;
+        let resolveT!: (value: number) => void;
         const log: unknown[] = [];
         let inner!: Effect;
         c.root((r) => {
-            const t = r.task((c) => c.suspend(new Promise<void>((res) => (resolveT = res))));
+            const t = r.task((c) => c.suspend(new Promise<number>((res) => (resolveT = res))));
             inner = r.effect((c) => {
                 /** A hard shield holds the disposal: the subtree is swept. */
                 c.spawn((c) => {
