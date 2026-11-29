@@ -1,6 +1,6 @@
 import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Effect, Post } from "#anod";
+import type { Channel, Defect, Effect, Post } from "#anod";
 
 /**
  * Round 10, writable tasks, channels and posts: the post log under
@@ -17,7 +17,7 @@ const settle = async (n = 20) => {
 };
 
 
-function catching(fn: any) {
+function catching(fn: () => unknown): unknown {
     try {
         fn();
     } catch (err) {
@@ -31,9 +31,9 @@ function catching(fn: any) {
  * that keeps it is given the same. It is a write, so it ends the error:
  * call it last.
  */
-function beneath(ch: any) {
+function beneath<T>(ch: Channel<T>): T {
     const peeked = c.peek(ch);
-    let value;
+    let value!: T;
     c.set(ch, (v) => (value = v));
     expect(value).toBe(peeked);
     return value;
@@ -157,7 +157,7 @@ describe("posts and their request", () => {
                     throw new Error("invalid");
                 });
             });
-            expect(thrown.error.message).toBe("invalid");
+            expect((thrown as Defect<Error>).error.message).toBe("invalid");
             expect([c.peek(t), t.is(Status.Loading), t.is(Status.Error)]).toEqual([1, false, false]);
             c.post(t, (c) => {
                 c.suspend((resolve) => { answer = resolve; }, () => {
@@ -312,10 +312,10 @@ describe("failure routing", () => {
          *  error, not from a recover handler. */
         test("a retry posted from a reader of the error takes over cleanly, and its write ends the error", () => {
             const t = c.channel(1);
-            const open: any[] = [];
-            function inc(c: any, attempt: any) {
-                c.set(t, (n: any) => n + 1);
-                c.suspend((resolve: any, reject: any) => { open.push({ attempt, resolve, reject }); });
+            const open: { attempt: number; resolve(value?: unknown): void; reject(error: unknown): void }[] = [];
+            function inc(c: Post, attempt: number) {
+                c.set(t, (n) => n + 1);
+                c.suspend((resolve, reject) => { open.push({ attempt, resolve, reject }); });
             }
             c.root((c) => {
                 c.effect((c) => {
