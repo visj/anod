@@ -23,6 +23,9 @@ function gate<T = unknown>(r: RootContext) {
 	};
 }
 
+/** A gate on a number, as these tests use. */
+type Gate = ReturnType<typeof gate<number>>;
+
 /** A task that has settled with value. */
 function done<T>(r: RootContext, value: T) {
 	return r.task((cx) => cx.suspend<T>((resolve) => resolve(value)));
@@ -51,14 +54,14 @@ describe("steps: a suspend in a callback continues the run", () => {
 	});
 
 	test("a loading step keeps the run loading, and it settles once, with the last result", async () => {
-		let t!: Task<void>, g!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; };
+		let t!: Task<void>, g!: Gate;
 		const seen: unknown[] = [];
 		const r = c.root((r) => {
 			const a = done(r, 1);
-			g = gate(r);
+			g = gate<number>(r);
 			t = r.task((cx) => {
 				cx.suspend(a, (x) => {
-					cx.suspend(g.task, (y) => (x as any) + y);
+					cx.suspend(g.task, (y) => x + y);
 				});
 			});
 			r.effect((cx) => {
@@ -77,13 +80,13 @@ describe("steps: a suspend in a callback continues the run", () => {
 	});
 
 	test("a step after a loading step continues the run", async () => {
-		let t!: Task<void>, g!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; };
+		let t!: Task<void>, g!: Gate;
 		const r = c.root((r) => {
-			g = gate(r);
+			g = gate<number>(r);
 			const b = done(r, 10);
 			t = r.task((cx) => {
 				cx.suspend(g.task, (x) => {
-					cx.suspend(b, (y) => (x as any) + y);
+					cx.suspend(b, (y) => x + y);
 				});
 			});
 		});
@@ -96,13 +99,13 @@ describe("steps: a suspend in a callback continues the run", () => {
 	});
 
 	test("two loading steps settle the run with the last result", async () => {
-		let t!: Task<void>, g!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; }, h: any;
+		let t!: Task<void>, g!: Gate, h!: Gate;
 		const r = c.root((r) => {
-			g = gate(r);
-			h = gate(r);
+			g = gate<number>(r);
+			h = gate<number>(r);
 			t = r.task((cx) => {
 				cx.suspend(g.task, (x) => {
-					cx.suspend([h.task], ([y]) => (x as any) * y);
+					cx.suspend([h.task], ([y]) => x * y);
 				});
 			});
 		});
@@ -158,10 +161,10 @@ describe("steps: a suspend in a callback continues the run", () => {
 	test("a re-run drops the steps the old run hadn't reached", async () => {
 		const s = c.signal("a");
 		const got: string[] = [];
-		let g!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; }, h!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; };
+		let g!: Gate, h!: Gate;
 		const r = c.root((r) => {
-			g = gate(r);
-			h = gate(r);
+			g = gate<number>(r);
+			h = gate<number>(r);
 			r.spawn((cx) => {
 				const tag = cx.get(s);
 				cx.suspend(g.task, (x) => {
@@ -182,15 +185,15 @@ describe("steps: a suspend in a callback continues the run", () => {
 
 	test("disposing the node drops the steps it hadn't reached", async () => {
 		const got: unknown[] = [];
-		let g!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; }, h!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; }, t;
+		let g!: Gate, h!: Gate, t;
 		const r = c.root((r) => {
-			g = gate(r);
-			h = gate(r);
+			g = gate<number>(r);
+			h = gate<number>(r);
 			t = r.task((cx) => {
 				cx.suspend(g.task, (x) => {
 					cx.suspend(h.task, (y) => {
-						got.push((x as any) + y);
-						return (x as any) + y;
+						got.push(x + y);
+						return x + y;
 					});
 				});
 			});
@@ -205,15 +208,15 @@ describe("steps: a suspend in a callback continues the run", () => {
 	});
 
 	test("an error in a step's senders goes to that step's onReject", async () => {
-		let t!: Task<void>, g!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; };
+		let t!: Task<void>, g!: Gate;
 		const r = c.root((r) => {
 			const a = done(r, 1);
-			g = gate(r);
+			g = gate<number>(r);
 			t = r.task((cx) => {
 				cx.suspend(a, (x) => {
 					cx.suspend(
 						g.task,
-						(y) => (x as any) + y,
+						(y) => x + y,
 						(err) => "fallback:" + err.error
 					);
 				});
@@ -227,29 +230,29 @@ describe("steps: a suspend in a callback continues the run", () => {
 	});
 
 	test("an error in a step's senders with no onReject fails the run", async () => {
-		let t!: Task<void>, g!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; };
+		let t!: Task<void>, g!: Gate;
 		const r = c.root((r) => {
 			const a = done(r, 1);
-			g = gate(r);
+			g = gate<number>(r);
 			t = r.task((cx) => {
 				cx.suspend(a, (x) => {
-					cx.suspend(g.task, (y) => (x as any) + y);
+					cx.suspend(g.task, (y) => x + y);
 				});
 			});
 		});
 		g.reject("boom");
 		await settle();
 		expect(t.is(Status.Error)).toBe(true);
-		expect((c.peek(t) as Defect<any>).error).toBe("boom");
+		expect((c.peek(t) as Defect).error).toBe("boom");
 		c.dispose(r);
 	});
 
 	test("a step that throws after suspending fails the run, and its wait is dropped", async () => {
-		let t!: Task<void>, g!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; };
+		let t!: Task<void>, g!: Gate;
 		let ran = false;
 		const r = c.root((r) => {
 			const a = done(r, 1);
-			g = gate(r);
+			g = gate<number>(r);
 			t = r.task((cx) => {
 				cx.suspend(a, () => {
 					cx.suspend(g.task, () => {
@@ -290,12 +293,12 @@ describe("steps: a suspend in a callback continues the run", () => {
 
 	test("reads in a later step are tracked", async () => {
 		const s = c.signal(10);
-		let t!: Task<void>, g!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; };
+		let t!: Task<void>, g!: Gate;
 		const r = c.root((r) => {
-			g = gate(r);
+			g = gate<number>(r);
 			t = r.task((cx) => {
 				cx.suspend(g.task, (x) => {
-					cx.suspend(g.task, (y) => (x as any) + y + cx.get(s));
+					cx.suspend(g.task, (y) => x + y + cx.get(s));
 				});
 			});
 		});
@@ -310,14 +313,14 @@ describe("steps: a suspend in a callback continues the run", () => {
 
 	test("the task runs again correctly after a chain with a loading step", async () => {
 		const s = c.signal(1);
-		let t!: Task<void>, g!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; };
+		let t!: Task<void>, g!: Gate;
 		const r = c.root((r) => {
 			const a = done(r, 100);
-			g = gate(r);
+			g = gate<number>(r);
 			t = r.task((cx) => {
 				const k = cx.get(s);
 				cx.suspend(a, (x) => {
-					cx.suspend(g.task, (y) => (x as any) + y + k);
+					cx.suspend(g.task, (y) => x + y + k);
 				});
 			});
 		});
@@ -332,10 +335,10 @@ describe("steps: a suspend in a callback continues the run", () => {
 
 	test("a spawn runs its steps in order, and ends after the last one", async () => {
 		const log: string[] = [];
-		let g!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; }, h!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; }, sp!: Spawn;
+		let g!: Gate, h!: Gate, sp!: Spawn;
 		const r = c.root((r) => {
-			g = gate(r);
-			h = gate(r);
+			g = gate<number>(r);
+			h = gate<number>(r);
 			sp = r.spawn((cx) => {
 				cx.finalize(() => log.push("finalize"));
 				cx.suspend(g.task, (saved) => {
@@ -384,12 +387,12 @@ describe("steps: a promise a callback returns is adopted", () => {
 		});
 		await settle();
 		expect(t.is(Status.Error)).toBe(true);
-		expect((c.peek(t) as Defect<any>).error).toBe("boom");
+		expect((c.peek(t) as Defect).error).toBe("boom");
 		c.dispose(r);
 	});
 
 	test("a returned task or signal is the run's value, as the fn's would be", () => {
-		let fromStep!: Task<void>, fromFn!: Task<any>, fromRes!: Task<void>;
+		let fromStep!: Task<void>, fromFn!: Task<Task<number>>, fromRes!: Task<void>;
 		const res = c.signal(0);
 		let a!: Task<number>;
 		const r = c.root((r) => {
@@ -410,11 +413,11 @@ describe("steps: a promise a callback returns is adopted", () => {
 	});
 
 	test("a callback follows the task it picks by suspending on it", async () => {
-		let t!: Task<void>, g!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; };
+		let t!: Task<void>, g!: ReturnType<typeof gate<string>>;
 		const r = c.root((r) => {
 			const plan = done(r, false);
 			const quick = done(r, "quick");
-			g = gate(r);
+			g = gate<string>(r);
 			t = r.task((cx) => {
 				cx.suspend(plan, (fast) => {
 					cx.suspend(fast ? quick : g.task, (v) => v);
@@ -522,9 +525,9 @@ describe("promises and plain values in suspend", () => {
 	});
 
 	test("the callback form takes tasks and promises together", async () => {
-		let t!: Task<void>, g: any;
+		let t!: Task<void>, g!: Gate;
 		const r = c.root((r) => {
-			g = gate(r);
+			g = gate<number>(r);
 			t = r.task((cx) => {
 				cx.suspend([g.task, Promise.resolve(2), done(r, 3)], ([a, b, c]) => a + b + c);
 			});
@@ -840,15 +843,17 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 	});
 
 	test("two writes in a step callback run their common reader once, whatever delivered the callback", async () => {
-		const deliveries: Record<string, (r: any, d: any) => void> = {
+		const deliveries: Record<string, (r: Task<number>, d: Deferred<number>) => void> = {
 			promise: (r, d) => d.resolve(5),
 			"plain write to the task": (r) => c.set(r, 5),
 			"refresh with a sync result": (r) => c.refresh(r),
-			"a post to the task, which is no channel, so its write is plain": (r) => c.post(r, (cx) => cx.set(r, 5))
+			"a post to the task, which is no channel, so its write is plain": (r) =>
+				// @ts-expect-error: c.post() takes a channel; a task's post is a plain write.
+				c.post(r, (cx) => cx.set(r, 5))
 		};
 		for (const name in deliveries) {
 			let first = true;
-			const d = deferred();
+			const d = deferred<number>();
 			const res = c.task((c) => {
 				if (first) {
 					first = false;
@@ -1072,7 +1077,7 @@ describe("a loading task's re-run whose first step has settled", () => {
 		const ends = c.task((c) =>
 			c.get(s) === 1 ? c.suspend(new Promise(() => {})) : c.suspend(a, (av) => c.suspend(a, (av2) => av + av2))
 		);
-		const seen = { waits: [] as any[], adopts: [] as any[], ends: [] as any[] };
+		const seen = { waits: [] as boolean[], adopts: [] as boolean[], ends: [] as boolean[] };
 		c.effect((c) => {
 			seen.waits.push(c.loading(waits));
 		});
@@ -1315,7 +1320,7 @@ describe("glitch free: a step's writes land, and their effects run, before a set
 	test("a task's deferred step settles it with what it computed from the landed write", () => {
 		const s = c.signal(1);
 		const out = c.signal(0);
-		let t!: Task<any>;
+		let t!: Task<number>;
 		const r = c.root((r) => {
 			const double = r.compute((c) => c.get(out) * 2);
 			t = r.task((c) => {
@@ -1478,7 +1483,7 @@ describe("two ends, and setups with steps", () => {
 		});
 		await settle();
 		expect(t.is(Status.Error)).toBe(true);
-		expect((c.peek(t) as Defect<any>).error.message).toBe("Cannot both suspend() and return a thenable");
+		expect((c.peek(t) as Defect<Error>).error.message).toBe("Cannot both suspend() and return a thenable");
 		expect(errors).toEqual(["Cannot both suspend() and return a thenable"]);
 		c.dispose(r);
 	});
