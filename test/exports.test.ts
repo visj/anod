@@ -113,7 +113,9 @@ describe("declarations", () => {
             const s = c.signal(1);
             const owner = new Root();
             const node = new Effect(0, (v: number, c) => {}, s, owner);
-            (node as any)._dep1slot = connect(s, node, -1);
+            /** connect()'s doc names _dep1slot, which the public types do not declare. */
+            type Slotted = { _dep1slot: number };
+            (node as unknown as Slotted)._dep1slot = connect(s, node, -1);
             addOwned(owner, node);
             startEffect(node);
             const k: Compute<string> = new Compute((v: number, c) => String(v), 0, s);
@@ -122,7 +124,7 @@ describe("declarations", () => {
             }
             Derived.prototype = Object.create(Effect.prototype);
             const act = new Subscribe((v: number, args: string) => {}, s, owner, "x");
-            (act as any)._dep1slot = connect(s, act, -1);
+            (act as unknown as Slotted)._dep1slot = connect(s, act, -1);
             addOwned(owner, act);
             startEffect(act);
         `);

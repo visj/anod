@@ -137,7 +137,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
 
     test("a reorder keeps each item and updates its index signal", () => {
         const items = c.signal(["a", "b", "c"]);
-        const seen: any = {};
+        const seen: Record<string, number> = {};
         const r = c.root((r) => {
             For(r, items, (x) => x, (rc, x, index) => {
                 rc.effect(index, (i) => { seen[x] = i; });
@@ -178,7 +178,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
                     }
                 });
             });
-            list.recover((e: any) => { caught.push("list: " + e.error.message); });
+            list.recover((e) => { caught.push("list: " + (e.error as Error).message); });
             r.recover((e) => { caught.push("root: " + (e.error as Error).message); });
         });
         c.set(bad, true);
