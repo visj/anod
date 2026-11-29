@@ -16,6 +16,10 @@ const settle = async (n = 20) => {
 };
 
 
+
+/** The autosave examples' document. */
+interface Doc { text: string; updatedAt: number }
+
 describe("README", () => {
 	test("the search: only the last query shows, and the requests before it are aborted", async () => {
 		const requests: { url: string; aborted: boolean; resolve: (value: string[]) => void }[] = [];
@@ -56,7 +60,7 @@ describe("README", () => {
 				return d.promise;
 			}
 		};
-		const button = { textContent: "", onclick: null as any };
+		const button = { textContent: "", onclick: null as (() => void) | null };
 		const likes = c.channel(0);
 		function like(c: Post) {
 			c.set(likes, (n) => n + 1);
@@ -173,7 +177,7 @@ describe("README", () => {
 
 	test("the autosave: a guarded write of the server's copy saves once per edit, and a plain one loops", async () => {
 		let stamp = 0;
-		const api = { save: (doc: any) => Promise.resolve({ ...doc, updatedAt: ++stamp }) };
+		const api = { save: (doc: Doc) => Promise.resolve({ ...doc, updatedAt: ++stamp }) };
 		const draft = c.signal({ text: "hello", updatedAt: 0 });
 		let saves = 0;
 		const r = c.root((c) => {
@@ -212,8 +216,8 @@ describe("README", () => {
 	test("the autosave: an edit made while a save is in flight is not overwritten by that save", async () => {
 		const pending: (() => void)[] = [];
 		const api = {
-			save: (doc: any) => {
-				const d = deferred();
+			save: (doc: Doc) => {
+				const d = deferred<Doc>();
 				pending.push(() => d.resolve({ ...doc, updatedAt: pending.length }));
 				return d.promise;
 			}
@@ -261,7 +265,7 @@ describe("README", () => {
 	test("a soft shield: a token change doesn't abort the request in flight, and loads again once it lands", async () => {
 		const requests: ({ token: unknown; aborted: boolean; answered: boolean; resolve: () => void; })[] = [];
 		const api = {
-			data: (token: unknown, signal: any) => {
+			data: (token: unknown, signal: AbortSignal) => {
 				const d = deferred();
 				const req = { token, aborted: false, answered: false, resolve: () => ((req.answered = true), d.resolve("data for " + token)) };
 				/** Only an abort before the answer cancels anything. */
