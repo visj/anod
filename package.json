@@ -12,7 +12,7 @@
     },
     "./internal": {
       "types": "./dist/internal.d.ts",
-      "src": "./src/internal.js",
+      "src": "./src/_core.js",
       "import": "./dist/internal.js"
     },
     "./mangle.json": "./mangle.json"
@@ -78,7 +78,7 @@
     "#anod-internal": {
       "types": "./types/internal.d.ts",
       "dist": "./dist/internal.js",
-      "default": "./src/internal.js"
+      "default": "./src/_core.js"
     },
     "#test-runner": {
       "types": "./test/env/runner.d.ts",

@@ -6,4 +6,4 @@ export {
     signal,
     channel,
     root
-} from "./internal.js";
+} from "./_core.js";

@@ -17,7 +17,7 @@ const args = [
   '--rewrite_polyfills', 'false',
   '--js_output_file', 'dist/closure.js',
   '--externs' ,'externs/externs.js',
-  '--js', 'src/internal.js',
+  '--js', 'src/_core.js',
   '--js', 'src/types.js',
   '--js', 'src/index.js'
 ];

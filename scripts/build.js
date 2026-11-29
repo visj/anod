@@ -20,7 +20,7 @@ async function build() {
     const bundle = await rolldown({
         input: {
             index: './src/index.js',
-            internal: './src/internal.js',
+            internal: './src/_core.js',
         },
         treeshake: {
             moduleSideEffects: (id) => {
