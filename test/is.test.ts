@@ -168,12 +168,14 @@ describe("is()", () => {
     });
 
     test("nodes have no option setters and no state getters", () => {
+        /** Reads a member by a name the type does not know of. */
+        const member = (o: object, name: string) => (o as Record<string, unknown>)[name];
         const n = c.compute(() => 1);
         const e = c.effect(() => {});
         const r = c.root(() => {});
         for (const name of ["stable", "weak", "eager"]) {
-            expect((n as any)[name]).toBeUndefined();
-            expect((e as any)[name]).toBeUndefined();
+            expect(member(n, name)).toBeUndefined();
+            expect(member(e, name)).toBeUndefined();
         }
         expect("disposed" in n).toBe(false);
         expect("disposed" in e).toBe(false);
@@ -182,10 +184,10 @@ describe("is()", () => {
          *  which a compute and an effect are; a root and the global c
          *  have them too, as readers that do not subscribe. */
         for (const name of ["loading", "error"]) {
-            expect(typeof (n as any)[name]).toBe("function");
-            expect(typeof (e as any)[name]).toBe("function");
-            expect(typeof (r as any)[name]).toBe("function");
-            expect(typeof (c as any)[name]).toBe("function");
+            expect(typeof member(n, name)).toBe("function");
+            expect(typeof member(e, name)).toBe("function");
+            expect(typeof member(r, name)).toBe("function");
+            expect(typeof member(c, name)).toBe("function");
         }
     });
 
