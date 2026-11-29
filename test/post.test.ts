@@ -496,14 +496,14 @@ describe("c.post()", () => {
         });
 
         test("an older post whose write comes in a later step still sends first", async () => {
-            const sent: any[] = [];
-            const open: any = {};
-            const gate: any = {};
+            const sent: string[] = [];
+            const open: Record<string, () => void> = {};
+            const gate: Record<string, () => void> = {};
             const ch = c.channel("");
-            const run = (name: any) => c.post(ch, (c) => {
-                c.suspend(new Promise<any>((resolve) => { gate[name] = resolve; }), () => {
+            const run = (name: string) => c.post(ch, (c) => {
+                c.suspend(new Promise<void>((resolve) => { gate[name] = resolve; }), () => {
                     c.set(ch, (v) => v + name);
-                    c.suspend(() => new Promise<any>((resolve) => {
+                    c.suspend(() => new Promise<void>((resolve) => {
                         sent.push(name);
                         open[name] = resolve;
                     }));
@@ -1644,12 +1644,12 @@ describe("c.post()", () => {
         test("an updater that throws is thrown once, not by every later flush", () => {
             const t = c.channel(1);
             let done: any;
-            const attempt = (fn: any) => {
+            const attempt = (fn: () => void) => {
                 try {
                     fn();
                     return "ok";
                 } catch (err) {
-                    return "threw " + err.error.message;
+                    return "threw " + (err as Defect<Error>).error.message;
                 }
             };
             expect(attempt(() => c.post(t, (pc) => {

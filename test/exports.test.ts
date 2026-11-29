@@ -21,7 +21,7 @@ const checkPath = path.join(typesDir, "__check__.ts");
  * 0-based line in the source file of each diagnostic (-1 elsewhere).
  * @param {string=} source
  */
-function compile(source?: any, entries?: any) {
+function compile(source?: string, entries?: string[]) {
     const options = { strict: true, noEmit: true, target: ts.ScriptTarget.ES2020, lib: ["lib.es2020.d.ts", "lib.dom.d.ts"] };
     const host = ts.createCompilerHost(options);
     const getSourceFile = host.getSourceFile;
@@ -50,11 +50,11 @@ function compile(source?: any, entries?: any) {
  * @param {ts.Program} program
  * @param {string} file
  */
-function declaredValues(program: any, file: any) {
+function declaredValues(program: ts.Program, file: string) {
     const checker = program.getTypeChecker();
-    const source = program.getSourceFile(file);
-    const module = checker.getTypeOfSymbolAtLocation(checker.getSymbolAtLocation(source), source);
-    return checker.getPropertiesOfType(module).map((symbol: any) => symbol.name).sort();
+    const source = program.getSourceFile(file)!;
+    const module = checker.getTypeOfSymbolAtLocation(checker.getSymbolAtLocation(source)!, source);
+    return checker.getPropertiesOfType(module).map((symbol) => symbol.name).sort();
 }
 
 describe("declarations", () => {

@@ -1,6 +1,7 @@
 import { describe, test, expect, SRC, thrown, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import type { Compute } from "#anod";
+import type { Reader } from "#anod-internal";
 
 /**
  * A compute has no owner to raise to (2026-11-28): it only stores its
@@ -243,8 +244,8 @@ describe("c.get() on the global c and a root", () => {
 
 	test("code that takes a context reads through c.get() whichever it is given", () => {
 		const name = c.signal("ada");
-		const log: any[] = [];
-		const render = (cx: any) => log.push("hello " + cx.get(name));
+		const log: string[] = [];
+		const render = (cx: Reader) => log.push("hello " + cx.get(name));
 		render(c);
 		c.root((r) => {
 			render(r);
