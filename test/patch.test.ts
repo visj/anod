@@ -1,5 +1,7 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
 import { c } from "#anod";
+import type { Compute, Effect, Signal } from "#anod";
+import type { Reader, ReceiverFields, SenderFields } from "#anod-internal";
 
 /**
  * Tests for dynamic dep reconciliation (patchDeps) in compute() and
@@ -18,29 +20,29 @@ import { c } from "#anod";
  *      formula `(depCount-1)*2` mis-accounts on the following re-run.
  */
 
-function collectDeps(node: any) {
-    const deps = [];
+function collectDeps(node: ReceiverFields) {
+    const deps: SenderFields[] = [];
     if (node._dep1 !== null) {
         deps.push(node._dep1);
     }
     if (node._deps !== null) {
         for (let i = 0; i < node._deps.length; i += 2) {
-            deps.push(node._deps[i]);
+            deps.push(node._deps[i] as SenderFields);
         }
     }
     return deps;
 }
 
-function depSet(node: any) {
+function depSet(node: ReceiverFields) {
     return new Set(collectDeps(node));
 }
 
-function verifyDepSet(node: any, expected: any) {
+function verifyDepSet(node: ReceiverFields, expected: SenderFields[]) {
     expect(depSet(node)).toEqual(new Set(expected));
 }
 
 /** Back-pointer integrity + single-dep + dep1-populated invariant. */
-function verifyIntegrity(node: any) {
+function verifyIntegrity(node: ReceiverFields) {
     const deps = collectDeps(node);
 
     // Every dep has the node listed exactly once in its sub registry
@@ -69,12 +71,12 @@ function verifyIntegrity(node: any) {
     }
 }
 
-function verifyDropped(node: any, droppedSenders: any) {
+function verifyDropped(node: ReceiverFields, droppedSenders: SenderFields[]) {
     for (const sender of droppedSenders) {
         expect(sender._sub1).not.toBe(node);
         if (sender._subs !== null) {
             for (let i = 0; i < sender._subs.length; i += 2) {
-                if (!(sender._subs[i]._flag & 8)) {
+                if (!((sender._subs[i] as ReceiverFields)._flag & 8)) {
                     expect(sender._subs[i]).not.toBe(node);
                 }
             }
@@ -89,11 +91,11 @@ function verifyDropped(node: any, droppedSenders: any) {
  *
  * To trigger a re-run we bump whichever signal is currently `_dep1`.
  */
-function harness(kind: any, pattern: any, n = 10) {
+function harness(kind: "compute" | "effect", pattern: (mode: string, signals: Signal<number>[]) => number[], n = 10) {
     const signals = Array.from({ length: n }, (_, i) => c.signal(i));
     let modeVar = 'A';
-    let node: any;
-    const fn = (cx: any) => {
+    let node!: Compute<void> | Effect;
+    const fn = (cx: Reader) => {
         const idx = pattern(modeVar, signals);
         for (const i of idx) {
             cx.get(signals[i]);
@@ -103,13 +105,13 @@ function harness(kind: any, pattern: any, n = 10) {
         node = kind === 'compute' ? c.compute(fn) : r.effect(fn);
     });
     if (kind === 'compute') {
-        c.peek(node);
+        c.peek(node as Compute<void>);
     }
     return {
         signals,
         node,
         root: r,
-        setMode(next: any) {
+        setMode(next: string) {
             modeVar = next;
             /** Bumping dep1 is the most general way to force a re-run --
              *  even if dep1 is about to be dropped, the stale flag
@@ -118,18 +120,19 @@ function harness(kind: any, pattern: any, n = 10) {
             if (trigger === null) {
                 throw new Error("harness: no dep to bump; add a signal that stays read across modes");
             }
-            c.set(trigger, trigger._value + 1);
+            /** The harness reads signals only. */
+            c.set(trigger as Signal<number>, trigger._value + 1);
             if (kind === 'compute') {
-                c.peek(node);
+                c.peek(node as Compute<void>);
             }
         },
     };
 }
 
-for (const kind of ['compute', 'effect']) {
+for (const kind of ['compute', 'effect'] as const) {
     describeSrc(`patchDeps via ${kind}()`, () => {
         test("no-op re-run: same deps, same order", () => {
-            const h = harness(kind, (m: any, s: any) => [0, 1, 2]);
+            const h = harness(kind, (m, s) => [0, 1, 2]);
             verifyDepSet(h.node, [h.signals[0], h.signals[1], h.signals[2]]);
             verifyIntegrity(h.node);
             h.setMode('A2');
@@ -138,7 +141,7 @@ for (const kind of ['compute', 'effect']) {
         });
 
         test("drop dep1 with one dep remaining (promote path)", () => {
-            const h = harness(kind, (m: any, s: any) => {
+            const h = harness(kind, (m, s) => {
                 if (m === 'A') {
                     return [0, 1];
                 }
@@ -158,7 +161,7 @@ for (const kind of ['compute', 'effect']) {
              * still holding s1 & s2 -- violating the invariant that
              * `checkRun` and `existingLen` both assume.
              */
-            const h = harness(kind, (m: any, s: any) => {
+            const h = harness(kind, (m, s) => {
                 if (m === 'A') {
                     return [0, 1, 2];
                 }
@@ -175,7 +178,7 @@ for (const kind of ['compute', 'effect']) {
             /** Proves the invalid intermediate state from the previous
              *  test corrupts the next patchDeps call via the off-by-2
              *  `existingLen` formula. */
-            const h = harness(kind, (m: any, s: any) => {
+            const h = harness(kind, (m, s) => {
                 if (m === 'A') {
                     return [0, 1, 2];
                 }
@@ -192,7 +195,7 @@ for (const kind of ['compute', 'effect']) {
         });
 
         test("drop middle dep", () => {
-            const h = harness(kind, (m: any, s: any) => {
+            const h = harness(kind, (m, s) => {
                 if (m === 'A') {
                     return [0, 1, 2, 3];
                 }
@@ -205,7 +208,7 @@ for (const kind of ['compute', 'effect']) {
         });
 
         test("drop last dep", () => {
-            const h = harness(kind, (m: any, s: any) => {
+            const h = harness(kind, (m, s) => {
                 if (m === 'A') {
                     return [0, 1, 2, 3];
                 }
@@ -218,7 +221,7 @@ for (const kind of ['compute', 'effect']) {
         });
 
         test("drop all deps", () => {
-            const h = harness(kind, (m: any, s: any) => {
+            const h = harness(kind, (m, s) => {
                 if (m === 'A') {
                     return [0, 1, 2, 3];
                 }
@@ -231,7 +234,7 @@ for (const kind of ['compute', 'effect']) {
         });
 
         test("add a dep at the end", () => {
-            const h = harness(kind, (m: any, s: any) => {
+            const h = harness(kind, (m, s) => {
                 if (m === 'A') {
                     return [0, 1];
                 }
@@ -243,7 +246,7 @@ for (const kind of ['compute', 'effect']) {
         });
 
         test("add many deps at the end", () => {
-            const h = harness(kind, (m: any, s: any) => {
+            const h = harness(kind, (m, s) => {
                 if (m === 'A') {
                     return [0];
                 }
@@ -255,7 +258,7 @@ for (const kind of ['compute', 'effect']) {
         });
 
         test("splice new deps between existing", () => {
-            const h = harness(kind, (m: any, s: any) => {
+            const h = harness(kind, (m, s) => {
                 if (m === 'A') {
                     return [0, 1, 2];
                 }
@@ -270,7 +273,7 @@ for (const kind of ['compute', 'effect']) {
         });
 
         test("replace all deps with new set (same size)", () => {
-            const h = harness(kind, (m: any, s: any) => {
+            const h = harness(kind, (m, s) => {
                 if (m === 'A') {
                     return [0, 1, 2];
                 }
@@ -283,7 +286,7 @@ for (const kind of ['compute', 'effect']) {
         });
 
         test("replace all deps with fewer deps", () => {
-            const h = harness(kind, (m: any, s: any) => {
+            const h = harness(kind, (m, s) => {
                 if (m === 'A') {
                     return [0, 1, 2, 3, 4];
                 }
@@ -296,7 +299,7 @@ for (const kind of ['compute', 'effect']) {
         });
 
         test("replace all deps with more deps", () => {
-            const h = harness(kind, (m: any, s: any) => {
+            const h = harness(kind, (m, s) => {
                 if (m === 'A') {
                     return [0, 1];
                 }
@@ -309,7 +312,7 @@ for (const kind of ['compute', 'effect']) {
         });
 
         test("shuffle deps (same set, different read order)", () => {
-            const h = harness(kind, (m: any, s: any) => {
+            const h = harness(kind, (m, s) => {
                 if (m === 'A') {
                     return [0, 1, 2, 3];
                 }
@@ -321,7 +324,7 @@ for (const kind of ['compute', 'effect']) {
         });
 
         test("keep every other dep (0, 2, 4 of 0..5)", () => {
-            const h = harness(kind, (m: any, s: any) => {
+            const h = harness(kind, (m, s) => {
                 if (m === 'A') {
                     return [0, 1, 2, 3, 4, 5];
                 }
@@ -335,7 +338,7 @@ for (const kind of ['compute', 'effect']) {
 
         test("keep every other dep including dep1 drop", () => {
             /** dep1 = s0, drop s0, s2, s4. Keep s1, s3, s5. */
-            const h = harness(kind, (m: any, s: any) => {
+            const h = harness(kind, (m, s) => {
                 if (m === 'A') {
                     return [0, 1, 2, 3, 4, 5];
                 }
@@ -348,7 +351,7 @@ for (const kind of ['compute', 'effect']) {
         });
 
         test("transition many -> 1 -> many (_deps nulled and back)", () => {
-            const h = harness(kind, (m: any, s: any) => {
+            const h = harness(kind, (m, s) => {
                 if (m === 'A') {
                     return [0, 1, 2, 3];
                 }
@@ -368,7 +371,7 @@ for (const kind of ['compute', 'effect']) {
         });
 
         test("transition 2-dep <-> 1-dep", () => {
-            const h = harness(kind, (m: any, s: any) => {
+            const h = harness(kind, (m, s) => {
                 if (m === 'A') {
                     return [0, 1];
                 }
@@ -392,7 +395,7 @@ for (const kind of ['compute', 'effect']) {
         test("drop dep1, add new dep, keep others", () => {
             /** Setup: dep1 = s0, _deps = [s1, s2]. Re-run: drop s0, add
              *  s3 and s4. The new deps should fill dep1 + _deps cleanly. */
-            const h = harness(kind, (m: any, s: any) => {
+            const h = harness(kind, (m, s) => {
                 if (m === 'A') {
                     return [0, 1, 2];
                 }
@@ -405,7 +408,7 @@ for (const kind of ['compute', 'effect']) {
         });
 
         test("three consecutive re-runs with different dep sets", () => {
-            const h = harness(kind, (m: any, s: any) => {
+            const h = harness(kind, (m, s) => {
                 if (m === 'A') {
                     return [0, 1, 2];
                 }
@@ -429,7 +432,7 @@ for (const kind of ['compute', 'effect']) {
         });
 
         test("dep1 drop + simultaneous new deps (fill from new)", () => {
-            const h = harness(kind, (m: any, s: any) => {
+            const h = harness(kind, (m, s) => {
                 if (m === 'A') {
                     return [0];
                 }
