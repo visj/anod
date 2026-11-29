@@ -39,10 +39,10 @@ describe("pull-flow: c.loading() with tasks", () => {
 	});
 
 	test("effect waits for multiple tasks then combines values", async () => {
-		let resolveA!: (value: unknown) => void, resolveB!: (value: unknown) => void, resolveC!: (value: unknown) => void;
-		const taskA = c.task((cx) => cx.suspend(new Promise((r) => { resolveA = r; }), (v) => v));
-		const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolveB = r; }), (v) => v));
-		const taskC = c.task((cx) => cx.suspend(new Promise((r) => { resolveC = r; }), (v) => v));
+		let resolveA!: (value: number) => void, resolveB!: (value: number) => void, resolveC!: (value: number) => void;
+		const taskA = c.task((cx) => cx.suspend(new Promise<number>((r) => { resolveA = r; }), (v) => v));
+		const taskB = c.task((cx) => cx.suspend(new Promise<number>((r) => { resolveB = r; }), (v) => v));
+		const taskC = c.task((cx) => cx.suspend(new Promise<number>((r) => { resolveC = r; }), (v) => v));
 		let observed = null;
 		let runs = 0;
 
@@ -51,7 +51,7 @@ describe("pull-flow: c.loading() with tasks", () => {
 			if (cx.loading([taskA, taskB, taskC])) {
 				return;
 			}
-			observed = (cx.get(taskA) as any) + cx.get(taskB) + cx.get(taskC);
+			observed = cx.get(taskA) + cx.get(taskB) + cx.get(taskC);
 		});
 
 		expect(runs).toBe(1);
@@ -193,12 +193,12 @@ describe("pull-flow: c.loading() with tasks", () => {
 describe("suspend(promise): memory safety", () => {
 	test("discarded promise does not retain spawn after re-run", async () => {
 		const s1 = c.signal(1);
-		const promises: any[] = [];
+		const promises: WeakRef<Promise<number>>[] = [];
 
 		const r = c.root((r) => {
 			r.spawn((cx) => {
 				const v = cx.get(s1);
-				const p = new Promise<any>((resolve) => {
+				const p = new Promise<number>((resolve) => {
 					// Intentionally never resolve some of these
 					if (v > 3) {
 						resolve(v);
@@ -255,12 +255,12 @@ describe("suspend(promise): memory safety", () => {
 	});
 
 	test("task: stale activation promise is discarded", async () => {
-		let resolvers: any[] = [];
+		let resolvers: { v: number; resolve: (value: number) => void }[] = [];
 		const s1 = c.signal(1);
 
 		const taskA = c.task((cx) => {
 			const v = cx.get(s1);
-			return cx.suspend(new Promise<void>((resolve) => {
+			return cx.suspend(new Promise<number>((resolve) => {
 				resolvers.push({ v, resolve });
 			}), (v) => v);
 		});
@@ -755,10 +755,10 @@ describe("suspend(tasks[]): concurrent task await", () => {
 	});
 
 	test("all tasks loading: resolves when all settle", async () => {
-		let resolveA!: (value: unknown) => void, resolveB!: (value: unknown) => void, resolveC!: (value: unknown) => void;
-		const taskA = c.task((cx) => cx.suspend(new Promise((r) => { resolveA = r; }), (v) => v));
-		const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolveB = r; }), (v) => v));
-		const taskC = c.task((cx) => cx.suspend(new Promise((r) => { resolveC = r; }), (v) => v));
+		let resolveA!: (value: number) => void, resolveB!: (value: number) => void, resolveC!: (value: number) => void;
+		const taskA = c.task((cx) => cx.suspend(new Promise<number>((r) => { resolveA = r; }), (v) => v));
+		const taskB = c.task((cx) => cx.suspend(new Promise<number>((r) => { resolveB = r; }), (v) => v));
+		const taskC = c.task((cx) => cx.suspend(new Promise<number>((r) => { resolveC = r; }), (v) => v));
 
 		let result = null;
 		const r = c.root((r) => {
@@ -826,10 +826,10 @@ describe("suspend(tasks[]): concurrent task await", () => {
 	});
 
 	test("tasks settle in reverse order", async () => {
-		let resolveA!: (value: unknown) => void, resolveB!: (value: unknown) => void, resolveC!: (value: unknown) => void;
-		const taskA = c.task((cx) => cx.suspend(new Promise((r) => { resolveA = r; }), (v) => v));
-		const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolveB = r; }), (v) => v));
-		const taskC = c.task((cx) => cx.suspend(new Promise((r) => { resolveC = r; }), (v) => v));
+		let resolveA!: (value: number) => void, resolveB!: (value: number) => void, resolveC!: (value: number) => void;
+		const taskA = c.task((cx) => cx.suspend(new Promise<number>((r) => { resolveA = r; }), (v) => v));
+		const taskB = c.task((cx) => cx.suspend(new Promise<number>((r) => { resolveB = r; }), (v) => v));
+		const taskC = c.task((cx) => cx.suspend(new Promise<number>((r) => { resolveC = r; }), (v) => v));
 
 		let result = null;
 		const r = c.root((r) => {
@@ -1048,17 +1048,17 @@ describe("suspend(setupFn): callback constructor", () => {
 		let closed = false;
 		/** Simulate a WebSocket with events. */
 		class FakeWS {
-			_listeners: any;
+			_listeners: Record<string, () => void>;
     constructor() { this._listeners = {}; }
-			addEventListener(name: any, fn: unknown) {
+			addEventListener(name: string, fn: () => void) {
 				this._listeners[name] = fn;
 			}
 			close() { closed = true; }
-			_fire(name: any) { this._listeners[name]?.(); }
+			_fire(name: string) { this._listeners[name]?.(); }
 		}
 
 		const url = c.signal("ws://localhost");
-		let ws: any = null;
+		let ws!: FakeWS;
 		const r = c.root((r) => {
 			r.spawn((c) => {
 				ws = new FakeWS();
@@ -1129,7 +1129,7 @@ describe("suspend(setupFn): resolve and reject", () => {
 	});
 
 	test("the first call wins: a resolve after a reject does nothing, and a second resolve settles nothing more", async () => {
-		let res!: (value: unknown) => void, rej: any;
+		let res!: (value: unknown) => void, rej!: (error: unknown) => void;
 		const t = c.task((c) => {
 			c.suspend((resolve, reject) => {
 				res = resolve;
@@ -1239,7 +1239,7 @@ describe("suspend(setupFn): a resolve called while the engine is busy", () => {
 	});
 
 	test("resolves inside batch() settle once it ends, and a common reader runs once with every value", () => {
-		let ra: any, rb: any;
+		let ra!: (value: number) => void, rb!: (value: number) => void;
 		const a = c.task((c) => {
 			c.suspend((r) => {
 				ra = r;
@@ -1308,7 +1308,7 @@ describe("suspend(setupFn): a resolve called while the engine is busy", () => {
 	});
 
 	test("a settle queued in a batch for a task disposed in the same batch never reaches its readers", async () => {
-		let resolve: any;
+		let resolve!: (value: number) => void;
 		let t!: Task<void>;
 		const seen: unknown[] = [];
 		const r = c.root((r) => {
