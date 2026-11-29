@@ -1,7 +1,8 @@
 import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status, Mode } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Spawn, Task } from "#anod";
+import type { Post, RootContext, Spawn, Task } from "#anod";
+import type { Deferred } from "#test-runner";
 
 const tick = () => Promise.resolve();
 const settle = async (n = 10) => {
@@ -12,19 +13,19 @@ const settle = async (n = 10) => {
 
 
 /** A task that loads until the returned resolve/reject is called. */
-function gate(r: any) {
-	let d = deferred();
-	const task = r.task((cx: any) => cx.suspend(d.promise));
+function gate<T = unknown>(r: RootContext) {
+	let d = deferred<T>();
+	const task = r.task((cx) => cx.suspend(d.promise));
 	return {
 		task,
-		resolve: (v: any) => d.resolve(v),
-		reject: (e: any) => d.reject(e),
+		resolve: (v: T) => d.resolve(v),
+		reject: (e: unknown) => d.reject(e),
 	};
 }
 
 /** A task that has settled with value. */
-function done(r: any, value: any) {
-	return r.task((cx: any) => cx.suspend((resolve: any) => resolve(value)));
+function done<T>(r: RootContext, value: T) {
+	return r.task((cx) => cx.suspend<T>((resolve) => resolve(value)));
 }
 
 describe("steps: a suspend in a callback continues the run", () => {
@@ -115,11 +116,11 @@ describe("steps: a suspend in a callback continues the run", () => {
 	});
 
 	test("a long chain of settled steps runs in constant stack", () => {
-		let t!: Task<any>;
+		let t!: Task<number | undefined>;
 		const r = c.root((r) => {
 			const a = done(r, 1);
 			t = r.task((cx) => {
-				const loop = (i: any, sum: any) => {
+				const loop = (i: number, sum: number): number | undefined => {
 					if (i === 20000) {
 						return sum;
 					}
@@ -138,12 +139,12 @@ describe("steps: a suspend in a callback continues the run", () => {
 			const xs = [done(r, 1), done(r, 2), done(r, 3)];
 			t = r.task((cx) => {
 				let sum = 0;
-				const loop = (i: any) => {
+				const loop = (i: number): number | undefined => {
 					if (i === xs.length) {
 						return sum;
 					}
 					cx.suspend(xs[i], (x) => {
-						sum += (x as any);
+						sum += x;
 						return loop(i + 1);
 					});
 				};
@@ -359,7 +360,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 describe("steps: a promise a callback returns is adopted", () => {
 	test("a returned promise keeps the task loading, and it settles with its value", async () => {
 		let t!: Task<void>;
-		const d = deferred();
+		const d = deferred<number>();
 		const r = c.root((r) => {
 			const a = done(r, 1);
 			t = r.task((cx) => {
@@ -667,8 +668,8 @@ describe("a post tells readers the channel is loading", () => {
 
 	test("a post on a channel that is already loading for a post doesn't tell its readers again", async () => {
 		const res = c.channel(1);
-		const d1 = deferred();
-		const d2 = deferred();
+		const d1 = deferred<number>();
+		const d2 = deferred<number>();
 		let runs = 0;
 		const r = c.root((r) => {
 			r.effect((cx) => {
@@ -676,9 +677,9 @@ describe("a post tells readers the channel is loading", () => {
 				runs++;
 			});
 		});
-		const write = (cx: any, d: any) => {
+		const write = (cx: Post, d: Deferred<number>) => {
 			cx.set(res, 1);
-			cx.suspend(d.promise, (v: any) => {
+			cx.suspend(d.promise, (v) => {
 				cx.set(res, v);
 			});
 		};
@@ -1246,7 +1247,7 @@ describe("glitch free: a step's writes land, and their effects run, before a set
 			const one = r.task(() => 1);
 			r.spawn((c) => {
 				const x = c.get(s);
-				const next = (k: any) => {
+				const next = (k: number): void => {
 					if (k > 0) {
 						seen.push(shown);
 					}
