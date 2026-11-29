@@ -166,7 +166,7 @@ describe("an owner's teardown and the waiters inside it", () => {
      * PORTED to callbacks (2026-11-28).
      */
     test("a waiter sees the same thing whatever the creation order", async () => {
-        const observed: any = {};
+        const observed: Record<string, string[]> = {};
         for (const taskFirst of [true, false]) {
             const seen: string[] = [];
             const r = c.root((r) => {
@@ -211,8 +211,8 @@ describe("an owner's teardown and the waiters inside it", () => {
         const seen: unknown[] = [];
         const r = c.root((r) => {
             waitOnTask(r, false, (cx, task, me) => {
-                cx.suspend(task, () => { }, (err: any) => {
-                    seen.push({ onRejectRan: true, spawnDisposed: me().is(Status.Disposed), error: err.error.message });
+                cx.suspend(task, () => { }, (err) => {
+                    seen.push({ onRejectRan: true, spawnDisposed: me().is(Status.Disposed), error: (err.error as Error).message });
                 });
             });
         });
@@ -362,8 +362,8 @@ describe("an owner's teardown and the waiters inside it", () => {
      */
     test("a shielded waiter on a task in its own root holds the disposal until dispose(true)", async () => {
         const seen: string[] = [];
-        let spawn: any;
-        let task: any;
+        let spawn!: Spawn | null;
+        let task!: Task<never>;
         const r = c.root((r) => {
             ({ spawn, task } = waitOnTask(r, false, (cx, task) => {
                 cx.shield(true);
@@ -384,7 +384,7 @@ describe("an owner's teardown and the waiters inside it", () => {
         c.dispose(r, true);
         await wait();
         expect(seen).toEqual(["cleanup"]);
-        expect(spawn.is(Status.Disposed)).toBe(true);
+        expect(spawn!.is(Status.Disposed)).toBe(true);
         expect(task.is(Status.Disposed)).toBe(true);
     });
 
@@ -663,7 +663,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
     // r.task(cx => cx.get(task))) calls back twice when task settles; a
     // compute in place of the dep task calls back once.
     test("an array waiter resumes once with a consistent snapshot when a member's update disposes another waiter", async () => {
-        const seen: any[] = [];
+        const seen: unknown[][] = [];
         let resolveTask!: (value: unknown) => void;
         let other!: Root;
         const r = c.root((r) => {
@@ -802,7 +802,7 @@ describe("the error a disposed task hands its waiters", () => {
      * same Defect that spawn 2's onReject gets.
      */
     test("a disposed task rejects every waiter with the same PANIC Defect", async () => {
-        const seen: any[] = [];
+        const seen: Defect<Error>[] = [];
         let taskRoot;
         let task!: Task<never>;
         const r = c.root((r) => {
@@ -811,13 +811,13 @@ describe("the error a disposed task hands its waiters", () => {
             });
             r.spawn((cx) => {
                 cx.recover((err) => {
-                    seen.push(err);
+                    seen.push(err as Defect<Error>);
                     return true;
                 });
                 cx.suspend(task, () => { });
             });
             r.spawn((cx) => cx.suspend(task, () => { }, (err) => {
-                seen.push(err);
+                seen.push(err as Defect<Error>);
             }));
         });
         c.dispose(taskRoot);
