@@ -112,7 +112,7 @@ const FLAG_DISPOSING = 1 << 25;
  *  the run's end runs them (clearFinalize). See Hooks. */
 const FLAG_FINALIZE = 1 << 26;
 /** A callback suspend was made while the fn, or a step's callback, still
- *  runs: a delivery is held in its fiber's _held until it returns. */
+ *  runs: a delivery is held in its fiber's _step until it returns. */
 const FLAG_CALLBACK = 1 << 27;
 /** c.refuse() was called in an async activation, or a task's run
  *  failed (_error). It becomes FLAG_ERROR when the activation settles, so
@@ -175,7 +175,7 @@ var Status = { Disposed: DISPOSED, Loading: LOADING, Error: ERROR };
 /**
  * What a wait gives back while it waits (suspendTask, suspendArray),
  * what a step's run gives back while it waits for its next step
- * (runStep), and what a fiber's _held is while no delivery is held:
+ * (runStep), and what a fiber's _step is while it holds no step:
  * never a value anyone produces.
  * @const {?}
  */
@@ -370,6 +370,18 @@ var CTOP = 0;
  */
 var CMARK = 1024;
 
+/* Engine state: the stack of notifyDown's walk. */
+
+/**
+ * The computes notifyDown() left with subscribers still to mark, each
+ * with the place it left off in its _subs (NINDEX). The walk runs no
+ * code of anyone's, so it never nests, and each starts at the bottom.
+ * @type {Array<Sender | null>}
+ */
+var NSTACK = [];
+/** @type {Array<number>} */
+var NINDEX = [];
+
 /* Engine state: the queues, in the order the drain empties them. */
 
 /**
@@ -437,7 +449,8 @@ var GUARD = null;
 
 /**
  * The callback steps that the guarded writes resumed while they
- * committed, as pairs [node, time, ...]. They run once the writer is
+ * committed, as pairs [node, time, ...], each delivery held in its
+ * node's fiber (_step). They run once the writer is
  * released (unguard): their writes are a change from elsewhere, which reaches the writer, and the
  * writer's own step is not taken for a stale run's.
  * @type {Array<AsyncReceiver | number>}
@@ -458,10 +471,10 @@ var LANDING = null;
 
 /**
  * The settled steps that wait for the writes of the step before them,
- * as quads [node, fn, value, time, ...] (runStep). They run once the
- * flush has drained: the writes, and what they set off, have landed
- * (runSteps).
- * @type {Array<AsyncReceiver | Function | number | *>}
+ * as pairs [node, time, ...] (runStep), each delivery held in its node's
+ * fiber (_step). They run once the flush has drained: the writes, and
+ * what they set off, have landed (runSteps).
+ * @type {Array<AsyncReceiver | number>}
  */
 var STEPS = [];
 
@@ -517,8 +530,9 @@ var WSEQ_TOP = 0;
 var NO_WRITES = [];
 
 /**
- * The queue of waitsOn()'s walk, kept empty between walks.
- * @const @type {Array<ICompute | null>}
+ * The queue of a walk that runs no code of anyone's, so never nests:
+ * waitsOn()'s and sweepTree()'s. Kept empty between walks.
+ * @const @type {Array<ICompute | Owner | Receiver | null>}
  */
 var WALK = [];
 
@@ -857,10 +871,6 @@ function Fiber() {
 	 *  only if its wait is still the same (resumeWaiters).
 	 */
 	this._wseq = 0;
-	/** @type {Function | undefined} The wait's onResolve. */
-	this._onres = void 0;
-	/** @type {Function | null | undefined} The wait's onReject. */
-	this._onrej = void 0;
 	/** @type {ArrayWait | null} The state of its array waits, kept for the next. */
 	this._arr = null;
 	/** @type {AbortController | null} */
@@ -870,16 +880,20 @@ function Fiber() {
 	/** @type {Context | null} The current activation's context. */
 	this._ctx = null;
 	/**
-	 * @type {Function | null | undefined | ?} The delivery held for the
-	 *  node, REGRET if none: undefined to settle with _hval, null to fail
-	 *  with it, or a step's callback to call with it. One made while the
-	 *  node's fn or a step's callback runs stays until that returns, and
-	 *  _update or the step takes it (runStep); any other is taken at once
-	 *  (relay). A throw, a re-run or a disposal drops it.
+	 * @type {Function | null | undefined | ?} The run's next step. While
+	 *  it waits (_wseq), the step for a resolve, its onResolve. Once a
+	 *  delivery is held, the step to take: undefined to settle with _arg,
+	 *  null to fail with it, or a step's callback to call with it. REGRET
+	 *  when there is none. A delivery made while the node's fn or a step's
+	 *  callback runs stays until that returns, and _update or the step
+	 *  takes it (runStep); any other is taken at once (relay). A throw, a
+	 *  re-run or a disposal drops it, and the end of a wait its steps.
 	 */
-	this._held = REGRET;
-	/** @type {*} The held delivery's value. */
-	this._hval = null;
+	this._step = REGRET;
+	/** @type {*} What _step does not know yet: while the run waits, the
+	 *  step for a reject, its onReject; once a delivery is held, the value
+	 *  _step takes. */
+	this._arg = null;
 }
 
 /**
@@ -1896,20 +1910,47 @@ function depsLoading(node) {
 /* Propagation: notify() marks, needsUpdate() and checkRun() pull. */
 
 /**
+ * How many computes deep notify() and checkSingle() recurse before they
+ * take the rest of the walk on a stack of their own (notifyDown,
+ * checkChain). Recursion is the faster walk, and graphs this deep are
+ * rare: the bound keeps the call stack a walk takes constant.
+ * @const {number}
+ */
+var NOTIFY_DEPTH = 256;
+
+/**
  * Marks every subscriber of `node` with `flag`, and wakes (_receive)
  * the ones that were neither pending nor stale already. Disposed,
  * swept and locked subscribers are marked but not woken; _receive
- * tests these too.
+ * tests these too. A compute that wakes marks its own subscribers
+ * pending, recursing until NOTIFY_DEPTH (notifyAt), and on a stack of
+ * its own past it (notifyDown).
  * @param {Sender} node
  * @param {number} flag
  */
 function notify(node, flag) {
+	notifyAt(node, flag, NOTIFY_DEPTH);
+}
+
+/**
+ * notify(), with what is left of its depth: none left, the walk goes on
+ * on a stack of its own (notifyDown). Only a compute's _receive passes
+ * less than NOTIFY_DEPTH, and marks pending.
+ * @param {Sender} node
+ * @param {number} flag
+ * @param {number} depth - how much deeper a compute it wakes may recurse
+ */
+function notifyAt(node, flag, depth) {
+	if (depth < 0) {
+		notifyDown(node);
+		return;
+	}
 	let sub = node._sub1;
 	if (sub !== null) {
 		let flags = sub._flag;
 		sub._flag |= flag;
 		if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_SHIELD | FLAG_DISPOSING))) {
-			sub._receive();
+			sub._receive(depth);
 		}
 	}
 	let subs = node._subs;
@@ -1922,9 +1963,75 @@ function notify(node, flag) {
 			if (
 				!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_SHIELD | FLAG_DISPOSING))
 			) {
+				sub._receive(depth);
+			}
+		}
+	}
+}
+
+/**
+ * notify(node, FLAG_PENDING) for a compute that woke: marks what reads
+ * it pending, and what reads those, depth first, in the order recursion
+ * would. A compute it wakes is handled here, as its _receive would (the
+ * two must agree), so the walk keeps its place on a stack of its own
+ * (NSTACK) instead of the call stack. A compute is pushed only while it
+ * has subscribers left to mark: a chain takes no stack at all. An
+ * effect or a subscription only queues itself (_receive), so the walk
+ * runs no code of anyone's, and never nests.
+ * @param {Sender} node
+ * @returns {void}
+ */
+function notifyDown(node) {
+	let top = 0;
+	let sub = node._sub1;
+	let subs = node._subs;
+	let count = subs === null ? 0 : subs.length;
+	let i = 0;
+	for (; ;) {
+		if (sub === null) {
+			if (i < count) {
+				sub = subs[i];
+				i += 2;
+			} else if (top === 0) {
+				return;
+			} else {
+				/** Back to the last compute with subscribers left. */
+				node = /** @type {Sender} */(NSTACK[--top]);
+				NSTACK[top] = null;
+				i = NINDEX[top];
+				subs = node._subs;
+				count = subs.length;
+				continue;
+			}
+		}
+		let flags = sub._flag;
+		sub._flag = flags | FLAG_PENDING;
+		if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_SHIELD | FLAG_DISPOSING))) {
+			if (sub._type & TYPE_SENDER) {
+				/** ComputeProto._receive, inline. */
+				if (flags & (FLAG_EAGER | FLAG_ASYNC | FLAG_LOADING)) {
+					flags |= FLAG_PENDING;
+					if (flags & FLAG_EAGER || (flags & (FLAG_LOADING | FLAG_STALE)) === (FLAG_LOADING | FLAG_STALE) || hasWaiters(sub)) {
+						COMPUTES[COMPUTE_COUNT++] = sub;
+					}
+				}
+				if (sub._sub1 !== null || sub._subs !== null) {
+					if (i < count) {
+						NSTACK[top] = node;
+						NINDEX[top++] = i;
+					}
+					node = sub;
+					sub = node._sub1;
+					subs = node._subs;
+					count = subs === null ? 0 : subs.length;
+					i = 0;
+					continue;
+				}
+			} else {
 				sub._receive();
 			}
 		}
+		sub = null;
 	}
 }
 
@@ -1975,25 +2082,29 @@ function needsUpdate(node) {
 }
 
 /**
- * checkRun for a node with one dep (_deps null): brings it up to date, then
- * re-runs the node if that dep changed, or clears its flags. It
- * recurses along single-dep chains. It cannot loop forever: a cycle
- * that a change can reach has a node with two deps, which goes to
- * checkRun, and checkRun detects cycles.
+ * checkRun for a node with one dep (_deps null): brings it up to date,
+ * then re-runs the node if that dep changed, or clears its flags. It
+ * recurses along single-dep chains until NOTIFY_DEPTH, and walks the
+ * rest of a chain on checkRun's stack (checkChain), so a chain of any
+ * length takes bounded call stack. A pending dep with deps of its own
+ * goes to checkRun.
  * @param {Receiver} node
+ * @param {number} depth - how much deeper it may recurse
  * @returns {void}
  */
-function checkSingle(node) {
+function checkSingle(node, depth) {
 	let dep = node._dep1;
 	let flag = dep._flag;
 	if (flag & FLAG_STALE) {
 		dep._update();
 	} else if (flag & FLAG_PENDING) {
 		/** A pending dep has a dep, so with no _deps it has one. */
-		if (/** @type {Receiver} */(dep)._deps === null) {
-			checkSingle(/** @type {Receiver} */(dep));
-		} else {
+		if (/** @type {Receiver} */(dep)._deps !== null) {
 			checkRun(/** @type {Receiver} */(dep));
+		} else if (depth > 0) {
+			checkSingle(/** @type {Receiver} */(dep), depth - 1);
+		} else {
+			checkChain(/** @type {Receiver} */(dep));
 		}
 	} else if (flag & FLAG_RUNNING) {
 		/** A dep that runs is checked by its own run, through others. */
@@ -2003,6 +2114,53 @@ function checkSingle(node) {
 		node._update();
 	} else {
 		node._flag &= ~(FLAG_STALE | FLAG_PENDING);
+	}
+}
+
+/**
+ * checkSingle past its depth: walks down the chain of pending nodes
+ * with one dep each, on checkRun's stack (CSTACK), brings the first dep
+ * that is not one of them up to date, and then walks back up,
+ * re-running each node whose dep changed and clearing the flags of the
+ * others. A cycle that a change can reach has a node with two deps,
+ * which goes to checkRun, but the walk still checks for one past CMARK,
+ * as checkRun does.
+ * @param {Receiver} node
+ * @returns {void}
+ */
+function checkChain(node) {
+	let base = CTOP;
+	let mark = CMARK;
+	let dep = node._dep1;
+	let flag = dep._flag;
+	while ((flag & (FLAG_STALE | FLAG_PENDING)) === FLAG_PENDING && /** @type {Receiver} */(dep)._deps === null) {
+		CSTACK[CTOP] = node;
+		if (++CTOP === mark) {
+			mark = checkCycle(base);
+		}
+		node = /** @type {Receiver} */(dep);
+		dep = node._dep1;
+		flag = dep._flag;
+	}
+	if (flag & FLAG_STALE) {
+		dep._update();
+	} else if (flag & FLAG_PENDING) {
+		checkRun(/** @type {Receiver} */(dep));
+	} else if (flag & FLAG_RUNNING) {
+		cycleAt(base);
+	}
+	for (; ;) {
+		if (dep._ctime > node._time) {
+			node._update();
+		} else {
+			node._flag &= ~(FLAG_STALE | FLAG_PENDING);
+		}
+		if (CTOP === base) {
+			return;
+		}
+		dep = node;
+		node = CSTACK[--CTOP];
+		CSTACK[CTOP] = null;
 	}
 }
 
@@ -2224,7 +2382,7 @@ function markStale(node) {
 	let flag = node._flag;
 	node._flag = flag | FLAG_STALE;
 	if (!(flag & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_SHIELD | FLAG_DISPOSING))) {
-		node._receive();
+		node._receive(NOTIFY_DEPTH);
 	}
 }
 
@@ -2625,7 +2783,7 @@ function settleTask(task, changed) {
 		if (changed) {
 			notify(task, FLAG_STALE);
 		}
-		task._receive();
+		task._receive(NOTIFY_DEPTH);
 	} else if (hasWaiters(task)) {
 		settleNotify(task, !changed);
 	} else if (changed) {
@@ -2995,8 +3153,7 @@ function unguard() {
 /**
  * Runs the callback steps that the guarded writes resumed (GUARD_STEPS),
  * now that the writer is released. Each still checks that its run is
- * current (relay). Their writes land in the same drain. A step's error
- * goes to its node, in relay, so the loop needs no catch of its own.
+ * current (relay). Their writes land in the same drain.
  * @returns {void}
  */
 function runGuardSteps() {
@@ -3004,12 +3161,7 @@ function runGuardSteps() {
 	let count = GUARD_STEP_COUNT;
 	GUARD_STEPS = takeSpare();
 	GUARD_STEP_COUNT = 0;
-	for (let i = 0; i < count; i += 2) {
-		let node = /** @type {AsyncReceiver} */(steps[i]);
-		steps[i] = null;
-		relay(node, /** @type {number} */(steps[i + 1]));
-	}
-	SPARE_STEPS = steps;
+	drainSteps(steps, count);
 }
 
 /**
@@ -3122,7 +3274,7 @@ ComputeProto._refresh = function () {
 		this._update();
 	} else if (this._deps === null) {
 		/** Pending, so it has a dep: _dep1 alone. */
-		checkSingle(this);
+		checkSingle(this, NOTIFY_DEPTH);
 	} else {
 		checkRun(this);
 	}
@@ -3525,9 +3677,11 @@ ComputeProto._settle = function (value) {
  * it is only torn down when the node actually re-runs (_update) or is
  * disposed. A swept or disposed compute is never woken.
  * @this {Compute}
+ * @param {number} depth - how much deeper notify() may recurse: a call
+ *     from outside notify() passes NOTIFY_DEPTH
  * @returns {void}
  */
-ComputeProto._receive = function () {
+ComputeProto._receive = function (depth) {
 	let flag = this._flag;
 	if (
 		!(
@@ -3539,7 +3693,7 @@ ComputeProto._receive = function () {
 				FLAG_DISPOSED)
 		)
 	) {
-		notify(this, FLAG_PENDING);
+		notifyAt(this, FLAG_PENDING, depth - 1);
 	} else if (flag & (FLAG_DISPOSING | FLAG_DISPOSED)) {
 		return;
 	} else {
@@ -3550,7 +3704,7 @@ ComputeProto._receive = function () {
 		if (flag & FLAG_EAGER || (flag & (FLAG_LOADING | FLAG_STALE)) === (FLAG_LOADING | FLAG_STALE) || hasWaiters(this)) {
 			COMPUTES[COMPUTE_COUNT++] = this;
 		}
-		notify(this, FLAG_PENDING);
+		notifyAt(this, FLAG_PENDING, depth - 1);
 	}
 };
 
@@ -5366,11 +5520,10 @@ function suspendArray(node, input, onResolve, onReject) {
 	if (wait === null) {
 		wait = fiber._arr = new ArrayWait(node);
 	}
-	/** @type {Array<Compute | null>} */
+	/** @type {Array<Compute | boolean | null>} */
 	let tasks = wait._tasks;
-	if (tasks === null || tasks.length !== count) {
-		tasks = wait._tasks = new Array(count);
-		wait._bound = new Array(count);
+	if (tasks === null || tasks.length !== count << 1) {
+		tasks = wait._tasks = new Array(count << 1);
 	}
 	/** New each time: onResolve gets it, and may keep it. */
 	let results = new Array(count);
@@ -5379,10 +5532,11 @@ function suspendArray(node, input, onResolve, onReject) {
 	let i;
 	for (i = 0; i < count; i++) {
 		let item = input[i];
+		tasks[(i << 1) + 1] = false;
 		if (isNode(item)) {
-			tasks[i] = /** @type {Compute} */(item);
+			tasks[i << 1] = /** @type {Compute} */(item);
 		} else {
-			tasks[i] = null;
+			tasks[i << 1] = null;
 			if (isThenable(item)) {
 				if (promises === null) {
 					promises = [];
@@ -5417,19 +5571,19 @@ function suspendArray(node, input, onResolve, onReject) {
 	}
 	node._flag |= FLAG_BLOCKED;
 	waitOn(node, onResolve, onReject);
-	wait._seq = fiber._wseq;
+	let seq = fiber._wseq;
 	wait._results = results;
 	wait._blocked = blocked;
 	wait._left = promises === null ? 0 : promises.length >> 1;
-	let bound = wait._bound;
-	for (i = 0; i < count; i++) {
-		bound[i] = false;
-	}
-	if (blocked !== -1) {
-		bindWait(wait);
+	if (blocked !== -1 && !bindWait(wait, seq)) {
+		/** A pull in the bind ended the wait: its thenables are let go. */
+		for (i = 0; promises !== null && i < promises.length; i += 2) {
+			quiet(/** @type {!IThenable<*>} */(promises[i]));
+		}
+		return REGRET;
 	}
 	for (i = 0; promises !== null && i < promises.length; i += 2) {
-		listenSlot(wait, /** @type {!IThenable<*>} */(promises[i]), /** @type {number} */(promises[i + 1]));
+		listenSlot(wait, /** @type {!IThenable<*>} */(promises[i]), /** @type {number} */(promises[i + 1]), seq);
 	}
 	return REGRET;
 }
@@ -5437,7 +5591,7 @@ function suspendArray(node, input, onResolve, onReject) {
 /**
  * Lets go of the tasks of an array wait that ended: the array is kept
  * for the next, but a task it held must not outlive its use.
- * @param {Array<Compute | null>} tasks
+ * @param {Array<Compute | boolean | null>} tasks
  * @returns {void}
  */
 function clearTasks(tasks) {
@@ -5476,14 +5630,14 @@ function pullTask(node, task) {
  * was disposed, is the node itself, or would close a wait cycle
  * throws. The slots of promises and plain values are null.
  * @param {AsyncReceiver} node
- * @param {Array<Compute | null>} tasks
+ * @param {Array<Compute | boolean | null>} tasks - [task, bound, ...] per slot
  * @param {Array} results
  * @returns {number} the index of the first loading task, or -1
  */
 function scanArray(node, tasks, results) {
-	let count = tasks.length;
+	let count = tasks.length >> 1;
 	for (let i = 0; i < count; i++) {
-		let task = tasks[i];
+		let task = /** @type {Compute | null} */(tasks[i << 1]);
 		if (task === null) {
 			continue;
 		}
@@ -5514,22 +5668,23 @@ function scanArray(node, tasks, results) {
  * scan. Either way the waiter leaves the tasks it still waits on, and
  * subscribes to them (linkArray).
  *
- * It is live while its node's _wseq is its _seq: a re-run, a disposal,
- * a dropped step or its own end changes that, and what answers later
- * finds it over. A promise's reaction can't be taken back: it checks.
+ * It is live while its node's _wseq is the number it started with: a
+ * re-run, a disposal, a dropped step or its own end changes that, and
+ * what answers later finds it over. A promise's reaction can't be taken
+ * back: it checks. Neither can a pull in a scan or a bind, whose settle
+ * may end the wait and start the next on the same object: each takes
+ * the number when it starts, and checks it after (scanWait, bindWait).
  * @constructor
  * @param {AsyncReceiver} node
  */
 function ArrayWait(node) {
 	/** @type {AsyncReceiver} */
 	this._node = node;
-	/** @type {number} The wait's number, its node's _wseq while it lasts. */
-	this._seq = 0;
-	/** @type {Array<Compute | null> | null} */
+	/** @type {Array<Compute | boolean | null> | null} A pair per slot:
+	 *  its task, null for a thenable or a plain value, and whether the
+	 *  task has the node as a waiter. A task drops its waiters when it
+	 *  settles or is disposed. */
 	this._tasks = null;
-	/** @type {Array<boolean> | null} Task i has the node as a waiter. A
-	 *  task drops its waiters when it settles or is disposed. */
-	this._bound = null;
 	/** @type {Array | null} */
 	this._results = null;
 	/** @type {number} The first loading task, or -1. */
@@ -5547,21 +5702,21 @@ function ArrayWait(node) {
  * @param {*} value
  * @param {boolean} isError
  * @param {boolean} failed - a task's failure ended it
+ * @param {number} seq - the wait's number
  * @returns {void}
  */
-function endWait(wait, value, isError, failed) {
+function endWait(wait, value, isError, failed, seq) {
 	let node = wait._node;
-	if (!isWaiting(node, wait._seq)) {
+	if (!isWaiting(node, seq)) {
 		return;
 	}
 	node._fib._wseq = 0;
 	node._flag &= ~FLAG_BLOCKED;
-	let tasks = /** @type {Array<Compute | null>} */(wait._tasks);
-	let bound = /** @type {Array<boolean>} */(wait._bound);
-	for (let i = 0; i < tasks.length; i++) {
-		if (bound[i]) {
-			bound[i] = false;
-			let task = /** @type {Compute} */(tasks[i]);
+	let tasks = /** @type {Array<Compute | boolean | null>} */(wait._tasks);
+	for (let i = 1; i < tasks.length; i += 2) {
+		if (tasks[i]) {
+			tasks[i] = false;
+			let task = /** @type {Compute} */(tasks[i - 1]);
 			if (hasWaiters(task)) {
 				removeWaiter(task, node);
 			}
@@ -5576,46 +5731,60 @@ function endWait(wait, value, isError, failed) {
 
 /**
  * Makes the node a waiter of each async task it is not one of yet, and
- * brings the tasks after the one it is blocked on up to date.
+ * brings the tasks after the one it is blocked on up to date. A pull may
+ * settle a task that ends the wait, and its callback may start the next
+ * on the same object: the bind stops there.
  * @param {ArrayWait} wait
- * @returns {void}
+ * @param {number} seq - the wait's number
+ * @returns {boolean} whether the wait is still live
  */
-function bindWait(wait) {
+function bindWait(wait, seq) {
 	let node = wait._node;
-	let tasks = /** @type {Array<Compute | null>} */(wait._tasks);
-	let bound = /** @type {Array<boolean>} */(wait._bound);
-	for (let i = 0; i < tasks.length; i++) {
-		let task = tasks[i];
+	let tasks = /** @type {Array<Compute | boolean | null>} */(wait._tasks);
+	let blocked = wait._blocked << 1;
+	for (let i = 0; i < tasks.length; i += 2) {
+		let task = /** @type {Compute | null} */(tasks[i]);
 		if (task === null) {
 			continue;
 		}
-		if (i > wait._blocked && task._flag & (FLAG_STALE | FLAG_PENDING)) {
+		if (i > blocked && task._flag & (FLAG_STALE | FLAG_PENDING)) {
 			pull(task);
+			if (!isWaiting(node, seq)) {
+				return false;
+			}
 		}
-		if (!bound[i] && task._flag & FLAG_ASYNC) {
-			bound[i] = true;
+		if (!tasks[i + 1] && task._flag & FLAG_ASYNC) {
+			tasks[i + 1] = true;
 			send(node, task);
 		}
 	}
+	return true;
 }
 
 /**
+ * Scans the wait again. A pull in the scan may settle a task that ends
+ * the wait, and its callback may start the next on the same object: the
+ * scan leaves that one alone.
  * @param {ArrayWait} wait
+ * @param {number} seq - the wait's number
  * @returns {void}
  */
-function scanWait(wait) {
+function scanWait(wait, seq) {
 	let blocked;
 	try {
-		blocked = scanArray(wait._node, /** @type {Array<Compute | null>} */(wait._tasks), /** @type {Array} */(wait._results));
+		blocked = scanArray(wait._node, /** @type {Array<Compute | boolean | null>} */(wait._tasks), /** @type {Array} */(wait._results));
 	} catch (error) {
-		endWait(wait, error, true, true);
+		endWait(wait, error, true, true, seq);
+		return;
+	}
+	if (!isWaiting(wait._node, seq)) {
 		return;
 	}
 	wait._blocked = blocked;
 	if (blocked !== -1) {
-		bindWait(wait);
+		bindWait(wait, seq);
 	} else if (wait._left === 0) {
-		endWait(wait, wait._results, false, false);
+		endWait(wait, wait._results, false, false, seq);
 	}
 }
 
@@ -5634,20 +5803,20 @@ function scanWait(wait) {
  * @returns {void}
  */
 function settleSlot(wait, task, value, isError) {
-	let tasks = /** @type {Array<Compute | null>} */(wait._tasks);
-	let bound = /** @type {Array<boolean>} */(wait._bound);
+	let seq = wait._node._fib._wseq;
+	let tasks = /** @type {Array<Compute | boolean | null>} */(wait._tasks);
 	let slot = 0;
-	while (slot < tasks.length && !(tasks[slot] === task && bound[slot])) {
-		slot++;
+	while (slot < tasks.length && !(tasks[slot] === task && tasks[slot + 1])) {
+		slot += 2;
 	}
-	bound[slot] = false;
+	tasks[slot + 1] = false;
 	if (isError && task._flag & FLAG_DISPOSED) {
-		endWait(wait, value, true, true);
-	} else if (wait._blocked !== -1 && bound[wait._blocked]) {
-		bound[slot] = true;
+		endWait(wait, value, true, true, seq);
+	} else if (wait._blocked !== -1 && tasks[(wait._blocked << 1) + 1]) {
+		tasks[slot + 1] = true;
 		send(wait._node, task);
 	} else {
-		scanWait(wait);
+		scanWait(wait, seq);
 	}
 }
 
@@ -5657,10 +5826,11 @@ function settleSlot(wait, task, value, isError) {
  * @param {ArrayWait} wait
  * @param {!IThenable<*>} thenable
  * @param {number} slot
+ * @param {number} seq - the wait's number
  * @returns {void}
  */
-function listenSlot(wait, thenable, slot) {
-	listen(thenable, answerSlot, wait, slot, wait._seq);
+function listenSlot(wait, thenable, slot, seq) {
+	listen(thenable, answerSlot, wait, slot, seq);
 }
 
 /**
@@ -5675,7 +5845,7 @@ function listenSlot(wait, thenable, slot) {
  */
 function answerSlot(value, failed, wait, slot, seq) {
 	if (isWaiting(wait._node, seq)) {
-		transact(fillSlot, wait, slot, value, failed);
+		transact(fillSlot, wait, slot, value, failed, seq);
 	}
 }
 
@@ -5688,15 +5858,16 @@ function answerSlot(value, failed, wait, slot, seq) {
  * @param {number} slot
  * @param {*} value
  * @param {boolean} failed
+ * @param {number} seq - the wait's number
  * @returns {void}
  */
-function fillSlot(wait, slot, value, failed) {
+function fillSlot(wait, slot, value, failed, seq) {
 	if (failed) {
-		endWait(wait, defect(value), true, false);
+		endWait(wait, defect(value), true, false, seq);
 	} else {
 		/** @type {Array} */(wait._results)[slot] = value;
 		if (--wait._left === 0) {
-			scanWait(wait);
+			scanWait(wait, seq);
 		}
 	}
 }
@@ -5714,14 +5885,14 @@ function fillSlot(wait, slot, value, failed) {
  * holds its failure until it runs again, and the node hears of that, so
  * a later task's change would only fail the node again.
  * @param {AsyncReceiver} node
- * @param {Array<Compute | null>} tasks
+ * @param {Array<Compute | boolean | null>} tasks - [task, bound, ...] per slot
  * @param {boolean} sync - inside node's sync run: track like c.get()
  * @param {boolean} failed - a task's failure ended the wait
  */
 function linkArray(node, tasks, sync, failed) {
 	let count = tasks.length;
-	for (let i = 0; i < count; i++) {
-		let task = tasks[i];
+	for (let i = 0; i < count; i += 2) {
+		let task = /** @type {Compute | null} */(tasks[i]);
 		if (task === null) {
 			continue;
 		}
@@ -6203,7 +6374,7 @@ function notifyMarked(sub, quiet) {
 		if (!quiet) {
 			sub._flag |= FLAG_STALE;
 			if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_SHIELD | FLAG_DISPOSING))) {
-				sub._receive();
+				sub._receive(NOTIFY_DEPTH);
 			}
 		}
 	}
@@ -6288,9 +6459,9 @@ function isHolding(node) {
  */
 function hold(node, fn, value) {
 	let fiber = node._fib;
-	if (fiber._held === REGRET) {
-		fiber._held = fn;
-		fiber._hval = value;
+	if (fiber._step === REGRET) {
+		fiber._step = fn;
+		fiber._arg = value;
 	}
 }
 
@@ -6303,8 +6474,8 @@ function hold(node, fn, value) {
  */
 function unhold(node) {
 	let fiber = node._fib;
-	fiber._held = REGRET;
-	fiber._hval = null;
+	fiber._step = REGRET;
+	fiber._arg = null;
 }
 
 /**
@@ -6351,8 +6522,9 @@ function isAwake(waiter) {
  */
 function waitOn(node, onResolve, onReject) {
 	let fiber = node._fib;
-	fiber._onres = onResolve;
-	fiber._onrej = onReject;
+	/** No delivery is held while a run waits: one suspend at a time. */
+	fiber._step = onResolve;
+	fiber._arg = onReject;
 	fiber._wseq = ++WAITS;
 	node._flag |= callbackFlags(node);
 }
@@ -6366,8 +6538,9 @@ function waitOn(node, onResolve, onReject) {
  */
 function deliverWait(node, value, isError) {
 	let fiber = node._fib;
-	let fn = isError ? fiber._onrej : fiber._onres;
-	fiber._onres = fiber._onrej = void 0;
+	let fn = isError ? fiber._arg : fiber._step;
+	fiber._step = REGRET;
+	fiber._arg = null;
 	fiber._wseq = 0;
 	if (isAwake(node)) {
 		runDelivery(node, fiber._run, fn, fn !== null && isError ? defect(value) : value);
@@ -6375,7 +6548,7 @@ function deliverWait(node, value, isError) {
 }
 
 /**
- * Hands a step its delivery, through its fiber's _held: an earlier one held
+ * Hands a step its delivery, through its fiber's _step: an earlier one held
  * already wins. One made while the node's fn or a step's callback still
  * runs stays held until it returns. Otherwise the callback runs now
  * (relay).
@@ -6411,7 +6584,11 @@ function relay(node, time) {
 	 *  promise (settleIf): its re-run takes over, and the step never
 	 *  pairs an older read with the new value, nor reports its error. */
 	if (!isCurrent(node, time)) {
-		unhold(node);
+		/** Only this activation's delivery: a disposed node has no fiber,
+		 *  and a re-run's may hold or wait on its own. */
+		if (isLive(node, time)) {
+			unhold(node);
+		}
 		return;
 	}
 	let result;
@@ -6491,11 +6668,21 @@ function settleHeldEffect(node, base) {
 function runStep(node, base) {
 	let fiber = node._fib;
 	let time = fiber._run;
-	while (fiber._held !== REGRET) {
-		let fn = /** @type {Function | null | undefined} */(fiber._held);
-		let value = fiber._hval;
-		fiber._held = REGRET;
-		fiber._hval = null;
+	/** A run that waits holds its wait's steps, not a delivery. */
+	while (fiber._wseq === 0 && fiber._step !== REGRET) {
+		let fn = /** @type {Function | null | undefined} */(fiber._step);
+		/** A callback waits behind the writes queued before it, and stays
+		 *  held meanwhile. */
+		if (fn !== void 0 && fn !== null && queuedWork() !== base) {
+			let n = STEP_COUNT;
+			STEPS[n] = node;
+			STEPS[n + 1] = time;
+			STEP_COUNT = n + 2;
+			return REGRET;
+		}
+		let value = fiber._arg;
+		fiber._step = REGRET;
+		fiber._arg = null;
 		if (fn === void 0) {
 			node._flag &= ~FLAG_SUSPEND;
 			return value;
@@ -6503,15 +6690,6 @@ function runStep(node, base) {
 		if (fn === null) {
 			node._flag &= ~FLAG_SUSPEND;
 			throw value;
-		}
-		if (queuedWork() !== base) {
-			let n = STEP_COUNT;
-			STEPS[n] = node;
-			STEPS[n + 1] = fn;
-			STEPS[n + 2] = value;
-			STEPS[n + 3] = time;
-			STEP_COUNT = n + 4;
-			return REGRET;
 		}
 		node._flag = (node._flag & ~FLAG_SUSPEND) | FLAG_LOADING | FLAG_CALLBACK;
 		/** The callback runs in a transaction: a re-run or a disposal it
@@ -6550,14 +6728,25 @@ function runSteps() {
 	let count = STEP_COUNT;
 	STEPS = takeSpare();
 	STEP_COUNT = 0;
-	for (let i = 0; i < count; i += 4) {
+	drainSteps(steps, count);
+}
+
+/**
+ * Runs a drained queue of steps, pairs [node, time, ...]: each whose run
+ * is still live and suspended, with the delivery held for it. A step
+ * that is over leaves the fiber alone: a re-run or a disposal cleared
+ * it, and a new activation may hold its own. What the steps queue goes
+ * to the other queue, so the drained one is the spare after.
+ * @param {Array<AsyncReceiver | number>} steps
+ * @param {number} count
+ * @returns {void}
+ */
+function drainSteps(steps, count) {
+	for (let i = 0; i < count; i += 2) {
 		let node = /** @type {AsyncReceiver} */(steps[i]);
-		let fn = /** @type {Function} */(steps[i + 1]);
-		let value = steps[i + 2];
-		let time = /** @type {number} */(steps[i + 3]);
-		steps[i] = steps[i + 1] = steps[i + 2] = null;
+		let time = /** @type {number} */(steps[i + 1]);
+		steps[i] = null;
 		if (isLive(node, time) && node._flag & FLAG_SUSPEND) {
-			hold(node, fn, value);
 			try {
 				relay(node, time);
 			} catch (err) {
@@ -6772,8 +6961,12 @@ function removeWaiter(responder, waiter) {
  * @returns {void}
  */
 function clearFiber(fiber, waiter) {
-	/** Its wait ends: what answers it later finds it over. */
+	/** Its wait ends: what answers it later finds it over, and its steps
+	 *  go with it. A held delivery goes too: a re-run, a disposal and a
+	 *  dropped step drop it anyway. */
 	fiber._wseq = 0;
+	fiber._step = REGRET;
+	fiber._arg = null;
 	let res = fiber._res1;
 	if (res !== null) {
 		fiber._res1 = null;
@@ -7280,23 +7473,33 @@ function isOwner(node) {
  * again and nothing links it again. A compute keeps its last value.
  * Its teardown later does the rest. Activations in flight go on, and a
  * run in progress unlinks what it linked after the sweep when it ends.
+ * The walk is a queue, WALK, as waitsOn()'s: it runs no code of
+ * anyone's, so it never nests, and the order a sweep takes is no
+ * matter.
  * @param {Owner | Receiver} node
  * @returns {void}
  */
 function sweepTree(node) {
-	let flag = node._flag;
-	if (!(flag & (FLAG_DISPOSED | FLAG_DISPOSING))) {
-		/** A root tracks nothing. */
-		if (node._type & TYPE_RECEIVER) {
-			sweep(/** @type {Receiver} */(node));
-		} else {
-			node._flag = flag | FLAG_DISPOSING;
-		}
-		let owned = node._owned;
-		if (owned !== null) {
-			let count = owned.length;
-			for (let i = 0; i < count; i++) {
-				sweepTree(owned[i]);
+	let list = WALK;
+	let count = 1;
+	list[0] = node;
+	for (let i = 0; i < count; i++) {
+		node = /** @type {Owner | Receiver} */(list[i]);
+		list[i] = null;
+		let flag = node._flag;
+		if (!(flag & (FLAG_DISPOSED | FLAG_DISPOSING))) {
+			/** A root tracks nothing. */
+			if (node._type & TYPE_RECEIVER) {
+				sweep(/** @type {Receiver} */(node));
+			} else {
+				node._flag = flag | FLAG_DISPOSING;
+			}
+			let owned = node._owned;
+			if (owned !== null) {
+				let len = owned.length;
+				for (let j = 0; j < len; j++) {
+					list[count++] = owned[j];
+				}
 			}
 		}
 	}
@@ -8504,12 +8707,12 @@ function flush() {
 				break;
 			}
 		} while (
-			SENDER_COUNT > 0 ||
-			DISPOSER_COUNT > 0 ||
-			COMPUTE_COUNT > 0 ||
-			SCOPE_COUNT > 0 ||
-			RECEIVER_COUNT > 0 ||
-			SUBSCRIBE_COUNT > 0
+			(SENDER_COUNT |
+				DISPOSER_COUNT |
+				COMPUTE_COUNT |
+				SCOPE_COUNT |
+				RECEIVER_COUNT |
+				SUBSCRIBE_COUNT) !== 0
 		);
 		/** Drained. A writer whose guard fns only disposed, with no
 		 *  write after, is released here; else the next writer's guards
@@ -8608,16 +8811,17 @@ function refreshSender(sender) {
  * @returns {boolean}
  */
 function queued() {
+	/** Counts, never negative: one test for all of them. */
 	return (
-		ERRORS.length !== 0 ||
-		GUARD_COUNT > 0 ||
-		STEP_COUNT > 0 ||
-		SENDER_COUNT > 0 ||
-		DISPOSER_COUNT > 0 ||
-		COMPUTE_COUNT > 0 ||
-		SCOPE_COUNT > 0 ||
-		RECEIVER_COUNT > 0 ||
-		SUBSCRIBE_COUNT > 0
+		(ERRORS.length |
+			GUARD_COUNT |
+			STEP_COUNT |
+			SENDER_COUNT |
+			DISPOSER_COUNT |
+			COMPUTE_COUNT |
+			SCOPE_COUNT |
+			RECEIVER_COUNT |
+			SUBSCRIBE_COUNT) !== 0
 	);
 }
 

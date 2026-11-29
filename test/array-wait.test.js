@@ -231,3 +231,77 @@ describeSrc("a task in two slots of an array wait", () => {
 		expect(count()).toBe(0);
 	});
 });
+
+describe("an array wait that ends during its own scan", () => {
+	/** A rescan pulls a stale task, whose settle resumes the wait from
+	 *  inside the scan: the nested scan ends it, and its callback starts
+	 *  a new wait on the same node. The outer scan must leave that one
+	 *  alone. */
+	test("a rescan that a nested settle ended never ends the next wait", async () => {
+		const never = new Promise(() => { });
+		const s = signal(0);
+		const log = [];
+		let t1;
+		root((r) => {
+			t1 = r.task((c) => c.suspend(never));
+			const t2 = r.task((c) => c.get(s));
+			const t3 = r.task((c) => c.suspend(never));
+			r.spawn((c) => {
+				c.suspend([t1, t2], (v1) => {
+					log.push(["first", v1]);
+					c.suspend([t3, t2], (v2) => {
+						log.push(["second", v2]);
+					});
+				});
+			});
+		});
+		await settle();
+		c.batch(() => {
+			c.set(s, 1);
+			c.set(t1, "a");
+		});
+		await settle();
+		expect(log).toEqual([["first", ["a", 1]]]);
+	});
+});
+
+describeSrc("an array wait that ends while it binds its tasks", () => {
+	/** bindWait pulls a stale task after the blocked one, whose settle
+	 *  settles the blocked one: the nested scan ends the wait, and its
+	 *  callback starts a new one. The outer bind must not make the node a
+	 *  waiter of a task the new wait never named. */
+	test("binds no task to a wait that ended meanwhile", async () => {
+		const never = new Promise(() => { });
+		const s = signal(0);
+		const so = signal(0);
+		const log = [];
+		let ti, sp;
+		root((r) => {
+			const old = r.task((c) => (c.get(so) === 0 ? c.suspend(never) : "a"));
+			ti = r.task((c) => {
+				const v = c.get(s);
+				return v === 0 ? c.suspend(never) : v;
+			});
+			const tb = r.task((c) => c.suspend(ti, (v) => v));
+			const t3 = r.task((c) => c.suspend(never));
+			sp = r.spawn((c) => {
+				c.suspend([old, tb, ti], (v1) => {
+					log.push(["first", v1]);
+					c.suspend([t3], (v2) => {
+						log.push(["second", v2]);
+					});
+				});
+			});
+		});
+		await settle();
+		c.batch(() => {
+			c.set(so, 1);
+			c.set(s, 1);
+		});
+		await settle();
+		expect(log).toEqual([["first", ["a", 1, 1]]]);
+		const fib = ti._fib;
+		const waiters = fib === null ? [] : [fib._wait1].concat(fib._waiters || []);
+		expect(waiters.includes(sp)).toBe(false);
+	});
+});

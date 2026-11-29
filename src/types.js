@@ -54,15 +54,11 @@ class IFiber {
 		/** @type {Context | null} */
 		this._ctx;
 		/** @type {Function | null | undefined | ?} */
-		this._held;
+		this._step;
 		/** @type {*} */
-		this._hval;
+		this._arg;
 		/** @type {number} */
 		this._wseq;
-		/** @type {Function | undefined} */
-		this._onres;
-		/** @type {Function | null | undefined} */
-		this._onrej;
 		/** @type {?} */
 		this._arr;
 	}
@@ -202,8 +198,11 @@ class Receiver {
 	}
 	/** @returns {void} */
 	_update() { }
-	/** @returns {void} */
-	_receive() { }
+	/**
+	 * @param {number=} depth - how much deeper notify() may recurse
+	 * @returns {void}
+	 */
+	_receive(depth) { }
 }
 
 /**

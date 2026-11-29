@@ -1,4 +1,4 @@
-import { describe, describeSrc, test, expect } from "#test-runner";
+import { describe, describeSrc, test, expect, expectCollected } from "#test-runner";
 import { signal, root, c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 
@@ -758,5 +758,31 @@ describeSrc("links a callback step leaves", () => {
 		expect(first).toBe(2);
 		c.dispose(ef);
 		c.dispose(sp);
+	});
+});
+
+describe("a callback suspend that a re-run drops", () => {
+	test("lets go of its callbacks", async () => {
+		const never = new Promise(() => { });
+		const s = signal(0);
+		let ref;
+		const r = root((r) => {
+			const t = r.task((c) => c.suspend(never));
+			r.spawn((c) => {
+				if (c.get(s) === 0) {
+					(() => {
+						const cb = (v) => v;
+						ref = new WeakRef(cb);
+						c.suspend(t, cb, (e) => e);
+					})();
+				}
+			});
+		});
+		await settle();
+		c.set(s, 1);
+		await settle();
+		await expectCollected([ref]);
+		expect(ref.deref()).toBeUndefined();
+		c.dispose(r);
 	});
 });
