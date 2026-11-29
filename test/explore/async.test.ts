@@ -2,6 +2,7 @@ import { describe, test, expect, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect, flush } from "#anod-internal";
 import type { Spawn, Task } from "#anod";
+import type { Deferred } from "#test-runner";
 
 const refuse = (error: unknown) => new Defect(error, Defect.Refuse);
 const panic = (error: unknown) => new Defect(error, Defect.Panic);
@@ -18,8 +19,8 @@ const delay = <T = void>(ms: number, v?: T) => new Promise<T>((r) => setTimeout(
 describe("stale activations", () => {
     test("task: activations resolved in reverse start order keep only the latest", async () => {
         const s = c.signal(0);
-        const ds: any[] = [];
-        let t!: Task<any>;
+        const ds: Deferred<unknown>[] = [];
+        let t!: Task<unknown>;
         const r = c.root((r) => {
             t = r.task(s, (v, c) => {
                 const d = deferred();
@@ -47,7 +48,7 @@ describe("stale activations", () => {
 
     test("spawn: 20 rapid re-runs resolved in reverse order run only the last step", async () => {
         const s = c.signal(0);
-        const ds: any[] = [];
+        const ds: Deferred<unknown>[] = [];
         const done: number[] = [];
         let sp!: Spawn;
         const r = c.root((r) => {
@@ -74,7 +75,7 @@ describe("stale activations", () => {
 
     test("c.version(): a raw then-callback (not through c.suspend) can detect that it went stale", async () => {
         const url = c.signal("a");
-        const ds: any = {};
+        const ds: Record<string, Deferred<unknown>> = {};
         const processed: string[] = [];
         const stale: string[] = [];
         const r = c.root((r) => {
@@ -152,7 +153,7 @@ describe("absorbed upstream change while waiting", () => {
         const s = c.signal(1);
         const d = deferred();
         let aborted = false;
-        let t!: Task<any>;
+        let t!: Task<unknown>;
         const r = c.root((r) => {
             const sign = r.compute(s, (v) => v > 0);
             t = r.task((c) => {
@@ -217,7 +218,7 @@ describe("settling to an unchanged value", () => {
     test("spawn waiting on a re-running task resumes when it settles to its previous value", async () => {
         const s = c.signal(0);
         const x = c.signal(0);
-        const ds: any[] = [];
+        const ds: Deferred<unknown>[] = [];
         const got: string[] = [];
         let t!: Task<string>;
         const r = c.root((r) => {
@@ -291,7 +292,7 @@ describe("settling to an unchanged value", () => {
      */
     test("a soft shield: a dep that changed during the wait re-runs the task even if the result is unchanged", async () => {
         const token = c.signal("t1");
-        const ds: any[] = [];
+        const ds: Deferred<unknown>[] = [];
         let runs = 0;
         const r = c.root((r) => {
             const t = r.task((c) => {
@@ -473,7 +474,7 @@ describe("shield", () => {
         const list = c.signal("a");
         const status = c.signal("idle");
         const runs: string[] = [];
-        const ds: any[] = [];
+        const ds: Deferred<unknown>[] = [];
         const r = c.root((r) => {
             r.spawn((c) => {
                 const v = c.get(list);
@@ -763,7 +764,7 @@ describe("c.suspend() inputs", () => {
             r.spawn((c) => {
                 c.suspend(
                     {
-                        then(res: any) {
+                        then(res: (value: number) => void) {
                             res(5);
                         }
                     } as PromiseLike<number>,
@@ -889,7 +890,7 @@ describe("errors across steps", () => {
     });
 
     test("disposing a waited-on task delivers a PANIC error to the waiting spawn", async () => {
-        const errors: any[] = [];
+        const errors: Defect[] = [];
         let after = false;
         let t!: Task<unknown>;
         const r = c.root((r) => {
@@ -908,7 +909,7 @@ describe("errors across steps", () => {
         await settle();
         expect(errors.length).toBe(1);
         expect(errors[0].type).toBe(Defect.Panic);
-        expect(errors[0].error.message).toBe("Awaited task was disposed");
+        expect((errors[0].error as Error).message).toBe("Awaited task was disposed");
         expect(after).toBe(false);
         c.dispose(r);
     });
