@@ -1,31 +1,34 @@
 import { describe, test, expect, expectCollected } from "#test-runner";
 import { c, Status, Defect } from "#anod";
-import type { Channel, RootContext } from "#anod";
+import type { Channel, Post, RootContext } from "#anod";
 
 /* channel(value): a value with no fn, which changes only by writes. A  */
 /* post's write to it is shown on top of it until the post settles.    */
 /* -------------------------------------------------------------------- */
 
-const tick = () => new Promise<any>((resolve) => setTimeout(resolve, 0));
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 /** A post in the callback form: the request waits for the test. */
+/** An open request: the test answers or fails it. */
+interface Req { tag: unknown; ok(answer?: unknown): void; fail(err: unknown): void }
+
 function requests() {
-    const open: any[] = [];
+    const open: Req[] = [];
     /** The answer is the post's step: what onAnswer writes is the post's. */
-    const request = (c: any, tag: any, onAnswer?: any) => {
-        c.suspend((resolve: any, reject: any) => {
+    const request = <T, A = T>(c: Post, tag: T, onAnswer?: (answer: A) => unknown) => {
+        c.suspend<A>((resolve, reject) => {
             open.push({
                 tag,
-                ok(answer: any) {
-                    resolve(answer);
+                ok(answer) {
+                    resolve(answer as A);
                 },
-                fail(err: any) {
+                fail(err) {
                     reject(err);
                 },
             });
         }, onAnswer);
     };
-    const take = (tag: any) => {
+    const take = (tag: unknown) => {
         const i = open.findIndex((r) => r.tag === tag);
         return open.splice(i, 1)[0];
     };
@@ -33,7 +36,7 @@ function requests() {
 }
 
 /** Fails a request: the failure is the channel's, and not thrown. */
-function failed(req: any) {
+function failed(req: Req) {
     req.fail(new Error("offline"));
 }
 
@@ -247,9 +250,9 @@ describe("channel(value)", () => {
 
     test("posts to one channel send their requests one at a time, in the order they started", () => {
         const qty = c.channel(1);
-        const sent: any[] = [];
-        const answers: any = {};
-        const send = (tag: any) => {
+        const sent: string[] = [];
+        const answers: Record<string, () => void> = {};
+        const send = (tag: string) => {
             c.post(qty, (c) => {
                 c.set(qty, (n) => n + 1);
                 c.suspend((resolve) => {
