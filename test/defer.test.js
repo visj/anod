@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Mode } from "#anod";
+import { c, Mode } from "#anod";
 
 const tick = () => Promise.resolve();
 /** Runs n microtasks: enough for a chain of promise reactions to settle. */
@@ -31,7 +31,7 @@ describe("LAZY", () => {
 
     describe("stable compute", () => {
         test("defers initial run", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             let runs = 0;
             const c1 = c.compute(c => { runs++; return c.get(s1) * 2; }, void 0, Mode.Lazy | Mode.Stable);
             expect(runs).toBe(0);
@@ -42,7 +42,7 @@ describe("LAZY", () => {
 
     describe("task (async stable)", () => {
         test("defers async compute until read", () => {
-            const s1 = signal(3);
+            const s1 = c.signal(3);
             let runs = 0;
             const c1 = c.compute(c => { runs++; return c.get(s1); }, void 0, Mode.Lazy | Mode.Stable);
             expect(runs).toBe(0);
@@ -52,7 +52,7 @@ describe("LAZY", () => {
     describe("unbound effect", () => {
         test("ignores LAZY -- always runs initially", () => {
             let runs = 0;
-            root(r => {
+            c.root(r => {
                 r.effect(c => { runs++; }, Mode.Lazy);
                 expect(runs).toBe(1);
             });
@@ -61,8 +61,8 @@ describe("LAZY", () => {
 
     describe("owned variants via root", () => {
         test("compute(fn, seed, LAZY) defers", () => {
-            root(r => {
-                const s1 = signal(10);
+            c.root(r => {
+                const s1 = c.signal(10);
                 let runs = 0;
                 const c1 = r.compute(c => { runs++; return c.get(s1) * 2; }, void 0, Mode.Lazy | Mode.Stable);
                 expect(runs).toBe(0);
@@ -95,7 +95,7 @@ describe("LAZY", () => {
 
         test("a LAZY task suspended on through the callback form runs then, and the callback gets its value", async () => {
             const log = [];
-            const r = root((r) => {
+            const r = c.root((r) => {
                 const t = r.task(
                     (cx) => {
                         cx.suspend(tick(), () => "late");
@@ -114,7 +114,7 @@ describe("LAZY", () => {
 
         test("a LAZY task suspended on in an array starts then, and the spawn gets its value", async () => {
             let got;
-            const r = root((r) => {
+            const r = c.root((r) => {
                 const t = r.task((cx) => { cx.suspend(Promise.resolve(4), (v) => v); }, void 0, Mode.Lazy);
                 r.spawn((cx) => {
                     cx.suspend([t, 1], (v) => { got = v; });
@@ -130,7 +130,7 @@ describe("LAZY", () => {
             const d = deferred();
             let runs = 0;
             const log = [];
-            const r = root((r) => {
+            const r = c.root((r) => {
                 const t = r.task((c) => {
                     runs++;
                     c.suspend(d.promise, (v) => v);
@@ -148,9 +148,9 @@ describe("LAZY", () => {
 
         test("a LAZY spawn bound to a loading task skips its first run, then runs on each settle: it waits through a reload", async () => {
             /** LAZY skips a node's first run. A spawn bound to a task waits for each of its loads, as c.suspend() does, so a reload runs it once, on the new value. */
-            const id = signal(1);
+            const id = c.signal(1);
             const got = [];
-            const r = root((r) => {
+            const r = c.root((r) => {
                 const t = r.task(id, (i, c) => { c.suspend(Promise.resolve("v" + i), (v) => v); });
                 r.spawn(t, (v) => {
                     got.push(v);

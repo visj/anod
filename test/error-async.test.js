@@ -1,5 +1,5 @@
 import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
-import { signal, root, c, Status, Defect } from "#anod";
+import { c, Status, Defect } from "#anod";
 import {  } from "#anod-internal";
 import { spawnSync } from "node:child_process";
 
@@ -35,7 +35,7 @@ function deferred() {
  */
 function runIsolated(body) {
     const src = new URL("../src/index.js", import.meta.url).href;
-    const script = `import { root, signal, c, Status, Defect } from ${JSON.stringify(src)};\n` +
+    const script = `import { c, Status, Defect } from ${JSON.stringify(src)};\n` +
         `const isFatal = (e) => e !== null && typeof e === "object" && e.type === Defect.Fatal;\n` +
         `const errorsOf = (e) => [e.error].concat((e.inner || []).map((x) => x.error));\n` + body;
     const args = process.versions.bun !== void 0 ? ["-e", script] : ["--input-type=module", "-e", script];
@@ -49,9 +49,9 @@ function runIsolated(body) {
 
 describe("a spawn that fails in a step", () => {
     test("its own handler takes it: it lives on, and the failed run's cleanup runs at the next run", async () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        root((r) => {
+        c.root((r) => {
             r.spawn((cx) => {
                 const v = cx.get(s);
                 cx.recover((err) => log.push("rec:" + err.error));
@@ -73,7 +73,7 @@ describe("a spawn that fails in a step", () => {
     test("its own handler throws: the root's handler gets the new error, then the spawn is disposed and cleaned up", async () => {
         const log = [];
         let sp;
-        const r1 = root((r) => {
+        const r1 = c.root((r) => {
             r.recover((e) => log.push("root:" + e.error));
             sp = r.spawn((cx) => {
                 cx.cleanup(() => log.push("cleanup"));
@@ -96,7 +96,7 @@ describe("a spawn that fails in a step", () => {
         const out = runIsolated(`
             const seen = [];
             process.on("unhandledRejection", (e) => seen.push([e.type, e.error]));
-            root((r) => {
+            c.root((r) => {
                 r.spawn((cx) => {
                     cx.suspend(Promise.resolve(), () => {
                         throw "late";
@@ -109,9 +109,9 @@ describe("a spawn that fails in a step", () => {
     });
 
     test("a finalizer that writes: it runs before the handler, and the write lands after it", async () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 log.push("s" + cx.get(s));
             });
@@ -135,7 +135,7 @@ describe("a spawn that fails in a step", () => {
     test("an onReject on the rejected suspend: the spawn lives on and no handler is asked", async () => {
         const log = [];
         let sp;
-        root((r) => {
+        c.root((r) => {
             r.recover(() => log.push("root asked"));
             sp = r.spawn((cx) => {
                 cx.recover(() => log.push("own asked"));
@@ -156,7 +156,7 @@ describe("a spawn that fails in a step", () => {
         const log = [];
         let sp;
         const err = thrown(() =>
-            root((r) => {
+            c.root((r) => {
                 r.recover((err) => log.push("root:" + err.error));
                 sp = r.spawn(() => Promise.reject("sync part"));
             })
@@ -168,13 +168,13 @@ describe("a spawn that fails in a step", () => {
     });
 
     test("a step that throws with a write to the spawn's dep queued right behind it: its own handler is asked, then it re-runs", async () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let res, resQ;
         const q = new Promise((r) => (resQ = r));
         /** A job queued right behind the step's: it writes the spawn's dep. */
         q.then(() => c.set(s, 1));
-        root((r) => {
+        c.root((r) => {
             r.recover((err) => log.push("root " + err.error));
             r.spawn((cx) => {
                 const v = cx.get(s);
@@ -196,13 +196,13 @@ describe("a spawn that fails in a step", () => {
     });
 
     test("a step that throws with its owner's re-run queued right behind it: its own handler is asked, and the owner's new run is not", async () => {
-        const route = signal(0);
+        const route = c.signal(0);
         const log = [];
         let res, resQ;
         const q = new Promise((r) => (resQ = r));
         /** A job queued right behind the step's: it re-runs the spawn's owner. */
         q.then(() => c.set(route, 1));
-        const app = root((r) => {
+        const app = c.root((r) => {
             r.recover((err) => log.push("root " + err.error));
             r.effect((cx) => {
                 const v = cx.get(route);
@@ -232,12 +232,12 @@ describe("a spawn that fails in a step", () => {
         const res = runIsolated(`
             const rejected = [];
             process.on("unhandledRejection", (r) => rejected.push(String(r.error)));
-            const route = signal(0);
+            const route = c.signal(0);
             const log = [];
             let release, go;
             const q = new Promise((r) => (go = r));
             q.then(() => c.set(route, 1));
-            root((r) => {
+            c.root((r) => {
                 r.recover((err) => log.push("root " + err.error));
                 r.effect((cx) => {
                     const v = cx.get(route);
@@ -267,7 +267,7 @@ describe("c.fatal() in a step", () => {
             let caught = null;
             let after = 0;
             let disposedInStep = null;
-            const r = root((r) => {
+            const r = c.root((r) => {
                 r.spawn((cx) => {
                     cx.suspend(Promise.resolve(), () => {
                         try {
@@ -292,7 +292,7 @@ describe("a child created in a step that fails at creation", () => {
     test("the spawn's handler takes it, and the step goes on", async () => {
         const log = [];
         let sp;
-        root((r) => {
+        c.root((r) => {
             r.recover((err) => log.push("root " + err.error));
             sp = r.spawn((cx) => {
                 cx.recover((err) => log.push("spawn took " + err.error));
@@ -313,7 +313,7 @@ describe("a child created in a step that fails at creation", () => {
         const out = runIsolated(`
             const seen = [];
             process.on("unhandledRejection", (e) => seen.push("unhandled " + e.error));
-            root((r) => {
+            c.root((r) => {
                 r.spawn((cx) => {
                     cx.recover((err) => { seen.push("spawn " + err.error); throw err; });
                     cx.suspend(Promise.resolve(), () => {
@@ -330,8 +330,8 @@ describe("a child created in a step that fails at creation", () => {
         const out = runIsolated(`
             const seen = [];
             process.on("unhandledRejection", (e) => seen.push("unhandled " + e.error));
-            const s = signal(0);
-            root((r) => {
+            const s = c.signal(0);
+            c.root((r) => {
                 r.spawn((cx) => {
                     cx.get(s);
                     cx.recover((err) => { seen.push("spawn " + err.error); throw err; });
@@ -371,7 +371,7 @@ describe("Defect identity through suspends", () => {
     test("two spawns waiting on a task that fails: both see its very Defect; the one that handles it lives, the other goes", async () => {
         const seen = [];
         let s1, s2, t;
-        root((r) => {
+        c.root((r) => {
             r.recover((err) => seen.push(["root", err]));
             t = r.task((cx) => cx.suspend(tick(), () => {
                 throw new Error("task");
@@ -397,7 +397,7 @@ describe("Defect identity through suspends", () => {
         const log = [];
         let t;
         let sp;
-        root((r) => {
+        c.root((r) => {
             t = r.task((cx) => cx.suspend(tick(), () => cx.refuse("nope")));
             sp = r.spawn((cx) => {
                 cx.suspend(t, () => {
@@ -450,10 +450,10 @@ describe("Defect identity through suspends", () => {
 
 describe("a task that fails", () => {
     test("reloading, it is pending while c.error() still has the old error, then it has the data", async () => {
-        const id = signal(1);
+        const id = c.signal(1);
         const log = [];
         const ds = [deferred(), deferred()];
-        root((r) => {
+        c.root((r) => {
             const data = r.task((cx) => {
                 const i = cx.get(id);
                 return cx.suspend(ds[i - 1].promise, (v) => v);
@@ -473,7 +473,7 @@ describe("a task that fails", () => {
     });
 
     test("a spawn waiting on it while it reloads waits for the reload, not the old error", async () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         const t = c.task((cx) => {
             const v = cx.get(s);
@@ -487,7 +487,7 @@ describe("a task that fails", () => {
         await settle();
         expect(t.is(Status.Error)).toBe(true);
         c.set(s, 1);
-        root((r) => {
+        c.root((r) => {
             r.spawn((cx) => {
                 cx.recover((e) => log.push("rec:" + e.error));
                 cx.suspend(t, (v) => {
@@ -506,7 +506,7 @@ describe("a task that fails", () => {
         expect(thrown(() => {
             t = c.task(() => Promise.reject("sync part"));
         })).toBe(null);
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 cx.recover((e) => log.push("rec:" + e.error));
                 log.push("read:" + cx.get(t));
@@ -530,9 +530,9 @@ describe("a task that fails", () => {
 
 describe("callback suspends that fail", () => {
     test("a reject before the fn returns, in a re-run: the spawn's own handler gets a PANIC", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        root((r) => {
+        c.root((r) => {
             r.spawn((cx) => {
                 const v = cx.get(s);
                 cx.recover((err) => log.push("rec " + err.type + " " + err.error));
@@ -553,7 +553,7 @@ describe("callback suspends that fail", () => {
 
     test("a reject before the fn returns, at creation, with no handler: the creator gets it", () => {
         const err = thrown(() =>
-            root((r) => {
+            c.root((r) => {
                 r.spawn((cx) => {
                     cx.suspend((resolve, reject) => {
                         reject("early");
@@ -566,7 +566,7 @@ describe("callback suspends that fail", () => {
     });
 
     test("a task whose onResolve returns c.refuse(): the task is refused, and recovers on the next value", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const src = c.compute((cx) => cx.get(s));
         const t = c.task((cx) => cx.suspend(src, (v) => (v < 0 ? cx.refuse("negative") : v)));
         expect(c.peek(t)).toBe(1);
@@ -580,7 +580,7 @@ describe("callback suspends that fail", () => {
     });
 
     test("a task whose onReject returns c.refuse(err): it holds the source's very Defect", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const src = c.compute((cx) => (cx.get(s) === 1 ? cx.refuse("bad") : "good"));
         const t = c.task((cx) => cx.suspend(src, (v) => v, (e) => cx.refuse(e)));
         expect(c.peek(t)).toBe("good");
@@ -592,7 +592,7 @@ describe("callback suspends that fail", () => {
     test("an array await stops at the first member that failed: a later member's failure runs nothing", async () => {
         const log = [];
         let rej1, rej2;
-        root((r) => {
+        c.root((r) => {
             const t1 = r.task((cx) => {
                 cx.suspend((ok, no) => {
                     rej1 = no;
@@ -653,7 +653,7 @@ describe("whoever settled it gets what no handler took", () => {
 
     test("reject() at idle of a spawn whose finalizer throws: the run's error first, the finalizer's behind, nothing left over", () => {
         let rej;
-        root((r) => {
+        c.root((r) => {
             r.spawn((cx) => {
                 cx.finalize(() => {
                     throw "fin";
@@ -665,8 +665,8 @@ describe("whoever settled it gets what no handler took", () => {
         });
         const err = thrown(() => rej("x"));
         expect(errorsOf(err)).toEqual(["x", "fin"]);
-        const s = signal(0);
-        root((r) => {
+        const s = c.signal(0);
+        c.root((r) => {
             r.effect((cx) => {
                 cx.get(s);
             });
@@ -705,7 +705,7 @@ describe("whoever settled it gets what no handler took", () => {
     test("c.set(task, v) at idle resumes a waiter whose onResolve throws: the write throws it", async () => {
         const res = c.task((cx) => cx.suspend(never(), () => 1), 0);
         let waiter;
-        root((r) => {
+        c.root((r) => {
             waiter = r.spawn((cx) => {
                 cx.suspend(res, (v) => {
                     throw "onResolve " + v;
@@ -731,7 +731,7 @@ describe("whoever settled it gets what no handler took", () => {
                 throw "continuation";
             });
         });
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.cleanup(() => res(1));
         });
         const err = thrown(() => c.dispose(r));
@@ -741,17 +741,17 @@ describe("whoever settled it gets what no handler took", () => {
     });
 
     test("a spawn rejected through its callback from another effect's run, with no handler: the writer gets it", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         let rej;
         let sp;
-        root((r) => {
+        c.root((r) => {
             sp = r.spawn((cx) => {
                 cx.suspend((resolve, reject) => {
                     rej = reject;
                 });
             });
         });
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
                     rej("bad");
@@ -768,10 +768,10 @@ describe("whoever settled it gets what no handler took", () => {
     test("a callback waiter on a task a dispose() ends, with no handler: dispose() throws its PANIC", () => {
         let sp;
         let t;
-        const a = root((r) => {
+        const a = c.root((r) => {
             t = r.task((cx) => cx.suspend(never(), () => {}));
         });
-        root((r2) => {
+        c.root((r2) => {
             sp = r2.spawn((cx) => {
                 cx.suspend(t, () => {});
             });
@@ -787,10 +787,10 @@ describe("whoever settled it gets what no handler took", () => {
         const seen = [];
         let sp;
         let t;
-        const a = root((r) => {
+        const a = c.root((r) => {
             t = r.task((cx) => cx.suspend(never(), () => {}));
         });
-        root((r2) => {
+        c.root((r2) => {
             r2.recover((err) => seen.push(err.error.message));
             sp = r2.spawn((cx) => {
                 cx.suspend(t, () => {});
@@ -806,7 +806,7 @@ describe("whoever settled it gets what no handler took", () => {
         const log = [];
         let resolveT1;
         let sp;
-        root((r) => {
+        c.root((r) => {
             const t1 = r.task((cx) =>
                 cx.suspend((res) => {
                     resolveT1 = res;
@@ -834,7 +834,7 @@ describe("whoever settled it gets what no handler took", () => {
     test("two trees ended by the readers of two waiter tasks of one write: the Fatal holds both errors", async () => {
         const res = c.task((cx) => cx.suspend(never(), () => 1), 0);
         const make = (name) =>
-            root((r) => {
+            c.root((r) => {
                 const t = r.task((cx) => cx.suspend(res, (v) => v * 10));
                 r.effect((cx) => {
                     if (cx.get(t) === 50) {
@@ -854,8 +854,8 @@ describe("whoever settled it gets what no handler took", () => {
 
     test("a new effect that fails, whose task's waiter elsewhere has a reader that fails: the creator gets its own error first", () => {
         const log = [];
-        const rB = root(() => {});
-        const R = root(() => {});
+        const rB = c.root(() => {});
+        const R = c.root(() => {});
         const err = thrown(() =>
             R.effect((e) => {
                 const T = e.task((cx) => {
@@ -879,10 +879,10 @@ describe("whoever settled it gets what no handler took", () => {
 
 describe("a write made in a step whose readers fail", () => {
     test("the readers' owners see the error, the writing spawn's own handler does not", async () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const seen = [];
         const readerSeen = [];
-        root((r) => {
+        c.root((r) => {
             r.recover((err) => readerSeen.push(err.error));
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
@@ -890,7 +890,7 @@ describe("a write made in a step whose readers fail", () => {
                 }
             });
         });
-        root((r) => {
+        c.root((r) => {
             r.spawn((cx) => {
                 cx.recover((err) => seen.push(err.error));
                 cx.suspend(tick(), () => {
@@ -907,9 +907,9 @@ describe("a write made in a step whose readers fail", () => {
         const res = runIsolated(`
             let rejected = null;
             process.on("unhandledRejection", (r) => { rejected = r && r.error !== undefined ? r.error : String(r); });
-            const s = signal(0);
+            const s = c.signal(0);
             const log = [];
-            root((r) => {
+            c.root((r) => {
                 r.recover((err) => {
                     log.push("root:" + err.error);
                     throw err;
@@ -944,7 +944,7 @@ describe("a write made in a step whose readers fail", () => {
             const p = new Promise((r) => (resolveP = r));
             const log = [];
             let sp;
-            root((r) => {
+            c.root((r) => {
                 sp = r.spawn((cx) => {
                     cx.cleanup(() => { log.push("cleanup"); throw "cleanup-err"; });
                     cx.suspend(p, () => {
@@ -955,9 +955,9 @@ describe("a write made in a step whose readers fail", () => {
             p.then(() => c.dispose(sp));
             resolveP(1);
             setTimeout(() => {
-                const s = signal(0);
+                const s = c.signal(0);
                 const caught = [];
-                try { root((r) => { r.effect((cx) => { cx.get(s); }); }); } catch (e) { caught.push("root"); }
+                try { c.root((r) => { r.effect((cx) => { cx.get(s); }); }); } catch (e) { caught.push("root"); }
                 try { c.set(s, 1); } catch (e) { caught.push("set"); }
                 console.log(JSON.stringify({ log, caught }));
             }, 20);
@@ -968,10 +968,10 @@ describe("a write made in a step whose readers fail", () => {
 
 describe("a failed run under a soft shield", () => {
     test("a spawn that survived a failure through its own handler reacts to the dep it read under a soft shield", async () => {
-        const tok = signal("a");
+        const tok = c.signal("a");
         const log = [];
         let fail;
-        root((r) => {
+        c.root((r) => {
             r.spawn((cx) => {
                 const t = cx.get(tok);
                 cx.shield();
@@ -990,10 +990,10 @@ describe("a failed run under a soft shield", () => {
     });
 
     test("a dep that changed during a failed, handled, soft-shielded run re-runs it once it settles", async () => {
-        const token = signal("t1");
+        const token = c.signal("t1");
         const log = [];
         const d = deferred();
-        root((r) => {
+        c.root((r) => {
             r.spawn((cx) => {
                 const t = cx.get(token);
                 cx.shield();
@@ -1017,7 +1017,7 @@ describe("a failed run under a soft shield", () => {
         const out = runIsolated(`
             const log = [];
             process.on("unhandledRejection", (e) => log.push("unhandled " + e.error));
-            const token = signal("t1");
+            const token = c.signal("t1");
             let release;
             const t = c.task((cx) => {
                 const tok = cx.get(token);
@@ -1026,7 +1026,7 @@ describe("a failed run under a soft shield", () => {
                 if (tok === "t1") return cx.suspend(new Promise((r) => (release = r)), () => tok);
                 return tok;
             });
-            root((r) => {
+            c.root((r) => {
                 r.effect((cx) => {
                     if (cx.get(t) === "t1") throw "reader fails";
                 });
@@ -1042,7 +1042,7 @@ describe("a failed run under a soft shield", () => {
 
 describe("prev after a failed task run", () => {
     test("a task re-run after a failure gets its last good value as prev", async () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const prevs = [];
         const t = c.task((cx, prev) => {
             prevs.push(prev);
@@ -1094,7 +1094,7 @@ describe("prev after a failed task run", () => {
     });
 
     test("a task that failed and loads again keeps throwing that error until it settles", async () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const d = deferred();
         const t = c.task((cx) => {
             const v = cx.get(s);

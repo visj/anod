@@ -1,12 +1,12 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c } from "#anod";
+import { c } from "#anod";
 
 describe("sync compute with channel", () => {
     test("controller is aborted on re-run", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         let aborted = false;
         let c1;
-        root((r) => {
+        c.root((r) => {
             c1 = r.compute((cx) => {
                 let v = cx.get(s);
                 let ctrl = cx.controller();
@@ -24,7 +24,7 @@ describe("sync compute with channel", () => {
 
     test("controller is aborted on dispose", () => {
         let aborted = false;
-        const r = root((r) => {
+        const r = c.root((r) => {
             c.peek(r.compute((cx) => {
                 let ctrl = cx.controller();
                 ctrl.signal.addEventListener("abort", () => { aborted = true; });
@@ -37,10 +37,10 @@ describe("sync compute with channel", () => {
     });
 
     test("each re-run gets a fresh controller", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         let controllers = [];
         let c1;
-        root((r) => {
+        c.root((r) => {
             c1 = r.compute((cx) => {
                 let v = cx.get(s);
                 controllers.push(cx.controller());
@@ -59,9 +59,9 @@ describe("sync compute with channel", () => {
     });
 
     test("controller() returns the same controller within one activation", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         let first, second, prev, c1;
-        root((r) => {
+        c.root((r) => {
             c1 = r.compute((cx) => {
                 cx.get(s);
                 prev = first;
@@ -79,7 +79,7 @@ describe("sync compute with channel", () => {
 
     test("controller() replaces a controller the user aborted", () => {
         let first, second;
-        root((r) => {
+        c.root((r) => {
             r.compute((cx) => {
                 first = cx.controller();
                 first.abort();

@@ -1,5 +1,5 @@
 import { describe, test, expect, expectCollected } from "#test-runner";
-import { root, c, channel, Status, Defect } from "#anod";
+import { c, Status, Defect } from "#anod";
 
 /* channel(value): a value with no fn, which changes only by writes. A  */
 /* post's write to it is shown on top of it until the post settles.    */
@@ -38,13 +38,13 @@ function failed(req) {
 
 describe("channel(value)", () => {
     test("holds its value, and is not loading", () => {
-        const cart = channel(["a"]);
+        const cart = c.channel(["a"]);
         expect(c.peek(cart)).toEqual(["a"]);
         expect(cart.is(Status.Loading)).toBe(false);
     });
 
     test("a plain write is its value, and an updater gets the current one", () => {
-        const count = channel(1);
+        const count = c.channel(1);
         const seen = [];
         c.effect((c) => { seen.push(c.get(count)); });
         c.set(count, 2);
@@ -54,7 +54,7 @@ describe("channel(value)", () => {
 
     test("a post's write is shown at once, loading, and kept when the post settles", () => {
         const { request, take } = requests();
-        const cart = channel(["a"]);
+        const cart = c.channel(["a"]);
         const seen = [];
         c.effect((c) => { seen.push(c.get(cart).join(",")); });
         c.post(cart, (c) => {
@@ -72,7 +72,7 @@ describe("channel(value)", () => {
 
     test("a post that writes nothing still makes the channel load until it settles", () => {
         const { request, take } = requests();
-        const cart = channel(["a"]);
+        const cart = c.channel(["a"]);
         const seen = [];
         c.effect((c) => { seen.push(c.loading(cart)); });
         c.post(cart, (c) => { request(c, "b"); });
@@ -85,7 +85,7 @@ describe("channel(value)", () => {
 
     test("a failed post takes its write back, and the channel holds the error", () => {
         const { request, take } = requests();
-        const cart = channel(["a"]);
+        const cart = c.channel(["a"]);
         c.post(cart, (c) => {
             c.set(cart, (l) => [...l, "b"]);
             request(c, "b");
@@ -103,9 +103,9 @@ describe("channel(value)", () => {
 
     test("a reader's c.get() of a failed channel gives the value taken back, and c.error() its error", () => {
         const { request, take } = requests();
-        const cart = channel(["a"]);
+        const cart = c.channel(["a"]);
         const seen = [];
-        const r = root((c) => {
+        const r = c.root((c) => {
             c.effect((c) => {
                 let value;
                 try {
@@ -128,7 +128,7 @@ describe("channel(value)", () => {
 
     test("the error stays while a new post starts and an older post settles, and a plain write ends it", () => {
         const { request, take } = requests();
-        const qty = channel(1);
+        const qty = c.channel(1);
         c.post(qty, (c) => {
             c.set(qty, 2);
             request(c, "A");
@@ -154,7 +154,7 @@ describe("channel(value)", () => {
 
     test("a new post's write to the channel ends the error", () => {
         const { request, take } = requests();
-        const qty = channel(1);
+        const qty = c.channel(1);
         c.post(qty, (c) => {
             c.set(qty, 2);
             request(c, "A");
@@ -172,7 +172,7 @@ describe("channel(value)", () => {
     });
 
     test("a throw in the post's fn is thrown to the caller of c.post(): nothing lands, and the channel never sees the post", () => {
-        const qty = channel(1);
+        const qty = c.channel(1);
         const seen = [];
         c.effect((c) => { seen.push([c.get(qty), c.loading(qty)]); });
         let sent = 0;
@@ -194,8 +194,8 @@ describe("channel(value)", () => {
 
     test("a write to anything but its channel is a plain write, kept when the post fails", () => {
         const { request, take } = requests();
-        const qty = channel(1);
-        const other = channel(1);
+        const qty = c.channel(1);
+        const other = c.channel(1);
         c.post(qty, (c) => {
             c.set(qty, 2);
             c.set(other, 2);
@@ -209,7 +209,7 @@ describe("channel(value)", () => {
 
     test("the server's answer takes the place of the post's guess", async () => {
         let answer;
-        const cart = channel([]);
+        const cart = c.channel([]);
         c.post(cart, (c) => {
             c.set(cart, (l) => [...l, { id: null, name: "pen" }]);
             c.suspend(new Promise((resolve) => { answer = resolve; }), (saved) => {
@@ -225,7 +225,7 @@ describe("channel(value)", () => {
 
     test("of two posts, the one that fails is taken back and the other kept", () => {
         const { request, take } = requests();
-        const qty = channel(1);
+        const qty = c.channel(1);
         const shown = () => c.peek(qty);
         c.post(qty, (c) => {
             c.set(qty, (n) => n + 1);
@@ -245,7 +245,7 @@ describe("channel(value)", () => {
     });
 
     test("posts to one channel send their requests one at a time, in the order they started", () => {
-        const qty = channel(1);
+        const qty = c.channel(1);
         const sent = [];
         const answers = {};
         const send = (tag) => {
@@ -268,7 +268,7 @@ describe("channel(value)", () => {
 
     test("a plain write while a post is unsettled joins its order, and outlives the post", () => {
         const { request, take } = requests();
-        const qty = channel(1);
+        const qty = c.channel(1);
         c.post(qty, (c) => {
             c.set(qty, 2);
             request(c, "A");
@@ -284,7 +284,7 @@ describe("channel(value)", () => {
 
     test("a refresh does nothing, during a post or after", () => {
         const { request, take } = requests();
-        const cart = channel(["a"]);
+        const cart = c.channel(["a"]);
         c.post(cart, (c) => {
             c.set(cart, (l) => [...l, "b"]);
             request(c, "b");
@@ -299,7 +299,7 @@ describe("channel(value)", () => {
 
     test("a task that suspends on it waits for the settled value", async () => {
         const { request, take } = requests();
-        const cart = channel(["a"]);
+        const cart = c.channel(["a"]);
         const size = c.task((c) => { c.suspend(cart, (l) => l.length); });
         const seen = [];
         c.effect((c) => { seen.push([c.get(size), size.is(Status.Loading)]); });
@@ -318,7 +318,7 @@ describe("channel(value)", () => {
 
     test("a task that suspends on it while posts are in flight resumes once the last one settles", async () => {
         const { request, take } = requests();
-        const qty = channel(1);
+        const qty = c.channel(1);
         c.post(qty, (c) => {
             c.set(qty, 2);
             request(c, "A");
@@ -347,7 +347,7 @@ describe("channel(value)", () => {
 
     test("a task that suspends on it while posts are in flight resumes with onReject if the last leaves it in error", async () => {
         const { request, take } = requests();
-        const qty = channel(1);
+        const qty = c.channel(1);
         c.post(qty, (c) => {
             c.set(qty, 2);
             request(c, "A");
@@ -378,7 +378,7 @@ describe("channel(value)", () => {
     });
 
     test("a bound compute and a bound effect read it", () => {
-        const cart = channel(["a"]);
+        const cart = c.channel(["a"]);
         const size = c.compute(cart, (l) => l.length);
         const seen = [];
         c.effect(cart, (l) => { seen.push(l.length); });
@@ -390,8 +390,8 @@ describe("channel(value)", () => {
     test("one made in a root is not owned by it, and outlives it", () => {
         let count;
         const seen = [];
-        const app = root((c) => {
-            count = channel(1);
+        const app = c.root((c) => {
+            count = c.channel(1);
             c.effect(count, (n) => { seen.push(n); });
         });
         c.set(count, 2);
@@ -404,9 +404,9 @@ describe("channel(value)", () => {
     });
 
     test("one made on the global c has no owner, and outlives a root that reads it", () => {
-        const count = channel(1);
+        const count = c.channel(1);
         const seen = [];
-        const app = root((c) => {
+        const app = c.root((c) => {
             c.effect(count, (n) => { seen.push(n); });
         });
         c.dispose(app);
@@ -418,17 +418,17 @@ describe("channel(value)", () => {
 
     test("a function is a value: channel(fn) holds it", () => {
         const fn = () => 1;
-        const held = channel(fn);
+        const held = c.channel(fn);
         expect(c.peek(held)).toBe(fn);
     });
 
     test("is collected like a signal once nothing holds it", async () => {
         let free, read;
         (() => {
-            free = new WeakRef(channel(1));
-            const count = channel(1);
+            free = new WeakRef(c.channel(1));
+            const count = c.channel(1);
             read = new WeakRef(count);
-            const app = root((c) => {
+            const app = c.root((c) => {
                 c.effect((c) => { c.get(count); });
             });
             c.dispose(app);
@@ -440,7 +440,7 @@ describe("channel(value)", () => {
         let ref;
         const { request, take } = requests();
         (() => {
-            const cart = channel(["a"]);
+            const cart = c.channel(["a"]);
             ref = new WeakRef(cart);
             c.post(cart, (c) => {
                 c.set(cart, (l) => [...l, "b"]);
@@ -453,7 +453,7 @@ describe("channel(value)", () => {
 
     test("a compute, a bound compute, a bound effect and c.subscribe() over a failed channel keep running with the value taken back", () => {
         const { request, take } = requests();
-        const cart = channel(["a"]);
+        const cart = c.channel(["a"]);
         const size = c.compute((c) => c.get(cart).length);
         const bound = c.compute(cart, (l) => l.join(","));
         const seen = [];
@@ -484,12 +484,12 @@ describe("channel(value)", () => {
 
     test("the global c.error() and a root's c.error() read a failed channel's Defect without subscribing", () => {
         const { request, take } = requests();
-        const qty = channel(1);
+        const qty = c.channel(1);
         const global = [];
         const fromRoot = [];
         const inRun = [];
         let rc;
-        const r = root((r) => {
+        const r = c.root((r) => {
             rc = r;
             fromRoot.push(r.error(qty));
             /** Reads the channel through the global c and the root's c only. */
@@ -523,11 +523,11 @@ describe("channel(value)", () => {
 
     test("the global c.loading() reads a channel's loading without subscribing, and with no sender is false", () => {
         const { request, take } = requests();
-        const qty = channel(1);
+        const qty = c.channel(1);
         const seen = [];
         const e = c.effect(() => { seen.push(c.loading(qty)); });
         let rc;
-        const r = root((r) => { rc = r; });
+        const r = c.root((r) => { rc = r; });
         expect([c.loading(qty), rc.loading(qty), c.loading(), rc.loading()]).toEqual([false, false, false, false]);
         c.post(qty, (c) => {
             c.set(qty, 2);
@@ -543,7 +543,7 @@ describe("channel(value)", () => {
 
     test("a waiter on a channel that has failed still resumes with onReject, given the Defect", async () => {
         const { request, take } = requests();
-        const qty = channel(1);
+        const qty = c.channel(1);
         c.post(qty, (c) => {
             c.set(qty, 2);
             request(c, "A");
@@ -570,7 +570,7 @@ describe("channel(value)", () => {
         let ref;
         const { request, take } = requests();
         (() => {
-            const cart = channel(["a"]);
+            const cart = c.channel(["a"]);
             ref = new WeakRef(cart);
             c.post(cart, (c) => {
                 c.set(cart, (l) => [...l, "b"]);

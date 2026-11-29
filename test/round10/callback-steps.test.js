@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Mode, Status, Defect } from "#anod";
+import { c, Mode, Status, Defect } from "#anod";
 
 /**
  * Round 10, callback steps: runStep, hold, and the edges where a step
@@ -123,10 +123,10 @@ describe("teardown", () => {
 	 *  cleanups run, as _update does. The first cleanup stands for what
 	 *  was the generator's finally. */
 	test("a write that takes the place of the load never runs the next step from a cleanup", async () => {
-		const last = signal("none");
+		const last = c.signal("none");
 		const log = [];
 		let task;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			task = r.task((c) => {
 				const socket = syncSocket();
 				/** Cleanups run last-in first-out: this one stands for the finally. */
@@ -165,7 +165,7 @@ describe("teardown", () => {
 	 *  the node. Now a hook added in the teardown runs at once, on a
 	 *  re-run as on a disposal. */
 	test("a cleanup made in a spawn's cleanup during a re-run belongs to the run that ended", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const log = [];
 		const sp = c.spawn((c) => {
 			const n = c.get(s);
@@ -216,8 +216,8 @@ describe("pinned (passing)", () => {
 	});
 
 	test("a cleanup on a re-run of a spawn waiting in a step sees the controller aborted and may still write through c", async () => {
-		const s = signal(0);
-		const out = signal("none");
+		const s = c.signal(0);
+		const out = c.signal("none");
 		const seen = [];
 		const sp = c.spawn((c) => {
 			const n = c.get(s);
@@ -260,7 +260,7 @@ describe("pinned (passing)", () => {
 	});
 
 	test("an eager task waiting in a step tears its old run down at once on a dep change", () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const log = [];
 		const t = c.task(
 			(c) => {
@@ -280,8 +280,8 @@ describe("pinned (passing)", () => {
 	});
 
 	test("a stable task tracks a dep it reads in its step", async () => {
-		const a = signal(1);
-		const b = signal(10);
+		const a = c.signal(1);
+		const b = c.signal(10);
 		const t = c.task(
 			(c) => {
 				const x = c.get(a);
@@ -301,8 +301,8 @@ describe("pinned (passing)", () => {
 	});
 
 	test("a dep read in the fn in one run and in the step in the next stays tracked", async () => {
-		const flag = signal(true);
-		const x = signal(0);
+		const flag = c.signal(true);
+		const x = c.signal(0);
 		let runs = 0;
 		const t = c.task(
 			(c) => {
@@ -366,7 +366,7 @@ describe("pinned (passing)", () => {
 
 	test("a long run of settled task and array steps runs in constant stack", () => {
 		const done = c.task(() => 1);
-		const s = signal(1);
+		const s = c.signal(1);
 		c.peek(done);
 		const t = c.task((c) => {
 			const loop = (i, n) => {
@@ -383,7 +383,7 @@ describe("pinned (passing)", () => {
 	});
 
 	test("a suspend whose argument runs another task's steps synchronously keeps both values apart", async () => {
-		const s = signal(1);
+		const s = c.signal(1);
 		const inner = c.task((c) => c.suspend(c.get(s) * 10, (v) => c.suspend(v + 1, (w) => w)));
 		const outer = c.task((c) =>
 			/** Pulling inner (stale) runs its steps, and their suspends,

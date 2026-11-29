@@ -1,10 +1,10 @@
-import { root, channel, c } from "anod";
+import { c } from "anod";
 
 export function mount({ api, show }) {
 	/** Seeded with the count the page was rendered with. */
-	const likes = channel(0);
+	const likes = c.channel(0);
 
-	const app = root((c) => {
+	const app = c.root((c) => {
 		c.effect((c) => {
 			const n = c.get(likes);
 			show(c.loading(likes) ? `${n} (saving)` : String(n));

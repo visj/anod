@@ -1,11 +1,11 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Mode } from "#anod";
+import { c, Mode } from "#anod";
 
 describe("STABLE", () => {
 	test("a compute keeps the deps of its first run, and a dep first read later is read but not tracked", () => {
-		const a = signal(1);
-		const b = signal(10);
-		const first = signal(true);
+		const a = c.signal(1);
+		const b = c.signal(10);
+		const first = c.signal(true);
 		let runs = 0;
 		const d = c.compute((cx) => {
 			runs++;
@@ -25,8 +25,8 @@ describe("STABLE", () => {
 	});
 
 	test("an effect keeps the deps of its first run, and later runs read the current value of the others", () => {
-		const flag = signal(false);
-		const a = signal(1);
+		const flag = c.signal(false);
+		const a = c.signal(1);
 		const log = [];
 		c.effect((cx) => { log.push(cx.get(flag) ? cx.get(a) : -1); }, Mode.Stable);
 		c.set(flag, true);
@@ -37,7 +37,7 @@ describe("STABLE", () => {
 	});
 
 	test("a compute whose first run reads nothing runs again only on refresh()", () => {
-		const s = signal(1);
+		const s = c.signal(1);
 		let on = false;
 		let runs = 0;
 		const d = c.compute((cx) => {
@@ -55,8 +55,8 @@ describe("STABLE", () => {
 	});
 
 	test("refresh() re-reads the deps it does not track too", () => {
-		const a = signal(1);
-		const b = signal(10);
+		const a = c.signal(1);
+		const b = c.signal(10);
 		const d = c.compute((cx) => cx.get(a) + (cx.get(a) > 1 ? cx.get(b) : 0), void 0, Mode.Stable);
 		const seen = [];
 		c.effect((cx) => { seen.push(cx.get(d)); });
@@ -80,8 +80,8 @@ describe("stable compute", () => {
 		 * evaluates 0 === 0 → true, returning _value without checking
 		 * FLAG_STALE. The compute never refreshes.
 		 */
-		const trigger = signal(1);
-		const stableTrigger = signal("a");
+		const trigger = c.signal(1);
+		const stableTrigger = c.signal("a");
 
 		// The "victim" compute: created but never pulled during setup.
 		// It reads trigger, so when trigger changes it becomes stale.
@@ -126,8 +126,8 @@ describe("stable compute", () => {
 		 * This variant just confirms the fix also handles the case where
 		 * victim._version = 0 because it was never read.
 		 */
-		const s1 = signal(1);
-		const s2 = signal(100);
+		const s1 = c.signal(1);
+		const s2 = c.signal(100);
 
 		// victim: never pulled
 		const victim = c.compute((cx) => cx.get(s1) + 1);

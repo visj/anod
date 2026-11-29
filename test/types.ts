@@ -2,7 +2,7 @@
  * Type tests, checked by `tsc -p .`: each line fails to compile if a
  * type is wrong. Nothing here runs.
  */
-import { c, root, signal, channel, Mode, Status, Defect } from "../types/index.js";
+import { c, Mode, Status, Defect } from "../types/index.js";
 import type {
 	Signal,
 	Channel,
@@ -30,7 +30,7 @@ declare const plain: Signal<number>;
 declare function fetchUser(id: number): Promise<User>;
 declare function org(id: number): Task<{ title: string }>;
 
-root((r) => {
+c.root((r) => {
 	// One step: a returned promise is adopted
 	expectType<Task<User>>()(r.task((c) => c.suspend(userId, (id) => fetchUser(id))));
 
@@ -139,7 +139,7 @@ function watch(c: ComputeReader) {
 	// @ts-expect-error
 	c.set(count, 1);
 }
-root((r) => {
+c.root((r) => {
 	expectType<Compute<string>>()(r.compute(count, (n) => String(n)));
 	expectType<Task<number>>()(r.task(count, async (n) => n + 1));
 	r.effect(count, (n, c) => {
@@ -184,7 +184,7 @@ root((r) => {
 });
 
 // loading() with no argument, and refresh() on computes, effects and subscriptions
-root((r) => {
+c.root((r) => {
 	r.effect((c) => {
 		expectType<boolean>()(c.loading());
 		c.refresh();
@@ -203,12 +203,12 @@ root((r) => {
 	c.refresh(flag);
 	// A root has nothing to run again
 	// @ts-expect-error
-	c.refresh(root(() => {}));
+	c.refresh(c.root(() => {}));
 	c.refresh(r.subscribe(count, () => {}));
 });
 
 // A task, written by plain writes; a channel, written by posts
-root((r) => {
+c.root((r) => {
 	const count = r.task((c) => {
 		const signal = c.controller().signal;
 		return fetch("/count", { signal }).then((res) => res.json() as Promise<number>);
@@ -217,7 +217,7 @@ root((r) => {
 	c.refresh(count);
 	// A plain write, as a server's push
 	c.set(count, 5);
-	const likes = channel(0);
+	const likes = c.channel(0);
 	expectType<Channel<number>>()(likes);
 	c.set(likes, 5);
 	// A channel, like a signal, has nothing to run again
@@ -287,7 +287,7 @@ root((r) => {
 
 // An unbound effect or spawn takes Mode.Stable, not Mode.Lazy: it has
 // no dep to wait on
-root((r) => {
+c.root((r) => {
 	r.effect((c) => {}, Mode.Stable);
 	// @ts-expect-error
 	r.effect((c) => {}, Mode.Lazy);
@@ -337,7 +337,7 @@ c.touch(list, (l) => {
 c.set(list, (l) => {
 	l.push(1);
 });
-root((r) => {
+c.root((r) => {
 	r.set(plain, 2);
 });
 // A signal has no set() of its own
@@ -355,14 +355,14 @@ c.set(c.compute(() => 1), "two");
 c.compute((c, prev, args) => 1, 0, void 0, {});
 
 // A channel: written like a signal, waited on like a task
-const cart = channel([] as User[]);
+const cart = c.channel([] as User[]);
 expectType<Channel<User[]>>()(cart);
-expectType<Channel<number>>()(channel(1));
+expectType<Channel<number>>()(c.channel(1));
 // A channel is a signal to write and read
 const asSignal: Signal<User[]> = cart;
 // A signal is not a channel
 // @ts-expect-error
-const asChannel: Channel<number> = signal(1);
+const asChannel: Channel<number> = c.signal(1);
 // A task takes a fn: there is no task made from a value
 // @ts-expect-error
 c.task(1);
@@ -380,7 +380,7 @@ c.post(cart, (c) => {
 	// @ts-expect-error
 	c.suspend(Promise.resolve(1)).then;
 });
-root((r) => {
+c.root((r) => {
 	expectType<Compute<number>>()(r.compute(cart, (list) => list.length));
 	expectType<Task<number>>()(r.task((c) => c.suspend(cart, (list) => list.length)));
 	r.effect((c) => {
@@ -409,7 +409,7 @@ c.compute((c) => c.current());
 c.effect((c) => { c.current(); });
 
 // Callbacks only: there is no c.wait()
-root((r) => {
+c.root((r) => {
 	r.task((c) => {
 		// @ts-expect-error
 		c.wait(userId);
@@ -422,7 +422,7 @@ expectType<void>()(c.dispose(c.task(async () => 1)));
 // c.get() reads and subscribes where a node tracks; c.peek() reads anywhere
 expectType<number>()(c.peek(count));
 expectType<number>()(c.peek(plain));
-root((r) => {
+c.root((r) => {
 	expectType<number>()(r.peek(count));
 	r.compute(count, (n, c) => c.peek(plain) + n);
 	// A bound node tracks its one dep: its context has no get()
@@ -432,13 +432,13 @@ root((r) => {
 		expectType<number>()(c.get(count));
 		expectType<number>()(c.peek(count));
 	});
-	r.post(channel(0), (c) => {
+	r.post(c.channel(0), (c) => {
 		expectType<number>()(c.peek(count));
 	});
 });
 // The global c and a root track nothing: their get() reads as peek() does
 expectType<number>()(c.get(count));
-root((r) => {
+c.root((r) => {
 	expectType<number>()(r.get(count));
 });
 // A node has no get() of its own
@@ -447,7 +447,7 @@ count.get();
 
 // c.batch returns what its fn returns, and fn gets the context it was called on
 expectType<number>()(c.batch(() => 1));
-root((r) => {
+c.root((r) => {
 	expectType<string>()(r.batch((rc) => String(rc.peek(plain))));
 	r.effect((c) => {
 		c.batch((c) => {
@@ -457,7 +457,7 @@ root((r) => {
 	r.spawn((c) => {
 		c.batch((c) => c.touch(list, (l) => l.push(c.get(plain))));
 	});
-	r.post(channel(0), (c) => {
+	r.post(c.channel(0), (c) => {
 		c.batch((c) => c.set(plain, 1));
 		// A post's touch takes no fn: a failed post can't undo a change made in place
 		// @ts-expect-error
@@ -466,7 +466,7 @@ root((r) => {
 });
 
 // c.touch() takes any sender, on every context
-root((r) => {
+c.root((r) => {
 	r.touch(plain);
 	r.effect((c) => {
 		c.touch(plain);
@@ -478,7 +478,7 @@ root((r) => {
 c.touch(plain);
 
 // c.guard(fn) is on the contexts of nodes that read, and fn gets that context
-root((r) => {
+c.root((r) => {
 	r.effect((c) => {
 		c.guard((g) => {
 			expectType<number>()(g.get(plain));
@@ -501,7 +501,7 @@ root((r) => {
 c.guard(() => {});
 
 /** A setup answers through resolve; an async fn returns its answer. Never both. */
-root((r) => {
+c.root((r) => {
 	expectType<Task<number>>()(r.task((c) => c.suspend(async () => 5, (n) => n + 1)));
 	expectType<Task<number>>()(r.task((c) => c.suspend(() => fetchUser(1), (u) => u.orgId)));
 	r.task<number>((c) => {
@@ -520,7 +520,7 @@ root((r) => {
 });
 
 /** A task bound to a task gets its settled value: it waits for each load. */
-root((r) => {
+c.root((r) => {
 	const user = r.task(userId, (id) => fetchUser(id));
 	expectType<Task<number>>()(r.task(user, (u) => u.orgId));
 });

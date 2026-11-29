@@ -11,7 +11,7 @@
  */
 import { io, LoadError, Gate, runSuite, sum } from './shared.js';
 
-const { signal, channel, root, c } = await import(process.env.ANOD_DIST || '../../dist/index.js');
+const { c } = await import(process.env.ANOD_DIST || '../../dist/index.js');
 
 /**
  * `n` requests in a row from inside a run: each step is made in the
@@ -38,8 +38,8 @@ function same(v) {
 
 function setupTaskUpdate() {
     const gate = new Gate();
-    const s = signal(0);
-    root((r) => {
+    const s = c.signal(0);
+    c.root((r) => {
         const t = r.task((c) => io(c.get(s) * 2));
         r.spawn((c) => {
             c.suspend(t, (v) => {
@@ -60,8 +60,8 @@ function setupTaskUpdate() {
 
 function setupSettledAwait() {
     const gate = new Gate();
-    const s = signal(0);
-    root((r) => {
+    const s = c.signal(0);
+    c.root((r) => {
         const t = r.task(() => io(10));
         r.spawn((c) => {
             const x = c.get(s);
@@ -83,8 +83,8 @@ function setupSettledAwait() {
 
 function setupSpawnUpdate() {
     const gate = new Gate();
-    const s = signal(0);
-    root((r) => {
+    const s = c.signal(0);
+    c.root((r) => {
         r.spawn((c) => {
             c.suspend(io(c.get(s)), (v) => {
                 gate.hit(v);
@@ -104,8 +104,8 @@ function setupSpawnUpdate() {
 
 function setupSpawnAwaits() {
     const gate = new Gate();
-    const s = signal(0);
-    root((r) => {
+    const s = c.signal(0);
+    c.root((r) => {
         const report = (v) => {
             gate.hit(v);
         };
@@ -126,8 +126,8 @@ function setupSpawnAwaits() {
 
 function setupChain() {
     const gate = new Gate();
-    const s = signal(0);
-    root((r) => {
+    const s = c.signal(0);
+    c.root((r) => {
         let prev = r.task((c) => io(c.get(s)));
         for (let k = 1; k < 10; k++) {
             const dep = prev;
@@ -153,8 +153,8 @@ function setupChain() {
 
 function setupWaterfall() {
     const gate = new Gate();
-    const s = signal(0);
-    root((r) => {
+    const s = c.signal(0);
+    c.root((r) => {
         const t = r.task((c) => steps(c, c.get(s), 5, same));
         r.spawn((c) => {
             c.suspend(t, (v) => {
@@ -175,8 +175,8 @@ function setupWaterfall() {
 
 function setupFanIn() {
     const gate = new Gate();
-    const s = signal(0);
-    root((r) => {
+    const s = c.signal(0);
+    c.root((r) => {
         const tasks = [];
         for (let k = 0; k < 10; k++) {
             tasks.push(r.task((c) => io(c.get(s) + k)));
@@ -200,8 +200,8 @@ function setupFanIn() {
 
 function setupFanOut() {
     const gate = new Gate();
-    const s = signal(0);
-    root((r) => {
+    const s = c.signal(0);
+    c.root((r) => {
         const t = r.task((c) => io(c.get(s)));
         for (let k = 0; k < 50; k++) {
             r.spawn((c) => {
@@ -224,8 +224,8 @@ function setupFanOut() {
 
 function setupDiamond() {
     const gate = new Gate();
-    const s = signal(0);
-    root((r) => {
+    const s = c.signal(0);
+    c.root((r) => {
         const a = r.task((c) => io(c.get(s)));
         const b = r.task((c) => c.suspend(a, (v) => io(v + 1)));
         const d2 = r.task((c) => c.suspend(a, (v) => io(v * 2)));
@@ -258,9 +258,9 @@ function setupDiamond() {
  */
 function stepWrites(wait) {
     const gate = new Gate();
-    const s = signal(0);
-    const out = signal(0);
-    root((r) => {
+    const s = c.signal(0);
+    const out = c.signal(0);
+    c.root((r) => {
         const double = r.compute((c) => c.get(out) * 2);
         let seen = 0;
         r.effect((c) => {
@@ -305,8 +305,8 @@ function setupStepWritesRequest() {
 
 function setupPost() {
     const gate = new Gate();
-    const likes = channel(0);
-    root((r) => {
+    const likes = c.channel(0);
+    c.root((r) => {
         r.effect((c) => {
             const v = c.get(likes);
             if (!c.loading(likes)) {
@@ -335,8 +335,8 @@ function setupPost() {
 
 function setupTypeahead() {
     const gate = new Gate();
-    const query = signal(0);
-    root((r) => {
+    const query = c.signal(0);
+    c.root((r) => {
         const results = r.task((c) => io(c.get(query) * 2));
         r.spawn((c) => {
             c.suspend(results, (v) => {
@@ -360,8 +360,8 @@ function setupTypeahead() {
 
 function setupDashboard() {
     const gate = new Gate();
-    const filter = signal(0);
-    root((r) => {
+    const filter = c.signal(0);
+    c.root((r) => {
         for (let k = 0; k < 20; k++) {
             const data = r.task((c) => io(c.get(filter) + k));
             r.spawn((c) => {
@@ -390,7 +390,7 @@ function setupMount() {
         async iteration() {
             const id = ++i;
             const done = gate.wait(id, 100);
-            const list = root((r) => {
+            const list = c.root((r) => {
                 for (let k = 0; k < 100; k++) {
                     const row = r.task(() => io(id + k));
                     r.spawn((c) => {
@@ -408,8 +408,8 @@ function setupMount() {
 
 function setupErrors() {
     const gate = new Gate();
-    const s = signal(0);
-    root((r) => {
+    const s = c.signal(0);
+    c.root((r) => {
         const t = r.task((c) => c.suspend(io(c.get(s)), (v) => {
             if (v % 2) {
                 throw new LoadError(v);

@@ -1,9 +1,9 @@
-import { c, root, signal } from "anod";
+import { c } from "anod";
 
 export function mount({ api, show }) {
-	const query = signal("a");
+	const query = c.signal("a");
 
-	const app = root((c) => {
+	const app = c.root((c) => {
 		/** A re-run aborts the previous request and drops its response. */
 		const results = c.task(query, (q, c) => api.search(q, c.controller().signal));
 

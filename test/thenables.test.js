@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 
 /**
  * Thenables in place of promises: what a fn or a step returns, a wait's
@@ -35,11 +35,11 @@ function msg(err) {
 
 describe("callback steps", () => {
 	test("a read in a step subscribes the task, and its re-run does not crash on the link", async () => {
-		const unit = signal("€");
+		const unit = c.signal("€");
 		const d = deferred();
 		let runs = 0;
 		let t;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			/** Gives unit a stamp from another node's run. */
 			r.effect((c) => {
 				c.get(unit);
@@ -64,7 +64,7 @@ describe("callback steps", () => {
 	});
 
 	test("a task that failed and reloads, then ends in a step that returns nothing, does not keep the old error", async () => {
-		const mode = signal(0);
+		const mode = c.signal(0);
 		const t = c.task((c) => {
 			if (c.get(mode) === 0) {
 				throw new Error("first");
@@ -93,7 +93,7 @@ describe("thenables", () => {
 		});
 		let fromFn, fromStep, fromSetup, resolve;
 		const got = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			fromFn = r.task(() => later(9));
 			const a = r.task(() => 2);
 			fromStep = r.task((c) => c.suspend(a, (v) => ({
@@ -134,7 +134,7 @@ describe("thenables", () => {
 	 *  fulfils with (listen), as .then() does. */
 	test("a step's wait on a thenable that fulfils with a promise gets the promise's value", async () => {
 		const got = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((c) => {
 				c.suspend({
 					then(res) {
@@ -154,9 +154,9 @@ describe("thenables", () => {
 	 *  Only what a fn or a step returns, or a wait's source, is adopted. */
 	test("waiting on a signal whose value is a promise gives the promise itself", async () => {
 		const p = Promise.resolve(5);
-		const s = signal(p);
+		const s = c.signal(p);
 		let got = null;
-		root((r) => {
+		c.root((r) => {
 			r.spawn((cx) => {
 				cx.suspend(s, (v) => {
 					got = v;
@@ -170,7 +170,7 @@ describe("thenables", () => {
 
 	test("a thenable's first call wins, a sync reject fails the task, and a then() that throws reaches onReject as a Defect", async () => {
 		let both, rejects, throws, got = null;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			both = r.task(() => ({
 				then(res, rej) {
 					res(4);

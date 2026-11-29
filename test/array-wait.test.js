@@ -1,5 +1,5 @@
 import { describe, test, expect, describeSrc } from "#test-runner";
-import { signal, root, c } from "#anod";
+import { c } from "#anod";
 
 /**
  * Decided 2026-11-24: an array wait with tasks and promises listens to
@@ -33,12 +33,12 @@ function depCount(node) {
 
 describe("an array wait of tasks, promises and plain values", () => {
 	test("each value lands in its own slot", async () => {
-		const a = signal(1);
-		const b = signal(2);
+		const a = c.signal(1);
+		const b = c.signal(2);
 		const p1 = deferred();
 		const p2 = deferred();
 		let got = null;
-		root((r) => {
+		c.root((r) => {
 			const t1 = r.task((c) => Promise.resolve(c.get(a) * 10));
 			const t2 = r.task((c) => Promise.resolve(c.get(b) * 10));
 			r.spawn((c) => {
@@ -56,9 +56,9 @@ describe("an array wait of tasks, promises and plain values", () => {
 	});
 
 	test("the callback form gets the same snapshot", async () => {
-		const a = signal(1);
+		const a = c.signal(1);
 		let got = null;
-		root((r) => {
+		c.root((r) => {
 			const t = r.task((c) => Promise.resolve(c.get(a) + 1));
 			r.spawn((c) => {
 				c.suspend([Promise.resolve("p"), t, 3], (v) => {
@@ -74,7 +74,7 @@ describe("an array wait of tasks, promises and plain values", () => {
 		const gate = deferred();
 		const p = deferred();
 		let err = null;
-		root((r) => {
+		c.root((r) => {
 			const slow = r.task((c) => c.suspend(gate.promise, (v) => v));
 			r.spawn((c) => {
 				c.suspend([slow, p.promise], () => { }, (e) => {
@@ -91,10 +91,10 @@ describe("an array wait of tasks, promises and plain values", () => {
 	});
 
 	test("after a promise rejection, a change of any task re-runs the node", async () => {
-		const a = signal(1);
-		const b = signal(1);
+		const a = c.signal(1);
+		const b = c.signal(1);
 		let runs = 0;
-		root((r) => {
+		c.root((r) => {
 			const t1 = r.task((c) => Promise.resolve(c.get(a)));
 			const t2 = r.task((c) => Promise.resolve(c.get(b)));
 			r.spawn((c) => {
@@ -111,13 +111,13 @@ describe("an array wait of tasks, promises and plain values", () => {
 	});
 
 	test("a task's failure rules out the tasks after it, and drops a later rejection", async () => {
-		const a = signal(1);
-		const late = signal(1);
+		const a = c.signal(1);
+		const late = c.signal(1);
 		const p = deferred();
 		let runs = 0;
 		let err = null;
 		let node = null;
-		root((r) => {
+		c.root((r) => {
 			const bad = r.task((c) => {
 				c.get(a);
 				return Promise.reject(new Error("task"));
@@ -144,10 +144,10 @@ describe("an array wait of tasks, promises and plain values", () => {
 	});
 
 	test("a re-run during the wait drops the old wait's promises", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const first = deferred();
 		const seen = [];
-		root((r) => {
+		c.root((r) => {
 			const t = r.task((c) => Promise.resolve(c.get(s)));
 			r.spawn((c) => {
 				const v = c.get(s);
@@ -168,9 +168,9 @@ describe("an array wait of tasks, promises and plain values", () => {
 
 describeSrc("an array wait's promises link nothing", () => {
 	test("a resolved wait is linked to its tasks only", async () => {
-		const a = signal(1);
+		const a = c.signal(1);
 		let node = null;
-		root((r) => {
+		c.root((r) => {
 			const t = r.task((c) => Promise.resolve(c.get(a)));
 			node = r.spawn((c) => {
 				c.suspend([t, Promise.resolve(1), 2], () => { });
@@ -183,10 +183,10 @@ describeSrc("an array wait's promises link nothing", () => {
 
 describe("an array wait blocked on a slow task", () => {
 	test("a fast task that settles, reloads and settles again shows its last value, in both its places", async () => {
-		const n = signal(1);
+		const n = c.signal(1);
 		const slow = deferred();
 		const log = [];
-		root((r) => {
+		c.root((r) => {
 			const s = r.task((c) => c.suspend(slow.promise));
 			const f = r.task((c) => c.suspend(Promise.resolve(c.get(n) * 10)));
 			r.spawn((c) => {
@@ -206,11 +206,11 @@ describe("an array wait blocked on a slow task", () => {
 
 describeSrc("a task in two slots of an array wait", () => {
 	test("lists the waiter once per slot, however often it settles", async () => {
-		const n = signal(1);
+		const n = c.signal(1);
 		const slow = deferred();
 		const log = [];
 		let f;
-		root((r) => {
+		c.root((r) => {
 			const s = r.task((c) => c.suspend(slow.promise));
 			f = r.task((c) => c.suspend(Promise.resolve(c.get(n))));
 			r.spawn((c) => {
@@ -239,10 +239,10 @@ describe("an array wait that ends during its own scan", () => {
 	 *  alone. */
 	test("a rescan that a nested settle ended never ends the next wait", async () => {
 		const never = new Promise(() => { });
-		const s = signal(0);
+		const s = c.signal(0);
 		const log = [];
 		let t1;
-		root((r) => {
+		c.root((r) => {
 			t1 = r.task((c) => c.suspend(never));
 			const t2 = r.task((c) => c.get(s));
 			const t3 = r.task((c) => c.suspend(never));
@@ -272,11 +272,11 @@ describeSrc("an array wait that ends while it binds its tasks", () => {
 	 *  waiter of a task the new wait never named. */
 	test("binds no task to a wait that ended meanwhile", async () => {
 		const never = new Promise(() => { });
-		const s = signal(0);
-		const so = signal(0);
+		const s = c.signal(0);
+		const so = c.signal(0);
 		const log = [];
 		let ti, sp;
-		root((r) => {
+		c.root((r) => {
 			const old = r.task((c) => (c.get(so) === 0 ? c.suspend(never) : "a"));
 			ti = r.task((c) => {
 				const v = c.get(s);

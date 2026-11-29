@@ -1,10 +1,10 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 import { Subscribe, Effect } from "#anod-internal";
 
 describe("subscribe", () => {
   test("c.subscribe() runs fn with the dep's value and its args, now and on each change", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     const seen = [];
     const args = { tag: "a" };
     c.subscribe(s, (v, a) => { seen.push([v, a]); }, args);
@@ -13,14 +13,14 @@ describe("subscribe", () => {
   });
 
   test("fn gets no context: the args are its second argument, prev its third", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     const calls = [];
     c.subscribe(s, function () { calls.push(arguments.length, arguments[1], arguments[2]); });
     expect(calls).toEqual([3, void 0, void 0]);
   });
 
   test("what fn returns is its prev the next time: undefined the first time", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     const seen = [];
     c.subscribe(s, (v, args, prev) => {
       seen.push(prev);
@@ -32,7 +32,7 @@ describe("subscribe", () => {
   });
 
   test("a shared fn keeps per-binding state in prev, with args, and no closure", () => {
-    const s = signal("a");
+    const s = c.signal("a");
     const els = [{ log: [] }, { log: [] }];
     function swap(val, el, prev) {
       el.log.push((prev === void 0 ? "" : prev + ">") + val);
@@ -47,10 +47,10 @@ describe("subscribe", () => {
   });
 
   test("a run that throws keeps the prev it had: the subscription is disposed", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     const seen = [];
     let sub;
-    root((r) => {
+    c.root((r) => {
       r.recover(() => true);
       sub = r.subscribe(s, (v, args, prev) => {
         seen.push(prev);
@@ -66,7 +66,7 @@ describe("subscribe", () => {
   });
 
   test("a shared fn with args needs no closure per binding", () => {
-    const s = signal("x");
+    const s = c.signal("x");
     const els = [{}, {}];
     function title(val, el) { el.title = val; }
     c.subscribe(s, title, els[0]);
@@ -76,7 +76,7 @@ describe("subscribe", () => {
   });
 
   test("it does not run when a compute dep settles to the same value", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     const parity = c.compute((cx) => cx.get(s) % 2);
     let runs = 0;
     c.subscribe(parity, () => { runs++; });
@@ -87,7 +87,7 @@ describe("subscribe", () => {
   });
 
   test("it runs once per batch", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     const seen = [];
     c.subscribe(s, (v) => { seen.push(v); });
     c.batch(() => {
@@ -98,8 +98,8 @@ describe("subscribe", () => {
   });
 
   test("its reads in fn are not tracked", () => {
-    const s = signal(1);
-    const other = signal("a");
+    const s = c.signal(1);
+    const other = c.signal("a");
     const seen = [];
     c.subscribe(s, (v) => { seen.push(v + c.peek(other)); });
     c.set(other, "b");
@@ -109,7 +109,7 @@ describe("subscribe", () => {
   });
 
   test("has 8 fields; an Effect has 12", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     const a = c.subscribe(s, () => { });
     const e = c.effect(s, () => { });
     expect(a instanceof Subscribe).toBe(true);
@@ -118,7 +118,7 @@ describe("subscribe", () => {
   });
 
   test("has is(), and no context methods", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     const a = c.subscribe(s, () => { });
     for (const name of [
       "get", "peek", "set", "touch", "loading", "error", "cleanup", "recover",
@@ -133,7 +133,7 @@ describe("subscribe", () => {
   test("c.on and c.action no longer exist: c.subscribe() is the factory", () => {
     expect(typeof c.action).toBe("undefined");
     expect(typeof c.on).toBe("undefined");
-    root((cx) => {
+    c.root((cx) => {
       expect(typeof cx.action).toBe("undefined");
       expect(typeof cx.on).toBe("undefined");
       expect(typeof cx.subscribe).toBe("function");
@@ -141,7 +141,7 @@ describe("subscribe", () => {
   });
 
   test("dispose() stops it", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     let runs = 0;
     const a = c.subscribe(s, () => { runs++; });
     c.dispose(a);
@@ -151,7 +151,7 @@ describe("subscribe", () => {
   });
 
   test("it can dispose itself through its node", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     const seen = [];
     const a = c.subscribe(s, (v) => {
       seen.push(v);
@@ -165,7 +165,7 @@ describe("subscribe", () => {
   });
 
   test("refresh() runs it again with the same value", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     const seen = [];
     const a = c.subscribe(s, (v) => { seen.push(v); });
     c.refresh(a);
@@ -173,8 +173,8 @@ describe("subscribe", () => {
   });
 
   test("a write in fn is guarded: it flushes after the subscription", () => {
-    const s = signal(1);
-    const out = signal(0);
+    const s = c.signal(1);
+    const out = c.signal(0);
     const log = [];
     c.subscribe(out, (v) => { log.push("out" + v); });
     c.subscribe(s, (v) => {
@@ -188,7 +188,7 @@ describe("subscribe", () => {
 
 describe("subscription order", () => {
   test("in one pass, the effects run before the subscriptions", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     const log = [];
     c.subscribe(s, (v) => { log.push("action" + v); });
     c.effect(s, (v) => { log.push("effect" + v); });
@@ -197,8 +197,8 @@ describe("subscription order", () => {
   });
 
   test("subscriptions run in the order they were notified", () => {
-    const a = signal(1);
-    const b = signal(1);
+    const a = c.signal(1);
+    const b = c.signal(1);
     const log = [];
     c.subscribe(b, (v) => { log.push("b" + v); });
     c.subscribe(a, (v) => { log.push("a" + v); });
@@ -212,10 +212,10 @@ describe("subscription order", () => {
 
 describe("subscription ownership", () => {
   test("disposing the root disposes its subscriptions", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     let runs = 0;
     let a;
-    const r = root((cx) => { a = cx.subscribe(s, () => { runs++; }); });
+    const r = c.root((cx) => { a = cx.subscribe(s, () => { runs++; }); });
     c.dispose(r);
     expect(a.is(Status.Disposed)).toBe(true);
     c.set(s, 2);
@@ -223,8 +223,8 @@ describe("subscription ownership", () => {
   });
 
   test("an effect's re-run disposes the subscriptions its last run created", () => {
-    const outer = signal(0);
-    const inner = signal("x");
+    const outer = c.signal(0);
+    const inner = c.signal("x");
     const subscriptions = [];
     const seen = [];
     c.effect(outer, (o, cx) => {
@@ -238,10 +238,10 @@ describe("subscription ownership", () => {
   });
 
   test("a disposal waiting on a shield freezes the subscriptions under it", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     const seen = [];
     let release;
-    const r = root((cx) => {
+    const r = c.root((cx) => {
       cx.spawn((cx) => {
         cx.shield(true);
         cx.suspend(new Promise((res) => { release = res; }), () => { });
@@ -255,8 +255,8 @@ describe("subscription ownership", () => {
   });
 
   test("a subscription created on c is not owned by the effect it is created in", () => {
-    const outer = signal(0);
-    const s = signal("a");
+    const outer = c.signal(0);
+    const s = c.signal("a");
     let a;
     c.effect(outer, (o) => {
       if (o === 0) {
@@ -283,9 +283,9 @@ describe("subscription ownership", () => {
 
 describe("subscription errors", () => {
   test("a throw on the first run reaches the creator's recover", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     let caught = null;
-    root((cx) => {
+    c.root((cx) => {
       cx.recover((err) => {
         caught = err;
       });
@@ -297,7 +297,7 @@ describe("subscription errors", () => {
   });
 
   test("an unhandled throw on the first run is thrown to the creator", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     let thrown = null;
     try {
       c.subscribe(s, () => { throw new Error("boom"); });
@@ -308,10 +308,10 @@ describe("subscription errors", () => {
   });
 
   test("a throw on a re-run goes to the owner's recover, and disposes it", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     let caught = null;
     let a;
-    root((cx) => {
+    c.root((cx) => {
       cx.recover((err) => {
         caught = err;
       });
@@ -327,9 +327,9 @@ describe("subscription errors", () => {
   });
 
   test("the error bubbles past owners that decline it", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     const calls = [];
-    root((cx) => {
+    c.root((cx) => {
       cx.recover(() => {
         calls.push("root");
       });
@@ -350,7 +350,7 @@ describe("subscription errors", () => {
   });
 
   test("an unhandled throw on a re-run disposes it and escapes the write", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     const a = c.subscribe(s, (v) => {
       if (v === 2) {
         throw new Error("boom");
@@ -367,7 +367,7 @@ describe("subscription errors", () => {
   });
 
   test("a compute dep that throws reaches the owner's recover, and fn is not called", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     const k = c.compute((cx) => {
       if (cx.get(s) === 2) {
         throw new Error("bad");
@@ -377,7 +377,7 @@ describe("subscription errors", () => {
     const seen = [];
     let caught = null;
     let a;
-    root((cx) => {
+    c.root((cx) => {
       cx.recover((err) => {
         caught = err;
       });
@@ -390,9 +390,9 @@ describe("subscription errors", () => {
   });
 
   test("one subscription's throw does not stop the others in the queue", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     const seen = [];
-    root((cx) => {
+    c.root((cx) => {
       cx.recover(() => { });
       cx.subscribe(s, (v) => {
         if (v === 2) {

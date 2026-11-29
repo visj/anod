@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, channel, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 
 /**
  * The README's examples, with the network faked: each checks what the
@@ -33,8 +33,8 @@ describe("README", () => {
 			return d.promise;
 		};
 		const shown = [];
-		const query = signal("");
-		const r = root((c) => {
+		const query = c.signal("");
+		const r = c.root((c) => {
 			const results = c.task(query, (q, c) => fetchJson(`/search?q=${q}`, { signal: c.controller().signal }));
 			c.effect((c) => {
 				shown.push(c.loading(results) ? "Searching..." : c.get(results).join(", "));
@@ -63,13 +63,13 @@ describe("README", () => {
 			}
 		};
 		const button = { textContent: "", onclick: null };
-		const likes = channel(0);
+		const likes = c.channel(0);
 		function like(c) {
 			c.set(likes, (n) => n + 1);
 			c.suspend(() => api.like(), (n) => c.set(likes, n));
 		}
 		const shown = [];
-		const r = root((c) => {
+		const r = c.root((c) => {
 			c.effect((c) => {
 				const n = c.get(likes);
 				button.textContent = c.loading(likes) ? `${n} (saving)` : c.error(likes) ? `${n} (couldn't save)` : String(n);
@@ -102,8 +102,8 @@ describe("README", () => {
 				return d.promise.then(() => log.push("saved " + item));
 			}
 		};
-		const items = signal(["a", "b"]);
-		const app = root((c) => {
+		const items = c.signal(["a", "b"]);
+		const app = c.root((c) => {
 			c.cleanup(() => log.push("shutdown complete"));
 			c.spawn(items, (list, c) => {
 				c.shield(true);
@@ -145,9 +145,9 @@ describe("README", () => {
 			sockets[room] = socket;
 			return Promise.resolve(socket);
 		};
-		const room = signal("general");
-		const lastMessage = signal("");
-		const r = root((c) => {
+		const room = c.signal("general");
+		const lastMessage = c.signal("");
+		const r = c.root((c) => {
 			c.spawn((c) => {
 				c.suspend(connect(c.get(room)), (socket) => {
 					c.cleanup(() => socket.close());
@@ -179,9 +179,9 @@ describe("README", () => {
 	test("the autosave: a guarded write of the server's copy saves once per edit, and a plain one loops", async () => {
 		let stamp = 0;
 		const api = { save: (doc) => Promise.resolve({ ...doc, updatedAt: ++stamp }) };
-		const draft = signal({ text: "hello", updatedAt: 0 });
+		const draft = c.signal({ text: "hello", updatedAt: 0 });
 		let saves = 0;
-		const r = root((c) => {
+		const r = c.root((c) => {
 			c.spawn((c) => {
 				const doc = c.get(draft);
 				saves++;
@@ -200,7 +200,7 @@ describe("README", () => {
 		c.dispose(r);
 
 		let plain = 0;
-		const loop = root((c) => {
+		const loop = c.root((c) => {
 			c.spawn((c) => {
 				const doc = c.get(draft);
 				plain++;
@@ -223,8 +223,8 @@ describe("README", () => {
 				return d.promise;
 			}
 		};
-		const draft = signal({ text: "a", updatedAt: 0 });
-		const r = root((c) => {
+		const draft = c.signal({ text: "a", updatedAt: 0 });
+		const r = c.root((c) => {
 			c.spawn((c) => {
 				const doc = c.get(draft);
 				c.suspend(api.save(doc), (saved) => {
@@ -247,9 +247,9 @@ describe("README", () => {
 			doc: () => Promise.resolve({ text: "Hello", translatable: true })
 		};
 		const translate = (text, lang) => (lang === "en" ? text : `${text} (${lang})`);
-		const language = signal("en");
+		const language = c.signal("en");
 		let view;
-		const r = root((c) => {
+		const r = c.root((c) => {
 			view = c.task((c) => c.suspend(api.doc(1), (doc) => (doc.translatable ? translate(doc.text, c.get(language)) : doc.text)));
 			c.effect((c) => {
 				c.get(view);
@@ -275,9 +275,9 @@ describe("README", () => {
 				return d.promise;
 			}
 		};
-		const authToken = signal("t1");
+		const authToken = c.signal("t1");
 		const shown = [];
-		const r = root((c) => {
+		const r = c.root((c) => {
 			const data = c.task((c) => {
 				const token = c.get(authToken);
 				c.shield();

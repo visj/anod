@@ -1,5 +1,5 @@
 import { describe, test, expect, errorsOf } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -26,7 +26,7 @@ function thrown(fn) {
 
 describe("the controller is aborted before cleanups run", () => {
     test("compute re-run", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const seen = [];
         const comp = c.compute((cx) => {
             const v = cx.get(s);
@@ -53,7 +53,7 @@ describe("the controller is aborted before cleanups run", () => {
     });
 
     test("effect re-run", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const seen = [];
         c.effect((cx) => {
             cx.get(s);
@@ -95,7 +95,7 @@ describe("teardown runs abort, then finalize, then children, then cleanups", () 
     }
 
     test("re-run of a run still in flight", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         inflight(s, log);
         c.set(s, 1);
@@ -103,7 +103,7 @@ describe("teardown runs abort, then finalize, then children, then cleanups", () 
     });
 
     test("dispose of a run still in flight", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         const e = inflight(s, log);
         c.dispose(e);
@@ -111,7 +111,7 @@ describe("teardown runs abort, then finalize, then children, then cleanups", () 
     });
 
     test("a compute aborts before its cleanups, on re-run and dispose", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         const comp = c.compute((cx) => {
             const v = cx.get(s);
@@ -129,7 +129,7 @@ describe("teardown runs abort, then finalize, then children, then cleanups", () 
 
 describe("a cleanup error is a PANIC, raised once the teardown has finished", () => {
     test("every cleanup still runs, in reverse order, and the first error is raised", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         c.effect((cx) => {
             cx.get(s);
@@ -155,7 +155,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
     });
 
     test("a compute's re-run fails before its fn, and the next change runs it again", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         let runs = 0;
         const comp = c.compute((cx) => {
             runs++;
@@ -179,7 +179,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
     });
 
     test("an effect's own recover handler catches the first, the writer gets the second, and the effect re-runs", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const caught = [];
         let runs = 0;
         const e = c.effect((cx) => {
@@ -213,11 +213,11 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
     });
 
     test("an owner's handler gets what the effect's own handlers pass on, and the effect is disposed", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const caught = [];
         let runs = 0;
         let e;
-        root((r) => {
+        c.root((r) => {
             r.recover((err) => {
                 caught.push("root: " + err.error.message);
             });
@@ -240,7 +240,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
     });
 
     test("an unhandled one reaches the writer", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         c.effect((cx) => {
             cx.get(s);
             cx.cleanup(() => {
@@ -252,7 +252,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
 
     test("dispose() finishes the disposal, then throws what no handler took", () => {
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
             r.effect((cx) => {
                 cx.cleanup(() => {
@@ -275,7 +275,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
 
     test("a disposed root's own handler takes its children's errors", () => {
         const caught = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.recover((err) => {
                 caught.push(err.error.message);
             });
@@ -312,9 +312,9 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
     });
 
     test("a failed re-run keeps its own error when its teardown throws, and the writer gets the teardown's", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const caught = [];
-        root((r) => {
+        c.root((r) => {
             r.recover((err) => {
                 caught.push(err.error.message);
             });
@@ -344,10 +344,10 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
     });
 
     test("a finalizer that throws fails the run it ends", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const caught = [];
         let e;
-        root((r) => {
+        c.root((r) => {
             r.recover((err) => {
                 caught.push(err.error.message);
             });
@@ -371,7 +371,7 @@ describe("a run that suspends is torn down by the next run", () => {
     const tick = () => new Promise((r) => setTimeout(r, 0));
 
     test("spawn whose suspending runs settle", async () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         c.spawn((cx) => {
             const v = cx.get(s);
@@ -390,7 +390,7 @@ describe("a run that suspends is torn down by the next run", () => {
     });
 
     test("spawn still in flight", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         c.spawn((cx) => {
             const v = cx.get(s);
@@ -404,7 +404,7 @@ describe("a run that suspends is torn down by the next run", () => {
     });
 
     test("task whose first run is still in flight", async () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         const t = c.task((cx) => {
             const v = cx.get(s);
@@ -423,8 +423,8 @@ describe("a run that suspends is torn down by the next run", () => {
 describe("teardown order across a tree", () => {
     test("three levels: deepest first, siblings last-first, own cleanups last, on re-run and on dispose", () => {
         const log = [];
-        const s = signal(0);
-        const r = root((r) => {
+        const s = c.signal(0);
+        const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
             r.effect((cx) => {
                 cx.get(s);
@@ -452,7 +452,7 @@ describe("teardown order across a tree", () => {
 
     test("a root's computes, effects and subscriptions go in reverse creation order, then its own cleanups in reverse", () => {
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.cleanup(() => log.push("r1"));
             r.cleanup(() => log.push("r2"));
             r.compute((cx) => {
@@ -471,7 +471,7 @@ describe("teardown order across a tree", () => {
                 cx.cleanup(() => log.push("k2"));
                 return 1;
             });
-            r.subscribe(signal(0), () => {});
+            r.subscribe(c.signal(0), () => {});
         });
         c.dispose(r);
         c.dispose(r);
@@ -479,9 +479,9 @@ describe("teardown order across a tree", () => {
     });
 
     test("the cleanups of an effect's run, of its children and of its computes each run once per run", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const counts = { e: 0, k: 0, ch: 0, runs: 0 };
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect((cx) => {
                 cx.get(s);
                 counts.runs++;
@@ -504,7 +504,7 @@ describe("teardown order across a tree", () => {
     test("a parent spawn and its child spawn in flight: parent abort and finalizer, the child's teardown, then the parent's cleanup", () => {
         const log = [];
         const never = new Promise(() => {});
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.spawn((cx) => {
                 cx.controller().signal.addEventListener("abort", () => log.push("P abort"));
                 cx.finalize(() => log.push("P finalize"));
@@ -523,7 +523,7 @@ describe("teardown order across a tree", () => {
     });
 
     test("an owner's re-run tears down a child spawn in flight: the child's abort, finalizer and cleanup, before the owner's cleanup", () => {
-        const route = signal(0);
+        const route = c.signal(0);
         const log = [];
         const owner = c.effect((cx) => {
             const v = cx.get(route);
@@ -546,8 +546,8 @@ describe("what a cleanup sees", () => {
     test("in a root's cleanup every child of every kind already reads DISPOSED", () => {
         const kids = [];
         let seen;
-        const r = root((r) => {
-            kids.push(r.compute(() => 1), r.task(() => Promise.resolve(1)), r.effect(() => {}), r.spawn(() => Promise.resolve()), r.subscribe(signal(0), () => {}));
+        const r = c.root((r) => {
+            kids.push(r.compute(() => 1), r.task(() => Promise.resolve(1)), r.effect(() => {}), r.spawn(() => Promise.resolve()), r.subscribe(c.signal(0), () => {}));
             r.cleanup(() => {
                 seen = kids.map((k) => k.is(Status.Disposed));
             });
@@ -557,9 +557,9 @@ describe("what a cleanup sees", () => {
     });
 
     test("on an owner's re-run the owner's cleanup reads c.is(DISPOSED) false, the replaced child's reads true", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 cx.get(s);
                 cx.cleanup(() => log.push("owner " + cx.is(Status.Disposed)));
@@ -573,9 +573,9 @@ describe("what a cleanup sees", () => {
     });
 
     test("a spawn's cleanup reads DISPOSED on dispose and not on a re-run, and never LOADING", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.spawn((cx) => {
                 const v = cx.get(s);
                 cx.cleanup(() => log.push(v + ":" + cx.is(Status.Disposed) + ":" + cx.is(Status.Loading)));
@@ -588,9 +588,9 @@ describe("what a cleanup sees", () => {
     });
 
     test("a later child's cleanup can still read an earlier sibling compute during the root's teardown", () => {
-        const s = signal(5);
+        const s = c.signal(5);
         let seen = null;
-        const r = root((r) => {
+        const r = c.root((r) => {
             const k = r.compute((cx) => cx.get(s) * 2);
             r.effect((cx) => {
                 cx.cleanup(() => {
@@ -604,7 +604,7 @@ describe("what a cleanup sees", () => {
 
     test("a root's cleanup that reads a compute it created throws, the other cleanups still run, and dispose() throws it", () => {
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             const k = r.compute(() => 5);
             r.cleanup(() => c.peek(k));
             r.cleanup(() => log.push("other"));
@@ -622,8 +622,8 @@ describe("what a cleanup sees", () => {
     });
 
     test("reads through c in a cleanup throw, for effects and computes; c.loading() with no argument does not", () => {
-        const s = signal(0);
-        const t = signal(0);
+        const s = c.signal(0);
+        const t = c.signal(0);
         const out = [];
         const attempt = (tag, f) => {
             try {
@@ -633,7 +633,7 @@ describe("what a cleanup sees", () => {
                 out.push(tag + ":throws");
             }
         };
-        root((r) => {
+        c.root((r) => {
             const k = r.compute(() => 1);
             r.effect((cx) => {
                 cx.get(t);
@@ -657,9 +657,9 @@ describe("what a cleanup sees", () => {
 
 describe("the controller in a teardown", () => {
     test("an abort listener that asks for the controller does not hand the cleanup a live one, for an effect and a compute", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(s);
                 cx.controller().signal.addEventListener("abort", () => {
@@ -683,9 +683,9 @@ describe("the controller in a teardown", () => {
     });
 
     test("an owner's cleanup sees its controller aborted, even after a child's cleanup asked the owner for it", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(s);
                 cx.controller();
@@ -700,9 +700,9 @@ describe("the controller in a teardown", () => {
     });
 
     test("a grandchild's cleanup reads the re-running grandparent's controller as aborted", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect((top) => {
                 const v = top.get(s);
                 top.controller();
@@ -720,7 +720,7 @@ describe("the controller in a teardown", () => {
     });
 
     test("a cleanup that reads another live node's controller gets its live one", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         let other;
         let otherCtrl;
         const seen = [];
@@ -739,10 +739,10 @@ describe("the controller in a teardown", () => {
     });
 
     test("a node a cleanup creates during its owner's re-run gets a live controller", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let O;
-        root((r) => {
+        c.root((r) => {
             O = r.effect((cx) => {
                 const v = cx.get(s);
                 cx.effect((cx2) => {
@@ -763,9 +763,9 @@ describe("nodes and registrations a teardown makes", () => {
     /** A hook added in a teardown runs at once, on a re-run as on a
      *  disposal: it never joins the next run (round 10, D11). */
     test("a cleanup that registers a cleanup: it runs at once, on a re-run as on dispose", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(s);
                 cx.cleanup(() => {
@@ -783,10 +783,10 @@ describe("nodes and registrations a teardown makes", () => {
     /** Regression: the teardown popped the node a cleanup added instead
      *  of the oldest child, which stayed alive as a stray child. */
     test("a child's cleanup that creates a node on the re-running owner does not keep an old child alive", () => {
-        const s = signal(0);
-        const t = signal(0);
+        const s = c.signal(0);
+        const t = c.signal(0);
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(s);
                 cx.effect((cx2) => {
@@ -812,10 +812,10 @@ describe("nodes and registrations a teardown makes", () => {
     });
 
     test("a node a child's cleanup creates on the re-running owner survives that re-run and goes with the next", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let O;
-        const r = root((r) => {
+        const r = c.root((r) => {
             O = r.effect((cx) => {
                 const v = cx.get(s);
                 cx.effect((cx2) => {
@@ -842,10 +842,10 @@ describe("nodes and registrations a teardown makes", () => {
     });
 
     test("a node the owner's own cleanup creates on a re-run belongs to the next run", () => {
-        const s = signal(0);
-        const t = signal(0);
+        const s = c.signal(0);
+        const t = c.signal(0);
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(s);
                 cx.cleanup(() => {
@@ -873,9 +873,9 @@ describe("nodes and registrations a teardown makes", () => {
 
     test("during a root's dispose, a cleanup that creates a child on a sibling not yet torn down: the child runs, and goes before that sibling's cleanups", () => {
         const log = [];
-        const s = signal(0);
+        const s = c.signal(0);
         let A;
-        const r = root((r) => {
+        const r = c.root((r) => {
             A = r.effect((cx) => {
                 cx.cleanup(() => log.push("A"));
             });
@@ -898,7 +898,7 @@ describe("nodes and registrations a teardown makes", () => {
     test("a child's cleanup that disposes an earlier sibling not yet torn down: each is torn down once", () => {
         const log = [];
         let a;
-        const r = root((r) => {
+        const r = c.root((r) => {
             a = r.effect((cx) => {
                 cx.cleanup(() => log.push("a"));
             });
@@ -915,11 +915,11 @@ describe("nodes and registrations a teardown makes", () => {
 
     test("a cleanup that disposes another root: that root goes once the cleanup returns, within the same dispose()", () => {
         const log = [];
-        const r2 = root((r) => {
+        const r2 = c.root((r) => {
             r.cleanup(() => log.push("r2"));
             r.effect((cx) => cx.cleanup(() => log.push("r2-child")));
         });
-        const r1 = root((r) => {
+        const r1 = c.root((r) => {
             r.cleanup(() => {
                 log.push("r1");
                 c.dispose(r2);
@@ -932,10 +932,10 @@ describe("nodes and registrations a teardown makes", () => {
     });
 
     test("a child's cleanup that disposes its owner during the owner's re-run: the re-run happens, then one teardown", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let o;
-        root((r) => {
+        c.root((r) => {
             o = r.effect((cx) => {
                 const v = cx.get(s);
                 log.push("run" + v);
@@ -958,7 +958,7 @@ describe("nodes and registrations a teardown makes", () => {
     test("a late registration on a disposed node: c.cleanup() and c.finalize() run at once, creating a child throws", async () => {
         const d = deferred();
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.spawn((cx) => {
                 /** A plain callback: nothing stops it. */
                 d.promise.then(() => {
@@ -981,9 +981,9 @@ describe("nodes and registrations a teardown makes", () => {
 
 describe("writes made by cleanups", () => {
     test("a child's cleanup writing during its root's dispose: a reader outside sees it after the teardown, a sibling in the tree never runs for it", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect((cx) => log.push("A" + cx.get(s)));
             r.effect((cx) => {
                 cx.cleanup(() => cx.set(s, 1));
@@ -996,10 +996,10 @@ describe("writes made by cleanups", () => {
     });
 
     test("an effect's cleanup that writes its own dep on a re-run: the run reads the old value, then one more run", () => {
-        const s = signal(0);
-        const s2 = signal(0);
+        const s = c.signal(0);
+        const s2 = c.signal(0);
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect((cx) => {
                 const a = cx.get(s);
                 const b = cx.get(s2);
@@ -1013,10 +1013,10 @@ describe("writes made by cleanups", () => {
     });
 
     test("batch() inside a cleanup during an idle dispose: one flush for both writes", () => {
-        const a = signal(0);
-        const b = signal(0);
+        const a = c.signal(0);
+        const b = c.signal(0);
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.cleanup(() => c.batch(() => {
                 c.set(a, 1);
                 c.set(b, 1);
@@ -1031,7 +1031,7 @@ describe("writes made by cleanups", () => {
 
 describe("teardown errors reach the caller in the order they happened", () => {
     test("a root whose two children and own cleanup throw: dispose() throws one Defect, in teardown order", () => {
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.cleanup(() => {
                 throw "root";
             });
@@ -1049,7 +1049,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
 
     test("a root with a handler: the handler takes the first teardown error, dispose() throws the second", () => {
         const handled = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.recover((e) => handled.push(e.error));
             r.effect((cx) => cx.cleanup(() => {
                 throw "row1";
@@ -1064,7 +1064,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
     });
 
     test("two roots disposed in one batch, each with two failing cleanups: the batch throws all four, in the order they happened", () => {
-        const a = root((r) => {
+        const a = c.root((r) => {
             r.cleanup(() => {
                 throw "a2";
             });
@@ -1072,7 +1072,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
                 throw "a1";
             });
         });
-        const b = root((r) => {
+        const b = c.root((r) => {
             r.cleanup(() => {
                 throw "b2";
             });
@@ -1089,13 +1089,13 @@ describe("teardown errors reach the caller in the order they happened", () => {
 
     test("a cleanup that disposes another root whose cleanup throws: dispose() throws both, in the order the teardowns ended", () => {
         let r2;
-        const r1 = root((r) => {
+        const r1 = c.root((r) => {
             r.cleanup(() => {
                 c.dispose(r2);
                 throw "r1";
             });
         });
-        r2 = root((r) => {
+        r2 = c.root((r) => {
             r.cleanup(() => {
                 throw "r2";
             });
@@ -1108,12 +1108,12 @@ describe("teardown errors reach the caller in the order they happened", () => {
     test("each kind created from a root's cleanups during its disposal throws, and dispose() throws them all", () => {
         const log = [];
         const kinds = ["compute", "task", "effect", "spawn", "subscribe"];
-        const r = root((r) => {
+        const r = c.root((r) => {
             for (const k of kinds) {
                 r.cleanup(() => {
                     log.push(k);
                     if (k === "subscribe") {
-                        r.subscribe(signal(0), () => log.push("ran " + k));
+                        r.subscribe(c.signal(0), () => log.push("ran " + k));
                     } else {
                         r[k](() => log.push("ran " + k));
                     }
@@ -1128,7 +1128,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
 
     test("a root's handler that creates a child while the root is being disposed: the creation error reaches the caller", () => {
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.recover((e) => {
                 log.push("h:" + e.error);
                 r.effect(() => log.push("created"));
@@ -1146,7 +1146,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
     test("an effect disposed on its own whose cleanup throws: its owner's handler takes it, and dispose() does not throw", () => {
         const errs = [];
         let a;
-        root((r) => {
+        c.root((r) => {
             r.recover((e) => errs.push(e.error));
             a = r.effect((cx) => {
                 cx.cleanup(() => {
@@ -1179,7 +1179,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
     test("a compute disposed on its own whose cleanup throws: the flush throws it, and its root's handler takes it only when the root disposes it", () => {
         const errs = [];
         let k;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.recover((e) => errs.push(e.error));
             k = r.compute((cx) => {
                 cx.cleanup(() => {
@@ -1201,11 +1201,11 @@ describe("teardown errors reach the caller in the order they happened", () => {
     });
 
     test("an effect that fails on a re-run through a compute it reads: the cleanups of the old run and of the failed run each run once", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         const errs = [];
         let a;
-        root((r) => {
+        c.root((r) => {
             r.recover((e) => errs.push(e.error));
             const k = r.compute((cx) => {
                 if (cx.get(s) === 1) {
@@ -1228,7 +1228,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
 
     test("a throw inside a batch inside a cleanup: the teardown finishes, and the error surfaces once", () => {
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect((cx) => cx.cleanup(() => {
                 c.batch(() => {
                     throw "inner";

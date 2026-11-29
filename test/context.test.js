@@ -1,5 +1,5 @@
 import { describe, test, expect, expectCollected } from "#test-runner";
-import { signal, channel, root, c, Mode, Status } from "#anod";
+import { c, Mode, Status } from "#anod";
 
 /**
  * The context of a task or a spawn belongs to one activation. It ends
@@ -30,7 +30,7 @@ const ENDED = /run that has ended/;
 
 describe("a context belongs to one activation", () => {
 	test("a spawn's context ends when it runs again, and the new run gets a new one", () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const ctxs = [];
 		const sp = c.spawn((c) => {
 			c.get(s);
@@ -61,7 +61,7 @@ describe("a context belongs to one activation", () => {
 	});
 
 	test("a bound task's and a bound spawn's context end too", () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const ctxs = [];
 		const t = c.task(s, (val, c) => {
 			ctxs.push(c);
@@ -96,8 +96,8 @@ describe("a context belongs to one activation", () => {
 	});
 
 	test("a spawn's cleanup writes through the context during the teardown, at a re-run and at disposal", () => {
-		const s = signal(0);
-		const open = signal(false);
+		const s = c.signal(0);
+		const open = c.signal(false);
 		const sp = c.spawn((c) => {
 			c.get(s);
 			c.set(open, true);
@@ -113,7 +113,7 @@ describe("a context belongs to one activation", () => {
 	});
 
 	test("a shielded spawn's context lasts until its teardown", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const d = deferred();
 		const ctxs = [];
 		const ef = c.effect((c) => {
@@ -139,7 +139,7 @@ describe("a context belongs to one activation", () => {
 describe("an ended context", () => {
 	/** A spawn's and a task's context, both ended by a re-run. */
 	function ended() {
-		const s = signal(0);
+		const s = c.signal(0);
 		let spawnCtx, taskCtx;
 		const sp = c.spawn((c) => {
 			if (c.get(s) === 0) {
@@ -192,7 +192,7 @@ describe("an ended context", () => {
 		expect(() => spawnCtx.effect(() => {})).toThrow(ENDED);
 		expect(() => spawnCtx.spawn(() => {})).toThrow(ENDED);
 		expect(() => spawnCtx.subscribe(s, () => {})).toThrow(ENDED);
-		const ch = channel(0);
+		const ch = c.channel(0);
 		let posted = false;
 		expect(() => spawnCtx.post(ch, () => { posted = true; })).toThrow(ENDED);
 		expect([posted, ch.is(Status.Loading)]).toEqual([false, false]);
@@ -237,7 +237,7 @@ describe("an ended context", () => {
 
 describe("code that outlives its activation", () => {
 	test("c.current() in a plain callback tells stale code to stop", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const ds = [deferred(), deferred()];
 		const log = [];
 		const sp = c.spawn((c) => {
@@ -271,7 +271,7 @@ describe("code that outlives its activation", () => {
 
 describe("a write through the context of a run that waits", () => {
 	test("while the spawn waits at c.suspend(), a listener's write lands at once", async () => {
-		const x = signal(0);
+		const x = c.signal(0);
 		const d = deferred();
 		let listener;
 		const sp = c.spawn((c) => {
@@ -289,8 +289,8 @@ describe("a write through the context of a run that waits", () => {
 	});
 
 	test("a step's writes land together, when it returns", async () => {
-		const a = signal(0);
-		const b = signal(0);
+		const a = c.signal(0);
+		const b = c.signal(0);
 		const seen = [];
 		c.effect((c) => {
 			seen.push(c.get(a) + ":" + c.get(b));
@@ -310,7 +310,7 @@ describe("a write through the context of a run that waits", () => {
 	});
 
 	test("after the spawn settled, a listener's write lands at once", async () => {
-		const x = signal(0);
+		const x = c.signal(0);
 		let listener;
 		const sp = c.spawn((c) => {
 			listener = (value) => {

@@ -20,7 +20,7 @@
  *   doesn't compile under strict: U is inferred from the `null` seed.
  */
 import { describe, test, expect } from "#test-runner";
-import { c, signal } from "#anod";
+import { c } from "#anod";
 import { Defect } from "#anod-internal";
 import { spawnSync } from "node:child_process";
 
@@ -35,7 +35,7 @@ const flush = async (n = 20) => {
 function runIsolated(body) {
 	const src = new URL("../../src/index.js", import.meta.url).href;
 	const script =
-		`import { root, signal, c } from ${JSON.stringify(src)};\n` +
+		`import { c } from ${JSON.stringify(src)};\n` +
 		`const rejected = []; process.on("unhandledRejection", (r) => { rejected.push(r !== null && typeof r === "object" && "type" in r ? "Defect:" + String(r.error) : String(r)); });\n` +
 		body;
 	const args = process.versions.bun !== void 0 ? ["-e", script] : ["--input-type=module", "-e", script];
@@ -70,7 +70,7 @@ describe("c.set(): the same verb on a signal and on a task", () => {
 		const out = runIsolated(`
 			const r = c.task(() => 0);
 			const log = [];
-			root((rc) => {
+			c.root((rc) => {
 				rc.recover((e) => log.push("root " + e.error));
 				rc.spawn((c) => {
 					c.suspend(Promise.resolve(), () => {

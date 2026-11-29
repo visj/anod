@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Mode, Status } from "#anod";
+import { c, Mode, Status } from "#anod";
 
 /**
  * Async nodes in ordinary app code, with the network faked: searches
@@ -55,10 +55,10 @@ describe("search as you type", () => {
     test("a spawn re-run on every keystroke renders only the last query's result, and aborts the others", async () => {
         /** README Spawn: "When a spawn re-runs, any in-flight async work from the previous run is silently dropped"; c.controller(): aborted on re-run. */
         const api = fakeApi();
-        const query = signal("a");
+        const query = c.signal("a");
         const rendered = [];
         let s;
-        const r = root((r) => {
+        const r = c.root((r) => {
             s = r.spawn((c) => {
                 const q = c.get(query);
                 c.suspend(api(q, c.controller().signal), (res) => {
@@ -82,10 +82,10 @@ describe("search as you type", () => {
     test("a task derived from the query, shown with c.loading(), shows loading once per burst and only the last result", async () => {
         /** README Task: "Readers of a task run when it starts loading again ... A task that re-runs while it is still loading doesn't tell them twice." */
         const api = fakeApi();
-        const query = signal("a");
+        const query = c.signal("a");
         const log = [];
         let results;
-        const r = root((r) => {
+        const r = c.root((r) => {
             results = r.task(query, (q, c) => api(q, c.controller().signal), "none");
             r.effect((c) => {
                 log.push(c.loading(results) ? "loading:" + c.get(results) : "show:" + c.get(results));
@@ -111,10 +111,10 @@ describe("search as you type", () => {
 describe("loading and error state in the UI", () => {
     test("c.loading() and c.error() follow a task through settle, reload, fail, and recover", async () => {
         /** README "Async state checks": pending true while loading; rejected gives the error or null; a failed task keeps its failure while it reloads (src doc startedLoading). */
-        const id = signal(1);
+        const id = c.signal(1);
         const reqs = [];
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             const user = r.task(id, (i, c) => {
                 const d = deferred();
                 reqs.push(d);
@@ -143,10 +143,10 @@ describe("loading and error state in the UI", () => {
 
     test("a reader of a failed task that reloads sees the old error and pending together, then the new value", async () => {
         /** src startedLoading: "A task that failed keeps its failure while it loads again ... c.error() returns it." */
-        const id = signal(1);
+        const id = c.signal(1);
         const reqs = [];
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             const user = r.task(id, (i, c) => {
                 const d = deferred();
                 reqs.push(d);
@@ -169,7 +169,7 @@ describe("loading and error state in the UI", () => {
 describe("README examples", () => {
     test("the c.suspend() example: a plain .then finishes the replaced run, the step does not", async () => {
         /** README c.suspend(): output "await: data from /a", "await: data from /b", "suspend: data from /b". */
-        const url = signal("/a");
+        const url = c.signal("/a");
         const loads = [];
         const load = (u) => {
             const d = deferred();
@@ -177,7 +177,7 @@ describe("README examples", () => {
             return d.promise.then(() => "data from " + u);
         };
         const out = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.spawn((c) => {
                 load(c.get(url)).then((data) => {
                     out.push("await: " + data);
@@ -200,7 +200,7 @@ describe("README examples", () => {
     });
     test("the order total example: two steps over promises settle with the total, and a changed order drops the old steps", async () => {
         /** README §4: "If order changes, the task re-runs, and the steps the old run hadn't reached are dropped." */
-        const order = signal({ address: "Main St 1", coupon: "SPRING" });
+        const order = c.signal({ address: "Main St 1", coupon: "SPRING" });
         const shipping = [];
         const getShipping = (address) => {
             const d = deferred();
@@ -214,7 +214,7 @@ describe("README examples", () => {
         };
         const getDiscount = () => Promise.resolve(1);
         let total;
-        const r = root((r) => {
+        const r = c.root((r) => {
             total = r.task((c) =>
                 c.suspend(getShipping(c.get(order).address), (quotes) => {
                     const quote = quotes[0];
@@ -256,10 +256,10 @@ describe("README examples", () => {
                 this.closed = true;
             }
         }
-        const url = signal("ws://a");
-        const outgoing = signal("");
+        const url = c.signal("ws://a");
+        const outgoing = c.signal("");
         let s;
-        const r = root((r) => {
+        const r = c.root((r) => {
             s = r.spawn((c) => {
                 const ws = new FakeSocket(c.get(url));
                 c.cleanup(() => ws.close());
@@ -298,9 +298,9 @@ describe("README examples", () => {
             });
             return d.promise;
         };
-        const todoList = signal(["buy milk", "write docs"]);
+        const todoList = c.signal(["buy milk", "write docs"]);
         const log = [];
-        const app = root((c) => {
+        const app = c.root((c) => {
             c.spawn((c) => {
                 const items = c.get(todoList);
                 c.shield(true);

@@ -1,13 +1,13 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c } from "#anod";
+import { c } from "#anod";
 
 describe("update", () => {
     test("does not register a dependency on the subcomputation", () => {
         /** Changed 2026-11-23 (snapshot): a root fn is a run, so the write is made after it returns. */
-        const s1 = signal(1);
+        const s1 = c.signal(1);
         let outerCount = 0;
         let innerCount = 0;
-        root(r => {
+        c.root(r => {
             r.effect(c => {
                 outerCount++;
                 c.effect(c2 => {
@@ -26,7 +26,7 @@ describe("update", () => {
 
     describe("may update", () => {
         test("does not trigger downstream computations unless changed", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             let order = "";
             const c1 = c.compute(c => {
                 order += "c1";
@@ -49,8 +49,8 @@ describe("update", () => {
         });
 
         test("updates downstream pending nodes", () => {
-            const s1 = signal(0);
-            const s2 = signal(0);
+            const s1 = c.signal(0);
+            const s2 = c.signal(0);
             let order = "";
 
             const c1 = c.compute(c => {
@@ -58,7 +58,7 @@ describe("update", () => {
                 return c.get(s1) === 0;
             });
 
-            root(r => {
+            c.root(r => {
                 r.effect(c => {
                     c.get(c1);
                     order += "e1";

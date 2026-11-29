@@ -1,5 +1,5 @@
 import { describe, test, expect, SRC } from "#test-runner";
-import { signal, root, c } from "#anod";
+import { c } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -65,7 +65,7 @@ describe("refresh()", () => {
 		});
 
 		test("re-runs only the node, unlike notify() on a dependency", () => {
-			const s = signal(1);
+			const s = c.signal(1);
 			let runsA = 0;
 			let runsB = 0;
 			const a = c.compute((c) => { runsA++; return c.get(s); });
@@ -110,7 +110,7 @@ describe("refresh()", () => {
 				}
 			};
 			const seen = [];
-			const r = root((r) => {
+			const r = c.root((r) => {
 				const value = r.compute((c) => {
 					const onChange = () => c.refresh();
 					listeners.add(onChange);
@@ -203,10 +203,10 @@ describe("refresh()", () => {
 		});
 
 		test("refreshed from another node's run, it runs in the same flush", () => {
-			const go = signal(0);
+			const go = c.signal(0);
 			let target;
 			const seen = [];
-			root((r) => {
+			c.root((r) => {
 				target = r.effect(() => { seen.push("target"); });
 				r.effect(go, (n) => {
 					if (n > 0) {
@@ -222,7 +222,7 @@ describe("refresh()", () => {
 	describe("subscription", () => {
 		test("runs again, with its dep unchanged", () => {
 			const store = { title: "a" };
-			const s = signal(0);
+			const s = c.signal(0);
 			const seen = [];
 			const a = c.subscribe(s, () => { seen.push(store.title); });
 			store.title = "b";
@@ -231,7 +231,7 @@ describe("refresh()", () => {
 		});
 
 		test("refresh() during its own run runs it once more, after the run", () => {
-			const s = signal(1);
+			const s = c.signal(1);
 			let runs = 0;
 			const a = c.subscribe(s, () => {
 				runs++;
@@ -244,7 +244,7 @@ describe("refresh()", () => {
 		});
 
 		test("a bound subscription runs again with the same value", () => {
-			const s = signal(1);
+			const s = c.signal(1);
 			const seen = [];
 			const a = c.subscribe(s, (v) => { seen.push(v); });
 			c.refresh(a);
@@ -252,7 +252,7 @@ describe("refresh()", () => {
 		});
 
 		test("throws on a disposed subscription", () => {
-			const a = c.subscribe(signal(1), () => {});
+			const a = c.subscribe(c.signal(1), () => {});
 			c.dispose(a);
 			expect(() => c.refresh(a)).toThrow();
 		});
@@ -398,7 +398,7 @@ describe("refresh() of async nodes", () => {
 		const reqs = [];
 		const log = [];
 		let t;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			t = r.task((c) => {
 				n++;
 				const d = deferred();
@@ -428,7 +428,7 @@ describe("refresh() of async nodes", () => {
 		/** README c.refresh(): "as c.refresh() from inside its run"; "While the engine is busy, the node's own run included, the refresh is queued". */
 		const api = fakeApi();
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((c) => {
 				c.suspend(api(api.calls.length), (res) => {
 					seen.push(res);
@@ -453,7 +453,7 @@ describe("refresh() of async nodes", () => {
 		/** README c.suspend(): "the continuation's own writes and disposals: they land when the step ends". */
 		let runs = 0;
 		let changed = null;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((c) => {
 				const run = ++runs;
 				c.suspend(Promise.resolve(), () => {

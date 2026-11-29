@@ -1,5 +1,5 @@
 import { describeSrc, test, expect } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 
 /**
  * The links and waiter entries async nodes leave behind: reads across
@@ -48,7 +48,7 @@ function waiterCount(node) {
 
 describeSrc("reads across steps keep one link", () => {
 	test("a spawn reading a signal in its fn and in its step keeps one link to it across runs", async () => {
-		const x = signal(0);
+		const x = c.signal(0);
 		const sp = c.spawn((c) => {
 			c.get(x);
 			c.suspend(tick(), () => {
@@ -65,9 +65,9 @@ describeSrc("reads across steps keep one link", () => {
 	});
 
 	test("a spawn re-run after its step read does not pile up links", async () => {
-		const x = signal(0);
+		const x = c.signal(0);
 		let sp;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			sp = r.spawn((c) => {
 				const v = c.get(x);
 				c.suspend(Promise.resolve(v), () => {
@@ -90,7 +90,7 @@ describeSrc("reads across steps keep one link", () => {
 	});
 
 	test("a sync spawn reading a signal in its fn and in its step callback keeps one link to it", () => {
-		const x = signal(0);
+		const x = c.signal(0);
 		const t = c.task(() => 1);
 		const sp = c.spawn((c) => {
 			c.get(x);
@@ -123,9 +123,9 @@ describeSrc("reads across steps keep one link", () => {
 			}
 		];
 		for (const form of forms) {
-			const id = signal(0);
+			const id = c.signal(0);
 			let t, s;
-			const r = root((r) => {
+			const r = c.root((r) => {
 				t = r.task(id, (i, c) => c.suspend(Promise.resolve(i), (v) => v));
 				s = r.spawn((c) => form(c, t));
 			});
@@ -142,7 +142,7 @@ describeSrc("reads across steps keep one link", () => {
 	});
 
 	test("a callback suspend on a promise links nothing: a spawn stepping through 100 promises keeps only what it read", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		let node = null;
 		let task = null;
 		let done = false;
@@ -153,7 +153,7 @@ describeSrc("reads across steps keep one link", () => {
 			}
 			c.suspend(Promise.resolve(v + 1), (w) => steps(c, w, n - 1));
 		}
-		root((r) => {
+		c.root((r) => {
 			node = r.spawn((c) => {
 				steps(c, c.get(s), 100);
 			});
@@ -169,7 +169,7 @@ describeSrc("reads across steps keep one link", () => {
 	test("a spawn stepping through array suspends of promises keeps no deps and no responder slots", async () => {
 		let node = null;
 		let rounds = 0;
-		root((r) => {
+		c.root((r) => {
 			node = r.spawn((cx) => {
 				function loop(i) {
 					if (i === 200) {
@@ -192,7 +192,7 @@ describeSrc("reads across steps keep one link", () => {
 
 describeSrc("waiter entries", () => {
 	test("a waiter re-running while the task loads leaves one entry per form", () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const t = c.task((c) => c.suspend(new Promise(() => {})), 0);
 		c.spawn((c) => {
 			c.get(s);
@@ -213,10 +213,10 @@ describeSrc("waiter entries", () => {
 	});
 
 	test("a task re-run on every keystroke while a spawn waits leaves one entry, then none once it settles", async () => {
-		const q = signal("");
+		const q = c.signal("");
 		const ds = [];
 		let t;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			t = r.task(q, (v, c) => {
 				const d = deferred();
 				ds.push(d);
@@ -238,7 +238,7 @@ describeSrc("waiter entries", () => {
 	});
 
 	test("a spawn re-run while its array suspend is blocked leaves no entry on the members", () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const a = c.task((c) => c.suspend(new Promise(() => {})));
 		const b = c.task((c) => c.suspend(new Promise(() => {})));
 		c.spawn((c) => {
@@ -254,7 +254,7 @@ describeSrc("waiter entries", () => {
 	test("disposing the waiters empties the task's waiter list, a forced shielded one included", async () => {
 		const d = deferred();
 		const t = c.task((c) => c.suspend(d.promise), 0);
-		const r1 = root((r) => {
+		const r1 = c.root((r) => {
 			r.spawn((c) => {
 				c.suspend(t, () => {}, () => {});
 			});
@@ -266,7 +266,7 @@ describeSrc("waiter entries", () => {
 			});
 		});
 		const log = [];
-		const r2 = root((r) => {
+		const r2 = c.root((r) => {
 			r.spawn((c) => {
 				c.shield(true);
 				c.suspend(t, (v) => {
@@ -286,11 +286,11 @@ describeSrc("waiter entries", () => {
 	test("a disposed spawn that waited on a task in another root leaves no link or entry on it", async () => {
 		let t;
 		const d = deferred();
-		const holder = root((r) => {
+		const holder = c.root((r) => {
 			t = r.task((c) => c.suspend(d.promise, (v) => v));
 		});
 		let s;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			s = r.spawn((c) => {
 				c.suspend(t, () => {
 					c.suspend(new Promise(() => {}), () => {});
@@ -309,12 +309,12 @@ describeSrc("waiter entries", () => {
 
 describeSrc("steps that read the same signals", () => {
 	test("link each signal once, however many steps read it", async () => {
-		const a = signal(1);
-		const b = signal(2);
-		const d = signal(3);
+		const a = c.signal(1);
+		const b = c.signal(2);
+		const d = c.signal(3);
 		const gate = deferred();
 		let node;
-		root((r) => {
+		c.root((r) => {
 			node = r.spawn((c) => {
 				const step = (i) => {
 					c.get(a);
@@ -340,10 +340,10 @@ describeSrc("a step that reads a dep far back in _deps", () => {
 	test("its copy is dropped when the run settles", async () => {
 		const sigs = [];
 		for (let i = 0; i < 12; i++) {
-			sigs.push(signal(i));
+			sigs.push(c.signal(i));
 		}
 		let node;
-		root((r) => {
+		c.root((r) => {
 			node = r.task((c) => {
 				for (const s of sigs) {
 					c.get(s);
@@ -363,11 +363,11 @@ describeSrc("a task re-run while a step that linked far back still loads", () =>
 	test("drops the copy before the re-run, which ends at once", async () => {
 		const sigs = [];
 		for (let i = 0; i < 12; i++) {
-			sigs.push(signal(i));
+			sigs.push(c.signal(i));
 		}
-		const mode = signal(0);
+		const mode = c.signal(0);
 		let node;
-		root((r) => {
+		c.root((r) => {
 			node = r.task((c) => {
 				for (const s of sigs) {
 					c.get(s);
@@ -391,11 +391,11 @@ describeSrc("a task re-run while a step that linked far back still loads", () =>
 	test("a spawn too", async () => {
 		const sigs = [];
 		for (let i = 0; i < 12; i++) {
-			sigs.push(signal(i));
+			sigs.push(c.signal(i));
 		}
-		const mode = signal(0);
+		const mode = c.signal(0);
 		let node;
-		root((r) => {
+		c.root((r) => {
 			node = r.spawn((c) => {
 				for (const s of sigs) {
 					c.get(s);

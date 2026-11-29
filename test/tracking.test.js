@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, c, Mode } from "#anod";
+import { c, Mode } from "#anod";
 import { TRACKING } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -18,9 +18,9 @@ function deferred() {
 describe("a node that is not tracking registers no deps", () => {
 
     test("a STABLE spawn that suspends on a loading task after its setup is not subscribed to it when it settles", async () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const d = deferred();
-        const src = signal(1);
+        const src = c.signal(1);
         const task = c.task((c) => {
             const v = c.get(src);
             c.suspend(d.promise, () => v);
@@ -48,9 +48,9 @@ describe("a node that is not tracking registers no deps", () => {
     });
 
     test("a STABLE spawn that suspends on an array of tasks after its setup is not subscribed to them", async () => {
-        const s = signal(0);
-        const a = signal(1);
-        const b = signal(2);
+        const s = c.signal(0);
+        const a = c.signal(1);
+        const b = c.signal(2);
         const ta = c.task((c) => {
             const v = c.get(a);
             c.suspend(Promise.resolve(), () => v);
@@ -83,7 +83,7 @@ describe("a node that is not tracking registers no deps", () => {
 
     test("a STABLE spawn subscribes what it suspends on in its first activation", async () => {
         const d = deferred();
-        const src = signal(1);
+        const src = c.signal(1);
         const task = c.task((c) => {
             const v = c.get(src);
             c.suspend(d.promise, () => v);
@@ -104,8 +104,8 @@ describe("a node that is not tracking registers no deps", () => {
     });
 
     test("c.get() inside a bound compute reads without subscribing", () => {
-        const s = signal(1);
-        const t = signal(10);
+        const s = c.signal(1);
+        const t = c.signal(10);
         let runs = 0;
         const d = c.compute(s, (v, c) => {
             runs++;

@@ -9,7 +9,7 @@ Most async work should be cancelled when its inputs change, but some must not be
 ## anod
 
 ```js
-const app = root((c) => {
+const app = c.root((c) => {
 	c.cleanup(() => api.shutdown());
 
 	c.spawn(items, (list, c) => {

@@ -3,11 +3,8 @@ export {
 	Mode,
 	Status,
 	Defect,
-	c,
-	signal,
-	root
+	c
 } from "./core.js";
-export { channel } from "./async.js";
 
 export type {
 	DefectType,
@@ -20,6 +17,7 @@ export type {
 	Context,
 	ComputeContext,
 	ComputeReader,
+	Creator,
 	RootContext,
 	EffectContext,
 	EffectReader

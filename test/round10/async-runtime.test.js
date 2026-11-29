@@ -1,5 +1,5 @@
 import { describe, test, expect, SRC } from "#test-runner";
-import { signal, root, c, Mode, Status, Defect } from "#anod";
+import { c, Mode, Status, Defect } from "#anod";
 import { spawnSync } from "node:child_process";
 
 /**
@@ -35,7 +35,7 @@ function msg(err) {
 function runIsolated(body) {
 	const src = new URL("../../src/index.js", import.meta.url).href;
 	const script =
-		`import { root, signal, c, Status, Defect } from ${JSON.stringify(src)};\n` +
+		`import { c, Status, Defect } from ${JSON.stringify(src)};\n` +
 		`function deferred() { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; }\n` +
 		body;
 	const args = process.versions.bun !== void 0 ? ["-e", script] : ["--input-type=module", "-e", script];
@@ -67,9 +67,9 @@ describe("findings", () => {
 	 */
 	test("after c.fatal() in one waiter's callback, a sibling waiter of the same tree does not run its callback", () => {
 		let resolveT, t;
-		const out = signal(0);
+		const out = c.signal(0);
 		const log = [];
-		root((c) => {
+		c.root((c) => {
 			t = c.task((c) => {
 				c.suspend((res) => {
 					resolveT = res;
@@ -79,7 +79,7 @@ describe("findings", () => {
 				log.push("out " + c.get(out));
 			});
 		});
-		root((c) => {
+		c.root((c) => {
 			c.spawn((c) => {
 				c.suspend(t, () => {
 					c.fatal("stop");
@@ -120,13 +120,13 @@ describe("findings", () => {
 	 */
 	test("after c.fatal() in a step, a sibling's step of the same tree does not run nor write", () => {
 		const res = runIsolated(`
-			const out = signal(0);
+			const out = c.signal(0);
 			const log = [];
 			const rejected = [];
 			process.on("unhandledRejection", (e) => rejected.push(e && e.type));
 			const dA = deferred(), dB = deferred();
-			root((c) => { c.effect((c) => log.push("out " + c.get(out))); });
-			root((c) => {
+			c.root((c) => { c.effect((c) => log.push("out " + c.get(out))); });
+			c.root((c) => {
 				c.cleanup(() => log.push("root cleanup"));
 				c.spawn((c) => {
 					c.suspend(dA.promise, () => {
@@ -159,19 +159,19 @@ describe("findings", () => {
 	 * dispose's step returned, finds its root disposed and never runs.
 	 */
 	test("a step resolved in the same tick, after a step's dispose(true) landed, never runs", async () => {
-		const out = signal(0);
+		const out = c.signal(0);
 		const log = [];
 		const dA = deferred(), dB = deferred();
-		const r0 = root((c) => { c.effect((c) => { log.push("out " + c.get(out)); }); });
+		const r0 = c.root((c) => { c.effect((c) => { log.push("out " + c.get(out)); }); });
 		let rb;
-		const ra = root((c) => {
+		const ra = c.root((c) => {
 			c.spawn((c) => {
 				c.suspend(dA.promise, () => {
 					c.dispose(rb, true);
 				});
 			});
 		});
-		rb = root((c) => {
+		rb = c.root((c) => {
 			c.cleanup(() => log.push("rootB cleanup"));
 			c.spawn((c) => {
 				c.suspend(dB.promise, () => {
@@ -188,19 +188,19 @@ describe("findings", () => {
 	});
 
 	test("a step resolved after a step's dispose(true) has landed never runs", async () => {
-		const out = signal(0);
+		const out = c.signal(0);
 		const log = [];
 		const dA = deferred(), dB = deferred();
-		const r0 = root((c) => { c.effect((c) => { log.push("out " + c.get(out)); }); });
+		const r0 = c.root((c) => { c.effect((c) => { log.push("out " + c.get(out)); }); });
 		let rb;
-		const ra = root((c) => {
+		const ra = c.root((c) => {
 			c.spawn((c) => {
 				c.suspend(dA.promise, () => {
 					c.dispose(rb, true);
 				});
 			});
 		});
-		rb = root((c) => {
+		rb = c.root((c) => {
 			c.cleanup(() => log.push("rootB cleanup"));
 			c.spawn((c) => {
 				c.suspend(dB.promise, () => {
@@ -231,12 +231,12 @@ describe("findings", () => {
 	 * Hot path? no.
 	 */
 	test("a lazy task whose run went stale while loading does not run its step, nor write", async () => {
-		const s = signal(1);
-		const out = signal("none");
+		const s = c.signal(1);
+		const out = c.signal("none");
 		const d = deferred();
 		const log = [];
 		let ctrl;
-		const r = root((c) => {
+		const r = c.root((c) => {
 			c.task((c) => {
 				const v = c.get(s);
 				ctrl = c.controller();
@@ -281,7 +281,7 @@ describe("findings", () => {
 	 *  runs, then the owner re-runs and disposes the spawn in its teardown. */
 	test("a spawn whose step ran, disposed by its owner's re-run: its cleanup's error does not reach the owner's new run's handler", () => {
 		const res = runIsolated(`
-			const route = signal(0);
+			const route = c.signal(0);
 			const log = [];
 			const rejected = [];
 			process.on("unhandledRejection", (e) => rejected.push(e && e.error));
@@ -289,7 +289,7 @@ describe("findings", () => {
 			const q = new Promise((r) => (go = r));
 			/** Queued after the guard's check, before the continuation: re-runs the owner while the spawn is held. */
 			q.then(() => c.set(route, 1));
-			root((r) => {
+			c.root((r) => {
 				r.recover((err) => { log.push("root " + err.error); });
 				r.effect((cx) => {
 					const v = cx.get(route);
@@ -318,10 +318,10 @@ describe("findings", () => {
 
 describe("pinned (passing)", () => {
 	test("a reader parked on a task that rejects gets the error once; after the task reloads, its next run gets the value", async () => {
-		const s = signal(1);
+		const s = c.signal(1);
 		const ds = [];
 		const got = [];
-		const r = root((c) => {
+		const r = c.root((c) => {
 			c.recover(() => { });
 			const t = c.task(s, (v, c) => {
 				const d = deferred();
@@ -348,11 +348,11 @@ describe("pinned (passing)", () => {
 	});
 
 	test("a reader that parks on a failed task while it reloads gets the reload's value, not the old error", async () => {
-		const s = signal(1);
+		const s = c.signal(1);
 		const ds = [];
 		const got = [];
 		let t;
-		const r = root((c) => {
+		const r = c.root((c) => {
 			t = c.task(s, (v, c) => {
 				const d = deferred();
 				ds.push(d);
@@ -362,7 +362,7 @@ describe("pinned (passing)", () => {
 		ds[0].reject(new Error("boom"));
 		await settle();
 		c.set(s, 2);
-		const r2 = root((c) => {
+		const r2 = c.root((c) => {
 			c.spawn((c) => {
 				c.suspend(t, (v) => {
 					got.push(["ok", v]);
@@ -383,10 +383,10 @@ describe("pinned (passing)", () => {
 	(SRC ? test : test.skip)("a waiter disposed before the task settles leaves the task's waiter list", async () => {
 		const d = deferred();
 		let t;
-		const r = root((c) => {
+		const r = c.root((c) => {
 			t = c.task((c) => c.suspend(d.promise, (x) => x));
 		});
-		const r2 = root((c) => {
+		const r2 = c.root((c) => {
 			c.spawn((c) => {
 				c.suspend(t, () => { });
 			});
@@ -404,7 +404,7 @@ describe("pinned (passing)", () => {
 		const d = deferred();
 		const d2 = deferred();
 		let t;
-		const r = root((c) => {
+		const r = c.root((c) => {
 			const u = c.task((c) => c.suspend(d.promise, (x) => x));
 			t = c.task((c) => c.suspend(u, (a) => c.suspend(d2.promise, (b) => a + b)));
 		});
@@ -421,9 +421,9 @@ describe("pinned (passing)", () => {
 
 	/** Reads engine fields, which the dist build renames. */
 	(SRC ? test : test.skip)("growth: 300 re-runs of tasks that wait on arrays and promises, with a spawn waiting on them, leave no growth", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		let t, sp, u;
-		const r = root((c) => {
+		const r = c.root((c) => {
 			u = c.task(s, (v, c) => c.suspend(Promise.resolve(), () => v));
 			t = c.task((c) => {
 				const v = c.get(s);
@@ -461,7 +461,7 @@ describe("pinned (passing)", () => {
 	test("a shielded spawn waiting on a child task it owns while its root's disposal waits: the task settles, the spawn finishes, then teardown", async () => {
 		const d = deferred();
 		const log = [];
-		const r = root((c) => {
+		const r = c.root((c) => {
 			c.cleanup(() => log.push("root cleanup"));
 			c.spawn((c) => {
 				c.shield(true);
@@ -483,10 +483,10 @@ describe("pinned (passing)", () => {
 	});
 
 	test("an owner's re-run that waited for a shielded child runs once, with the last value", async () => {
-		const s = signal(1);
+		const s = c.signal(1);
 		const ds = [];
 		const log = [];
-		const r = root((c) => {
+		const r = c.root((c) => {
 			c.effect((c) => {
 				const v = c.get(s);
 				log.push("owner " + v);
@@ -512,10 +512,10 @@ describe("pinned (passing)", () => {
 	});
 
 	test("nested shields: the outer ends first, its change waits for the inner shield, then it re-runs once", async () => {
-		const s = signal(1);
+		const s = c.signal(1);
 		const ds = [];
 		const log = [];
-		const r = root((c) => {
+		const r = c.root((c) => {
 			c.spawn((c) => {
 				const v = c.get(s);
 				c.shield(true);
@@ -547,7 +547,7 @@ describe("pinned (passing)", () => {
 		const d = deferred();
 		const gate = deferred();
 		let t;
-		const r = root((c) => {
+		const r = c.root((c) => {
 			t = c.task((c) => c.suspend(d.promise, (x) => x));
 			c.spawn((c) => {
 				c.suspend(gate.promise, () => {
@@ -565,10 +565,10 @@ describe("pinned (passing)", () => {
 	});
 
 	test("an eager task with a parked reader: two dep changes, the reader resumes once with the last value", async () => {
-		const s = signal(1);
+		const s = c.signal(1);
 		const ds = [];
 		const got = [];
-		const r = root((c) => {
+		const r = c.root((c) => {
 			const t = c.task(
 				s,
 				(v, c) => {
@@ -599,7 +599,7 @@ describe("pinned (passing)", () => {
 
 	test("a callback resolve whose settle makes an effect throw, unhandled: the resolve call throws the Defect", () => {
 		let res;
-		root((c) => {
+		c.root((c) => {
 			const t = c.task((c) => {
 				c.suspend((resolve) => {
 					res = resolve;
@@ -625,7 +625,7 @@ describe("pinned (passing)", () => {
 		const d = deferred();
 		const d2 = deferred();
 		const log = [];
-		const r = root((c) => {
+		const r = c.root((c) => {
 			c.cleanup(() => log.push("root"));
 			c.spawn((c) => {
 				c.cleanup(() => log.push("held"));
@@ -659,7 +659,7 @@ describe("pinned (passing)", () => {
 	test("a shielded spawn that throws after its root's disposal began waiting: the root's handler gets it, then teardown", async () => {
 		const d = deferred();
 		const log = [];
-		const r = root((c) => {
+		const r = c.root((c) => {
 			c.recover((e) => log.push("root handler " + e.error));
 			c.cleanup(() => log.push("root cleanup"));
 			c.spawn((c) => {
@@ -680,7 +680,7 @@ describe("pinned (passing)", () => {
 		const d = deferred();
 		const got = [];
 		let t;
-		const r = root((c) => {
+		const r = c.root((c) => {
 			t = c.task((c) => c.suspend(d.promise, (x) => x));
 			c.spawn((c) => {
 				c.suspend(t, (v) => {
@@ -697,10 +697,10 @@ describe("pinned (passing)", () => {
 	});
 
 	test("two callback waiters: the first one's write re-runs the task; the second ends with the reload's value", async () => {
-		const s = signal(1);
+		const s = c.signal(1);
 		const ds = [];
 		const got = [];
-		const r = root((c) => {
+		const r = c.root((c) => {
 			const t = c.task(s, (v, c) => {
 				const d = deferred();
 				ds.push(d);
@@ -732,7 +732,7 @@ describe("pinned (passing)", () => {
 	test("an earlier waiter's settle flush disposes a later waiter in the same pass: the later one's callback never runs", () => {
 		let resolveT, t;
 		const log = [];
-		root((c) => {
+		c.root((c) => {
 			t = c.task((c) => {
 				c.suspend((res) => {
 					resolveT = res;
@@ -740,7 +740,7 @@ describe("pinned (passing)", () => {
 			});
 		});
 		let r2;
-		root((c) => {
+		c.root((c) => {
 			const w1 = c.task((c) => c.suspend(t, (v) => "w1:" + v));
 			c.effect((c) => {
 				if (c.get(w1) !== void 0) {
@@ -749,7 +749,7 @@ describe("pinned (passing)", () => {
 				}
 			});
 		});
-		r2 = root((c) => {
+		r2 = c.root((c) => {
 			c.spawn((c) => {
 				c.suspend(t, (v) => {
 					log.push("w2 " + v);

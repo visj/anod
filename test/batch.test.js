@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Mode } from "#anod";
+import { c, Mode } from "#anod";
 import { flush, Defect } from "#anod-internal";
 
 /** Runs fn, and returns what it threw, or null. */
@@ -14,7 +14,7 @@ function thrown(fn) {
 
 describe("batch", () => {
     test("batches changes until end", () => {
-        const s1 = signal(1);
+        const s1 = c.signal(1);
         c.batch(() => {
             c.set(s1, 2);
             expect(c.peek(s1)).toBe(1);
@@ -23,7 +23,7 @@ describe("batch", () => {
     });
 
     test("stops propagation within batch scope", () => {
-        const s1 = signal(1);
+        const s1 = c.signal(1);
         const c1 = c.compute(c => c.get(s1));
 
         c.batch(() => {
@@ -34,8 +34,8 @@ describe("batch", () => {
     });
 
     test("a batch that writes nothing new runs nothing", () => {
-        const s1 = signal(1);
-        const s2 = signal({ k: 1 });
+        const s1 = c.signal(1);
+        const s2 = c.signal({ k: 1 });
         let runs = 0;
         c.effect(c => { c.get(s1); c.get(s2); runs++; });
         c.batch(() => { });
@@ -50,8 +50,8 @@ describe("batch", () => {
     });
 
     test("a batch writing every input of a diamond runs each node once", () => {
-        const a = signal(1);
-        const b = signal(1);
+        const a = c.signal(1);
+        const b = c.signal(1);
         const runs = { x: 0, y: 0, z: 0, e: 0 };
         const x = c.compute(c => { runs.x++; return c.get(a) + c.get(b); });
         const y = c.compute(c => { runs.y++; return c.get(a) * c.get(b); });
@@ -66,8 +66,8 @@ describe("batch", () => {
     });
 
     test("a write, a notify() and refresh() calls on one effect's deps in one batch run it once", () => {
-        const s1 = signal(1);
-        const m = signal({ n: 1 });
+        const s1 = c.signal(1);
+        const m = c.signal({ n: 1 });
         const c1 = c.compute(c => c.get(s1) + 1);
         let runs = 0;
         const e1 = c.effect(c => { c.get(c1); c.get(m); runs++; });
@@ -82,7 +82,7 @@ describe("batch", () => {
     });
 
     test("nodes created in a batch run with the values before it, then with the batch's", () => {
-        const s1 = signal(1);
+        const s1 = c.signal(1);
         const seen = [];
         let c1;
         c.batch(() => {
@@ -91,15 +91,15 @@ describe("batch", () => {
             seen.push(c.peek(c1));
             c.effect(s1, v => { seen.push("effect " + v); });
             c.effect(s1, v => { seen.push("defer " + v); }, Mode.Lazy);
-            root(r => { r.effect(s1, v => { seen.push("root " + v); }); });
+            c.root(r => { r.effect(s1, v => { seen.push("root " + v); }); });
         });
         expect(seen).toEqual([10, "effect 1", "root 1", "effect 2", "defer 2", "root 2"]);
         expect(c.peek(c1)).toBe(20);
     });
 
     test("batch() inside an effect's run queues its writes like the run's own", () => {
-        const s1 = signal(0);
-        const out = signal(0);
+        const s1 = c.signal(0);
+        const out = c.signal(0);
         const seen = [];
         c.effect(c => { seen.push(c.get(out)); });
         c.effect(c => {
@@ -114,7 +114,7 @@ describe("batch", () => {
     });
 
     test("flush() inside a batch drains what was queued, and the batch goes on", () => {
-        const s1 = signal(0);
+        const s1 = c.signal(0);
         const seen = [];
         c.effect(c => { seen.push(c.get(s1)); });
         c.batch(() => {
@@ -129,8 +129,8 @@ describe("batch", () => {
 
     describe("throws", () => {
         test("a throw in the batch fn commits the writes before it, and is rethrown as a PANIC", () => {
-            const s1 = signal(0);
-            const s2 = signal(0);
+            const s1 = c.signal(0);
+            const s2 = c.signal(0);
             const log = [];
             c.effect(c => { log.push([c.get(s1), c.get(s2)]); });
             const err = thrown(() => c.batch(() => {
@@ -146,9 +146,9 @@ describe("batch", () => {
         });
 
         test("a throw in an inner batch caught inside the outer one keeps every write", () => {
-            const s1 = signal(0);
-            const s2 = signal(0);
-            const s3 = signal(0);
+            const s1 = c.signal(0);
+            const s2 = c.signal(0);
+            const s3 = c.signal(0);
             const log = [];
             c.effect(c => { log.push([c.get(s1), c.get(s2), c.get(s3)]); });
             c.batch(() => {
@@ -166,8 +166,8 @@ describe("batch", () => {
 
         test("an updater that throws throws at its write: the batch fn stops there", () => {
             /** Changed 2026-11-23 (snapshot): an updater runs at the call, so its throw is the writer's. */
-            const s1 = signal(0);
-            const s2 = signal(0);
+            const s1 = c.signal(0);
+            const s2 = c.signal(0);
             const log = [];
             c.effect(c => { log.push([c.get(s1), c.get(s2)]); });
             const err = thrown(() => c.batch(() => {

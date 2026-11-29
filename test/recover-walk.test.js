@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c } from "#anod";
+import { c } from "#anod";
 
 /**
  * How an error walks the owner chain's c.recover() handlers when a
@@ -12,15 +12,15 @@ describe("the recover walk", () => {
   test("a replay that throws after a handler took the run's error reaches the platform as its own error", () => {
     const src = new URL("../src/index.js", import.meta.url).href;
     const script = `
-      import { root, signal, c } from ${JSON.stringify(src)};
+      import { c } from ${JSON.stringify(src)};
       let seen = null;
       process.on("unhandledRejection", (reason) => {
         seen = reason instanceof TypeError ? "TypeError" : reason && reason.error;
       });
-      const s = signal(0);
+      const s = c.signal(0);
       let release;
       const gate = new Promise((r) => { release = r; });
-      root((r) => {
+      c.root((r) => {
         r.recover((err) => {
           if (err.error !== "late") {
             throw err;
@@ -51,7 +51,7 @@ describe("the recover walk", () => {
     const log = [];
     let thrown = null;
     try {
-      root((r) => {
+      c.root((r) => {
         r.recover((err) => {
           log.push("root:" + err.error);
           throw err;
@@ -81,7 +81,7 @@ describe("the recover walk", () => {
     for (const several of [false, true]) {
       const log = [];
       try {
-        root((r) => {
+        c.root((r) => {
           r.effect((cx) => {
             if (several) {
               cx.recover((err) => {
@@ -113,9 +113,9 @@ describe("the recover walk", () => {
   test("a handler registered during a run error's walk is not asked in that walk", () => {
     for (const several of [false, true]) {
       const log = [];
-      const s = signal(0);
+      const s = c.signal(0);
       try {
-        root((r) => {
+        c.root((r) => {
           r.effect((cx) => {
             if (several) {
               cx.recover((err) => {

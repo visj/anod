@@ -1,5 +1,5 @@
 import { describe, test, expect, isFatal } from "#test-runner";
-import { signal, root, c, Status, Defect } from "#anod";
+import { c, Status, Defect } from "#anod";
 
 /**
  * Which tree a c.fatal() ends, from where it is called. The error shape
@@ -18,15 +18,15 @@ function thrown(fn) {
 
 describe("the tree a c.fatal() ends", () => {
     test("c.fatal() in a root nested in an effect ends only the nested root: the effect lives and re-runs", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let outer;
         let inner = null;
-        root((r) => {
+        c.root((r) => {
             outer = r.effect((cx) => {
                 log.push("outer" + cx.get(s));
                 if (inner === null) {
-                    inner = root((r2) => {
+                    inner = c.root((r2) => {
                         r2.effect((cx2) => {
                             if (cx2.get(s) === 1) {
                                 cx2.fatal("IF");
@@ -45,7 +45,7 @@ describe("the tree a c.fatal() ends", () => {
     });
 
     test("c.fatal() in a child of an effect on the global c ends that effect's tree, children first; another unowned effect lives", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         const top = c.effect((cx) => {
             cx.cleanup(() => log.push("top"));
@@ -69,9 +69,9 @@ describe("the tree a c.fatal() ends", () => {
     });
 
     test("c.fatal() in an effect's own recover handler: the root's handler is not asked, and the tree goes", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.recover(() => log.push("root-handler"));
             r.effect((cx) => {
                 cx.recover((e) => {
@@ -91,9 +91,9 @@ describe("the tree a c.fatal() ends", () => {
     });
 
     test("c.fatal() in a finalizer of a completed run ends the tree", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.cleanup(() => log.push("rc"));
             r.effect((cx) => {
                 const v = cx.get(s);
@@ -114,10 +114,10 @@ describe("the tree a c.fatal() ends", () => {
     /** A root fn is a run: its write is flushed when the fn returns, so the
      *  teardown and the Fatal come after the fn, through root(). */
     test("a write in a root fn whose effect calls the root's c.fatal(): the teardown waits for the fn, and root() throws the Fatal", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         const err = thrown(() =>
-            root((r) => {
+            c.root((r) => {
                 r.cleanup(() => log.push("root cleanup"));
                 r.effect((cx) => {
                     if (cx.get(s) === 1) {

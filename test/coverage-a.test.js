@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 
 /** Branches only reached by unusual graphs. */
 
@@ -23,7 +23,7 @@ function message(err) {
 
 describe("a walk that loops around a linked cycle", () => {
   test("a pending-only cycle linked by a task's continuation is reported at the walk's depth check, not descended forever", async () => {
-    const s = signal(0);
+    const s = c.signal(0);
     /** Recomputes to the same value: what reads it only checks, never re-runs. */
     const k = c.compute((cx) => (cx.get(s), 1));
     let b;
@@ -40,7 +40,7 @@ describe("a walk that loops around a linked cycle", () => {
     b = c.compute((cx) => (cx.loading(a), 1));
     const errors = [];
     const seen = [];
-    const r = root((r) => {
+    const r = c.root((r) => {
       r.recover((err) => { errors.push(message(err)); });
       r.effect((cx) => { seen.push(cx.get(b)); });
     });
@@ -57,7 +57,7 @@ describe("a walk that loops around a linked cycle", () => {
     }
     expect(thrown).toBe("Cycle detected");
     /** The walk unwound its stack: an unrelated chain still updates. */
-    const x = signal(1);
+    const x = c.signal(1);
     const y = c.compute((cx) => cx.get(x) * 2);
     expect(c.peek(y)).toBe(2);
     c.set(x, 2);
@@ -72,7 +72,7 @@ describe("a queued write to a node that is torn down before it lands", () => {
       const d = deferred();
       let w;
       const seen = [];
-      const r = root((r) => {
+      const r = c.root((r) => {
         r.spawn((cx) => {
           w = kind === "task" ? cx.task(() => Promise.resolve(0)) : cx.compute(() => 0);
           cx.effect((cx) => { seen.push(cx.loading(w) ? "loading" : cx.get(w)); });
@@ -96,7 +96,7 @@ describe("a queued write to a node that is torn down before it lands", () => {
     test(`a ${kind} written and disposed in one batch takes no write`, async () => {
       let w;
       const seen = [];
-      const r = root((r) => {
+      const r = c.root((r) => {
         w = kind === "task" ? r.task(() => Promise.resolve(0)) : r.compute(() => 0);
         r.effect((cx) => { seen.push(cx.loading(w) ? "loading" : cx.get(w)); });
       });

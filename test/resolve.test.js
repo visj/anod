@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -15,9 +15,9 @@ describe("stale task activation", () => {
 		let firstResolve;
 		let settleCount = 0;
 		let settledValues = [];
-		const source = signal(1);
+		const source = c.signal(1);
 
-		const r = root((c) => {
+		const r = c.root((c) => {
 			const task = c.task(source, (val, c) => {
 				if (val === 1) {
 					return c.suspend(new Promise((r) => { firstResolve = r; }), (v) => v);
@@ -69,10 +69,10 @@ describe("stale task activation", () => {
 		let taskResolve;
 		let taskRuns = 0;
 		let effectRuns = 0;
-		const source = signal(1);
+		const source = c.signal(1);
 		let doubled;
 		let task;
-		const r = root((c) => {
+		const r = c.root((c) => {
 			doubled = c.compute(source, (val) => val * 2);
 
 			task = c.task(doubled, (val, c) => {
@@ -121,9 +121,9 @@ describe("stale spawn activation", () => {
 	test("old suspend resolve is ignored after spawn re-runs", async () => {
 		let resolveOld;
 		let observed = [];
-		const trigger = signal(0);
+		const trigger = c.signal(0);
 
-		const r = root((c) => {
+		const r = c.root((c) => {
 			c.spawn((c) => {
 				let val = c.get(trigger);
 				if (val === 0) {
@@ -159,10 +159,10 @@ describe("stale spawn activation", () => {
 		 * We verify by checking that the effect doesn't get stuck in a
 		 * weird state (e.g. loading=true after it should have settled).
 		 */
-		const trigger = signal(0);
+		const trigger = c.signal(0);
 		let spawnRef = null;
 
-		const r = root((c) => {
+		const r = c.root((c) => {
 			c.spawn((c) => {
 				c.get(trigger);
 				spawnRef = c;
@@ -183,9 +183,9 @@ describe("stale spawn activation", () => {
 	test("stale effect reject does not trigger _error after re-run", async () => {
 		let rejectOld;
 		let errors = [];
-		const trigger = signal(0);
+		const trigger = c.signal(0);
 
-		const r = root((c) => {
+		const r = c.root((c) => {
 			c.spawn((c) => {
 				c.recover((err) => {
 					errors.push(err.message);

@@ -1,11 +1,11 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Mode, Status } from "#anod";
+import { c, Mode, Status } from "#anod";
 
 describe("effect", () => {
     describe("modifies signals", () => {
         test("batches data while executing", () => {
-            const s1 = signal(false);
-            const s2 = signal(0);
+            const s1 = c.signal(false);
+            const s2 = c.signal(0);
             let v1;
 
             c.effect(c => {
@@ -22,7 +22,7 @@ describe("effect", () => {
         });
 
         test("throws when continually setting a direct dependency", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             expect(() => {
                 c.effect(c => {
                     c.get(s1);
@@ -32,7 +32,7 @@ describe("effect", () => {
         });
 
         test("throws when continually setting an indirect dependency", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             const c1 = c.compute(c => c.get(s1));
             const c2 = c.compute(c => c.get(c1));
             const c3 = c.compute(c => c.get(c2));
@@ -46,8 +46,8 @@ describe("effect", () => {
         });
 
         test("throws on error inside batch", () => {
-            const s1 = signal(false);
-            const s2 = signal(1);
+            const s1 = c.signal(false);
+            const s2 = c.signal(1);
 
             c.effect(c => {
                 if (c.get(s1)) {
@@ -69,8 +69,8 @@ describe("effect", () => {
 
     test("propagates changes topologically", () => {
         let seq = "";
-        const s1 = signal(0);
-        const s2 = signal(0);
+        const s1 = c.signal(0);
+        const s2 = c.signal(0);
         const c1 = c.compute(c => { seq += "c1"; return c.get(s1); });
 
         c.effect(c => {
@@ -96,7 +96,7 @@ describe("effect", () => {
 
     describe("cleanup", () => {
         test("is called when effect is updated", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             let count = 0;
 
             c.effect(c => {
@@ -110,10 +110,10 @@ describe("effect", () => {
         });
 
         test("can be called from within a subcomputation", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             let calls = 0;
 
-            root(r => {
+            c.root(r => {
                 r.effect(c => {
                     c.get(s1);
                     c.effect(c2 => {
@@ -128,10 +128,10 @@ describe("effect", () => {
         });
 
         test("is run only once when a scope is disposed", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             let calls = 0;
 
-            const r1 = root(r => {
+            const r1 = c.root(r => {
                 r.effect(c => {
                     c.get(s1);
                     c.cleanup(() => { calls++; });
@@ -153,7 +153,7 @@ describe("effect", () => {
     });
 
     test("bound and unbound fns get args, bound ones the dep's value first", () => {
-        const s1 = signal(1);
+        const s1 = c.signal(1);
         const got = [];
         c.effect((c, args) => { got.push(["u", args]); }, 0, "A1");
         c.effect(s1, (v, c, args) => { got.push(["b", v, args]); }, 0, "A2");
@@ -161,8 +161,8 @@ describe("effect", () => {
     });
 
     test("an effect created by the global c inside a run is not owned by the run", () => {
-        const s1 = signal(0);
-        const s2 = signal(0);
+        const s1 = c.signal(0);
+        const s2 = c.signal(0);
         const log = [];
         let made = false;
         c.effect(cx => {
@@ -178,8 +178,8 @@ describe("effect", () => {
     });
 
     test("an effect that stops reading everything, then starts again, tracks again", () => {
-        const on = signal(true);
-        const s1 = signal(0);
+        const on = c.signal(true);
+        const s1 = c.signal(0);
         let runs = 0;
         const gate = c.compute(c => c.get(on));
         c.effect(c => {
@@ -198,9 +198,9 @@ describe("effect", () => {
 
     describe("nested effects", () => {
         test("owner effects run before leaf effects, and leaves in the order they were notified", () => {
-            const s1 = signal(0);
+            const s1 = c.signal(0);
             const log = [];
-            root(r => {
+            c.root(r => {
                 r.effect(c => { c.get(s1); log.push("A"); });
                 r.effect(c => { c.get(s1); log.push("B"); c.effect(() => { }); });
                 r.subscribe(s1, () => { log.push("C"); });
@@ -211,9 +211,9 @@ describe("effect", () => {
         });
 
         test("a parent's re-run disposes its old child before the child can run with the new value", () => {
-            const s1 = signal(0);
+            const s1 = c.signal(0);
             const log = [];
-            root(r => {
+            c.root(r => {
                 r.effect(c => {
                     const v = c.get(s1);
                     log.push("parent " + v);
@@ -225,9 +225,9 @@ describe("effect", () => {
         });
 
         test("a grandchild queued at a deeper level is disposed by its grandparent's re-run", () => {
-            const s1 = signal(0);
+            const s1 = c.signal(0);
             const log = [];
-            root(r => {
+            c.root(r => {
                 r.effect(c => {
                     const v = c.get(s1);
                     c.effect(c => {
@@ -242,10 +242,10 @@ describe("effect", () => {
         });
 
         test("a parent and the child it creates both read one signal: each runs once per write", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             let parent = 0;
             let child = 0;
-            root(r => {
+            c.root(r => {
                 r.effect(c => {
                     parent++;
                     c.get(s1);
@@ -260,9 +260,9 @@ describe("effect", () => {
         });
 
         test("effects nested six deep each run once, outermost first, on a shared write", () => {
-            const s1 = signal(0);
+            const s1 = c.signal(0);
             const order = [];
-            root(r => {
+            c.root(r => {
                 const make = (c, depth) => {
                     c.effect(c => {
                         c.get(s1);
@@ -280,10 +280,10 @@ describe("effect", () => {
         });
 
         test("a deep child re-runs alone when only its dep changes", () => {
-            const a = signal(0);
-            const b = signal(0);
+            const a = c.signal(0);
+            const b = c.signal(0);
             const order = [];
-            root(r => {
+            c.root(r => {
                 r.effect(c => {
                     c.get(a);
                     order.push("p");
@@ -307,10 +307,10 @@ describe("effect", () => {
 
     describe("errors", () => {
         test("a run that throws with no recover disposes the effect; the rest of the queue runs, and the error escapes the write", () => {
-            const s1 = signal(0);
+            const s1 = c.signal(0);
             const log = [];
             let bad;
-            root(r => {
+            c.root(r => {
                 bad = r.effect(c => {
                     if (c.get(s1) === 1) {
                         throw new Error("bad");
@@ -332,7 +332,7 @@ describe("effect", () => {
         });
 
         test("a bound effect over a compute in the error state fails without calling its fn", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             const log = [];
             const c1 = c.compute(c => {
                 if (c.get(s1) < 0) {
@@ -340,7 +340,7 @@ describe("effect", () => {
                 }
                 return c.get(s1);
             });
-            root(r => {
+            c.root(r => {
                 r.recover(err => { log.push("recover " + err.error); });
                 r.effect(c1, v => { log.push(v); });
             });
@@ -352,7 +352,7 @@ describe("effect", () => {
 
     describe("bound LAZY", () => {
         test("is not run by an equal write, and runs on the first real change", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             const seen = [];
             c.effect(s1, v => { seen.push(v); }, Mode.Lazy);
             c.set(s1, 1);
@@ -362,7 +362,7 @@ describe("effect", () => {
         });
 
         test("refresh() runs it with its dep's value", () => {
-            const s1 = signal(3);
+            const s1 = c.signal(3);
             const seen = [];
             const e1 = c.effect(s1, v => { seen.push(v); }, Mode.Lazy);
             c.refresh(e1);
@@ -371,12 +371,12 @@ describe("effect", () => {
         });
 
         test("over a stale compute, a recompute to the same value does not run it", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             const parity = c.compute(c => c.get(s1) % 2);
             c.peek(parity);
             c.set(s1, 3);
             let runs = 0;
-            root(r => { r.effect(parity, () => { runs++; }, Mode.Lazy); });
+            c.root(r => { r.effect(parity, () => { runs++; }, Mode.Lazy); });
             expect(runs).toBe(0);
             c.set(s1, 5);
             expect(runs).toBe(0);
@@ -385,13 +385,13 @@ describe("effect", () => {
         });
 
         test("created in a batch over a compute the batch makes stale, a recompute to the same value does not run it", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             const parity = c.compute(c => c.get(s1) % 2);
             c.peek(parity);
             let runs = 0;
             c.batch(() => {
                 c.set(s1, 3);
-                root(r => { r.effect(parity, () => { runs++; }, Mode.Lazy); });
+                c.root(r => { r.effect(parity, () => { runs++; }, Mode.Lazy); });
             });
             expect(runs).toBe(0);
             c.set(s1, 5);
@@ -401,12 +401,12 @@ describe("effect", () => {
         });
 
         test("the change its creation's pull made to its dep is not one it missed", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             const tens = c.compute(c => Math.floor(c.get(s1) / 10));
             c.peek(tens);
             c.set(s1, 15);
             let runs = 0;
-            root(r => { r.effect(tens, () => { runs++; }, Mode.Lazy); });
+            c.root(r => { r.effect(tens, () => { runs++; }, Mode.Lazy); });
             c.set(s1, 16);
             expect(runs).toBe(0);
             c.set(s1, 25);

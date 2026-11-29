@@ -28,11 +28,11 @@ Lets you control whether downstream subscribers are notified after a compute re-
 It applies to a result returned synchronously. A task that settles after it loaded always notifies, since its subscribers were told it started loading and must see it end.
 
 ```ts
-import { root, signal } from "anod";
+import { c } from "anod";
 import { deepEqual } from "some-util";
 
-root((c) => {
-	const userId = signal(1);
+c.root((c) => {
+	const userId = c.signal(1);
 	const profile = c.compute((c, prev) => {
 		const data = fetchProfileSync(c.get(userId));
 		c.equal(deepEqual(data, prev));
@@ -58,11 +58,11 @@ A cleanup that throws doesn't stop the rest: every other cleanup still runs, and
 It never replaces an error: if the node is failing already, the first error is the one handled, and no handler is asked about the cleanup's, which the caller gets after it. A bug in a cleanup can't hide the failure that caused the teardown, and isn't lost either. A `c.fatal()` in a cleanup ends the tree, as it does anywhere else.
 
 ```ts
-import { c, root, signal } from "anod";
+import { c } from "anod";
 
-const url = signal("ws://localhost:8080");
+const url = c.signal("ws://localhost:8080");
 
-root((c) => {
+c.root((c) => {
 	c.effect(url, (addr, c) => {
 		const socket = new WebSocket(addr);
 		/**
@@ -90,8 +90,8 @@ Runs a compute, task, effect, spawn or subscription again, as if one of its depe
 * A task or spawn in flight is replaced, as on any re-run: its controller is aborted and its result dropped. A shielded one runs again once its run ends.
 
 ```ts
-import { root } from "anod";
-root((c) => {
+import { c } from "anod";
+c.root((c) => {
 	const theme = c.compute((c) => {
 		const onStorage = () => c.refresh();
 		window.addEventListener("storage", onStorage);
@@ -124,8 +124,8 @@ c.effect((c) => {
 `c.error(sender)` subscribes to a sender and returns its error if it has failed, or `null` otherwise. Unlike `c.get()` , it does not throw on error — this is the safe way to check error state reactively.
 
 ```ts
-import { root } from "anod";
-root((c) => {
+import { c } from "anod";
+c.root((c) => {
 	const data = c.task(() => fetch("/api/data").then((r) => r.json()));
 	c.effect((c) => {
 		if (c.loading(data)) return console.log("Loading...");
@@ -156,11 +156,11 @@ The options are the members of `Mode`: `Mode.Stable` and `Mode.Eager` below, and
 A stable node tracks its dependencies on its first run, and freezes them in place. Later runs read through `c.get()` without subscribing, so they skip the reconcile machinery that handles dynamic dependencies. For an async node, the first run is its whole first activation: what its fn and its steps read or wait on until it settles. After it, nothing links it again, not even a `c.suspend()` of a task. A first run that throws, or an activation that fails, doesn't count: the node stays in setup, and its next run tracks from scratch, so a read the failed run never reached is still linked. This is useful for a compute or effect that reads a long array of signals that never changes. A bound node (`c.compute(dep, fn)`) is always stable.
 
 ```ts
-import { c, signal, Mode } from "anod";
+import { c, Mode } from "anod";
 
 const signals = [];
 for (let i = 0; i < 100; i++) {
-	signals[i] = signal(i);
+	signals[i] = c.signal(i);
 }
 /**
  * We know this node reads the same 100 signals
@@ -173,8 +173,8 @@ const formatted = c.compute(
 	Mode.Stable
 );
 
-const first = signal(false);
-const second = signal(2);
+const first = c.signal(false);
+const second = c.signal(2);
 const wrong = c.compute(
 	(c) => {
 		if (c.get(first)) {

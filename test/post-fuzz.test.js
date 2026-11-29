@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { root, c, channel, Status } from "#anod";
+import { c, Status } from "#anod";
 
 /* Fuzz: posts and plain writes on a few channels, settled in any order. */
 /* -------------------------------------------------------------------- */
@@ -105,11 +105,11 @@ async function runPosts(seed, steps) {
     const errors = [];
     for (let i = 0; i < NT; i++) {
         truth.push({ base: "t" + i, entries: [], error: null });
-        chans.push(channel("t" + i));
+        chans.push(c.channel("t" + i));
     }
     truth.push({ base: "k", entries: [], error: null });
     let rc;
-    const r = root((cx) => {
+    const r = c.root((cx) => {
         rc = cx;
         cx.recover((err) => { errors.push(err); });
         chans.push(cx.task(() => "k"));
@@ -517,8 +517,8 @@ describe("post fuzz: a post fn that throws", () => {
     /** Only its writes to its own channel are dropped: its other writes are
      *  plain, and land as a c.set() before a throw in any run does. */
     test("writes nothing to its channel, and lands its plain writes", () => {
-        const a = channel("a");
-        const b = channel("b");
+        const a = c.channel("a");
+        const b = c.channel("b");
         const err = new Error("x");
         let caught = null;
         try {

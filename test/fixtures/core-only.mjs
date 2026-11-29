@@ -5,7 +5,7 @@
  * computes, finalizers. The async runtime is never loaded, so a hook the
  * engine reached would throw on the null. Prints "ok" or the error.
  */
-const { c, signal, root, Defect } = await import(process.argv[2]);
+const { c, Defect } = await import(process.argv[2]);
 
 function check(cond, what) {
 	if (!cond) {
@@ -16,11 +16,11 @@ function check(cond, what) {
 try {
 	check(c.task === void 0 && c.spawn === void 0 && c.post === void 0, "no async methods");
 
-	let s = signal(1);
+	let s = c.signal(1);
 	let log = [];
 	let d = c.compute((cx) => cx.get(s) * 2);
 	let w = c.compute((cx) => cx.get(s) + 1);
-	let r = root((cx) => {
+	let r = c.root((cx) => {
 		cx.effect((ex) => {
 			log.push(ex.get(d));
 			ex.cleanup(() => log.push("cleanup"));
@@ -47,7 +47,7 @@ try {
 	});
 	let refused = c.compute((cx) => cx.refuse("no"));
 	let caught = [];
-	root((cx) => {
+	c.root((cx) => {
 		cx.recover((err) => caught.push(err.type));
 		cx.effect((ex) => {
 			ex.get(bad);
@@ -60,7 +60,7 @@ try {
 
 	/* A finalizer, a guard, and an effect that ends its tree. */
 	let fin = [];
-	let f = root((cx) => {
+	let f = c.root((cx) => {
 		cx.effect((ex) => {
 			ex.get(s);
 			ex.finalize(() => fin.push("fin"));
@@ -69,7 +69,7 @@ try {
 	c.dispose(f);
 	check(fin.length === 1, "finalize");
 
-	let g = signal(0);
+	let g = c.signal(0);
 	let guarded = c.compute((cx) => {
 		cx.guard((gx) => gx.set(g, 1));
 		return cx.get(s);
@@ -78,7 +78,7 @@ try {
 
 	let fatal = false;
 	try {
-		root((cx) => {
+		c.root((cx) => {
 			cx.effect((ex) => {
 				ex.fatal(new Error("fatal"));
 			});

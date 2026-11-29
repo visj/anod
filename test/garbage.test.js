@@ -1,14 +1,14 @@
 import { describe, test, expect, collect, expectCollected } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
 
 describe("garbage collection", () => {
     test("should not be collected when referenced", async () => {
-        const s1 = signal(1);
+        const s1 = c.signal(1);
         let ref;
-        root((_c) => {
+        c.root((_c) => {
             ref = new WeakRef(_c.compute(c => c.get(s1)));
         });
 
@@ -24,9 +24,9 @@ describe("garbage collection", () => {
     });
 
     test("should be collected when disposed", async () => {
-        const s1 = signal(1);
+        const s1 = c.signal(1);
         let c1;
-        const r = root((_c) => {
+        const r = c.root((_c) => {
             c1 = new WeakRef(_c.compute(c => c.get(s1)));
         });
 
@@ -44,10 +44,10 @@ describe("garbage collection", () => {
 
 describe("collection after disposal", () => {
     test("children replaced by an owner's re-runs are collected while a signal they read lives", async () => {
-        const s = signal(0);
-        const t = signal(0);
+        const s = c.signal(0);
+        const t = c.signal(0);
         const refs = [];
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 cx.get(t);
                 refs.push(new WeakRef(cx.compute((cx2) => cx2.get(s))));
@@ -65,11 +65,11 @@ describe("collection after disposal", () => {
     });
 
     test("a root disposed while a shielded spawn waits is collected with its subtree once released", async () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const refs = [];
         let release;
         (() => {
-            const r = root((r) => {
+            const r = c.root((r) => {
                 refs.push(new WeakRef(r.subscribe(s, () => {})));
                 refs.push(new WeakRef(r.spawn((cx) => {
                     cx.shield(true);
@@ -89,9 +89,9 @@ describe("collection after disposal", () => {
     });
 
     test("a subscription that failed and was disposed is collected while its signal lives", async () => {
-        const s = signal(0);
+        const s = c.signal(0);
         let ref;
-        root((r) => {
+        c.root((r) => {
             r.recover(() => {});
             ref = new WeakRef(r.subscribe(s, (v) => {
                 if (v === 1) {
@@ -109,7 +109,7 @@ describe("collection after disposal", () => {
      *  was ended by dispose(true) of an owner above it. */
     test("a failed effect held by a shielded child, torn down by its root's dispose(true), is collected", async () => {
         let ref;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.recover(() => {});
             ref = new WeakRef(r.effect((cx) => {
                 cx.spawn((cx2) => {
@@ -126,10 +126,10 @@ describe("collection after disposal", () => {
     });
 
     test("a tree ended by c.fatal() is collected while its signal lives", async () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const refs = [];
         (() => {
-            const r = root((r) => {
+            const r = c.root((r) => {
                 refs.push(new WeakRef(r.effect((cx) => {
                     if (cx.get(s) === 1) {
                         cx.fatal("x");
@@ -152,7 +152,7 @@ describe("a signal's old values", () => {
         const s = (() => {
             const value = { big: true };
             ref = new WeakRef(value);
-            return signal(value);
+            return c.signal(value);
         })();
         c.set(s, { big: false });
         await expectCollected([ref]);
@@ -161,7 +161,7 @@ describe("a signal's old values", () => {
     });
 
     test("a value a batch committed is collected once a write at idle replaces it", async () => {
-        const s = signal(null);
+        const s = c.signal(null);
         let ref;
         (() => {
             const value = { big: true };

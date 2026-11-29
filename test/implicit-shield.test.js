@@ -1,5 +1,5 @@
 import { describe, test, expect, SRC } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 import { spawnSync } from "node:child_process";
 
 /**
@@ -34,10 +34,10 @@ function deferred() {
 
 describe("owners wait for a hard-shielded run's steps", () => {
 	test("an owner's re-run waits until the step has run", async () => {
-		const route = signal(0);
+		const route = c.signal(0);
 		const log = [];
 		const load = deferred();
-		root((r) => {
+		c.root((r) => {
 			r.effect((cx) => {
 				const v = cx.get(route);
 				log.push("owner " + v);
@@ -59,11 +59,11 @@ describe("owners wait for a hard-shielded run's steps", () => {
 	});
 
 	test("the step's writes land before the owner runs again, and the owner sees them", async () => {
-		const route = signal(0);
-		const title = signal("");
+		const route = c.signal(0);
+		const title = c.signal("");
 		const log = [];
 		const load = deferred();
-		root((r) => {
+		c.root((r) => {
 			r.effect((cx) => {
 				const v = cx.get(route);
 				log.push("owner " + v + " title=" + c.peek(title));
@@ -84,10 +84,10 @@ describe("owners wait for a hard-shielded run's steps", () => {
 	});
 
 	test("a grandparent's re-run waits too", async () => {
-		const route = signal(0);
+		const route = c.signal(0);
 		const log = [];
 		const load = deferred();
-		root((r) => {
+		c.root((r) => {
 			r.effect((cx) => {
 				const v = cx.get(route);
 				log.push("top " + v);
@@ -111,10 +111,10 @@ describe("owners wait for a hard-shielded run's steps", () => {
 	});
 
 	test("a sibling is not held: it updates at once", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const log = [];
 		const load = deferred();
-		root((r) => {
+		c.root((r) => {
 			r.effect((cx) => {
 				log.push("sibling " + cx.get(s));
 			});
@@ -135,7 +135,7 @@ describe("owners wait for a hard-shielded run's steps", () => {
 	test("the owner's disposal waits, then tears down children first", async () => {
 		const log = [];
 		const load = deferred();
-		const app = root((r) => {
+		const app = c.root((r) => {
 			r.cleanup(() => log.push("root cleanup"));
 			r.spawn((cx) => {
 				cx.cleanup(() => log.push("spawn cleanup"));
@@ -157,10 +157,10 @@ describe("owners wait for a hard-shielded run's steps", () => {
 	 *  owner. With no implicit hold, an owner that moves before the
 	 *  task's step resumes disposes the task, and the step never runs. */
 	test("a task's step whose owner moved before it resumed never runs, and its result never reaches a reader", async () => {
-		const route = signal(0);
+		const route = c.signal(0);
 		const log = [];
 		const load = deferred();
-		root((r) => {
+		c.root((r) => {
 			r.effect((cx) => {
 				const v = cx.get(route);
 				log.push("owner " + v);
@@ -196,10 +196,10 @@ describe("owners wait for a hard-shielded run's steps", () => {
 
 describe("a step's own writes", () => {
 	test("a change the step itself made stops the run at its next suspend", async () => {
-		const show = signal(true);
+		const show = c.signal(true);
 		const log = [];
 		const more = deferred();
-		root((r) => {
+		c.root((r) => {
 			r.effect((cx) => {
 				if (!cx.get(show)) {
 					return;
@@ -221,11 +221,11 @@ describe("a step's own writes", () => {
 	});
 
 	test("a c.shield(true) made in a step keeps the owners waiting until the run ends", async () => {
-		const route = signal(0);
+		const route = c.signal(0);
 		const log = [];
 		const load = deferred();
 		const done = deferred();
-		root((r) => {
+		c.root((r) => {
 			r.effect((cx) => {
 				const v = cx.get(route);
 				log.push("owner " + v);
@@ -255,11 +255,11 @@ describe("tasks", () => {
 	/** A task's c.shield(true) is a soft shield: its owner does not wait,
 	 *  and its re-run disposes the task, whose step never runs. */
 	test("a task's owner does not wait for the task's step: the step is dropped", async () => {
-		const route = signal(0);
-		const s = signal(5);
+		const route = c.signal(0);
+		const s = c.signal(5);
 		const log = [];
 		const load = deferred();
-		root((r) => {
+		c.root((r) => {
 			r.effect((cx) => {
 				const v = cx.get(route);
 				log.push("owner " + v);
@@ -293,7 +293,7 @@ describe("forced endings cut in", () => {
 	test("dispose(true) tears down at once, and the step never runs", async () => {
 		const log = [];
 		const load = deferred();
-		const app = root((r) => {
+		const app = c.root((r) => {
 			r.cleanup(() => log.push("root cleanup"));
 			r.spawn((cx) => {
 				cx.shield(true);
@@ -311,14 +311,14 @@ describe("forced endings cut in", () => {
 
 	test("c.fatal() in a hard-shielded step ends the tree, and unlocks what the shield locked", () => {
 		const src = new URL("../src/index.js", import.meta.url).href;
-		const script = `import { root, signal, c } from ${JSON.stringify(src)};
-			const route = signal(0);
+		const script = `import { c } from ${JSON.stringify(src)};
+			const route = c.signal(0);
 			const log = [];
 			const rejected = [];
 			process.on("unhandledRejection", (e) => rejected.push(e && e.type));
 			let release;
 			const load = new Promise((r) => (release = r));
-			root((r) => {
+			c.root((r) => {
 				r.effect((cx) => {
 					const v = cx.get(route);
 					log.push("owner " + v);
@@ -334,8 +334,8 @@ describe("forced endings cut in", () => {
 			});
 			release();
 			setTimeout(() => {
-				const s = signal(0);
-				root((r) => r.effect((cx) => log.push("new " + cx.get(s))));
+				const s = c.signal(0);
+				c.root((r) => r.effect((cx) => log.push("new " + cx.get(s))));
 				c.set(s, 1);
 				console.log(JSON.stringify({ log, rejected }));
 			}, 10);`;
@@ -349,13 +349,13 @@ describe("forced endings cut in", () => {
 
 describe("many shielded runs", () => {
 	test("the owner runs again once, after every step has run", async () => {
-		const route = signal(0);
+		const route = c.signal(0);
 		const log = [];
 		const loads = [];
 		for (let i = 0; i < 50; i++) {
 			loads.push(deferred());
 		}
-		root((r) => {
+		c.root((r) => {
 			r.effect((cx) => {
 				const v = cx.get(route);
 				log.push("owner " + v);
@@ -383,11 +383,11 @@ describe("many shielded runs", () => {
 	});
 
 	test("a shield that ends a tick after another still holds the owner until it ends", async () => {
-		const route = signal(0);
+		const route = c.signal(0);
 		const log = [];
 		const first = deferred();
 		const second = deferred();
-		root((r) => {
+		c.root((r) => {
 			r.effect((cx) => {
 				const v = cx.get(route);
 				log.push("owner " + v);
@@ -417,10 +417,10 @@ describe("many shielded runs", () => {
 
 (SRC ? describe : describe.skip)("bookkeeping", () => {
 	test("no lock is left after the shields end", async () => {
-		const route = signal(0);
+		const route = c.signal(0);
 		const load = deferred();
 		let owner;
-		root((r) => {
+		c.root((r) => {
 			owner = r.effect((cx) => {
 				const v = cx.get(route);
 				cx.spawn((cx) => {

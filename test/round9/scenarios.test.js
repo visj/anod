@@ -5,7 +5,7 @@
  * requests ran, which were aborted, and what the UI showed.
  */
 import { describe, test, expect, describeSrc } from "#test-runner";
-import { signal, channel, root, c } from "#anod";
+import { c } from "#anod";
 
 /* ------------------------------------------------------------------ */
 /* Harness                                                             */
@@ -129,8 +129,8 @@ describe("findings", () => {
 	test("switching user while a joined page waits on one of its two queries starts both requests at once", async () => {
 		const api = makeApi();
 		const ui = [];
-		const id = signal(1);
-		root((c) => {
+		const id = c.signal(1);
+		c.root((c) => {
 			const user = c.task(id, (i, c) => c.suspend(api.call("user" + i), (v) => v));
 			const posts = c.task(id, (i, c) => c.suspend(api.call("posts" + i), (v) => v));
 			c.spawn((c) => {
@@ -170,9 +170,9 @@ describe("findings", () => {
 	 * write at idle through the spawn's c is a plain write.
 	 */
 	test("a message handler writing through its spawn's c while the spawn waits reads its write back", async () => {
-		const incoming = signal(null);
+		const incoming = c.signal(null);
 		let onMessage;
-		root((c) => {
+		c.root((c) => {
 			c.spawn((c) => {
 				onMessage = (m) => c.set(incoming, m);
 				c.suspend(never(), () => {});
@@ -193,10 +193,10 @@ describe("uncovered guarantees (passing)", () => {
 	 *  PORTED to callbacks (2026-11-28). */
 	test("an autosave bound to the draft saves each draft once, and a sibling shows the saving state", async () => {
 		const api = makeApi();
-		const draft = signal("a");
-		const doc = channel("");
+		const draft = c.signal("a");
+		const doc = c.channel("");
 		const ui = [];
-		root((c) => {
+		c.root((c) => {
 			c.effect(draft, (d, c) => {
 				c.post(doc, (c) => {
 					c.set(doc, d);
@@ -219,8 +219,8 @@ describe("uncovered guarantees (passing)", () => {
 	test("old route's request is aborted, its late response never shows, and the new route renders", async () => {
 		const api = makeApi();
 		const ui = [];
-		const route = signal("home");
-		const app = root((c) => {
+		const route = c.signal("home");
+		const app = c.root((c) => {
 			c.effect(route, (r, c) => {
 				const data = c.task((c) => c.suspend(api.call(r, c.controller().signal), (v) => v));
 				c.effect((c) => {
@@ -243,7 +243,7 @@ describe("uncovered guarantees (passing)", () => {
 		try {
 			const api = makeApi();
 			const ui = [];
-			const app = root((c) => {
+			const app = c.root((c) => {
 				const user = c.task((c) => c.suspend(api.call("user", c.controller().signal), (v) => v));
 				c.spawn((c) => {
 					c.suspend(user, (u) => {
@@ -273,8 +273,8 @@ describe("uncovered guarantees (passing)", () => {
 	test("user -> projects -> details: switching user mid-chain aborts the chain and shows only the new user's data", async () => {
 		const api = makeApi();
 		const ui = [];
-		const userId = signal(1);
-		root((c) => {
+		const userId = c.signal(1);
+		c.root((c) => {
 			const user = c.task(userId, (id, c) => c.suspend(api.call("user" + id, c.controller().signal), (v) => v));
 			const projects = c.task((c) => {
 				c.suspend(user, (u) => {
@@ -323,9 +323,9 @@ describe("uncovered guarantees (passing)", () => {
 	test("a route with a shielded save: the route change waits for it, a sibling keeps updating, and the route re-runs once with the latest", async () => {
 		const api = makeApi();
 		const log = [];
-		const route = signal("edit");
-		const header = signal(0);
-		const app = root((c) => {
+		const route = c.signal("edit");
+		const header = c.signal(0);
+		const app = c.root((c) => {
 			c.effect(route, (r, c) => {
 				log.push("mount " + r);
 				c.cleanup(() => log.push("unmount " + r));
@@ -357,7 +357,7 @@ describe("uncovered guarantees (passing)", () => {
 				new Promise((res, rej) => {
 					signal.addEventListener("abort", () => rej(signal.reason));
 				});
-			const app = root((c) => {
+			const app = c.root((c) => {
 				c.cleanup(() => log.push("shutdown finished"));
 				c.spawn((c) => {
 					c.shield(true);
@@ -381,10 +381,10 @@ describe("uncovered guarantees (passing)", () => {
 
 	test("a debounced search (setup timer + resolve(fetch)): 1,000 keystrokes leave one timer and send one request", async () => {
 		const api = makeApi();
-		const q = signal("");
+		const q = c.signal("");
 		let live = 0;
 		const ui = [];
-		root((c) => {
+		c.root((c) => {
 			const results = c.task(q, (text, c) => {
 				const sig = c.controller().signal;
 				c.suspend((resolve) => {
@@ -414,10 +414,10 @@ describe("uncovered guarantees (passing)", () => {
 describe("uncovered guarantees (passing): interop", () => {
 	test("listeners added with { signal: c.controller().signal } are removed on every re-run: one left after 1,000 runs of each node kind", async () => {
 		const target = new EventTarget();
-		const tick = signal(0);
+		const tick = c.signal(0);
 		const hits = { effect: 0, bound: 0, spawn: 0, compute: 0, task: 0 };
 		const on = (key, c) => target.addEventListener("x", () => hits[key]++, { signal: c.controller().signal });
-		root((c) => {
+		c.root((c) => {
 			c.effect((c) => {
 				c.get(tick);
 				on("effect", c);
@@ -452,11 +452,11 @@ const waiters = (node) => (node._fib === null ? 0 : (node._fib._wait1 !== null ?
 
 describeSrc("uncovered guarantees (passing): long sessions", () => {
 	test("1,000 re-runs or remounts of a waiter on a task stuck loading leave at most one waiter", async () => {
-		const tick = signal(0);
-		const show = signal(true);
+		const tick = c.signal(0);
+		const show = c.signal(true);
 		const r = c.task((c) => c.suspend(never()), 0);
 		const tasks = [];
-		root((c) => {
+		c.root((c) => {
 			const viaStep = c.task((c) => c.suspend(never(), () => {}));
 			const viaCallback = c.task((c) => c.suspend(never(), () => {}));
 			const viaMount = c.task((c) => c.suspend(never(), () => {}));

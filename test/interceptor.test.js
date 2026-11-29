@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, channel, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -10,10 +10,10 @@ const settle = () => tick().then(tick).then(tick);
 
 describe("a context outside its run", () => {
     test("a write from an event handler is not guarded: the node runs again", () => {
-        const count = signal(0);
+        const count = c.signal(0);
         const seen = [];
         let onclick;
-        const r = root((c) => {
+        const r = c.root((c) => {
             c.effect((c) => {
                 seen.push(c.get(count));
                 onclick = () => c.set(count, (n) => n + 1);
@@ -27,11 +27,11 @@ describe("a context outside its run", () => {
     });
 
     test("a read through it throws, and leaves the node's deps alone", () => {
-        const a = signal(0);
-        const b = signal(0);
+        const a = c.signal(0);
+        const b = c.signal(0);
         const seen = [];
         let kept;
-        const r = root((c) => {
+        const r = c.root((c) => {
             c.effect((c) => {
                 c.get(a);
                 kept = c;
@@ -49,9 +49,9 @@ describe("a context outside its run", () => {
     });
 
     test("a read in a cleanup throws: the cleanup runs outside the run", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const errors = [];
-        const r = root((c) => {
+        const r = c.root((c) => {
             c.effect((c) => {
                 c.get(s);
                 c.cleanup(() => {
@@ -72,8 +72,8 @@ describe("a context outside its run", () => {
 describe("optimistic update interceptor (async)", () => {
     test("server agrees — value persists", async () => {
         await new Promise((done) => {
-            root((c) => {
-                const name = signal("alice");
+            c.root((c) => {
+                const name = c.signal("alice");
                 let serverLog = [];
 
                 c.spawn((c) => {
@@ -114,8 +114,8 @@ describe("optimistic update interceptor (async)", () => {
 
     test("server rejects — rollback to snapshot", async () => {
         await new Promise((done) => {
-            root((c) => {
-                const count = signal(0);
+            c.root((c) => {
+                const count = c.signal(0);
                 let log = [];
 
                 c.spawn((c) => {
@@ -153,8 +153,8 @@ describe("optimistic update interceptor (async)", () => {
 
     test("server corrects value — c.set overwrites optimistic", async () => {
         await new Promise((done) => {
-            root((c) => {
-                const price = signal(100);
+            c.root((c) => {
+                const price = c.signal(100);
 
                 c.spawn((c) => {
                     let val = c.get(price);
@@ -194,8 +194,8 @@ describe("optimistic update interceptor (async)", () => {
 
     test("last-write-wins — rapid writes only save the last", async () => {
         await new Promise((done) => {
-            root((c) => {
-                const value = signal("a");
+            c.root((c) => {
+                const value = c.signal("a");
                 let saves = [];
 
                 c.spawn((c) => {
@@ -234,8 +234,8 @@ describe("optimistic update interceptor (async)", () => {
 
     test("c.set rollback does not re-trigger the spawn", async () => {
         await new Promise((done) => {
-            root((c) => {
-                const s = signal("init");
+            c.root((c) => {
+                const s = c.signal("init");
                 let spawnRuns = 0;
 
                 c.spawn((c) => {
@@ -274,7 +274,7 @@ describe("optimistic update interceptor (async)", () => {
 describe("a post made from a node's context", () => {
     /** Runs fn(c) from a spawn's step, when the engine is idle. */
     function whenIdle(fn) {
-        root((c) => {
+        c.root((c) => {
             c.spawn((c) => {
                 c.suspend(tick(), () => {
                     fn(c);
@@ -285,10 +285,10 @@ describe("a post made from a node's context", () => {
     }
 
     test("readers see the write already loading, as with a post made from outside", async () => {
-        const viaTop = channel(0);
-        const viaCtx = channel(0);
+        const viaTop = c.channel(0);
+        const viaCtx = c.channel(0);
         const log = { top: [], ctx: [] };
-        root((c) => {
+        c.root((c) => {
             c.effect((c) => { log.top.push(c.get(viaTop) + ":" + c.loading(viaTop)); });
             c.effect((c) => { log.ctx.push(c.get(viaCtx) + ":" + c.loading(viaCtx)); });
         });
@@ -304,9 +304,9 @@ describe("a post made from a node's context", () => {
 
     test("the writer runs again because its own post started loading", async () => {
         /** Changed 2026-11-23 (snapshot): the contextual-write guard is dropped. */
-        const r = channel(0);
+        const r = c.channel(0);
         let runs = 0;
-        root((c) => {
+        c.root((c) => {
             c.spawn((c) => {
                 runs++;
                 c.loading(r);
@@ -326,9 +326,9 @@ describe("a post made from a node's context", () => {
     });
 
     test("inside a flush, a post's updater sees the value the channel shows", async () => {
-        const r = channel({ n: 1 });
-        const trigger = signal(0);
-        root((c) => {
+        const r = c.channel({ n: 1 });
+        const trigger = c.signal(0);
+        c.root((c) => {
             c.effect(trigger, (t, c) => {
                 if (t === 1) {
                     c.post(r, (c) => { c.set(r, (v) => ({ n: v.n + 1 })); });

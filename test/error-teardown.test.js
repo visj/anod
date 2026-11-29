@@ -1,5 +1,5 @@
 import { describe, test, expect, errorsOf } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -23,7 +23,7 @@ function thrown(fn) {
 describe("a cleanup error on dispose", () => {
     test("the node's own handler takes it: dispose() returns, and the owners are not asked", () => {
         const seen = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.recover((e) => seen.push("root:" + e.error));
             r.effect((cx) => {
                 cx.recover((e) => seen.push("own:" + e.error));
@@ -38,7 +38,7 @@ describe("a cleanup error on dispose", () => {
 
     test("the node's own handler declines it: the owner's handler takes the very same Defect", () => {
         const seen = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.recover((e) => seen.push(e));
             r.effect((cx) => {
                 cx.recover((e) => {
@@ -58,7 +58,7 @@ describe("a cleanup error on dispose", () => {
 
     test("unhandled, the errors reach dispose() in the order they happened: children last made first, then the own cleanups", () => {
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.cleanup(() => {
                 log.push("rc1");
                 throw "rc1";
@@ -88,7 +88,7 @@ describe("a cleanup error on dispose", () => {
 
     test("a handler takes the first of two: dispose() throws the second alone, without asking a handler", () => {
         const seen = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.recover((e) => seen.push(e.error));
             r.cleanup(() => {
                 throw "c1";
@@ -108,7 +108,7 @@ describe("a cleanup error on dispose", () => {
     test("a compute's teardown error goes to its root's handler when the root disposes it, and is thrown when disposed on its own", () => {
         const log = [];
         let d1, d2;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.recover((err) => log.push("root " + err.error));
             d1 = r.compute((cx) => {
                 cx.cleanup(() => {
@@ -134,7 +134,7 @@ describe("a cleanup error on dispose", () => {
     test("a child and then its root disposed in one batch: the root's handler is asked once", () => {
         const log = [];
         let child;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.recover((err) => log.push("root:" + err.error));
             child = r.effect((cx) => cx.cleanup(() => {
                 throw "c";
@@ -149,7 +149,7 @@ describe("a cleanup error on dispose", () => {
 
     test("a dispose() inside a batch: the batch throws it once its fn has returned", () => {
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.cleanup(() => {
                 throw "cleanup";
             });
@@ -167,15 +167,15 @@ describe("a cleanup error on dispose", () => {
     });
 
     test("a cleanup that disposes another root whose cleanup throws unhandled: the writer gets it", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        const b = root((r) => {
+        const b = c.root((r) => {
             r.cleanup(() => {
                 log.push("b");
                 throw "b cleanup";
             });
         });
-        const a = root((r) => {
+        const a = c.root((r) => {
             r.effect((cx) => {
                 cx.get(s);
                 cx.cleanup(() => {
@@ -192,16 +192,16 @@ describe("a cleanup error on dispose", () => {
     });
 
     test("a cleanup that writes what fails another tree's effect: dispose() throws that effect's error", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         let eb;
-        root((b) => {
+        c.root((b) => {
             eb = b.effect((cx) => {
                 if (cx.get(s) === 1) {
                     throw "B";
                 }
             });
         });
-        const a = root((r) => {
+        const a = c.root((r) => {
             r.cleanup(() => c.set(s, 1));
         });
         const err = thrown(() => c.dispose(a));
@@ -213,7 +213,7 @@ describe("a cleanup error on dispose", () => {
 
     test("a root whose cleanup throws and whose task a waiter elsewhere awaits: the cleanup's error first, the waiter's PANIC behind", () => {
         let task;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.cleanup(() => {
                 throw "rc";
             });
@@ -221,7 +221,7 @@ describe("a cleanup error on dispose", () => {
                 cx.suspend(() => {});
             });
         });
-        root((r2) => {
+        c.root((r2) => {
             r2.spawn((cx) => {
                 cx.suspend(task, (v) => v);
             });
@@ -235,7 +235,7 @@ describe("a cleanup error on dispose", () => {
 
     test("on a disposed node's kept context, a cleanup or finalizer runs at once, and a handler is never asked", () => {
         let kept;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect((cx) => {
                 kept = cx;
             });
@@ -251,9 +251,9 @@ describe("a cleanup error on dispose", () => {
 
 describe("a cleanup error on a re-run", () => {
     test("a child whose own handler takes its cleanup error as its parent re-runs: the parent is not asked", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(s);
                 cx.recover((err) => log.push("parent " + err.error));
@@ -273,10 +273,10 @@ describe("a cleanup error on a re-run", () => {
     });
 
     test("a failing node its owner takes is torn down in full: the re-run's teardown, the handler, then the disposal", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let e, kid;
-        root((r) => {
+        c.root((r) => {
             r.recover(() => log.push("root"));
             e = r.effect((cx) => {
                 cx.cleanup(() => log.push("cleanup"));
@@ -296,7 +296,7 @@ describe("a cleanup error on a re-run", () => {
     });
 
     test("a cleanup that throws a REFUSE fails a compute's re-run with a PANIC, before its fn", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const bad = c.compute((cx) => cx.refuse("refused"));
         let calls = 0;
         const a = c.compute((cx) => {
@@ -321,9 +321,9 @@ describe("a cleanup error on a re-run", () => {
     });
 
     test("a node that failed already, whose cleanup throws: the handler is asked about the run's error once, the writer gets both", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const seen = [];
-        root((r) => {
+        c.root((r) => {
             r.recover((e) => {
                 seen.push(e.error);
                 throw e;
@@ -345,10 +345,10 @@ describe("a cleanup error on a re-run", () => {
 
 describe("a finalizer error", () => {
     test("in a run that succeeded, the effect's own handler takes it: it lives on and re-runs", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let eff;
-        root((r) => {
+        c.root((r) => {
             eff = r.effect((cx) => {
                 const v = cx.get(s);
                 log.push("run" + v);
@@ -367,9 +367,9 @@ describe("a finalizer error", () => {
     });
 
     test("every finalizer runs in registration order: the first error goes to the handler, the second to the writer", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(s) === 0) {
                     return;
@@ -397,8 +397,8 @@ describe("a finalizer error", () => {
     });
 
     test("in a run that failed, unhandled: the run's error is main, the finalizer's behind it", () => {
-        const s = signal(0);
-        root((r) => {
+        const s = c.signal(0);
+        c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
                     cx.finalize(() => {
@@ -412,9 +412,9 @@ describe("a finalizer error", () => {
     });
 
     test("of a spawn in flight that a re-run interrupts: the old run's handler takes it, and the new run goes on", async () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        root((r) => {
+        c.root((r) => {
             r.recover((err) => log.push("root " + err.error));
             r.spawn((cx) => {
                 const v = cx.get(s);
@@ -436,10 +436,10 @@ describe("a finalizer error", () => {
     });
 
     test("of a spawn in flight that a re-run interrupts, with no handler in the run: the owner takes it and the spawn is disposed", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let sp;
-        root((r) => {
+        c.root((r) => {
             r.recover((err) => {
                 log.push("root:" + err.error);
             });

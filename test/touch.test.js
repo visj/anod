@@ -1,10 +1,10 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c } from "#anod";
+import { c } from "#anod";
 
 describe("c.touch()", () => {
   test("notifies subscribers without changing the value", () => {
     const obj = { x: 1 };
-    const s = signal(obj);
+    const s = c.signal(obj);
     let runs = 0;
     c.effect(s, () => { runs++; });
     expect(runs).toBe(1);
@@ -17,8 +17,8 @@ describe("c.touch()", () => {
   });
 
   test("notify from inside effect schedules to drain queue", () => {
-    const s1 = signal(0);
-    const s2 = signal({ count: 0 });
+    const s1 = c.signal(0);
+    const s2 = c.signal({ count: 0 });
     let observed = [];
 
     c.effect((cx) => {
@@ -41,7 +41,7 @@ describe("c.touch()", () => {
   });
 
   test("notify on compute triggers downstream", () => {
-    const s1 = signal(1);
+    const s1 = c.signal(1);
     const c1 = c.compute((cx) => {
       return { value: cx.get(s1) };
     });
@@ -56,7 +56,7 @@ describe("c.touch()", () => {
 
   test("notify on a disposed compute throws", () => {
     let cm;
-    const r = root((r) => {
+    const r = c.root((r) => {
       cm = r.compute(() => 1);
     });
     c.dispose(r);
@@ -64,7 +64,7 @@ describe("c.touch()", () => {
   });
 
   test("every reader of the signal runs; a compute over it tells its readers only if its value changes", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     let direct = 0, cruns = 0, behind = 0;
     const d = c.compute(s, (v) => { cruns++; return v > 0; });
     c.effect(s, () => { direct++; });
@@ -74,7 +74,7 @@ describe("c.touch()", () => {
   });
 
   test("notify() twice in a batch runs readers once", () => {
-    const s = signal({ n: 1 });
+    const s = c.signal({ n: 1 });
     let runs = 0;
     c.effect(s, () => { runs++; });
     c.batch(() => {
@@ -86,7 +86,7 @@ describe("c.touch()", () => {
   });
 
   test("notify() of a stale compute in a batch: readers see its new value once", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     const seen = [];
     const d = c.compute((cx) => cx.get(s) * 2);
     const e = c.compute((cx) => cx.get(d) + 1);
@@ -99,7 +99,7 @@ describe("c.touch()", () => {
   });
 
   test("a compute pulled between two notify() calls in a batch catches the second", () => {
-    const s = signal({ n: 0 }), log = signal([]), other = signal(0);
+    const s = c.signal({ n: 0 }), log = c.signal([]), other = c.signal(0);
     const dbl = c.compute((cx) => cx.get(s).n * 2);
     c.batch(() => {
       c.touch(s);

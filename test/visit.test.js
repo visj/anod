@@ -1,5 +1,5 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
-import { signal, root, c, FLAG_VISIT } from "#anod-internal";
+import { c, FLAG_VISIT } from "#anod-internal";
 
 /**
  * FLAG_VISIT is a scratch mark: every pass that sets it clears it again
@@ -26,14 +26,14 @@ function marked(nodes) {
 describeSrc("FLAG_VISIT", () => {
   test("a task settling to subscribers and waiters leaves no mark", async () => {
     const gate = later();
-    const s = signal(1);
+    const s = c.signal(1);
     const t = c.task((cx) => {
       const v = cx.get(s);
       cx.suspend(gate.promise, (g) => v + g);
     }, 0);
     const nodes = [s, t];
     const seen = [];
-    root((cx) => {
+    c.root((cx) => {
       nodes.push(cx.effect(t, (v) => { seen.push(v); }));
       nodes.push(cx.subscribe(t, (v) => { seen.push(v); }));
       nodes.push(cx.compute((cx) => cx.get(t) * 2));
@@ -56,13 +56,13 @@ describeSrc("FLAG_VISIT", () => {
 
   test("a quiet settle leaves no mark", async () => {
     let gate = later();
-    const s = signal(1);
+    const s = c.signal(1);
     const t = c.task((cx) => {
       cx.get(s);
       return gate.promise;
     }, 0);
     const nodes = [s, t];
-    root((cx) => {
+    c.root((cx) => {
       nodes.push(cx.effect(t, () => { }));
       nodes.push(cx.spawn((cx) => { cx.suspend(t, () => { }); }));
     });
@@ -70,7 +70,7 @@ describeSrc("FLAG_VISIT", () => {
     await tick();
     gate = later();
     c.set(s, 2);
-    root((cx) => {
+    c.root((cx) => {
       nodes.push(cx.spawn((cx) => { cx.suspend(t, () => { }); }));
     });
     /** The same value again: the waiters resolve, the subscribers are not marked stale. */
@@ -90,7 +90,7 @@ describeSrc("FLAG_VISIT", () => {
     }, 0);
     const nodes = [t1, t2];
     let got;
-    root((cx) => {
+    c.root((cx) => {
       cx.recover(() => true);
       nodes.push(cx.spawn((cx) => {
         cx.suspend([t1, t2], (v) => { got = v; }, (err) => { got = err; });
@@ -110,9 +110,9 @@ describeSrc("FLAG_VISIT", () => {
     const t = c.task((cx) => {
       cx.suspend((resolve) => { resolveT = resolve; });
     }, 0);
-    const k = signal(0);
+    const k = c.signal(0);
     const nodes = [t, k];
-    root((cx) => {
+    c.root((cx) => {
       nodes.push(cx.effect(t, () => { }));
       nodes.push(cx.spawn((cx) => { cx.suspend(t, () => { }); }));
       nodes.push(cx.effect(k, (v) => {
@@ -128,8 +128,8 @@ describeSrc("FLAG_VISIT", () => {
 
   test("settling deps with duplicates leaves no mark", async () => {
     const gate = later();
-    const s = signal(1);
-    const d1 = signal("a");
+    const s = c.signal(1);
+    const d1 = c.signal("a");
     const t = c.task((cx) => {
       let v = cx.get(s);
       const x = cx.get(d1);
@@ -140,7 +140,7 @@ describeSrc("FLAG_VISIT", () => {
       });
     }, 0);
     const nodes = [s, d1, t];
-    root((cx) => { nodes.push(cx.effect(t, () => { })); });
+    c.root((cx) => { nodes.push(cx.effect(t, () => { })); });
     gate.resolve();
     await tick();
     expect(c.peek(t)).toBe("2aa");

@@ -1,5 +1,5 @@
 import { describe, test, expect, expectCollected } from "#test-runner";
-import { signal, root, c, Mode, Status } from "#anod";
+import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -43,9 +43,9 @@ describe("dispose", () => {
             let c1;
 
             /** Changed 2026-11-23 (snapshot): a root fn is a run, so the write is made after it returns. */
-            const r1 = root(r => {
+            const r1 = c.root(r => {
                 count = 0;
-                s1 = signal(0);
+                s1 = c.signal(0);
                 c1 = r.compute(c => {
                     count++;
                     return c.get(s1);
@@ -71,8 +71,8 @@ describe("dispose", () => {
     describe("computations", () => {
         test("persists through cycle when manually disposed", () => {
             let after;
-            root(r => {
-                const s1 = signal(0);
+            c.root(r => {
+                const s1 = c.signal(0);
                 const c1 = r.compute(c => c.get(s1));
                 let count = 0;
 
@@ -102,7 +102,7 @@ describe("dispose", () => {
 
     describe("bound dep1 error/dispose guards", () => {
         test("bound compute throws when dep1 has FLAG_ERROR", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             const bad = c.compute((cx) => {
                 if (cx.get(s1) > 1) {
                     throw new Error("boom");
@@ -120,7 +120,7 @@ describe("dispose", () => {
         });
 
         test("bound compute keeps its value when dep1 is disposed", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             const dep = c.compute((cx) => cx.get(s1));
             const bound = c.compute(dep, (val) => val * 2);
             expect(c.peek(bound)).toBe(2);
@@ -132,7 +132,7 @@ describe("dispose", () => {
         });
 
         test("bound compute fails with ILLEGAL_READ when it re-runs after dep1 is disposed", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             const dep = c.compute((cx) => cx.get(s1));
             let calls = 0;
             const bound = c.compute(dep, (val) => {
@@ -153,25 +153,25 @@ describe("dispose", () => {
 
     describe("disposed owner guards", () => {
         test("disposed root cannot create compute", () => {
-            const r = root(() => {});
+            const r = c.root(() => {});
             c.dispose(r);
             expect(() => r.compute((cx) => 1)).toThrow();
         });
 
         test("disposed root cannot create effect", () => {
-            const r = root(() => {});
+            const r = c.root(() => {});
             c.dispose(r);
             expect(() => r.effect(() => {})).toThrow();
         });
 
         test("disposed root cannot create task", () => {
-            const r = root(() => {});
+            const r = c.root(() => {});
             c.dispose(r);
             expect(() => r.task((cx) => cx.suspend(Promise.resolve(1), (v) => v))).toThrow();
         });
 
         test("disposed root cannot create spawn", () => {
-            const r = root(() => {});
+            const r = c.root(() => {});
             c.dispose(r);
             expect(() => r.spawn((cx) => { cx.suspend(Promise.resolve(), () => { }); })).toThrow();
         });
@@ -216,7 +216,7 @@ describe("dispose", () => {
 
             let recovered = null;
             let cleanupRan = false;
-            const r = root((r) => {
+            const r = c.root((r) => {
                 r.spawn((cx) => {
                     cx.cleanup(() => { cleanupRan = true; });
                     cx.recover((err) => {
@@ -249,7 +249,7 @@ describe("dispose", () => {
             const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolve = r; }), (v) => v));
 
             let errors = 0;
-            const r = root((r) => {
+            const r = c.root((r) => {
                 for (let i = 0; i < 3; i++) {
                     r.spawn((cx) => {
                         cx.recover(() => { errors++; return true; });
@@ -279,7 +279,7 @@ describe("dispose", () => {
             const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolve = r; }), (v) => v));
 
             let cleanups = 0;
-            const r = root((r) => {
+            const r = c.root((r) => {
                 r.recover((err) => { errors.push(err.error.message); });
                 r.spawn((cx) => {
                     cx.cleanup(() => { cleanups++; });
@@ -304,7 +304,7 @@ describe("dispose", () => {
 
             const refs = (() => {
                 const nodes = [];
-                const r = root((r) => {
+                const r = c.root((r) => {
                     r.spawn((cx) => {
                         /**
                          * The PANIC reaches the spawn inside c.dispose(taskB),
@@ -328,7 +328,7 @@ describe("dispose", () => {
     });
 
     test("the global c has no node of its own: c.dispose() and c.refresh() do nothing", async () => {
-        const s = signal(1);
+        const s = c.signal(1);
         let runs = 0;
         const e = c.effect((c) => { c.get(s); runs++; });
         await c.dispose();
@@ -343,10 +343,10 @@ describe("dispose", () => {
 
 describe("dispose from inside a run", () => {
     test("an effect that disposes itself finishes its run, then is torn down once", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let e;
-        root((r) => {
+        c.root((r) => {
             e = r.effect((cx) => {
                 const v = cx.get(s);
                 log.push("run" + v);
@@ -365,10 +365,10 @@ describe("dispose from inside a run", () => {
     });
 
     test("a child created after the owner asked to dispose itself is disposed with it", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let e, child;
-        root((r) => {
+        c.root((r) => {
             e = r.effect((cx) => {
                 if (cx.get(s) === 1) {
                     c.dispose(e);
@@ -388,10 +388,10 @@ describe("dispose from inside a run", () => {
     });
 
     test("an effect disposes itself through its own context in its first run", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let e;
-        root((r) => {
+        c.root((r) => {
             e = r.effect((cx) => {
                 log.push("run" + cx.get(s));
                 cx.dispose();
@@ -405,10 +405,10 @@ describe("dispose from inside a run", () => {
     });
 
     test("a child that disposes its owner: the child finishes its run, a sibling queued in the pass runs once more, then the tree goes", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let A;
-        root((r) => {
+        c.root((r) => {
             A = r.effect((cx) => {
                 cx.cleanup(() => log.push("cleanA"));
                 cx.effect((cx2) => {
@@ -428,11 +428,11 @@ describe("dispose from inside a run", () => {
     });
 
     test("an effect that disposes its root: the root's cleanup runs once, last, and nothing re-runs", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let aRuns = 0;
         let bRuns = 0;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
             r.effect((cx) => {
                 aRuns++;
@@ -457,10 +457,10 @@ describe("dispose from inside a run", () => {
     });
 
     test("a compute that disposes itself in its own pull returns its run's value, then reading it throws", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         let k;
         const log = [];
-        root((r) => {
+        c.root((r) => {
             k = r.compute((cx) => {
                 const v = cx.get(s);
                 cx.cleanup(() => log.push("clean" + v));
@@ -479,10 +479,10 @@ describe("dispose from inside a run", () => {
     });
 
     test("a compute whose write wakes an effect that disposes it: get() returns its run's value", () => {
-        const s = signal(1);
-        const flag = signal(false);
+        const s = c.signal(1);
+        const flag = c.signal(false);
         let k;
-        root((r) => {
+        c.root((r) => {
             k = r.compute((cx) => {
                 const v = cx.get(s);
                 if (v === 2) {
@@ -502,10 +502,10 @@ describe("dispose from inside a run", () => {
     });
 
     test("an effect that disposes itself and throws: torn down once, the error goes to its owner", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let e;
-        root((r) => {
+        c.root((r) => {
             r.recover((err) => log.push("root:" + err.error));
             e = r.effect((cx) => {
                 const v = cx.get(s);
@@ -523,10 +523,10 @@ describe("dispose from inside a run", () => {
     });
 
     test("an effect that disposes itself and throws into its own handler is still disposed", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let e;
-        root((r) => {
+        c.root((r) => {
             e = r.effect((cx) => {
                 const v = cx.get(s);
                 cx.recover((err) => log.push("own:" + err.error));
@@ -543,10 +543,10 @@ describe("dispose from inside a run", () => {
     });
 
     test("an effect's cleanup that disposes it on a re-run: the run happens, then one teardown", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let e;
-        root((r) => {
+        c.root((r) => {
             e = r.effect((cx) => {
                 const v = cx.get(s);
                 log.push("run" + v);
@@ -568,7 +568,7 @@ describe("dispose from inside a run", () => {
     test("a child's cleanup that disposes its owner while the owner is being disposed is a no-op", () => {
         const log = [];
         let o;
-        root((r) => {
+        c.root((r) => {
             o = r.effect((cx) => {
                 cx.cleanup(() => log.push("o"));
                 cx.effect((cx2) => cx2.cleanup(() => {
@@ -583,10 +583,10 @@ describe("dispose from inside a run", () => {
     });
 
     test("an effect's own recover handler that disposes it: one cleanup per run, and it never runs again", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let e;
-        root((r) => {
+        c.root((r) => {
             e = r.effect((cx) => {
                 cx.cleanup(() => log.push("clean"));
                 cx.recover(() => {
@@ -607,9 +607,9 @@ describe("dispose from inside a run", () => {
     });
 
     test("a root's recover handler that disposes the root: the root's cleanup runs once, last", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.cleanup(() => log.push("root-clean"));
             r.recover(() => {
                 log.push("recover");
@@ -633,14 +633,14 @@ describe("dispose from inside a run", () => {
 
 describe("a dispose made while busy is scheduled", () => {
     test("disposals made in an effect's run, of every kind, land once the run is done", () => {
-        const t = signal(0);
+        const t = c.signal(0);
         let k, e2, a, r2;
         let during;
-        root((r) => {
+        c.root((r) => {
             k = r.compute(() => 1);
             e2 = r.effect(() => {});
-            a = r.subscribe(signal(0), () => {});
-            r2 = root(() => {});
+            a = r.subscribe(c.signal(0), () => {});
+            r2 = c.root(() => {});
             r.effect((cx) => {
                 if (cx.get(t) === 1) {
                     c.dispose(k);
@@ -659,7 +659,7 @@ describe("a dispose made while busy is scheduled", () => {
     test("a compute disposed inside a batch still reads its value until the batch ends, then throws", () => {
         let k;
         const seen = [];
-        root((r) => {
+        c.root((r) => {
             k = r.compute(() => 7);
         });
         c.batch(() => {
@@ -672,10 +672,10 @@ describe("a dispose made while busy is scheduled", () => {
     });
 
     test("an effect disposed by an earlier sibling in the same pass: one more run, each cleanup once", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let a;
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
                     c.dispose(a);
@@ -694,10 +694,10 @@ describe("a dispose made while busy is scheduled", () => {
     });
 
     test("a spawn disposed by an earlier sibling in the same pass: it starts once more, is aborted, never continues", async () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let sp;
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
                     c.dispose(sp);
@@ -719,15 +719,15 @@ describe("a dispose made while busy is scheduled", () => {
     });
 
     test("an effect that writes a signal and disposes the root that reads it, in one run: the root never sees the write", () => {
-        const s = signal(0);
-        const t = signal(0);
+        const s = c.signal(0);
+        const t = c.signal(0);
         const log = [];
-        const other = root((r) => {
+        const other = c.root((r) => {
             r.effect((cx) => {
                 log.push("t" + cx.get(t));
             });
         });
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
                     cx.set(t, 1);
@@ -741,10 +741,10 @@ describe("a dispose made while busy is scheduled", () => {
     });
 
     test("a write and a dispose in one batch, in either order: the disposed effect does not see the write", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let e1, e2;
-        root((r) => {
+        c.root((r) => {
             e1 = r.effect((cx) => log.push("a" + cx.get(s)));
             e2 = r.effect((cx) => log.push("b" + cx.get(s)));
         });
@@ -760,9 +760,9 @@ describe("a dispose made while busy is scheduled", () => {
     });
 
     test("an effect created and disposed in one batch runs at creation only", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        const r = root(() => {});
+        const r = c.root(() => {});
         c.batch(() => {
             const e = r.effect((cx) => log.push("e" + cx.get(s)));
             c.set(s, 1);
@@ -775,7 +775,7 @@ describe("a dispose made while busy is scheduled", () => {
     test("dispose() and refresh() of one effect in a batch, in either order: it never runs again", () => {
         const log = [];
         let e1, e2;
-        root((r) => {
+        c.root((r) => {
             e1 = r.effect(() => log.push("e1"));
             e2 = r.effect(() => log.push("e2"));
         });
@@ -791,10 +791,10 @@ describe("a dispose made while busy is scheduled", () => {
     });
 
     test("an owner refreshed and then disposed by its child's run is torn down and never re-runs", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let o;
-        root((r) => {
+        c.root((r) => {
             o = r.effect((cx) => {
                 log.push("o");
                 cx.cleanup(() => log.push("oc"));
@@ -812,7 +812,7 @@ describe("a dispose made while busy is scheduled", () => {
     });
 
     test("a batch fn that throws after a dispose call still disposes", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         const e = c.effect((cx) => log.push(cx.get(s)));
         const err = thrown(() => c.batch(() => {
@@ -829,12 +829,12 @@ describe("a dispose made while busy is scheduled", () => {
 
 describe("disposing a node others read", () => {
     test("a disposed compute no longer notifies its readers; a reader's next run fails into recover", () => {
-        const s = signal(0);
-        const t = signal(0);
+        const s = c.signal(0);
+        const t = c.signal(0);
         let k;
         const errs = [];
         const seen = [];
-        root((r) => {
+        c.root((r) => {
             r.recover((e) => errs.push(e.error.message));
             k = r.compute((cx) => cx.get(s) + 1);
             r.effect((cx) => {
@@ -850,10 +850,10 @@ describe("disposing a node others read", () => {
     });
 
     test("c.get(), c.loading() and c.error() of a disposed compute throw ILLEGAL_READ into the reader", () => {
-        const t = signal(0);
+        const t = c.signal(0);
         const out = [];
         let k;
-        root((r) => {
+        c.root((r) => {
             k = r.compute(() => 1);
             r.effect((cx) => {
                 if (cx.get(t) === 1) {
@@ -875,13 +875,13 @@ describe("disposing a node others read", () => {
 
     test("creating any kind of node through a disposed root's kept context throws", () => {
         let saved;
-        const r = root((r) => {
+        const r = c.root((r) => {
             saved = r;
         });
         c.dispose(r);
         expect(() => saved.effect(() => {})).toThrow();
         expect(() => saved.compute(() => 1)).toThrow();
-        expect(() => saved.subscribe(signal(0), () => {})).toThrow();
+        expect(() => saved.subscribe(c.signal(0), () => {})).toThrow();
         expect(() => saved.spawn(async () => {})).toThrow();
         expect(() => saved.task(async () => 1)).toThrow();
     });
@@ -890,9 +890,9 @@ describe("disposing a node others read", () => {
 describe("dispose(true)", () => {
     test("without a shield it disposes as dispose() does, for every kind, and any later dispose is a no-op", () => {
         const log = [];
-        const s = signal(0);
+        const s = c.signal(0);
         let nodes, r;
-        r = root((r) => {
+        r = c.root((r) => {
             r.cleanup(() => log.push("root"));
             nodes = [
                 r.compute((cx) => cx.cleanup(() => log.push("compute"))),
@@ -924,7 +924,7 @@ describe("dispose(true)", () => {
 
     test("a forced held tree tears down in order at each level: abort, finalizers, children, cleanups, once", async () => {
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.cleanup(() => log.push("root-clean"));
             r.spawn((cx) => {
                 cx.shield(true);
@@ -955,10 +955,10 @@ describe("dispose(true)", () => {
     });
 
     test("made in another node's run, it is scheduled: the run that asked finishes first", async () => {
-        const trig = signal(0);
+        const trig = c.signal(0);
         const d = deferred();
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
             r.spawn((cx) => {
                 cx.cleanup(() => log.push("spawn"));
@@ -983,11 +983,11 @@ describe("dispose(true)", () => {
 
     test("made in a cleanup of another root's dispose, it is scheduled: the cleanup that asked finishes first", () => {
         const log = [];
-        const held = root((r) => {
+        const held = c.root((r) => {
             r.cleanup(() => log.push("held"));
             shielded(r, new Promise(() => {}), log, "s");
         });
-        const other = root((r) => {
+        const other = c.root((r) => {
             r.cleanup(() => {
                 c.dispose(held, true);
                 log.push("other");
@@ -999,10 +999,10 @@ describe("dispose(true)", () => {
     });
 
     test("made in a compute pulled by get() at idle, it frees the waiting owner, which re-runs after the compute's run", () => {
-        const z = signal(0);
+        const z = c.signal(0);
         const log = [];
         let S;
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 log.push("A" + cx.get(z));
                 if (cx.get(z) === 0) {
@@ -1025,9 +1025,9 @@ describe("dispose(true)", () => {
     });
 
     test("made in a batch, it is applied when the batch ends, and the batch's writes skip the tree", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect((cx) => log.push("e" + cx.get(s)));
             r.spawn((cx) => {
                 cx.shield(true);
@@ -1047,7 +1047,7 @@ describe("dispose(true)", () => {
     test("dispose() and dispose(true) in one batch, in either order: one forced teardown", async () => {
         const d = deferred();
         const log = [];
-        const make = (name) => root((r) => {
+        const make = (name) => c.root((r) => {
             r.cleanup(() => log.push(name));
             shielded(r, d.promise, log, name);
         });
@@ -1070,7 +1070,7 @@ describe("dispose(true)", () => {
         const d2 = deferred();
         const log = [];
         let s1;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
             s1 = shielded(r, d1.promise, log, "s1");
             shielded(r, d2.promise, log, "s2");
@@ -1091,7 +1091,7 @@ describe("dispose(true)", () => {
     test("of the only held child of a waiting root, it tears the whole root down now, in order", () => {
         const log = [];
         let mid;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
             r.effect((cx) => cx.cleanup(() => log.push("first")));
             mid = r.effect((cx) => {
@@ -1111,7 +1111,7 @@ describe("dispose(true)", () => {
         const d = deferred();
         const log = [];
         let sib;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
             sib = r.effect((cx) => cx.cleanup(() => log.push("sib")));
             shielded(r, d.promise, log, "s");
@@ -1130,7 +1130,7 @@ describe("dispose(true)", () => {
         const d2 = deferred();
         const log = [];
         let mid;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
             mid = r.effect((cx) => {
                 cx.cleanup(() => log.push("mid"));
@@ -1164,7 +1164,7 @@ describe("dispose(true)", () => {
         const d = deferred();
         const log = [];
         let r;
-        r = root((r) => {
+        r = c.root((r) => {
             r.cleanup(() => log.push("root"));
             r.spawn((cx) => {
                 cx.shield(true);
@@ -1195,7 +1195,7 @@ describe("dispose(true)", () => {
         const log = [];
         let r;
         let ended = null;
-        r = root((r) => {
+        r = c.root((r) => {
             r.spawn((cx) => {
                 cx.shield(true);
                 cx.suspend(d.promise, () => {
@@ -1220,7 +1220,7 @@ describe("dispose(true)", () => {
         const d = deferred();
         const log = [];
         let r;
-        r = root((r) => {
+        r = c.root((r) => {
             r.cleanup(() => log.push("root"));
             r.spawn((cx) => {
                 cx.shield(true);
@@ -1245,7 +1245,7 @@ describe("dispose(true)", () => {
     test("of a root from its own cleanup during a plain teardown is a no-op", () => {
         const log = [];
         let r;
-        r = root((r) => {
+        r = c.root((r) => {
             r.effect((cx) => cx.cleanup(() => log.push("e")));
             r.cleanup(() => {
                 c.dispose(r, true);
@@ -1262,10 +1262,10 @@ describe("dispose(true)", () => {
      * them, the same as with a plain dispose().
      */
     test("the writes of its cleanups land once the whole teardown is done, and re-run nothing in the tree", () => {
-        const a = signal(0);
-        const b = signal(0);
+        const a = c.signal(0);
+        const b = c.signal(0);
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect((cx) => log.push("in:" + cx.get(a)));
             r.effect((cx) => cx.cleanup(() => c.set(a, 1)));
             r.effect((cx) => cx.cleanup(() => c.batch(() => c.set(b, 1))));
@@ -1282,7 +1282,7 @@ describe("dispose(true)", () => {
 
     test("a throwing cleanup goes to the root's handler after the root's cleanups, or is thrown once the disposal has finished", () => {
         const log = [];
-        const make = (handle) => root((r) => {
+        const make = (handle) => c.root((r) => {
             if (handle) {
                 r.recover((e) => log.push("rec:" + e.error));
             }

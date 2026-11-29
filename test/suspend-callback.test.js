@@ -1,5 +1,5 @@
 import { describe, describeSrc, test, expect, expectCollected } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -32,7 +32,7 @@ function gate(r) {
 describe("c.suspend(task, onResolve, onReject)", () => {
 	test("a settled task calls onResolve once the fn returns, without a microtask", () => {
 		const got = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const task = r.task((cx) => cx.suspend((resolve) => resolve(3)));
 			r.spawn((cx) => {
 				cx.suspend(task, (v) => {
@@ -48,7 +48,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 	test("a loading task calls onResolve once it settles, without a microtask", async () => {
 		const got = [];
 		let g;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			g = gate(r);
 			r.spawn((cx) => {
 				cx.suspend(g.task, (v) => {
@@ -67,7 +67,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 	test("the callback runs in the same tick as the task settles", () => {
 		const got = [];
 		let resolveTask;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const task = r.task((cx) => cx.suspend((resolve) => {
 				resolveTask = resolve;
 			}));
@@ -84,7 +84,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 
 	test("a task settles with what onResolve returns, and is loading until then", async () => {
 		let g, doubled;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			g = gate(r);
 			doubled = r.task((cx) => {
 				cx.suspend(g.task, (v) => v * 2);
@@ -100,7 +100,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 
 	test("a task over a settled task settles with onResolve's result in the same run", () => {
 		let doubled;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const task = r.task((cx) => cx.suspend((resolve) => resolve(5)));
 			doubled = r.task((cx) => {
 				cx.suspend(task, (v) => v * 2);
@@ -113,7 +113,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 
 	test("an error calls onReject with the error, and the task settles with its result", async () => {
 		let g, safe, seen;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			g = gate(r);
 			safe = r.task((cx) => {
 				cx.suspend(
@@ -137,7 +137,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 
 	test("an error with no onReject fails the node with the same error", async () => {
 		let src, dst;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			let d = deferred();
 			src = r.task((cx) => cx.suspend(d.promise, () => {
 				throw new Defect("bad", Defect.Refuse);
@@ -157,7 +157,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 	test("an error with no onReject reaches the spawn's recover", async () => {
 		let g;
 		const errors = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			g = gate(r);
 			r.spawn((cx) => {
 				cx.recover((err) => {
@@ -175,7 +175,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 
 	test("a throwing onResolve fails the node as PANIC", async () => {
 		let g, dst;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			g = gate(r);
 			dst = r.task((cx) => {
 				cx.suspend(g.task, () => {
@@ -192,9 +192,9 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 	});
 
 	test("the node subscribes to the task and re-runs when it settles again", async () => {
-		const s = signal(1);
+		const s = c.signal(1);
 		const got = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const task = r.task((cx) => {
 				const v = cx.get(s);
 				return cx.suspend(tick(), () => v);
@@ -214,10 +214,10 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 	});
 
 	test("a re-run before the task settles drops the old callback", async () => {
-		const s = signal("a");
+		const s = c.signal("a");
 		const got = [];
 		let g;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			g = gate(r);
 			r.spawn((cx) => {
 				const tag = cx.get(s);
@@ -236,7 +236,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 	test("disposing the waiting node before the task settles drops the callback", async () => {
 		const got = [];
 		let g, spawn;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			g = gate(r);
 			spawn = r.spawn((cx) => {
 				cx.suspend(g.task, (v) => {
@@ -254,8 +254,8 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 	test("disposing the awaited task fails a waiter with no onReject", async () => {
 		const errors = [];
 		let inner, task;
-		const r = root((r) => {
-			inner = root((r2) => {
+		const r = c.root((r) => {
+			inner = c.root((r2) => {
 				task = r2.task((cx) => cx.suspend(new Promise(() => {})));
 			});
 			r.spawn((cx) => {
@@ -275,8 +275,8 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 	test("disposing the awaited task calls onReject with a PANIC Defect", async () => {
 		const errors = [];
 		let inner, task;
-		const r = root((r) => {
-			inner = root((r2) => {
+		const r = c.root((r) => {
+			inner = c.root((r2) => {
 				task = r2.task((cx) => cx.suspend(new Promise(() => {})));
 			});
 			r.spawn((cx) => {
@@ -292,10 +292,10 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 	});
 
 	test("reads in a deferred callback are tracked", async () => {
-		const s = signal(1);
+		const s = c.signal(1);
 		const got = [];
 		let g;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			g = gate(r);
 			r.spawn((cx) => {
 				cx.suspend(g.task, (v) => {
@@ -313,9 +313,9 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 	});
 
 	test("a callback sees the task's dependents as updated", async () => {
-		const s = signal(1);
+		const s = c.signal(1);
 		const got = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const task = r.task((cx) => {
 				const v = cx.get(s);
 				return cx.suspend(tick(), () => v);
@@ -336,7 +336,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 
 	test("a second suspend while one is pending throws", async () => {
 		let g, h, caught;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			g = gate(r);
 			h = gate(r);
 			r.spawn((cx) => {
@@ -357,7 +357,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 
 	test("a callback suspend after any other suspend in the fn throws: a promise, a settled task or a value", () => {
 		const caught = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const done = r.task(() => 1);
 			for (const first of [new Promise(() => {}), done, 5]) {
 				r.spawn((cx) => {
@@ -378,7 +378,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 describe("c.suspend(tasks, onResolve, onReject)", () => {
 	test("settled tasks call onResolve once the fn returns, with every value", () => {
 		const got = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const a = r.task((cx) => cx.suspend((resolve) => resolve(1)));
 			const b = r.task((cx) => cx.suspend((resolve) => resolve(2)));
 			r.spawn((cx) => {
@@ -395,7 +395,7 @@ describe("c.suspend(tasks, onResolve, onReject)", () => {
 	test("loading tasks call onResolve once all have settled", async () => {
 		const got = [];
 		let a, b;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			a = gate(r);
 			b = gate(r);
 			r.spawn((cx) => {
@@ -415,7 +415,7 @@ describe("c.suspend(tasks, onResolve, onReject)", () => {
 
 	test("a task settles with what onResolve returns for the snapshot", async () => {
 		let a, b, sum;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			a = gate(r);
 			b = gate(r);
 			sum = r.task((cx) => {
@@ -432,7 +432,7 @@ describe("c.suspend(tasks, onResolve, onReject)", () => {
 	test("a failing member calls onReject", async () => {
 		let a, b;
 		const errors = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			a = gate(r);
 			b = gate(r);
 			r.spawn((cx) => {
@@ -453,7 +453,7 @@ describe("c.suspend(tasks, onResolve, onReject)", () => {
 
 	test("a settled failing member calls onReject synchronously", () => {
 		const errors = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const a = r.task((cx) => cx.suspend((resolve, reject) => reject("bad")));
 			r.spawn((cx) => {
 				cx.suspend([a], () => {}, (err) => {
@@ -473,9 +473,9 @@ describe("settle order", () => {
 	 * from one moment.
 	 */
 	test("the callback form over dependent tasks sees one consistent snapshot", async () => {
-		const s = signal(1);
+		const s = c.signal(1);
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const t = r.task((cx) => {
 				const v = cx.get(s);
 				return cx.suspend(new Promise((res) => setTimeout(res, 1)), () => v);
@@ -545,7 +545,7 @@ describe("a run that ends before its callbacks run", () => {
 
 	test("a throwing onResolve does not call onReject, and a throwing onReject fails the task with what it threw", async () => {
 		const calls = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const ok = r.task(() => 1);
 			const bad = r.task(() => {
 				throw new Error("first");
@@ -580,7 +580,7 @@ describe("a run that ends before its callbacks run", () => {
 
 	test("a promise onReject returns is adopted, and the task settles with what it gives", async () => {
 		let t;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const bad = r.task((cx) => cx.suspend(tick(), () => {
 				throw new Error("bad");
 			}));
@@ -624,11 +624,11 @@ describe("a run that ends before its callbacks run", () => {
 
 describe("callback waiters across the task's re-runs", () => {
 	test("a spawn that read a settled task through c.suspend() can suspend with callbacks in its next run", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const log = [];
 		const errs = [];
 		let t2;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const t = r.task(() => 7);
 			r.spawn((cx) => {
 				cx.recover((e) => {
@@ -659,11 +659,11 @@ describe("callback waiters across the task's re-runs", () => {
 	 *  write one of them makes lands after all have seen the value; then
 	 *  each follows the task to its new value. */
 	test("a callback waiter that writes the task's dep: every waiter sees the settled value, then all follow the task to the new one", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const ds = [deferred(), deferred()];
 		const log = [];
 		let t;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			t = r.task((cx) => {
 				const n = cx.get(s);
 				return cx.suspend(ds[n].promise, (v) => v);
@@ -703,7 +703,7 @@ describe("callback waiters across the task's re-runs", () => {
 			(c, v, src) => c.suspend(src, (x) => x + v)
 		];
 		for (const shape of shapes) {
-			const s = signal(0);
+			const s = c.signal(0);
 			const src = c.task(() => "src");
 			const t = c.task((c) => {
 				const v = c.get(s);
@@ -731,7 +731,7 @@ describeSrc("links a callback step leaves", () => {
 	const links = (s) => (s._sub1 !== null ? 1 : 0) + (s._subs !== null ? s._subs.length / 2 : 0);
 
 	test("a dep read by the fn and by its step's callback is linked once, however often the node runs", () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const done = c.task(() => 5);
 		c.peek(done);
 		let seen = 0;
@@ -764,9 +764,9 @@ describeSrc("links a callback step leaves", () => {
 describe("a callback suspend that a re-run drops", () => {
 	test("lets go of its callbacks", async () => {
 		const never = new Promise(() => { });
-		const s = signal(0);
+		const s = c.signal(0);
 		let ref;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const t = r.task((c) => c.suspend(never));
 			r.spawn((c) => {
 				if (c.get(s) === 0) {

@@ -1,6 +1,6 @@
 import { c } from "#anod";
 import { describe, describeSrc, test, expect, isFatal, errorsOf } from "#test-runner";
-import { Effect, Root, signal, root, connect, addOwned, startRoot, startEffect, FLAG_BOUND, TYPE_OWNER, FLAG_SHIELD, Status } from "#anod-internal";
+import { Effect, Root, connect, addOwned, startRoot, startEffect, FLAG_BOUND, TYPE_OWNER, FLAG_SHIELD, Status } from "#anod-internal";
 
 /**
  * Spike: a keyed list in the style of Solid's <For>, built the way
@@ -74,7 +74,7 @@ function reconcile(values, list) {
 }
 
 function createItem(list, value, i) {
-    let index = signal(i);
+    let index = c.signal(i);
     let r = new Root();
     r._owner = list;
     /** The item's effects run one level below the list, as its children would. */
@@ -100,9 +100,9 @@ const settle = () => tick().then(tick).then(tick);
 
 describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
     test("items survive the list's re-runs: only added and removed keys create and dispose", () => {
-        const todos = signal([{ id: 1 }, { id: 2 }]);
+        const todos = c.signal([{ id: 1 }, { id: 2 }]);
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             For(r, todos, (t) => t.id, (rc, todo) => {
                 log.push("create " + todo.id);
                 rc.cleanup(() => log.push("dispose " + todo.id));
@@ -117,9 +117,9 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
     });
 
     test("a reorder keeps each item and updates its index signal", () => {
-        const items = signal(["a", "b", "c"]);
+        const items = c.signal(["a", "b", "c"]);
         const seen = {};
-        const r = root((r) => {
+        const r = c.root((r) => {
             For(r, items, (x) => x, (rc, x, index) => {
                 rc.effect(index, (i) => { seen[x] = i; });
             });
@@ -131,11 +131,11 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
     });
 
     test("an item reacts to its own signals without re-running the list", () => {
-        const counts = [signal(0), signal(0)];
-        const items = signal([0, 1]);
+        const counts = [c.signal(0), c.signal(0)];
+        const items = c.signal([0, 1]);
         let listRuns = 0;
         const seen = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             For(r, items, (x) => x, (rc, x) => {
                 listRuns++;
                 rc.effect(counts[x], (n) => { seen.push(x + ":" + n); });
@@ -149,10 +149,10 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
     });
 
     test("an item's error goes to the list's recover handlers", () => {
-        const bad = signal(false);
+        const bad = c.signal(false);
         const caught = [];
-        const r = root((r) => {
-            const list = For(r, signal([1]), (x) => x, (rc) => {
+        const r = c.root((r) => {
+            const list = For(r, c.signal([1]), (x) => x, (rc) => {
                 rc.effect(bad, (b) => {
                     if (b) {
                         throw new Error("item failed");
@@ -168,10 +168,10 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
     });
 
     test("an item's error the list doesn't handle goes on to the outer root", () => {
-        const bad = signal(false);
+        const bad = c.signal(false);
         const caught = [];
-        const r = root((r) => {
-            For(r, signal([1]), (x) => x, (rc) => {
+        const r = c.root((r) => {
+            For(r, c.signal([1]), (x) => x, (rc) => {
                 rc.effect(bad, (b) => {
                     if (b) {
                         throw new Error("item failed");
@@ -188,9 +188,9 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
     test("disposing the outer root disposes every item, last first, before the list's own cleanups", () => {
         const log = [];
         let list;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
-            list = For(r, signal([1, 2]), (x) => x, (rc, x) => {
+            list = For(r, c.signal([1, 2]), (x) => x, (rc, x) => {
                 rc.cleanup(() => log.push("item " + x));
             });
             list.cleanup(() => log.push("list"));
@@ -201,11 +201,11 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
     });
 
     test("a re-run of the outer owner disposes the list and its items", () => {
-        const page = signal(1);
+        const page = c.signal(1);
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect(page, (p, c) => {
-                For(c, signal(["x", "y"]), (x) => x, (rc, x) => {
+                For(c, c.signal(["x", "y"]), (x) => x, (rc, x) => {
                     log.push("create " + p + x);
                     rc.cleanup(() => log.push("dispose " + p + x));
                 });
@@ -221,10 +221,10 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
     });
 
     test("a removed item's effect doesn't run again when its signal changes in the same batch", () => {
-        const items = signal([1, 2]);
-        const value = signal(0);
+        const items = c.signal([1, 2]);
+        const value = c.signal(0);
         const seen = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             For(r, items, (x) => x, (rc, x) => {
                 rc.effect(value, (v) => { seen.push(x + ":" + v); });
             });
@@ -244,10 +244,10 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
      * design C (keyed-list-hook.test.js).
      */
     test.skip("a removed item's effect doesn't run again when its signal is written first", () => {
-        const items = signal([1, 2]);
-        const value = signal(0);
+        const items = c.signal([1, 2]);
+        const value = c.signal(0);
         const seen = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             For(r, items, (x) => x, (rc, x) => {
                 rc.effect(value, (v) => { seen.push(x + ":" + v); });
             });
@@ -261,12 +261,12 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
     });
 
     test("c.fatal() inside an item ends the whole tree", () => {
-        const boom = signal(false);
+        const boom = c.signal(false);
         let r;
         let caught = null;
         try {
-            r = root((r) => {
-                For(r, signal([1]), (x) => x, (rc) => {
+            r = c.root((r) => {
+                For(r, c.signal([1]), (x) => x, (rc) => {
                     rc.effect(boom, (b, c) => {
                         if (b) {
                             c.fatal("item");
@@ -284,10 +284,10 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
     });
 
     test("a shielded item holds the list's re-run until it ends", async () => {
-        const items = signal([1]);
+        const items = c.signal([1]);
         let release;
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             For(r, items, (x) => x, (rc, x) => {
                 rc.spawn((c) => {
                     c.shield(true);

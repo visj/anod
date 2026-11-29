@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, channel, root, c, Mode, Status, Defect } from "#anod";
+import { c, Mode, Status, Defect } from "#anod";
 import { FLAG_STALE, FLAG_SHIELD, TRACKING } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -7,7 +7,7 @@ const settle = () => tick().then(tick).then(tick);
 
 describe("is()", () => {
     test("reads back EAGER; LAZY only applies at creation, and reads as false", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const plain = c.compute((cx) => cx.get(s));
         const eager = c.compute((cx) => cx.get(s), void 0, Mode.Eager);
         const deferred = c.compute((cx) => cx.get(s), void 0, Mode.Lazy);
@@ -18,7 +18,7 @@ describe("is()", () => {
     });
 
     test("TRACKING: a node tracks its deps unless it is STABLE", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const plain = c.compute((cx) => cx.get(s));
         const stable = c.compute((cx) => cx.get(s), void 0, Mode.Stable);
         expect(plain.is(TRACKING)).toBe(true);
@@ -26,13 +26,13 @@ describe("is()", () => {
     });
 
     test("JavaScript can pass several options at creation", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const n = c.compute((cx) => cx.get(s), void 0, Mode.Stable | Mode.Eager);
         expect([n.is(TRACKING), n.is(Mode.Eager), n.is(Mode.Lazy)]).toEqual([false, true, false]);
     });
 
     test("a bound node never tracks", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const n = c.compute(s, (v) => v + 1);
         let inside;
         c.effect(s, (v, cx) => {
@@ -43,14 +43,14 @@ describe("is()", () => {
     });
 
     test("a disposed node is not tracking", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const n = c.compute((cx) => cx.get(s));
         c.dispose(n);
         expect(n.is(TRACKING)).toBe(false);
     });
 
     test("works on c inside the node's own callback", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         let seen;
         const n = c.compute((cx) => {
             seen = [cx.is(TRACKING), cx.is(Status.Disposed)];
@@ -62,7 +62,7 @@ describe("is()", () => {
 
     test("DISPOSED on computes, effects and roots", () => {
         let child;
-        const r = root((cx) => {
+        const r = c.root((cx) => {
             child = cx.effect(() => {});
         });
         const n = c.compute(() => 1);
@@ -73,7 +73,7 @@ describe("is()", () => {
     });
 
     test("ERROR on a compute that threw, cleared when it recovers", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const n = c.compute((cx) => {
             if (cx.get(s) > 1) {
                 throw new Error("boom");
@@ -100,10 +100,10 @@ describe("is()", () => {
     });
 
     test("LOADING on a channel a post has written, until the post settles, and ERROR once the post fails", async () => {
-        const t = channel(1);
+        const t = c.channel(1);
         let reject;
         const errors = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.recover((err) => { errors.push(err.error.message); });
             r.post(t, (cx) => {
                 cx.set(t, 2);
@@ -131,7 +131,7 @@ describe("is()", () => {
     });
 
     test("a plain signal has no options or states", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         expect([s.is(Mode.Stable), s.is(Status.Disposed), s.is(Status.Loading), s.is(Status.Error)]).toEqual([false, false, false, false]);
     });
 
@@ -145,7 +145,7 @@ describe("is()", () => {
     });
 
     test("a flag that is not an option or a state reads as false", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const n = c.compute((cx) => cx.get(s));
         c.peek(n);
         c.set(s, 2);
@@ -154,14 +154,14 @@ describe("is()", () => {
         /** REFUSE and PANIC are Defect types (1 and 2), not flags. */
         expect(n.is(Defect.Refuse)).toBe(false);
         expect(n.is(Defect.Panic)).toBe(false);
-        const r = root(() => {});
+        const r = c.root(() => {});
         expect(r.is(FLAG_SHIELD)).toBe(false);
     });
 
     test("nodes have no option setters and no state getters", () => {
         const n = c.compute(() => 1);
         const e = c.effect(() => {});
-        const r = root(() => {});
+        const r = c.root(() => {});
         for (const name of ["stable", "weak", "eager"]) {
             expect(n[name]).toBeUndefined();
             expect(e[name]).toBeUndefined();
@@ -181,7 +181,7 @@ describe("is()", () => {
     });
 
     test("TRACKING on effects and subscriptions: a dynamic effect tracks; STABLE, bound and subscriptions do not", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const inside = [];
         const nodes = [
             c.effect((cx) => { cx.get(s); }),
@@ -197,14 +197,14 @@ describe("is()", () => {
     });
 
     test("STABLE and TRACKING share a bit: is(STABLE) reads as is(TRACKING)", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const stable = c.compute((cx) => cx.get(s), void 0, Mode.Stable);
         const dynamic = c.compute((cx) => cx.get(s));
         expect([stable.is(Mode.Stable), dynamic.is(Mode.Stable)]).toEqual([false, true]);
     });
 
     test("EAGER on an effect does nothing and reads back as false; a subscription takes no options", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const e = c.effect((cx) => { cx.get(s); }, Mode.Eager);
         /** A subscription's third argument is its args. */
         const a = c.subscribe(s, () => {}, Mode.Eager);
@@ -212,7 +212,7 @@ describe("is()", () => {
     });
 
     test("sync nodes never read as LOADING, nor ERROR or DISPOSED when fresh", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const n = c.compute((cx) => cx.get(s));
         let pending;
         const e = c.effect((cx) => {
@@ -229,7 +229,7 @@ describe("is()", () => {
     });
 
     test("a compute that failed, once disposed, reads DISPOSED and not ERROR", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const n = c.compute((cx) => { throw cx.get(s); });
         expect(n.is(Status.Error)).toBe(true);
         c.dispose(n);

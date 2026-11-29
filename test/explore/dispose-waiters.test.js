@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 
 /**
@@ -109,7 +109,7 @@ const never = () => new Promise(() => { });
 function waitOnTask(r, taskFirst, body) {
     let task = null;
     let spawn = null;
-    const go = signal(0);
+    const go = c.signal(0);
     if (taskFirst) {
         task = r.task((cx) => cx.suspend(never(), (v) => v));
     }
@@ -165,7 +165,7 @@ describe("an owner's teardown and the waiters inside it", () => {
         const observed = {};
         for (const taskFirst of [true, false]) {
             const seen = [];
-            const r = root((r) => {
+            const r = c.root((r) => {
                 waitOnTask(r, taskFirst, (cx, task, me) => {
                     cx.suspend(task, () => {
                         seen.push("resumed");
@@ -205,7 +205,7 @@ describe("an owner's teardown and the waiters inside it", () => {
      */
     test("onReject does not run in the middle of its owner's teardown", async () => {
         const seen = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             waitOnTask(r, false, (cx, task, me) => {
                 cx.suspend(task, () => { }, (err) => {
                     seen.push({ onRejectRan: true, spawnDisposed: me().is(Status.Disposed), error: err.error.message });
@@ -242,7 +242,7 @@ describe("an owner's teardown and the waiters inside it", () => {
      */
     test("a root's recover is not asked about its own teardown", async () => {
         const seen = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.recover((err) => {
                 seen.push("root recover: " + err.error.message);
                 return true;
@@ -281,7 +281,7 @@ describe("an owner's teardown and the waiters inside it", () => {
      * the teardown, where the disposed spawn is skipped.
      */
     test("root.dispose() does not throw when a callback waiter's recover declines", async () => {
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.recover(() => true);
             waitOnTask(r, false, (cx, task) => {
                 cx.recover(() => false);
@@ -324,10 +324,10 @@ describe("an owner's teardown and the waiters inside it", () => {
         const seen = [];
         let task;
         let spawn;
-        const taskRoot = root((r) => {
+        const taskRoot = c.root((r) => {
             task = r.task((cx) => cx.suspend(never(), (v) => v));
         });
-        const spawnRoot = root((r) => {
+        const spawnRoot = c.root((r) => {
             spawn = r.spawn((cx) => {
                 cx.shield(true);
                 cx.cleanup(() => seen.push("cleanup"));
@@ -360,7 +360,7 @@ describe("an owner's teardown and the waiters inside it", () => {
         const seen = [];
         let spawn;
         let task;
-        const r = root((r) => {
+        const r = c.root((r) => {
             ({ spawn, task } = waitOnTask(r, false, (cx, task) => {
                 cx.shield(true);
                 cx.cleanup(() => seen.push("cleanup"));
@@ -412,8 +412,8 @@ describe("an owner's teardown and the waiters inside it", () => {
         let taskRoot;
         let sentinel;
         let task;
-        const r = root((r) => {
-            taskRoot = root((rt) => {
+        const r = c.root((r) => {
+            taskRoot = c.root((rt) => {
                 sentinel = rt.compute(() => 1);
                 task = rt.task((cx) => cx.suspend(never(), (v) => v));
             });
@@ -463,12 +463,12 @@ describe("a waiter disposed while a settle delivers to it", () => {
         let resolveTask;
         let task;
         let other;
-        const r = root((r) => {
+        const r = c.root((r) => {
             task = r.task((cx) => cx.suspend((resolve) => {
                 resolveTask = resolve;
             }));
             r.spawn((cx) => first(cx, task, () => other));
-            other = root((r2) => {
+            other = c.root((r2) => {
                 r2.spawn((cx) => second(cx, task));
             });
         });
@@ -536,7 +536,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
         let rejectTask;
         let other;
         let thrown = null;
-        const r = root((r) => {
+        const r = c.root((r) => {
             const task = r.task((cx) => cx.suspend((resolve, reject) => {
                 rejectTask = reject;
             }));
@@ -544,7 +544,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
                 cx.recover(() => true);
                 cx.suspend(task, () => { }, () => c.dispose(other));
             });
-            other = root((r2) => {
+            other = c.root((r2) => {
                 r2.spawn((cx) => {
                     cx.recover(() => true);
                     cx.suspend(task, () => { });
@@ -590,12 +590,12 @@ describe("a waiter disposed while a settle delivers to it", () => {
         let spawn2;
         let resolveTask;
         let other;
-        const r = root((r) => {
+        const r = c.root((r) => {
             const task = r.task((cx) => cx.suspend((resolve) => {
                 resolveTask = resolve;
             }));
             r.spawn((cx) => cx.suspend(task, () => c.dispose(other)));
-            other = root((r2) => {
+            other = c.root((r2) => {
                 spawn2 = r2.spawn((cx) => {
                     cx.suspend([task], ([v]) => {
                         seen.push({ resumed: v, spawnDisposed: spawn2.is(Status.Disposed) });
@@ -661,7 +661,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
         const seen = [];
         let resolveTask;
         let other;
-        const r = root((r) => {
+        const r = c.root((r) => {
             const task = r.task((cx) => cx.suspend((resolve) => {
                 resolveTask = resolve;
             }));
@@ -676,7 +676,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
                     seen.push(["w1", values]);
                 });
             });
-            other = root((r2) => {
+            other = c.root((r2) => {
                 r2.spawn((cx) => {
                     cx.suspend(task, () => { });
                 });
@@ -736,9 +736,9 @@ describe("a waiter that fails while a task's disposal delivers to it", () => {
         let thrown = null;
         let taskRoot;
         let task;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.recover(() => true);
-            taskRoot = root((rt) => {
+            taskRoot = c.root((rt) => {
                 task = rt.task((cx) => cx.suspend(never(), (v) => v));
             });
             r.spawn((cx) => {
@@ -800,8 +800,8 @@ describe("the error a disposed task hands its waiters", () => {
         const seen = [];
         let taskRoot;
         let task;
-        const r = root((r) => {
-            taskRoot = root((rt) => {
+        const r = c.root((r) => {
+            taskRoot = c.root((rt) => {
                 task = rt.task((cx) => cx.suspend(never(), (v) => v));
             });
             r.spawn((cx) => {
@@ -842,8 +842,8 @@ describe("the error a disposed task hands its waiters", () => {
         let taskRoot;
         let task;
         let waiter;
-        const r = root((r) => {
-            taskRoot = root((rt) => {
+        const r = c.root((r) => {
+            taskRoot = c.root((rt) => {
                 task = rt.task((cx) => cx.suspend(never(), (v) => v));
             });
             waiter = r.task((cx) => cx.suspend(task, (v) => v));

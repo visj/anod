@@ -8,8 +8,6 @@ import { c } from "#anod";
 import { describe, describeSrc, test, expect } from "#test-runner";
 /** Flag bits come from the internal entry. */
 import {
-  signal,
-  root,
   FLAG_DISPOSING,
   FLAG_DISPOSED,
   FLAG_BOUND,
@@ -152,7 +150,7 @@ async function scenario(seed) {
         nodes.push(n);
         return n;
     };
-    const signals = [0, 1, 2, 3].map((i) => reg(signal(i), "s"));
+    const signals = [0, 1, 2, 3].map((i) => reg(c.signal(i), "s"));
     const senders = () => signals.concat(computes.filter((k) => !(k._flag & FLAG_DISPOSED)));
     const wait = () => {
         let resolve;
@@ -224,12 +222,12 @@ async function scenario(seed) {
         }
     }
 
-    const r0 = reg(root((c) => {
+    const r0 = reg(c.root((c) => {
         c.recover(() => {});
         build(c, 0);
     }), "r");
     owners.push(r0);
-    const r1 = reg(root((c) => {
+    const r1 = reg(c.root((c) => {
         c.recover(() => {});
         for (let i = 0; i < 3; i++) {
             const k = pick(senders());
@@ -315,10 +313,10 @@ describeSrc("randomized: sweeps leave no links behind", () => {
 
 describeSrc("a swept node is unlinked exactly once", () => {
     test("a swept bound compute's teardown leaves the reader that took its slot linked", async () => {
-        const s = signal(0);
+        const s = c.signal(0);
         let release;
         let k;
-        const r = root((c) => {
+        const r = c.root((c) => {
             k = c.compute(s, (v) => v);
             c.spawn((c) => {
                 c.shield(true);
@@ -330,7 +328,7 @@ describeSrc("a swept node is unlinked exactly once", () => {
         expect(k._flag & FLAG_DISPOSING).toBeTruthy();
         expect(s._sub1).toBe(null);
         const seen = [];
-        root((c) => {
+        c.root((c) => {
             c.effect(s, (v) => {
                 seen.push(v);
             });
@@ -347,11 +345,11 @@ describeSrc("a swept node is unlinked exactly once", () => {
     });
 
     test("a node made in a swept subtree is born swept: linked to nothing, it reads its dep", async () => {
-        const s = signal(1);
+        const s = c.signal(1);
         let release;
         const seen = [];
         const made = [];
-        const r = root((c) => {
+        const r = c.root((c) => {
             c.spawn((c) => {
                 c.shield(true);
                 c.suspend(new Promise((res) => (release = res)), () => {
@@ -378,7 +376,7 @@ describe("an eager compute swept after it was queued", () => {
         let resolveT;
         const log = [];
         let inner;
-        root((r) => {
+        c.root((r) => {
             const t = r.task((c) => c.suspend(new Promise((res) => (resolveT = res))));
             inner = r.effect((c) => {
                 /** A hard shield holds the disposal: the subtree is swept. */

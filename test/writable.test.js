@@ -1,5 +1,5 @@
 import { describe, test, expect, describeSrc } from "#test-runner";
-import { signal, root, c, Mode, Status } from "#anod";
+import { c, Mode, Status } from "#anod";
 
 /* Writable computes: c.set(compute, value) overrides what the fn       */
 /* derived, until a dep changes and the fn runs again.                  */
@@ -8,7 +8,7 @@ import { signal, root, c, Mode, Status } from "#anod";
 describe("writable compute", () => {
     describe("a plain write", () => {
         test("replaces the derived value without running the fn", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             let runs = 0;
             const d = c.compute((c) => { runs++; return c.get(s) * 10; });
             c.set(d, 5);
@@ -17,7 +17,7 @@ describe("writable compute", () => {
         });
 
         test("runs the readers once, with the written value", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             const d = c.compute((c) => c.get(s) * 10);
             const seen = [];
             c.effect((c) => { seen.push(c.get(d)); });
@@ -26,7 +26,7 @@ describe("writable compute", () => {
         });
 
         test("of the value it already has runs no reader", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             const d = c.compute((c) => c.get(s) * 10);
             let runs = 0;
             c.effect((c) => { c.get(d); runs++; });
@@ -35,7 +35,7 @@ describe("writable compute", () => {
         });
 
         test("reaches the computes and effects below it, each once", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             const d = c.compute((c) => c.get(s) * 10);
             let leftRuns = 0, rightRuns = 0;
             const left = c.compute((c) => { leftRuns++; return c.get(d) + 1; });
@@ -48,7 +48,7 @@ describe("writable compute", () => {
         });
 
         test("is undone by the next change of a dep, whose run gets it as prev", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             const prevs = [];
             const d = c.compute((c, prev) => { prevs.push(prev); return c.get(s) * 10; });
             c.set(d, 5);
@@ -58,7 +58,7 @@ describe("writable compute", () => {
         });
 
         test("can be kept by the fn, which sees it as prev", () => {
-            const items = signal(["a", "b", "c"]);
+            const items = c.signal(["a", "b", "c"]);
             const selected = c.compute((c, prev) => {
                 const list = c.get(items);
                 return list.includes(prev) ? prev : list[0];
@@ -72,7 +72,7 @@ describe("writable compute", () => {
         });
 
         test("works on a bound compute, whose next run gets the dep, then prev", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             const calls = [];
             const d = c.compute(s, (v, c, prev) => { calls.push([v, prev]); return v * 10; });
             c.set(d, 5);
@@ -83,7 +83,7 @@ describe("writable compute", () => {
         });
 
         test("works on a STABLE and on an EAGER compute", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             let eagerRuns = 0;
             const stable = c.compute((c) => c.get(s) + 1, void 0, Mode.Stable);
             const eager = c.compute((c) => { eagerRuns++; return c.get(s) + 2; }, void 0, Mode.Eager);
@@ -96,7 +96,7 @@ describe("writable compute", () => {
         });
 
         test("to a disposed compute is ignored", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             const d = c.compute((c) => c.get(s));
             c.dispose(d);
             c.set(d, 5);
@@ -115,14 +115,14 @@ describe("writable compute", () => {
 
     describe("an updater", () => {
         test("gets the current value", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             const d = c.compute((c) => c.get(s) * 10);
             c.set(d, (v) => v + 1);
             expect(c.peek(d)).toBe(11);
         });
 
         test("brings a stale compute up to date first: it gets the value a read would", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             let runs = 0;
             const d = c.compute((c) => { runs++; return c.get(s) * 10; });
             c.set(s, 2);
@@ -133,7 +133,7 @@ describe("writable compute", () => {
         });
 
         test("does not run the fn of a compute that is up to date", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             let runs = 0;
             const d = c.compute((c) => { runs++; return c.get(s) * 10; });
             c.set(d, (v) => v + 1);
@@ -149,7 +149,7 @@ describe("writable compute", () => {
 
         test("that throws in a batch throws at the call, and the batch goes on", () => {
             const d = c.compute(() => 1);
-            const s = signal(0);
+            const s = c.signal(0);
             let caught;
             c.batch(() => {
                 try {
@@ -177,7 +177,7 @@ describe("writable compute", () => {
         });
 
         test("a compute written by the run that an updater's pull starts is not queued twice", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             let target;
             const writer = c.compute((c) => {
                 const v = c.get(s);
@@ -197,7 +197,7 @@ describe("writable compute", () => {
         });
 
         test("an updater on a compute that runs after it failed gets the value it had before", () => {
-            const s = signal(0);
+            const s = c.signal(0);
             let d, got;
             d = c.compute((c) => {
                 const v = c.get(s);
@@ -217,7 +217,7 @@ describe("writable compute", () => {
         });
 
         test("an updater is not called on a compute that its own pull disposed", () => {
-            const s = signal(1), t = signal(0);
+            const s = c.signal(1), t = c.signal(0);
             const up = c.compute((c) => {
                 const v = c.get(s);
                 if (v === 2) {
@@ -239,7 +239,7 @@ describe("writable compute", () => {
         });
 
         test("a compute written by a dep's fn while it is being checked takes the write as prev", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             let b;
             const prevs = [];
             const a = c.compute((c) => {
@@ -308,7 +308,7 @@ describe("writable compute", () => {
 
     describe("against a change of a dep", () => {
         test("a write to a stale compute brings it up to date first, then overrides it", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             let runs = 0;
             const d = c.compute((c) => { runs++; return c.get(s) * 10; });
             c.set(s, 2);
@@ -320,7 +320,7 @@ describe("writable compute", () => {
         });
 
         test("a later change of the dep still runs the fn again", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             let runs = 0;
             const d = c.compute((c) => { runs++; return c.get(s) * 10; });
             c.set(s, 2);
@@ -331,7 +331,7 @@ describe("writable compute", () => {
         });
 
         test("a write to a compute over a stale compute wins, and is not cut off from it", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             let innerRuns = 0, outerRuns = 0;
             const inner = c.compute((c) => { innerRuns++; return c.get(s) + 1; });
             const outer = c.compute((c) => { outerRuns++; return c.get(inner) * 2; });
@@ -345,7 +345,7 @@ describe("writable compute", () => {
         });
 
         test("a pending compute whose deps turn out unchanged is written without a run", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             let runs = 0;
             const parity = c.compute((c) => c.get(s) % 2);
             const d = c.compute((c) => { runs++; return "p" + c.get(parity); });
@@ -357,7 +357,7 @@ describe("writable compute", () => {
         });
 
         test("a compute that reads other deps now than in its last run follows the ones it reads now", () => {
-            const sel = signal(true), a = signal("a0"), b = signal("b0");
+            const sel = c.signal(true), a = c.signal("a0"), b = c.signal("b0");
             const d = c.compute((c) => (c.get(sel) ? c.get(a) : c.get(b)));
             c.set(sel, false);
             c.set(d, "W");
@@ -368,7 +368,7 @@ describe("writable compute", () => {
         });
 
         test("two computes that swap which reads the other: a write to the stale one neither throws nor loops", () => {
-            const flag = signal(true), x = signal("x");
+            const flag = c.signal(true), x = c.signal("x");
             let later;
             const first = c.compute((c) => (c.get(flag) ? "f" : "F(" + c.get(later) + ")"));
             later = c.compute((c) => (c.get(flag) ? "L(" + c.get(first) + c.get(x) + ")" : "L(" + c.get(x) + ")"));
@@ -382,7 +382,7 @@ describe("writable compute", () => {
         });
 
         test("in one batch, a dep's change runs the fn again, whichever came first, with the write as prev", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             const prevs = [];
             const d = c.compute((c, prev) => { prevs.push(prev); return c.get(s) * 10; });
             c.batch(() => {
@@ -399,7 +399,7 @@ describe("writable compute", () => {
         });
 
         test("in one batch, through a compute dep, in either order", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             const inner = c.compute((c) => c.get(s) + 1);
             const outer = c.compute((c) => c.get(inner) * 2);
             c.batch(() => {
@@ -415,7 +415,7 @@ describe("writable compute", () => {
         });
 
         test("no fn runs while a batch's writes land: a compute sees the whole batch or none of it", () => {
-            const s = signal(1), x = signal(10);
+            const s = c.signal(1), x = c.signal(10);
             const views = [];
             const a = c.compute((c) => { const v = c.get(s) + "," + c.get(x); views.push(v); return v; });
             const b = c.compute((c) => "b(" + c.get(a) + ")");
@@ -430,7 +430,7 @@ describe("writable compute", () => {
         });
 
         test("a compute that keeps its prev is not run on half a batch by a write below it", () => {
-            const items = signal(["a", "b", "c"]), extra = signal([]);
+            const items = c.signal(["a", "b", "c"]), extra = c.signal([]);
             const list = c.compute((c) => c.get(items).concat(c.get(extra)));
             const selected = c.compute((c, prev) => {
                 const l = c.get(list);
@@ -447,7 +447,7 @@ describe("writable compute", () => {
         });
 
         test("a reader sees the write and the dep's change of one batch in one run", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             const d = c.compute((c) => c.get(s) * 10);
             const seen = [];
             c.effect((c) => { seen.push(c.get(d)); });
@@ -461,7 +461,7 @@ describe("writable compute", () => {
 
     describe("a compute that has never run", () => {
         test("unbound and deferred: the write runs it once, which links its deps", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             let runs = 0;
             const d = c.compute((c) => { runs++; return c.get(s) * 10; }, void 0, Mode.Lazy);
             expect(runs).toBe(0);
@@ -472,7 +472,7 @@ describe("writable compute", () => {
         });
 
         test("bound and deferred: the write runs it once too, and the dep's change runs it again", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             let runs = 0;
             const d = c.compute(s, (v) => { runs++; return v * 10; }, void 0, Mode.Lazy);
             c.set(d, 5);
@@ -482,7 +482,7 @@ describe("writable compute", () => {
         });
 
         test("deferred, written in a batch", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             let runs = 0;
             const d = c.compute((c) => { runs++; return c.get(s) * 10; }, void 0, Mode.Lazy);
             c.batch(() => { c.set(d, 5); });
@@ -494,7 +494,7 @@ describe("writable compute", () => {
 
     describe("a failed compute", () => {
         test("a write replaces the error", () => {
-            const s = signal(0);
+            const s = c.signal(0);
             const d = c.compute((c) => {
                 if (c.get(s) === 1) {
                     throw new Error("boom");
@@ -510,7 +510,7 @@ describe("writable compute", () => {
         });
 
         test("its readers run again, and no longer fail", () => {
-            const s = signal(0);
+            const s = c.signal(0);
             const d = c.compute((c) => {
                 if (c.get(s) === 1) {
                     throw new Error("boom");
@@ -528,7 +528,7 @@ describe("writable compute", () => {
         });
 
         test("the next run gets the written value as prev", () => {
-            const s = signal(0);
+            const s = c.signal(0);
             const prevs = [];
             const d = c.compute((c, prev) => {
                 prevs.push(prev);
@@ -546,7 +546,7 @@ describe("writable compute", () => {
         });
 
         test("an updater gets the last good value", () => {
-            const s = signal(0);
+            const s = c.signal(0);
             const d = c.compute((c) => {
                 if (c.get(s) === 1) {
                     throw new Error("boom");
@@ -562,11 +562,11 @@ describe("writable compute", () => {
 
     describe("written from inside a run", () => {
         test("an effect's write lands after its run, and its readers run then", () => {
-            const trigger = signal(0);
+            const trigger = c.signal(0);
             const d = c.compute(() => 1);
             const seen = [];
             let during;
-            root((c) => {
+            c.root((c) => {
                 c.effect((c) => { seen.push(c.get(d)); });
                 c.effect((c) => {
                     if (c.get(trigger) === 1) {
@@ -581,7 +581,7 @@ describe("writable compute", () => {
         });
 
         test("a compute that writes to itself gets the value on the next tick, and does not run again", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             let runs = 0;
             const d = c.compute((c) => {
                 runs++;
@@ -601,7 +601,7 @@ describe("writable compute", () => {
         });
 
         test("a compute's updater on itself gets the value its run started from", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             const d = c.compute((c) => {
                 const v = c.get(s);
                 if (v === 2) {
@@ -616,7 +616,7 @@ describe("writable compute", () => {
         });
 
         test("an effect that reads a compute and corrects it runs again once", () => {
-            const s = signal(5);
+            const s = c.signal(5);
             const d = c.compute((c) => c.get(s));
             let runs = 0;
             c.effect((c) => {
@@ -633,7 +633,7 @@ describe("writable compute", () => {
         });
 
         test("a compute written by another compute's run", () => {
-            const s = signal(1);
+            const s = c.signal(1);
             const target = c.compute(() => 0);
             const writer = c.compute((c) => {
                 const v = c.get(s);
@@ -651,7 +651,7 @@ describe("writable compute", () => {
             const seen = [];
             let gate;
             const wait = new Promise((resolve) => { gate = resolve; });
-            const r = root((c) => {
+            const r = c.root((c) => {
                 c.effect((c) => { seen.push(c.get(d)); });
                 c.spawn((c) => {
                     c.suspend(wait, () => {
@@ -688,7 +688,7 @@ describe("writable compute", () => {
 
         test("an owned compute is writable, and goes with its owner", () => {
             let d;
-            const r = root((c) => {
+            const r = c.root((c) => {
                 d = c.compute(() => 1);
             });
             c.set(d, 2);
@@ -712,7 +712,7 @@ describe("writable compute", () => {
         });
 
         test("a write keeps the two-way links of the compute and of its deps", () => {
-            const a = signal(1), b = signal(2);
+            const a = c.signal(1), b = c.signal(2);
             const inner = c.compute((c) => c.get(a) + c.get(b));
             const outer = c.compute((c) => c.get(inner) + c.get(a));
             c.set(a, 5);

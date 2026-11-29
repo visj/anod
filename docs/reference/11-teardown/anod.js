@@ -1,11 +1,11 @@
-import { c, root, signal } from "anod";
+import { c } from "anod";
 
 export function mount({ api, show }) {
-	const channel = signal("A");
+	const channel = c.signal("A");
 
-	const app = root((c) => {
+	const app = c.root((c) => {
 		c.effect(channel, (name, c) => {
-			const last = signal("waiting");
+			const last = c.signal("waiting");
 			const socket = api.connect(name, (msg) => c.set(last, msg));
 			/** Runs before the next channel opens, and on dispose. */
 			c.cleanup(() => socket.close());

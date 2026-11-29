@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, channel, root, c, Status, Mode } from "#anod";
+import { c, Status, Mode } from "#anod";
 import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -38,7 +38,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 	test("settled steps run in the same run, and the run settles with the last result", () => {
 		let t;
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const a = done(r, 1);
 			const b = done(r, 2);
 			t = r.task((cx) => {
@@ -59,7 +59,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 	test("a loading step keeps the run loading, and it settles once, with the last result", async () => {
 		let t, g;
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const a = done(r, 1);
 			g = gate(r);
 			t = r.task((cx) => {
@@ -84,7 +84,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 
 	test("a step after a loading step continues the run", async () => {
 		let t, g;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			g = gate(r);
 			const b = done(r, 10);
 			t = r.task((cx) => {
@@ -103,7 +103,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 
 	test("two loading steps settle the run with the last result", async () => {
 		let t, g, h;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			g = gate(r);
 			h = gate(r);
 			t = r.task((cx) => {
@@ -123,7 +123,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 
 	test("a long chain of settled steps runs in constant stack", () => {
 		let t;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const a = done(r, 1);
 			t = r.task((cx) => {
 				const loop = (i, sum) => {
@@ -141,7 +141,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 
 	test("a step whose callback returns without suspending ends the chain", () => {
 		let t;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const xs = [done(r, 1), done(r, 2), done(r, 3)];
 			t = r.task((cx) => {
 				let sum = 0;
@@ -162,10 +162,10 @@ describe("steps: a suspend in a callback continues the run", () => {
 	});
 
 	test("a re-run drops the steps the old run hadn't reached", async () => {
-		const s = signal("a");
+		const s = c.signal("a");
 		const got = [];
 		let g, h;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			g = gate(r);
 			h = gate(r);
 			r.spawn((cx) => {
@@ -189,7 +189,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 	test("disposing the node drops the steps it hadn't reached", async () => {
 		const got = [];
 		let g, h, t;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			g = gate(r);
 			h = gate(r);
 			t = r.task((cx) => {
@@ -212,7 +212,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 
 	test("an error in a step's senders goes to that step's onReject", async () => {
 		let t, g;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const a = done(r, 1);
 			g = gate(r);
 			t = r.task((cx) => {
@@ -234,7 +234,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 
 	test("an error in a step's senders with no onReject fails the run", async () => {
 		let t, g;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const a = done(r, 1);
 			g = gate(r);
 			t = r.task((cx) => {
@@ -253,7 +253,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 	test("a step that throws after suspending fails the run, and its wait is dropped", async () => {
 		let t, g;
 		let ran = false;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const a = done(r, 1);
 			g = gate(r);
 			t = r.task((cx) => {
@@ -276,7 +276,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 
 	test("two suspends in the same step throw", () => {
 		let caught;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const a = done(r, 1);
 			const b = done(r, 2);
 			r.task((cx) => {
@@ -295,9 +295,9 @@ describe("steps: a suspend in a callback continues the run", () => {
 	});
 
 	test("reads in a later step are tracked", async () => {
-		const s = signal(10);
+		const s = c.signal(10);
 		let t, g;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			g = gate(r);
 			t = r.task((cx) => {
 				cx.suspend(g.task, (x) => {
@@ -315,9 +315,9 @@ describe("steps: a suspend in a callback continues the run", () => {
 	});
 
 	test("the task runs again correctly after a chain with a loading step", async () => {
-		const s = signal(1);
+		const s = c.signal(1);
 		let t, g;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const a = done(r, 100);
 			g = gate(r);
 			t = r.task((cx) => {
@@ -339,7 +339,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 	test("a spawn runs its steps in order, and ends after the last one", async () => {
 		const log = [];
 		let g, h, sp;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			g = gate(r);
 			h = gate(r);
 			sp = r.spawn((cx) => {
@@ -367,7 +367,7 @@ describe("steps: a promise a callback returns is adopted", () => {
 	test("a returned promise keeps the task loading, and it settles with its value", async () => {
 		let t;
 		const d = deferred();
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const a = done(r, 1);
 			t = r.task((cx) => {
 				cx.suspend(a, (x) => d.promise.then((y) => x + y));
@@ -382,7 +382,7 @@ describe("steps: a promise a callback returns is adopted", () => {
 
 	test("a returned promise that rejects fails the task", async () => {
 		let t;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const a = done(r, 1);
 			t = r.task((cx) => {
 				cx.suspend(a, () => Promise.reject("boom"));
@@ -396,9 +396,9 @@ describe("steps: a promise a callback returns is adopted", () => {
 
 	test("a returned task or signal is the run's value, as the fn's would be", () => {
 		let fromStep, fromFn, fromRes;
-		const res = signal(0);
+		const res = c.signal(0);
 		let a;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			a = done(r, 1);
 			fromStep = r.task((cx) => {
 				cx.suspend(a, () => a);
@@ -417,7 +417,7 @@ describe("steps: a promise a callback returns is adopted", () => {
 
 	test("a callback follows the task it picks by suspending on it", async () => {
 		let t, g;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const plan = done(r, false);
 			const quick = done(r, "quick");
 			g = gate(r);
@@ -435,10 +435,10 @@ describe("steps: a promise a callback returns is adopted", () => {
 	});
 
 	test("a promise returned by a stale run is dropped", async () => {
-		const s = signal(1);
+		const s = c.signal(1);
 		const first = deferred();
 		let t;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const a = done(r, 0);
 			t = r.task((cx) => {
 				const k = cx.get(s);
@@ -457,7 +457,7 @@ describe("steps: a promise a callback returns is adopted", () => {
 	test("a spawn stays loading until the promise its callback returns settles", async () => {
 		const d = deferred();
 		let sp;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const a = done(r, 1);
 			sp = r.spawn((cx) => {
 				cx.suspend(a, () => d.promise);
@@ -487,7 +487,7 @@ describe("callbacks and a returned promise in one run fail it", () => {
 describe("promises and plain values in suspend", () => {
 	test("the callback form takes a single promise", async () => {
 		let t;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			t = r.task((cx) => {
 				cx.suspend(Promise.resolve(3), (x) => x * 2);
 			});
@@ -500,7 +500,7 @@ describe("promises and plain values in suspend", () => {
 
 	test("a rejected promise calls onReject with a Defect", async () => {
 		let t, seen;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			t = r.task((cx) => {
 				cx.suspend(Promise.reject("boom"), (x) => x, (err) => {
 					seen = err;
@@ -517,7 +517,7 @@ describe("promises and plain values in suspend", () => {
 
 	test("the callback form takes an array of promises", async () => {
 		let t;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			t = r.task((cx) => {
 				cx.suspend([Promise.resolve(1), Promise.resolve(2)], ([a, b]) => a + b);
 			});
@@ -529,7 +529,7 @@ describe("promises and plain values in suspend", () => {
 
 	test("the callback form takes tasks and promises together", async () => {
 		let t, g;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			g = gate(r);
 			t = r.task((cx) => {
 				cx.suspend([g.task, Promise.resolve(2), done(r, 3)], ([a, b, c]) => a + b + c);
@@ -545,7 +545,7 @@ describe("promises and plain values in suspend", () => {
 
 	test("a rejected promise in an array with no onReject fails the run", async () => {
 		let t;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			t = r.task((cx) => {
 				return cx.suspend([Promise.resolve(1), Promise.reject("boom")], (v) => v);
 			});
@@ -557,7 +557,7 @@ describe("promises and plain values in suspend", () => {
 
 	test("plain values pass through, alone or in an array", async () => {
 		let t1, t2, t3;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			t1 = r.task((cx) => cx.suspend(5, (x) => x));
 			t2 = r.task((cx) => {
 				cx.suspend([1, null, "x"], (values) => values);
@@ -575,7 +575,7 @@ describe("promises and plain values in suspend", () => {
 
 	test("an array with a promise waits at least a microtask, even if it has resolved", async () => {
 		let t;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const a = done(r, 1);
 			const p = Promise.resolve(2);
 			t = r.task((cx) => {
@@ -589,10 +589,10 @@ describe("promises and plain values in suspend", () => {
 	});
 
 	test("a promise's answer to a stale run never reaches its callback", async () => {
-		const s = signal(1);
+		const s = c.signal(1);
 		const first = deferred();
 		const got = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((cx) => {
 				const k = cx.get(s);
 				cx.suspend([k === 1 ? first.promise : Promise.resolve("second")], ([v]) => {
@@ -611,7 +611,7 @@ describe("promises and plain values in suspend", () => {
 	test("the caller's array is left as it was", async () => {
 		const p = Promise.resolve(1);
 		const input = [p, 2];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.task((cx) => {
 				cx.suspend(input, (values) => values);
 			});
@@ -625,10 +625,10 @@ describe("promises and plain values in suspend", () => {
 
 describe("a post tells readers the channel is loading", () => {
 	test("a post that waits on a promise makes c.loading(channel) true for its readers", async () => {
-		const res = channel(1);
+		const res = c.channel(1);
 		const d = deferred();
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((cx) => {
 				seen.push(cx.loading(res));
 			});
@@ -648,10 +648,10 @@ describe("a post tells readers the channel is loading", () => {
 	});
 
 	test("a post with a callback request makes c.loading(channel) true for its readers", async () => {
-		const res = channel(1);
+		const res = c.channel(1);
 		let finish;
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((cx) => {
 				seen.push(cx.loading(res));
 			});
@@ -673,11 +673,11 @@ describe("a post tells readers the channel is loading", () => {
 	});
 
 	test("a post on a channel that is already loading for a post doesn't tell its readers again", async () => {
-		const res = channel(1);
+		const res = c.channel(1);
 		const d1 = deferred();
 		const d2 = deferred();
 		let runs = 0;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((cx) => {
 				cx.loading(res);
 				runs++;
@@ -701,10 +701,10 @@ describe("a post tells readers the channel is loading", () => {
 	});
 
 	test("a post made in a batch tells readers when the batch ends", async () => {
-		const res = channel(1);
+		const res = c.channel(1);
 		const d = deferred();
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((cx) => {
 				seen.push(cx.loading(res));
 			});
@@ -725,9 +725,9 @@ describe("a post tells readers the channel is loading", () => {
 	});
 
 	test("a post with no request leaves the channel not loading", () => {
-		const res = channel(1);
+		const res = c.channel(1);
 		let runs = 0;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((cx) => {
 				cx.loading(res);
 				cx.get(res);
@@ -751,7 +751,7 @@ describe("a step that suspends on a task without callbacks before its callback s
 		const log = [];
 		const da = deferred();
 		const db = deferred();
-		root((r) => {
+		c.root((r) => {
 			r.recover((err) => {
 				log.push(err.error.message);
 				return true;
@@ -778,7 +778,7 @@ describe("a step that suspends on a task without callbacks before its callback s
 		const da = deferred();
 		const db = deferred();
 		let t;
-		root((r) => {
+		c.root((r) => {
 			const settled = r.task(() => 1);
 			const t1 = r.task((cx) => cx.suspend(da.promise));
 			const t2 = r.task((cx) => cx.suspend(db.promise));
@@ -798,7 +798,7 @@ describe("a step that suspends on a task without callbacks before its callback s
 
 describe("a callback continues the run: what it writes, refreshes or disposes waits until it returns", () => {
 	test("a write in a task's step callback lands once the callback returns, and the task re-runs after", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const d = deferred();
 		const log = [];
 		const t = c.task((c) => {
@@ -824,7 +824,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 	});
 
 	test("a step's write lands before a settled next step runs: the re-run it causes drops that step", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const d = deferred();
 		const log = [];
 		c.spawn((c) => {
@@ -862,10 +862,10 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 				}
 				return 5;
 			});
-			const a = signal(0);
-			const b = signal(0);
+			const a = c.signal(0);
+			const b = c.signal(0);
 			const seen = [];
-			const r = root((r) => {
+			const r = c.root((r) => {
 				r.effect((c) => {
 					seen.push([c.get(a), c.get(b)]);
 				});
@@ -884,7 +884,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 	});
 
 	test("a step callback that writes its own task's dep re-runs the task, and the old run's result is dropped", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const d = deferred();
 		const runs = [];
 		const t = c.task((c) => {
@@ -911,7 +911,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 
 	test("disposing a task in a step callback rejects its other waiters after the step", async () => {
 		let t;
-		const owner = root((c) => {
+		const owner = c.root((c) => {
 			t = c.task((c) => c.suspend(new Promise(() => {})));
 		});
 		const order = [];
@@ -953,7 +953,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 	test("a shielded spawn force-disposed in a step callback goes when the step returns: its next settled step never runs", async () => {
 		const d = deferred();
 		const log = [];
-		const r = root((c) => {
+		const r = c.root((c) => {
 			c.spawn((c) => {
 				c.shield(true);
 				c.suspend(d.promise, () => {
@@ -973,7 +973,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 
 describe("steps and shields", () => {
 	test("a shielded spawn's chain of steps finishes before a change re-runs it", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const d1 = deferred();
 		const d2 = deferred();
 		const log = [];
@@ -1007,7 +1007,7 @@ describe("steps and shields", () => {
 		const d2 = deferred();
 		const t = c.task((c) => c.suspend(d.promise));
 		const log = [];
-		const r = root((c) => {
+		const r = c.root((c) => {
 			c.cleanup(() => log.push("root cleanup"));
 			c.spawn((c) => {
 				c.suspend(t, (v) => {
@@ -1058,7 +1058,7 @@ describe("more step forms", () => {
 
 describe("a loading task's re-run whose first step has settled", () => {
 	test("a c.loading() reader runs once more only when the run ends loading, wherever the chain stops", async () => {
-		const s = signal(1);
+		const s = c.signal(1);
 		const a = c.task(() => "a");
 		const d = deferred();
 		const ds = [];
@@ -1100,7 +1100,7 @@ describe("a loading task's re-run whose first step has settled", () => {
 	});
 
 	test("a reader sees the reload of a settled task whose re-run waits in its second step", async () => {
-		const s = signal(1);
+		const s = c.signal(1);
 		const ds = [];
 		const t = c.task((c) =>
 			c.suspend(c.get(s), (v) => {
@@ -1128,7 +1128,7 @@ describe("a loading task's re-run whose first step has settled", () => {
 	});
 
 	test("a failed task reloading through a settled first step keeps its Defect for its readers", () => {
-		const m = signal(0);
+		const m = c.signal(0);
 		const t = c.task((c) => {
 			const x = c.get(m);
 			if (x === 0) {
@@ -1153,9 +1153,9 @@ describe("a loading task's re-run whose first step has settled", () => {
 
 describe("what a step registers and creates belongs to the run", () => {
 	test("a cleanup and a finalizer registered in a step run for that run: the finalizer when it ends, the cleanup before the next", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const log = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((c) => {
 				const v = c.get(s);
 				c.suspend(Promise.resolve(v), (x) => {
@@ -1172,11 +1172,11 @@ describe("what a step registers and creates belongs to the run", () => {
 	});
 
 	test("a child effect made in a setup's step lives until the spawn runs again, or is disposed", () => {
-		const url = signal("a");
-		const out = signal("");
+		const url = c.signal("a");
+		const out = c.signal("");
 		const sent = [];
 		let open;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((c) => {
 				const u = c.get(url);
 				c.suspend((resolve) => {
@@ -1199,7 +1199,7 @@ describe("what a step registers and creates belongs to the run", () => {
 
 	test("a step a thenable delivers that throws goes to c.recover()", async () => {
 		const errors = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.recover((e) => {
 				errors.push(e.error.message);
 				return true;
@@ -1218,10 +1218,10 @@ describe("what a step registers and creates belongs to the run", () => {
 
 describe("glitch free: a step's writes land, and their effects run, before a settled next step", () => {
 	test("the fn's write is seen by an effect and a compute before the step on a settled task runs", () => {
-		const s = signal(0);
-		const out = signal(0);
+		const s = c.signal(0);
+		const out = c.signal(0);
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const double = r.compute((c) => c.get(out) * 2);
 			let shown = 0;
 			r.effect((c) => {
@@ -1242,10 +1242,10 @@ describe("glitch free: a step's writes land, and their effects run, before a set
 	});
 
 	test("a chain of steps that each write and wait on a settled task sees each write landed", () => {
-		const s = signal(0);
-		const out = signal(0);
+		const s = c.signal(0);
+		const out = c.signal(0);
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			let shown = 0;
 			r.effect((c) => {
 				shown = c.get(out);
@@ -1273,9 +1273,9 @@ describe("glitch free: a step's writes land, and their effects run, before a set
 	});
 
 	test("a step that waits on a plain value or a settled array after a write waits for the write too", () => {
-		const out = signal(0);
+		const out = c.signal(0);
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			let shown = 0;
 			r.effect((c) => {
 				shown = c.get(out);
@@ -1297,12 +1297,12 @@ describe("glitch free: a step's writes land, and their effects run, before a set
 	});
 
 	test("the deferred steps of two spawns run in the order they deferred, each once", () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const log = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const one = r.task(() => 1);
 			for (const name of ["a", "b"]) {
-				const own = signal(0);
+				const own = c.signal(0);
 				r.spawn((c) => {
 					const x = c.get(s);
 					c.set(own, x);
@@ -1319,10 +1319,10 @@ describe("glitch free: a step's writes land, and their effects run, before a set
 	});
 
 	test("a task's deferred step settles it with what it computed from the landed write", () => {
-		const s = signal(1);
-		const out = signal(0);
+		const s = c.signal(1);
+		const out = c.signal(0);
 		let t;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const double = r.compute((c) => c.get(out) * 2);
 			t = r.task((c) => {
 				const x = c.get(s);
@@ -1337,9 +1337,9 @@ describe("glitch free: a step's writes land, and their effects run, before a set
 	});
 
 	test("a deferred step's error that nothing handles is thrown to the caller of the write that started the run", () => {
-		const s = signal(0);
-		const out = signal(0);
-		const r = root((r) => {
+		const s = c.signal(0);
+		const out = c.signal(0);
+		const r = c.root((r) => {
 			r.spawn((c) => {
 				if (c.get(s) === 0) {
 					return;
@@ -1361,9 +1361,9 @@ describe("glitch free: a step's writes land, and their effects run, before a set
 	});
 
 	test("a deferred step that throws fails its run, and the error goes to c.recover()", () => {
-		const out = signal(0);
+		const out = c.signal(0);
 		const errors = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.recover((e) => {
 				errors.push(e.error.message);
 				return true;
@@ -1382,7 +1382,7 @@ describe("glitch free: a step's writes land, and their effects run, before a set
 
 describe("posts: request forms and a step's ends", () => {
 	test("a plain value as the request is its own answer, taken in the post's turn", () => {
-		const t = channel(0);
+		const t = c.channel(0);
 		c.post(t, (c) => {
 			c.set(t, 1);
 			c.suspend(5, (v) => {
@@ -1394,7 +1394,7 @@ describe("posts: request forms and a step's ends", () => {
 	});
 
 	test("a request that resolves with a thenable gives the step what it resolves to", async () => {
-		const t = channel(0);
+		const t = c.channel(0);
 		c.post(t, (c) => {
 			c.suspend((resolve) => {
 				resolve(Promise.resolve(7));
@@ -1408,7 +1408,7 @@ describe("posts: request forms and a step's ends", () => {
 	});
 
 	test("a post step that returns a thenable ends the post once it settles", async () => {
-		const t = channel(0);
+		const t = c.channel(0);
 		const d = deferred();
 		c.post(t, (c) => {
 			c.set(t, 1);
@@ -1429,9 +1429,9 @@ describe("posts: request forms and a step's ends", () => {
 	 *  error, not a c.recover() handler's. */
 	test("a post step, or a post fn, that suspends and returns a thenable fails the post, on its channel", async () => {
 		const errors = [];
-		const t = channel(0);
-		const u = channel(0);
-		const r = root((r) => {
+		const t = c.channel(0);
+		const u = c.channel(0);
+		const r = c.root((r) => {
 			r.recover((e) => {
 				errors.push(e.error.message);
 				return true;
@@ -1468,7 +1468,7 @@ describe("two ends, and setups with steps", () => {
 	test("a step, or a spawn's fn, that suspends and returns a thenable fails the run", async () => {
 		const errors = [];
 		let t;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.recover((e) => {
 				errors.push(e.error.message);
 				return true;
@@ -1491,7 +1491,7 @@ describe("two ends, and setups with steps", () => {
 
 	test("a setup with a step that returns a thenable gives the step what it resolves to", async () => {
 		let t;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			t = r.task((c) => c.suspend(() => Promise.resolve(4), (v) => v * 10));
 		});
 		await settle();
@@ -1504,7 +1504,7 @@ describe("c.fatal() in a step", () => {
 	test("ends the tree, and its Defect is thrown to the caller of the setup's resolve", () => {
 		let go, sp;
 		const log = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.cleanup(() => log.push("root cleanup"));
 			sp = r.spawn((c) => {
 				c.suspend((resolve) => {

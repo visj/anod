@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Mode } from "#anod";
+import { c, Mode } from "#anod";
 import { TRACKING } from "#anod-internal";
 
 describe("compute", () => {
@@ -20,7 +20,7 @@ describe("compute", () => {
 
     describe("with a dependency on signal", () => {
         test("updates when data is set", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             let count = 0;
             const c1 = c.compute(c => {
                 count++;
@@ -33,7 +33,7 @@ describe("compute", () => {
         });
 
         test("does not update when data is merely read", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             let count = 0;
             c.compute(c => {
                 count++;
@@ -46,9 +46,9 @@ describe("compute", () => {
     });
 
     describe("with changing dependencies", () => {
-        const s1 = signal(true);
-        const s2 = signal(1);
-        const s3 = signal(2);
+        const s1 = c.signal(true);
+        const s2 = c.signal(1);
+        const s3 = c.signal(2);
         let count = 0;
 
         const c1 = c.compute(c => {
@@ -92,7 +92,7 @@ describe("compute", () => {
 
         const c1 = c.compute(() => {
             count++;
-            s1 = signal(1);
+            s1 = c.signal(1);
         });
 
         c.peek(c1);
@@ -109,7 +109,7 @@ describe("compute", () => {
     });
 
     describe("with a dependency on a computation", () => {
-        const s1 = signal(1);
+        const s1 = c.signal(1);
         let countOne = 0;
         let countTwo = 0;
 
@@ -139,7 +139,7 @@ describe("compute", () => {
     describe("with converging dependencies", () => {
         test("propagates in topological order", () => {
             let order = "";
-            const s1 = signal(0);
+            const s1 = c.signal(0);
 
             const c1 = c.compute(c => { order += "c1"; return c.get(s1); });
             const c2 = c.compute(c => { order += "c2"; return c.get(s1); });
@@ -152,7 +152,7 @@ describe("compute", () => {
         });
 
         test("only propagates once with linear convergences", () => {
-            const s1 = signal(0);
+            const s1 = c.signal(0);
             const c1 = c.compute(c => c.get(s1));
             const c2 = c.compute(c => c.get(s1));
             const c3 = c.compute(c => c.get(s1));
@@ -173,7 +173,7 @@ describe("compute", () => {
     });
 
     test("bound and unbound fns get prev, the seed first, and nothing after it", () => {
-        const s1 = signal(1);
+        const s1 = c.signal(1);
         const got = [];
         c.compute((c, prev, ...rest) => { got.push(["u", prev, rest.length]); return "x"; }, "seed", 0, "A1");
         c.compute(s1, (v, c, prev, ...rest) => { got.push(["b", v, prev, rest.length]); return "y"; }, "seed2", 0, "A2");
@@ -181,7 +181,7 @@ describe("compute", () => {
     });
 
     test("c.version() grows with each run, of a compute and of an effect", () => {
-        const s1 = signal(0);
+        const s1 = c.signal(0);
         const computes = [];
         const effects = [];
         const c1 = c.compute(c => {
@@ -206,7 +206,7 @@ describe("compute", () => {
 
     describe("laziness", () => {
         test("a chain with no reader does no work on writes, then runs each link once on read", () => {
-            const s1 = signal(0);
+            const s1 = c.signal(0);
             const runs = [0, 0, 0];
             const c1 = c.compute(c => { runs[0]++; return c.get(s1) + 1; });
             const c2 = c.compute(c => { runs[1]++; return c.get(c1) * 2; });
@@ -222,7 +222,7 @@ describe("compute", () => {
         });
 
         test("a source that changes and changes back re-runs only the first link on read", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             const runs = [0, 0];
             const c1 = c.compute(c => { runs[0]++; return c.get(s1) * 2; });
             const c2 = c.compute(c => { runs[1]++; return c.get(c1) + 1; });
@@ -233,7 +233,7 @@ describe("compute", () => {
         });
 
         test("get() of a middle link leaves the links below it stale, and they catch up on their own read", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             const runs = [0, 0];
             const c1 = c.compute(c => { runs[0]++; return c.get(s1) + 1; });
             const c2 = c.compute(c => { runs[1]++; return c.get(c1) * 10; });
@@ -245,7 +245,7 @@ describe("compute", () => {
         });
 
         test("a compute left pending by an unchanged pull still passes later changes on", () => {
-            const s1 = signal(0);
+            const s1 = c.signal(0);
             const seen = [];
             const c1 = c.compute(c => c.get(s1) % 2);
             const c2 = c.compute(c => c.get(c1) + 100);
@@ -262,7 +262,7 @@ describe("compute", () => {
 
     describe("glitch freedom", () => {
         test("a five-node diamond: each node runs once per write, and the effect sees one consistent state", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             const runs = { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0 };
             const seen = [];
             const a = c.compute(c => { runs.a++; return c.get(s1) + 1; });
@@ -279,7 +279,7 @@ describe("compute", () => {
         });
 
         test("a deep diamond with a branch that cuts off: the reader runs once per write, with the other branch's new value", () => {
-            const s1 = signal(0);
+            const s1 = c.signal(0);
             const parity = c.compute(c => c.get(s1) % 2);
             const tens = c.compute(c => c.get(parity) * 10);
             const direct = c.compute(c => c.get(s1));
@@ -296,7 +296,7 @@ describe("compute", () => {
         });
 
         test("an effect over a signal and a compute of it never sees a stale compute, whichever it reads first", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             const seen = [];
             const sq = c.compute(c => c.get(s1) * c.get(s1));
             c.effect(c => { seen.push([c.get(s1), c.get(sq)]); });
@@ -308,7 +308,7 @@ describe("compute", () => {
 
     describe("dependency tracking", () => {
         test("a dep read many times, or through c.get, c.loading and c.error, is one link", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             let runs = 0;
             const c1 = c.compute(c => {
                 runs++;
@@ -327,8 +327,8 @@ describe("compute", () => {
         });
 
         test("deps read in a different order and number each run all keep notifying", () => {
-            const sigs = [signal(0), signal(0), signal(0), signal(0), signal(0)];
-            const order = signal([0, 1, 2]);
+            const sigs = [c.signal(0), c.signal(0), c.signal(0), c.signal(0), c.signal(0)];
+            const order = c.signal([0, 1, 2]);
             let runs = 0;
             const sum = c.compute(c => {
                 runs++;
@@ -354,9 +354,9 @@ describe("compute", () => {
         test("a compute reading the first n of 60 signals follows n = 60, 5, 0, 40, 60", () => {
             const sigs = [];
             for (let i = 0; i < 60; i++) {
-                sigs.push(signal(i));
+                sigs.push(c.signal(i));
             }
-            const n = signal(60);
+            const n = c.signal(60);
             let runs = 0;
             const sum = c.compute(c => {
                 runs++;
@@ -383,8 +383,8 @@ describe("compute", () => {
         });
 
         test("one reader dropping a shared compute leaves the other reader subscribed", () => {
-            const s1 = signal(1);
-            const use = signal(true);
+            const s1 = c.signal(1);
+            const use = c.signal(true);
             const seen = [];
             const shared = c.compute(c => c.get(s1) * 2);
             c.effect(c => {
@@ -400,11 +400,11 @@ describe("compute", () => {
         });
 
         test("a signal shared by many readers that come and go notifies exactly the current ones", () => {
-            const s1 = signal(0);
+            const s1 = c.signal(0);
             const gates = [];
             const runs = [];
             for (let i = 0; i < 30; i++) {
-                gates.push(signal(false));
+                gates.push(c.signal(false));
                 runs.push(0);
                 c.effect(c => {
                     if (c.get(gates[i])) {
@@ -425,8 +425,8 @@ describe("compute", () => {
         });
 
         test("get() of another compute inside a run brings it up to date without subscribing", () => {
-            const s1 = signal(1);
-            const s2 = signal(1);
+            const s1 = c.signal(1);
+            const s2 = c.signal(1);
             const inner = c.compute(c => c.get(s2) * 100);
             let runs = 0;
             const c1 = c.compute(c => {
@@ -442,8 +442,8 @@ describe("compute", () => {
         });
 
         test("a run that throws keeps only the deps read before the throw", () => {
-            const s1 = signal(0);
-            const s2 = signal(0);
+            const s1 = c.signal(0);
+            const s2 = c.signal(0);
             let runs = 0;
             const c1 = c.compute(c => {
                 runs++;
@@ -465,7 +465,7 @@ describe("compute", () => {
 
     describe("LAZY", () => {
         test("runs on its first read, however often its deps changed before, with the seed as prev", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             const prevs = [];
             const c1 = c.compute((c, prev) => {
                 prevs.push(prev);
@@ -482,7 +482,7 @@ describe("compute", () => {
         });
 
         test("a bound LAZY compute runs on its first read, with the seed as prev", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             let prev = "unset";
             let runs = 0;
             const c1 = c.compute(s1, (v, c, p) => {
@@ -497,7 +497,7 @@ describe("compute", () => {
         });
 
         test("a bound compute created over a LAZY compute pulls it", () => {
-            const s1 = signal(2);
+            const s1 = c.signal(2);
             let runs = 0;
             const c1 = c.compute(c => { runs++; return c.get(s1); }, void 0, Mode.Lazy);
             const c2 = c.compute(c1, v => v * 10);
@@ -506,7 +506,7 @@ describe("compute", () => {
         });
 
         test("refresh() of a LAZY compute never read leaves it for its first read", () => {
-            const s1 = signal(3);
+            const s1 = c.signal(3);
             let runs = 0;
             const c1 = c.compute(c => { runs++; return c.get(s1); }, void 0, Mode.Lazy);
             c.refresh(c1);
@@ -518,8 +518,8 @@ describe("compute", () => {
 
     describe("EAGER", () => {
         test("with no readers, it runs on every change, once per batch", () => {
-            const s1 = signal(1);
-            const s2 = signal(2);
+            const s1 = c.signal(1);
+            const s2 = c.signal(2);
             let runs = 0;
             const c1 = c.compute(c => { runs++; return c.get(s1) + c.get(s2); }, void 0, Mode.Eager);
             c.set(s1, 2);
@@ -535,9 +535,9 @@ describe("compute", () => {
         });
 
         test("it runs only when a dep its last run read changes", () => {
-            const flag = signal(true);
-            const s1 = signal(1);
-            const s2 = signal(2);
+            const flag = c.signal(true);
+            const s1 = c.signal(1);
+            const s2 = c.signal(2);
             let runs = 0;
             const c1 = c.compute(c => { runs++; return c.get(flag) ? c.get(s1) : c.get(s2); }, void 0, Mode.Eager);
             c.set(s1, 10);
@@ -552,7 +552,7 @@ describe("compute", () => {
         });
 
         test("over a lazy compute, it runs only when that compute changes", () => {
-            const s1 = signal(2);
+            const s1 = c.signal(2);
             let runs = 0;
             const sign = c.compute(c => Math.sign(c.get(s1)));
             c.compute(c => { runs++; return c.get(sign); }, void 0, Mode.Eager);
@@ -564,7 +564,7 @@ describe("compute", () => {
         });
 
         test("when its value does not change, its readers do not run", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             let runs = 0;
             let effects = 0;
             const parity = c.compute(c => { runs++; return c.get(s1) % 2; }, void 0, Mode.Eager);
@@ -577,7 +577,7 @@ describe("compute", () => {
         });
 
         test("a diamond of an EAGER and a lazy branch: the joining effect runs once, with both new", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             const seen = [];
             const e = c.compute(c => c.get(s1) + 1, void 0, Mode.Eager);
             const l = c.compute(c => c.get(s1) * 2);
@@ -587,7 +587,7 @@ describe("compute", () => {
         });
 
         test("a bound EAGER compute runs on each change of its dep, with no reader", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             const seen = [];
             c.compute(s1, v => { seen.push(v); return v; }, void 0, Mode.Eager);
             c.set(s1, 2);
@@ -611,7 +611,7 @@ describe("compute", () => {
         });
 
         test("disposed, it no longer runs", () => {
-            const s1 = signal(1);
+            const s1 = c.signal(1);
             let runs = 0;
             const c1 = c.compute(c => { runs++; return c.get(s1); }, void 0, Mode.Eager);
             c.dispose(c1);
@@ -620,9 +620,9 @@ describe("compute", () => {
         });
 
         test("EAGER | LAZY | STABLE: no first run, then eager and stable after its first read", () => {
-            const a = signal(1);
-            const b = signal(10);
-            const pick = signal(true);
+            const a = c.signal(1);
+            const b = c.signal(10);
+            const pick = c.signal(true);
             let runs = 0;
             const c1 = c.compute(c => { runs++; return c.get(pick) ? c.get(a) : c.get(b); }, void 0, Mode.Eager | Mode.Lazy | Mode.Stable);
             expect([runs, c1.is(Mode.Eager), c1.is(TRACKING)]).toEqual([0, true, false]);
@@ -643,7 +643,7 @@ describe("compute", () => {
 
 describe("prev after a failed run", () => {
     test("a compute re-run after a failure gets the value it had before the failure as prev", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const prevs = [];
         const a = c.compute((c, prev) => {
             prevs.push(prev);
@@ -662,7 +662,7 @@ describe("prev after a failed run", () => {
     });
 
     test("a compute that fails twice in a row still starts from its last good value", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const prevs = [];
         const a = c.compute((c, prev) => {
             prevs.push(prev);
@@ -683,7 +683,7 @@ describe("prev after a failed run", () => {
     });
 
     test("a bound compute re-run after a failure gets its last good value as prev", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const prevs = [];
         const a = c.compute(s, (v, c, prev) => {
             prevs.push(prev);
@@ -718,7 +718,7 @@ describe("prev after a failed run", () => {
     });
 
     test("a compute that recovers to the value it had before failing tells its readers", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const a = c.compute((c) => {
             if (c.get(s) === 2) {
                 throw new Error("x");
@@ -726,7 +726,7 @@ describe("prev after a failed run", () => {
             return "ok";
         });
         const seen = [];
-        root((r) => {
+        c.root((r) => {
             r.effect((c) => {
                 try {
                     seen.push(c.get(a));

@@ -3,9 +3,7 @@ export {
 	Mode,
 	Status,
 	Defect,
-	c,
-	signal,
-	root
+	c
 } from "./internal.js";
 
 export type {
@@ -19,6 +17,7 @@ export type {
 	Context,
 	ComputeContext,
 	ComputeReader,
+	Creator,
 	RootContext,
 	EffectContext,
 	EffectReader

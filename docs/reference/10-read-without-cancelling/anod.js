@@ -1,9 +1,9 @@
-import { c, root, signal } from "anod";
+import { c } from "anod";
 
 export function mount({ api, show }) {
-	const token = signal("t1");
+	const token = c.signal("t1");
 
-	const app = root((c) => {
+	const app = c.root((c) => {
 		const data = c.task((c) => {
 			const t = c.get(token);
 			/**

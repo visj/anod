@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Mode, Status } from "#anod";
+import { c, Mode, Status } from "#anod";
 
 /**
  * Seeded random async graphs: whatever order the writes, refreshes,
@@ -72,12 +72,12 @@ async function fuzz(seed) {
 	const NT = 3 + ri(6);
 	const sigs = [];
 	for (let i = 0; i < NS; i++) {
-		sigs.push(signal(ri(5)));
+		sigs.push(c.signal(ri(5)));
 	}
 	const specs = [];
 	const recs = [];
 	const errors = [];
-	const r = root((rc) => {
+	const r = c.root((rc) => {
 		rc.recover((e) => {
 			errors.push(e);
 		});
@@ -278,12 +278,12 @@ describe("randomized: every activation ends exactly once", () => {
 		test(`spawn waiting through the ${form} form: each run finalizes once, and only the newest run completes`, async () => {
 			for (let seed = 1; seed <= 25; seed++) {
 				const rand = rng(seed * 7919);
-				const s = signal(0);
+				const s = c.signal(0);
 				const finals = new Map();
 				const completed = [];
 				const pending = [];
 				let latest = -1;
-				const r = root((r) => {
+				const r = c.root((r) => {
 					/** One gated task per run, so the task form re-runs too. */
 					const src = r.task((cx) => {
 						const n = cx.get(s);

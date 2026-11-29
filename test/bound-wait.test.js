@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, channel, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 
 /**
  * A task or a spawn bound to a task waits for each of its loads, as
@@ -44,7 +44,7 @@ describe("a task bound to a task", () => {
 	});
 
 	test("chains: each link waits for the one before, and a change re-runs only the links after it", async () => {
-		const id = signal(1);
+		const id = c.signal(1);
 		const loads = [];
 		const user = c.task(id, (i) => {
 			loads.push("user" + i);
@@ -75,7 +75,7 @@ describe("a task bound to a task", () => {
 	});
 
 	test("waits for each reload, and its fn runs once, on the new value, with its prev", async () => {
-		const id = signal(1);
+		const id = c.signal(1);
 		const runs = [];
 		const user = c.task(id, (i) => Promise.resolve("u" + i));
 		const label = c.task(user, (u, c, prev) => {
@@ -108,7 +108,7 @@ describe("a task bound to a task", () => {
 	});
 
 	test("a task that failed and loads again is waited for, not failed on", async () => {
-		const id = signal(1);
+		const id = c.signal(1);
 		const user = c.task(id, (i) => i === 1 ? Promise.reject(new Error("first")) : Promise.resolve("u" + i));
 		const seen = [];
 		const label = c.task(user, (u) => {
@@ -129,7 +129,7 @@ describe("a task bound to a task", () => {
 	});
 
 	test("a reload superseded before it lands runs the fn once, on the last value", async () => {
-		const id = signal(1);
+		const id = c.signal(1);
 		const user = c.task(id, (i) => new Promise((res) => setTimeout(() => res("u" + i), 5)));
 		const seen = [];
 		const label = c.task(user, (u) => {
@@ -147,10 +147,10 @@ describe("a task bound to a task", () => {
 
 describe("a spawn bound to a task", () => {
 	test("waits for each load, and runs once per settle", async () => {
-		const id = signal(1);
+		const id = c.signal(1);
 		const user = c.task(id, (i) => Promise.resolve("u" + i));
 		const got = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn(user, (u) => {
 				got.push(u);
 			});
@@ -165,7 +165,7 @@ describe("a spawn bound to a task", () => {
 
 describe("bound to anything else, the fn runs on the value as it is", () => {
 	test("a task bound to a channel sees what posts wrote while they settle", async () => {
-		const likes = channel(1);
+		const likes = c.channel(1);
 		const d = deferred();
 		const seen = [];
 		const label = c.task(likes, (n) => {
@@ -203,7 +203,7 @@ describe("bound to anything else, the fn runs on the value as it is", () => {
 	});
 
 	test("a task bound to a signal runs on its value", () => {
-		const s = signal(2);
+		const s = c.signal(2);
 		const t = c.task(s, (v) => v + 1);
 		expect(c.peek(t)).toBe(3);
 	});
@@ -259,7 +259,7 @@ describe("a setup and the thenable it returns race", () => {
 	});
 
 	test("a stale async setup's resolve is dropped: the run that re-ran settles", async () => {
-		const s = signal(1);
+		const s = c.signal(1);
 		const log = [];
 		const t = c.task((c) => {
 			const v = c.get(s);

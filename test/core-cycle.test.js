@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Mode, Status } from "#anod";
+import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 
 /**
@@ -30,7 +30,7 @@ function isCycle(x) {
 
 describe("cycles between computes", () => {
     test("a compute that reads itself fails with ILLEGAL_READ, through c.get() or c.error()", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         let a;
         a = c.compute((c) => (c.get(s) > 0 ? c.get(a) : 0));
         c.set(s, 1);
@@ -50,7 +50,7 @@ describe("cycles between computes", () => {
     });
 
     test("a cycle closed by a write is a Cycle detected PANIC", () => {
-        const flip = signal(false);
+        const flip = c.signal(false);
         let y;
         const x = c.compute((c) => (c.get(flip) ? c.get(y) + 1 : 0));
         y = c.compute((c) => c.get(x) + 1);
@@ -68,7 +68,7 @@ describe("cycles between computes", () => {
 
     test("a cycle closed while the running compute is pending is reported, not read stale", () => {
         /** The flip reaches x through a compute, so x is pending, not stale, when its run closes the cycle. */
-        const flip = signal(false);
+        const flip = c.signal(false);
         const f = c.compute((c) => c.get(flip));
         let y;
         const x = c.compute((c) => (c.get(f) ? c.get(y) + 1 : 0));
@@ -85,7 +85,7 @@ describe("cycles between computes", () => {
     });
 
     test("after a cycle is detected in a nested walk, a compute over the failed node is not left stale", () => {
-        const flip = signal(false), s2 = signal(0), s3 = signal(0);
+        const flip = c.signal(false), s2 = c.signal(0), s3 = c.signal(0);
         let y;
         const x = c.compute((c) => (c.get(flip) ? c.get(y) : 0));
         const p = c.compute((c) => c.get(x) + 1);
@@ -104,7 +104,7 @@ describe("cycles between computes", () => {
     });
 
     test("a cycle through four single-dep computes is reported, and recovers when the gate closes", () => {
-        const gate = signal(false);
+        const gate = c.signal(false);
         let c4;
         const x = c.compute((c) => (c.get(gate) ? c.get(c4) + 1 : 0));
         const c1 = c.compute((c) => c.get(x) + 1);
@@ -123,7 +123,7 @@ describe("cycles between computes", () => {
     });
 
     test("a cycle met while scanning a compute's later deps is reported, and later writes propagate again", () => {
-        const gate = signal(false), z = signal(0);
+        const gate = c.signal(false), z = c.signal(0);
         let y;
         const x = c.compute((c) => {
             const a = c.get(z);
@@ -143,7 +143,7 @@ describe("cycles between computes", () => {
     });
 
     test("a cycle closed through an untracked get() inside a run is reported, never a stale value", () => {
-        const gate = signal(false);
+        const gate = c.signal(false);
         let y;
         const x = c.compute((c) => (c.get(gate) ? c.peek(y) + 1 : 0));
         y = c.compute((c) => c.get(x) + 1);
@@ -154,7 +154,7 @@ describe("cycles between computes", () => {
     });
 
     test("a cycle through a STABLE compute is reported and recovers", () => {
-        const gate = signal(false);
+        const gate = c.signal(false);
         let y;
         const x = c.compute((c) => (c.get(gate) ? c.get(y) : 0));
         y = c.compute((c) => c.get(x) + 1, void 0, Mode.Stable);
@@ -169,7 +169,7 @@ describe("cycles between computes", () => {
     });
 
     test("a cycle closed through a bound compute is reported, as through an unbound one", () => {
-        const s = signal(1), gate = signal(false);
+        const s = c.signal(1), gate = c.signal(false);
         let b;
         const x = c.compute((c) => {
             const v = c.get(s);
@@ -186,7 +186,7 @@ describe("cycles between computes", () => {
         expect(isCycle(c.peek(x))).toBe(true);
         expect(isCycle(c.peek(b))).toBe(true);
 
-        const t = signal(1), gate2 = signal(false);
+        const t = c.signal(1), gate2 = c.signal(false);
         let u;
         const w = c.compute((c) => {
             const v = c.get(t);
@@ -204,7 +204,7 @@ describe("cycles between computes", () => {
     });
 
     test("a cycle between two EAGER computes fails them with Cycle detected", () => {
-        const on = signal(false);
+        const on = c.signal(false);
         let b;
         const a = c.compute((c) => (c.get(on) ? c.get(b) + 1 : 0), void 0, Mode.Eager);
         b = c.compute((c) => c.get(a) + 1, void 0, Mode.Eager);
@@ -241,7 +241,7 @@ describe("cycles between computes", () => {
     });
 
     test("an effect over a node in a cycle sees the Defect, then values again once the cycle breaks", () => {
-        const flip = signal(false), s = signal(1);
+        const flip = c.signal(false), s = c.signal(1);
         let b;
         const a = c.compute((c) => (c.get(flip) ? c.get(b) + 1 : c.get(s)));
         b = c.compute((c) => c.get(a) + 1);
@@ -261,7 +261,7 @@ describe("cycles between computes", () => {
 
 describe("deep chains", () => {
     test("deep acyclic chains, of single-dep and two-dep computes, are not mistaken for cycles", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         let one = s;
         /** Deeper than the walk's first cycle check, at 1024. */
         for (let i = 0; i < 1500; i++) {
@@ -271,7 +271,7 @@ describe("deep chains", () => {
         c.set(s, 1);
         expect(c.peek(one)).toBe(1501);
 
-        const k = signal(1);
+        const k = c.signal(1);
         let two = c.compute((c) => c.get(s));
         /** Every link reads k: a write to it re-runs the chain recursively, so it is kept well within the stack. */
         for (let i = 0; i < 600; i++) {
@@ -286,7 +286,7 @@ describe("deep chains", () => {
     });
 
     test("a cycle closed at the bottom of a 600-deep chain is reported, and the chain recovers", () => {
-        const gate = signal(false), k = signal(1);
+        const gate = c.signal(false), k = c.signal(1);
         let top;
         const c0 = c.compute((c) => (c.get(gate) ? c.get(top) : 0) + c.get(k));
         const chain = [c0];
@@ -311,14 +311,14 @@ describe("deep chains", () => {
 
 describe("runaway effects", () => {
     test("an effect that always writes what it reads fails with a Cycle detected PANIC, and the graph still works", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const err = thrown(() => {
             c.effect((c) => { c.set(s, c.get(s) + 1); });
         });
         expect(err.type).toBe(Defect.Panic);
         expect(err.error.message).toBe("Cycle detected");
         expect(err.inner).toBe(null);
-        const t = signal(0);
+        const t = c.signal(0);
         const log = [];
         c.effect((c) => { log.push(c.get(t)); });
         c.set(t, 1);
@@ -326,9 +326,9 @@ describe("runaway effects", () => {
     });
 
     test("two effects ping-ponging writes end in Cycle detected, and other effects keep working", () => {
-        const x = signal(0), y = signal(0), z = signal(0);
+        const x = c.signal(0), y = c.signal(0), z = c.signal(0);
         const log = [];
-        root((c) => {
+        c.root((c) => {
             c.effect((c) => {
                 const v = c.get(x);
                 if (v > 0) {

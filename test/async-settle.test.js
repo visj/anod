@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 
 /**
  * What readers and waiters see when a task settles: a settle inside a
@@ -25,7 +25,7 @@ function deferred() {
 
 describe("glitch freedom across async settles", () => {
 	test("a diamond of computes over a task runs its effect once per settle with a consistent pair", async () => {
-		const id = signal(1);
+		const id = c.signal(1);
 		const t = c.task((c) => {
 			const v = c.get(id);
 			return c.suspend(tick(), () => v);
@@ -47,7 +47,7 @@ describe("glitch freedom across async settles", () => {
 	});
 
 	test("a compute over the awaited task, read in the step, is fresh", async () => {
-		const s = signal(1);
+		const s = c.signal(1);
 		const t = c.task(s, (v, c) => c.suspend(tick(), () => v));
 		const doubled = c.compute(t, (v) => v * 2);
 		const seen = [];
@@ -66,7 +66,7 @@ describe("glitch freedom across async settles", () => {
 	});
 
 	test("a callback waiter reading a reader of the task while that reader is being pulled sees the settled value", () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const t = c.task((c) => {
 			const v = c.get(s);
 			if (v === 0) {
@@ -87,7 +87,7 @@ describe("glitch freedom across async settles", () => {
 	});
 
 	test("an array waiter resumed by a sync settle during a pull gets a consistent snapshot", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const t = c.task((c) => {
 			const v = c.get(s);
 			if (v === 0) {
@@ -140,7 +140,7 @@ describe("a step that settles a task whose dep changed in the same settle", () =
 	});
 
 	test("an effect that writes a dep of a loading task in the flush of the task's settle drops the old settle", () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const resolvers = [];
 		const t = c.task((c) => {
 			const v = c.get(s);
@@ -152,7 +152,7 @@ describe("a step that settles a task whose dep changed in the same settle", () =
 		c.effect((c) => {
 			seen.push([c.loading(t), c.get(t)]);
 		});
-		const go = signal(0);
+		const go = c.signal(0);
 		c.effect((c) => {
 			if (c.get(go)) {
 				resolvers[0]();
@@ -170,7 +170,7 @@ describe("a step that settles a task whose dep changed in the same settle", () =
 	});
 
 	test("a step that re-runs its own task through a pull does not settle the new activation", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		let resolveOther;
 		const other = c.task((c) => c.suspend((res) => { resolveOther = res; }), 0);
 		const runs = [];
@@ -202,7 +202,7 @@ describe("a step that settles a task whose dep changed in the same settle", () =
 	});
 
 	test("a task re-run nested inside its own step callback adopts the promise it returns", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		let resolveOther;
 		const other = c.task((c) => c.suspend((res) => { resolveOther = res; }), 0);
 		let m;
@@ -231,7 +231,7 @@ describe("a step that settles a task whose dep changed in the same settle", () =
 
 describe("a node re-run inside an idle settle", () => {
 	test("an effect reading a task pulled by an array step during the settle sees it settle", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		let d;
 		const t1 = c.task((c) => {
 			if (c.get(s) === 0) {
@@ -273,7 +273,7 @@ describe("a node re-run inside an idle settle", () => {
 	// actual: [["a", "a0"], ["b", "b0"], ["b", "b0"]]. The await form
 	// resolved once.
 	test("an array step whose member re-runs during the settle runs once", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		let d;
 		const t1 = c.task((c) => {
 			if (c.get(s) === 0) {
@@ -301,7 +301,7 @@ describe("a node re-run inside an idle settle", () => {
 	});
 
 	test("a spawn that reads and waits on a task pulled during the settle gets its value", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		let d;
 		const t1 = c.task((c) => {
 			if (c.get(s) === 0) {
@@ -334,7 +334,7 @@ describe("a node re-run inside an idle settle", () => {
 	});
 
 	test("it is a new activation, so the old one's result is dropped", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		let du;
 		const u = c.task((c) => (c.get(s) === 0 ? "u0" : c.suspend(new Promise((r) => (du = r)))));
 		const ds = [];
@@ -376,7 +376,7 @@ describe("a spawn blocked on an array", () => {
 		const d2 = deferred();
 		const t1 = c.task((c) => c.suspend(d1.promise));
 		const t2 = c.task((c) => c.suspend(d2.promise));
-		const x = signal(0);
+		const x = c.signal(0);
 		c.spawn((c) => {
 			c.suspend(t2, () => {});
 		});
@@ -397,11 +397,11 @@ describe("a spawn blocked on an array", () => {
 	});
 
 	test("a member that reloads while the array waits on a slower one does not re-run it", async () => {
-		const sb = signal(1);
+		const sb = c.signal(1);
 		const slow = deferred();
 		let runs = 0;
 		let got = null;
-		root((r) => {
+		c.root((r) => {
 			const c2 = r.task((c) => c.suspend(slow.promise, (v) => v));
 			const b = r.task((c) => c.suspend(Promise.resolve(c.get(sb)), (v) => v));
 			r.spawn((c) => {
@@ -423,9 +423,9 @@ describe("a spawn blocked on an array", () => {
 describe("a write whose change is absorbed", () => {
 	test("a keystroke in the same tick as the response, absorbed by a compute, does not drop the response", async () => {
 		const reqs = [];
-		const query = signal("abc");
+		const query = c.signal("abc");
 		const shown = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const normalized = r.compute((c) => c.get(query).trim());
 			const t = r.task((c) => {
 				const d = deferred();

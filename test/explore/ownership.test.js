@@ -1,5 +1,5 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
-import { signal, root, c, Mode, Status } from "#anod";
+import { c, Mode, Status } from "#anod";
 import { Defect, flush } from "#anod-internal";
 
 const refuse = (error) => new Defect(error, Defect.Refuse);
@@ -14,12 +14,12 @@ const panic = (error) => new Defect(error, Defect.Panic);
 
 describeSrc("ownership", () => {
     test("owned child effects and computes are disposed when the parent re-runs", () => {
-        const s = signal(0);
-        const inner = signal(0);
+        const s = c.signal(0);
+        const inner = c.signal(0);
         const log = [];
         let childEffect;
         let childCompute;
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(s);
                 childCompute = cx.compute((cc) => cc.get(inner) + v);
@@ -45,7 +45,7 @@ describeSrc("ownership", () => {
 
     test("owned siblings are disposed in reverse creation order", () => {
         const log = [];
-        const r1 = root((r) => {
+        const r1 = c.root((r) => {
             for (let i = 0; i < 4; i++) {
                 r.effect((cx) => {
                     cx.cleanup(() => log.push(i));
@@ -57,10 +57,10 @@ describeSrc("ownership", () => {
     });
 
     test("effects nested beyond the initial level table update and dispose", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const runs = [];
         let leaf;
-        const r1 = root((r) => {
+        const r1 = c.root((r) => {
             const nest = (owner, depth) => {
                 owner.effect((cx) => {
                     if (depth === 6) {
@@ -83,14 +83,14 @@ describeSrc("ownership", () => {
     });
 
     test("a root created inside an effect is not owned by it", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let inner;
-        const outer = root((r) => {
+        const outer = c.root((r) => {
             r.effect((cx) => {
                 cx.get(s);
                 if (inner === void 0) {
-                    inner = root((r2) => {
+                    inner = c.root((r2) => {
                         r2.effect((c2) => {
                             log.push(c2.get(s));
                         });
@@ -117,7 +117,7 @@ describeSrc("ownership", () => {
      */
     test("disposed children are not retained by a long-lived root", () => {
         let ctx;
-        const r1 = root((r) => {
+        const r1 = c.root((r) => {
             ctx = r;
         });
         for (let i = 0; i < 100; i++) {
@@ -131,9 +131,9 @@ describeSrc("ownership", () => {
 
 describe("disposal timing", () => {
     test("an effect that disposes itself mid-run finishes the run and never runs again", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(s);
                 cx.cleanup(() => log.push("cleanup:" + v));
@@ -151,10 +151,10 @@ describe("disposal timing", () => {
     });
 
     test("an effect that disposes its root mid-flush stops every sibling", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let r1;
-        r1 = root((r) => {
+        r1 = c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
                     c.dispose(r1);
@@ -179,7 +179,7 @@ describe("disposal timing", () => {
         let threw = false;
         let disposedAfterEffect;
         let child;
-        const r1 = root((r) => {
+        const r1 = c.root((r) => {
             r.effect(() => {
                 c.dispose(r);
             });
@@ -197,10 +197,10 @@ describe("disposal timing", () => {
     });
 
     test("dispose inside a batch wins over a write in the same batch", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let e;
-        root((r) => {
+        c.root((r) => {
             e = r.effect((cx) => {
                 log.push(cx.get(s));
             });
@@ -216,7 +216,7 @@ describe("disposal timing", () => {
     test("disposing twice runs cleanup once", () => {
         let calls = 0;
         let e;
-        const r1 = root((r) => {
+        const r1 = c.root((r) => {
             e = r.effect((cx) => {
                 cx.cleanup(() => calls++);
             });
@@ -239,9 +239,9 @@ describe("disposal timing", () => {
      * (src/internal.js:3133) is half-way through the owned list.
      */
     test("a cleanup write during root disposal does not re-run a sibling being disposed", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        const r1 = root((r) => {
+        const r1 = c.root((r) => {
             r.effect((cx) => {
                 log.push("e1:" + cx.get(s));
             });
@@ -262,10 +262,10 @@ describe("disposal timing", () => {
      * for IDLE and never disposes the half-built root on a throw.
      */
     test("a root callback that throws does not leave its effects running", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         try {
-            root((r) => {
+            c.root((r) => {
                 r.effect((cx) => {
                     log.push(cx.get(s));
                 });
@@ -280,9 +280,9 @@ describe("disposal timing", () => {
 
 describe("cleanup and finalize", () => {
     test("cleanup unwinds in reverse and finalize runs forward within one activation", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(s);
                 cx.cleanup(() => log.push("c1:" + v));
@@ -300,11 +300,11 @@ describe("cleanup and finalize", () => {
     });
 
     test("cleanup and finalize may write signals without looping", () => {
-        const s = signal(0);
-        const cleaned = signal(0);
-        const finalized = signal(0);
+        const s = c.signal(0);
+        const cleaned = c.signal(0);
+        const finalized = c.signal(0);
         const seen = [];
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(s);
                 cx.cleanup(() => cx.set(cleaned, v + 100));
@@ -321,9 +321,9 @@ describe("cleanup and finalize", () => {
     });
 
     test("a cleanup on an owned compute runs when the owning effect re-runs", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(s);
                 const comp = cx.compute((cc) => {
@@ -350,9 +350,9 @@ describe("cleanup and finalize", () => {
      * notify() never re-enqueues a STALE node (src/internal.js:3379).
      */
     test("a cleanup that throws on re-run does not deafen a self-recovered effect", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 cx.recover(() => true);
                 const v = cx.get(s);
@@ -374,10 +374,10 @@ describe("cleanup and finalize", () => {
      * handler to take it, the effect is disposed and the write throws.
      */
     test("a cleanup that throws on re-run runs once and fails the effect", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         let calls = 0;
         let e;
-        root((r) => {
+        c.root((r) => {
             e = r.effect((cx) => {
                 if (cx.get(s) === 0) {
                     cx.cleanup(() => {
@@ -403,9 +403,9 @@ describe("cleanup and finalize", () => {
      * (src/internal.js:2730-2735).
      */
     test("a throwing root cleanup does not keep owned effects alive", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        const r1 = root((r) => {
+        const r1 = c.root((r) => {
             r.cleanup(() => {
                 throw new Error("root cleanup boom");
             });
@@ -455,7 +455,7 @@ describe("error propagation", () => {
      * src/internal.js:4250-4252).
      */
     test("an unowned effect that throws on re-run is disposed", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const e = c.effect((cx) => {
             if (cx.get(s) === 1) {
                 throw new Error("boom");
@@ -487,7 +487,7 @@ describe("error propagation", () => {
         const calls = [];
         let caught = null;
         try {
-            root((r) => {
+            c.root((r) => {
                 r.recover((e) => {
                     calls.push(["root", e.type, e.error instanceof Error]);
                     throw e;
@@ -520,7 +520,7 @@ describe("error propagation", () => {
     test("an unhandled child-effect panic keeps its PANIC type", () => {
         let caught = null;
         try {
-            root((r) => {
+            c.root((r) => {
                 r.effect((cx) => {
                     cx.effect((c2) => {
                         throw "nope";
@@ -546,7 +546,7 @@ describe("error propagation", () => {
      * while the bound path copies dep._value (src/internal.js:2309-2312).
      */
     test("an unbound compute propagates a dep's error like a bound compute does", () => {
-        const s = signal(-1);
+        const s = c.signal(-1);
         const a = c.compute((cx) => {
             const v = cx.get(s);
             return v < 0 ? cx.refuse("neg") : v;
@@ -572,10 +572,10 @@ describe("error propagation", () => {
     /** An effect has no value to refuse: the REFUSE reaches recover as a
      *  PANIC with the same error. */
     test("an effect reading a refused compute hands recover a PANIC with the REFUSE's error", () => {
-        const s = signal(-1);
+        const s = c.signal(-1);
         let unbound = null;
         let bound = null;
-        root((r) => {
+        c.root((r) => {
             const a = r.compute((cx) => {
                 const v = cx.get(s);
                 return v < 0 ? cx.refuse("neg") : v;
@@ -612,7 +612,7 @@ describe("error propagation", () => {
      */
     test("a spawn suspended on a failed task with no onReject hands recover the task's error unwrapped", async () => {
         let seen = null;
-        const r1 = root((r) => {
+        const r1 = c.root((r) => {
             const t = r.task((cx) => {
                 cx.suspend(Promise.resolve(), () => {
                     throw new Error("task fail");
@@ -643,7 +643,7 @@ describe("error propagation", () => {
         /** Changed 2026-11-23 (snapshot): a root fn is a run, so a disposal
          *  in it lands when it returns: the compute is disposed from outside. */
         let comp;
-        const r1 = root((r) => {
+        const r1 = c.root((r) => {
             comp = r.compute(() => {
                 calls++;
                 return 1;
@@ -683,9 +683,9 @@ describe("error propagation", () => {
      * ComputeProto._update (src/internal.js:2278-2288).
      */
     test("a panic caught in one run does not leak FLAG_PANIC into the next run", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const seen = [];
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 cx.recover((e) => {
                     seen.push(e);
@@ -722,11 +722,11 @@ describe("error propagation", () => {
      * flush as the new node's own.
      */
     test("an effect is not disposed for an error thrown by an effect it triggered", () => {
-        const trigger = signal(0);
-        const s = signal(0);
+        const trigger = c.signal(0);
+        const s = c.signal(0);
         const seen = [];
         const runs = [];
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(trigger) === 1) {
                     throw new Error("downstream");
@@ -734,7 +734,7 @@ describe("error propagation", () => {
             });
         });
         /** Created after setup: an error escaping root() would dispose the root. */
-        const r2 = root((r2) => {
+        const r2 = c.root((r2) => {
             r2.recover((e) => {
                 seen.push(e);
                 return true;
@@ -757,7 +757,7 @@ describe("error propagation", () => {
     test("an effect that throws on creation under a recovering root does not stop root setup", () => {
         const log = [];
         let failed;
-        const r1 = root((r) => {
+        const r1 = c.root((r) => {
             r.recover((e) => {
                 log.push("recovered:" + e.error.message);
                 return true;
@@ -775,11 +775,11 @@ describe("error propagation", () => {
     });
 
     test("deep owner recovery disposes only the failing node", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let mid;
         let leaf;
-        root((r) => {
+        c.root((r) => {
             r.recover((e) => {
                 log.push("root:" + e.error.message);
                 return true;
@@ -802,9 +802,9 @@ describe("error propagation", () => {
     });
 
     test("an effect that recovers itself re-runs once the errored compute heals", () => {
-        const s = signal(-1);
+        const s = c.signal(-1);
         const log = [];
-        root((r) => {
+        c.root((r) => {
             const a = r.compute((cx) => {
                 const v = cx.get(s);
                 if (v < 0) {
@@ -829,9 +829,9 @@ describe("error propagation", () => {
     });
 
     test("c.error() tracks error state reactively without throwing", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const states = [];
-        root((r) => {
+        c.root((r) => {
             const a = r.compute((cx) => {
                 const v = cx.get(s);
                 return v > 10 ? cx.refuse("too large") : v;
@@ -847,7 +847,7 @@ describe("error propagation", () => {
     });
 
     test("stable and plain computes recover once their dep stops throwing", () => {
-        const s = signal(-1);
+        const s = c.signal(-1);
         const make = (opts) => c.compute((cx) => {
             const v = cx.get(s);
             if (v < 0) {
@@ -875,9 +875,9 @@ describe("error propagation", () => {
     });
 
     test("c.equal(true) before a throw does not suppress the error downstream", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const seen = [];
-        root((r) => {
+        c.root((r) => {
             const a = r.compute((cx) => {
                 const v = cx.get(s);
                 cx.equal(true);
@@ -897,10 +897,10 @@ describe("error propagation", () => {
 
 describe("engine state after errors", () => {
     test("a throw in one flat effect does not stop siblings in the same queue", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let bad;
-        root((r) => {
+        c.root((r) => {
             bad = r.effect((cx) => {
                 if (cx.get(s) === 1) {
                     throw new Error("bad");
@@ -931,11 +931,11 @@ describe("engine state after errors", () => {
      * (src/internal.js:4360-4361) without draining DISPOSES.
      */
     test("a dispose queued by an effect survives another effect throwing in the same flush", () => {
-        const s = signal(0);
-        const other = signal(0);
+        const s = c.signal(0);
+        const other = c.signal(0);
         let runs = 0;
         let victim;
-        root((r) => {
+        c.root((r) => {
             victim = r.effect((cx) => {
                 cx.get(other);
                 runs++;
@@ -974,10 +974,10 @@ describe("engine state after errors", () => {
      * src/internal.js:3379).
      */
     test("a throwing recover handler still disposes the effect and keeps siblings alive", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let bad;
-        root((r) => {
+        c.root((r) => {
             r.recover(() => {
                 throw new Error("handler boom");
             });

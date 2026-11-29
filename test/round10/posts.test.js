@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, channel, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 
 /**
  * Round 10, writable tasks, channels and posts: the post log under
@@ -56,7 +56,7 @@ describe("channel(value)", () => {
      *  PORTED to channel(value) (2026-11-28): c.task(value) is gone. */
     test("a promise is a value: channel(promise) holds it, and is not loading", async () => {
         const d = deferred();
-        const t = channel(d.promise);
+        const t = c.channel(d.promise);
         expect(t.is(Status.Loading)).toBe(false);
         d.resolve(5);
         await settle();
@@ -69,7 +69,7 @@ describe("channel(value)", () => {
      *  PORTED to channel(value) (2026-11-28). */
     test("an async iterable is a value: channel(response.body) holds the stream untouched", async () => {
         const body = new Response("abc").body;
-        const t = channel(body);
+        const t = c.channel(body);
         await settle();
         expect(c.peek(t)).toBe(body);
         expect(body.locked).toBe(false);
@@ -79,12 +79,12 @@ describe("channel(value)", () => {
         /** Changed 2026-11-28 (channels): a channel has no owner, so the
          *  effect running again does not dispose the one it made. */
         test("one made in an effect is not disposed when the effect runs again, and a post on it settles as usual", () => {
-            const s = signal(0);
+            const s = c.signal(0);
             const chans = [];
             const answers = [];
             c.effect((c) => {
                 c.get(s);
-                const t = channel(1);
+                const t = c.channel(1);
                 chans.push(t);
                 c.post(t, (c) => {
                     c.set(t, 2);
@@ -103,7 +103,7 @@ describe("channel(value)", () => {
         /** Changed 2026-11-28 (channels): a failed post leaves its error on
          *  the channel, so the waiter resumes with its onReject. */
         test("waited on by a task: a failed post resumes the waiter with its onReject", async () => {
-            const v = channel(1);
+            const v = c.channel(1);
             const t2 = c.task((c) => c.suspend(v, (x) => x * 10, (e) => e.error.message));
             c.effect((c) => { c.get(t2); });
             await settle();
@@ -131,9 +131,9 @@ describe("a post through a context that has ended", () => {
      *  disposed check that isStep() gives set/touch/batch.
      *  SKEPTIC: CONFIRMED. */
     test("a disposed root's or effect's c.post() throws, and fn never runs", () => {
-        const t = channel(1);
+        const t = c.channel(1);
         let rc, ec;
-        const r = root((c) => { rc = c; });
+        const r = c.root((c) => { rc = c; });
         const e = c.effect((c) => { ec = c; });
         c.dispose(r);
         c.dispose(e);
@@ -154,7 +154,7 @@ describe("posts and their request", () => {
          *  of c.post(), and the channel never sees that post; the step's
          *  fails its post, which is the channel's error. */
         test("a fn or a step that throws after c.suspend() sends no request", async () => {
-            const t = channel(1);
+            const t = c.channel(1);
             let sent = 0;
             let answer;
             const thrown = catching(() => {
@@ -188,7 +188,7 @@ describe("posts and their request", () => {
      *  PORTED to callbacks (2026-11-28), and to channels (2026-11-28):
      *  outside its fn and steps, a post's context writes as from outside. */
     test("a listener's write through a parked post's c lands at once, as through a parked node's", async () => {
-        const t = channel(1);
+        const t = c.channel(1);
         let pc;
         c.post(t, (c) => {
             pc = c;
@@ -209,11 +209,11 @@ describe("failure routing", () => {
      *  handler, whether the owner that posted is alive or disposed, and is
      *  not thrown to the caller of reject(). */
     test("a post whose effect was disposed fails on its channel, and the live root's handler is not called", () => {
-        const qty = channel(1);
+        const qty = c.channel(1);
         let fail;
         const errs = [];
         let eff;
-        const r = root((c) => {
+        const r = c.root((c) => {
             c.recover((e) => { errs.push(e); return true; });
             eff = c.effect((c) => {
                 c.post(qty, (c) => {
@@ -231,12 +231,12 @@ describe("failure routing", () => {
     });
 
     test("a post from a live effect fails on its channel: the effect neither fails nor runs again, and its handler is not called", () => {
-        const qty = channel(1);
+        const qty = c.channel(1);
         let fail;
         const errs = [];
         let runs = 0;
         let eff;
-        const r = root((c) => {
+        const r = c.root((c) => {
             eff = c.effect((c) => {
                 runs++;
                 c.recover((e) => { errs.push(e); return true; });
@@ -253,10 +253,10 @@ describe("failure routing", () => {
     });
 
     test("a post whose whole tree was disposed fails on its channel: reject() throws nothing, and a disposed root's handler is not called", () => {
-        const qty = channel(1);
+        const qty = c.channel(1);
         let fail;
         const errs = [];
-        const r = root((c) => {
+        const r = c.root((c) => {
             c.recover((e) => { errs.push(e); return true; });
             c.effect((c) => {
                 c.post(qty, (c) => {
@@ -276,10 +276,10 @@ describe("failure routing", () => {
         /** Changed 2026-11-28 (channels): flipped, a failed post leaves its
          *  error on the channel. */
         test("a failed post leaves its error on the channel: a reader's c.error() gives it", () => {
-            const qty = channel(1);
+            const qty = c.channel(1);
             let fail;
             const seen = [];
-            root((c) => {
+            c.root((c) => {
                 c.effect((c) => { seen.push(c.error(qty)); });
                 c.post(qty, (c) => {
                     c.set(qty, 2);
@@ -295,10 +295,10 @@ describe("failure routing", () => {
         /** Changed 2026-11-28 (channels): read by a reader of the error,
          *  not by a recover handler. */
         test("a reader told of the failure reads the channel no longer loading, and the write taken back", () => {
-            const t = channel(1);
+            const t = c.channel(1);
             let fail;
             const seen = [];
-            root((c) => {
+            c.root((c) => {
                 c.effect((c) => {
                     const err = c.error(t);
                     if (err !== null) {
@@ -318,13 +318,13 @@ describe("failure routing", () => {
         /** Changed 2026-11-28 (channels): posted from a reader of the
          *  error, not from a recover handler. */
         test("a retry posted from a reader of the error takes over cleanly, and its write ends the error", () => {
-            const t = channel(1);
+            const t = c.channel(1);
             const open = [];
             function inc(c, attempt) {
                 c.set(t, (n) => n + 1);
                 c.suspend((resolve, reject) => { open.push({ attempt, resolve, reject }); });
             }
-            root((c) => {
+            c.root((c) => {
                 c.effect((c) => {
                     if (c.error(t) !== null && open.length === 1) {
                         c.post(t, inc, 2);
@@ -343,11 +343,11 @@ describe("failure routing", () => {
          *  called; the failure is the channel's, and the other post's
          *  later settle, whose write came before the failure, keeps it. */
         test("a post made in a spawn that ran again fails on its channel, and the spawn's handlers are not called", async () => {
-            const s = signal(0);
-            const t = channel(1);
+            const s = c.signal(0);
+            const t = c.channel(1);
             const answers = [];
             const errs = [];
-            root((c) => {
+            c.root((c) => {
                 c.spawn((c) => {
                     c.recover(() => { errs.push(1); return true; });
                     c.get(s);
@@ -379,7 +379,7 @@ describe("pinned (passing): posts that settle out of order", () => {
      *  Changed 2026-11-28 (channels): a failure leaves the channel in
      *  error over the value with the post's writes taken back. */
     test("the newer post settles, then the older fails: only the older's updater is taken back", async () => {
-        const qty = channel(1);
+        const qty = c.channel(1);
         const d1 = deferred(), d2 = deferred();
         c.post(qty, (c) => { c.set(qty, (n) => n + 1); return d1.promise; });
         c.post(qty, (c) => { c.set(qty, (n) => n + 10); return d2.promise; });
@@ -394,7 +394,7 @@ describe("pinned (passing): posts that settle out of order", () => {
     });
 
     test("values: the newer fails first, the older's value is under the error, and the older's settle keeps the error", async () => {
-        const qty = channel(1);
+        const qty = c.channel(1);
         const d1 = deferred(), d2 = deferred();
         c.post(qty, (c) => { c.set(qty, 5); return d1.promise; });
         c.post(qty, (c) => { c.set(qty, 7); return d2.promise; });
@@ -409,7 +409,7 @@ describe("pinned (passing): posts that settle out of order", () => {
     });
 
     test("both fail, newer first: the value from before both, with the last error", async () => {
-        const qty = channel(1);
+        const qty = c.channel(1);
         const d1 = deferred(), d2 = deferred();
         c.post(qty, (c) => { c.set(qty, (n) => n * 2); return d1.promise; });
         c.post(qty, (c) => { c.set(qty, (n) => n + 3); return d2.promise; });
@@ -424,7 +424,7 @@ describe("pinned (passing): posts that settle out of order", () => {
     });
 
     test("a plain updater between two posts is replayed on the new base when the first fails", () => {
-        const t = channel(1);
+        const t = c.channel(1);
         const r = [];
         c.post(t, (c) => { c.set(t, (n) => n + 1); c.suspend((a, b) => { r.push([a, b]); }); });
         c.set(t, (n) => n * 2);
@@ -440,8 +440,8 @@ describe("pinned (passing): posts that settle out of order", () => {
     /** Changed 2026-11-28 (channels): a post writes optimistically only to
      *  its own channel, so only that write is taken back. */
     test("a batch in a post's step lands together, and on failure only the write to its channel is taken back", async () => {
-        const t = channel(1);
-        const u = channel(1);
+        const t = c.channel(1);
+        const u = c.channel(1);
         const seen = [];
         c.effect((c) => { seen.push([c.error(t) !== null ? "error" : c.get(t), c.get(u)]); });
         const d = deferred();
@@ -464,7 +464,7 @@ describe("pinned (passing): posts that settle out of order", () => {
     });
 
     test("a post made inside a post sends after it, and both writes stay in order", () => {
-        const qty = channel(1);
+        const qty = c.channel(1);
         const answers = [];
         c.post(qty, (c) => {
             c.set(qty, 2);

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Status, Defect } from "#anod";
+import { c, Status, Defect } from "#anod";
 
 /**
  * c.guard(fn): fn runs once the flush its writer ran in has drained, and
@@ -17,9 +17,9 @@ const settle = async (n = 10) => {
 
 describe("a guarded write", () => {
 	test("does not run its writer again: an effect that clamps what it reads runs once per change", async () => {
-		const s = signal(5);
+		const s = c.signal(5);
 		let runs = 0;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((c) => {
 				runs++;
 				const v = c.get(s);
@@ -41,11 +41,11 @@ describe("a guarded write", () => {
 	});
 
 	test("lands before the write that ran its writer returns, and its writes land together", () => {
-		const trigger = signal(0);
-		const a = signal(0);
-		const b = signal(0);
+		const trigger = c.signal(0);
+		const a = c.signal(0);
+		const b = c.signal(0);
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((c) => {
 				if (c.get(trigger) > 0) {
 					c.guard(() => {
@@ -65,10 +65,10 @@ describe("a guarded write", () => {
 	});
 
 	test("guards the writer through the computes it reads, too", async () => {
-		const s = signal(1);
+		const s = c.signal(1);
 		const doubled = c.compute((c) => c.get(s) * 2);
 		let runs = 0;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((c) => {
 				runs++;
 				if (c.get(doubled) < 10) {
@@ -84,11 +84,11 @@ describe("a guarded write", () => {
 	});
 
 	test("a compute between them is brought up to date, so a later change through it still reaches the writer", async () => {
-		const s = signal(1);
-		const t = signal(0);
+		const s = c.signal(1);
+		const t = c.signal(0);
 		const sum = c.compute((c) => c.get(s) + c.get(t));
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((c) => {
 				seen.push(c.get(sum));
 				if (c.get(sum) === 1) {
@@ -104,9 +104,9 @@ describe("a guarded write", () => {
 	});
 
 	test("reaches every other reader of what it writes", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((c) => {
 				c.get(s);
 				c.guard(() => c.set(s, 1));
@@ -121,8 +121,8 @@ describe("a guarded write", () => {
 	});
 
 	test("a writer that a change reached before the guard landed runs again, and reads its own write", async () => {
-		const a = signal(1);
-		const b = signal(0);
+		const a = c.signal(1);
+		const b = c.signal(0);
 		let runs = 0;
 		const w = c.compute((c) => {
 			runs++;
@@ -152,12 +152,12 @@ describe("a guarded write", () => {
 	});
 
 	test("fn gets the writer's context, and a write through another c joins the guard", async () => {
-		const a = signal(0);
-		const b = signal(0);
+		const a = c.signal(0);
+		const b = c.signal(0);
 		let runs = 0;
 		let given = null;
 		let self = null;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			self = r.effect((c) => {
 				runs++;
 				c.get(a);
@@ -178,11 +178,11 @@ describe("a guarded write", () => {
 	});
 
 	test("a writer's guards made one after another land as one", async () => {
-		const trigger = signal(0);
-		const a = signal(0);
-		const b = signal(0);
+		const trigger = c.signal(0);
+		const a = c.signal(0);
+		const b = c.signal(0);
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((c) => {
 				if (c.get(trigger) > 0) {
 					c.guard(() => c.set(a, 1));
@@ -200,11 +200,11 @@ describe("a guarded write", () => {
 	});
 
 	test("a guard made in a guard fn joins it: both writes land together, guarded", () => {
-		const a = signal(0);
-		const b = signal(0);
+		const a = c.signal(0);
+		const b = c.signal(0);
 		let runs = 0;
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((c) => {
 				runs++;
 				c.get(a);
@@ -229,8 +229,8 @@ describe("a guarded write", () => {
 
 describe("a guard that can't land", () => {
 	test("is dropped when its writer is disposed first", () => {
-		const s = signal(0);
-		const r = root((r) => {
+		const s = c.signal(0);
+		const r = c.root((r) => {
 			const e = r.effect((c) => {
 				c.guard(() => c.set(s, 1));
 			});
@@ -241,9 +241,9 @@ describe("a guard that can't land", () => {
 	});
 
 	test("a sync writer's guard is dropped when the writer runs again before it lands: the new run decides", () => {
-		const s = signal(5);
+		const s = c.signal(5);
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((c) => {
 				const v = c.get(s);
 				seen.push(v);
@@ -260,10 +260,10 @@ describe("a guard that can't land", () => {
 	});
 
 	test("is dropped when the run of a spawn that made it has ended", async () => {
-		const n = signal(0);
-		const out = signal(-1);
+		const n = c.signal(0);
+		const out = c.signal(-1);
 		const writes = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((c) => {
 				const v = c.get(n);
 				c.guard(() => {
@@ -280,10 +280,10 @@ describe("a guard that can't land", () => {
 	});
 
 	test("a fn that throws keeps the writes made before, and its error goes to the writer's owners", async () => {
-		const a = signal(0);
-		const b = signal(0);
+		const a = c.signal(0);
+		const b = c.signal(0);
 		const errors = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.recover((err) => {
 				errors.push(err.error.message);
 				return true;
@@ -305,10 +305,10 @@ describe("a guard that can't land", () => {
 
 describe("a guard in an async run", () => {
 	test("lands after the writes its step queued before it", async () => {
-		const a = signal(0);
-		const b = signal(0);
+		const a = c.signal(0);
+		const b = c.signal(0);
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((c) => {
 				seen.push(c.get(a) + ":" + c.get(b));
 			});
@@ -327,10 +327,10 @@ describe("a guard in an async run", () => {
 	});
 
 	test("does not run a task that writes what it reads again, nor abort its load", async () => {
-		const saved = signal(0);
+		const saved = c.signal(0);
 		let runs = 0;
 		let aborted = 0;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const t = r.task((c) => {
 				runs++;
 				const v = c.get(saved);
@@ -352,9 +352,9 @@ describe("a guard in an async run", () => {
 	});
 
 	test("works from a spawn's step, over what its fn read", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		let runs = 0;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((c) => {
 				runs++;
 				const v = c.get(s);
@@ -385,8 +385,8 @@ describe("after a guard, the writer has seen its writes", () => {
 
 	/** b changes with s, never with t. */
 	function graph() {
-		const s = signal(0);
-		const t = signal(0);
+		const s = c.signal(0);
+		const t = c.signal(0);
 		const b = c.compute((c) => c.get(s) + c.get(t) * 0);
 		return { s, t, b };
 	}
@@ -394,7 +394,7 @@ describe("after a guard, the writer has seen its writes", () => {
 	test("an effect: a no-op notice through a compute doesn't run it", async () => {
 		const { s, t, b } = graph();
 		let runs = 0;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((c) => {
 				runs++;
 				c.get(b);
@@ -419,7 +419,7 @@ describe("after a guard, the writer has seen its writes", () => {
 		const log = [];
 		let runs = 0;
 		let sp;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			sp = r.spawn((c) => {
 				runs++;
 				c.get(b);
@@ -490,10 +490,10 @@ describe("after a guard, the writer has seen its writes", () => {
 
 	test("a spawn that a change from elsewhere runs again after the guard: the old continuation is dropped", async () => {
 		const { s, b } = graph();
-		const u = signal(0);
+		const u = c.signal(0);
 		const first = deferred();
 		const log = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((c) => {
 				const run = c.get(u);
 				c.get(b);
@@ -517,7 +517,7 @@ describe("after a guard, the writer has seen its writes", () => {
 		const { s, t, b } = graph();
 		const d = [deferred(), deferred(), deferred()];
 		const log = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((c) => {
 				c.get(b);
 				if (c.peek(s) === 0) {
@@ -574,7 +574,7 @@ describe("after a guard, the writer has seen its writes", () => {
 		const { s, t, b } = graph();
 		const d = [deferred(), deferred(), deferred()];
 		const log = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const t1 = r.task(() => d[1].promise);
 			const t2 = r.task(() => d[2].promise);
 			r.spawn((c) => {
@@ -609,7 +609,7 @@ describe("after a guard, the writer has seen its writes", () => {
 		const d = deferred();
 		const log = [];
 		let tk;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			tk = r.task(() => new Promise(() => {}));
 			r.spawn((c) => {
 				c.get(b);
@@ -639,10 +639,10 @@ describe("after a guard, the writer has seen its writes", () => {
 
 	test("a step that runs once the guard has landed, then the owner's re-run follows with a new run", async () => {
 		const { s, t, b } = graph();
-		const route = signal(0);
+		const route = c.signal(0);
 		const d = deferred();
 		const log = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((c) => {
 				const n = c.get(route);
 				log.push("owner " + n);
@@ -668,10 +668,10 @@ describe("after a guard, the writer has seen its writes", () => {
 
 	test("a step that writes and waits again once the guard has landed resumes", async () => {
 		const { s, t, b } = graph();
-		const out = signal(0);
+		const out = c.signal(0);
 		const d = [deferred(), deferred()];
 		const log = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((c) => {
 				c.get(b);
 				if (c.peek(s) === 0) {
@@ -720,7 +720,7 @@ describe("after a guard, the writer has seen its writes", () => {
 		const { s, t, b } = graph();
 		const d = [deferred(), deferred(), deferred()];
 		const log = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const t1 = r.task(() => d[1].promise);
 			r.spawn((c) => {
 				c.get(b);
@@ -748,7 +748,7 @@ describe("after a guard, the writer has seen its writes", () => {
 
 	test("a soft-shielded task whose dep changed while it waited, once the guard has landed, runs again", async () => {
 		const { s, t, b } = graph();
-		const u = signal("u0");
+		const u = c.signal("u0");
 		const d = deferred();
 		let runs = 0;
 		const tk = c.task((c) => {
@@ -765,7 +765,7 @@ describe("after a guard, the writer has seen its writes", () => {
 			return v;
 		});
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((c) => {
 				if (!c.loading(tk)) {
 					seen.push(c.get(tk));
@@ -815,10 +815,10 @@ describe("after a guard, the writer has seen its writes", () => {
  */
 describe("a change from elsewhere around a guard", () => {
 	test("an effect: a change in the flush before the guard lands runs it, and so does one after", async () => {
-		const a = signal(1);
-		const b = signal(0);
+		const a = c.signal(1);
+		const b = c.signal(0);
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((c) => {
 				seen.push([c.get(a), c.get(b)]);
 				if (c.peek(b) === 0) {
@@ -835,11 +835,11 @@ describe("a change from elsewhere around a guard", () => {
 	});
 
 	test("an effect through a compute: a change in the flush before the guard lands runs it, and so does one after", async () => {
-		const a = signal(1);
-		const b = signal(0);
+		const a = c.signal(1);
+		const b = c.signal(0);
 		const k = c.compute((c) => c.get(a) * 10 + c.get(b));
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((c) => {
 				seen.push(c.get(k));
 				if (c.peek(b) === 0) {
@@ -857,11 +857,11 @@ describe("a change from elsewhere around a guard", () => {
 	});
 
 	test("a change in a microtask that races the guard's runs the writer, which reads both", async () => {
-		const a = signal(1);
-		const b = signal(0);
+		const a = c.signal(1);
+		const b = c.signal(0);
 		const k = c.compute((c) => c.get(a) * 10 + c.get(b));
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((c) => {
 				seen.push(c.get(k));
 				if (c.peek(b) === 0) {
@@ -877,11 +877,11 @@ describe("a change from elsewhere around a guard", () => {
 	});
 
 	test("two writers whose guards land together each run for the other's write, never for their own", async () => {
-		const a = signal(0);
-		const b = signal(0);
+		const a = c.signal(0);
+		const b = c.signal(0);
 		const one = [];
 		const two = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((c) => {
 				one.push([c.get(a), c.get(b)]);
 				if (c.peek(b) === 0) {
@@ -903,10 +903,10 @@ describe("a change from elsewhere around a guard", () => {
 	});
 
 	test("a spawn: a change while its guarded save is in flight runs it", async () => {
-		const a = signal(1);
-		const b = signal(0);
+		const a = c.signal(1);
+		const b = c.signal(0);
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((c) => {
 				seen.push([c.get(a), c.get(b)]);
 				if (c.peek(b) === 0) {
@@ -923,10 +923,10 @@ describe("a change from elsewhere around a guard", () => {
 	});
 
 	test("a callback step the guard's write resumes writes what the writer reads: it runs, and the other readers see it once", async () => {
-		const x = signal(0);
+		const x = c.signal(0);
 		const seen = [];
 		const other = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const tk = r.task((c) => c.suspend(() => {}));
 			r.spawn((c) => {
 				c.suspend(tk, (v) => {
@@ -950,11 +950,11 @@ describe("a change from elsewhere around a guard", () => {
 	});
 
 	test("a callback step the guard's write resumes changes a compute the writer reads: it runs, with the compute's new value", async () => {
-		const a = signal(1);
-		const b = signal(0);
+		const a = c.signal(1);
+		const b = c.signal(0);
 		const k = c.compute((c) => c.get(a) * 10 + c.get(b));
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const tk = r.task((c) => c.suspend(() => {}));
 			r.spawn((c) => {
 				c.suspend(tk, (v) => {
@@ -980,9 +980,9 @@ describe("a change from elsewhere around a guard", () => {
 	});
 
 	test("a callback step the guard's write resumes, whose node reads what the guard wrote, is dropped for its re-run", async () => {
-		const b = signal(0);
+		const b = c.signal(0);
 		const log = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const tk = r.task((c) => c.suspend(() => {}));
 			r.spawn((c) => {
 				const v = c.get(b);
@@ -1007,9 +1007,9 @@ describe("a change from elsewhere around a guard", () => {
 
 	test("the writer's own callback step, resumed by its guard, writes what it reads: it runs again, as after an await", async () => {
 		const tk = c.task((c) => c.suspend(() => {}));
-		const x = signal(0);
+		const x = c.signal(0);
 		const log = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((c) => {
 				const v = c.get(x);
 				log.push("run " + v);
@@ -1054,10 +1054,10 @@ describe("a change from elsewhere around a guard", () => {
  */
 describe("when a guard lands", () => {
 	test("made through a sync node's c at idle, outside its run: at once", () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		let ctx;
 		let runs = 0;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((c) => {
 				runs++;
 				ctx = c;
@@ -1071,11 +1071,11 @@ describe("when a guard lands", () => {
 	});
 
 	test("made in a callback step: when the step ends, with its writes", async () => {
-		const s = signal(0);
-		const x = signal(0);
+		const s = c.signal(0);
+		const x = c.signal(0);
 		const log = [];
 		let runs = 0;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((c) => {
 				runs++;
 				c.get(s);
@@ -1094,11 +1094,11 @@ describe("when a guard lands", () => {
 	});
 
 	test("guards that run each other's writers without end stop at the flush's cycle limit, and the flush throws", () => {
-		const a = signal(0);
-		const b = signal(0);
+		const a = c.signal(0);
+		const b = c.signal(0);
 		let err = null;
 		try {
-			root((r) => {
+			c.root((r) => {
 				r.effect((c) => {
 					c.get(a);
 					c.guard((c) => c.set(b, c.peek(b) + 1));
@@ -1114,19 +1114,19 @@ describe("when a guard lands", () => {
 		expect(err).not.toBe(null);
 		expect(String(err.error && err.error.message || err.message)).toMatch(/cycle/i);
 		/** The engine goes on: a later write lands. */
-		const z = signal(0);
+		const z = c.signal(0);
 		const seen = [];
-		const r = root((r) => r.effect((c) => seen.push(c.get(z))));
+		const r = c.root((r) => r.effect((c) => seen.push(c.get(z))));
 		c.set(z, 1);
 		expect(seen).toEqual([0, 1]);
 		c.dispose(r);
 	});
 
 	test("a fn that throws with no handler: the write that started the flush throws it, and the writes before it land", () => {
-		const s = signal(0);
-		const t = signal(0);
-		const go = signal(false);
-		const r = root((r) => {
+		const s = c.signal(0);
+		const t = c.signal(0);
+		const go = c.signal(false);
+		const r = c.root((r) => {
 			r.effect((c) => {
 				if (c.get(go)) {
 					c.guard((c) => {

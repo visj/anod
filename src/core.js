@@ -7,7 +7,5 @@ export { Defect } from "./_nodes.js";
 export {
 	Mode,
 	Status,
-	c,
-	signal,
-	root
+	c
 } from "./_core.js";

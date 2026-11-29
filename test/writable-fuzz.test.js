@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Mode } from "#anod";
+import { c, Mode } from "#anod";
 
 /* Fuzz: writes to computes, mixed with writes to their deps.           */
 /* -------------------------------------------------------------------- */
@@ -103,11 +103,11 @@ function runGraph(seed, steps) {
     const runs = new Array(NC).fill(0);
     for (let i = 0; i < NS; i++) {
         sigVal.push(next("s" + i));
-        nodes.push(signal(sigVal[i]));
+        nodes.push(c.signal(sigVal[i]));
     }
     const failures = [];
     const lastDerived = new Array(NC).fill(null);
-    const r = root((cx) => {
+    const r = c.root((cx) => {
         for (let j = 0; j < NC; j++) {
             const sp = specs[j];
             const deps = sp.deps.map((d) => nodes[d]);

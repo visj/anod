@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { c, signal, root } from "#anod";
+import { c } from "#anod";
 
 /**
  * Round 9, sync angle: README "Basic usage", "Sync reactivity", "The
@@ -11,7 +11,7 @@ import { c, signal, root } from "#anod";
 describe("README sync promises vs the shipped API", () => {
 	/** Was DOC: the README wrote `signal.set(v)`. A signal has no set() since the snapshot refactor, and the README writes with c.set(). */
 	test("a signal has no set() of its own: c.set() writes it, as every README example does", () => {
-		const name = signal("Vilhelm");
+		const name = c.signal("Vilhelm");
 		expect(name.set).toBe(void 0);
 		c.set(name, "Leif");
 		expect(c.peek(name)).toBe("Leif");
@@ -20,7 +20,7 @@ describe("README sync promises vs the shipped API", () => {
 	/** Was DOC: README §Effect's counter loop ran in a root's fn. It now runs outside any run, where each write is a tick of its own. */
 	test("README counter loop: each write from outside a run is a tick, and the effect sees every one", () => {
 		const seen = [];
-		const counter = signal(0);
+		const counter = c.signal(0);
 		c.effect(counter, (val) => { seen.push(val); });
 		for (let i = 0; i < 10; i++) {
 			c.set(counter, (n) => n + 1);
@@ -33,9 +33,9 @@ describe("README sync promises vs the shipped API", () => {
 	test("the same loop in a root's fn lands once: reads see the snapshot, updaters stack", () => {
 		const seen = [];
 		let read, stacked;
-		root((c) => {
-			read = signal(0);
-			stacked = signal(0);
+		c.root((c) => {
+			read = c.signal(0);
+			stacked = c.signal(0);
 			c.effect(read, (val) => { seen.push("read " + val); });
 			c.effect(stacked, (val) => { seen.push("stacked " + val); });
 			for (let i = 0; i < 10; i++) {
@@ -50,7 +50,7 @@ describe("README sync promises vs the shipped API", () => {
 
 	/** Was DOC: README §Contextual writes promised a write guard, dropped in the snapshot refactor (pinned by test/assign.test.js "the writer is re-run by its own write"); the section is gone. */
 	test("a correction written back with c.set() re-runs the effect that wrote it, once", () => {
-		const name = signal("alice");
+		const name = c.signal("alice");
 		let runs = 0;
 		c.effect((c) => {
 			runs++;
@@ -66,8 +66,8 @@ describe("README sync promises vs the shipped API", () => {
 	/** Was DOC: README §Batching said an updater runs at drain time. It runs at the call (README §Writing), and reads see the batch's snapshot. */
 	test("an updater passed to c.set() inside a batch runs at the call, and reads the snapshot", () => {
 		const log = [];
-		const a = signal(1);
-		const b = signal(0);
+		const a = c.signal(1);
+		const b = c.signal(0);
 		c.batch(() => {
 			c.set(a, 5);
 			c.set(b, () => { log.push("updater"); return c.peek(a) * 2; });
@@ -80,7 +80,7 @@ describe("README sync promises vs the shipped API", () => {
 
 	/** Was DOC: README §Limitations said reading any deep chain is iterative. It is only through computes that are pending; the README now says so. 3,000 stays under the write's own limit under V8. */
 	test("reading a 3,000-deep chain of pending computes after its head changes gives the new total", () => {
-		const head = signal(0);
+		const head = c.signal(0);
 		let prev = head;
 		for (let i = 0; i < 3000; i++) {
 			const p = prev;

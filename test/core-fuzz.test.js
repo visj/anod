@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Mode, Status } from "#anod";
+import { c, Mode, Status } from "#anod";
 
 /**
  * Seeded random graphs, checked against a model of what anod promises:
@@ -371,9 +371,9 @@ function fuzzOne(seed, steps, opts = {}) {
         return out;
     }
 
-    const r = root((rc) => {
+    const r = c.root((rc) => {
         for (let i = 0; i < NS; i++) {
-            A[i] = signal(initial[i]);
+            A[i] = c.signal(initial[i]);
         }
         for (let k = NS; k < N; k++) {
             const n = nodes[k];
@@ -629,7 +629,7 @@ function nestedFuzz(seed, steps) {
     const vals = [];
     for (let i = 0; i < NS; i++) {
         vals[i] = ri(4);
-        sigs[i] = signal(vals[i]);
+        sigs[i] = c.signal(vals[i]);
     }
     // shared computes over signals
     const shared = [];
@@ -707,7 +707,7 @@ function nestedFuzz(seed, steps) {
         live.add(rec);
         return rec;
     }
-    const r = root((c) => {
+    const r = c.root((c) => {
         for (let j = 0; j < NC; j++) {
             /** Lazy: a dep may change and change back between its runs. */
             const rec = { label: `C${j}`, last: null, runs: 0, lazy: true };
@@ -814,8 +814,8 @@ function cycleFuzz(seed, steps) {
             return -1;
         }
     };
-    const r = root((rc) => {
-        for (let i = 0; i <= NS; i++) A[i] = signal(i === gate ? 0 : ri(4));
+    const r = c.root((rc) => {
+        for (let i = 0; i <= NS; i++) A[i] = c.signal(i === gate ? 0 : ri(4));
         for (let j = 0; j < NC; j++) {
             const sp = specs[j];
             const k = NS + 1 + j;

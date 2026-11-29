@@ -9,7 +9,7 @@ A refetch reads the server, and while it is in flight the user adds a todo, whic
 ## anod
 
 ```js
-const todos = channel(["a"]);
+const todos = c.channel(["a"]);
 
 const refetch = (c) => {
 	c.suspend(() => api.list(), (list) => {

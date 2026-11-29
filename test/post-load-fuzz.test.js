@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, channel, Status } from "#anod";
+import { c, Status } from "#anod";
 
 /* Fuzz: posts to channels that mirror a server, read by tasks that   */
 /* load, with loads, reloads, pushes and posts answered in any order. */
@@ -95,16 +95,16 @@ async function runServer(seed, steps) {
     const derived = [];
     /** Loads that have not been answered: some belong to runs long dropped. */
     const loads = [];
-    const rev = signal(0);
+    const rev = c.signal(0);
     const failedTokens = [];
     const errors = [];
     for (let i = 0; i < NT; i++) {
         server.push("s" + i);
-        chans.push(channel("s" + i));
+        chans.push(c.channel("s" + i));
         error.push(null);
     }
     let rc;
-    const r = root((cx) => {
+    const r = c.root((cx) => {
         rc = cx;
         cx.recover((err) => { errors.push(err); });
         for (let i = 0; i < NT; i++) {
@@ -139,7 +139,7 @@ async function runServer(seed, steps) {
             return errMark(e.error);
         }
     };
-    const watchRoot = root((cx) => {
+    const watchRoot = c.root((cx) => {
         cx.recover((err) => { errors.push(err); });
         for (let i = 0; i < NT; i++) {
             cx.effect((c) => { seen[i] = read(c, chans[i]); });
@@ -155,7 +155,7 @@ async function runServer(seed, steps) {
     const waited = (i) => (error[i] !== null ? errMark(error[i]) : server[i]);
     /** Waiters of every form: each run must resume, with what they wait on holds. */
     const waiters = [];
-    const waitRoot = root((cx) => {
+    const waitRoot = c.root((cx) => {
         cx.recover((err) => { errors.push(err); });
         const got = (w) => (v) => {
             w.got = v;

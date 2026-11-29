@@ -1,9 +1,9 @@
-import { c, root, signal } from "anod";
+import { c } from "anod";
 
 export function mount({ api }) {
-	const items = signal(["a", "b"]);
+	const items = c.signal(["a", "b"]);
 
-	const app = root((c) => {
+	const app = c.root((c) => {
 		/** Runs once the tree below has been torn down. */
 		c.cleanup(() => api.shutdown());
 

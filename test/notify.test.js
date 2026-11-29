@@ -1,5 +1,5 @@
 import { describe, test, expect, collectAsync, expectCollected } from "#test-runner";
-import { signal, root, c } from "#anod";
+import { c } from "#anod";
 
 const tick = () => Promise.resolve();
 /** Runs n microtasks: enough for a chain of promise reactions to settle. */
@@ -31,7 +31,7 @@ function capture(fn) {
 
 describe("equal()", () => {
     test("equal(true) suppresses notification when value changes", () => {
-        const s1 = signal(1);
+        const s1 = c.signal(1);
         let runs = 0;
         const c1 = c.compute(c => {
             c.equal(true);
@@ -50,7 +50,7 @@ describe("equal()", () => {
     });
 
     test("equal(false) forces notification when value stays the same", () => {
-        const s1 = signal(1);
+        const s1 = c.signal(1);
         let runs = 0;
         const c1 = c.compute(c => {
             c.equal(false);
@@ -71,7 +71,7 @@ describe("equal()", () => {
     });
 
     test("equal(false) forces notification on effects", () => {
-        const s1 = signal(1);
+        const s1 = c.signal(1);
         let runs = 0;
         const c1 = c.compute(c => {
             c.equal(false);
@@ -89,7 +89,7 @@ describe("equal()", () => {
     });
 
     test("default behavior: no notification when value stays the same", () => {
-        const s1 = signal(1);
+        const s1 = c.signal(1);
         let runs = 0;
         const c1 = c.compute(c => {
             c.get(s1);
@@ -108,7 +108,7 @@ describe("equal()", () => {
     });
 
     test("default behavior: notifies when value changes", () => {
-        const s1 = signal(1);
+        const s1 = c.signal(1);
         let runs = 0;
         const c1 = c.compute(c => {
             return c.get(s1) * 2;
@@ -163,7 +163,7 @@ describe("equal()", () => {
 	// });
 
     test("equal(true) then equal(false) uses last call", () => {
-        const s1 = signal(1);
+        const s1 = c.signal(1);
         let runs = 0;
         const c1 = c.compute(c => {
             c.equal(true);
@@ -184,7 +184,7 @@ describe("equal()", () => {
     });
 
     test("equal(false) then equal(true) uses last call", () => {
-        const s1 = signal(1);
+        const s1 = c.signal(1);
         let runs = 0;
         const c1 = c.compute(c => {
             c.equal(false);
@@ -204,7 +204,7 @@ describe("equal()", () => {
     });
 
     test("equal() resets between compute runs", () => {
-        const s1 = signal(1);
+        const s1 = c.signal(1);
         let forceNotify = false;
         let runs = 0;
         const c1 = c.compute(c => {
@@ -243,7 +243,7 @@ describe("equal()", () => {
 
 describe("c.equal() on a task", () => {
     test("c.equal(true) on a task that settles from a step still notifies", async () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const t = c.task((c) => {
             const v = c.get(s);
             c.suspend(tick(), () => {
@@ -262,7 +262,7 @@ describe("c.equal() on a task", () => {
     });
 
     test("c.equal(true) on a task returning a sync value suppresses its readers", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const t = c.task((c) => {
             const v = c.get(s);
             c.equal(true);
@@ -279,7 +279,7 @@ describe("c.equal() on a task", () => {
     });
 
     test("c.equal(true) with a step callback over a settled task suppresses readers", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const src = c.task((c) => c.get(s));
         const t = c.task((c) => {
             c.equal(true);
@@ -295,7 +295,7 @@ describe("c.equal() on a task", () => {
     });
 
     test("c.equal(false) on a sync task result notifies readers of an identical value", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const obj = {};
         const t = c.task((c) => {
             c.get(s);
@@ -312,7 +312,7 @@ describe("c.equal() on a task", () => {
     });
 
     test("c.equal(true) on a loading task's sync re-run still tells its c.loading() reader it ended", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const t = c.task((c) => {
             if (c.get(s) === 0) {
                 return c.suspend(new Promise(() => {}));

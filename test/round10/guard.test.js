@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, channel, root, c, Mode, Status } from "#anod";
+import { c, Mode, Status } from "#anod";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -37,11 +37,11 @@ describe("guarded writes", () => {
 	 *  belongs there, not in needsUpdate).
 	 *  SKEPTIC: CONFIRMED — reproduced: b._ctime 5 > writer _time 3 after the guard, and the no-op t write runs the effect again; the same graph with a plain write instead of the guard doesn't. */
 	test("a no-op notice through a compute after the guard doesn't run the writer", async () => {
-		const s = signal(0);
-		const t = signal(0);
+		const s = c.signal(0);
+		const t = c.signal(0);
 		const b = c.compute((c) => c.get(s) + (c.get(t) > 100 ? 1 : 0));
 		let runs = 0;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((c) => {
 				runs++;
 				c.get(b);
@@ -78,9 +78,9 @@ describe("guarded writes", () => {
 	 *  Hot path? no (guard and callback-settle paths are cold).
 	 *  SKEPTIC: CONFIRMED — the guide says "Async derivations aren't covered ... its settle later reaches the spawn as a change of its own"; an effect relaying tk to x does run the writer ([0, 7]), so the result depends only on how the resumed step is scheduled. */
 	test("a callback step that the guarded write resumes writes as from elsewhere: the writer runs", async () => {
-		const x = signal(0);
+		const x = c.signal(0);
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const tk = r.task((c) => c.suspend(() => {}));
 			r.spawn((c) => {
 				c.suspend(tk, (v) => {
@@ -118,7 +118,7 @@ describe("guarded writes", () => {
 	test("a writer waiting through a callback on the task its guard writes resumes", async () => {
 		const got = [];
 		let sp;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const tk = r.task((c) => c.suspend(() => {}));
 			sp = r.spawn((c) => {
 				c.guard((c) => c.set(tk, 5));
@@ -155,11 +155,11 @@ describe("guarded writes", () => {
 		const script = `
 			const errors = [];
 			process.on("unhandledRejection", (e) => { errors.push(String(e && e.error ? e.error.message : e)); });
-			import(${JSON.stringify(url)}).then(async ({ signal, root, c }) => {
-				const a = signal(0);
-				const b = signal(0);
-				root((r) => { r.effect((c) => { if (c.get(a) === 1) throw new Error("boom"); }); });
-				root((r) => {
+			import(${JSON.stringify(url)}).then(async ({ c }) => {
+				const a = c.signal(0);
+				const b = c.signal(0);
+				c.root((r) => { r.effect((c) => { if (c.get(a) === 1) throw new Error("boom"); }); });
+				c.root((r) => {
 					r.spawn((c) => {
 						c.suspend(Promise.resolve(), () => {
 							c.set(a, 1);
@@ -197,9 +197,9 @@ describe("guarded writes", () => {
 	 *  the same landGuards() batch. Hot path? no.
 	 *  SKEPTIC: NOT A BUG — posts-and-guards.md says outright that a sync node's `c` "only ends when it is disposed", so its guard lands; the design question (drop it by comparing _time) stays open for the user. */
 	test("a sync effect's guard from a run that has run again is dropped", async () => {
-		const s = signal(5);
+		const s = c.signal(5);
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((c) => {
 				const v = c.get(s);
 				seen.push(v);
@@ -229,8 +229,8 @@ describe("guarded writes", () => {
 	 *  (transact(needsUpdate, node)) before choosing. Hot path? no.
 	 *  SKEPTIC: DOWNGRADE (to DESIGN-QUESTION) — landGuard()'s comment ("A writer that is stale or pending already runs again ... it is not marked") and guide line "If the writer has been marked by another change ... it runs again as usual" choose this on purpose. Only a lazy compute with no readers can be pending when a guard lands, and the extra run gives the right, fresher value. */
 	test("a pending lazy writer whose deps didn't change isn't run by its own guard", async () => {
-		const s = signal(0);
-		const t = signal(0);
+		const s = c.signal(0);
+		const t = c.signal(0);
 		const par = c.compute((c) => c.get(t) % 2);
 		let runs = 0;
 		const w = c.compute((c) => {
@@ -264,12 +264,12 @@ describe("guarded writes", () => {
 	 *  write. Fix: test DISPOSER_COUNT too. Hot path? no.
 	 *  SKEPTIC: CONFIRMED — the inconsistency is real (runGuards() tests only SENDER_COUNT, and a dispose made in fn is still sitting in DISPOSES). `SENDER_COUNT > 0 || DISPOSER_COUNT > 0` passes this, and no other test changes in the full suite (tried on a copy). */
 	test("a cleanup write caused by fn's dispose is guarded whether or not fn wrote anything", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		let runs = 0;
-		const inner = root((ir) => {
+		const inner = c.root((ir) => {
 			ir.cleanup(() => c.set(s, 5));
 		});
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((c) => {
 				runs++;
 				c.get(s);
@@ -302,10 +302,10 @@ describe("guarded writes", () => {
 	 *  has no code running: only its fn and its steps read through its c.
 	 *  fn's read throws, as on a sync context, and tracks nothing. */
 	test("a read in fn on a parked spawn's context throws, as on a sync context, and tracks nothing", async () => {
-		const o = signal(0);
+		const o = c.signal(0);
 		let runs = 0;
 		let caught = null;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((c) => {
 				runs++;
 				c.guard((c) => {
@@ -329,7 +329,7 @@ describe("guarded writes", () => {
 
 describe("pinned (passing)", () => {
 	test("a writable compute that writes itself in a guard keeps the write and doesn't run again", async () => {
-		const s = signal(1);
+		const s = c.signal(1);
 		let runs = 0;
 		const seen = [];
 		const w = c.compute((c) => {
@@ -340,7 +340,7 @@ describe("pinned (passing)", () => {
 			}
 			return v;
 		});
-		const r = root((r) => r.effect((c) => {
+		const r = c.root((r) => r.effect((c) => {
 			seen.push(c.get(w));
 		}));
 		c.set(s, 2);
@@ -353,7 +353,7 @@ describe("pinned (passing)", () => {
 	});
 
 	test("an eager compute writer, and an eager compute between writer and write, are guarded", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		let wruns = 0;
 		const w = c.compute((c) => {
 			wruns++;
@@ -363,10 +363,10 @@ describe("pinned (passing)", () => {
 			}
 			return v;
 		}, void 0, Mode.Eager);
-		const s2 = signal(0);
+		const s2 = c.signal(0);
 		const b = c.compute((c) => c.get(s2) * 2, void 0, Mode.Eager);
 		let eruns = 0;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((c) => {
 				eruns++;
 				c.get(b);
@@ -389,8 +389,8 @@ describe("pinned (passing)", () => {
 		let runs = 0;
 		let t;
 		let answer;
-		const r = root((r) => {
-			t = channel(0);
+		const r = c.root((r) => {
+			t = c.channel(0);
 			r.effect((c) => {
 				runs++;
 				c.get(t);
@@ -416,11 +416,11 @@ describe("pinned (passing)", () => {
 	});
 
 	test("c.touch() and a write to a channel in fn are guarded", async () => {
-		const s = signal({ n: 0 });
+		const s = c.signal({ n: 0 });
 		let runs = 0;
 		let t;
-		const r = root((r) => {
-			t = channel(0);
+		const r = c.root((r) => {
+			t = c.channel(0);
 			r.effect((c) => {
 				runs++;
 				c.get(s);
@@ -443,11 +443,11 @@ describe("pinned (passing)", () => {
 	});
 
 	test("fn that writes and then disposes the writer's owner keeps the write, and other readers see it", async () => {
-		const s = signal(0);
-		const go = signal(false);
+		const s = c.signal(0);
+		const go = c.signal(false);
 		const seen = [];
 		let r;
-		r = root((rr) => {
+		r = c.root((rr) => {
 			rr.effect((c) => {
 				c.get(s);
 				if (c.get(go)) {
@@ -458,7 +458,7 @@ describe("pinned (passing)", () => {
 				}
 			});
 		});
-		const r2 = root((rr) => rr.effect((c) => {
+		const r2 = c.root((rr) => rr.effect((c) => {
 			seen.push(c.get(s));
 		}));
 		c.set(go, true);
@@ -468,7 +468,7 @@ describe("pinned (passing)", () => {
 	});
 
 	test("a lazy compute writer with no readers isn't run again by its guard", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		let runs = 0;
 		const w = c.compute((c) => {
 			runs++;

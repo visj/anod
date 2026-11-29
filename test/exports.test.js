@@ -3,7 +3,7 @@ import * as anod from "#anod";
 import * as internal from "#anod-internal";
 import * as core from "#anod-core";
 import * as async from "#anod-async";
-import { signal, c } from "#anod";
+import { c } from "#anod";
 import { Defect } from "#anod-internal";
 import path from "node:path";
 import ts from "typescript";
@@ -68,12 +68,12 @@ describe("declarations", () => {
 
     test("anod/core alone has no async methods: anod/async adds them", () => {
         const source = `
-            import { c, root } from "./core.js";
+            import { c } from "./core.js";
             c.task((cx) => Promise.resolve(1));
             c.spawn((cx) => {});
             c.post;
             c.compute((cx) => cx.controller());
-            root((cx) => cx.effect((ex) => ex.shield()));
+            c.root((cx) => cx.effect((ex) => ex.shield()));
             c.compute((cx) => cx.get(c.compute(() => 1)));
         `;
         const alone = compile(source, [corePath]).lines;
@@ -109,8 +109,8 @@ describe("declarations", () => {
 
     test("anod/internal declares the constructors", () => {
         const { diagnostics } = compile(`
-            import { Compute, Effect, Subscribe, Root, connect, addOwned, startEffect, signal } from "./internal.js";
-            const s = signal(1);
+            import { c, Compute, Effect, Subscribe, Root, connect, addOwned, startEffect } from "./internal.js";
+            const s = c.signal(1);
             const owner = new Root();
             const node = new Effect(0, (v: number, c) => {}, s, owner);
             (node as any)._dep1slot = connect(s, node, -1);
@@ -140,9 +140,9 @@ describe("declarations", () => {
 
     test("options, states and Defect types type-check where they belong", () => {
         const { diagnostics } = compile(`
-            import { c, signal, channel, root, Mode, Status, Defect } from "./index.js";
-            const s = signal(1);
-            const m = signal({ n: 0 });
+            import { c, Mode, Status, Defect } from "./index.js";
+            const s = c.signal(1);
+            const m = c.signal({ n: 0 });
             const n = c.compute((cx) => cx.get(s), void 0, Mode.Stable);
             c.compute((cx) => cx.get(s), void 0, Mode.Eager);
             c.compute((cx) => cx.get(s), void 0, Mode.Lazy | Mode.Stable);
@@ -151,25 +151,25 @@ describe("declarations", () => {
             c.task((cx) => Promise.resolve(1), void 0, Mode.Eager);
             const a = c.subscribe(s, (v: number) => { c.set(s, v); });
             c.subscribe(n, (v, args: string) => {}, "x");
-            root((cx) => cx.subscribe(s, (v) => {}));
+            c.root((cx) => cx.subscribe(s, (v) => {}));
             c.effect((cx) => { cx.subscribe(s, (v) => {}); });
             a.is(Status.Disposed);
             c.refresh(a);
             c.dispose(a);
             c.peek(n);
-            const ch = channel(0);
+            const ch = c.channel(0);
             ch.is(Status.Loading);
             c.post(ch, (pc) => { pc.set(ch, 1); pc.touch(m); });
             n.is(Status.Loading);
             s.is(Status.Error);
-            root((cx) => cx.is(Status.Disposed));
+            c.root((cx) => cx.is(Status.Disposed));
             const d = c.peek(c.compute((cx) => cx.error(n)));
             if (d !== null && d.type === Defect.Refuse) {}
             c.compute((cx) => cx.refuse(new Error("x")));
             c.compute((cx) => { throw "x"; });
             c.compute((cx) => { throw new Defect("x", Defect.Refuse); });
             c.task((cx) => { throw "x"; });
-            root((cx) => {
+            c.root((cx) => {
                 cx.recover((e: Defect) => {
                     if (e.type !== Defect.Fatal) {
                         return;
@@ -203,11 +203,11 @@ describe("declarations", () => {
             "n.is(5);",
             "if (d.type === Status.Error) {}",
             "new Defect('x', 3);",
-            "signal(1, false);",
+            "c.signal(1, false);",
             "c.post(ch, (pc) => { pc.touch(n, () => {}); });",
             "c.post(() => {});",
             "c.post(n, (pc) => {});",
-            "c.post(signal(0), (pc) => {});",
+            "c.post(c.signal(0), (pc) => {});",
             "c.task(1);",
             "n.is(Defect.Fatal);",
             "c.compute((cx) => { cx.panic('x'); });",
@@ -235,9 +235,9 @@ describe("declarations", () => {
             "c.effect((cx) => { cx.suspend(() => {}); });"
         ];
         const header = [
-            `import { c, signal, channel, Mode, Status, Defect } from "./index.js";`,
+            `import { c, Mode, Status, Defect } from "./index.js";`,
             "const n = c.compute(() => 1);",
-            "const ch = channel(0);",
+            "const ch = c.channel(0);",
             `declare const d: import("./index.js").Defect;`
         ];
         /** One program for all the cases: each sits on its own line, in its own block. */
@@ -248,7 +248,7 @@ describe("declarations", () => {
     });
 
     test("rejected() returns the error at runtime", () => {
-        const s1 = signal(1);
+        const s1 = c.signal(1);
         const c1 = c.compute((cx) => {
             const v = cx.get(s1);
             return v > 10 ? cx.refuse("too large") : v;

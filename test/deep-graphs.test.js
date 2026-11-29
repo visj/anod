@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c } from "#anod";
+import { c } from "#anod";
 
 /* Deep graphs: the engine's own walks keep their place on stacks of   */
 /* their own, so a chain far deeper than the call stack still works.   */
@@ -10,8 +10,8 @@ const DEPTH = 50000;
 
 describe("a deep chain of computes", () => {
 	test("a write marks every compute of a chain with two deps each", () => {
-		const s = signal(0);
-		const k = signal(1);
+		const s = c.signal(0);
+		const k = c.signal(1);
 		let prev = s;
 		for (let i = 0; i < DEPTH; i++) {
 			const p = prev;
@@ -19,7 +19,7 @@ describe("a deep chain of computes", () => {
 		}
 		const last = prev;
 		let seen = -1;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((c) => {
 				seen = c.get(last);
 			});
@@ -31,7 +31,7 @@ describe("a deep chain of computes", () => {
 	});
 
 	test("a read pulls a chain of computes with one dep each", () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		let prev = s;
 		for (let i = 0; i < DEPTH; i++) {
 			const p = prev;
@@ -48,7 +48,7 @@ describe("a deep walk wakes in the order a shallow one does", () => {
 	/** Past a depth, notify walks on a stack of its own: the effects it
 	 *  queues must come out in the same order as below it. */
 	function order(depth) {
-		const s = signal(0);
+		const s = c.signal(0);
 		let prev = s;
 		for (let i = 0; i < depth; i++) {
 			const p = prev;
@@ -56,7 +56,7 @@ describe("a deep walk wakes in the order a shallow one does", () => {
 		}
 		const x = prev;
 		const log = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const a = r.compute((c) => c.get(x) + 1);
 			const b = r.compute((c) => c.get(x) + 2);
 			const aa = r.compute((c) => c.get(a) + 1);
@@ -82,10 +82,10 @@ describe("a deep walk wakes in the order a shallow one does", () => {
 describe("a deep owner tree", () => {
 	test("a disposal held for a shield sweeps every level", () => {
 		const never = new Promise(() => { });
-		const deep = signal(false);
+		const deep = c.signal(false);
 		let leaf = null;
 		const grow = (c, d) => {
-			const s = signal(false);
+			const s = c.signal(false);
 			leaf = s;
 			c.effect((c) => {
 				if (c.get(s)) {
@@ -99,7 +99,7 @@ describe("a deep owner tree", () => {
 			});
 		};
 		/** Grown one level per flush, so no run nests in another. */
-		const r = root((r) => grow(r, 0));
+		const r = c.root((r) => grow(r, 0));
 		for (let i = 0; i < DEPTH; i++) {
 			c.set(leaf, true);
 		}

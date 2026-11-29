@@ -1,5 +1,5 @@
 import { describe, test, expect, errorsOf } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -18,13 +18,13 @@ function thrown(fn) {
 describe("root", () => {
     test("allows subcomputations to escape their parents via nested scope", () => {
         /** Changed 2026-11-23 (snapshot): a root fn is a run, so its writes land when it returns: the assertions moved out of it. */
-        const s1 = signal(0);
-        const s2 = signal(0);
+        const s1 = c.signal(0);
+        const s2 = c.signal(0);
         let count = 0;
-        root(r => {
+        c.root(r => {
             r.effect(c => {
                 c.get(s1);
-                root(r2 => {
+                c.root(r2 => {
                     r2.effect(c2 => {
                         c2.get(s2);
                         count++;
@@ -45,9 +45,9 @@ describe("root", () => {
 
     test("does not batch updates within scope", () => {
         /** Changed 2026-11-23 (snapshot): a root fn is a run, so the writes are made from outside it. */
-        const s1 = signal(1);
+        const s1 = c.signal(1);
         let c1;
-        root(r => {
+        c.root(r => {
             c1 = r.compute(c => c.get(s1));
         });
 
@@ -60,10 +60,10 @@ describe("root", () => {
 
     test("writes in a root fn land once it returns, as one tick", () => {
         /** Changed 2026-11-23 (snapshot): a root fn is a run. */
-        const s1 = signal(1);
+        const s1 = c.signal(1);
         let c1;
         let seen;
-        root(r => {
+        c.root(r => {
             c1 = r.compute(c => c.get(s1));
             c.set(s1, 2);
             c.set(s1, 3);
@@ -76,14 +76,14 @@ describe("root", () => {
 
 describe("a root is its own tree", () => {
     test("a root created inside an effect is not owned by it: it outlives the effect's re-runs and disposal", () => {
-        const s = signal(0);
-        const inner = signal(0);
+        const s = c.signal(0);
+        const inner = c.signal(0);
         const log = [];
         let made = null;
         const e = c.effect((cx) => {
             cx.get(s);
             if (made === null) {
-                made = root((r) => {
+                made = c.root((r) => {
                     r.cleanup(() => log.push("inner-clean"));
                     r.effect((cx2) => log.push(cx2.get(inner)));
                 });
@@ -102,8 +102,8 @@ describe("a root is its own tree", () => {
     test("a root made in a root fn is its own tree: disposing the outer leaves it", () => {
         const log = [];
         let inner;
-        const r = root((r) => {
-            inner = root((r2) => r2.cleanup(() => log.push("inner")));
+        const r = c.root((r) => {
+            inner = c.root((r2) => r2.cleanup(() => log.push("inner")));
             r.cleanup(() => log.push("outer"));
         });
         c.dispose(r);
@@ -114,14 +114,14 @@ describe("a root is its own tree", () => {
     });
 
     test("a root and an effect on the global c that a cleanup creates both outlive the teardown", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let inner;
         let free;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect((cx) => cx.cleanup(() => log.push("child")));
             r.cleanup(() => {
-                inner = root((r2) => {
+                inner = c.root((r2) => {
                     r2.effect((cx) => log.push("inner" + cx.get(s)));
                 });
                 free = c.effect((cx) => log.push("free" + cx.get(s)));
@@ -138,11 +138,11 @@ describe("a root is its own tree", () => {
     });
 
     test("an effect created on the global c inside another effect's run is not owned by it", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let outer;
         let inner = null;
-        root((r) => {
+        c.root((r) => {
             outer = r.effect((cx) => {
                 cx.get(s);
                 if (inner === null) {
@@ -161,11 +161,11 @@ describe("a root is its own tree", () => {
     });
 
     test("an effect created through the root's kept context inside another effect's run belongs to the root", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let keep;
         let made = null;
-        const r = root((r) => {
+        const r = c.root((r) => {
             keep = r;
             r.effect((cx) => {
                 if (cx.get(s) === 1 && made === null) {
@@ -189,7 +189,7 @@ describe("a root fn that throws", () => {
     test("the children it made are disposed, its cleanups run once, and root() throws a PANIC", () => {
         const log = [];
         let e;
-        const err = thrown(() => root((r) => {
+        const err = thrown(() => c.root((r) => {
             e = r.effect((cx) => cx.cleanup(() => log.push("e")));
             r.cleanup(() => log.push("root"));
             throw new Error("setup");
@@ -203,7 +203,7 @@ describe("a root fn that throws", () => {
 
     test("with a child whose cleanup throws: root() throws the fn's error first, the cleanup's after", () => {
         const log = [];
-        const err = thrown(() => root((r) => {
+        const err = thrown(() => c.root((r) => {
             r.effect((cx) => cx.cleanup(() => {
                 log.push("row");
                 throw "cleanup";
@@ -217,7 +217,7 @@ describe("a root fn that throws", () => {
     test("after starting a shield: root() throws at once, and the root goes when the shield ends", async () => {
         let release;
         const log = [];
-        const err = thrown(() => root((r) => {
+        const err = thrown(() => c.root((r) => {
             r.cleanup(() => log.push("root-clean"));
             r.spawn((cx) => {
                 cx.shield(true);
@@ -236,13 +236,13 @@ describe("a root fn that throws", () => {
     });
 
     test("inside a run or a batch, root() passes the raw error to the code around it, and the root is disposed", () => {
-        const items = signal(0);
+        const items = c.signal(0);
         const log = [];
         const caught = [];
         const made = [];
         const attempt = (name) => {
             try {
-                root((r) => {
+                c.root((r) => {
                     made.push(r);
                     r.cleanup(() => log.push(name + " cleanup"));
                     throw "bad " + name;
@@ -251,7 +251,7 @@ describe("a root fn that throws", () => {
                 caught.push(e);
             }
         };
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(items) === 1) {
                     attempt("row");
@@ -273,7 +273,7 @@ describe("a root fn is a run: its disposals land when it returns", () => {
     test("dispose() of a child in a root fn lands when the fn returns", () => {
         let child;
         let seen;
-        root((r) => {
+        c.root((r) => {
             child = r.effect(() => {});
             c.dispose(child);
             seen = child.is(Status.Disposed);
@@ -286,7 +286,7 @@ describe("a root fn is a run: its disposals land when it returns", () => {
         const log = [];
         let r;
         const err = thrown(() => {
-            r = root((r) => {
+            r = c.root((r) => {
                 r.cleanup(() => log.push("rc"));
                 c.dispose(r);
                 log.push(r.is(Status.Disposed));

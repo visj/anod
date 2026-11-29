@@ -1,9 +1,9 @@
-import { c, root, signal } from "anod";
+import { c } from "anod";
 
 export function mount({ api, show }) {
-	const language = signal("en");
+	const language = c.signal("en");
 
-	const app = root((c) => {
+	const app = c.root((c) => {
 		const view = c.task((c) => {
 			c.suspend(api.doc(1), (doc) => {
 				/** Read in a step, after the wait, and still tracked. */

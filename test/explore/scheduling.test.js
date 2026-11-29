@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, channel, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 import { flush, Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -18,10 +18,10 @@ describe("throw mid-drain: engine state afterwards", () => {
      * effect, so notify() (src/internal.js:3379) skips it from now on.
      */
     test("an updater that throws mid-drain does not leave an earlier-notified effect permanently stale", () => {
-        const a = signal(0);
-        const b = signal(0);
+        const a = c.signal(0);
+        const b = c.signal(0);
         let runs = 0;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect(a, () => { runs++; });
         });
         expect(() => {
@@ -45,9 +45,9 @@ describe("throw mid-drain: engine state afterwards", () => {
      * (src/internal.js:4361-4366), discarding the rest of the queue.
      */
     test("an updater that throws mid-drain does not silently drop queued writes to other signals", async () => {
-        const a = signal(0);
-        const b = signal(0);
-        const c2 = signal(0);
+        const a = c.signal(0);
+        const b = c.signal(0);
+        const c2 = c.signal(0);
         expect(() => {
             c.batch(() => {
                 c.set(a, 1);
@@ -73,8 +73,8 @@ describe("throw mid-drain: engine state afterwards", () => {
      * (src/internal.js:4361-4366). SENDERS/PAYLOADS also keep references.
      */
     test("aborted drains leave no phantom queued-write marker on senders", () => {
-        const a = signal(0);
-        const b = signal(0);
+        const a = c.signal(0);
+        const b = c.signal(0);
         expect(() => {
             c.batch(() => {
                 c.set(a, () => { throw new Error("updater"); });
@@ -87,8 +87,8 @@ describe("throw mid-drain: engine state afterwards", () => {
         c.batch(() => { c.set(a, 7); });
         expect(c.peek(a)).toBe(7);
 
-        const s = signal(0);
-        const r = root((r) => {
+        const s = c.signal(0);
+        const r = c.root((r) => {
             r.effect(s, (v) => { if (v > 0) c.set(s, v + 1); });
         });
         expect(() => c.set(s, 1)).toThrow();
@@ -108,9 +108,9 @@ describe("throw mid-drain: engine state afterwards", () => {
      * effects keep FLAG_STALE, so notify() never enqueues them again.
      */
     test("an unrecovered effect error does not leave sibling effects in later queues permanently stale", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         let e2 = 0;
-        const r = root((r) => {
+        const r = c.root((r) => {
             /** Owns a child, so it is queued in SCOPES, ahead of RECEIVERS. */
             r.effect(s, (v, cx) => {
                 cx.effect(() => {});
@@ -137,9 +137,9 @@ describe("throw mid-drain: engine state afterwards", () => {
      * effect's write still queued.
      */
     test("an unrecovered effect error does not drop writes queued by effects that already ran", () => {
-        const s = signal(0);
-        const out = signal(0);
-        const r = root((r) => {
+        const s = c.signal(0);
+        const out = c.signal(0);
+        const r = c.root((r) => {
             r.effect(s, (v) => { c.set(out, v); });
             r.effect(s, (v) => { if (v === 1) throw new Error("boom"); });
         });
@@ -158,10 +158,10 @@ describe("throw mid-drain: engine state afterwards", () => {
      * SENDER_COUNT/FLAG_SCHEDULED stay as they were, and nothing schedules a drain.
      */
     test("a batch whose callback throws does not leave its writes for an unrelated flush to commit", () => {
-        const a = signal(0);
-        const b = signal(0);
+        const a = c.signal(0);
+        const b = c.signal(0);
         let runs = 0;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect(a, () => { runs++; });
         });
         expect(() => {
@@ -178,10 +178,10 @@ describe("throw mid-drain: engine state afterwards", () => {
     });
 
     test("a recovered effect error mid-flush keeps sibling writes and later updates intact", () => {
-        const s = signal(0);
-        const out = signal(0);
+        const s = c.signal(0);
+        const out = c.signal(0);
         let recovered = 0;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.recover(() => { recovered++; return true; });
             r.effect(s, (v) => { if (v === 1) throw new Error("boom"); });
             r.effect(s, (v) => { c.set(out, v * 10); });
@@ -195,10 +195,10 @@ describe("throw mid-drain: engine state afterwards", () => {
     });
 
     test("a runaway cycle throws and unrelated signals and effects keep working", () => {
-        const s = signal(0);
-        const other = signal(0);
+        const s = c.signal(0);
+        const other = c.signal(0);
         const seen = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect(s, (v) => { if (v > 0) c.set(s, v + 1); });
         });
         let caught = null;
@@ -212,7 +212,7 @@ describe("throw mid-drain: engine state afterwards", () => {
         expect(caught.inner).toBe(null);
         c.dispose(r);
 
-        const r2 = root((r) => {
+        const r2 = c.root((r) => {
             r.effect(other, (v) => { seen.push(v); });
         });
         c.set(other, 1);
@@ -241,10 +241,10 @@ describe("re-entrant flush", () => {
      * (src/internal.js:4235-4238).
      */
     test("flush() inside an effect does not crash when sibling effects are queued", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         let errors = 0;
         let e1 = 0;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.recover(() => { errors++; return true; });
             r.effect(s, () => { e1++; flush(); });
             r.effect(s, () => {});
@@ -262,9 +262,9 @@ describe("re-entrant flush", () => {
      * Root cause: the same nested flush() problem (src/internal.js:4235, 4277, 4360).
      */
     test("flush() inside a compute does not turn the compute into a FATAL error", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         let comp;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.recover(() => true);
             comp = r.compute((cx) => { const v = cx.get(s); flush(); return v; });
             r.effect((cx) => { cx.get(comp); });
@@ -283,15 +283,15 @@ describe("re-entrant flush", () => {
      * and the outer effect is reported FATAL.
      */
     test("a root created inside an effect can write a signal without corrupting the outer flush", () => {
-        const s = signal(0);
-        const x = signal(0);
+        const s = c.signal(0);
+        const x = c.signal(0);
         let errors = 0;
         let inner = null;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.recover(() => { errors++; return true; });
             r.effect(s, (v) => {
                 if (v) {
-                    inner = root(() => { c.set(x, v); });
+                    inner = c.root(() => { c.set(x, v); });
                 }
             });
             r.effect(s, () => {});
@@ -312,10 +312,10 @@ describe("re-entrant flush", () => {
      * idle path and flush on every write.
      */
     test("flush() inside batch keeps later writes in the batch coalesced", () => {
-        const a = signal(0);
-        const b = signal(0);
+        const a = c.signal(0);
+        const b = c.signal(0);
         const seen = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect((cx) => { seen.push(cx.get(a) + ":" + cx.get(b)); });
         });
         c.batch(() => {
@@ -329,11 +329,11 @@ describe("re-entrant flush", () => {
     });
 
     test("an idle updater may call set() and batch() on other signals", () => {
-        const a = signal(0);
-        const b = signal(0);
-        const d = signal(0);
+        const a = c.signal(0);
+        const b = c.signal(0);
+        const d = c.signal(0);
         const seen = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect((cx) => { seen.push([cx.get(a), cx.get(b), cx.get(d)].join(",")); });
         });
         c.set(a, (v) => {
@@ -347,10 +347,10 @@ describe("re-entrant flush", () => {
     });
 
     test("an inner batch that throws (caught) still lets the outer batch flush once", () => {
-        const a = signal(0);
-        const b = signal(0);
+        const a = c.signal(0);
+        const b = c.signal(0);
         let runs = 0;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect((cx) => { cx.get(a); cx.get(b); runs++; });
         });
         runs = 0;
@@ -381,8 +381,8 @@ describe("writes scheduled while the sender queue drains", () => {
      * `count` while draining are discarded (and their FLAG_SCHEDULED is left set).
      */
     test("set() from an updater running at drain time is applied", () => {
-        const a = signal(0);
-        const b = signal(0);
+        const a = c.signal(0);
+        const b = c.signal(0);
         c.batch(() => {
             c.set(a, (v) => {
                 c.set(b, 5);
@@ -399,8 +399,8 @@ describe("writes scheduled while the sender queue drains", () => {
      * PORTED to callbacks (2026-11-28).
      */
     test("a write made synchronously by a post in a batch is applied", async () => {
-        const r = channel("a");
-        const saving = signal(false);
+        const r = c.channel("a");
+        const saving = c.signal(false);
         c.batch(() => {
             c.post(r, (cx) => {
                 cx.set(r, "b");
@@ -419,10 +419,10 @@ describe("writes scheduled while the sender queue drains", () => {
      * `count` and dropped (src/internal.js:4291-4303).
      */
     test("notify() from an updater running at drain time reaches subscribers", () => {
-        const a = signal(0);
-        const b = signal({ n: 0 });
+        const a = c.signal(0);
+        const b = c.signal({ n: 0 });
         let runs = 0;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect(b, () => { runs++; });
         });
         runs = 0;
@@ -449,11 +449,11 @@ describe("contextual writes (c.set)", () => {
      * dependency.
      */
     test("a compute's own c.set does not erase staleness caused by another dependency", () => {
-        const trigger = signal(0);
-        const a = signal(0);
-        const b = signal(0);
+        const trigger = c.signal(0);
+        const a = c.signal(0);
+        const b = c.signal(0);
         let comp;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect(trigger, (t) => { if (t) c.set(a, t); });
             comp = r.compute((cx) => {
                 cx.get(trigger);
@@ -476,11 +476,11 @@ describe("contextual writes (c.set)", () => {
      * so flushEffects skips it.
      */
     test("an effect's own c.set does not swallow an external write to another dependency in the same drain", () => {
-        const trigger = signal(0);
-        const a = signal(0);
-        const b = signal(0);
+        const trigger = c.signal(0);
+        const a = c.signal(0);
+        const b = c.signal(0);
         const seen = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect(trigger, (t) => { if (t) c.set(a, t); });
             r.effect((cx) => {
                 cx.get(trigger);
@@ -506,10 +506,10 @@ describe("contextual writes (c.set)", () => {
      * missed the first notification never hears about it.
      */
     test("an interceptor still sees an external write that drains after its own guarded write", () => {
-        const name = signal("alice");
-        const trigger = signal(0);
+        const name = c.signal("alice");
+        const trigger = c.signal(0);
         const seen = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(name);
                 seen.push(v);
@@ -541,9 +541,9 @@ describe("contextual writes (c.set)", () => {
      * already-stale compute, so no later write reached the writer.
      */
     test("a writer that reads its target through a compute still sees later writes", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const seen = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             const x = r.compute(s, (v) => v * 10);
             r.effect((cx) => {
                 const v = cx.get(x);
@@ -562,10 +562,10 @@ describe("contextual writes (c.set)", () => {
 
     /** The interceptor case above, reading `name` through a compute. */
     test("an interceptor reading through a compute sees an external write in the same drain", () => {
-        const name = signal("alice");
-        const trigger = signal(0);
+        const name = c.signal("alice");
+        const trigger = c.signal(0);
         const seen = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             const x = r.compute(name, (v) => v);
             r.effect((cx) => {
                 const v = cx.get(x);
@@ -599,9 +599,9 @@ describe("contextual writes (c.set)", () => {
      * PORTED to callbacks (2026-11-28).
      */
     test("c.touch(s, fn) in a step keeps the changed value", async () => {
-        const list = signal([]);
+        const list = c.signal([]);
         let runs = 0;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect(list, () => { runs++; });
             r.spawn((cx) => {
                 cx.suspend(Promise.resolve(), () => {
@@ -616,10 +616,10 @@ describe("contextual writes (c.set)", () => {
     });
 
     test("c.set of a dep inside a batch with other writes runs the writer once more", () => {
-        const a = signal(0);
-        const b = signal(0);
+        const a = c.signal(0);
+        const b = c.signal(0);
         let runs = 0;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect((cx) => {
                 runs++;
                 const v = cx.get(a);
@@ -641,9 +641,9 @@ describe("contextual writes (c.set)", () => {
 
 describe("notify() interplay", () => {
     test("notify() and a changing set in one batch notify subscribers once", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         let runs = 0;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect(s, () => { runs++; });
         });
         runs = 0;
@@ -660,10 +660,10 @@ describe("notify() interplay", () => {
 
 describe("ordering and glitch-freedom", () => {
     test("an effect sees a consistent snapshot of signals and a derived compute written in one batch", () => {
-        const a = signal(1);
-        const b = signal(2);
+        const a = c.signal(1);
+        const b = c.signal(2);
         const seen = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             const sum = r.compute((cx) => cx.get(a) + cx.get(b));
             r.effect((cx) => {
                 seen.push([cx.get(a), cx.get(b), cx.get(sum)].join(","));
@@ -679,9 +679,9 @@ describe("ordering and glitch-freedom", () => {
     });
 
     test("two c.touch(s, fn) in one batch notify once with both changes", () => {
-        const obj = signal({ n: 0 });
+        const obj = c.signal({ n: 0 });
         const seen = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect(obj, (o) => { seen.push(o.n); });
         });
         c.batch(() => {

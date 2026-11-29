@@ -1,5 +1,5 @@
 import { describe, test, expect, SRC } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 
 /**
  * A compute has no owner to raise to (2026-11-28): it only stores its
@@ -38,7 +38,7 @@ describe("a compute has no owner to raise to", () => {
 	test("disposed on its own, its teardown's error is thrown by the flush, and the owner's handler is not asked", () => {
 		const errs = [];
 		let k;
-		root((r) => {
+		c.root((r) => {
 			r.recover((e) => errs.push(e.error));
 			k = r.compute((cx) => {
 				cx.cleanup(() => {
@@ -54,9 +54,9 @@ describe("a compute has no owner to raise to", () => {
 
 	test("an effect's compute, disposed on its own in the effect's run: the flush throws its teardown's error, and the effect lives on", () => {
 		const errs = [];
-		const s = signal(0);
+		const s = c.signal(0);
 		let runs = 0;
-		root((r) => {
+		c.root((r) => {
 			r.effect((cx) => {
 				runs++;
 				const n = cx.get(s);
@@ -95,9 +95,9 @@ describe("a compute has no owner to raise to", () => {
 
 	test("a task's guard fn that throws is thrown by the flush, and the owner's handler is not asked", async () => {
 		const errs = [];
-		const s = signal(0);
+		const s = c.signal(0);
 		let t;
-		root((r) => {
+		c.root((r) => {
 			r.recover((e) => errs.push(e.error));
 			t = r.task((cx) => {
 				const n = cx.get(s);
@@ -123,7 +123,7 @@ describe("a compute has no owner to raise to", () => {
 describe("dispose() returns nothing: a cleanup tells when the teardown is done", () => {
 	test("at idle, the node is gone when dispose() returns", () => {
 		const log = [];
-		const app = root((r) => {
+		const app = c.root((r) => {
 			r.cleanup(() => log.push("cleanup"));
 		});
 		expect(c.dispose(app)).toBe(undefined);
@@ -134,8 +134,8 @@ describe("dispose() returns nothing: a cleanup tells when the teardown is done",
 
 	test("every node's dispose() disposes it at once at idle", () => {
 		let k, e, a;
-		const s = signal(0);
-		root((r) => {
+		const s = c.signal(0);
+		c.root((r) => {
 			k = r.compute((cx) => cx.get(s));
 			e = r.effect(() => {});
 			a = r.subscribe(s, () => {});
@@ -150,7 +150,7 @@ describe("dispose() returns nothing: a cleanup tells when the teardown is done",
 		const log = [];
 		const load = deferred();
 		let app;
-		app = root((r) => {
+		app = c.root((r) => {
 			r.cleanup(() => log.push("root cleanup"));
 			r.spawn((cx) => {
 				cx.cleanup(() => log.push("spawn cleanup"));
@@ -169,7 +169,7 @@ describe("dispose() returns nothing: a cleanup tells when the teardown is done",
 	test("a disposal that waits for a shield runs the cleanups once the shield ends", async () => {
 		const log = [];
 		const done = deferred();
-		const app = root((r) => {
+		const app = c.root((r) => {
 			r.cleanup(() => log.push("root cleanup"));
 			r.spawn((cx) => {
 				cx.shield(true);
@@ -188,7 +188,7 @@ describe("dispose() returns nothing: a cleanup tells when the teardown is done",
 
 	test("dispose(true) tears down a node a plain dispose() was waiting on", async () => {
 		const log = [];
-		const app = root((r) => {
+		const app = c.root((r) => {
 			r.cleanup(() => log.push("root cleanup"));
 			r.spawn((cx) => {
 				cx.shield(true);
@@ -205,9 +205,9 @@ describe("dispose() returns nothing: a cleanup tells when the teardown is done",
 
 	test("a dispose() made inside a run lands once the drain has disposed the node", () => {
 		const log = [];
-		const s = signal(0);
+		const s = c.signal(0);
 		let child;
-		root((r) => {
+		c.root((r) => {
 			child = r.effect((cx) => {
 				cx.cleanup(() => log.push("child cleanup, disposed=" + child.is(Status.Disposed)));
 			});
@@ -225,7 +225,7 @@ describe("dispose() returns nothing: a cleanup tells when the teardown is done",
 	test("a waiting root's cleanup error goes to its handler", async () => {
 		const log = [];
 		const done = deferred();
-		const app = root((r) => {
+		const app = c.root((r) => {
 			r.recover((e) => log.push("handled " + e.error));
 			r.cleanup(() => {
 				throw "cleanup failed";
@@ -244,24 +244,24 @@ describe("dispose() returns nothing: a cleanup tells when the teardown is done",
 
 describe("c.get() on the global c and a root", () => {
 	test("reads as c.peek() does, a compute running first", () => {
-		const s = signal(2);
+		const s = c.signal(2);
 		const k = c.compute((cx) => cx.get(s) * 10);
 		expect(c.get(s)).toBe(2);
 		expect(c.get(k)).toBe(20);
 		c.set(s, 3);
 		expect(c.get(k)).toBe(30);
-		root((r) => {
+		c.root((r) => {
 			expect(r.get(s)).toBe(3);
 			expect(r.get(k)).toBe(c.peek(k));
 		});
 	});
 
 	test("code that takes a context reads through c.get() whichever it is given", () => {
-		const name = signal("ada");
+		const name = c.signal("ada");
 		const log = [];
 		const render = (cx) => log.push("hello " + cx.get(name));
 		render(c);
-		root((r) => {
+		c.root((r) => {
 			render(r);
 			r.effect((cx) => render(cx));
 		});

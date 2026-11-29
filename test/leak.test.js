@@ -1,5 +1,5 @@
 import { describe, describeSrc, test, expect, expectCollected, isFatal } from "#test-runner";
-import { signal, channel, root, c, Mode, Status } from "#anod";
+import { c, Mode, Status } from "#anod";
 import { inspect } from "node:util";
 
 /**
@@ -23,13 +23,13 @@ describe("stack retention after disposal", () => {
 		 * slot is overwritten by another setup.
 		 */
 		const refs = capture(() => {
-			const s1 = signal(1);
-			const s2 = signal(2);
-			const s3 = signal(3);
-			const s4 = signal(4);
-			const s5 = signal(5);
+			const s1 = c.signal(1);
+			const s2 = c.signal(2);
+			const s3 = c.signal(3);
+			const s4 = c.signal(4);
+			const s5 = c.signal(5);
 			let cx;
-			const r = root((_c) => {
+			const r = c.root((_c) => {
 				cx = _c.compute(
 					(c) => c.get(s1) + c.get(s2) + c.get(s3) + c.get(s4) + c.get(s5)
 				);
@@ -59,10 +59,10 @@ describe("stack retention after disposal", () => {
 		 */
 		const refs = capture(() => {
 			const holders = [];
-			c.dispose(root((r) => {
-				const s1 = signal(1);
-				const s2 = signal(2);
-				const s3 = signal(3);
+			c.dispose(c.root((r) => {
+				const s1 = c.signal(1);
+				const s2 = c.signal(2);
+				const s3 = c.signal(3);
 				holders.push(s1, s2, s3);
 
 				r.effect((r2) => {
@@ -116,9 +116,9 @@ describe("stack retention after disposal", () => {
 		 */
 		const holders = capture(() => {
 			let s1, s2, c1, c2, c3, c4;
-			const r = root((r) => {
-				s1 = signal(1);
-				s2 = signal(10);
+			const r = c.root((r) => {
+				s1 = c.signal(1);
+				s2 = c.signal(10);
 				c1 = r.compute((c) => c.get(s1));
 				c2 = r.compute((c) => c.get(c1));
 				c3 = r.compute((c) => c.get(s2));
@@ -146,10 +146,10 @@ describe("stack retention after disposal", () => {
 		 */
 		const refs = capture(() => {
 			let outer, sGate, sShared, sOther;
-			const r = root((r) => {
-				sGate = signal(true);
-				sShared = signal("shared");
-				sOther = signal("other");
+			const r = c.root((r) => {
+				sGate = c.signal(true);
+				sShared = c.signal("shared");
+				sOther = c.signal("other");
 
 				outer = r.compute((c) => {
 					if (c.get(sGate)) {
@@ -184,8 +184,8 @@ function subs(s) {
 
 describeSrc("subscriptions left after disposal", () => {
 	test("a disposed 10k-node root leaves its signal with no subscriber", () => {
-		const s = signal(0);
-		const r = root((r) => {
+		const s = c.signal(0);
+		const r = c.root((r) => {
 			for (let i = 0; i < 10000; i++) {
 				if (i % 3 === 0) {
 					r.effect((cx) => cx.get(s));
@@ -202,10 +202,10 @@ describeSrc("subscriptions left after disposal", () => {
 	});
 
 	test("an owner re-run 1000 times that makes a compute, a subscription and an effect each run keeps three subscriptions", () => {
-		const s = signal(0);
-		const t = signal(0);
+		const s = c.signal(0);
+		const t = c.signal(0);
 		let owner;
-		root((r) => {
+		c.root((r) => {
 			owner = r.effect((cx) => {
 				cx.get(t);
 				cx.compute((cx2) => cx2.get(s));
@@ -222,7 +222,7 @@ describeSrc("subscriptions left after disposal", () => {
 	});
 
 	test("an effect, a subscription and a compute on the global c leave no subscription once disposed", () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const e = c.effect((cx) => cx.get(s));
 		const a = c.subscribe(s, () => {});
 		const k = c.compute((cx) => cx.get(s));
@@ -234,11 +234,11 @@ describeSrc("subscriptions left after disposal", () => {
 	});
 
 	test("a subscription that fails on a re-run, and one that disposes itself in its run, leave no subscription", () => {
-		const u = signal(0);
-		const s = signal(0);
+		const u = c.signal(0);
+		const s = c.signal(0);
 		const log = [];
 		let a;
-		root((r) => {
+		c.root((r) => {
 			r.recover(() => {});
 			r.subscribe(u, (v) => {
 				if (v === 1) {
@@ -262,9 +262,9 @@ describeSrc("subscriptions left after disposal", () => {
 	});
 
 	test("a held root's nodes are unlinked while it waits, and nothing the continuation reads or creates links after", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		let release;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((cx) => cx.get(s));
 			r.subscribe(s, () => {});
 			r.spawn((cx) => {
@@ -286,9 +286,9 @@ describeSrc("subscriptions left after disposal", () => {
 	});
 
 	test("disposing a root while its spawn waits on its task leaves no subscription", async () => {
-		const id = signal(1);
+		const id = c.signal(1);
 		let release;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const t = r.task(id, (v, cx) => { cx.suspend(new Promise((res) => (release = res)), (w) => w); });
 			r.spawn((cx) => {
 				cx.suspend(t, () => { });
@@ -302,10 +302,10 @@ describeSrc("subscriptions left after disposal", () => {
 	});
 
 	test("a spawn re-run 50 times before its suspend settles keeps one subscription per signal it read", async () => {
-		const q = signal("");
-		const page = signal(0);
+		const q = c.signal("");
+		const page = c.signal(0);
 		let sp;
-		root((r) => {
+		c.root((r) => {
 			sp = r.spawn((cx) => {
 				cx.get(q);
 				cx.suspend(new Promise(() => {}), () => {
@@ -324,11 +324,11 @@ describeSrc("subscriptions left after disposal", () => {
 	});
 
 	test("a STABLE spawn re-run before its first activation settles links each dep once", async () => {
-		const a = signal(0);
-		const b = signal(0);
+		const a = c.signal(0);
+		const b = c.signal(0);
 		const log = [];
 		const gates = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((cx) => {
 				const va = cx.get(a);
 				const gate = new Promise((res) => gates.push(res));
@@ -366,9 +366,9 @@ describeSrc("a node disposed by dispose(true) in its own run", () => {
 	}
 
 	test("an effect in its first run stays subscribed to nothing it read", () => {
-		const a = signal(0);
-		const b = signal(0);
-		const r = root((r) => {
+		const a = c.signal(0);
+		const b = c.signal(0);
+		const r = c.root((r) => {
 			held(r);
 			r.effect((cx) => {
 				cx.get(a);
@@ -381,11 +381,11 @@ describeSrc("a node disposed by dispose(true) in its own run", () => {
 	});
 
 	test("an effect in a re-run finishes its run, then its cleanups run, and it stays subscribed to nothing it read", () => {
-		const s = signal(0);
-		const a = signal(0);
+		const s = c.signal(0);
+		const a = c.signal(0);
 		const log = [];
 		let r;
-		r = root((r) => {
+		r = c.root((r) => {
 			held(r);
 			r.effect((cx) => {
 				const v = cx.get(s);
@@ -405,11 +405,11 @@ describeSrc("a node disposed by dispose(true) in its own run", () => {
 	});
 
 	test("a compute in a re-run: its reader sees the run's value, and it stays subscribed to nothing", () => {
-		const s = signal(0);
-		const a = signal(0);
+		const s = c.signal(0);
+		const a = c.signal(0);
 		const log = [];
 		let r;
-		r = root((r) => {
+		r = c.root((r) => {
 			held(r);
 			const k = r.compute((cx) => {
 				const v = cx.get(s);
@@ -429,12 +429,12 @@ describeSrc("a node disposed by dispose(true) in its own run", () => {
 
 describeSrc("a node that calls c.fatal() in its own run", () => {
 	test("an effect that reads a, b, d and calls c.fatal() in its first run leaves no links", () => {
-		const a = signal(1);
-		const b = signal(2);
-		const d = signal(3);
+		const a = c.signal(1);
+		const b = c.signal(2);
+		const d = c.signal(3);
 		let caught = null;
 		try {
-			root((r) => {
+			c.root((r) => {
 				r.effect((cx) => {
 					cx.get(a);
 					cx.get(b);
@@ -450,11 +450,11 @@ describeSrc("a node that calls c.fatal() in its own run", () => {
 	});
 
 	test("a compute that reads a, b and calls its root's fatal() in its first run leaves no links", () => {
-		const a = signal(1);
-		const b = signal(2);
+		const a = c.signal(1);
+		const b = c.signal(2);
 		let caught = null;
 		try {
-			root((r) => {
+			c.root((r) => {
 				r.compute((cx) => {
 					cx.get(a);
 					cx.get(b);
@@ -469,10 +469,10 @@ describeSrc("a node that calls c.fatal() in its own run", () => {
 	});
 
 	test("a subscription that catches its root's fatal() in its first run leaves no links", () => {
-		const s1 = signal(1);
+		const s1 = c.signal(1);
 		let caught = null;
 		try {
-			root((r) => {
+			c.root((r) => {
 				r.subscribe(s1, () => {
 					try {
 						r.fatal("y");
@@ -490,12 +490,12 @@ describeSrc("a node that calls c.fatal() in its own run", () => {
 	 *  unconnected placeholder when the sweep unlinked it, which crashed
 	 *  the sweep, so the tree was never torn down. */
 	test("an effect that calls c.fatal() in a re-run after reading a new dep: the tree is torn down and leaves no links", () => {
-		const a = signal(0);
-		const b = signal(0);
-		const n = signal(0);
+		const a = c.signal(0);
+		const b = c.signal(0);
+		const n = c.signal(0);
 		const log = [];
 		let caught = null;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.cleanup(() => log.push("root-clean"));
 			r.effect((cx) => {
 				cx.cleanup(() => log.push("sib-clean"));
@@ -521,11 +521,11 @@ describeSrc("a node that calls c.fatal() in its own run", () => {
 	});
 
 	test("a spawn that calls c.fatal() in a callback step, having read signals before and in it, leaves no links", () => {
-		const a = signal(1);
-		const b = signal(2);
+		const a = c.signal(1);
+		const b = c.signal(2);
 		let res;
 		let caught = null;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			const t = r.task((cx) => cx.suspend((resolve) => {
 				res = resolve;
 			}));
@@ -552,15 +552,15 @@ describe("a node that calls c.fatal() in a re-run after reading a new dep", () =
 	/** Regression: the sweep treated the unconnected new dep as a real link
 	 *  and unlinked the last subscriber of an unrelated tree instead. */
 	test("other trees keep their subscriptions to that dep", () => {
-		const a = signal(0);
-		const b = signal(0);
-		const n = signal(0);
+		const a = c.signal(0);
+		const b = c.signal(0);
+		const n = c.signal(0);
 		const log = [];
-		root((r) => {
+		c.root((r) => {
 			r.effect((cx) => log.push("Y" + cx.get(b)));
 			r.effect((cx) => log.push("Z" + cx.get(b)));
 		});
-		root((r) => {
+		c.root((r) => {
 			r.effect((cx) => {
 				cx.get(a);
 				if (cx.get(n) === 1) {
@@ -575,11 +575,11 @@ describe("a node that calls c.fatal() in a re-run after reading a new dep", () =
 	});
 
 	test("a compute calling its root's fatal(): the tree is torn down", () => {
-		const b = signal(0);
-		const n = signal(0);
+		const b = c.signal(0);
+		const n = c.signal(0);
 		const log = [];
 		let k;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.cleanup(() => log.push("root-clean"));
 			k = r.compute((cx) => {
 				if (cx.get(n) === 1) {
@@ -604,9 +604,9 @@ describe("a node that calls c.fatal() in a re-run after reading a new dep", () =
 
 describeSrc("owner lists are compacted", () => {
 	test("effects and subscriptions disposed one by one do not pile up in their root's list", () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const list = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			for (let i = 0; i < 50; i++) {
 				list.push(r.subscribe(s, () => {}), r.effect((cx) => cx.get(s)));
 			}
@@ -619,8 +619,8 @@ describeSrc("owner lists are compacted", () => {
 	});
 
 	test("rows that dispose themselves are purged from the root and leave no subscription", () => {
-		const s = signal(0);
-		const r = root((r) => {
+		const s = c.signal(0);
+		const r = c.root((r) => {
 			for (let i = 0; i < 10; i++) {
 				r.effect((cx) => {
 					if (cx.get(s) >= i) {
@@ -637,9 +637,9 @@ describeSrc("owner lists are compacted", () => {
 	});
 
 	test("a keyed list whose rows the root owns, changed 200 times: the root's list holds only the live rows", () => {
-		const keys = signal([]);
-		const sel = signal(0);
-		const r = root((r) => {
+		const keys = c.signal([]);
+		const sel = c.signal(0);
+		const r = c.root((r) => {
 			const rows = new Map();
 			r.effect((cx) => {
 				const next = cx.get(keys);
@@ -669,11 +669,11 @@ describeSrc("owner lists are compacted", () => {
 	});
 
 	test("a child disposed in the same flush its owner re-runs in is disposed once, and the owner's list stays right", () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const log = [];
 		let kid;
 		let A;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			/** Owns a child, so it sits at level 1 and is subscribed first: it runs before A. */
 			r.effect((cx) => {
 				cx.effect(() => {});
@@ -701,7 +701,7 @@ describe("what a disposed node's handle keeps alive", () => {
 		let held;
 		const refs = capture(() => {
 			const data = new Array(1000).fill(1);
-			const r = root((c) => {
+			const r = c.root((c) => {
 				held = c.effect(() => {});
 				c.effect(() => data.length);
 			});
@@ -722,9 +722,9 @@ describe("what a disposed node's handle keeps alive", () => {
 		let fail;
 		const refs = capture(() => {
 			const data = new Array(1000).fill(1);
-			ch = channel(1);
+			ch = c.channel(1);
 			let eff;
-			const r = root((c) => {
+			const r = c.root((c) => {
 				eff = c.effect((c) => {
 					c.post(ch, (c) => {
 						pc = c;

@@ -1,5 +1,5 @@
 import { describe, test, expect, describeSrc } from "#test-runner";
-import { signal, root, c, Mode, Status } from "#anod";
+import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 
 /* A plain c.set() on a task: the value from now on. It takes the place */
@@ -61,7 +61,7 @@ describe("a plain write to a loading task", () => {
         const d = deferred();
         const t = c.task(() => d.promise, "a");
         const got = [];
-        const r = root((c) => {
+        const r = c.root((c) => {
             c.spawn((c) => {
                 c.suspend(t, (v) => { got.push(v); });
             });
@@ -77,7 +77,7 @@ describe("a plain write to a loading task", () => {
         const a = c.task(() => d1.promise, "a");
         const b = c.task(() => d2.promise, "b");
         let got;
-        const r = root((c) => {
+        const r = c.root((c) => {
             c.spawn((c) => {
                 c.suspend([a, b], (v) => {
                     got = v;
@@ -96,7 +96,7 @@ describe("a plain write to a loading task", () => {
     test("from an effect that reads it: loading ends, and the effect runs once more", async () => {
         const d = deferred();
         const t = c.task(() => d.promise, "a");
-        const s = signal(0);
+        const s = c.signal(0);
         let runs = 0;
         c.effect((c) => {
             runs++;
@@ -118,7 +118,7 @@ describe("a plain write to a loading task", () => {
         const d = deferred();
         const go = deferred();
         const t = c.task(() => d.promise, "a");
-        const r = root((c) => {
+        const r = c.root((c) => {
             c.spawn((c) => {
                 c.suspend(go.promise, () => {
                     c.set(t, "ctx");
@@ -135,7 +135,7 @@ describe("a plain write to a loading task", () => {
     });
 
     test("an effect that cancels a load by writing a cached value when it sees it loading", async () => {
-        const id = signal(1);
+        const id = c.signal(1);
         const cache = { 2: "cached two" };
         let loads = 0;
         const t = c.task((c) => {
@@ -146,7 +146,7 @@ describe("a plain write to a loading task", () => {
         await tick();
         await tick();
         const seen = [];
-        const r = root((c) => {
+        const r = c.root((c) => {
             c.effect((c) => {
                 if (c.loading(t) && cache[c.peek(id)] !== void 0) {
                     c.set(t, cache[c.peek(id)]);
@@ -169,7 +169,7 @@ describe("a plain write to a loading task", () => {
         const t = c.task(() => d.promise, "a");
         const seen = [];
         c.effect((c) => { seen.push(c.get(t)); });
-        const r = root((c) => {
+        const r = c.root((c) => {
             c.cleanup(() => { c.set(t, "left"); });
         });
         c.dispose(r);
@@ -180,7 +180,7 @@ describe("a plain write to a loading task", () => {
     });
 
     test("its controller is aborted, and a new one is given to the next run", async () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const signals = [];
         const t = c.task((c) => {
             c.get(s);
@@ -210,7 +210,7 @@ describe("a plain write to a loading task", () => {
 describe("a plain write to a stale task", () => {
     test("with a load in flight: the load is aborted and cleaned up all the same", async () => {
         for (const how of ["fresh", "stale", "batch"]) {
-            const s = signal(1);
+            const s = c.signal(1);
             const log = [];
             const t = c.task((c) => {
                 c.get(s);
@@ -236,7 +236,7 @@ describe("a plain write to a stale task", () => {
 
     test("with waiters: they wait for the run that the dep's change asks for, as after any change", async () => {
         for (const opts of [void 0, Mode.Stable]) {
-            const s = signal(1);
+            const s = c.signal(1);
             let loads = 0;
             const answers = [];
             const t = c.task((c) => {
@@ -245,7 +245,7 @@ describe("a plain write to a stale task", () => {
                 c.suspend(new Promise((resolve) => { answers.push(resolve); }), (v) => v);
             }, "seed", opts);
             const got = ["never", "never", "never"];
-            const r = root((c) => {
+            const r = c.root((c) => {
                 c.spawn((c) => { c.suspend([t], (v) => { got[0] = v[0]; }); });
                 c.spawn((c) => { c.suspend([t], (v) => { got[1] = v[0]; }); });
                 c.spawn((c) => { c.suspend(t, (v) => { got[2] = v; }); });
@@ -268,7 +268,7 @@ describe("a plain write to a stale task", () => {
 
     test("that has never run, bound or not: the write seeds it, and its first run gets it as prev", async () => {
         for (const kind of ["unbound", "bound"]) {
-            const dep = signal(1);
+            const dep = c.signal(1);
             let runs = 0, prevSeen = "none";
             const t = kind === "unbound"
                 ? c.task((cx, prev) => { runs++; prevSeen = prev; return Promise.resolve("L" + cx.get(dep)); }, "seed", Mode.Lazy)
@@ -282,7 +282,7 @@ describe("a plain write to a stale task", () => {
     });
 
     test("what its dropped soft-shielded load read still runs it again", async () => {
-        const id = signal(1);
+        const id = c.signal(1);
         let loads = 0;
         const answers = [];
         const t = c.task((cx) => {
@@ -302,7 +302,7 @@ describe("a plain write to a stale task", () => {
 
 describe("a plain write and a soft shield", () => {
     test("a dep that changed during a soft-shielded load leaves the task stale: it loads again", async () => {
-        const id = signal(1);
+        const id = c.signal(1);
         let loads = 0;
         const answers = [];
         const t = c.task((cx) => {
@@ -371,7 +371,7 @@ describe("a plain write to a failed task", () => {
     });
 
     test("an updater on a task that failed while loading again gets its last good value", async () => {
-        const fail = signal(false);
+        const fail = c.signal(false);
         const t = c.task((c) => {
             if (c.get(fail)) {
                 return Promise.reject(new Error("net"));
@@ -416,7 +416,7 @@ describe("readers that throw on a write to a task", () => {
     test("the write lands, and throws their error", () => {
         const d = deferred();
         const t = c.task(() => d.promise, 0);
-        const r = root((c) => {
+        const r = c.root((c) => {
             c.effect((c) => {
                 if (c.get(t) === 5) {
                     throw new Error("reader");
@@ -440,7 +440,7 @@ describeSrc("engine state after a write to a loading task", () => {
     test("waiters are unlisted when the write resumes them", async () => {
         const d = deferred();
         const t = c.task(() => d.promise, 0);
-        const r = root((c) => {
+        const r = c.root((c) => {
             c.spawn((c) => { c.suspend(t, () => {}, () => {}); });
             c.spawn((c) => { c.suspend(t, () => {}); });
         });

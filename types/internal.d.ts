@@ -87,7 +87,7 @@ export type DefectType = 1 | 2 | 4;
  * throwing, or through `c.refuse()` and `c.fatal()`.
  *
  * A node's Defect is single: `inner` is null. Where errors leave anod,
- * from a write, `dispose()`, `root()`, `c.batch()` or a flush, several are
+ * from a write, `dispose()`, `c.root()`, `c.batch()` or a flush, several are
  * joined into one Defect for the main error, the first of the highest
  * type, and `inner` holds the others, in order.
  */
@@ -382,8 +382,28 @@ export interface Reader {
 	get<T>(sender: ReadonlySignal<T>): T;
 }
 
+/**
+ * Every node is made through a context. c.signal() and c.root() are on
+ * every one: a signal has no owner and a root is a tree of its own, so
+ * the context only decides where they are made. Through a task's or a
+ * spawn's context, they throw once its activation has ended.
+ */
+export interface Creator {
+	/**
+	 * Creates a signal. A write notifies when the value is not `===` the
+	 * current one; for an object changed in place, c.touch() notifies.
+	 */
+	signal<T>(value: T): Signal<T>;
+	/**
+	 * Creates a root: a tree of its own that lives until it is disposed.
+	 * Nothing owns it, whichever context makes it: its errors, and a
+	 * c.fatal() in it, end at the root.
+	 */
+	root(fn: (c: RootContext) => void): Root;
+}
+
 /** Bound compute callback context. */
-export interface ComputeContext extends Context {
+export interface ComputeContext extends Context, Creator {
 	equal(equal?: boolean): void;
 	/**
 	 * Fails the compute with a Defect.Refuse without throwing: return what it
@@ -424,7 +444,7 @@ export interface EffectContext extends RootContext, Context {
 export interface EffectReader extends EffectContext, Reader {}
 
 /** Base factory — unowned node creation. Root and Effect extend this. */
-export interface Factory extends Toucher {
+export interface Factory extends Toucher, Creator {
 	/**
 	 * Disposes a node and everything it owns. A shielded effect under it
 	 * (`c.shield(true)`) makes the disposal wait until its run ends;
@@ -529,7 +549,7 @@ export declare const c: Factory;
 /* What the factories do once a node is constructed: connect() a bound
  * node to its dep, addOwned() it to an owning root or effect, then run an
  * effect (a subscription too) with startEffect(). A compute made by hand runs
- * on its first read. An effect also takes its owner's level + 1. root() is startRoot() on
+ * on its first read. An effect also takes its owner's level + 1. c.root() is startRoot() on
  * a new Root.
  *
  * connect() links receiver into send's subscribers and returns the slot
@@ -541,6 +561,4 @@ export declare function addOwned(owner: Owner, child: Receiver): void;
 export declare function startRoot(root: Root, fn: (c: RootContext) => void): void;
 export declare function startEffect(node: Effect | Subscribe): void;
 
-export declare function signal<T>(value: T): Signal<T>;
-export declare function root(fn: (c: RootContext) => void): Root;
 export declare function flush(): void;

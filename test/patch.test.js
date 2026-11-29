@@ -1,5 +1,5 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
-import { signal, root, c } from "#anod";
+import { c } from "#anod";
 
 /**
  * Tests for dynamic dep reconciliation (patchDeps) in compute() and
@@ -90,7 +90,7 @@ function verifyDropped(node, droppedSenders) {
  * To trigger a re-run we bump whichever signal is currently `_dep1`.
  */
 function harness(kind, pattern, n = 10) {
-    const signals = Array.from({ length: n }, (_, i) => signal(i));
+    const signals = Array.from({ length: n }, (_, i) => c.signal(i));
     let modeVar = 'A';
     let node;
     const fn = cx => {
@@ -99,7 +99,7 @@ function harness(kind, pattern, n = 10) {
             cx.get(signals[i]);
         }
     };
-    const r = root(r => {
+    const r = c.root(r => {
         node = kind === 'compute' ? c.compute(fn) : r.effect(fn);
     });
     if (kind === 'compute') {
@@ -452,14 +452,14 @@ describe("patchDeps -- post-drop notify (checkRun must tolerate state)", () => {
          * node in a non-IDLE context hits `checkRun`, which reads
          * `node._dep1._flag` directly -- NPE.
          */
-        const sX = signal(1);
-        const sY = signal(2);
+        const sX = c.signal(1);
+        const sY = c.signal(2);
         const cX = c.compute(cx => cx.get(sX));
         const cY = c.compute(cx => cx.get(sY));
 
         let mode = 'A';
         let test2;
-        const r = root(r => {
+        const r = c.root(r => {
             test2 = c.compute(cx => {
                 if (mode === 'A') {
                     cx.get(sX);
@@ -478,13 +478,13 @@ describe("patchDeps -- post-drop notify (checkRun must tolerate state)", () => {
     });
 
     test("effect: re-notify after dep1 drop with multi-dep array", () => {
-        const sX = signal(1);
-        const sY = signal(2);
+        const sX = c.signal(1);
+        const sY = c.signal(2);
         const cX = c.compute(cx => cx.get(sX));
         const cY = c.compute(cx => cx.get(sY));
 
         let mode = 'A';
-        const r = root(r => {
+        const r = c.root(r => {
             r.effect(cx => {
                 if (mode === 'A') {
                     cx.get(sX);

@@ -1,5 +1,5 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
-import { signal, root, c, Mode, Status, Defect } from "#anod";
+import { c, Mode, Status, Defect } from "#anod";
 import { flush } from "#anod-internal";
 import { spawnSync } from "node:child_process";
 
@@ -53,9 +53,9 @@ function expectIntegrity(node) {
 
 describeSrc("dynamic dependencies", () => {
     test("switching branches stops reacting to the inactive branch", () => {
-        const cond = signal(true);
-        const a = signal("a");
-        const b = signal("b");
+        const cond = c.signal(true);
+        const a = c.signal("a");
+        const b = c.signal("b");
         let runs = 0;
         const pick = c.compute((cx) => {
             runs++;
@@ -88,9 +88,9 @@ describeSrc("dynamic dependencies", () => {
      * waking it.
      */
     test("a dep dropped while the receiver sits in a shared _subs array no longer wakes it", () => {
-        const s = signal(0);
-        const mode = signal(true);
-        const t = signal(0);
+        const s = c.signal(0);
+        const mode = c.signal(true);
+        const t = c.signal(0);
         /** Occupy `_sub1` so the dynamic effect lands in `s._subs`. */
         c.effect((cx) => {
             cx.get(s);
@@ -127,13 +127,13 @@ describeSrc("dynamic dependencies", () => {
      * patchDeps (src/internal.js:3286-3299) connects again.
      */
     test("toggling a dep on and off does not grow the sender's subscriber list", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         for (let i = 0; i < 4; i++) {
             c.effect((cx) => {
                 cx.get(s);
             });
         }
-        const mode = signal(true);
+        const mode = c.signal(true);
         const e = c.effect((cx) => {
             if (cx.get(mode)) {
                 cx.get(s);
@@ -147,7 +147,7 @@ describeSrc("dynamic dependencies", () => {
     });
 
     test("reading the same sender several times in one run subscribes once", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const x = c.compute((cx) => cx.get(s) * 2);
         let runs = 0;
         const e = c.effect((cx) => {
@@ -167,8 +167,8 @@ describeSrc("dynamic dependencies", () => {
     });
 
     test("1 -> 2 -> 3 -> 1 dep transitions keep tracking exact", () => {
-        const sigs = [signal(0), signal(0), signal(0)];
-        const width = signal(1);
+        const sigs = [c.signal(0), c.signal(0), c.signal(0)];
+        const width = c.signal(1);
         let runs = 0;
         const e = c.effect((cx) => {
             runs++;
@@ -203,8 +203,8 @@ describeSrc("dynamic dependencies", () => {
 
     test("150 deps: reverse order, then drop every other one, tracking stays exact", () => {
         const N = 150;
-        const sigs = Array.from({ length: N }, (_, i) => signal(i));
-        const mode = signal("forward");
+        const sigs = Array.from({ length: N }, (_, i) => c.signal(i));
+        const mode = c.signal("forward");
         let runs = 0;
         const sum = c.compute((cx) => {
             runs++;
@@ -253,10 +253,10 @@ describeSrc("dynamic dependencies", () => {
     });
 
     test("dep order changing between runs keeps one subscription per dep", () => {
-        const a = signal(1);
-        const b = signal(2);
-        const d = signal(3);
-        const order = signal(0);
+        const a = c.signal(1);
+        const b = c.signal(2);
+        const d = c.signal(3);
+        const order = c.signal(0);
         const orders = [
             [a, b, d],
             [d, b, a],
@@ -297,7 +297,7 @@ describeSrc("dynamic dependencies", () => {
      * null `_dep1` (src/internal.js:3457-3458).
      */
     test("compute that stops reading its only shared compute dep survives later writes", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const y = c.compute((cx) => cx.get(s) * 2);
         /** Two other readers so `x` lands in `y._subs`, not `y._sub1`. */
         c.effect((cx) => {
@@ -308,7 +308,7 @@ describeSrc("dynamic dependencies", () => {
         });
         let use = true;
         const x = c.compute((cx) => (use ? cx.get(y) : -1));
-        const trig = signal(0);
+        const trig = c.signal(0);
         const seen = [];
         c.effect((cx) => {
             cx.get(trig);
@@ -333,15 +333,15 @@ describeSrc("dynamic dependencies", () => {
      * PORTED to callbacks (2026-11-28).
      */
     test("task re-runs when a compute it read in a step changes", async () => {
-        const a = signal(1);
-        const s = signal(1);
+        const a = c.signal(1);
+        const s = c.signal(1);
         const xc = c.compute((cx) => cx.get(s) * 100);
         const t = c.task((cx) => {
             const v = cx.get(a);
             cx.suspend(Promise.resolve(), () => v + cx.get(xc));
         });
         const seen = [];
-        const app = root((r) => {
+        const app = c.root((r) => {
             r.effect((cx) => {
                 seen.push(cx.loading(t) ? "loading" : cx.get(t));
             });
@@ -355,9 +355,9 @@ describeSrc("dynamic dependencies", () => {
     });
 
     test("bound computes mixed with dynamic reads in one effect", () => {
-        const a = signal(1);
-        const b = signal(10);
-        const useB = signal(false);
+        const a = c.signal(1);
+        const b = c.signal(10);
+        const useB = c.signal(false);
         const doubled = c.compute(a, (v) => v * 2);
         const tripled = c.compute(b, (v) => v * 3);
         const seen = [];
@@ -384,9 +384,9 @@ describeSrc("dynamic dependencies", () => {
 
 describeSrc("version stamping across nesting", () => {
     test("outer effect reads A, pulls a stale inner compute that reads A, reads A again", () => {
-        const a = signal(1);
-        const gate = signal(false);
-        const extra = signal(0);
+        const a = c.signal(1);
+        const gate = c.signal(false);
+        const extra = c.signal(0);
         let innerRuns = 0;
         const inner = c.compute((cx) => {
             innerRuns++;
@@ -421,9 +421,9 @@ describeSrc("version stamping across nesting", () => {
     });
 
     test("sibling computes share deps but read them in opposite orders", () => {
-        const a = signal(1);
-        const b = signal(2);
-        const flip = signal(false);
+        const a = c.signal(1);
+        const b = c.signal(2);
+        const flip = c.signal(false);
         const left = c.compute((cx) => (cx.get(flip) ? cx.get(b) * 10 + cx.get(a) : cx.get(a) * 10 + cx.get(b)));
         const right = c.compute((cx) => (cx.get(flip) ? cx.get(a) - cx.get(b) : cx.get(b) - cx.get(a)));
         const seen = [];
@@ -448,8 +448,8 @@ describeSrc("version stamping across nesting", () => {
     });
 
     test("deferred compute first evaluated inside a running effect tracks its own deps", () => {
-        const a = signal(1);
-        const b = signal(2);
+        const a = c.signal(1);
+        const b = c.signal(2);
         let lazyRuns = 0;
         const lazy = c.compute((cx) => {
             lazyRuns++;
@@ -472,11 +472,11 @@ describeSrc("version stamping across nesting", () => {
     });
 
     test("compute created inside an effect run reads a dep the effect already read", () => {
-        const a = signal(1);
-        const b = signal(1);
+        const a = c.signal(1);
+        const b = c.signal(1);
         const seen = [];
         let made = null;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect((cx) => {
                 const x = cx.get(a);
                 made = cx.compute((c2) => c2.get(a) + c2.get(b));
@@ -503,9 +503,9 @@ describeSrc("version stamping across nesting", () => {
      * `a` as unread and unsubscribes it.
      */
     test("nested root: .get() of a stale compute inside an effect keeps the effect's deps", () => {
-        const gate = signal(false);
-        const a = signal(1);
-        const extra = signal(0);
+        const gate = c.signal(false);
+        const a = c.signal(1);
+        const extra = c.signal(0);
         const x = c.compute((cx) => cx.get(a) * 10);
         let runs = 0;
         c.effect((cx) => {
@@ -514,7 +514,7 @@ describeSrc("version stamping across nesting", () => {
                 cx.get(extra);
             }
             cx.get(a);
-            root(() => {
+            c.root(() => {
                 c.peek(x);
             });
         });
@@ -531,7 +531,7 @@ describeSrc("version stamping across nesting", () => {
 
 describe("glitch freedom", () => {
     test("deep diamond: effect runs once per write and sees consistent values", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         let layer = [s];
         for (let d = 0; d < 6; d++) {
             const next = [];
@@ -563,7 +563,7 @@ describe("glitch freedom", () => {
     });
 
     test("wide fan-out/fan-in of 100 computes: effect runs once with a consistent sum", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const mids = Array.from({ length: 100 }, (_, i) => c.compute((cx) => cx.get(s) + i));
         const total = c.compute((cx) => mids.reduce((acc, m) => acc + cx.get(m), 0));
         const seen = [];
@@ -577,7 +577,7 @@ describe("glitch freedom", () => {
     });
 
     test("diamond where one branch absorbs the change runs the effect once", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const parity = c.compute((cx) => cx.get(s) % 2);
         const half = c.compute((cx) => Math.floor(cx.get(s) / 2));
         let runs = 0;
@@ -603,7 +603,7 @@ describe("glitch freedom", () => {
     });
 
     test("multi-dep pending scan resumes correctly when only the last dep changed", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const thresholds = [100, 200, 300, 400, 5];
         const flags = thresholds.map((t) => c.compute((cx) => cx.get(s) >= t));
         let topRuns = 0;
@@ -631,7 +631,7 @@ describe("glitch freedom", () => {
      * past about 3,500 computes (see README › Limitations).
      */
     test("2000-deep pending chain propagates through the iterative checkRun", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         let prev = c.compute((cx) => cx.get(s) % 2);
         for (let i = 0; i < 2000; i++) {
             const up = prev;
@@ -651,7 +651,7 @@ describe("glitch freedom", () => {
 
 describe("lazy pull", () => {
     test("compute that gains and loses an observer keeps working lazily", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         let runs = 0;
         const x = c.compute((cx) => {
             runs++;
@@ -678,7 +678,7 @@ describe("lazy pull", () => {
     });
 
     test("pulling a pending compute whose upstream absorbed the change does not re-run it", () => {
-        const s = signal(2);
+        const s = c.signal(2);
         const isEven = c.compute((cx) => cx.get(s) % 2 === 0);
         let runs = 0;
         const label = c.compute((cx) => {
@@ -696,9 +696,9 @@ describe("lazy pull", () => {
     });
 
     test("compute stale since it lost its observer is refreshed when an effect re-reads it", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const x = c.compute((cx) => cx.get(s) * 3);
-        const show = signal(true);
+        const show = c.signal(true);
         const seen = [];
         c.effect((cx) => {
             seen.push(cx.get(show) ? cx.get(x) : null);
@@ -714,7 +714,7 @@ describe("lazy pull", () => {
 describe("cycles", () => {
     test("a compute reading itself stores an ILLEGAL_READ error", () => {
         let self = null;
-        const s = signal(0);
+        const s = c.signal(0);
         self = c.compute((cx) => {
             if (cx.get(s) > 0) {
                 return cx.get(self);
@@ -740,9 +740,9 @@ describe("cycles", () => {
     test("a cycle between pending computes does not hang checkRun", () => {
         const url = new URL("../../src/index.js", import.meta.url).href;
         const code = `
-            import { signal, c } from ${JSON.stringify(url)};
-            const s = signal(0);
-            const s2 = signal(0);
+            import { c } from ${JSON.stringify(url)};
+            const s = c.signal(0);
+            const s2 = c.signal(0);
             const x = c.compute((cx) => cx.get(s));
             const y = c.compute((cx) => cx.get(s2));
             let b = null;
@@ -766,8 +766,8 @@ describe("cycles", () => {
 
 describeSrc("options", () => {
     test("STABLE: deps come from the first run only", () => {
-        const flag = signal(false);
-        const a = signal(1);
+        const flag = c.signal(false);
+        const a = c.signal(1);
         let runs = 0;
         const x = c.compute((cx) => {
             runs++;
@@ -807,7 +807,7 @@ describeSrc("options", () => {
      * compute() which checks FLAG_DEFER (src/internal.js:2809).
      */
     test("bound effect with LAZY skips its initial run", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const seen = [];
         c.effect(s, (v) => {
             seen.push(v);
@@ -818,7 +818,7 @@ describeSrc("options", () => {
     });
 
     test("LAZY compute pulled first by an effect then tracks updates", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         let runs = 0;
         const x = c.compute(s, (v) => {
             runs++;
@@ -850,7 +850,7 @@ describeSrc("options", () => {
      * (src/internal.js:4238-4240).
      */
     test("EAGER: recomputing to the same value does not re-run downstream effects", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const parity = c.compute((cx) => cx.get(s) % 2, void 0, Mode.Eager);
         let runs = 0;
         c.effect((cx) => {
@@ -870,7 +870,7 @@ describeSrc("options", () => {
      * (src/internal.js:2491-2494).
      */
     test("EAGER: upstream compute absorbs the change, downstream effect stays idle", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const par = c.compute((cx) => cx.get(s) % 2);
         let egRuns = 0;
         const eg = c.compute((cx) => {
@@ -888,7 +888,7 @@ describeSrc("options", () => {
     });
 
     test("EAGER: eager compute without subscribers recomputes on every write", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         let runs = 0;
         const eg = c.compute((cx) => {
             runs++;
@@ -911,7 +911,7 @@ describeSrc("options", () => {
     });
 
     test("c.equal(false) forces a re-check downstream, but an unchanged middle stops it", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const top = c.compute((cx) => {
             cx.get(s);
             cx.equal(false);
@@ -942,11 +942,11 @@ describeSrc("options", () => {
 
 describe("nested creation and disposed deps", () => {
     test("owned compute is disposed on re-run; reading the old one throws ILLEGAL_READ", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const computes = [];
-        const app = root((r) => {
+        const app = c.root((r) => {
             r.effect((cx) => {
-                const local = signal(cx.get(s) * 10);
+                const local = c.signal(cx.get(s) * 10);
                 const x = cx.compute((c2) => c2.get(local) + 1);
                 computes.push(x);
                 cx.get(x);
@@ -972,13 +972,13 @@ describe("nested creation and disposed deps", () => {
 
     test("an effect whose dep was disposed stops reacting and re-reading it throws", () => {
         let a;
-        const other = root((r) => {
+        const other = c.root((r) => {
             a = r.compute(() => 1);
         });
-        const b = signal(1);
+        const b = c.signal(1);
         const errors = [];
         let runs = 0;
-        const app = root((r) => {
+        const app = c.root((r) => {
             r.recover((err) => {
                 errors.push(err.error.message);
                 return true;
@@ -1025,7 +1025,7 @@ describe("nested creation and disposed deps", () => {
     });
 
     test("effect that recovered from a compute error re-runs when the compute recovers", () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const x = c.compute((cx) => {
             const v = cx.get(s);
             if (v < 0) {
@@ -1035,7 +1035,7 @@ describe("nested creation and disposed deps", () => {
         });
         const seen = [];
         const errors = [];
-        const app = root((r) => {
+        const app = c.root((r) => {
             r.effect((cx) => {
                 cx.recover((err) => {
                     errors.push(err.type);
@@ -1054,13 +1054,13 @@ describe("nested creation and disposed deps", () => {
     });
 
     test("effect created in an effect reads a signal created in the same run", () => {
-        const outer = signal(1);
+        const outer = c.signal(1);
         const seen = [];
         let local = null;
-        const app = root((r) => {
+        const app = c.root((r) => {
             r.effect((cx) => {
                 const n = cx.get(outer);
-                local = signal(n * 100);
+                local = c.signal(n * 100);
                 cx.effect((c2) => {
                     seen.push(c2.get(local));
                 });
@@ -1076,7 +1076,7 @@ describe("nested creation and disposed deps", () => {
 
 describeSrc("subscriber bookkeeping", () => {
     test("disposing 40 of 50 subscribers: only the live ones run, subs compacted", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const runs = new Array(50).fill(0);
         const effects = [];
         for (let i = 0; i < 50; i++) {
@@ -1106,7 +1106,7 @@ describeSrc("subscriber bookkeeping", () => {
     });
 
     test("an effect disposing a sibling of the same signal: the sibling stops by the next write", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         let victim = null;
         let victimRuns = 0;
         c.effect((cx) => {
@@ -1126,7 +1126,7 @@ describeSrc("subscriber bookkeeping", () => {
     });
 
     test("an effect disposing itself mid-run does not run again", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         let runs = 0;
         let self = null;
         self = c.effect((cx) => {
@@ -1142,8 +1142,8 @@ describeSrc("subscriber bookkeeping", () => {
     });
 
     test("subscriber dropped from _sub1 by dynamic switch gets the slot back cleanly", () => {
-        const s = signal(0);
-        const mode = signal(true);
+        const s = c.signal(0);
+        const mode = c.signal(true);
         let runs = 0;
         const e = c.effect((cx) => {
             runs++;

@@ -342,7 +342,7 @@ function task(depOrFn, fnOrSeed, optsOrSeed, opts) {
 }
 
 /**
- * A channel: a value that posts write to, c.post(channel, fn). It holds
+ * c.channel(value): a value that posts write to, c.post(channel, fn). It holds
  * its last value, as a signal does, and changes only by writes. While
  * posts to it are in flight it loads, and shows what they wrote on top
  * of its value. A post that fails takes its writes back, and the channel
@@ -361,6 +361,9 @@ function channel(value) {
 	node._pending = null;
 	return node;
 }
+
+/** Root and Effect inherit it from Clock; a compute's context has it too. */
+ClockProto.channel = ComputeProto.channel = channel;
 
 /** @this {Owner} */
 function spawn(depOrFn, fnOrOpts, optsOrArgs, args) {
@@ -1096,6 +1099,41 @@ SpawnContextProto.spawn = function (depOrFn, fnOrOpts, optsOrArgs, args) {
 SpawnContextProto.subscribe = function (dep, fn, args) {
 	return ctxNode(this).subscribe(dep, fn, args);
 };
+
+/**
+ * c.signal(), c.root() and c.channel() through a task's or a spawn's
+ * context: as every factory, they throw ENDED once its activation has
+ * ended.
+ * @this {TaskContext | SpawnContext}
+ * @param {*} value
+ * @returns {Signal}
+ */
+TaskContextProto.signal = SpawnContextProto.signal = function (value) {
+	return ctxNode(this).signal(value);
+};
+
+/**
+ * @this {TaskContext | SpawnContext}
+ * @param {function(?): void} fn
+ * @returns {?}
+ */
+TaskContextProto.root = SpawnContextProto.root = function (fn) {
+	return ctxNode(this).root(fn);
+};
+
+/**
+ * @this {TaskContext | SpawnContext}
+ * @param {*} value
+ * @returns {Compute}
+ */
+TaskContextProto.channel = SpawnContextProto.channel = function (value) {
+	return ctxNode(this).channel(value);
+};
+
+/** A post's context makes them as the global `c` does. */
+PostProto.signal = ClockProto.signal;
+PostProto.root = ClockProto.root;
+PostProto.channel = channel;
 
 /* Posts: writes to a channel that take time. */
 
@@ -3797,6 +3835,4 @@ install({
 	_abortCtrl: abortCtrl
 });
 
-export {
-	channel
-};
+export {};

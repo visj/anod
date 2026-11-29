@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -17,8 +17,8 @@ function deferred() {
 describe("finalize", () => {
     test("runs after sync effect completes", () => {
         const log = [];
-        const s = signal(0);
-        root((r) => {
+        const s = c.signal(0);
+        c.root((r) => {
             r.effect((cx) => {
                 cx.get(s);
                 cx.finalize(() => log.push("finalize"));
@@ -32,7 +32,7 @@ describe("finalize", () => {
 
     test("runs when sync effect throws", () => {
         const log = [];
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 cx.finalize(() => log.push("finalize"));
                 cx.recover(() => { log.push("recover"); return true; });
@@ -44,7 +44,7 @@ describe("finalize", () => {
 
     test("multiple finalize calls run in registration order", () => {
         const log = [];
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 cx.finalize(() => log.push("a"));
                 cx.finalize(() => log.push("b"));
@@ -56,9 +56,9 @@ describe("finalize", () => {
 
     test("registered in one run does not carry to next run", () => {
         const log = [];
-        const s = signal(0);
+        const s = c.signal(0);
         let run = 0;
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 cx.get(s);
                 run++;
@@ -74,7 +74,7 @@ describe("finalize", () => {
 
     test("runs when async effect settles normally", async () => {
         const log = [];
-        root((r) => {
+        c.root((r) => {
             r.spawn((cx) => {
                 cx.finalize(() => log.push("finalize"));
                 cx.suspend(Promise.resolve(42), () => {
@@ -88,7 +88,7 @@ describe("finalize", () => {
 
     test("runs when async effect settles with error", async () => {
         const log = [];
-        root((r) => {
+        c.root((r) => {
             r.spawn((cx) => {
                 cx.finalize(() => log.push("finalize"));
                 cx.recover(() => { log.push("recover"); return true; });
@@ -101,7 +101,7 @@ describe("finalize", () => {
 
     test("runs when effect is disposed", () => {
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect((cx) => {
                 cx.finalize(() => log.push("finalize"));
                 log.push("run");
@@ -117,7 +117,7 @@ describe("finalize", () => {
         const log = [];
         let thrown = null;
         try {
-            root((r) => {
+            c.root((r) => {
                 r.effect((cx) => {
                     cx.finalize(() => { throw new Error("finalizer-boom"); });
                     cx.recover((e) => { log.push(e.error.message); return true; });
@@ -135,7 +135,7 @@ describe("finalize", () => {
 
     test("does not bubble to parent effect", () => {
         const log = [];
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 cx.finalize(() => log.push("parent-finalize"));
                 cx.effect((cx2) => {
@@ -148,7 +148,7 @@ describe("finalize", () => {
 
     test("runs when an async effect's step throws", async () => {
         const log = [];
-        root((r) => {
+        c.root((r) => {
             r.spawn((cx) => {
                 cx.finalize(() => log.push("finalize"));
                 cx.recover(() => { log.push("recover"); return true; });
@@ -163,7 +163,7 @@ describe("finalize", () => {
 
     test("runs when async effect rejects without explicit suspend", async () => {
         const log = [];
-        root((r) => {
+        c.root((r) => {
             r.spawn((cx) => {
                 cx.finalize(() => log.push("finalize"));
                 cx.recover(() => { log.push("recover"); return true; });
@@ -177,7 +177,7 @@ describe("finalize", () => {
     test("runs on dispose mid-async activation", async () => {
         const log = [];
         let resolve;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.spawn((cx) => {
                 cx.finalize(() => log.push("finalize"));
                 cx.suspend(new Promise((r) => { resolve = r; }), () => {});
@@ -193,8 +193,8 @@ describe("finalize", () => {
 describe("finalizers and cleanups in one list", () => {
     test("an effect with both: finalizers at the run's end in order, cleanups before the next run in reverse", () => {
         const log = [];
-        const s = signal(0);
-        root((r) => {
+        const s = c.signal(0);
+        c.root((r) => {
             r.effect((cx) => {
                 cx.get(s);
                 cx.cleanup(() => log.push("c1"));
@@ -212,8 +212,8 @@ describe("finalizers and cleanups in one list", () => {
 
     test("a single cleanup is not run as a finalizer, nor a single finalizer as a cleanup", () => {
         const log = [];
-        const s = signal(0);
-        root((r) => {
+        const s = c.signal(0);
+        c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(s) === 0) {
                     cx.cleanup(() => log.push("clean"));
@@ -233,7 +233,7 @@ describe("finalizers and cleanups in one list", () => {
     test("a task's finalizer runs when its run settles, before its readers see the value", async () => {
         const log = [];
         let resolve;
-        root((r) => {
+        c.root((r) => {
             const t = r.task((cx) => {
                 cx.finalize(() => log.push("fin"));
                 return cx.suspend(new Promise((res) => (resolve = res)), (v) => v);
@@ -252,8 +252,8 @@ describe("finalizers and cleanups in one list", () => {
 
     test("a task re-run while loading runs the old run's finalizers before its cleanups", async () => {
         const log = [];
-        const s = signal(0);
-        root((r) => {
+        const s = c.signal(0);
+        c.root((r) => {
             const t = r.task((cx) => {
                 const v = cx.get(s);
                 cx.cleanup(() => log.push("clean" + v));
@@ -268,7 +268,7 @@ describe("finalizers and cleanups in one list", () => {
 
     test("a task's finalizer that throws fails a run that succeeded", async () => {
         let t;
-        root((r) => {
+        c.root((r) => {
             t = r.task((cx) => {
                 cx.finalize(() => { throw "fin"; });
                 return cx.suspend(Promise.resolve(1), (v) => v);
@@ -277,13 +277,13 @@ describe("finalizers and cleanups in one list", () => {
         await settle();
         expect(t.is(Status.Error)).toBe(true);
         let failed;
-        root((r) => r.effect((cx) => { failed = cx.error(t); }));
+        c.root((r) => r.effect((cx) => { failed = cx.error(t); }));
         expect([failed.error, failed.type]).toEqual(["fin", Defect.Panic]);
     });
 
     test("a disposed task runs the finalizers of its run in flight, then its cleanups", () => {
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.task((cx) => {
                 cx.cleanup(() => log.push("clean"));
                 cx.finalize(() => log.push("fin"));
@@ -296,8 +296,8 @@ describe("finalizers and cleanups in one list", () => {
 
     test("a sync compute's finalizer runs at the end of its run", () => {
         const log = [];
-        const s = signal(1);
-        root((r) => {
+        const s = c.signal(1);
+        c.root((r) => {
             const k = r.compute((cx) => {
                 cx.finalize(() => log.push("fin"));
                 const v = cx.get(s) * 2;
@@ -312,7 +312,7 @@ describe("finalizers and cleanups in one list", () => {
 
 describe("finalizers of an interrupted run", () => {
     test("see the run's controller aborted and read c.is(DISPOSED) as the cause: false on a re-run, true on dispose", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         const sp = c.spawn((cx) => {
             const v = cx.get(s);
@@ -327,7 +327,7 @@ describe("finalizers of an interrupted run", () => {
     });
 
     test("a cleanup after a finalizer that asked for the controller still sees it aborted", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         const sp = c.spawn((cx) => {
             const v = cx.get(s);
@@ -342,7 +342,7 @@ describe("finalizers of an interrupted run", () => {
     });
 
     test("a spawn re-run in flight runs the old run's finalizer once, and not again when the old promise lands", async () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const ds = [deferred(), deferred()];
         const log = [];
         const sp = c.spawn((cx) => {
@@ -366,9 +366,9 @@ describe("finalizers of an interrupted run", () => {
     });
 
     test("a child a finalizer creates when a re-run interrupts the run is torn down with that run", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.spawn((cx) => {
                 const v = cx.get(s);
                 cx.finalize(() => {
@@ -391,7 +391,7 @@ describe("finalizers of an interrupted run", () => {
 
     test("a child a finalizer creates when dispose interrupts the run: creating throws, the child never runs, and dispose() throws it", () => {
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.spawn((cx) => {
                 cx.finalize(() => {
                     cx.effect(() => log.push("ran"));
@@ -414,10 +414,10 @@ describe("finalizers of an interrupted run", () => {
 
 describe("what a finalizer registers or disposes", () => {
     test("a finalizer that disposes its own effect: the run's cleanup runs at the teardown, once", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         let e;
-        root((r) => {
+        c.root((r) => {
             e = r.effect((cx) => {
                 const v = cx.get(s);
                 cx.cleanup(() => log.push("clean" + v));
@@ -437,9 +437,9 @@ describe("what a finalizer registers or disposes", () => {
     });
 
     test("a cleanup a finalizer of a completed run registers belongs to that run: it runs at the next teardown", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(s);
                 cx.finalize(() => cx.cleanup(() => log.push("clean" + v)));
@@ -452,9 +452,9 @@ describe("what a finalizer registers or disposes", () => {
     });
 
     test("a child a finalizer of a completed run creates belongs to that run, and goes with the next re-run", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(s);
                 cx.finalize(() => {
@@ -471,9 +471,9 @@ describe("what a finalizer registers or disposes", () => {
 
     /** It runs at once, as on a disposal: never a run late (round 10, D11). */
     test("a finalizer a cleanup registers during a re-run runs at once", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(s);
                 log.push("run" + v);
@@ -491,7 +491,7 @@ describe("finalizers of a shielded run", () => {
     test("a graceful dispose waits: the run finalizes at its end, then the abort and the cleanups run, each once", async () => {
         const d = deferred();
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
             r.spawn((cx) => {
                 const ctrl = cx.controller();
@@ -512,7 +512,7 @@ describe("finalizers of a shielded run", () => {
     });
 
     test("a shielded spawn's deferred re-run: the old run's finalizer, then its cleanups, then the new run", async () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const d = deferred();
         const log = [];
         const sp = c.spawn((cx) => {

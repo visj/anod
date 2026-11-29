@@ -2,14 +2,14 @@
 
 Two writes with rules of their own. A post is a write to a channel that takes time: a guess shown at once, kept or dropped when the server answers. A guard is a write that doesn't run the node that made it again.
 
-## Channels and posts: `channel()`, `c.post()`
+## Channels and posts: `c.channel()`, `c.post()`
 
 A channel holds its last value, as a signal does, and it is what posts write to: state the page keeps in step with a server, such as a count the page was rendered with or a cart.
 
 ```ts
-import { channel } from "anod";
+import { c } from "anod";
 
-const cart = channel([]);
+const cart = c.channel([]);
 ```
 
 Like a signal, a channel has no owner and is not created through a `c`: it lives until nothing references it. Read it with `c.get()`, and write it with `c.set()`.
@@ -38,9 +38,9 @@ A's answer went next to A's guess, under B's write, so the page kept showing 3. 
 The same thing with a list of todos:
 
 ```ts
-import { root, channel, c } from "anod";
+import { c } from "anod";
 
-const todos = channel([]);
+const todos = c.channel([]);
 
 /** One function per endpoint: its guess, its request, and the answer. */
 function add(c, todo) {
@@ -60,7 +60,7 @@ function remove(c, id) {
 	c.suspend(() => fetch("/api/todos/" + id, { method: "DELETE" }));
 }
 
-root((c) => {
+c.root((c) => {
 	c.effect((c) => {
 		const error = c.error(todos);
 		console.log(

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, channel, root, c } from "#anod";
+import { c } from "#anod";
 
 /* c.batch(fn) is on every context: fn gets that context, and what it   */
 /* writes lands together. A disposed compute's, effect's or root's      */
@@ -12,8 +12,8 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("c.batch(fn)", () => {
   test("on the global c, writes land together, and it returns what fn returns", () => {
-    const a = signal(1);
-    const b = signal(1);
+    const a = c.signal(1);
+    const b = c.signal(1);
     const seen = [];
     c.effect((c) => { seen.push(c.get(a) + c.get(b)); });
     const out = c.batch((cx) => {
@@ -27,11 +27,11 @@ describe("c.batch(fn)", () => {
   });
 
   test("a listener's batch through an effect's c is one transaction, and fn gets that c", () => {
-    const a = signal(1);
-    const b = signal(1);
+    const a = c.signal(1);
+    const b = c.signal(1);
     const seen = [];
     let listener;
-    const r = root((r) => {
+    const r = c.root((r) => {
       r.effect((c) => { seen.push(c.get(a) + c.get(b)); });
       r.effect((c) => {
         listener = () => c.batch((cx) => {
@@ -47,9 +47,9 @@ describe("c.batch(fn)", () => {
   });
 
   test("in a run it just runs fn: the run's writes land together anyway", () => {
-    const a = signal(0);
-    const b = signal(0);
-    const s = signal(0);
+    const a = c.signal(0);
+    const b = c.signal(0);
+    const s = c.signal(0);
     const seen = [];
     c.effect((c) => { seen.push([c.get(a), c.get(b)]); });
     c.effect(s, (v, cx) => {
@@ -63,10 +63,10 @@ describe("c.batch(fn)", () => {
   });
 
   test("in a step, its writes land with the step's", async () => {
-    const a = signal(0);
-    const b = signal(0);
+    const a = c.signal(0);
+    const b = c.signal(0);
     const seen = [];
-    const r = root((r) => {
+    const r = c.root((r) => {
       r.effect((c) => { seen.push([c.get(a), c.get(b)]); });
       r.spawn((c) => {
         c.suspend(Promise.resolve(), () => {
@@ -81,7 +81,7 @@ describe("c.batch(fn)", () => {
   });
 
   test("on an ended spawn's c, it throws and fn never runs", async () => {
-    const s = signal(0);
+    const s = c.signal(0);
     let old;
     const sp = c.spawn((c) => {
       c.get(s);
@@ -97,7 +97,7 @@ describe("c.batch(fn)", () => {
   });
 
   test("in a post, fn gets the post's c, and its writes are the post's", () => {
-    const t = channel(0);
+    const t = c.channel(0);
     let inner;
     c.post(t, (pc) => {
       pc.batch((cx) => {
@@ -112,7 +112,7 @@ describe("c.batch(fn)", () => {
 
 describe("a disposed node's context", () => {
   test("an effect's c throws on set, touch and batch from outside a run", () => {
-    const s = signal(0);
+    const s = c.signal(0);
     let ctx;
     const e = c.effect((c) => { ctx = c; });
     c.dispose(e);
@@ -126,7 +126,7 @@ describe("a disposed node's context", () => {
   });
 
   test("a compute's c throws on set from outside a run", () => {
-    const s = signal(0);
+    const s = c.signal(0);
     let ctx;
     const k = c.compute((c) => { ctx = c; return 1; });
     c.dispose(k);
@@ -134,9 +134,9 @@ describe("a disposed node's context", () => {
   });
 
   test("a root's c throws on set, touch and batch from outside a run", () => {
-    const s = signal(0);
+    const s = c.signal(0);
     let ctx;
-    const r = root((r) => { ctx = r; });
+    const r = c.root((r) => { ctx = r; });
     c.dispose(r);
     expect(() => ctx.set(s, 1)).toThrow(ENDED);
     expect(() => ctx.touch(s)).toThrow(ENDED);
@@ -144,8 +144,8 @@ describe("a disposed node's context", () => {
   });
 
   test("cleanups that run during the disposal still write through it", () => {
-    const s = signal(0);
-    const r = root((r) => {
+    const s = c.signal(0);
+    const r = c.root((r) => {
       r.cleanup(() => { r.set(s, (n) => n + 1); });
       r.effect((c) => {
         c.cleanup(() => { c.set(s, (n) => n + 10); });
@@ -156,9 +156,9 @@ describe("a disposed node's context", () => {
   });
 
   test("a live effect's listener still writes", () => {
-    const s = signal(0);
+    const s = c.signal(0);
     let listener;
-    const r = root((r) => {
+    const r = c.root((r) => {
       r.effect((c) => { listener = () => c.set(s, 1); });
     });
     listener();

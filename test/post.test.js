@@ -1,5 +1,5 @@
 import { describe, test, expect, describeSrc } from "#test-runner";
-import { signal, channel, root, c, Mode, Status } from "#anod";
+import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import { spawnSync } from "node:child_process";
 
@@ -15,7 +15,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 function runIsolated(body) {
     const src = new URL("../src/index.js", import.meta.url).href;
     const script =
-        `import { root, signal, channel, c, Status } from ${JSON.stringify(src)};\n` +
+        `import { c, Status } from ${JSON.stringify(src)};\n` +
         `const rejected = []; process.on("unhandledRejection", (r) => { rejected.push(r !== null && typeof r === "object" && "error" in r ? String(r.error.message) : String(r)); });\n` +
         body;
     const args = process.versions.bun !== void 0 ? ["-e", script] : ["--input-type=module", "-e", script];
@@ -91,8 +91,8 @@ function under(ch) {
 describe("c.post()", () => {
     describe("a post with no request", () => {
         test("writes its values in one tick, and settles in it", () => {
-            const a = channel(1);
-            const b = channel(2);
+            const a = c.channel(1);
+            const b = c.channel(2);
             const seen = [];
             c.effect((c) => { seen.push([c.get(a), c.get(b)]); });
             c.post(a, (c, n) => {
@@ -104,7 +104,7 @@ describe("c.post()", () => {
         });
 
         test("passes its arg, and a context with set, suspend, post and version", () => {
-            const ch = channel(0);
+            const ch = c.channel(0);
             let got;
             c.post(ch, (c, arg) => {
                 got = [arg, typeof c.set, typeof c.suspend, typeof c.post, typeof c.version()];
@@ -113,7 +113,7 @@ describe("c.post()", () => {
         });
 
         test("that throws writes nothing, and throws to the caller of c.post()", () => {
-            const a = channel(1);
+            const a = c.channel(1);
             let caught;
             try {
                 c.post(a, (c) => {
@@ -130,8 +130,8 @@ describe("c.post()", () => {
         });
 
         test("writes a signal and a compute as any run does", () => {
-            const ch = channel(0);
-            const s = signal(1);
+            const ch = c.channel(0);
+            const s = c.signal(1);
             const d = c.compute(() => 1);
             c.post(ch, (c) => {
                 c.set(s, 2);
@@ -144,7 +144,7 @@ describe("c.post()", () => {
          *  its fn is newer than that, and lands over them, whatever order
          *  the fn made them in. */
         test("a plain write to its channel made in its fn lands over its own write", () => {
-            const ch = channel("base");
+            const ch = c.channel("base");
             c.post(ch, (pc) => {
                 c.set(ch, "plain");
                 pc.set(ch, "post");
@@ -156,7 +156,7 @@ describe("c.post()", () => {
     describe("a post with a request", () => {
         test("shows its write at once, and the channel is loading until it settles", () => {
             const { request, sent, take } = requests();
-            const qty = channel(1);
+            const qty = c.channel(1);
             c.post(qty, (c, n) => {
                 c.set(qty, n);
                 request(c, n);
@@ -171,7 +171,7 @@ describe("c.post()", () => {
 
         test("the channel starts loading when the tick that started the post commits", () => {
             const { request, take } = requests();
-            const ch = channel(1);
+            const ch = c.channel(1);
             let inside;
             c.batch(() => {
                 c.post(ch, (c) => {
@@ -188,7 +188,7 @@ describe("c.post()", () => {
 
         test("a post made in another post's fn queues after it", () => {
             const { request, sent, take } = requests();
-            const ch = channel("");
+            const ch = c.channel("");
             c.post(ch, (c) => {
                 c.post(ch, (c) => {
                     c.set(ch, (v) => v + "inner");
@@ -207,7 +207,7 @@ describe("c.post()", () => {
 
         test("a reader runs for the write, and once more when loading ends", () => {
             const { request, take } = requests();
-            const qty = channel(1);
+            const qty = c.channel(1);
             const seen = [];
             c.effect((c) => { seen.push([c.get(qty), c.loading(qty)]); });
             c.post(qty, (c) => {
@@ -221,7 +221,7 @@ describe("c.post()", () => {
 
         test("that fails takes its write back, and the channel holds the error", () => {
             const { request, take } = requests();
-            const qty = channel(1);
+            const qty = c.channel(1);
             const seen = watch(qty);
             c.post(qty, (c) => {
                 c.set(qty, 2);
@@ -236,8 +236,8 @@ describe("c.post()", () => {
 
         test("the server's answer and the settle reach a reader in one run", () => {
             const { request, take } = requests();
-            const qty = channel(1);
-            const total = signal(100);
+            const qty = c.channel(1);
+            const total = c.signal(100);
             const seen = [];
             c.effect((c) => { seen.push([c.get(qty), c.get(total), c.loading(qty)]); });
             c.post(qty, (c) => {
@@ -253,7 +253,7 @@ describe("c.post()", () => {
         });
 
         test("a request that throws fails the post: the channel holds the error, and nothing is thrown", () => {
-            const qty = channel(1);
+            const qty = c.channel(1);
             c.post(qty, (c) => {
                 c.set(qty, 2);
                 c.suspend(() => { throw new Error("bad request"); });
@@ -265,7 +265,7 @@ describe("c.post()", () => {
 
         test("a request that returns a promise is adopted", async () => {
             const api = endpoint();
-            const qty = channel(1);
+            const qty = c.channel(1);
             c.post(qty, (c, n) => {
                 c.set(qty, n);
                 c.suspend(() => api(n));
@@ -278,7 +278,7 @@ describe("c.post()", () => {
         });
 
         test("resolves once: a second resolve or a late reject is ignored", () => {
-            const qty = channel(1);
+            const qty = c.channel(1);
             let res, rej;
             c.post(qty, (c) => {
                 c.set(qty, 2);
@@ -292,7 +292,7 @@ describe("c.post()", () => {
         });
 
         test("a second suspend while the request is open throws to the caller of c.post()", () => {
-            const ch = channel(1);
+            const ch = c.channel(1);
             let caught;
             try {
                 c.post(ch, (c) => {
@@ -310,7 +310,7 @@ describe("c.post()", () => {
     describe("several posts on one channel", () => {
         test("a post that settles in front of a post that has written nothing yet runs its updater once", () => {
             const { request, take } = requests();
-            const qty = channel(1);
+            const qty = c.channel(1);
             let runs = 0;
             c.batch(() => {
                 c.post(qty, (c) => {
@@ -332,7 +332,7 @@ describe("c.post()", () => {
 
         test("the cart: three clicks, the second fails, the server clamps the third", () => {
             const { request, sent, take } = requests();
-            const qty = channel(1);
+            const qty = c.channel(1);
             const seen = watch(qty);
             const setQty = (c, n) => {
                 c.set(qty, n);
@@ -359,7 +359,7 @@ describe("c.post()", () => {
 
         test("requests go one at a time, in the order the posts started", () => {
             const { request, sent, take } = requests();
-            const list = channel("");
+            const list = c.channel("");
             const add = (c, item) => {
                 c.set(list, (v) => v + item);
                 request(c, item);
@@ -379,7 +379,7 @@ describe("c.post()", () => {
 
         test("a failure removes its own updater, and the later ones replay", () => {
             const { request, take } = requests();
-            const list = channel("");
+            const list = c.channel("");
             const add = (c, item) => {
                 c.set(list, (v) => v + item);
                 request(c, item);
@@ -395,7 +395,7 @@ describe("c.post()", () => {
 
         test("an answer lands at its own post's place, under the later writes", () => {
             const { request, take } = requests();
-            const list = channel("");
+            const list = c.channel("");
             const add = (c, item) => {
                 c.set(list, (v) => v + item);
                 request(c, item, (saved) => {
@@ -412,7 +412,7 @@ describe("c.post()", () => {
 
         test("a full value in an answer does not hide the writes after it", () => {
             const { request, take } = requests();
-            const list = channel("");
+            const list = c.channel("");
             const add = (c, item) => {
                 c.set(list, (v) => v + item);
                 request(c, item, (full) => { c.set(list, full); });
@@ -427,7 +427,7 @@ describe("c.post()", () => {
 
         test("a confirmed write runs no reader for its value", () => {
             const { request, take } = requests();
-            const list = channel("");
+            const list = c.channel("");
             let runs = 0;
             c.compute((c) => { runs++; return c.get(list); }, void 0, 0);
             const d = c.compute((c) => { runs++; return c.get(list).length; });
@@ -447,8 +447,8 @@ describe("c.post()", () => {
 
         test("posts on different channels send at once", () => {
             const { request, sent } = requests();
-            const a = channel(1);
-            const b = channel(1);
+            const a = c.channel(1);
+            const b = c.channel(1);
             c.post(a, (c) => { c.set(a, 2); request(c, "a"); });
             c.post(b, (c) => { c.set(b, 2); request(c, "b"); });
             expect(sent).toEqual(["a", "b"]);
@@ -456,7 +456,7 @@ describe("c.post()", () => {
 
         test("its writes to the channel land in one tick, and are kept or dropped together", () => {
             const { request, take } = requests();
-            const board = channel({ from: "xy", to: "" });
+            const board = c.channel({ from: "xy", to: "" });
             const seen = [];
             c.effect((c) => {
                 if (c.error(board) === null) {
@@ -480,8 +480,8 @@ describe("c.post()", () => {
 
         test("a post waits only for the older posts on its own channel, not on one it writes plainly", () => {
             const { request, sent, take } = requests();
-            const a = channel(0);
-            const b = channel(0);
+            const a = c.channel(0);
+            const b = c.channel(0);
             c.post(a, (c) => { c.set(a, 1); request(c, "A"); });
             c.post(b, (c) => { c.set(a, 2); c.set(b, 2); request(c, "B"); });
             expect(sent).toEqual(["A", "B"]);
@@ -496,7 +496,7 @@ describe("c.post()", () => {
             const sent = [];
             const open = {};
             const gate = {};
-            const ch = channel("");
+            const ch = c.channel("");
             const run = (name) => c.post(ch, (c) => {
                 c.suspend(new Promise((resolve) => { gate[name] = resolve; }), () => {
                     c.set(ch, (v) => v + name);
@@ -525,7 +525,7 @@ describe("c.post()", () => {
     describe("a post that fails", () => {
         test("puts its channel in the error state: a global c.error() gives the Defect, and a global read the value taken back", () => {
             const { request, take } = requests();
-            const ch = channel(1);
+            const ch = c.channel(1);
             c.post(ch, (c) => {
                 c.set(ch, 2);
                 request(c, "a");
@@ -543,7 +543,7 @@ describe("c.post()", () => {
 
         test("c.error() gives the Defect in a run, and c.get() the value taken back, without throwing", () => {
             const { request, take } = requests();
-            const ch = channel(1);
+            const ch = c.channel(1);
             const seen = [];
             c.effect((c) => {
                 const err = c.error(ch);
@@ -565,9 +565,9 @@ describe("c.post()", () => {
 
         test("goes to no handler of the owner that posted, and is thrown to no one", () => {
             const { request, take } = requests();
-            const qty = channel(1);
+            const qty = c.channel(1);
             const errors = [];
-            const r = root((c) => {
+            const r = c.root((c) => {
                 c.recover((err) => { errors.push(err.error.message); });
                 c.post(qty, (c) => {
                     c.set(qty, 2);
@@ -588,7 +588,7 @@ describe("c.post()", () => {
 
         test("that never wrote still puts its channel in the error state", () => {
             const { request, take } = requests();
-            const ch = channel(1);
+            const ch = c.channel(1);
             const seen = watch(ch);
             c.post(ch, (c) => { request(c, "a"); });
             expect(ch.is(Status.Loading)).toBe(true);
@@ -601,7 +601,7 @@ describe("c.post()", () => {
 
         test("keeps the error while other posts to the channel are in flight, and through their settling", () => {
             const { request, take } = requests();
-            const ch = channel("");
+            const ch = c.channel("");
             const seen = watch(ch);
             const add = (c, item) => {
                 c.set(ch, (v) => v + item);
@@ -619,7 +619,7 @@ describe("c.post()", () => {
 
         test("keeps the error when an older post settles after it", async () => {
             const api = endpoint();
-            const ch = channel("");
+            const ch = c.channel("");
             c.post(ch, (c, item) => {
                 c.set(ch, (v) => v + item);
                 return api(item);
@@ -639,7 +639,7 @@ describe("c.post()", () => {
 
         test("a plain write after the failure ends the error", () => {
             const { request, take } = requests();
-            const ch = channel(1);
+            const ch = c.channel(1);
             const seen = watch(ch);
             c.post(ch, (c) => {
                 c.set(ch, 2);
@@ -653,7 +653,7 @@ describe("c.post()", () => {
 
         test("a plain write after the failure, while posts are in flight, ends the error", () => {
             const { request, take } = requests();
-            const ch = channel("");
+            const ch = c.channel("");
             const add = (c, item) => {
                 c.set(ch, (v) => v + item);
                 request(c, item);
@@ -669,7 +669,7 @@ describe("c.post()", () => {
 
         test("a plain write made before the failure does not end it", () => {
             const { request, take } = requests();
-            const ch = channel(1);
+            const ch = c.channel(1);
             c.post(ch, (c) => { c.set(ch, 2); request(c, "a"); });
             c.set(ch, (v) => v + 10);
             expect(c.peek(ch)).toBe(12);
@@ -680,7 +680,7 @@ describe("c.post()", () => {
 
         test("a new post's write ends the error at once, over the last value", () => {
             const { request, take } = requests();
-            const ch = channel("ok");
+            const ch = c.channel("ok");
             const seen = watch(ch);
             c.post(ch, (c) => { c.set(ch, "guess"); request(c, "a"); });
             take("a").fail(new Error("no"));
@@ -697,7 +697,7 @@ describe("c.post()", () => {
         test("a new post's write in a later step ends the error then, not when the post starts", async () => {
             const { request, take } = requests();
             const api = endpoint();
-            const ch = channel(1);
+            const ch = c.channel(1);
             c.post(ch, (c) => { c.set(ch, 2); request(c, "a"); });
             take("a").fail(new Error("no"));
             c.post(ch, (c) => {
@@ -711,7 +711,7 @@ describe("c.post()", () => {
 
         test("a new post that writes nothing does not end the error, starting or settling", () => {
             const { request, take } = requests();
-            const ch = channel(1);
+            const ch = c.channel(1);
             c.post(ch, (c) => { c.set(ch, 2); request(c, "a"); });
             take("a").fail(new Error("no"));
             c.post(ch, (c) => { request(c, "b"); });
@@ -725,7 +725,7 @@ describe("c.post()", () => {
 
         test("a second failure replaces the first error", () => {
             const { request, take } = requests();
-            const ch = channel(1);
+            const ch = c.channel(1);
             const add = (c, n) => { c.set(ch, n); request(c, n); };
             c.post(ch, add, 2);
             c.post(ch, add, 3);
@@ -738,7 +738,7 @@ describe("c.post()", () => {
 
         test("a throw in a step fails it", async () => {
             const api = endpoint();
-            const ch = channel(1);
+            const ch = c.channel(1);
             c.post(ch, (c) => {
                 c.set(ch, 2);
                 c.suspend(() => api(), () => { throw new Error("parse"); });
@@ -751,7 +751,7 @@ describe("c.post()", () => {
 
         test("a thenable its fn returns that rejects fails it", async () => {
             const api = endpoint();
-            const ch = channel(1);
+            const ch = c.channel(1);
             c.post(ch, (c) => {
                 c.set(ch, 2);
                 return api();
@@ -763,7 +763,7 @@ describe("c.post()", () => {
         });
 
         test("a request and a returned thenable are two ends, which fail it before the channel ever loads", async () => {
-            const ch = channel(1);
+            const ch = c.channel(1);
             const seen = watch(ch);
             c.post(ch, (c) => {
                 c.set(ch, 2);
@@ -777,7 +777,7 @@ describe("c.post()", () => {
         });
 
         test("onReject that returns handles it: the post succeeds, and its write is kept", () => {
-            const ch = channel(1);
+            const ch = c.channel(1);
             let handled;
             let fail;
             c.post(ch, (c) => {
@@ -790,7 +790,7 @@ describe("c.post()", () => {
         });
 
         test("onReject that throws fails it", () => {
-            const ch = channel(1);
+            const ch = c.channel(1);
             let fail;
             c.post(ch, (c) => {
                 c.set(ch, 2);
@@ -802,7 +802,7 @@ describe("c.post()", () => {
         });
 
         test("a throw in its fn goes to the caller: its request is never sent, and the channel never loads or fails", () => {
-            const ch = channel(1);
+            const ch = c.channel(1);
             const seen = watch(ch);
             let sent = false;
             let caught;
@@ -822,7 +822,7 @@ describe("c.post()", () => {
 
         test("a throw in its fn leaves an error the channel holds as it was", () => {
             const { request, take } = requests();
-            const ch = channel(1);
+            const ch = c.channel(1);
             c.post(ch, (c) => { c.set(ch, 2); request(c, "a"); });
             take("a").fail(new Error("no"));
             expect(() => {
@@ -837,8 +837,8 @@ describe("c.post()", () => {
 
         test("a post made in a post fails only its own channel", () => {
             const { request, take } = requests();
-            const outer = channel(1);
-            const inner = channel(1);
+            const outer = c.channel(1);
+            const inner = c.channel(1);
             c.post(outer, (c) => {
                 c.set(outer, 2);
                 c.post(inner, (c) => {
@@ -855,12 +855,12 @@ describe("c.post()", () => {
         });
 
         test("a waiter in a batch reads the whole batch when it sees the error", () => {
-            const s = signal(1), s2 = signal(10);
+            const s = c.signal(1), s2 = c.signal(10);
             const saw = [];
             const x = c.compute((c) => { const v = c.get(s) + "," + c.get(s2); saw.push(v); return v; });
             const rr = c.compute((c) => "rr(" + c.get(x) + ")");
             saw.length = 0;
-            const t = channel("base");
+            const t = c.channel("base");
             let fail, seen;
             c.effect((c) => {
                 if (c.error(t) !== null) {
@@ -885,7 +885,7 @@ describe("c.post()", () => {
     describe("a post whose first argument is not a live channel", () => {
         test("on a signal: its writes are plain, and its failure is ignored", () => {
             const { request, take } = requests();
-            const s = signal(1);
+            const s = c.signal(1);
             c.post(s, (c) => {
                 c.set(s, 2);
                 request(c, "a");
@@ -909,8 +909,8 @@ describe("c.post()", () => {
 
         test("on a disposed channel: its request is sent, and its failure is ignored", () => {
             const { request, sent, take } = requests();
-            const ch = channel(1);
-            const s = signal(1);
+            const ch = c.channel(1);
+            const s = c.signal(1);
             c.dispose(ch);
             c.post(ch, (c) => {
                 c.set(s, 2);
@@ -923,7 +923,7 @@ describe("c.post()", () => {
 
     describe("a plain write to a channel", () => {
         test("with no post: it is the value at once", () => {
-            const t = channel(1);
+            const t = c.channel(1);
             const seen = [];
             c.effect((c) => { seen.push(c.get(t)); });
             c.set(t, 5);
@@ -933,7 +933,7 @@ describe("c.post()", () => {
 
         test("while posts are unsettled: it shows at once, and nothing is dropped", () => {
             const { request, sent, take } = requests();
-            const qty = channel(1);
+            const qty = c.channel(1);
             const setQty = (c, n) => {
                 c.set(qty, n);
                 request(c, n, (answer) => { c.set(qty, answer); });
@@ -953,7 +953,7 @@ describe("c.post()", () => {
 
         test("an updater while posts are unsettled is replayed: it is applied over what the posts leave", () => {
             const { request, take } = requests();
-            const qty = channel(1);
+            const qty = c.channel(1);
             c.post(qty, (c) => { c.set(qty, 2); request(c, "a"); });
             c.set(qty, (v) => v + 10);
             expect(c.peek(qty)).toBe(12);
@@ -964,7 +964,7 @@ describe("c.post()", () => {
 
         test("an updater is applied over the server's answer to a post, not over its guess", () => {
             const { request, take } = requests();
-            const list = channel([]);
+            const list = c.channel([]);
             const guess = { text: "sending" };
             c.post(list, (c) => {
                 c.set(list, (v) => v.concat(guess));
@@ -981,7 +981,7 @@ describe("c.post()", () => {
 
         test("while a post holds a write, an updater that throws is thrown by the flush, and writes nothing", () => {
             const { request, take } = requests();
-            const t = channel(1);
+            const t = c.channel(1);
             c.post(t, (pc) => { pc.set(t, 2); request(pc, "a"); });
             let caught;
             try {
@@ -997,7 +997,7 @@ describe("c.post()", () => {
         });
 
         test("in one tick with a post: the post's write, its answer and a plain updater all count", () => {
-            const t = channel("base");
+            const t = c.channel("base");
             let ok;
             c.batch(() => {
                 c.post(t, (pc) => {
@@ -1009,7 +1009,7 @@ describe("c.post()", () => {
             expect(c.peek(t)).toBe("base+post+plain");
             ok();
             expect(c.peek(t)).toBe("base+post+plain");
-            const n = channel(1);
+            const n = c.channel(1);
             let answer;
             c.post(n, (pc) => {
                 pc.set(n, (v) => v + 1);
@@ -1114,7 +1114,7 @@ describe("c.post()", () => {
         test("to a loading task resumes what waits on it, with the value", async () => {
             const t = c.task(() => new Promise(() => {}), 0);
             let got;
-            const r = root((c) => {
+            const r = c.root((c) => {
                 c.spawn((c) => {
                     c.suspend(t, (v) => { got = v; });
                 });
@@ -1127,7 +1127,7 @@ describe("c.post()", () => {
         });
 
         test("to a stale task is its value until the load that was due answers, which gets it as prev", async () => {
-            const s = signal(1);
+            const s = c.signal(1);
             const prevs = [];
             const t = c.task((c, prev) => { prevs.push(prev); return Promise.resolve(c.get(s) * 10); });
             await tick();
@@ -1165,7 +1165,7 @@ describe("c.post()", () => {
     describe("a channel that waiters wait on", () => {
         test("refresh() does nothing to a channel, with posts in flight or without", () => {
             const { request, take } = requests();
-            const ch = channel("v");
+            const ch = c.channel("v");
             const seen = [];
             c.effect((c) => { seen.push([c.get(ch), c.loading(ch)]); });
             c.refresh(ch);
@@ -1184,13 +1184,13 @@ describe("c.post()", () => {
 
         test("a spawn that waits on the channel gets the value the posts leave", async () => {
             const { request, take } = requests();
-            const t = channel(1);
+            const t = c.channel(1);
             let got;
             c.post(t, (c) => {
                 c.set(t, 2);
                 request(c, "a", (answer) => { c.set(t, answer); });
             });
-            const r = root((c) => {
+            const r = c.root((c) => {
                 c.spawn((c) => {
                     c.suspend(t, (v) => { got = v; });
                 });
@@ -1207,7 +1207,7 @@ describe("c.post()", () => {
     describe("a post with steps", () => {
         test("its step gets the answer of its request, which is sent in turn, and its return ends the post", async () => {
             const api = endpoint();
-            const qty = channel(1);
+            const qty = c.channel(1);
             const setQty = (c, n) => {
                 c.set(qty, n);
                 c.suspend(() => api(n), (answer) => {
@@ -1229,7 +1229,7 @@ describe("c.post()", () => {
 
         test("that rejects takes its writes back, and the channel holds the error", async () => {
             const api = endpoint();
-            const qty = channel(1);
+            const qty = c.channel(1);
             c.post(qty, (c, n) => {
                 c.set(qty, n);
                 c.suspend(() => api(n), () => {});
@@ -1243,7 +1243,7 @@ describe("c.post()", () => {
 
         test("a promise passed to suspend with a step is sent already, and its answer is taken in turn", async () => {
             const api = endpoint();
-            const list = channel("");
+            const list = c.channel("");
             const steps = [];
             const add = (c, item) => {
                 c.set(list, (v) => v + item);
@@ -1265,7 +1265,7 @@ describe("c.post()", () => {
 
         test("a promise it returns is sent already, in no order", async () => {
             const api = endpoint();
-            const list = channel("");
+            const list = c.channel("");
             const add = (c, item) => {
                 c.set(list, (v) => v + item);
                 return api(item);
@@ -1284,7 +1284,7 @@ describe("c.post()", () => {
 
         test("a fn that returns a promise ends with it", async () => {
             const api = endpoint();
-            const qty = channel(1);
+            const qty = c.channel(1);
             c.post(qty, (c, n) => {
                 c.set(qty, n);
                 return api(n).then((answer) => { c.set(qty, answer); });
@@ -1297,8 +1297,8 @@ describe("c.post()", () => {
 
         test("a step's writes land together", async () => {
             const api = endpoint();
-            const a = channel(1);
-            const b = signal(1);
+            const a = c.channel(1);
+            const b = c.signal(1);
             const seen = [];
             c.effect((c) => { seen.push([c.get(a), c.get(b), c.loading(a)]); });
             c.post(a, (c) => {
@@ -1315,7 +1315,7 @@ describe("c.post()", () => {
         test("two requests in sequence: the second is not sent if the first fails", async () => {
             const first = endpoint();
             const second = endpoint();
-            const from = channel("x");
+            const from = c.channel("x");
             c.post(from, (c) => {
                 c.set(from, "");
                 c.suspend(() => first(), () => {
@@ -1333,7 +1333,7 @@ describe("c.post()", () => {
         test("two requests in sequence: its writes show until both are done", async () => {
             const first = endpoint();
             const second = endpoint();
-            const t = channel("");
+            const t = c.channel("");
             c.post(t, (c) => {
                 c.set(t, "guess");
                 c.suspend(() => first(), () => {
@@ -1353,7 +1353,7 @@ describe("c.post()", () => {
     describe("errors", () => {
         test("an updater that throws is skipped, and its error is thrown by the flush", () => {
             const { request, take } = requests();
-            const t = channel(1);
+            const t = c.channel(1);
             let caught;
             try {
                 c.post(t, (c) => {
@@ -1375,9 +1375,9 @@ describe("c.post()", () => {
          *  owner's tree. UNWIND is no failure of the post: its writes are
          *  taken back, and the channel keeps no error. */
         test("c.fatal() in a post's fn throws the FATAL to the creator, and the channel never sees the post", () => {
-            const ch = channel(1);
+            const ch = c.channel(1);
             const seen = [];
-            const view = root((r) => {
+            const view = c.root((r) => {
                 r.effect((c) => {
                     seen.push([c.get(ch), c.loading(ch), c.error(ch) !== null]);
                 });
@@ -1385,7 +1385,7 @@ describe("c.post()", () => {
             let after = false;
             let caught = null;
             try {
-                root((r) => {
+                c.root((r) => {
                     r.post(ch, (c) => {
                         c.set(ch, 2);
                         r.fatal("in fn");
@@ -1407,15 +1407,15 @@ describe("c.post()", () => {
         });
 
         test("c.fatal() in a post's step throws the FATAL to resolve()'s caller, tears the tree down, and takes the post's writes back", () => {
-            const ch = channel(1);
+            const ch = c.channel(1);
             const seen = [];
-            const view = root((r) => {
+            const view = c.root((r) => {
                 r.effect((c) => {
                     seen.push([c.get(ch), c.loading(ch), c.error(ch) !== null]);
                 });
             });
             let resolve;
-            const tree = root((r) => {
+            const tree = c.root((r) => {
                 r.effect((c) => {
                     c.cleanup(() => seen.push("cleanup"));
                 });
@@ -1449,10 +1449,10 @@ describe("c.post()", () => {
         });
 
         test("c.fatal() in a post's request ends the post as no failure: the channel keeps no error", () => {
-            const ch = channel(1);
+            const ch = c.channel(1);
             let caught = null;
             try {
-                root((r) => {
+                c.root((r) => {
                     r.post(ch, (c) => {
                         c.set(ch, 2);
                         c.suspend(() => {
@@ -1474,8 +1474,8 @@ describe("c.post()", () => {
     describe("edges", () => {
         test("a write to a signal in a post is a plain write: a failure does not undo it", () => {
             const { request, take } = requests();
-            const ch = channel(1);
-            const s = signal(1);
+            const ch = c.channel(1);
+            const s = c.signal(1);
             c.post(ch, (c) => {
                 c.set(s, 2);
                 request(c, "a");
@@ -1487,8 +1487,8 @@ describe("c.post()", () => {
 
         test("a write to another channel in a post is a plain write: a failure does not undo it", () => {
             const { request, take } = requests();
-            const ch = channel(1);
-            const other = channel(1);
+            const ch = c.channel(1);
+            const other = c.channel(1);
             c.post(ch, (c) => {
                 c.set(ch, 2);
                 c.set(other, 2);
@@ -1501,8 +1501,8 @@ describe("c.post()", () => {
 
         test("a post made in a root goes on after the root is disposed", () => {
             const { request, take } = requests();
-            const t = channel(1);
-            const r = root((c) => {
+            const t = c.channel(1);
+            const r = c.root((c) => {
                 c.post(t, (c) => {
                     c.set(t, 2);
                     request(c, "a", (answer) => { c.set(t, answer); });
@@ -1515,8 +1515,8 @@ describe("c.post()", () => {
 
         test("a channel disposed while a post is unsettled is left alone, and the post's other writes land", () => {
             const { request, take } = requests();
-            const t = channel(1);
-            const s = signal(1);
+            const t = c.channel(1);
+            const s = c.signal(1);
             c.post(t, (c) => {
                 c.set(t, 2);
                 request(c, "a", () => {
@@ -1531,7 +1531,7 @@ describe("c.post()", () => {
 
         test("a channel disposed while a post that will fail is unsettled is left alone", () => {
             const { request, take } = requests();
-            const t = channel(1);
+            const t = c.channel(1);
             c.post(t, (c) => {
                 c.set(t, 2);
                 request(c, "a");
@@ -1541,7 +1541,7 @@ describe("c.post()", () => {
         });
 
         test("once a post is over, its context writes as from outside", () => {
-            const t = channel(1);
+            const t = c.channel(1);
             let kept;
             c.post(t, (c) => { kept = c; });
             kept.set(t, 5);
@@ -1549,7 +1549,7 @@ describe("c.post()", () => {
         });
 
         test("a write its context makes after resolve(), in the same batch, is a plain write", () => {
-            const t = channel(1);
+            const t = c.channel(1);
             let finish;
             c.post(t, (c) => {
                 c.set(t, 2);
@@ -1565,7 +1565,7 @@ describe("c.post()", () => {
         });
 
         test("version() numbers the posts in the order they start", () => {
-            const ch = channel(0);
+            const ch = c.channel(0);
             const versions = [];
             c.post(ch, (c) => { versions.push(c.version()); });
             c.post(ch, (c) => { versions.push(c.version()); });
@@ -1573,8 +1573,8 @@ describe("c.post()", () => {
         });
 
         test("a post in a batch runs at once, and its writes land with the batch", () => {
-            const t = channel(1);
-            const s = signal(1);
+            const t = c.channel(1);
+            const s = c.signal(1);
             const seen = [];
             c.effect((c) => { seen.push([c.get(t), c.get(s)]); });
             c.batch(() => {
@@ -1586,7 +1586,7 @@ describe("c.post()", () => {
 
         test("a post with a request and no write sends at once, and the channel loads until it settles", () => {
             const { request, sent, take } = requests();
-            const ch = channel(1);
+            const ch = c.channel(1);
             const seen = [];
             c.effect((c) => { seen.push([c.get(ch), c.loading(ch)]); });
             c.post(ch, (c) => { request(c, "ping"); });
@@ -1599,7 +1599,7 @@ describe("c.post()", () => {
 
         test("a guess written twice by one post in one tick keeps both, in order", () => {
             const { request, take } = requests();
-            const t = channel("");
+            const t = c.channel("");
             c.post(t, (c) => {
                 c.set(t, (v) => v + "a");
                 c.set(t, (v) => v + "b");
@@ -1613,8 +1613,8 @@ describe("c.post()", () => {
 
     describe("found by the break-it round", () => {
         test("a channel disposed while posts wait behind it: they are sent", async () => {
-            const t = channel(1);
-            const u = signal(10);
+            const t = c.channel(1);
+            const u = c.signal(10);
             const sent = [];
             let answerA;
             c.post(t, (c) => {
@@ -1634,7 +1634,7 @@ describe("c.post()", () => {
         });
 
         test("an updater that throws is thrown once, not by every later flush", () => {
-            const t = channel(1);
+            const t = c.channel(1);
             let done;
             const attempt = (fn) => {
                 try {
@@ -1657,10 +1657,10 @@ describe("c.post()", () => {
         });
 
         test("a reader that throws does not fail a post whose step is about to send", async () => {
-            const t = channel(1);
+            const t = c.channel(1);
             let bad = false, answer1;
             const sent = [], readerErrors = [];
-            const readers = root((c) => {
+            const readers = c.root((c) => {
                 c.recover((err) => { readerErrors.push(err.error.message); });
                 c.effect((c) => {
                     c.get(t);
@@ -1687,7 +1687,7 @@ describe("c.post()", () => {
 
         test("an unhandled reader error at a post's suspend is an unhandled rejection, not the post's failure", () => {
             const out = runIsolated(`
-                const t = channel(1);
+                const t = c.channel(1);
                 let bad = false, answer1;
                 const sent = [];
                 c.effect((c) => {
@@ -1711,7 +1711,7 @@ describe("c.post()", () => {
         });
 
         test("a failed post's error is on its channel before the next request is sent", () => {
-            const a = channel("a0");
+            const a = c.channel("a0");
             let fail, payload;
             c.post(a, (pc) => {
                 pc.set(a, "a1");
@@ -1730,7 +1730,7 @@ describe("c.post()", () => {
         });
 
         test("a plain write made after a post's write, outside any run, lands after it", () => {
-            const t = channel("base");
+            const t = c.channel("base");
             let pc, done;
             c.post(t, (c) => {
                 pc = c;
@@ -1746,7 +1746,7 @@ describe("c.post()", () => {
 
     describe("nothing a post or a task write runs sees half a batch", () => {
         const graph = () => {
-            const s = signal(1), s2 = signal(10);
+            const s = c.signal(1), s2 = c.signal(10);
             const saw = [];
             const x = c.compute((c) => { const v = c.get(s) + "," + c.get(s2); saw.push(v); return v; });
             const rr = c.compute((c) => "rr(" + c.get(x) + ")");
@@ -1756,7 +1756,7 @@ describe("c.post()", () => {
 
         test("a request is sent once every write of its batch has landed", () => {
             const { s, s2, saw, rr } = graph();
-            const t = channel("base");
+            const t = c.channel("base");
             let payload;
             c.batch(() => {
                 c.set(s, 2);
@@ -1804,7 +1804,7 @@ describe("c.post()", () => {
         });
 
         test("a request made before the post's write in one fn still takes its turn on that channel", () => {
-            const t = channel("base");
+            const t = c.channel("base");
             const sent = [];
             let first;
             c.post(t, (pc) => {
@@ -1825,13 +1825,13 @@ describe("c.post()", () => {
 
     describe("steps that wait for the tick's writes", () => {
         test("two requests that read a compute, around a write to a channel it reads: the compute ends up right", () => {
-            const s = signal(1);
-            const b = channel("b0");
-            const ch = channel(0);
+            const s = c.signal(1);
+            const b = c.channel("b0");
+            const ch = c.channel(0);
             const x = c.compute((c) => c.get(s) + "," + c.get(b));
             const rr = c.compute((c) => "rr(" + c.get(x) + ")");
             const seen = [];
-            const r = root((c) => { c.effect((c) => { seen.push(c.get(rr)); }); });
+            const r = c.root((c) => { c.effect((c) => { seen.push(c.get(rr)); }); });
             c.batch(() => {
                 c.set(s, 2);
                 c.post(ch, (pc) => { pc.suspend((resolve) => { c.peek(rr); resolve(); }); });
@@ -1844,7 +1844,7 @@ describe("c.post()", () => {
         });
 
         test("a post's write lands in the place it started, under a plain write made since, before and after it settles", () => {
-            const t = channel("base");
+            const t = c.channel("base");
             let ok;
             c.post(t, (pc) => {
                 pc.suspend((resolve) => { ok = resolve; });
@@ -1879,8 +1879,8 @@ describe("c.post()", () => {
         });
 
         test("what a request writes has landed when the next step runs", () => {
-            const s = signal(1);
-            const ch = channel(0);
+            const s = c.signal(1);
+            const ch = c.channel(0);
             const t = c.task(() => new Promise(() => {}), "seed");
             let saw;
             const w = c.task((c) => { c.suspend(t, (v) => { saw = "t=" + v + ", s=" + c.peek(s); return v; }); });
@@ -1896,7 +1896,7 @@ describe("c.post()", () => {
         });
 
         test("a request that posts again without end is stopped as a cycle", () => {
-            const ch = channel(0);
+            const ch = c.channel(0);
             let posts = 0;
             const again = (pc) => {
                 posts++;
@@ -1914,7 +1914,7 @@ describe("c.post()", () => {
             expect(String(caught.error.message)).toBe("Cycle detected");
             expect(posts).toBeGreaterThan(1000);
             /** The queue is clean: a later write and a later post work. */
-            const t = channel(1);
+            const t = c.channel(1);
             c.set(t, 2);
             let sent = false;
             c.post(t, (pc) => {
@@ -1925,8 +1925,8 @@ describe("c.post()", () => {
         });
 
         test("a batch may hold any number of channel writes: only steps that queue steps count as a cycle", () => {
-            const rows = channel(0);
-            const u = channel("ubase");
+            const rows = c.channel(0);
+            const u = c.channel("ubase");
             let done, ok;
             const l = c.task((c) => { c.suspend((resolve) => { done = resolve; }); }, "lseed");
             c.post(u, (pc) => {
@@ -1946,7 +1946,7 @@ describe("c.post()", () => {
         });
 
         test("a long chain of posts that each start the next is no cycle", () => {
-            const t = channel(0);
+            const t = c.channel(0);
             let left = 20000;
             const next = (pc) => {
                 pc.set(t, (n) => n + 1);
@@ -1962,9 +1962,9 @@ describe("c.post()", () => {
         });
 
         test("an updater of a settling post and a waiter of another channel settled with it: a compute both pull ends up right", () => {
-            const s = signal(1);
-            const t1 = channel("b1");
-            const t2 = channel("b2");
+            const s = c.signal(1);
+            const t1 = c.channel("b1");
+            const t2 = c.channel("b2");
             const m = c.compute((c) => c.get(t2) + (c.loading(t2) ? "(loading)" : ""));
             const rr = c.compute((c) => "rr(" + c.get(s) + "," + c.get(m) + ")");
             let armed = false, ok1, ok2;
@@ -1998,10 +1998,10 @@ describe("c.post()", () => {
         });
 
         test("after a flush stopped as a cycle, channel writes and posts still work", () => {
-            const s = signal(0);
-            const t = channel("base");
-            const other = channel("o");
-            const r = root((c) => {
+            const s = c.signal(0);
+            const t = c.channel("base");
+            const other = c.channel("o");
+            const r = c.root((c) => {
                 c.effect((c) => {
                     const v = c.get(s);
                     if (v > 0 && v < 200001) {
@@ -2032,7 +2032,7 @@ describe("c.post()", () => {
     describeSrc("engine state", () => {
         test("a settled log leaves nothing behind", () => {
             const { request, take } = requests();
-            const t = channel(1);
+            const t = c.channel(1);
             let post;
             c.post(t, (c) => {
                 post = c;
@@ -2052,7 +2052,7 @@ describe("c.post()", () => {
 
         test("settled writes fold into the first slot of the log", () => {
             const { request, take } = requests();
-            const t = channel("");
+            const t = c.channel("");
             const add = (c, item) => {
                 c.set(t, (v) => v + item);
                 request(c, item);
@@ -2070,7 +2070,7 @@ describe("c.post()", () => {
 
 describe("a post's request that is a value", () => {
     test("null and undefined are answers too", async () => {
-        const ch = channel(0);
+        const ch = c.channel(0);
         const got = [];
         c.post(ch, (p) => {
             p.suspend(null, (v) => {

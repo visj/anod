@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, channel, root, c } from "#anod";
+import { c } from "#anod";
 
 /* c.touch(s, fn): changes a value in place, and notifies. fn gets what */
 /* a read would now, the writes queued for it included, and runs at     */
@@ -11,7 +11,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 describe("c.touch(s, fn)", () => {
   test("changes the value in place, keeps the object, and notifies", () => {
     const obj = { x: 1 };
-    const m = signal(obj);
+    const m = c.signal(obj);
     let runs = 0;
     let seen;
     c.effect(m, (val) => {
@@ -28,13 +28,13 @@ describe("c.touch(s, fn)", () => {
 
   test("what fn returns is ignored", () => {
     const obj = { x: 1 };
-    const m = signal(obj);
+    const m = c.signal(obj);
     c.touch(m, () => ({ x: 2 }));
     expect(c.peek(m)).toBe(obj);
   });
 
   test("a write of the same object does not notify: that is what touch is for", () => {
-    const list = signal([]);
+    const list = c.signal([]);
     let runs = 0;
     c.effect(list, () => { runs++; });
     const arr = c.peek(list);
@@ -49,8 +49,8 @@ describe("c.touch(s, fn)", () => {
   test("in a run, fn gets the value a write queued before it left", () => {
     const first = { a: 0 };
     const next = { a: 0 };
-    const m = signal(first);
-    const s = signal(0);
+    const m = c.signal(first);
+    const s = c.signal(0);
     const seen = [];
     c.effect(m, (val) => { seen.push(val); });
     c.effect(s, (v) => {
@@ -68,7 +68,7 @@ describe("c.touch(s, fn)", () => {
 
   test("two in one batch both change the value, and readers run once", () => {
     const obj = { n: 0 };
-    const m = signal(obj);
+    const m = c.signal(obj);
     let runs = 0;
     let seen;
     c.effect(m, (val) => {
@@ -85,9 +85,9 @@ describe("c.touch(s, fn)", () => {
   });
 
   test("in a step, it lands when the step ends", async () => {
-    const list = signal([]);
+    const list = c.signal([]);
     const seen = [];
-    const r = root((r) => {
+    const r = c.root((r) => {
       r.effect(list, (l) => { seen.push(l.length); });
       r.spawn((c) => {
         c.suspend(Promise.resolve(), () => {
@@ -103,7 +103,7 @@ describe("c.touch(s, fn)", () => {
   });
 
   test("a compute that returns the same object stops the change, unless it calls c.equal(false)", () => {
-    const m = signal({ n: 0 });
+    const m = c.signal({ n: 0 });
     const same = c.compute((c) => c.get(m));
     const forced = c.compute((c) => {
       c.equal(false);
@@ -117,7 +117,7 @@ describe("c.touch(s, fn)", () => {
   });
 
   test("on a compute that is out of date, fn gets its new value", () => {
-    const s = signal(1);
+    const s = c.signal(1);
     const list = c.compute((c) => [c.get(s)]);
     c.set(s, 2);
     let got;
@@ -130,10 +130,10 @@ describe("c.touch(s, fn)", () => {
   });
 
   test("a post's touch takes no fn: a failed post can't take back a change made in place", () => {
-    const m = signal({ n: 0 });
+    const m = c.signal({ n: 0 });
     let runs = 0;
     c.effect(m, () => { runs++; });
-    const ch = channel(0);
+    const ch = c.channel(0);
     let called = false;
     c.post(ch, (pc) => {
       pc.touch(m, () => { called = true; });

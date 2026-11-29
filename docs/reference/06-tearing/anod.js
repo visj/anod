@@ -1,9 +1,9 @@
-import { c, root, signal } from "anod";
+import { c } from "anod";
 
 export function mount({ api, show }) {
-	const userId = signal(1);
+	const userId = c.signal(1);
 
-	const app = root((c) => {
+	const app = c.root((c) => {
 		const user = c.task(userId, (id, c) => api.user(id, c.controller().signal));
 		const posts = c.task(userId, (id, c) => api.posts(id, c.controller().signal));
 

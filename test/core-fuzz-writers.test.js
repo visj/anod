@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, channel, root, c, Mode } from "#anod";
+import { c, Mode } from "#anod";
 
 /* Fuzz: layered graphs whose effects write signals the layers above   */
 /* read, with updaters that pull computes mid-drain.                   */
@@ -207,14 +207,14 @@ function writerFuzz(seed, steps, o = {}) {
         };
     }
     const seenObs = [];
-    const r = root((rc) => {
+    const r = c.root((rc) => {
         for (let i = 0; i < N; i++) {
             const n = nodes[i];
             if (n.type === "src") {
-                A[i] = signal(ri(5));
+                A[i] = c.signal(ri(5));
                 srcVals[i] = [c.peek(A[i])];
             } else if (n.type === "sink") {
-                A[i] = signal(-1);
+                A[i] = c.signal(-1);
                 sinkVals[i] = [-1];
                 const w = writers[n.writer];
                 const label = `writer ${n.writer} (${w.kind} ${w.mode}${w.twice ? " twice" : ""}${w.batched ? " batched" : ""} ${w.sp.kind})`;
@@ -312,7 +312,7 @@ function writerFuzz(seed, steps, o = {}) {
         });
     });
     if (failure) throw failure;
-    const dummy = signal(0);
+    const dummy = c.signal(0);
     const verify = () => {
         const memo = new Map();
         for (let i = NS; i < N; i++) {
@@ -326,7 +326,7 @@ function writerFuzz(seed, steps, o = {}) {
         });
     };
     const computeIdx = [];
-    const drainTask = channel(0);
+    const drainTask = c.channel(0);
     for (let i = NS; i < N; i++) if (nodes[i].type === "cmp") computeIdx.push(i);
     for (let step = 0; step < steps; step++) {
         const doBatch = rnd() < 0.5;

@@ -12,7 +12,7 @@ A like button shows +1 at once and saves in the background. With one click at a 
 ## anod
 
 ```js
-const likes = channel(0);
+const likes = c.channel(0);
 
 const like = (c, count) => {
 	c.set(likes, count);

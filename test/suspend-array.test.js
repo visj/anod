@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -27,8 +27,8 @@ describe("suspend([tasks]) consistency", () => {
      * NOT resolve until both are settled again — the snapshot must
      * be consistent.
      */
-    const url = signal("/api");
-    const trigger = signal(0);
+    const url = c.signal("/api");
+    const trigger = c.signal(0);
     let resolveA, resolveB;
 
     const taskA = c.task((cx) => {
@@ -87,7 +87,7 @@ describe("suspend([tasks]) consistency", () => {
      * suspend must wait for taskA to settle again.
      */
     let resolveA, resolveB, resolveC;
-    const s = signal(0);
+    const s = c.signal(0);
 
     const taskA = c.task((cx) => {
       let v = cx.get(s);
@@ -170,7 +170,7 @@ describe("suspend([tasks]) keeps its own copy of the array", () => {
   });
 
   test("a member whose re-run changes the array while the wait reads it does not change the wait", async () => {
-    const s = signal(1);
+    const s = c.signal(1);
     const arr = [];
     const a = c.compute((cx) => {
       const v = cx.get(s);
@@ -206,7 +206,7 @@ describe("suspend([tasks]) cycles", () => {
 
   test("an array wait that closes a cycle fails with a cycle error", async () => {
     const gate = later();
-    const ready = signal(1);
+    const ready = c.signal(1);
     let t2;
     const t1 = c.task((c) => {
       return c.suspend(gate.promise, () => c.suspend([ready, t2], (v) => v));
@@ -220,8 +220,8 @@ describe("suspend([tasks]) cycles", () => {
 
   test("with callbacks, onReject receives the cycle error", async () => {
     const gate = later();
-    const phase = signal(0);
-    const ready = signal(1);
+    const phase = c.signal(0);
+    const ready = c.signal(1);
     let t2;
     let rejected = null;
     const t1 = c.task((c) => {
@@ -243,7 +243,7 @@ describe("suspend([tasks]) cycles", () => {
   });
   test("an array wait that closes a cycle fails each task once, as the single-task form does", async () => {
     for (const array of [false, true]) {
-      const go = signal(false);
+      const go = c.signal(false);
       let b;
       let ra = 0;
       let rb = 0;
@@ -306,7 +306,7 @@ describe("suspend([tasks]) members", () => {
   });
 
   test("a signal member is read when the last member settles, and a write to it re-runs the waiter", async () => {
-    const s = signal(1);
+    const s = c.signal(1);
     const d = deferred();
     const log = [];
     c.spawn((c) => {
@@ -332,7 +332,7 @@ describe("suspend([tasks]) members", () => {
   });
 
   test("a stale lazy member after the one the wait is blocked on is pulled, so the snapshot is fresh", async () => {
-    const id = signal(1);
+    const id = c.signal(1);
     const lazy = c.task((c) => "L" + c.get(id));
     c.peek(lazy);
     const d = deferred();
@@ -350,13 +350,13 @@ describe("suspend([tasks]) members", () => {
   });
 
   test("a failed array wait depends on the members up to the failing one, not the ones after", async () => {
-    const a = signal(0);
-    const b = signal(0);
-    const c3 = signal(0);
-    const c4 = signal(0);
+    const a = c.signal(0);
+    const b = c.signal(0);
+    const c3 = c.signal(0);
+    const c4 = c.signal(0);
     let d1, d2;
     const log = [];
-    root((r) => {
+    c.root((r) => {
       const t1 = r.task((cx) => {
         cx.get(a);
         d1 = deferred();
@@ -399,7 +399,7 @@ describe("suspend([tasks]) members", () => {
     for (const failedFirst of [true, false]) {
       let runs = 0;
       let errs = 0;
-      const r = root((r) => {
+      const r = c.root((r) => {
         const bad = r.task(() => {
           throw new Error("bad");
         });
@@ -423,14 +423,14 @@ describe("suspend([tasks]) disposed members", () => {
   test("disposing any loading member rejects the wait with the disposal's PANIC, through recover and onReject alike", async () => {
     for (const blocked of [0, 1]) {
       let inner;
-      const holder = root((r) => {
+      const holder = c.root((r) => {
         inner = r.task((c) => c.suspend(new Promise(() => {}), (v) => v), 0);
       });
       const other = c.task((c) => c.suspend(new Promise(() => {}), (v) => v), 0);
       const members = blocked === 0 ? [inner, other] : [other, inner];
       let caught = null;
       let cb = null;
-      const r = root((r) => {
+      const r = c.root((r) => {
         r.spawn((c) => {
           c.recover((e) => {
             caught = e;
@@ -456,7 +456,7 @@ describe("suspend([tasks]) disposed members", () => {
 
   test("two members disposed together, or one task listed twice, reject the wait once", async () => {
     let a, b;
-    const owner = root((c) => {
+    const owner = c.root((c) => {
       a = c.task((c) => c.suspend(new Promise(() => {}), (v) => v), 0);
       b = c.task((c) => c.suspend(new Promise(() => {}), (v) => v), 0);
     });
@@ -518,9 +518,9 @@ describe("suspend([tasks]) reloads side by side", () => {
       const sent = [];
       const open = {};
       const call = (key) => new Promise((resolve) => { sent.push(key); open[key] = resolve; });
-      const id = signal(1);
+      const id = c.signal(1);
       const shown = [];
-      const app = root((c) => {
+      const app = c.root((c) => {
         const slow = c.task(id, (i, c) => c.suspend(call("slow" + i), (v) => v));
         const fast = c.task(id, (i, c) => c.suspend(call("fast" + i), (v) => v));
         const pair = order === "settled first" ? [fast, slow] : [slow, fast];

@@ -8,10 +8,7 @@ import {
 	Mode,
 	Status,
 	Defect,
-	c,
-	signal,
-	channel,
-	root
+	c
 } from "./index.js";
 
 /** Defect's statics, under the names the outside reads. */
@@ -23,8 +20,5 @@ window["anod"] = {
 	"Mode": { "Lazy": Mode.Lazy, "Stable": Mode.Stable, "Eager": Mode.Eager },
 	"Status": { "Disposed": Status.Disposed, "Loading": Status.Loading, "Error": Status.Error },
 	"Defect": Defect,
-	"c": c,
-	"signal": signal,
-	"channel": channel,
-	"root": root
+	"c": c
 };

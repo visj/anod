@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, channel, root, c, Mode, Status, Defect } from "#anod";
+import { c, Mode, Status, Defect } from "#anod";
 
 /**
  * Round 10, the sync/async boundary: steps, each a transaction of its
@@ -45,12 +45,12 @@ describe("a step's queued writes land early", () => {
 	 *  "a step is one run" are explicit, and transact()'s IDLE flush is the cause.
 	 *  PORTED to callbacks (2026-11-28). */
 	test("a step that reads a stale compute between two writes shows readers half of the change", async () => {
-		const a = signal(0);
-		const b = signal(0);
-		const x = signal(0);
+		const a = c.signal(0);
+		const b = c.signal(0);
+		const x = c.signal(0);
 		const seen = [];
 		const d = deferred();
-		root((c) => {
+		c.root((c) => {
 			const lazy = c.compute((c) => c.get(x), 0, Mode.Lazy);
 			c.effect((c) => {
 				seen.push([c.get(a), c.get(b)]);
@@ -82,11 +82,11 @@ describe("a step's queued writes land early", () => {
 	 *  its writes, and a step is documented as a run, so creation must not flush.
 	 *  PORTED to callbacks (2026-11-28). */
 	test("a step that creates a child between two writes shows readers half of the change", async () => {
-		const a = signal(0);
-		const b = signal(0);
+		const a = c.signal(0);
+		const b = c.signal(0);
 		const seen = [];
 		const d = deferred();
-		root((c) => {
+		c.root((c) => {
 			c.effect((c) => {
 				seen.push([c.get(a), c.get(b)]);
 			});
@@ -132,18 +132,18 @@ describe("a step's queued writes land early", () => {
 		["c.task(fn)", (c, e) => c.task((c) => Promise.resolve(c.get(e.x)))],
 		["c.spawn(fn)", (c, e) => c.spawn((c) => { c.get(e.x); })],
 		["c.subscribe(dep, fn)", (c, e) => c.subscribe(e.x, () => {})],
-		["channel(value)", () => channel(5)],
+		["channel(value)", () => c.channel(5)],
 		["c.post(channel, fn)", (c, e) => c.post(e.ch, () => {})],
 		["c.refresh()", (c) => c.refresh()],
 	];
 	for (const [name, action] of entries) {
 		test("a step still reads its own write as the old value after " + name, async () => {
-			const a = signal(0);
+			const a = c.signal(0);
 			const d = deferred();
 			const log = [];
 			let first = true;
-			root((c) => {
-				const e = { x: signal(0), ch: channel(0) };
+			c.root((c) => {
+				const e = { x: c.signal(0), ch: c.channel(0) };
 				e.lazy = c.compute((c) => c.get(e.x), 0, Mode.Lazy);
 				e.task = c.task((c) => Promise.resolve(c.get(e.x)), 0, Mode.Lazy);
 				c.spawn((c) => {
@@ -185,10 +185,10 @@ describe("a step's queued writes land early", () => {
 	 *  the fix is a doc caveat like the global-`c` one, not engine work.
 	 *  PORTED to callbacks (2026-11-28). */
 	test("a step that disposes another node keeps its writes and the disposal for the step's end", async () => {
-		const a = signal(0);
+		const a = c.signal(0);
 		const d = deferred();
 		const log = [];
-		root((c) => {
+		c.root((c) => {
 			const other = c.effect((c) => {
 				c.cleanup(() => log.push("cleanup"));
 			});
@@ -215,9 +215,9 @@ describe("steps that end by returning", () => {
 	 *  writes land when it returns, before the second spawn's step runs,
 	 *  so nothing is lost. */
 	test("a second step on the same promise sees the writes of a first that returned", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const d = deferred();
-		root((c) => {
+		c.root((c) => {
 			for (let i = 0; i < 2; i++) {
 				c.spawn((c) => {
 					c.suspend(d.promise, () => {
@@ -234,10 +234,10 @@ describe("steps that end by returning", () => {
 
 describe("pinned (passing)", () => {
 	test("a step's writes land when it returns, not at its next c.suspend()", async () => {
-		const a = signal(0);
+		const a = c.signal(0);
 		const d = deferred();
 		const log = [];
-		root((c) => {
+		c.root((c) => {
 			c.spawn((c) => {
 				c.suspend(d.promise, () => {
 					c.set(a, 1);
@@ -253,9 +253,9 @@ describe("pinned (passing)", () => {
 	});
 
 	test("two steps on one promise that each end at a c.suspend() see each other's writes", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const d = deferred();
-		root((c) => {
+		c.root((c) => {
 			for (let i = 0; i < 2; i++) {
 				c.spawn((c) => {
 					c.suspend(d.promise, () => {
@@ -271,10 +271,10 @@ describe("pinned (passing)", () => {
 	});
 
 	test("a task step that writes and returns lands the write and the settle in one tick", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const d = deferred();
 		const seen = [];
-		root((c) => {
+		c.root((c) => {
 			const t = c.task((c) => c.suspend(d.promise, () => {
 				c.set(s, 1);
 				return "done";
@@ -289,10 +289,10 @@ describe("pinned (passing)", () => {
 	});
 
 	test("a task step that writes and throws lands the write and the error in one tick", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const d = deferred();
 		const seen = [];
-		root((c) => {
+		c.root((c) => {
 			const t = c.task((c) => c.suspend(d.promise, () => {
 				c.set(s, 1);
 				throw new Error("x");
@@ -309,10 +309,10 @@ describe("pinned (passing)", () => {
 	});
 
 	test("a compute over a task and the signal its step writes is never torn", async () => {
-		const s = signal(0);
+		const s = c.signal(0);
 		const d = deferred();
 		const seen = [];
-		root((c) => {
+		c.root((c) => {
 			const t = c.task((c) => c.suspend(d.promise, (v) => {
 				c.set(s, v);
 				return v;
@@ -331,7 +331,7 @@ describe("pinned (passing)", () => {
 		const d = deferred();
 		const seen = [];
 		let t;
-		root((c) => {
+		c.root((c) => {
 			t = c.task((c) => c.suspend(d.promise, () => {
 				c.set(t, 9);
 				return 5;
@@ -350,7 +350,7 @@ describe("pinned (passing)", () => {
 		const d = deferred();
 		const seen = [];
 		let t;
-		root((c) => {
+		c.root((c) => {
 			t = c.task((c) => c.suspend(d.promise, (x) => x), 0);
 			c.effect((c) => {
 				const v = c.get(t);
@@ -368,7 +368,7 @@ describe("pinned (passing)", () => {
 	test("an effect that reacts to a settle by creating a task and spawns over the settled task", async () => {
 		const d = deferred();
 		const out = [];
-		root((c) => {
+		c.root((c) => {
 			const t = c.task((c) => c.suspend(d.promise, (x) => x), 0);
 			c.effect((c) => {
 				if (c.get(t) === 1) {
@@ -393,9 +393,9 @@ describe("pinned (passing)", () => {
 
 	test("a waiter's callback write and the settle reach an effect in one tick", async () => {
 		const d = deferred();
-		const s = signal(0);
+		const s = c.signal(0);
 		const seen = [];
-		root((c) => {
+		c.root((c) => {
 			const t = c.task((c) => c.suspend(d.promise, (x) => x), 0);
 			c.spawn((c) => {
 				c.suspend(t, (v) => {

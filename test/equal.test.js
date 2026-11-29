@@ -1,10 +1,10 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Mode } from "#anod";
+import { c, Mode } from "#anod";
 
 describe("c.equal()", () => {
   describe("c.equal() / c.equal(true) — suppress notification", () => {
     test("clamped value suppresses when result unchanged", () => {
-      const s1 = signal(5);
+      const s1 = c.signal(5);
       let runs = 0;
       const c1 = c.compute((cx, prev) => {
         let val = cx.get(s1);
@@ -39,7 +39,7 @@ describe("c.equal()", () => {
     });
 
     test("c.equal() with no argument defaults to true (always suppress)", () => {
-      const s1 = signal(1);
+      const s1 = c.signal(1);
       let runs = 0;
       const c1 = c.compute((cx) => {
         let val = cx.get(s1);
@@ -61,7 +61,7 @@ describe("c.equal()", () => {
     });
 
     test("deep equality via user comparison", () => {
-      const s1 = signal({ x: 1, y: 2 });
+      const s1 = c.signal({ x: 1, y: 2 });
       let runs = 0;
       const c1 = c.compute((cx, prev) => {
         let obj = cx.get(s1);
@@ -85,7 +85,7 @@ describe("c.equal()", () => {
     });
 
     test("bound compute with equal suppression", () => {
-      const s1 = signal(5);
+      const s1 = c.signal(5);
       let runs = 0;
       const c1 = c.compute(s1, (val, cx, prev) => {
         let clamped = Math.min(val, 10);
@@ -108,7 +108,7 @@ describe("c.equal()", () => {
 
   describe("c.equal(false) — force notification", () => {
     test("forces downstream update even when value is the same", () => {
-      const s1 = signal(1);
+      const s1 = c.signal(1);
       let runs = 0;
       const c1 = c.compute((cx) => {
         cx.get(s1);
@@ -132,7 +132,7 @@ describe("c.equal()", () => {
 
   describe("equal is per-run", () => {
     test("equal flag is cleared between runs", () => {
-      const s1 = signal(1);
+      const s1 = c.signal(1);
       let runs = 0;
       const c1 = c.compute((cx, prev) => {
         let val = cx.get(s1);
@@ -162,7 +162,7 @@ describe("c.equal()", () => {
     });
 
     test("equal(false) is cleared between runs", () => {
-      const s1 = signal(1);
+      const s1 = c.signal(1);
       let runs = 0;
       const c1 = c.compute((cx) => {
         /** Only force when the input is odd. */
@@ -191,7 +191,7 @@ describe("c.equal()", () => {
 
     test("equal(false) in a step is cleared for the next run", async () => {
       const settle = () => Promise.resolve().then(() => {}).then(() => {});
-      const s1 = signal(1);
+      const s1 = c.signal(1);
       /**
        * Odd inputs settle async, after equal(false); even ones return
        * at once. An async settle always notifies (it ends a loading its
@@ -231,7 +231,7 @@ describe("c.equal()", () => {
 
   describe("other kinds of compute", () => {
     test("c.equal(false) on a bound compute tells readers on every run", () => {
-      const s1 = signal(1);
+      const s1 = c.signal(1);
       let runs = 0;
       const c1 = c.compute(s1, (v, cx) => {
         cx.equal(false);
@@ -244,7 +244,7 @@ describe("c.equal()", () => {
     });
 
     test("c.equal(true) on an EAGER compute cuts its readers off", () => {
-      const s1 = signal(1);
+      const s1 = c.signal(1);
       let runs = 0;
       let eruns = 0;
       const c1 = c.compute((cx) => {
@@ -263,7 +263,7 @@ describe("c.equal()", () => {
 
   describe("an error is never equal", () => {
     test("a compute leaving the error state tells its readers, even when it calls c.equal(true)", () => {
-      const s1 = signal(1);
+      const s1 = c.signal(1);
       const log = [];
       const c1 = c.compute((cx) => {
         const v = cx.get(s1);
@@ -281,7 +281,7 @@ describe("c.equal()", () => {
     });
 
     test("a compute entering the error state tells its readers, even when it calls c.equal(true)", () => {
-      const s1 = signal(1);
+      const s1 = c.signal(1);
       const log = [];
       const c1 = c.compute((cx) => {
         cx.equal(true);

@@ -1,9 +1,9 @@
-import { c, root, signal } from "anod";
+import { c } from "anod";
 
 export function mount({ api, show }) {
-	const page = signal(1);
+	const page = c.signal(1);
 
-	const app = root((c) => {
+	const app = c.root((c) => {
 		/** A task keeps its value while it loads the next one. */
 		const list = c.task(page, (n, c) => api.page(n, c.controller().signal));
 

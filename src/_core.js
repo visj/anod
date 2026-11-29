@@ -404,7 +404,7 @@ var ART = null;
 
 /**
  * The outermost owner of each tree a c.fatal() ended since the last
- * flush ended, for isKilled(), each followed by its FATAL, for root()
+ * flush ended, for isKilled(), each followed by its FATAL, for c.root()
  * to throw (startRoot).
  * @type {Array<Owner | Receiver | Defect>}
  */
@@ -489,12 +489,14 @@ SignalProto._refresh =
 // Receiver#_read — internal dep tracking, called from c.get(), c.error() and track()
 ComputeProto._read = EffectProto._read = _read;
 
-/* Factories: signal(), root(), and those on every owner. */
+/* Factories. Every node is made through a context: c.signal() and
+ * c.root() on every one, the receivers on those that own. */
 
 /**
- * Creates a signal. A write notifies when the value is not `===` the
- * current one. For an object changed in place, c.touch(s, fn) changes
- * it and notifies.
+ * c.signal(value): creates a signal. A write notifies when the value is
+ * not `===` the current one. For an object changed in place, c.touch(s,
+ * fn) changes it and notifies. A signal has no owner, whichever context
+ * makes it: it is collected when nothing reads it.
  * @template T
  * @param {T} value
  * @returns {Signal<T>}
@@ -516,6 +518,9 @@ function keepPrev(c, prev) {
 }
 
 /**
+ * c.root(fn): creates a root, a tree of its own that lives until it is
+ * disposed. Whichever context makes it, nothing owns it: its errors
+ * and a c.fatal() in it end at the root.
  * @param {function(Root): void} fn
  * @returns {Root}
  */
@@ -524,6 +529,10 @@ function root(fn) {
 	startRoot(node, fn);
 	return node;
 }
+
+/** Root and Effect inherit them; a compute's context has them too. */
+ClockProto.signal = ComputeProto.signal = signal;
+ClockProto.root = ComputeProto.root = root;
 
 /**
  * Creates a compute, or a task when async is FLAG_ASYNC.
@@ -4381,7 +4390,7 @@ function endRun(node, error) {
  * on Root (compute, effect, task, etc.) use `this` (the root) as the owner.
  * The fn is a run: what it writes, refreshes or disposes is queued, and
  * lands once it has returned, as one tick; a c.fatal() in it tears the
- * tree down then, and root() throws the FATAL. A root created inside a
+ * tree down then, and c.root() throws the FATAL. A root created inside a
  * running node stays in its transaction, and the dependency fence is
  * kept. If `fn` or its tick throws, the caller never gets the root
  * back, so it is disposed, and the error is thrown first.
@@ -4400,7 +4409,7 @@ function startRoot(root, fn) {
 				disposeNode(root);
 				throw error;
 			}
-			/** A c.fatal() ended its own tree: root() throws the FATAL to
+			/** A c.fatal() ended its own tree: c.root() throws the FATAL to
 			 *  the creator, which holds the root, and to no one else. The
 			 *  teardown waits for the tick. */
 			let i = KILLED.indexOf(root);
@@ -4431,7 +4440,7 @@ function startRoot(root, fn) {
 	} finally {
 		IDLE = true;
 	}
-	/** The tick's flush throws an error no handler took: root() throws
+	/** The tick's flush throws an error no handler took: c.root() throws
 	 *  it too, so the caller never gets the root, which is disposed. Its
 	 *  teardown's errors go behind the tick's. */
 	if (queued()) {
@@ -5016,8 +5025,6 @@ export {
 	addOwned,
 	startRoot,
 	startEffect,
-	signal,
-	root,
 	flush,
 	CYCLE,
 	ClockProto,

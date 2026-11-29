@@ -1,5 +1,5 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
-import { signal, root, c, Mode, Status } from "#anod";
+import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 
 /**
@@ -79,9 +79,9 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
      */
     test("reading after c.suspend(task, onResolve) does not deafen an unrelated effect", () => {
         const t = c.task((cx) => cx.suspend(new Promise(() => {}), (v) => v));
-        const a = signal(0);
-        const a2 = signal(0);
-        const b = signal(0);
+        const a = c.signal(0);
+        const a2 = c.signal(0);
+        const b = c.signal(0);
         const log = [];
         c.effect((cx) => {
             cx.get(a2);
@@ -112,9 +112,9 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
 
     /** Same, with the setup-function form in a sync effect (ComputeContext declares it). */
     test("reading after c.suspend(setupFn) in a spawn does not deafen an unrelated effect", () => {
-        const a = signal(0);
-        const a2 = signal(0);
-        const b = signal(0);
+        const a = c.signal(0);
+        const a2 = c.signal(0);
+        const b = c.signal(0);
         const log = [];
         c.effect((cx) => {
             cx.get(a2);
@@ -145,9 +145,9 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
 
     /** Same, with c.loading() as the read after the suspend, in a task. */
     test("c.loading() after c.suspend(setupFn) in a task does not deafen an unrelated effect", () => {
-        const a = signal(0);
-        const a2 = signal(0);
-        const b = signal(0);
+        const a = c.signal(0);
+        const a2 = c.signal(0);
+        const b = c.signal(0);
         const log = [];
         c.effect((cx) => {
             cx.get(a2);
@@ -185,8 +185,8 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
      * Actual: the task is not re-run and stays at its old value.
      */
     test("a task re-runs when a compute it read after a loading callback suspend changes", async () => {
-        const a = signal(1);
-        const s = signal(1);
+        const a = c.signal(1);
+        const s = c.signal(1);
         const cmp = c.compute((cx) => cx.get(s) * 10);
         let runs = 0;
         let resolve;
@@ -218,9 +218,9 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
      */
     test("a disposed spawn is not left in the subscribers of a sender it read after a loading suspend", () => {
         const t = c.task((cx) => cx.suspend(new Promise(() => {}), (v) => v));
-        const a = signal(1);
-        const b = signal(2);
-        const x = signal(3);
+        const a = c.signal(1);
+        const b = c.signal(2);
+        const x = c.signal(3);
         const e = c.spawn((cx) => {
             cx.get(a);
             cx.get(b);
@@ -240,8 +240,8 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
      */
     test("re-runs do not pile up subscriptions to a sender read after a loading suspend", async () => {
         const t = c.task((cx) => cx.suspend(new Promise(() => {}), (v) => v));
-        const a = signal(0);
-        const b = signal(0);
+        const a = c.signal(0);
+        const b = c.signal(0);
         c.effect((cx) => {
             cx.get(b);
         });
@@ -266,7 +266,7 @@ describe("25: c.lock() is never released when an activation finishes synchronous
      * Expected: 3 runs. Actual: 1; FLAG_SHIELD is only cleared by _settle.
      */
     test("a sync effect that locks re-runs on the next change", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         let runs = 0;
         c.effect((cx) => {
             cx.get(s);
@@ -286,7 +286,7 @@ describe("25: c.lock() is never released when an activation finishes synchronous
      */
     test("a sync effect that locks is disposed with its owner", () => {
         let cleaned = 0;
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.effect((cx) => {
                 cx.shield(true);
                 cx.cleanup(() => {
@@ -300,7 +300,7 @@ describe("25: c.lock() is never released when an activation finishes synchronous
 
     /** Expected: 2 runs. Actual: 1. */
     test("a spawn whose body returns synchronously after lock() re-runs", async () => {
-        const s = signal(0);
+        const s = c.signal(0);
         let runs = 0;
         c.spawn((cx) => {
             cx.get(s);
@@ -321,7 +321,7 @@ describe("25: c.lock() is never released when an activation finishes synchronous
      */
     test("a sync effect that locks and throws is disposed", () => {
         let cleaned = 0;
-        root((r) => {
+        c.root((r) => {
             r.recover(() => true);
             r.effect((cx) => {
                 cx.cleanup(() => cleaned++);
@@ -357,11 +357,11 @@ describeSrc("27: a callback that settles synchronously ends a spawn's activation
      * Expected: `b` does not list the disposed spawn. Actual: it does.
      */
     test("a spawn disposed by a synchronous reject does not stay subscribed to its deps", () => {
-        const a = signal(0);
-        const b = signal(0);
+        const a = c.signal(0);
+        const b = c.signal(0);
         let sp;
         try {
-            root((r) => {
+            c.root((r) => {
                 r.spawn((cx) => {
                     /** Taken from the context: the creation may throw. */
                     sp = cx._node;
@@ -386,7 +386,7 @@ describeSrc("27: a callback that settles synchronously ends a spawn's activation
     test("a synchronous reject reaches the creator, as a throw in the body does", () => {
         let thrown = null;
         try {
-            root((r) => {
+            c.root((r) => {
                 r.spawn((cx) => {
                     cx.suspend((res, rej) => rej(new Error("x")));
                 });
@@ -400,9 +400,9 @@ describeSrc("27: a callback that settles synchronously ends a spawn's activation
 
     /** The recover handler sees the reject, as it would see a throw. */
     test("a synchronous reject in a re-run goes to recover", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const seen = [];
-        root((r) => {
+        c.root((r) => {
             r.recover((err) => {
                 seen.push(err.error.message);
                 return true;
@@ -424,9 +424,9 @@ describeSrc("27: a callback that settles synchronously ends a spawn's activation
      * Expected: the re-run's finalizer runs. Actual: it never does.
      */
     test("a callback that resolves synchronously in a re-run finishes that run", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const order = [];
-        root((r) => {
+        c.root((r) => {
             r.spawn((cx) => {
                 let v = cx.get(s);
                 cx.finalize(() => order.push("finalize " + v));
@@ -450,7 +450,7 @@ describe("30: an async settle notifies, whatever c.equal() says", () => {
      * PORTED to callbacks (2026-11-28).
      */
     test("c.equal(true) in a step still ends the loading its readers saw", async () => {
-        const id = signal(1);
+        const id = c.signal(1);
         const t = c.task((cx, prev) => {
             cx.get(id);
             return cx.suspend(Promise.resolve({ name: "same" }), (data) => {
@@ -472,7 +472,7 @@ describe("30: an async settle notifies, whatever c.equal() says", () => {
     /** PORTED to callbacks (2026-11-28). */
     test("c.equal(false) in a step notifies subscribers of the same reference", async () => {
         const shared = { n: 0 };
-        const s = signal(0);
+        const s = c.signal(0);
         const t = c.task((cx) => {
             cx.get(s);
             return cx.suspend(Promise.resolve(), () => {
@@ -506,7 +506,7 @@ describe("31: c.refuse() in an async task exposes the previous value as its erro
      * microtask later.
      */
     test("a reader in the same flush never sees the previous value as the error", async () => {
-        const s = signal(5);
+        const s = c.signal(5);
         const t = c.task((cx) => {
             const v = cx.get(s);
             if (v < 0) {
@@ -550,7 +550,7 @@ describeSrc("32: disposed senders are accepted by the bound factories", () => {
      */
     test("a bound effect over a disposed compute does not run with null", () => {
         let s;
-        const other = root((r) => {
+        const other = c.root((r) => {
             s = r.compute(() => 1);
         });
         c.peek(s);
@@ -576,13 +576,13 @@ describeSrc("D4: a bound node whose dep was disposed", () => {
      */
     test("a bound effect fails with ILLEGAL_READ when it re-runs, without calling its fn", () => {
         let dep;
-        const other = root((r) => {
+        const other = c.root((r) => {
             dep = r.compute(() => 1);
         });
         const errors = [];
         let calls = 0;
         let e;
-        root((r) => {
+        c.root((r) => {
             r.recover((err) => {
                 errors.push(err.error.message);
                 return true;
@@ -601,7 +601,7 @@ describeSrc("D4: a bound node whose dep was disposed", () => {
     /** LAZY skips the first run, so deferEffect needs the check too. */
     test("a deferred bound effect over a disposed compute throws, and is not linked", () => {
         let s;
-        const other = root((r) => {
+        const other = c.root((r) => {
             s = r.compute(() => 1);
         });
         c.peek(s);
@@ -618,7 +618,7 @@ describeSrc("D4: a bound node whose dep was disposed", () => {
 
     test("a bound compute over a disposed compute starts errored, and is not linked", () => {
         let s;
-        const other = root((r) => {
+        const other = c.root((r) => {
             s = r.compute(() => 1);
         });
         c.peek(s);
@@ -637,7 +637,7 @@ describeSrc("D4: a bound node whose dep was disposed", () => {
 
 describe("D2: an owner's children are disposed before its cleanups run", () => {
     test("on re-run, the previous run's child is disposed before the parent's cleanup runs", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         c.effect((cx) => {
             const v = cx.get(s);
@@ -664,7 +664,7 @@ describe("D2: an owner's children are disposed before its cleanups run", () => {
 
     test("a root's children are disposed before the root's cleanup runs", () => {
         const log = [];
-        const r = root((r) => {
+        const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
             r.effect((cx) => {
                 cx.cleanup(() => log.push("child"));
@@ -677,7 +677,7 @@ describe("D2: an owner's children are disposed before its cleanups run", () => {
     /** The child's error is the parent's error, so the parent's cleanup
      *  must not be skipped by it. */
     test("a child whose cleanup throws on re-run still lets the parent's cleanup run", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const log = [];
         c.effect((cx) => {
             cx.recover(() => true);
@@ -701,7 +701,7 @@ describe("D2: an owner's children are disposed before its cleanups run", () => {
      * there, the parent re-runs.
      */
     test("a child's cleanup error on re-run reaches the previous run's recover handler", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const caught = [];
         let runs = 0;
         const parent = c.effect((cx) => {
@@ -739,8 +739,8 @@ describe("33: an error escaping a flush's pre-run check deafens queued effects",
      * Expected: E2 runs for s2 and for `other`. Actual: E2 never runs again.
      */
     test("a cycle error from an effect's pre-run check does not deafen an unrelated effect", () => {
-        const s = signal(0);
-        const s2 = signal(0);
+        const s = c.signal(0);
+        const s2 = c.signal(0);
         const x = c.compute((cx) => cx.get(s));
         const y = c.compute((cx) => cx.get(s2));
         let b = null;
@@ -764,7 +764,7 @@ describe("33: an error escaping a flush's pre-run check deafens queued effects",
             } catch (err) {}
             log.push("E1");
         });
-        const other = signal(0);
+        const other = c.signal(0);
         c.effect((cx) => {
             cx.get(s2);
             cx.get(other);
@@ -788,8 +788,8 @@ describe("33: an error escaping a flush's pre-run check deafens queued effects",
      * Expected: E2 runs for s2 and for `other`.
      */
     test("a cycle error from an eager compute's pre-run check does not deafen an unrelated effect", () => {
-        const s = signal(0);
-        const s2 = signal(0);
+        const s = c.signal(0);
+        const s2 = c.signal(0);
         const x = c.compute((cx) => cx.get(s));
         const y = c.compute((cx) => cx.get(s2));
         let b = null;
@@ -818,7 +818,7 @@ describe("33: an error escaping a flush's pre-run check deafens queued effects",
             Mode.Eager
         );
         const log = [];
-        const other = signal(0);
+        const other = c.signal(0);
         c.effect((cx) => {
             cx.get(s2);
             cx.get(other);
@@ -850,10 +850,10 @@ describeSrc("34: node functions that run while the engine is idle", () => {
      * PORTED to callbacks (2026-11-28).
      */
     test("a shielded spawn replayed at release keeps its deps when its body writes a signal", async () => {
-        const s = signal(1);
-        const mode = signal(false);
-        const extra = signal(0);
-        const busy = signal(0);
+        const s = c.signal(1);
+        const mode = c.signal(false);
+        const extra = c.signal(0);
+        const busy = c.signal(0);
         const resolvers = [];
         let runs = 0;
         const sp = c.spawn((cx) => {
@@ -890,11 +890,11 @@ describeSrc("34: node functions that run while the engine is idle", () => {
      * PORTED to callbacks (2026-11-28).
      */
     test("a task re-run for a dep a soft shield held back keeps its deps when its body writes a signal", async () => {
-        const s = signal(1);
-        const token = signal("a");
-        const mode = signal(false);
-        const extra = signal(0);
-        const busy = signal(0);
+        const s = c.signal(1);
+        const token = c.signal("a");
+        const mode = c.signal(false);
+        const extra = c.signal(0);
+        const busy = c.signal(0);
         const resolvers = [];
         let runs = 0;
         const t = c.task((cx) => {
@@ -933,9 +933,9 @@ describeSrc("34: node functions that run while the engine is idle", () => {
      * c.suspend(tick()), in place of a raw await.
      */
     test("an idle c.set from a node does not run a dep compute while idle", async () => {
-        const s = signal(1);
-        const trig = signal(0);
-        const busy = signal(0);
+        const s = c.signal(1);
+        const trig = c.signal(0);
+        const busy = c.signal(0);
         let kRuns = 0;
         let eRuns = 0;
         let nested = 0;
@@ -983,8 +983,8 @@ describe("35: a throwing cleanup on re-run leaves the previous run's children al
      * again. Actual: it is still alive and re-runs on other.set(1).
      */
     test("the previous run's child is disposed when the parent's cleanup throws", () => {
-        const s = signal(0);
-        const other = signal(0);
+        const s = c.signal(0);
+        const other = c.signal(0);
         const log = [];
         let child = null;
         c.effect((cx) => {
@@ -1024,7 +1024,7 @@ describeSrc("36: c.suspend(task) in a stable task drops the task", () => {
      * PORTED to callbacks (2026-11-28).
      */
     test("a STABLE task keeps the task it suspends on", async () => {
-        const s = signal(1);
+        const s = c.signal(1);
         const t = c.task((cx) => cx.get(s) * 10);
         let runs = 0;
         const outer = c.task((cx) => {
@@ -1052,7 +1052,7 @@ describe("37: a cleanup error that is already a Defect is wrapped again", () => 
      * and the next change runs the compute again.
      */
     test("a compute whose cleanup panics fails its re-run with that Defect", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const comp = c.compute((cx) => {
             const v = cx.get(s);
             cx.cleanup(() => {
@@ -1081,7 +1081,7 @@ describe("D1: an effect's controller is aborted on every re-run", () => {
      * registered with { signal } leaked on every re-run.
      */
     test("a sync effect's controller is aborted when the effect re-runs", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const ctrls = [];
         c.effect((cx) => {
             cx.get(s);
@@ -1103,7 +1103,7 @@ describeSrc("D9: a callback suspend waits for the fn to return", () => {
         const order = [];
         let thrown = null;
         try {
-            root((r) => {
+            c.root((r) => {
                 r.spawn((cx) => {
                     cx.suspend((res, rej) => rej(new Error("x")));
                     order.push("after");
@@ -1123,10 +1123,10 @@ describeSrc("D9: a callback suspend waits for the fn to return", () => {
      * them, and the links do not pile up.
      */
     test("reads in a held task callback re-run the node, without piling up links", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         let runs = 0;
         let sp;
-        root((r) => {
+        c.root((r) => {
             const t = r.task((cx) => cx.suspend((res) => res(1)));
             sp = r.spawn((cx) => {
                 runs++;
@@ -1147,7 +1147,7 @@ describeSrc("D9: a callback suspend waits for the fn to return", () => {
      * resolve is dropped, so it can't settle a later run.
      */
     test("a throw after a synchronous resolve drops the held resolve", () => {
-        const s = signal(0);
+        const s = c.signal(0);
         const t = c.task((cx) => {
             if (cx.get(s) === 0) {
                 cx.suspend((res) => res(1));
@@ -1195,7 +1195,7 @@ describe("D10: a wait that closes a wait cycle is rejected", () => {
     test("two tasks waiting on each other both fail", async () => {
         const gate = deferred();
         let a, b;
-        root((r) => {
+        c.root((r) => {
             a = r.task((cx) => {
                 return cx.suspend(gate.promise, () => cx.suspend(b, (v) => v));
             });
@@ -1217,7 +1217,7 @@ describe("D10: a wait that closes a wait cycle is rejected", () => {
     test("a cycle through a third task is found", async () => {
         const gate = deferred();
         let a, b, d;
-        root((r) => {
+        c.root((r) => {
             a = r.task((cx) => {
                 return cx.suspend(gate.promise, () => cx.suspend(b, (v) => v));
             });
@@ -1239,7 +1239,7 @@ describe("D10: a wait that closes a wait cycle is rejected", () => {
         const gate = deferred();
         const other = deferred();
         let a, b, x;
-        root((r) => {
+        c.root((r) => {
             x = r.task((cx) => cx.suspend(other.promise, (v) => v));
             a = r.task((cx) => {
                 return cx.suspend(gate.promise, () => cx.suspend(b, (v) => v));
@@ -1264,7 +1264,7 @@ describe("D10: a wait that closes a wait cycle is rejected", () => {
     test("a diamond of waits settles", async () => {
         const gate = deferred();
         let top, left, right;
-        root((r) => {
+        c.root((r) => {
             const base = r.task((cx) => {
                 return cx.suspend(gate.promise, () => 1);
             });
@@ -1287,7 +1287,7 @@ describeSrc("D10: shield bookkeeping", () => {
     test("a shielded spawn disposed on its own leaves its owner's children", async () => {
         const d = deferred();
         let spawn;
-        const r1 = root((r) => {
+        const r1 = c.root((r) => {
             r.effect(() => {});
             spawn = r.spawn((sc) => {
                 sc.shield(true);
@@ -1316,9 +1316,9 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
      * Actual: `outer` is subscribed twice.
      */
     test("a task resolved before the outer node reads a shared dep is not subscribed twice", () => {
-        const s = signal(1);
-        const u = signal(100);
-        const k = signal(0);
+        const s = c.signal(1);
+        const u = c.signal(100);
+        const k = c.signal(0);
         let resolveT = null;
         const t = c.task((cx) => {
             const v = cx.get(s) + cx.get(u);
@@ -1336,7 +1336,7 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
             }
             return cx.get(s);
         });
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 cx.get(outer);
             });
@@ -1359,10 +1359,10 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
      * Actual: `outer` loses `s` and stays at 8.
      */
     test("a compute keeps a dep it read before resolving a task", () => {
-        const s = signal(1);
-        const u = signal(100);
-        const k = signal(0);
-        const w = signal(7);
+        const s = c.signal(1);
+        const u = c.signal(100);
+        const k = c.signal(0);
+        const w = c.signal(7);
         let resolveT = null;
         c.task((cx) => {
             const v = cx.get(s) + cx.get(u);
@@ -1380,7 +1380,7 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
             }
             return sv + (kv > 0 ? cx.get(w) : 0);
         });
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 cx.get(outer);
             });
@@ -1393,10 +1393,10 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
 
     /** Same in an effect, as when a transport's send() answers at once. */
     test("an effect keeps a dep it read before resolving a task", () => {
-        const s = signal(1);
-        const u = signal(100);
-        const k = signal(0);
-        const w = signal(7);
+        const s = c.signal(1);
+        const u = c.signal(100);
+        const k = c.signal(0);
+        const w = c.signal(7);
         let resolveT = null;
         c.task((cx) => {
             const v = cx.get(s) + cx.get(u);
@@ -1414,7 +1414,7 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
             }
         };
         const seen = [];
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 const kv = cx.get(k);
                 const sv = cx.get(s);
@@ -1440,8 +1440,8 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
      * PORTED to callbacks (2026-11-28). The waiter is a callback waiter.
      */
     test("a compute keeps a subscriber of the task it resolves", async () => {
-        const k = signal(0);
-        const w = signal(7);
+        const k = c.signal(0);
+        const w = c.signal(7);
         let resolveT = null;
         const t = c.task((cx) => {
             cx.suspend((resolve) => {
@@ -1450,7 +1450,7 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
         });
         const C = c.compute((cx) => (cx.loading(t) ? -1 : cx.get(t)));
         let outer;
-        root((r) => {
+        c.root((r) => {
             r.spawn((cx) => {
                 cx.suspend(t, () => { });
             });
@@ -1485,7 +1485,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
      * Actual: `outer` stays at -1.
      */
     test("a task resolved in another node's run settles after it, like a write", () => {
-        const k = signal(0);
+        const k = c.signal(0);
         let resolveT = null;
         const t = c.task((cx) => {
             cx.suspend((resolve) => {
@@ -1504,7 +1504,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
             }
             return v;
         });
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 cx.get(outer);
             });
@@ -1517,7 +1517,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
 
     /** Same for a reject. */
     test("a task rejected in another node's run errors after it", () => {
-        const k = signal(0);
+        const k = c.signal(0);
         let rejectT = null;
         const t = c.task((cx) => {
             cx.suspend((resolve, reject) => {
@@ -1525,7 +1525,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
             });
         });
         const seen = [];
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 const kv = cx.get(k);
                 seen.push(cx.loading(t) ? "loading" : t.is(Status.Error) ? "error" : "value");
@@ -1553,9 +1553,9 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
      * PORTED to callbacks (2026-11-28). The waiter is a callback waiter.
      */
     test("a subscriber of the task is not left stale", async () => {
-        const k = signal(0);
-        const w = signal(7);
-        const base = signal(1);
+        const k = c.signal(0);
+        const w = c.signal(7);
+        const base = c.signal(1);
         let resolveT = null;
         const t = c.task((cx) => {
             cx.get(base);
@@ -1565,7 +1565,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
         });
         const C = c.compute((cx) => (cx.loading(t) ? -1 : cx.get(t)));
         let outer;
-        root((r) => {
+        c.root((r) => {
             r.spawn((cx) => {
                 cx.suspend(t, () => { });
             });
@@ -1605,7 +1605,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
      * Actual, with the queue but without the fix: `C` is stuck at -1.
      */
     test("a settle in a drain does not leave its readers a tick behind", async () => {
-        const base = signal(1);
+        const base = c.signal(1);
         let resolveT = null;
         const t = c.task((cx) => {
             cx.get(base);
@@ -1614,7 +1614,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
             });
         });
         const C = c.compute((cx) => (cx.loading(t) ? -1 : cx.get(t)));
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 cx.get(C);
             });
@@ -1629,8 +1629,8 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
 
     /** Guard, same, with the resolve made in an effect's run. */
     test("a settle from an effect's run does not leave its readers a tick behind", async () => {
-        const base = signal(1);
-        const go = signal(0);
+        const base = c.signal(1);
+        const go = c.signal(0);
         let resolveT = null;
         const t = c.task((cx) => {
             cx.get(base);
@@ -1639,7 +1639,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
             });
         });
         const C = c.compute((cx) => (cx.loading(t) ? -1 : cx.get(t)));
-        root((r) => {
+        c.root((r) => {
             r.effect((cx) => {
                 cx.get(C);
             });

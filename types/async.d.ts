@@ -1,14 +1,15 @@
 /**
  * The async runtime, anod/async: tasks, spawns, channels, suspend and
  * posts. Its declarations add what it installs to the engine's
- * (internal.d.ts): c.task(), c.spawn(), c.post(), a context's
- * controller() and an effect's shield(). They exist once a program
+ * (internal.d.ts): c.task(), c.spawn(), c.channel(), c.post(), a
+ * context's controller() and an effect's shield(). They exist once a program
  * imports "anod" or "anod/async", as the methods do at run time; with
  * "anod/core" alone, they don't.
  */
 import type {
 	Compute,
 	ComputeContext,
+	Creator,
 	Defect,
 	Effect,
 	EffectContext,
@@ -100,7 +101,7 @@ export interface Poster {
  * The context of one post. A post runs to completion: nothing re-runs
  * or disposes it. It has no owner: its failure is its channel's.
  */
-export interface Post extends Writer, Poster {
+export interface Post extends Writer, Poster, Creator {
 	/**
 	 * The post's request: `request(resolve, reject)` is called when it is
 	 * the post's turn, so the posts to a channel send one at a time, in
@@ -221,6 +222,14 @@ export interface SpawnContext extends EffectContext, Suspender {
 export interface SpawnReader extends SpawnContext, Reader {}
 
 declare module "./internal.js" {
+	interface Creator {
+		/**
+		 * Creates a channel: a value that posts write to, `c.post(channel,
+		 * fn)`. Like a signal, it has no owner.
+		 */
+		channel<T>(value: T): Channel<T>;
+	}
+
 	interface Context {
 		/** The AbortController of this run. */
 		controller(): AbortController;
@@ -305,4 +314,3 @@ declare module "./internal.js" {
 	}
 }
 
-export declare function channel<T>(value: T): Channel<T>;

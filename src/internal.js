@@ -35,7 +35,5 @@ export {
 	addOwned,
 	startRoot,
 	startEffect,
-	signal,
-	root,
 	flush
 } from "./_core.js";

@@ -1,11 +1,11 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Mode } from "#anod";
+import { c, Mode } from "#anod";
 
 describe("Signal.set", () => {
   describe("updater callback deferral", () => {
     test("set with updater defers callback to drain time", () => {
-      const s1 = signal(0);
-      const s2 = signal(0);
+      const s1 = c.signal(0);
+      const s2 = c.signal(0);
 
       /** Two effects that both increment s2 when s1 changes.
        *  With deferred callbacks, first drain resolves fn(0)=1,
@@ -27,8 +27,8 @@ describe("Signal.set", () => {
     });
 
     test("set with updater resolves against drain-time value", () => {
-      const s1 = signal(0);
-      const s2 = signal(10);
+      const s1 = c.signal(0);
+      const s2 = c.signal(10);
 
       /** Effect sets s2 to a plain value, then an updater. The
        *  updater must see the scheduled value (20), not the
@@ -47,8 +47,8 @@ describe("Signal.set", () => {
 
   describe("writes inside a run", () => {
     test("set from inside effect schedules to drain queue", () => {
-      const s1 = signal(0);
-      const s2 = signal(100);
+      const s1 = c.signal(0);
+      const s2 = c.signal(100);
       let observed = [];
 
       /** This effect reads both signals. It must see a consistent
@@ -73,7 +73,7 @@ describe("Signal.set", () => {
 
     /** Changed 2026-11-23 (snapshot): the write guard is dropped. */
     test("the writer is re-run by its own write, until it writes no change", () => {
-      const s = signal(0), t = signal(0);
+      const s = c.signal(0), t = c.signal(0);
       const log = [];
       c.effect((cx) => {
         const tv = cx.get(t);
@@ -89,7 +89,7 @@ describe("Signal.set", () => {
       expect(log).toEqual([[0, 0], [1, 0], [1, 10], [1, 3], [1, 10]]);
       expect(c.peek(s)).toBe(10);
 
-      const u = signal(0);
+      const u = c.signal(0);
       let runs = 0;
       c.effect((cx) => {
         runs++;
@@ -103,7 +103,7 @@ describe("Signal.set", () => {
     });
 
     test("a later write by another node in the same drain still re-runs the writer", () => {
-      const s = signal(0), go = signal(0);
+      const s = c.signal(0), go = c.signal(0);
       const log = [];
       c.effect((cx) => {
         log.push("A " + cx.get(s));
@@ -123,7 +123,7 @@ describe("Signal.set", () => {
     });
 
     test("a writer that reads the signal it writes through a compute re-runs once on its own write", () => {
-      const s = signal(1), go = signal(0);
+      const s = c.signal(1), go = c.signal(0);
       let runs = 0;
       const seen = [];
       const k = c.compute((cx) => cx.get(s) * 10);
@@ -144,7 +144,7 @@ describe("Signal.set", () => {
     });
 
     test("a compute writer re-runs once on its own write, and not on a later no-op change", () => {
-      const t = signal(0), s = signal(0), w = signal(0);
+      const t = c.signal(0), s = c.signal(0), w = c.signal(0);
       const d = c.compute((cx) => cx.get(s) + (cx.get(w) > 100 ? 1 : 0));
       let runs = 0;
       const writer = c.compute((cx) => {
@@ -165,7 +165,7 @@ describe("Signal.set", () => {
     });
 
     test("a bound effect is re-run once by the write it made through its dep, and not by a later no-op change", () => {
-      const s = signal(0), w = signal(0);
+      const s = c.signal(0), w = c.signal(0);
       const d = c.compute((cx) => cx.get(s) + (cx.get(w) > 100 ? 1 : 0));
       const log = [];
       let n = 0;
@@ -182,10 +182,10 @@ describe("Signal.set", () => {
 
     test("an EAGER compute that writes a signal it reads re-runs once on each own write", () => {
       /** Changed 2026-11-23 (snapshot): the root fn is a run, so the reader made in it first sees the old mirror. */
-      const src = signal(1), mirror = signal(0);
+      const src = c.signal(1), mirror = c.signal(0);
       let runs = 0;
       const seen = [];
-      root((r) => {
+      c.root((r) => {
         r.compute((cx) => {
           runs++;
           const v = cx.get(src) + cx.get(mirror);
@@ -201,7 +201,7 @@ describe("Signal.set", () => {
 
     /** Changed 2026-11-23 (snapshot): the write guard is dropped. */
     test("a write from a cleanup re-runs the node too, until it writes no change", () => {
-      const s = signal(0), t = signal(0);
+      const s = c.signal(0), t = c.signal(0);
       const log = [];
       c.effect((cx) => {
         const tv = cx.get(t);
@@ -215,7 +215,7 @@ describe("Signal.set", () => {
     });
 
     test("a lazy compute's write lands when a read pulls it, not before", () => {
-      const s = signal(1), out = signal(0);
+      const s = c.signal(1), out = c.signal(0);
       const d = c.compute((cx) => {
         cx.set(out, cx.get(s) * 2);
         return 1;
@@ -229,7 +229,7 @@ describe("Signal.set", () => {
 
     test("get() of a compute whose dep writes a signal it reads returns the value from before that write", () => {
       /** Changed 2026-11-23 (snapshot): D's write lands in the next tick; the pull returns K on the values it read. */
-      const s = signal(0), src = signal(1);
+      const s = c.signal(0), src = c.signal(1);
       const d = c.compute((cx) => {
         const v = cx.get(src);
         cx.set(s, v * 100);
@@ -242,9 +242,9 @@ describe("Signal.set", () => {
     });
 
     test("writes from cleanups during a root's disposal reach readers outside the root, not inside", () => {
-      const s = signal(0);
+      const s = c.signal(0);
       const log = [];
-      const r = root((r) => {
+      const r = c.root((r) => {
         r.effect((cx) => { log.push("in " + cx.get(s)); });
         r.effect((cx) => { cx.cleanup(() => { cx.set(s, 1); }); });
       });
@@ -256,7 +256,7 @@ describe("Signal.set", () => {
 
   describe("chained writers", () => {
     test("three chained writers settle after one write, and the end's reader runs once", () => {
-      const a = signal(0), b = signal(0), d = signal(0), e = signal(0);
+      const a = c.signal(0), b = c.signal(0), d = c.signal(0), e = c.signal(0);
       const seen = [];
       c.effect((cx) => { seen.push(cx.get(e)); });
       c.effect((cx) => { cx.set(e, cx.get(d) + 1); });
@@ -270,7 +270,7 @@ describe("Signal.set", () => {
     });
 
     test("two effects writing one signal in the same flush: the later write wins, and readers run once", () => {
-      const go = signal(0), s = signal("init");
+      const go = c.signal(0), s = c.signal("init");
       const seen = [];
       c.effect((cx) => { seen.push(cx.get(s)); });
       c.effect((cx) => { if (cx.get(go)) { cx.set(s, "first"); } });
@@ -280,9 +280,9 @@ describe("Signal.set", () => {
     });
 
     test("a lazy compute over a signal an effect writes is fresh for a reader created before the writer", () => {
-      const src = signal(1), mid = signal(0);
+      const src = c.signal(1), mid = c.signal(0);
       const seen = [];
-      root((r) => {
+      c.root((r) => {
         const view = r.compute((cx) => "v" + cx.get(mid));
         r.effect(view, (v) => { seen.push(v); });
         r.effect((cx) => { cx.set(mid, cx.get(src) + 1); });
@@ -294,7 +294,7 @@ describe("Signal.set", () => {
 
   describe("queued writes", () => {
     test("inside batch, updaters run in queue order", () => {
-      const s1 = signal(0);
+      const s1 = c.signal(0);
       c.batch(() => {
         c.set(s1, (v) => v + 1);
         c.set(s1, (v) => v * 10);
@@ -303,7 +303,7 @@ describe("Signal.set", () => {
     });
 
     test("inside batch, the last write wins even when it matches the current value", () => {
-      const s1 = signal(0);
+      const s1 = c.signal(0);
       c.batch(() => {
         c.set(s1, 1);
         c.set(s1, 0);
@@ -312,7 +312,7 @@ describe("Signal.set", () => {
     });
 
     test("an unchanged write does not hide a later change from subscribers", () => {
-      const s1 = signal(0);
+      const s1 = c.signal(0);
       let runs = 0;
       c.effect(s1, () => { runs++; });
       runs = 0;
@@ -326,7 +326,7 @@ describe("Signal.set", () => {
     });
 
     test("an updater that writes another signal: both land in one flush, and readers run once", () => {
-      const a = signal(1), b = signal(10);
+      const a = c.signal(1), b = c.signal(10);
       const seen = [];
       c.effect((cx) => { seen.push([cx.get(a), cx.get(b)]); });
       c.batch(() => {
@@ -340,7 +340,7 @@ describe("Signal.set", () => {
 
     /** Changed 2026-11-23 (snapshot): an updater runs at the c.set call, and reads the snapshot. */
     test("an updater that reads a derived value mid-batch sees the snapshot, and leaves it fresh for the writes after it", () => {
-      const price = signal(10), qty = signal(1), history = signal([]);
+      const price = c.signal(10), qty = c.signal(1), history = c.signal([]);
       const seen = [];
       const total = c.compute((cx) => cx.get(price) * cx.get(qty));
       const label = c.compute((cx) => "$" + cx.get(total));
@@ -356,7 +356,7 @@ describe("Signal.set", () => {
     });
 
     test("a compute an updater pulls between two writes of one signal catches the second write", () => {
-      const s = signal(0), log = signal([]);
+      const s = c.signal(0), log = c.signal([]);
       const dbl = c.compute((cx) => cx.get(s) * 2);
       const seen = [];
       c.effect((cx) => { seen.push(cx.get(dbl)); });

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 
 /**
  * Branches the suite never reached: a suspend in a sync node, a
@@ -35,7 +35,7 @@ describe("c.suspend() in a sync node", () => {
       return 1;
     });
     let seen;
-    const r = root((r) => {
+    const r = c.root((r) => {
       r.effect((cx) => {
         seen = cx.error(p);
       });
@@ -47,7 +47,7 @@ describe("c.suspend() in a sync node", () => {
 
   test("an effect that suspends fails to its handler", () => {
     const errors = [];
-    const r = root((r) => {
+    const r = c.root((r) => {
       r.recover((err) => {
         errors.push(msg(err));
       });
@@ -64,7 +64,7 @@ describe("a task suspend after a callback suspend in the same fn", () => {
   test("throws SUSPEND_TWICE, whether the callback's task is loading or settled", () => {
     const d = deferred();
     const errors = [];
-    const r = root((r) => {
+    const r = c.root((r) => {
       const loading = r.task((cx) => d.promise);
       const ready = r.task(() => 1);
       r.spawn((cx) => {
@@ -100,7 +100,7 @@ describe("a spawn disposed from inside a step", () => {
     const g2 = deferred();
     const log = [];
     let sp;
-    const r = root((r) => {
+    const r = c.root((r) => {
       sp = r.spawn((cx) => {
         cx.cleanup(() => log.push("clean"));
         cx.suspend(g1.promise, (a) => {
@@ -129,7 +129,7 @@ describe("a wait graph that reaches a task twice", () => {
     const delay = deferred();
     let n;
     const got = [];
-    const r = root((r) => {
+    const r = c.root((r) => {
       const d = r.task((cx) => { cx.suspend(gate.promise, (v) => v); });
       const b = r.task((cx) => { cx.suspend(d, (v) => v + "b"); });
       const cc = r.task((cx) => { cx.suspend(d, (v) => v + "c"); });

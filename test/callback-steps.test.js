@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 
 /**
  * Callback steps, c.suspend(x, onResolve, onReject), in a task and in a
@@ -31,7 +31,7 @@ describe("a task with callback steps", () => {
 	});
 
 	test("a bound task's step gets the dep's value", async () => {
-		const s = signal(2);
+		const s = c.signal(2);
 		const t = c.task(s, (val, c) => c.suspend(Promise.resolve(val), (x) => x * 10));
 		c.peek(t);
 		await settle();
@@ -55,7 +55,7 @@ describe("a spawn with callback steps", () => {
 	test("a disposal from inside a step lands when the step returns, as a write does: the settled step after it never runs", async () => {
 		const log = [];
 		let sp;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			sp = r.spawn((c) => {
 				c.cleanup(() => log.push("finally"));
 				c.suspend(Promise.resolve(), () => {
@@ -78,7 +78,7 @@ describe("a spawn with callback steps", () => {
 
 	test("a step's throw goes to c.recover()", async () => {
 		const errors = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.recover((err) => {
 				errors.push(err.error.message);
 				return true;

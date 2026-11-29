@@ -1,5 +1,5 @@
 import { describe, test, expect, collectAsync, expectCollected } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -71,7 +71,7 @@ describe("pull-flow: c.loading() with tasks", () => {
 	});
 
 	test("task re-runs when dep changes, effect re-waits", async () => {
-		const s1 = signal(1);
+		const s1 = c.signal(1);
 		let taskRuns = 0;
 		const taskA = c.task((cx) => {
 			taskRuns++;
@@ -159,7 +159,7 @@ describe("pull-flow: c.loading() with tasks", () => {
 
 	test("loading suppresses downstream: effect not notified while task restarts", async () => {
 		let resolveA;
-		const s1 = signal(1);
+		const s1 = c.signal(1);
 		const taskA = c.task((cx) => {
 			cx.get(s1);
 			return cx.suspend(new Promise((r) => { resolveA = r; }), (v) => v);
@@ -191,10 +191,10 @@ describe("pull-flow: c.loading() with tasks", () => {
 
 describe("suspend(promise): memory safety", () => {
 	test("discarded promise does not retain spawn after re-run", async () => {
-		const s1 = signal(1);
+		const s1 = c.signal(1);
 		const promises = [];
 
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((cx) => {
 				const v = cx.get(s1);
 				const p = new Promise((resolve) => {
@@ -230,10 +230,10 @@ describe("suspend(promise): memory safety", () => {
 	});
 
 	test("rapid signal updates: spawn doesn't crash or hang", async () => {
-		const s1 = signal(0);
+		const s1 = c.signal(0);
 		let runs = 0;
 
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((cx) => {
 				runs++;
 				cx.get(s1);
@@ -255,7 +255,7 @@ describe("suspend(promise): memory safety", () => {
 
 	test("task: stale activation promise is discarded", async () => {
 		let resolvers = [];
-		const s1 = signal(1);
+		const s1 = c.signal(1);
 
 		const taskA = c.task((cx) => {
 			const v = cx.get(s1);
@@ -298,7 +298,7 @@ describe("suspend(promise): memory safety", () => {
 		let resolve;
 		let cleanupRan = false;
 
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((cx) => {
 				cx.cleanup(() => { cleanupRan = true; });
 				cx.suspend(new Promise((r2) => { resolve = r2; }), () => {});
@@ -318,11 +318,11 @@ describe("suspend(promise): memory safety", () => {
 	});
 
 	test("spawn re-run aborts controller and clears old promise", async () => {
-		const s1 = signal(1);
+		const s1 = c.signal(1);
 		let aborted = false;
 		let controllers = [];
 
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((cx) => {
 				const ctrl = cx.controller();
 				controllers.push(ctrl);
@@ -354,7 +354,7 @@ describe("suspend(task): two-way binding lifecycle", () => {
 
 		const refs = capture(() => {
 			const nodes = [];
-			const r = root((r) => {
+			const r = c.root((r) => {
 				r.spawn((cx) => {
 					cx.suspend(taskA, () => {});
 				});
@@ -379,7 +379,7 @@ describe("suspend(task): two-way binding lifecycle", () => {
 		const refs = capture(() => {
 			const nodes = [];
 			let taskA;
-			const r = root((r) => {
+			const r = c.root((r) => {
 				taskA = r.task((cx) => cx.suspend(new Promise(() => {}), (v) => v)); // never resolves
 				r.spawn((cx) => {
 					cx.suspend(taskA, () => {});
@@ -402,7 +402,7 @@ describe("suspend(task): two-way binding lifecycle", () => {
 
 		const refs = capture(() => {
 			const nodes = [];
-			const r = root((r) => {
+			const r = c.root((r) => {
 				for (let i = 0; i < 5; i++) {
 					r.spawn((cx) => {
 						cx.suspend(taskA, () => {});
@@ -424,13 +424,13 @@ describe("suspend(task): two-way binding lifecycle", () => {
 	});
 
 	test("task settles, awaiter subscribes, then dep changes — full cycle", async () => {
-		const s1 = signal(1);
+		const s1 = c.signal(1);
 		const taskA = c.task((cx) => cx.suspend(Promise.resolve(cx.get(s1) * 10), (v) => v));
 		await settle();
 
 		let observed = null;
 		let runs = 0;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((cx) => {
 				runs++;
 				cx.suspend(taskA, (v) => {
@@ -454,7 +454,7 @@ describe("suspend(task): two-way binding lifecycle", () => {
 	test("chained tasks: A awaits B awaits C — all freed on dispose", async () => {
 		const refs = capture(() => {
 			const nodes = [];
-			const r = root((r) => {
+			const r = c.root((r) => {
 				const taskC = r.task((cx) => cx.suspend(Promise.resolve(1), (v) => v));
 				const taskB = r.task((cx) => {
 					return cx.suspend(taskC, (v) => cx.suspend(Promise.resolve(v + 1), (w) => w));
@@ -478,10 +478,10 @@ describe("suspend(task): two-way binding lifecycle", () => {
 		let resolve;
 		const taskA = c.task((cx) => cx.suspend(new Promise((r) => { resolve = r; }), (v) => v));
 
-		const s1 = signal(1);
+		const s1 = c.signal(1);
 		let runs = 0;
 
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((cx) => {
 				runs++;
 				cx.get(s1);
@@ -513,14 +513,14 @@ describe("suspend(task): two-way binding lifecycle", () => {
 	});
 
 	test("task value updates propagate to awaiter via dep subscription", async () => {
-		const s1 = signal(1);
+		const s1 = c.signal(1);
 		const taskA = c.task((cx) => cx.suspend(Promise.resolve(cx.get(s1) * 100), (v) => v));
 		await settle();
 		expect(c.peek(taskA)).toBe(100);
 
 		let observed = null;
 		let runs = 0;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((cx) => {
 				runs++;
 				cx.suspend(taskA, (v) => {
@@ -550,7 +550,7 @@ describe("ownership: async nodes and disposal", () => {
 		let taskResolved = false;
 		let spawnResolved = false;
 
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.task((cx) => {
 				return cx.suspend(new Promise((resolve) => setTimeout(resolve, 100, 1)), (v) => {
 					taskResolved = true;
@@ -575,10 +575,10 @@ describe("ownership: async nodes and disposal", () => {
 	});
 
 	test("effect disposal clears owned async nodes", async () => {
-		const s1 = signal(1);
+		const s1 = c.signal(1);
 		let innerRuns = 0;
 
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.effect((eff) => {
 				eff.spawn((cx) => {
 					innerRuns++;
@@ -599,18 +599,18 @@ describe("ownership: async nodes and disposal", () => {
 	});
 
 	test("nested roots with async: inner dispose doesn't affect outer", async () => {
-		const s1 = signal(1);
+		const s1 = c.signal(1);
 		let outerRuns = 0;
 		let innerRuns = 0;
 
-		const outer = root((r) => {
+		const outer = c.root((r) => {
 			r.spawn((cx) => {
 				outerRuns++;
 				cx.get(s1);
 				cx.suspend(tick(), () => {});
 			});
 
-			const inner = root((r2) => {
+			const inner = c.root((r2) => {
 				r2.spawn((cx) => {
 					innerRuns++;
 					cx.get(s1);
@@ -637,7 +637,7 @@ describe("ownership: async nodes and disposal", () => {
 		const taskA = c.task((cx) => cx.suspend(new Promise((r) => { resolve = r; }), (v) => v));
 
 		let observed = null;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((cx) => {
 				cx.suspend(taskA, (v) => {
 					observed = v;
@@ -656,7 +656,7 @@ describe("ownership: async nodes and disposal", () => {
 	test("GC: spawn with long promise chain — all freed after dispose", async () => {
 		const refs = capture(() => {
 			const nodes = [];
-			const r = root((r) => {
+			const r = c.root((r) => {
 				r.spawn((cx) => {
 					cx.suspend(Promise.resolve(1), () => {
 						cx.suspend(Promise.resolve(2), () => {
@@ -684,8 +684,8 @@ describe("ownership: async nodes and disposal", () => {
 	test("GC: task with dep + awaiter + controller — all freed", async () => {
 		const refs = capture(() => {
 			const nodes = [];
-			const r = root((r) => {
-				const s1 = signal(1);
+			const r = c.root((r) => {
+				const s1 = c.signal(1);
 				const taskA = r.task((cx) => {
 					cx.controller();
 					return cx.suspend(Promise.resolve(cx.get(s1)), (v) => v);
@@ -709,7 +709,7 @@ describe("ownership: async nodes and disposal", () => {
 		const refs = capture(() => {
 			const nodes = [];
 			let resolve;
-			const r = root((r) => {
+			const r = c.root((r) => {
 				const taskA = r.task((cx) => cx.suspend(new Promise((r2) => { resolve = r2; }), (v) => v));
 				for (let i = 0; i < 5; i++) {
 					r.spawn((cx) => {
@@ -741,7 +741,7 @@ describe("suspend(tasks[]): concurrent task await", () => {
 		await settle();
 
 		let result = null;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((cx) => {
 				cx.suspend([taskA, taskB, taskC], (v) => {
 					result = v;
@@ -760,7 +760,7 @@ describe("suspend(tasks[]): concurrent task await", () => {
 		const taskC = c.task((cx) => cx.suspend(new Promise((r) => { resolveC = r; }), (v) => v));
 
 		let result = null;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((cx) => {
 				cx.suspend([taskA, taskB, taskC], (v) => {
 					result = v;
@@ -791,7 +791,7 @@ describe("suspend(tasks[]): concurrent task await", () => {
 		await settle();
 
 		let result = null;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((cx) => {
 				cx.suspend([taskA, taskB, taskC], (v) => {
 					result = v;
@@ -813,7 +813,7 @@ describe("suspend(tasks[]): concurrent task await", () => {
 		await settle();
 
 		let caught = null;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((cx) => {
 				cx.recover((err) => { caught = err; return true; });
 				cx.suspend([taskA, taskB, taskC], () => {});
@@ -831,7 +831,7 @@ describe("suspend(tasks[]): concurrent task await", () => {
 		const taskC = c.task((cx) => cx.suspend(new Promise((r) => { resolveC = r; }), (v) => v));
 
 		let result = null;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((cx) => {
 				cx.suspend([taskA, taskB, taskC], (v) => {
 					result = v;
@@ -850,14 +850,14 @@ describe("suspend(tasks[]): concurrent task await", () => {
 	});
 
 	test("subscribes to all tasks after array completes", async () => {
-		const s1 = signal(1);
+		const s1 = c.signal(1);
 		const taskA = c.task((cx) => cx.suspend(Promise.resolve(cx.get(s1) * 10), (v) => v));
 		const taskB = c.task((cx) => cx.suspend(Promise.resolve(cx.get(s1) * 100), (v) => v));
 		await settle();
 
 		let result = null;
 		let runs = 0;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((cx) => {
 				runs++;
 				cx.suspend([taskA, taskB], (v) => {
@@ -880,7 +880,7 @@ describe("suspend(tasks[]): concurrent task await", () => {
 
 	test("does not subscribe during walk (FLAG_BLOCKED)", async () => {
 		let resolveA, resolveB;
-		const s1 = signal(1);
+		const s1 = c.signal(1);
 		const taskA = c.task((cx) => {
 			cx.get(s1);
 			return cx.suspend(new Promise((r) => { resolveA = r; }), (v) => v);
@@ -889,7 +889,7 @@ describe("suspend(tasks[]): concurrent task await", () => {
 
 		let result = null;
 		let runs = 0;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((cx) => {
 				runs++;
 				cx.suspend([taskA, taskB], (v) => {
@@ -923,7 +923,7 @@ describe("suspend(tasks[]): concurrent task await", () => {
 		const taskB = c.task((cx) => cx.suspend(new Promise(() => {}), (v) => v));
 
 		let cleanupRan = false;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((cx) => {
 				cx.cleanup(() => { cleanupRan = true; });
 				cx.suspend([taskA, taskB], () => {});
@@ -938,7 +938,7 @@ describe("suspend(tasks[]): concurrent task await", () => {
 
 	test("empty array: returns empty array immediately", async () => {
 		let result = null;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((cx) => {
 				cx.suspend([], (v) => {
 					result = v;
@@ -955,7 +955,7 @@ describe("suspend(tasks[]): concurrent task await", () => {
 describe("suspend(setupFn): callback constructor", () => {
 	test("settles node when resolve is called", async () => {
 		let result = null;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((c) => {
 				c.suspend((resolve) => {
 					setTimeout(() => resolve(42), 1);
@@ -968,8 +968,8 @@ describe("suspend(setupFn): callback constructor", () => {
 
 	test("sync spawn with callback suspend", async () => {
 		let observed = null;
-		const s = signal(0);
-		const r = root((r) => {
+		const s = c.signal(0);
+		const r = c.root((r) => {
 			const t = r.task(s, (val, c) => {
 				return c.suspend((resolve) => {
 					setTimeout(() => resolve(val * 10), 1);
@@ -988,7 +988,7 @@ describe("suspend(setupFn): callback constructor", () => {
 
 	test("reject path calls error handler", async () => {
 		let caught = null;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((c) => {
 				c.recover((err) => {
 					caught = err;
@@ -1009,8 +1009,8 @@ describe("suspend(setupFn): callback constructor", () => {
 	test("stale activation: resolve is ignored after re-run", async () => {
 		let staleResolve = null;
 		let runs = 0;
-		const trigger = signal(0);
-		const r = root((r) => {
+		const trigger = c.signal(0);
+		const r = c.root((r) => {
 			r.spawn((c) => {
 				runs++;
 				c.get(trigger);
@@ -1033,7 +1033,7 @@ describe("suspend(setupFn): callback constructor", () => {
 
 	test("throws on double suspend with callback", () => {
 		expect(() => {
-			root((r) => {
+			c.root((r) => {
 				r.spawn((c) => {
 					c.suspend((resolve) => {});
 					c.suspend((resolve) => {});
@@ -1055,9 +1055,9 @@ describe("suspend(setupFn): callback constructor", () => {
 			_fire(name) { this._listeners[name]?.(); }
 		}
 
-		const url = signal("ws://localhost");
+		const url = c.signal("ws://localhost");
 		let ws = null;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((c) => {
 				ws = new FakeWS();
 				c.cleanup(() => ws.close());
@@ -1092,7 +1092,7 @@ describe("suspend(setupFn): callback constructor", () => {
 
 describe("suspend(setupFn): resolve and reject", () => {
 	test("code after a setup that resolves at once runs first, and its reads are tracked", () => {
-		const s = signal(1);
+		const s = c.signal(1);
 		const log = [];
 		let self = null;
 		const t = c.task((c) => {
@@ -1141,7 +1141,7 @@ describe("suspend(setupFn): resolve and reject", () => {
 
 		const log = [];
 		let resolve;
-		const r = root((r) => {
+		const r = c.root((r) => {
 			r.spawn((cx) => {
 				cx.finalize(() => log.push("end"));
 				cx.suspend((res) => {
@@ -1170,7 +1170,7 @@ describe("suspend(setupFn): resolve and reject", () => {
 		expect(c.peek(t).type).toBe(Defect.Panic);
 		expect(c.peek(t).error).toBe("bad");
 
-		const s = signal(0);
+		const s = c.signal(0);
 		const caught = [];
 		c.spawn((c) => {
 			const v = c.get(s);
@@ -1220,7 +1220,7 @@ describe("suspend(setupFn): a resolve called while the engine is busy", () => {
 				res = resolve;
 			});
 		}, 0);
-		const trigger = signal(0);
+		const trigger = c.signal(0);
 		const log = [];
 		c.effect((c) => {
 			if (c.get(trigger) === 1) {
@@ -1248,7 +1248,7 @@ describe("suspend(setupFn): a resolve called while the engine is busy", () => {
 				rb = r;
 			});
 		}, 0);
-		const s = signal(0);
+		const s = c.signal(0);
 		const seen = [];
 		c.effect((c) => {
 			seen.push([c.get(s), c.loading([a, b]), c.get(a), c.get(b)]);
@@ -1290,7 +1290,7 @@ describe("suspend(setupFn): a resolve called while the engine is busy", () => {
 				res = resolve;
 			});
 		}, 0);
-		const r = root((c) => {
+		const r = c.root((c) => {
 			c.effect((c) => {
 				c.cleanup(() => res(9));
 			});
@@ -1309,7 +1309,7 @@ describe("suspend(setupFn): a resolve called while the engine is busy", () => {
 		let resolve;
 		let t;
 		const seen = [];
-		const r = root((r) => {
+		const r = c.root((r) => {
 			t = r.task((cx) => {
 				cx.suspend((res) => {
 					resolve = res;

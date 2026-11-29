@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Status } from "#anod";
+import { c, Status } from "#anod";
 
 /**
  * Branches that only a disposal racing a run reaches: a frozen tree, a
@@ -25,11 +25,11 @@ function deferred() {
 
 describe("a disposal asked for while a settle runs", () => {
   test("a task disposed by a dep its settle pulls is disposed after the settle: it finalizes once", async () => {
-    const s = signal(1);
+    const s = c.signal(1);
     const d = deferred();
     const log = [];
     let t;
-    const r = root((r) => {
+    const r = c.root((r) => {
       const k = r.compute((cx) => {
         if (cx.get(s) === 2) {
           c.dispose(t);
@@ -57,7 +57,7 @@ describe("a soft-shielded spawn in a frozen tree", () => {
     const dh = deferred();
     const ds = deferred();
     let sp;
-    const r = root((r) => {
+    const r = c.root((r) => {
       r.cleanup(() => log.push("root clean"));
       r.spawn((cx) => {
         cx.shield(true);
@@ -90,7 +90,7 @@ describe("what waited for a shielded run", () => {
     const log = [];
     const d = deferred();
     let sp;
-    const r = root((r) => {
+    const r = c.root((r) => {
       r.recover(() => log.push("root recover"));
       sp = r.spawn((cx) => {
         cx.shield(true);
@@ -115,7 +115,7 @@ describe("what waited for a shielded run", () => {
     const log = [];
     const d = deferred();
     let sp;
-    const r = root((r) => {
+    const r = c.root((r) => {
       sp = r.spawn((cx) => {
         log.push("run");
         cx.shield(true);

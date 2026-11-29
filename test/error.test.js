@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { signal, root, c, Mode, Status, Defect } from "#anod";
+import { c, Mode, Status, Defect } from "#anod";
 import {  } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -25,7 +25,7 @@ describe("error types", () => {
 
   describe("c.refuse()", () => {
     test("sets error with type REFUSE without throwing", () => {
-      const s1 = signal(1);
+      const s1 = c.signal(1);
       const c1 = c.compute((cx) => {
         let v = cx.get(s1);
         if (v > 10) {
@@ -59,7 +59,7 @@ describe("error types", () => {
     });
 
     test("refuse propagates through bound compute", () => {
-      const s1 = signal(0);
+      const s1 = c.signal(0);
       const c1 = c.compute((cx) => {
         let v = cx.get(s1);
         if (v < 0) {
@@ -83,7 +83,7 @@ describe("error types", () => {
     });
 
     test("refuse recovers and compute re-runs on next change", () => {
-      const s1 = signal(1);
+      const s1 = c.signal(1);
       const c1 = c.compute((cx) => {
         let v = cx.get(s1);
         if (v > 10) {
@@ -115,9 +115,9 @@ describe("error types", () => {
     });
 
     test("panic in effect is caught by recover with correct type", () => {
-      const s1 = signal(0);
+      const s1 = c.signal(0);
       let recovered = null;
-      root((r) => {
+      c.root((r) => {
         r.recover((err) => {
           recovered = err;
           return true;
@@ -136,9 +136,9 @@ describe("error types", () => {
     });
 
     test("a thrown error reaches recover as a PANIC too", () => {
-      const s1 = signal(0);
+      const s1 = c.signal(0);
       let types = [];
-      root((r) => {
+      c.root((r) => {
         r.effect((cx) => {
           cx.recover((err) => {
             types.push(err.type);
@@ -187,9 +187,9 @@ describe("error types", () => {
     });
 
     test("an unexpected throw in an effect goes to recover", () => {
-      const s1 = signal(0);
+      const s1 = c.signal(0);
       let recovered = null;
-      root((r) => {
+      c.root((r) => {
         r.recover((err) => {
           recovered = err;
         });
@@ -216,10 +216,10 @@ describe("Defect identity", () => {
   });
 
   test("a PANIC keeps its identity through a compute chain to an effect's handler", () => {
-    const s = signal(0);
+    const s = c.signal(0);
     let seen = null;
     let a;
-    root((r) => {
+    c.root((r) => {
       a = r.compute((cx) => {
         if (cx.get(s) === 1) {
           throw "deep";
@@ -241,12 +241,12 @@ describe("Defect identity", () => {
   });
 
   test("a REFUSE two computes down: they hold the same Defect, and an effect's handler sees a PANIC with its error", () => {
-    const s = signal(0);
+    const s = c.signal(0);
     const a = c.compute((cx) => (cx.get(s) === 1 ? cx.refuse("deep") : 1));
     const b = c.compute((cx) => cx.get(a) + 1);
     const d = c.compute((cx) => cx.get(b) + 1);
     const seen = [];
-    root((r) => {
+    c.root((r) => {
       r.effect((cx) => {
         cx.recover((err) => seen.push(err));
         cx.get(d);
@@ -263,7 +263,7 @@ describe("Defect identity", () => {
   test("an effect that catches a PANIC and throws it again keeps its identity", () => {
     const k = c.compute((cx) => { throw "id"; });
     let seen;
-    root((r) => {
+    c.root((r) => {
       r.recover((e) => {
         seen = e;
       });
@@ -281,7 +281,7 @@ describe("Defect identity", () => {
 
 describe("c.error()", () => {
   test("null while healthy, the Defect once failed, null again once recovered, a new Defect at the next failure", () => {
-    const s = signal(-1);
+    const s = c.signal(-1);
     const a = c.compute((cx) => {
       const v = cx.get(s);
       return v < 0 ? cx.refuse("neg") : v;
@@ -302,7 +302,7 @@ describe("c.error()", () => {
   test("returns the Defect without throwing, the one c.get() throws, and the reader lives on", () => {
     const seen = [];
     let e;
-    root((r) => {
+    c.root((r) => {
       const bad = r.compute(() => {
         throw "boom";
       });
@@ -322,7 +322,7 @@ describe("c.error()", () => {
   });
 
   test("is a read: on a disposed sender it fails the reader", () => {
-    const s = signal(0);
+    const s = c.signal(0);
     const a = c.compute((cx) => cx.get(s));
     c.dispose(a);
     const b = c.compute((cx) => cx.error(a));
@@ -333,7 +333,7 @@ describe("c.error()", () => {
 
 describe("reading a failed compute", () => {
   test("an effect that catches the read is not failed: it stays subscribed and runs when the compute recovers", () => {
-    const s = signal(0);
+    const s = c.signal(0);
     const comp = c.compute((cx) => {
       const v = cx.get(s);
       if (v === 1) {
@@ -342,7 +342,7 @@ describe("reading a failed compute", () => {
       return v;
     });
     const log = [];
-    root((r) => {
+    c.root((r) => {
       r.effect((cx) => {
         try {
           log.push(cx.get(comp));
@@ -357,7 +357,7 @@ describe("reading a failed compute", () => {
   });
 
   test("a compute that catches the read returns its fallback and is not failed", () => {
-    const s = signal(0);
+    const s = c.signal(0);
     const log = [];
     const a = c.compute((cx) => (cx.get(s) === 1 ? cx.refuse("a") : cx.get(s)));
     const safe = c.compute((cx) => {
@@ -367,7 +367,7 @@ describe("reading a failed compute", () => {
         return "fallback:" + e.error;
       }
     });
-    root((r) => {
+    c.root((r) => {
       r.effect((cx) => {
         log.push(cx.get(safe));
       });
@@ -379,7 +379,7 @@ describe("reading a failed compute", () => {
   });
 
   test("a bound compute on a failed dep is not called, holds the dep's Defect, and recovers with it", () => {
-    const s = signal(0);
+    const s = c.signal(0);
     let calls = 0;
     const a = c.compute((cx) => (cx.get(s) === 1 ? cx.refuse("a") : 1));
     const b = c.compute(a, (v) => {
@@ -396,10 +396,10 @@ describe("reading a failed compute", () => {
   });
 
   test("an EAGER compute that panics on a write: the writer gets nothing, its reader's handler gets the same Defect", () => {
-    const s = signal(0);
+    const s = c.signal(0);
     const seen = [];
     let comp;
-    root((r) => {
+    c.root((r) => {
       comp = r.compute((cx) => {
         if (cx.get(s) === 1) {
           throw "eager";
@@ -418,9 +418,9 @@ describe("reading a failed compute", () => {
   });
 
   test("two computes reading each other: the reader's handler sees a PANIC holding Error('Cycle detected')", () => {
-    const s = signal(0);
+    const s = c.signal(0);
     const log = [];
-    root((r) => {
+    c.root((r) => {
       let b;
       const a = r.compute((cx) => (cx.get(s) === 1 ? cx.get(b) : 0));
       b = r.compute((cx) => cx.get(a));
@@ -436,7 +436,7 @@ describe("reading a failed compute", () => {
   test("a compute created in root() that fails does not make root() throw", () => {
     let comp;
     const err = thrown(() =>
-      root((r) => {
+      c.root((r) => {
         comp = r.compute((cx) => { throw "x"; });
       })
     );
@@ -448,17 +448,17 @@ describe("reading a failed compute", () => {
 
 describe("whose handlers a compute's error goes to", () => {
   test("a compute of root A read by an effect of root B fails: B's handler is asked, A's is not", () => {
-    const s = signal(0);
+    const s = c.signal(0);
     const log = [];
     let comp;
-    root((a) => {
+    c.root((a) => {
       a.recover((err) => log.push("A:" + err.error));
       comp = a.compute((cx) => {
         if (cx.get(s) === 1) throw "bad";
         return 1;
       });
     });
-    root((b) => {
+    c.root((b) => {
       b.recover((err) => log.push("B:" + err.error));
       b.effect((cx) => {
         cx.get(comp);
@@ -469,10 +469,10 @@ describe("whose handlers a compute's error goes to", () => {
   });
 
   test("a compute whose cleanup throws when another tree pulls it: the reader's handler sees it, its owner's is not asked", () => {
-    const s = signal(0);
+    const s = c.signal(0);
     const log = [];
     let comp;
-    root((a) => {
+    c.root((a) => {
       a.effect((e1) => {
         e1.recover((err) => log.push("E1:" + err.error));
         comp = e1.compute((cx) => {
@@ -486,7 +486,7 @@ describe("whose handlers a compute's error goes to", () => {
         });
       });
     });
-    root((b) => {
+    c.root((b) => {
       b.effect((cx) => {
         cx.recover((err) => log.push("reader:" + err.error));
         cx.get(comp);
