@@ -1,7 +1,7 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Spawn, Task } from "#anod";
+import type { Root, RootContext, Spawn, SpawnReader, Step, Task } from "#anod";
 
 /**
  * Disposal and the nodes waiting on a task.
@@ -86,7 +86,7 @@ import type { Spawn, Task } from "#anod";
 const wait = (ms = 5) => new Promise((r) => setTimeout(r, ms));
 
 /** A promise that never settles. A task suspended on it loads forever. */
-const never = () => new Promise(() => { });
+const never = () => new Promise<never>(() => { });
 
 /**
  * Builds, in root r, a spawn that waits on a task that loads forever.
@@ -107,24 +107,27 @@ const never = () => new Promise(() => { });
  * exist yet) and returns. Creating the task and writing `go` re-runs
  * the spawn, and that run calls `body`.
  */
-function waitOnTask(r: any, taskFirst: any, body: any) {
-    let task: any = null;
-    let spawn: any = null;
+/** What waitOnTask's body gets: the spawn's context, the task, and the spawn. */
+type WaitBody = (cx: SpawnReader, task: Task<never>, me: () => Spawn) => void | PromiseLike<unknown> | Step<unknown>;
+
+function waitOnTask(r: RootContext, taskFirst: boolean, body: WaitBody) {
+    let task: Task<never> | null = null;
+    let spawn: Spawn | null = null;
     const go = c.signal(0);
     if (taskFirst) {
-        task = r.task((cx: any) => cx.suspend(never(), (v: any) => v));
+        task = r.task((cx) => cx.suspend(never(), (v) => v));
     }
-    spawn = r.spawn((cx: any) => {
+    spawn = r.spawn((cx) => {
         cx.get(go);
         if (task !== null) {
-            return body(cx, task, () => spawn);
+            return body(cx, task, () => spawn!);
         }
     });
     if (!taskFirst) {
-        task = r.task((cx: any) => cx.suspend(never(), (v: any) => v));
+        task = r.task((cx) => cx.suspend(never(), (v) => v));
         c.set(go, 1);
     }
-    return { task, spawn };
+    return { task: task!, spawn };
 }
 
 describe("an owner's teardown and the waiters inside it", () => {
@@ -460,12 +463,13 @@ describe("a waiter disposed while a settle delivers to it", () => {
      * test calls resolve() from plain test code, while anod is idle,
      * so a dispose() made from waiter 1's callback runs at once.
      */
-    function twoWaiters(first: any, second: any) {
-        let resolveTask: any;
-        let task: any;
-        let other: any;
+    type Run = void | PromiseLike<unknown> | Step<unknown>;
+    function twoWaiters(first: (cx: SpawnReader, task: Task<number>, other: () => Root) => Run, second: (cx: SpawnReader, task: Task<number>) => Run) {
+        let resolveTask!: (value: number) => void;
+        let task!: Task<number>;
+        let other!: Root;
         const r = c.root((r) => {
-            task = r.task((cx) => cx.suspend((resolve) => {
+            task = r.task<number>((cx) => cx.suspend<number>((resolve) => {
                 resolveTask = resolve;
             }));
             r.spawn((cx) => first(cx, task, () => other));
@@ -473,7 +477,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
                 r2.spawn((cx) => second(cx, task));
             });
         });
-        return { r, resolve: (v: any) => resolveTask(v) };
+        return { r, resolve: (v: number) => resolveTask(v) };
     }
 
     /**
