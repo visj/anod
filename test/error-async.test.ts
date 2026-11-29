@@ -6,7 +6,7 @@ import type { Spawn } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick).then(tick);
-const later = (ms: any) => new Promise((r) => setTimeout(r, ms || 0));
+const later = (ms?: number) => new Promise<void>((r) => setTimeout(r, ms || 0));
 const never = () => new Promise(() => {});
 
 
@@ -16,7 +16,8 @@ const never = () => new Promise(() => {});
  * unhandled rejection, which a test runner would fail on. The body
  * logs one JSON line, which is returned parsed.
  */
-function runIsolated(body: any) {
+/** T is the shape of what the body prints. */
+function runIsolated<T = unknown>(body: string): T {
     const src = new URL("../src/index.js", import.meta.url).href;
     const script = `import { c, Status, Defect } from ${JSON.stringify(src)};\n` +
         `const isFatal = (e) => e !== null && typeof e === "object" && e.type === Defect.Fatal;\n` +
@@ -815,7 +816,7 @@ describe("whoever settled it gets what no handler took", () => {
 
     test("two trees ended by the readers of two waiter tasks of one write: the Fatal holds both errors", async () => {
         const res = c.task((cx) => cx.suspend(never(), () => 1), 0);
-        const make = (name: any) =>
+        const make = (name: string) =>
             c.root((r) => {
                 const t = r.task((cx) => cx.suspend(res, (v) => v * 10));
                 r.effect((cx) => {
@@ -886,7 +887,7 @@ describe("a write made in a step whose readers fail", () => {
     });
 
     test("a reader that is the spawn's own child: each handler is asked once, and declined it is unhandled", () => {
-        const res = runIsolated(`
+        const res = runIsolated<{ log: string[]; rejected: unknown }>(`
             let rejected = null;
             process.on("unhandledRejection", (r) => { rejected = r && r.error !== undefined ? r.error : String(r); });
             const s = c.signal(0);
@@ -996,7 +997,7 @@ describe("a failed run under a soft shield", () => {
     });
 
     test("a soft-shielded task whose dep changed during its load still re-runs, though a reader fails unhandled on the value", () => {
-        const out = runIsolated(`
+        const out = runIsolated<string[]>(`
             const log = [];
             process.on("unhandledRejection", (e) => log.push("unhandled " + e.error));
             const token = c.signal("t1");

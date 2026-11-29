@@ -12,7 +12,7 @@ const never = () => new Promise(() => {});
 
 
 /** A root held by a shielded spawn that never ends on its own. */
-function lockedRoot(onCleanup: any) {
+function lockedRoot(onCleanup: () => void) {
   return c.root((r) => {
     r.cleanup(onCleanup);
     r.spawn((cx) => {
@@ -54,7 +54,7 @@ describe("shield", () => {
         runs++;
         let arr = c.get(s1);
         c.shield(true);
-        function save(i: any) {
+        function save(i: number): void {
           if (i < arr.length) {
             c.suspend(tick(), () => {
               saved.push(arr[i]);
