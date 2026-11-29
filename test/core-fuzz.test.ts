@@ -1,5 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Mode, Status } from "#anod";
+import type { Defect } from "#anod";
 
 /**
  * Seeded random graphs, checked against a model of what anod promises:
@@ -9,11 +10,11 @@ import { c, Mode, Status } from "#anod";
  */
 
 /** Whether x looks like a Defect: a value anod hands out for an error. */
-function isDefect(x: any) {
+function isDefect(x: unknown): x is Defect {
     return x !== null && typeof x === "object" && "error" in x && "type" in x && "inner" in x;
 }
 
-function mulberry32(a: any) {
+function mulberry32(a: number) {
     return function () {
         a |= 0;
         a = (a + 0x6d2b79f5) | 0;

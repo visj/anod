@@ -31,3 +31,13 @@ export function thrown(fn) {
 	}
 	throw new Error("expected a throw, but the fn returned");
 }
+
+/**
+ * What an error says: a Defect's error, and an error's message.
+ * @param {*} err
+ * @returns {*}
+ */
+export function msg(err) {
+	const e = err !== null && typeof err === "object" && err.error !== void 0 ? err.error : err;
+	return e !== null && typeof e === "object" && e.message !== void 0 ? e.message : e;
+}

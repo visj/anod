@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, msg } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import type { Spawn, Task } from "#anod";
@@ -26,14 +26,6 @@ function deferred() {
 	return { promise, resolve, reject };
 }
 
-/** The message of a Defect's error, or of an Error. */
-function msg(err: any) {
-	if (err === null || err === void 0) {
-		return err;
-	}
-	const e = err.error !== void 0 ? err.error : err;
-	return e instanceof Error ? e.message : e;
-}
 
 describe("a step is guarded: a stale run never runs it", () => {
 	test("a settled task's step runs before the run ends, and a task settling through it settles at once", async () => {

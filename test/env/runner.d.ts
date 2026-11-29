@@ -67,3 +67,5 @@ export declare function deferred<T = unknown>(): Deferred<T>;
  * Defect holds: an Error unless named.
  */
 export declare function thrown<E = Error>(fn: () => unknown): Defect<E>;
+/** What an error says: a Defect's error, and an error's message. */
+export declare function msg(err: unknown): unknown;

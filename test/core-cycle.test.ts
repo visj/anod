@@ -10,12 +10,12 @@ import { Defect } from "#anod-internal";
 
 
 /** Whether x looks like a Defect: a value anod hands out for an error. */
-function isDefect(x: any) {
+function isDefect(x: unknown): x is Defect {
     return x !== null && typeof x === "object" && "error" in x && "type" in x && "inner" in x;
 }
 
 /** Whether x is the Defect a cycle gives: a PANIC holding Error("Cycle detected"). */
-function isCycle(x: any) {
+function isCycle(x: unknown): x is Defect<Error> {
     return isDefect(x) && x.type === Defect.Panic && x.error instanceof Error && x.error.message === "Cycle detected";
 }
 

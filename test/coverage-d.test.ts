@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, msg } from "#test-runner";
 import { c, Status } from "#anod";
 
 /**
@@ -23,10 +23,6 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function msg(err: any) {
-  const e = err && err.error !== void 0 ? err.error : err;
-  return e && e.message !== void 0 ? e.message : e;
-}
 
 describe("c.suspend() in a sync node", () => {
   test("a compute that suspends fails: only a task and a spawn wait", () => {

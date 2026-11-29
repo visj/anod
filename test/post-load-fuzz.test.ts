@@ -41,7 +41,7 @@ import { c, Status } from "#anod";
  * it, or with the channel's error. One client that sends in turn never
  * needs a refetch to agree with the server.
  */
-function mulberry32(a: any) {
+function mulberry32(a: number) {
     return function () {
         a |= 0;
         a = (a + 0x6d2b79f5) | 0;

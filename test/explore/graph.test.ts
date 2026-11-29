@@ -2,6 +2,7 @@ import { describe, describeSrc, test, expect } from "#test-runner";
 import { c, Mode, Status, Defect } from "#anod";
 import { flush } from "#anod-internal";
 import { spawnSync } from "node:child_process";
+import type { ReceiverFields, SenderFields } from "#anod-internal";
 
 /**
  * Adversarial tests for the reactive graph: dependency tracking,
@@ -13,7 +14,7 @@ import { spawnSync } from "node:child_process";
 const FLAG_DISPOSED = 1 << 3;
 
 /** Counts live occurrences of `node` in `sender`'s subscriber list. */
-function subCount(sender: any, node: any) {
+function subCount(sender: SenderFields, node: ReceiverFields) {
     let count = 0;
     if (sender._sub1 === node) {
         count++;

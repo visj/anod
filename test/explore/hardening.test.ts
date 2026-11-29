@@ -2,6 +2,7 @@ import { describe, describeSrc, test, expect } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import type { Compute, Spawn, Task } from "#anod";
+import type { ReceiverFields, SenderFields } from "#anod-internal";
 
 /**
  * Second hardening round, on master after fix/all was merged. Every
@@ -34,7 +35,7 @@ function deferred() {
 }
 
 /** Counts occurrences of `node` in `sender`'s subscriber list. */
-function subCount(sender: any, node: any) {
+function subCount(sender: SenderFields, node: ReceiverFields) {
     let count = 0;
     if (sender._sub1 === node) {
         count++;
@@ -1126,7 +1127,7 @@ describeSrc("D9: a callback suspend waits for the fn to return", () => {
     test("reads in a held task callback re-run the node, without piling up links", () => {
         const s = c.signal(0);
         let runs = 0;
-        let sp;
+        let sp!: Spawn;
         c.root((r) => {
             const t = r.task((cx) => cx.suspend((res) => res(1)));
             sp = r.spawn((cx) => {

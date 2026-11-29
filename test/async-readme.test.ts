@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, msg } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import type { Spawn } from "#anod";
 
@@ -43,14 +43,6 @@ function fakeApi() {
     return api;
 }
 
-/** The message of a Defect's error, or of an Error. */
-function msg(err: any) {
-    if (err === null || err === void 0) {
-        return err;
-    }
-    const e = err.error !== void 0 ? err.error : err;
-    return e instanceof Error ? e.message : e;
-}
 
 describe("search as you type", () => {
     test("a spawn re-run on every keystroke renders only the last query's result, and aborts the others", async () => {

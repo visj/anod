@@ -25,7 +25,7 @@ import { c, Mode } from "#anod";
  * effect's last run saw the truth, no effect ran twice for one step,
  * and no compute ever ran with nothing it reads changed.
  */
-function mulberry32(a: any) {
+function mulberry32(a: number) {
     return function () {
         a |= 0;
         a = (a + 0x6d2b79f5) | 0;

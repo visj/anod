@@ -1,6 +1,7 @@
 import { describeSrc, test, expect } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Task } from "#anod";
+import type { Spawn, SpawnContext, Task } from "#anod";
+import type { ReceiverFields, SenderFields } from "#anod-internal";
 
 /**
  * The links and waiter entries async nodes leave behind: reads across
@@ -25,12 +26,12 @@ function deferred() {
 }
 
 /** How many senders a node is linked to. */
-function depCount(node: any) {
+function depCount(node: ReceiverFields) {
 	return (node._dep1 !== null ? 1 : 0) + (node._deps !== null ? node._deps.length / 2 : 0);
 }
 
 /** How many times `receiver` sits in `sender`'s subscriber list. */
-function subCount(sender: any, receiver: any) {
+function subCount(sender: SenderFields, receiver: ReceiverFields) {
 	let n = sender._sub1 === receiver ? 1 : 0;
 	if (sender._subs !== null) {
 		for (let i = 0; i < sender._subs.length; i += 2) {
@@ -67,7 +68,7 @@ describeSrc("reads across steps keep one link", () => {
 
 	test("a spawn re-run after its step read does not pile up links", async () => {
 		const x = c.signal(0);
-		let sp;
+		let sp!: Spawn;
 		const r = c.root((r) => {
 			sp = r.spawn((c) => {
 				const v = c.get(x);
@@ -107,9 +108,9 @@ describeSrc("reads across steps keep one link", () => {
 	});
 
 	test("a spawn waiting on a task through many reloads keeps one link each way and no waiter, whatever the form", async () => {
-		const forms = [
-			(c: any, t: any) => c.suspend(t, (v: any) => v),
-			(c: any, t: any) => {
+		const forms: ((c: SpawnContext, t: Task<number>) => void)[] = [
+			(c, t) => c.suspend(t, (v) => v),
+			(c, t) => {
 				const second = () => {
 					c.suspend(t, () => {});
 				};
@@ -119,13 +120,13 @@ describeSrc("reads across steps keep one link", () => {
 					second();
 				}
 			},
-			(c: any, t: any) => {
+			(c, t) => {
 				c.suspend(t, () => {});
 			}
 		];
 		for (const form of forms) {
 			const id = c.signal(0);
-			let t: any, s;
+			let t!: Task<number>, s!: Spawn;
 			const r = c.root((r) => {
 				t = r.task(id, (i, c) => c.suspend(Promise.resolve(i), (v) => v));
 				s = r.spawn((c) => form(c, t));
@@ -144,8 +145,8 @@ describeSrc("reads across steps keep one link", () => {
 
 	test("a callback suspend on a promise links nothing: a spawn stepping through 100 promises keeps only what it read", async () => {
 		const s = c.signal(0);
-		let node = null;
-		let task = null as Task<number> | null;
+		let node!: Spawn;
+		let task!: Task<number>;
 		let done = false;
 		function steps(c: any, v: any, n: any) {
 			if (n === 0) {
@@ -163,12 +164,12 @@ describeSrc("reads across steps keep one link", () => {
 		await settle(400);
 		expect(done).toBe(true);
 		expect(depCount(node)).toBe(1);
-		expect(c.peek(task!)).toBe(1);
+		expect(c.peek(task)).toBe(1);
 		expect(depCount(task)).toBe(1);
 	});
 
 	test("a spawn stepping through array suspends of promises keeps no deps and no responder slots", async () => {
-		let node = null;
+		let node!: Spawn;
 		let rounds = 0;
 		c.root((r) => {
 			node = r.spawn((cx) => {
@@ -290,7 +291,7 @@ describeSrc("waiter entries", () => {
 		const holder = c.root((r) => {
 			t = r.task((c) => c.suspend(d.promise, (v) => v));
 		});
-		let s;
+		let s!: Spawn;
 		const r = c.root((r) => {
 			s = r.spawn((c) => {
 				c.suspend(t, () => {
@@ -314,7 +315,7 @@ describeSrc("steps that read the same signals", () => {
 		const b = c.signal(2);
 		const d = c.signal(3);
 		const gate = deferred();
-		let node;
+		let node!: Spawn;
 		c.root((r) => {
 			node = r.spawn((c) => {
 				const step = (i: any) => {
@@ -343,9 +344,9 @@ describeSrc("a step that reads a dep far back in _deps", () => {
 		for (let i = 0; i < 12; i++) {
 			sigs.push(c.signal(i));
 		}
-		let node;
+		let node!: Task<number>;
 		c.root((r) => {
-			node = r.task((c) => {
+			node = r.task<number>((c) => {
 				for (const s of sigs) {
 					c.get(s);
 				}
@@ -395,7 +396,7 @@ describeSrc("a task re-run while a step that linked far back still loads", () =>
 			sigs.push(c.signal(i));
 		}
 		const mode = c.signal(0);
-		let node;
+		let node!: Spawn;
 		c.root((r) => {
 			node = r.spawn((c) => {
 				for (const s of sigs) {

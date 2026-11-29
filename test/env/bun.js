@@ -1,6 +1,6 @@
 import { describe, test, expect } from 'bun:test';
 import { Defect } from '#anod';
-export { deferred, thrown } from './shared.js';
+export { deferred, msg, thrown } from './shared.js';
 
 export { describe, test, expect };
 

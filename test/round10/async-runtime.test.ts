@@ -1,4 +1,4 @@
-import { describe, test, expect, SRC } from "#test-runner";
+import { describe, test, expect, SRC, msg } from "#test-runner";
 import { c, Mode, Status, Defect } from "#anod";
 import { spawnSync } from "node:child_process";
 import type { Task } from "#anod";
@@ -24,13 +24,6 @@ function deferred() {
 	return { promise, resolve, reject };
 }
 
-function msg(err: any) {
-	if (err === null || err === void 0) {
-		return err;
-	}
-	const e = err.error !== void 0 ? err.error : err;
-	return e instanceof Error ? e.message : e;
-}
 
 /** Runs body in a fresh process, for an unhandled rejection anod throws by design. Prints JSON. */
 function runIsolated(body: any) {

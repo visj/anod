@@ -50,7 +50,7 @@ import { c, Status } from "#anod";
  * recover handler and no flush, and in the end every post has settled
  * and no channel is loading.
  */
-function mulberry32(a: any) {
+function mulberry32(a: number) {
     return function () {
         a |= 0;
         a = (a + 0x6d2b79f5) | 0;

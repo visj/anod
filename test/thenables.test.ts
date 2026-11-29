@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, msg } from "#test-runner";
 import { c, Status } from "#anod";
 import type { Task } from "#anod";
 
@@ -25,14 +25,6 @@ function deferred() {
 	return { promise, resolve, reject };
 }
 
-/** The message of a Defect's error, or of an Error. */
-function msg(err: any) {
-	if (err === null || err === void 0) {
-		return err;
-	}
-	const e = err.error !== void 0 ? err.error : err;
-	return e instanceof Error ? e.message : e;
-}
 
 describe("callback steps", () => {
 	test("a read in a step subscribes the task, and its re-run does not crash on the link", async () => {
