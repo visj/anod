@@ -1199,7 +1199,7 @@ describe("suspend(setupFn): resolve and reject", () => {
 		});
 		expect(t.is(Status.Loading)).toBe(false);
 		expect(t.is(Status.Error)).toBe(true);
-		expect((c.peek(t) as Defect<any>).error.message).toBe("setup");
+		expect((c.peek(t) as Defect<Error>).error.message).toBe("setup");
 	});
 
 	test("a setup suspend made inside another setup throws, and fails the run", () => {

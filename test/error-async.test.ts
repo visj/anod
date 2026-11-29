@@ -556,8 +556,8 @@ describe("callback suspends that fail", () => {
         c.set(s, -1);
         const v = c.peek(t);
         expect(t.is(Status.Error)).toBe(true);
-        expect((v as Defect<any>).type).toBe(Defect.Refuse);
-        expect((v as Defect<any>).error).toBe("negative");
+        expect((v as Defect).type).toBe(Defect.Refuse);
+        expect((v as Defect).error).toBe("negative");
         c.set(s, 2);
         expect(c.peek(t)).toBe(2);
     });

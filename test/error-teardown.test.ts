@@ -304,8 +304,8 @@ describe("a cleanup error on a re-run", () => {
         expect(c.peek(a)).toBe(0);
         c.set(s, 1);
         const v = c.peek(a);
-        expect((v as Defect<any>).type).toBe(Defect.Panic);
-        expect((v as Defect<any>).error).toBe("refused");
+        expect((v as Defect).type).toBe(Defect.Panic);
+        expect((v as Defect).error).toBe("refused");
         expect(calls).toBe(1);
         c.set(s, 2);
         expect(c.peek(a)).toBe(2);

@@ -129,7 +129,7 @@ describe("dispose", () => {
             c.refresh(bound);
             const v = c.peek(bound);
             expect(bound.is(Status.Error)).toBe(true);
-            expect((v as Defect<any>).error.message).toMatch(/disposed/);
+            expect((v as Defect<Error>).error.message).toMatch(/disposed/);
             // the fn is skipped, so it never sees the disposed dep's null
             expect(calls).toBe(1);
         });

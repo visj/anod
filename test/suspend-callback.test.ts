@@ -566,8 +566,8 @@ describe("a run that ends before its callbacks run", () => {
 				)
 			);
 			expect(calls).toEqual([]);
-			expect((c.peek(a) as Defect<any>).error.message).toBe("in resolve");
-			expect((c.peek(b) as Defect<any>).error.message).toBe("second");
+			expect((c.peek(a) as Defect<Error>).error.message).toBe("in resolve");
+			expect((c.peek(b) as Defect<Error>).error.message).toBe("second");
 		});
 		c.dispose(r);
 	});

@@ -869,7 +869,7 @@ describe("error propagation", () => {
         c.dispose(e);
         /** Unobserved again, it re-derives the error on read, then heals. */
         c.set(s, -1);
-        expect((c.peek(plain)! as Defect<any>).error.message).toBe("neg");
+        expect((c.peek(plain)! as Defect<Error>).error.message).toBe("neg");
         c.set(s, 3);
         expect(c.peek(plain)).toBe(30);
         expect(seen).toEqual([20]);

@@ -140,8 +140,8 @@ describe("failing goes through c", () => {
             return err !== null ? cx.refuse(err) : 1;
         });
         expect(c.peek(b)).toBe(c.peek(a));
-        expect((c.peek(b) as Defect<any>).type).toBe(Defect.Refuse);
-        expect((c.peek(b) as Defect<any>).error).toBe("neg");
+        expect((c.peek(b) as Defect).type).toBe(Defect.Refuse);
+        expect((c.peek(b) as Defect).error).toBe("neg");
     });
 
     test("c.refuse holds any value, an Error with its stack included", () => {
@@ -916,7 +916,7 @@ describe("what the caller gets", () => {
         });
         const err = thrown(() => c.set(s, 1));
         expect(err).not.toBe(c.peek(comp));
-        expect((c.peek(comp) as Defect<any>).inner).toBe(null);
+        expect((c.peek(comp) as Defect).inner).toBe(null);
         expect(errorsOf(err)).toEqual(["p", "second"]);
         expect(err.type).toBe(Defect.Panic);
         expect(flatInner(err)).toBe(true);
@@ -1641,8 +1641,8 @@ describe("c.refuse() without returning its Defect", () => {
         for (const [node, value] of [[cm, 5], [t, 6]] as [any, number][]) {
             const err = c.peek(node);
             expect(err).toBeInstanceOf(Defect);
-            expect((err as Defect<any>).type).toBe(Defect.Refuse);
-            expect((err as Defect<any>).error).toBe(value);
+            expect((err as Defect).type).toBe(Defect.Refuse);
+            expect((err as Defect).error).toBe(value);
             expect(node.is(Status.Error)).toBe(true);
         }
         c.dispose(t);

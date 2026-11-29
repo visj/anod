@@ -37,8 +37,8 @@ describe("error types", () => {
         caught = e;
       }
       expect(c1.is(Status.Error)).toBe(true);
-      expect((c.peek(c1) as Defect<any>).type).toBe(Defect.Refuse);
-      expect((c.peek(c1) as Defect<any>).error).toBe("too large");
+      expect((c.peek(c1) as Defect).type).toBe(Defect.Refuse);
+      expect((c.peek(c1) as Defect).error).toBe("too large");
     });
 
     test("get() returns error POJO when refused", () => {
@@ -71,7 +71,7 @@ describe("error types", () => {
         caught = e;
       }
       expect(c2.is(Status.Error)).toBe(true);
-      expect((c.peek(c2) as Defect<any>).type).toBe(Defect.Refuse);
+      expect((c.peek(c2) as Defect).type).toBe(Defect.Refuse);
     });
 
     test("refuse recovers and compute re-runs on next change", () => {
@@ -246,7 +246,7 @@ describe("Defect identity", () => {
     });
     c.set(s, 1);
     expect(c.peek(d)).toBe(c.peek(a));
-    expect((c.peek(d) as Defect<any>).type).toBe(Defect.Refuse);
+    expect((c.peek(d) as Defect).type).toBe(Defect.Refuse);
     expect(seen.length).toBe(1);
     expect(seen[0].type).toBe(Defect.Panic);
     expect(seen[0].error).toBe("deep");

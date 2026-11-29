@@ -300,9 +300,9 @@ describe("edge cases", () => {
             await tick();
 
             expect(t.is(Status.Error)).toBe(true);
-            expect((c.peek(t) as Defect<any>).type).toBe(2);
-            expect((c.peek(t) as Defect<any>).error).toBeInstanceOf(Error);
-            expect((c.peek(t) as Defect<any>).error.message).toBe("fail");
+            expect((c.peek(t) as Defect).type).toBe(2);
+            expect((c.peek(t) as Defect).error).toBeInstanceOf(Error);
+            expect((c.peek(t) as Defect<Error>).error.message).toBe("fail");
         });
 
         test("re-evaluates when dep changes", async () => {
@@ -907,7 +907,7 @@ describe("edge cases", () => {
             c.dispose(c1);
             const c2 = c.compute(c => c.get(c1) + 1);
             expect(c2.is(Status.Error)).toBe(true);
-            expect((c.peek(c2) as Defect<any>).type).toBe(Defect.Panic);
+            expect((c.peek(c2) as Defect).type).toBe(Defect.Panic);
         });
 
         test("a bound compute created over a disposed compute fails without calling its fn", () => {

@@ -208,7 +208,7 @@ describe("suspend([tasks]) cycles", () => {
     gate.resolve();
     await settle();
     expect(t1.is(Status.Error)).toBe(true);
-    expect(String((c.peek(t1) as Defect<any>).error.message)).toBe("Cycle detected");
+    expect(String((c.peek(t1) as Defect<Error>).error.message)).toBe("Cycle detected");
   });
 
   test("with callbacks, onReject receives the cycle error", async () => {

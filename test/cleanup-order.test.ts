@@ -153,9 +153,9 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
         });
         expect(c.peek(comp)).toBe(0);
         c.set(s, 1);
-        expect((c.peek(comp) as Defect<any>).type).toBe(Defect.Panic);
+        expect((c.peek(comp) as Defect).type).toBe(Defect.Panic);
         expect(comp.is(Status.Error)).toBe(true);
-        expect((c.peek(comp) as Defect<any>).error.message).toBe("boom");
+        expect((c.peek(comp) as Defect<Error>).error.message).toBe("boom");
         expect(runs).toBe(1);
         c.set(s, 2);
         expect(c.peek(comp)).toBe(20);
