@@ -3,6 +3,7 @@ import { c, Mode, Status, Defect } from "#anod";
 import { flush } from "#anod-internal";
 import { spawnSync } from "node:child_process";
 import type { ReceiverFields, SenderFields } from "#anod-internal";
+import type { Compute } from "#anod";
 
 /**
  * Adversarial tests for the reactive graph: dependency tracking,
@@ -30,21 +31,21 @@ function subCount(sender: SenderFields, node: ReceiverFields) {
 }
 
 /** Collects `_dep1` + `_deps` of a receiver. */
-function depsOf(node: any) {
-    const out = [];
+function depsOf(node: ReceiverFields) {
+    const out: SenderFields[] = [];
     if (node._dep1 !== null) {
         out.push(node._dep1);
     }
     if (node._deps !== null) {
         for (let i = 0; i < node._deps.length; i += 2) {
-            out.push(node._deps[i]);
+            out.push(node._deps[i] as SenderFields);
         }
     }
     return out;
 }
 
 /** Every dep has exactly one back-pointer to `node`, no dep listed twice. */
-function expectIntegrity(node: any) {
+function expectIntegrity(node: ReceiverFields) {
     const deps = depsOf(node);
     expect(new Set(deps).size).toBe(deps.length);
     for (const dep of deps) {
@@ -178,7 +179,7 @@ describeSrc("dynamic dependencies", () => {
                 cx.get(sigs[i]);
             }
         });
-        const bump = (i: any) => c.set(sigs[i], c.peek(sigs[i]) + 1);
+        const bump = (i: number) => c.set(sigs[i], c.peek(sigs[i]) + 1);
         /** width 1: sigs[0] is read */
         bump(0);
         expect(runs).toBe(2);
@@ -476,7 +477,7 @@ describeSrc("version stamping across nesting", () => {
         const a = c.signal(1);
         const b = c.signal(1);
         const seen: any[] = [];
-        let made = null;
+        let made!: Compute<number>;
         const r = c.root((r) => {
             r.effect((cx) => {
                 const x = cx.get(a);
@@ -554,7 +555,7 @@ describe("glitch freedom", () => {
             seen.push(tops.map((t) => cx.get(t)));
         });
         /** Each layer multiplies by 3 (first by 1 since one upstream). */
-        const expected = (v: any) => v * Math.pow(3, 5);
+        const expected = (v: number) => v * Math.pow(3, 5);
         c.set(s, 2);
         c.set(s, 3);
         expect(seen.length).toBe(3);
@@ -573,7 +574,7 @@ describe("glitch freedom", () => {
         });
         c.set(s, 2);
         c.set(s, 5);
-        const sum = (v: any) => 100 * v + 4950;
+        const sum = (v: number) => 100 * v + 4950;
         expect(seen).toEqual([[1, sum(1)], [2, sum(2)], [5, sum(5)]]);
     });
 
