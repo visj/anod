@@ -4,7 +4,7 @@
  * and Bun shares modules across test files.
  */
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
+import { describe, describeDev, test, expect, isFatal, errorsOf } from "#test-runner";
 import { c, Status } from "#anod";
 import type { ReadonlySignal, Root, RootContext } from "#anod";
 import "#anod-dom";
@@ -675,5 +675,108 @@ describe("html views", () => {
 		c.dispose(r);
 		one("#v button").click();
 		expect(clicks).toBe(1);
+	});
+});
+
+describeDev("the global c inside a scope", () => {
+	test("every anod/dom method throws at once through the global c in a run", () => {
+		page(`<div id="a"><b></b><input><form></form></div>`);
+		const s = c.signal("x");
+		const flag = c.signal(true);
+		const list = c.signal([] as string[]);
+		const calls: [string, () => unknown][] = [
+			["mount", () => c.mount("#a", () => {})],
+			["el", () => c.el("b")],
+			["text", () => c.text("b", s)],
+			["html", () => c.html("b", s)],
+			["show", () => c.show("b", flag)],
+			["prop", () => c.prop("b", "title", s)],
+			["attr", () => c.attr("b", "title", s)],
+			["style", () => c.style("b", "color", s)],
+			["on", () => c.on("b", "click", () => {})],
+			["submit", () => c.submit("form", () => {})],
+			["model", () => c.model("input", s)],
+			["each", () => c.each("b", list, () => {})],
+			["match", () => c.match("b", s, [])],
+			["when", () => c.when("b", flag, () => {})],
+		];
+		const thrown: string[] = [];
+		const e = c.effect(() => {
+			for (const [name, call] of calls) {
+				try {
+					call();
+				} catch (err) {
+					if (/global c inside a callback anod runs/.test(String((err as Error).message))) {
+						thrown.push(name);
+					}
+				}
+			}
+		});
+		expect(thrown).toEqual(calls.map(([name]) => name));
+		c.dispose(e);
+	});
+
+	test("an anod/dom method whose selector matches nothing still throws through the global c in a run", () => {
+		page(`<div id="a"></div>`);
+		const s = c.signal("x");
+		const flag = c.signal(true);
+		const list = c.signal([] as string[]);
+		const calls: [string, () => unknown][] = [
+			["text", () => c.text("#none", s)],
+			["html", () => c.html("#none", s)],
+			["show", () => c.show("#none", flag)],
+			["prop", () => c.prop("#none", "title", s)],
+			["attr", () => c.attr("#none", "title", s)],
+			["style", () => c.style("#none", "color", s)],
+			["model", () => c.model("#none", s)],
+			["match", () => c.match("#none", s, [])],
+			["when", () => c.when("#none", flag, () => {})],
+		];
+		const thrown: string[] = [];
+		const e = c.effect(() => {
+			for (const [name, call] of calls) {
+				try {
+					call();
+				} catch (err) {
+					if (/global c inside a callback anod runs/.test(String((err as Error).message))) {
+						thrown.push(name);
+					}
+				}
+			}
+		});
+		expect(thrown).toEqual(calls.map(([name]) => name));
+		c.dispose(e);
+	});
+
+	test("c.model() through the global c in a run throws before it writes what a user typed", () => {
+		page(`<input id="m" value="server">`);
+		one<HTMLInputElement>("#m").value = "typed";
+		const s = c.signal("server");
+		let error: unknown = null;
+		const e = c.effect(() => {
+			try {
+				c.model("#m", s);
+			} catch (err) {
+				error = err;
+			}
+		});
+		expect(String((error as Error).message)).toMatch(/global c inside a callback anod runs/);
+		expect(c.peek(s)).toBe("server");
+		c.dispose(e);
+	});
+
+	test("a mount's fn that uses the global c throws, and the global c works again after", () => {
+		page(`<div id="a"></div>`);
+		let error: unknown = null;
+		const r = c.mount("#a", () => {
+			try {
+				c.signal(1);
+			} catch (err) {
+				error = err;
+			}
+		});
+		expect(String((error as Error).message)).toMatch(/global c inside a callback anod runs/);
+		expect(c.peek(c.signal(2))).toBe(2);
+		c.dispose(r);
 	});
 });

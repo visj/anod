@@ -2,7 +2,7 @@ import { describe, test, expect, describeSrc } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import { spawnSync } from "node:child_process";
-import type { Channel, Post, ReadonlySignal } from "#anod";
+import type { Channel, Post, ReadonlySignal, RootContext } from "#anod";
 
 /* c.post(channel, fn, arg): a write that takes time. What it writes to */
 /* its channel is shown at once, kept when the post settles, dropped if */
@@ -148,11 +148,16 @@ describe("c.post()", () => {
          *  the fn made them in. */
         test("a plain write to its channel made in its fn lands over its own write", () => {
             const ch = c.channel("base");
+            /** A root's c writes as from outside any run, as the global c
+             *  does at idle; the global c can't be used in the post's fn. */
+            let rc!: RootContext;
+            const r = c.root((r) => { rc = r; });
             c.post(ch, (pc) => {
-                c.set(ch, "plain");
+                rc.set(ch, "plain");
                 pc.set(ch, "post");
             });
             expect([c.peek(ch), ch.is(Status.Loading)]).toEqual(["plain", false]);
+            c.dispose(r);
         });
     });
 
@@ -1854,14 +1859,18 @@ describe("c.post()", () => {
         test("a post's write lands in the place it started, under a plain write made since, before and after it settles", () => {
             const t = c.channel("base");
             let ok!: (value: void | PromiseLike<void>) => void;
+            /** The plain write goes through a root's c, as from outside any run. */
+            let rc!: RootContext;
+            const r = c.root((r) => { rc = r; });
             c.post(t, (pc) => {
                 pc.suspend((resolve) => { ok = resolve; });
-                c.set(t, "plain");
+                rc.set(t, "plain");
                 pc.set(t, (v) => v + "+a");
             });
             expect(c.peek(t)).toBe("plain");
             ok();
             expect([c.peek(t), t.is(Status.Loading)]).toEqual(["plain", false]);
+            c.dispose(r);
         });
 
         test("a write made before the load is answered, in one batch, takes the load's place", () => {

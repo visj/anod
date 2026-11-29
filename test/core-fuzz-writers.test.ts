@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, msg } from "#test-runner";
 import { c, Mode } from "#anod";
 import type { Compute, ComputeContext, ComputeReader, Context, EffectContext, EffectReader } from "#anod";
 import type { Reader, Sender } from "#anod-internal";
@@ -235,26 +235,30 @@ function writerFuzz(seed: number, steps: number, o: FuzzOpts = {}) {
         for (let i = 0; i < N; i++) {
             const n = nodes[i];
             if (n.type === "src") {
-                const src = c.signal(ri(5));
+                const src = rc.signal(ri(5));
                 A[i] = src;
                 srcVals[i] = [c.peek(src)];
             } else if (n.type === "sink") {
-                A[i] = c.signal(-1);
+                A[i] = rc.signal(-1);
                 sinkVals[i] = [-1];
                 const w = writers[n.writer];
                 const label = `writer ${n.writer} (${w.kind} ${w.mode}${w.twice ? " twice" : ""}${w.batched ? " batched" : ""} ${w.sp.kind})`;
                 const key = "w" + n.writer;
                 const sink = A[i];
-                /** Only a subscription has no context, and it writes with c.set(). */
+                /** Only a subscription has no context. A plain write goes
+                 *  through the root's c: it writes as from outside, as the
+                 *  global c does outside anod, and the global c throws in
+                 *  what anod runs (a subscription's first run is in the
+                 *  root's fn). */
                 const write = (cx: Context | null, v: number) => {
                     const one = () => {
                         if (w.mode === "cset") cx!.set(sink, v);
-                        else if (w.mode === "plain") c.set(sink, v);
+                        else if (w.mode === "plain") rc.set(sink, v);
                         else if (w.mode === "cupd") cx!.set(sink, () => v);
-                        else c.set(sink, () => v);
+                        else rc.set(sink, () => v);
                     };
                     const all = () => { one(); if (w.twice) one(); };
-                    if (w.batched) c.batch(all);
+                    if (w.batched) rc.batch(all);
                     else all();
                 };
                 /** Only an unbound fn reads its deps, and it has a reader. */
@@ -459,7 +463,7 @@ function fuzzMany(count: number, steps: number, o: FuzzOpts) {
         try {
             writerFuzz(seed * (o.mul || 1), steps, o);
         } catch (e) {
-            failures.push(e.message);
+            failures.push(String(msg(e)));
             if (failures.length >= 3) break;
         }
     }

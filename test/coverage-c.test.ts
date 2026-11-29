@@ -25,7 +25,7 @@ describe("a disposal asked for while a settle runs", () => {
     const r = c.root((r) => {
       const k = r.compute((cx) => {
         if (cx.get(s) === 2) {
-          c.dispose(t);
+          cx.dispose(t);
         }
         return 0;
       });

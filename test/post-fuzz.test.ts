@@ -10,7 +10,7 @@ interface PostRec { seq: number; target: number; state: "open" | "ok" | "failed"
 interface Entry { post: PostRec | null; write: Write }
 /** The truth of a node: its first value, the writes since, and its error. */
 interface Truth { base: string; entries: Entry[]; error: unknown }
-/** What a post writes: [node, write, via the global c]. */
+/** What a post writes: [node, write, via the root's c]. */
 type Planned = [number, Write, boolean][];
 /** What a reader records of an error. */
 type Mark = { error: unknown };
@@ -25,7 +25,7 @@ type Mark = { error: unknown };
  * updater. A post names one channel. Its fn writes that channel
  * zero to two times, with values or updaters, and may write other
  * channels or the task, through its context (a plain write, as it names
- * another node) or through the global `c` (a plain write, whatever node).
+ * another node) or through the root's context (a plain write, whatever node).
  * It may write again when its request is answered, to its channel or to
  * another, and it may then throw, make another request, or return a
  * promise that the test answers later. Posts come in six forms: a
@@ -226,7 +226,7 @@ async function runPosts(seed: number, steps: number) {
         const channel = chans[target] as Channel<string>;
         posts.push(post);
         const form = ri(6);
-        /** What its fn writes: [channel, write, via the global c]. */
+        /** What its fn writes: [channel, write, via the root's c]. */
         const first: Planned = [];
         for (let k = 0, n = ri(3); k < n; k++) {
             first.push([target, makeWrite(), false]);
@@ -250,13 +250,14 @@ async function runPosts(seed: number, steps: number) {
         const fnThrows = rnd() < 0.08;
         const writeAll = (cx: Post, list: Planned) => {
             for (let k = 0; k < list.length; k++) {
-                const [i, w, global] = list[k];
-                if (global) {
-                    c.set(chans[i], w);
+                const [i, w, viaRoot] = list[k];
+                if (viaRoot) {
+                    /** Not the post's context, so a plain write, even to its channel. */
+                    rc.set(chans[i], w);
                 } else {
                     cx.set(chans[i], w);
                 }
-                const own = !global && i === target;
+                const own = !viaRoot && i === target;
                 /** A throwing fn's writes to its channel never land: they end no error. */
                 enter(i, own ? post : null, w, !(own && fnThrows));
             }
@@ -544,13 +545,18 @@ describe("post fuzz: a post fn that throws", () => {
     test("writes nothing to its channel, and lands its plain writes", () => {
         const a = c.channel("a");
         const b = c.channel("b");
+        /** A root's context writes from inside the post fn, as the global c did. */
+        let rc!: RootContext;
+        c.root((r) => {
+            rc = r;
+        });
         const err = new Error("x");
         let caught: unknown = null;
         try {
             c.post(a, (cx) => {
                 cx.set(a, "a1");
                 cx.set(b, "b1");
-                c.set(b, (v) => v + "2");
+                rc.set(b, (v) => v + "2");
                 cx.set(a, (v) => v + "4");
                 throw err;
             });

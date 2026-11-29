@@ -611,14 +611,14 @@ describe("ownership: async nodes and disposal", () => {
 				cx.suspend(tick(), () => {});
 			});
 
-			const inner = c.root((r2) => {
+			const inner = r.root((r2) => {
 				r2.spawn((cx) => {
 					innerRuns++;
 					cx.get(s1);
 					cx.suspend(tick(), () => {});
 				});
 			});
-			c.dispose(inner);
+			r.dispose(inner);
 		});
 
 		await settle();
@@ -686,7 +686,7 @@ describe("ownership: async nodes and disposal", () => {
 		const refs = capture(() => {
 			const nodes: (Signal<number> | Task<number> | RootContext)[] = [];
 			const r = c.root((r) => {
-				const s1 = c.signal(1);
+				const s1 = r.signal(1);
 				const taskA = r.task((cx) => {
 					cx.controller();
 					return cx.suspend(Promise.resolve(cx.get(s1)), (v) => v);

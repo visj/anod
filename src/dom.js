@@ -21,6 +21,7 @@
  */
 import { FLAG_DISPOSED, FLAG_SCOPE, TYPE_OWNER, TYPE_RECEIVER } from "./_flags.js";
 import { Signal } from "./_nodes.js";
+import { DEV, checkCurrent } from "./_dev.js";
 import { ClockProto, clockSet, disposeScope, makeScope, peek, transact } from "./_core.js";
 
 /* What a Bind writes. */
@@ -1315,6 +1316,9 @@ function choose(c, sw, value) {
  * @returns {Object}
  */
 function mount(target, fn) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	MOUNT_ELS = resolve(this, target);
 	MOUNT_FN = fn;
 	let scope = makeScope(this, mountAll, null);
@@ -1386,12 +1390,18 @@ function dataOf(el) {
  * @returns {?}
  */
 function el(target) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	let els = resolve(this, target);
 	return els.length > 0 ? els[0] : null;
 }
 
 /** @this {*} */
 function text(target, dep) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	bind(this, TEXT, target, null, dep);
 }
 
@@ -1402,6 +1412,9 @@ function text(target, dep) {
  * @this {*}
  */
 function html(target, dep, fn) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	if (fn === void 0) {
 		bind(this, HTML, target, null, dep);
 	} else {
@@ -1414,21 +1427,33 @@ function html(target, dep, fn) {
 
 /** @this {*} */
 function show(target, dep) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	bind(this, SHOW, target, null, dep);
 }
 
 /** @this {*} */
 function prop(target, name, dep) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	bind(this, PROP, target, name, dep);
 }
 
 /** @this {*} */
 function attr(target, name, dep) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	bind(this, ATTR, target, name, dep);
 }
 
 /** @this {*} */
 function style(target, name, dep) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	bind(this, STYLE, target, name, dep);
 }
 
@@ -1452,6 +1477,9 @@ function cls(target, name, dep) {
  * @this {*}
  */
 function on(target, type, fn, opts) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	listen(this, resolve(this, target), type, new Listener(ON, fn), opts);
 }
 
@@ -1461,6 +1489,9 @@ function on(target, type, fn, opts) {
  * @this {*}
  */
 function submit(target, fn) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	listen(this, resolve(this, target), "submit", new Listener(SUBMIT, fn), void 0);
 }
 
@@ -1473,6 +1504,9 @@ function submit(target, fn) {
  * @this {*}
  */
 function model(target, sig) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	let els = resolve(this, target);
 	if (els.length === 0) {
 		return;
@@ -1508,6 +1542,9 @@ function model(target, sig) {
  * @this {*}
  */
 function each(target, dep, fn, key, tpl) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	let els = resolve(this, target);
 	for (let i = 0; i < els.length; i++) {
 		let parent = els[i];
@@ -1531,6 +1568,9 @@ function each(target, dep, fn, key, tpl) {
  * @this {*}
  */
 function match(target, dep, branches) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	let els = resolve(this, target);
 	for (let i = 0; i < els.length; i++) {
 		let parent = els[i];
@@ -1562,6 +1602,9 @@ function match(target, dep, branches) {
  * @this {*}
  */
 function when(target, cond, fn, elseFn) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	this.match(target, cond, [{ match: Boolean, fn: fn }, { fn: elseFn }]);
 }
 

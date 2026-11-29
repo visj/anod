@@ -459,7 +459,7 @@ describe("teardown order across a tree", () => {
                 cx.cleanup(() => log.push("k2"));
                 return 1;
             });
-            r.subscribe(c.signal(0), () => {});
+            r.subscribe(r.signal(0), () => {});
         });
         c.dispose(r);
         c.dispose(r);
@@ -535,7 +535,7 @@ describe("what a cleanup sees", () => {
         const kids: { is(status: Status): boolean }[] = [];
         let seen;
         const r = c.root((r) => {
-            kids.push(r.compute(() => 1), r.task(() => Promise.resolve(1)), r.effect(() => {}), r.spawn(() => Promise.resolve()), r.subscribe(c.signal(0), () => {}));
+            kids.push(r.compute(() => 1), r.task(() => Promise.resolve(1)), r.effect(() => {}), r.spawn(() => Promise.resolve()), r.subscribe(r.signal(0), () => {}));
             r.cleanup(() => {
                 seen = kids.map((k) => k.is(Status.Disposed));
             });
@@ -893,7 +893,7 @@ describe("nodes and registrations a teardown makes", () => {
             r.effect((cx) => {
                 cx.cleanup(() => {
                     log.push("b");
-                    c.dispose(a);
+                    cx.dispose(a);
                 });
             });
         });
@@ -910,7 +910,7 @@ describe("nodes and registrations a teardown makes", () => {
         const r1 = c.root((r) => {
             r.cleanup(() => {
                 log.push("r1");
-                c.dispose(r2);
+                r.dispose(r2);
                 log.push("r1-after");
             });
         });
@@ -932,7 +932,7 @@ describe("nodes and registrations a teardown makes", () => {
                     cx2.cleanup(() => {
                         log.push("aclean" + v);
                         if (v === 0) {
-                            c.dispose(o);
+                            cx2.dispose(o);
                         }
                     });
                 });
@@ -1005,9 +1005,9 @@ describe("writes made by cleanups", () => {
         const b = c.signal(0);
         const log: number[] = [];
         const r = c.root((r) => {
-            r.cleanup(() => c.batch(() => {
-                c.set(a, 1);
-                c.set(b, 1);
+            r.cleanup(() => r.batch(() => {
+                r.set(a, 1);
+                r.set(b, 1);
             }));
         });
         const out = c.effect((cx) => log.push(cx.get(a) + cx.get(b)));
@@ -1079,7 +1079,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
         let r2!: Root;
         const r1 = c.root((r) => {
             r.cleanup(() => {
-                c.dispose(r2);
+                r.dispose(r2);
                 throw "r1";
             });
         });
@@ -1101,7 +1101,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
                 r.cleanup(() => {
                     log.push(k);
                     if (k === "subscribe") {
-                        r.subscribe(c.signal(0), () => log.push("ran " + k));
+                        r.subscribe(r.signal(0), () => log.push("ran " + k));
                     } else {
                         (r[k] as (fn: () => void) => unknown)(() => log.push("ran " + k));
                     }
@@ -1218,7 +1218,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
         const log: string[] = [];
         const r = c.root((r) => {
             r.effect((cx) => cx.cleanup(() => {
-                c.batch(() => {
+                cx.batch(() => {
                     throw "inner";
                 });
             }));

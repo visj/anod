@@ -209,20 +209,23 @@ describe("cycles between computes", () => {
         let x!: Compute<number>;
         let made = false;
         const log: unknown[] = [];
-        x = c.compute(() => {
+        x = c.compute((c) => {
             if (!made) {
                 made = true;
-                c.effect((c) => {
-                    try {
-                        log.push(c.loading(x));
-                    } catch (e) {
-                        log.push(e.message);
-                    }
-                    try {
-                        log.push(c.error(x));
-                    } catch (e) {
-                        log.push(e.message);
-                    }
+                /** A compute's context makes no effects: an unowned root does. */
+                c.root((r) => {
+                    r.effect((c) => {
+                        try {
+                            log.push(c.loading(x));
+                        } catch (e) {
+                            log.push(e.message);
+                        }
+                        try {
+                            log.push(c.error(x));
+                        } catch (e) {
+                            log.push(e.message);
+                        }
+                    });
                 });
             }
             return 10;

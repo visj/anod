@@ -786,7 +786,7 @@ describe("handlers that act", () => {
             eff = r.effect((cx) => {
                 runs++;
                 cx.recover(() => {
-                    c.refresh(eff);
+                    cx.refresh(eff);
                 });
                 if (cx.get(s) === 1) {
                     throw "again";
@@ -835,7 +835,7 @@ describe("handlers that act", () => {
             r.cleanup(() => log.push("root cleanup"));
             e = r.effect((cx) => {
                 cx.recover(() => {
-                    c.dispose(r1);
+                    cx.dispose(r1);
                 });
                 if (cx.get(s) === 1) {
                     throw "x";
@@ -1146,7 +1146,7 @@ describe("creation errors", () => {
             r.recover((e) => seen.push(e.type + ":" + e.error));
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
-                    c.root((r2) => {
+                    cx.root((r2) => {
                         inner = r2;
                         r2.cleanup(() => {
                             throw "inner-cleanup";

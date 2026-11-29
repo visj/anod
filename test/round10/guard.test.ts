@@ -268,14 +268,14 @@ describe("guarded writes", () => {
 		const s = c.signal(0);
 		let runs = 0;
 		const inner = c.root((ir) => {
-			ir.cleanup(() => c.set(s, 5));
+			ir.cleanup(() => ir.set(s, 5));
 		});
 		const r = c.root((r) => {
 			r.effect((c) => {
 				runs++;
 				c.get(s);
 				if (runs === 1) {
-					c.guard(() => c.dispose(inner));
+					c.guard((c) => c.dispose(inner));
 				}
 			});
 		});
@@ -305,7 +305,7 @@ describe("guarded writes", () => {
 	test("a read in fn on a parked spawn's context throws, as on a sync context, and tracks nothing", async () => {
 		const o = c.signal(0);
 		let runs = 0;
-		let caught: any = null;
+		let caught = null as Error | null;
 		const r = c.root((r) => {
 			r.spawn((c) => {
 				runs++;
@@ -313,7 +313,7 @@ describe("guarded writes", () => {
 					try {
 						c.get(o);
 					} catch (e) {
-						caught = e;
+						caught = e as Error;
 					}
 				});
 				c.suspend(new Promise(() => {}), () => {});
@@ -391,7 +391,7 @@ describe("pinned (passing)", () => {
 		let t!: Channel<number>;
 		let answer!: () => void;
 		const r = c.root((r) => {
-			t = c.channel(0);
+			t = r.channel(0);
 			r.effect((c) => {
 				runs++;
 				c.get(t);
@@ -421,7 +421,7 @@ describe("pinned (passing)", () => {
 		let runs = 0;
 		let t!: Channel<number>;
 		const r = c.root((r) => {
-			t = c.channel(0);
+			t = r.channel(0);
 			r.effect((c) => {
 				runs++;
 				c.get(s);

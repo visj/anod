@@ -379,7 +379,7 @@ describe("pinned (passing)", () => {
     const r = c.root((r) => {
       rc = r;
       r.cleanup(() => {
-        c.dispose(r);
+        r.dispose(r);
         r.set(s, 1);
       });
     });
@@ -598,7 +598,7 @@ describe("pinned (passing)", () => {
       let t1!: Task<unknown>, t2!: Task<unknown>, sp!: Spawn, got: unknown, inner!: Root;
       const r = c.root((r) => {
         t2 = r.task((c) => c.suspend(d2.promise, (x) => x));
-        inner = c.root((r2) => { t1 = r2.task((c) => c.suspend(d1.promise, (x) => x)); });
+        inner = r.root((r2) => { t1 = r2.task((c) => c.suspend(d1.promise, (x) => x)); });
         sp = r.spawn((c) => {
           c.suspend([t1, t2], () => { }, (e) => { got = e; });
         });

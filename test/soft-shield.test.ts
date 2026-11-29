@@ -513,7 +513,7 @@ describe("a soft shield while a step callback runs", () => {
             cx.cleanup(() => log.push("clean"));
             cx.suspend(g.promise, (x) => {
               log.push("continued " + x);
-              c.set(s, 2);
+              cx.set(s, 2);
               log.push("after set " + c.peek(s));
               cx.suspend(tick(), () => {
                 log.push("never");
@@ -544,7 +544,7 @@ describe("a soft shield while a step callback runs", () => {
             cx.cleanup(() => log.push("clean"));
             cx.suspend(g.promise, (x) => {
               log.push("continued " + x);
-              c.set(kick, 1);
+              cx.set(kick, 1);
               log.push("after kick");
               cx.suspend(tick(), () => {
                 log.push("never");
@@ -558,7 +558,7 @@ describe("a soft shield while a step callback runs", () => {
       r.effect((cx) => {
         if (cx.get(kick) === 1) {
           log.push("job");
-          c.set(s, 2);
+          cx.set(s, 2);
         }
       });
     });
@@ -635,7 +635,7 @@ describe("a soft shield while a step callback runs", () => {
         cx.cleanup(() => log.push("clean"));
         cx.suspend(g.promise, (x) => {
           log.push("continued " + x);
-          c.dispose(r);
+          cx.dispose(r);
           log.push("disposed " + sp.is(Status.Disposed));
           cx.suspend(tick(), () => {
             log.push("never");
@@ -660,7 +660,7 @@ describe("a soft shield while a step callback runs", () => {
         cx.cleanup(() => log.push("clean"));
         cx.suspend(g.promise, (x) => {
           log.push("continued " + x);
-          c.set(kick, 1);
+          cx.set(kick, 1);
           log.push("after kick");
           cx.suspend(tick(), () => {
             log.push("never");
@@ -672,7 +672,7 @@ describe("a soft shield while a step callback runs", () => {
       o.effect((cx) => {
         if (cx.get(kick) === 1) {
           log.push("job");
-          c.dispose(r);
+          cx.dispose(r);
         }
       });
     });
@@ -694,7 +694,7 @@ describe("a soft shield while a step callback runs", () => {
         cx.cleanup(() => log.push("clean"));
         return cx.suspend(g.promise, (x) => {
           log.push("continued " + x);
-          c.dispose(r);
+          cx.dispose(r);
           log.push("disposed " + t.is(Status.Disposed));
           cx.suspend(tick(), () => {
             log.push("never");

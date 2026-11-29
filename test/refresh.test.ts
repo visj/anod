@@ -202,7 +202,7 @@ describe("refresh()", () => {
 			const seen: string[] = [];
 			c.root((r) => {
 				target = r.effect(() => { seen.push("target"); });
-				r.effect(go, (n) => {
+				r.effect(go, (n, c) => {
 					if (n > 0) {
 						c.refresh(target);
 					}

@@ -8,26 +8,31 @@
     ".": {
       "types": "./dist/index.d.ts",
       "src": "./src/index.js",
+      "development": "./dist/dev/index.js",
       "import": "./dist/index.js"
     },
     "./core": {
       "types": "./dist/core.d.ts",
       "src": "./src/core.js",
+      "development": "./dist/dev/core.js",
       "import": "./dist/core.js"
     },
     "./async": {
       "types": "./dist/async.d.ts",
       "src": "./src/async.js",
+      "development": "./dist/dev/async.js",
       "import": "./dist/async.js"
     },
     "./internal": {
       "types": "./dist/internal.d.ts",
       "src": "./src/internal.js",
+      "development": "./dist/dev/internal.js",
       "import": "./dist/internal.js"
     },
     "./dom": {
       "types": "./dist/dom.d.ts",
       "src": "./src/dom.js",
+      "development": "./dist/dev/dom.js",
       "import": "./dist/dom.js"
     },
     "./mangle.json": "./mangle.json"
@@ -44,7 +49,7 @@
     "dist/dom.js",
     "dist/dom.d.ts",
     "dist/_core.js",
-    "dist/_async.js",
+    "dist/dev",
     "mangle.json",
     "externs",
     "src"
@@ -102,29 +107,34 @@
       "types": "./types/index.d.ts",
       "dist": "./dist/index.js",
       "closure": "./dist/closure/index.js",
+      "development": "./dist/dev/index.js",
       "default": "./src/index.js"
     },
     "#anod-core": {
       "types": "./types/core.d.ts",
       "dist": "./dist/core.js",
       "closure": "./dist/closure/core.js",
+      "development": "./dist/dev/core.js",
       "default": "./src/core.js"
     },
     "#anod-async": {
       "types": "./types/async.d.ts",
       "dist": "./dist/async.js",
       "closure": "./dist/closure/async.js",
+      "development": "./dist/dev/async.js",
       "default": "./src/async.js"
     },
     "#anod-internal": {
       "types": "./types/internal.d.ts",
       "dist": "./dist/internal.js",
       "closure": "./dist/closure/internal.js",
+      "development": "./dist/dev/internal.js",
       "default": "./src/internal.js"
     },
     "#anod-dom": {
       "types": "./types/dom.d.ts",
       "dist": "./dist/dom.js",
+      "development": "./dist/dev/dom.js",
       "default": "./src/dom.js"
     },
     "#test-runner": {

@@ -235,7 +235,7 @@ describe("a guard that can't land", () => {
 			const e = r.effect((c) => {
 				c.guard(() => c.set(s, 1));
 			});
-			c.dispose(e);
+			r.dispose(e);
 		});
 		expect(c.peek(s)).toBe(0);
 		c.dispose(r);
@@ -253,7 +253,7 @@ describe("a guard that can't land", () => {
 				}
 			});
 			/** Lands in the same flush, after the effect's first run. */
-			c.set(s, 1);
+			r.set(s, 1);
 		});
 		expect(seen).toEqual([5, 1]);
 		expect(c.peek(s)).toBe(1);
@@ -272,7 +272,7 @@ describe("a guard that can't land", () => {
 					c.set(out, v);
 				});
 			});
-			c.set(n, 1);
+			r.set(n, 1);
 		});
 		await settle();
 		expect(writes).toEqual([1]);
@@ -378,9 +378,9 @@ describe("a guard in an async run", () => {
  * still resumes, and c.version() stays the same.
  */
 describe("after a guard, the writer has seen its writes", () => {
-	function deferred() {
-		let resolve!: (value?: unknown) => void;
-		const promise = new Promise<any>((res) => (resolve = res));
+	function deferred<T = void>() {
+		let resolve!: (value: T) => void;
+		const promise = new Promise<T>((res) => (resolve = res));
 		return { promise, resolve };
 	}
 
@@ -416,7 +416,7 @@ describe("after a guard, the writer has seen its writes", () => {
 
 	test("a spawn that waits: the notice doesn't run it, and its continuation resumes in the same activation", async () => {
 		const { s, t, b } = graph();
-		const d = deferred();
+		const d = deferred<string>();
 		const log: unknown[] = [];
 		let runs = 0;
 		let sp!: Spawn;
@@ -445,7 +445,7 @@ describe("after a guard, the writer has seen its writes", () => {
 
 	test("a task that waits: the notice doesn't run it, and it settles with what its continuation returns", async () => {
 		const { s, t, b } = graph();
-		const d = deferred();
+		const d = deferred<string>();
 		let runs = 0;
 		const tk = c.task((c) => {
 			runs++;
@@ -492,7 +492,7 @@ describe("after a guard, the writer has seen its writes", () => {
 	test("a spawn that a change from elsewhere runs again after the guard: the old continuation is dropped", async () => {
 		const { s, b } = graph();
 		const u = c.signal(0);
-		const first = deferred();
+		const first = deferred<string>();
 		const log: string[] = [];
 		const r = c.root((r) => {
 			r.spawn((c) => {
@@ -516,7 +516,7 @@ describe("after a guard, the writer has seen its writes", () => {
 
 	test("a spawn that waits again once the guard has landed resumes each time", async () => {
 		const { s, t, b } = graph();
-		const d = [deferred(), deferred(), deferred()];
+		const d = [deferred<number>(), deferred<number>(), deferred<number>()];
 		const log: unknown[] = [];
 		const r = c.root((r) => {
 			r.spawn((c) => {
@@ -547,7 +547,7 @@ describe("after a guard, the writer has seen its writes", () => {
 
 	test("a task whose callback steps wait again once the guard has landed settles with the last step", async () => {
 		const { s, t, b } = graph();
-		const d = [deferred(), deferred()];
+		const d = [deferred<string>(), deferred<string>()];
 		let resolve!: (value?: unknown) => void;
 		const tk = c.task((c) => {
 			c.get(b);
@@ -573,7 +573,7 @@ describe("after a guard, the writer has seen its writes", () => {
 
 	test("a spawn that waits on tasks once the guard has landed gets their values", async () => {
 		const { s, t, b } = graph();
-		const d = [deferred(), deferred(), deferred()];
+		const d = [deferred(), deferred<number>(), deferred<number>()] as const;
 		const log: unknown[] = [];
 		const r = c.root((r) => {
 			const t1 = r.task(() => d[1].promise);
@@ -670,7 +670,7 @@ describe("after a guard, the writer has seen its writes", () => {
 	test("a step that writes and waits again once the guard has landed resumes", async () => {
 		const { s, t, b } = graph();
 		const out = c.signal(0);
-		const d = [deferred(), deferred()];
+		const d = [deferred<number>(), deferred<number>()];
 		const log: unknown[] = [];
 		const r = c.root((r) => {
 			r.spawn((c) => {
@@ -699,7 +699,7 @@ describe("after a guard, the writer has seen its writes", () => {
 
 	test("a task whose callback step returns once the guard has landed settles with it", async () => {
 		const { s, t, b } = graph();
-		const d = deferred();
+		const d = deferred<string>();
 		const tk = c.task((c) => {
 			c.get(b);
 			if (c.peek(s) === 0) {
@@ -719,7 +719,7 @@ describe("after a guard, the writer has seen its writes", () => {
 
 	test("a spawn that waits on tasks and a promise once the guard has landed gets them all", async () => {
 		const { s, t, b } = graph();
-		const d = [deferred(), deferred(), deferred()];
+		const d = [deferred(), deferred<number>(), deferred<number>()] as const;
 		const log: unknown[] = [];
 		const r = c.root((r) => {
 			const t1 = r.task(() => d[1].promise);
@@ -786,8 +786,8 @@ describe("after a guard, the writer has seen its writes", () => {
 
 	test("a task with steps that is written, once the guard has landed: the next step is dropped", async () => {
 		const { s, b } = graph();
-		const gate: any[] = [];
-		const next = () => new Promise<any>((res) => gate.push(res));
+		const gate: ((value: string) => void)[] = [];
+		const next = () => new Promise<string>((res) => gate.push(res));
 		const tk = c.task((c) => {
 			c.get(b);
 			if (c.peek(s) === 0) {
@@ -826,7 +826,7 @@ describe("a change from elsewhere around a guard", () => {
 					c.guard((c) => c.set(b, 2));
 				}
 			});
-			c.set(a, 2);
+			r.set(a, 2);
 		});
 		await settle();
 		expect(c.peek(b)).toBe(2);
@@ -847,7 +847,7 @@ describe("a change from elsewhere around a guard", () => {
 					c.guard((c) => c.set(b, 2));
 				}
 			});
-			c.set(a, 2);
+			r.set(a, 2);
 		});
 		await settle();
 		expect(c.peek(k)).toBe(22);
@@ -1030,8 +1030,8 @@ describe("a change from elsewhere around a guard", () => {
 
 	test("the writer's own callback steps keep going after the guard: a chain of them settles its task", async () => {
 		const src = c.task((c) => c.suspend(() => {}));
-		let resolve!: (value?: any) => void;
-		const d = new Promise<void>((res) => (resolve = res));
+		let resolve!: (value: string) => void;
+		const d = new Promise<string>((res) => (resolve = res));
 		const tk = c.task((c) => {
 			c.guard((c) => c.set(src, "a"));
 			return c.suspend(src, (x) => c.suspend(d, (y) => x + y));

@@ -56,7 +56,7 @@ describe("a compute has no owner to raise to", () => {
 					return 2;
 				});
 				c.peek(k2);
-				c.dispose(k2);
+				cx.dispose(k2);
 			});
 		});
 		expect(runs).toBe(1);
@@ -141,7 +141,7 @@ describe("dispose() returns nothing: a cleanup tells when the teardown is done",
 			r.spawn((cx) => {
 				cx.cleanup(() => log.push("spawn cleanup"));
 				cx.suspend(load.promise, () => {
-					c.dispose(app);
+					cx.dispose(app);
 					log.push("returned");
 					log.push("continued");
 				});
@@ -199,7 +199,7 @@ describe("dispose() returns nothing: a cleanup tells when the teardown is done",
 			});
 			r.effect((cx) => {
 				if (cx.get(s) === 1) {
-					c.dispose(child);
+					cx.dispose(child);
 					log.push("returned, disposed=" + child.is(Status.Disposed));
 				}
 			});

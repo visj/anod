@@ -1,4 +1,4 @@
-import { describe, test, expect, expectCollected } from "#test-runner";
+import { describe, describeDev, test, expect, expectCollected } from "#test-runner";
 import { c, Status, Defect } from "#anod";
 import type { Channel, Post, RootContext } from "#anod";
 
@@ -212,11 +212,13 @@ describe("channel(value)", () => {
     });
 
     test("the server's answer takes the place of the post's guess", async () => {
-        let answer!: (value: any) => void;
-        const cart = c.channel([] as any[]);
+        let answer!: (value: Item) => void;
+        /** A cart line: id is null until the server answers. */
+        type Item = { id: number | null; name: string };
+        const cart = c.channel([] as Item[]);
         c.post(cart, (c) => {
             c.set(cart, (l) => [...l, { id: null, name: "pen" }]);
-            c.suspend(new Promise<void>((resolve) => { answer = resolve; }), (saved) => {
+            c.suspend(new Promise<Item>((resolve) => { answer = resolve; }), (saved) => {
                 c.set(cart, (l) => l.map((item) => item.id === null ? saved : item));
             });
         });
@@ -488,19 +490,18 @@ describe("channel(value)", () => {
         c.dispose(a);
     });
 
-    test("the global c.error() and a root's c.error() read a failed channel's Defect without subscribing", () => {
+    test("a root's c.error() reads a failed channel's Defect without subscribing, as the global c.error() does at idle", () => {
         const { request, take } = requests();
         const qty = c.channel(1);
-        const global: (Defect<unknown> | null)[] = [];
         const fromRoot: unknown[] = [];
         const inRun: unknown[] = [];
         let rc!: RootContext;
         const r = c.root((r) => {
             rc = r;
             fromRoot.push(r.error(qty));
-            /** Reads the channel through the global c and the root's c only. */
+            /** Reads the channel through the root's c only. The global
+             *  c can't be used in a run (see the dev build's test below). */
             r.effect(() => {
-                global.push(c.error(qty));
                 fromRoot.push(rc.error(qty));
             });
             /** The run's own c.error() subscribes. */
@@ -512,8 +513,8 @@ describe("channel(value)", () => {
         });
         failed(take("A"));
         expect(qty.is(Status.Error)).toBe(true);
-        /** The effect that read through the global and root c never ran again. */
-        expect([global, fromRoot]).toEqual([[null], [null, null]]);
+        /** The effect that read through the root c never ran again. */
+        expect(fromRoot).toEqual([null, null]);
         expect(inRun.length).toBe(3);
         const defect = inRun[2];
         expect(defect instanceof Defect && defect.error.message).toBe("offline");
@@ -527,13 +528,14 @@ describe("channel(value)", () => {
         c.dispose(r);
     });
 
-    test("the global c.loading() reads a channel's loading without subscribing, and with no sender is false", () => {
+    test("the global c.loading() at idle and a root's c.loading() in a run read a channel's loading without subscribing, and with no sender are false", () => {
         const { request, take } = requests();
         const qty = c.channel(1);
         const seen: boolean[] = [];
-        const e = c.effect(() => { seen.push(c.loading(qty)); });
         let rc!: RootContext;
         const r = c.root((r) => { rc = r; });
+        /** The global c can't be used in a run: the effect reads through the root's c. */
+        const e = c.effect(() => { seen.push(rc.loading(qty)); });
         expect([c.loading(qty), rc.loading(qty), c.loading(), rc.loading()]).toEqual([false, false, false, false]);
         c.post(qty, (c) => {
             c.set(qty, 2);
@@ -585,5 +587,28 @@ describe("channel(value)", () => {
         })();
         failed(take("b"));
         await expectCollected([ref]);
+    });
+});
+
+describeDev("the global c on a channel inside a run", () => {
+    const INSIDE = "Cannot use the global c inside a callback anod runs: use the context it gives";
+
+    test("the global c.error() and c.loading() throw in an effect's run, where they read without subscribing before", () => {
+        const qty = c.channel(1);
+        const errors: string[] = [];
+        const e = c.effect(() => {
+            try {
+                c.error(qty);
+            } catch (err) {
+                errors.push((err as Error).message);
+            }
+            try {
+                c.loading(qty);
+            } catch (err) {
+                errors.push((err as Error).message);
+            }
+        });
+        expect(errors).toEqual([INSIDE, INSIDE]);
+        c.dispose(e);
     });
 });

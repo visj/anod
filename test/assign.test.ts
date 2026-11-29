@@ -11,12 +11,12 @@ describe("Signal.set", () => {
        *  With deferred callbacks, first drain resolves fn(0)=1,
        *  second resolves fn(1)=2. With eager callbacks, both
        *  resolve fn(0)=1 at call time, so final value is 1. */
-      c.effect(s1, (v) => {
+      c.effect(s1, (v, c) => {
         if (v > 0) {
           c.set(s2, (prev) => prev + 1);
         }
       });
-      c.effect(s1, (v) => {
+      c.effect(s1, (v, c) => {
         if (v > 0) {
           c.set(s2, (prev) => prev + 1);
         }
@@ -33,7 +33,7 @@ describe("Signal.set", () => {
       /** Effect sets s2 to a plain value, then an updater. The
        *  updater must see the scheduled value (20), not the
        *  original (10). */
-      c.effect(s1, (v) => {
+      c.effect(s1, (v, c) => {
         if (v > 0) {
           c.set(s2, 20);
           c.set(s2, (prev) => prev + 5);
@@ -58,7 +58,7 @@ describe("Signal.set", () => {
       });
 
       /** This effect writes to s2 when s1 changes. */
-      c.effect(s1, (v) => {
+      c.effect(s1, (v, c) => {
         if (v > 0) {
           c.set(s2, 200);
         }

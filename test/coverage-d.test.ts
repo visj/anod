@@ -96,7 +96,7 @@ describe("a spawn disposed from inside a step", () => {
         cx.cleanup(() => log.push("clean"));
         cx.suspend(g1.promise, (a) => {
           log.push("step " + a);
-          c.dispose(sp);
+          cx.dispose(sp);
           log.push("after dispose");
           cx.suspend(g2.promise, (b) => {
             log.push("never " + b);

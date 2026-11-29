@@ -1193,7 +1193,7 @@ describe("dispose(true) errors", () => {
       throw "root cleanup";
     });
     const err = thrown(() =>
-      c.effect(() => {
+      c.effect((c) => {
         c.dispose(locked, true);
       })
     );

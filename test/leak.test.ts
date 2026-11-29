@@ -60,11 +60,11 @@ describe("stack retention after disposal", () => {
 		 * hold the references.
 		 */
 		const refs = capture(() => {
-			const holders: object[] = [];
-			c.dispose(c.root((r) => {
-				const s1 = c.signal(1);
-				const s2 = c.signal(2);
-				const s3 = c.signal(3);
+			const holders: (Signal<number> | Root)[] = [];
+			const root = c.root((r) => {
+				const s1 = r.signal(1);
+				const s2 = r.signal(2);
+				const s3 = r.signal(3);
 				holders.push(s1, s2, s3);
 
 				r.effect((r2) => {
@@ -80,15 +80,9 @@ describe("stack retention after disposal", () => {
 					// disposed when the root is disposed.
 					c.peek(r2.compute((c2) => c2.get(s1) + c2.get(s2) + c2.get(s3)));
 				});
-
-				holders.push(r);
-			}));
-
-			for (const s of holders) {
-				if (typeof (s as { dispose?: unknown }).dispose === "function") {
-					c.dispose(s as Root);
-				}
-			}
+			});
+			holders.push(root);
+			c.dispose(root);
 			return holders;
 		});
 
@@ -119,14 +113,14 @@ describe("stack retention after disposal", () => {
 		const holders = capture(() => {
 			let s1!: Signal<number>, s2!: Signal<number>, c1!: Compute<number>, c2!: Compute<number>, c3!: Compute<number>, c4!: Compute<number>;
 			const r = c.root((r) => {
-				s1 = c.signal(1);
-				s2 = c.signal(10);
+				s1 = r.signal(1);
+				s2 = r.signal(10);
 				c1 = r.compute((c) => c.get(s1));
 				c2 = r.compute((c) => c.get(c1));
 				c3 = r.compute((c) => c.get(s2));
 				c4 = r.compute((c) => c.get(c2) + c.get(c3));
 				r.effect((c) => c.get(c4));
-				c.set(s1, 2); // effect re-runs in transaction, drives checkRun
+				r.set(s1, 2); // effect re-runs in transaction, drives checkRun
 			});
 			c.dispose(r);
 			return [s1, s2, c1, c2, c3, c4, r];
@@ -149,9 +143,9 @@ describe("stack retention after disposal", () => {
 		const refs = capture(() => {
 			let outer!: Compute<void>, sGate!: Signal<boolean>, sShared!: Signal<string>, sOther!: Signal<string>;
 			const r = c.root((r) => {
-				sGate = c.signal(true);
-				sShared = c.signal("shared");
-				sOther = c.signal("other");
+				sGate = r.signal(true);
+				sShared = r.signal("shared");
+				sOther = r.signal("other");
 
 				outer = r.compute((c) => {
 					if (c.get(sGate)) {
@@ -163,7 +157,7 @@ describe("stack retention after disposal", () => {
 				c.peek(r.compute((c2) => c2.get(sShared)));
 
 				c.peek(outer);
-				c.set(sGate, false); // outer re-runs dynamically; sShared dropped
+				r.set(sGate, false); // outer re-runs dynamically; sShared dropped
 				c.peek(outer);
 			});
 			c.dispose(r);
@@ -375,7 +369,7 @@ describeSrc("a node disposed by dispose(true) in its own run", () => {
 			r.effect((cx) => {
 				cx.get(a);
 				cx.get(b);
-				c.dispose(r, true);
+				cx.dispose(r, true);
 			});
 		});
 		expect(r.is(Status.Disposed)).toBe(true);
@@ -393,7 +387,7 @@ describeSrc("a node disposed by dispose(true) in its own run", () => {
 				const v = cx.get(s);
 				cx.cleanup(() => log.push("clean" + v));
 				if (v === 1) {
-					c.dispose(r, true);
+					cx.dispose(r, true);
 					cx.get(a);
 					log.push("after");
 					cx.cleanup(() => log.push("late"));
@@ -416,7 +410,7 @@ describeSrc("a node disposed by dispose(true) in its own run", () => {
 			const k = r.compute((cx) => {
 				const v = cx.get(s);
 				if (v === 1) {
-					c.dispose(r, true);
+					cx.dispose(r, true);
 					cx.get(a);
 				}
 				return v;
@@ -647,7 +641,7 @@ describeSrc("owner lists are compacted", () => {
 				const next = cx.get(keys);
 				for (const [k, row] of rows) {
 					if (!next.includes(k)) {
-						c.dispose(row);
+						cx.dispose(row);
 						rows.delete(k);
 					}
 				}
@@ -680,7 +674,7 @@ describeSrc("owner lists are compacted", () => {
 			r.effect((cx) => {
 				cx.effect(() => {});
 				if (cx.get(s) === 1) {
-					c.dispose(kid);
+					cx.dispose(kid);
 				}
 			});
 			A = r.effect((cx) => {

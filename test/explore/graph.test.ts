@@ -516,7 +516,7 @@ describeSrc("version stamping across nesting", () => {
                 cx.get(extra);
             }
             cx.get(a);
-            c.root(() => {
+            cx.root(() => {
                 c.peek(x);
             });
         });
@@ -948,7 +948,7 @@ describe("nested creation and disposed deps", () => {
         const computes: Compute<number>[] = [];
         const app = c.root((r) => {
             r.effect((cx) => {
-                const local = c.signal(cx.get(s) * 10);
+                const local = cx.signal(cx.get(s) * 10);
                 const x = cx.compute((c2) => c2.get(local) + 1);
                 computes.push(x);
                 cx.get(x);
@@ -1062,7 +1062,7 @@ describe("nested creation and disposed deps", () => {
         const app = c.root((r) => {
             r.effect((cx) => {
                 const n = cx.get(outer);
-                local = c.signal(n * 100);
+                local = cx.signal(n * 100);
                 cx.effect((c2) => {
                     seen.push(c2.get(local));
                 });
@@ -1113,7 +1113,7 @@ describeSrc("subscriber bookkeeping", () => {
         let victimRuns = 0;
         c.effect((cx) => {
             if (cx.get(s) > 0) {
-                c.dispose(victim);
+                cx.dispose(victim);
             }
         });
         victim = c.effect((cx) => {
@@ -1134,7 +1134,7 @@ describeSrc("subscriber bookkeeping", () => {
         self = c.effect((cx) => {
             runs++;
             if (cx.get(s) === 1) {
-                c.dispose(self);
+                cx.dispose(self);
             }
         });
         c.set(s, 1);

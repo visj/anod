@@ -200,8 +200,8 @@ describe("ptime guard: correct usage patterns", () => {
             c.effect(r => {
                 effectRuns++;
                 lastVal = r.get(comp);
-                if (lastVal === 1 && c.peek(s2) === 0) {
-                    c.set(s2, 10);
+                if (lastVal === 1 && r.peek(s2) === 0) {
+                    r.set(s2, 10);
                 }
             });
             expect(effectRuns).toBe(1);
@@ -222,7 +222,7 @@ describe("ptime guard: correct usage patterns", () => {
             const s_out = c.signal(-1);
 
             c.effect(r => {
-                c.set(s_out, r.get(comp));
+                r.set(s_out, r.get(comp));
             });
 
             let lastOut = 0;

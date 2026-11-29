@@ -67,7 +67,7 @@ function reconcile(values: unknown[], cx: EffectContext) {
         let item = prev.get(k);
         if (item !== void 0) {
             prev.delete(k);
-            c.set(item.index, i);
+            cx.set(item.index, i);
         } else {
             item = createItem(list, value, i);
         }
@@ -89,7 +89,8 @@ function reconcile(values: unknown[], cx: EffectContext) {
 }
 
 function createItem(list: List, value: unknown, i: number): Item {
-    let index = c.signal(i);
+    /** The list is the context of the run that creates the item. */
+    let index = list.signal(i);
     let r = new Root();
     r._owner = list;
     /** The item's effects run one level below the list, as its children would. */
@@ -136,7 +137,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
 
     test("a reorder keeps each item and updates its index signal", () => {
         const items = c.signal(["a", "b", "c"]);
-        const seen: any = {};
+        const seen: Record<string, number> = {};
         const r = c.root((r) => {
             For(r, items, (x) => x, (rc, x, index) => {
                 rc.effect(index, (i) => { seen[x] = i; });
@@ -170,14 +171,14 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
         const bad = c.signal(false);
         const caught: string[] = [];
         const r = c.root((r) => {
-            const list = For(r, c.signal([1]), (x) => x, (rc) => {
+            const list = For(r, r.signal([1]), (x) => x, (rc) => {
                 rc.effect(bad, (b) => {
                     if (b) {
                         throw new Error("item failed");
                     }
                 });
             });
-            list.recover((e: any) => { caught.push("list: " + e.error.message); });
+            list.recover((e) => { caught.push("list: " + (e.error as Error).message); });
             r.recover((e) => { caught.push("root: " + (e.error as Error).message); });
         });
         c.set(bad, true);
@@ -189,7 +190,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
         const bad = c.signal(false);
         const caught: string[] = [];
         const r = c.root((r) => {
-            For(r, c.signal([1]), (x) => x, (rc) => {
+            For(r, r.signal([1]), (x) => x, (rc) => {
                 rc.effect(bad, (b) => {
                     if (b) {
                         throw new Error("item failed");
@@ -208,7 +209,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
         let list!: List<number>;
         const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
-            list = For(r, c.signal([1, 2]), (x) => x, (rc, x) => {
+            list = For(r, r.signal([1, 2]), (x) => x, (rc, x) => {
                 rc.cleanup(() => log.push("item " + x));
             });
             list.cleanup(() => log.push("list"));
@@ -284,7 +285,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
         let caught = null;
         try {
             r = c.root((r) => {
-                For(r, c.signal([1]), (x) => x, (rc) => {
+                For(r, r.signal([1]), (x) => x, (rc) => {
                     rc.effect(boom, (b, c) => {
                         if (b) {
                             c.fatal("item");

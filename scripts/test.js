@@ -6,7 +6,7 @@ import { spawnSync } from 'child_process';
 /**
  * The full test suite: Bun and Node, each against the source and against
  * the minified build in dist/, and Bun against the closure compiler's
- * build in dist/closure/. `bun test` alone is the quick run (Bun,
+ * build in dist/closure/ and the development build in dist/dev/. `bun test` alone is the quick run (Bun,
  * source). Tests import "#anod", which resolves to src/ unless the "dist"
  * or "closure" condition is set; tests that read engine fields use
  * describeSrc() from "#test-runner" and are skipped against the builds,
@@ -37,11 +37,17 @@ const runs = [
     { name: 'node dist', cmd: 'node', args: ['--expose-gc', '--conditions=dist', '--test', ...nodeFiles] },
     { name: 'bun closure', cmd: 'bun', args: ['test', '--conditions=closure'] },
     /**
+     * The development build, dist/dev/: the production runs skip what
+     * needs its checks (describeDev), so this runs them against a build.
+     */
+    { name: 'bun dev', cmd: 'bun', args: ['test', '--conditions=development'] },
+    /**
      * anod/dom runs in a process of its own: Bun shares modules across
      * test files, and importing it installs methods every context has.
      */
     { name: 'bun dom', cmd: 'bun', args: ['test', './test/dom/dom.run.ts'] },
     { name: 'bun dom dist', cmd: 'bun', args: ['test', '--conditions=dist', './test/dom/dom.run.ts'] },
+    { name: 'bun dom dev', cmd: 'bun', args: ['test', '--conditions=development', './test/dom/dom.run.ts'] },
 ];
 
 /**

@@ -34,7 +34,7 @@ describe("c.touch(s, fn)", () => {
   });
 
   test("a write of the same object does not notify: that is what touch is for", () => {
-    const list = c.signal([] as any[]);
+    const list = c.signal([] as string[]);
     let runs = 0;
     c.effect(list, () => { runs++; });
     const arr = c.peek(list);
@@ -53,7 +53,7 @@ describe("c.touch(s, fn)", () => {
     const s = c.signal(0);
     const seen: { a: number; }[] = [];
     c.effect(m, (val) => { seen.push(val); });
-    c.effect(s, (v) => {
+    c.effect(s, (v, c) => {
       if (v === 1) {
         c.set(m, next);
         c.touch(m, (o) => { o.a = 1; });
@@ -85,7 +85,7 @@ describe("c.touch(s, fn)", () => {
   });
 
   test("in a step, it lands when the step ends", async () => {
-    const list = c.signal([] as any[]);
+    const list = c.signal([] as number[]);
     const seen: number[] = [];
     const r = c.root((r) => {
       r.effect(list, (l) => { seen.push(l.length); });

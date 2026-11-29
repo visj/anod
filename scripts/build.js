@@ -5,6 +5,12 @@ import { minify } from 'terser';
 
 const outputDir = './dist';
 /**
+ * The development build: the same entries with src/_dev.js as it is, so
+ * DEV is true and its checks are in. Exported under the "development"
+ * condition, which Vite and webpack set in dev mode on their own.
+ */
+const devDir = './dist/dev';
+/**
  * Terser's name cache, kept in the repo so mangled names stay the same across
  * builds and releases. It is shipped, so libraries that reach into anod's
  * internals can mangle their own builds with the same names. Never delete or
@@ -14,10 +20,28 @@ const outputDir = './dist';
 const nameCachePath = path.resolve('./mangle.json');
 const typeFiles = ['./types/index.d.ts', './types/core.d.ts', './types/async.d.ts', './types/internal.d.ts', './types/dom.d.ts'];
 
-async function build() {
-    console.log('1. Bundling with Rolldown...');
+/**
+ * Resolves src/_dev.js to src/_dev.prod.js, where DEV is false: rolldown
+ * inlines the constant and terser drops each `if (DEV)` with what only
+ * it reaches.
+ */
+const production = {
+    name: 'anod-production',
+    resolveId(source, importer) {
+        if (source === './_dev.js' && importer !== undefined) {
+            return path.resolve(path.dirname(importer), '_dev.prod.js');
+        }
+        return null;
+    }
+};
 
+/**
+ * Bundles the entries, with DEV true or false.
+ * @param {boolean} dev
+ */
+async function bundle(dev) {
     const bundle = await rolldown({
+        plugins: dev ? [] : [production],
         input: {
             index: './src/index.js',
             core: './src/core.js',
@@ -50,25 +74,30 @@ async function build() {
     });
 
     const { output } = await bundle.generate({
-        dir: outputDir,
+        dir: dev ? devDir : outputDir,
         format: 'esm',
         sourcemap: true,
         entryFileNames: '[name].js',
         /** The shared chunks: _core.js, the engine, and _async.js, the runtime. */
         chunkFileNames: (chunk) => '_' + chunk.name.replace(/^_/, '') + '.js'
     });
+    return output;
+}
 
-    console.log('2. Minifying and mangling properties with Terser...');
-
-    let nameCache = {};
-    if (fs.existsSync(nameCachePath)) {
-        nameCache = JSON.parse(fs.readFileSync(nameCachePath, 'utf8'));
+/**
+ * Minifies the chunks into `dir`. Both builds mangle the `_` fields with
+ * the same name cache, so a library built against mangle.json works
+ * against either. The development build is not compressed, and keeps
+ * its function names, so its stack traces read.
+ * @param {Array} output
+ * @param {string} dir
+ * @param {boolean} dev
+ * @param {Object} nameCache
+ */
+async function emit(output, dir, dev, nameCache) {
+    if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
     }
-
-    if (!fs.existsSync(outputDir)) {
-        fs.mkdirSync(outputDir, { recursive: true });
-    }
-
     for (const chunk of output) {
         if (chunk.type === 'chunk') {
             const minified = await minify(chunk.code, {
@@ -77,7 +106,8 @@ async function build() {
                     url: `${chunk.fileName}.map`
                 },
                 module: true,
-                compress: {
+                keep_fnames: dev,
+                compress: dev ? false : {
                     passes: 2,
                     unsafe: true,
                     dead_code: true,
@@ -99,10 +129,24 @@ async function build() {
                 nameCache
             });
 
-            fs.writeFileSync(path.resolve(outputDir, chunk.fileName), minified.code);
-            fs.writeFileSync(path.resolve(outputDir, `${chunk.fileName}.map`), minified.map);
+            fs.writeFileSync(path.resolve(dir, chunk.fileName), minified.code);
+            fs.writeFileSync(path.resolve(dir, `${chunk.fileName}.map`), minified.map);
         }
     }
+}
+
+async function build() {
+    console.log('1. Bundling with Rolldown, production and development...');
+    const prod = await bundle(false);
+    const dev = await bundle(true);
+
+    console.log('2. Minifying and mangling properties with Terser...');
+    let nameCache = {};
+    if (fs.existsSync(nameCachePath)) {
+        nameCache = JSON.parse(fs.readFileSync(nameCachePath, 'utf8'));
+    }
+    await emit(prod, outputDir, false, nameCache);
+    await emit(dev, devDir, true, nameCache);
 
     fs.writeFileSync(nameCachePath, JSON.stringify(nameCache, null, 2) + '\n');
     for (const typeFile of typeFiles) {
@@ -110,7 +154,7 @@ async function build() {
         fs.copyFileSync(typeFile, path.resolve(outputDir, basename));
     }
 
-    console.log('Success! Outputs written to dist/, name cache saved to mangle.json.');
+    console.log('Success! Outputs written to dist/ and dist/dev/, name cache saved to mangle.json.');
 }
 
 build().catch((err) => {

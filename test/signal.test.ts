@@ -122,7 +122,7 @@ describe("signal", () => {
 
     test("a signal outlives the root that created it, and still drives other readers", () => {
         let s1!: Signal<number>;
-        const r = c.root(() => { s1 = c.signal(1); });
+        const r = c.root((r) => { s1 = r.signal(1); });
         c.dispose(r);
         const seen: number[] = [];
         c.effect(s1, (v) => { seen.push(v); });

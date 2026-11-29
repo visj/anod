@@ -55,7 +55,7 @@ describe("LAZY", () => {
     describe("owned variants via root", () => {
         test("compute(fn, seed, LAZY) defers", () => {
             c.root(r => {
-                const s1 = c.signal(10);
+                const s1 = r.signal(10);
                 let runs = 0;
                 const c1 = r.compute(c => { runs++; return c.get(s1) * 2; }, void 0, Mode.Lazy | Mode.Stable);
                 expect(runs).toBe(0);

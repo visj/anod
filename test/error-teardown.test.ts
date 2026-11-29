@@ -172,7 +172,7 @@ describe("a cleanup error on dispose", () => {
                 cx.get(s);
                 cx.cleanup(() => {
                     log.push("a");
-                    c.dispose(b);
+                    cx.dispose(b);
                 });
             });
         });
@@ -194,7 +194,7 @@ describe("a cleanup error on dispose", () => {
             });
         });
         const a = c.root((r) => {
-            r.cleanup(() => c.set(s, 1));
+            r.cleanup(() => r.set(s, 1));
         });
         const err = thrown(() => c.dispose(a));
         expect(err.type).toBe(Defect.Panic);

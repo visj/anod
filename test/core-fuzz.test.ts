@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, msg } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import type { Compute, ComputeContext, ComputeReader, Defect, Effect, EffectContext, EffectReader, RootContext, Signal, Subscribe } from "#anod";
 import type { Reader, Sender } from "#anod-internal";
@@ -409,7 +409,7 @@ function fuzzOne(seed: number, steps: number, opts: Opts = {}) {
 
     const r = c.root((rc) => {
         for (let i = 0; i < NS; i++) {
-            A[i] = c.signal(initial[i]);
+            A[i] = rc.signal(initial[i]);
         }
         for (let k = NS; k < N; k++) {
             /** Past the signals, every node is a compute. */
@@ -606,7 +606,7 @@ describe("fuzz: random sync graphs against a naive reference", () => {
             try {
                 fuzzOne(seed, 50);
             } catch (e) {
-                failures.push(e.message);
+                failures.push(String(msg(e)));
                 if (failures.length > 5) break;
             }
         }
@@ -619,7 +619,7 @@ describe("fuzz: random sync graphs against a naive reference", () => {
             try {
                 fuzzOne(seed * 31337, 50, { dispose: true });
             } catch (e) {
-                failures.push(e.message);
+                failures.push(String(msg(e)));
                 if (failures.length > 5) break;
             }
         }
@@ -632,7 +632,7 @@ describe("fuzz: random sync graphs against a naive reference", () => {
             try {
                 fuzzOne(seed * 7919, 40, { wide: true });
             } catch (e) {
-                failures.push(e.message);
+                failures.push(String(msg(e)));
                 if (failures.length > 5) break;
             }
         }
@@ -645,7 +645,7 @@ describe("fuzz: random sync graphs against a naive reference", () => {
             try {
                 fuzzOne(seed * 104729, 40, { chain: true });
             } catch (e) {
-                failures.push(e.message);
+                failures.push(String(msg(e)));
                 if (failures.length > 5) break;
             }
         }
@@ -865,7 +865,7 @@ function cycleFuzz(seed: number, steps: number) {
         }
     };
     const r = c.root((rc) => {
-        for (let i = 0; i <= NS; i++) A[i] = c.signal(i === gate ? 0 : ri(4));
+        for (let i = 0; i <= NS; i++) A[i] = rc.signal(i === gate ? 0 : ri(4));
         for (let j = 0; j < NC; j++) {
             const sp = specs[j];
             const k = NS + 1 + j;
@@ -945,7 +945,7 @@ describe("fuzz: gated cycles", () => {
             try {
                 cycleFuzz(seed, 40);
             } catch (e) {
-                failures.push(e.message);
+                failures.push(String(msg(e)));
                 if (failures.length > 5) break;
             }
         }

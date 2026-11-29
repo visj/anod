@@ -415,11 +415,11 @@ describe("callback suspend", () => {
         const s = c.signal(0);
         let inside;
         const r = c.root((r) => {
-            c.batch(() => {
+            r.batch(() => {
                 r.task((c) => {
                     c.suspend((res) => res(1));
                 });
-                c.set(s, 1);
+                r.set(s, 1);
                 inside = c.peek(s);
             });
         });

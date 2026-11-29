@@ -1301,7 +1301,7 @@ describe("glitch free: a step's writes land, and their effects run, before a set
 		const r = c.root((r) => {
 			const one = r.task(() => 1);
 			for (const name of ["a", "b"]) {
-				const own = c.signal(0);
+				const own = r.signal(0);
 				r.spawn((c) => {
 					const x = c.get(s);
 					c.set(own, x);

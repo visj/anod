@@ -91,7 +91,7 @@ describeSrc("ownership", () => {
             r.effect((cx) => {
                 cx.get(s);
                 if (inner === void 0) {
-                    inner = c.root((r2) => {
+                    inner = cx.root((r2) => {
                         r2.effect((c2) => {
                             log.push(c2.get(s));
                         });
@@ -158,7 +158,7 @@ describe("disposal timing", () => {
         r1 = c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
-                    c.dispose(r1);
+                    cx.dispose(r1);
                 }
             });
             r.effect((cx) => {
@@ -181,8 +181,8 @@ describe("disposal timing", () => {
         let disposedAfterEffect;
         let child!: Effect;
         const r1 = c.root((r) => {
-            r.effect(() => {
-                c.dispose(r);
+            r.effect((cx) => {
+                cx.dispose(r);
             });
             disposedAfterEffect = r.is(Status.Disposed);
             try {
@@ -685,11 +685,11 @@ describe("error propagation", () => {
      */
     test("a panic caught in one run does not leak FLAG_PANIC into the next run", () => {
         const s = c.signal(0);
-        const seen: any[] = [];
+        const seen: Defect<Error>[] = [];
         c.root((r) => {
             r.effect((cx) => {
                 cx.recover((e) => {
-                    seen.push(e);
+                    seen.push(e as Defect<Error>);
                     return true;
                 });
                 const v = cx.get(s);
@@ -945,7 +945,7 @@ describe("engine state after errors", () => {
                 const v = cx.get(s);
                 cx.effect(() => { });
                 if (v === 1) {
-                    c.dispose(victim);
+                    cx.dispose(victim);
                 }
             });
             r.effect((cx) => {

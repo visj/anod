@@ -91,7 +91,7 @@ describe("compute", () => {
         let s1!: Signal<number>;
         let count = 0;
 
-        const c1 = c.compute(() => {
+        const c1 = c.compute((c) => {
             count++;
             s1 = c.signal(1);
         });
@@ -342,7 +342,7 @@ describe("compute", () => {
                 return t;
             });
             c.effect(sum, () => { });
-            const orders = [[2, 1, 0], [1], [4, 3, 2, 1, 0], [3], [0, 4], [] as any[], [2, 0, 4, 1]];
+            const orders = [[2, 1, 0], [1], [4, 3, 2, 1, 0], [3], [0, 4], [] as number[], [2, 0, 4, 1]];
             for (const o of orders) {
                 c.set(order, o);
                 for (let i = 0; i < 5; i++) {

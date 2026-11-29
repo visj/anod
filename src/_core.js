@@ -16,6 +16,7 @@ import {
 	Hooks
 } from "./types.js";
 import { AsyncRuntime } from "./art.js";
+import { DEV, checkCurrent, devCall, devGlobal, devRun, enterRun, leaveRun } from "./_dev.js";
 import {
 	DISPOSED,
 	EAGER,
@@ -443,6 +444,9 @@ var UNHANDLED = [];
 /* Node classes (_nodes.js), and what their prototypes share. */
 /** Global unowned context for top-level node creation. */
 var c = new Clock();
+if (DEV) {
+	devGlobal(c);
+}
 
 var RootProto = Root.prototype;
 var ScopeProto = Scope.prototype;
@@ -505,6 +509,9 @@ ComputeProto._read = EffectProto._read = _read;
  * @returns {Signal<T>}
  */
 function signal(value) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	return new Signal(value);
 }
 
@@ -512,11 +519,11 @@ function signal(value) {
  * The fn of a channel, which never runs: it marks the compute as a
  * channel, compared by identity.
  * @template T
- * @param {Compute<T>} c
+ * @param {Compute<T>} _
  * @param {T} prev
  * @returns {T}
  */
-function keepPrev(c, prev) {
+function keepPrev(_, prev) {
 	return prev;
 }
 
@@ -528,6 +535,9 @@ function keepPrev(c, prev) {
  * @returns {Root}
  */
 function root(fn) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	let node = new Root();
 	startRoot(node, fn);
 	return node;
@@ -572,7 +582,11 @@ function makeScope(owner, fn, args) {
  */
 function startScope(scope, fn, args) {
 	try {
-		fn(scope, args);
+		if (DEV) {
+			devCall(fn, scope, args);
+		} else {
+			fn(scope, args);
+		}
 	} catch (error) {
 		/** A c.fatal() in it ended its owner's tree, which takes it. */
 		if (error !== UNWIND) {
@@ -714,6 +728,9 @@ function makeEffect(owner, async, depOrFn, fnOrOpts, optsOrArgs, args) {
  * @returns {Compute}
  */
 function compute(depOrFn, fnOrSeed, optsOrSeed, opts) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	return makeCompute(this, 0, depOrFn, fnOrSeed, optsOrSeed, opts);
 }
 
@@ -726,6 +743,9 @@ function compute(depOrFn, fnOrSeed, optsOrSeed, opts) {
  * @returns {Effect}
  */
 function effect(depOrFn, fnOrOpts, optsOrArgs, args) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	return makeEffect(this, 0, depOrFn, fnOrOpts, optsOrArgs, args);
 }
 
@@ -742,6 +762,9 @@ function effect(depOrFn, fnOrOpts, optsOrArgs, args) {
  * @returns {Subscribe<U, W, R>}
  */
 function subscribe(dep, fn, args) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	let node = new Subscribe(fn, dep, this, args);
 	own(this, node);
 	startEffect(node);
@@ -766,6 +789,9 @@ ClockProto.subscribe = subscribe;
  * @returns {T}
  */
 function val(sender) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	let flag = this._flag;
 	let state = sender._flag;
 	/** A sender that runs is read by its own run, through others. */
@@ -1915,6 +1941,9 @@ function markStale(node) {
  * @returns {void}
  */
 function contextRefresh(node) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	if (IDLE) {
 		ended(this);
 	}
@@ -2214,6 +2243,9 @@ function clockTouch(sender, fn) {
  * @returns {void}
  */
 function contextTouch(sender, fn) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	if (IDLE) {
 		ended(this);
 	}
@@ -2268,13 +2300,35 @@ function clockSet(sender, value) {
  * @returns {void}
  */
 function contextSet(sender, value) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	if (IDLE) {
 		ended(this);
 	}
 	clockSet(sender, value);
 }
 
-ClockProto.set = clockSet;
+/**
+ * The development build's c.set() on the global c, a root and a scope:
+ * the global c checks that no callback anod runs uses it (checkCurrent).
+ * clockSet() itself is the writes' body, called from other methods.
+ * @this {Clock}
+ * @template T
+ * @param {Sender<T>} sender
+ * @param {(function(T): T) | T} value
+ * @returns {void}
+ */
+function devClockSet(sender, value) {
+	checkCurrent(this);
+	clockSet(sender, value);
+}
+
+if (DEV) {
+	ClockProto.set = devClockSet;
+} else {
+	ClockProto.set = clockSet;
+}
 /** A root's context writes as the global `c` does, until the root is
  *  disposed: from outside a run, it has ended then, and throws (ended:
  *  a root has no run of its own). During the disposal, its cleanups
@@ -2293,6 +2347,9 @@ ClockProto.touch = ComputeProto.touch = contextTouch;
  * @returns {R}
  */
 ClockProto.batch = ComputeProto.batch = function (fn) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	if (IDLE) {
 		ended(nodeOf(this));
 	}
@@ -2374,7 +2431,11 @@ function landGuard() {
 			(ctx === node ? node._time === fns[i + 2] : ctx._node === node)
 		) {
 			try {
-				fns[i + 1](ctx);
+				if (DEV) {
+					devRun(node, fns[i + 1], ctx);
+				} else {
+					fns[i + 1](ctx);
+				}
 			} catch (err) {
 				/** UNWIND, from a c.fatal() in fn, is no error. */
 				if (err !== UNWIND) {
@@ -2474,6 +2535,9 @@ function takeSpare() {
  * @returns {void}
  */
 ComputeProto.guard = EffectProto.guard = function (fn) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	guard(nodeOf(this), this, fn);
 };
 
@@ -2495,7 +2559,25 @@ ClockProto.peek = ComputeProto.peek = peek;
 /** On the global `c` and a root, which track nothing, c.get() is
  *  c.peek(): code that takes a context reads through c.get() whichever
  *  it is given. */
-ClockProto.get = peek;
+if (DEV) {
+	ClockProto.get = devClockGet;
+} else {
+	ClockProto.get = peek;
+}
+
+/**
+ * The development build's c.get() on the global c, a root and a scope:
+ * c.peek(), but the global c checks that no callback anod runs uses it,
+ * where c.get() reads untracked, as a run's c would track.
+ * @this {Clock}
+ * @template T
+ * @param {Sender<T>} sender
+ * @returns {T}
+ */
+function devClockGet(sender) {
+	checkCurrent(this);
+	return sender._peek();
+}
 
 /* Computes and tasks. */
 
@@ -2663,6 +2745,10 @@ ComputeProto._update = function () {
 	 *  step waits for what the fn queued. */
 	let base = 0;
 	stamp(this, time);
+	let depth = 0;
+	if (DEV) {
+		depth = enterRun(this);
+	}
 	if (value !== null) {
 		this._flag |= FLAG_ERROR;
 	} else if (!(flag & (FLAG_TRACKING | FLAG_SETUP))) {
@@ -2776,6 +2862,9 @@ ComputeProto._update = function () {
 			VCOUNT = saveStart;
 		}
 		STAMP = current;
+	}
+	if (DEV) {
+		leaveRun(depth);
 	}
 
 	/** flag keeps the state before the run, for the async branch. Setup
@@ -2921,6 +3010,9 @@ ComputeProto._dispose = function () {
  * @returns {void}
  */
 function equal(eq) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	this._flag =
 		(this._flag & ~(FLAG_EQUAL | FLAG_MUTABLE)) |
 		(eq === false ? FLAG_MUTABLE : FLAG_EQUAL);
@@ -2941,6 +3033,9 @@ ComputeProto.equal = equal;
  * @returns {Defect}
  */
 ComputeProto.refuse = function (val) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	this._flag |= this._flag & FLAG_ASYNC ? FLAG_REFUSE : FLAG_ERROR;
 	return val instanceof Defect ? val : new Defect(val, REFUSE);
 };
@@ -2991,6 +3086,10 @@ EffectProto._update = function () {
 	let args = this._args;
 	/** As in a compute's _update. */
 	let base = 0;
+	let depth = 0;
+	if (DEV) {
+		depth = enterRun(this);
+	}
 
 	if (!(flag & (FLAG_TRACKING | FLAG_SETUP))) {
 		try {
@@ -3005,6 +3104,9 @@ EffectProto._update = function () {
 				value = this._fn(ctx, args);
 			}
 		} finally {
+			if (DEV) {
+				leaveRun(depth);
+			}
 			/** Kept in flag for the tail, which needs the bits the fn set. */
 			flag = this._flag &= ~(FLAG_STALE | FLAG_PENDING | FLAG_RUNNING);
 		}
@@ -3077,6 +3179,9 @@ EffectProto._update = function () {
 				VCOUNT = saveStart;
 			}
 			STAMP = current;
+			if (DEV) {
+				leaveRun(depth);
+			}
 			flag = this._flag &= ~(FLAG_STALE | FLAG_PENDING | FLAG_RUNNING);
 		}
 	}
@@ -3233,6 +3338,9 @@ function isActive(node) {
  * @returns {void}
  */
 function cleanup(fn) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	addHook(this, fn, 0);
 }
 
@@ -3249,7 +3357,11 @@ function cleanup(fn) {
  */
 function addHook(node, fn, kind) {
 	if (node === null || node._flag & (FLAG_DISPOSED | FLAG_CLEANING)) {
-		fn();
+		if (DEV) {
+			devCall(fn);
+		} else {
+			fn();
+		}
 	} else {
 		hook(node, fn, kind);
 	}
@@ -3263,6 +3375,9 @@ function addHook(node, fn, kind) {
  * @returns {void}
  */
 function recover(fn) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	/** A disposed node has nothing left to recover. */
 	if (!(this._flag & FLAG_DISPOSED)) {
 		hook(this, fn, FLAG_RECOVER);
@@ -3280,6 +3395,9 @@ RootProto.recover = EffectProto.recover = recover;
  * @param {function(): void} fn
  */
 function finalize(fn) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	addHook(this, fn, FLAG_FINALIZE);
 }
 
@@ -3298,6 +3416,9 @@ EffectProto.finalize = ComputeProto.finalize = finalize;
  * @returns {void}
  */
 EffectProto.fatal = RootProto.fatal = function (val) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	let node = nodeOf(this);
 	killTree(node, val instanceof Defect ? val.error : val);
 	if (IDLE) {
@@ -3321,6 +3442,9 @@ EffectProto.fatal = RootProto.fatal = function (val) {
  * @returns {boolean} true if any task has FLAG_LOADING set
  */
 function loadingOf(tasks) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	if (tasks === void 0) {
 		/** The global `c` and a root read nothing. */
 		return this._type & TYPE_RECEIVER ? depsLoading(this) : false;
@@ -3351,6 +3475,9 @@ function loadingOf(tasks) {
  * @returns {{ error: *, type: number } | null}
  */
 function errorOf(sender) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	/** The read links and refreshes as c.get() does, but the sender's
 	 *  own error is the answer, not a throw (failed). Misuse throws. */
 	let prev = SAFE;
@@ -3490,6 +3617,9 @@ function disposeNode(node, force) {
  * @returns {void}
  */
 function contextDispose(node, force) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	if (IDLE) {
 		ended(this);
 	}
@@ -3504,6 +3634,9 @@ function contextDispose(node, force) {
  * @returns {void}
  */
 ClockProto.dispose = function (node, force) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	if (node !== void 0) {
 		disposeNode(node, force);
 	}
@@ -3812,7 +3945,11 @@ function callHooks(list, kind) {
  */
 function callOne(fn) {
 	try {
-		fn();
+		if (DEV) {
+			devCall(/** @type {function(): void} */(fn));
+		} else {
+			fn();
+		}
 	} catch (err) {
 		if (err !== UNWIND) {
 			return failure(err);
@@ -4258,7 +4395,11 @@ function checkRecover(owner, error, rethrown) {
 					continue;
 				}
 				try {
-					(single ? list : list[i])(error);
+					if (DEV) {
+						devCall(single ? list : list[i], error);
+					} else {
+						(single ? list : list[i])(error);
+					}
 					return null;
 				} catch (err) {
 					/** A c.fatal() of the handler's tree ends the walk. */
@@ -4507,7 +4648,11 @@ function endRun(node, error) {
 function startRoot(root, fn) {
 	if (!IDLE) {
 		try {
-			fn(root);
+			if (DEV) {
+				devCall(fn, root);
+			} else {
+				fn(root);
+			}
 		} catch (error) {
 			/** Its tree is marked for disposal, which the running flush
 			 *  takes, and the creator goes on. */
@@ -4537,7 +4682,11 @@ function startRoot(root, fn) {
 	FENCE = SEED;
 	TIME++;
 	try {
-		fn(root);
+		if (DEV) {
+			devCall(fn, root);
+		} else {
+			fn(root);
+		}
 	} catch (error) {
 		if (error !== UNWIND) {
 			collect(error);

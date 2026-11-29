@@ -249,7 +249,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		const errors: unknown[] = [];
 		let inner, task!: Task<unknown>;
 		const r = c.root((r) => {
-			inner = c.root((r2) => {
+			inner = r.root((r2) => {
 				task = r2.task((cx) => cx.suspend(new Promise(() => {})));
 			});
 			r.spawn((cx) => {
@@ -270,7 +270,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		const errors: ((string | DefectType)[])[] = [];
 		let inner, task!: Task<unknown>;
 		const r = c.root((r) => {
-			inner = c.root((r2) => {
+			inner = r.root((r2) => {
 				task = r2.task((cx) => cx.suspend(new Promise(() => {})));
 			});
 			r.spawn((cx) => {

@@ -102,7 +102,7 @@ function harness(kind: "compute" | "effect", pattern: (mode: string, signals: Si
         }
     };
     const r = c.root(r => {
-        node = kind === 'compute' ? c.compute(fn) : r.effect(fn);
+        node = kind === 'compute' ? r.compute(fn) : r.effect(fn);
     });
     if (kind === 'compute') {
         c.peek(node as Compute<void>);
@@ -463,7 +463,7 @@ describe("patchDeps -- post-drop notify (checkRun must tolerate state)", () => {
         let mode = 'A';
         let test2!: Compute<void>;
         const r = c.root(r => {
-            test2 = c.compute(cx => {
+            test2 = r.compute(cx => {
                 if (mode === 'A') {
                     cx.get(sX);
                 }

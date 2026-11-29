@@ -27,7 +27,7 @@ describe("c.touch()", () => {
     });
 
     /** Another effect mutates s2 when s1 changes. */
-    c.effect(s1, (val) => {
+    c.effect(s1, (val, c) => {
       if (val > 0) {
         c.peek(s2).count++;
         c.touch(s2);
@@ -100,7 +100,7 @@ describe("c.touch()", () => {
   });
 
   test("a compute pulled between two notify() calls in a batch catches the second", () => {
-    const s = c.signal({ n: 0 }), log = c.signal([] as any[]), other = c.signal(0);
+    const s = c.signal({ n: 0 }), log = c.signal([] as unknown[]), other = c.signal(0);
     const dbl = c.compute((cx) => cx.get(s).n * 2);
     c.batch(() => {
       c.touch(s);

@@ -1,6 +1,7 @@
 import { describe, test, expect, expectCollected, thrown, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
+import type { Disposable } from "#anod-internal";
 import type { Compute, Effect, Root, RootContext, Signal, Spawn, Subscribe } from "#anod";
 
 const tick = () => Promise.resolve();
@@ -29,7 +30,7 @@ describe("dispose", () => {
             /** Changed 2026-11-23 (snapshot): a root fn is a run, so the write is made after it returns. */
             const r1 = c.root(r => {
                 count = 0;
-                s1 = c.signal(0);
+                s1 = r.signal(0);
                 c1 = r.compute(c => {
                     count++;
                     return c.get(s1);
@@ -56,14 +57,14 @@ describe("dispose", () => {
         test("persists through cycle when manually disposed", () => {
             let after!: () => number;
             c.root(r => {
-                const s1 = c.signal(0);
+                const s1 = r.signal(0);
                 const c1 = r.compute(c => c.get(s1));
                 let count = 0;
 
                 r.effect(c => {
                     c.effect(c2 => {
                         if (c2.get(s1) > 0) {
-                            c.dispose(c1);
+                            c2.dispose(c1);
                         }
                     });
                     c.effect(c2 => {
@@ -71,8 +72,8 @@ describe("dispose", () => {
                     });
                 });
 
-                c.set(s1, c.peek(s1) + 1);
-                c.set(s1, c.peek(s1) + 1);
+                r.set(s1, r.peek(s1) + 1);
+                r.set(s1, r.peek(s1) + 1);
                 /** Changed 2026-11-23 (snapshot): a root fn is a run, so its
                  *  writes are queued, as in the original scope-based test:
                  *  both read 0 and write 1, which lands when the fn returns.
@@ -336,7 +337,7 @@ describe("dispose from inside a run", () => {
                 log.push("run" + v);
                 cx.cleanup(() => log.push("clean" + v));
                 if (v === 1) {
-                    c.dispose(e);
+                    cx.dispose(e);
                     log.push("after-dispose");
                 }
             });
@@ -355,7 +356,7 @@ describe("dispose from inside a run", () => {
         c.root((r) => {
             e = r.effect((cx) => {
                 if (cx.get(s) === 1) {
-                    c.dispose(e);
+                    cx.dispose(e);
                     child = cx.effect((cx2) => {
                         cx2.get(s);
                         log.push("child");
@@ -398,7 +399,7 @@ describe("dispose from inside a run", () => {
                 cx.effect((cx2) => {
                     const v = cx2.get(s);
                     if (v === 1) {
-                        c.dispose(A);
+                        cx2.dispose(A);
                         log.push("asked, disposed: " + A.is(Status.Disposed));
                     }
                     cx2.cleanup(() => log.push("cleanChild" + v));
@@ -421,7 +422,7 @@ describe("dispose from inside a run", () => {
             r.effect((cx) => {
                 aRuns++;
                 if (cx.get(s) === 1) {
-                    c.dispose(r);
+                    cx.dispose(r);
                 }
             });
             r.effect((cx) => {
@@ -449,7 +450,7 @@ describe("dispose from inside a run", () => {
                 const v = cx.get(s);
                 cx.cleanup(() => log.push("clean" + v));
                 if (v === 2) {
-                    c.dispose(k);
+                    cx.dispose(k);
                 }
                 return v * 10;
             }, void 0, Mode.Lazy);
@@ -474,9 +475,9 @@ describe("dispose from inside a run", () => {
                 }
                 return v * 10;
             });
-            r.effect(flag, (f) => {
+            r.effect(flag, (f, cx) => {
                 if (f) {
-                    c.dispose(k);
+                    cx.dispose(k);
                 }
             });
         });
@@ -495,7 +496,7 @@ describe("dispose from inside a run", () => {
                 const v = cx.get(s);
                 cx.cleanup(() => log.push("clean" + v));
                 if (v === 1) {
-                    c.dispose(e);
+                    cx.dispose(e);
                     throw "x";
                 }
             });
@@ -516,7 +517,7 @@ describe("dispose from inside a run", () => {
                 cx.recover((err) => log.push("own:" + err.error));
                 cx.cleanup(() => log.push("clean" + v));
                 if (v === 1) {
-                    c.dispose(e);
+                    cx.dispose(e);
                     throw "x";
                 }
             });
@@ -537,7 +538,7 @@ describe("dispose from inside a run", () => {
                 cx.cleanup(() => {
                     log.push("clean" + v);
                     if (v === 0) {
-                        c.dispose(e);
+                        cx.dispose(e);
                     }
                 });
             });
@@ -556,8 +557,8 @@ describe("dispose from inside a run", () => {
             o = r.effect((cx) => {
                 cx.cleanup(() => log.push("o"));
                 cx.effect((cx2) => cx2.cleanup(() => {
-                    c.dispose(o);
-                    c.dispose(o, true);
+                    cx2.dispose(o);
+                    cx2.dispose(o, true);
                     log.push("child");
                 }));
             });
@@ -575,7 +576,7 @@ describe("dispose from inside a run", () => {
                 cx.cleanup(() => log.push("clean"));
                 cx.recover(() => {
                     log.push("recover");
-                    c.dispose(e);
+                    cx.dispose(e);
                 });
                 if (cx.get(s) === 1) {
                     throw new Error("x");
@@ -597,7 +598,7 @@ describe("dispose from inside a run", () => {
             r.cleanup(() => log.push("root-clean"));
             r.recover(() => {
                 log.push("recover");
-                c.dispose(r);
+                r.dispose(r);
             });
             r.effect((cx) => {
                 cx.cleanup(() => log.push("e-clean"));
@@ -623,14 +624,14 @@ describe("a dispose made while busy is scheduled", () => {
         c.root((r) => {
             k = r.compute(() => 1);
             e2 = r.effect(() => {});
-            a = r.subscribe(c.signal(0), () => {});
-            r2 = c.root(() => {});
+            a = r.subscribe(r.signal(0), () => {});
+            r2 = r.root(() => {});
             r.effect((cx) => {
                 if (cx.get(t) === 1) {
-                    c.dispose(k);
-                    c.dispose(e2);
-                    c.dispose(a);
-                    c.dispose(r2);
+                    cx.dispose(k);
+                    cx.dispose(e2);
+                    cx.dispose(a);
+                    cx.dispose(r2);
                     during = [k.is(Status.Disposed), e2.is(Status.Disposed), a.is(Status.Disposed), r2.is(Status.Disposed), cx.get(k)];
                 }
             });
@@ -662,7 +663,7 @@ describe("a dispose made while busy is scheduled", () => {
         c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
-                    c.dispose(a);
+                    cx.dispose(a);
                 }
             });
             a = r.effect((cx) => {
@@ -684,7 +685,7 @@ describe("a dispose made while busy is scheduled", () => {
         c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
-                    c.dispose(sp);
+                    cx.dispose(sp);
                 }
             });
             sp = r.spawn((cx) => {
@@ -715,7 +716,7 @@ describe("a dispose made while busy is scheduled", () => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
                     cx.set(t, 1);
-                    c.dispose(other);
+                    cx.dispose(other);
                 }
             });
         });
@@ -784,8 +785,8 @@ describe("a dispose made while busy is scheduled", () => {
                 cx.cleanup(() => log.push("oc"));
                 cx.effect((cx2) => {
                     if (cx2.get(s) === 1) {
-                        c.refresh(o);
-                        c.dispose(o);
+                        cx2.refresh(o);
+                        cx2.dispose(o);
                     }
                 });
             });
@@ -875,7 +876,7 @@ describe("dispose(true)", () => {
     test("without a shield it disposes as dispose() does, for every kind, and any later dispose is a no-op", () => {
         const log: string[] = [];
         const s = c.signal(0);
-        let nodes!: any[], r;
+        let nodes!: Disposable[], r;
         r = c.root((r) => {
             r.cleanup(() => log.push("root"));
             nodes = [
@@ -954,7 +955,7 @@ describe("dispose(true)", () => {
         });
         c.effect((cx) => {
             if (cx.get(trig) === 1) {
-                c.dispose(r, true);
+                cx.dispose(r, true);
                 log.push("asked");
             }
         });
@@ -973,7 +974,7 @@ describe("dispose(true)", () => {
         });
         const other = c.root((r) => {
             r.cleanup(() => {
-                c.dispose(held, true);
+                r.dispose(held, true);
                 log.push("other");
             });
         });
@@ -998,9 +999,9 @@ describe("dispose(true)", () => {
             });
         });
         c.set(z, 1);
-        const k = c.compute(() => {
+        const k = c.compute((cx) => {
             log.push("k-start");
-            c.dispose(S, true);
+            cx.dispose(S, true);
             log.push("k-end");
             return 1;
         }, void 0, Mode.Lazy);
@@ -1155,7 +1156,7 @@ describe("dispose(true)", () => {
                 cx.finalize(() => log.push("fin"));
                 cx.cleanup(() => log.push("clean"));
                 cx.suspend(d.promise, () => {
-                    c.dispose(r, true);
+                    cx.dispose(r, true);
                     log.push("after:" + cx.controller().signal.aborted);
                     cx.suspend(tick(), () => {
                         log.push("never");
@@ -1183,7 +1184,7 @@ describe("dispose(true)", () => {
             r.spawn((cx) => {
                 cx.shield(true);
                 cx.suspend(d.promise, () => {
-                    c.dispose(r, true);
+                    cx.dispose(r, true);
                     ended = cx;
                 });
             });
@@ -1211,7 +1212,7 @@ describe("dispose(true)", () => {
                 cx.cleanup(() => log.push("spawn"));
                 cx.finalize(() => {
                     log.push("fin");
-                    c.dispose(r, true);
+                    cx.dispose(r, true);
                 });
                 cx.suspend(d.promise, () => {
                     log.push("end");
@@ -1232,7 +1233,7 @@ describe("dispose(true)", () => {
         r = c.root((r) => {
             r.effect((cx) => cx.cleanup(() => log.push("e")));
             r.cleanup(() => {
-                c.dispose(r, true);
+                r.dispose(r, true);
                 log.push("r");
             });
         });
@@ -1251,8 +1252,8 @@ describe("dispose(true)", () => {
         const log: string[] = [];
         const r = c.root((r) => {
             r.effect((cx) => log.push("in:" + cx.get(a)));
-            r.effect((cx) => cx.cleanup(() => c.set(a, 1)));
-            r.effect((cx) => cx.cleanup(() => c.batch(() => c.set(b, 1))));
+            r.effect((cx) => cx.cleanup(() => cx.set(a, 1)));
+            r.effect((cx) => cx.cleanup(() => cx.batch(() => cx.set(b, 1))));
             r.spawn((cx) => {
                 cx.shield(true);
                 cx.suspend(new Promise(() => {}), () => { });

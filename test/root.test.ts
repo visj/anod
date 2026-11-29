@@ -1,7 +1,7 @@
 import { describe, test, expect, errorsOf, thrown } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Compute, Effect, Root, RootContext } from "#anod";
+import type { Compute, Creator, Effect, Root, RootContext } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -57,8 +57,8 @@ describe("root", () => {
         let seen;
         c.root(r => {
             c1 = r.compute(c => c.get(s1));
-            c.set(s1, 2);
-            c.set(s1, 3);
+            r.set(s1, 2);
+            r.set(s1, 3);
             seen = c.peek(c1);
         });
         expect(seen).toBe(1);
@@ -71,11 +71,11 @@ describe("a root is its own tree", () => {
         const s = c.signal(0);
         const inner = c.signal(0);
         const log: (string | number)[] = [];
-        let made: any = null;
+        let made = null as Root | null;
         const e = c.effect((cx) => {
             cx.get(s);
             if (made === null) {
-                made = c.root((r) => {
+                made = cx.root((r) => {
                     r.cleanup(() => log.push("inner-clean"));
                     r.effect((cx2) => log.push(cx2.get(inner)));
                 });
@@ -86,8 +86,8 @@ describe("a root is its own tree", () => {
         c.dispose(e);
         c.set(inner, 6);
         expect(log).toEqual([0, 5, 6]);
-        expect(made.is(Status.Disposed)).toBe(false);
-        c.dispose(made);
+        expect(made!.is(Status.Disposed)).toBe(false);
+        c.dispose(made!);
         expect(log).toEqual([0, 5, 6, "inner-clean"]);
     });
 
@@ -95,7 +95,7 @@ describe("a root is its own tree", () => {
         const log: string[] = [];
         let inner!: Root;
         const r = c.root((r) => {
-            inner = c.root((r2) => r2.cleanup(() => log.push("inner")));
+            inner = r.root((r2) => r2.cleanup(() => log.push("inner")));
             r.cleanup(() => log.push("outer"));
         });
         c.dispose(r);
@@ -105,18 +105,23 @@ describe("a root is its own tree", () => {
         expect(log).toEqual(["outer", "inner"]);
     });
 
-    test("a root and an effect on the global c that a cleanup creates both outlive the teardown", () => {
+    test("a root and an effect on another root's context that a cleanup creates both outlive the teardown", () => {
         const s = c.signal(0);
         const log: string[] = [];
         let inner;
         let free;
+        /** Changed 2026-11-29 (dev build): the global c throws in a cleanup, so the free effect is made on a root that isn't running. */
+        let other!: RootContext;
+        const otherRoot = c.root((r) => {
+            other = r;
+        });
         const r = c.root((r) => {
             r.effect((cx) => cx.cleanup(() => log.push("child")));
             r.cleanup(() => {
-                inner = c.root((r2) => {
+                inner = r.root((r2) => {
                     r2.effect((cx) => log.push("inner" + cx.get(s)));
                 });
-                free = c.effect((cx) => log.push("free" + cx.get(s)));
+                free = other.effect((cx) => log.push("free" + cx.get(s)));
             });
         });
         c.dispose(r);
@@ -127,18 +132,24 @@ describe("a root is its own tree", () => {
         c.dispose(free);
         c.set(s, 2);
         expect(log.length).toBe(5);
+        c.dispose(otherRoot);
     });
 
-    test("an effect created on the global c inside another effect's run is not owned by it", () => {
+    test("an effect created on another root's context inside an effect's run is not owned by the run", () => {
         const s = c.signal(0);
         const log: string[] = [];
         let outer;
-        let inner: any = null;
+        let inner = null as Effect | null;
+        /** Changed 2026-11-29 (dev build): the global c throws in a run, so the effect is made on a root that isn't running. */
+        let other!: RootContext;
+        const otherRoot = c.root((r) => {
+            other = r;
+        });
         c.root((r) => {
             outer = r.effect((cx) => {
                 cx.get(s);
                 if (inner === null) {
-                    inner = c.effect((cx2) => {
+                    inner = other.effect((cx2) => {
                         log.push("g" + cx2.get(s));
                     });
                 }
@@ -148,15 +159,16 @@ describe("a root is its own tree", () => {
         c.dispose(outer);
         c.set(s, 2);
         expect(log).toEqual(["g0", "g1", "g2"]);
-        expect(inner.is(Status.Disposed)).toBe(false);
-        c.dispose(inner);
+        expect(inner!.is(Status.Disposed)).toBe(false);
+        c.dispose(inner!);
+        c.dispose(otherRoot);
     });
 
     test("an effect created through the root's kept context inside another effect's run belongs to the root", () => {
         const s = c.signal(0);
         const log: string[] = [];
         let keep!: RootContext;
-        let made: any = null;
+        let made = null as Effect | null;
         const r = c.root((r) => {
             keep = r;
             r.effect((cx) => {
@@ -173,7 +185,7 @@ describe("a root is its own tree", () => {
         expect(log).toEqual(["made1", "made-clean", "made2"]);
         c.dispose(r);
         expect(log).toEqual(["made1", "made-clean", "made2", "made-clean"]);
-        expect(made.is(Status.Disposed)).toBe(true);
+        expect(made!.is(Status.Disposed)).toBe(true);
     });
 });
 
@@ -232,9 +244,9 @@ describe("a root fn that throws", () => {
         const log: string[] = [];
         const caught: unknown[] = [];
         const made: Root[] = [];
-        const attempt = (name: string) => {
+        const attempt = (cx: Creator, name: string) => {
             try {
-                c.root((r) => {
+                cx.root((r) => {
                     made.push(r);
                     r.cleanup(() => log.push(name + " cleanup"));
                     throw "bad " + name;
@@ -246,13 +258,13 @@ describe("a root fn that throws", () => {
         c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(items) === 1) {
-                    attempt("row");
+                    attempt(cx, "row");
                 }
             });
         });
         c.set(items, 1);
         c.batch(() => {
-            attempt("batch");
+            attempt(c, "batch");
             log.push("batch goes on");
         });
         expect(caught).toEqual(["bad row", "bad batch"]);
@@ -267,7 +279,7 @@ describe("a root fn is a run: its disposals land when it returns", () => {
         let seen;
         c.root((r) => {
             child = r.effect(() => {});
-            c.dispose(child);
+            r.dispose(child);
             seen = child.is(Status.Disposed);
         });
         expect(seen).toBe(false);
@@ -280,7 +292,7 @@ describe("a root fn is a run: its disposals land when it returns", () => {
         expect(() => {
             r = c.root((r) => {
                 r.cleanup(() => log.push("rc"));
-                c.dispose(r);
+                r.dispose(r);
                 log.push(r.is(Status.Disposed));
                 r.effect(() => log.push("child"));
             });

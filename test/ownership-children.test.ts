@@ -347,7 +347,7 @@ describe("lists of item effects", () => {
         c.set(items, [2, 3, 4]);
         expect(log).toEqual(["clean3", "clean2", "clean1", "run2", "run3", "run4"]);
         log.length = 0;
-        c.set(items, [] as any[]);
+        c.set(items, [] as number[]);
         expect(log).toEqual(["clean4", "clean3", "clean2"]);
     });
 
@@ -380,7 +380,7 @@ describe("lists of item effects", () => {
     test("item effects owning a compute and an effect: one write updates each item once, a re-render disposes all", () => {
         const items = c.signal([1, 2]);
         const factor = c.signal(10);
-        const out: any = {};
+        const out: Record<number, number> = {};
         const log: string[] = [];
         c.root((r) => {
             r.effect((cx) => {
@@ -415,7 +415,7 @@ describe("lists of item effects", () => {
                 const next = cx.get(keys);
                 for (const [k, row] of rows) {
                     if (!next.includes(k)) {
-                        c.dispose(row);
+                        cx.dispose(row);
                         rows.delete(k);
                     }
                 }
@@ -449,20 +449,20 @@ describe("lists of item effects", () => {
             const rows = new Map();
             r.cleanup(() => {
                 for (const row of rows.values()) {
-                    c.dispose(row);
+                    r.dispose(row);
                 }
             });
             r.effect((cx) => {
                 const next = cx.get(keys);
                 for (const [k, row] of rows) {
                     if (!next.includes(k)) {
-                        c.dispose(row);
+                        cx.dispose(row);
                         rows.delete(k);
                     }
                 }
                 for (const k of next) {
                     if (!rows.has(k)) {
-                        rows.set(k, c.root((r2) => {
+                        rows.set(k, cx.root((r2) => {
                             r2.effect((cx2) => {
                                 log.push("run" + k + ":" + cx2.get(beat));
                                 cx2.cleanup(() => log.push("clean" + k));
@@ -494,7 +494,7 @@ describe("lists of item effects", () => {
                 for (const it of cx.get(items)) {
                     cx.effect((cx2) => {
                         if (cx2.get(kill) === it) {
-                            c.dispose(cx2);
+                            cx2.dispose();
                         }
                         cx2.cleanup(() => log.push("clean" + it));
                     });

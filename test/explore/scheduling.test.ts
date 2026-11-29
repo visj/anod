@@ -90,7 +90,7 @@ describe("throw mid-drain: engine state afterwards", () => {
 
         const s = c.signal(0);
         const r = c.root((r) => {
-            r.effect(s, (v) => { if (v > 0) c.set(s, v + 1); });
+            r.effect(s, (v, c) => { if (v > 0) c.set(s, v + 1); });
         });
         expect(() => c.set(s, 1)).toThrow();
         c.dispose(r);
@@ -141,7 +141,7 @@ describe("throw mid-drain: engine state afterwards", () => {
         const s = c.signal(0);
         const out = c.signal(0);
         const r = c.root((r) => {
-            r.effect(s, (v) => { c.set(out, v); });
+            r.effect(s, (v, c) => { c.set(out, v); });
             r.effect(s, (v) => { if (v === 1) throw new Error("boom"); });
         });
         expect(() => c.set(s, 1)).toThrow();
@@ -185,7 +185,7 @@ describe("throw mid-drain: engine state afterwards", () => {
         const r = c.root((r) => {
             r.recover(() => { recovered++; return true; });
             r.effect(s, (v) => { if (v === 1) throw new Error("boom"); });
-            r.effect(s, (v) => { c.set(out, v * 10); });
+            r.effect(s, (v, c) => { c.set(out, v * 10); });
         });
         c.set(s, 1);
         expect(recovered).toBe(1);
@@ -200,7 +200,7 @@ describe("throw mid-drain: engine state afterwards", () => {
         const other = c.signal(0);
         const seen: number[] = [];
         const r = c.root((r) => {
-            r.effect(s, (v) => { if (v > 0) c.set(s, v + 1); });
+            r.effect(s, (v, c) => { if (v > 0) c.set(s, v + 1); });
         });
         let caught = null;
         try {
@@ -290,9 +290,9 @@ describe("re-entrant flush", () => {
         let inner = null as Root | null;
         const r = c.root((r) => {
             r.recover(() => { errors++; return true; });
-            r.effect(s, (v) => {
+            r.effect(s, (v, c) => {
                 if (v) {
-                    inner = c.root(() => { c.set(x, v); });
+                    inner = c.root((r) => { r.set(x, v); });
                 }
             });
             r.effect(s, () => {});
@@ -405,7 +405,7 @@ describe("writes scheduled while the sender queue drains", () => {
         c.batch(() => {
             c.post(r, (cx) => {
                 cx.set(r, "b");
-                c.set(saving, true);
+                cx.set(saving, true);
                 return new Promise(() => {});
             });
         });
@@ -455,7 +455,7 @@ describe("contextual writes (c.set)", () => {
         const b = c.signal(0);
         let comp!: Compute<number>;
         const r = c.root((r) => {
-            r.effect(trigger, (t) => { if (t) c.set(a, t); });
+            r.effect(trigger, (t, c) => { if (t) c.set(a, t); });
             comp = r.compute((cx) => {
                 cx.get(trigger);
                 const v = cx.get(a);
@@ -482,7 +482,7 @@ describe("contextual writes (c.set)", () => {
         const b = c.signal(0);
         const seen: number[] = [];
         const r = c.root((r) => {
-            r.effect(trigger, (t) => { if (t) c.set(a, t); });
+            r.effect(trigger, (t, c) => { if (t) c.set(a, t); });
             r.effect((cx) => {
                 cx.get(trigger);
                 seen.push(cx.get(a));
@@ -519,7 +519,7 @@ describe("contextual writes (c.set)", () => {
                     cx.set(name, low);
                 }
             });
-            r.effect(trigger, (t) => { if (t) c.set(name, "CAROL"); });
+            r.effect(trigger, (t, c) => { if (t) c.set(name, "CAROL"); });
         });
         c.batch(() => {
             c.set(name, "BOB");
@@ -576,7 +576,7 @@ describe("contextual writes (c.set)", () => {
                     cx.set(name, low);
                 }
             });
-            r.effect(trigger, (t) => { if (t) c.set(name, "CAROL"); });
+            r.effect(trigger, (t, c) => { if (t) c.set(name, "CAROL"); });
         });
         c.batch(() => {
             c.set(name, "BOB");
@@ -600,7 +600,7 @@ describe("contextual writes (c.set)", () => {
      * PORTED to callbacks (2026-11-28).
      */
     test("c.touch(s, fn) in a step keeps the changed value", async () => {
-        const list = c.signal([] as any[]);
+        const list = c.signal([] as number[]);
         let runs = 0;
         const r = c.root((r) => {
             r.effect(list, () => { runs++; });

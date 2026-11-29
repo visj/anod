@@ -14,7 +14,7 @@ describe("edge cases", () => {
                 let val = r.get(s1);
                 if (val > 1) {
                     try {
-                        c.effect(c2 => { throw new Error("inner boom"); });
+                        r.root((rr) => rr.effect(c2 => { throw new Error("inner boom"); }));
                     } catch (_) { }
                 }
                 return val * 10;
@@ -90,7 +90,7 @@ describe("edge cases", () => {
                 let val = r.get(s1);
                 if (val > 1) {
                     try {
-                        c.effect(c2 => { throw new Error("boom"); });
+                        r.root((rr) => rr.effect(c2 => { throw new Error("boom"); }));
                     } catch (_) { }
                 }
                 return val + 100;

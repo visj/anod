@@ -1,6 +1,6 @@
-import { describe, test, expect, expectCollected } from "#test-runner";
+import { describe, describeDev, test, expect, expectCollected } from "#test-runner";
 import { c, Mode, Status } from "#anod";
-import type { SpawnReader, TaskReader } from "#anod";
+import type { Defect, SpawnContext, SpawnReader, TaskContext, TaskReader } from "#anod";
 
 /**
  * The context of a task or a spawn belongs to one activation. It ends
@@ -18,9 +18,9 @@ const settle = async (n = 10) => {
 	}
 };
 
-function deferred() {
-	let resolve!: (value?: any) => void, reject!: (error?: any) => void;
-	const promise = new Promise<any>((res, rej) => {
+function deferred<T = void>() {
+	let resolve!: (value: T) => void, reject!: (error: unknown) => void;
+	const promise = new Promise<T>((res, rej) => {
 		resolve = res;
 		reject = rej;
 	});
@@ -32,7 +32,7 @@ const ENDED = /run that has ended/;
 describe("a context belongs to one activation", () => {
 	test("a spawn's context ends when it runs again, and the new run gets a new one", () => {
 		const s = c.signal(0);
-		const ctxs: any[] = [];
+		const ctxs: SpawnReader[] = [];
 		const sp = c.spawn((c) => {
 			c.get(s);
 			ctxs.push(c);
@@ -63,7 +63,7 @@ describe("a context belongs to one activation", () => {
 
 	test("a bound task's and a bound spawn's context end too", () => {
 		const s = c.signal(0);
-		const ctxs: any[] = [];
+		const ctxs: (TaskContext | SpawnContext)[] = [];
 		const t = c.task(s, (val, c) => {
 			ctxs.push(c);
 			return val;
@@ -116,7 +116,7 @@ describe("a context belongs to one activation", () => {
 	test("a shielded spawn's context lasts until its teardown", async () => {
 		const s = c.signal(0);
 		const d = deferred();
-		const ctxs: any[] = [];
+		const ctxs: SpawnReader[] = [];
 		const ef = c.effect((c) => {
 			c.get(s);
 			c.spawn((cx) => {
@@ -227,7 +227,7 @@ describe("an ended context", () => {
 
 	test("cleanup() and finalize() run their fn at once", () => {
 		const { sp, t, spawnCtx, taskCtx } = ended();
-		const log: any[] = [];
+		const log: string[] = [];
 		spawnCtx!.cleanup(() => log.push("spawn cleanup"));
 		spawnCtx!.finalize(() => log.push("spawn finalize"));
 		taskCtx!.cleanup(() => log.push("task cleanup"));
@@ -242,7 +242,7 @@ describe("code that outlives its activation", () => {
 	test("c.current() in a plain callback tells stale code to stop", async () => {
 		const s = c.signal(0);
 		const ds = [deferred(), deferred()];
-		const log: any[] = [];
+		const log: string[] = [];
 		const sp = c.spawn((c) => {
 			const n = c.get(s);
 			ds[n].promise.then(() => {
@@ -258,7 +258,7 @@ describe("code that outlives its activation", () => {
 	});
 
 	test("a listener's context does not keep a disposed spawn alive", async () => {
-		const listeners: any[] = [];
+		const listeners: (() => boolean)[] = [];
 		const ref = (() => {
 			const sp = c.spawn((c) => {
 				listeners.push(() => c.current());
@@ -276,9 +276,9 @@ describe("a write through the context of a run that waits", () => {
 	test("while the spawn waits at c.suspend(), a listener's write lands at once", async () => {
 		const x = c.signal(0);
 		const d = deferred();
-		let listener!: (value: any) => number;
+		let listener!: (value: number) => number;
 		const sp = c.spawn((c) => {
-			listener = (value: any) => {
+			listener = (value: number) => {
 				c.set(x, value);
 				return c.peek(x);
 			};
@@ -294,7 +294,7 @@ describe("a write through the context of a run that waits", () => {
 	test("a step's writes land together, when it returns", async () => {
 		const a = c.signal(0);
 		const b = c.signal(0);
-		const seen: any[] = [];
+		const seen: string[] = [];
 		c.effect((c) => {
 			seen.push(c.get(a) + ":" + c.get(b));
 		});
@@ -314,9 +314,9 @@ describe("a write through the context of a run that waits", () => {
 
 	test("after the spawn settled, a listener's write lands at once", async () => {
 		const x = c.signal(0);
-		let listener!: (value: any) => number;
+		let listener!: (value: number) => number;
 		const sp = c.spawn((c) => {
-			listener = (value: any) => {
+			listener = (value: number) => {
 				c.set(x, value);
 				return c.peek(x);
 			};
@@ -325,5 +325,521 @@ describe("a write through the context of a run that waits", () => {
 		await settle();
 		expect(listener(2)).toBe(2);
 		c.dispose(sp);
+	});
+});
+
+const OUTER = /outer context inside an inner run/;
+
+/** Whether fn throws OUTER, raw or in the Defect an effect wraps it in. */
+function throwsOuter(fn: () => unknown): boolean {
+	try {
+		fn();
+	} catch (err) {
+		const e = err as { error?: { message?: string }; message?: string };
+		return OUTER.test(String(e.error !== undefined ? e.error.message : e.message));
+	}
+	return false;
+}
+
+describeDev("an outer context inside an inner run", () => {
+	test("a compute whose fn closes over the outer c throws, and links nothing to the outer run", () => {
+		const s = c.signal(1);
+		let runs = 0;
+		let error = null as Defect | null;
+		c.effect((c) => {
+			runs++;
+			const inner = c.compute(() => c.get(s) * 10);
+			error = c.error(inner);
+		});
+		expect((error!.error as Error).message).toMatch(OUTER);
+		c.set(s, 2);
+		expect(runs).toBe(1);
+	});
+
+	test("two levels out throws too", () => {
+		const s = c.signal(1);
+		let error = null as Defect | null;
+		c.effect((c) => {
+			c.effect((c2) => {
+				const inner = c2.compute(() => c.get(s));
+				error = c2.error(inner);
+			});
+		});
+		expect((error!.error as Error).message).toMatch(OUTER);
+	});
+
+	test("an effect whose fn closes over the outer c throws", () => {
+		const s = c.signal(1);
+		expect(() =>
+			c.effect((c) => {
+				c.effect(() => {
+					c.get(s);
+				});
+			})
+		).toThrow();
+		expect(() =>
+			c.root((r) => {
+				r.effect((c) => {
+					c.effect(() => {
+						c.get(s);
+					});
+				});
+			})
+		).toThrow();
+	});
+
+	test("nested runs that read through their own c track as before", () => {
+		const s = c.signal(1);
+		const t = c.signal(1);
+		let outerRuns = 0;
+		let innerRuns = 0;
+		let seen = 0;
+		c.effect((c) => {
+			outerRuns++;
+			c.get(t);
+			const inner = c.compute((c) => {
+				innerRuns++;
+				return c.get(s) * 10;
+			});
+			c.effect((c) => {
+				seen = c.get(inner) + c.get(s);
+			});
+		});
+		expect(seen).toBe(11);
+		c.set(s, 2);
+		expect(seen).toBe(22);
+		expect(outerRuns).toBe(1);
+		expect(innerRuns).toBe(2);
+		c.set(t, 2);
+		expect(outerRuns).toBe(2);
+	});
+
+	test("an outer run reads again once the inner run it pulled has returned", () => {
+		const s = c.signal(1);
+		const a = c.compute((c) => c.get(s) + 1);
+		const b = c.compute((c) => c.get(a) * 2);
+		let seen = 0;
+		c.effect((c) => {
+			seen = c.get(b) + c.get(s);
+		});
+		expect(seen).toBe(5);
+		c.set(s, 2);
+		expect(seen).toBe(8);
+	});
+
+	test("a write or a cleanup through the outer c throws, and the write never lands", () => {
+		const x = c.signal(0);
+		expect(
+			throwsOuter(() =>
+				c.effect((c) => {
+					c.effect(() => {
+						c.set(x, 1);
+					});
+				})
+			)
+		).toBe(true);
+		expect(c.peek(x)).toBe(0);
+		expect(
+			throwsOuter(() =>
+				c.effect((c) => {
+					c.effect(() => {
+						c.cleanup(() => {});
+					});
+				})
+			)
+		).toBe(true);
+	});
+
+	test("a node made through the outer c throws, and the outer run never owns it", () => {
+		let made = 0;
+		expect(
+			throwsOuter(() =>
+				c.effect((c) => {
+					c.effect(() => {
+						c.effect(() => {
+							made++;
+						});
+					});
+				})
+			)
+		).toBe(true);
+		expect(made).toBe(0);
+	});
+
+	test("a post's fn that writes through the c of the run that posted throws", () => {
+		const ch = c.channel(1);
+		const x = c.signal(0);
+		expect(
+			throwsOuter(() =>
+				c.effect((c) => {
+					c.post(ch, () => {
+						c.set(x, 2);
+					});
+				})
+			)
+		).toBe(true);
+		expect(c.peek(x)).toBe(0);
+	});
+
+	test("a root's c works from any run inside it: a root owns its tree on purpose", () => {
+		const s = c.signal(1);
+		let made = 0;
+		const r = c.root((r) => {
+			r.effect((c) => {
+				c.get(s);
+				r.effect(() => {
+					made++;
+				});
+			});
+		});
+		expect(made).toBe(1);
+		c.set(s, 2);
+		expect(made).toBe(2);
+		c.dispose(r);
+	});
+
+	test("a bound effect or compute made in a run restores it, so the run reads on", () => {
+		const s = c.signal(1);
+		const t = c.signal(1);
+		let seen = 0;
+		let bound = 0;
+		c.effect((c) => {
+			c.effect(s, (v) => {
+				bound = v;
+			});
+			const x = c.compute(s, (v) => v * 10);
+			seen = c.get(t) + c.get(x);
+		});
+		expect(bound).toBe(1);
+		expect(seen).toBe(11);
+		c.set(t, 2);
+		expect(seen).toBe(12);
+	});
+
+	test("an inner run that throws restores the outer one", () => {
+		const s = c.signal(1);
+		const bad = c.compute((c) => {
+			if (c.get(s) > 1) {
+				throw new Error("boom");
+			}
+			return 0;
+		});
+		let seen = 0;
+		c.effect((c) => {
+			if (c.error(bad) === null) {
+				c.get(bad);
+			}
+			seen = c.get(s);
+		});
+		c.set(s, 2);
+		expect(seen).toBe(2);
+	});
+});
+
+describeDev("an outer context inside a step", () => {
+	test("a compute made in a spawn's step that closes over the spawn's c throws, and the spawn does not run again", async () => {
+		const s = c.signal(1);
+		let error = null as Defect | null;
+		let steps = 0;
+		c.spawn((c) => {
+			c.suspend(Promise.resolve(1), () => {
+				steps++;
+				error = c.error(c.compute(() => c.get(s) * 10));
+			});
+		});
+		await settle();
+		expect((error!.error as Error).message).toMatch(OUTER);
+		c.set(s, 2);
+		await settle();
+		expect(steps).toBe(1);
+	});
+
+	test("an effect made in a spawn's step that closes over the spawn's c throws", async () => {
+		const s = c.signal(1);
+		let error = null as Defect | null;
+		c.spawn((c) => {
+			c.recover((e) => {
+				error = e;
+			});
+			c.suspend(Promise.resolve(1), () => {
+				c.effect(() => {
+					c.get(s);
+				});
+			});
+		});
+		await settle();
+		expect((error!.error as Error).message).toMatch(OUTER);
+	});
+
+	test("a step held behind its fn, run while an outer run is in progress, reads through its own c and tracks", () => {
+		const s = c.signal(1);
+		let seen = 0;
+		c.effect((c) => {
+			const t = c.task((c) => c.suspend<number, number>((resolve) => resolve(1), (v) => v + c.get(s)), 0);
+			seen = c.get(t);
+		});
+		expect(seen).toBe(2);
+		c.set(s, 5);
+		expect(seen).toBe(6);
+	});
+
+	test("that step, closing over the outer run's c, throws", () => {
+		const s = c.signal(1);
+		let error = null as Defect | null;
+		c.effect((c) => {
+			const t = c.task((t) => t.suspend<number, number>((resolve) => resolve(1), (v) => v + c.get(s)), 0);
+			error = c.error(t);
+		});
+		expect((error!.error as Error).message).toMatch(OUTER);
+	});
+});
+
+const INSIDE = /global c inside a callback anod runs/;
+
+/** Whether fn throws INSIDE, raw or in the Defect an effect wraps it in. */
+function throwsInside(fn: () => unknown): boolean {
+	try {
+		fn();
+	} catch (err) {
+		return isInside(err);
+	}
+	return false;
+}
+
+/** Whether err is INSIDE, raw or in a Defect. */
+function isInside(err: unknown): boolean {
+	const e = err as { error?: { message?: string }; message?: string } | null;
+	return e !== null && INSIDE.test(String(e.error !== void 0 ? e.error.message : e.message));
+}
+
+/**
+ * The global c is for code outside anod: a listener, a timer, a module's
+ * top level. Anywhere anod runs user code, it gives that code a context,
+ * and the global c throws there.
+ */
+describeDev("the global c inside a callback anod runs", () => {
+	test("a compute's fn that reads through the global c throws, and links nothing", () => {
+		const s = c.signal(1);
+		const k = c.compute(() => c.get(s));
+		expect(isInside(c.error(k))).toBe(true);
+		c.set(s, 2);
+		expect(isInside(c.error(k))).toBe(true);
+	});
+
+	test("an effect's fn that writes through the global c throws", () => {
+		const s = c.signal(1);
+		expect(throwsInside(() => c.effect(() => c.set(s, 2)))).toBe(true);
+		expect(c.peek(s)).toBe(1);
+	});
+
+	test("a root's fn that makes a node through the global c throws, and the global c works again after", () => {
+		expect(throwsInside(() => c.root(() => c.signal(1)))).toBe(true);
+		expect(c.peek(c.signal(2))).toBe(2);
+	});
+
+	test("a recover handler that uses the global c throws", () => {
+		const s = c.signal(0);
+		const errors: unknown[] = [];
+		const r = c.root((r) => {
+			r.effect((cx) => {
+				cx.recover(() => {
+					try {
+						c.set(s, 9);
+					} catch (err) {
+						errors.push(err);
+					}
+					return true;
+				});
+				throw new Error("boom");
+			});
+		});
+		expect(errors.length).toBe(1);
+		expect(isInside(errors[0])).toBe(true);
+		expect(c.peek(s)).toBe(0);
+		c.dispose(r);
+	});
+
+	test("a recover handler that uses the global c throws when a step failed, after its run", async () => {
+		const s = c.signal(0);
+		const errors: unknown[] = [];
+		c.spawn((cx) => {
+			cx.recover(() => {
+				try {
+					c.set(s, 9);
+				} catch (err) {
+					errors.push(err);
+				}
+				return true;
+			});
+			cx.suspend(Promise.resolve(1), () => {
+				throw new Error("boom");
+			});
+		});
+		await settle();
+		expect(errors.length).toBe(1);
+		expect(isInside(errors[0])).toBe(true);
+		expect(c.peek(s)).toBe(0);
+	});
+
+	test("a cleanup and a finalizer that use the global c throw", () => {
+		const s = c.signal(0);
+		const errors: unknown[] = [];
+		const r = c.root((r) => {
+			r.effect((cx) => {
+				cx.cleanup(() => {
+					try {
+						c.set(s, 9);
+					} catch (err) {
+						errors.push(err);
+					}
+				});
+				cx.finalize(() => {
+					try {
+						c.set(s, 9);
+					} catch (err) {
+						errors.push(err);
+					}
+				});
+			});
+		});
+		c.dispose(r);
+		expect(errors.length).toBe(2);
+		expect(errors.every(isInside)).toBe(true);
+		expect(c.peek(s)).toBe(0);
+	});
+
+	test("a cleanup given to an ended context runs at once, and the global c throws in it there too", () => {
+		const s = c.signal(0);
+		let ended!: SpawnReader;
+		const sp = c.spawn((cx) => {
+			ended = cx;
+		});
+		c.dispose(sp);
+		let error: unknown = null;
+		ended.cleanup(() => {
+			try {
+				c.set(s, 1);
+			} catch (err) {
+				error = err;
+			}
+		});
+		expect(isInside(error)).toBe(true);
+		expect(c.peek(s)).toBe(0);
+	});
+
+	test("a step that uses the global c throws", async () => {
+		const s = c.signal(1);
+		let error: unknown = null;
+		c.spawn((cx) => {
+			cx.suspend(Promise.resolve(1), () => {
+				try {
+					c.get(s);
+				} catch (err) {
+					error = err;
+				}
+			});
+		});
+		await settle();
+		expect(isInside(error)).toBe(true);
+	});
+
+	test("a guard's fn and a post's fn that use the global c throw", async () => {
+		const s = c.signal(0);
+		const ch = c.channel(0);
+		const errors: unknown[] = [];
+		c.effect((cx) => {
+			cx.guard(() => {
+				try {
+					c.set(s, 1);
+				} catch (err) {
+					errors.push(err);
+				}
+			});
+		});
+		c.post(ch, () => {
+			try {
+				c.set(s, 2);
+			} catch (err) {
+				errors.push(err);
+			}
+		});
+		await settle();
+		expect(errors.length).toBe(2);
+		expect(errors.every(isInside)).toBe(true);
+		expect(c.peek(s)).toBe(0);
+	});
+
+	test("every method that makes a node throws at once through the global c in a run, and makes nothing", () => {
+		const s = c.signal(1);
+		const makers: [string, () => unknown][] = [
+			["compute", () => c.compute(() => 1)],
+			["effect", () => c.effect(() => {})],
+			["subscribe", () => c.subscribe(s, () => {})],
+			["task", () => c.task(() => 1, 0)],
+			["spawn", () => c.spawn(() => {})],
+			["signal", () => c.signal(1)],
+			["root", () => c.root(() => {})],
+			["channel", () => c.channel(1)],
+		];
+		const thrown: string[] = [];
+		let made = 0;
+		c.effect(() => {
+			for (const [name, make] of makers) {
+				try {
+					make();
+					made++;
+				} catch (err) {
+					if (isInside(err)) {
+						thrown.push(name);
+					}
+				}
+			}
+		});
+		expect(thrown).toEqual(makers.map(([name]) => name));
+		expect(made).toBe(0);
+	});
+
+	test("a node made through the c of an outer run throws at once, from each kind of context", () => {
+		const s = c.signal(1);
+		const thrown: string[] = [];
+		const attempt = (name: string, fn: () => unknown) => {
+			try {
+				fn();
+			} catch (err) {
+				if (throwsOuter(() => { throw err; })) {
+					thrown.push(name);
+				}
+			}
+		};
+		c.effect((outer) => {
+			outer.effect(() => {
+				attempt("compute", () => outer.compute(() => 1));
+				attempt("effect", () => outer.effect(() => {}));
+				attempt("subscribe", () => outer.subscribe(s, () => {}));
+				attempt("task", () => outer.task(() => 1, 0));
+				attempt("spawn", () => outer.spawn(() => {}));
+			});
+		});
+		expect(thrown).toEqual(["compute", "effect", "subscribe", "task", "spawn"]);
+	});
+
+	test("peek through the global c doesn't throw inside a run: it doesn't track", () => {
+		const s = c.signal(3);
+		let seen: unknown[] = [];
+		c.effect(() => {
+			seen = [c.peek(s)];
+		});
+		expect(seen).toEqual([3]);
+	});
+
+	test("a subscription's fn, given no context, may use the global c", () => {
+		const s = c.signal(1);
+		const t = c.signal(0);
+		const sub = c.subscribe(s, (v) => {
+			c.set(t, v * 10);
+		});
+		c.set(s, 2);
+		expect(c.peek(t)).toBe(20);
+		c.dispose(sub);
 	});
 });

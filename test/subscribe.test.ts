@@ -1,5 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Status } from "#anod";
+import type { RootContext } from "#anod";
 import { Subscribe, Effect } from "#anod-internal";
 
 describe("subscribe", () => {
@@ -125,7 +126,7 @@ describe("subscribe", () => {
       "finalize", "fatal", "suspend", "controller", "defer", "guard",
       "compute", "task", "effect", "spawn", "subscribe", "on", "action", "dispose", "refresh"
     ]) {
-      expect(typeof (a as any)[name]).toBe("undefined");
+      expect(typeof (a as unknown as Record<string, unknown>)[name]).toBe("undefined");
     }
     expect(typeof a.is).toBe("function");
   });
@@ -258,18 +259,24 @@ describe("subscription ownership", () => {
     release();
   });
 
-  test("a subscription created on c is not owned by the effect it is created in", () => {
+  test("a subscription created on a root's c is not owned by the effect it is created in", () => {
     const outer = c.signal(0);
     const s = c.signal("a");
     let a!: Subscribe;
+    /** The global c can't be used in the effect: a root that isn't
+     *  running makes the subscription there instead. */
+    let rc!: RootContext;
+    const r = c.root((r) => { rc = r; });
     c.effect(outer, (o) => {
       if (o === 0) {
-        a = c.subscribe(s, () => { });
+        a = rc.subscribe(s, () => { });
       }
     });
     c.set(outer, 1);
     expect(a.is(Status.Disposed)).toBe(false);
     expect(a instanceof Effect).toBe(false);
+    c.dispose(r);
+    expect(a.is(Status.Disposed)).toBe(true);
   });
 
   test("created on a disposed dep, its first run fails", () => {
@@ -412,8 +419,8 @@ describe("subscription errors", () => {
 
 describe("subscription reads", () => {
   test("bound to a task, it runs when the task settles", async () => {
-    let resolve!: (value?: any) => void;
-    const t = c.task((cx) => new Promise((r) => { resolve = r; }), 0);
+    let resolve!: (value: number) => void;
+    const t = c.task((cx) => new Promise<number>((r) => { resolve = r; }), 0);
     const seen: number[] = [];
     const a = c.subscribe(t, (v) => { seen.push(v); });
     let waited;

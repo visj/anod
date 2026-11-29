@@ -37,6 +37,7 @@ const SOURCES = [
 	"src/_flags.js",
 	"src/_nodes.js",
 	"src/art.js",
+	"src/_dev.js",
 	"src/_core.js",
 	"src/_async.js",
 	"src/core.js",
@@ -156,6 +157,8 @@ function build(file, async) {
 		...FLAGS,
 		...(async ? ["--externs", "externs/anod-async.js"] : []),
 		"--dependency_mode", "PRUNE",
+		/** A production build: the development checks fold away (src/_dev.js). */
+		"--define", "DEV$$module$src$_dev=false",
 		"--entry_point", entry,
 		"--output_wrapper", wrapper,
 		"--js_output_file", path.join("dist/closure", file),

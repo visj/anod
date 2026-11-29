@@ -2053,7 +2053,7 @@ describe("a soft shield in async runs", () => {
       });
       r.effect((cx) => {
         if (cx.get(t) === "done") {
-          c.dispose(t);
+          cx.dispose(t);
         }
       });
     });

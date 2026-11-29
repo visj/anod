@@ -161,21 +161,25 @@ describe("effect", () => {
         expect(got).toEqual([["u", "A1"], ["b", 1, "A2"]]);
     });
 
-    test("an effect created by the global c inside a run is not owned by the run", () => {
+    test("an effect created by another root's context inside a run is not owned by the run", () => {
+        /** Changed 2026-11-29 (dev build): the global c throws in a run, so the effect is made on a root that isn't running. */
         const s1 = c.signal(0);
         const s2 = c.signal(0);
         const log: number[] = [];
         let made = false;
+        let other!: RootContext;
+        const otherRoot = c.root(r => { other = r; });
         c.effect(cx => {
             cx.get(s1);
             if (!made) {
                 made = true;
-                c.effect(c => { log.push(c.get(s2)); });
+                other.effect(c => { log.push(c.get(s2)); });
             }
         });
         c.set(s1, 1);
         c.set(s2, 1);
         expect(log).toEqual([0, 1]);
+        c.dispose(otherRoot);
     });
 
     test("an effect that stops reading everything, then starts again, tracks again", () => {

@@ -61,11 +61,11 @@ describe("a deep walk wakes in the order a shallow one does", () => {
 			const a = r.compute((c) => c.get(x) + 1);
 			const b = r.compute((c) => c.get(x) + 2);
 			const aa = r.compute((c) => c.get(a) + 1);
-			c.effect((c) => { c.get(aa); log.push("aa"); });
-			c.effect((c) => { c.get(a); log.push("a"); });
-			c.effect((c) => { c.get(x); log.push("x"); });
-			c.effect((c) => { c.get(b); log.push("b"); });
-			c.effect((c) => { c.get(x); c.get(b); log.push("xb"); });
+			r.effect((c) => { c.get(aa); log.push("aa"); });
+			r.effect((c) => { c.get(a); log.push("a"); });
+			r.effect((c) => { c.get(x); log.push("x"); });
+			r.effect((c) => { c.get(b); log.push("b"); });
+			r.effect((c) => { c.get(x); c.get(b); log.push("xb"); });
 		});
 		log.length = 0;
 		c.set(s, 1);

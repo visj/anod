@@ -225,11 +225,11 @@ describe("finalizers and cleanups in one list", () => {
 
     test("a task's finalizer runs when its run settles, before its readers see the value", async () => {
         const log: string[] = [];
-        let resolve!: (value?: any) => void;
+        let resolve!: (value: number) => void;
         c.root((r) => {
             const t = r.task((cx) => {
                 cx.finalize(() => log.push("fin"));
-                return cx.suspend(new Promise<void>((res) => (resolve = res)), (v) => v);
+                return cx.suspend(new Promise<number>((res) => (resolve = res)), (v) => v);
             });
             r.effect((cx) => {
                 if (!cx.loading(t)) {
@@ -417,7 +417,7 @@ describe("what a finalizer registers or disposes", () => {
                 cx.finalize(() => {
                     log.push("fin" + v);
                     if (v === 1) {
-                        c.dispose(e);
+                        cx.dispose(e);
                     }
                 });
             });

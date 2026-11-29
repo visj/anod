@@ -419,7 +419,7 @@ describe("owners held by a shield", () => {
     test("a shield released from another tree's cleanup replays the owner in that flush", () => {
         const s = c.signal(0);
         const log: string[] = [];
-        let release: any;
+        let release!: (value: unknown) => void;
         c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(s);
@@ -658,7 +658,7 @@ describe("a disposal held by a shield", () => {
             r.spawn((cx) => {
                 cx.shield(true);
                 cx.suspend(d.promise, () => {
-                    inner = c.root((r2) => {
+                    inner = cx.root((r2) => {
                         r2.effect((cx2) => log.push("inner" + cx2.get(s)));
                     });
                     cx.set(s, 1);
@@ -843,8 +843,8 @@ describe("a disposal held by a shield", () => {
     test("swept nodes are not tracking: those of the held tree, and those its step creates", async () => {
         const d = deferred();
         const s = c.signal(0);
-        const nodes: any = {};
-        const seen: any = {};
+        const nodes = {} as { eff: Effect; k: Compute<number> };
+        const seen: { before?: boolean; held?: boolean; born?: boolean[] } = {};
         const r = c.root((r) => {
             nodes.eff = r.effect((cx) => cx.get(s));
             nodes.k = r.compute((cx) => cx.get(s));
@@ -1230,7 +1230,7 @@ describe("errors in a held tree", () => {
                         cx2.cleanup(() => log.push("child-clean"));
                         throw "child-fail";
                     });
-                    a = cx.subscribe(c.signal(0), () => {
+                    a = cx.subscribe(cx.signal(0), () => {
                         throw "action-fail";
                     });
                     log.push("goes-on");
@@ -1371,7 +1371,7 @@ describe("a held tree disposed from its own step", () => {
             r.spawn((cx) => {
                 cx.shield(true);
                 cx.suspend(d.promise, () => {
-                    c.dispose(r);
+                    cx.dispose(r);
                     log.push("read" + cx.get(s));
                     cx.effect((cx2) => log.push("child" + cx2.get(s)));
                     cx.set(out, 1);
@@ -1394,7 +1394,7 @@ describe("a held tree disposed from its own step", () => {
             r.spawn((cx) => {
                 cx.cleanup(() => log.push("clean"));
                 cx.suspend(d.promise, () => {
-                    c.dispose(r);
+                    cx.dispose(r);
                     log.push("after-dispose");
                     cx.suspend(tick(), () => {
                         log.push("never");
@@ -1422,17 +1422,17 @@ describe("a held tree disposed from its own step", () => {
         r = c.root((r) => {
             r.cleanup(() => log.push("root-last"));
             r.cleanup(() => {
-                c.set(w, 1);
+                r.set(w, 1);
                 log.push("root-write");
             });
             r.spawn((cx) => {
                 cx.shield(true);
                 cx.cleanup(() => {
-                    c.set(w, 2);
+                    cx.set(w, 2);
                     log.push("sp-write");
                 });
                 cx.suspend(tick(), () => {
-                    c.dispose(r);
+                    cx.dispose(r);
                 });
             });
         });
@@ -1461,16 +1461,16 @@ describe("a held tree disposed from its own step", () => {
         r = c.root((r) => {
             r.cleanup(() => log.push("root-last"));
             r.cleanup(() => {
-                c.set(w, 1);
+                r.set(w, 1);
                 log.push("root-write");
             });
             r.spawn((cx) => {
                 cx.cleanup(() => {
-                    c.set(w, 2);
+                    cx.set(w, 2);
                     log.push("sp-write");
                 });
                 cx.suspend(tick(), () => {
-                    c.dispose(r);
+                    cx.dispose(r);
                     log.push("step " + r.is(Status.Disposed));
                 });
             });

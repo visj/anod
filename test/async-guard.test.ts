@@ -2,6 +2,7 @@ import { describe, test, expect, msg, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import type { Root, Spawn, SpawnReader, Task } from "#anod";
+import type { Deferred } from "#test-runner";
 
 /**
  * The guard c.suspend() puts on a step: a run that re-runs or is
@@ -403,7 +404,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 		const rA = c.root((r) => {
 			r.spawn((cx) => {
 				cx.suspend(dA.promise, () => {
-					c.dispose(rB);
+					cx.dispose(rB);
 					log.push("a step");
 				});
 			});
@@ -541,7 +542,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 		const g = deferred();
 		const log: string[] = [];
 		let runs = 0;
-		let t: any;
+		let t!: Task<unknown>;
 		const r = c.root((r) => {
 			t = r.task((cx) => {
 				const n = ++runs;
@@ -595,7 +596,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 		const s = c.signal(0);
 		const ds = [deferred<number>(), deferred<number>()];
 		let runs = 0;
-		let t!: Task<any>;
+		let t!: Task<number>;
 		const r = c.root((r) => {
 			t = r.task((cx) => {
 				runs++;
@@ -677,7 +678,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 		const s = c.signal(0);
 		const ds = [deferred<number>(), deferred<number>()];
 		const log: string[] = [];
-		let t!: Task<any>;
+		let t!: Task<number | undefined>;
 		const r = c.root((r) => {
 			t = r.task((cx) => {
 				const n = cx.get(s);
@@ -749,7 +750,7 @@ describe("writes from a step", () => {
 		r = c.root((r) => {
 			r.effect((cx) => {
 				if (cx.get(kill)) {
-					c.dispose(r);
+					cx.dispose(r);
 				}
 			});
 			r.spawn((cx) => {
@@ -795,13 +796,13 @@ describe("writes from a step", () => {
 	 *  task in the same tick. (With an await, the continuation ran outside
 	 *  any run, and the task settled at the call.) */
 	test("a setup's resolve called from a step settles the waiting task when the step ends", async () => {
-		let resolve: any;
-		let t!: Task<void>;
+		let resolve!: (value: number) => void;
+		let t!: Task<number>;
 		let seenAfter;
 		let seenNext;
 		const r = c.root((r) => {
-			t = r.task((cx) => {
-				cx.suspend((res) => {
+			t = r.task<number>((cx) => {
+				cx.suspend<number>((res) => {
 					resolve = res;
 				});
 			});
@@ -966,7 +967,7 @@ describe("a body that goes on after its run was replaced", () => {
 describe("stale results are dropped", () => {
 	test("an abort listener that rejects the old request at once does not fail the new run, nor does a late stale rejection", async () => {
 		const query = c.signal("a");
-		const reqs: any[] = [];
+		const reqs: Deferred<unknown>[] = [];
 		let results!: Task<unknown>;
 		const r = c.root((r) => {
 			results = r.task(query, (q, c) => {

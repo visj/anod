@@ -174,7 +174,7 @@ describe("failing goes through c", () => {
             r.recover((err) => {
                 seen.push(err.type + ":" + err.error);
             });
-            r.subscribe(c.signal(1), () => {
+            r.subscribe(r.signal(1), () => {
                 throw "action";
             });
             r.effect((cx) => {
@@ -421,10 +421,15 @@ describe("FATAL tears its tree down", () => {
         const s = c.signal(0);
         let after = false;
         let child!: Effect;
+        /** The child's tree: a root made at idle, not the creator's. */
+        let other!: RootContext;
+        c.root((r) => {
+            other = r;
+        });
         const outer = c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
-                    child = c.effect((cx2) => {
+                    child = other.effect((cx2) => {
                         cx2.fatal("child tree");
                     });
                     after = true;
@@ -727,7 +732,7 @@ describe("the error methods each context has", () => {
             c.peek(r.compute((cx) => {
                 cc = cx;
             }));
-            r.subscribe(c.signal(0), (v, a) => {
+            r.subscribe(r.signal(0), (v, a) => {
                 args = a;
             }, "args");
         });
@@ -865,8 +870,8 @@ describe("the engine keeps working after a throwing flush", () => {
             log.push("t" + cx.get(t));
         });
         const err = thrown(() =>
-            c.effect(() => {
-                c.set(t, 1);
+            c.effect((cx) => {
+                cx.set(t, 1);
                 throw "after write";
             })
         );
@@ -1145,8 +1150,8 @@ describe("what the caller gets", () => {
             }
         });
         const err = thrown(() =>
-            c.effect(() => {
-                c.set(s, 1);
+            c.effect((cx) => {
+                cx.set(s, 1);
                 throw "creation error";
             })
         );
@@ -1593,9 +1598,9 @@ describe("c.fatal() while a root fn runs", () => {
         const log: string[] = [];
         let outer!: Root;
         expect(() => {
-            outer = c.root(() => {
+            outer = c.root((r) => {
                 try {
-                    c.root((ir) => {
+                    r.root((ir) => {
                         ir.effect((cx) => cx.fatal("inner"));
                     });
                 } catch (e) {

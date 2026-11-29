@@ -33,6 +33,7 @@ import {
 	TYPE_OWNER,
 	TYPE_SENDER
 } from "./_flags.js";
+import { DEV, checkCurrent, devRun } from "./_dev.js";
 import {
 	Clock,
 	Compute,
@@ -346,6 +347,9 @@ ComputeProto._readAsync = EffectProto._readAsync = _readAsync;
  * @returns {Compute}
  */
 function task(depOrFn, fnOrSeed, optsOrSeed, opts) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	return makeCompute(this, FLAG_ASYNC, depOrFn, fnOrSeed, optsOrSeed, opts);
 }
 
@@ -361,6 +365,9 @@ function task(depOrFn, fnOrSeed, optsOrSeed, opts) {
  * @returns {Compute<T>}
  */
 function channel(value) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	let node = new Compute(keepPrev, FLAG_ASYNC, null, value);
 	/** It never runs: no owner, no deps, and its fn keeps the value. */
 	node._flag = FLAG_ASYNC;
@@ -382,6 +389,9 @@ ClockProto.channel = ComputeProto.channel = channel;
  * @returns {Effect}
  */
 function spawn(depOrFn, fnOrOpts, optsOrArgs, args) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	return makeEffect(this, FLAG_ASYNC, depOrFn, fnOrOpts, optsOrArgs, args);
 }
 ClockProto.task = task;
@@ -787,6 +797,9 @@ EffectProto._settle = function (err) {
  * @returns {void}
  */
 function shield(hard) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	let node = nodeOf(this);
 	let flag = node._flag;
 	/** Outside an activation, from a context kept after its sync run
@@ -838,6 +851,9 @@ ComputeProto._fiber = EffectProto._fiber = _fiber;
  * @returns {!AbortController}
  */
 function controller() {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	let node = liveOf(this);
 	/** An ended run's is aborted. */
 	if (node === null) {
@@ -953,6 +969,9 @@ TaskContextProto.current = SpawnContextProto.current = function () {
  * @returns {T}
  */
 TaskContextProto.get = SpawnContextProto.get = function (sender) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	return ctxNode(this).get(sender);
 };
 
@@ -976,6 +995,9 @@ TaskContextProto.is = SpawnContextProto.is = function (flag) {
  * @returns {void}
  */
 TaskContextProto.refresh = SpawnContextProto.refresh = function (node) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	ctxNode(this).refresh(node);
 };
 
@@ -985,6 +1007,9 @@ TaskContextProto.refresh = SpawnContextProto.refresh = function (node) {
  * @returns {boolean}
  */
 TaskContextProto.loading = SpawnContextProto.loading = function (tasks) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	return ctxNode(this).loading(tasks);
 };
 
@@ -994,6 +1019,9 @@ TaskContextProto.loading = SpawnContextProto.loading = function (tasks) {
  * @returns {void}
  */
 TaskContextProto.cleanup = SpawnContextProto.cleanup = function (fn) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	addHook(this._node, fn, 0);
 };
 
@@ -1003,6 +1031,9 @@ TaskContextProto.cleanup = SpawnContextProto.cleanup = function (fn) {
  * @returns {void}
  */
 TaskContextProto.finalize = SpawnContextProto.finalize = function (fn) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	addHook(this._node, fn, FLAG_FINALIZE);
 };
 
@@ -1012,6 +1043,9 @@ TaskContextProto.finalize = SpawnContextProto.finalize = function (fn) {
  * @returns {void}
  */
 TaskContextProto.equal = function (eq) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	ctxNode(this).equal(eq);
 };
 
@@ -1021,6 +1055,9 @@ TaskContextProto.equal = function (eq) {
  * @returns {Defect}
  */
 TaskContextProto.refuse = function (val) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	return ctxNode(this).refuse(val);
 };
 
@@ -1030,6 +1067,9 @@ TaskContextProto.refuse = function (val) {
  * @returns {void}
  */
 SpawnContextProto.recover = function (fn) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	ctxNode(this).recover(fn);
 };
 
@@ -1041,6 +1081,9 @@ SpawnContextProto.recover = function (fn) {
  * @returns {void}
  */
 TaskContextProto.set = SpawnContextProto.set = function (sender, value) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	ctxNode(this).set(sender, value);
 };
 
@@ -1052,6 +1095,9 @@ TaskContextProto.set = SpawnContextProto.set = function (sender, value) {
  * @returns {void}
  */
 TaskContextProto.touch = SpawnContextProto.touch = function (sender, fn) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	ctxNode(this).touch(sender, fn);
 };
 
@@ -1064,6 +1110,9 @@ TaskContextProto.touch = SpawnContextProto.touch = function (sender, fn) {
  * @returns {Compute}
  */
 SpawnContextProto.compute = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	return ctxNode(this).compute(depOrFn, fnOrSeed, optsOrSeed, opts);
 };
 
@@ -1076,6 +1125,9 @@ SpawnContextProto.compute = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
  * @returns {Compute}
  */
 SpawnContextProto.task = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	return ctxNode(this).task(depOrFn, fnOrSeed, optsOrSeed, opts);
 };
 
@@ -1088,6 +1140,9 @@ SpawnContextProto.task = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
  * @returns {Effect}
  */
 SpawnContextProto.effect = function (depOrFn, fnOrOpts, optsOrArgs, args) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	return ctxNode(this).effect(depOrFn, fnOrOpts, optsOrArgs, args);
 };
 
@@ -1100,6 +1155,9 @@ SpawnContextProto.effect = function (depOrFn, fnOrOpts, optsOrArgs, args) {
  * @returns {Effect}
  */
 SpawnContextProto.spawn = function (depOrFn, fnOrOpts, optsOrArgs, args) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	return ctxNode(this).spawn(depOrFn, fnOrOpts, optsOrArgs, args);
 };
 
@@ -1112,6 +1170,9 @@ SpawnContextProto.spawn = function (depOrFn, fnOrOpts, optsOrArgs, args) {
  * @returns {Subscribe}
  */
 SpawnContextProto.subscribe = function (dep, fn, args) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	return ctxNode(this).subscribe(dep, fn, args);
 };
 
@@ -1124,6 +1185,9 @@ SpawnContextProto.subscribe = function (dep, fn, args) {
  * @returns {Signal}
  */
 TaskContextProto.signal = SpawnContextProto.signal = function (value) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	return ctxNode(this).signal(value);
 };
 
@@ -1133,6 +1197,9 @@ TaskContextProto.signal = SpawnContextProto.signal = function (value) {
  * @returns {?}
  */
 TaskContextProto.root = SpawnContextProto.root = function (fn) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	return ctxNode(this).root(fn);
 };
 
@@ -1142,6 +1209,9 @@ TaskContextProto.root = SpawnContextProto.root = function (fn) {
  * @returns {Compute}
  */
 TaskContextProto.channel = SpawnContextProto.channel = function (value) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	return ctxNode(this).channel(value);
 };
 
@@ -1178,6 +1248,9 @@ PostProto.channel = channel;
  * @returns {void}
  */
 function post(target, fn, arg) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	let node = nodeOf(this);
 	/** A disposed node's context has ended, as for c.set() (ended). */
 	if (idle() && node._flag & FLAG_DISPOSED) {
@@ -1212,7 +1285,11 @@ function runPost(node, fn, arg) {
 	}
 	let result;
 	try {
-		result = fn(node, arg);
+		if (DEV) {
+			result = devRun(node, fn, node, arg);
+		} else {
+			result = fn(node, arg);
+		}
 	} catch (err) {
 		/** The caller's, as an updater's throw in c.set() is: what the
 		 *  fn wrote never lands, its request is never sent, and the
@@ -1261,6 +1338,9 @@ function runPost(node, fn, arg) {
  * @returns {void}
  */
 PostProto.set = function (sender, value) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	if (this._flag & FLAG_RUNNING && sender === this._target) {
 		let writes = this._pending;
 		if (writes === null) {
@@ -1283,6 +1363,9 @@ PostProto.set = function (sender, value) {
  * @returns {void}
  */
 PostProto.touch = function (sender) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	clockTouch(sender, void 0);
 };
 
@@ -1301,6 +1384,9 @@ PostProto.touch = function (sender) {
  * @returns {void}
  */
 PostProto.suspend = function (request, onResolve, onReject) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	let flag = this._flag;
 	if (flag & FLAG_SUSPEND) {
 		throw new Error(SUSPEND_TWICE);
@@ -1336,6 +1422,9 @@ PostProto.peek = peek;
  * @returns {R}
  */
 PostProto.batch = function (fn) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	return transact(fn, this);
 };
 
@@ -1601,7 +1690,11 @@ function stepPost(node, fn, value, failed) {
 	node._flag |= FLAG_RUNNING;
 	let result;
 	try {
-		result = fn(failed ? defect(value) : value);
+		if (DEV) {
+			result = devRun(node, fn, failed ? defect(value) : value);
+		} else {
+			result = fn(failed ? defect(value) : value);
+		}
 	} catch (err) {
 		endPost(node, err, true);
 		return;
@@ -1843,6 +1936,9 @@ EffectProto._error = function (err) {
  * @returns {void}
  */
 function suspend(source, onResolve, onReject) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	/** A disposed node never resumes, whatever it waits on. A locked one
 	 *  is held, not disposed, so it runs to its end. */
 	let node = liveOf(this);
@@ -3172,8 +3268,13 @@ function runStep(node, base) {
 		}
 		node._flag = (node._flag & ~FLAG_SUSPEND) | FLAG_LOADING | FLAG_CALLBACK;
 		/** The callback runs in a transaction: a re-run or a disposal it
-		 *  makes waits until it returns, so its run is still live then. */
-		value = fn(value);
+		 *  makes waits until it returns, so its run is still live then.
+		 *  It is the innermost run while it runs (devRun). */
+		if (DEV) {
+			value = devRun(node, fn, value);
+		} else {
+			value = fn(value);
+		}
 		/** No next step: the callback made no suspend. */
 		if (!isHolding(node)) {
 			return startAsync(node, value) ? REGRET : value;
@@ -3521,6 +3622,9 @@ function isWaiting(waiter, seq) {
  * @returns {void}
  */
 TaskContextProto.dispose = SpawnContextProto.dispose = function (node, force) {
+	if (DEV) {
+		checkCurrent(this);
+	}
 	ctxNode(this).dispose(node, force);
 };
 

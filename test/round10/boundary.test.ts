@@ -127,7 +127,7 @@ describe("a step's queued writes land early", () => {
 		["c.task(fn)", (c, e) => c.task((c) => Promise.resolve(c.get(e.x)))],
 		["c.spawn(fn)", (c, e) => c.spawn((c) => { c.get(e.x); })],
 		["c.subscribe(dep, fn)", (c, e) => c.subscribe(e.x, () => {})],
-		["channel(value)", () => c.channel(5)],
+		["channel(value)", (c) => c.channel(5)],
 		["c.post(channel, fn)", (c, e) => c.post(e.ch, () => {})],
 		["c.refresh()", (c) => c.refresh()],
 	];

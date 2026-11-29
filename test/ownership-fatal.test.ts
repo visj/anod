@@ -1,6 +1,6 @@
 import { describe, test, expect, isFatal, thrown } from "#test-runner";
 import { c, Status, Defect } from "#anod";
-import type { Effect } from "#anod";
+import type { Effect, Root } from "#anod";
 
 /**
  * Which tree a c.fatal() ends, from where it is called. The error shape
@@ -13,12 +13,12 @@ describe("the tree a c.fatal() ends", () => {
         const s = c.signal(0);
         const log: string[] = [];
         let outer!: Effect;
-        let inner: any = null;
+        let inner = null as Root | null;
         c.root((r) => {
             outer = r.effect((cx) => {
                 log.push("outer" + cx.get(s));
                 if (inner === null) {
-                    inner = c.root((r2) => {
+                    inner = cx.root((r2) => {
                         r2.effect((cx2) => {
                             if (cx2.get(s) === 1) {
                                 cx2.fatal("IF");
@@ -30,7 +30,7 @@ describe("the tree a c.fatal() ends", () => {
         });
         const err = thrown(() => c.set(s, 1));
         expect(isFatal(err)).toBe(true);
-        expect(inner.is(Status.Disposed)).toBe(true);
+        expect(inner!.is(Status.Disposed)).toBe(true);
         expect(outer.is(Status.Disposed)).toBe(false);
         c.set(s, 2);
         expect(log).toEqual(["outer0", "outer1", "outer2"]);
