@@ -1,6 +1,6 @@
 import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Channel, Defect, Effect, EffectReader, Post, RootContext } from "#anod";
+import type { Channel, Defect, Effect, EffectReader, Post, RootContext, Task } from "#anod";
 
 /**
  * Round 10, writable tasks, channels and posts: the post log under
@@ -203,7 +203,7 @@ describe("failure routing", () => {
      *  not thrown to the caller of reject(). */
     test("a post whose effect was disposed fails on its channel, and the live root's handler is not called", () => {
         const qty = c.channel(1);
-        let fail: any;
+        let fail!: (error?: unknown) => void;
         const errs = [];
         let eff;
         const r = c.root((c) => {
@@ -225,7 +225,7 @@ describe("failure routing", () => {
 
     test("a post from a live effect fails on its channel: the effect neither fails nor runs again, and its handler is not called", () => {
         const qty = c.channel(1);
-        let fail: any;
+        let fail!: (error?: unknown) => void;
         const errs = [];
         let runs = 0;
         let eff!: Effect;
@@ -247,7 +247,7 @@ describe("failure routing", () => {
 
     test("a post whose whole tree was disposed fails on its channel: reject() throws nothing, and a disposed root's handler is not called", () => {
         const qty = c.channel(1);
-        let fail: any;
+        let fail!: (error?: unknown) => void;
         const errs = [];
         const r = c.root((c) => {
             c.recover((e) => { errs.push(e); return true; });
@@ -271,7 +271,7 @@ describe("failure routing", () => {
         test("a failed post leaves its error on the channel: a reader's c.error() gives it", () => {
             const qty = c.channel(1);
             let fail!: (error?: unknown) => void;
-            const seen: any[] = [];
+            const seen: (Defect | null)[] = [];
             c.root((c) => {
                 c.effect((c) => { seen.push(c.error(qty)); });
                 c.post(qty, (c) => {
@@ -282,7 +282,7 @@ describe("failure routing", () => {
             fail(new Error("offline"));
             expect(seen.length).toBeGreaterThan(1);
             expect(seen.slice(0, -1).every((e) => e === null)).toBe(true);
-            expect(seen[seen.length - 1].error.message).toBe("offline");
+            expect((seen[seen.length - 1]!.error as Error).message).toBe("offline");
         });
 
         /** Changed 2026-11-28 (channels): read by a reader of the error,
@@ -338,7 +338,7 @@ describe("failure routing", () => {
         test("a post made in a spawn that ran again fails on its channel, and the spawn's handlers are not called", async () => {
             const s = c.signal(0);
             const t = c.channel(1);
-            const answers: any[] = [];
+            const answers: { resolve: () => void; reject: (error?: unknown) => void }[] = [];
             const errs = [];
             c.root((c) => {
                 c.spawn((c) => {
@@ -418,7 +418,7 @@ describe("pinned (passing): posts that settle out of order", () => {
 
     test("a plain updater between two posts is replayed on the new base when the first fails", () => {
         const t = c.channel(1);
-        const r: any[] = [];
+        const r: [() => void, (error?: unknown) => void][] = [];
         c.post(t, (c) => { c.set(t, (n) => n + 1); c.suspend((a, b) => { r.push([a, b]); }); });
         c.set(t, (n) => n * 2);
         c.post(t, (c) => { c.set(t, (n) => n + 10); c.suspend((a, b) => { r.push([a, b]); }); });
@@ -479,9 +479,9 @@ describe("pinned (passing): posts that settle out of order", () => {
 describe("pinned (passing): writes to tasks mid-run", () => {
     test("a task's step that writes the task itself: the write wins over its return, readers see it once", async () => {
         const d = deferred();
-        const box: any = {};
+        const box = {} as { t: Task<number> };
         const seen: unknown[] = [];
-        box.t = c.task((c) => {
+        box.t = c.task<number>((c) => {
             c.suspend(d.promise, () => {
                 c.set(box.t, 5);
                 return 7;
@@ -498,10 +498,10 @@ describe("pinned (passing): writes to tasks mid-run", () => {
         const t1 = c.task((c) => c.suspend(d.promise, (v) => v));
         let runs = 0;
         /** Through an array: the single callback form is the next test. */
-        const t2 = c.task((c) => { runs++; c.suspend([t1], (vs) => vs[0] + 1); });
-        const seen: ((boolean | void)[])[] = [];
+        const t2 = c.task<number>((c) => { runs++; c.suspend([t1], (vs) => vs[0] + 1); });
+        const seen: ((number | boolean)[])[] = [];
         c.effect((c) => { seen.push([c.get(t2), c.loading(t2)]); });
-        c.set(t2 as any, 50);
+        c.set(t2, 50);
         d.resolve(1);
         await settle();
         expect([c.peek(t2), runs, t2.is(Status.Loading)]).toEqual([50, 1, false]);
@@ -512,9 +512,9 @@ describe("pinned (passing): writes to tasks mid-run", () => {
         const d = deferred<number>();
         const t1 = c.task((c) => c.suspend(d.promise, (v) => v));
         let runs = 0;
-        const t2 = c.task((c) => { runs++; c.suspend(t1, (v) => v + 1); });
+        const t2 = c.task<number>((c) => { runs++; c.suspend(t1, (v) => v + 1); });
         c.effect((c) => { c.get(t2); });
-        c.set(t2 as any, 50);
+        c.set(t2, 50);
         d.resolve(1);
         await settle();
         expect([c.peek(t2), runs, t2.is(Status.Loading)]).toEqual([50, 1, false]);
