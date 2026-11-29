@@ -20,7 +20,7 @@ const settle = async (n = 10) => {
 /** A fake fetch: each call is a deferred, kept in `calls`, aborted with its signal. */
 function fakeApi() {
     const calls: any[] = [];
-    const api = function (arg: any, signal: any) {
+    const api = function (arg: unknown, signal: any) {
         const d = deferred();
         const call = { arg, signal, resolve: d.resolve, reject: d.reject, aborted: false };
         if (signal) {
@@ -42,7 +42,7 @@ describe("search as you type", () => {
         /** README Spawn: "When a spawn re-runs, any in-flight async work from the previous run is silently dropped"; c.controller(): aborted on re-run. */
         const api = fakeApi();
         const query = c.signal("a");
-        const rendered: any[] = [];
+        const rendered: unknown[] = [];
         let s!: Spawn;
         const r = c.root((r) => {
             s = r.spawn((c) => {
@@ -69,8 +69,8 @@ describe("search as you type", () => {
         /** README Task: "Readers of a task run when it starts loading again ... A task that re-runs while it is still loading doesn't tell them twice." */
         const api = fakeApi();
         const query = c.signal("a");
-        const log: any[] = [];
-        let results: any;
+        const log: string[] = [];
+        let results!: Task<unknown>;
         const r = c.root((r) => {
             results = r.task(query, (q, c) => api(q, c.controller().signal), "none");
             r.effect((c) => {
@@ -98,8 +98,8 @@ describe("loading and error state in the UI", () => {
     test("c.loading() and c.error() follow a task through settle, reload, fail, and recover", async () => {
         /** README "Async state checks": pending true while loading; rejected gives the error or null; a failed task keeps its failure while it reloads (src doc startedLoading). */
         const id = c.signal(1);
-        const reqs: any[] = [];
-        const log: any[] = [];
+        const reqs: Deferred<unknown>[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             const user = r.task(id, (i, c) => {
                 const d = deferred();
@@ -130,8 +130,8 @@ describe("loading and error state in the UI", () => {
     test("a reader of a failed task that reloads sees the old error and pending together, then the new value", async () => {
         /** src startedLoading: "A task that failed keeps its failure while it loads again ... c.error() returns it." */
         const id = c.signal(1);
-        const reqs: any[] = [];
-        const log: any[] = [];
+        const reqs: Deferred<unknown>[] = [];
+        const log: unknown[][] = [];
         const r = c.root((r) => {
             const user = r.task(id, (i, c) => {
                 const d = deferred();
@@ -237,10 +237,10 @@ describe("README examples", () => {
                 this.listeners = {};
                 sockets.push(this);
             }
-            addEventListener(type: any, fn: any) {
+            addEventListener(type: any, fn: unknown) {
                 this.listeners[type] = fn;
             }
-            send(m: any) {
+            send(m: unknown) {
                 this.sent.push(m);
             }
             close() {
@@ -290,7 +290,7 @@ describe("README examples", () => {
             return d.promise;
         };
         const todoList = c.signal(["buy milk", "write docs"]);
-        const log: any[] = [];
+        const log: string[] = [];
         const app = c.root((c) => {
             c.spawn((c) => {
                 const items = c.get(todoList);

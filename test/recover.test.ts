@@ -1,7 +1,7 @@
 import { describe, test, expect, thrown } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Effect, RootContext } from "#anod";
+import type { Effect, Root, RootContext } from "#anod";
 
 
 describe("recover", () => {
@@ -66,7 +66,7 @@ describe("recover", () => {
 
     describe("multiple handlers", () => {
         test("stops bubbling when first handler returns true", () => {
-            let calls: any[] = [];
+            let calls: string[] = [];
 
             const r1 = c.root(r => {
                 r.recover(err => {
@@ -88,7 +88,7 @@ describe("recover", () => {
         });
 
         test("tries second handler when first throws", () => {
-            let calls: any[] = [];
+            let calls: string[] = [];
 
             const r1 = c.root(r => {
                 r.recover(err => {
@@ -351,7 +351,7 @@ describe("recover", () => {
     describe("recover handlers in one list with the cleanups and finalizers", () => {
         test("a cleanup that throws at the re-run goes to its run's handler, registered after it", () => {
             const s = c.signal(0);
-            const log: any[] = [];
+            const log: string[] = [];
             c.root(r => {
                 r.effect(c => {
                     const v = c.get(s);
@@ -372,7 +372,7 @@ describe("recover", () => {
 
         test("finalizers run at the run's end; its cleanups and handler stay for the re-run", () => {
             const s = c.signal(0);
-            const log: any[] = [];
+            const log: string[] = [];
             c.root(r => {
                 r.effect(c => {
                     const v = c.get(s);
@@ -411,7 +411,7 @@ describe("recover", () => {
         });
 
         test("a root's handler takes what its cleanup throws at disposal", () => {
-            const log: any[] = [];
+            const log: string[] = [];
             const r1 = c.root(r => {
                 r.cleanup(() => { throw "c"; });
                 r.recover(err => { log.push("rec:" + err.error); });
@@ -421,7 +421,7 @@ describe("recover", () => {
         });
 
         test("a creation error its owner declined is not asked about again, with a cleanup before the handler", () => {
-            const log: any[] = [];
+            const log: string[] = [];
             let thrown = null;
             try {
                 c.root(r => {
@@ -446,7 +446,7 @@ describe("recover", () => {
 describe("the handler walk", () => {
     test("a node's own handlers in order, then each owner up the chain; the failing node goes, the owners live", () => {
         const s = c.signal(0);
-        const seen: any[] = [];
+        const seen: string[] = [];
         let mid!: Effect, leaf: any;
         const r1 = c.root((r) => {
             r.recover((err) => {
@@ -481,7 +481,7 @@ describe("the handler walk", () => {
 
     test("a handler that declines with throw err passes the very same Defect on", () => {
         const s = c.signal(0);
-        const seen: any[] = [];
+        const seen: Defect<unknown>[] = [];
         c.root((r) => {
             r.recover((err) => seen.push(err));
             r.effect((cx) => {
@@ -506,7 +506,7 @@ describe("the handler walk", () => {
     });
 
     test("a handler's c.panic(err) of the PANIC it was given passes it on unchanged", () => {
-        const seen: any[] = [];
+        const seen: Defect<unknown>[] = [];
         let first;
         c.root((r) => {
             r.recover((err) => {
@@ -526,7 +526,7 @@ describe("the handler walk", () => {
 
     test("a handler that throws a REFUSE Defect: the next handler sees a PANIC with its error", () => {
         const s = c.signal(0);
-        const seen: any[] = [];
+        const seen: string[] = [];
         c.root((r) => {
             const bad = r.compute((cx) => cx.refuse("ref"));
             r.recover((err) => seen.push(err.type + ":" + err.error));
@@ -545,7 +545,7 @@ describe("the handler walk", () => {
 
     test("a handler that returns a promise has handled the error", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         let eff!: Effect;
         c.root((r) => {
             eff = r.effect((cx) => {
@@ -568,7 +568,7 @@ describe("the handler walk", () => {
 
     test("a handler registered only in an earlier run does not take a later run's error", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         let e!: Effect;
         c.root((r) => {
             r.recover((err) => log.push("root " + err.error));
@@ -589,7 +589,7 @@ describe("the handler walk", () => {
 
     test("a handler registered on the root handle after root() returned is asked", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: unknown[] = [];
         const a = c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
@@ -626,7 +626,7 @@ describe("surviving a failure", () => {
     test("a parent that takes its child's failure: the child is gone, the parent makes a new one on its next run", () => {
         const s = c.signal(0);
         const show = c.signal(1);
-        const log: any[] = [];
+        const log: string[] = [];
         c.root((r) => {
             r.effect((cx) => {
                 cx.get(show);
@@ -649,7 +649,7 @@ describe("surviving a failure", () => {
 
     test("a child's error the parent takes leaves the parent's cleanups and other children alone", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         let other!: Effect;
         c.root((r) => {
             r.effect((cx) => {
@@ -672,7 +672,7 @@ describe("surviving a failure", () => {
 
     test("two readers of a failing compute: the one that handles it lives, the other fails the writer", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         const k = c.compute((cc) => {
             if (cc.get(s) === 1) {
                 throw "k";
@@ -702,7 +702,7 @@ describe("surviving a failure", () => {
             if (v === 1) throw "bad";
             return v;
         });
-        const log: any[] = [];
+        const log: (string | number)[] = [];
         let e!: Effect;
         c.root((r) => {
             r.recover((err) => log.push("root:" + err.error));
@@ -719,7 +719,7 @@ describe("surviving a failure", () => {
     test("a stable effect whose first run fails on its first read: once that recovers, it tracks the reads it never reached", () => {
         const s = c.signal(0);
         const b = c.signal("b0");
-        const log: any[] = [];
+        const log: string[] = [];
         c.root((r) => {
             const a = r.compute((cx) => (cx.get(s) === 0 ? cx.refuse("not yet") : cx.get(s)));
             r.effect((cx) => {
@@ -736,7 +736,7 @@ describe("surviving a failure", () => {
 describe("handlers that act", () => {
     test("a handler that writes a signal the node reads: the write lands in the same flush, and the node lives", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: (string | number)[] = [];
         let e!: Effect;
         c.root((r) => {
             e = r.effect((cx) => {
@@ -758,7 +758,7 @@ describe("handlers that act", () => {
 
     test("an own handler that refreshes the effect runs it again in the same write", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         let failedOnce = false;
         c.root((r) => {
             r.effect((cx) => {
@@ -797,7 +797,7 @@ describe("handlers that act", () => {
         expect(err).not.toBe(null);
         expect(runs > 1000).toBe(true);
         const t = c.signal(0);
-        const seen: any[] = [];
+        const seen: number[] = [];
         c.root((r) => {
             r.effect((cx) => {
                 seen.push(cx.get(t));
@@ -809,7 +809,7 @@ describe("handlers that act", () => {
 
     test("an own handler that disposes the effect: nothing is thrown, and each run's cleanup ran once", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         let e!: Effect;
         c.root((r) => {
             e = r.effect((cx) => {
@@ -829,8 +829,8 @@ describe("handlers that act", () => {
 
     test("a root handler that disposes its own root: nothing is thrown, the root is cleaned up, its effects run no more", () => {
         const s = c.signal(0);
-        const log: any[] = [];
-        let e!: Effect, r1: any;
+        const log: string[] = [];
+        let e!: Effect, r1!: Root;
         r1 = c.root((r) => {
             r.cleanup(() => log.push("root cleanup"));
             e = r.effect((cx) => {
@@ -855,7 +855,7 @@ describe("handlers that act", () => {
 
     test("a handler that registers a cleanup on its failing node and declines: the cleanup runs at the teardown", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         c.root((r) => {
             r.recover((err) => log.push("root:" + err.error));
             r.effect((cx) => {
@@ -874,7 +874,7 @@ describe("handlers that act", () => {
 
     test("an effect a root's handler creates during a flush runs, and reacts later", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         c.root((r) => {
             r.recover((err) => {
                 r.effect((cx) => {
@@ -895,7 +895,7 @@ describe("handlers that act", () => {
 
 describe("creation errors", () => {
     test("one the root takes during setup: root() returns, and the effects after it are made", () => {
-        const log: any[] = [];
+        const log: string[] = [];
         const s = c.signal(0);
         let r0;
         let e!: Effect;
@@ -917,7 +917,7 @@ describe("creation errors", () => {
     });
 
     test("one no handler takes reaches root()'s caller once: each owner is asked once, and the root is torn down", () => {
-        const seen: any[] = [];
+        const seen: string[] = [];
         let cleaned = false;
         const err = thrown(() => {
             c.root((r) => {
@@ -942,7 +942,7 @@ describe("creation errors", () => {
     });
 
     test("an owner that rethrows a child's creation error: the handler that declined it is not asked again, one registered after is", () => {
-        const seen: any[] = [];
+        const seen: string[] = [];
         let parent!: Effect;
         expect(() =>
             c.root((r) => {
@@ -972,7 +972,7 @@ describe("creation errors", () => {
 
     test("a handler an owner further up registers after declining a creation error is asked on the rethrow", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         const a = c.root((r) => {
             r.recover((err) => {
                 log.push("h1:" + err.error);
@@ -1000,7 +1000,7 @@ describe("creation errors", () => {
     });
 
     test("an owner that catches a child's creation error and then fails with its own: its handler sees both", () => {
-        const seen: any[] = [];
+        const seen: string[] = [];
         c.root((r) => {
             r.recover((err) => {
                 seen.push("root:" + err.error);
@@ -1027,7 +1027,7 @@ describe("creation errors", () => {
             cx.get(s);
             throw "boom";
         });
-        const log: any[] = [];
+        const log: string[] = [];
         c.root((r) => {
             r.recover((err) => {
                 log.push("root:" + err.error);
@@ -1056,7 +1056,7 @@ describe("creation errors", () => {
         const bad = c.compute(() => {
             throw "broken";
         });
-        const log: any[] = [];
+        const log: string[] = [];
         c.root((r) => {
             r.recover((err) => {
                 log.push("root " + err.error);
@@ -1086,7 +1086,7 @@ describe("creation errors", () => {
 
     test("a child a cleanup creates that fails at creation: the owner's handler is asked once", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         c.root((r) => {
             r.recover((err) => {
                 log.push("root:" + err.error);
@@ -1111,7 +1111,7 @@ describe("creation errors", () => {
     });
 
     test("a handler registered after a child failed in the root fn is not asked about it: root() throws", () => {
-        const log: any[] = [];
+        const log: unknown[] = [];
         const err = thrown(() =>
             c.root((r) => {
                 r.effect(() => {
@@ -1125,7 +1125,7 @@ describe("creation errors", () => {
     });
 
     test("an effect created in a root's cleanup during its dispose(): the cleanup fails with a PANIC the root's handler sees", () => {
-        const seen: any[] = [];
+        const seen: Defect<unknown>[] = [];
         const a = c.root((r) => {
             r.recover((err) => seen.push(err));
             r.cleanup(() => {
@@ -1140,7 +1140,7 @@ describe("creation errors", () => {
 
     test("a root() in an effect whose fn throws: the inner root is torn down, the effect's handlers get the setup error, the writer its cleanup's", () => {
         const s = c.signal(0);
-        const seen: any[] = [];
+        const seen: string[] = [];
         let inner!: RootContext;
         c.root((r) => {
             r.recover((e) => seen.push(e.type + ":" + e.error));

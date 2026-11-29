@@ -48,7 +48,7 @@ describe("the recover walk", () => {
   });
 
   test("an owner is asked about the error a declined creation error's late handler threw instead", () => {
-    const log: any[] = [];
+    const log: string[] = [];
     let thrown = null;
     try {
       c.root((r) => {

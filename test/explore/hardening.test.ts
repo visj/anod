@@ -76,7 +76,7 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
         const a = c.signal(0);
         const a2 = c.signal(0);
         const b = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         c.effect((cx) => {
             cx.get(a2);
             log.push("r1");
@@ -109,7 +109,7 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
         const a = c.signal(0);
         const a2 = c.signal(0);
         const b = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         c.effect((cx) => {
             cx.get(a2);
             log.push("r1");
@@ -142,7 +142,7 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
         const a = c.signal(0);
         const a2 = c.signal(0);
         const b = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         c.effect((cx) => {
             cx.get(a2);
             log.push("r1");
@@ -183,7 +183,7 @@ describeSrc("24: reads after a loading callback suspend corrupt dependency links
         const s = c.signal(1);
         const cmp = c.compute((cx) => cx.get(s) * 10);
         let runs = 0;
-        let resolve!: (value?: any) => void;
+        let resolve!: (value?: unknown) => void;
         const t = c.task((cx) => {
             runs++;
             cx.get(a);
@@ -334,7 +334,7 @@ describeSrc("27: a callback that settles synchronously ends a spawn's activation
      * inside the setup function, and runs the finalizers there.
      */
     test("finalize runs after the body when the callback resolves synchronously", () => {
-        const order: any[] = [];
+        const order: string[] = [];
         c.spawn((cx) => {
             cx.finalize(() => order.push("finalize"));
             cx.suspend((res) => res(1));
@@ -395,7 +395,7 @@ describeSrc("27: a callback that settles synchronously ends a spawn's activation
     /** The recover handler sees the reject, as it would see a throw. */
     test("a synchronous reject in a re-run goes to recover", () => {
         const s = c.signal(0);
-        const seen: any[] = [];
+        const seen: string[] = [];
         c.root((r) => {
             r.recover((err) => {
                 seen.push((err.error as Error).message);
@@ -419,7 +419,7 @@ describeSrc("27: a callback that settles synchronously ends a spawn's activation
      */
     test("a callback that resolves synchronously in a re-run finishes that run", () => {
         const s = c.signal(0);
-        const order: any[] = [];
+        const order: string[] = [];
         c.root((r) => {
             r.spawn((cx) => {
                 let v = cx.get(s);
@@ -453,7 +453,7 @@ describe("30: an async settle notifies, whatever c.equal() says", () => {
             });
         });
         await settle();
-        const seen: any[] = [];
+        const seen: boolean[] = [];
         c.effect((cx) => {
             seen.push(cx.loading(t));
         });
@@ -476,7 +476,7 @@ describe("30: an async settle notifies, whatever c.equal() says", () => {
             });
         });
         await settle();
-        const seen: any[] = [];
+        const seen: number[] = [];
         c.effect((cx) => {
             seen.push(cx.get(t).n);
         });
@@ -509,8 +509,8 @@ describe("31: c.refuse() in an async task exposes the previous value as its erro
             return Promise.resolve(v * 2);
         });
         await settle();
-        const thrown: any[] = [];
-        const rejected: any[] = [];
+        const thrown: unknown[] = [];
+        const rejected: (Defect<unknown> | null)[] = [];
         c.effect((cx) => {
             cx.get(s);
             try {
@@ -549,10 +549,10 @@ describeSrc("32: disposed senders are accepted by the bound factories", () => {
         });
         c.peek(s);
         c.dispose(other);
-        const seen: any[] = [];
+        const seen: number[] = [];
         let e = null;
         try {
-            e = c.effect(s, (v: any) => {
+            e = c.effect(s, (v) => {
                 seen.push(v);
             });
         } catch (err) {
@@ -569,11 +569,11 @@ describeSrc("D4: a bound node whose dep was disposed", () => {
      * c.get() of the disposed dep would.
      */
     test("a bound effect fails with ILLEGAL_READ when it re-runs, without calling its fn", () => {
-        let dep: any;
+        let dep!: Compute<number>;
         const other = c.root((r) => {
             dep = r.compute(() => 1);
         });
-        const errors: any[] = [];
+        const errors: string[] = [];
         let calls = 0;
         let e;
         c.root((r) => {
@@ -632,7 +632,7 @@ describeSrc("D4: a bound node whose dep was disposed", () => {
 describe("D2: an owner's children are disposed before its cleanups run", () => {
     test("on re-run, the previous run's child is disposed before the parent's cleanup runs", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         c.effect((cx) => {
             const v = cx.get(s);
             cx.cleanup(() => log.push("parent" + v));
@@ -645,7 +645,7 @@ describe("D2: an owner's children are disposed before its cleanups run", () => {
     });
 
     test("an effect's child is disposed before the effect's cleanup runs", () => {
-        const log: any[] = [];
+        const log: string[] = [];
         const e = c.effect((cx) => {
             cx.cleanup(() => log.push("parent"));
             cx.effect((cx2) => {
@@ -657,7 +657,7 @@ describe("D2: an owner's children are disposed before its cleanups run", () => {
     });
 
     test("a root's children are disposed before the root's cleanup runs", () => {
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
             r.effect((cx) => {
@@ -672,7 +672,7 @@ describe("D2: an owner's children are disposed before its cleanups run", () => {
      *  must not be skipped by it. */
     test("a child whose cleanup throws on re-run still lets the parent's cleanup run", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         c.effect((cx) => {
             cx.recover(() => true);
             const v = cx.get(s);
@@ -696,7 +696,7 @@ describe("D2: an owner's children are disposed before its cleanups run", () => {
      */
     test("a child's cleanup error on re-run reaches the previous run's recover handler", () => {
         const s = c.signal(0);
-        const caught: any[] = [];
+        const caught: string[] = [];
         let runs = 0;
         const parent = c.effect((cx) => {
             runs++;
@@ -751,7 +751,7 @@ describe("33: an error escaping a flush's pre-run check deafens queued effects",
         try {
             c.peek(b);
         } catch (err) {}
-        const log: any[] = [];
+        const log: string[] = [];
         c.effect((cx) => {
             try {
                 cx.get(a);
@@ -811,7 +811,7 @@ describe("33: an error escaping a flush's pre-run check deafens queued effects",
             void 0,
             Mode.Eager
         );
-        const log: any[] = [];
+        const log: string[] = [];
         const other = c.signal(0);
         c.effect((cx) => {
             cx.get(s2);
@@ -979,7 +979,7 @@ describe("35: a throwing cleanup on re-run leaves the previous run's children al
     test("the previous run's child is disposed when the parent's cleanup throws", () => {
         const s = c.signal(0);
         const other = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         let child: any = null;
         c.effect((cx) => {
             cx.recover(() => true);
@@ -1076,7 +1076,7 @@ describe("D1: an effect's controller is aborted on every re-run", () => {
      */
     test("a sync effect's controller is aborted when the effect re-runs", () => {
         const s = c.signal(0);
-        const ctrls: any[] = [];
+        const ctrls: AbortController[] = [];
         c.effect((cx) => {
             cx.get(s);
             ctrls.push(cx.controller());
@@ -1094,7 +1094,7 @@ describeSrc("D9: a callback suspend waits for the fn to return", () => {
      * fails as a throw in the body would.
      */
     test("code after a synchronous reject still runs, then the run fails", () => {
-        const order: any[] = [];
+        const order: string[] = [];
         let thrown = null;
         try {
             c.root((r) => {
@@ -1160,7 +1160,7 @@ describeSrc("D9: a callback suspend waits for the fn to return", () => {
      * above it. Each run takes its own entry when its fn returns.
      */
     test("nested runs each settle with their own held delivery", () => {
-        const order: any[] = [];
+        const order: string[] = [];
         c.spawn((cx) => {
             cx.finalize(() => order.push("outer finalize"));
             cx.suspend<void>((res) => {
@@ -1232,7 +1232,7 @@ describe("D10: a wait that closes a wait cycle is rejected", () => {
     test("an array wait that closes a cycle fails", async () => {
         const gate = deferred();
         const other = deferred();
-        let a: any, b: any, x: any;
+        let a: any, b: any, x!: Task<unknown>;
         c.root((r) => {
             x = r.task((cx) => cx.suspend(other.promise, (v) => v));
             a = r.task((cx) => {
@@ -1257,7 +1257,7 @@ describe("D10: a wait that closes a wait cycle is rejected", () => {
      */
     test("a diamond of waits settles", async () => {
         const gate = deferred();
-        let top!: Task<any>, left: any, right: any;
+        let top!: Task<any>, left!: Task<number>, right!: Task<number>;
         c.root((r) => {
             const base = r.task((cx) => {
                 return cx.suspend(gate.promise, () => 1);
@@ -1407,7 +1407,7 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
                 }
             }
         };
-        const seen: any[] = [];
+        const seen: number[] = [];
         c.root((r) => {
             r.effect((cx) => {
                 const kv = cx.get(k);
@@ -1443,7 +1443,7 @@ describeSrc("39: a settle inside another node's run overwrites its dependency st
             });
         });
         const C = c.compute((cx) => (cx.loading(t) ? -1 : cx.get(t)));
-        let outer: any;
+        let outer!: Compute<number>;
         c.root((r) => {
             r.spawn((cx) => {
                 cx.suspend(t, () => { });
@@ -1486,7 +1486,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
                 resolveT = resolve;
             });
         });
-        const loading: any[] = [];
+        const loading: boolean[] = [];
         const outer = c.compute((cx) => {
             const kv = cx.get(k);
             const v = cx.loading(t) ? -1 : cx.get(t);
@@ -1518,7 +1518,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
                 rejectT = reject;
             });
         });
-        const seen: any[] = [];
+        const seen: (string | boolean)[] = [];
         c.root((r) => {
             r.effect((cx) => {
                 const kv = cx.get(k);
@@ -1558,7 +1558,7 @@ describe("40: a settle inside another node's run is lost on its readers", () => 
             });
         });
         const C = c.compute((cx) => (cx.loading(t) ? -1 : cx.get(t)));
-        let outer: any;
+        let outer!: Compute<number>;
         c.root((r) => {
             r.spawn((cx) => {
                 cx.suspend(t, () => { });

@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Step } from "#anod";
+import type { Spawn, Step } from "#anod";
 
 /**
  * Callback steps, c.suspend(x, onResolve, onReject), in a task and in a
@@ -54,8 +54,8 @@ describe("a task with callback steps", () => {
 
 describe("a spawn with callback steps", () => {
 	test("a disposal from inside a step lands when the step returns, as a write does: the settled step after it never runs", async () => {
-		const log: any[] = [];
-		let sp: any;
+		const log: string[] = [];
+		let sp!: Spawn;
 		const r = c.root((r) => {
 			sp = r.spawn((c) => {
 				c.cleanup(() => log.push("finally"));
@@ -78,7 +78,7 @@ describe("a spawn with callback steps", () => {
 	});
 
 	test("a step's throw goes to c.recover()", async () => {
-		const errors: any[] = [];
+		const errors: string[] = [];
 		const r = c.root((r) => {
 			r.recover((err) => {
 				errors.push((err.error as Error).message);

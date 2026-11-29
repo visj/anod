@@ -21,7 +21,7 @@ describe("a node that is not tracking registers no deps", () => {
             c.suspend(d.promise, () => v);
         });
         let runs = 0;
-        const seen: any[] = [];
+        const seen: void[] = [];
         c.spawn((c) => {
             runs++;
             if (c.get(s) === 0) {
@@ -55,7 +55,7 @@ describe("a node that is not tracking registers no deps", () => {
             c.suspend(Promise.resolve(), () => v);
         });
         let runs = 0;
-        const seen: any[] = [];
+        const seen: [void, void][] = [];
         c.spawn((c) => {
             runs++;
             if (c.get(s) === 0) {
@@ -84,7 +84,7 @@ describe("a node that is not tracking registers no deps", () => {
             c.suspend(d.promise, () => v);
         });
         let runs = 0;
-        const seen: any[] = [];
+        const seen: void[] = [];
         c.spawn((c) => {
             runs++;
             c.suspend(task, (v) => { seen.push(v); });

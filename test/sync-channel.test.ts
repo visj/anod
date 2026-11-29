@@ -39,7 +39,7 @@ describe("sync compute with channel", () => {
 
     test("each re-run gets a fresh controller", () => {
         const s = c.signal(0);
-        let controllers: any[] = [];
+        let controllers: AbortController[] = [];
         let c1;
         c.root((r) => {
             c1 = r.compute((cx) => {
@@ -61,7 +61,7 @@ describe("sync compute with channel", () => {
 
     test("controller() returns the same controller within one activation", () => {
         const s = c.signal(0);
-        let first: any, second, prev: any, c1!: Compute<void>;
+        let first!: AbortController, second, prev: any, c1!: Compute<void>;
         c.root((r) => {
             c1 = r.compute((cx) => {
                 cx.get(s);
@@ -79,7 +79,7 @@ describe("sync compute with channel", () => {
     });
 
     test("controller() replaces a controller the user aborted", () => {
-        let first, second: any;
+        let first, second!: AbortController;
         c.root((r) => {
             r.compute((cx) => {
                 first = cx.controller();

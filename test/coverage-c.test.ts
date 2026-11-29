@@ -1,6 +1,6 @@
 import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Spawn } from "#anod";
+import type { Spawn, Task } from "#anod";
 
 /**
  * Branches that only a disposal racing a run reaches: a frozen tree, a
@@ -20,8 +20,8 @@ describe("a disposal asked for while a settle runs", () => {
   test("a task disposed by a dep its settle pulls is disposed after the settle: it finalizes once", async () => {
     const s = c.signal(1);
     const d = deferred();
-    const log: any[] = [];
-    let t: any;
+    const log: string[] = [];
+    let t!: Task<unknown>;
     const r = c.root((r) => {
       const k = r.compute((cx) => {
         if (cx.get(s) === 2) {
@@ -46,7 +46,7 @@ describe("a disposal asked for while a settle runs", () => {
 
 describe("a soft-shielded spawn in a frozen tree", () => {
   test("refreshed after its owner's disposal froze it, its run settles and it never runs again", async () => {
-    const log: any[] = [];
+    const log: string[] = [];
     const dh = deferred();
     const ds = deferred();
     let sp!: Spawn;
@@ -80,7 +80,7 @@ describe("a soft-shielded spawn in a frozen tree", () => {
 
 describe("what waited for a shielded run", () => {
   test("a shielded step that fails after its disposal was asked goes to its own handler, and the disposal follows", async () => {
-    const log: any[] = [];
+    const log: string[] = [];
     const d = deferred();
     let sp!: Spawn;
     const r = c.root((r) => {
@@ -105,7 +105,7 @@ describe("what waited for a shielded run", () => {
   });
 
   test("a shielded run that settles before the disposal that waited for it is disposed, and a refresh held back is not run", async () => {
-    const log: any[] = [];
+    const log: string[] = [];
     const d = deferred();
     let sp!: Spawn;
     const r = c.root((r) => {

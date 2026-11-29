@@ -1,7 +1,7 @@
 import { describe, test, expect, SRC, msg, deferred } from "#test-runner";
 import { c, Mode, Status, Defect } from "#anod";
 import { spawnSync } from "node:child_process";
-import type { Task } from "#anod";
+import type { Root, Task } from "#anod";
 import type { Deferred } from "#test-runner";
 
 /**
@@ -54,9 +54,9 @@ describe("findings", () => {
 	 * SKEPTIC: CONFIRMED — matches the sync graph's skip and errors.md "nothing in it runs again"; adding `!isKilled(awaiter)` to deliver() makes it pass with no other test changing.
 	 */
 	test("after c.fatal() in one waiter's callback, a sibling waiter of the same tree does not run its callback", () => {
-		let resolveT!: (value: any) => void, t: any;
+		let resolveT!: (value: unknown) => void, t: any;
 		const out = c.signal(0);
-		const log: any[] = [];
+		const log: string[] = [];
 		c.root((c) => {
 			t = c.task((c) => {
 				c.suspend((res) => {
@@ -148,7 +148,7 @@ describe("findings", () => {
 	 */
 	test("a step resolved in the same tick, after a step's dispose(true) landed, never runs", async () => {
 		const out = c.signal(0);
-		const log: any[] = [];
+		const log: string[] = [];
 		const dA = deferred(), dB = deferred();
 		const r0 = c.root((c) => { c.effect((c) => { log.push("out " + c.get(out)); }); });
 		let rb: any;
@@ -177,7 +177,7 @@ describe("findings", () => {
 
 	test("a step resolved after a step's dispose(true) has landed never runs", async () => {
 		const out = c.signal(0);
-		const log: any[] = [];
+		const log: string[] = [];
 		const dA = deferred(), dB = deferred();
 		const r0 = c.root((c) => { c.effect((c) => { log.push("out " + c.get(out)); }); });
 		let rb: any;
@@ -222,7 +222,7 @@ describe("findings", () => {
 		const s = c.signal(1);
 		const out = c.signal("none");
 		const d = deferred<string>();
-		const log: any[] = [];
+		const log: string[] = [];
 		let ctrl!: AbortController;
 		const r = c.root((c) => {
 			c.task((c) => {
@@ -307,8 +307,8 @@ describe("findings", () => {
 describe("pinned (passing)", () => {
 	test("a reader parked on a task that rejects gets the error once; after the task reloads, its next run gets the value", async () => {
 		const s = c.signal(1);
-		const ds: any[] = [];
-		const got: any[] = [];
+		const ds: Deferred<unknown>[] = [];
+		const got: unknown[][] = [];
 		const r = c.root((c) => {
 			c.recover(() => { });
 			const t = c.task(s, (v, c) => {
@@ -337,8 +337,8 @@ describe("pinned (passing)", () => {
 
 	test("a reader that parks on a failed task while it reloads gets the reload's value, not the old error", async () => {
 		const s = c.signal(1);
-		const ds: any[] = [];
-		const got: any[] = [];
+		const ds: Deferred<unknown>[] = [];
+		const got: unknown[] = [];
 		let t: any;
 		const r = c.root((c) => {
 			t = c.task(s, (v, c) => {
@@ -448,7 +448,7 @@ describe("pinned (passing)", () => {
 
 	test("a shielded spawn waiting on a child task it owns while its root's disposal waits: the task settles, the spawn finishes, then teardown", async () => {
 		const d = deferred();
-		const log: any[] = [];
+		const log: string[] = [];
 		const r = c.root((c) => {
 			c.cleanup(() => log.push("root cleanup"));
 			c.spawn((c) => {
@@ -472,8 +472,8 @@ describe("pinned (passing)", () => {
 
 	test("an owner's re-run that waited for a shielded child runs once, with the last value", async () => {
 		const s = c.signal(1);
-		const ds: any[] = [];
-		const log: any[] = [];
+		const ds: Deferred<unknown>[] = [];
+		const log: string[] = [];
 		const r = c.root((c) => {
 			c.effect((c) => {
 				const v = c.get(s);
@@ -501,8 +501,8 @@ describe("pinned (passing)", () => {
 
 	test("nested shields: the outer ends first, its change waits for the inner shield, then it re-runs once", async () => {
 		const s = c.signal(1);
-		const ds: any[] = [];
-		const log: any[] = [];
+		const ds: Deferred<unknown>[] = [];
+		const log: string[] = [];
 		const r = c.root((c) => {
 			c.spawn((c) => {
 				const v = c.get(s);
@@ -555,7 +555,7 @@ describe("pinned (passing)", () => {
 	test("an eager task with a parked reader: two dep changes, the reader resumes once with the last value", async () => {
 		const s = c.signal(1);
 		const ds: any[] = [];
-		const got: any[] = [];
+		const got: (string | Mode)[] = [];
 		const r = c.root((c) => {
 			const t = c.task(
 				s,
@@ -586,7 +586,7 @@ describe("pinned (passing)", () => {
 	});
 
 	test("a callback resolve whose settle makes an effect throw, unhandled: the resolve call throws the Defect", () => {
-		let res!: (value?: any) => void;
+		let res!: (value?: unknown) => void;
 		c.root((c) => {
 			const t = c.task((c) => {
 				c.suspend((resolve) => {
@@ -612,14 +612,14 @@ describe("pinned (passing)", () => {
 	test("dispose(true) while one spawn waits in a later step and a sibling is shielded: both torn down, neither step runs", async () => {
 		const d = deferred();
 		const d2 = deferred();
-		const log: any[] = [];
+		const log: string[] = [];
 		const r = c.root((c) => {
 			c.cleanup(() => log.push("root"));
 			c.spawn((c) => {
 				c.cleanup(() => log.push("held"));
 				c.suspend(d.promise, () => {
 					log.push("held step");
-					c.suspend(new Promise<any>((res) => setTimeout(res, 0)), () => {
+					c.suspend(new Promise<void>((res) => setTimeout(res, 0)), () => {
 						log.push("held never");
 					});
 				});
@@ -637,7 +637,7 @@ describe("pinned (passing)", () => {
 		expect(log).toEqual(["held step"]);
 		c.dispose(r, true);
 		expect(log).toEqual(["held step", "shielded", "held", "root"]);
-		await new Promise<any>((res) => setTimeout(res, 0));
+		await new Promise<void>((res) => setTimeout(res, 0));
 		await settle();
 		d2.resolve();
 		await settle();
@@ -646,7 +646,7 @@ describe("pinned (passing)", () => {
 
 	test("a shielded spawn that throws after its root's disposal began waiting: the root's handler gets it, then teardown", async () => {
 		const d = deferred();
-		const log: any[] = [];
+		const log: string[] = [];
 		const r = c.root((c) => {
 			c.recover((e) => log.push("root handler " + e.error));
 			c.cleanup(() => log.push("root cleanup"));
@@ -666,7 +666,7 @@ describe("pinned (passing)", () => {
 
 	test("a write to a task in the same microtask as its answer, with a reader parked: the reader gets the write", async () => {
 		const d = deferred();
-		const got: any[] = [];
+		const got: unknown[] = [];
 		let t: any;
 		const r = c.root((c) => {
 			t = c.task((c) => c.suspend(d.promise, (x) => x));
@@ -718,8 +718,8 @@ describe("pinned (passing)", () => {
 	});
 
 	test("an earlier waiter's settle flush disposes a later waiter in the same pass: the later one's callback never runs", () => {
-		let resolveT!: (value: any) => void, t: any;
-		const log: any[] = [];
+		let resolveT!: (value: unknown) => void, t: any;
+		const log: string[] = [];
 		c.root((c) => {
 			t = c.task((c) => {
 				c.suspend((res) => {
@@ -727,7 +727,7 @@ describe("pinned (passing)", () => {
 				});
 			});
 		});
-		let r2: any;
+		let r2!: Root;
 		c.root((c) => {
 			const w1 = c.task((c) => c.suspend(t, (v) => "w1:" + v));
 			c.effect((c) => {

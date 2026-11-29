@@ -1,5 +1,6 @@
 import { describe, test, expect, SRC, deferred } from "#test-runner";
 import { c } from "#anod";
+import type { Task } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -14,7 +15,7 @@ const flush = async (n = 10) => {
 /** A fake fetch: each call is a deferred, kept in calls, aborted with its signal. */
 function fakeApi() {
 	const calls: any[] = [];
-	const api = function (arg: any, signal?: any) {
+	const api = function (arg: unknown, signal?: any) {
 		const d = deferred();
 		const call = { arg, signal, resolve: d.resolve, reject: d.reject, aborted: false };
 		if (signal) {
@@ -35,7 +36,7 @@ describe("refresh()", () => {
 		test("derives again from a source outside the graph", () => {
 			const store = { theme: "light" };
 			const theme = c.compute(() => store.theme);
-			const seen: any[] = [];
+			const seen: string[] = [];
 			c.effect(theme, (t) => { seen.push(t); });
 			store.theme = "dark";
 			c.refresh(theme);
@@ -79,7 +80,7 @@ describe("refresh()", () => {
 
 		test("c.refresh() during its own run runs it once more, after the run", () => {
 			let runs = 0;
-			const seen: any[] = [];
+			const seen: number[] = [];
 			const n = c.compute((c) => {
 				runs++;
 				if (runs === 1) {
@@ -101,7 +102,7 @@ describe("refresh()", () => {
 					[...listeners].forEach((fn) => (fn as any)());
 				}
 			};
-			const seen: any[] = [];
+			const seen: number[] = [];
 			const r = c.root((r) => {
 				const value = r.compute((c) => {
 					const onChange = () => c.refresh();
@@ -140,13 +141,13 @@ describe("refresh()", () => {
 	describe("task", () => {
 		test("loads again: the run in flight is aborted, and readers see it load", async () => {
 			let calls = 0;
-			const aborted: any[] = [];
+			const aborted: number[] = [];
 			const t = c.task((c) => {
 				const n = ++calls;
 				c.controller().signal.addEventListener("abort", () => aborted.push(n));
 				return c.suspend(Promise.resolve(), () => n);
 			});
-			const seen: any[] = [];
+			const seen: (string | number)[] = [];
 			c.effect((c) => {
 				const v = c.get(t);
 				seen.push(c.loading() ? "loading" : v);
@@ -162,7 +163,7 @@ describe("refresh()", () => {
 
 	describe("effect", () => {
 		test("runs again, after its cleanups", () => {
-			const log: any[] = [];
+			const log: string[] = [];
 			let n = 0;
 			const e = c.effect((c) => {
 				const run = ++n;
@@ -197,7 +198,7 @@ describe("refresh()", () => {
 		test("refreshed from another node's run, it runs in the same flush", () => {
 			const go = c.signal(0);
 			let target: any;
-			const seen: any[] = [];
+			const seen: string[] = [];
 			c.root((r) => {
 				target = r.effect(() => { seen.push("target"); });
 				r.effect(go, (n) => {
@@ -215,7 +216,7 @@ describe("refresh()", () => {
 		test("runs again, with its dep unchanged", () => {
 			const store = { title: "a" };
 			const s = c.signal(0);
-			const seen: any[] = [];
+			const seen: string[] = [];
 			const a = c.subscribe(s, () => { seen.push(store.title); });
 			store.title = "b";
 			c.refresh(a);
@@ -237,7 +238,7 @@ describe("refresh()", () => {
 
 		test("a bound subscription runs again with the same value", () => {
 			const s = c.signal(1);
-			const seen: any[] = [];
+			const seen: number[] = [];
 			const a = c.subscribe(s, (v) => { seen.push(v); });
 			c.refresh(a);
 			expect(seen).toEqual([1, 1]);
@@ -252,9 +253,9 @@ describe("refresh()", () => {
 
 	describe("spawn", () => {
 		test("runs again: the run in flight is aborted and dropped", async () => {
-			const log: any[] = [];
+			const log: string[] = [];
 			let n = 0;
-			let resolve!: (value?: any) => void;
+			let resolve!: (value?: unknown) => void;
 			const s = c.spawn((c) => {
 				const run = ++n;
 				c.controller().signal.addEventListener("abort", () => log.push("abort " + run));
@@ -271,9 +272,9 @@ describe("refresh()", () => {
 		});
 
 		test("a shielded spawn runs again once its run ends", async () => {
-			const log: any[] = [];
+			const log: string[] = [];
 			let n = 0;
-			let resolve!: (value?: any) => void;
+			let resolve!: (value?: unknown) => void;
 			const s = c.spawn((c) => {
 				const run = ++n;
 				c.shield(true);
@@ -303,7 +304,7 @@ describe("refresh() of async nodes", () => {
 			ds.push(d);
 			return c.suspend(d.promise);
 		});
-		const seen: any[] = [];
+		const seen: boolean[] = [];
 		c.effect((c) => {
 			seen.push(c.loading(t));
 		});
@@ -327,7 +328,7 @@ describe("refresh() of async nodes", () => {
 			ds.push(d);
 			return c.suspend(d.promise);
 		}, 0);
-		const seen: any[] = [];
+		const seen: unknown[] = [];
 		c.spawn((c) => {
 			c.suspend(t, (v) => {
 				seen.push(v);
@@ -353,7 +354,7 @@ describe("refresh() of async nodes", () => {
 				return "run" + k;
 			});
 		});
-		const seen: any[] = [];
+		const seen: string[] = [];
 		c.effect((c) => {
 			seen.push(c.loading(t) ? "loading" : c.get(t));
 		});
@@ -388,8 +389,8 @@ describe("refresh() of async nodes", () => {
 		/** README c.refresh(): "A retry: runs the task again"; readers see it start loading (Task). */
 		let n = 0;
 		const reqs: any[] = [];
-		const log: any[] = [];
-		let t: any;
+		const log: string[] = [];
+		let t!: Task<unknown>;
 		const r = c.root((r) => {
 			t = r.task((c) => {
 				n++;
@@ -419,7 +420,7 @@ describe("refresh() of async nodes", () => {
 	test("a spawn polling with c.refresh() from its step runs again after the step, once per poll", async () => {
 		/** README c.refresh(): "as c.refresh() from inside its run"; "While the engine is busy, the node's own run included, the refresh is queued". */
 		const api = fakeApi();
-		const seen: any[] = [];
+		const seen: unknown[] = [];
 		const r = c.root((r) => {
 			r.spawn((c) => {
 				c.suspend(api(api.calls.length), (res) => {

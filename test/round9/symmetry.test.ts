@@ -91,7 +91,7 @@ describe("c.set(): the same verb on a signal and on a task", () => {
 	/** DECIDED DIFFERENCE (2026-11-25): as above: a task's updater runs when its write lands, a signal's and a compute's at the call. */
 	test("c.set(task, updater) in a batch runs the updater when the write lands, after the batch fn", () => {
 		const r = c.task(() => 0);
-		const log: any[] = [];
+		const log: string[] = [];
 		c.batch(() => {
 			c.set(r, (p) => {
 				log.push("updater");

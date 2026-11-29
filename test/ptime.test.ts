@@ -90,7 +90,7 @@ describe("ptime guard: correct usage patterns", () => {
             const comp = c.compute(r => { return r.get(s) + 1; }, void 0, Mode.Stable);
 
             let effectRuns = 0;
-            let lastVal: any = 0;
+            let lastVal = 0;
             c.effect(r => {
                 effectRuns++;
                 lastVal = r.get(comp);

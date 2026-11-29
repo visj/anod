@@ -113,8 +113,8 @@ describe("makeScope", () => {
 describe("disposeScope", () => {
 	test("disposes at once, even in its owner's run, with its children and cleanups", () => {
 		const s = c.signal(0);
-		const log: any[] = [];
-		let made: any = null;
+		const log: string[] = [];
+		let made: Scope | null = null;
 		c.root((r) => {
 			r.effect((e) => {
 				const v = e.get(s);
@@ -201,7 +201,7 @@ describeSrc("FLAG_SCOPE", () => {
 	function zombie(flag: number) {
 		const selected = c.signal(0);
 		const items = c.signal([1, 2]);
-		const seen: any[] = [];
+		const seen: number[][] = [];
 		c.root((r) => {
 			let scopes = new Map();
 			const driver = r.effect(items, (list, e) => {

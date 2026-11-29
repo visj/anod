@@ -1,6 +1,6 @@
 import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Post } from "#anod";
+import type { Compute, Post } from "#anod";
 
 /** Branches of guards and posts that only unusual code reaches. */
 
@@ -25,7 +25,7 @@ describe("a post's context at idle", () => {
   test("c.touch() in the reaction of a thenable a post returns is a write from outside: it lands at once", async () => {
     const m = c.signal({ n: 0 });
     const x = c.signal(0);
-    const seen: any[] = [];
+    const seen: number[][] = [];
     const r = c.root((r) => {
       r.effect((c) => {
         seen.push([c.get(m).n, c.get(x)]);
@@ -52,7 +52,7 @@ describe("a post's context at idle", () => {
 
   test("c.touch() through a post's context once the post has ended touches at once", async () => {
     const m = c.signal({ n: 0 });
-    const seen: any[] = [];
+    const seen: number[] = [];
     const r = c.root((r) => {
       r.effect((c) => {
         seen.push(c.get(m).n);
@@ -90,7 +90,7 @@ describe("a post's context at idle", () => {
 describe("a guard whose fn only disposes", () => {
   test("the writer is released once the disposal has drained: a later change runs it again", () => {
     const s = c.signal(0);
-    const runs: any[] = [];
+    const runs: number[] = [];
     let cleaned = 0;
     const other = c.root((r) => {
       r.cleanup(() => {
@@ -123,7 +123,7 @@ describe("a guard whose writer reads a compute in a linked cycle", () => {
     const z = c.signal(0);
     /** Recomputes to the same value: what reads it only checks, never re-runs. */
     const k = c.compute((cx) => (cx.get(s), 1));
-    let b: any;
+    let b!: Compute<number>;
     /** a's step waits on b, which already read a: the link closes
      *  with neither node running. */
     const a = c.task((cx) => {
@@ -138,8 +138,8 @@ describe("a guard whose writer reads a compute in a linked cycle", () => {
     b = c.compute((cx) => (cx.get(z), cx.loading(a), 1));
     const go = c.signal(false);
     const w = c.signal(0);
-    const seen: any[] = [];
-    const errors: any[] = [];
+    const seen: unknown[] = [];
+    const errors: string[] = [];
     const r = c.root((r) => {
       r.recover((err) => {
         errors.push(message(err));

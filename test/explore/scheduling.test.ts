@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Root } from "#anod";
+import type { Compute, Root } from "#anod";
 import { flush, Defect } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -198,7 +198,7 @@ describe("throw mid-drain: engine state afterwards", () => {
     test("a runaway cycle throws and unrelated signals and effects keep working", () => {
         const s = c.signal(0);
         const other = c.signal(0);
-        const seen: any[] = [];
+        const seen: number[] = [];
         const r = c.root((r) => {
             r.effect(s, (v) => { if (v > 0) c.set(s, v + 1); });
         });
@@ -315,7 +315,7 @@ describe("re-entrant flush", () => {
     test("flush() inside batch keeps later writes in the batch coalesced", () => {
         const a = c.signal(0);
         const b = c.signal(0);
-        const seen: any[] = [];
+        const seen: string[] = [];
         const r = c.root((r) => {
             r.effect((cx) => { seen.push(cx.get(a) + ":" + cx.get(b)); });
         });
@@ -333,7 +333,7 @@ describe("re-entrant flush", () => {
         const a = c.signal(0);
         const b = c.signal(0);
         const d = c.signal(0);
-        const seen: any[] = [];
+        const seen: string[] = [];
         const r = c.root((r) => {
             r.effect((cx) => { seen.push([cx.get(a), cx.get(b), cx.get(d)].join(",")); });
         });
@@ -453,7 +453,7 @@ describe("contextual writes (c.set)", () => {
         const trigger = c.signal(0);
         const a = c.signal(0);
         const b = c.signal(0);
-        let comp: any;
+        let comp!: Compute<number>;
         const r = c.root((r) => {
             r.effect(trigger, (t) => { if (t) c.set(a, t); });
             comp = r.compute((cx) => {
@@ -480,7 +480,7 @@ describe("contextual writes (c.set)", () => {
         const trigger = c.signal(0);
         const a = c.signal(0);
         const b = c.signal(0);
-        const seen: any[] = [];
+        const seen: number[] = [];
         const r = c.root((r) => {
             r.effect(trigger, (t) => { if (t) c.set(a, t); });
             r.effect((cx) => {
@@ -509,7 +509,7 @@ describe("contextual writes (c.set)", () => {
     test("an interceptor still sees an external write that drains after its own guarded write", () => {
         const name = c.signal("alice");
         const trigger = c.signal(0);
-        const seen: any[] = [];
+        const seen: string[] = [];
         const r = c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(name);
@@ -543,7 +543,7 @@ describe("contextual writes (c.set)", () => {
      */
     test("a writer that reads its target through a compute still sees later writes", () => {
         const s = c.signal(0);
-        const seen: any[] = [];
+        const seen: number[] = [];
         const r = c.root((r) => {
             const x = r.compute(s, (v) => v * 10);
             r.effect((cx) => {
@@ -565,7 +565,7 @@ describe("contextual writes (c.set)", () => {
     test("an interceptor reading through a compute sees an external write in the same drain", () => {
         const name = c.signal("alice");
         const trigger = c.signal(0);
-        const seen: any[] = [];
+        const seen: string[] = [];
         const r = c.root((r) => {
             const x = r.compute(name, (v) => v);
             r.effect((cx) => {
@@ -663,7 +663,7 @@ describe("ordering and glitch-freedom", () => {
     test("an effect sees a consistent snapshot of signals and a derived compute written in one batch", () => {
         const a = c.signal(1);
         const b = c.signal(2);
-        const seen: any[] = [];
+        const seen: string[] = [];
         const r = c.root((r) => {
             const sum = r.compute((cx) => cx.get(a) + cx.get(b));
             r.effect((cx) => {
@@ -681,7 +681,7 @@ describe("ordering and glitch-freedom", () => {
 
     test("two c.touch(s, fn) in one batch notify once with both changes", () => {
         const obj = c.signal({ n: 0 });
-        const seen: any[] = [];
+        const seen: number[] = [];
         const r = c.root((r) => {
             r.effect(obj, (o) => { seen.push(o.n); });
         });

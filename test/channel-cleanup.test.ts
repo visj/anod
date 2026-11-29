@@ -1,6 +1,7 @@
 import { describe, test, expect } from "#test-runner";
 import { c } from "#anod";
 import { Defect } from "#anod-internal";
+import type { Spawn } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -71,7 +72,7 @@ describe("channel cleanup", () => {
 
     const awaiter = c.task((cx) => {
       return cx.suspend([taskA, taskB], ([a, b]) => {
-        return (a as any) + (b as any);
+        return (a as any) + b;
       });
     });
     await settle();
@@ -133,7 +134,7 @@ describe("channel cleanup", () => {
     const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolveB = r; }), (v) => v));
     await settle();
 
-    let observed: any[] = [];
+    let observed: string[] = [];
     let runs = 0;
     c.spawn((cx) => {
       runs++;
@@ -176,7 +177,7 @@ describe("channel cleanup", () => {
     const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolveB = r; }), (v) => v));
     await settle();
 
-    let observed: any[] = [];
+    let observed: string[] = [];
     let runs = 0;
     c.spawn((cx) => {
       runs++;
@@ -207,10 +208,10 @@ describe("channel cleanup", () => {
 describe("waiters of a disposed task", () => {
   test("a spawn and the task it waits on, torn down by one disposal: the spawn is not told", async () => {
     let release!: (value: any) => void;
-    const got: any[] = [];
+    const got: (string | number)[] = [];
     const r = c.root((r) => {
       r.recover((e) => got.push("root", e.type));
-      const t = r.task((cx) => cx.suspend(new Promise<any>((res) => (release = res)), (v) => v));
+      const t = r.task((cx) => cx.suspend(new Promise<void>((res) => (release = res)), (v) => v));
       r.spawn((cx) => {
         cx.recover((e) => got.push("own", e.type));
         cx.suspend(t, () => {
@@ -226,7 +227,7 @@ describe("waiters of a disposed task", () => {
 
   test("rows that each own a task and a spawn waiting on it, re-rendered in flight: both aborted, nothing told", async () => {
     const items = c.signal([1, 2]);
-    const log: any[] = [];
+    const log: string[] = [];
     c.root((r) => {
       r.recover((e) => log.push("root caught " + e.error));
       r.effect((cx) => {
@@ -251,7 +252,7 @@ describe("waiters of a disposed task", () => {
   });
 
   test("a task disposed on its own while a sibling spawn waits on it: the spawn's handler gets the PANIC after the task's cleanup", async () => {
-    const log: any[] = [];
+    const log: string[] = [];
     let t: any;
     c.root((r) => {
       t = r.task((cx) => {
@@ -274,7 +275,7 @@ describe("waiters of a disposed task", () => {
     let release!: (value: any) => void;
     let B: any;
     const rB = c.root((r) => {
-      B = r.task((cx) => cx.suspend(new Promise<any>((res) => (release = res)), (v) => v));
+      B = r.task((cx) => cx.suspend(new Promise<void>((res) => (release = res)), (v) => v));
     });
     const rA = c.root((r) => {
       r.task((cx) => cx.suspend(B, (v) => v));
@@ -287,11 +288,11 @@ describe("waiters of a disposed task", () => {
 
   test("an onResolve callback that disposes its own spawn: the callback finishes, then one teardown", async () => {
     let release!: (value: any) => void;
-    const log: any[] = [];
-    let sp: any;
+    const log: string[] = [];
+    let sp!: Spawn;
     const t = c.signal(0);
     c.root((r) => {
-      const task = r.task((cx) => cx.suspend(new Promise<any>((res) => (release = res)), (v) => v));
+      const task = r.task((cx) => cx.suspend(new Promise<void>((res) => (release = res)), (v) => v));
       sp = r.spawn((cx) => {
         cx.get(t);
         cx.cleanup(() => log.push("clean"));

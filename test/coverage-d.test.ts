@@ -1,5 +1,6 @@
 import { describe, test, expect, msg, deferred } from "#test-runner";
 import { c, Status } from "#anod";
+import type { Task } from "#anod";
 
 /**
  * Branches the suite never reached: a suspend in a sync node, a
@@ -35,7 +36,7 @@ describe("c.suspend() in a sync node", () => {
   });
 
   test("an effect that suspends fails to its handler", () => {
-    const errors: any[] = [];
+    const errors: unknown[] = [];
     const r = c.root((r) => {
       r.recover((err) => {
         errors.push(msg(err));
@@ -53,7 +54,7 @@ describe("c.suspend() in a sync node", () => {
 describe("a task suspend after a callback suspend in the same fn", () => {
   test("throws SUSPEND_TWICE, whether the callback's task is loading or settled", () => {
     const d = deferred();
-    const errors: any[] = [];
+    const errors: unknown[] = [];
     const r = c.root((r) => {
       const loading = r.task((cx) => d.promise);
       const ready = r.task(() => 1);
@@ -88,7 +89,7 @@ describe("a spawn disposed from inside a step", () => {
   test("a spawn disposed from inside a step is torn down once the step returns, and it takes no further step", async () => {
     const g1 = deferred();
     const g2 = deferred();
-    const log: any[] = [];
+    const log: string[] = [];
     let sp: any;
     const r = c.root((r) => {
       sp = r.spawn((cx) => {
@@ -117,8 +118,8 @@ describe("a wait graph that reaches a task twice", () => {
   test("a diamond of suspends is no cycle: the waiter gets its value", async () => {
     const gate = deferred();
     const delay = deferred();
-    let n: any;
-    const got: any[] = [];
+    let n!: Task<void>;
+    const got: unknown[] = [];
     const r = c.root((r) => {
       const d = r.task((cx) => { cx.suspend(gate.promise, (v) => v); });
       const b = r.task((cx) => { cx.suspend(d, (v) => v + "b"); });

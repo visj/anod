@@ -119,7 +119,7 @@ const settle = () => tick().then(tick).then(tick);
 describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
     test("items survive the list's re-runs: only added and removed keys create and dispose", () => {
         const todos = c.signal([{ id: 1 }, { id: 2 }]);
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             For(r, todos, (t) => t.id, (rc, todo) => {
                 log.push("create " + todo.id);
@@ -139,7 +139,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
         const seen: any = {};
         const r = c.root((r) => {
             For(r, items, (x) => x, (rc, x, index) => {
-                rc.effect(index, (i: any) => { seen[x] = i; });
+                rc.effect(index, (i) => { seen[x] = i; });
             });
         });
         expect(seen).toEqual({ a: 0, b: 1, c: 2 });
@@ -152,11 +152,11 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
         const counts = [c.signal(0), c.signal(0)];
         const items = c.signal([0, 1]);
         let listRuns = 0;
-        const seen: any[] = [];
+        const seen: string[] = [];
         const r = c.root((r) => {
             For(r, items, (x) => x, (rc, x) => {
                 listRuns++;
-                rc.effect(counts[x], (n: any) => { seen.push(x + ":" + n); });
+                rc.effect(counts[x], (n) => { seen.push(x + ":" + n); });
             });
         });
         expect(listRuns).toBe(2);
@@ -168,10 +168,10 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
 
     test("an item's error goes to the list's recover handlers", () => {
         const bad = c.signal(false);
-        const caught: any[] = [];
+        const caught: string[] = [];
         const r = c.root((r) => {
             const list = For(r, c.signal([1]), (x) => x, (rc) => {
-                rc.effect(bad, (b: any) => {
+                rc.effect(bad, (b) => {
                     if (b) {
                         throw new Error("item failed");
                     }
@@ -187,10 +187,10 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
 
     test("an item's error the list doesn't handle goes on to the outer root", () => {
         const bad = c.signal(false);
-        const caught: any[] = [];
+        const caught: string[] = [];
         const r = c.root((r) => {
             For(r, c.signal([1]), (x) => x, (rc) => {
-                rc.effect(bad, (b: any) => {
+                rc.effect(bad, (b) => {
                     if (b) {
                         throw new Error("item failed");
                     }
@@ -204,8 +204,8 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
     });
 
     test("disposing the outer root disposes every item, last first, before the list's own cleanups", () => {
-        const log: any[] = [];
-        let list: any;
+        const log: string[] = [];
+        let list!: List<number>;
         const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
             list = For(r, c.signal([1, 2]), (x) => x, (rc, x) => {
@@ -220,7 +220,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
 
     test("a re-run of the outer owner disposes the list and its items", () => {
         const page = c.signal(1);
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             r.effect(page, (p, c) => {
                 For(c, c.signal(["x", "y"]), (x) => x, (rc, x) => {
@@ -241,10 +241,10 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
     test("a removed item's effect doesn't run again when its signal changes in the same batch", () => {
         const items = c.signal([1, 2]);
         const value = c.signal(0);
-        const seen: any[] = [];
+        const seen: string[] = [];
         const r = c.root((r) => {
             For(r, items, (x) => x, (rc, x) => {
-                rc.effect(value, (v: any) => { seen.push(x + ":" + v); });
+                rc.effect(value, (v) => { seen.push(x + ":" + v); });
             });
         });
         c.batch(() => {
@@ -264,10 +264,10 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
     test.skip("a removed item's effect doesn't run again when its signal is written first", () => {
         const items = c.signal([1, 2]);
         const value = c.signal(0);
-        const seen: any[] = [];
+        const seen: string[] = [];
         const r = c.root((r) => {
             For(r, items, (x) => x, (rc, x) => {
-                rc.effect(value, (v: any) => { seen.push(x + ":" + v); });
+                rc.effect(value, (v) => { seen.push(x + ":" + v); });
             });
         });
         c.batch(() => {
@@ -285,7 +285,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
         try {
             r = c.root((r) => {
                 For(r, c.signal([1]), (x) => x, (rc) => {
-                    rc.effect(boom, (b: any, c: any) => {
+                    rc.effect(boom, (b, c) => {
                         if (b) {
                             c.fatal("item");
                         }
@@ -303,14 +303,14 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
 
     test("a shielded item holds the list's re-run until it ends", async () => {
         const items = c.signal([1]);
-        let release!: (value?: any) => void;
-        const log: any[] = [];
+        let release!: () => void;
+        const log: string[] = [];
         const r = c.root((r) => {
             For(r, items, (x) => x, (rc, x) => {
-                rc.spawn((c: any) => {
+                rc.spawn((c) => {
                     c.shield(true);
                     log.push("start " + x);
-                    c.suspend(new Promise<any>((res) => { release = res; }), () => {
+                    c.suspend(new Promise<void>((res) => { release = res; }), () => {
                         log.push("end " + x);
                     });
                 });

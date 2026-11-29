@@ -49,7 +49,7 @@ describe("channel(value)", () => {
 
     test("a plain write is its value, and an updater gets the current one", () => {
         const count = c.channel(1);
-        const seen: any[] = [];
+        const seen: number[] = [];
         c.effect((c) => { seen.push(c.get(count)); });
         c.set(count, 2);
         c.set(count, (n) => n * 10);
@@ -59,7 +59,7 @@ describe("channel(value)", () => {
     test("a post's write is shown at once, loading, and kept when the post settles", () => {
         const { request, take } = requests();
         const cart = c.channel(["a"]);
-        const seen: any[] = [];
+        const seen: string[] = [];
         c.effect((c) => { seen.push(c.get(cart).join(",")); });
         c.post(cart, (c) => {
             c.set(cart, (l) => [...l, "b"]);
@@ -77,7 +77,7 @@ describe("channel(value)", () => {
     test("a post that writes nothing still makes the channel load until it settles", () => {
         const { request, take } = requests();
         const cart = c.channel(["a"]);
-        const seen: any[] = [];
+        const seen: boolean[] = [];
         c.effect((c) => { seen.push(c.loading(cart)); });
         c.post(cart, (c) => { request(c, "b"); });
         expect(cart.is(Status.Loading)).toBe(true);
@@ -108,7 +108,7 @@ describe("channel(value)", () => {
     test("a reader's c.get() of a failed channel gives the value taken back, and c.error() its error", () => {
         const { request, take } = requests();
         const cart = c.channel(["a"]);
-        const seen: any[] = [];
+        const seen: string[] = [];
         const r = c.root((c) => {
             c.effect((c) => {
                 let value;
@@ -177,7 +177,7 @@ describe("channel(value)", () => {
 
     test("a throw in the post's fn is thrown to the caller of c.post(): nothing lands, and the channel never sees the post", () => {
         const qty = c.channel(1);
-        const seen: any[] = [];
+        const seen: ((number | boolean)[])[] = [];
         c.effect((c) => { seen.push([c.get(qty), c.loading(qty)]); });
         let sent = 0;
         let caught = null;
@@ -216,7 +216,7 @@ describe("channel(value)", () => {
         const cart = c.channel([] as any[]);
         c.post(cart, (c) => {
             c.set(cart, (l) => [...l, { id: null, name: "pen" }]);
-            c.suspend(new Promise<any>((resolve) => { answer = resolve; }), (saved) => {
+            c.suspend(new Promise<void>((resolve) => { answer = resolve; }), (saved) => {
                 c.set(cart, (l) => l.map((item) => item.id === null ? saved : item));
             });
         });
@@ -233,7 +233,7 @@ describe("channel(value)", () => {
         const shown = () => c.peek(qty);
         c.post(qty, (c) => {
             c.set(qty, (n) => n + 1);
-            request(c, "A", (n: any) => c.set(qty, n));
+            request(c, "A", (n: unknown) => c.set(qty, n));
         });
         c.post(qty, (c) => {
             c.set(qty, (n) => n + 1);
@@ -307,7 +307,7 @@ describe("channel(value)", () => {
         const { request, take } = requests();
         const cart = c.channel(["a"]);
         const size = c.task((c) => { c.suspend(cart, (l) => l.length); });
-        const seen: any[] = [];
+        const seen: ((boolean | void)[])[] = [];
         c.effect((c) => { seen.push([c.get(size), size.is(Status.Loading)]); });
         await tick();
         c.post(cart, (c) => {
@@ -362,7 +362,7 @@ describe("channel(value)", () => {
             c.set(qty, (n) => n * 10);
             request(c, "B");
         });
-        const log: any[] = [];
+        const log: string[] = [];
         const read = c.task((c) => {
             c.suspend(qty, (n) => {
                 log.push("resolve " + n);
@@ -386,7 +386,7 @@ describe("channel(value)", () => {
     test("a bound compute and a bound effect read it", () => {
         const cart = c.channel(["a"]);
         const size = c.compute(cart, (l) => l.length);
-        const seen: any[] = [];
+        const seen: number[] = [];
         c.effect(cart, (l) => { seen.push(l.length); });
         c.set(cart, (l) => [...l, "b"]);
         expect(c.peek(size)).toBe(2);
@@ -395,7 +395,7 @@ describe("channel(value)", () => {
 
     test("one made in a root is not owned by it, and outlives it", () => {
         let count!: Channel<number>;
-        const seen: any[] = [];
+        const seen: number[] = [];
         const app = c.root((c) => {
             count = c.channel(1);
             c.effect(count, (n) => { seen.push(n); });
@@ -411,7 +411,7 @@ describe("channel(value)", () => {
 
     test("one made on the global c has no owner, and outlives a root that reads it", () => {
         const count = c.channel(1);
-        const seen: any[] = [];
+        const seen: number[] = [];
         const app = c.root((c) => {
             c.effect(count, (n) => { seen.push(n); });
         });
@@ -462,8 +462,8 @@ describe("channel(value)", () => {
         const cart = c.channel(["a"]);
         const size = c.compute((c) => c.get(cart).length);
         const bound = c.compute(cart, (l) => l.join(","));
-        const seen: any[] = [];
-        const on: any[] = [];
+        const seen: string[] = [];
+        const on: string[] = [];
         const e = c.effect(cart, (l) => { seen.push(l.join(",")); });
         const a = c.subscribe(cart, (l) => { on.push(l.join(",")); });
         c.post(cart, (c) => {
@@ -491,10 +491,10 @@ describe("channel(value)", () => {
     test("the global c.error() and a root's c.error() read a failed channel's Defect without subscribing", () => {
         const { request, take } = requests();
         const qty = c.channel(1);
-        const global: any[] = [];
-        const fromRoot: any[] = [];
-        const inRun: any[] = [];
-        let rc: any;
+        const global: (Defect<unknown> | null)[] = [];
+        const fromRoot: unknown[] = [];
+        const inRun: unknown[] = [];
+        let rc!: RootContext;
         const r = c.root((r) => {
             rc = r;
             fromRoot.push(r.error(qty));
@@ -530,7 +530,7 @@ describe("channel(value)", () => {
     test("the global c.loading() reads a channel's loading without subscribing, and with no sender is false", () => {
         const { request, take } = requests();
         const qty = c.channel(1);
-        const seen: any[] = [];
+        const seen: boolean[] = [];
         const e = c.effect(() => { seen.push(c.loading(qty)); });
         let rc!: RootContext;
         const r = c.root((r) => { rc = r; });
@@ -555,7 +555,7 @@ describe("channel(value)", () => {
             request(c, "A");
         });
         failed(take("A"));
-        const log: any[] = [];
+        const log: string[] = [];
         const read = c.task((c) => {
             c.suspend(qty, (n) => {
                 log.push("resolve " + n);

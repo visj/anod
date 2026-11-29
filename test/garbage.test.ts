@@ -47,7 +47,7 @@ describe("collection after disposal", () => {
     test("children replaced by an owner's re-runs are collected while a signal they read lives", async () => {
         const s = c.signal(0);
         const t = c.signal(0);
-        const refs: any[] = [];
+        const refs: (WeakRef<Compute<number>> | WeakRef<Subscribe> | WeakRef<Effect>)[] = [];
         c.root((r) => {
             r.effect((cx) => {
                 cx.get(t);
@@ -75,7 +75,7 @@ describe("collection after disposal", () => {
                 refs.push(new WeakRef(r.spawn((cx) => {
                     cx.shield(true);
                     cx.get(s);
-                    cx.suspend(new Promise<any>((res) => (release = res)), () => { });
+                    cx.suspend(new Promise<void>((res) => (release = res)), () => { });
                 })));
             });
             refs.push(new WeakRef(r));

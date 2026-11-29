@@ -1,7 +1,7 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Root, RootContext, Spawn, SpawnReader, Step, Task } from "#anod";
+import type { Compute, Root, RootContext, Spawn, SpawnReader, Step, Task } from "#anod";
 
 /**
  * Disposal and the nodes waiting on a task.
@@ -168,12 +168,12 @@ describe("an owner's teardown and the waiters inside it", () => {
     test("a waiter sees the same thing whatever the creation order", async () => {
         const observed: any = {};
         for (const taskFirst of [true, false]) {
-            const seen: any[] = [];
+            const seen: string[] = [];
             const r = c.root((r) => {
-                waitOnTask(r, taskFirst, (cx: any, task: any, me: any) => {
+                waitOnTask(r, taskFirst, (cx, task, me) => {
                     cx.suspend(task, () => {
                         seen.push("resumed");
-                    }, (err: any) => {
+                    }, (err: unknown) => {
                         seen.push("catch ran (spawn disposed: " + me().is(Status.Disposed) + ")");
                     });
                 });
@@ -208,9 +208,9 @@ describe("an owner's teardown and the waiters inside it", () => {
      *     { onRejectRan: true, spawnDisposed: false }
      */
     test("onReject does not run in the middle of its owner's teardown", async () => {
-        const seen: any[] = [];
+        const seen: unknown[] = [];
         const r = c.root((r) => {
-            waitOnTask(r, false, (cx: any, task: any, me: any) => {
+            waitOnTask(r, false, (cx, task, me) => {
                 cx.suspend(task, () => { }, (err: any) => {
                     seen.push({ onRejectRan: true, spawnDisposed: me().is(Status.Disposed), error: err.error.message });
                 });
@@ -251,7 +251,7 @@ describe("an owner's teardown and the waiters inside it", () => {
                 seen.push("root recover: " + (err.error as Error).message);
                 return true;
             });
-            waitOnTask(r, false, (cx: any, task: any) => {
+            waitOnTask(r, false, (cx, task) => {
                 cx.suspend(task, () => { });
             });
         });
@@ -287,7 +287,7 @@ describe("an owner's teardown and the waiters inside it", () => {
     test("root.dispose() does not throw when a callback waiter's recover declines", async () => {
         const r = c.root((r) => {
             r.recover(() => true);
-            waitOnTask(r, false, (cx: any, task: any) => {
+            waitOnTask(r, false, (cx, task) => {
                 cx.recover(() => false);
                 cx.suspend(task, () => { });
             });
@@ -325,7 +325,7 @@ describe("an owner's teardown and the waiters inside it", () => {
      * body finishes when it returns.
      */
     test("a shielded waiter is rejected, finishes its activation, then is disposed", async () => {
-        const seen: any[] = [];
+        const seen: string[] = [];
         let task: any;
         let spawn!: Spawn;
         const taskRoot = c.root((r) => {
@@ -361,16 +361,16 @@ describe("an owner's teardown and the waiters inside it", () => {
      * PORTED to callbacks (2026-11-28).
      */
     test("a shielded waiter on a task in its own root holds the disposal until dispose(true)", async () => {
-        const seen: any[] = [];
+        const seen: string[] = [];
         let spawn: any;
         let task: any;
         const r = c.root((r) => {
-            ({ spawn, task } = waitOnTask(r, false, (cx: any, task: any) => {
+            ({ spawn, task } = waitOnTask(r, false, (cx, task) => {
                 cx.shield(true);
                 cx.cleanup(() => seen.push("cleanup"));
                 cx.suspend(task, () => {
                     seen.push("body finished");
-                }, (err: any) => {
+                }, (err: unknown) => {
                     seen.push("catch");
                     seen.push("body finished");
                 });
@@ -414,8 +414,8 @@ describe("an owner's teardown and the waiters inside it", () => {
     test("a waiter outside the teardown is rejected once the teardown has finished", async () => {
         const seen = [];
         let taskRoot;
-        let sentinel: any;
-        let task: any;
+        let sentinel!: Compute<number>;
+        let task!: Task<never>;
         const r = c.root((r) => {
             taskRoot = c.root((rt) => {
                 sentinel = rt.compute(() => 1);
@@ -503,14 +503,14 @@ describe("a waiter disposed while a settle delivers to it", () => {
      * called on a disposed spawn (seen = [1]).
      */
     test("a callback waiter disposed by an earlier waiter's callback is disposed once the settle has delivered", async () => {
-        const seen: any[] = [];
-        let second: any;
+        const seen: unknown[] = [];
+        let second!: Root;
         const { r, resolve } = twoWaiters(
-            (cx: any, task: any, other: any) => cx.suspend(task, () => {
+            (cx, task, other) => cx.suspend(task, () => {
                 second = other();
                 c.dispose(second);
             }),
-            (cx: any, task: any) => cx.suspend(task, (v: any) => seen.push(v))
+            (cx, task) => cx.suspend(task, (v: unknown) => seen.push(v))
         );
         resolve(1);
         await wait();
@@ -539,7 +539,7 @@ describe("a waiter disposed while a settle delivers to it", () => {
      */
     test("a callback waiter without onReject, disposed during a failing settle, is skipped", async () => {
         let rejectTask!: (error?: unknown) => void;
-        let other: any;
+        let other!: Root;
         let thrown = null;
         const r = c.root((r) => {
             const task = r.task((cx) => cx.suspend((resolve, reject) => {
@@ -591,10 +591,10 @@ describe("a waiter disposed while a settle delivers to it", () => {
      * a live spawn, and then the drain disposes it.
      */
     test("an array waiter disposed by an earlier waiter's callback is disposed once the settle has delivered", async () => {
-        const seen: any[] = [];
-        let spawn2: any;
-        let resolveTask!: (value: any) => void;
-        let other: any;
+        const seen: unknown[] = [];
+        let spawn2!: Spawn;
+        let resolveTask!: (value: unknown) => void;
+        let other!: Root;
         const r = c.root((r) => {
             const task = r.task((cx) => cx.suspend((resolve) => {
                 resolveTask = resolve;
@@ -664,8 +664,8 @@ describe("a waiter disposed while a settle delivers to it", () => {
     // compute in place of the dep task calls back once.
     test("an array waiter resumes once with a consistent snapshot when a member's update disposes another waiter", async () => {
         const seen: any[] = [];
-        let resolveTask!: (value: any) => void;
-        let other: any;
+        let resolveTask!: (value: unknown) => void;
+        let other!: Root;
         const r = c.root((r) => {
             const task = r.task((cx) => cx.suspend((resolve) => {
                 resolveTask = resolve;
@@ -737,10 +737,10 @@ describe("a waiter that fails while a task's disposal delivers to it", () => {
      * node happened mid-loop.)
      */
     test("one waiter failing does not stop the others from being told", async () => {
-        const calls: any[] = [];
+        const calls: string[] = [];
         let thrown = null;
         let taskRoot;
-        let task: any;
+        let task!: Task<never>;
         const r = c.root((r) => {
             r.recover(() => true);
             taskRoot = c.root((rt) => {
@@ -804,7 +804,7 @@ describe("the error a disposed task hands its waiters", () => {
     test("a disposed task rejects every waiter with the same PANIC Defect", async () => {
         const seen: any[] = [];
         let taskRoot;
-        let task: any;
+        let task!: Task<never>;
         const r = c.root((r) => {
             taskRoot = c.root((rt) => {
                 task = rt.task((cx) => cx.suspend(never(), (v) => v));
@@ -845,7 +845,7 @@ describe("the error a disposed task hands its waiters", () => {
      */
     test("a waiter that does not catch it settles with the PANIC Defect", async () => {
         let taskRoot;
-        let task: any;
+        let task!: Task<never>;
         let waiter!: Task<unknown>;
         const r = c.root((r) => {
             taskRoot = c.root((rt) => {

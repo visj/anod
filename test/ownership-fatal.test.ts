@@ -11,7 +11,7 @@ import type { Effect } from "#anod";
 describe("the tree a c.fatal() ends", () => {
     test("c.fatal() in a root nested in an effect ends only the nested root: the effect lives and re-runs", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         let outer!: Effect;
         let inner: any = null;
         c.root((r) => {
@@ -38,7 +38,7 @@ describe("the tree a c.fatal() ends", () => {
 
     test("c.fatal() in a child of an effect on the global c ends that effect's tree, children first; another unowned effect lives", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         const top = c.effect((cx) => {
             cx.cleanup(() => log.push("top"));
             cx.effect((cx2) => {
@@ -62,7 +62,7 @@ describe("the tree a c.fatal() ends", () => {
 
     test("c.fatal() in an effect's own recover handler: the root's handler is not asked, and the tree goes", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             r.recover(() => log.push("root-handler"));
             r.effect((cx) => {
@@ -84,7 +84,7 @@ describe("the tree a c.fatal() ends", () => {
 
     test("c.fatal() in a finalizer of a completed run ends the tree", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             r.cleanup(() => log.push("rc"));
             r.effect((cx) => {
@@ -107,7 +107,7 @@ describe("the tree a c.fatal() ends", () => {
      *  teardown and the Fatal come after the fn, through root(). */
     test("a write in a root fn whose effect calls the root's c.fatal(): the teardown waits for the fn, and root() throws the Fatal", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         const err = thrown(() =>
             c.root((r) => {
                 r.cleanup(() => log.push("root cleanup"));

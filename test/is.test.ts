@@ -96,7 +96,7 @@ describe("is()", () => {
     });
 
     test("LOADING on a task while it waits, then cleared", async () => {
-        let resolve!: (value?: any) => void;
+        let resolve!: (value?: unknown) => void;
         const t = c.task((cx) => { cx.suspend(new Promise((r) => (resolve = r)), (v) => v); });
         expect(t.is(Status.Loading)).toBe(true);
         resolve(5);
@@ -108,7 +108,7 @@ describe("is()", () => {
     test("LOADING on a channel a post has written, until the post settles, and ERROR once the post fails", async () => {
         const t = c.channel(1);
         let reject!: (error?: unknown) => void;
-        const errors: any[] = [];
+        const errors: string[] = [];
         const r = c.root((r) => {
             r.recover((err) => { errors.push((err.error as Error).message); });
             r.post(t, (cx) => {
@@ -121,7 +121,7 @@ describe("is()", () => {
         await settle();
         expect(t.is(Status.Loading)).toBe(false);
         /** The post's write is taken back, and the channel holds the error, which no owner's recover sees. */
-        const seen: any[] = [];
+        const seen: unknown[] = [];
         const e = c.effect((cx) => { seen.push(cx.error(t)); });
         expect(t.is(Status.Error)).toBe(true);
         expect(seen[0] instanceof Defect && seen[0].error.message).toBe("failed");
@@ -143,7 +143,7 @@ describe("is()", () => {
     });
 
     test("a combined flag is true when any of its bits is set", async () => {
-        let resolve!: (value?: any) => void;
+        let resolve!: (value?: unknown) => void;
         const t = c.task((cx) => { cx.suspend(new Promise((r) => (resolve = r)), (v) => v); });
         expect(t.is(Status.Loading | Status.Error)).toBe(true);
         resolve(1);
@@ -191,7 +191,7 @@ describe("is()", () => {
 
     test("TRACKING on effects and subscriptions: a dynamic effect tracks; STABLE, bound and subscriptions do not", () => {
         const s = c.signal(0);
-        const inside: any[] = [];
+        const inside: boolean[] = [];
         const nodes = [
             c.effect((cx) => { cx.get(s); }),
             c.effect((cx) => { cx.get(s); }, Mode.Stable),

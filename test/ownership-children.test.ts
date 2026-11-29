@@ -45,7 +45,7 @@ describe("children an owner's re-run replaces", () => {
     test("an effect created deeper than any level so far, in the middle of a flush, re-runs on later writes", () => {
         const s = c.signal(0);
         const go = c.signal(false);
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             r.effect((cx) => {
                 if (!cx.get(go)) {
@@ -70,7 +70,7 @@ describe("children an owner's re-run replaces", () => {
 
     test("an EAGER compute owned by a re-running effect never runs after its disposal", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             r.effect((cx) => {
                 const gen = cx.get(s);
@@ -94,7 +94,7 @@ describe("children an owner's re-run replaces", () => {
         const a = c.signal(0);
         const b = c.signal(0);
         const which = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             r.effect((cx) => {
                 const w = cx.get(which);
@@ -113,7 +113,7 @@ describe("children an owner's re-run replaces", () => {
     test("a LAZY bound child is replaced by each owner re-run before its dep changes: it never runs", () => {
         const s = c.signal(0);
         const t = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             r.effect((cx) => {
                 cx.get(s);
@@ -131,7 +131,7 @@ describe("children an owner's re-run replaces", () => {
     test("a subscription under an owner that re-runs in the same batch: only the new subscription runs", () => {
         const s = c.signal(0);
         const t = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(s);
@@ -148,7 +148,7 @@ describe("children an owner's re-run replaces", () => {
 
     test("a child that writes its owner's dep in its first run: the owner re-runs once, the old child is gone", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(s);
@@ -169,7 +169,7 @@ describe("children an owner's re-run replaces", () => {
     test("an effect that creates children, then throws: its handler runs after the failed run's teardown starts, and its children go once", () => {
         const s = c.signal(0);
         const kid = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         let kidRuns = 0;
         let e!: Effect;
         const r = c.root((r) => {
@@ -200,7 +200,7 @@ describe("children an owner's re-run replaces", () => {
 
     test("a child failing in its first run, handled by the root: the owner's run goes on", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             r.recover(() => log.push("root-handled"));
             r.effect((cx) => {
@@ -218,7 +218,7 @@ describe("children an owner's re-run replaces", () => {
 
     test("a child a spawn creates in its step goes with the spawn's re-run, before the spawn's cleanup", async () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             r.spawn((cx) => {
                 const v = cx.get(s);
@@ -266,7 +266,7 @@ describe("children an owner's re-run replaces", () => {
 describe("which run owns a child made outside the run's body", () => {
     test("a child created in an effect's own recover handler belongs to the failed run, and goes with the next re-run", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(s);
@@ -289,7 +289,7 @@ describe("which run owns a child made outside the run's body", () => {
 
     test("a live effect's kept context: a late cleanup and a late child both go with the next re-run", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         let keep!: EffectReader;
         c.root((r) => {
             r.effect((cx) => {
@@ -298,7 +298,7 @@ describe("which run owns a child made outside the run's body", () => {
             });
         });
         keep.cleanup(() => log.push("late-clean"));
-        keep.effect((cx: any) => {
+        keep.effect((cx) => {
             log.push("late-child");
             cx.cleanup(() => log.push("late-child-clean"));
         });
@@ -308,8 +308,8 @@ describe("which run owns a child made outside the run's body", () => {
 
     test("a child created through a queued sibling's kept context mid-pass runs at creation, then goes with that sibling's re-run", () => {
         const s = c.signal(0);
-        const log: any[] = [];
-        let keepB: any;
+        const log: string[] = [];
+        let keepB!: EffectReader;
         c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
@@ -332,7 +332,7 @@ describe("which run owns a child made outside the run's body", () => {
 describe("lists of item effects", () => {
     test("a list effect that re-creates one effect per item: the old items go last-first, then the new ones run", () => {
         const items = c.signal([1, 2, 3]);
-        const log: any[] = [];
+        const log: string[] = [];
         c.root((r) => {
             r.effect((cx) => {
                 for (const it of cx.get(items)) {
@@ -381,7 +381,7 @@ describe("lists of item effects", () => {
         const items = c.signal([1, 2]);
         const factor = c.signal(10);
         const out: any = {};
-        const log: any[] = [];
+        const log: string[] = [];
         c.root((r) => {
             r.effect((cx) => {
                 for (const it of cx.get(items)) {
@@ -408,7 +408,7 @@ describe("lists of item effects", () => {
 
     test("a keyed list whose rows the root owns: removed keys are disposed once, kept ones never re-created", () => {
         const keys = c.signal(["a", "b", "c"]);
-        const log: any[] = [];
+        const log: string[] = [];
         const rows = new Map();
         const app = c.root((r) => {
             r.effect((cx) => {
@@ -444,7 +444,7 @@ describe("lists of item effects", () => {
     test("rows as roots disposed from the list's run and from its cleanup: each row's cleanup runs once", () => {
         const keys = c.signal([1, 2, 3]);
         const beat = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         const app = c.root((r) => {
             const rows = new Map();
             r.cleanup(() => {
@@ -488,7 +488,7 @@ describe("lists of item effects", () => {
     test("a row that disposed itself under an owner that re-renders is torn down once, not again with the owner", () => {
         const items = c.signal([1, 2]);
         const kill = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         c.root((r) => {
             r.effect((cx) => {
                 for (const it of cx.get(items)) {
@@ -511,7 +511,7 @@ describe("lists of item effects", () => {
     test("an error boundary: the failing child goes, the boundary re-renders a fallback, and recovers on reset", () => {
         const s = c.signal(0);
         const failed = c.signal(false);
-        const log: any[] = [];
+        const log: string[] = [];
         c.root((r) => {
             r.effect((cx) => {
                 cx.recover((e) => {
@@ -549,7 +549,7 @@ describe("lists of item effects", () => {
         const items = c.signal([1]);
         const d = deferred();
         const e = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         c.root((r) => {
             r.effect((cx) => {
                 for (const it of cx.get(items)) {
@@ -573,8 +573,8 @@ describe("lists of item effects", () => {
     test("a bound list effect with bound effect rows: rows follow the list, each row's cleanup once, nothing runs after unmount", () => {
         const items = c.signal(["a", "b"]);
         const color = c.signal("red");
-        const out: any[] = [];
-        const log: any[] = [];
+        const out: string[] = [];
+        const log: string[] = [];
         const app = c.root((r) => {
             r.effect(items, (list, cx) => {
                 list.forEach((it, i) => {

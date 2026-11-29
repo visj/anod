@@ -1,7 +1,7 @@
 import { describe, test, expect, isFatal, thrown, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { TRACKING } from "#anod-internal";
-import type { Compute, Effect, EffectReader, RootContext, Signal } from "#anod";
+import type { Compute, Effect, EffectReader, RootContext, Signal, Task } from "#anod";
 
 /**
  * How c.shield(true) holds the lifecycle of the nodes around it: an owner
@@ -39,7 +39,7 @@ describe("owners held by a shield", () => {
         const route = c.signal(0);
         const d1 = deferred();
         const d2 = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(route);
@@ -62,7 +62,7 @@ describe("owners held by a shield", () => {
     test("two shields under one owner: forcing one keeps the owner held until the other ends", async () => {
         const route = c.signal(0);
         const d2 = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         let s1;
         c.root((r) => {
             r.effect((cx) => {
@@ -87,7 +87,7 @@ describe("owners held by a shield", () => {
             const s = c.signal(0);
             const outer = deferred();
             const inner = deferred();
-            const log: any[] = [];
+            const log: string[] = [];
             c.root((r) => {
                 r.effect((cx) => {
                     const v = cx.get(s);
@@ -122,7 +122,7 @@ describe("owners held by a shield", () => {
         const a = c.signal(0);
         const b = c.signal(0);
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         c.root((r) => {
             r.effect((cx) => {
                 const va = cx.get(a);
@@ -148,7 +148,7 @@ describe("owners held by a shield", () => {
         const a = c.signal(0);
         const b = c.signal(0);
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         c.root((r) => {
             r.effect((cx) => {
                 log.push("A" + cx.get(a));
@@ -174,7 +174,7 @@ describe("owners held by a shield", () => {
         const s1 = c.signal(0);
         const s2 = c.signal(0);
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         c.root((r) => {
             const parity = r.compute((cx) => cx.get(s2) % 2);
             r.effect((cx) => {
@@ -204,7 +204,7 @@ describe("owners held by a shield", () => {
         const s1 = c.signal(0);
         const s2 = c.signal(0);
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         c.root((r) => {
             const parity = r.compute((cx) => cx.get(s2) % 2);
             r.effect((cx) => {
@@ -229,7 +229,7 @@ describe("owners held by a shield", () => {
         const route = c.signal(0);
         const dep = c.signal(0);
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(route);
@@ -256,7 +256,7 @@ describe("owners held by a shield", () => {
     test("a middle owner disposed while held, with a stale owner above: torn down once the shield ends, then the owner re-runs once", async () => {
         const a = c.signal(0);
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         let B;
         const r = c.root((r) => {
             r.effect((cx) => {
@@ -283,7 +283,7 @@ describe("owners held by a shield", () => {
     test("an owner whose re-run waits on a shield, then is disposed: torn down when the shield ends, never re-run", async () => {
         const s = c.signal(0);
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         let owner!: Effect;
         c.root((r) => {
             owner = r.effect((cx) => {
@@ -306,7 +306,7 @@ describe("owners held by a shield", () => {
     test("an owner whose re-run waits on a shield, then is force-disposed: torn down now, never re-run", async () => {
         const s = c.signal(0);
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         let owner!: Effect;
         c.root((r) => {
             owner = r.effect((cx) => {
@@ -326,7 +326,7 @@ describe("owners held by a shield", () => {
 
     test("dispose(true) of the shielded child releases the owner's deferred re-run at once", () => {
         const route = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         let sp: any;
         c.root((r) => {
             r.effect((cx) => {
@@ -349,7 +349,7 @@ describe("owners held by a shield", () => {
     test("dispose(true) of a waiting middle owner whose shield is a grandchild: the grandparent's deferred re-run follows", async () => {
         const s = c.signal(0);
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         let M;
         c.root((r) => {
             r.effect((cx) => {
@@ -377,7 +377,7 @@ describe("owners held by a shield", () => {
 
     test("refresh() of an owner held by a shield runs it once, after the shield ends", async () => {
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         let A;
         let n = 0;
         c.root((r) => {
@@ -399,7 +399,7 @@ describe("owners held by a shield", () => {
 
     test("a sync shielded child that writes its owner's dep: the owner re-runs once, after the child's run", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(s);
@@ -418,7 +418,7 @@ describe("owners held by a shield", () => {
 
     test("a shield released from another tree's cleanup replays the owner in that flush", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         let release: any;
         c.root((r) => {
             r.effect((cx) => {
@@ -444,7 +444,7 @@ describe("owners held by a shield", () => {
     test("a shield ending inside a batch: the owner's re-run waits for the batch and sees its writes", () => {
         const s = c.signal(0);
         const t = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         let release: any;
         c.root((r) => {
             r.effect((cx) => {
@@ -466,7 +466,7 @@ describe("owners held by a shield", () => {
     test("a stale owner whose shielded spawn fails, handled by the owner: the spawn goes, then the owner re-runs once", async () => {
         const s = c.signal(0);
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(s);
@@ -493,7 +493,7 @@ describe("owners held by a shield", () => {
 describe("shields are never left locked", () => {
     test("c.shield(true) outside a run, through a kept context, in a cleanup, a finalizer or a recover handler, holds nothing", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: (number | string)[] = [];
         let saved!: EffectReader;
         const r = c.root((r) => {
             r.effect((cx) => {
@@ -523,7 +523,7 @@ describe("shields are never left locked", () => {
     test("c.shield(true) in a bound spawn's first run, before its first suspend, still holds", async () => {
         const s = c.signal(0);
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         const sp = c.spawn(s, (v, cx) => {
             cx.shield(true);
             cx.suspend(d.promise, () => {
@@ -540,7 +540,7 @@ describe("shields are never left locked", () => {
 
     test("a shielded callback suspend that delivers at once, or whose source throws, leaves nothing locked", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             r.recover((e) => log.push("caught " + e.error));
             r.effect((cx) => {
@@ -568,7 +568,7 @@ describe("shields are never left locked", () => {
 describe("a disposal held by a shield", () => {
     test("a cleanup the shielded step registers after the dispose runs once, at the teardown, children first", async () => {
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
             r.spawn((cx) => {
@@ -597,7 +597,7 @@ describe("a disposal held by a shield", () => {
         const d1 = deferred();
         const d2 = deferred();
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
             r.spawn((cx) => {
@@ -628,7 +628,7 @@ describe("a disposal held by a shield", () => {
     test("a child the shielded step creates that shields too holds the disposal", async () => {
         const d1 = deferred();
         const d2 = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
             r.spawn((cx) => {
@@ -652,7 +652,7 @@ describe("a disposal held by a shield", () => {
     test("a root the shielded step creates is its own tree: not frozen, and not disposed with the held root", async () => {
         const s = c.signal(0);
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         let inner;
         const r = c.root((r) => {
             r.spawn((cx) => {
@@ -677,7 +677,7 @@ describe("a disposal held by a shield", () => {
 
     test("a child disposed on its own while its owner's disposal waits goes now, once, and the teardown disposes the rest", async () => {
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         let a;
         const r = c.root((r) => {
             a = r.effect((cx) => cx.cleanup(() => log.push("a")));
@@ -694,7 +694,7 @@ describe("a disposal held by a shield", () => {
 
     test("refresh() of a frozen effect, an EAGER compute or the shielded spawn itself runs nothing, during or after the hold", async () => {
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         let E, K, sp;
         const r = c.root((r) => {
             E = r.effect(() => log.push("E"));
@@ -719,7 +719,7 @@ describe("a disposal held by a shield", () => {
     test("an EAGER compute of a frozen subtree does not re-run on a change, keeps is(EAGER), and is torn down once", async () => {
         const s = c.signal(0);
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         let k!: Compute<void | undefined>;
         const r = c.root((r) => {
             k = r.compute((cx) => {
@@ -741,7 +741,7 @@ describe("a disposal held by a shield", () => {
     test("an EAGER compute of a frozen subtree gives a reader outside it its last value", async () => {
         const s = c.signal(0);
         const d = deferred();
-        const log: any[] = [];
+        const log: unknown[] = [];
         let comp: any;
         const r = c.root((r) => {
             comp = r.compute((cx) => cx.get(s) * 10, void 0, Mode.Eager);
@@ -761,7 +761,7 @@ describe("a disposal held by a shield", () => {
         const s = c.signal(0);
         const d1 = deferred();
         const d2 = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         let eager = null;
         const r = c.root((r) => {
             r.spawn((cx) => {
@@ -792,7 +792,7 @@ describe("a disposal held by a shield", () => {
         const s = c.signal(0);
         const d1 = deferred();
         const d2 = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         let k!: Compute<number | undefined>;
         const r = c.root((r) => {
             r.effect((cx) => {
@@ -817,7 +817,7 @@ describe("a disposal held by a shield", () => {
 
     test("a LAZY compute the shielded step creates runs once, when the step reads it", async () => {
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         let value = null;
         const r = c.root((r) => {
             r.spawn((cx) => {
@@ -945,7 +945,7 @@ describe("computes of a held tree", () => {
     test("one that had failed keeps its error until disposed", async () => {
         const d = deferred();
         const s = c.signal(-1);
-        const seen: any[] = [];
+        const seen: unknown[] = [];
         const r = c.root((r) => {
             const k = r.compute((cx) => {
                 const v = cx.get(s);
@@ -975,7 +975,7 @@ describe("computes of a held tree", () => {
         const s = c.signal(1);
         const t = c.signal(0);
         let k: any;
-        const log: any[] = [];
+        const log: unknown[] = [];
         const r = c.root((r) => {
             k = r.compute((cx) => cx.get(s) * 10);
             shielded(r, d.promise, null, "s");
@@ -1003,7 +1003,7 @@ describe("async work in a held tree", () => {
     test("the step waits on a sibling task in flight: its next step gets the task's value", async () => {
         const dt = deferred();
         const ds = deferred();
-        const seen: any[] = [];
+        const seen: unknown[] = [];
         const r = c.root((r) => {
             const t = r.task((cx) => cx.suspend(dt.promise, (v) => v));
             r.spawn((cx) => {
@@ -1028,7 +1028,7 @@ describe("async work in a held tree", () => {
         const d = deferred();
         const s = c.signal(3);
         let runs = 0;
-        const seen: any[] = [];
+        const seen: (number | undefined | number)[] = [];
         const r = c.root((r) => {
             const t = r.task((cx) => {
                 runs++;
@@ -1067,7 +1067,7 @@ describe("async work in a held tree", () => {
      *  its activation in flight, and a swept task never runs again. */
     test("refresh() of a task in flight that the held spawn waits on: its step still gets the value, and the root goes", async () => {
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         let t: any;
         const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
@@ -1090,7 +1090,7 @@ describe("async work in a held tree", () => {
     test("c.loading() and c.error() of a swept task in flight, from the step", async () => {
         const d = deferred();
         const dt = deferred();
-        const seen: any[] = [];
+        const seen: unknown[] = [];
         const r = c.root((r) => {
             const t = r.task((cx) => cx.suspend(dt.promise, (v) => v));
             r.spawn((cx) => {
@@ -1119,7 +1119,7 @@ describe("async work in a held tree", () => {
     test("a task of a frozen subtree that a node outside waits on does not re-run on its dep's change", async () => {
         const s = c.signal(0);
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         let k: any;
         const r = c.root((r) => {
             k = r.task((cx) => {
@@ -1148,7 +1148,7 @@ describe("async work in a held tree", () => {
         const dA = deferred();
         const dB1 = deferred();
         const dB2 = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         let ctrlB!: AbortController;
         const r = c.root((r) => {
             shielded(r, dA.promise, null, "A");
@@ -1176,8 +1176,8 @@ describe("async work in a held tree", () => {
     });
 
     test("a held callback-suspend spawn that delivers: the tree is torn down in the call to resolve()", () => {
-        let res!: (value?: any) => void;
-        const log: any[] = [];
+        let res!: (value?: unknown) => void;
+        const log: string[] = [];
         const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
             r.spawn((cx) => {
@@ -1198,7 +1198,7 @@ describe("async work in a held tree", () => {
 describe("errors in a held tree", () => {
     test("a held spawn that fails in its step: the root's handler gets it, then the teardown runs once", async () => {
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             r.recover((e) => log.push("root-recover:" + e.error));
             r.cleanup(() => log.push("root-clean"));
@@ -1219,7 +1219,7 @@ describe("errors in a held tree", () => {
 
     test("a child the step creates that throws in its first run: the root's handler takes it, and the step goes on", async () => {
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         let a = null;
         const r = c.root((r) => {
             r.recover((e) => log.push("root:" + e.error));
@@ -1247,7 +1247,7 @@ describe("errors in a held tree", () => {
 
     test("a teardown error of a held tree goes to the root's own handler", async () => {
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             r.recover((e) => log.push("root:" + e.error));
             r.spawn((cx) => {
@@ -1265,7 +1265,7 @@ describe("errors in a held tree", () => {
     });
 
     test("with no handler, a teardown error of a held tree is thrown to whoever called resolve(), and not to a later write", () => {
-        let res!: (value?: any) => void;
+        let res!: (value?: unknown) => void;
         const r = c.root((r) => {
             r.spawn((cx) => {
                 cx.shield(true);
@@ -1289,8 +1289,8 @@ describe("errors in a held tree", () => {
     });
 
     test("c.fatal() from a cleanup of a held teardown: resolve()'s caller gets the FATAL, and everything is still torn down once", () => {
-        let res!: (value?: any) => void;
-        const log: any[] = [];
+        let res!: (value?: unknown) => void;
+        const log: string[] = [];
         const r = c.root((r) => {
             r.cleanup(() => log.push("root-clean"));
             r.spawn((cx) => {
@@ -1315,8 +1315,8 @@ describe("errors in a held tree", () => {
     });
 
     test("an effect that fails while a shielded child holds it is disposed once the shield releases", () => {
-        let res!: (value?: any) => void;
-        const log: any[] = [];
+        let res!: (value?: unknown) => void;
+        const log: string[] = [];
         c.root((r) => {
             r.recover((e) => log.push("root:" + e.error));
             r.effect((cx) => {
@@ -1337,7 +1337,7 @@ describe("errors in a held tree", () => {
     });
 
     test("an effect that fails while held, then its root is force-disposed: torn down once", () => {
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             r.recover((e) => log.push("root:" + e.error));
             r.cleanup(() => log.push("r-clean"));
@@ -1361,7 +1361,7 @@ describe("a held tree disposed from its own step", () => {
         const d = deferred();
         const s = c.signal(1);
         const out = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         let r;
         const watcher = c.root((r) => {
             r.effect(out, (v) => log.push("out" + v));
@@ -1388,7 +1388,7 @@ describe("a held tree disposed from its own step", () => {
 
     test("an unshielded step that disposes its own root: the step goes on, its next suspend drops it, then it is torn down", async () => {
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         let r;
         r = c.root((r) => {
             r.spawn((cx) => {
@@ -1409,7 +1409,7 @@ describe("a held tree disposed from its own step", () => {
 
     test("a shielded step that disposes its root: the cleanups' writes reach a reader outside once, after the teardown", async () => {
         const w = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         let r;
         c.root((r) => {
             r.effect((cx) => {
@@ -1448,7 +1448,7 @@ describe("a held tree disposed from its own step", () => {
      *  calls takes effect. */
     test("an unshielded step that disposes its root: the disposal waits for the step, as a shield's does", async () => {
         const w = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         let r;
         c.root((r) => {
             r.effect((cx) => {
@@ -1485,7 +1485,7 @@ describe("c.fatal() ends a held disposal", () => {
      *  from the root's list before the fatal teardown reached it. */
     test("a shielded row disposed in the same batch as its tree's c.fatal() is still torn down in full", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         let row: any;
         const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
@@ -1516,7 +1516,7 @@ describe("c.fatal() ends a held disposal", () => {
     test("c.fatal() in a spawn's first step, then a shielding sibling in the same run: the tree goes at once, and the sibling never resumes", async () => {
         const s = c.signal(0);
         const d = deferred();
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
             r.effect((cx) => {
@@ -1548,8 +1548,8 @@ describe("c.fatal() ends a held disposal", () => {
 
     test("a shielded spawn waiting on a task of another root that is disposed is told: its shield ends and the waiting disposal goes on", async () => {
         const d = deferred();
-        const log: any[] = [];
-        let t: any;
+        const log: string[] = [];
+        let t!: Task<unknown>;
         const other = c.root((r) => {
             t = r.task((cx) => cx.suspend(d.promise, (v) => v));
         });

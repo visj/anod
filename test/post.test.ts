@@ -96,7 +96,7 @@ describe("c.post()", () => {
         test("writes its values in one tick, and settles in it", () => {
             const a = c.channel(1);
             const b = c.channel(2);
-            const seen: any[] = [];
+            const seen: number[][] = [];
             c.effect((c) => { seen.push([c.get(a), c.get(b)]); });
             c.post(a, (c, n) => {
                 c.set(a, n);
@@ -211,7 +211,7 @@ describe("c.post()", () => {
         test("a reader runs for the write, and once more when loading ends", () => {
             const { request, take } = requests();
             const qty = c.channel(1);
-            const seen: any[] = [];
+            const seen: ((number | boolean)[])[] = [];
             c.effect((c) => { seen.push([c.get(qty), c.loading(qty)]); });
             c.post(qty, (c) => {
                 c.set(qty, 2);
@@ -241,7 +241,7 @@ describe("c.post()", () => {
             const { request, take } = requests();
             const qty = c.channel(1);
             const total = c.signal(100);
-            const seen: any[] = [];
+            const seen: ((number | boolean)[])[] = [];
             c.effect((c) => { seen.push([c.get(qty), c.get(total), c.loading(qty)]); });
             c.post(qty, (c) => {
                 c.set(qty, 4);
@@ -460,7 +460,7 @@ describe("c.post()", () => {
         test("its writes to the channel land in one tick, and are kept or dropped together", () => {
             const { request, take } = requests();
             const board = c.channel({ from: "xy", to: "" });
-            const seen: any[] = [];
+            const seen: string[] = [];
             c.effect((c) => {
                 if (c.error(board) === null) {
                     seen.push(c.get(board).from + "|" + c.get(board).to);
@@ -547,7 +547,7 @@ describe("c.post()", () => {
         test("c.error() gives the Defect in a run, and c.get() the value taken back, without throwing", () => {
             const { request, take } = requests();
             const ch = c.channel(1);
-            const seen: any[] = [];
+            const seen: ((string | number | null)[])[] = [];
             c.effect((c) => {
                 const err = c.error(ch);
                 let value;
@@ -569,7 +569,7 @@ describe("c.post()", () => {
         test("goes to no handler of the owner that posted, and is thrown to no one", () => {
             const { request, take } = requests();
             const qty = c.channel(1);
-            const errors: any[] = [];
+            const errors: string[] = [];
             const r = c.root((c) => {
                 c.recover((err) => { errors.push((err.error as Error).message); });
                 c.post(qty, (c) => {
@@ -859,7 +859,7 @@ describe("c.post()", () => {
 
         test("a waiter in a batch reads the whole batch when it sees the error", () => {
             const s = c.signal(1), s2 = c.signal(10);
-            const saw: any[] = [];
+            const saw: string[] = [];
             const x = c.compute((c) => { const v = c.get(s) + "," + c.get(s2); saw.push(v); return v; });
             const rr = c.compute((c) => "rr(" + c.get(x) + ")");
             saw.length = 0;
@@ -929,7 +929,7 @@ describe("c.post()", () => {
     describe("a plain write to a channel", () => {
         test("with no post: it is the value at once", () => {
             const t = c.channel(1);
-            const seen: any[] = [];
+            const seen: number[] = [];
             c.effect((c) => { seen.push(c.get(t)); });
             c.set(t, 5);
             expect([c.peek(t), t.is(Status.Loading)]).toEqual([5, false]);
@@ -1019,7 +1019,7 @@ describe("c.post()", () => {
             c.post(n, (pc) => {
                 pc.set(n, (v) => v + 1);
                 pc.suspend((resolve) => {
-                    answer = (server: any) => {
+                    answer = (server: unknown) => {
                         pc.set(n, server);
                         resolve();
                     };
@@ -1037,7 +1037,7 @@ describe("c.post()", () => {
         test("with no post: it is the value at once", () => {
             let runs = 0;
             const t = c.task(() => { runs++; return 1; });
-            const seen: any[] = [];
+            const seen: number[] = [];
             c.effect((c) => { seen.push(c.get(t)); });
             c.set(t, 5);
             expect([c.peek(t), runs]).toEqual([5, 1]);
@@ -1046,7 +1046,7 @@ describe("c.post()", () => {
 
         test("an updater runs when its write lands, on the value the task holds then", () => {
             const t = c.task(() => 1);
-            const log: any[] = [];
+            const log: string[] = [];
             c.batch(() => {
                 c.set(t, (v) => { log.push("updater " + v); return v + 1; });
                 c.set(t, (v) => { log.push("updater " + v); return v * 10; });
@@ -1058,7 +1058,7 @@ describe("c.post()", () => {
 
         test("each write is a step of its own: a value, an updater and a value, in order", () => {
             const t = c.task(() => 1);
-            const seen: any[] = [];
+            const seen: number[] = [];
             c.effect((c) => { seen.push(c.get(t)); });
             c.batch(() => {
                 c.set(t, 5);
@@ -1106,7 +1106,7 @@ describe("c.post()", () => {
             let aborted = false;
             const t = c.task((c) => {
                 c.controller().signal.addEventListener("abort", () => { aborted = true; });
-                return new Promise<any>((resolve) => { answer = resolve; });
+                return new Promise<void>((resolve) => { answer = resolve; });
             }, 0);
             expect(t.is(Status.Loading)).toBe(true);
             c.set(t, 5);
@@ -1133,7 +1133,7 @@ describe("c.post()", () => {
 
         test("to a stale task is its value until the load that was due answers, which gets it as prev", async () => {
             const s = c.signal(1);
-            const prevs: any[] = [];
+            const prevs: unknown[] = [];
             const t = c.task((c, prev) => { prevs.push(prev); return Promise.resolve(c.get(s) * 10); });
             await tick();
             expect(c.peek(t)).toBe(10);
@@ -1148,7 +1148,7 @@ describe("c.post()", () => {
         });
 
         test("to a task that has never run seeds it: its first run gets the write as prev", async () => {
-            const prevs: any[] = [];
+            const prevs: string[] = [];
             const t = c.task((c, prev) => { prevs.push(prev); return Promise.resolve("loaded"); }, "seed", Mode.Lazy);
             c.set(t, "written");
             expect(prevs).toEqual([]);
@@ -1171,7 +1171,7 @@ describe("c.post()", () => {
         test("refresh() does nothing to a channel, with posts in flight or without", () => {
             const { request, take } = requests();
             const ch = c.channel("v");
-            const seen: any[] = [];
+            const seen: ((string | boolean)[])[] = [];
             c.effect((c) => { seen.push([c.get(ch), c.loading(ch)]); });
             // @ts-expect-error: refresh() takes no channel; this pins that it does nothing
             c.refresh(ch);
@@ -1252,7 +1252,7 @@ describe("c.post()", () => {
         test("a promise passed to suspend with a step is sent already, and its answer is taken in turn", async () => {
             const api = endpoint();
             const list = c.channel("");
-            const steps: any[] = [];
+            const steps: string[] = [];
             const add = (c: Post, item: string) => {
                 c.set(list, (v) => v + item);
                 c.suspend(api(item), () => { steps.push(item); });
@@ -1307,7 +1307,7 @@ describe("c.post()", () => {
             const api = endpoint();
             const a = c.channel(1);
             const b = c.signal(1);
-            const seen: any[] = [];
+            const seen: ((number | boolean)[])[] = [];
             c.effect((c) => { seen.push([c.get(a), c.get(b), c.loading(a)]); });
             c.post(a, (c) => {
                 c.suspend(() => api(), () => {
@@ -1384,7 +1384,7 @@ describe("c.post()", () => {
          *  taken back, and the channel keeps no error. */
         test("c.fatal() in a post's fn throws the FATAL to the creator, and the channel never sees the post", () => {
             const ch = c.channel(1);
-            const seen: any[] = [];
+            const seen: ((number | boolean)[])[] = [];
             const view = c.root((r) => {
                 r.effect((c) => {
                     seen.push([c.get(ch), c.loading(ch), c.error(ch) !== null]);
@@ -1416,7 +1416,7 @@ describe("c.post()", () => {
 
         test("c.fatal() in a post's step throws the FATAL to resolve()'s caller, tears the tree down, and takes the post's writes back", () => {
             const ch = c.channel(1);
-            const seen: any[] = [];
+            const seen: ((number | boolean)[] | string)[] = [];
             const view = c.root((r) => {
                 r.effect((c) => {
                     seen.push([c.get(ch), c.loading(ch), c.error(ch) !== null]);
@@ -1558,7 +1558,7 @@ describe("c.post()", () => {
 
         test("a write its context makes after resolve(), in the same batch, is a plain write", () => {
             const t = c.channel(1);
-            let finish: any;
+            let finish!: () => void;
             c.post(t, (c) => {
                 c.set(t, 2);
                 c.suspend((resolve) => {
@@ -1574,7 +1574,7 @@ describe("c.post()", () => {
 
         test("version() numbers the posts in the order they start", () => {
             const ch = c.channel(0);
-            const versions: any[] = [];
+            const versions: number[] = [];
             c.post(ch, (c) => { versions.push(c.version()); });
             c.post(ch, (c) => { versions.push(c.version()); });
             expect(versions[1]).toBe(versions[0] + 1);
@@ -1583,7 +1583,7 @@ describe("c.post()", () => {
         test("a post in a batch runs at once, and its writes land with the batch", () => {
             const t = c.channel(1);
             const s = c.signal(1);
-            const seen: any[] = [];
+            const seen: number[][] = [];
             c.effect((c) => { seen.push([c.get(t), c.get(s)]); });
             c.batch(() => {
                 c.set(s, 2);
@@ -1595,7 +1595,7 @@ describe("c.post()", () => {
         test("a post with a request and no write sends at once, and the channel loads until it settles", () => {
             const { request, sent, take } = requests();
             const ch = c.channel(1);
-            const seen: any[] = [];
+            const seen: ((number | boolean)[])[] = [];
             c.effect((c) => { seen.push([c.get(ch), c.loading(ch)]); });
             c.post(ch, (c) => { request(c, "ping"); });
             expect(sent).toEqual(["ping"]);
@@ -1623,7 +1623,7 @@ describe("c.post()", () => {
         test("a channel disposed while posts wait behind it: they are sent", async () => {
             const t = c.channel(1);
             const u = c.signal(10);
-            const sent: any[] = [];
+            const sent: string[] = [];
             let answerA!: (value: void | PromiseLike<void>) => void;
             c.post(t, (c) => {
                 c.set(t, 2);
@@ -1643,7 +1643,7 @@ describe("c.post()", () => {
 
         test("an updater that throws is thrown once, not by every later flush", () => {
             const t = c.channel(1);
-            let done: any;
+            let done!: (value: void | PromiseLike<void>) => void;
             const attempt = (fn: () => void) => {
                 try {
                     fn();
@@ -1667,7 +1667,7 @@ describe("c.post()", () => {
         test("a reader that throws does not fail a post whose step is about to send", async () => {
             const t = c.channel(1);
             let bad = false, answer1: any;
-            const sent: any[] = [], readerErrors: any[] = [];
+            const sent: string[] = [], readerErrors: string[] = [];
             const readers = c.root((c) => {
                 c.recover((err) => { readerErrors.push((err.error as Error).message); });
                 c.effect((c) => {
@@ -1679,7 +1679,7 @@ describe("c.post()", () => {
             });
             c.post(t, (pc) => {
                 pc.set(t, 2);
-                pc.suspend(() => new Promise<any>((resolve) => { sent.push("r1"); answer1 = resolve; }), () => {
+                pc.suspend(() => new Promise<void>((resolve) => { sent.push("r1"); answer1 = resolve; }), () => {
                     bad = true;
                     pc.set(t, 3);
                     pc.suspend(() => { sent.push("r2"); return Promise.resolve(); }, () => {});
@@ -1739,7 +1739,7 @@ describe("c.post()", () => {
 
         test("a plain write made after a post's write, outside any run, lands after it", () => {
             const t = c.channel("base");
-            let pc!: Post, done: any;
+            let pc!: Post, done!: (value: void | PromiseLike<void>) => void;
             c.post(t, (c) => {
                 pc = c;
                 c.suspend((resolve) => { done = resolve; });
@@ -1755,7 +1755,7 @@ describe("c.post()", () => {
     describe("nothing a post or a task write runs sees half a batch", () => {
         const graph = () => {
             const s = c.signal(1), s2 = c.signal(10);
-            const saw: any[] = [];
+            const saw: string[] = [];
             const x = c.compute((c) => { const v = c.get(s) + "," + c.get(s2); saw.push(v); return v; });
             const rr = c.compute((c) => "rr(" + c.get(x) + ")");
             saw.length = 0;
@@ -1798,7 +1798,7 @@ describe("c.post()", () => {
 
         test("the cleanups of a load that a write takes the place of read the whole batch", () => {
             const { s, s2 } = graph();
-            const seen: any[] = [];
+            const seen: string[] = [];
             const t = c.task((c) => {
                 c.cleanup(() => { seen.push(c.peek(s) + "/" + c.peek(s2)); });
                 return new Promise(() => {});
@@ -1813,7 +1813,7 @@ describe("c.post()", () => {
 
         test("a request made before the post's write in one fn still takes its turn on that channel", () => {
             const t = c.channel("base");
-            const sent: any[] = [];
+            const sent: string[] = [];
             let first!: (value: void | PromiseLike<void>) => void;
             c.post(t, (pc) => {
                 pc.set(t, (v) => v + "+e");
@@ -1838,7 +1838,7 @@ describe("c.post()", () => {
             const ch = c.channel(0);
             const x = c.compute((c) => c.get(s) + "," + c.get(b));
             const rr = c.compute((c) => "rr(" + c.get(x) + ")");
-            const seen: any[] = [];
+            const seen: string[] = [];
             const r = c.root((c) => { c.effect((c) => { seen.push(c.get(rr)); }); });
             c.batch(() => {
                 c.set(s, 2);
@@ -1935,7 +1935,7 @@ describe("c.post()", () => {
         test("a batch may hold any number of channel writes: only steps that queue steps count as a cycle", () => {
             const rows = c.channel(0);
             const u = c.channel("ubase");
-            let done: any, ok: any;
+            let done: any, ok!: (value: void | PromiseLike<void>) => void;
             const l = c.task((c) => { c.suspend((resolve) => { done = resolve; }); }, "lseed");
             c.post(u, (pc) => {
                 pc.set(u, "guess");
@@ -1975,7 +1975,7 @@ describe("c.post()", () => {
             const t2 = c.channel("b2");
             const m = c.compute((c) => c.get(t2) + (c.loading(t2) ? "(loading)" : ""));
             const rr = c.compute((c) => "rr(" + c.get(s) + "," + c.get(m) + ")");
-            let armed = false, ok1: any, ok2: any;
+            let armed = false, ok1!: (value: void | PromiseLike<void>) => void, ok2!: (value: void | PromiseLike<void>) => void;
             c.post(t1, (pc) => {
                 pc.set(t1, (v) => {
                     if (armed) {
@@ -2079,7 +2079,7 @@ describe("c.post()", () => {
 describe("a post's request that is a value", () => {
     test("null and undefined are answers too", async () => {
         const ch = c.channel(0);
-        const got: any[] = [];
+        const got: (null | undefined)[] = [];
         c.post(ch, (p) => {
             p.suspend(null, (v) => {
                 got.push(v);

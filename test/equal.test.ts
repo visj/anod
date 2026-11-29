@@ -134,7 +134,7 @@ describe("c.equal()", () => {
     test("equal flag is cleared between runs", () => {
       const s1 = c.signal(1);
       let runs = 0;
-      const c1 = c.compute((cx: any, prev: any) => {
+      const c1 = c.compute((cx, prev) => {
         let val = cx.get(s1);
         /** Only suppress when value is even. */
         if (val % 2 === 0) {
@@ -264,7 +264,7 @@ describe("c.equal()", () => {
   describe("an error is never equal", () => {
     test("a compute leaving the error state tells its readers, even when it calls c.equal(true)", () => {
       const s1 = c.signal(1);
-      const log: any[] = [];
+      const log: (string | number)[] = [];
       const c1 = c.compute((cx) => {
         const v = cx.get(s1);
         if (v < 0) {
@@ -282,7 +282,7 @@ describe("c.equal()", () => {
 
     test("a compute entering the error state tells its readers, even when it calls c.equal(true)", () => {
       const s1 = c.signal(1);
-      const log: any[] = [];
+      const log: (string | number)[] = [];
       const c1 = c.compute((cx) => {
         cx.equal(true);
         const v = cx.get(s1);

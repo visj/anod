@@ -1,6 +1,6 @@
 import { describe, describeSrc, test, expect, deferred } from "#test-runner";
 import { c, Mode, Status, Defect } from "#anod";
-import type { Root, Spawn, SpawnReader, Step, Task } from "#anod";
+import type { Compute, Root, Spawn, SpawnReader, Step, Task } from "#anod";
 import type { SenderFields } from "#anod-internal";
 import type { Deferred } from "#test-runner";
 
@@ -82,7 +82,7 @@ describe("hooks registered during a re-run's teardown", () => {
    *  SKEPTIC: DOWNGRADE (to DESIGN-QUESTION) — an existing passing pin, finalize.test.js "a finalizer a cleanup registers during a re-run belongs to the next run", asserts the opposite for this exact shape. A sync effect's c is the node, which never ends on a re-run, and addHook()'s comment covers only "Disposed, or a context that ended". Changing it means reversing that pin and the one in cleanup-order.test.js. */
   test("a finalizer registered by an effect's cleanup during its re-run runs at once", () => {
     const s = c.signal(1);
-    const log: any[] = [];
+    const log: string[] = [];
     c.effect(s, (v, c) => {
       log.push("run" + v);
       c.cleanup(() => {
@@ -115,8 +115,8 @@ describe("version() in a teardown", () => {
    *  PORTED to callbacks (2026-11-28). */
   test("a task's cleanup during a re-run sees its own run's version", async () => {
     const s = c.signal(0);
-    const runs: any[] = [];
-    const cleanups: any[] = [];
+    const runs: number[] = [];
+    const cleanups: number[] = [];
     const r = c.root((r) => {
       const t = r.task(s, (v, c) => {
         runs.push(c.version());
@@ -134,7 +134,7 @@ describe("version() in a teardown", () => {
 
   test("a sync effect's and a sync compute's cleanups see their own run's version", () => {
     const s = c.signal(0);
-    const log: any[] = [];
+    const log: string[] = [];
     const r = c.root((r) => {
       r.effect((c) => {
         const v = c.get(s) + ":" + c.version();
@@ -159,7 +159,7 @@ describe("version() in a teardown", () => {
 
   test("a spawn's cleanup sees its run's version on disposal, and an ended context -1", async () => {
     const s = c.signal(0);
-    const log: any[] = [];
+    const log: boolean[] = [];
     let kept!: SpawnReader;
     const r = c.root((r) => {
       r.spawn((c) => {
@@ -175,8 +175,8 @@ describe("version() in a teardown", () => {
   });
 
   test("a task's returned promise's callback, after a write took the place of its load, gets -1", async () => {
-    let resolve!: (value?: any) => void;
-    const versions: any[] = [];
+    let resolve!: (value?: unknown) => void;
+    const versions: number[] = [];
     const t = c.task((c) => {
       versions.push(c.version());
       return new Promise((r) => { resolve = r; }).then(() => {
@@ -240,7 +240,7 @@ describe("adopting thenables", () => {
   test("a thenable returned by a task fn is adopted all the way, as c.suspend(x, onResolve) adopts it", async () => {
     const inner = { then(f: any) { f(7); } };
     const outer: PromiseLike<any> = { then(f: any) { f(inner); } } as any;
-    let sync!: Task<{ then(f: any): void; }>, viaSuspend!: Task<unknown>;
+    let sync!: Task<{ then(f: unknown): void; }>, viaSuspend!: Task<unknown>;
     const r = c.root((r) => {
       sync = r.task(() => outer);
       viaSuspend = r.task((c) => c.suspend(outer, (v) => v));
@@ -331,7 +331,7 @@ describe("pinned (passing)", () => {
 
   test("a write that takes the place of a load ends the context after its cleanups ran with it", async () => {
     const d = deferred();
-    const log: any[] = [];
+    const log: string[] = [];
     let ctx: any, t!: Task<any>;
     const r = c.root((r) => {
       t = r.task((c) => {
@@ -359,7 +359,7 @@ describe("pinned (passing)", () => {
     let cc: any;
     const comp = c.compute((c) => { cc = c; return c.get(s); });
     c.dispose(comp);
-    const inside: any[] = [];
+    const inside: unknown[] = [];
     c.effect((c) => {
       c.get(s);
       inside.push(outcome(() => cc.set(t, 1)));
@@ -402,7 +402,7 @@ describe("pinned (passing)", () => {
 
   test("c.batch() in a step that throws: the writes it made before land with the step", async () => {
     const a = c.signal(0);
-    const seen: any[] = [];
+    const seen: number[] = [];
     const r = c.root((r) => {
       r.effect((c) => { seen.push(c.get(a)); });
       r.spawn((c) => {
@@ -421,7 +421,7 @@ describe("pinned (passing)", () => {
   test("c.touch(x, fn) in a step lands with the step's other writes", async () => {
     const a = c.signal({ n: 0 });
     const b = c.signal(0);
-    const seen: any[] = [];
+    const seen: number[][] = [];
     const r = c.root((r) => {
       r.effect((c) => { seen.push([c.get(a).n, c.get(b)]); });
       r.spawn((c) => {
@@ -438,7 +438,7 @@ describe("pinned (passing)", () => {
 
   test("c.touch(x, fn): fn gets a queued write's value; a disposed x throws; fn may dispose x", () => {
     const s = c.signal({ n: 0 });
-    const seen: any[] = [];
+    const seen: number[] = [];
     c.effect((c) => { seen.push(c.get(s).n); });
     const next = { n: 5 };
     let got;
@@ -449,7 +449,7 @@ describe("pinned (passing)", () => {
     expect(got).toBe(next);
     expect(seen).toEqual([0, 6]);
 
-    let comp: any;
+    let comp!: Compute<{ n: number; }>;
     const r = c.root((r) => { comp = r.compute(() => ({ n: 1 })); });
     expect(outcome(() => c.touch(comp, () => c.dispose(r)))).toEqual(["ok", void 0]);
     expect(outcome(() => c.touch(comp))[0]).toBe("throw");
@@ -458,7 +458,7 @@ describe("pinned (passing)", () => {
   describe("array waits without awaitAll", () => {
     test("[] and plain values resolve to a copy", async () => {
       const input = [1, "a", null];
-      const got: any[] = [];
+      const got: ([] | (string | number | null)[])[] = [];
       const r = c.root((r) => {
         r.spawn((c) => {
           c.suspend([], (a) => {
@@ -478,7 +478,7 @@ describe("pinned (passing)", () => {
     test("the same promise twice; the first rejection wins; a throwing then rejects", async () => {
       const d = deferred(), d1 = deferred(), d2 = deferred();
       const bad = { then() { throw new Error("bad then"); } };
-      const got: any[] = [];
+      const got: unknown[] = [];
       const r = c.root((r) => {
         r.spawn((c) => {
           c.suspend([d.promise, d.promise], (v) => {
@@ -502,8 +502,8 @@ describe("pinned (passing)", () => {
 
     test("a re-run drops the old array's late result", async () => {
       const s = c.signal(1);
-      const ds: any[] = [];
-      const after: any[] = [];
+      const ds: Deferred<unknown>[] = [];
+      const after: [unknown, number][] = [];
       const r = c.root((r) => {
         r.spawn((c) => {
           const v = c.get(s);
@@ -539,7 +539,7 @@ describe("pinned (passing)", () => {
 
     test("tasks, promises and values mixed, in a callback step", async () => {
       const dt = deferred(), dp = deferred();
-      const got: any[] = [];
+      const got: [unknown, unknown, number][] = [];
       const r = c.root((r) => {
         const t = r.task((c) => c.suspend(dt.promise, (x) => x));
         r.spawn((c) => { c.suspend([t, dp.promise, 7], (v) => { got.push(v); }); });
@@ -558,7 +558,7 @@ describe("pinned (passing)", () => {
   describeSrc("responders in _res1 and _responds", () => {
     test("one wait at a time keeps its responder in _res1, and allocates no array", async () => {
       const d1 = deferred(), d2 = deferred();
-      let t1: any, t2: any, sp: any;
+      let t1!: Task<unknown>, t2!: Task<unknown>, sp: any;
       const r = c.root((r) => {
         t1 = r.task((c) => c.suspend(d1.promise, (x) => x));
         t2 = r.task((c) => c.suspend(d2.promise, (x) => x));
@@ -644,8 +644,8 @@ describe("pinned (passing)", () => {
     test("an awaiter re-run before the task settles: its old callback never runs, nothing is left", async () => {
       const d = deferred();
       const s = c.signal(0);
-      const log: any[] = [];
-      let t: any, w: any;
+      const log: string[] = [];
+      let t!: Task<unknown>, w: any;
       const r = c.root((r) => {
         t = r.task((c) => c.suspend(d.promise, (x) => x));
         w = r.task((c) => {

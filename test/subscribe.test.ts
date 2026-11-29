@@ -5,7 +5,7 @@ import { Subscribe, Effect } from "#anod-internal";
 describe("subscribe", () => {
   test("c.subscribe() runs fn with the dep's value and its args, now and on each change", () => {
     const s = c.signal(1);
-    const seen: any[] = [];
+    const seen: ((number | { tag: string; })[])[] = [];
     const args = { tag: "a" };
     c.subscribe(s, (v, a) => { seen.push([v, a]); }, args);
     c.set(s, 2);
@@ -14,14 +14,14 @@ describe("subscribe", () => {
 
   test("fn gets no context: the args are its second argument, prev its third", () => {
     const s = c.signal(1);
-    const calls: any[] = [];
+    const calls: unknown[] = [];
     c.subscribe(s, function () { calls.push(arguments.length, arguments[1], arguments[2]); });
     expect(calls).toEqual([3, void 0, void 0]);
   });
 
   test("what fn returns is its prev the next time: undefined the first time", () => {
     const s = c.signal(1);
-    const seen: any[] = [];
+    const seen: (void | undefined)[] = [];
     c.subscribe(s, (v, args, prev) => {
       seen.push(prev);
       return v * 10;
@@ -48,7 +48,7 @@ describe("subscribe", () => {
 
   test("a run that throws keeps the prev it had: the subscription is disposed", () => {
     const s = c.signal(1);
-    const seen: any[] = [];
+    const seen: (void | undefined)[] = [];
     let sub!: Subscribe;
     c.root((r) => {
       r.recover(() => true);
@@ -88,7 +88,7 @@ describe("subscribe", () => {
 
   test("it runs once per batch", () => {
     const s = c.signal(1);
-    const seen: any[] = [];
+    const seen: number[] = [];
     c.subscribe(s, (v) => { seen.push(v); });
     c.batch(() => {
       c.set(s, 10);
@@ -100,7 +100,7 @@ describe("subscribe", () => {
   test("its reads in fn are not tracked", () => {
     const s = c.signal(1);
     const other = c.signal("a");
-    const seen: any[] = [];
+    const seen: string[] = [];
     c.subscribe(s, (v) => { seen.push(v + c.peek(other)); });
     c.set(other, "b");
     expect(seen).toEqual(["1a"]);
@@ -156,7 +156,7 @@ describe("subscribe", () => {
 
   test("it can dispose itself through its node", () => {
     const s = c.signal(1);
-    const seen: any[] = [];
+    const seen: number[] = [];
     const a = c.subscribe(s, (v) => {
       seen.push(v);
       if (v === 2) {
@@ -170,7 +170,7 @@ describe("subscribe", () => {
 
   test("refresh() runs it again with the same value", () => {
     const s = c.signal(1);
-    const seen: any[] = [];
+    const seen: number[] = [];
     const a = c.subscribe(s, (v) => { seen.push(v); });
     c.refresh(a);
     expect(seen).toEqual([1, 1]);
@@ -179,7 +179,7 @@ describe("subscribe", () => {
   test("a write in fn is guarded: it flushes after the subscription", () => {
     const s = c.signal(1);
     const out = c.signal(0);
-    const log: any[] = [];
+    const log: string[] = [];
     c.subscribe(out, (v) => { log.push("out" + v); });
     c.subscribe(s, (v) => {
       c.set(out, v * 10);
@@ -193,7 +193,7 @@ describe("subscribe", () => {
 describe("subscription order", () => {
   test("in one pass, the effects run before the subscriptions", () => {
     const s = c.signal(1);
-    const log: any[] = [];
+    const log: string[] = [];
     c.subscribe(s, (v) => { log.push("action" + v); });
     c.effect(s, (v) => { log.push("effect" + v); });
     c.set(s, 2);
@@ -203,7 +203,7 @@ describe("subscription order", () => {
   test("subscriptions run in the order they were notified", () => {
     const a = c.signal(1);
     const b = c.signal(1);
-    const log: any[] = [];
+    const log: string[] = [];
     c.subscribe(b, (v) => { log.push("b" + v); });
     c.subscribe(a, (v) => { log.push("a" + v); });
     c.batch(() => {
@@ -229,8 +229,8 @@ describe("subscription ownership", () => {
   test("an effect's re-run disposes the subscriptions its last run created", () => {
     const outer = c.signal(0);
     const inner = c.signal("x");
-    const subscriptions: any[] = [];
-    const seen: any[] = [];
+    const subscriptions: Subscribe[] = [];
+    const seen: ((string | number)[])[] = [];
     c.effect(outer, (o, cx) => {
       subscriptions.push(cx.subscribe(inner, (v, o) => { seen.push([o, v]); }, o));
     });
@@ -243,12 +243,12 @@ describe("subscription ownership", () => {
 
   test("a disposal waiting on a shield freezes the subscriptions under it", () => {
     const s = c.signal(1);
-    const seen: any[] = [];
-    let release!: (value?: any) => void;
+    const seen: number[] = [];
+    let release!: () => void;
     const r = c.root((cx) => {
       cx.spawn((cx) => {
         cx.shield(true);
-        cx.suspend(new Promise<any>((res) => { release = res; }), () => { });
+        cx.suspend(new Promise<void>((res) => { release = res; }), () => { });
       });
       cx.subscribe(s, (v) => { seen.push(v); });
     });
@@ -332,7 +332,7 @@ describe("subscription errors", () => {
 
   test("the error bubbles past owners that decline it", () => {
     const s = c.signal(1);
-    const calls: any[] = [];
+    const calls: string[] = [];
     c.root((cx) => {
       cx.recover(() => {
         calls.push("root");
@@ -378,7 +378,7 @@ describe("subscription errors", () => {
       }
       return cx.get(s);
     });
-    const seen: any[] = [];
+    const seen: number[] = [];
     let caught = null;
     let a!: Subscribe;
     c.root((cx) => {
@@ -395,7 +395,7 @@ describe("subscription errors", () => {
 
   test("one subscription's throw does not stop the others in the queue", () => {
     const s = c.signal(1);
-    const seen: any[] = [];
+    const seen: number[] = [];
     c.root((cx) => {
       cx.recover(() => { });
       cx.subscribe(s, (v) => {
@@ -414,7 +414,7 @@ describe("subscription reads", () => {
   test("bound to a task, it runs when the task settles", async () => {
     let resolve!: (value?: any) => void;
     const t = c.task((cx) => new Promise((r) => { resolve = r; }), 0);
-    const seen: any[] = [];
+    const seen: number[] = [];
     const a = c.subscribe(t, (v) => { seen.push(v); });
     let waited;
     c.spawn((cx) => { cx.suspend(t, (v) => { waited = v; }); });

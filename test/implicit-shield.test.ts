@@ -28,7 +28,7 @@ const settle = async (n = 10) => {
 describe("owners wait for a hard-shielded run's steps", () => {
 	test("an owner's re-run waits until the step has run", async () => {
 		const route = c.signal(0);
-		const log: any[] = [];
+		const log: string[] = [];
 		const load = deferred();
 		c.root((r) => {
 			r.effect((cx) => {
@@ -54,7 +54,7 @@ describe("owners wait for a hard-shielded run's steps", () => {
 	test("the step's writes land before the owner runs again, and the owner sees them", async () => {
 		const route = c.signal(0);
 		const title = c.signal("");
-		const log: any[] = [];
+		const log: string[] = [];
 		const load = deferred();
 		c.root((r) => {
 			r.effect((cx) => {
@@ -78,7 +78,7 @@ describe("owners wait for a hard-shielded run's steps", () => {
 
 	test("a grandparent's re-run waits too", async () => {
 		const route = c.signal(0);
-		const log: any[] = [];
+		const log: string[] = [];
 		const load = deferred();
 		c.root((r) => {
 			r.effect((cx) => {
@@ -105,7 +105,7 @@ describe("owners wait for a hard-shielded run's steps", () => {
 
 	test("a sibling is not held: it updates at once", async () => {
 		const s = c.signal(0);
-		const log: any[] = [];
+		const log: string[] = [];
 		const load = deferred();
 		c.root((r) => {
 			r.effect((cx) => {
@@ -126,7 +126,7 @@ describe("owners wait for a hard-shielded run's steps", () => {
 	});
 
 	test("the owner's disposal waits, then tears down children first", async () => {
-		const log: any[] = [];
+		const log: string[] = [];
 		const load = deferred();
 		const app = c.root((r) => {
 			r.cleanup(() => log.push("root cleanup"));
@@ -151,7 +151,7 @@ describe("owners wait for a hard-shielded run's steps", () => {
 	 *  task's step resumes disposes the task, and the step never runs. */
 	test("a task's step whose owner moved before it resumed never runs, and its result never reaches a reader", async () => {
 		const route = c.signal(0);
-		const log: any[] = [];
+		const log: string[] = [];
 		const load = deferred();
 		c.root((r) => {
 			r.effect((cx) => {
@@ -191,7 +191,7 @@ describe("owners wait for a hard-shielded run's steps", () => {
 describe("a step's own writes", () => {
 	test("a change the step itself made stops the run at its next suspend", async () => {
 		const show = c.signal(true);
-		const log: any[] = [];
+		const log: string[] = [];
 		const more = deferred();
 		c.root((r) => {
 			r.effect((cx) => {
@@ -216,7 +216,7 @@ describe("a step's own writes", () => {
 
 	test("a c.shield(true) made in a step keeps the owners waiting until the run ends", async () => {
 		const route = c.signal(0);
-		const log: any[] = [];
+		const log: string[] = [];
 		const load = deferred();
 		const done = deferred();
 		c.root((r) => {
@@ -251,7 +251,7 @@ describe("tasks", () => {
 	test("a task's owner does not wait for the task's step: the step is dropped", async () => {
 		const route = c.signal(0);
 		const s = c.signal(5);
-		const log: any[] = [];
+		const log: string[] = [];
 		const load = deferred();
 		c.root((r) => {
 			r.effect((cx) => {
@@ -286,7 +286,7 @@ describe("tasks", () => {
 
 describe("forced endings cut in", () => {
 	test("dispose(true) tears down at once, and the step never runs", async () => {
-		const log: any[] = [];
+		const log: string[] = [];
 		const load = deferred();
 		const app = c.root((r) => {
 			r.cleanup(() => log.push("root cleanup"));
@@ -345,7 +345,7 @@ describe("forced endings cut in", () => {
 describe("many shielded runs", () => {
 	test("the owner runs again once, after every step has run", async () => {
 		const route = c.signal(0);
-		const log: any[] = [];
+		const log: string[] = [];
 		const loads: any[] = [];
 		for (let i = 0; i < 50; i++) {
 			loads.push(deferred());
@@ -379,7 +379,7 @@ describe("many shielded runs", () => {
 
 	test("a shield that ends a tick after another still holds the owner until it ends", async () => {
 		const route = c.signal(0);
-		const log: any[] = [];
+		const log: string[] = [];
 		const first = deferred();
 		const second = deferred();
 		c.root((r) => {

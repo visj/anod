@@ -27,7 +27,7 @@ describe("STABLE", () => {
 	test("an effect keeps the deps of its first run, and later runs read the current value of the others", () => {
 		const flag = c.signal(false);
 		const a = c.signal(1);
-		const log: any[] = [];
+		const log: number[] = [];
 		c.effect((cx) => { log.push(cx.get(flag) ? cx.get(a) : -1); }, Mode.Stable);
 		c.set(flag, true);
 		c.set(a, 2);
@@ -58,7 +58,7 @@ describe("STABLE", () => {
 		const a = c.signal(1);
 		const b = c.signal(10);
 		const d = c.compute((cx) => cx.get(a) + (cx.get(a) > 1 ? cx.get(b) : 0), void 0, Mode.Stable);
-		const seen: any[] = [];
+		const seen: number[] = [];
 		c.effect((cx) => { seen.push(cx.get(d)); });
 		c.set(a, 2);
 		c.set(b, 20);

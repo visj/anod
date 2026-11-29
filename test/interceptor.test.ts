@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Channel, Post, SpawnReader } from "#anod";
+import type { Channel, EffectReader, Post, SpawnReader } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -12,7 +12,7 @@ const settle = () => tick().then(tick).then(tick);
 describe("a context outside its run", () => {
     test("a write from an event handler is not guarded: the node runs again", () => {
         const count = c.signal(0);
-        const seen: any[] = [];
+        const seen: number[] = [];
         let onclick!: () => void;
         const r = c.root((c) => {
             c.effect((c) => {
@@ -30,8 +30,8 @@ describe("a context outside its run", () => {
     test("a read through it throws, and leaves the node's deps alone", () => {
         const a = c.signal(0);
         const b = c.signal(0);
-        const seen: any[] = [];
-        let kept: any;
+        const seen: number[] = [];
+        let kept!: EffectReader;
         const r = c.root((c) => {
             c.effect((c) => {
                 c.get(a);
@@ -75,7 +75,7 @@ describe("optimistic update interceptor (async)", () => {
         await new Promise<void>((done) => {
             c.root((c) => {
                 const name = c.signal("alice");
-                let serverLog: any[] = [];
+                let serverLog: string[] = [];
 
                 c.spawn((c) => {
                     let val = c.get(name);
@@ -117,7 +117,7 @@ describe("optimistic update interceptor (async)", () => {
         await new Promise<void>((done) => {
             c.root((c) => {
                 const count = c.signal(0);
-                let log: any[] = [];
+                let log: string[] = [];
 
                 c.spawn((c) => {
                     let val = c.get(count);
@@ -197,7 +197,7 @@ describe("optimistic update interceptor (async)", () => {
         await new Promise<void>((done) => {
             c.root((c) => {
                 const value = c.signal("a");
-                let saves: any[] = [];
+                let saves: unknown[] = [];
 
                 c.spawn((c) => {
                     let val = c.get(value);
@@ -295,7 +295,7 @@ describe("a post made from a node's context", () => {
         });
         const slow = (c: Post, t: Channel<number>) => { c.set(t, 5); return settle(); };
         c.post(viaTop, slow, viaTop);
-        await whenIdle((c: any) => {
+        await whenIdle((c) => {
             c.post(viaCtx, slow, viaCtx);
         });
         await settle();

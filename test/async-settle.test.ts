@@ -1,5 +1,6 @@
 import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
+import type { Compute } from "#anod";
 
 /**
  * What readers and waiters see when a task settles: a settle inside a
@@ -24,7 +25,7 @@ describe("glitch freedom across async settles", () => {
 		}, 0);
 		const double = c.compute((c) => c.get(t) * 2);
 		const neg = c.compute((c) => -c.get(t));
-		const seen: any[] = [];
+		const seen: number[][] = [];
 		c.effect((c) => {
 			seen.push([c.get(double), c.get(neg)]);
 		});
@@ -42,7 +43,7 @@ describe("glitch freedom across async settles", () => {
 		const s = c.signal(1);
 		const t = c.task(s, (v, c) => c.suspend(tick(), () => v));
 		const doubled = c.compute(t, (v) => v * 2);
-		const seen: any[] = [];
+		const seen: number[][] = [];
 		c.spawn((c) => {
 			c.suspend(t, (v) => {
 				seen.push([v, c.get(doubled)]);
@@ -68,7 +69,7 @@ describe("glitch freedom across async settles", () => {
 		}, "seed");
 		const R = c.compute((c) => "R" + c.get(t));
 		const w = c.task((c) => c.suspend(t, (v) => v + "/" + c.get(R)));
-		const seen: any[] = [];
+		const seen: string[] = [];
 		c.effect((c) => {
 			seen.push(c.get(R));
 		});
@@ -88,7 +89,7 @@ describe("glitch freedom across async settles", () => {
 			return v;
 		}, "seed");
 		const R = c.compute((c) => "R" + c.get(t));
-		const got: any[] = [];
+		const got: [string, string][] = [];
 		c.spawn((c) => {
 			c.suspend([t, R], (pair) => {
 				got.push(pair);
@@ -120,7 +121,7 @@ describe("a step that settles a task whose dep changed in the same settle", () =
 		const d = deferred();
 		const t0 = c.task((c) => c.suspend(d.promise), "seed");
 		const t1 = c.compute((c) => "t1:" + c.get(t0));
-		const log: any[] = [];
+		const log: string[] = [];
 		c.spawn((c) => {
 			c.suspend(t1, (a) => c.suspend(t0, (b) => {
 				log.push(a + "|" + b);
@@ -133,14 +134,14 @@ describe("a step that settles a task whose dep changed in the same settle", () =
 
 	test("an effect that writes a dep of a loading task in the flush of the task's settle drops the old settle", () => {
 		const s = c.signal(0);
-		const resolvers: any[] = [];
+		const resolvers: (() => void)[] = [];
 		const t = c.task((c) => {
 			const v = c.get(s);
 			c.suspend((resolve) => {
 				resolvers.push(() => resolve(v));
 			});
 		}, -1);
-		const seen: any[] = [];
+		const seen: ((number | boolean)[])[] = [];
 		c.effect((c) => {
 			seen.push([c.loading(t), c.get(t)]);
 		});
@@ -165,7 +166,7 @@ describe("a step that settles a task whose dep changed in the same settle", () =
 		const s = c.signal(0);
 		let resolveOther: any;
 		const other = c.task((c) => c.suspend((res) => { resolveOther = res; }), 0);
-		const runs: any[] = [];
+		const runs: (number | string)[] = [];
 		let m: any;
 		const t = c.task((c) => {
 			const v = c.get(s);
@@ -197,7 +198,7 @@ describe("a step that settles a task whose dep changed in the same settle", () =
 		const s = c.signal(0);
 		let resolveOther: any;
 		const other = c.task((c) => c.suspend((res) => { resolveOther = res; }), 0);
-		let m: any;
+		let m!: Compute<string>;
 		const t = c.task((c) => {
 			if (c.get(s) > 0) {
 				return c.suspend(Promise.resolve(7));
@@ -238,11 +239,11 @@ describe("a node re-run inside an idle settle", () => {
 			}
 			return v + "0";
 		});
-		const seen: any[] = [];
+		const seen: unknown[] = [];
 		c.effect((c) => {
 			seen.push(c.loading(u0) ? "loading" : c.get(u0));
 		});
-		const got: any[] = [];
+		const got: [unknown, unknown][] = [];
 		c.spawn((c) => {
 			c.suspend([t1, u0], (v) => {
 				got.push(v);
@@ -280,7 +281,7 @@ describe("a node re-run inside an idle settle", () => {
 			}
 			return v + "0";
 		});
-		const got: any[] = [];
+		const got: [unknown, unknown][] = [];
 		c.spawn((c) => {
 			c.suspend([t1, u0], (v) => {
 				got.push(v);
@@ -308,7 +309,7 @@ describe("a node re-run inside an idle settle", () => {
 			}
 			return v + "0";
 		});
-		const log: any[] = [];
+		const log: unknown[] = [];
 		const sp = c.spawn((c) => {
 			c.get(u0);
 			c.suspend(u0, (v) => log.push(v));
@@ -330,7 +331,7 @@ describe("a node re-run inside an idle settle", () => {
 		let du!: (value: unknown) => void;
 		const u = c.task((c) => (c.get(s) === 0 ? "u0" : c.suspend(new Promise((r) => (du = r)))));
 		const ds: any[] = [];
-		const versions: any[] = [];
+		const versions: number[] = [];
 		const X = c.task((c) => {
 			const v = c.get(u);
 			versions.push(c.version());
@@ -338,7 +339,7 @@ describe("a node re-run inside an idle settle", () => {
 			ds.push(d);
 			return c.suspend(d.promise, () => "X:" + v);
 		});
-		const seen: any[] = [];
+		const seen: string[] = [];
 		c.effect((c) => {
 			seen.push(c.loading(X) ? "loading" : c.get(X));
 		});
@@ -372,7 +373,7 @@ describe("a spawn blocked on an array", () => {
 		c.spawn((c) => {
 			c.suspend(t2, () => {});
 		});
-		const log: any[] = [];
+		const log: unknown[][] = [];
 		c.spawn((c) => {
 			const v2 = c.get(t2);
 			const vx = c.get(x);
@@ -416,7 +417,7 @@ describe("a write whose change is absorbed", () => {
 	test("a keystroke in the same tick as the response, absorbed by a compute, does not drop the response", async () => {
 		const reqs: any[] = [];
 		const query = c.signal("abc");
-		const shown: any[] = [];
+		const shown: unknown[] = [];
 		const r = c.root((r) => {
 			const normalized = r.compute((c) => c.get(query).trim());
 			const t = r.task((c) => {

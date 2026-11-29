@@ -1,6 +1,6 @@
 import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Post } from "#anod";
+import type { Post, Task } from "#anod";
 import type { Deferred } from "#test-runner";
 
 /**
@@ -26,7 +26,7 @@ describe("README", () => {
 			requests.push(req);
 			return d.promise;
 		};
-		const shown: any[] = [];
+		const shown: string[] = [];
 		const query = c.signal("");
 		const r = c.root((c) => {
 			const results = c.task(query, (q, c) => fetchJson(`/search?q=${q}`, { signal: c.controller().signal }));
@@ -62,7 +62,7 @@ describe("README", () => {
 			c.set(likes, (n) => n + 1);
 			c.suspend(() => api.like(), (n) => c.set(likes, n));
 		}
-		const shown: any[] = [];
+		const shown: string[] = [];
 		const r = c.root((c) => {
 			c.effect((c) => {
 				const n = c.get(likes);
@@ -87,7 +87,7 @@ describe("README", () => {
 	});
 
 	test("the save that must finish: the save in flight completes, the list in between is skipped, and unmounting waits", async () => {
-		const log: any[] = [];
+		const log: string[] = [];
 		const saves: { item: string; resolve(value: void): void }[] = [];
 		const api = {
 			save: (item: string) => {
@@ -124,7 +124,7 @@ describe("README", () => {
 	});
 
 	test("the chat loop: a room change drops the step waiting on the socket, and its cleanup closes it at once", async () => {
-		const log: any[] = [];
+		const log: string[] = [];
 		type Socket = { next(): Promise<string>; push(msg: string): void; close(): void };
 		const sockets: Record<string, Socket> = {};
 		const connect = (room: string) => {
@@ -210,7 +210,7 @@ describe("README", () => {
 	});
 
 	test("the autosave: an edit made while a save is in flight is not overwritten by that save", async () => {
-		const pending: any[] = [];
+		const pending: (() => void)[] = [];
 		const api = {
 			save: (doc: any) => {
 				const d = deferred();
@@ -243,7 +243,7 @@ describe("README", () => {
 		};
 		const translate = (text: string, lang: string) => (lang === "en" ? text : `${text} (${lang})`);
 		const language = c.signal("en");
-		let view: any;
+		let view!: Task<string>;
 		const r = c.root((c) => {
 			view = c.task((c) => c.suspend(api.doc(1), (doc) => (doc.translatable ? translate(doc.text, c.get(language)) : doc.text)));
 			c.effect((c) => {
@@ -261,7 +261,7 @@ describe("README", () => {
 	test("a soft shield: a token change doesn't abort the request in flight, and loads again once it lands", async () => {
 		const requests: any[] = [];
 		const api = {
-			data: (token: any, signal: any) => {
+			data: (token: unknown, signal: any) => {
 				const d = deferred();
 				const req = { token, aborted: false, answered: false, resolve: () => ((req.answered = true), d.resolve("data for " + token)) };
 				/** Only an abort before the answer cancels anything. */
@@ -271,7 +271,7 @@ describe("README", () => {
 			}
 		};
 		const authToken = c.signal("t1");
-		const shown: any[] = [];
+		const shown: unknown[] = [];
 		const r = c.root((c) => {
 			const data = c.task((c) => {
 				const token = c.get(authToken);

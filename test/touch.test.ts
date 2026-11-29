@@ -1,5 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c } from "#anod";
+import type { Compute } from "#anod";
 
 describe("c.touch()", () => {
   test("notifies subscribers without changing the value", () => {
@@ -19,7 +20,7 @@ describe("c.touch()", () => {
   test("notify from inside effect schedules to drain queue", () => {
     const s1 = c.signal(0);
     const s2 = c.signal({ count: 0 });
-    let observed: any[] = [];
+    let observed: number[] = [];
 
     c.effect((cx) => {
       observed.push(cx.get(s2).count);
@@ -55,7 +56,7 @@ describe("c.touch()", () => {
   });
 
   test("notify on a disposed compute throws", () => {
-    let cm: any;
+    let cm!: Compute<number>;
     const r = c.root((r) => {
       cm = r.compute(() => 1);
     });
@@ -87,7 +88,7 @@ describe("c.touch()", () => {
 
   test("notify() of a stale compute in a batch: readers see its new value once", () => {
     const s = c.signal(1);
-    const seen: any[] = [];
+    const seen: number[] = [];
     const d = c.compute((cx) => cx.get(s) * 2);
     const e = c.compute((cx) => cx.get(d) + 1);
     c.effect((cx) => { seen.push(cx.get(e)); });

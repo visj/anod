@@ -461,7 +461,7 @@ describe("patchDeps -- post-drop notify (checkRun must tolerate state)", () => {
         const cY = c.compute(cx => cx.get(sY));
 
         let mode = 'A';
-        let test2: any;
+        let test2!: Compute<void>;
         const r = c.root(r => {
             test2 = c.compute(cx => {
                 if (mode === 'A') {

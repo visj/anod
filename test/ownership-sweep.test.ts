@@ -329,20 +329,20 @@ describeSrc("randomized: sweeps leave no links behind", () => {
 describeSrc("a swept node is unlinked exactly once", () => {
     test("a swept bound compute's teardown leaves the reader that took its slot linked", async () => {
         const s = c.signal(0);
-        let release!: (value?: any) => void;
+        let release!: () => void;
         let k!: Compute<number>;
         const r = c.root((c) => {
             k = c.compute(s, (v) => v);
             c.spawn((c) => {
                 c.shield(true);
-                c.suspend(new Promise<any>((res) => (release = res)), () => { });
+                c.suspend(new Promise<void>((res) => (release = res)), () => { });
             });
         });
         expect(s._sub1).toBe(k);
         c.dispose(r);
         expect(k._flag & FLAG_DISPOSING).toBeTruthy();
         expect(s._sub1).toBe(null);
-        const seen: any[] = [];
+        const seen: (number | string)[] = [];
         c.root((c) => {
             c.effect(s, (v) => {
                 seen.push(v);
@@ -361,13 +361,13 @@ describeSrc("a swept node is unlinked exactly once", () => {
 
     test("a node made in a swept subtree is born swept: linked to nothing, it reads its dep", async () => {
         const s = c.signal(1);
-        let release!: (value?: any) => void;
-        const seen: any[] = [];
-        const made: any[] = [];
+        let release!: () => void;
+        const seen: number[] = [];
+        const made: (Compute<number> | Effect)[] = [];
         const r = c.root((c) => {
             c.spawn((c) => {
                 c.shield(true);
-                c.suspend(new Promise<any>((res) => (release = res)), () => {
+                c.suspend(new Promise<void>((res) => (release = res)), () => {
                     made.push(c.compute(s, (v) => v * 10));
                     made.push(c.effect(s, (v) => {
                         seen.push(v);
@@ -389,10 +389,10 @@ describeSrc("a swept node is unlinked exactly once", () => {
 describe("an eager compute swept after it was queued", () => {
     test("does not run in the flush that sweeps it", async () => {
         let resolveT!: (value: any) => void;
-        const log: any[] = [];
-        let inner: any;
+        const log: unknown[] = [];
+        let inner!: Effect;
         c.root((r) => {
-            const t = r.task((c) => c.suspend(new Promise<any>((res) => (resolveT = res))));
+            const t = r.task((c) => c.suspend(new Promise<void>((res) => (resolveT = res))));
             inner = r.effect((c) => {
                 /** A hard shield holds the disposal: the subtree is swept. */
                 c.spawn((c) => {

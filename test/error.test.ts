@@ -129,7 +129,7 @@ describe("error types", () => {
 
     test("a thrown error reaches recover as a PANIC too", () => {
       const s1 = c.signal(0);
-      let types: any[] = [];
+      let types: number[] = [];
       c.root((r) => {
         r.effect((cx) => {
           cx.recover((err) => {
@@ -210,7 +210,7 @@ describe("Defect identity", () => {
   test("a PANIC keeps its identity through a compute chain to an effect's handler", () => {
     const s = c.signal(0);
     let seen = null;
-    let a: any;
+    let a!: Compute<number>;
     c.root((r) => {
       a = r.compute((cx) => {
         if (cx.get(s) === 1) {
@@ -218,7 +218,7 @@ describe("Defect identity", () => {
         }
         return 0;
       });
-      const b = r.compute((cx) => (cx.get(a) as any) + 1);
+      const b = r.compute((cx) => cx.get(a) + 1);
       const d = r.compute((cx) => cx.get(b) + 1);
       r.recover((err) => {
         seen = err;
@@ -237,7 +237,7 @@ describe("Defect identity", () => {
     const a = c.compute((cx) => (cx.get(s) === 1 ? cx.refuse("deep") : 1));
     const b = c.compute((cx) => cx.get(a) + 1);
     const d = c.compute((cx) => cx.get(b) + 1);
-    const seen: any[] = [];
+    const seen: Defect<unknown>[] = [];
     c.root((r) => {
       r.effect((cx) => {
         cx.recover((err) => seen.push(err));
@@ -292,7 +292,7 @@ describe("c.error()", () => {
   });
 
   test("returns the Defect without throwing, the one c.get() throws, and the reader lives on", () => {
-    const seen: any[] = [];
+    const seen: unknown[] = [];
     let e!: Effect;
     c.root((r) => {
       const bad = r.compute(() => {
@@ -333,7 +333,7 @@ describe("reading a failed compute", () => {
       }
       return v;
     });
-    const log: any[] = [];
+    const log: (number | string)[] = [];
     c.root((r) => {
       r.effect((cx) => {
         try {
@@ -350,7 +350,7 @@ describe("reading a failed compute", () => {
 
   test("a compute that catches the read returns its fallback and is not failed", () => {
     const s = c.signal(0);
-    const log: any[] = [];
+    const log: (string | number)[] = [];
     const a = c.compute((cx) => (cx.get(s) === 1 ? cx.refuse("a") : cx.get(s)));
     const safe = c.compute((cx) => {
       try {
@@ -389,8 +389,8 @@ describe("reading a failed compute", () => {
 
   test("an EAGER compute that panics on a write: the writer gets nothing, its reader's handler gets the same Defect", () => {
     const s = c.signal(0);
-    const seen: any[] = [];
-    let comp: any;
+    const seen: Defect<unknown>[] = [];
+    let comp!: Compute<number>;
     c.root((r) => {
       comp = r.compute((cx) => {
         if (cx.get(s) === 1) {
@@ -411,9 +411,9 @@ describe("reading a failed compute", () => {
 
   test("two computes reading each other: the reader's handler sees a PANIC holding Error('Cycle detected')", () => {
     const s = c.signal(0);
-    const log: any[] = [];
+    const log: string[] = [];
     c.root((r) => {
-      let b: any;
+      let b!: Compute<number>;
       const a = r.compute((cx) => (cx.get(s) === 1 ? cx.get(b) : 0));
       b = r.compute((cx) => cx.get(a));
       r.effect((cx) => {
@@ -440,8 +440,8 @@ describe("reading a failed compute", () => {
 describe("whose handlers a compute's error goes to", () => {
   test("a compute of root A read by an effect of root B fails: B's handler is asked, A's is not", () => {
     const s = c.signal(0);
-    const log: any[] = [];
-    let comp: any;
+    const log: string[] = [];
+    let comp!: Compute<number>;
     c.root((a) => {
       a.recover((err) => log.push("A:" + err.error));
       comp = a.compute((cx) => {
@@ -461,8 +461,8 @@ describe("whose handlers a compute's error goes to", () => {
 
   test("a compute whose cleanup throws when another tree pulls it: the reader's handler sees it, its owner's is not asked", () => {
     const s = c.signal(0);
-    const log: any[] = [];
-    let comp: any;
+    const log: string[] = [];
+    let comp!: Compute<number>;
     c.root((a) => {
       a.effect((e1) => {
         e1.recover((err) => log.push("E1:" + err.error));

@@ -23,7 +23,7 @@ function manual() {
 	return {
 		calls,
 		thenable: {
-			then(res: any, rej: any) {
+			then(res: unknown, rej: unknown) {
 				calls.push([res, rej]);
 			}
 		} as PromiseLike<any>
@@ -39,7 +39,7 @@ function syncSocket() {
 	return {
 		next(): PromiseLike<any> {
 			return {
-				then(res: any) {
+				then(res: unknown) {
 					pending = res;
 				}
 			} as any;
@@ -63,7 +63,7 @@ describe("foreign thenables", () => {
 	test("a thenable that calls back twice does not answer the next step", async () => {
 		const { calls, thenable } = manual();
 		const d = deferred();
-		const seen: any[] = [];
+		const seen: string[] = [];
 		const t = c.task((c) => c.suspend(thenable, (a) => {
 			seen.push("a=" + a);
 			return c.suspend(d.promise, (b) => {
@@ -86,7 +86,7 @@ describe("foreign thenables", () => {
 	test("a thenable that resolves and then rejects does not reject the next step", async () => {
 		const { calls, thenable } = manual();
 		const d = deferred();
-		const seen: any[] = [];
+		const seen: string[] = [];
 		const t = c.task((c) => c.suspend(thenable, () => c.suspend(d.promise, (b) => {
 			seen.push("b=" + b);
 			return seen.length;
@@ -117,7 +117,7 @@ describe("teardown", () => {
 	 *  was the generator's finally. */
 	test("a write that takes the place of the load never runs the next step from a cleanup", async () => {
 		const last = c.signal("none");
-		const log: any[] = [];
+		const log: string[] = [];
 		let task: any;
 		const r = c.root((r) => {
 			task = r.task((c) => {
@@ -159,7 +159,7 @@ describe("teardown", () => {
 	 *  re-run as on a disposal. */
 	test("a cleanup made in a spawn's cleanup during a re-run belongs to the run that ended", async () => {
 		const s = c.signal(0);
-		const log: any[] = [];
+		const log: string[] = [];
 		const sp = c.spawn((c) => {
 			const n = c.get(s);
 			c.cleanup(() => {
@@ -181,7 +181,7 @@ describe("pinned (passing)", () => {
 			throw new Error("bad");
 		});
 		const loading = c.task((c) => c.suspend(new Promise(() => {}), () => {}));
-		const seen: any[] = [];
+		const seen: string[] = [];
 		const t = c.task((c) => c.suspend(bad, () => { }, (err) => {
 			seen.push(err instanceof Defect ? (err.error as Error).message : "raw");
 			return c.suspend(loading, () => { }, (err) => {
@@ -211,7 +211,7 @@ describe("pinned (passing)", () => {
 	test("a cleanup on a re-run of a spawn waiting in a step sees the controller aborted and may still write through c", async () => {
 		const s = c.signal(0);
 		const out = c.signal("none");
-		const seen: any[] = [];
+		const seen: string[] = [];
 		const sp = c.spawn((c) => {
 			const n = c.get(s);
 			const ctrl = c.controller();
@@ -230,7 +230,7 @@ describe("pinned (passing)", () => {
 
 	test("a write that takes the place of the load runs the cleanups once and drops its late value", async () => {
 		const d = deferred();
-		const log: any[] = [];
+		const log: string[] = [];
 		const t = c.task((c) => {
 			c.cleanup(() => {
 				log.push("finally");
@@ -254,7 +254,7 @@ describe("pinned (passing)", () => {
 
 	test("an eager task waiting in a step tears its old run down at once on a dep change", () => {
 		const s = c.signal(0);
-		const log: any[] = [];
+		const log: string[] = [];
 		const t = c.task(
 			(c) => {
 				const n = c.get(s);
@@ -327,7 +327,7 @@ describe("pinned (passing)", () => {
 	test("a shielded spawn waiting in a step: dispose() lets it finish, dispose(true) tears it down at once", async () => {
 		const d1 = deferred();
 		const d2 = deferred();
-		const log: any[] = [];
+		const log: string[] = [];
 		const a = c.spawn((c) => {
 			c.shield(true);
 			c.cleanup(() => {
@@ -377,7 +377,7 @@ describe("pinned (passing)", () => {
 
 	test("a suspend whose argument runs another task's steps synchronously keeps both values apart", async () => {
 		const s = c.signal(1);
-		const inner = c.task((c) => c.suspend(c.get(s) * 10, (v) => c.suspend((v as any) + 1, (w) => w)));
+		const inner = c.task((c) => c.suspend(c.get(s) * 10, (v) => c.suspend(v + 1, (w) => w)));
 		const outer = c.task((c) =>
 			/** Pulling inner (stale) runs its steps, and their suspends,
 			 *  while this suspend's argument is evaluated. */

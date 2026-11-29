@@ -19,7 +19,7 @@ describe("abort on a dependency change", () => {
      *  PORTED to callbacks (2026-11-28). */
     test("a loading task with no readers aborts its request when its dep changes", async () => {
         const id = c.signal(1);
-        const ctrls: any[] = [];
+        const ctrls: AbortController[] = [];
         c.root((c) => {
             c.task(id, (v, c) => {
                 ctrls.push(c.controller());
@@ -37,7 +37,7 @@ describe("uncovered guarantees (passing)", () => {
         /** README Stale activation safety: "If a run suspends on 10 tasks, it continues once all 10 have settled, each with a valid value"; docs/reference/06-tearing: "Bob | a1, a2 is never shown". */
         const s = c.signal(1);
         const loads = { a: [] as any[], b: [] as any[] };
-        const seen: any[] = [];
+        const seen: string[] = [];
         c.root((c) => {
             const a = c.task(s, (v, c) => {
                 const d = deferred();
@@ -72,7 +72,7 @@ describe("uncovered guarantees (passing)", () => {
     test("a token that changes while its soft-shielded request is in flight re-runs the task even when that request fails", async () => {
         /** The token refresh case, where the old token's request is the one that fails: a soft shield re-runs a run that fails too. */
         const token = c.signal("t1");
-        const calls: any[] = [];
+        const calls: string[] = [];
         const loads: any[] = [];
         c.root((c) => {
             const data = c.task((c) => {

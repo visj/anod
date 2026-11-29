@@ -37,7 +37,7 @@ describe("a task bound to a task", () => {
 
 	test("chains: each link waits for the one before, and a change re-runs only the links after it", async () => {
 		const id = c.signal(1);
-		const loads: any[] = [];
+		const loads: string[] = [];
 		const user = c.task(id, (i) => {
 			loads.push("user" + i);
 			return Promise.resolve({ team: "t" + i });
@@ -47,7 +47,7 @@ describe("a task bound to a task", () => {
 			return Promise.resolve([u.team + "/a", u.team + "/b"]);
 		});
 		const count = c.task(projects, (list) => list.length);
-		const shown: any[] = [];
+		const shown: string[] = [];
 		c.effect((c) => {
 			shown.push(c.loading([user, projects, count]) ? "loading" : c.get(count) + " " + c.get(projects)[0]);
 		});
@@ -68,7 +68,7 @@ describe("a task bound to a task", () => {
 
 	test("waits for each reload, and its fn runs once, on the new value, with its prev", async () => {
 		const id = c.signal(1);
-		const runs: any[] = [];
+		const runs: unknown[][] = [];
 		const user = c.task(id, (i) => Promise.resolve("u" + i));
 		const label = c.task(user, (u, c, prev) => {
 			runs.push([u, prev]);
@@ -102,7 +102,7 @@ describe("a task bound to a task", () => {
 	test("a task that failed and loads again is waited for, not failed on", async () => {
 		const id = c.signal(1);
 		const user = c.task(id, (i) => i === 1 ? Promise.reject(new Error("first")) : Promise.resolve("u" + i));
-		const seen: any[] = [];
+		const seen: string[] = [];
 		const label = c.task(user, (u) => {
 			seen.push(u);
 			return u;
@@ -123,7 +123,7 @@ describe("a task bound to a task", () => {
 	test("a reload superseded before it lands runs the fn once, on the last value", async () => {
 		const id = c.signal(1);
 		const user = c.task(id, (i) => new Promise<any>((res) => setTimeout(() => res("u" + i), 5)));
-		const seen: any[] = [];
+		const seen: unknown[] = [];
 		const label = c.task(user, (u) => {
 			seen.push(u);
 			return u;
@@ -131,7 +131,7 @@ describe("a task bound to a task", () => {
 		c.effect((c) => { c.get(label); });
 		c.set(id, 2);
 		c.set(id, 3);
-		await new Promise<any>((res) => setTimeout(res, 30));
+		await new Promise<void>((res) => setTimeout(res, 30));
 		expect(seen).toEqual(["u3"]);
 		expect(c.peek(label)).toBe("u3");
 	});
@@ -141,7 +141,7 @@ describe("a spawn bound to a task", () => {
 	test("waits for each load, and runs once per settle", async () => {
 		const id = c.signal(1);
 		const user = c.task(id, (i) => Promise.resolve("u" + i));
-		const got: any[] = [];
+		const got: string[] = [];
 		const r = c.root((r) => {
 			r.spawn(user, (u) => {
 				got.push(u);
@@ -159,7 +159,7 @@ describe("bound to anything else, the fn runs on the value as it is", () => {
 	test("a task bound to a channel sees what posts wrote while they settle", async () => {
 		const likes = c.channel(1);
 		const d = deferred();
-		const seen: any[] = [];
+		const seen: number[] = [];
 		const label = c.task(likes, (n) => {
 			seen.push(n);
 			return n + " likes";
@@ -182,7 +182,7 @@ describe("bound to anything else, the fn runs on the value as it is", () => {
 	test("a compute bound to a loading task gets its value as it is: only async nodes wait", async () => {
 		const d = deferred();
 		const user = c.task(() => d.promise, "none");
-		const seen: any[] = [];
+		const seen: unknown[] = [];
 		const label = c.compute(user, (u) => {
 			seen.push(u);
 			return u;
@@ -254,19 +254,19 @@ describe("a setup and the thenable it returns race", () => {
 
 	test("a stale async setup's resolve is dropped: the run that re-ran settles", async () => {
 		const s = c.signal(1);
-		const log: any[] = [];
+		const log: string[] = [];
 		const t = c.task((c) => {
 			const v = c.get(s);
 			// @ts-expect-error: an async setup that takes resolve is an error in TypeScript; this pins the race
 			c.suspend(async (resolve) => {
-				await new Promise<any>((res) => setTimeout(res, 5));
+				await new Promise<void>((res) => setTimeout(res, 5));
 				log.push("resolve " + v);
 				resolve(v);
 			});
 		});
 		c.effect((c) => { c.get(t); });
 		c.set(s, 2);
-		await new Promise<any>((res) => setTimeout(res, 30));
+		await new Promise<void>((res) => setTimeout(res, 30));
 		expect(log).toEqual(["resolve 1", "resolve 2"]);
 		expect(c.peek(t)).toBe(2);
 	});

@@ -1,6 +1,7 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
+import type { Compute } from "#anod";
 
 const tick = () => Promise.resolve();
 
@@ -869,7 +870,7 @@ describe("edge cases", () => {
         });
 
         test("c.get() of a disposed compute in an effect reaches the owner's recover as a PANIC", () => {
-            let c1: any;
+            let c1!: Compute<number>;
             const r1 = c.root(r => { c1 = r.compute(() => 1); });
             const s1 = c.signal(0);
             let caught = null;
@@ -969,7 +970,7 @@ describe("edge cases", () => {
                 const v = c.get(s1);
                 return v > 0 ? v + c.get(f)! : v;
             });
-            let resolve!: (value?: any) => void;
+            let resolve!: (value?: unknown) => void;
             const p = new Promise(r => { resolve = r; });
             c.task(c => {
                 c.get(d);
@@ -990,7 +991,7 @@ describe("edge cases", () => {
         test("selection: changing the selected id re-runs only the old and the new row", () => {
             const selected = c.signal(1);
             const runs = [0, 0, 0, 0, 0];
-            const state: any[] = [];
+            const state: boolean[] = [];
             for (let i = 0; i < 5; i++) {
                 const isSelected = c.compute(selected, id => id === i);
                 c.effect(isSelected, on => {

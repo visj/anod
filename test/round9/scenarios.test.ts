@@ -7,6 +7,7 @@
 import { describe, test, expect, describeSrc } from "#test-runner";
 import { c } from "#anod";
 import type { SenderFields } from "#anod-internal";
+import type { Task } from "#anod";
 
 /* ------------------------------------------------------------------ */
 /* Harness                                                             */
@@ -132,7 +133,7 @@ describe("findings", () => {
 	 */
 	test("switching user while a joined page waits on one of its two queries starts both requests at once", async () => {
 		const api = makeApi();
-		const ui: any[] = [];
+		const ui: unknown[] = [];
 		const id = c.signal(1);
 		c.root((c) => {
 			const user = c.task(id, (i, c) => c.suspend(api.call("user" + i), (v) => v));
@@ -175,10 +176,10 @@ describe("findings", () => {
 	 */
 	test("a message handler writing through its spawn's c while the spawn waits reads its write back", async () => {
 		const incoming = c.signal(null);
-		let onMessage!: (m: any) => void;
+		let onMessage!: (m: unknown) => void;
 		c.root((c) => {
 			c.spawn((c) => {
-				onMessage = (m: any) => c.set(incoming, m);
+				onMessage = (m: unknown) => c.set(incoming, m);
 				c.suspend(never(), () => {});
 			});
 		});
@@ -199,7 +200,7 @@ describe("uncovered guarantees (passing)", () => {
 		const api = makeApi();
 		const draft = c.signal("a");
 		const doc = c.channel("");
-		const ui: any[] = [];
+		const ui: unknown[] = [];
 		c.root((c) => {
 			c.effect(draft, (d, c) => {
 				c.post(doc, (c) => {
@@ -222,7 +223,7 @@ describe("uncovered guarantees (passing)", () => {
 
 	test("old route's request is aborted, its late response never shows, and the new route renders", async () => {
 		const api = makeApi();
-		const ui: any[] = [];
+		const ui: unknown[] = [];
 		const route = c.signal("home");
 		const app = c.root((c) => {
 			c.effect(route, (r, c) => {
@@ -246,7 +247,7 @@ describe("uncovered guarantees (passing)", () => {
 		const trap = trapRejections();
 		try {
 			const api = makeApi();
-			const ui: any[] = [];
+			const ui: unknown[] = [];
 			const app = c.root((c) => {
 				const user = c.task((c) => c.suspend(api.call("user", c.controller().signal), (v) => v));
 				c.spawn((c) => {
@@ -276,7 +277,7 @@ describe("uncovered guarantees (passing)", () => {
 	});
 	test("user -> projects -> details: switching user mid-chain aborts the chain and shows only the new user's data", async () => {
 		const api = makeApi();
-		const ui: any[] = [];
+		const ui: unknown[] = [];
 		const userId = c.signal(1);
 		c.root((c) => {
 			const user = c.task(userId, (id, c) => c.suspend(api.call("user" + id, c.controller().signal), (v) => v));
@@ -326,7 +327,7 @@ describe("uncovered guarantees (passing)", () => {
 
 	test("a route with a shielded save: the route change waits for it, a sibling keeps updating, and the route re-runs once with the latest", async () => {
 		const api = makeApi();
-		const log: any[] = [];
+		const log: unknown[] = [];
 		const route = c.signal("edit");
 		const header = c.signal(0);
 		const app = c.root((c) => {
@@ -387,7 +388,7 @@ describe("uncovered guarantees (passing)", () => {
 		const api = makeApi();
 		const q = c.signal("");
 		let live = 0;
-		const ui: any[] = [];
+		const ui: unknown[] = [];
 		c.root((c) => {
 			const results = c.task(q, (text, c) => {
 				const sig = c.controller().signal;
@@ -460,7 +461,7 @@ describeSrc("uncovered guarantees (passing): long sessions", () => {
 		const tick = c.signal(0);
 		const show = c.signal(true);
 		const r = c.task((c) => c.suspend(never()), 0);
-		const tasks: any[] = [];
+		const tasks: Task<void>[] = [];
 		c.root((c) => {
 			const viaStep = c.task((c) => c.suspend(never(), () => {}));
 			const viaCallback = c.task((c) => c.suspend(never(), () => {}));

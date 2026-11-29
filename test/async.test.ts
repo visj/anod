@@ -1,7 +1,7 @@
 import { describe, test, expect, msg, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { RootContext, Spawn, Task } from "#anod";
+import type { RootContext, Spawn, Task, TaskReader } from "#anod";
 
 const tick = () => Promise.resolve();
 /** Three microtasks: enough for a returned promise or a step to settle. */
@@ -46,7 +46,7 @@ function fakeApi() {
 describe("async", () => {
   describe("promise", () => {
     test("is loading while the promise is pending", async () => {
-      let resolve!: (value?: any) => void;
+      let resolve!: (value?: unknown) => void;
       const c1 = c.task((c) => {
         return new Promise((r) => {
           resolve = r;
@@ -138,7 +138,7 @@ describe("async", () => {
       const c1 = c.task((c) => {
         return Promise.resolve(42);
       });
-      let received: any = void 0;
+      let received: unknown = void 0;
 
       c.effect((c) => {
         received = c.get(c1);
@@ -151,7 +151,7 @@ describe("async", () => {
     });
 
     test("ignores stale promise when signal updates before it resolves", async () => {
-      const resolvers: any[] = [];
+      const resolvers: ((value: unknown) => void)[] = [];
       const s1 = c.signal(0);
 
       const c1 = c.task((c) => {
@@ -306,7 +306,7 @@ describe("async", () => {
 
     test("a captured context is the activation's, and ends when the task runs again", async () => {
       const s1 = c.signal(1);
-      let captured: any;
+      let captured!: TaskReader;
       const c1 = c.task((c) => {
         if (captured === void 0) {
           captured = c;
@@ -484,7 +484,7 @@ describe("async", () => {
 
     test("never resumes when node is disposed", async () => {
       let continued = false;
-      let resolve!: (value?: any) => void;
+      let resolve!: (value?: unknown) => void;
       const c1 = c.task((c) => {
         c.suspend(
           new Promise((r) => {
@@ -659,7 +659,7 @@ describe("async", () => {
 
     test("each run gets a fresh controller", async () => {
       const s1 = c.signal(1);
-      let controllers: any[] = [];
+      let controllers: AbortController[] = [];
 
       const c1 = c.task((c) => {
         controllers.push(c.controller());
@@ -696,7 +696,7 @@ describe("async", () => {
     });
 
     test("slow-path: spawn waits on a loading task", async () => {
-      let resolve!: (value?: any) => void;
+      let resolve!: (value?: unknown) => void;
       const taskA = c.task((c) => {
         return new Promise((r) => {
           resolve = r;
@@ -719,7 +719,7 @@ describe("async", () => {
     });
 
     test("waiting spawn re-runs before task settles: waiter removed", async () => {
-      let resolve!: (value?: any) => void;
+      let resolve!: (value?: unknown) => void;
       const taskA = c.task((c) => {
         return new Promise((r) => {
           resolve = r;
@@ -781,7 +781,7 @@ describe("async", () => {
     });
 
     test("multiple waiters on the same task", async () => {
-      let resolve!: (value?: any) => void;
+      let resolve!: (value?: unknown) => void;
       const taskA = c.task((c) => {
         return new Promise((r) => {
           resolve = r;
@@ -811,7 +811,7 @@ describe("async", () => {
     });
 
     test("task waiting on another task (chained)", async () => {
-      let resolve!: (value?: any) => void;
+      let resolve!: (value?: unknown) => void;
       const taskA = c.task((c) => {
         return new Promise((r) => {
           resolve = r;
@@ -857,7 +857,7 @@ describe("async", () => {
     });
 
     test("dispose waiter while waiting: no crash", async () => {
-      let resolve!: (value?: any) => void;
+      let resolve!: (value?: unknown) => void;
       const taskA = c.task((c) => {
         return new Promise((r) => {
           resolve = r;
@@ -885,7 +885,7 @@ describe("async", () => {
 
   describe("loading suppresses downstream", () => {
     test("effect does not re-run when a task dependency changes while loading", async () => {
-      let resolve1, resolve2: any;
+      let resolve1, resolve2!: (value: number | PromiseLike<number>) => void;
       const s1 = c.signal(1);
       let taskRuns = 0;
       const c1 = c.task((c) => {
@@ -941,7 +941,7 @@ describe("async", () => {
       }, 0);
       const c2 = c.compute((c) => c.get(c1) * 10);
       let runs = 0;
-      let observed: any = void 0;
+      let observed: number | undefined = void 0;
 
       c.effect((c) => {
         observed = c.get(c2);
@@ -1004,7 +1004,7 @@ describe("async", () => {
 
   describe("pending", () => {
     test("returns true when task is loading", async () => {
-      let resolve!: (value?: any) => void;
+      let resolve!: (value?: unknown) => void;
       const taskA = c.task((c) => {
         return new Promise((r) => { resolve = r; });
       });
@@ -1034,7 +1034,7 @@ describe("async", () => {
     });
 
     test("subscribes to the task: effect re-runs on settle", async () => {
-      let resolve!: (value?: any) => void;
+      let resolve!: (value?: unknown) => void;
       const taskA = c.task((c) => {
         return new Promise((r) => { resolve = r; });
       });
@@ -1060,7 +1060,7 @@ describe("async", () => {
     });
 
     test("works with array of tasks", async () => {
-      let resolveA!: (value: unknown) => void, resolveB: any;
+      let resolveA!: (value: unknown) => void, resolveB!: (value: unknown) => void;
       const taskA = c.task((c) => new Promise((r) => { resolveA = r; }));
       const taskB = c.task((c) => new Promise((r) => { resolveB = r; }));
 
@@ -1072,7 +1072,7 @@ describe("async", () => {
         if (c.loading([taskA, taskB])) {
           return;
         }
-        observed = (c.get(taskA) as any) + (c.get(taskB) as any);
+        observed = (c.get(taskA) as any) + c.get(taskB);
       });
 
       expect(runs).toBe(1);
@@ -1096,7 +1096,7 @@ describe("async", () => {
         c.suspend(Promise.resolve(), () => n);
       });
       await settle();
-      const seen: any[] = [];
+      const seen: string[] = [];
       c.effect((c) => {
         const n = c.get(t);
         seen.push(c.loading(t) ? `${n} loading` : `${n}`);
@@ -1113,7 +1113,7 @@ describe("async", () => {
         c.suspend(Promise.resolve(), () => n);
       });
       await settle();
-      const seen: any[] = [];
+      const seen: boolean[] = [];
       c.effect((c) => {
         seen.push(c.loading(t));
       });
@@ -1124,12 +1124,12 @@ describe("async", () => {
 
     test("a callback suspend that loads again tells its readers", () => {
       const name = c.signal("a");
-      let resolve!: (value?: any) => void;
+      let resolve!: () => void;
       const t = c.task(name, (n, c) => {
         c.suspend((res) => { resolve = () => res(n); });
       });
       resolve();
-      const seen: any[] = [];
+      const seen: (string | void)[] = [];
       c.effect((c) => {
         seen.push(c.loading(t) ? "loading" : c.get(t));
       });
@@ -1144,7 +1144,7 @@ describe("async", () => {
         c.suspend(Promise.resolve(), () => "same");
       });
       await settle();
-      const seen: any[] = [];
+      const seen: boolean[] = [];
       c.effect((c) => {
         seen.push(c.loading(t));
       });
@@ -1155,7 +1155,7 @@ describe("async", () => {
 
     test("a task that runs again while loading doesn't tell its readers twice", async () => {
       const page = c.signal(1);
-      let resolve!: (value?: any) => void;
+      let resolve!: () => void;
       const t = c.task(page, (n, c) => new Promise((r) => { resolve = () => r(n); }));
       resolve();
       await settle();
@@ -1176,9 +1176,9 @@ describe("async", () => {
 
     test("a spawn waiting on a task that loads again stays suspended", async () => {
       const page = c.signal(1);
-      let resolve!: (value?: any) => void;
+      let resolve!: () => void;
       const t = c.task(page, (n, c) => new Promise((r) => { resolve = () => r(n); }));
-      const seen: any[] = [];
+      const seen: unknown[] = [];
       let runs = 0;
       c.spawn((c) => {
         runs++;
@@ -1204,7 +1204,7 @@ describe("async", () => {
           c.suspend(Promise.resolve(), () => "posts" + n);
         });
       });
-      const seen: any[] = [];
+      const seen: string[] = [];
       c.effect((c) => {
         const u = c.get(user);
         const p = c.get(posts);
@@ -1223,9 +1223,9 @@ describe("async", () => {
     });
 
     test("c.loading() only counts what was read before it", async () => {
-      let resolve!: (value?: any) => void;
+      let resolve!: (value?: unknown) => void;
       const t = c.task((c) => new Promise((r) => { resolve = r; }));
-      const seen: any[] = [];
+      const seen: boolean[][] = [];
       c.effect((c) => {
         const before = c.loading();
         c.get(t);
@@ -1239,7 +1239,7 @@ describe("async", () => {
 
     test("c.loading() in a first run sees a loading dep that isn't the first read", async () => {
       const ready = c.signal("ready");
-      let resolve!: (value?: any) => void;
+      let resolve!: (value?: unknown) => void;
       const t = c.task((c) => new Promise((r) => { resolve = r; }));
       let seen = null;
       c.effect((c) => {
@@ -1261,7 +1261,7 @@ describe("async", () => {
       });
       await settle();
       const s = c.signal("plain");
-      const seen: any[] = [];
+      const seen: boolean[] = [];
       c.effect((c) => {
         c.get<string | void>(c.get(useTask) ? t : s);
         seen.push(c.loading());
@@ -1281,8 +1281,8 @@ describe("async", () => {
         c.suspend(Promise.resolve(), () => n);
       });
       await settle();
-      const stable: any[] = [];
-      const bound: any[] = [];
+      const stable: boolean[] = [];
+      const bound: boolean[] = [];
       c.effect((c) => {
         c.get(t);
         stable.push(c.loading());
@@ -1297,7 +1297,7 @@ describe("async", () => {
     });
 
     test("c.loading() in a step sees the deps read in it", async () => {
-      let resolve!: (value?: any) => void;
+      let resolve!: (value?: unknown) => void;
       const t = c.task((c) => new Promise((r) => { resolve = r; }));
       let seen = null;
       c.spawn((c) => {
@@ -1445,7 +1445,7 @@ describe("EAGER tasks", () => {
       const v = c.get(s);
       return v > 10 ? Promise.resolve(v) : v * 2;
     }, 0, Mode.Eager);
-    const seen: any[] = [];
+    const seen: number[] = [];
     c.effect((c) => {
       seen.push(c.get(t));
     });
@@ -1462,7 +1462,7 @@ describe("EAGER tasks", () => {
       return Promise.resolve(v);
     }, 0, Mode.Eager);
     await flush();
-    const seen: any[] = [];
+    const seen: ((number | boolean | Defect<unknown>)[])[] = [];
     c.effect((c) => {
       seen.push([c.loading(t), c.peek(t)]);
     });
@@ -1478,7 +1478,7 @@ describe("EAGER tasks", () => {
     /** README EAGER: computes and tasks re-evaluate at once on a change instead of on read. */
     const api = fakeApi();
     const id = c.signal(1);
-    let t: any;
+    let t!: Task<unknown>;
     const r = c.root((r) => {
       t = r.task(id, (i, c) => c.suspend(api(i, c.controller().signal), (v) => v), void 0, Mode.Eager);
     });
@@ -1488,8 +1488,8 @@ describe("EAGER tasks", () => {
     api.calls[1].resolve("two");
     await flush();
     let got = null;
-    r.spawn((c: any) => {
-      c.suspend(t, (v: any) => {
+    r.spawn((c) => {
+      c.suspend(t, (v: unknown) => {
         got = v;
       });
     });
@@ -1518,7 +1518,7 @@ describe("EAGER tasks", () => {
     const src = c.task(s, (v, c) => {
       c.suspend(tick(), () => v);
     });
-    const seen: any[] = [];
+    const seen: void[] = [];
     const e = c.task((c) => {
       c.suspend(src, (v) => {
         seen.push(v);
@@ -1543,7 +1543,7 @@ describe("a loading task whose re-run ends synchronously", () => {
       }
       return 0;
     }, 0);
-    const seen: any[] = [];
+    const seen: boolean[] = [];
     c.effect((c) => {
       seen.push(c.loading(t));
     });
@@ -1560,7 +1560,7 @@ describe("a loading task whose re-run ends synchronously", () => {
     const mode = c.signal(1);
     const d = deferred();
     const t = c.task((c) => (c.get(mode) === 1 ? d.promise : "sync"), 0);
-    const seen: any[] = [];
+    const seen: unknown[] = [];
     c.spawn((c) => {
       c.suspend(t, (v) => {
         seen.push(v);
@@ -1577,7 +1577,7 @@ describe("a loading task whose re-run ends synchronously", () => {
     const mode = c.signal(1);
     const d = deferred();
     const t = c.task((c) => (c.get(mode) === 1 ? d.promise : "sync"), 0);
-    const seen: any[] = [];
+    const seen: unknown[] = [];
     c.spawn((c) => {
       c.suspend(t, (v) => {
         seen.push(v);
@@ -1607,8 +1607,8 @@ describe("a loading task whose re-run ends synchronously", () => {
       }
       return d.promise;
     });
-    const errs: any[] = [];
-    const got: any[] = [];
+    const errs: string[] = [];
+    const got: unknown[] = [];
     c.spawn((c) => {
       c.recover((e) => {
         errs.push((e.error as Error).message);
@@ -1638,7 +1638,7 @@ describe("a loading task whose re-run ends synchronously", () => {
       }
       return "fine";
     });
-    const seen: any[] = [];
+    const seen: ((string | boolean | null)[])[] = [];
     c.effect((c) => {
       seen.push([c.loading(t), c.error(t) ? (c.error(t)!.error as Error).message : null]);
     });
@@ -1660,7 +1660,7 @@ describe("a loading task whose re-run ends synchronously", () => {
       c.get(s);
       return c.suspend(a, (av) => c.suspend(b, (bv) => av + bv));
     });
-    const seen: any[] = [];
+    const seen: boolean[] = [];
     c.effect((c) => {
       seen.push(c.loading(t));
     });
@@ -1725,7 +1725,7 @@ describe("c.loading() and c.error() over tasks", () => {
 
   test("c.loading(task) in a step subscribes: the spawn runs again when the task settles", async () => {
     /** README: "c.loading(sender) subscribes to a sender and returns true if it is loading." */
-    const log: any[] = [];
+    const log: string[] = [];
     let g!: ReturnType<typeof gate>;
     const r = c.root((r) => {
       g = gate(r);
@@ -1870,7 +1870,7 @@ describe("STABLE tasks over async first runs", () => {
 describe("controller across a run", () => {
   test("a completed spawn's controller is not aborted until the spawn re-runs", async () => {
     const s = c.signal(0);
-    const ctrls: any[] = [];
+    const ctrls: AbortController[] = [];
     c.spawn((c) => {
       c.get(s);
       ctrls.push(c.controller());
@@ -1885,7 +1885,7 @@ describe("controller across a run", () => {
 
   test("c.controller() in a step callback is the fn's controller, and is aborted when the task re-runs", async () => {
     const s = c.signal(0);
-    const ctrls: any[] = [];
+    const ctrls: AbortController[][] = [];
     const t = c.task((c) => {
       c.get(s);
       const a = c.controller();
@@ -1906,7 +1906,7 @@ describe("controller across a run", () => {
 
   test("c.controller() inside a setup function is the fn's controller, aborted when the node re-runs", async () => {
     const s = c.signal(0);
-    const pairs: any[] = [];
+    const pairs: AbortController[][] = [];
     const r = c.root((r) => {
       const t = r.task((cx) => {
         cx.get(s);
@@ -1952,7 +1952,7 @@ describe("controller across a run", () => {
 
 describe("version across a run", () => {
   test("a setup-form task's c.version() is the same in the setup and in a resolve made later", async () => {
-    const versions: any[] = [];
+    const versions: number[] = [];
     let fire!: () => void;
     const r = c.root((r) => {
       const t = r.task((cx) => {
@@ -2021,7 +2021,7 @@ describe("a soft shield in async runs", () => {
       ds.push(d);
       c.suspend(d.promise, () => v);
     });
-    const seen: any[] = [];
+    const seen: ((boolean | void)[])[] = [];
     c.effect((c) => {
       seen.push([c.loading(t), c.get(t)]);
     });
@@ -2070,7 +2070,7 @@ describe("waiting on a task", () => {
     /** README Task: "They run again when it settles, even to an equal value." */
     const s = c.signal(0);
     const ds = [deferred(), deferred()];
-    const log: any[] = [];
+    const log: unknown[] = [];
     const r = c.root((r) => {
       const t = r.task((cx) => ds[cx.get(s)].promise);
       r.spawn((cx) => {
@@ -2092,7 +2092,7 @@ describe("waiting on a task", () => {
     /** README Task: readers run when the task starts loading again. */
     const id = c.signal(1);
     const reqs: any[] = [];
-    const got: any[] = [];
+    const got: unknown[] = [];
     const r = c.root((r) => {
       const t = r.task(id, (i, c) => {
         const d = deferred();
@@ -2124,7 +2124,7 @@ describe("waiting on a task", () => {
     const id = c.signal(1);
     const reqsA: any[] = [];
     const b = deferred<string>();
-    const log: any[] = [];
+    const log: string[] = [];
     const r = c.root((r) => {
       const ta = r.task(id, (i, c) => {
         const d = deferred();
@@ -2161,7 +2161,7 @@ describe("waiting on a task", () => {
     await flush();
     expect(c.peek(t)).toBe("v1");
     c.set(id, 2);
-    const got: any[] = [];
+    const got: void[] = [];
     c.spawn((c) => {
       c.suspend(t, (v) => {
         got.push(v);
@@ -2181,7 +2181,7 @@ describe("waiting on a task", () => {
       return d.promise;
     });
     let runs = 0;
-    const got: any[] = [];
+    const got: unknown[] = [];
     c.spawn((c) => {
       runs++;
       c.suspend(t, (v) => {
@@ -2202,7 +2202,7 @@ describe("waiting on a task", () => {
 
   test("a spawn waiting on its own child task gets its value, and re-running disposes the child without failing the new run", async () => {
     const s = c.signal(0);
-    const log: any[] = [];
+    const log: (string | void)[] = [];
     c.spawn((c) => {
       c.recover((e) => {
         log.push("recover " + (e.error as Error).message);
@@ -2227,7 +2227,7 @@ describe("waiting on a task", () => {
      *  it runs when the task settles, before the task's readers run, so
      *  it is not stale yet. The reader then disposes the spawn. */
     const g = deferred();
-    const log: any[] = [];
+    const log: string[] = [];
     const show = c.signal(true);
     let sp!: Spawn;
     const r = c.root((r) => {
@@ -2258,7 +2258,7 @@ describe("waiting on a task", () => {
     /** README c.recover(): a rejected promise is a panic; README Spawn: re-runs when dependencies change (the task it waited on). */
     const id = c.signal(1);
     const reqs: any[] = [];
-    const log: any[] = [];
+    const log: string[] = [];
     const r = c.root((r) => {
       const t = r.task(id, (i, c) => {
         const d = deferred();
@@ -2287,7 +2287,7 @@ describe("waiting on a task", () => {
     /** README Task: "The old promise is discarded if still pending. When the new result arrives, the spawn re-runs." */
     const id = c.signal(1);
     const reqs: any[] = [];
-    const rendered: any[] = [];
+    const rendered: string[] = [];
     const r = c.root((r) => {
       const a = r.task(id, (i, c) => {
         const d = deferred();
@@ -2316,7 +2316,7 @@ describe("waiting on a task", () => {
 describe("wait cycles", () => {
   test("two tasks waiting on each other fail with a Cycle detected PANIC instead of staying loading", async () => {
     const go = c.signal(false);
-    let b: any;
+    let b!: Task<number>;
     const a = c.task((c) => {
       if (c.get(go)) {
         c.suspend(b, (v) => v);
@@ -2338,7 +2338,7 @@ describe("wait cycles", () => {
 
   test("a three-task wait cycle fails with Cycle detected instead of staying loading", async () => {
     const gate = deferred();
-    let a, b: any, cc: any;
+    let a, b!: Task<0 | undefined>, cc!: Task<0 | undefined>;
     const go = c.signal(false);
     a = c.task((c) => {
       if (!c.get(go)) return 0;
@@ -2391,7 +2391,7 @@ describe("wait cycles", () => {
 
   test("a cycle closed in a later step fails both tasks, and they recover once it is broken", async () => {
     const link = c.signal(true);
-    let b: any;
+    let b!: Task<string>;
     const a = c.task((c) => c.suspend(tick(), () => c.suspend(b, (v) => "a:" + v)));
     b = c.task((c) => {
       if (c.get(link)) {
@@ -2435,7 +2435,7 @@ describe("wait cycles", () => {
 
   test("a task that waits on itself in a step fails instead of loading forever", async () => {
     /** README §2: a wait that would never settle throws rather than stays loading; reading yourself is ILLEGAL_READ. */
-    let t: any;
+    let t!: Task<void>;
     const r = c.root((r) => {
       t = r.task((cx) => {
         cx.suspend(tick(), () => cx.suspend(t, (v) => v));
@@ -2452,7 +2452,7 @@ describe("one wait at a time", () => {
   test("two suspends of the same loading task: the second throws SUSPEND_TWICE, and the first resolves", async () => {
     const g = deferred<number>();
     let runs = 0;
-    const log: any[] = [];
+    const log: unknown[] = [];
     const r = c.root((r) => {
       const t = r.task((cx) => cx.suspend(g.promise, (v) => v));
       r.spawn((cx) => {
@@ -2523,7 +2523,7 @@ describe("shields over suspends", () => {
     /** README c.shield(true): it holds "until the activation ends: when the function returns or throws, when its promise settles". */
     const api = fakeApi();
     const draft = c.signal("v1");
-    const log: any[] = [];
+    const log: string[] = [];
     const r = c.root((r) => {
       r.spawn((c) => {
         const v = c.get(draft);
@@ -2550,7 +2550,7 @@ describe("shields over suspends", () => {
   test("a shielded save that waits on a task owned by the same root, with the root disposed, still gets the task's value", async () => {
     /** README c.shield(true): "Meanwhile, the disposed subtree is frozen ... The shielded activation keeps going"; the task it waits on settles. */
     const d = deferred();
-    const log: any[] = [];
+    const log: string[] = [];
     const r = c.root((r) => {
       const token = r.task((c) => c.suspend(d.promise, (v) => v));
       r.spawn((c) => {
@@ -2568,9 +2568,9 @@ describe("shields over suspends", () => {
 
   test("a shielded save waiting on a task that another root disposes is told, ends, and its pending change re-runs it", async () => {
     /** README Stale activation safety: "A shielded node ... is told"; c.shield(true) ends when its run fails. */
-    let t: any;
+    let t!: Task<unknown>;
     const n = c.signal(1);
-    const log: any[] = [];
+    const log: string[] = [];
     const holder = c.root((r) => {
       t = r.task((c) => c.suspend(new Promise(() => { }), (v) => v));
     });
@@ -2600,7 +2600,7 @@ describe("shields over suspends", () => {
 
 describe("waiting on a task that is written", () => {
   test("a task waiting on a loading task settles with a plain write to it, and the late load is dropped", async () => {
-    let res!: (value?: any) => void;
+    let res!: (value?: unknown) => void;
     const r = c.task(() => new Promise((x) => (res = x)), 0);
     const t = c.task((c) => c.suspend(r, (v) => (v as any) + 1));
     c.set(r, 5);
@@ -2615,7 +2615,7 @@ describe("waiting on a task that is written", () => {
   test("a spawn waiting on a channel whose post fails gets the channel's error, and runs again once the channel is written", async () => {
     const r = c.channel(1);
     const d = deferred();
-    const failed: any[] = [];
+    const failed: string[] = [];
     const owner = c.root((c) => {
       c.recover((e) => {
         failed.push((e.error as Error).message);
@@ -2625,8 +2625,8 @@ describe("waiting on a task that is written", () => {
         return d.promise;
       });
     });
-    const got: any[] = [];
-    const errs: any[] = [];
+    const got: number[] = [];
+    const errs: string[] = [];
     const sp = c.spawn((c) => {
       c.recover((e) => {
         errs.push((e.error as Error).message);
@@ -2657,7 +2657,7 @@ describe("waiting on a task that is written", () => {
       c.set(r, 2);
       return d.promise;
     });
-    const log: any[] = [];
+    const log: string[] = [];
     const sp = c.spawn((c) => {
       c.suspend(r, (v) => {
         log.push("got " + v);
@@ -2685,7 +2685,7 @@ describe("a lazy task whose dep changes while it loads", () => {
   }
 
   test("aborts the request at once, drops its answer, and re-runs on the next read", async () => {
-    const log: any[] = [];
+    const log: string[] = [];
     const fetch = fakeFetch(log);
     const id = c.signal(1);
     const rejected: unknown[] = [];

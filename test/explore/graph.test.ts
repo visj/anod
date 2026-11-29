@@ -63,7 +63,7 @@ describeSrc("dynamic dependencies", () => {
             runs++;
             return cx.get(cond) ? cx.get(a) : cx.get(b);
         });
-        const seen: any[] = [];
+        const seen: string[] = [];
         c.effect((cx) => {
             seen.push(cx.get(pick));
         });
@@ -227,7 +227,7 @@ describeSrc("dynamic dependencies", () => {
             }
             return total;
         });
-        const seen: any[] = [];
+        const seen: number[] = [];
         c.effect((cx) => {
             seen.push(cx.get(sum));
         });
@@ -311,7 +311,7 @@ describeSrc("dynamic dependencies", () => {
         let use = true;
         const x = c.compute((cx) => (use ? cx.get(y) : -1));
         const trig = c.signal(0);
-        const seen: any[] = [];
+        const seen: number[] = [];
         c.effect((cx) => {
             cx.get(trig);
             seen.push(cx.get(x));
@@ -342,7 +342,7 @@ describeSrc("dynamic dependencies", () => {
             const v = cx.get(a);
             cx.suspend(Promise.resolve(), () => v + cx.get(xc));
         });
-        const seen: any[] = [];
+        const seen: (string | void)[] = [];
         const app = c.root((r) => {
             r.effect((cx) => {
                 seen.push(cx.loading(t) ? "loading" : cx.get(t));
@@ -362,7 +362,7 @@ describeSrc("dynamic dependencies", () => {
         const useB = c.signal(false);
         const doubled = c.compute(a, (v) => v * 2);
         const tripled = c.compute(b, (v) => v * 3);
-        const seen: any[] = [];
+        const seen: number[] = [];
         const e = c.effect((cx) => {
             let v = cx.get(doubled);
             if (cx.get(useB)) {
@@ -395,7 +395,7 @@ describeSrc("version stamping across nesting", () => {
             return cx.get(a) + 100;
         });
         let runs = 0;
-        const seen: any[] = [];
+        const seen: number[][] = [];
         const e = c.effect((cx) => {
             runs++;
             const x = cx.get(a);
@@ -428,7 +428,7 @@ describeSrc("version stamping across nesting", () => {
         const flip = c.signal(false);
         const left = c.compute((cx) => (cx.get(flip) ? cx.get(b) * 10 + cx.get(a) : cx.get(a) * 10 + cx.get(b)));
         const right = c.compute((cx) => (cx.get(flip) ? cx.get(a) - cx.get(b) : cx.get(b) - cx.get(a)));
-        const seen: any[] = [];
+        const seen: number[][] = [];
         const e = c.effect((cx) => {
             const l = cx.get(left);
             const x = cx.get(a);
@@ -458,7 +458,7 @@ describeSrc("version stamping across nesting", () => {
             return cx.get(a) + cx.get(b);
         }, void 0, Mode.Lazy);
         expect(lazyRuns).toBe(0);
-        const seen: any[] = [];
+        const seen: number[] = [];
         const e = c.effect((cx) => {
             const x = cx.get(a);
             seen.push(x + cx.get(lazy)!);
@@ -476,7 +476,7 @@ describeSrc("version stamping across nesting", () => {
     test("compute created inside an effect run reads a dep the effect already read", () => {
         const a = c.signal(1);
         const b = c.signal(1);
-        const seen: any[] = [];
+        const seen: number[][] = [];
         let made!: Compute<number>;
         const r = c.root((r) => {
             r.effect((cx) => {
@@ -549,7 +549,7 @@ describe("glitch freedom", () => {
             }
             layer = next;
         }
-        const seen: any[] = [];
+        const seen: number[][] = [];
         const tops = layer;
         c.effect((cx) => {
             seen.push(tops.map((t) => cx.get(t)));
@@ -568,7 +568,7 @@ describe("glitch freedom", () => {
         const s = c.signal(1);
         const mids = Array.from({ length: 100 }, (_, i) => c.compute((cx) => cx.get(s) + i));
         const total = c.compute((cx) => mids.reduce((acc, m) => acc + cx.get(m), 0));
-        const seen: any[] = [];
+        const seen: number[][] = [];
         c.effect((cx) => {
             seen.push([cx.get(s), cx.get(total)]);
         });
@@ -583,7 +583,7 @@ describe("glitch freedom", () => {
         const parity = c.compute((cx) => cx.get(s) % 2);
         const half = c.compute((cx) => Math.floor(cx.get(s) / 2));
         let runs = 0;
-        const seen: any[] = [];
+        const seen: number[][] = [];
         c.effect((cx) => {
             runs++;
             seen.push([cx.get(parity), cx.get(half)]);
@@ -613,7 +613,7 @@ describe("glitch freedom", () => {
             topRuns++;
             return flags.map((f) => (cx.get(f) ? 1 : 0)).join("");
         });
-        const seen: any[] = [];
+        const seen: string[] = [];
         c.effect((cx) => {
             seen.push(cx.get(top));
         });
@@ -640,7 +640,7 @@ describe("glitch freedom", () => {
             prev = c.compute((cx) => cx.get(up) + 1);
         }
         const last = prev;
-        const seen: any[] = [];
+        const seen: number[] = [];
         c.effect((cx) => {
             seen.push(cx.get(last));
         });
@@ -659,7 +659,7 @@ describe("lazy pull", () => {
             runs++;
             return cx.get(s) + 1;
         });
-        const seen: any[] = [];
+        const seen: number[] = [];
         const e = c.effect((cx) => {
             seen.push(cx.get(x));
         });
@@ -701,7 +701,7 @@ describe("lazy pull", () => {
         const s = c.signal(1);
         const x = c.compute((cx) => cx.get(s) * 3);
         const show = c.signal(true);
-        const seen: any[] = [];
+        const seen: (number | null)[] = [];
         c.effect((cx) => {
             seen.push(cx.get(show) ? cx.get(x) : null);
         });
@@ -775,7 +775,7 @@ describeSrc("options", () => {
             runs++;
             return cx.get(flag) ? cx.get(a) : -1;
         }, void 0, Mode.Stable);
-        const seen: any[] = [];
+        const seen: number[] = [];
         c.effect((cx) => {
             seen.push(cx.get(x));
         });
@@ -810,7 +810,7 @@ describeSrc("options", () => {
      */
     test("bound effect with LAZY skips its initial run", () => {
         const s = c.signal(1);
-        const seen: any[] = [];
+        const seen: number[] = [];
         c.effect(s, (v) => {
             seen.push(v);
         }, Mode.Lazy);
@@ -828,7 +828,7 @@ describeSrc("options", () => {
         }, void 0, Mode.Lazy);
         c.set(s, 2);
         expect(runs).toBe(0);
-        const seen: any[] = [];
+        const seen: number[] = [];
         c.effect((cx) => {
             seen.push(cx.get(x));
         });
@@ -945,7 +945,7 @@ describeSrc("options", () => {
 describe("nested creation and disposed deps", () => {
     test("owned compute is disposed on re-run; reading the old one throws ILLEGAL_READ", () => {
         const s = c.signal(1);
-        const computes: any[] = [];
+        const computes: Compute<number>[] = [];
         const app = c.root((r) => {
             r.effect((cx) => {
                 const local = c.signal(cx.get(s) * 10);
@@ -973,12 +973,12 @@ describe("nested creation and disposed deps", () => {
     });
 
     test("an effect whose dep was disposed stops reacting and re-reading it throws", () => {
-        let a: any;
+        let a!: Compute<number>;
         const other = c.root((r) => {
             a = r.compute(() => 1);
         });
         const b = c.signal(1);
-        const errors: any[] = [];
+        const errors: string[] = [];
         let runs = 0;
         const app = c.root((r) => {
             r.recover((err) => {
@@ -1035,7 +1035,7 @@ describe("nested creation and disposed deps", () => {
             }
             return v;
         });
-        const seen: any[] = [];
+        const seen: number[] = [];
         const errors = [];
         const app = c.root((r) => {
             r.effect((cx) => {
@@ -1057,7 +1057,7 @@ describe("nested creation and disposed deps", () => {
 
     test("effect created in an effect reads a signal created in the same run", () => {
         const outer = c.signal(1);
-        const seen: any[] = [];
+        const seen: unknown[] = [];
         let local: any = null;
         const app = c.root((r) => {
             r.effect((cx) => {

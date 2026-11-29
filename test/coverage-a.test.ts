@@ -1,5 +1,6 @@
 import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
+import type { Compute } from "#anod";
 
 /** Branches only reached by unusual graphs. */
 
@@ -30,8 +31,8 @@ describe("a walk that loops around a linked cycle", () => {
       });
     });
     b = c.compute((cx) => (cx.loading(a), 1));
-    const errors: any[] = [];
-    const seen: any[] = [];
+    const errors: string[] = [];
+    const seen: unknown[] = [];
     const r = c.root((r) => {
       r.recover((err) => { errors.push(message(err)); });
       r.effect((cx) => { seen.push(cx.get(b)); });
@@ -63,7 +64,7 @@ describe("a queued write to a node that is torn down before it lands", () => {
     test(`a ${kind} frozen by a disposal that waits for a shield keeps its last value, and drops the write`, async () => {
       const d = deferred();
       let w: any;
-      const seen: any[] = [];
+      const seen: unknown[] = [];
       const r = c.root((r) => {
         r.spawn((cx) => {
           w = kind === "task" ? cx.task(() => Promise.resolve(0)) : cx.compute(() => 0);
@@ -86,8 +87,8 @@ describe("a queued write to a node that is torn down before it lands", () => {
     });
 
     test(`a ${kind} written and disposed in one batch takes no write`, async () => {
-      let w: any;
-      const seen: any[] = [];
+      let w!: Compute<number>;
+      const seen: unknown[] = [];
       const r = c.root((r) => {
         w = kind === "task" ? r.task(() => Promise.resolve(0)) : r.compute(() => 0);
         r.effect((cx) => { seen.push(cx.loading(w) ? "loading" : cx.get(w)); });

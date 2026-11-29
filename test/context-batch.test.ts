@@ -1,5 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c } from "#anod";
+import type { RootContext } from "#anod";
 
 /* c.batch(fn) is on every context: fn gets that context, and what it   */
 /* writes lands together. A disposed compute's, effect's or root's      */
@@ -8,13 +9,13 @@ import { c } from "#anod";
 /* -------------------------------------------------------------------- */
 
 const ENDED = "Cannot use the context of a run that has ended";
-const tick = () => new Promise<any>((resolve) => setTimeout(resolve, 0));
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 describe("c.batch(fn)", () => {
   test("on the global c, writes land together, and it returns what fn returns", () => {
     const a = c.signal(1);
     const b = c.signal(1);
-    const seen: any[] = [];
+    const seen: number[] = [];
     c.effect((c) => { seen.push(c.get(a) + c.get(b)); });
     const out = c.batch((cx) => {
       expect(cx).toBe(c);
@@ -29,7 +30,7 @@ describe("c.batch(fn)", () => {
   test("a listener's batch through an effect's c is one transaction, and fn gets that c", () => {
     const a = c.signal(1);
     const b = c.signal(1);
-    const seen: any[] = [];
+    const seen: number[] = [];
     let listener!: () => void;
     const r = c.root((r) => {
       r.effect((c) => { seen.push(c.get(a) + c.get(b)); });
@@ -50,7 +51,7 @@ describe("c.batch(fn)", () => {
     const a = c.signal(0);
     const b = c.signal(0);
     const s = c.signal(0);
-    const seen: any[] = [];
+    const seen: number[][] = [];
     c.effect((c) => { seen.push([c.get(a), c.get(b)]); });
     c.effect(s, (v, cx) => {
       if (v === 1) {
@@ -65,7 +66,7 @@ describe("c.batch(fn)", () => {
   test("in a step, its writes land with the step's", async () => {
     const a = c.signal(0);
     const b = c.signal(0);
-    const seen: any[] = [];
+    const seen: number[][] = [];
     const r = c.root((r) => {
       r.effect((c) => { seen.push([c.get(a), c.get(b)]); });
       r.spawn((c) => {
@@ -98,7 +99,7 @@ describe("c.batch(fn)", () => {
 
   test("in a post, fn gets the post's c, and its writes are the post's", () => {
     const t = c.channel(0);
-    let inner: any;
+    let inner: unknown;
     c.post(t, (pc) => {
       pc.batch((cx) => {
         inner = cx;
@@ -135,7 +136,7 @@ describe("a disposed node's context", () => {
 
   test("a root's c throws on set, touch and batch from outside a run", () => {
     const s = c.signal(0);
-    let ctx: any;
+    let ctx!: RootContext;
     const r = c.root((r) => { ctx = r; });
     c.dispose(r);
     expect(() => ctx.set(s, 1)).toThrow(ENDED);

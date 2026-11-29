@@ -1,6 +1,7 @@
 import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
+import type { Compute, Task } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = async (n = 5) => {
@@ -21,7 +22,7 @@ describe("suspend([tasks]) consistency", () => {
      */
     const url = c.signal("/api");
     const trigger = c.signal(0);
-    let resolveA!: (value: unknown) => void, resolveB: any;
+    let resolveA!: (value: unknown) => void, resolveB!: (value: unknown) => void;
 
     const taskA = c.task((cx) => {
       let u = cx.get(url);
@@ -78,7 +79,7 @@ describe("suspend([tasks]) consistency", () => {
      * While waiting for taskB, taskA goes back to loading.
      * suspend must wait for taskA to settle again.
      */
-    let resolveA!: (value: unknown) => void, resolveB: any, resolveC: any;
+    let resolveA!: (value: unknown) => void, resolveB!: (value: unknown) => void, resolveC!: (value: unknown) => void;
     const s = c.signal(0);
 
     const taskA = c.task((cx) => {
@@ -135,7 +136,7 @@ describe("suspend([tasks]) consistency", () => {
 
 describe("suspend([tasks]) keeps its own copy of the array", () => {
   function deferred() {
-    let resolve!: (value?: any) => void;
+    let resolve!: (value?: unknown) => void;
     const promise = new Promise((r) => {
       resolve = r;
     });
@@ -163,7 +164,7 @@ describe("suspend([tasks]) keeps its own copy of the array", () => {
 
   test("a member whose re-run changes the array while the wait reads it does not change the wait", async () => {
     const s = c.signal(1);
-    const arr: any[] = [];
+    const arr: (Compute<number> | Task<number>)[] = [];
     const a = c.compute((cx) => {
       const v = cx.get(s);
       if (v === 2) {
@@ -191,7 +192,7 @@ describe("suspend([tasks]) keeps its own copy of the array", () => {
 
 describe("suspend([tasks]) cycles", () => {
   function later() {
-    let resolve!: (value?: any) => void;
+    let resolve!: (value?: unknown) => void;
     const promise = new Promise((r) => { resolve = r; });
     return { promise, resolve };
   }
@@ -199,7 +200,7 @@ describe("suspend([tasks]) cycles", () => {
   test("an array wait that closes a cycle fails with a cycle error", async () => {
     const gate = later();
     const ready = c.signal(1);
-    let t2: any;
+    let t2: unknown;
     const t1 = c.task((c) => {
       return c.suspend(gate.promise, () => c.suspend([ready, t2], (v) => v));
     }, 0);
@@ -214,7 +215,7 @@ describe("suspend([tasks]) cycles", () => {
     const gate = later();
     const phase = c.signal(0);
     const ready = c.signal(1);
-    let t2: any;
+    let t2!: Task<unknown>;
     let rejected = null;
     const t1 = c.task((c) => {
       if (c.get(phase) === 0) {
@@ -272,7 +273,7 @@ describe("suspend([tasks]) members", () => {
   test("a loading task listed twice calls the step once, with its value twice", async () => {
     const d = deferred();
     const t = c.task((c) => c.suspend(d.promise, (v) => v));
-    const got: any[] = [];
+    const got: ([unknown, unknown] | string)[] = [];
     c.spawn((c) => {
       c.suspend([t, t], (v) => {
         got.push(v);
@@ -287,7 +288,7 @@ describe("suspend([tasks]) members", () => {
   });
 
   test("an empty array calls back with [] once the fn returns", async () => {
-    const order: any[] = [];
+    const order: ((string | [])[] | string)[] = [];
     c.spawn((c) => {
       c.suspend([], (v) => {
         order.push(["cb", v]);
@@ -300,14 +301,14 @@ describe("suspend([tasks]) members", () => {
   test("a signal member is read when the last member settles, and a write to it re-runs the waiter", async () => {
     const s = c.signal(1);
     const d = deferred();
-    const log: any[] = [];
+    const log: unknown[][] = [];
     c.spawn((c) => {
       c.suspend([s, c.task((c) => c.suspend(d.promise, (v) => v))], ([a, b]) => {
         log.push([a, b]);
       });
     });
     const t = c.task((c) => c.suspend(Promise.resolve(10), (v) => v));
-    const sums: any[] = [];
+    const sums: number[] = [];
     c.spawn((c) => {
       c.suspend([t, s], ([a, b]) => {
         sums.push(a + b);
@@ -329,7 +330,7 @@ describe("suspend([tasks]) members", () => {
     c.peek(lazy);
     const d = deferred();
     const blocker = c.task((c) => c.suspend(d.promise, (v) => v));
-    const got: any[] = [];
+    const got: [unknown, string][] = [];
     c.spawn((c) => {
       c.suspend([blocker, lazy], (v) => {
         got.push(v);
@@ -346,8 +347,8 @@ describe("suspend([tasks]) members", () => {
     const b = c.signal(0);
     const c3 = c.signal(0);
     const c4 = c.signal(0);
-    let d1!: { promise: Promise<any>; resolve: (value?: any) => void; reject: (error?: unknown) => void; }, d2: any;
-    const log: any[] = [];
+    let d1!: { promise: Promise<any>; resolve: (value?: unknown) => void; reject: (error?: unknown) => void; }, d2: any;
+    const log: string[] = [];
     c.root((r) => {
       const t1 = r.task((cx) => {
         cx.get(a);
@@ -447,12 +448,12 @@ describe("suspend([tasks]) disposed members", () => {
   });
 
   test("two members disposed together, or one task listed twice, reject the wait once", async () => {
-    let a: any, b: any;
+    let a!: Task<unknown>, b!: Task<unknown>;
     const owner = c.root((c) => {
       a = c.task((c) => c.suspend(new Promise(() => {}), (v) => v), 0);
       b = c.task((c) => c.suspend(new Promise(() => {}), (v) => v), 0);
     });
-    const calls: any[] = [];
+    const calls: (string | number)[] = [];
     c.spawn((c) => {
       c.suspend([a, b], () => calls.push("ok"), (e) => {
         calls.push(e.type);
@@ -488,7 +489,7 @@ describe("suspend([tasks]) waits left behind once it resolves", () => {
     const d = deferred();
     const d2 = deferred();
     const t0 = c.task((c) => c.suspend(d.promise, (v) => v));
-    const log: any[] = [];
+    const log: string[] = [];
     c.spawn((c) => {
       c.finalize(() => log.push("fin"));
       c.suspend([t0, t0], () => c.suspend(d2.promise, (x) => {
@@ -511,7 +512,7 @@ describe("suspend([tasks]) reloads side by side", () => {
       const open: Record<string, (value: string) => void> = {};
       const call = (key: string) => new Promise<string>((resolve) => { sent.push(key); open[key] = resolve; });
       const id = c.signal(1);
-      const shown: any[] = [];
+      const shown: string[] = [];
       const app = c.root((c) => {
         const slow = c.task(id, (i, c) => c.suspend(call("slow" + i), (v) => v));
         const fast = c.task(id, (i, c) => c.suspend(call("fast" + i), (v) => v));

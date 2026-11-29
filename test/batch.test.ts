@@ -75,7 +75,7 @@ describe("batch", () => {
 
     test("nodes created in a batch run with the values before it, then with the batch's", () => {
         const s1 = c.signal(1);
-        const seen: any[] = [];
+        const seen: (number | Defect<unknown> | string)[] = [];
         let c1!: Compute<number>;
         c.batch(() => {
             c.set(s1, 2);
@@ -92,7 +92,7 @@ describe("batch", () => {
     test("batch() inside an effect's run queues its writes like the run's own", () => {
         const s1 = c.signal(0);
         const out = c.signal(0);
-        const seen: any[] = [];
+        const seen: number[] = [];
         c.effect(c => { seen.push(c.get(out)); });
         c.effect(c => {
             const v = c.get(s1);
@@ -107,7 +107,7 @@ describe("batch", () => {
 
     test("flush() inside a batch drains what was queued, and the batch goes on", () => {
         const s1 = c.signal(0);
-        const seen: any[] = [];
+        const seen: (number | string)[] = [];
         c.effect(c => { seen.push(c.get(s1)); });
         c.batch(() => {
             c.set(s1, 1);
@@ -123,7 +123,7 @@ describe("batch", () => {
         test("a throw in the batch fn commits the writes before it, and is rethrown as a PANIC", () => {
             const s1 = c.signal(0);
             const s2 = c.signal(0);
-            const log: any[] = [];
+            const log: number[][] = [];
             c.effect(c => { log.push([c.get(s1), c.get(s2)]); });
             const err = thrown(() => c.batch(() => {
                 c.set(s1, 1);
@@ -141,7 +141,7 @@ describe("batch", () => {
             const s1 = c.signal(0);
             const s2 = c.signal(0);
             const s3 = c.signal(0);
-            const log: any[] = [];
+            const log: number[][] = [];
             c.effect(c => { log.push([c.get(s1), c.get(s2), c.get(s3)]); });
             c.batch(() => {
                 c.set(s1, 1);
@@ -160,7 +160,7 @@ describe("batch", () => {
             /** Changed 2026-11-23 (snapshot): an updater runs at the call, so its throw is the writer's. */
             const s1 = c.signal(0);
             const s2 = c.signal(0);
-            const log: any[] = [];
+            const log: number[][] = [];
             c.effect(c => { log.push([c.get(s1), c.get(s2)]); });
             const err = thrown(() => c.batch(() => {
                 c.set(s1, () => { throw new Error("u"); });

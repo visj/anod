@@ -6,7 +6,7 @@ import { c } from "#anod";
 /* once. What it returns is ignored.                                    */
 /* -------------------------------------------------------------------- */
 
-const tick = () => new Promise<any>((resolve) => setTimeout(resolve, 0));
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 describe("c.touch(s, fn)", () => {
   test("changes the value in place, keeps the object, and notifies", () => {
@@ -51,7 +51,7 @@ describe("c.touch(s, fn)", () => {
     const next = { a: 0 };
     const m = c.signal(first);
     const s = c.signal(0);
-    const seen: any[] = [];
+    const seen: { a: number; }[] = [];
     c.effect(m, (val) => { seen.push(val); });
     c.effect(s, (v) => {
       if (v === 1) {
@@ -86,7 +86,7 @@ describe("c.touch(s, fn)", () => {
 
   test("in a step, it lands when the step ends", async () => {
     const list = c.signal([] as any[]);
-    const seen: any[] = [];
+    const seen: number[] = [];
     const r = c.root((r) => {
       r.effect(list, (l) => { seen.push(l.length); });
       r.spawn((c) => {
@@ -109,7 +109,7 @@ describe("c.touch(s, fn)", () => {
       c.equal(false);
       return c.get(m);
     });
-    const seen: any[] = [];
+    const seen: string[] = [];
     c.effect(same, (o) => { seen.push("same " + o.n); });
     c.effect(forced, (o) => { seen.push("forced " + o.n); });
     c.touch(m, (o) => { o.n = 1; });

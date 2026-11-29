@@ -7,7 +7,7 @@ import { Defect } from "#anod-internal";
 /* of its run: the load started before the write.                       */
 /* -------------------------------------------------------------------- */
 
-const tick = () => new Promise<any>((resolve) => setTimeout(resolve, 0));
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 
 describe("a plain write to a loading task", () => {
@@ -26,7 +26,7 @@ describe("a plain write to a loading task", () => {
     test("of the value it already holds still ends loading, and tells its readers", () => {
         const d = deferred();
         const t = c.task(() => d.promise, "a");
-        const seen: any[] = [];
+        const seen: unknown[][] = [];
         c.effect((c) => { seen.push([c.get(t), c.loading(t)]); });
         c.batch(() => {
             c.set(t, "a");
@@ -52,7 +52,7 @@ describe("a plain write to a loading task", () => {
     test("a callback waiter resumes with the write, in the same tick", () => {
         const d = deferred();
         const t = c.task(() => d.promise, "a");
-        const got: any[] = [];
+        const got: unknown[] = [];
         const r = c.root((c) => {
             c.spawn((c) => {
                 c.suspend(t, (v) => { got.push(v); });
@@ -137,7 +137,7 @@ describe("a plain write to a loading task", () => {
         });
         await tick();
         await tick();
-        const seen: any[] = [];
+        const seen: void[] = [];
         const r = c.root((c) => {
             c.effect((c) => {
                 if (c.loading(t) && cache[c.peek(id)] !== void 0) {
@@ -159,7 +159,7 @@ describe("a plain write to a loading task", () => {
     test("a write made in a cleanup, as on unmount, takes the load's place for readers elsewhere", async () => {
         const d = deferred();
         const t = c.task(() => d.promise, "a");
-        const seen: any[] = [];
+        const seen: unknown[] = [];
         c.effect((c) => { seen.push(c.get(t)); });
         const r = c.root((c) => {
             c.cleanup(() => { c.set(t, "left"); });
@@ -173,7 +173,7 @@ describe("a plain write to a loading task", () => {
 
     test("its controller is aborted, and a new one is given to the next run", async () => {
         const s = c.signal(1);
-        const signals: any[] = [];
+        const signals: AbortSignal[] = [];
         const t = c.task((c) => {
             c.get(s);
             signals.push(c.controller().signal);
@@ -188,7 +188,7 @@ describe("a plain write to a loading task", () => {
     });
 
     test("its cleanups and finalizers run at the write", () => {
-        const log: any[] = [];
+        const log: string[] = [];
         const t = c.task((c) => {
             c.cleanup(() => { log.push("cleanup"); });
             c.finalize(() => { log.push("finalize"); });
@@ -203,7 +203,7 @@ describe("a plain write to a stale task", () => {
     test("with a load in flight: the load is aborted and cleaned up all the same", async () => {
         for (const how of ["fresh", "stale", "batch"]) {
             const s = c.signal(1);
-            const log: any[] = [];
+            const log: string[] = [];
             const t = c.task((c) => {
                 c.get(s);
                 c.controller().signal.addEventListener("abort", () => log.push("abort"));
@@ -234,7 +234,7 @@ describe("a plain write to a stale task", () => {
             const t = c.task((c) => {
                 loads++;
                 c.get(s);
-                c.suspend(new Promise<any>((resolve) => { answers.push(resolve); }), (v) => v);
+                c.suspend(new Promise<void>((resolve) => { answers.push(resolve); }), (v) => v);
             }, "seed", opts);
             const got = ["never", "never", "never"];
             const r = c.root((c) => {
@@ -281,7 +281,7 @@ describe("a plain write to a stale task", () => {
             loads++;
             const n = cx.get(id);
             cx.shield();
-            cx.suspend(new Promise<any>((resolve) => { answers.push(resolve); }), () => "L" + n);
+            cx.suspend(new Promise<void>((resolve) => { answers.push(resolve); }), () => "L" + n);
         }, "seed");
         c.set(t, "written");
         c.set(id, 2);
@@ -301,7 +301,7 @@ describe("a plain write and a soft shield", () => {
             loads++;
             const n = cx.get(id);
             cx.shield();
-            cx.suspend(new Promise<any>((resolve) => { answers.push(resolve); }), () => "L" + n);
+            cx.suspend(new Promise<void>((resolve) => { answers.push(resolve); }), () => "L" + n);
         }, "seed");
         c.set(id, 2);
         c.set(t, "written");
@@ -315,7 +315,7 @@ describe("a plain write and a soft shield", () => {
 
 describe("a plain write to a task that waits on a callback", () => {
     test("is not overwritten by a late resolve", () => {
-        let res!: (value?: any) => void;
+        let res!: (value?: unknown) => void;
         const t = c.task((c) => {
             c.suspend((resolve) => { res = resolve; });
         }, 0);
@@ -332,7 +332,7 @@ describe("a plain write to a failed task", () => {
         await tick();
         expect(t.is(Status.Error)).toBe(true);
         c.set(t, 5);
-        const seen: any[] = [];
+        const seen: unknown[] = [];
         c.effect((c) => {
             try {
                 seen.push(["value", c.get(t)]);
@@ -356,7 +356,7 @@ describe("a plain write to a failed task", () => {
     test("a reader of c.error(t) alone runs when the write replaces the error", async () => {
         const t = c.task(() => Promise.reject(new Error("net")), 1);
         await tick();
-        const seen: any[] = [];
+        const seen: boolean[] = [];
         c.effect((c) => { seen.push(c.error(t) !== null); });
         c.set(t, 5);
         expect(seen).toEqual([true, false]);
@@ -382,8 +382,8 @@ describe("a plain write to a failed task", () => {
 
 describe("a task that fails twice in a row", () => {
     test("keeps the value from before the first failure: for prev, and for an updater", async () => {
-        let res!: (value: any) => void, rej: any;
-        const prevs: any[] = [];
+        let res!: (value: unknown) => void, rej: any;
+        const prevs: string[] = [];
         const t = c.task((c, prev) => {
             prevs.push(prev);
             c.suspend((resolve, reject) => { res = resolve; rej = reject; });
@@ -397,7 +397,7 @@ describe("a task that fails twice in a row", () => {
         rej(new Error("two"));
         expect(t.is(Status.Error)).toBe(true);
         let got;
-        c.set(t, (v: any) => { got = v; return "written"; });
+        c.set(t, (v: unknown) => { got = v; return "written"; });
         expect(got).toBe("good");
         expect(c.peek(t)).toBe("written");
         expect(prevs).toEqual(["seed", "good", "good"]);

@@ -1,5 +1,6 @@
 import { describe, test, expect, collectAsync, expectCollected, deferred } from "#test-runner";
 import { c } from "#anod";
+import type { Defect } from "#anod";
 
 const tick = () => Promise.resolve();
 /** Runs n microtasks: enough for a chain of promise reactions to settle. */
@@ -244,7 +245,7 @@ describe("c.equal() on a task", () => {
             });
         }, 0);
         await flush();
-        const seen: any[] = [];
+        const seen: ((number | boolean | Defect<unknown>)[])[] = [];
         c.effect((c) => {
             seen.push([c.loading(t), c.peek(t)]);
         });
@@ -312,7 +313,7 @@ describe("c.equal() on a task", () => {
             c.equal(true);
             return void 0;
         });
-        const seen: any[] = [];
+        const seen: boolean[] = [];
         c.effect((c) => {
             seen.push(c.loading(t));
         });
@@ -330,7 +331,7 @@ describe("c.equal() on a task", () => {
             }),
             "seed"
         );
-        const seen: any[] = [];
+        const seen: unknown[][] = [];
         c.effect((c) => {
             seen.push([c.loading(t), c.get(t)]);
         });

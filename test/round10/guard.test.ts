@@ -2,7 +2,7 @@ import { describe, test, expect } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type { Spawn } from "#anod";
+import type { Root, Spawn } from "#anod";
 
 /**
  * Round 10, guarded writes: c.guard(fn). Where guard(), landGuards(),
@@ -80,7 +80,7 @@ describe("guarded writes", () => {
 	 *  SKEPTIC: CONFIRMED — the guide says "Async derivations aren't covered ... its settle later reaches the spawn as a change of its own"; an effect relaying tk to x does run the writer ([0, 7]), so the result depends only on how the resumed step is scheduled. */
 	test("a callback step that the guarded write resumes writes as from elsewhere: the writer runs", async () => {
 		const x = c.signal(0);
-		const seen: any[] = [];
+		const seen: number[] = [];
 		const r = c.root((r) => {
 			const tk = r.task((c) => c.suspend(() => {}));
 			r.spawn((c) => {
@@ -117,7 +117,7 @@ describe("guarded writes", () => {
 	 *  path? no.
 	 *  SKEPTIC: CONFIRMED — relay() -> isCurrent() returns false on (STALE & ~DISPOSING) === STALE, unhold()s the step, and unguard() clears the mark without anything queuing a re-run: the spawn stays loading for good. */
 	test("a writer waiting through a callback on the task its guard writes resumes", async () => {
-		const got: any[] = [];
+		const got: unknown[] = [];
 		let sp!: Spawn;
 		const r = c.root((r) => {
 			const tk = r.task((c) => c.suspend(() => {}));
@@ -199,7 +199,7 @@ describe("guarded writes", () => {
 	 *  SKEPTIC: NOT A BUG — posts-and-guards.md says outright that a sync node's `c` "only ends when it is disposed", so its guard lands; the design question (drop it by comparing _time) stays open for the user. */
 	test("a sync effect's guard from a run that has run again is dropped", async () => {
 		const s = c.signal(5);
-		const seen: any[] = [];
+		const seen: number[] = [];
 		const r = c.root((r) => {
 			r.effect((c) => {
 				const v = c.get(s);
@@ -332,7 +332,7 @@ describe("pinned (passing)", () => {
 	test("a writable compute that writes itself in a guard keeps the write and doesn't run again", async () => {
 		const s = c.signal(1);
 		let runs = 0;
-		const seen: any[] = [];
+		const seen: number[] = [];
 		const w = c.compute((c) => {
 			runs++;
 			const v = c.get(s) * 2;
@@ -389,7 +389,7 @@ describe("pinned (passing)", () => {
 	test("a post's first write, made in fn, is guarded; its settle is a change of its own", async () => {
 		let runs = 0;
 		let t: any;
-		let answer!: (value?: any) => void;
+		let answer!: () => void;
 		const r = c.root((r) => {
 			t = c.channel(0);
 			r.effect((c) => {
@@ -398,7 +398,7 @@ describe("pinned (passing)", () => {
 				if (runs === 1) {
 					c.guard((c) => c.post(t, (c) => {
 						c.set(t, 5);
-						c.suspend(() => new Promise<any>((res) => {
+						c.suspend(() => new Promise<void>((res) => {
 							answer = res;
 						}));
 					}));
@@ -446,8 +446,8 @@ describe("pinned (passing)", () => {
 	test("fn that writes and then disposes the writer's owner keeps the write, and other readers see it", async () => {
 		const s = c.signal(0);
 		const go = c.signal(false);
-		const seen: any[] = [];
-		let r: any;
+		const seen: number[] = [];
+		let r!: Root;
 		r = c.root((rr) => {
 			rr.effect((c) => {
 				c.get(s);

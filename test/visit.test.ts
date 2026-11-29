@@ -1,6 +1,7 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
 import { c, FLAG_VISIT } from "#anod-internal";
 import type { NodeFields } from "#anod-internal";
+import type { Task } from "#anod";
 
 /**
  * FLAG_VISIT is a scratch mark: every pass that sets it clears it again
@@ -15,7 +16,7 @@ function tick() {
 
 /** @returns {{ promise: Promise<*>, resolve: function(*): void }} */
 function later() {
-  let resolve!: (value?: any) => void;
+  let resolve!: (value?: unknown) => void;
   const promise = new Promise((r) => { resolve = r; });
   return { promise, resolve };
 }
@@ -152,7 +153,7 @@ describeSrc("FLAG_VISIT", () => {
 
   test("a detected suspend cycle leaves no mark", async () => {
     const gate = later();
-    let t2: any;
+    let t2!: Task<number>;
     const t1 = c.task((cx) => {
       cx.suspend(gate.promise, () => {
         cx.suspend(t2, (v) => v);

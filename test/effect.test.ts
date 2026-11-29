@@ -155,16 +155,16 @@ describe("effect", () => {
 
     test("bound and unbound fns get args, bound ones the dep's value first", () => {
         const s1 = c.signal(1);
-        const got: any[] = [];
+        const got: (string[] | (string | number)[])[] = [];
         c.effect((c, args) => { got.push(["u", args]); }, void 0, "A1");
-        c.effect(s1, (v: any, c: any, args: any) => { got.push(["b", v, args]); }, void 0, "A2");
+        c.effect(s1, (v, c, args) => { got.push(["b", v, args]); }, void 0, "A2");
         expect(got).toEqual([["u", "A1"], ["b", 1, "A2"]]);
     });
 
     test("an effect created by the global c inside a run is not owned by the run", () => {
         const s1 = c.signal(0);
         const s2 = c.signal(0);
-        const log: any[] = [];
+        const log: number[] = [];
         let made = false;
         c.effect(cx => {
             cx.get(s1);
@@ -200,7 +200,7 @@ describe("effect", () => {
     describe("nested effects", () => {
         test("owner effects run before leaf effects, and leaves in the order they were notified", () => {
             const s1 = c.signal(0);
-            const log: any[] = [];
+            const log: string[] = [];
             c.root(r => {
                 r.effect(c => { c.get(s1); log.push("A"); });
                 r.effect(c => { c.get(s1); log.push("B"); c.effect(() => { }); });
@@ -213,7 +213,7 @@ describe("effect", () => {
 
         test("a parent's re-run disposes its old child before the child can run with the new value", () => {
             const s1 = c.signal(0);
-            const log: any[] = [];
+            const log: string[] = [];
             c.root(r => {
                 r.effect(c => {
                     const v = c.get(s1);
@@ -227,7 +227,7 @@ describe("effect", () => {
 
         test("a grandchild queued at a deeper level is disposed by its grandparent's re-run", () => {
             const s1 = c.signal(0);
-            const log: any[] = [];
+            const log: string[] = [];
             c.root(r => {
                 r.effect(c => {
                     const v = c.get(s1);
@@ -262,7 +262,7 @@ describe("effect", () => {
 
         test("effects nested six deep each run once, outermost first, on a shared write", () => {
             const s1 = c.signal(0);
-            const order: any[] = [];
+            const order: number[] = [];
             c.root(r => {
                 const make = (c: RootContext, depth: number) => {
                     c.effect((c) => {
@@ -283,7 +283,7 @@ describe("effect", () => {
         test("a deep child re-runs alone when only its dep changes", () => {
             const a = c.signal(0);
             const b = c.signal(0);
-            const order: any[] = [];
+            const order: string[] = [];
             c.root(r => {
                 r.effect(c => {
                     c.get(a);
@@ -309,7 +309,7 @@ describe("effect", () => {
     describe("errors", () => {
         test("a run that throws with no recover disposes the effect; the rest of the queue runs, and the error escapes the write", () => {
             const s1 = c.signal(0);
-            const log: any[] = [];
+            const log: number[] = [];
             let bad!: Effect;
             c.root(r => {
                 bad = r.effect(c => {
@@ -334,7 +334,7 @@ describe("effect", () => {
 
         test("a bound effect over a compute in the error state fails without calling its fn", () => {
             const s1 = c.signal(1);
-            const log: any[] = [];
+            const log: (string | number)[] = [];
             const c1 = c.compute(c => {
                 if (c.get(s1) < 0) {
                     throw "neg";
@@ -354,7 +354,7 @@ describe("effect", () => {
     describe("bound LAZY", () => {
         test("is not run by an equal write, and runs on the first real change", () => {
             const s1 = c.signal(1);
-            const seen: any[] = [];
+            const seen: number[] = [];
             c.effect(s1, v => { seen.push(v); }, Mode.Lazy);
             c.set(s1, 1);
             expect(seen).toEqual([]);
@@ -364,7 +364,7 @@ describe("effect", () => {
 
         test("refresh() runs it with its dep's value", () => {
             const s1 = c.signal(3);
-            const seen: any[] = [];
+            const seen: number[] = [];
             const e1 = c.effect(s1, v => { seen.push(v); }, Mode.Lazy);
             c.refresh(e1);
             c.set(s1, 4);

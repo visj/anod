@@ -1,6 +1,6 @@
 import { describeSrc, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Spawn, SpawnContext, SpawnReader, Task } from "#anod";
+import type { Signal, Spawn, SpawnContext, SpawnReader, Task } from "#anod";
 import type { ReceiverFields, SenderFields } from "#anod-internal";
 
 /**
@@ -209,7 +209,7 @@ describeSrc("waiter entries", () => {
 	test("a task re-run on every keystroke while a spawn waits leaves one entry, then none once it settles", async () => {
 		const q = c.signal("");
 		const ds: any[] = [];
-		let t: any;
+		let t!: Task<unknown>;
 		const r = c.root((r) => {
 			t = r.task(q, (v, c) => {
 				const d = deferred();
@@ -259,7 +259,7 @@ describeSrc("waiter entries", () => {
 				c.suspend([t, t], () => {});
 			});
 		});
-		const log: any[] = [];
+		const log: unknown[] = [];
 		const r2 = c.root((r) => {
 			r.spawn((c) => {
 				c.shield(true);
@@ -278,7 +278,7 @@ describeSrc("waiter entries", () => {
 	});
 
 	test("a disposed spawn that waited on a task in another root leaves no link or entry on it", async () => {
-		let t: any;
+		let t!: Task<unknown>;
 		const d = deferred();
 		const holder = c.root((r) => {
 			t = r.task((c) => c.suspend(d.promise, (v) => v));
@@ -383,7 +383,7 @@ describeSrc("a task re-run while a step that linked far back still loads", () =>
 	});
 
 	test("a spawn too", async () => {
-		const sigs: any[] = [];
+		const sigs: Signal<number>[] = [];
 		for (let i = 0; i < 12; i++) {
 			sigs.push(c.signal(i));
 		}

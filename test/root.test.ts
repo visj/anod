@@ -1,7 +1,7 @@
 import { describe, test, expect, errorsOf, thrown } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Compute, Effect, Root } from "#anod";
+import type { Compute, Effect, Root, RootContext } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -70,7 +70,7 @@ describe("a root is its own tree", () => {
     test("a root created inside an effect is not owned by it: it outlives the effect's re-runs and disposal", () => {
         const s = c.signal(0);
         const inner = c.signal(0);
-        const log: any[] = [];
+        const log: (string | number)[] = [];
         let made: any = null;
         const e = c.effect((cx) => {
             cx.get(s);
@@ -92,7 +92,7 @@ describe("a root is its own tree", () => {
     });
 
     test("a root made in a root fn is its own tree: disposing the outer leaves it", () => {
-        const log: any[] = [];
+        const log: string[] = [];
         let inner!: Root;
         const r = c.root((r) => {
             inner = c.root((r2) => r2.cleanup(() => log.push("inner")));
@@ -107,7 +107,7 @@ describe("a root is its own tree", () => {
 
     test("a root and an effect on the global c that a cleanup creates both outlive the teardown", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         let inner;
         let free;
         const r = c.root((r) => {
@@ -131,7 +131,7 @@ describe("a root is its own tree", () => {
 
     test("an effect created on the global c inside another effect's run is not owned by it", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         let outer;
         let inner: any = null;
         c.root((r) => {
@@ -154,8 +154,8 @@ describe("a root is its own tree", () => {
 
     test("an effect created through the root's kept context inside another effect's run belongs to the root", () => {
         const s = c.signal(0);
-        const log: any[] = [];
-        let keep: any;
+        const log: string[] = [];
+        let keep!: RootContext;
         let made: any = null;
         const r = c.root((r) => {
             keep = r;
@@ -179,7 +179,7 @@ describe("a root is its own tree", () => {
 
 describe("a root fn that throws", () => {
     test("the children it made are disposed, its cleanups run once, and root() throws a PANIC", () => {
-        const log: any[] = [];
+        const log: string[] = [];
         let e!: Effect;
         const err = thrown(() => c.root((r) => {
             e = r.effect((cx) => cx.cleanup(() => log.push("e")));
@@ -194,7 +194,7 @@ describe("a root fn that throws", () => {
     });
 
     test("with a child whose cleanup throws: root() throws the fn's error first, the cleanup's after", () => {
-        const log: any[] = [];
+        const log: string[] = [];
         const err = thrown(() => c.root((r) => {
             r.effect((cx) => cx.cleanup(() => {
                 log.push("row");
@@ -207,13 +207,13 @@ describe("a root fn that throws", () => {
     });
 
     test("after starting a shield: root() throws at once, and the root goes when the shield ends", async () => {
-        let release!: (value?: any) => void;
-        const log: any[] = [];
+        let release!: () => void;
+        const log: string[] = [];
         const err = thrown(() => c.root((r) => {
             r.cleanup(() => log.push("root-clean"));
             r.spawn((cx) => {
                 cx.shield(true);
-                cx.suspend(new Promise<any>((res) => (release = res)), () => {
+                cx.suspend(new Promise<void>((res) => (release = res)), () => {
                     log.push("done");
                 });
             });
@@ -275,7 +275,7 @@ describe("a root fn is a run: its disposals land when it returns", () => {
     });
 
     test("a root fn that disposes its own root can still create: the teardown lands when the fn returns, its cleanup once", () => {
-        const log: any[] = [];
+        const log: (string | boolean)[] = [];
         let r!: Root;
         expect(() => {
             r = c.root((r) => {

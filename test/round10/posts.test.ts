@@ -1,6 +1,6 @@
 import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Channel, Defect, Effect, Post } from "#anod";
+import type { Channel, Defect, Effect, EffectReader, Post } from "#anod";
 
 /**
  * Round 10, writable tasks, channels and posts: the post log under
@@ -73,8 +73,8 @@ describe("channel(value)", () => {
          *  effect running again does not dispose the one it made. */
         test("one made in an effect is not disposed when the effect runs again, and a post on it settles as usual", () => {
             const s = c.signal(0);
-            const chans: any[] = [];
-            const answers: any[] = [];
+            const chans: Channel<number>[] = [];
+            const answers: ((value: void | PromiseLike<void>) => void)[] = [];
             c.effect((c) => {
                 c.get(s);
                 const t = c.channel(1);
@@ -125,7 +125,7 @@ describe("a post through a context that has ended", () => {
      *  SKEPTIC: CONFIRMED. */
     test("a disposed root's or effect's c.post() throws, and fn never runs", () => {
         const t = c.channel(1);
-        let rc: any, ec: any;
+        let rc: any, ec!: EffectReader;
         const r = c.root((c) => { rc = c; });
         const e = c.effect((c) => { ec = c; });
         c.dispose(r);
@@ -149,7 +149,7 @@ describe("posts and their request", () => {
         test("a fn or a step that throws after c.suspend() sends no request", async () => {
             const t = c.channel(1);
             let sent = 0;
-            let answer: any;
+            let answer!: (value: void | PromiseLike<void>) => void;
             const thrown = catching(() => {
                 c.post(t, (c) => {
                     c.set(t, 2);
@@ -290,7 +290,7 @@ describe("failure routing", () => {
         test("a reader told of the failure reads the channel no longer loading, and the write taken back", () => {
             const t = c.channel(1);
             let fail!: (error?: unknown) => void;
-            const seen: any[] = [];
+            const seen: ((string | boolean)[])[] = [];
             c.root((c) => {
                 c.effect((c) => {
                     const err = c.error(t);
@@ -435,7 +435,7 @@ describe("pinned (passing): posts that settle out of order", () => {
     test("a batch in a post's step lands together, and on failure only the write to its channel is taken back", async () => {
         const t = c.channel(1);
         const u = c.channel(1);
-        const seen: any[] = [];
+        const seen: ((string | number)[])[] = [];
         c.effect((c) => { seen.push([c.error(t) !== null ? "error" : c.get(t), c.get(u)]); });
         const d = deferred();
         let fail!: (error?: unknown) => void;
@@ -458,7 +458,7 @@ describe("pinned (passing): posts that settle out of order", () => {
 
     test("a post made inside a post sends after it, and both writes stay in order", () => {
         const qty = c.channel(1);
-        const answers: any[] = [];
+        const answers: ((value: void | PromiseLike<void>) => void)[] = [];
         c.post(qty, (c) => {
             c.set(qty, 2);
             c.post(qty, (c) => {
@@ -480,7 +480,7 @@ describe("pinned (passing): writes to tasks mid-run", () => {
     test("a task's step that writes the task itself: the write wins over its return, readers see it once", async () => {
         const d = deferred();
         const box: any = {};
-        const seen: any[] = [];
+        const seen: unknown[] = [];
         box.t = c.task((c) => {
             c.suspend(d.promise, () => {
                 c.set(box.t, 5);
@@ -499,7 +499,7 @@ describe("pinned (passing): writes to tasks mid-run", () => {
         let runs = 0;
         /** Through an array: the single callback form is the next test. */
         const t2 = c.task((c) => { runs++; c.suspend([t1], (vs) => vs[0] + 1); });
-        const seen: any[] = [];
+        const seen: ((boolean | void)[])[] = [];
         c.effect((c) => { seen.push([c.get(t2), c.loading(t2)]); });
         c.set(t2 as any, 50);
         d.resolve(1);

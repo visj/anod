@@ -1,6 +1,6 @@
 import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Signal, Spawn } from "#anod";
+import type { Signal, Spawn, Task } from "#anod";
 import type { Deferred } from "#test-runner";
 
 /**
@@ -36,7 +36,7 @@ describe("a soft-shielded task", () => {
     const s = c.signal(1);
     const log: any[] = [];
     const { t, loads } = shieldedTask(s, log);
-    const seen: any[] = [];
+    const seen: string[] = [];
     const r = c.root((r) => {
       r.effect((cx) => {
         seen.push(cx.loading(t) ? "loading" : cx.get(t));
@@ -57,9 +57,9 @@ describe("a soft-shielded task", () => {
 
   test("a change before the shield ends the run as usual: the shield holds from the call on", async () => {
     const s = c.signal(1);
-    const log: any[] = [];
-    const gates: any[] = [];
-    const loads: any[] = [];
+    const log: string[] = [];
+    const gates: Deferred<unknown>[] = [];
+    const loads: Deferred<string>[] = [];
     const t = c.task((cx) => {
       const v = cx.get(s);
       cx.controller().signal.addEventListener("abort", () => log.push("abort " + v));
@@ -130,7 +130,7 @@ describe("a soft-shielded task", () => {
     const s = c.signal(1);
     const log: any[] = [];
     const { t, loads } = shieldedTask(s, log);
-    const got: any[] = [];
+    const got: string[] = [];
     const r = c.root((r) => {
       r.spawn((cx) => {
         cx.suspend(t, (v) => { got.push(v); });
@@ -149,8 +149,8 @@ describe("a soft-shielded task", () => {
 
   test("an owner that runs again disposes it at once: its request is aborted, and its answer dropped", async () => {
     const route = c.signal("a");
-    const log: any[] = [];
-    const loads: any[] = [];
+    const log: string[] = [];
+    const loads: Deferred<unknown>[] = [];
     let t: any;
     const r = c.root((r) => {
       r.effect((cx) => {
@@ -179,8 +179,8 @@ describe("a soft-shielded task", () => {
 describe("a soft-shielded spawn", () => {
   test("a change during its run does not end it: it completes, then runs once more", async () => {
     const s = c.signal(1);
-    const log: any[] = [];
-    const loads: any[] = [];
+    const log: string[] = [];
+    const loads: Deferred<unknown>[] = [];
     const r = c.root((r) => {
       r.spawn((cx) => {
         const v = cx.get(s);
@@ -206,7 +206,7 @@ describe("a soft-shielded spawn", () => {
   });
 
   test("its disposal does not wait: the run is aborted and never resumes", async () => {
-    const log: any[] = [];
+    const log: string[] = [];
     const d = deferred();
     let sp!: Spawn;
     const r = c.root((r) => {
@@ -229,10 +229,10 @@ describe("a soft-shielded spawn", () => {
 
   test("an unhandled failure disposes it, and the held re-run is dropped", async () => {
     const s = c.signal(1);
-    const runs: any[] = [];
+    const runs: number[] = [];
     const d = deferred();
     let sp!: Spawn;
-    const errors: any[] = [];
+    const errors: unknown[] = [];
     const r = c.root((r) => {
       r.recover((err) => { errors.push(err.error); });
       sp = r.spawn((cx) => {
@@ -254,7 +254,7 @@ describe("a soft-shielded spawn", () => {
 
   test("a soft shield of a run that ends without loading holds nothing back", () => {
     const s = c.signal(1);
-    const runs: any[] = [];
+    const runs: number[] = [];
     const r = c.root((r) => {
       r.spawn((cx) => {
         runs.push(cx.get(s));
@@ -268,7 +268,7 @@ describe("a soft-shielded spawn", () => {
   });
 
   test("c.shield(true) after c.shield() makes it a shield: the owner's disposal waits for the run", async () => {
-    const log: any[] = [];
+    const log: string[] = [];
     const d = deferred();
     const r = c.root((r) => {
       r.cleanup(() => log.push("root cleanup"));
@@ -289,7 +289,7 @@ describe("a soft-shielded spawn", () => {
 
   test("a sync effect's c.shield() holds nothing, and c.shield(true) still locks its run", () => {
     const s = c.signal(1);
-    const runs: any[] = [];
+    const runs: number[] = [];
     const r = c.root((r) => {
       r.effect((cx) => {
         runs.push(cx.get(s));
@@ -305,7 +305,7 @@ describe("a soft-shielded spawn", () => {
 describe("a soft shield over a returned promise or a chain of steps", () => {
   test("a task that returns its promise without awaiting it settles stale, then runs once more", async () => {
     const s = c.signal(1);
-    const loads: any[] = [];
+    const loads: Deferred<string>[] = [];
     const t = c.task((cx) => {
       const v = cx.get(s);
       cx.shield();
@@ -313,7 +313,7 @@ describe("a soft shield over a returned promise or a chain of steps", () => {
       loads.push(d);
       return d.promise.then((x) => x + v);
     });
-    const seen: any[] = [];
+    const seen: string[] = [];
     const r = c.root((r) => {
       r.effect((cx) => {
         seen.push(cx.loading(t) ? "loading" : cx.get(t));
@@ -331,8 +331,8 @@ describe("a soft shield over a returned promise or a chain of steps", () => {
 
   test("a spawn that returns its promise without awaiting it completes, then runs once more", async () => {
     const s = c.signal(1);
-    const log: any[] = [];
-    const loads: any[] = [];
+    const log: string[] = [];
+    const loads: Deferred<unknown>[] = [];
     const r = c.root((r) => {
       r.spawn((cx) => {
         const v = cx.get(s);
@@ -354,9 +354,9 @@ describe("a soft shield over a returned promise or a chain of steps", () => {
 
   test("a spawn whose returned promise fails, handled by its own recover, runs once more", async () => {
     const s = c.signal(1);
-    const runs: any[] = [];
-    const errors: any[] = [];
-    const loads: any[] = [];
+    const runs: number[] = [];
+    const errors: unknown[] = [];
+    const loads: Deferred<unknown>[] = [];
     const r = c.root((r) => {
       r.spawn((cx) => {
         runs.push(cx.get(s));
@@ -377,7 +377,7 @@ describe("a soft shield over a returned promise or a chain of steps", () => {
 
   test("a spawn's next step after a held-back change still runs", async () => {
     const s = c.signal(1);
-    const log: any[] = [];
+    const log: string[] = [];
     const d1 = deferred();
     const d2 = deferred();
     const r = c.root((r) => {
@@ -421,7 +421,7 @@ describe("a soft shield's lifetime", () => {
 
   test("it ends with its run: a later run that does not shield is ended by a change", async () => {
     const s = c.signal(1);
-    const log: any[] = [];
+    const log: string[] = [];
     const t = c.task((cx) => {
       const v = cx.get(s);
       if (v === 1) {
@@ -443,7 +443,7 @@ describe("a soft shield's lifetime", () => {
 
   test("a spawn's soft shield ends with its run: a later run that does not shield is ended by a change", async () => {
     const s = c.signal(1);
-    const log: any[] = [];
+    const log: string[] = [];
     const r = c.root((r) => {
       r.spawn((cx) => {
         const v = cx.get(s);
@@ -464,7 +464,7 @@ describe("a soft shield's lifetime", () => {
 
   test("a task's c.shield(true) is a soft shield: a change does not abort it", async () => {
     const s = c.signal(1);
-    const log: any[] = [];
+    const log: string[] = [];
     const loads: any[] = [];
     const t = c.task((cx) => {
       const v = cx.get(s);
@@ -502,7 +502,7 @@ describe("a soft shield while a step callback runs", () => {
   test("an owner that the step's own write re-runs waits for the step to return, and its next suspend stops the run", async () => {
     const s = c.signal(1);
     const g = deferred();
-    const log: any[] = [];
+    const log: string[] = [];
     const r = c.root((r) => {
       r.effect((cx) => {
         const v = cx.get(s);
@@ -533,7 +533,7 @@ describe("a soft shield while a step callback runs", () => {
     const s = c.signal(1);
     const kick = c.signal(0);
     const g = deferred();
-    const log: any[] = [];
+    const log: string[] = [];
     const r = c.root((r) => {
       r.effect((cx) => {
         const v = cx.get(s);
@@ -572,7 +572,7 @@ describe("a soft shield while a step callback runs", () => {
   test("an owner that re-runs once the step has returned drops the step's next suspend", async () => {
     const s = c.signal(1);
     const g = deferred();
-    const log: any[] = [];
+    const log: string[] = [];
     const r = c.root((r) => {
       r.effect((cx) => {
         const v = cx.get(s);
@@ -601,7 +601,7 @@ describe("a soft shield while a step callback runs", () => {
   test("an owner that re-runs before the step is called drops the step: there is no window to hold", async () => {
     const s = c.signal(1);
     const g = deferred();
-    const log: any[] = [];
+    const log: string[] = [];
     const r = c.root((r) => {
       r.effect((cx) => {
         const v = cx.get(s);
@@ -626,7 +626,7 @@ describe("a soft shield while a step callback runs", () => {
 
   test("a disposal the step calls waits for the step to return, and its next suspend stops the run", async () => {
     const g = deferred();
-    const log: any[] = [];
+    const log: string[] = [];
     let sp: any;
     let r;
     r = c.root((r) => {
@@ -652,7 +652,7 @@ describe("a soft shield while a step callback runs", () => {
   test("a disposal another job makes, reacting to the step's write, waits for the step to return", async () => {
     const kick = c.signal(0);
     const g = deferred();
-    const log: any[] = [];
+    const log: string[] = [];
     let sp!: Spawn;
     const r = c.root((r) => {
       sp = r.spawn((cx) => {
@@ -685,8 +685,8 @@ describe("a soft shield while a step callback runs", () => {
 
   test("a task's owner disposed from its step waits for the step, whose next suspend stops the run", async () => {
     const g = deferred();
-    const log: any[] = [];
-    let t: any;
+    const log: string[] = [];
+    let t!: Task<void>;
     let r;
     r = c.root((r) => {
       t = r.task((cx) => {

@@ -2,7 +2,7 @@ import { describe, test, expect, isFatal, errorsOf, thrown } from "#test-runner"
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import { spawnSync } from "node:child_process";
-import type { Effect, Root, RootContext } from "#anod";
+import type { Compute, Effect, Root, RootContext } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -15,7 +15,7 @@ const settle = () => tick().then(tick).then(tick);
  */
 function healthy() {
     const s = c.signal(1);
-    const log: any[] = [];
+    const log: string[] = [];
     const r = c.root((r) => {
         const d = r.compute((cx) => cx.get(s) * 2);
         r.effect((cx) => {
@@ -53,7 +53,7 @@ function flatInner(err: Defect) {
 describe("recover: handled unless the handler throws", () => {
     test("a handler that returns has handled the error, whatever it returns", () => {
         const s = c.signal(0);
-        const seen: any[] = [];
+        const seen: string[] = [];
         let e!: Effect;
         c.root((r) => {
             r.recover(() => {
@@ -75,7 +75,7 @@ describe("recover: handled unless the handler throws", () => {
     });
 
     test("a handler that throws replaces the error for the next handler and the owners", () => {
-        const seen: any[] = [];
+        const seen: string[] = [];
         c.root((r) => {
             r.recover((err) => {
                 seen.push("root: " + err.error);
@@ -169,7 +169,7 @@ describe("failing goes through c", () => {
     });
 
     test("roots and effects panic, and a subscription's throw is a panic", () => {
-        let seen: any[] = [];
+        let seen: string[] = [];
         c.root((r) => {
             r.recover((err) => {
                 seen.push(err.type + ":" + err.error);
@@ -284,7 +284,7 @@ describe("a REFUSE that reaches an effect is a PANIC", () => {
 describe("FATAL tears its tree down", () => {
     test("no handler is asked, the tree is disposed, and the writer gets a Fatal", () => {
         const s = c.signal(0);
-        const seen: any[] = [];
+        const seen: string[] = [];
         let r1, inner: any, sibling: any;
         r1 = c.root((r) => {
             r.recover(() => {
@@ -440,7 +440,7 @@ describe("FATAL tears its tree down", () => {
 
     test("a cleanup that throws during the teardown reaches the writer behind the FATAL, and asks no handler", () => {
         const s = c.signal(0);
-        const seen: any[] = [];
+        const seen: string[] = [];
         let r1;
         r1 = c.root((r) => {
             r.recover((err) => {
@@ -477,8 +477,8 @@ describe("FATAL tears its tree down", () => {
 
     test("a shielded tree is ended rather than waited for", async () => {
         const s = c.signal(0);
-        let release!: (value?: any) => void;
-        const gate = new Promise<any>((resolve) => { release = resolve; });
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => { release = resolve; });
         let r1;
         r1 = c.root((r) => {
             r.spawn((cx) => {
@@ -550,7 +550,7 @@ describe("FATAL tears its tree down", () => {
         }
         expect(isFatal(caught)).toBe(true);
         const t = c.signal(0);
-        const seen: any[] = [];
+        const seen: Defect<unknown>[] = [];
         const r2 = c.root((r) => {
             r.recover((err) => {
                 seen.push(err);
@@ -660,7 +660,7 @@ describe("FATAL tears its tree down", () => {
 
 describe("a FATAL a handler escalates to during a disposal", () => {
     test("asks no handler above, and dispose() throws a Fatal", () => {
-        const seen: any[] = [];
+        const seen: string[] = [];
         const r1 = c.root((r) => {
             r.recover((err) => {
                 seen.push("root: " + err.type);
@@ -685,8 +685,8 @@ describe("a FATAL a handler escalates to during a disposal", () => {
 
 describe("a teardown released by a shield", () => {
     test("dispose(true) throws what no handler took", async () => {
-        let release!: (value?: any) => void;
-        const gate = new Promise<any>((resolve) => { release = resolve; });
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => { release = resolve; });
         const r1 = c.root((r) => {
             r.cleanup(() => {
                 throw new Error("root cleanup");
@@ -803,7 +803,7 @@ describe("the engine keeps working after a throwing flush", () => {
 
     test("one failing effect does not starve its siblings, now or on the next write", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         let bad!: Effect;
         c.root((r) => {
             r.effect((cx) => {
@@ -830,7 +830,7 @@ describe("the engine keeps working after a throwing flush", () => {
 
     test("an error in a scoped effect does not stop the flat effects of the same pass", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         c.root((r) => {
             r.recover(() => {
                 log.push("root");
@@ -855,7 +855,7 @@ describe("the engine keeps working after a throwing flush", () => {
     test("a write a failed creation made is not picked up by a later flush, nor overwrites a later write", () => {
         const t = c.signal(0);
         const u = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         c.effect((cx) => {
             log.push("t" + cx.get(t));
         });
@@ -1090,7 +1090,7 @@ describe("what the caller gets", () => {
 
     test("batch(): when the fn and its flush both throw, the fn's error comes first and the writes land", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: number[] = [];
         const e = c.effect((cx) => {
             log.push(cx.get(s));
             if (cx.get(s) === 1) {
@@ -1178,7 +1178,7 @@ describe("what the caller gets", () => {
 
     test("an updater that throws at idle throws its raw value and writes nothing", () => {
         const s = c.signal(1);
-        const log: any[] = [];
+        const log: number[] = [];
         c.root((r) => {
             r.effect((cx) => {
                 log.push(cx.get(s));
@@ -1217,7 +1217,7 @@ describe("what the caller gets", () => {
 
     test("notify() at idle throws what a reader failed with, and the other readers ran", () => {
         const s = c.signal({ n: 0 });
-        const log: any[] = [];
+        const log: number[] = [];
         c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(s).n === 1) {
@@ -1238,7 +1238,7 @@ describe("what the caller gets", () => {
 describe("c.fatal() wherever it is called", () => {
     test("in a finalizer: no handler is asked and the tree ends", () => {
         const s = c.signal(0);
-        const seen: any[] = [];
+        const seen: string[] = [];
         const r1 = c.root((r) => {
             r.recover(() => {
                 seen.push("root");
@@ -1263,7 +1263,7 @@ describe("c.fatal() wherever it is called", () => {
 
     test("in a recover handler: the walk ends there, no further handler is asked", () => {
         const s = c.signal(0);
-        const seen: any[] = [];
+        const seen: string[] = [];
         const r1 = c.root((r) => {
             r.recover(() => {
                 seen.push("root");
@@ -1290,7 +1290,7 @@ describe("c.fatal() wherever it is called", () => {
 
     test("in a handler asked about a re-run's cleanup error: the fn does not run again", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         const a = c.root((r) => {
             r.effect((cx) => {
                 const v = cx.get(s);
@@ -1314,7 +1314,7 @@ describe("c.fatal() wherever it is called", () => {
     });
 
     test("at idle, on a live root or one already disposed, the call throws the Fatal", () => {
-        const log: any[] = [];
+        const log: string[] = [];
         const r1 = c.root((r) => {
             r.cleanup(() => log.push("cleanup"));
         });
@@ -1333,7 +1333,7 @@ describe("c.fatal() wherever it is called", () => {
 
     test("in a batch fn: batch() throws the Fatal, and the writes made before it land", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         c.root((r) => {
             r.effect((cx) => {
                 log.push("other " + cx.get(s));
@@ -1375,7 +1375,7 @@ describe("c.fatal() wherever it is called", () => {
 
     test("an effect of one tree that ends another: the effect's tree is left alone and keeps reacting", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         const b = c.root((r) => {
             r.effect((cx) => {
                 log.push("b" + cx.get(s));
@@ -1401,7 +1401,7 @@ describe("c.fatal() wherever it is called", () => {
 
     test("a subscription whose fn ends another tree survives and keeps reacting", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: string[] = [];
         const other = c.root(() => {});
         const a = c.root((r) => {
             r.subscribe(s, (v) => {
@@ -1421,7 +1421,7 @@ describe("c.fatal() wherever it is called", () => {
 
     test("two trees ended in one flush: both errors are in the Fatal, and a third tree lives on", () => {
         const s = c.signal(0);
-        const log: any[] = [];
+        const log: number[] = [];
         const t1 = c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
@@ -1473,7 +1473,7 @@ describe("c.fatal() wherever it is called", () => {
     test("a compute that ends its tree, read by another tree: that tree sees a disposed-read PANIC, never the FATAL", () => {
         const s = c.signal(0);
         const seen: any[] = [];
-        let comp: any;
+        let comp!: Compute<number>;
         const a = c.root((r) => {
             comp = r.compute((cx) => {
                 if (cx.get(s) === 1) {
@@ -1503,7 +1503,7 @@ describe("c.fatal() wherever it is called", () => {
 
     test("a c.fatal() in one tree does not drop a teardown error of another tree", () => {
         const s = c.signal(0);
-        const seen: any[] = [];
+        const seen: unknown[] = [];
         c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
@@ -1532,7 +1532,7 @@ describe("c.fatal() wherever it is called", () => {
 
 describe("c.fatal() while a root fn runs", () => {
     test("a root fn that calls its own c.fatal() and catches it: the teardown waits for the fn, c.root() throws the Fatal", () => {
-        const log: any[] = [];
+        const log: string[] = [];
         const err = thrown(() =>
             c.root((r) => {
                 r.cleanup(() => log.push("cleanup"));
@@ -1550,7 +1550,7 @@ describe("c.fatal() while a root fn runs", () => {
     });
 
     test("an effect's c.fatal() at creation: the root is torn down once its fn has unwound", () => {
-        const log: any[] = [];
+        const log: string[] = [];
         const err = thrown(() =>
             c.root((r) => {
                 r.cleanup(() => log.push("cleanup"));
@@ -1566,7 +1566,7 @@ describe("c.fatal() while a root fn runs", () => {
     });
 
     test("a root fn that ends another tree: the call throws only a stop signal, the teardown lands when the fn returns", () => {
-        const log: any[] = [];
+        const log: string[] = [];
         const other = c.root((r) => {
             r.cleanup(() => log.push("other"));
         });
@@ -1585,7 +1585,7 @@ describe("c.fatal() while a root fn runs", () => {
     });
 
     test("an inner c.root()'s Fatal reaches the outer root fn, which can catch it and go on", () => {
-        const log: any[] = [];
+        const log: string[] = [];
         let outer!: Root;
         expect(() => {
             outer = c.root(() => {

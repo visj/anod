@@ -1,6 +1,6 @@
 import { describe, test, expect, msg, deferred } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Task } from "#anod";
+import type { Defect, Task } from "#anod";
 
 /**
  * Thenables in place of promises: what a fn or a step returns, a wait's
@@ -78,7 +78,7 @@ describe("thenables", () => {
 			}
 		} as unknown as PromiseLike<T>);
 		let fromFn!: Task<any>, fromStep!: Task<any>, fromSetup!: Task<any>, resolve: any;
-		const got: any[] = [];
+		const got: (number | [number, string, string])[] = [];
 		const r = c.root((r) => {
 			fromFn = r.task(() => later(9));
 			const a = r.task(() => 2);
@@ -106,7 +106,7 @@ describe("thenables", () => {
 		/** Timer rounds one after another: under load, a timer the last
 		 *  round queued can be due after a fixed wait ends. */
 		for (let i = 0; i < 5; i++) {
-			await new Promise<any>((res) => setTimeout(res, 0));
+			await new Promise<void>((res) => setTimeout(res, 0));
 			await settle();
 		}
 		expect(c.peek(fromFn)).toBe(9);
@@ -119,7 +119,7 @@ describe("thenables", () => {
 	/** Fixed with callbacks only: a wait adopts a thenable a thenable
 	 *  fulfils with (listen), as .then() does. */
 	test("a step's wait on a thenable that fulfils with a promise gets the promise's value", async () => {
-		const got: any[] = [];
+		const got: number[] = [];
 		const r = c.root((r) => {
 			r.spawn((c) => {
 				c.suspend({
@@ -156,7 +156,7 @@ describe("thenables", () => {
 
 
 	test("a thenable's first call wins, a sync reject fails the task, and a then() that throws reaches onReject as a Defect", async () => {
-		let both!: Task<any>, rejects: any, throws!: Task<string>, got: any = null;
+		let both!: Task<any>, rejects: any, throws!: Task<string>, got: Defect<unknown> | null = null;
 		const r = c.root((r) => {
 			both = r.task(() => ({
 				then(res: any, rej: any) {

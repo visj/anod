@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Compute } from "#anod";
+import type { Compute, Task } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -15,7 +15,7 @@ describe("stale task activation", () => {
 		 */
 		let firstResolve!: (value: unknown) => void;
 		let settleCount = 0;
-		let settledValues: any[] = [];
+		let settledValues: unknown[] = [];
 		const source = c.signal(1);
 
 		const r = c.root((c) => {
@@ -72,7 +72,7 @@ describe("stale task activation", () => {
 		let effectRuns = 0;
 		const source = c.signal(1);
 		let doubled!: Compute<number>;
-		let task: any;
+		let task!: Task<unknown>;
 		const r = c.root((c) => {
 			doubled = c.compute(source, (val) => val * 2);
 
@@ -121,7 +121,7 @@ describe("stale task activation", () => {
 describe("stale spawn activation", () => {
 	test("old suspend resolve is ignored after spawn re-runs", async () => {
 		let resolveOld!: (value: unknown) => void;
-		let observed: any[] = [];
+		let observed: string[] = [];
 		const trigger = c.signal(0);
 
 		const r = c.root((c) => {
@@ -182,8 +182,8 @@ describe("stale spawn activation", () => {
 	});
 
 	test("stale effect reject does not trigger _error after re-run", async () => {
-		let rejectOld!: (reason?: any) => void;
-		let errors: any[] = [];
+		let rejectOld!: (reason?: unknown) => void;
+		let errors: unknown[] = [];
 		const trigger = c.signal(0);
 
 		const r = c.root((c) => {

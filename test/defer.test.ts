@@ -77,7 +77,7 @@ describe("LAZY", () => {
                 Mode.Lazy
             );
             expect(n).toBe(0);
-            const got: any[] = [];
+            const got: void[] = [];
             c.spawn((c) => {
                 c.suspend(t, (v) => { got.push(v); });
             });
@@ -87,7 +87,7 @@ describe("LAZY", () => {
         });
 
         test("a LAZY task suspended on through the callback form runs then, and the callback gets its value", async () => {
-            const log: any[] = [];
+            const log: void[] = [];
             const r = c.root((r) => {
                 const t = r.task(
                     (cx) => {
@@ -122,7 +122,7 @@ describe("LAZY", () => {
             /** README Evaluation helpers: LAZY skips a node's first run; a read runs it (Compute). c.pending subscribes to the sender. */
             const d = deferred();
             let runs = 0;
-            const log: any[] = [];
+            const log: string[] = [];
             const r = c.root((r) => {
                 const t = r.task((c) => {
                     runs++;
@@ -142,7 +142,7 @@ describe("LAZY", () => {
         test("a LAZY spawn bound to a loading task skips its first run, then runs on each settle: it waits through a reload", async () => {
             /** LAZY skips a node's first run. A spawn bound to a task waits for each of its loads, as c.suspend() does, so a reload runs it once, on the new value. */
             const id = c.signal(1);
-            const got: any[] = [];
+            const got: void[] = [];
             const r = c.root((r) => {
                 const t = r.task(id, (i, c) => { c.suspend(Promise.resolve("v" + i), (v) => v); });
                 r.spawn(t, (v) => {

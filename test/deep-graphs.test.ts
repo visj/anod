@@ -56,7 +56,7 @@ describe("a deep walk wakes in the order a shallow one does", () => {
 			prev = c.compute((c) => c.get(p) + 1);
 		}
 		const x = prev;
-		const log: any[] = [];
+		const log: string[] = [];
 		const r = c.root((r) => {
 			const a = r.compute((c) => c.get(x) + 1);
 			const b = r.compute((c) => c.get(x) + 2);

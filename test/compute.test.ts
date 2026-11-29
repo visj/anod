@@ -175,9 +175,9 @@ describe("compute", () => {
 
     test("bound and unbound fns get prev, the seed first, and nothing after it", () => {
         const s1 = c.signal(1);
-        const got: any[] = [];
+        const got: unknown[] = [];
         // @ts-expect-error: a compute takes no args; this pins that extra arguments are ignored
-        c.compute((c: any, prev: any, ...rest) => { got.push(["u", prev, rest.length]); return "x"; }, "seed", 0, "A1");
+        c.compute((c, prev, ...rest) => { got.push(["u", prev, rest.length]); return "x"; }, "seed", 0, "A1");
         // @ts-expect-error: a compute takes no args; this pins that extra arguments are ignored
         c.compute(s1, (v, c, prev, ...rest) => { got.push(["b", v, prev, rest.length]); return "y"; }, "seed2", 0, "A2");
         expect(got).toEqual([["u", "seed", 0], ["b", 1, "seed2", 0]]);
@@ -185,8 +185,8 @@ describe("compute", () => {
 
     test("c.version() grows with each run, of a compute and of an effect", () => {
         const s1 = c.signal(0);
-        const computes: any[] = [];
-        const effects: any[] = [];
+        const computes: number[] = [];
+        const effects: number[] = [];
         const c1 = c.compute(c => {
             c.get(s1);
             computes.push(c.version());
@@ -249,7 +249,7 @@ describe("compute", () => {
 
         test("a compute left pending by an unchanged pull still passes later changes on", () => {
             const s1 = c.signal(0);
-            const seen: any[] = [];
+            const seen: number[] = [];
             const c1 = c.compute(c => c.get(s1) % 2);
             const c2 = c.compute(c => c.get(c1) + 100);
             c.peek(c2);
@@ -267,7 +267,7 @@ describe("compute", () => {
         test("a five-node diamond: each node runs once per write, and the effect sees one consistent state", () => {
             const s1 = c.signal(1);
             const runs = { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0 };
-            const seen: any[] = [];
+            const seen: number[][] = [];
             const a = c.compute(c => { runs.a++; return c.get(s1) + 1; });
             const b = c.compute(c => { runs.b++; return c.get(s1) * 2; });
             const c1 = c.compute(c => { runs.c++; return c.get(s1) * 3; });
@@ -287,7 +287,7 @@ describe("compute", () => {
             const tens = c.compute(c => c.get(parity) * 10);
             const direct = c.compute(c => c.get(s1));
             let runs = 0;
-            const seen: any[] = [];
+            const seen: number[] = [];
             c.effect(c => {
                 runs++;
                 seen.push(c.get(tens) + c.get(direct));
@@ -300,7 +300,7 @@ describe("compute", () => {
 
         test("an effect over a signal and a compute of it never sees a stale compute, whichever it reads first", () => {
             const s1 = c.signal(1);
-            const seen: any[] = [];
+            const seen: (number[] | (string | number)[])[] = [];
             const sq = c.compute(c => c.get(s1) * c.get(s1));
             c.effect(c => { seen.push([c.get(s1), c.get(sq)]); });
             c.effect(c => { seen.push(["rev", c.get(sq), c.get(s1)]); });
@@ -355,7 +355,7 @@ describe("compute", () => {
         });
 
         test("a compute reading the first n of 60 signals follows n = 60, 5, 0, 40, 60", () => {
-            const sigs: any[] = [];
+            const sigs: Signal<number>[] = [];
             for (let i = 0; i < 60; i++) {
                 sigs.push(c.signal(i));
             }
@@ -365,7 +365,7 @@ describe("compute", () => {
                 runs++;
                 let t = 0;
                 for (let i = 0; i < c.get(n); i++) {
-                    t += (c.get(sigs[i]) as any);
+                    t += c.get(sigs[i]);
                 }
                 return t;
             });
@@ -374,12 +374,12 @@ describe("compute", () => {
                 c.set(n, size);
                 for (let i = 0; i < 60; i += 7) {
                     const before = runs;
-                    c.set(sigs[i], (c.peek(sigs[i]) as any) + 1);
+                    c.set(sigs[i], c.peek(sigs[i]) + 1);
                     expect([size, i, runs - before]).toEqual([size, i, i < size ? 1 : 0]);
                 }
                 let want = 0;
                 for (let i = 0; i < size; i++) {
-                    want += (c.peek(sigs[i]) as any);
+                    want += c.peek(sigs[i]);
                 }
                 expect(c.peek(sum)).toBe(want);
             }
@@ -388,7 +388,7 @@ describe("compute", () => {
         test("one reader dropping a shared compute leaves the other reader subscribed", () => {
             const s1 = c.signal(1);
             const use = c.signal(true);
-            const seen: any[] = [];
+            const seen: number[] = [];
             const shared = c.compute(c => c.get(s1) * 2);
             c.effect(c => {
                 if (c.get(use)) {
@@ -404,8 +404,8 @@ describe("compute", () => {
 
         test("a signal shared by many readers that come and go notifies exactly the current ones", () => {
             const s1 = c.signal(0);
-            const gates: any[] = [];
-            const runs: any[] = [];
+            const gates: Signal<boolean>[] = [];
+            const runs: number[] = [];
             for (let i = 0; i < 30; i++) {
                 gates.push(c.signal(false));
                 runs.push(0);
@@ -469,7 +469,7 @@ describe("compute", () => {
     describe("LAZY", () => {
         test("runs on its first read, however often its deps changed before, with the seed as prev", () => {
             const s1 = c.signal(1);
-            const prevs: any[] = [];
+            const prevs: number[] = [];
             const c1 = c.compute((c, prev) => {
                 prevs.push(prev);
                 return c.get(s1) + prev;
@@ -486,9 +486,9 @@ describe("compute", () => {
 
         test("a bound LAZY compute runs on its first read, with the seed as prev", () => {
             const s1 = c.signal(1);
-            let prev: any = "unset";
+            let prev: unknown = "unset";
             let runs = 0;
-            const c1 = c.compute(s1, (v, c, p: any) => {
+            const c1 = c.compute(s1, (v, c, p) => {
                 runs++;
                 prev = p;
                 return v * 2;
@@ -581,7 +581,7 @@ describe("compute", () => {
 
         test("a diamond of an EAGER and a lazy branch: the joining effect runs once, with both new", () => {
             const s1 = c.signal(1);
-            const seen: any[] = [];
+            const seen: number[][] = [];
             const e = c.compute(c => c.get(s1) + 1, void 0, Mode.Eager);
             const l = c.compute(c => c.get(s1) * 2);
             c.effect(c => { seen.push([c.get(s1), c.get(e), c.get(l)]); });
@@ -591,7 +591,7 @@ describe("compute", () => {
 
         test("a bound EAGER compute runs on each change of its dep, with no reader", () => {
             const s1 = c.signal(1);
-            const seen: any[] = [];
+            const seen: number[] = [];
             c.compute(s1, v => { seen.push(v); return v; }, void 0, Mode.Eager);
             c.set(s1, 2);
             c.set(s1, 2);
@@ -606,7 +606,7 @@ describe("compute", () => {
             ext = 2;
             c.refresh(c1);
             expect(runs).toBe(2);
-            const seen: any[] = [];
+            const seen: number[] = [];
             c.effect(c => { seen.push(c.get(c1)); });
             ext = 3;
             c.refresh(c1);
@@ -648,7 +648,7 @@ describe("compute", () => {
 describe("prev after a failed run", () => {
     test("a compute re-run after a failure gets the value it had before the failure as prev", () => {
         const s = c.signal(1);
-        const prevs: any[] = [];
+        const prevs: number[] = [];
         const a = c.compute((c, prev) => {
             prevs.push(prev);
             const v = c.get(s);
@@ -667,8 +667,8 @@ describe("prev after a failed run", () => {
 
     test("a compute that fails twice in a row still starts from its last good value", () => {
         const s = c.signal(1);
-        const prevs: any[] = [];
-        const a = c.compute((c: any, prev: any) => {
+        const prevs: unknown[] = [];
+        const a = c.compute((c, prev) => {
             prevs.push(prev);
             const v = c.get(s);
             if (v > 1 && v < 4) {
@@ -688,8 +688,8 @@ describe("prev after a failed run", () => {
 
     test("a bound compute re-run after a failure gets its last good value as prev", () => {
         const s = c.signal(1);
-        const prevs: any[] = [];
-        const a = c.compute(s, (v: any, c: any, prev: any) => {
+        const prevs: unknown[] = [];
+        const a = c.compute(s, (v, c, prev) => {
             prevs.push(prev);
             if (v === 2) {
                 throw new Error("x");
@@ -729,7 +729,7 @@ describe("prev after a failed run", () => {
             }
             return "ok";
         });
-        const seen: any[] = [];
+        const seen: string[] = [];
         c.root((r) => {
             r.effect((c) => {
                 try {

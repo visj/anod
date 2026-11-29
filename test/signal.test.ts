@@ -124,8 +124,8 @@ describe("signal", () => {
         let s1!: Signal<number>;
         const r = c.root(() => { s1 = c.signal(1); });
         c.dispose(r);
-        const seen: any[] = [];
-        c.effect(s1, (v: any) => { seen.push(v); });
+        const seen: number[] = [];
+        c.effect(s1, (v) => { seen.push(v); });
         c.set(s1, 2);
         expect(seen).toEqual([1, 2]);
     });

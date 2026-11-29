@@ -1,7 +1,7 @@
 import { describe, test, expect, msg, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Spawn, Task } from "#anod";
+import type { Spawn, SpawnReader, Task } from "#anod";
 
 /**
  * The guard c.suspend() puts on a step: a run that re-runs or is
@@ -40,7 +40,7 @@ describe("a step is guarded: a stale run never runs it", () => {
 
 	test("a run that re-runs or is disposed before a resolved source is delivered never runs its step", async () => {
 		const n = c.signal(1);
-		const got: any[] = [];
+		const got: string[] = [];
 		let after = false;
 		const r = c.root((r) => {
 			const t = r.task(n, (v) => Promise.resolve("T" + v));
@@ -76,7 +76,7 @@ describe("a step is guarded: a stale run never runs it", () => {
 
 	test("a task that fails fails the waiting run, and a stale run never reports it", async () => {
 		const n = c.signal(1);
-		const log: any[] = [];
+		const log: string[] = [];
 		let threwSync = false;
 		const r = c.root((r) => {
 			const t = r.task(() => Promise.reject(new Error("bad")));
@@ -102,7 +102,7 @@ describe("a step is guarded: a stale run never runs it", () => {
 	});
 
 	test("misuse throws at the call: a disposed task, alone or in an array", () => {
-		const threw: any[] = [];
+		const threw: string[] = [];
 		const u = c.task(() => 2);
 		c.dispose(u);
 		const r = c.root((r) => {
@@ -127,7 +127,7 @@ describe("a step is guarded: a stale run never runs it", () => {
 	});
 
 	test("a step that disposes its own run, or a run that re-ran, never runs its next step", async () => {
-		const log: any[] = [];
+		const log: string[] = [];
 		const s = c.signal(0);
 		const ds = [deferred<number>(), deferred<number>()];
 		let r1: any;
@@ -160,7 +160,7 @@ describe("a step is guarded: a stale run never runs it", () => {
 
 	test("a spawn disposed by its own write in a step does not run its next step on a loading source", async () => {
 		const show = c.signal(true);
-		const log: any[] = [];
+		const log: ((string | boolean)[] | string)[] = [];
 		c.effect((c) => {
 			if (!c.get(show)) {
 				return;
@@ -190,7 +190,7 @@ describe("a step is guarded: a stale run never runs it", () => {
 	// (a settled step "runs before the run ends"); needs a decision.
 	test("a spawn disposed by its own write in a step does not run its next step on a settled task", async () => {
 		const show = c.signal(true);
-		const log: any[] = [];
+		const log: ((string | boolean)[] | string)[] = [];
 		const settled = c.task(() => 1, 0);
 		c.effect((c) => {
 			if (!c.get(show)) {
@@ -216,7 +216,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 	test("a re-run queued just after a promise resolves comes after the step it delivers, which never interleaves with it", async () => {
 		const s = c.signal(0);
 		const ds = [deferred<string>(), deferred<string>()];
-		const log: any[] = [];
+		const log: string[] = [];
 		const r = c.root((r) => {
 			r.spawn((cx) => {
 				const n = cx.get(s);
@@ -239,7 +239,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 	test("a re-run made after a promise resolves but before its step is delivered drops the step", async () => {
 		const s = c.signal(0);
 		const ds = [deferred<string>(), deferred<string>()];
-		const log: any[] = [];
+		const log: string[] = [];
 		const r = c.root((r) => {
 			r.spawn((cx) => {
 				const n = cx.get(s);
@@ -261,7 +261,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 
 	test("a disposal queued just after a promise resolves comes after its step, and the step's next step never runs", async () => {
 		const g = deferred();
-		const log: any[] = [];
+		const log: string[] = [];
 		let sp!: Spawn;
 		const r = c.root((r) => {
 			sp = r.spawn((cx) => {
@@ -285,7 +285,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 		for (let delay = 0; delay < 7; delay++) {
 			const s = c.signal(0);
 			const g = deferred();
-			const log: any[] = [];
+			const log: string[] = [];
 			const r = c.root((r) => {
 				const t = r.task((cx) => cx.suspend(g.promise, (v) => v));
 				r.spawn((cx) => {
@@ -313,7 +313,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 	test("a shield made in a step keeps the run going past its next step when a re-run arrives", async () => {
 		const s = c.signal(0);
 		const ds = [deferred<string>(), deferred<string>()];
-		const log: any[] = [];
+		const log: string[] = [];
 		const r = c.root((r) => {
 			r.spawn((cx) => {
 				const n = cx.get(s);
@@ -336,7 +336,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 
 	test("a write queued from step 1 after step 2's source resolved comes after step 2", async () => {
 		const s = c.signal(0);
-		const log: any[] = [];
+		const log: string[] = [];
 		c.root((r) => {
 			r.spawn((c) => {
 				const run = c.get(s);
@@ -359,7 +359,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 
 	test("a spawn stepping through a chain of steps, and a change that arrives during it, restarts the chain once", async () => {
 		const s = c.signal(0);
-		const log: any[] = [];
+		const log: string[] = [];
 		c.root((r) => {
 			r.spawn((c) => {
 				const run = c.get(s);
@@ -389,7 +389,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 	test("two sources resolved in one tick: the first step disposing the second spawn drops the second's step", async () => {
 		const dA = deferred();
 		const dB = deferred();
-		const log: any[] = [];
+		const log: string[] = [];
 		const rB = c.root((r) => {
 			r.spawn((cx) => {
 				cx.suspend(dB.promise, () => {
@@ -417,14 +417,14 @@ describe("a re-run or a disposal around a step's delivery", () => {
 
 	test("a parent whose child's fetch lands in the same tick runs its step before a change queued after both", async () => {
 		const n = c.signal(1);
-		let resolveChild!: (value?: any) => void, resolveParent: any;
-		const childFetch = new Promise<any>((res) => {
+		let resolveChild!: () => void, resolveParent: any;
+		const childFetch = new Promise<void>((res) => {
 			resolveChild = res;
 		});
-		const parentFetch = new Promise<any>((res) => {
+		const parentFetch = new Promise<void>((res) => {
 			resolveParent = res;
 		});
-		const log: any[] = [];
+		const log: string[] = [];
 		const r = c.root((r) => {
 			r.spawn((c) => {
 				const v = c.get(n);
@@ -452,11 +452,11 @@ describe("a re-run or a disposal around a step's delivery", () => {
 
 	test("a step that throws reports its error to c.recover() before a re-run queued after it", async () => {
 		const n = c.signal(1);
-		let release!: (value?: any) => void;
-		const gate = new Promise<any>((res) => {
+		let release!: () => void;
+		const gate = new Promise<void>((res) => {
 			release = res;
 		});
-		const log: any[] = [];
+		const log: string[] = [];
 		const r = c.root((r) => {
 			r.recover((e) => {
 				log.push("root " + msg(e));
@@ -483,7 +483,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 	test("a task re-run after its source resolved but before its step is delivered drops the step's result", async () => {
 		const s = c.signal(0);
 		const ds = [deferred<number>(), deferred<number>()];
-		const seen: any[] = [];
+		const seen: unknown[] = [];
 		let t: any;
 		const r = c.root((r) => {
 			t = r.task((cx) => {
@@ -507,8 +507,8 @@ describe("a re-run or a disposal around a step's delivery", () => {
 	test("a task step delivered just before its re-run does not link its reads into the new run", async () => {
 		const id = c.signal(1);
 		const extra = c.signal(0);
-		let release!: (value?: any) => void;
-		const gate = new Promise<any>((res) => {
+		let release!: () => void;
+		const gate = new Promise<void>((res) => {
 			release = res;
 		});
 		let runs = 0;
@@ -539,7 +539,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 
 	test("c.refresh() from a task's own step waits for the step to end, and the old run's next step never runs", async () => {
 		const g = deferred();
-		const log: any[] = [];
+		const log: string[] = [];
 		let runs = 0;
 		let t: any;
 		const r = c.root((r) => {
@@ -571,7 +571,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 
 	test("a task's owner disposed just after its source resolves comes after its step, and the next step never runs", async () => {
 		const g = deferred();
-		const log: any[] = [];
+		const log: string[] = [];
 		let t!: Task<void>;
 		const r = c.root((r) => {
 			t = r.task((cx) => {
@@ -619,7 +619,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 
 	test("a task that called c.equal() before its first step runs its steps to the end", async () => {
 		const g = deferred();
-		const log: any[] = [];
+		const log: string[] = [];
 		let t: any;
 		const r = c.root((r) => {
 			t = r.task((cx) => {
@@ -646,8 +646,8 @@ describe("a re-run or a disposal around a step's delivery", () => {
 	test("a task another node waits on, re-run before its step is delivered, drops the step, and the waiter gets the new run's value", async () => {
 		const s = c.signal(0);
 		const ds = [deferred<number>(), deferred<number>()];
-		const log: any[] = [];
-		const got: any[] = [];
+		const log: string[] = [];
+		const got: number[] = [];
 		const r = c.root((r) => {
 			const t = r.task((cx) => {
 				const n = cx.get(s);
@@ -676,7 +676,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 	test("an EAGER task re-run before its step is delivered drops the step, and re-runs without a read", async () => {
 		const s = c.signal(0);
 		const ds = [deferred<number>(), deferred<number>()];
-		const log: any[] = [];
+		const log: string[] = [];
 		let t!: Task<any>;
 		const r = c.root((r) => {
 			t = r.task((cx) => {
@@ -702,7 +702,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 describe("writes from a step", () => {
 	test("a write in a step lands when the step ends, after the code that follows it", async () => {
 		const user = c.signal(null);
-		const log: any[] = [];
+		const log: string[] = [];
 		const r = c.root((r) => {
 			r.effect((c) => {
 				log.push("render " + c.get(user));
@@ -721,7 +721,7 @@ describe("writes from a step", () => {
 
 	test("a spawn's write to a signal it read re-runs it once, after the step, and the old run's next step never runs", async () => {
 		const n = c.signal(0);
-		const log: any[] = [];
+		const log: string[] = [];
 		const r = c.root((r) => {
 			r.spawn((c) => {
 				const v = c.get(n);
@@ -744,7 +744,7 @@ describe("writes from a step", () => {
 
 	test("a write that disposes the spawn's own root stops the spawn before its next step", async () => {
 		const kill = c.signal(false);
-		const log: any[] = [];
+		const log: string[] = [];
 		let r;
 		r = c.root((r) => {
 			r.effect((cx) => {
@@ -768,7 +768,7 @@ describe("writes from a step", () => {
 
 	test("a task step that writes its own dep re-runs the task, and the old run's result is dropped", async () => {
 		const s = c.signal(0);
-		const runs: any[] = [];
+		const runs: number[] = [];
 		const t = c.task((c) => {
 			const v = c.get(s);
 			runs.push(v);
@@ -827,7 +827,7 @@ describe("writes from a step", () => {
 	test("a stale compute pulled in a step queues the writes its fn makes until the step ends", async () => {
 		const s = c.signal(1);
 		const other = c.signal(0);
-		const log: any[] = [];
+		const log: string[] = [];
 		const g = deferred();
 		const r = c.root((r) => {
 			const X = r.compute((cx) => {
@@ -860,8 +860,8 @@ describe("a body that goes on after its run was replaced", () => {
 	test("in a plain promise callback of a replaced run, c.version() tells the stale code apart, and c.controller() is an aborted one, not the new run's", async () => {
 		const s = c.signal(0);
 		const ds = [deferred<number>(), deferred<number>()];
-		const log: any[] = [];
-		const ctrls: any[] = [];
+		const log: string[] = [];
+		const ctrls: AbortController[] = [];
 		const r = c.root((r) => {
 			r.spawn((cx) => {
 				const n = cx.get(s);
@@ -894,7 +894,7 @@ describe("a body that goes on after its run was replaced", () => {
 	test("a spawn's onReject step is dropped when the failed task it caught reloads", async () => {
 		const s = c.signal(0);
 		const d = deferred();
-		const log: any[] = [];
+		const log: string[] = [];
 		const r = c.root((r) => {
 			const t = r.task((cx) => {
 				if (cx.get(s) === 0) {
@@ -926,8 +926,8 @@ describe("a body that goes on after its run was replaced", () => {
 	test("a context outside its run throws: kept past the settle, in a cleanup, in a finalizer", async () => {
 		const s = c.signal(0);
 		const s2 = c.signal(1);
-		let ctx: any;
-		const res: any[] = [];
+		let ctx!: SpawnReader;
+		const res: string[] = [];
 		const r = c.root((r) => {
 			r.effect((cx) => {
 				cx.get(s);
@@ -967,7 +967,7 @@ describe("stale results are dropped", () => {
 	test("an abort listener that rejects the old request at once does not fail the new run, nor does a late stale rejection", async () => {
 		const query = c.signal("a");
 		const reqs: any[] = [];
-		let results: any;
+		let results!: Task<unknown>;
 		const r = c.root((r) => {
 			results = r.task(query, (q, c) => {
 				const d = deferred();
@@ -996,7 +996,7 @@ describe("stale results are dropped", () => {
 	test("a callback waiter with no onReject whose run went stale in the same settle does not report the rejection", async () => {
 		for (const array of [false, true]) {
 			const g = deferred();
-			const log: any[] = [];
+			const log: string[] = [];
 			const r = c.root((r) => {
 				const T = r.task((cx) => cx.suspend(g.promise, (v) => v));
 				const U = r.task(() => 1);
@@ -1026,7 +1026,7 @@ describe("stale results are dropped", () => {
 	test("a stale onReject from a disposed task never runs in the waiter's new run", async () => {
 		const go = c.signal(0);
 		let t;
-		const log: any[] = [];
+		const log: string[] = [];
 		c.effect((c) => {
 			c.get(go);
 			t = c.task(() => new Promise(() => {}));
@@ -1053,7 +1053,7 @@ describe("stale results are dropped", () => {
 	test("a stale array rejection does not drop the waiter's new array await", async () => {
 		const go = c.signal(0);
 		let t;
-		const log: any[] = [];
+		const log: string[] = [];
 		c.effect((c) => {
 			c.get(go);
 			t = c.task(() => new Promise(() => {}));
@@ -1089,8 +1089,8 @@ describe("stale results are dropped", () => {
 
 	test("an abort listener that calls the old run's setup resolve does not settle the new run", () => {
 		const s = c.signal(0);
-		const seen: any[] = [];
-		let t: any;
+		const seen: unknown[] = [];
+		let t!: Task<void>;
 		const r = c.root((r) => {
 			t = r.task((cx) => {
 				const n = cx.get(s);
@@ -1115,7 +1115,7 @@ describe("what a step registers belongs to its run", () => {
 	test("a cleanup and a child effect made in a step are torn down on the re-run and on dispose", async () => {
 		const url = c.signal("a");
 		const msgIn = c.signal(0);
-		const log: any[] = [];
+		const log: string[] = [];
 		const r = c.root((r) => {
 			r.spawn((c) => {
 				const u = c.get(url);
@@ -1140,7 +1140,7 @@ describe("what a step registers belongs to its run", () => {
 
 	test("a cleanup made in a step callback runs on the next re-run", async () => {
 		const id = c.signal(1);
-		const log: any[] = [];
+		const log: string[] = [];
 		const r = c.root((r) => {
 			const t = r.task(id, (i, c) => c.suspend(Promise.resolve(i), (v) => v));
 			r.spawn((c) => {
@@ -1159,7 +1159,7 @@ describe("what a step registers belongs to its run", () => {
 
 	test("a c.recover() made in the first step catches a failure of the second, but does not outlive its run", async () => {
 		const s = c.signal(0);
-		const log: any[] = [];
+		const log: string[] = [];
 		let sp!: Spawn;
 		c.root((c) => {
 			c.recover((e) => {
@@ -1187,7 +1187,7 @@ describe("what a step registers belongs to its run", () => {
 	});
 
 	test("a finalizer made in a step runs when the run completes", async () => {
-		const log: any[] = [];
+		const log: string[] = [];
 		const r = c.root((r) => {
 			r.spawn((c) => {
 				c.suspend(Promise.resolve(), () => {

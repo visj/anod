@@ -1,6 +1,7 @@
 import { describe, test, expect, thrown } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
+import type { Compute } from "#anod";
 
 /**
  * Cycles are unsupported, but they must never hang or leave the graph
@@ -79,7 +80,7 @@ describe("cycles between computes", () => {
         const flip = c.signal(false), s2 = c.signal(0), s3 = c.signal(0);
         let y: any;
         const x = c.compute((c) => (c.get(flip) ? c.get(y) : 0));
-        const p = c.compute((c) => (c.get(x) as any) + 1);
+        const p = c.compute((c) => c.get(x) + 1);
         y = c.compute((c) => c.get(p) + c.get(s2));
         const q = c.compute((c) => {
             c.error(x);
@@ -148,7 +149,7 @@ describe("cycles between computes", () => {
         const gate = c.signal(false);
         let y: any;
         const x = c.compute((c) => (c.get(gate) ? c.get(y) : 0));
-        y = c.compute((c) => (c.get(x) as any) + 1, void 0, Mode.Stable);
+        y = c.compute((c) => c.get(x) + 1, void 0, Mode.Stable);
         c.effect((c) => {
             c.error(y);
             c.error(x);
@@ -205,9 +206,9 @@ describe("cycles between computes", () => {
     });
 
     test("c.loading() and c.error() of a compute that is running throw Cycle detected, as c.get() does", () => {
-        let x: any;
+        let x!: Compute<number>;
         let made = false;
-        const log: any[] = [];
+        const log: unknown[] = [];
         x = c.compute(() => {
             if (!made) {
                 made = true;
@@ -236,7 +237,7 @@ describe("cycles between computes", () => {
         let b: any;
         const a = c.compute((c) => (c.get(flip) ? (c.get(b) as any) + 1 : c.get(s)));
         b = c.compute((c) => c.get(a) + 1);
-        const seen: any[] = [];
+        const seen: unknown[] = [];
         c.effect((c) => {
             const err = c.error(a);
             seen.push(err !== null ? isCycle(err) : [c.get(a), c.get(b)]);
@@ -286,7 +287,7 @@ describe("deep chains", () => {
             chain.push(c.compute((c) => c.get(p) + c.get(k)));
         }
         top = chain[600];
-        const seen: any[] = [];
+        const seen: unknown[] = [];
         c.effect((c) => {
             const err = c.error(top);
             seen.push(err !== null ? isCycle(err) : c.get(top));
@@ -310,7 +311,7 @@ describe("runaway effects", () => {
         expect(err.error.message).toBe("Cycle detected");
         expect(err.inner).toBe(null);
         const t = c.signal(0);
-        const log: any[] = [];
+        const log: number[] = [];
         c.effect((c) => { log.push(c.get(t)); });
         c.set(t, 1);
         expect(log).toEqual([0, 1]);
@@ -318,7 +319,7 @@ describe("runaway effects", () => {
 
     test("two effects ping-ponging writes end in Cycle detected, and other effects keep working", () => {
         const x = c.signal(0), y = c.signal(0), z = c.signal(0);
-        const log: any[] = [];
+        const log: number[] = [];
         c.root((c) => {
             c.effect((c) => {
                 const v = c.get(x);

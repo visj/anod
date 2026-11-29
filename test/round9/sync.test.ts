@@ -21,7 +21,7 @@ describe("README sync promises vs the shipped API", () => {
 
 	/** Was DOC: README §Effect's counter loop ran in a root's fn. It now runs outside any run, where each write is a tick of its own. */
 	test("README counter loop: each write from outside a run is a tick, and the effect sees every one", () => {
-		const seen: any[] = [];
+		const seen: number[] = [];
 		const counter = c.signal(0);
 		c.effect(counter, (val) => { seen.push(val); });
 		for (let i = 0; i < 10; i++) {
@@ -33,7 +33,7 @@ describe("README sync promises vs the shipped API", () => {
 
 	/** README §Writing: a root's fn is a run, so its writes land when it returns; reads see the snapshot, and an updater runs on the value the writes before it leave. */
 	test("the same loop in a root's fn lands once: reads see the snapshot, updaters stack", () => {
-		const seen: any[] = [];
+		const seen: string[] = [];
 		let read!: Signal<number>, stacked!: Signal<number>;
 		c.root((c) => {
 			read = c.signal(0);
@@ -67,7 +67,7 @@ describe("README sync promises vs the shipped API", () => {
 
 	/** Was DOC: README §Batching said an updater runs at drain time. It runs at the call (README §Writing), and reads see the batch's snapshot. */
 	test("an updater passed to c.set() inside a batch runs at the call, and reads the snapshot", () => {
-		const log: any[] = [];
+		const log: string[] = [];
 		const a = c.signal(1);
 		const b = c.signal(0);
 		c.batch(() => {

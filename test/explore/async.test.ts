@@ -48,7 +48,7 @@ describe("stale activations", () => {
     test("spawn: 20 rapid re-runs resolved in reverse order run only the last step", async () => {
         const s = c.signal(0);
         const ds: any[] = [];
-        const done: any[] = [];
+        const done: number[] = [];
         let sp!: Spawn;
         const r = c.root((r) => {
             sp = r.spawn((c) => {
@@ -75,8 +75,8 @@ describe("stale activations", () => {
     test("c.version(): a raw then-callback (not through c.suspend) can detect that it went stale", async () => {
         const url = c.signal("a");
         const ds: any = {};
-        const processed: any[] = [];
-        const stale: any[] = [];
+        const processed: string[] = [];
+        const stale: string[] = [];
         const r = c.root((r) => {
             r.spawn((c) => {
                 const version = c.version();
@@ -115,7 +115,7 @@ describe("absorbed upstream change while waiting", () => {
     test("spawn waiting on a loading task survives an upstream change a compute absorbs", async () => {
         const s = c.signal(1);
         const d = deferred();
-        const got: any[] = [];
+        const got: unknown[] = [];
         let sp!: Spawn;
         const r = c.root((r) => {
             const sign = r.compute(s, (v) => v > 0);
@@ -187,7 +187,7 @@ describe("absorbed upstream change while waiting", () => {
     test("loading task can still settle after a subscriber pulls it through an absorbed change", async () => {
         const s = c.signal(1);
         const d = deferred();
-        let t: any;
+        let t!: Task<unknown>;
         const r = c.root((r) => {
             const sign = r.compute(s, (v) => v > 0);
             t = r.task(sign, (v, c) => c.suspend(d.promise, (x) => x));
@@ -218,8 +218,8 @@ describe("settling to an unchanged value", () => {
         const s = c.signal(0);
         const x = c.signal(0);
         const ds: any[] = [];
-        const got: any[] = [];
-        let t: any;
+        const got: string[] = [];
+        let t!: Task<string>;
         const r = c.root((r) => {
             t = r.task(s, (v, c) => {
                 const d = deferred();
@@ -260,9 +260,9 @@ describe("settling to an unchanged value", () => {
      * PORTED to callbacks (2026-11-28).
      */
     test("callback-suspend task resolving to its seed value still resolves waiters", async () => {
-        let resolveCb!: (value: any) => void;
-        let t: any;
-        const got: any[] = [];
+        let resolveCb!: (value: unknown) => void;
+        let t!: Task<number>;
+        const got: unknown[] = [];
         const r = c.root((r) => {
             t = r.task((c) => {
                 c.suspend((res) => {
@@ -331,7 +331,7 @@ describe("c.pending / c.rejected", () => {
      * PORTED to callbacks (2026-11-28).
      */
     test("c.loading() on a rejected task returns false instead of throwing", async () => {
-        const log: any[] = [];
+        const log: string[] = [];
         const errors = [];
         const r = c.root((r) => {
             r.recover((e) => {
@@ -472,7 +472,7 @@ describe("shield", () => {
     test("shielded spawn: c.set() to an unrelated signal does not erase the deferred re-run", async () => {
         const list = c.signal("a");
         const status = c.signal("idle");
-        const runs: any[] = [];
+        const runs: string[] = [];
         const ds: any[] = [];
         const r = c.root((r) => {
             r.spawn((c) => {
@@ -506,7 +506,7 @@ describe("c.controller()", () => {
      */
     test("every controller created in one activation is aborted on re-run", async () => {
         const s = c.signal(0);
-        const ctrls: any[] = [];
+        const ctrls: AbortController[] = [];
         const r = c.root((r) => {
             r.spawn((c) => {
                 c.get(s);
@@ -550,7 +550,7 @@ describe("c.suspend([...])", () => {
 
     test("control: a spawn that catches a single-task rejection re-runs when the task recovers", async () => {
         const ok = c.signal(false);
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             const b = r.task((c) => {
                 const v = c.get(ok);
@@ -593,7 +593,7 @@ describe("c.suspend([...])", () => {
      */
     test("spawn that catches an array rejection re-runs when the rejected task recovers", async () => {
         const ok = c.signal(false);
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             const a = r.task((c) => c.suspend(tick(), () => "A"));
             const b = r.task((c) => {
@@ -636,7 +636,7 @@ describe("c.suspend([...])", () => {
      */
     test("fast path: catching an already-rejected array member keeps the spawn subscribed", async () => {
         const ok = c.signal(false);
-        const log: any[] = [];
+        const log: string[] = [];
         const r = c.root((r) => {
             const a = r.task((c) => c.suspend(tick(), () => "A"));
             const b = r.task((c) => {
@@ -684,7 +684,7 @@ describe("c.suspend([...])", () => {
     test("FLAG_BLOCKED from an abandoned array wait does not break later task subscriptions", async () => {
         const mode = c.signal(0);
         const tv = c.signal(1);
-        const log: any[] = [];
+        const log: number[] = [];
         const r = c.root((r) => {
             const slow = r.task(() => new Promise(() => {}));
             const t = r.task((c) => {
@@ -724,9 +724,9 @@ describe("c.suspend([...])", () => {
      */
     test("a task disposed while an array wait is pending does not resolve as null", async () => {
         const da = deferred();
-        let out: any = "none";
+        let out: unknown = "none";
         const errors = [];
-        let b: any;
+        let b!: Task<string>;
         const r = c.root((r) => {
             const a = r.task((c) => c.suspend(da.promise, (v) => v));
             b = r.task((c) => c.suspend(tick(), () => "B"));
@@ -758,7 +758,7 @@ describe("c.suspend() inputs", () => {
      * onResolve what the thenable resolves with, as `.then()` does.
      */
     test("c.suspend(thenable, onResolve) gets the thenable's value", async () => {
-        let got: any = "none";
+        let got: unknown = "none";
         const r = c.root((r) => {
             r.spawn((c) => {
                 c.suspend(
@@ -787,7 +787,7 @@ describe("c.suspend() inputs", () => {
      * PORTED to callbacks (2026-11-28).
      */
     test("c.suspend(task, onResolve) calls onResolve as the public types declare", async () => {
-        const got: any[] = [];
+        const got: number[] = [];
         const r = c.root((r) => {
             const t = r.task((c) => c.suspend(tick(), () => 9));
             r.spawn((c) => {
@@ -860,7 +860,7 @@ describe("errors across steps", () => {
      * PORTED to callbacks (2026-11-28).
      */
     test("spawn: a throw in a step reaches recover as PANIC", async () => {
-        const errors: any[] = [];
+        const errors: Defect<unknown>[] = [];
         const r = c.root((r) => {
             r.spawn((c) => {
                 c.recover((e) => {
@@ -891,7 +891,7 @@ describe("errors across steps", () => {
     test("disposing a waited-on task delivers a PANIC error to the waiting spawn", async () => {
         const errors: any[] = [];
         let after = false;
-        let t: any;
+        let t!: Task<unknown>;
         const r = c.root((r) => {
             t = r.task(() => new Promise(() => {}));
             r.spawn((c) => {

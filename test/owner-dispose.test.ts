@@ -1,6 +1,6 @@
 import { describe, test, expect, SRC, thrown, deferred } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Compute } from "#anod";
+import type { Compute, Effect } from "#anod";
 import type { Reader } from "#anod-internal";
 
 /**
@@ -22,7 +22,7 @@ const settle = async (n = 12) => {
 
 describe("a compute has no owner to raise to", () => {
 	test("disposed on its own, its teardown's error is thrown by the flush, and the owner's handler is not asked", () => {
-		const errs: any[] = [];
+		const errs: unknown[] = [];
 		let k: any;
 		c.root((r) => {
 			r.recover((e) => errs.push(e.error));
@@ -39,7 +39,7 @@ describe("a compute has no owner to raise to", () => {
 	});
 
 	test("an effect's compute, disposed on its own in the effect's run: the flush throws its teardown's error, and the effect lives on", () => {
-		const errs: any[] = [];
+		const errs: unknown[] = [];
 		const s = c.signal(0);
 		let runs = 0;
 		c.root((r) => {
@@ -80,7 +80,7 @@ describe("a compute has no owner to raise to", () => {
 	});
 
 	test("a task's guard fn that throws is thrown by the flush, and the owner's handler is not asked", async () => {
-		const errs: any[] = [];
+		const errs: unknown[] = [];
 		const s = c.signal(0);
 		let t: any;
 		c.root((r) => {
@@ -108,7 +108,7 @@ describe("a compute has no owner to raise to", () => {
 
 describe("dispose() returns nothing: a cleanup tells when the teardown is done", () => {
 	test("at idle, the node is gone when dispose() returns", () => {
-		const log: any[] = [];
+		const log: string[] = [];
 		const app = c.root((r) => {
 			r.cleanup(() => log.push("cleanup"));
 		});
@@ -119,7 +119,7 @@ describe("dispose() returns nothing: a cleanup tells when the teardown is done",
 	});
 
 	test("every node's dispose() disposes it at once at idle", () => {
-		let k!: Compute<number>, e: any, a: any;
+		let k!: Compute<number>, e!: Effect, a: any;
 		const s = c.signal(0);
 		c.root((r) => {
 			k = r.compute((cx) => cx.get(s));
@@ -133,7 +133,7 @@ describe("dispose() returns nothing: a cleanup tells when the teardown is done",
 	});
 
 	test("a disposal made in a step waits for the step, and its cleanups run after it", async () => {
-		const log: any[] = [];
+		const log: string[] = [];
 		const load = deferred();
 		let app: any;
 		app = c.root((r) => {
@@ -153,7 +153,7 @@ describe("dispose() returns nothing: a cleanup tells when the teardown is done",
 	});
 
 	test("a disposal that waits for a shield runs the cleanups once the shield ends", async () => {
-		const log: any[] = [];
+		const log: string[] = [];
 		const done = deferred();
 		const app = c.root((r) => {
 			r.cleanup(() => log.push("root cleanup"));
@@ -173,7 +173,7 @@ describe("dispose() returns nothing: a cleanup tells when the teardown is done",
 	});
 
 	test("dispose(true) tears down a node a plain dispose() was waiting on", async () => {
-		const log: any[] = [];
+		const log: string[] = [];
 		const app = c.root((r) => {
 			r.cleanup(() => log.push("root cleanup"));
 			r.spawn((cx) => {
@@ -190,9 +190,9 @@ describe("dispose() returns nothing: a cleanup tells when the teardown is done",
 	});
 
 	test("a dispose() made inside a run lands once the drain has disposed the node", () => {
-		const log: any[] = [];
+		const log: string[] = [];
 		const s = c.signal(0);
-		let child: any;
+		let child!: Effect;
 		c.root((r) => {
 			child = r.effect((cx) => {
 				cx.cleanup(() => log.push("child cleanup, disposed=" + child.is(Status.Disposed)));
@@ -209,7 +209,7 @@ describe("dispose() returns nothing: a cleanup tells when the teardown is done",
 	});
 
 	test("a waiting root's cleanup error goes to its handler", async () => {
-		const log: any[] = [];
+		const log: string[] = [];
 		const done = deferred();
 		const app = c.root((r) => {
 			r.recover((e) => log.push("handled " + e.error));
