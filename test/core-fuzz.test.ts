@@ -1,6 +1,7 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Mode, Status } from "#anod";
-import type { Defect } from "#anod";
+import type { Compute, ComputeContext, ComputeReader, Defect, Effect, EffectContext, EffectReader, RootContext, Signal, Subscribe } from "#anod";
+import type { Reader, Sender } from "#anod-internal";
 
 /**
  * Seeded random graphs, checked against a model of what anod promises:
@@ -31,9 +32,37 @@ const DISP = { ref: "DISP" };
 /** What a node's fn throws to fail its run. */
 const BOOM = { boom: true };
 
+/** What an "obj" compute holds: its number, boxed. */
+type Box = { v: number };
+/** A compute's value: a number, or a box. */
+type Val = number | Box;
+/** A value in the reference: a node's value, ERR or DISP. */
+type RefVal = Val | typeof ERR | typeof DISP;
+type Kind = "stable" | "bound" | "dynamic";
+type Eq = "obj" | "always" | "none";
+/** What a node's fn reads, and how. */
+interface Spec {
+    kind: Kind;
+    cond: number;
+    a: number[];
+    b: number[];
+    twice: boolean;
+    throwAt: number;
+    untracked: number[];
+    mod: number;
+}
+interface SignalNode { type: "signal"; touched: boolean; kind?: undefined; eager?: undefined; sp?: undefined; canErr?: undefined }
+interface ComputeNode { type: "compute"; kind: Kind; eager: boolean; defer: boolean; eq: Eq; sp: Spec; canErr: boolean; touched?: undefined }
+interface EffectNode { kind: Kind; action: boolean; defer: boolean; sp: Spec }
+interface Opts { wide?: boolean; chain?: boolean; dispose?: boolean }
+type Read = (i: number) => number;
+/** A run's reads: [node, version] pairs. */
+type Reads = [number, number][];
+type Op = ["set", number, number, "upd" | "touch" | "plain"] | ["notify" | "dispose" | "refresh", number];
+
 /** The number a node's value stands for: an "obj" compute wraps it. */
-function num(v: any) {
-    return v !== null && typeof v === "object" ? v.v : v;
+function num(v: unknown): number {
+    return (v !== null && typeof v === "object" ? (v as Box).v : v) as number;
 }
 
 /**
@@ -41,7 +70,7 @@ function num(v: any) {
  * read, readU(i) an untracked one; both give a number, -1 for a node
  * in the error state.
  */
-function evalSpec(sp: any, read: any, readU: any) {
+function evalSpec(sp: Spec, read: Read, readU: Read): number {
     if (sp.kind === "bound") {
         const v = read(sp.cond);
         if (sp.throwAt >= 0 && ((v % 5) + 5) % 5 === sp.throwAt) {
@@ -67,37 +96,37 @@ function evalSpec(sp: any, read: any, readU: any) {
     return ((acc % sp.mod) + sp.mod) % sp.mod;
 }
 
-function buildGraph(seed: any, opts: any) {
+function buildGraph(seed: number, opts: Opts) {
     const rnd = mulberry32(seed);
-    const ri = (n: any) => Math.floor(rnd() * n);
+    const ri = (n: number) => Math.floor(rnd() * n);
     const wide = opts.wide === true;
     const chain = opts.chain === true;
     const NS = 2 + ri(5);
     const NC = chain ? 20 + ri(40) : wide ? 10 + ri(25) : 2 + ri(12);
     const NE = 1 + ri(5);
-    const nodes: any[] = [];
+    const nodes: (SignalNode | ComputeNode)[] = [];
     for (let i = 0; i < NS; i++) {
         nodes.push({ type: "signal", touched: rnd() < 0.2 });
     }
     for (let j = 0; j < NC; j++) {
         const index = NS + j;
         const r = rnd();
-        const kind = r < 0.15 ? "stable" : r < 0.35 ? "bound" : "dynamic";
+        const kind: Kind = r < 0.15 ? "stable" : r < 0.35 ? "bound" : "dynamic";
         const eager = rnd() < 0.2;
         const defer = !eager && rnd() < 0.15;
         const er = rnd();
-        const eq = er < 0.15 ? "obj" : er < 0.25 ? "always" : "none";
-        const sp = {
+        const eq: Eq = er < 0.15 ? "obj" : er < 0.25 ? "always" : "none";
+        const sp: Spec = {
             kind,
             /** A chain reads the node before it first: long dep1 descents. */
             cond: chain && rnd() < 0.8 ? index - 1 : ri(index),
-            a: [] as any[],
-            b: [] as any[],
+            a: [],
+            b: [],
             twice: rnd() < 0.25,
             /** A stable node must read the same deps every run. */
             throwAt: kind !== "stable" && rnd() < 0.25 ? ri(5) : -1,
             /** Untracked reads make laziness observable: only in eager nodes. */
-            untracked: [] as any[],
+            untracked: [],
             mod: 3 + ri(6)
         };
         const na = wide ? 1 + ri(25) : 1 + ri(3);
@@ -110,24 +139,24 @@ function buildGraph(seed: any, opts: any) {
         const canErr: boolean = sp.throwAt >= 0 || (kind === "bound" && nodes[sp.cond].canErr === true);
         nodes.push({ type: "compute", kind, eager, defer, eq, sp, canErr });
     }
-    const effects = [];
+    const effects: EffectNode[] = [];
     const total = NS + NC;
     for (let k = 0; k < NE; k++) {
         const r = rnd();
-        const kind = r < 0.15 ? "stable" : r < 0.35 ? "bound" : "dynamic";
+        const kind: Kind = r < 0.15 ? "stable" : r < 0.35 ? "bound" : "dynamic";
         /** A bound effect over an errored dep fails: keep it on safe deps. */
         let cond = ri(total);
         if (kind === "bound") {
             while (nodes[cond].canErr === true) cond = ri(total);
         }
-        const sp = {
+        const sp: Spec = {
             kind,
             cond,
-            a: [] as any[],
-            b: [] as any[],
+            a: [],
+            b: [],
             twice: rnd() < 0.2,
             throwAt: -1,
-            untracked: [] as any[],
+            untracked: [],
             mod: 1000
         };
         for (let k2 = 0, n = 1 + ri(3); k2 < n; k2++) sp.a.push(ri(total));
@@ -144,26 +173,26 @@ function buildGraph(seed: any, opts: any) {
 }
 
 /** The reference: evaluates every node eagerly, in index order. */
-function makeReference(g: any, initial: any) {
+function makeReference(g: ReturnType<typeof buildGraph>, initial: number[]) {
     const N = g.nodes.length;
-    const val: any[] = [];
-    const ver: any[] = [];
-    const tracked: any[] = [];
-    const forced = new Set();
+    const val: RefVal[] = [];
+    const ver: number[] = [];
+    const tracked: Reads[] = [];
+    const forced = new Set<number>();
     for (let i = 0; i < g.NS; i++) {
         val[i] = initial[i];
         ver[i] = 0;
     }
-    function evaluate(sp: any, prev: any, eq: any) {
-        const reads: any[] = [];
+    function evaluate(sp: Spec, prev: RefVal | undefined, eq: Eq): { value: RefVal; reads: Reads; changed: boolean } {
+        const reads: Reads = [];
         /** A read of a disposed node throws before it links. */
-        const read = (i: any) => {
+        const read = (i: number) => {
             if (val[i] === DISP) return -1;
             if (!reads.some((r) => r[0] === i)) reads.push([i, ver[i]]);
             return val[i] === ERR ? -1 : num(val[i]);
         };
-        const readU = (i: any) => (val[i] === ERR || val[i] === DISP ? -1 : num(val[i]));
-        let out;
+        const readU = (i: number) => (val[i] === ERR || val[i] === DISP ? -1 : num(val[i]));
+        let out: number;
         try {
             out = evalSpec(sp, read, readU);
         } catch (e) {
@@ -173,11 +202,11 @@ function makeReference(g: any, initial: any) {
         if (sp.kind === "bound" && val[sp.cond] === ERR) {
             return { value: ERR, reads, changed: true };
         }
-        let value: any = out;
+        let value: RefVal = out;
         let changed;
         if (eq === "obj") {
             value = { v: out };
-            changed = !(prev !== null && typeof prev === "object" && prev !== ERR && prev.v === out);
+            changed = !(prev !== null && typeof prev === "object" && "v" in prev && prev.v === out);
         } else if (eq === "always") {
             changed = true;
         } else {
@@ -187,8 +216,8 @@ function makeReference(g: any, initial: any) {
         return { value, reads, changed };
     }
     /** A bound node over an errored dep fails before its fn runs. */
-    function run(k: any, sp: any, eq: any, first: any) {
-        let res: any;
+    function run(k: number, sp: Spec, eq: Eq, first: boolean) {
+        let res: { value: RefVal; reads: Reads; changed: boolean };
         if (sp.kind === "bound" && (val[sp.cond] === ERR || val[sp.cond] === DISP)) {
             res = { value: ERR, reads: [[sp.cond, ver[sp.cond]]], changed: true };
         } else {
@@ -197,19 +226,19 @@ function makeReference(g: any, initial: any) {
         if (first || sp.kind === "dynamic") {
             tracked[k] = res.reads;
         } else {
-            tracked[k] = tracked[k].map(([i]: any) => [i, ver[i]]);
+            tracked[k] = tracked[k].map(([i]): [number, number] => [i, ver[i]]);
         }
         return res;
     }
-    const disposed = new Set();
-    function due(k: any) {
+    const disposed = new Set<number>();
+    function due(k: number) {
         if (disposed.has(k)) return false;
-        return forced.has(k) || tracked[k].some(([i, v]: any) => ver[i] !== v);
+        return forced.has(k) || tracked[k].some(([i, v]) => ver[i] !== v);
     }
-    const seen = [];
-    const ranEffects = new Set();
+    const seen: RefVal[] = [];
+    const ranEffects = new Set<number>();
     for (let k = g.NS; k < N; k++) {
-        const n = g.nodes[k];
+        const n = g.nodes[k] as ComputeNode;
         const res = run(k, n.sp, n.eq, true);
         val[k] = res.value;
         ver[k] = 0;
@@ -225,11 +254,11 @@ function makeReference(g: any, initial: any) {
     }
     function propagate() {
         ranEffects.clear();
-        const ranComputes = new Set();
+        const ranComputes = new Set<number>();
         for (let k = g.NS; k < N; k++) {
             if (due(k)) {
                 forced.delete(k);
-                const n = g.nodes[k];
+                const n = g.nodes[k] as ComputeNode;
                 const res = run(k, n.sp, n.eq, false);
                 ranComputes.add(k);
                 val[k] = res.value;
@@ -246,7 +275,7 @@ function makeReference(g: any, initial: any) {
         }
         return ranComputes;
     }
-    function dispose(k: any) {
+    function dispose(k: number) {
         disposed.add(k);
         forced.delete(k);
         if (k < N) val[k] = DISP;
@@ -254,46 +283,46 @@ function makeReference(g: any, initial: any) {
     return { val, ver, tracked, forced, seen, ranEffects, propagate, dispose, disposed };
 }
 
-function fuzzOne(seed: any, steps: any, opts: any = {}) {
+function fuzzOne(seed: number, steps: number, opts: Opts = {}) {
     const g = buildGraph(seed, opts);
     const { rnd, ri, NS, nodes, effects } = g;
     const N = nodes.length;
-    const initial: any[] = [];
+    const initial: number[] = [];
     for (let i = 0; i < NS; i++) initial[i] = ri(5);
     const ref = makeReference(g, initial);
-    let failure: any = null;
-    const fail = (msg: any) => {
+    let failure: Error | null = null;
+    const fail = (msg: string): never => {
         if (failure === null) failure = new Error(`seed ${seed}: ${msg}`);
         throw failure;
     };
-    const A: any[] = [];
-    const H: any[] = [];
-    const runs: any[] = [];
-    const snaps: any[] = [];
-    const pendingForce = new Set();
-    const seen: any[] = [];
+    const A: Sender<Val>[] = [];
+    const H: (Effect | Subscribe)[] = [];
+    const runs: number[] = [];
+    const snaps: Reads[] = [];
+    const pendingForce = new Set<number>();
+    const seen: Val[] = [];
     let step = -1;
-    const stepRuns: any[] = [];
+    const stepRuns: number[] = [];
 
     /** Checks a run against the reference, and returns its read fns. */
-    function begin(k: any, label: any, mode: any) {
+    function begin(k: number, label: string, mode: Kind) {
         if (stepRuns[k] === step && step >= 0) fail(`${label} ran twice in step ${step}`);
         stepRuns[k] = step;
         runs[k] = (runs[k] || 0) + 1;
         const prev = snaps[k];
         const wasForced = pendingForce.delete(k);
-        if (prev !== void 0 && !wasForced && !prev.some(([i, v]: any) => ref.ver[i] !== v)) {
+        if (prev !== void 0 && !wasForced && !prev.some(([i, v]) => ref.ver[i] !== v)) {
             fail(`${label} re-ran in step ${step} with no tracked dep changed`);
         }
-        const reads: any[] = [];
-        const check = (i: any, got: any, err: any) => {
+        const reads: Reads = [];
+        const check = (i: number, got: unknown, err: boolean) => {
             const want = ref.val[i] === DISP ? ERR : ref.val[i];
             if (err ? want !== ERR : want === ERR || num(got) !== num(want)) {
                 fail(`${label} read node ${i} = ${err ? "ERR" : num(got)}, expected ${want === ERR ? "ERR" : num(want)} in step ${step} (glitch)`);
             }
         };
         return {
-            read: (i: any, c: any) => {
+            read: (i: number, c: Reader) => {
                 let v;
                 try {
                     v = c.get(A[i]);
@@ -310,7 +339,7 @@ function fuzzOne(seed: any, steps: any, opts: any = {}) {
                 if (!reads.some((r) => r[0] === i)) reads.push([i, ref.ver[i]]);
                 return num(v);
             },
-            readU: (i: any) => {
+            readU: (i: number) => {
                 let v;
                 try {
                     v = c.peek(A[i]);
@@ -325,35 +354,27 @@ function fuzzOne(seed: any, steps: any, opts: any = {}) {
                 check(i, v, false);
                 return num(v);
             },
-            bound: (i: any, v: any) => {
+            bound: (i: number, v: Val) => {
                 check(i, v, false);
                 reads.push([i, ref.ver[i]]);
                 return num(v);
             },
             done: () => {
                 if (prev === void 0 || mode === "dynamic") snaps[k] = reads;
-                else snaps[k] = prev.map(([i]: any) => [i, ref.ver[i]]);
+                else snaps[k] = prev.map(([i]): [number, number] => [i, ref.ver[i]]);
             }
         };
     }
 
-    function body(k: any, n: any, label: any, eq: any) {
-        const sp = n.sp;
-        if (sp.kind === "bound") {
-            return (v: any, c: any, prev?: any) => {
-                const w = begin(k, label, "bound");
-                try {
-                    const out = evalSpec(sp, () => w.bound(sp.cond, v), w.readU);
-                    return finish(out, c, prev, eq);
-                } finally {
-                    w.done();
-                }
-            };
-        }
-        return (c: any, prev: any) => {
-            const w = begin(k, label, sp.kind);
+    /** A subscribe's fn gets no context: c is undefined there. */
+    type Ctx = ComputeContext | EffectContext | undefined;
+
+    /** The fn of a bound node, over its dep's value v. */
+    function boundBody(k: number, sp: Spec, label: string, eq: Eq) {
+        return (v: Val, c: Ctx, prev?: Val): Val => {
+            const w = begin(k, label, "bound");
             try {
-                const out = evalSpec(sp, (i: any) => w.read(i, c), w.readU);
+                const out = evalSpec(sp, () => w.bound(sp.cond, v), w.readU);
                 return finish(out, c, prev, eq);
             } finally {
                 w.done();
@@ -361,13 +382,27 @@ function fuzzOne(seed: any, steps: any, opts: any = {}) {
         };
     }
 
-    function finish(out: any, c: any, prev: any, eq: any) {
+    /** The fn of a node that reads its deps itself. */
+    function trackedBody(k: number, sp: Spec, label: string, eq: Eq) {
+        return (c: ComputeReader | EffectReader, prev: Val | undefined): Val => {
+            const w = begin(k, label, sp.kind);
+            try {
+                const out = evalSpec(sp, (i) => w.read(i, c), w.readU);
+                return finish(out, c, prev, eq);
+            } finally {
+                w.done();
+            }
+        };
+    }
+
+    /** Only a compute has an eq other than "none", so only it calls c.equal(). */
+    function finish(out: number, c: Ctx, prev: Val | undefined, eq: Eq): Val {
         if (eq === "obj") {
-            c.equal(prev !== null && typeof prev === "object" && !isDefect(prev) && prev.v === out);
+            (c as ComputeContext).equal(prev !== null && typeof prev === "object" && !isDefect(prev) && prev.v === out);
             return { v: out };
         }
         if (eq === "always") {
-            c.equal(false);
+            (c as ComputeContext).equal(false);
         }
         return out;
     }
@@ -377,34 +412,40 @@ function fuzzOne(seed: any, steps: any, opts: any = {}) {
             A[i] = c.signal(initial[i]);
         }
         for (let k = NS; k < N; k++) {
-            const n = nodes[k];
+            /** Past the signals, every node is a compute. */
+            const n = nodes[k] as ComputeNode;
             const label = `compute ${k} (${n.kind}${n.eager ? " eager" : ""}${n.defer ? " defer" : ""} ${n.eq})`;
             const opts = (n.kind === "stable" ? Mode.Stable : 0) | (n.eager ? Mode.Eager : 0) | (n.defer ? Mode.Lazy : 0);
-            const fn = body(k, n, label, n.eq);
-            const wrapped = n.kind === "bound"
-                ? (v: any, c: any, prev: any) => { try { return fn(v, c, prev); } catch (e) { if (e === BOOM) throw e; throw e; } }
-                : fn;
-            A[k] = n.kind === "bound"
-                ? rc.compute(A[n.sp.cond], wrapped, void 0, opts)
-                : rc.compute(wrapped, void 0, opts);
+            if (n.kind === "bound") {
+                const fn = boundBody(k, n.sp, label, n.eq);
+                const wrapped = (v: Val, c: ComputeContext, prev: Val | undefined) => { try { return fn(v, c, prev); } catch (e) { if (e === BOOM) throw e; throw e; } };
+                A[k] = rc.compute(A[n.sp.cond], wrapped, void 0, opts);
+            } else {
+                A[k] = rc.compute(trackedBody(k, n.sp, label, n.eq), void 0, opts);
+            }
         }
         for (let e = 0; e < effects.length; e++) {
             const ef = effects[e];
             const k = N + e;
             const label = `effect ${e} (${ef.kind}${ef.action ? " action" : ""}${ef.defer ? " defer" : ""})`;
-            const fn = body(k, ef, label, "none");
-            const factory: any = ef.action ? rc.subscribe : rc.effect;
             if (ef.kind === "bound") {
-                H[e] = factory.call(rc, A[ef.sp.cond], (v: any, c: any) => {
+                const fn = boundBody(k, ef.sp, label, "none");
+                const run = (v: Val, c: Ctx) => {
                     try {
                         seen[e] = fn(v, c, void 0);
                     } catch (err) {
                         if (err !== BOOM) throw err;
                     }
-                }, ef.defer ? Mode.Lazy : void 0);
+                };
+                /** An action is never deferred: a subscribe takes no options. */
+                H[e] = ef.action
+                    ? rc.subscribe(A[ef.sp.cond], (v) => run(v, void 0))
+                    : rc.effect(A[ef.sp.cond], (v, c) => run(v, c), ef.defer ? Mode.Lazy : void 0);
                 if (ef.defer) snaps[k] = [[ef.sp.cond, ref.ver[ef.sp.cond]]];
             } else {
-                H[e] = factory.call(rc, (c: any) => {
+                /** Only a bound effect is an action. */
+                const fn = trackedBody(k, ef.sp, label, "none");
+                H[e] = rc.effect((c) => {
                     seen[e] = fn(c, void 0);
                 }, ef.kind === "stable" ? Mode.Stable : void 0);
             }
@@ -419,7 +460,7 @@ function fuzzOne(seed: any, steps: any, opts: any = {}) {
 
     /** A bound effect fails over an errored dep, and a bound compute over a
      *  disposed one is errored: keep the bound chains under bound effects. */
-    const keep = new Set();
+    const keep = new Set<number>();
     for (const ef of effects) {
         if (ef.kind !== "bound") continue;
         let k = ef.sp.cond;
@@ -430,10 +471,10 @@ function fuzzOne(seed: any, steps: any, opts: any = {}) {
         }
     }
     for (step = 0; step < steps; step++) {
-        const ops: any[] = [];
+        const ops: Op[] = [];
         const doBatch = rnd() < 0.45;
         const count = doBatch ? 1 + ri(4) : 1;
-        const used = new Set();
+        const used = new Set<number>();
         for (let w = 0; w < count; w++) {
             const roll = rnd();
             if (opts.dispose === true && roll < 0.04) {
@@ -503,10 +544,10 @@ function fuzzOne(seed: any, steps: any, opts: any = {}) {
                     c.touch(A[op[1]]);
                 } else if (op[0] === "dispose") {
                     const k = op[1];
-                    c.dispose(k < N ? A[k] : H[k - N]);
+                    c.dispose(k < N ? A[k] as Compute<Val> : H[k - N]);
                 } else {
                     const k = op[1];
-                    c.refresh(k < N ? A[k] : H[k - N]);
+                    c.refresh(k < N ? A[k] as Compute<Val> : H[k - N]);
                 }
             }
         };
@@ -560,7 +601,7 @@ function fuzzOne(seed: any, steps: any, opts: any = {}) {
 
 describe("fuzz: random sync graphs against a naive reference", () => {
     test("400 seeded graphs, 50 steps each: values, run counts, glitch freedom", () => {
-        let failures = [];
+        let failures: string[] = [];
         for (let seed = 1; seed <= 400; seed++) {
             try {
                 fuzzOne(seed, 50);
@@ -573,7 +614,7 @@ describe("fuzz: random sync graphs against a naive reference", () => {
     });
 
     test("with disposals of computes and effects mid-graph, 300 graphs", () => {
-        let failures = [];
+        let failures: string[] = [];
         for (let seed = 1; seed <= 300; seed++) {
             try {
                 fuzzOne(seed * 31337, 50, { dispose: true });
@@ -586,7 +627,7 @@ describe("fuzz: random sync graphs against a naive reference", () => {
     });
 
     test("wide fan-in: 25-dep nodes that grow and shrink, 150 graphs", () => {
-        let failures = [];
+        let failures: string[] = [];
         for (let seed = 1; seed <= 150; seed++) {
             try {
                 fuzzOne(seed * 7919, 40, { wide: true });
@@ -599,7 +640,7 @@ describe("fuzz: random sync graphs against a naive reference", () => {
     });
 
     test("long chains: deep pending descents, 150 graphs", () => {
-        let failures = [];
+        let failures: string[] = [];
         for (let seed = 1; seed <= 150; seed++) {
             try {
                 fuzzOne(seed * 104729, 40, { chain: true });
@@ -622,47 +663,52 @@ describe("fuzz: random sync graphs against a naive reference", () => {
  * a re-run has a dep whose value changed since its last run. After each
  * step, (c) every live node's last reads still equal the truth.
  */
-function nestedFuzz(seed: any, steps: any) {
+/** A tracked run's record: its last reads, as [node, value] pairs. */
+interface Rec { label: string; last: [number, number][] | null; runs: number; lazy?: boolean; disposed?: boolean; stable?: boolean; node?: Effect }
+/** An effect to make, with the children it makes in each run. */
+interface Tpl { cond: number; a: number[]; b: number[]; kids: Tpl[]; leaf: boolean; stable: boolean; id: number }
+
+function nestedFuzz(seed: number, steps: number) {
     const rnd = mulberry32(seed);
-    const ri = (n: any) => Math.floor(rnd() * n);
+    const ri = (n: number) => Math.floor(rnd() * n);
     const NS = 3 + ri(4);
-    const sigs: any[] = [];
-    const vals: any[] = [];
+    const sigs: Signal<number>[] = [];
+    const vals: number[] = [];
     for (let i = 0; i < NS; i++) {
         vals[i] = ri(4);
         sigs[i] = c.signal(vals[i]);
     }
     // shared computes over signals
-    const shared: any[] = [];
-    const sharedSpec: any[] = [];
+    const shared: Compute<number>[] = [];
+    const sharedSpec: ((read: Read) => number)[] = [];
     const NC = 2 + ri(5);
     for (let j = 0; j < NC; j++) {
         const cond = ri(NS + j);
         const a = [ri(NS + j), ri(NS + j)];
         const b = [ri(NS + j)];
         const mod = 2 + ri(3);
-        sharedSpec.push((read: any) => {
+        sharedSpec.push((read) => {
             const cv = read(cond);
             let acc = cv;
             for (const d of cv % 2 ? a : b) acc += read(d);
             return acc % mod;
         });
     }
-    const truth = (i: any) => (i < NS ? vals[i] : sharedSpec[i - NS](truth));
-    let failure: any = null;
-    const fail = (m: any) => {
+    const truth = (i: number): number => (i < NS ? vals[i] : sharedSpec[i - NS](truth));
+    let failure: Error | null = null;
+    const fail = (m: string): never => {
         if (failure === null) failure = new Error(`nested seed ${seed}: ${m}`);
         throw failure;
     };
-    const live = new Set();
+    const live = new Set<Rec>();
     /** A tracked run: checks reads, and that a re-run had a changed dep. */
-    function tracked(rec: any, reader: any) {
-        if (!rec.lazy && rec.last !== null && !rec.last.some(([d, v]: any) => truth(d) !== v)) {
+    function tracked(rec: Rec, reader: Read): Read {
+        if (!rec.lazy && rec.last !== null && !rec.last.some(([d, v]) => truth(d) !== v)) {
             fail(`${rec.label} re-ran with nothing changed ${JSON.stringify(rec.last)}`);
         }
-        const reads: any[] = [];
+        const reads: [number, number][] = [];
         rec.runs++;
-        return (d: any) => {
+        return (d) => {
             const v = reader(d);
             if (v !== truth(d)) fail(`${rec.label} read ${d} = ${v}, truth ${truth(d)}`);
             if (!reads.some((r) => r[0] === d)) reads.push([d, v]);
@@ -670,27 +716,27 @@ function nestedFuzz(seed: any, steps: any) {
             return v;
         };
     }
-    function nodeOf(d: any) {
+    function nodeOf(d: number): Sender<number> {
         return d < NS ? sigs[d] : shared[d - NS];
     }
     // templates: effect with children
-    function makeTemplate(depth: any): any {
+    function makeTemplate(depth: number): Tpl {
         const cond = ri(NS + NC);
         const a = [ri(NS + NC), ri(NS + NC)];
         const b = [ri(NS + NC)];
-        const kids = [];
+        const kids: Tpl[] = [];
         if (depth < 3) {
             const nk = ri(3);
             for (let k = 0; k < nk; k++) kids.push(makeTemplate(depth + 1));
         }
         return { cond, a, b, kids, leaf: rnd() < 0.25 && depth > 0, stable: rnd() < 0.1, id: Math.floor(rnd() * 1e9) };
     }
-    const tops: any[] = [];
+    const tops: Tpl[] = [];
     for (let k = 0; k < 2 + ri(3); k++) tops.push(makeTemplate(0));
-    function spawnEffect(owner: any, tpl: any, label: any) {
-        const rec: any = { label, last: null, runs: 0, disposed: false, stable: tpl.stable };
-        const body = (c: any) => {
-            const read = tracked(rec, (d: any) => c.get(nodeOf(d)));
+    function spawnEffect(owner: RootContext, tpl: Tpl, label: string) {
+        const rec: Rec = { label, last: null, runs: 0, disposed: false, stable: tpl.stable };
+        const body = (c: EffectReader) => {
+            const read = tracked(rec, (d) => c.get(nodeOf(d)));
             const cv = read(tpl.cond);
             if (tpl.stable) {
                 for (const d of tpl.a) read(d);
@@ -699,7 +745,7 @@ function nestedFuzz(seed: any, steps: any) {
                 for (const d of cv % 2 ? tpl.a : tpl.b) read(d);
             }
             if (!tpl.leaf) {
-                tpl.kids.forEach((kid: any, i: any) => spawnEffect(c, kid, `${label}.${i}`));
+                tpl.kids.forEach((kid, i) => spawnEffect(c, kid, `${label}.${i}`));
                 c.cleanup(() => {});
             }
         };
@@ -711,9 +757,9 @@ function nestedFuzz(seed: any, steps: any) {
     const r = c.root((c) => {
         for (let j = 0; j < NC; j++) {
             /** Lazy: a dep may change and change back between its runs. */
-            const rec = { label: `C${j}`, last: null, runs: 0, lazy: true };
+            const rec: Rec = { label: `C${j}`, last: null, runs: 0, lazy: true };
             shared[j] = c.compute((c) => {
-                const read = tracked(rec, (d: any) => c.get(nodeOf(d)));
+                const read = tracked(rec, (d) => c.get(nodeOf(d)));
                 return sharedSpec[j](read);
             });
         }
@@ -721,9 +767,9 @@ function nestedFuzz(seed: any, steps: any) {
     });
     if (failure) throw failure;
     for (let step = 0; step < steps; step++) {
-        const writes: any[] = [];
+        const writes: [number, number][] = [];
         const n = rnd() < 0.4 ? 1 + ri(3) : 1;
-        const used = new Set();
+        const used = new Set<number>();
         for (let w = 0; w < n; w++) {
             const i = ri(NS);
             if (used.has(i)) continue;
@@ -732,20 +778,20 @@ function nestedFuzz(seed: any, steps: any) {
         }
         for (const [i, v] of writes) vals[i] = v;
         try {
-            if (writes.length > 1) c.batch(() => writes.forEach(([i, v]: any) => c.set(sigs[i], v)));
+            if (writes.length > 1) c.batch(() => writes.forEach(([i, v]) => c.set(sigs[i], v)));
             else c.set(sigs[writes[0][0]], writes[0][1]);
         } catch (err) {
             throw failure ?? err;
         }
         if (failure) throw failure;
         for (const rec of live) {
-            if ((rec as any).node.is(Status.Disposed)) {
+            if (rec.node!.is(Status.Disposed)) {
                 live.delete(rec);
                 continue;
             }
-            if ((rec as any).stable) continue;
-            for (const [d, v] of (rec as any).last ?? []) {
-                if (truth(d) !== v) fail(`step ${step} ${JSON.stringify(writes)}: ${(rec as any).label} last read ${d} = ${v}, truth ${truth(d)} (missed update)`);
+            if (rec.stable) continue;
+            for (const [d, v] of rec.last ?? []) {
+                if (truth(d) !== v) fail(`step ${step} ${JSON.stringify(writes)}: ${rec.label} last read ${d} = ${v}, truth ${truth(d)} (missed update)`);
             }
         }
     }
@@ -768,14 +814,17 @@ describe("fuzz: nested effects against the truth", () => {
  * over its deps' current values, or a Defect (its own throw, or "Cycle
  * detected" for a node a cycle reached).
  */
-function cycleFuzz(seed: any, steps: any) {
+/** A compute of the cycle fuzz, with its back edge. */
+interface CycleSpec { bound: boolean; cond: number; a: number[]; b: number[]; back: number; open: number; eager: boolean; mod: number }
+
+function cycleFuzz(seed: number, steps: number) {
     const rnd = mulberry32(seed);
-    const ri = (n: any) => Math.floor(rnd() * n);
+    const ri = (n: number) => Math.floor(rnd() * n);
     const NS = 2 + ri(3);
     const NC = 3 + ri(8);
     const N = NS + NC;
     const gate = NS; // the gate signal is the last signal
-    const specs: any[] = [];
+    const specs: CycleSpec[] = [];
     for (let j = 0; j < NC; j++) {
         const index = NS + 1 + j;
         const bound = rnd() < 0.2;
@@ -791,8 +840,8 @@ function cycleFuzz(seed: any, steps: any) {
             mod: 3 + ri(5)
         });
     }
-    const A: any[] = [];
-    const evalC = (j: any, read: any) => {
+    const A: Sender<number>[] = [];
+    const evalC = (j: number, read: Read) => {
         const sp = specs[j];
         if (sp.bound) return ((read(sp.cond) * 3 + 1) % sp.mod + sp.mod) % sp.mod;
         let acc = read(sp.cond);
@@ -800,14 +849,14 @@ function cycleFuzz(seed: any, steps: any) {
         for (const d of acc & 1 ? sp.a : sp.b) acc += read(d) * 2;
         return ((acc % sp.mod) + sp.mod) % sp.mod;
     };
-    let failure: any = null;
-    const fail = (m: any) => {
+    let failure: Error | null = null;
+    const fail = (m: string): never => {
         if (failure === null) failure = new Error(`cycle seed ${seed}: ${m}`);
         throw failure;
     };
     /** A dep in the error state reads -1; an engine error, such as a
      *  cycle met in this read, is not caught: it fails the node. */
-    const safeRead = (c: any, i: any) => {
+    const safeRead = (c: Reader, i: number) => {
         try {
             return c.get(A[i]);
         } catch (e) {
@@ -824,7 +873,7 @@ function cycleFuzz(seed: any, steps: any) {
                 /** Bound to a lower node: no edge back. */
                 A[k] = rc.compute(A[sp.cond], (v) => evalC(j, () => (isDefect(v) ? -1 : v)), void 0, sp.eager ? Mode.Eager : void 0);
             } else {
-                A[k] = rc.compute((c: any) => evalC(j, (i: any) => {
+                A[k] = rc.compute((c) => evalC(j, (i) => {
                     /** A back edge to a node not made yet reads -1. */
                     if (A[i] === void 0) return -1;
                     return safeRead(c, i);
@@ -837,8 +886,8 @@ function cycleFuzz(seed: any, steps: any) {
         }
     });
     /** A pull that meets a cycle of pending nodes throws "Cycle detected": no value to check against. */
-    const NOVALUE = {};
-    const pullValue = (i: any) => {
+    const NOVALUE = Symbol("no value");
+    const pullValue = (i: number) => {
         try {
             return c.peek(A[i]);
         } catch (e) {
@@ -846,13 +895,13 @@ function cycleFuzz(seed: any, steps: any) {
             throw e;
         }
     };
-    const current = (i: any) => {
+    const current = (i: number) => {
         const v = pullValue(i);
         if (v === NOVALUE) throw NOVALUE;
         return isDefect(v) ? -1 : v;
     };
     for (let step = 0; step < steps; step++) {
-        const writes: any[] = [];
+        const writes: [number, number][] = [];
         const n = rnd() < 0.4 ? 1 + ri(3) : 1;
         for (let w = 0; w < n; w++) {
             const i = rnd() < 0.3 ? gate : ri(NS);
@@ -876,7 +925,7 @@ function cycleFuzz(seed: any, steps: any) {
             if (v === NOVALUE || isDefect(v)) continue;
             let want;
             try {
-                want = evalC(j, (i: any) => (A[i] === void 0 ? -1 : current(i)));
+                want = evalC(j, (i) => (A[i] === void 0 ? -1 : current(i)));
             } catch (e) {
                 if (e === NOVALUE) continue;
                 throw e;
@@ -891,7 +940,7 @@ function cycleFuzz(seed: any, steps: any) {
 
 describe("fuzz: gated cycles", () => {
     test("300 graphs with back edges: every compute is consistent or a Defect", () => {
-        let failures = [];
+        let failures: string[] = [];
         for (let seed = 1; seed <= 300; seed++) {
             try {
                 cycleFuzz(seed, 40);
