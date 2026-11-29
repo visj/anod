@@ -12,7 +12,7 @@ const outputDir = './dist';
  * break every downstream build made against the old one.
  */
 const nameCachePath = path.resolve('./mangle.json');
-const typeFiles = ['./types/index.d.ts', './types/core.d.ts', './types/async.d.ts', './types/internal.d.ts'];
+const typeFiles = ['./types/index.d.ts', './types/core.d.ts', './types/async.d.ts', './types/internal.d.ts', './types/dom.d.ts'];
 
 async function build() {
     console.log('1. Bundling with Rolldown...');
@@ -28,6 +28,8 @@ async function build() {
              * export theirs.
              */
             internal: './src/internal.js',
+            /** anod/dom: installs its methods on the engine's contexts. */
+            dom: './src/dom.js',
         },
         /**
          * The async chunk imports the engine's flags: inline them, so that

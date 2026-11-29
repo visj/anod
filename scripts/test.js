@@ -36,6 +36,12 @@ const runs = [
     { name: 'node src', cmd: 'node', args: ['--expose-gc', '--test', ...nodeFiles] },
     { name: 'node dist', cmd: 'node', args: ['--expose-gc', '--conditions=dist', '--test', ...nodeFiles] },
     { name: 'bun closure', cmd: 'bun', args: ['test', '--conditions=closure'] },
+    /**
+     * anod/dom runs in a process of its own: Bun shares modules across
+     * test files, and importing it installs methods every context has.
+     */
+    { name: 'bun dom', cmd: 'bun', args: ['test', './test/dom/dom.run.ts'] },
+    { name: 'bun dom dist', cmd: 'bun', args: ['test', '--conditions=dist', './test/dom/dom.run.ts'] },
 ];
 
 /**
@@ -44,7 +50,7 @@ const runs = [
  * (types/_core.d.ts, types/_async.d.ts). A test that misuses the API on
  * purpose says so with @ts-expect-error.
  */
-for (const [label, project] of [['Public types', 'tsconfig.json'], ['Test types', 'test/tsconfig.json']]) {
+for (const [label, project] of [['Public types', 'tsconfig.json'], ['Test types', 'test/tsconfig.json'], ['DOM test types', 'test/dom/tsconfig.json']]) {
     const tsc = spawnSync('bun', ['x', 'tsc', '-p', project, '--noEmit'], { encoding: 'utf8' });
     if (tsc.status !== 0) {
         console.error(tsc.stdout + tsc.stderr);
@@ -120,7 +126,7 @@ console.log();
 for (const { run, summary, status } of rows) {
     const counts = `${pad(summary.pass)} pass  ${pad(summary.skip)} skip  ${pad(summary.fail)} fail`;
     const note = summary.fail === 0 && status !== 0 ? `  (exit ${status})` : '';
-    console.log(`${run.name.padEnd(11)}  ${counts}${note}    ${run.cmd} ${run.args.join(' ')}`);
+    console.log(`${run.name.padEnd(12)}  ${counts}${note}    ${run.cmd} ${run.args.join(' ')}`);
 }
 console.log('(Node counts a skipped describe as one test, not the tests inside it.)');
 
