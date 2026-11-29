@@ -258,7 +258,7 @@ c.root((c) => {
 
 A task that waits on a task which, directly or through other tasks, waits on it back would never settle. The `c.suspend()` that closes such a cycle throws `"Cycle detected"` instead, so the tasks fail rather than stay loading. The same goes for an array, and with callbacks, `onReject` receives the error.
 
-**Array**: waits on several tasks and thenables at once. The step runs when all of them have settled, with the values in the same order. A plain value in the array is passed as it is. A thenable is waited on like a task, so a rejection reaches you as a `Defect`. The tasks' values are a consistent snapshot: a task that loads again meanwhile is waited for again.
+**Array**: waits on several tasks and thenables at once. The step runs when all of them have settled, with the values in the same order. A plain value in the array is passed as it is, and a signal is read when the last of the others has settled, and a write to it runs the waiting node again. A thenable is waited on like a task, so a rejection reaches you as a `Defect`. The tasks' values are a consistent snapshot: a task that loads again meanwhile is waited for again.
 
 A node waits on one thing at a time: the fn and each step may suspend once, and a second `c.suspend()` in the same place throws. Wait on several things with an array instead: `c.suspend([a, b], ([x, y]) => ...)`.
 

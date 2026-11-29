@@ -54,14 +54,17 @@ export interface Spawn extends Effect {}
 
 export type AsyncSender<T = any> = Task<T> | Channel<T>;
 /**
- * What suspend() gives for one of its inputs: a sender's or a promise's
- * value, or a plain value as it is.
+ * What suspend() gives for one of its inputs in an array: a sender's or
+ * a promise's value, or a plain value as it is. A signal in the array is
+ * read when the last of them settles.
  */
 export type Settled<T> = T extends AsyncSender<infer U>
 	? U
 	: T extends PromiseLike<infer U>
 		? U
-		: T;
+		: T extends ReadonlySignal<infer U>
+			? U
+			: T;
 
 declare const STEP: unique symbol;
 /**
@@ -123,12 +126,25 @@ export interface Post extends Writer, Poster, Creator {
 		onResolve?: (value: T) => unknown,
 		onReject?: (error: Defect) => unknown
 	): void;
+	/** A plain value is its own answer, taken in the post's turn. */
+	suspend<T extends Plain>(
+		value: T,
+		onResolve?: (value: T) => unknown,
+		onReject?: (error: Defect) => unknown
+	): void;
 	/** The post's number: posts send in this order. */
 	version(): number;
 }
 
 /** Anything but a thenable: what a setup may return. */
 export type NotThenable = void | undefined | null | string | number | boolean | symbol | bigint | (object & { then?: never });
+
+/**
+ * What c.suspend() takes as a plain value, its own result: not a
+ * thenable, a fn or a node. A signal is a plain value at run time, but
+ * waiting on one is taken for a mistake.
+ */
+export type Plain = null | undefined | string | number | boolean | symbol | bigint | (object & { then?: never; call?: never; is?: never });
 
 /**
  * The setup form of a wait, for callback APIs: it calls resolve or
@@ -179,6 +195,13 @@ export interface Suspender {
 	): Step<Outcome<R> | Outcome<E>>;
 	suspend<T = any>(setup: Setup<T>): Step<T>;
 	suspend<T>(request: Request<T>): Step<T>;
+	/* A plain value is its own result: anything but a thenable or a fn. */
+	suspend<T extends Plain, R, E = never>(
+		value: T,
+		onResolve: (value: T) => R,
+		onReject?: (error: Defect) => E
+	): Step<Outcome<R> | Outcome<E>>;
+	suspend<T extends Plain>(value: T): Step<T>;
 }
 
 /** Bound task callback context. It belongs to one activation of the task. */
@@ -233,6 +256,8 @@ declare module "./internal.js" {
 	interface Context {
 		/** The AbortController of this run. */
 		controller(): AbortController;
+		/** A channel has no owner: disposing it is up to its maker. */
+		dispose(channel: Channel, force?: boolean): void;
 	}
 
 	interface EffectContext {
@@ -250,16 +275,18 @@ declare module "./internal.js" {
 	}
 
 	interface Factory extends Poster {
+		/** A channel has no owner: disposing it is up to its maker. */
+		dispose(channel: Channel, force?: boolean): void;
 		// Unbound task
 		task<U>(
-			fn: (c: TaskReader, prev: Resolve<U>) => PromiseLike<U> | Step<U>,
+			fn: (c: TaskReader, prev: Resolve<U>) => PromiseLike<U> | Step<U> | Defect<any>,
 			seed?: Resolve<U>,
 			opts?: Mode
 		): Task<Resolve<U>>;
 		/** A fn that returns its value at once. */
-		task<U>(fn: (c: TaskReader, prev: U) => U, seed: U, opts?: Mode): Task<U>;
+		task<U>(fn: (c: TaskReader, prev: U) => U | Defect<any>, seed: U, opts?: Mode): Task<U>;
 		task<U>(
-			fn: (c: TaskReader, prev: U | undefined) => U,
+			fn: (c: TaskReader, prev: U | undefined) => U | Defect<any>,
 			seed?: U,
 			opts?: Mode
 		): Task<U>;
@@ -272,19 +299,19 @@ declare module "./internal.js" {
 		// Bound task
 		task<T, U>(
 			dep: ReadonlySignal<T>,
-			fn: (val: T, c: TaskContext, prev: Resolve<U>) => PromiseLike<U> | Step<U>,
+			fn: (val: T, c: TaskContext, prev: Resolve<U>) => PromiseLike<U> | Step<U> | Defect<any>,
 			seed?: Resolve<U>,
 			opts?: Mode
 		): Task<Resolve<U>>;
 		task<T, U>(
 			dep: ReadonlySignal<T>,
-			fn: (val: T, c: TaskContext, prev: U) => U,
+			fn: (val: T, c: TaskContext, prev: U) => U | Defect<any>,
 			seed: U,
 			opts?: Mode
 		): Task<U>;
 		task<T, U>(
 			dep: ReadonlySignal<T>,
-			fn: (val: T, c: TaskContext, prev: U | undefined) => U,
+			fn: (val: T, c: TaskContext, prev: U | undefined) => U | Defect<any>,
 			seed?: U,
 			opts?: Mode
 		): Task<U>;

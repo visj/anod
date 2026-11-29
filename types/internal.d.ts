@@ -190,7 +190,8 @@ export interface ComputeConstructor {
 
 export declare var Compute: ComputeConstructor;
 
-export interface Root {
+/** An owner's handle: what Root and Effect share. */
+export interface OwnerHandle {
 	/** Whether the node has `flag` set: a creation option or a state. */
 	is(status: Status): boolean;
 	/**
@@ -200,6 +201,12 @@ export interface Root {
 	recover(fn: (error: Defect) => void): void;
 	cleanup(fn: () => void): void;
 }
+
+/**
+ * A root is its own context: what c.root() returns can create nodes in
+ * it later, and end it with fatal().
+ */
+export interface Root extends OwnerHandle, RootContext {}
 
 export interface RootConstructor {
 	new (): Root;
@@ -222,12 +229,13 @@ export interface Scope extends RootContext {
 }
 
 export interface ScopeConstructor {
+	new (owner: Root | Effect | Scope | null, level: number, args?: unknown): Scope;
 	readonly prototype: Scope;
 }
 
 export declare var Scope: ScopeConstructor;
 
-export interface Effect extends Root {
+export interface Effect extends OwnerHandle {
 	/** For the type checker only: what c.refresh() takes. */
 	readonly [RECEIVER]: true;
 }
@@ -331,6 +339,7 @@ export interface Writer {
 	 * date runs first, and a failed one gives its Defect. Every context
 	 * has it, an ended one too.
 	 */
+	peek<T>(sender: Compute<T>): T | Defect;
 	peek<T>(sender: ReadonlySignal<T>): T;
 	set<T>(sender: Writable<T>, value: T | ((prev: T) => T)): void;
 	/**
@@ -506,26 +515,26 @@ export interface Factory extends Toucher, Creator {
 	 */
 	loading(senders: ReadonlySignal | ReadonlySignal[]): boolean;
 	// Unbound compute
-	compute<U>(fn: (c: ComputeReader) => U): Compute<U>;
-	compute<U>(fn: (c: ComputeReader, prev: U) => U, seed: U, opts?: Mode): Compute<U>;
+	compute<U>(fn: (c: ComputeReader) => U | Defect<any>): Compute<U>;
+	compute<U>(fn: (c: ComputeReader, prev: U) => U | Defect<any>, seed: U, opts?: Mode): Compute<U>;
 	compute<U>(
-		fn: (c: ComputeReader, prev: U | undefined) => U,
+		fn: (c: ComputeReader, prev: U | undefined) => U | Defect<any>,
 		seed?: U,
 		opts?: Mode
 	): Compute<U>;
 	// Bound compute
 	compute<T, U>(
 		dep: ReadonlySignal<T>,
-		fn: (val: T, c: ComputeContext) => U
+		fn: (val: T, c: ComputeContext) => U | Defect<any>
 	): Compute<U>;
 	compute<T, U>(
 		dep: ReadonlySignal<T>,
-		fn: (val: T, c: ComputeContext, prev: U) => U,
+		fn: (val: T, c: ComputeContext, prev: U) => U | Defect<any>,
 		seed: U
 	): Compute<U>;
 	compute<T, U>(
 		dep: ReadonlySignal<T>,
-		fn: (val: T, c: ComputeContext, prev: U | undefined) => U,
+		fn: (val: T, c: ComputeContext, prev: U | undefined) => U | Defect<any>,
 		seed?: U,
 		opts?: Mode
 	): Compute<U>;

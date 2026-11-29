@@ -524,3 +524,55 @@ c.root((r) => {
 	const user = r.task(userId, (id) => fetchUser(id));
 	expectType<Task<number>>()(r.task(user, (u) => u.orgId));
 });
+
+/* c.peek(): a failed compute or task gives its Defect; a signal never holds one. */
+c.root((r) => {
+	const total = r.compute((c) => c.get(plain) * 2);
+	expectType<number | Defect>()(c.peek(total));
+	expectType<number | Defect>()(c.peek(userId));
+	expectType<number>()(c.peek(plain));
+});
+
+/* return c.refuse(x): the compute's value is what it returns otherwise. */
+c.root((r) => {
+	const age = r.compute((c) => (c.get(plain) < 0 ? c.refuse("negative") : c.get(plain)));
+	expectType<Compute<number>>()(age);
+	expectType<Compute<number>>()(r.compute(plain, (n, c) => (n < 0 ? c.refuse(n) : n)));
+	expectType<Task<number>>()(r.task((c) => (c.get(plain) < 0 ? c.refuse("no") : c.get(plain))));
+	r.compute((c) => c.get(age) + 1);
+});
+
+/* What c.root() returns is the root's context: it creates and ends nodes later. */
+const app = c.root(() => {});
+app.effect((c) => { c.get(plain); });
+expectType<Task<User>>()(app.task((c) => fetchUser(c.get(plain))));
+app.recover(() => {});
+// @ts-expect-error: an effect's handle is no context
+c.effect(() => {}).effect(() => {});
+
+/* A plain value waited on is its own result; a signal is not waited on. */
+c.root((r) => {
+	expectType<Task<number>>()(r.task((c) => c.suspend(5, (n) => n + 1)));
+	expectType<Task<string>>()(r.task((c) => c.suspend(null, () => "none")));
+	r.spawn((c) => {
+		c.suspend({ id: 1 }, (o) => { expectType<{ id: number }>()(o); });
+		// @ts-expect-error: a fn is a setup or a request, never a plain value
+		c.suspend((x: number) => x, () => {});
+	});
+	/** In an array, a signal is read when the rest have settled. */
+	r.spawn((c) => {
+		c.suspend([plain, userId, "s"], ([a, b, s]) => {
+			expectType<number>()(a);
+			expectType<number>()(b);
+			expectType<string>()(s);
+		});
+	});
+	const ch = r.channel(0);
+	c.post(ch, (p) => { p.suspend(5, (n) => { p.set(ch, n); }); });
+});
+
+/* A channel has no owner: its maker disposes it. refresh() takes none. */
+const ch = c.channel(1);
+c.dispose(ch);
+// @ts-expect-error: a channel never runs
+c.refresh(ch);
