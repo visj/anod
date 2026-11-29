@@ -1,5 +1,18 @@
 import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
 import { c, Effect, Root, connect, addOwned, startRoot, startEffect, FLAG_BOUND, TYPE_OWNER, FLAG_DISPOSED, Status } from "#anod-internal";
+import type { EffectContext, Owner, RootContext, Signal } from "#anod-internal";
+
+/** An item: its root, and the signal that holds its index in the list. */
+interface Item { root: Root; index: Signal<number> }
+
+/** The list node: a bound effect that is its own context, with its key, render fn and items. */
+interface List<T = unknown> extends Effect, EffectContext {
+    _key(value: T): unknown;
+    _render(rc: RootContext, value: T, index: Signal<number>): void;
+    _items: Map<unknown, Item>;
+}
+
+type ListConstructor = new <T>(owner: Owner, list: Signal<T[]>, key: (value: T) => unknown, render: List<T>["_render"]) => List<T>;
 
 /**
  * Spike, design C: the keyed list of keyed-list.test.js, with its items
@@ -19,7 +32,7 @@ import { c, Effect, Root, connect, addOwned, startRoot, startEffect, FLAG_BOUND,
  * The override below tells a re-run from a disposal by FLAG_DISPOSED,
  * which _dispose() sets before it tears down.
  */
-function ListEffect(this: any, owner: any, list: any, key: any, render: any) {
+function ListEffect<T>(this: List<T>, owner: Owner, list: Signal<T[]>, key: (value: T) => unknown, render: List<T>["_render"]) {
     Effect.call(this, FLAG_BOUND, reconcile, list, owner, void 0);
     this._key = key;
     this._render = render;
@@ -27,15 +40,15 @@ function ListEffect(this: any, owner: any, list: any, key: any, render: any) {
 }
 ListEffect.prototype = Object.create(Effect.prototype);
 ListEffect.prototype.constructor = ListEffect;
-ListEffect.prototype._clearOwned = function () {
+ListEffect.prototype._clearOwned = function (this: List) {
     /** A re-run keeps the items; only the disposal tears them down. */
     if (!(this._flag & FLAG_DISPOSED)) {
         return null;
     }
     let error = null;
-    let owned = this._owned;
+    let owned = this._owned!;
     while (owned.length > 0) {
-        let err = owned.pop()._dispose();
+        let err = owned.pop()!._dispose();
         if (error === null) {
             error = err;
         }
@@ -44,7 +57,9 @@ ListEffect.prototype._clearOwned = function () {
     return error;
 };
 
-function reconcile(values: any, list: any) {
+function reconcile(values: unknown[], cx: EffectContext) {
+    /** A sync effect's context is the node itself: here, the list. */
+    let list = cx as List;
     let prev = list._items;
     let next = new Map();
     for (let i = 0; i < values.length; i++) {
@@ -59,18 +74,20 @@ function reconcile(values: any, list: any) {
             let r = new Root();
             r._owner = list;
             r._level = list._level;
-            addOwned(list, r as any);
+            /** Design C keeps the item roots in the list's _owned, which types only receivers. */
+            addOwned(list, r as unknown as Effect);
             startRoot(r, (rc) => list._render(rc, value, index));
             item = { root: r, index };
         }
         next.set(k, item);
     }
-    let error: any = null;
-    prev.forEach((item: any) => {
+    let error: unknown = null;
+    prev.forEach((item) => {
         let err = item.root._dispose();
-        let i = list._owned.lastIndexOf(item.root);
+        /** Design C: the item roots are in _owned. */
+        let i = (list._owned as unknown[]).lastIndexOf(item.root);
         if (i !== -1) {
-            list._owned.splice(i, 1);
+            list._owned!.splice(i, 1);
         }
         if (error === null) {
             error = err;
@@ -82,8 +99,11 @@ function reconcile(values: any, list: any) {
     }
 }
 
-function For(owner: any, list: any, key: any, render: any) {
-    let node = new (ListEffect as any)(owner, list, key, render);
+/** The owner is a root or a bound effect's context: in the source, both are the node itself. */
+function For<T>(context: RootContext, list: Signal<T[]>, key: (value: T) => unknown, render: List<T>["_render"]): List<T> {
+    let owner = context as unknown as Owner;
+    /** A constructor function: TypeScript can't type `new` on one. */
+    let node = new (ListEffect as unknown as ListConstructor)(owner, list, key, render);
     node._dep1slot = connect(list, node, -1);
     node._level = owner._level + 1;
     node._owned = [];
@@ -102,7 +122,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
         const todos = c.signal([{ id: 1 }, { id: 2 }]);
         const log: any[] = [];
         const r = c.root((r) => {
-            For(r, todos, (t: any) => t.id, (rc: any, todo: any) => {
+            For(r, todos, (t) => t.id, (rc, todo) => {
                 log.push("create " + todo.id);
                 rc.cleanup(() => log.push("dispose " + todo.id));
             });
@@ -119,7 +139,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
         const items = c.signal(["a", "b", "c"]);
         const seen: any = {};
         const r = c.root((r) => {
-            For(r, items, (x: any) => x, (rc: any, x: any, index: any) => {
+            For(r, items, (x) => x, (rc, x, index) => {
                 rc.effect(index, (i: any) => { seen[x] = i; });
             });
         });
@@ -135,7 +155,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
         let listRuns = 0;
         const seen: any[] = [];
         const r = c.root((r) => {
-            For(r, items, (x: any) => x, (rc: any, x: any) => {
+            For(r, items, (x) => x, (rc, x) => {
                 listRuns++;
                 rc.effect(counts[x], (n: any) => { seen.push(x + ":" + n); });
             });
@@ -151,7 +171,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
         const bad = c.signal(false);
         const caught: any[] = [];
         const r = c.root((r) => {
-            const list = For(r, c.signal([1]), (x: any) => x, (rc: any) => {
+            const list = For(r, c.signal([1]), (x) => x, (rc) => {
                 rc.effect(bad, (b: any) => {
                     if (b) {
                         throw new Error("item failed");
@@ -170,7 +190,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
         const bad = c.signal(false);
         const caught: any[] = [];
         const r = c.root((r) => {
-            For(r, c.signal([1]), (x: any) => x, (rc: any) => {
+            For(r, c.signal([1]), (x) => x, (rc) => {
                 rc.effect(bad, (b: any) => {
                     if (b) {
                         throw new Error("item failed");
@@ -189,7 +209,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
         let list: any;
         const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
-            list = For(r, c.signal([1, 2]), (x: any) => x, (rc: any, x: any) => {
+            list = For(r, c.signal([1, 2]), (x) => x, (rc, x) => {
                 rc.cleanup(() => log.push("item " + x));
             });
             list.cleanup(() => log.push("list"));
@@ -204,7 +224,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
         const log: any[] = [];
         const r = c.root((r) => {
             r.effect(page, (p, c) => {
-                For(c, c.signal(["x", "y"]), (x: any) => x, (rc: any, x: any) => {
+                For(c, c.signal(["x", "y"]), (x) => x, (rc, x) => {
                     log.push("create " + p + x);
                     rc.cleanup(() => log.push("dispose " + p + x));
                 });
@@ -224,7 +244,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
         const value = c.signal(0);
         const seen: any[] = [];
         const r = c.root((r) => {
-            For(r, items, (x: any) => x, (rc: any, x: any) => {
+            For(r, items, (x) => x, (rc, x) => {
                 rc.effect(value, (v: any) => { seen.push(x + ":" + v); });
             });
         });
@@ -241,7 +261,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
         const value = c.signal(0);
         const seen: any[] = [];
         const r = c.root((r) => {
-            For(r, items, (x: any) => x, (rc: any, x: any) => {
+            For(r, items, (x) => x, (rc, x) => {
                 rc.effect(value, (v: any) => { seen.push(x + ":" + v); });
             });
         });
@@ -259,7 +279,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
         let caught = null;
         try {
             r = c.root((r) => {
-                For(r, c.signal([1]), (x: any) => x, (rc: any) => {
+                For(r, c.signal([1]), (x) => x, (rc) => {
                     rc.effect(boom, (b: any, c: any) => {
                         if (b) {
                             c.fatal("item");
@@ -281,7 +301,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
         let release!: (value?: any) => void;
         const log: any[] = [];
         const r = c.root((r) => {
-            For(r, items, (x: any) => x, (rc: any, x: any) => {
+            For(r, items, (x) => x, (rc, x) => {
                 rc.spawn((c: any) => {
                     c.shield(true);
                     log.push("start " + x);

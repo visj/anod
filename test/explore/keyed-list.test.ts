@@ -121,7 +121,7 @@ describeSrc("keyed list spike (Solid's <For> on an Effect subclass)", () => {
         const todos = c.signal([{ id: 1 }, { id: 2 }]);
         const log: any[] = [];
         const r = c.root((r) => {
-            For(r, todos, (t: any) => t.id, (rc: any, todo: any) => {
+            For(r, todos, (t) => t.id, (rc, todo) => {
                 log.push("create " + todo.id);
                 rc.cleanup(() => log.push("dispose " + todo.id));
             });
