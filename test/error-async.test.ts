@@ -153,7 +153,7 @@ describe("a spawn that fails in a step", () => {
     test("a step that throws with a write to the spawn's dep queued right behind it: its own handler is asked, then it re-runs", async () => {
         const s = c.signal(0);
         const log: string[] = [];
-        let res!: (value?: unknown) => void, resQ: any;
+        let res!: (value?: unknown) => void, resQ!: (value?: unknown) => void;
         const q = new Promise((r) => (resQ = r));
         /** A job queued right behind the step's: it writes the spawn's dep. */
         q.then(() => c.set(s, 1));
@@ -181,7 +181,7 @@ describe("a spawn that fails in a step", () => {
     test("a step that throws with its owner's re-run queued right behind it: its own handler is asked, and the owner's new run is not", async () => {
         const route = c.signal(0);
         const log: string[] = [];
-        let res!: (value?: unknown) => void, resQ: any;
+        let res!: (value?: unknown) => void, resQ!: (value?: unknown) => void;
         const q = new Promise((r) => (resQ = r));
         /** A job queued right behind the step's: it re-runs the spawn's owner. */
         q.then(() => c.set(route, 1));
@@ -352,7 +352,7 @@ describe("Defect identity through suspends", () => {
     });
 
     test("two spawns waiting on a task that fails: both see its very Defect; the one that handles it lives, the other goes", async () => {
-        const seen: any[] = [];
+        const seen: [string, Defect][] = [];
         let s1!: Spawn, s2!: Spawn, t!: Task<never>;
         c.root((r) => {
             r.recover((err) => seen.push(["root", err]));
@@ -574,7 +574,7 @@ describe("callback suspends that fail", () => {
 
     test("an array await stops at the first member that failed: a later member's failure runs nothing", async () => {
         const log: string[] = [];
-        let rej1!: (error?: unknown) => void, rej2: any;
+        let rej1!: (error?: unknown) => void, rej2!: (error?: unknown) => void;
         c.root((r) => {
             const t1 = r.task((cx) => {
                 cx.suspend((ok, no) => {
@@ -604,14 +604,14 @@ describe("callback suspends that fail", () => {
 
 describe("whoever settled it gets what no handler took", () => {
     test("resolve() at idle whose reader fails unhandled: resolve() throws it", () => {
-        let res!: (value?: unknown) => void;
-        const t = c.task((cx) => {
-            cx.suspend((r) => {
+        let res!: (value: number) => void;
+        const t = c.task<number>((cx) => {
+            cx.suspend<number>((r) => {
                 res = r;
             });
         });
         const e = c.effect((cx) => {
-            if ((cx.get(t) as any) === 1) {
+            if (cx.get(t) === 1) {
                 throw "reader";
             }
         });
@@ -622,7 +622,7 @@ describe("whoever settled it gets what no handler took", () => {
     });
 
     test("a spawn's reject() called at idle from outside, with no handler: reject() throws it", () => {
-        let rej: any;
+        let rej!: (error?: unknown) => void;
         const sp = c.spawn((cx) => {
             cx.suspend((ok, no) => {
                 rej = no;
@@ -635,7 +635,7 @@ describe("whoever settled it gets what no handler took", () => {
     });
 
     test("reject() at idle of a spawn whose finalizer throws: the run's error first, the finalizer's behind, nothing left over", () => {
-        let rej: any;
+        let rej!: (error?: unknown) => void;
         c.root((r) => {
             r.spawn((cx) => {
                 cx.finalize(() => {
@@ -658,7 +658,7 @@ describe("whoever settled it gets what no handler took", () => {
     });
 
     test("a task rejected with two waiters whose onReject throws: both are resumed, reject() throws once", () => {
-        let reject: any;
+        let reject!: (error?: unknown) => void;
         const log: string[] = [];
         const t = c.task((cx) => {
             cx.suspend((ok, no) => {
@@ -725,7 +725,7 @@ describe("whoever settled it gets what no handler took", () => {
 
     test("a spawn rejected through its callback from another effect's run, with no handler: the writer gets it", () => {
         const s = c.signal(0);
-        let rej: any;
+        let rej!: (error?: unknown) => void;
         let sp!: Spawn;
         c.root((r) => {
             sp = r.spawn((cx) => {
@@ -787,7 +787,7 @@ describe("whoever settled it gets what no handler took", () => {
 
     test("a task's settle resumes every callback waiter, though a waiter task's reader throws in the settle's flush", () => {
         const log: string[] = [];
-        let resolveT1: any;
+        let resolveT1!: (value: number) => void;
         let sp!: Spawn;
         c.root((r) => {
             const t1 = r.task((cx) =>
@@ -1063,7 +1063,7 @@ describe("prev after a failed task run", () => {
                 }
                 return prev.concat(["p" + n]);
             });
-        }, [] as any[]);
+        }, [] as string[]);
         c.peek(t);
         await settle();
         c.refresh(t);
