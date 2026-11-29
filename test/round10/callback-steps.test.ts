@@ -1,6 +1,6 @@
 import { describe, test, expect, deferred } from "#test-runner";
 import { c, Mode, Status, Defect } from "#anod";
-import type { Step } from "#anod";
+import type { Step, Task } from "#anod";
 
 /**
  * Round 10, callback steps: runStep, hold, and the edges where a step
@@ -19,14 +19,15 @@ const settle = async (n = 20) => {
 
 /** A thenable that keeps its callbacks, for the test to call by hand. */
 function manual() {
-	const calls: any[] = [];
+	const calls: [(value: string) => void, (error: unknown) => void][] = [];
 	return {
 		calls,
+		/** Not A+: it keeps the callbacks and returns nothing. */
 		thenable: {
-			then(res: unknown, rej: unknown) {
+			then(res: (value: string) => void, rej: (error: unknown) => void) {
 				calls.push([res, rej]);
 			}
-		} as PromiseLike<any>
+		} as unknown as PromiseLike<string>
 	};
 }
 
@@ -35,14 +36,15 @@ function manual() {
  * hand-rolled event thenable does: close() answers the pending read.
  */
 function syncSocket() {
-	let pending: any = null;
+	let pending = null as ((value: string) => void) | null;
 	return {
-		next(): PromiseLike<any> {
+		next(): PromiseLike<string> {
+			/** Not A+: it keeps the callback and returns nothing. */
 			return {
-				then(res: unknown) {
+				then(res: (value: string) => void) {
 					pending = res;
 				}
-			} as any;
+			} as unknown as PromiseLike<string>;
 		},
 		close() {
 			const res = pending;
@@ -118,7 +120,7 @@ describe("teardown", () => {
 	test("a write that takes the place of the load never runs the next step from a cleanup", async () => {
 		const last = c.signal("none");
 		const log: string[] = [];
-		let task: any;
+		let task!: Task<string>;
 		const r = c.root((r) => {
 			task = r.task((c) => {
 				const socket = syncSocket();
@@ -130,7 +132,7 @@ describe("teardown", () => {
 					log.push("cleanup");
 					socket.close();
 				});
-				const read = (): any => c.suspend(socket.next(), (v) => {
+				const read = (): Step<string> => c.suspend(socket.next(), (v) => {
 					log.push("stale step " + v);
 					c.set(last, v);
 					return read();
