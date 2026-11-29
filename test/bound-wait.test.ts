@@ -122,7 +122,7 @@ describe("a task bound to a task", () => {
 
 	test("a reload superseded before it lands runs the fn once, on the last value", async () => {
 		const id = c.signal(1);
-		const user = c.task(id, (i) => new Promise<any>((res) => setTimeout(() => res("u" + i), 5)));
+		const user = c.task(id, (i) => new Promise<string>((res) => setTimeout(() => res("u" + i), 5)));
 		const seen: unknown[] = [];
 		const label = c.task(user, (u) => {
 			seen.push(u);

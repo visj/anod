@@ -63,7 +63,7 @@ describe("c.equal()", () => {
     test("deep equality via user comparison", () => {
       const s1 = c.signal({ x: 1, y: 2 });
       let runs = 0;
-      const c1 = c.compute((cx: any, prev: any) => {
+      const c1 = c.compute<{ x: number; y: number }>((cx, prev) => {
         let obj = cx.get(s1);
         if (prev !== void 0) {
           cx.equal(prev.x === obj.x && prev.y === obj.y);

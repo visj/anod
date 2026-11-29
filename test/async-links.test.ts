@@ -2,6 +2,7 @@ import { describeSrc, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import type { Signal, Spawn, SpawnContext, SpawnReader, Task } from "#anod";
 import type { ReceiverFields, SenderFields } from "#anod-internal";
+import type { Deferred } from "#test-runner";
 
 /**
  * The links and waiter entries async nodes leave behind: reads across
@@ -208,7 +209,7 @@ describeSrc("waiter entries", () => {
 
 	test("a task re-run on every keystroke while a spawn waits leaves one entry, then none once it settles", async () => {
 		const q = c.signal("");
-		const ds: any[] = [];
+		const ds: Deferred<unknown>[] = [];
 		let t!: Task<unknown>;
 		const r = c.root((r) => {
 			t = r.task(q, (v, c) => {

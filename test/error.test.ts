@@ -278,16 +278,16 @@ describe("c.error()", () => {
       const v = cx.get(s);
       return v < 0 ? cx.refuse("neg") : v;
     });
-    const seen: any[] = [];
+    const seen: (Defect | null)[] = [];
     c.effect((cx) => {
       seen.push(cx.error(a));
     });
     c.set(s, 1);
     c.set(s, -2);
     expect(seen.length).toBe(3);
-    expect(seen[0].type).toBe(Defect.Refuse);
+    expect(seen[0]!.type).toBe(Defect.Refuse);
     expect(seen[1]).toBe(null);
-    expect(seen[2].error).toBe("neg");
+    expect(seen[2]!.error).toBe("neg");
     expect(seen[2]).not.toBe(seen[0]);
   });
 
