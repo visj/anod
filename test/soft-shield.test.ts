@@ -34,7 +34,7 @@ function shieldedTask(s: Signal<number>, log: string[]) {
 describe("a soft-shielded task", () => {
   test("a change during its load does not abort it: it settles, then runs once more", async () => {
     const s = c.signal(1);
-    const log: any[] = [];
+    const log: string[] = [];
     const { t, loads } = shieldedTask(s, log);
     const seen: string[] = [];
     const r = c.root((r) => {
@@ -96,7 +96,7 @@ describe("a soft-shielded task", () => {
 
   test("with no change while it loads, it does not run again", async () => {
     const s = c.signal(1);
-    const log: any[] = [];
+    const log: string[] = [];
     const { t, loads } = shieldedTask(s, log);
     const r = c.root((r) => {
       r.effect((cx) => { cx.get(t); });
@@ -112,7 +112,7 @@ describe("a soft-shielded task", () => {
 
   test("a lazy task that nothing reads is not aborted by a change: it settles and runs again", async () => {
     const s = c.signal(1);
-    const log: any[] = [];
+    const log: string[] = [];
     const { t, loads } = shieldedTask(s, log);
     c.peek(t);
     c.set(s, 2);
@@ -128,7 +128,7 @@ describe("a soft-shielded task", () => {
 
   test("a waiter is handed the result that landed; the re-run follows", async () => {
     const s = c.signal(1);
-    const log: any[] = [];
+    const log: string[] = [];
     const { t, loads } = shieldedTask(s, log);
     const got: string[] = [];
     const r = c.root((r) => {
@@ -465,13 +465,13 @@ describe("a soft shield's lifetime", () => {
   test("a task's c.shield(true) is a soft shield: a change does not abort it", async () => {
     const s = c.signal(1);
     const log: string[] = [];
-    const loads: any[] = [];
+    const loads: Deferred<string>[] = [];
     const t = c.task((cx) => {
       const v = cx.get(s);
       // @ts-expect-error: a task's shield() takes no argument; this pins that one is ignored
       cx.shield(true);
       cx.controller().signal.addEventListener("abort", () => log.push("abort " + v));
-      const d = deferred<number>();
+      const d = deferred<string>();
       loads.push(d);
       return cx.suspend(d.promise, (x) => x + v);
     });
