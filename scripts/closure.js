@@ -17,12 +17,19 @@ const args = [
   '--rewrite_polyfills', 'false',
   '--js_output_file', 'dist/closure.js',
   '--externs' ,'externs/externs.js',
-  '--js', 'src/_core.js',
   '--js', 'src/types.js',
+  '--js', 'src/_flags.js',
+  '--js', 'src/_nodes.js',
+  '--js', 'src/art.js',
+  '--js', 'src/_core.js',
+  '--js', 'src/_async.js',
+  '--js', 'src/core.js',
+  '--js', 'src/async.js',
+  '--js', 'src/internal.js',
   '--js', 'src/index.js'
 ];
 
-console.log(`Compiling 3 chunks with Advanced Optimizations...`);
+console.log(`Compiling the sources with Advanced Optimizations...`);
 
 // Bun.spawn handles the stdio inheritance and process management much more cleanly
 const proc = Bun.spawn(["npx", ...args], {

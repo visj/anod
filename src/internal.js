@@ -1,0 +1,41 @@
+/**
+ * anod/internal: the engine's constructors, flags and factory steps, for
+ * libraries built on anod. The sync engine only: it doesn't load the
+ * async runtime. The engine's other exports are its way in for the async
+ * runtime (_async.js), and not part of this.
+ */
+export {
+	FLAG_STALE,
+	FLAG_PENDING,
+	FLAG_DISPOSED,
+	FLAG_SETUP,
+	FLAG_TRACKING,
+	FLAG_ASYNC,
+	FLAG_BOUND,
+	FLAG_SHIELD,
+	FLAG_DISPOSING,
+	TYPE_OWNER,
+	FLAG_VISIT,
+	TRACKING
+} from "./_flags.js";
+export {
+	Defect,
+	Clock,
+	Root,
+	Signal,
+	Compute,
+	Effect,
+	Subscribe
+} from "./_nodes.js";
+export {
+	Mode,
+	Status,
+	c,
+	connect,
+	addOwned,
+	startRoot,
+	startEffect,
+	signal,
+	root,
+	flush
+} from "./_core.js";

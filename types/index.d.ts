@@ -1,34 +1,37 @@
+/** anod: the sync engine and the async runtime. */
 export {
 	Mode,
 	Status,
 	Defect,
 	c,
 	signal,
-	channel,
 	root
-} from "./internal.js";
+} from "./core.js";
+export { channel } from "./async.js";
 
 export type {
 	DefectType,
 	ReadonlySignal,
 	Signal,
-	Channel,
 	Compute,
-	Task,
 	Root,
 	Effect,
-	Spawn,
 	Subscribe,
-	Step,
-	Post,
 	Context,
 	ComputeContext,
 	ComputeReader,
 	RootContext,
 	EffectContext,
-	EffectReader,
+	EffectReader
+} from "./core.js";
+export type {
+	Channel,
+	Task,
+	Spawn,
+	Step,
+	Post,
 	TaskContext,
 	TaskReader,
 	SpawnContext,
 	SpawnReader
-} from "./internal.js";
+} from "./async.js";

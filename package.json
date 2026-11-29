@@ -10,9 +10,19 @@
       "src": "./src/index.js",
       "import": "./dist/index.js"
     },
+    "./core": {
+      "types": "./dist/core.d.ts",
+      "src": "./src/core.js",
+      "import": "./dist/core.js"
+    },
+    "./async": {
+      "types": "./dist/async.d.ts",
+      "src": "./src/async.js",
+      "import": "./dist/async.js"
+    },
     "./internal": {
       "types": "./dist/internal.d.ts",
-      "src": "./src/_core.js",
+      "src": "./src/internal.js",
       "import": "./dist/internal.js"
     },
     "./mangle.json": "./mangle.json"
@@ -20,8 +30,14 @@
   "files": [
     "dist/index.js",
     "dist/index.d.ts",
+    "dist/core.js",
+    "dist/core.d.ts",
+    "dist/async.js",
+    "dist/async.d.ts",
     "dist/internal.js",
     "dist/internal.d.ts",
+    "dist/_core.js",
+    "dist/_async.js",
     "mangle.json",
     "src"
   ],
@@ -75,10 +91,20 @@
       "dist": "./dist/index.js",
       "default": "./src/index.js"
     },
+    "#anod-core": {
+      "types": "./types/core.d.ts",
+      "dist": "./dist/core.js",
+      "default": "./src/core.js"
+    },
+    "#anod-async": {
+      "types": "./types/async.d.ts",
+      "dist": "./dist/async.js",
+      "default": "./src/async.js"
+    },
     "#anod-internal": {
       "types": "./types/internal.d.ts",
       "dist": "./dist/internal.js",
-      "default": "./src/_core.js"
+      "default": "./src/internal.js"
     },
     "#test-runner": {
       "types": "./test/env/runner.d.ts",

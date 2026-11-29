@@ -1,0 +1,259 @@
+/**
+ * The engine's node classes: their constructors, and the fields that
+ * their prototypes share by default. Their methods are the engine's
+ * (_core.js) and the async runtime's (_async.js), which write them onto
+ * the prototypes.
+ */
+import {
+	FATAL,
+	FLAG_BOUND,
+	FLAG_STALE,
+	PANIC,
+	REFUSE
+} from "./_flags.js";
+import {
+	Factory,
+	Hooks,
+	ICompute,
+	IEffect,
+	IFiber,
+	ISubscribe,
+	Owner,
+	Receiver,
+	Sender
+} from "./types.js";
+
+/**
+ * An error in the signal graph: a value that failed a compute, effect
+ * or task, tagged REFUSE, PANIC or FATAL. A Defect keeps its identity
+ * as it travels through reads, waits and owner chains, so a caught
+ * Defect passes on unchanged. Anything else was thrown by user code and
+ * is wrapped as PANIC, exactly once. It holds any value: a stack is only
+ * there if what it holds has one.
+ *
+ * A node's Defect is single: `inner` is null. Where errors leave anod
+ * (see throwCollected), several are joined into one Defect for the main
+ * error, whose `inner` holds the others, each single.
+ * @constructor
+ * @param {*} error
+ * @param {number} type
+ */
+function Defect(error, type) {
+	this.error = error;
+	this.type = type;
+	/** @type {Array<Defect> | null} */
+	this.inner = null;
+}
+
+/** A Defect's types by name, on the class: `err.type === Defect.Panic`. */
+Defect.Refuse = REFUSE;
+Defect.Panic = PANIC;
+Defect.Fatal = FATAL;
+
+/**
+ * What a failed node holds as its value while FLAG_ERROR is set: the
+ * Defect it failed with, and the value it had before, which its next
+ * run starts from as prev. Only a failure allocates one, and every
+ * read that sees FLAG_ERROR takes the Defect out. A run that called
+ * c.refuse() but returned something else is refused with what it
+ * returned, so that the error is a Defect still.
+ * @constructor
+ * @template T
+ * @param {*} err
+ * @param {T} val
+ */
+function Fault(err, val) {
+	/** @type {Defect} */
+	this._err = err instanceof Defect ? err : new Defect(err, REFUSE);
+	/** @type {T} */
+	this._val = val;
+}
+
+/**
+ * Minimal factory-only context with no ownership. Nodes created
+ * through Clock are unowned — they live until GC or manual dispose.
+ * Extensible via Clock.prototype for user-defined context methods.
+ * @constructor
+ * @implements {Factory}
+ */
+function Clock() { }
+/** @type {number} */
+Clock.prototype._flag = 0;
+/** @type {number} */
+Clock.prototype._type = 0;
+/** @type {number} */
+Clock.prototype._level = -1;
+/** @type {IFiber | null} */
+Clock.prototype._fib = null;
+/** @type {Owner | null} */
+Clock.prototype._owner = null;
+
+
+
+/**
+ * @constructor
+ * @extends {Clock}
+ * @implements {Owner}
+ */
+function Root() {
+	/** @type {number} */
+	this._flag = 0;
+	/** @type {Hooks} */
+	this._hooks = null;
+	/** @type {Array<Receiver> | null} */
+	this._owned = null;
+}
+/** A root is a context that owns: it inherits the global `c`'s factories. */
+Root.prototype = Object.create(Clock.prototype);
+
+/**
+ * @template T
+ * @constructor
+ * @implements {Sender<T>}
+ * @param {T} value
+ */
+function Signal(value) {
+	/** @type {number} */
+	this._flag = 0;
+	/** @type {T} */
+	this._value = value;
+	/** @type {number} */
+	this._stamp = -1;
+	/** @type {Receiver | null} */
+	this._sub1 = null;
+	/** @type {Array<Receiver | number> | null} */
+	this._subs = null;
+	/** @type {T | undefined} The value its queued writes leave, while FLAG_SCHEDULED. */
+	this._pending = void 0;
+}
+
+/**
+ * @constructor
+ * @template T, U
+ * @param {(function(U, T): T) | (function(T): T)} fn
+ * @param {number} flag - FLAG_ASYNC, the setup or bound flags, and the options
+ * @param {Sender<U> | null} dep1
+ * @param {T=} seed
+ * @implements {ICompute<T>}
+ */
+function Compute(fn, flag, dep1, seed) {
+	/** @type {number} */
+	this._flag = FLAG_STALE | flag;
+	/** @type {T} */
+	this._value = seed;
+	/** @type {number} */
+	this._stamp = -1;
+	/** @type {Receiver | null} */
+	this._sub1 = null;
+	/** @type {Array<Receiver | number> | null} */
+	this._subs = null;
+	/**
+	 * @type {T | Array | null | undefined} The value its queued writes
+	 *  leave, while FLAG_SCHEDULED. A channel takes no queued write: it
+	 *  holds its post log here instead, while posts are in it, and null
+	 *  otherwise. The log is the value it holds for good, then a
+	 *  [post, write] pair for each write not yet part of it, in order.
+	 *  The post is null once it has settled.
+	 */
+	this._pending = void 0;
+	/** @type {(function(U, T): T) | (function(T): T) | null} */
+	this._fn = fn;
+	/** @type {Sender<U> | null} */
+	this._dep1 = dep1;
+	/** @type {number} */
+	this._dep1slot = -1;
+	/** @type {Array<Sender | number> | null} */
+	this._deps = null;
+	/** @type {number} What it has seen its deps up to: when it last ran, or when a guard moved it on (unguard). Its activation is runOf(). */
+	this._time = 0;
+	/** @type {number} */
+	this._ctime = 0;
+	/** @type {Hooks} */
+	this._hooks = null;
+	/** @type {IFiber | null} */
+	this._fib = null;
+}
+
+/**
+ * @constructor
+ * @template U, W
+ * @param {number} flag - FLAG_ASYNC, the setup or bound flags, and the options
+ * @param {(function(U,W): void) | (function(W): void)} fn
+ * @param {Sender<U> | null} dep1
+ * @param {Owner | null} owner
+ * @param {W=} args
+ * @implements {IEffect}
+ */
+function Effect(flag, fn, dep1, owner, args) {
+	/** @type {number} */
+	this._flag = flag;
+	/** @type {(function(U,W): void) | (function(W): void) | null} */
+	this._fn = fn;
+	/** @type {Sender<U> | null} */
+	this._dep1 = dep1;
+	/** @type {number} */
+	this._dep1slot = -1;
+	/** @type {Array<Sender | number> | null} */
+	this._deps = null;
+	/** @type {number} What it has seen its deps up to: when it last ran, or when a guard moved it on (unguard). Its activation is runOf(). */
+	this._time = 0;
+	/** @type {Hooks} */
+	this._hooks = null;
+	/** @type {Array<Receiver> | null} */
+	this._owned = null;
+	/** @type {number} */
+	this._level = 0;
+	/** @type {Owner | null} */
+	this._owner = owner;
+	/** @type {IFiber | null} */
+	this._fib = null;
+	/** @type {W | undefined} */
+	this._args = args;
+}
+
+/**
+ * The slimmest receiver, made by c.subscribe(): bound to one dep at
+ * creation, it calls fn(value, args, prev) when the dep changes, and
+ * keeps what fn returns as the next prev. It tracks no reads and has
+ * no context, hooks, children or fiber, so a fn that needs no closure
+ * can be a shared function. It keeps its owner, which disposes it and
+ * recovers its errors.
+ * @constructor
+ * @template U, W, R
+ * @param {function(U, W, R): R} fn
+ * @param {Sender<U>} dep1
+ * @param {Owner | Clock} owner
+ * @param {W=} args
+ * @implements {ISubscribe}
+ */
+function Subscribe(fn, dep1, owner, args) {
+	/** @type {number} */
+	this._flag = FLAG_BOUND;
+	/** @type {(function(U, W, R): R) | null} */
+	this._fn = fn;
+	/** @type {R | undefined} What fn returned last: its next prev. */
+	this._value = void 0;
+	/** @type {Sender<U>} */
+	this._dep1 = dep1;
+	/** @type {number} */
+	this._dep1slot = -1;
+	/** @type {number} */
+	this._time = 0;
+	/** @type {Owner | null} */
+	this._owner = /** @type {Owner} */(owner);
+	/** @type {W | undefined} */
+	this._args = args;
+}
+
+/** The prototypes, which the methods are assigned to. @const */
+
+export {
+	Defect,
+	Fault,
+	Clock,
+	Root,
+	Signal,
+	Compute,
+	Effect,
+	Subscribe
+};

@@ -283,11 +283,23 @@ class ISubscribe {
 	}
 }
 
+/**
+ * A node's cleanups, finalizers and recover handlers, in its _hooks
+ * field: null, a single fn, or [fn, kind] pairs from the second on, in
+ * the order they were registered. The kind is 0 for a cleanup, or the
+ * flag the node carries while it has one of that kind: FLAG_FINALIZE
+ * or FLAG_RECOVER. A single fn is of the kind its node's flag says, a
+ * cleanup if neither.
+ * @typedef {Function | Array<Function | number> | null}
+ */
+var Hooks;
+
 export {
 	Disposer, Owner,
 	AsyncDisposer, Factory,
 	Sender, AsyncSender,
 	Receiver, AsyncReceiver,
 	Context, Resolver, IFiber,
-	ICompute, IEffect, ISubscribe
+	ICompute, IEffect, ISubscribe,
+	Hooks
 };

@@ -1,6 +1,8 @@
 import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
 import * as anod from "#anod";
 import * as internal from "#anod-internal";
+import * as core from "#anod-core";
+import * as async from "#anod-async";
 import { signal, c } from "#anod";
 import { Defect } from "#anod-internal";
 import path from "node:path";
@@ -9,6 +11,8 @@ import ts from "typescript";
 const typesDir = path.resolve(import.meta.dirname, "../types");
 const indexPath = path.join(typesDir, "index.d.ts");
 const internalPath = path.join(typesDir, "internal.d.ts");
+const corePath = path.join(typesDir, "core.d.ts");
+const asyncPath = path.join(typesDir, "async.d.ts");
 const checkPath = path.join(typesDir, "__check__.ts");
 
 /**
@@ -17,7 +21,7 @@ const checkPath = path.join(typesDir, "__check__.ts");
  * 0-based line in the source file of each diagnostic (-1 elsewhere).
  * @param {string=} source
  */
-function compile(source) {
+function compile(source, entries) {
     const options = { strict: true, noEmit: true, target: ts.ScriptTarget.ES2020, lib: ["lib.es2020.d.ts", "lib.dom.d.ts"] };
     const host = ts.createCompilerHost(options);
     const getSourceFile = host.getSourceFile;
@@ -27,7 +31,8 @@ function compile(source) {
         }
         return getSourceFile.call(host, fileName, version, ...rest);
     };
-    const roots = source !== void 0 ? [indexPath, internalPath, checkPath] : [indexPath, internalPath];
+    entries = entries || [indexPath, corePath, asyncPath, internalPath];
+    const roots = source !== void 0 ? [...entries, checkPath] : entries;
     const program = ts.createProgram(roots, options, host);
     const all = ts.getPreEmitDiagnostics(program);
     const diagnostics = all.map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"));
@@ -59,6 +64,34 @@ describe("declarations", () => {
 
     test("declare exactly what anod exports", () => {
         expect(declaredValues(compile().program, indexPath)).toEqual(Object.keys(anod).sort());
+    });
+
+    test("anod/core alone has no async methods: anod/async adds them", () => {
+        const source = `
+            import { c, root } from "./core.js";
+            c.task((cx) => Promise.resolve(1));
+            c.spawn((cx) => {});
+            c.post;
+            c.compute((cx) => cx.controller());
+            root((cx) => cx.effect((ex) => ex.shield()));
+            c.compute((cx) => cx.get(c.compute(() => 1)));
+        `;
+        const alone = compile(source, [corePath]).lines;
+        expect([...new Set(alone.filter((line) => line >= 0))].sort()).toEqual([2, 3, 4, 5, 6]);
+        const withAsync = compile(source + `\n            import "./async.js";`, [corePath]).diagnostics;
+        expect(withAsync).toEqual([]);
+    });
+
+    test("declare exactly what anod/core exports", () => {
+        expect(declaredValues(compile().program, corePath)).toEqual(Object.keys(core).sort());
+    });
+
+    test("declare exactly what anod/async exports", () => {
+        expect(declaredValues(compile().program, asyncPath)).toEqual(Object.keys(async).sort());
+    });
+
+    test("anod exports anod/core and anod/async together", () => {
+        expect(Object.keys(anod).sort()).toEqual([...Object.keys(core), ...Object.keys(async)].sort());
     });
 
     test("declare exactly what anod/internal exports", () => {

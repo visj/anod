@@ -12,7 +12,7 @@ const outputDir = './dist';
  * break every downstream build made against the old one.
  */
 const nameCachePath = path.resolve('./mangle.json');
-const typeFiles = ['./types/index.d.ts', './types/internal.d.ts'];
+const typeFiles = ['./types/index.d.ts', './types/core.d.ts', './types/async.d.ts', './types/internal.d.ts'];
 
 async function build() {
     console.log('1. Bundling with Rolldown...');
@@ -20,11 +20,26 @@ async function build() {
     const bundle = await rolldown({
         input: {
             index: './src/index.js',
-            internal: './src/_core.js',
+            core: './src/core.js',
+            async: './src/async.js',
+            /**
+             * A facade over the engine's chunk, like core.js: the chunks
+             * import each other by minified names, and only the entries
+             * export theirs.
+             */
+            internal: './src/internal.js',
+        },
+        /**
+         * The async chunk imports the engine's flags: inline them, so that
+         * a flag test there is a number, not a cross-chunk binding.
+         */
+        optimization: {
+            inlineConst: { mode: 'all', pass: 2 }
         },
         treeshake: {
             moduleSideEffects: (id) => {
-                if (id.includes('types.js')) {
+                /** Type declarations for the closure compiler only. */
+                if (id.endsWith('types.js') || id.endsWith('art.js')) {
                     return false;
                 }
                 return true;
@@ -37,7 +52,8 @@ async function build() {
         format: 'esm',
         sourcemap: true,
         entryFileNames: '[name].js',
-        chunkFileNames: 'core.js'
+        /** The shared chunks: _core.js, the engine, and _async.js, the runtime. */
+        chunkFileNames: (chunk) => '_' + chunk.name.replace(/^_/, '') + '.js'
     });
 
     console.log('2. Minifying and mangling properties with Terser...');
