@@ -61,6 +61,8 @@ export async function expectCollected(refs) {
         }
         await new Promise((r) => setTimeout(r, 1));
     }
+    /** Still held after every pass: a leak. */
+    expect(refs.filter((ref) => ref.deref() !== void 0).length).toBe(0);
 }
 
 /**
