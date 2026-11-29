@@ -6,35 +6,39 @@
  */
 import { describe, test, expect, describeSrc } from "#test-runner";
 import { c } from "#anod";
+import type { SenderFields } from "#anod-internal";
 
 /* ------------------------------------------------------------------ */
 /* Harness                                                             */
 /* ------------------------------------------------------------------ */
 
 /** Lets every microtask and one macrotask run. */
-const idle = () => new Promise((r) => setTimeout(r, 0));
+const idle = () => new Promise<void>((r) => setTimeout(r, 0));
 
 /** A fake server: every request is a deferred, recorded with its abort. */
+/** A request: its answer is whatever the test responds with, a string by default. */
+interface Req { key: string; settled: boolean; aborted: boolean; resolve(v: unknown): void; reject(e: unknown): void }
+
 function makeApi() {
-	const log: any[] = [];
-	const reqs: any[] = [];
-	function call(key: any, signal?: any) {
-		let res: any, rej: any;
-		const promise = new Promise((a, b) => {
+	const log: string[] = [];
+	const reqs: Req[] = [];
+	function call<T = string>(key: string, signal?: AbortSignal): Promise<T> {
+		let res!: (value: T) => void, rej!: (error: unknown) => void;
+		const promise = new Promise<T>((a, b) => {
 			res = a;
 			rej = b;
 		});
-		const req = {
+		const req: Req = {
 			key,
 			settled: false,
 			aborted: false,
-			resolve(v: any) {
+			resolve(v) {
 				if (!req.settled) {
 					req.settled = true;
-					res(v);
+					res(v as T);
 				}
 			},
-			reject(e: any) {
+			reject(e) {
 				if (!req.settled) {
 					req.settled = true;
 					rej(e);
@@ -60,7 +64,7 @@ function makeApi() {
 		}
 		return promise;
 	}
-	function find(key: any) {
+	function find(key: string) {
 		for (let i = 0; i < reqs.length; i++) {
 			if (reqs[i].key === key && !reqs[i].settled) {
 				return reqs[i];
@@ -72,11 +76,11 @@ function makeApi() {
 		log,
 		reqs,
 		call,
-		respond(key: any, v?: any) {
+		respond(key: string, v?: unknown) {
 			const r = find(key);
 			r.resolve(v === void 0 ? key.toUpperCase() : v);
 		},
-		fail(key: any, e: any) {
+		fail(key: string, e?: unknown) {
 			find(key).reject(e === void 0 ? new Error("fail " + key) : e);
 		},
 		open() {
@@ -87,8 +91,8 @@ function makeApi() {
 
 /** Collects unhandled rejections during a test. */
 function trapRejections() {
-	const seen: any[] = [];
-	const fn = (e: any) => seen.push(e);
+	const seen: unknown[] = [];
+	const fn = (e: unknown) => seen.push(e);
 	process.on("unhandledRejection", fn);
 	return {
 		seen,
@@ -353,8 +357,8 @@ describe("uncovered guarantees (passing)", () => {
 		const trap = trapRejections();
 		try {
 			const log = [];
-			const fakeFetch = (signal: any) =>
-				new Promise<any>((res, rej) => {
+			const fakeFetch = (signal: AbortSignal) =>
+				new Promise<never>((res, rej) => {
 					signal.addEventListener("abort", () => rej(signal.reason));
 				});
 			const app = c.root((c) => {
@@ -416,7 +420,8 @@ describe("uncovered guarantees (passing): interop", () => {
 		const target = new EventTarget();
 		const tick = c.signal(0);
 		const hits: Record<string, number> = { effect: 0, bound: 0, spawn: 0, compute: 0, task: 0 };
-		const on = (key: any, c: any) => target.addEventListener("x", () => hits[key]++, { signal: c.controller().signal });
+		/** Any run's context: each has a controller. */
+		const on = (key: string, c: { controller(): AbortController }) => target.addEventListener("x", () => hits[key]++, { signal: c.controller().signal });
 		c.root((c) => {
 			c.effect((c) => {
 				c.get(tick);
@@ -448,7 +453,7 @@ describe("uncovered guarantees (passing): interop", () => {
 	});
 });
 
-const waiters = (node: any) => (node._fib === null ? 0 : (node._fib._wait1 !== null ? 1 : 0) + (node._fib._waiters === null ? 0 : node._fib._waiters.length));
+const waiters = (node: Pick<SenderFields, "_fib">) => (node._fib === null ? 0 : (node._fib._wait1 !== null ? 1 : 0) + (node._fib._waiters === null ? 0 : node._fib._waiters.length));
 
 describeSrc("uncovered guarantees (passing): long sessions", () => {
 	test("1,000 re-runs or remounts of a waiter on a task stuck loading leave at most one waiter", async () => {
