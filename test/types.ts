@@ -603,3 +603,12 @@ c.root((r) => {
 c.root((r) => {
 	expectType<Task<number>>()(r.task<number>((c) => (c.get(plain) > 0 ? c.suspend(fetchUser(1), (u) => u.orgId) : 0)));
 });
+
+/* A void 0 seed, passed to reach opts, does not add undefined to U. */
+c.root((r) => {
+	expectType<Compute<number>>()(r.compute((c) => c.get(plain), void 0, Mode.Eager));
+	expectType<Compute<number>>()(r.compute(plain, (n) => n, void 0, Mode.Eager));
+	expectType<Compute<number>>()(r.compute((c, prev) => prev + 1, 0));
+	expectType<Compute<number>>()(r.compute(plain, (n, c, prev) => n + prev, 0));
+	expectType<Task<number>>()(r.task((c) => c.suspend(Promise.resolve(c.get(plain))), void 0, Mode.Eager));
+});
