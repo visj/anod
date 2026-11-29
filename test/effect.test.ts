@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Mode, Status } from "#anod";
-import type { Effect } from "#anod";
+import type { Effect, RootContext } from "#anod";
 
 describe("effect", () => {
     describe("modifies signals", () => {
@@ -264,8 +264,8 @@ describe("effect", () => {
             const s1 = c.signal(0);
             const order: any[] = [];
             c.root(r => {
-                const make = (c: any, depth: any) => {
-                    c.effect((c: any) => {
+                const make = (c: RootContext, depth: number) => {
+                    c.effect((c) => {
                         c.get(s1);
                         order.push(depth);
                         if (depth < 6) {

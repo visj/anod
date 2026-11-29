@@ -1,5 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c } from "#anod";
+import type { RootContext, Signal } from "#anod";
 
 /* Deep graphs: the engine's own walks keep their place on stacks of   */
 /* their own, so a chain far deeper than the call stack still works.   */
@@ -47,7 +48,7 @@ describe("a deep chain of computes", () => {
 describe("a deep walk wakes in the order a shallow one does", () => {
 	/** Past a depth, notify walks on a stack of its own: the effects it
 	 *  queues must come out in the same order as below it. */
-	function order(depth: any) {
+	function order(depth: number) {
 		const s = c.signal(0);
 		let prev = s;
 		for (let i = 0; i < depth; i++) {
@@ -83,15 +84,15 @@ describe("a deep owner tree", () => {
 	test("a disposal held for a shield sweeps every level", () => {
 		const never = new Promise(() => { });
 		const deep = c.signal(false);
-		let leaf: any = null;
-		const grow = (c: any, d: any) => {
+		let leaf!: Signal<boolean>;
+		const grow = (c: RootContext, d: number) => {
 			const s = c.signal(false);
 			leaf = s;
-			c.effect((c: any) => {
+			c.effect((c) => {
 				if (c.get(s)) {
 					grow(c, d + 1);
 				} else if (d === DEPTH && c.get(deep)) {
-					c.spawn((c: any) => {
+					c.spawn((c) => {
 						c.shield(true);
 						c.suspend(never);
 					});

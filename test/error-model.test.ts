@@ -37,7 +37,7 @@ function healthy() {
 const HEALTHY = ["a2", "b1", "a4", "b2", "a8", "b4"];
 
 /** Whether every entry of a joined Defect's inner is a single Defect. */
-function flatInner(err: any) {
+function flatInner(err: Defect) {
     if (err.inner === null) {
         return true;
     }

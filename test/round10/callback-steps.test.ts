@@ -1,5 +1,6 @@
 import { describe, test, expect, deferred } from "#test-runner";
 import { c, Mode, Status, Defect } from "#anod";
+import type { Step } from "#anod";
 
 /**
  * Round 10, callback steps: runStep, hold, and the edges where a step
@@ -361,7 +362,7 @@ describe("pinned (passing)", () => {
 		const s = c.signal(1);
 		c.peek(done);
 		const t = c.task((c) => {
-			const loop = (i: any, n: any): any => {
+			const loop = (i: number, n: number): number | Step<number> => {
 				if (i === 20000) {
 					return n;
 				}

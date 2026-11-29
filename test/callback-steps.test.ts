@@ -1,5 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Status } from "#anod";
+import type { Step } from "#anod";
 
 /**
  * Callback steps, c.suspend(x, onResolve, onReject), in a task and in a
@@ -18,7 +19,7 @@ const settle = async (n = 10) => {
 describe("a task with callback steps", () => {
 	test("a long run of settled value steps runs in constant stack", () => {
 		const t = c.task((c) => {
-			const loop = (i: any, n: any): any => {
+			const loop = (i: number, n: number): number | Step<number> => {
 				if (i === 100000) {
 					return n;
 				}

@@ -363,7 +363,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 		c.root((r) => {
 			r.spawn((c) => {
 				const run = c.get(s);
-				function step(k: any) {
+				function step(k: number): void {
 					if (k === 4) {
 						return;
 					}

@@ -12,7 +12,7 @@ const settle = async (n = 10) => {
 };
 
 
-function catching(fn: any) {
+function catching(fn: () => void): unknown {
   try {
     fn();
     return null;
@@ -81,7 +81,7 @@ describe("a post's context at idle", () => {
     const err = catching(() => kept.suspend(() => {
       sent = true;
     }));
-    expect(err !== null && err.message).toBe("Cannot use a context outside its run");
+    expect(err !== null && (err as Error).message).toBe("Cannot use a context outside its run");
     await settle();
     expect(sent).toBe(false);
   });
@@ -115,8 +115,8 @@ describe("a guard whose fn only disposes", () => {
 
 describe("a guard whose writer reads a compute in a linked cycle", () => {
   test("the cycle met while the writer's deps are brought up to date is thrown by the write that started the flush, and the writer is released", async () => {
-    const message = (err: any) => {
-      const e = err !== null && typeof err === "object" && err.error !== void 0 ? err.error : err;
+    const message = (err: unknown) => {
+      const e = err !== null && typeof err === "object" && "error" in err && err.error !== void 0 ? err.error : err;
       return e instanceof Error ? e.message : String(e);
     };
     const s = c.signal(0);

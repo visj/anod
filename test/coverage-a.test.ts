@@ -8,8 +8,8 @@ const settle = () => tick().then(tick).then(tick);
 const never = () => new Promise(() => {});
 
 
-function message(err: any) {
-  const e = err !== null && typeof err === "object" && err.error !== void 0 ? err.error : err;
+function message(err: unknown) {
+  const e = err !== null && typeof err === "object" && "error" in err && err.error !== void 0 ? err.error : err;
   return e instanceof Error ? e.message : String(e);
 }
 

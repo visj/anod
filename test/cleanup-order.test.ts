@@ -1,7 +1,7 @@
 import { describe, test, expect, errorsOf, thrown, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Effect } from "#anod";
+import type { Effect, ReadonlySignal } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -63,7 +63,7 @@ describe("the controller is aborted before cleanups run", () => {
 });
 
 describe("teardown runs abort, then finalize, then children, then cleanups", () => {
-    function inflight(s: any, log: any) {
+    function inflight(s: ReadonlySignal<number>, log: string[]) {
         /** A callback suspend that never resolves keeps the run in
          *  flight, so its finalizers are still pending. */
         return c.spawn((cx) => {
@@ -608,8 +608,8 @@ describe("what a cleanup sees", () => {
     test("reads through c in a cleanup throw, for effects and computes; c.loading() with no argument does not", () => {
         const s = c.signal(0);
         const t = c.signal(0);
-        const out: any[] = [];
-        const attempt = (tag: any, f: any) => {
+        const out: string[] = [];
+        const attempt = (tag: string, f: () => void) => {
             try {
                 f();
                 out.push(tag + ":ok");
