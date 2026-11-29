@@ -43,6 +43,7 @@ import {
 	FLAG_REFUSE,
 	FLAG_RUNNING,
 	FLAG_SCHEDULED,
+	FLAG_SCOPE,
 	FLAG_SETUP,
 	FLAG_SHIELD,
 	FLAG_SHUFFLE,
@@ -66,6 +67,7 @@ import {
 	Fault,
 	Clock,
 	Root,
+	Scope,
 	Signal,
 	Compute,
 	Effect,
@@ -443,6 +445,7 @@ var UNHANDLED = [];
 var c = new Clock();
 
 var RootProto = Root.prototype;
+var ScopeProto = Scope.prototype;
 var SignalProto = Signal.prototype;
 var ComputeProto = Compute.prototype;
 var EffectProto = Effect.prototype;
@@ -533,6 +536,77 @@ function root(fn) {
 /** Root and Effect inherit them; a compute's context has them too. */
 ClockProto.signal = ComputeProto.signal = signal;
 ClockProto.root = ComputeProto.root = root;
+
+/**
+ * Makes a scope (Scope) under `owner`, a root, an effect or the global
+ * `c`, and runs fn(scope, args) at once, as c.root() runs its fn. The
+ * scope is part of the owner's tree, but the owner's _owned doesn't
+ * hold it: the caller keeps it, and disposes it with disposeScope(),
+ * from a cleanup on the owner at the latest. One made on the global `c`
+ * is a tree of its own, as a root is. If fn throws, the scope is
+ * disposed, and the error passes on to the caller. A disposed owner
+ * makes none.
+ * @param {Owner | Clock} owner
+ * @param {function(Scope, *): void} fn
+ * @param {*=} args
+ * @returns {Scope}
+ */
+function makeScope(owner, fn, args) {
+	let flag = owner._flag;
+	if (flag & FLAG_DISPOSED) {
+		throw new Error(ILLEGAL_READ);
+	}
+	let scope = new Scope((owner._type & TYPE_OWNER) !== 0 ? /** @type {Owner} */(owner) : null, owner._level, args);
+	/** Made in a swept subtree, it is swept: what it makes is born
+	 *  swept too (own). */
+	scope._flag = flag & FLAG_DISPOSING;
+	transact(startScope, scope, fn, args);
+	return scope;
+}
+
+/**
+ * @param {Scope} scope
+ * @param {function(Scope, *): void} fn
+ * @param {*} args
+ * @returns {void}
+ */
+function startScope(scope, fn, args) {
+	try {
+		fn(scope, args);
+	} catch (error) {
+		/** A c.fatal() in it ended its owner's tree, which takes it. */
+		if (error !== UNWIND) {
+			disposeNow(scope);
+		}
+		throw error;
+	}
+}
+
+/**
+ * Disposes a scope now, even in a run: its children, then its cleanups,
+ * as a root's disposal does. A shield under it holds the disposal back,
+ * as it would a root's. What the teardown throws goes to the scope's
+ * owner's handlers, and up. Not from a run inside the scope itself.
+ * @param {Scope} scope
+ * @returns {void}
+ */
+function disposeScope(scope) {
+	transact(disposeNow, scope);
+}
+
+/**
+ * @param {Scope} scope
+ * @returns {void}
+ */
+function disposeNow(scope) {
+	if (!(scope._flag & FLAG_DISPOSED)) {
+		let owner = scope._owner;
+		let error = scope._dispose();
+		if (error !== null) {
+			raise(owner, error);
+		}
+	}
+}
 
 /**
  * Creates a compute, or a task when async is FLAG_ASYNC.
@@ -3021,6 +3095,9 @@ EffectProto._update = function () {
 };
 
 /**
+ * Queues the effect: by level when it owns children, or carries
+ * FLAG_SCOPE for the scopes it disposes, so that it runs before what it
+ * owns; otherwise flat, after every level.
  * @this {Effect}
  * @returns {void}
  */
@@ -3029,7 +3106,7 @@ EffectProto._receive = function () {
 	if (flag & (FLAG_SHIELD | FLAG_DISPOSING | FLAG_DISPOSED)) {
 		return;
 	}
-	if (this._owned === null) {
+	if (this._owned === null && !(flag & FLAG_SCOPE)) {
 		RECEIVERS[RECEIVER_COUNT++] = this;
 	} else {
 		enqueueScope(this);
@@ -3432,6 +3509,19 @@ RootProto._dispose = function () {
 	this._flag = FLAG_DISPOSED | (this._flag & FLAG_RECOVER);
 	let error = clearRun(this);
 	this._owned = null;
+	return error;
+};
+
+/**
+ * Disposes the scope as a root, and lets go of its owner and its args.
+ * @this {Scope}
+ * @returns {Defect | Object | null}
+ */
+ScopeProto._dispose = function () {
+	let error = RootProto._dispose.call(this);
+	if (this._flag & FLAG_DISPOSED) {
+		this._owner = this._args = null;
+	}
 	return error;
 };
 
@@ -5026,6 +5116,8 @@ export {
 	startRoot,
 	startEffect,
 	flush,
+	makeScope,
+	disposeScope,
 	CYCLE,
 	ClockProto,
 	ComputeProto,

@@ -67,6 +67,10 @@ const FLAG_ASYNC = 1 << 14;
 /** Created with a dep: _dep1 is that dep, and its value is the fn's
  *  first argument. */
 const FLAG_BOUND = 1 << 15;
+/** On an effect: queued by level, as an effect that owns children is,
+ *  though it owns none. A library sets it on an effect that disposes
+ *  scopes it made (Scope), so that it runs before their effects. */
+const FLAG_SCOPE = 1 << 16;
 /** Its cleanups, finalizers, or the abort before them, run now:
  *  controller() gives the aborted controller. */
 const FLAG_CLEANING = 1 << 17;
@@ -174,6 +178,7 @@ export {
 	FLAG_EQUAL,
 	FLAG_ASYNC,
 	FLAG_BOUND,
+	FLAG_SCOPE,
 	FLAG_CLEANING,
 	FLAG_BLOCKED,
 	FLAG_SHIELD,

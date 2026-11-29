@@ -107,6 +107,36 @@ function Root() {
 Root.prototype = Object.create(Clock.prototype);
 
 /**
+ * A part of its owner's tree that outlives its owner's runs: internal,
+ * for libraries such as anod/dom, which make one for each row of a list
+ * or branch of a page. Its errors go to its owner's handlers, a
+ * c.fatal() in it ends the owner's tree, and its effects sit a level
+ * below its owner. But its owner's _owned never holds it: its owner's
+ * re-run leaves it alone, and whoever made it disposes it, with
+ * disposeScope(). As a root's, its context reads without subscribing.
+ * @constructor
+ * @extends {Root}
+ * @param {Owner | null} owner - null when made on the global `c`
+ * @param {number} level - its owner's
+ * @param {*} args
+ */
+function Scope(owner, level, args) {
+	/** @type {number} */
+	this._flag = 0;
+	/** @type {Hooks} */
+	this._hooks = null;
+	/** @type {Array<Receiver> | null} */
+	this._owned = null;
+	/** @type {Owner | null} */
+	this._owner = owner;
+	/** @type {number} */
+	this._level = level;
+	/** @type {*} What its fn was given. */
+	this._args = args;
+}
+Scope.prototype = Object.create(Root.prototype);
+
+/**
  * @template T
  * @constructor
  * @implements {Sender<T>}
@@ -255,6 +285,7 @@ export {
 	Fault,
 	Clock,
 	Root,
+	Scope,
 	Signal,
 	Compute,
 	Effect,

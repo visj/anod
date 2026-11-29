@@ -35,6 +35,10 @@ export declare const FLAG_ASYNC: number;
 export declare const FLAG_BOUND: number;
 export declare const FLAG_SHIELD: number;
 export declare const FLAG_DISPOSING: number;
+/** On an effect: queued by level, as an effect that owns children is,
+ *  though it owns none. Set it on an effect that disposes scopes it made,
+ *  so that it runs before their effects do. */
+export declare const FLAG_SCOPE: number;
 export declare const TYPE_OWNER: number;
 /** A scratch mark on any node, set and cleared within one engine call:
  *  cycle checks and the dedupe passes of an async settle. */
@@ -204,6 +208,24 @@ export interface RootConstructor {
 }
 
 export declare var Root: RootConstructor;
+
+/**
+ * A part of its owner's tree that outlives its owner's runs, for
+ * libraries such as anod/dom. Its errors go to its owner's handlers, a
+ * c.fatal() in it ends its owner's tree, and its effects sit a level
+ * below its owner, but its owner's re-run leaves it alone: whoever made
+ * it disposes it, with disposeScope(). Its context is a root's.
+ */
+export interface Scope extends RootContext {
+	/** What makeScope() gave its fn; null once disposed. */
+	readonly _args: unknown;
+}
+
+export interface ScopeConstructor {
+	readonly prototype: Scope;
+}
+
+export declare var Scope: ScopeConstructor;
 
 export interface Effect extends Root {
 	/** For the type checker only: what c.refresh() takes. */
@@ -560,5 +582,13 @@ export declare function connect(send: Sender, receiver: Receiver, depslot: numbe
 export declare function addOwned(owner: Owner, child: Receiver): void;
 export declare function startRoot(root: Root, fn: (c: RootContext) => void): void;
 export declare function startEffect(node: Effect | Subscribe): void;
+/**
+ * Makes a scope under `owner`, a root's or an effect's context or the
+ * global `c`, and runs fn(scope, args) at once. If fn throws, the scope
+ * is disposed and the error passes on.
+ */
+export declare function makeScope<W>(owner: RootContext | Factory, fn: (scope: Scope, args: W) => void, args?: W): Scope;
+/** Disposes a scope now, even in a run. Disposing it again does nothing. */
+export declare function disposeScope(scope: Scope): void;
 
 export declare function flush(): void;
