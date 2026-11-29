@@ -6,7 +6,11 @@
  */
 import { c } from "#anod";
 import { describe, describeSrc, test, expect } from "#test-runner";
-import type { Compute } from "#anod";
+import type { Compute, Effect, Root, RootContext, Signal, Spawn, Task } from "#anod";
+import type { NodeFields, ReceiverFields, Sender, SenderFields } from "#anod-internal";
+
+/** A node the scenario made, named by reg(). */
+type Named = NodeFields & { __name?: string };
 /** Flag bits come from the internal entry. */
 import {
   FLAG_DISPOSING,
@@ -27,7 +31,7 @@ const settle = async (n = 8) => {
     }
 };
 
-function rng(seed: any) {
+function rng(seed: number) {
     let x = seed >>> 0 || 1;
     return () => {
         x ^= x << 13;
@@ -52,12 +56,14 @@ const GONE = FLAG_DISPOSING | FLAG_DISPOSED;
  *
  * Returns the violations, described, so a failure names the node.
  */
-function violations(nodes: any) {
-    const out = [];
-    const name = (n: any) => n.__name ?? "?";
-    for (const n of nodes) {
-        const f = n._flag;
-        if (n._dep1 !== void 0) {
+function violations(nodes: object[]) {
+    const out: string[] = [];
+    const name = (n: object) => (n as Named).__name ?? "?";
+    for (const node of nodes) {
+        const f = (node as Named)._flag;
+        /** A receiver has _dep1, a sender _sub1: a compute has both. */
+        if ((node as Partial<ReceiverFields>)._dep1 !== void 0) {
+            const n = node as ReceiverFields;
             if (f & GONE) {
                 if (n._deps !== null) {
                     out.push(`${name(n)}: gone but has _deps`);
@@ -69,7 +75,7 @@ function violations(nodes: any) {
                     out.push(`${name(n)}: gone but tracking`);
                 }
                 /** A swept compute may be stale: a read runs it once. */
-                if (f & FLAG_DISPOSING && f & FLAG_PENDING || (f & FLAG_DISPOSING && f & FLAG_STALE && n._sub1 === void 0)) {
+                if (f & FLAG_DISPOSING && f & FLAG_PENDING || (f & FLAG_DISPOSING && f & FLAG_STALE && (node as Partial<SenderFields>)._sub1 === void 0)) {
                     out.push(`${name(n)}: swept but stale`);
                 }
             } else {
@@ -84,8 +90,8 @@ function violations(nodes: any) {
                 const deps = n._deps;
                 if (deps !== null) {
                     for (let i = 0; i < deps.length; i += 2) {
-                        const s = deps[i];
-                        const slot = deps[i + 1];
+                        const s = deps[i] as SenderFields;
+                        const slot = deps[i + 1] as number;
                         if (s._flag & FLAG_DISPOSED) {
                             continue;
                         }
@@ -97,8 +103,9 @@ function violations(nodes: any) {
                 }
             }
         }
-        if (n._sub1 !== void 0 && !(f & FLAG_DISPOSED)) {
-            const backs = (r: any, depslot: any) => {
+        if ((node as Partial<SenderFields>)._sub1 !== void 0 && !(f & FLAG_DISPOSED)) {
+            const n = node as SenderFields;
+            const backs = (r: ReceiverFields, depslot: number) => {
                 if (depslot === -1) {
                     return r._dep1 === n;
                 }
@@ -106,19 +113,20 @@ function violations(nodes: any) {
             };
             const s1 = n._sub1;
             if (s1 !== null) {
+                const deps1 = s1._deps;
                 if (s1._flag & GONE) {
                     out.push(`${name(n)}: lists gone ${name(s1)} in _sub1`);
-                } else if (!(s1._dep1 === n && s1._dep1slot === -1) && !(s1._deps !== null && s1._deps.some((d: any, i: any) => i % 2 === 0 && d === n && s1._deps[i + 1] === -1))) {
+                } else if (!(s1._dep1 === n && s1._dep1slot === -1) && !(deps1 !== null && deps1.some((d, i) => i % 2 === 0 && d === n && deps1[i + 1] === -1))) {
                     out.push(`${name(n)}: _sub1 ${name(s1)} does not record it`);
                 }
             }
             const subs = n._subs;
             if (subs !== null) {
                 for (let i = 0; i < subs.length; i += 2) {
-                    const r = subs[i];
+                    const r = subs[i] as ReceiverFields;
                     if (r._flag & GONE) {
                         out.push(`${name(n)}: lists gone ${name(r)}`);
-                    } else if (!backs(r, subs[i + 1])) {
+                    } else if (!backs(r, subs[i + 1] as number)) {
                         out.push(`${name(n)}: sub ${name(r)} does not record it`);
                     }
                 }
@@ -138,48 +146,48 @@ function violations(nodes: any) {
  * resolve promises, pull computes, and dispose owners, with and without
  * force; each ends at rest, and the invariants are checked there.
  */
-async function scenario(seed: any) {
+async function scenario(seed: number) {
     const rand = rng(seed);
-    const pick = (list: any) => list[Math.floor(rand() * list.length)];
-    const nodes: any[] = [];
-    const owners = [];
-    const computes: any[] = [];
-    const pending: any[] = [];
+    const pick = <T,>(list: T[]) => list[Math.floor(rand() * list.length)];
+    const nodes: object[] = [];
+    const owners: (Root | Effect | Spawn)[] = [];
+    const computes: (Compute<number> | Task<number>)[] = [];
+    const pending: (() => void)[] = [];
     let id = 0;
-    const reg = (n: any, kind: any) => {
-        n.__name = `${kind}${id++}`;
+    const reg = <T extends object>(n: T, kind: string): T => {
+        (n as Named).__name = `${kind}${id++}`;
         nodes.push(n);
         return n;
     };
-    const signals = [0, 1, 2, 3].map((i) => reg(c.signal(i), "s"));
-    const senders = () => signals.concat(computes.filter((k) => !(k._flag & FLAG_DISPOSED)));
+    const signals: Signal<number>[] = [0, 1, 2, 3].map((i) => reg(c.signal(i), "s"));
+    const senders = () => ([] as Sender<number>[]).concat(signals, computes.filter((k) => !(k._flag & FLAG_DISPOSED)));
     const wait = () => {
-        let resolve!: (value?: any) => void;
-        const promise = new Promise((r) => (resolve = r));
+        let resolve!: () => void;
+        const promise = new Promise<void>((r) => (resolve = r));
         pending.push(resolve);
         return promise;
     };
     const opt = () => (rand() < 0.3 ? Mode.Stable : void 0);
 
-    function build(cx: any, depth: any) {
+    function build(cx: RootContext, depth: number) {
         const count = 1 + Math.floor(rand() * 3);
         for (let i = 0; i < count; i++) {
             const kind = Math.floor(rand() * 9);
             const a = pick(senders());
             const b = pick(senders());
             if (kind === 0) {
-                computes.push(reg(cx.compute((c: any) => c.get(a) + c.get(b), void 0, opt()! | (rand() < 0.2 ? Mode.Eager : void 0)!), "k"));
+                computes.push(reg(cx.compute((c) => c.get(a) + c.get(b), void 0, opt()! | (rand() < 0.2 ? Mode.Eager : void 0)!), "k"));
             } else if (kind === 1) {
-                computes.push(reg(cx.compute(a, (v: any) => v + 1), "kb"));
+                computes.push(reg(cx.compute(a, (v) => v + 1), "kb"));
             } else if (kind === 2) {
-                computes.push(reg(cx.task((c: any) => {
+                computes.push(reg(cx.task<number>((c) => {
                     const v = c.get(a);
                     const k = c.get(b);
                     c.shield();
                     c.suspend(wait(), () => v + k + c.get(a));
                 }, 0, opt()), "t"));
             } else if (kind === 3 && depth < 2) {
-                owners.push(reg(cx.effect((c: any) => {
+                owners.push(reg(cx.effect((c) => {
                     c.get(a);
                     if (rand() < 0.5) {
                         c.get(b);
@@ -187,18 +195,19 @@ async function scenario(seed: any) {
                     build(c, depth + 1);
                 }, opt()), "e"));
             } else if (kind === 4 && depth < 2) {
-                owners.push(reg(cx.effect(a, (v: any, c: any) => {
+                owners.push(reg(cx.effect(a, (v, c) => {
                     build(c, depth + 1);
                 }), "eb"));
             } else if (kind === 5) {
-                const tasks = computes.filter((k) => k._flag & FLAG_ASYNC && !(k._flag & FLAG_DISPOSED));
+                /** A task is the async kind of compute. */
+                const tasks = computes.filter((k): k is Task<number> => (k._flag & FLAG_ASYNC) !== 0 && !(k._flag & FLAG_DISPOSED));
                 const task = tasks.length > 0 && rand() < 0.5 ? pick(tasks) : null;
                 const late = rand() < 0.5;
-                owners.push(reg(cx.spawn((c: any) => {
+                owners.push(reg(cx.spawn((c) => {
                     c.get(a);
                     c.shield(true);
                     const k = c.get(b);
-                    c.suspend(task !== null ? task : wait(), () => {
+                    const step = () => {
                         c.get(pick(senders()));
                         /** Children made by the step: in a held
                          *  subtree, they are born swept. */
@@ -206,17 +215,22 @@ async function scenario(seed: any) {
                             build(c, Math.min(depth + 1, 1));
                         }
                         return k;
-                    });
+                    };
+                    if (task !== null) {
+                        c.suspend(task, step);
+                    } else {
+                        c.suspend(wait(), step);
+                    }
                 }, opt()), "sp"));
             } else if (kind === 6) {
-                reg(cx.effect((c: any) => {
+                reg(cx.effect((c) => {
                     c.get(a);
                     c.get(b);
                 }, opt()), "a");
             } else if (kind === 7) {
                 reg(cx.subscribe(a, () => {}), "ab");
             } else {
-                computes.push(reg(cx.task(a, (v: any, c: any) => {
+                computes.push(reg(cx.task<number, number>(a, (v, c) => {
                     c.suspend(wait(), () => v);
                 }), "tb"));
             }
@@ -239,8 +253,8 @@ async function scenario(seed: any) {
     }), "r");
     owners.push(r1);
 
-    const log: any[] = [];
-    const check = (step: any) => {
+    const log: string[] = [];
+    const check = (step: string) => {
         const v = violations(nodes);
         if (v.length > 0) {
             log.push(`seed ${seed} step ${step}: ${v.slice(0, 4).join("; ")}`);
@@ -252,7 +266,7 @@ async function scenario(seed: any) {
         try {
             if (action === 0 || action === 1) {
                 const s = pick(signals);
-                c.set(s, (c.peek(s) as any) + 1);
+                c.set(s, c.peek(s) + 1);
             } else if (action === 2) {
                 if (pending.length > 0) {
                     pending.splice(Math.floor(rand() * pending.length), 1)[0]();
@@ -268,7 +282,7 @@ async function scenario(seed: any) {
                 if (!(r1._flag & FLAG_DISPOSED)) {
                     const k = pick(senders());
                     reg(r1.effect(k, () => {}), "out");
-                    reg(r1.effect((c: any) => {
+                    reg(r1.effect((c) => {
                         c.get(k);
                     }), "out");
                 }
@@ -287,7 +301,7 @@ async function scenario(seed: any) {
     }
     /** Drain what is still in flight, then tear everything down. */
     while (pending.length > 0 && log.length === 0) {
-        pending.shift()();
+        pending.shift()!();
         await settle();
         check("drain");
     }
@@ -304,7 +318,7 @@ async function scenario(seed: any) {
 
 describeSrc("randomized: sweeps leave no links behind", () => {
     test("swept and disposed nodes hold no links, and every link is two-way (seeds 1-500)", async () => {
-        const failures = [];
+        const failures: string[] = [];
         for (let seed = 1; seed <= 500 && failures.length < 3; seed++) {
             failures.push(...(await scenario(seed)));
         }
