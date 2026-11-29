@@ -1,6 +1,8 @@
 import { describe, describeSrc, test, expect, deferred } from "#test-runner";
 import { c, Mode, Status, Defect } from "#anod";
-import type { SpawnReader, Task } from "#anod";
+import type { Root, Spawn, SpawnReader, Step, Task } from "#anod";
+import type { SenderFields } from "#anod-internal";
+import type { Deferred } from "#test-runner";
 
 /**
  * Round 10, activation contexts and the 4b7dc44 refactor: nodeOf/liveOf
@@ -11,21 +13,21 @@ import type { SpawnReader, Task } from "#anod";
  */
 
 const ENDED = "Cannot use the context of a run that has ended";
-const tick = () => new Promise<any>((resolve) => setTimeout(resolve, 0));
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const settle = async (n = 5) => {
   for (let i = 0; i < n; i++) {
     await Promise.resolve();
   }
 };
-function outcome(fn: any) {
+function outcome(fn: () => unknown) {
   try {
     return ["ok", fn()];
   } catch (e) {
-    return ["throw", e && e.message !== void 0 ? e.message : e];
+    return ["throw", e && (e as Error).message !== void 0 ? (e as Error).message : e];
   }
 }
-const responds = (n: any) => n._fib === null ? 0 : (n._fib._res1 !== null ? 1 : 0) + (n._fib._responds !== null ? n._fib._responds.length : 0);
-const waiters = (n: any) => (n._fib === null ? 0 : (n._fib._wait1 !== null ? 1 : 0) + (n._fib._waiters === null ? 0 : n._fib._waiters.length));
+const responds = (n: Pick<SenderFields, "_fib">) => n._fib === null ? 0 : (n._fib._res1 !== null ? 1 : 0) + (n._fib._responds !== null ? n._fib._responds.length : 0);
+const waiters = (n: Pick<SenderFields, "_fib">) => (n._fib === null ? 0 : (n._fib._wait1 !== null ? 1 : 0) + (n._fib._waiters === null ? 0 : n._fib._waiters.length));
 
 describe("hooks registered during a re-run's teardown", () => {
   /** VERDICT: BUG. A cleanup that registers another cleanup through the
@@ -264,7 +266,7 @@ describe("pinned (passing)", () => {
     });
     c.set(s, 2);
     await tick();
-    const ended: Record<string, (c: any) => unknown> = {
+    const ended: Record<string, () => unknown> = {
       get: () => ctx.get(other),
       set: () => ctx.set(other, 9),
       touch: () => ctx.touch(other, () => {}),
@@ -309,7 +311,7 @@ describe("pinned (passing)", () => {
     c.set(s, 2);
     await tick();
     const ch = c.channel(0);
-    const ended: Record<string, (c: any) => unknown> = {
+    const ended: Record<string, () => unknown> = {
       post: () => ctx.post(ch, () => {}),
       fatal: () => ctx.fatal(1),
       shield: () => ctx.shield(true),
@@ -577,8 +579,8 @@ describe("pinned (passing)", () => {
     });
 
     test("[t, t] waits once per slot and leaves no waiter or responder behind", async () => {
-      const d = deferred();
-      let t: any, sp, got;
+      const d = deferred<number>();
+      let t!: Task<number>, sp!: Spawn, got;
       const r = c.root((r) => {
         t = r.task((c) => c.suspend(d.promise, (x) => x));
         sp = r.spawn((c) => { c.suspend([t, t], (v) => { got = v; }); });
@@ -591,7 +593,7 @@ describe("pinned (passing)", () => {
 
     test("one of two waited tasks disposed: onReject gets the panic, and the other is left", async () => {
       const d1 = deferred(), d2 = deferred();
-      let t1: any, t2: any, sp, got: any, inner;
+      let t1!: Task<unknown>, t2!: Task<unknown>, sp!: Spawn, got: unknown, inner!: Root;
       const r = c.root((r) => {
         t2 = r.task((c) => c.suspend(d2.promise, (x) => x));
         inner = c.root((r2) => { t1 = r2.task((c) => c.suspend(d1.promise, (x) => x)); });
@@ -602,17 +604,17 @@ describe("pinned (passing)", () => {
       c.dispose(inner);
       await tick();
       expect(got instanceof Defect && got.type).toBe(Defect.Panic);
-      expect(got.error.message).toBe("Awaited task was disposed");
+      expect((got as Defect<Error>).error.message).toBe("Awaited task was disposed");
       expect([responds(sp), waiters(t2)]).toEqual([0, 0]);
       c.dispose(r);
     });
 
     test("many waits in one activation, single and array, leave no responders", async () => {
-      const ds: any[] = [];
-      const tasks: any[] = [];
-      let sp;
+      const ds: Deferred<unknown>[] = [];
+      const tasks: Task<unknown>[] = [];
+      let sp!: Spawn;
       let done = false;
-      function steps(c: any, i: any) {
+      function steps(c: SpawnReader, i: number): Step<void> {
         if (i === tasks.length) {
           return c.suspend(tasks, () => { done = true; });
         }

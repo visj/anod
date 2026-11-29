@@ -1,5 +1,7 @@
 import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
+import type { Post } from "#anod";
+import type { Deferred } from "#test-runner";
 
 /**
  * The README's examples, with the network faked: each checks what the
@@ -46,19 +48,19 @@ describe("README", () => {
 	});
 
 	test("the like button: two clicks, the second fails, only its +1 is taken back, the error shows beside the count, and the next click clears it", async () => {
-		const answers: any[] = [];
+		const answers: Deferred<number>[] = [];
 		const api = {
 			like: () => {
-				const d = deferred();
+				const d = deferred<number>();
 				answers.push(d);
 				return d.promise;
 			}
 		};
 		const button = { textContent: "", onclick: null as any };
 		const likes = c.channel(0);
-		function like(c: any) {
-			c.set(likes, (n: any) => n + 1);
-			c.suspend(() => api.like(), (n: any) => c.set(likes, n));
+		function like(c: Post) {
+			c.set(likes, (n) => n + 1);
+			c.suspend(() => api.like(), (n) => c.set(likes, n));
 		}
 		const shown: any[] = [];
 		const r = c.root((c) => {
@@ -86,10 +88,10 @@ describe("README", () => {
 
 	test("the save that must finish: the save in flight completes, the list in between is skipped, and unmounting waits", async () => {
 		const log: any[] = [];
-		const saves: any[] = [];
+		const saves: { item: string; resolve(value: void): void }[] = [];
 		const api = {
-			save: (item: any) => {
-				const d = deferred();
+			save: (item: string) => {
+				const d = deferred<void>();
 				saves.push({ item, resolve: d.resolve });
 				return d.promise.then(() => log.push("saved " + item));
 			}
@@ -99,7 +101,7 @@ describe("README", () => {
 			c.cleanup(() => log.push("shutdown complete"));
 			c.spawn(items, (list, c) => {
 				c.shield(true);
-				function save(i: any) {
+				function save(i: number): void {
 					if (i < list.length) {
 						c.suspend(api.save(list[i]), () => save(i + 1));
 					}
@@ -123,15 +125,16 @@ describe("README", () => {
 
 	test("the chat loop: a room change drops the step waiting on the socket, and its cleanup closes it at once", async () => {
 		const log: any[] = [];
-		const sockets: any = {};
-		const connect = (room: any) => {
-			let pending: any = null;
+		type Socket = { next(): Promise<string>; push(msg: string): void; close(): void };
+		const sockets: Record<string, Socket> = {};
+		const connect = (room: string) => {
+			let pending: Deferred<string> | null = null;
 			const socket = {
 				next: () => {
 					pending = deferred();
 					return pending.promise;
 				},
-				push: (msg: any) => pending.resolve(msg),
+				push: (msg: string) => pending!.resolve(msg),
 				close: () => log.push("close " + room)
 			};
 			sockets[room] = socket;
@@ -238,7 +241,7 @@ describe("README", () => {
 		const api = {
 			doc: (_id: number) => Promise.resolve({ text: "Hello", translatable: true })
 		};
-		const translate = (text: any, lang: any) => (lang === "en" ? text : `${text} (${lang})`);
+		const translate = (text: string, lang: string) => (lang === "en" ? text : `${text} (${lang})`);
 		const language = c.signal("en");
 		let view: any;
 		const r = c.root((c) => {
