@@ -1,0 +1,109 @@
+import { describe, test, expect } from "#test-runner";
+import { c } from "#anod";
+
+/* Deep graphs: the engine's own walks keep their place on stacks of   */
+/* their own, so a chain far deeper than the call stack still works.   */
+/* A user fn that reads a dep that never ran still recurses: that is   */
+/* the caller's stack, not the engine's.                               */
+
+const DEPTH = 50000;
+
+describe("a deep chain of computes", () => {
+	test("a write marks every compute of a chain with two deps each", () => {
+		const s = c.signal(0);
+		const k = c.signal(1);
+		let prev = s;
+		for (let i = 0; i < DEPTH; i++) {
+			const p = prev;
+			prev = c.compute((c) => c.get(p) + c.get(k));
+		}
+		const last = prev;
+		let seen = -1;
+		const r = c.root((r) => {
+			r.effect((c) => {
+				seen = c.get(last);
+			});
+		});
+		expect(seen).toBe(DEPTH);
+		c.set(s, 1);
+		expect(seen).toBe(DEPTH + 1);
+		c.dispose(r);
+	});
+
+	test("a read pulls a chain of computes with one dep each", () => {
+		const s = c.signal(0);
+		let prev = s;
+		for (let i = 0; i < DEPTH; i++) {
+			const p = prev;
+			prev = c.compute((c) => c.get(p) + 1);
+		}
+		const last = prev;
+		expect(c.peek(last)).toBe(DEPTH);
+		c.set(s, 1);
+		expect(c.peek(last)).toBe(DEPTH + 1);
+	});
+});
+
+describe("a deep walk wakes in the order a shallow one does", () => {
+	/** Past a depth, notify walks on a stack of its own: the effects it
+	 *  queues must come out in the same order as below it. */
+	function order(depth: any) {
+		const s = c.signal(0);
+		let prev = s;
+		for (let i = 0; i < depth; i++) {
+			const p = prev;
+			prev = c.compute((c) => c.get(p) + 1);
+		}
+		const x = prev;
+		const log: any[] = [];
+		const r = c.root((r) => {
+			const a = r.compute((c) => c.get(x) + 1);
+			const b = r.compute((c) => c.get(x) + 2);
+			const aa = r.compute((c) => c.get(a) + 1);
+			c.effect((c) => { c.get(aa); log.push("aa"); });
+			c.effect((c) => { c.get(a); log.push("a"); });
+			c.effect((c) => { c.get(x); log.push("x"); });
+			c.effect((c) => { c.get(b); log.push("b"); });
+			c.effect((c) => { c.get(x); c.get(b); log.push("xb"); });
+		});
+		log.length = 0;
+		c.set(s, 1);
+		c.dispose(r);
+		return log;
+	}
+
+	test("the effects under a fan-out run in the same order", () => {
+		const shallow = order(3);
+		expect(shallow.length).toBe(5);
+		expect(order(1000)).toEqual(shallow);
+	});
+});
+
+describe("a deep owner tree", () => {
+	test("a disposal held for a shield sweeps every level", () => {
+		const never = new Promise(() => { });
+		const deep = c.signal(false);
+		let leaf: any = null;
+		const grow = (c: any, d: any) => {
+			const s = c.signal(false);
+			leaf = s;
+			c.effect((c: any) => {
+				if (c.get(s)) {
+					grow(c, d + 1);
+				} else if (d === DEPTH && c.get(deep)) {
+					c.spawn((c: any) => {
+						c.shield(true);
+						c.suspend(never);
+					});
+				}
+			});
+		};
+		/** Grown one level per flush, so no run nests in another. */
+		const r = c.root((r) => grow(r, 0));
+		for (let i = 0; i < DEPTH; i++) {
+			c.set(leaf, true);
+		}
+		c.set(deep, true);
+		expect(() => c.dispose(r)).not.toThrow();
+	});
+});

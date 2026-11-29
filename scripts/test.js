@@ -14,7 +14,7 @@ import { spawnSync } from 'child_process';
  * what can break there is the compiler's output, not the runtime, and
  * the dist runs cover both runtimes.
  *
- *   bun scripts/test.js             build dist/ and dist/closure/, then run all five
+ *   bun scripts/test.js             type check, build dist/ and dist/closure/, then run all five
  *   bun scripts/test.js --no-build  test the builds already there
  *   bun scripts/test.js --verbose   print each run's whole output too
  *
@@ -27,7 +27,7 @@ import { spawnSync } from 'child_process';
 const args = process.argv.slice(2);
 const verbose = args.includes('--verbose');
 const nameCachePath = path.resolve('./mangle.json');
-const nodeFiles = ['test/*.test.js', 'test/*/*.test.js'];
+const nodeFiles = ['test/*.test.ts', 'test/*/*.test.ts'];
 const reportDir = fs.mkdtempSync(path.join(os.tmpdir(), 'anod-test-'));
 
 const runs = [
@@ -37,6 +37,22 @@ const runs = [
     { name: 'node dist', cmd: 'node', args: ['--expose-gc', '--conditions=dist', '--test', ...nodeFiles] },
     { name: 'bun closure', cmd: 'bun', args: ['test', '--conditions=closure'] },
 ];
+
+/**
+ * The type checks: the public declarations against test/types.ts, and the
+ * suite against the declarations with the engine's fields added
+ * (types/_core.d.ts, types/_async.d.ts). A test that misuses the API on
+ * purpose says so with @ts-expect-error.
+ */
+for (const [label, project] of [['Public types', 'tsconfig.json'], ['Test types', 'test/tsconfig.json']]) {
+    const tsc = spawnSync('bun', ['x', 'tsc', '-p', project, '--noEmit'], { encoding: 'utf8' });
+    if (tsc.status !== 0) {
+        console.error(tsc.stdout + tsc.stderr);
+        console.error(`${label} failed to check.`);
+        process.exit(1);
+    }
+    console.log(`${label} checked.`);
+}
 
 if (!args.includes('--no-build')) {
     /**

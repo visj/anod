@@ -15,5 +15,8 @@
     "types/*.d.ts",
     "test/types.ts",
     "global.d.ts"
-  ]
+  ],
+  /* The engine's fields, for the tests only (test/tsconfig.json): the
+   * public type tests in test/types.ts must not see them. */
+  "exclude": ["types/_*.d.ts"]
 }

@@ -11,6 +11,7 @@
         "@reactively/core": "^0.0.8",
         "@solidjs/signals": "2.0.4",
         "@tanstack/react-query": "^5.107.1",
+        "@types/node": "26.6.6",
         "@volynets/reflex": "3.0.3",
         "@volynets/reflex-async": "0.2.3",
         "@volynets/reflex-runtime": "1.2.2",
