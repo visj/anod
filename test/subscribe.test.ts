@@ -33,8 +33,8 @@ describe("subscribe", () => {
 
   test("a shared fn keeps per-binding state in prev, with args, and no closure", () => {
     const s = c.signal("a");
-    const els = [{ log: [] as any[] }, { log: [] as any[] }];
-    function swap(val: any, el: any, prev: any) {
+    const els = [{ log: [] as string[] }, { log: [] as string[] }];
+    function swap(val: string, el: { log: string[] }, prev: string | undefined) {
       el.log.push((prev === void 0 ? "" : prev + ">") + val);
       return val;
     }
@@ -67,8 +67,8 @@ describe("subscribe", () => {
 
   test("a shared fn with args needs no closure per binding", () => {
     const s = c.signal("x");
-    const els = [{}, {}];
-    function title(val: any, el: any) { el.title = val; }
+    const els: { title?: string }[] = [{}, {}];
+    function title(val: string, el: { title?: string }) { el.title = val; }
     c.subscribe(s, title, els[0]);
     c.subscribe(s, title, els[1]);
     c.set(s, "y");

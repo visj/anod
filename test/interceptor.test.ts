@@ -1,5 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Status } from "#anod";
+import type { Channel, Post, SpawnReader } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -273,7 +274,7 @@ describe("optimistic update interceptor (async)", () => {
 
 describe("a post made from a node's context", () => {
     /** Runs fn(c) from a spawn's step, when the engine is idle. */
-    function whenIdle(fn: any) {
+    function whenIdle(fn: (c: SpawnReader) => void) {
         c.root((c) => {
             c.spawn((c) => {
                 c.suspend(tick(), () => {
@@ -292,7 +293,7 @@ describe("a post made from a node's context", () => {
             c.effect((c) => { log.top.push(c.get(viaTop) + ":" + c.loading(viaTop)); });
             c.effect((c) => { log.ctx.push(c.get(viaCtx) + ":" + c.loading(viaCtx)); });
         });
-        const slow = (c: any, t: any) => { c.set(t, 5); return settle(); };
+        const slow = (c: Post, t: Channel<number>) => { c.set(t, 5); return settle(); };
         c.post(viaTop, slow, viaTop);
         await whenIdle((c: any) => {
             c.post(viaCtx, slow, viaCtx);
