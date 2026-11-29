@@ -77,18 +77,18 @@ describe("thenables", () => {
 				setTimeout(() => res(v), 0);
 			}
 		} as unknown as PromiseLike<T>);
-		let fromFn!: Task<any>, fromStep!: Task<any>, fromSetup!: Task<any>, resolve: any;
+		let fromFn!: Task<number>, fromStep!: Task<number>, fromSetup!: Task<number>, resolve!: (value: number | PromiseLike<number>) => void;
 		const got: (number | [number, string, string])[] = [];
 		const r = c.root((r) => {
 			fromFn = r.task(() => later(9));
 			const a = r.task(() => 2);
 			fromStep = r.task((c) => c.suspend(a, (v) => ({
-				then(res: any) {
+				then(res: (value: number) => void) {
 					res(v * 21);
 				}
-			})));
-			fromSetup = r.task((c) => {
-				c.suspend((res) => {
+			}) as unknown as PromiseLike<number>));
+			fromSetup = r.task<number>((c) => {
+				c.suspend<number>((res) => {
 					resolve = res;
 				});
 			});
@@ -123,10 +123,10 @@ describe("thenables", () => {
 		const r = c.root((r) => {
 			r.spawn((c) => {
 				c.suspend({
-					then(res: any) {
+					then(res: (value: PromiseLike<number>) => void) {
 						res(Promise.resolve(5));
 					}
-				} as PromiseLike<number>, (v) => {
+				} as unknown as PromiseLike<number>, (v) => {
 					got.push(v);
 				});
 			});
@@ -156,14 +156,14 @@ describe("thenables", () => {
 
 
 	test("a thenable's first call wins, a sync reject fails the task, and a then() that throws reaches onReject as a Defect", async () => {
-		let both!: Task<any>, rejects!: Task<unknown>, throws!: Task<string>, got: Defect<unknown> | null = null;
+		let both!: Task<number>, rejects!: Task<unknown>, throws!: Task<string>, got: Defect<unknown> | null = null;
 		const r = c.root((r) => {
 			both = r.task(() => ({
-				then(res: any, rej: any) {
+				then(res: (value: number) => void, rej: (error: unknown) => void) {
 					res(4);
 					rej(new Error("late"));
 				}
-			}));
+			}) as unknown as PromiseLike<number>);
 			rejects = r.task(() => ({
 				then(res, rej) {
 					rej!(new Error("sync-reject"));
