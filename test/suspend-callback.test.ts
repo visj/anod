@@ -1,7 +1,7 @@
 import { describe, describeSrc, test, expect, expectCollected, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { DefectType, RootContext, Task } from "#anod";
+import type { DefectType, RootContext, SpawnReader, Task, TaskReader } from "#anod";
 import type { SenderFields } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -77,11 +77,11 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 	});
 
 	test("a task settles with what onResolve returns, and is loading until then", async () => {
-		let g!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; }, doubled!: Task<void>;
+		let g!: ReturnType<typeof gate<number>>, doubled!: Task<number>;
 		const r = c.root((r) => {
-			g = gate(r);
-			doubled = r.task((cx) => {
-				cx.suspend(g.task, (v) => (v as any) * 2);
+			g = gate<number>(r);
+			doubled = r.task<number>((cx) => {
+				cx.suspend(g.task, (v) => v * 2);
 			});
 		});
 		expect(doubled.is(Status.Loading)).toBe(true);
@@ -288,12 +288,12 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 	test("reads in a deferred callback are tracked", async () => {
 		const s = c.signal(1);
 		const got: unknown[] = [];
-		let g!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; };
+		let g!: ReturnType<typeof gate<number>>;
 		const r = c.root((r) => {
-			g = gate(r);
+			g = gate<number>(r);
 			r.spawn((cx) => {
 				cx.suspend(g.task, (v) => {
-					got.push((v as any) + cx.get(s));
+					got.push(v + cx.get(s));
 				});
 			});
 		});
@@ -353,9 +353,16 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		const caught: unknown[] = [];
 		const r = c.root((r) => {
 			const done = r.task(() => 1);
-			for (const first of [new Promise(() => {}), done, 5] as any[]) {
+			const never = new Promise(() => {});
+			/** One per kind: suspend() has no overload for their union. */
+			const firsts: ((cx: SpawnReader) => void)[] = [
+				(cx) => cx.suspend(never),
+				(cx) => cx.suspend(done),
+				(cx) => cx.suspend(5),
+			];
+			for (const first of firsts) {
 				r.spawn((cx) => {
-					cx.suspend(first);
+					first(cx);
 					try {
 						cx.suspend(done, () => {});
 					} catch (err) {
@@ -408,11 +415,11 @@ describe("c.suspend(tasks, onResolve, onReject)", () => {
 	});
 
 	test("a task settles with what onResolve returns for the snapshot", async () => {
-		let a: any, b!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; }, sum!: Task<void>;
+		let a!: ReturnType<typeof gate<number>>, b!: ReturnType<typeof gate<number>>, sum!: Task<number>;
 		const r = c.root((r) => {
-			a = gate(r);
-			b = gate(r);
-			sum = r.task((cx) => {
+			a = gate<number>(r);
+			b = gate<number>(r);
+			sum = r.task<number>((cx) => {
 				cx.suspend([a.task, b.task], ([x, y]) => x + y);
 			});
 		});
@@ -693,8 +700,8 @@ describe("callback waiters across the task's re-runs", () => {
 
 	test("a waiter that also reads the task runs its callback once per settle, however the task ends loading", async () => {
 		const shapes = [
-			(c: unknown, v: unknown) => v,
-			(c: any, v: any, src: unknown) => c.suspend(src, (x: unknown) => x + v)
+			(c: TaskReader, v: number) => v,
+			(c: TaskReader, v: number, src: Task<string>) => c.suspend(src, (x) => x + v)
 		];
 		for (const shape of shapes) {
 			const s = c.signal(0);
