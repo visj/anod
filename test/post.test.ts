@@ -2,18 +2,18 @@ import { describe, test, expect, describeSrc } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import { spawnSync } from "node:child_process";
-import type { Post } from "#anod";
+import type { Channel, Post, ReadonlySignal } from "#anod";
 
 /* c.post(channel, fn, arg): a write that takes time. What it writes to */
 /* its channel is shown at once, kept when the post settles, dropped if */
 /* it fails, and then the channel holds the error.                      */
 /* -------------------------------------------------------------------- */
 
-const tick = () => new Promise<any>((resolve) => setTimeout(resolve, 0));
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 /** Runs body in its own process, where an unhandled rejection can be
  *  recorded, and parses the JSON it prints. */
-function runIsolated(body: any) {
+function runIsolated(body: string): unknown {
     const src = new URL("../src/index.js", import.meta.url).href;
     const script =
         `import { c, Status } from ${JSON.stringify(src)};\n` +
@@ -29,10 +29,11 @@ function runIsolated(body: any) {
 }
 
 /** A fake endpoint: each call waits until the test answers it. */
-function endpoint() {
-    const calls: any[] = [];
-    const api = (arg?: any) => new Promise<any>((resolve, reject) => {
-        calls.push({ arg, resolve, reject });
+function endpoint<A = unknown, R = unknown>() {
+    const calls: { arg: A | undefined; resolve(value?: R): void; reject(error: unknown): void }[] = [];
+    const api = (arg?: A) => new Promise<R>((resolve, reject) => {
+        /** A test may answer with nothing, where the post ignores the answer. */
+        calls.push({ arg, resolve: (value) => resolve(value as R), reject });
     });
     api.calls = calls;
     api.args = () => calls.map((call) => call.arg);
@@ -41,24 +42,25 @@ function endpoint() {
 
 /** A post in the callback form: the request waits for the test. */
 function requests() {
-    const open: any[] = [];
-    const sent: any[] = [];
-    /** The answer is the post's step: what onAnswer writes is the post's. */
-    const request = (c: any, tag: any, onAnswer?: any) => {
-        c.suspend((resolve: any, reject: any) => {
+    const open: { tag: unknown; ok(answer?: unknown): void; fail(err: unknown): void }[] = [];
+    const sent: unknown[] = [];
+    /** The answer is the post's step: what onAnswer writes is the post's.
+     *  A is what the test answers with, the tag's type unless named. */
+    const request = <T, A = T>(c: Post, tag: T, onAnswer?: (answer: A) => unknown) => {
+        c.suspend<A>((resolve, reject) => {
             sent.push(tag);
             open.push({
                 tag,
-                ok(answer: any) {
-                    resolve(answer);
+                ok(answer) {
+                    resolve(answer as A);
                 },
-                fail(err: any) {
+                fail(err) {
                     reject(err);
                 },
             });
         }, onAnswer);
     };
-    const take = (tag: any) => {
+    const take = (tag: unknown) => {
         const i = open.findIndex((r) => r.tag === tag);
         return open.splice(i, 1)[0];
     };
@@ -67,20 +69,20 @@ function requests() {
 
 /** A reader of a channel: each value it shows, or its error's message,
  *  and whether it is loading. */
-function watch(ch: any) {
-    const seen: any[] = [];
+function watch<T>(ch: ReadonlySignal<T>) {
+    const seen: [T | string, boolean][] = [];
     c.effect((c) => {
         const err = c.error(ch);
-        seen.push([err !== null ? "error: " + (err.error as any).message : c.get(ch), c.loading(ch)]);
+        seen.push([err !== null ? "error: " + (err.error as Error).message : c.get(ch), c.loading(ch)]);
     });
     return seen;
 }
 
 /** The value a channel holds under its error: c.peek() gives it, and an
  *  updater is given the same. The write ends the error: call it last. */
-function under(ch: any) {
+function under<T>(ch: Channel<T>): T {
     const peeked = c.peek(ch);
-    let value: any;
+    let value!: T;
     c.set(ch, (v) => {
         value = v;
         return v;
