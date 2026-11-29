@@ -1,5 +1,12 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Mode } from "#anod";
+import type { Effect } from "#anod";
+import type { Sender } from "#anod-internal";
+
+/** A compute of the graph: what it reads, how, and its options. */
+interface Spec { deps: number[]; kind: "dynamic" | "stable" | "bound"; opt: number }
+/** An effect over two nodes, and what it saw last. */
+interface Watcher { a: number; b: number; last: [string, string] | null; count: number; node: Effect | null }
 
 /* Fuzz: writes to computes, mixed with writes to their deps.           */
 /* -------------------------------------------------------------------- */
@@ -35,20 +42,19 @@ function mulberry32(a: number) {
     };
 }
 
-function runGraph(seed: any, steps: any) {
+function runGraph(seed: number, steps: number) {
     const rnd = mulberry32(seed);
-    const ri = (n: any) => Math.floor(rnd() * n);
+    const ri = (n: number) => Math.floor(rnd() * n);
     let fresh = 0;
-    const next = (tag: any) => tag + "#" + (fresh++);
+    const next = (tag: string) => tag + "#" + (fresh++);
 
     const NS = 2 + ri(3);
     const NC = 3 + ri(6);
-    /** @type {{ deps: number[], kind: string, opt: number }[]} */
-    const specs: any[] = [];
+    const specs: Spec[] = [];
     for (let j = 0; j < NC; j++) {
         const lim = NS + j;
-        const kind = ["dynamic", "stable", "bound"][ri(3)];
-        const deps: any[] = [];
+        const kind = (["dynamic", "stable", "bound"] as const)[ri(3)];
+        const deps: number[] = [];
         const count = kind === "bound" ? 1 : Math.min(lim, 1 + ri(3));
         while (deps.length < count) {
             const d = ri(lim);
@@ -61,10 +67,10 @@ function runGraph(seed: any, steps: any) {
 
     /** The truth: signal values, each compute's written value, and how
      *  to evaluate a node. */
-    const sigVal: any[] = [];
-    const written = new Array(NC).fill(void 0);
+    const sigVal: string[] = [];
+    const written: (string | undefined)[] = new Array(NC).fill(void 0);
     const NONE = void 0;
-    const truth = (i: any) => {
+    const truth = (i: number): string => {
         if (i < NS) {
             return sigVal[i];
         }
@@ -75,7 +81,7 @@ function runGraph(seed: any, steps: any) {
         return "c" + j + "(" + specs[j].deps.map(truth).join(",") + ")";
     };
     const snapshot = () => {
-        const out = [];
+        const out: string[] = [];
         for (let i = 0; i < NS + NC; i++) {
             out.push(truth(i));
         }
@@ -84,7 +90,7 @@ function runGraph(seed: any, steps: any) {
     /** After a tick: a compute whose dep changed in it loses what was
      *  written to it, whether before the tick or in it. In order, so
      *  that its own change counts for the computes below it. */
-    const settle = (before: any) => {
+    const settle = (before: string[]) => {
         for (let j = 0; j < NC; j++) {
             if (written[j] === NONE) {
                 continue;
@@ -99,21 +105,21 @@ function runGraph(seed: any, steps: any) {
         }
     };
 
-    const nodes: any[] = [];
+    const nodes: Sender<string>[] = [];
     const runs = new Array(NC).fill(0);
     for (let i = 0; i < NS; i++) {
         sigVal.push(next("s" + i));
         nodes.push(c.signal(sigVal[i]));
     }
-    const failures = [];
-    const lastDerived = new Array(NC).fill(null);
+    const failures: string[] = [];
+    const lastDerived: (string | null)[] = new Array(NC).fill(null);
     const r = c.root((cx) => {
         for (let j = 0; j < NC; j++) {
             const sp = specs[j];
-            const deps = sp.deps.map((d: any) => nodes[d]);
+            const deps = sp.deps.map((d) => nodes[d]);
             /** A run that derives what the last run derived read the same
              *  values: nothing it read had changed. */
-            const derived = (value: any) => {
+            const derived = (value: string) => {
                 runs[j]++;
                 if (value === lastDerived[j]) {
                     failures.push(`seed ${seed}: compute ${j} ran with nothing changed: ${value}`);
@@ -125,7 +131,7 @@ function runGraph(seed: any, steps: any) {
                 nodes.push(cx.compute(deps[0], (v) => derived("c" + j + "(" + v + ")"), void 0, sp.opt));
             } else {
                 nodes.push(cx.compute((c) => {
-                    const parts = [];
+                    const parts: string[] = [];
                     for (let k = 0; k < deps.length; k++) {
                         parts.push(c.get(deps[k]));
                     }
@@ -136,11 +142,11 @@ function runGraph(seed: any, steps: any) {
     });
 
     /** Effects that watch one or two computes each. */
-    const watchers: any[] = [];
+    const watchers: Watcher[] = [];
     const addWatcher = () => {
         const a = NS + ri(NC);
         const b = rnd() < 0.5 ? NS + ri(NC) : a;
-        const w = { a, b, last: null as any, count: 0, node: null as any };
+        const w: Watcher = { a, b, last: null, count: 0, node: null };
         w.node = c.effect((c) => {
             w.count++;
             w.last = [c.get(nodes[a]), c.get(nodes[b])];
@@ -149,7 +155,7 @@ function runGraph(seed: any, steps: any) {
     };
 
     /** One tick's writes, in the order they were made. */
-    const applyWrites = (list: any) => {
+    const applyWrites = (list: [number, string][]) => {
         const before = snapshot();
         for (let k = 0; k < list.length; k++) {
             const i = list[k][0];
@@ -161,7 +167,7 @@ function runGraph(seed: any, steps: any) {
         }
         settle(before);
     };
-    const freshFor = (i: any) => next(i < NS ? "s" + i : "w" + (i - NS));
+    const freshFor = (i: number) => next(i < NS ? "s" + i : "w" + (i - NS));
 
     for (let step = 0; step < steps; step++) {
         for (let w = 0; w < watchers.length; w++) {
@@ -181,7 +187,7 @@ function runGraph(seed: any, steps: any) {
             }
         } else if (op < 8) {
             const count = 2 + ri(3);
-            const picked: any[] = [];
+            const picked: number[] = [];
             while (picked.length < count) {
                 const i = ri(NS + NC);
                 if (!picked.includes(i)) {
@@ -189,7 +195,7 @@ function runGraph(seed: any, steps: any) {
                 }
             }
             const values = picked.map((i) => freshFor(i));
-            applyWrites(picked.map((i, k) => [i, values[k]]));
+            applyWrites(picked.map((i, k): [number, string] => [i, values[k]]));
             c.batch(() => {
                 for (let k = 0; k < picked.length; k++) {
                     c.set(nodes[picked[k]], values[k]);
@@ -200,7 +206,7 @@ function runGraph(seed: any, steps: any) {
                 addWatcher();
             } else if (watchers.length > 0) {
                 const w = watchers.splice(ri(watchers.length), 1)[0];
-                c.dispose(w.node);
+                c.dispose(w.node!);
             }
         } else {
             c.peek(nodes[NS + ri(NC)]);
@@ -212,7 +218,7 @@ function runGraph(seed: any, steps: any) {
                 failures.push(`seed ${seed} step ${step}: a watcher ran ${watcher.count} times`);
             }
             const want = [truth(watcher.a), truth(watcher.b)];
-            if (watcher.last[0] !== want[0] || watcher.last[1] !== want[1]) {
+            if (watcher.last![0] !== want[0] || watcher.last![1] !== want[1]) {
                 failures.push(`seed ${seed} step ${step}: a watcher saw ${watcher.last}, want ${want}`);
             }
         }
@@ -237,7 +243,7 @@ function runGraph(seed: any, steps: any) {
         }
     }
     for (let w = 0; w < watchers.length; w++) {
-        c.dispose(watchers[w].node);
+        c.dispose(watchers[w].node!);
     }
     c.dispose(r);
     return failures;
