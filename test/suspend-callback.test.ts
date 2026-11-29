@@ -1,7 +1,8 @@
 import { describe, describeSrc, test, expect, expectCollected, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Task } from "#anod";
+import type { RootContext, Task } from "#anod";
+import type { SenderFields } from "#anod-internal";
 
 const tick = () => Promise.resolve();
 const settle = async (n = 10) => {
@@ -12,13 +13,13 @@ const settle = async (n = 10) => {
 
 
 /** A task that loads until the returned resolve/reject is called. */
-function gate(r: any) {
-	let d = deferred();
-	const task = r.task((cx: any) => cx.suspend(d.promise));
+function gate<T = unknown>(r: RootContext) {
+	let d = deferred<T>();
+	const task = r.task((cx) => cx.suspend(d.promise));
 	return {
 		task,
-		resolve: (v: any) => d.resolve(v),
-		reject: (e: any) => d.reject(e),
+		resolve: (v: T) => d.resolve(v),
+		reject: (e: unknown) => d.reject(e),
 	};
 }
 
@@ -721,7 +722,7 @@ describe("callback waiters across the task's re-runs", () => {
 
 describeSrc("links a callback step leaves", () => {
 	/** How many links a sender's subscriber lists hold. */
-	const links = (s: any) => (s._sub1 !== null ? 1 : 0) + (s._subs !== null ? s._subs.length / 2 : 0);
+	const links = (s: Pick<SenderFields, "_sub1" | "_subs">) => (s._sub1 !== null ? 1 : 0) + (s._subs !== null ? s._subs.length / 2 : 0);
 
 	test("a dep read by the fn and by its step's callback is linked once, however often the node runs", () => {
 		const s = c.signal(0);
@@ -758,13 +759,13 @@ describe("a callback suspend that a re-run drops", () => {
 	test("lets go of its callbacks", async () => {
 		const never = new Promise(() => { });
 		const s = c.signal(0);
-		let ref!: WeakRef<(v: any) => any>;
+		let ref!: WeakRef<(v: unknown) => unknown>;
 		const r = c.root((r) => {
 			const t = r.task((c) => c.suspend(never));
 			r.spawn((c) => {
 				if (c.get(s) === 0) {
 					(() => {
-						const cb = (v: any) => v;
+						const cb = (v: unknown) => v;
 						ref = new WeakRef(cb);
 						c.suspend(t, cb, (e) => e);
 					})();
