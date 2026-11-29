@@ -1,7 +1,8 @@
 import { describe, describeSrc, test, expect, expectCollected, isFatal } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { inspect } from "node:util";
-import type { Compute, Effect } from "#anod";
+import type { Compute, Effect, RootContext } from "#anod";
+import type { SenderFields } from "#anod-internal";
 
 /**
  * Runs `fn` in a child scope and returns WeakRefs to everything `fn`
@@ -9,9 +10,9 @@ import type { Compute, Effect } from "#anod";
  * be whatever the library itself still holds -- the caller can GC and
  * inspect what leaked.
  */
-function capture(fn: any) {
+function capture(fn: () => object[]) {
 	const nodes = fn();
-	return nodes.map((n: any) => new WeakRef(n));
+	return nodes.map((n) => new WeakRef(n));
 }
 
 describe("stack retention after disposal", () => {
@@ -179,7 +180,7 @@ const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
 
 /** How many receivers a sender links to. Reads engine fields. */
-function subs(s: any) {
+function subs(s: Pick<SenderFields, "_sub1" | "_subs">) {
 	return (s._sub1 !== null ? 1 : 0) + (s._subs !== null ? s._subs.length / 2 : 0);
 }
 
@@ -359,8 +360,8 @@ describeSrc("subscriptions left after disposal", () => {
  * deps must not be linked to it afterwards.
  */
 describeSrc("a node disposed by dispose(true) in its own run", () => {
-	function held(r: any) {
-		r.spawn((cx: any) => {
+	function held(r: RootContext) {
+		r.spawn((cx) => {
 			cx.shield(true);
 			cx.suspend(new Promise(() => {}), () => { });
 		});

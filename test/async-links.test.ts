@@ -1,6 +1,6 @@
 import { describeSrc, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Spawn, SpawnContext, Task } from "#anod";
+import type { Spawn, SpawnContext, SpawnReader, Task } from "#anod";
 import type { ReceiverFields, SenderFields } from "#anod-internal";
 
 /**
@@ -36,7 +36,7 @@ function subCount(sender: SenderFields, receiver: ReceiverFields) {
 }
 
 /** How many waiter entries a node holds. */
-function waiterCount(node: any) {
+function waiterCount(node: Pick<SenderFields, "_fib">) {
 	return node._fib === null ? 0 : (node._fib._wait1 !== null ? 1 : 0) + (node._fib._waiters === null ? 0 : node._fib._waiters.length);
 }
 
@@ -140,12 +140,12 @@ describeSrc("reads across steps keep one link", () => {
 		let node!: Spawn;
 		let task!: Task<number>;
 		let done = false;
-		function steps(c: any, v: any, n: any) {
+		function steps(c: SpawnReader, v: number, n: number): void {
 			if (n === 0) {
 				done = true;
 				return;
 			}
-			c.suspend(Promise.resolve(v + 1), (w: any) => steps(c, w, n - 1));
+			c.suspend(Promise.resolve(v + 1), (w) => steps(c, w, n - 1));
 		}
 		c.root((r) => {
 			node = r.spawn((c) => {
@@ -165,7 +165,7 @@ describeSrc("reads across steps keep one link", () => {
 		let rounds = 0;
 		c.root((r) => {
 			node = r.spawn((cx) => {
-				function loop(i: any) {
+				function loop(i: number): void {
 					if (i === 200) {
 						return;
 					}
@@ -310,7 +310,7 @@ describeSrc("steps that read the same signals", () => {
 		let node!: Spawn;
 		c.root((r) => {
 			node = r.spawn((c) => {
-				const step = (i: any) => {
+				const step = (i: number): void => {
 					c.get(a);
 					c.get(b);
 					c.get(d);

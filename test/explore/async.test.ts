@@ -3,8 +3,8 @@ import { c, Mode, Status } from "#anod";
 import { Defect, flush } from "#anod-internal";
 import type { Spawn, Task } from "#anod";
 
-const refuse = (error: any) => new Defect(error, Defect.Refuse);
-const panic = (error: any) => new Defect(error, Defect.Panic);
+const refuse = (error: unknown) => new Defect(error, Defect.Refuse);
+const panic = (error: unknown) => new Defect(error, Defect.Panic);
 
 const tick = () => Promise.resolve();
 const settle = async (n = 10) => {
@@ -12,7 +12,7 @@ const settle = async (n = 10) => {
         await tick();
     }
 };
-const delay = (ms: any, v?: any) => new Promise((r) => setTimeout(() => r(v), ms));
+const delay = <T = void>(ms: number, v?: T) => new Promise<T>((r) => setTimeout(() => r(v as T), ms));
 
 
 describe("stale activations", () => {
@@ -810,11 +810,11 @@ describe("c.suspend() inputs", () => {
      * PORTED to callbacks (2026-11-28).
      */
     test("a task waiting on itself fails instead of deadlocking", async () => {
-        let t: any;
-        let caught = null;
+        let t!: Task<string>;
+        let caught: Defect | null = null;
         const r = c.root((r) => {
             t = r.task((c) => {
-                const onReject = (e: any) => {
+                const onReject = (e: Defect) => {
                     caught = e;
                     return "caught";
                 };
