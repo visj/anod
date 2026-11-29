@@ -1,6 +1,6 @@
 import { describe, test, expect, msg, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
-import type { Spawn } from "#anod";
+import type { Spawn, Task } from "#anod";
 import type { Deferred } from "#test-runner";
 
 /**
@@ -156,13 +156,13 @@ describe("README examples", () => {
     test("the c.suspend() example: a plain .then finishes the replaced run, the step does not", async () => {
         /** README c.suspend(): output "await: data from /a", "await: data from /b", "suspend: data from /b". */
         const url = c.signal("/a");
-        const loads: any[] = [];
-        const load = (u: any) => {
-            const d = deferred();
+        const loads: [string, Deferred<void>][] = [];
+        const load = (u: string) => {
+            const d = deferred<void>();
             loads.push([u, d]);
             return d.promise.then(() => "data from " + u);
         };
-        const out: any[] = [];
+        const out: string[] = [];
         const r = c.root((r) => {
             r.spawn((c) => {
                 load(c.get(url)).then((data) => {
@@ -195,12 +195,12 @@ describe("README examples", () => {
             return d.promise;
         };
         let taxCalls = 0;
-        const getTax = (..._: any[]) => {
+        const getTax = (..._: unknown[]) => {
             taxCalls++;
             return Promise.resolve(2);
         };
-        const getDiscount = (..._: any[]) => Promise.resolve(1);
-        let total: any;
+        const getDiscount = (..._: unknown[]) => Promise.resolve(1);
+        let total!: Task<number>;
         const r = c.root((r) => {
             total = r.task((c) =>
                 c.suspend(getShipping(c.get(order).address), (quotes) => {
@@ -279,10 +279,10 @@ describe("README examples", () => {
 
     test("the shield example: the batch saves every item, and the update waits for it", async () => {
         /** README c.shield(true): "This update waits until the current batch finishes". */
-        const saved: any[] = [];
-        const pending: any[] = [];
-        const saveToDb = (item: any) => {
-            const d = deferred();
+        const saved: string[] = [];
+        const pending: (() => void)[] = [];
+        const saveToDb = (item: string) => {
+            const d = deferred<void>();
             pending.push(() => {
                 saved.push(item);
                 d.resolve();
@@ -295,7 +295,7 @@ describe("README examples", () => {
             c.spawn((c) => {
                 const items = c.get(todoList);
                 c.shield(true);
-                function save(i: any) {
+                function save(i: number): void {
                     if (i === items.length) {
                         log.push("batch complete");
                         return;
@@ -307,7 +307,7 @@ describe("README examples", () => {
         });
         c.set(todoList, ["deploy", "celebrate"]);
         while (pending.length) {
-            pending.shift()();
+            pending.shift()!();
             await settle();
         }
         expect(saved).toEqual(["buy milk", "write docs", "deploy", "celebrate"]);
