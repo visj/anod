@@ -1,5 +1,19 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Status } from "#anod";
+import type { Channel, Defect, Post, RootContext, Task } from "#anod";
+
+/** A write: a value, or an updater. Every value is a string. */
+type Write = string | ((v: string) => string);
+/** A post of the run, and how far it got. */
+interface PostRec { seq: number; target: number; state: "open" | "ok" | "failed" | "thrown"; sent: boolean; entered: boolean; settle: ((ok: boolean) => void) | null }
+/** A write in a node's log: a post's own writes go in its place. */
+interface Entry { post: PostRec | null; write: Write }
+/** The truth of a node: its first value, the writes since, and its error. */
+interface Truth { base: string; entries: Entry[]; error: unknown }
+/** What a post writes: [node, write, via the global c]. */
+type Planned = [number, Write, boolean][];
+/** What a reader records of an error. */
+type Mark = { error: unknown };
 
 /* Fuzz: posts and plain writes on a few channels, settled in any order. */
 /* -------------------------------------------------------------------- */
@@ -68,47 +82,51 @@ async function micro() {
 }
 
 /** What a reader records of a channel: its value, or its error. */
-function errMark(error: any) {
+function errMark(error: unknown): Mark {
     return { error };
 }
 
-function same(got: any, want: any) {
+function same(got: unknown, want: unknown) {
     if (want !== null && typeof want === "object") {
-        return got !== null && typeof got === "object" && got.error === want.error;
+        return got !== null && typeof got === "object" && (got as Mark).error === (want as Mark).error;
     }
     return got === want;
 }
 
-function show(v: any) {
-    return v !== null && typeof v === "object" ? "error(" + (v.error && v.error.message) + ")" : String(v);
+function show(v: unknown) {
+    if (v !== null && typeof v === "object") {
+        const e = (v as Mark).error as Error | null;
+        return "error(" + (e && e.message) + ")";
+    }
+    return String(v);
 }
 
-async function runPosts(seed: any, steps: any) {
+async function runPosts(seed: number, steps: number) {
     const rnd = mulberry32(seed);
-    const ri = (n: any) => Math.floor(rnd() * n);
+    const ri = (n: number) => Math.floor(rnd() * n);
     let fresh = 0;
     const token = () => "#" + (fresh++);
-    const failures: any[] = [];
-    const fail = (step: any, msg: any) => failures.push(`seed ${seed} step ${step}: ${msg}`);
+    const failures: string[] = [];
+    const fail = (step: number, msg: string) => failures.push(`seed ${seed} step ${step}: ${msg}`);
 
     const NT = 1 + ri(3);
     /** The channels, and last a task made from a fn, which posts never
      *  target: a post's write to it is a plain one, kept if the post fails. */
     const NN = NT + 1;
     /** The truth, per node: its first value, the writes since, and the error it holds. */
-    const truth: any[] = [];
-    const chans: any[] = [];
-    const seen: any[] = [];
-    const seenErr: any[] = [];
-    const seenLoading: any[] = [];
-    let seenAll: any = null;
-    const errors = [];
+    const truth: Truth[] = [];
+    const chans: (Channel<string> | Task<string>)[] = [];
+    const seen: (string | Mark | null)[] = [];
+    const seenErr: unknown[] = [];
+    const seenLoading: (boolean | null)[] = [];
+    let seenAll: string | null = null;
+    const errors: unknown[] = [];
     for (let i = 0; i < NT; i++) {
-        truth.push({ base: "t" + i, entries: [] as any[], error: null });
+        truth.push({ base: "t" + i, entries: [], error: null });
         chans.push(c.channel("t" + i));
     }
-    truth.push({ base: "k", entries: [] as any[], error: null });
-    let rc: any;
+    truth.push({ base: "k", entries: [], error: null });
+    let rc!: RootContext;
     const r = c.root((cx) => {
         rc = cx;
         cx.recover((err) => { errors.push(err); });
@@ -135,7 +153,7 @@ async function runPosts(seed: any, steps: any) {
         /** One reader of every channel at once: it must never be left on a
          *  mix. A throw is recorded, and never matches the truth. */
         cx.effect((c) => {
-            const parts = [];
+            const parts: string[] = [];
             for (let i = 0; i < NN; i++) {
                 try {
                     parts.push(c.get(chans[i]));
@@ -147,23 +165,24 @@ async function runPosts(seed: any, steps: any) {
         });
     });
 
-    const apply = (write: any, value: any) => (typeof write === "function" ? write(value) : write);
-    const value = (i: any) => {
+    const apply = (write: Write, value: string) => (typeof write === "function" ? write(value) : write);
+    const value = (i: number) => {
         let v = truth[i].base;
         const entries = truth[i].entries;
         for (let k = 0; k < entries.length; k++) {
-            if (entries[k].post === null || entries[k].post.state !== "failed") {
+            const post = entries[k].post;
+            if (post === null || post.state !== "failed") {
                 v = apply(entries[k].write, v);
             }
         }
         return v;
     };
     /** What every read shows: the value, whether or not the channel holds an error. */
-    const shown = (i: any) => value(i);
-    const errorOf = (defect: any) => (defect === null ? null : defect.error);
-    const loading = (i: any) => truth[i].entries.some((e: any) => e.post !== null && e.post.state === "open");
+    const shown = (i: number) => value(i);
+    const errorOf = (defect: Defect | null) => (defect === null ? null : defect.error);
+    const loading = (i: number) => truth[i].entries.some((e) => e.post !== null && e.post.state === "open");
     /** A post's write to its channel goes in its place, any other at the end. A write ends the error. */
-    const enter = (i: any, post: any, write: any, lands = true) => {
+    const enter = (i: number, post: PostRec | null, write: Write, lands = true) => {
         const entries = truth[i].entries;
         let at = entries.length;
         if (post !== null) {
@@ -179,16 +198,15 @@ async function runPosts(seed: any, steps: any) {
             truth[i].error = null;
         }
     };
-    const identity = (v: any) => v;
-    const makeWrite = () => {
+    const identity = (v: string) => v;
+    const makeWrite = (): Write => {
         const tok = token();
-        return rnd() < 0.6 ? (v: any) => v + tok : "v" + tok;
+        return rnd() < 0.6 ? (v: string) => v + tok : "v" + tok;
     };
 
-    /** @type {{ seq: number, target: number, state: string, sent: boolean, entered: boolean, settle: Function | null }[]} */
-    const posts: any[] = [];
+    const posts: PostRec[] = [];
     let stepNow = 0;
-    const checkTurn = (post: any) => {
+    const checkTurn = (post: PostRec) => {
         for (let k = 0; k < posts.length; k++) {
             const other = posts[k];
             if (other.seq < post.seq && other.target === post.target && other.entered && other.state === "open") {
@@ -196,18 +214,20 @@ async function runPosts(seed: any, steps: any) {
             }
         }
     };
-    const failPost = (post: any, error: any) => {
+    const failPost = (post: PostRec, error: unknown) => {
         post.state = "failed";
         truth[post.target].error = error;
     };
 
     const startPost = () => {
         const target = ri(NT);
-        const post = { seq: posts.length, target, state: "open", sent: false, entered: false, settle: null as any };
+        const post: PostRec = { seq: posts.length, target, state: "open", sent: false, entered: false, settle: null };
+        /** Posts target channels: the task is last, past them. */
+        const channel = chans[target] as Channel<string>;
         posts.push(post);
         const form = ri(6);
         /** What its fn writes: [channel, write, via the global c]. */
-        const first: any[] = [];
+        const first: Planned = [];
         for (let k = 0, n = ri(3); k < n; k++) {
             first.push([target, makeWrite(), false]);
         }
@@ -215,7 +235,7 @@ async function runPosts(seed: any, steps: any) {
             first.splice(ri(first.length + 1), 0, [ri(NN), makeWrite(), rnd() < 0.5]);
         }
         /** What it writes when its request is answered, if anything. */
-        const answer: any[] = [];
+        const answer: Planned = [];
         if (rnd() < 0.6) {
             answer.push([target, makeWrite(), false]);
         }
@@ -228,7 +248,7 @@ async function runPosts(seed: any, steps: any) {
         let again = rnd() < 0.25 ? 1 + ri(2) : 0;
         /** A fn that throws before it returns: the post never was. */
         const fnThrows = rnd() < 0.08;
-        const writeAll = (cx: any, list: any) => {
+        const writeAll = (cx: Post, list: Planned) => {
             for (let k = 0; k < list.length; k++) {
                 const [i, w, global] = list[k];
                 if (global) {
@@ -247,7 +267,7 @@ async function runPosts(seed: any, steps: any) {
             post.entered = true;
         };
         const thrown = new Error("thrown " + post.seq);
-        const body = (cx: any, inner: any) => {
+        const body = <R>(cx: Post, inner: (cx: Post) => R): R => {
             openPlace();
             const result = inner(cx);
             if (fnThrows) {
@@ -256,7 +276,7 @@ async function runPosts(seed: any, steps: any) {
             return result;
         };
         /** A step: writes the answer, then throws, asks again, or ends. */
-        const step = (cx: any) => () => {
+        const step = (cx: Post) => () => {
             writeAll(cx, answer);
             if (stepThrows) {
                 const e = new Error("step " + post.seq);
@@ -271,10 +291,10 @@ async function runPosts(seed: any, steps: any) {
             post.state = "ok";
         };
         /** A request in the setup form, sent in turn. */
-        const request = (resolve: any, reject: any) => {
+        const request = (resolve: () => void, reject: (error: unknown) => void) => {
             post.sent = true;
             checkTurn(post);
-            post.settle = (ok: any) => {
+            post.settle = (ok) => {
                 if (ok) {
                     resolve();
                 } else {
@@ -284,10 +304,10 @@ async function runPosts(seed: any, steps: any) {
                 }
             };
         };
-        const start = (fn: any) => {
+        const start = (fn: (cx: Post) => void | PromiseLike<unknown>) => {
             const ctx = rnd() < 0.5 ? rc : c;
             try {
-                ctx.post(chans[target], fn);
+                ctx.post(channel, fn);
             } catch (e) {
                 if (!fnThrows || (e !== thrown && (e === null || e.error !== thrown))) {
                     fail(stepNow, `post ${post.seq} threw ${e && (e.message || (e.error && e.error.message))}`);
@@ -299,7 +319,7 @@ async function runPosts(seed: any, steps: any) {
                  *  any run. */
                 post.state = "thrown";
                 post.entered = false;
-                truth[target].entries = truth[target].entries.filter((e: any) => e.post !== post);
+                truth[target].entries = truth[target].entries.filter((e) => e.post !== post);
             }
         };
         /** A request that must never be sent: the fn throws after making it. */
@@ -307,7 +327,7 @@ async function runPosts(seed: any, steps: any) {
             fail(stepNow, `post ${post.seq} sent a request though its fn threw`);
         };
         if (fnThrows) {
-            start((cx: any) => body(cx, () => {
+            start((cx) => body(cx, () => {
                 writeAll(cx, first);
                 if (rnd() < 0.5) {
                     cx.suspend(never, () => {});
@@ -316,18 +336,18 @@ async function runPosts(seed: any, steps: any) {
             return;
         }
         if (form === 0) {
-            start((cx: any) => body(cx, () => {
+            start((cx) => body(cx, () => {
                 writeAll(cx, first);
                 cx.suspend(request, step(cx));
             }));
         } else if (form === 4) {
             /** The step returns a promise: the post ends when that settles. */
-            start((cx: any) => body(cx, () => {
+            start((cx) => body(cx, () => {
                 writeAll(cx, first);
                 cx.suspend(request, () => {
                     writeAll(cx, answer);
                     return new Promise<void>((resolve, reject) => {
-                        post.settle = (ok: any) => {
+                        post.settle = (ok) => {
                             if (ok) {
                                 post.state = "ok";
                                 resolve();
@@ -342,7 +362,7 @@ async function runPosts(seed: any, steps: any) {
             }));
         } else if (form === 5) {
             /** A post that does not wait: it settles in the tick it starts in. */
-            start((cx: any) => body(cx, () => {
+            start((cx) => body(cx, () => {
                 writeAll(cx, first);
                 post.state = "ok";
             }));
@@ -356,7 +376,7 @@ async function runPosts(seed: any, steps: any) {
                 if (ordered) {
                     checkTurn(post);
                 }
-                post.settle = (ok: any) => {
+                post.settle = (ok) => {
                     if (ok) {
                         resolve();
                     } else {
@@ -373,35 +393,40 @@ async function runPosts(seed: any, steps: any) {
                  *  reaction is no step of the post: a write to the channel
                  *  there is a plain one. */
                 const late = rnd() < 0.4 ? makeWrite() : null;
-                start((cx: any) => body(cx, () => {
+                start((cx) => body(cx, () => {
                     writeAll(cx, first);
                     return make().then(() => {
                         if (late !== null) {
-                            cx.set(chans[target], late);
+                            cx.set(channel, late);
                             enter(target, null, late);
                         }
                         post.state = "ok";
                     });
                 }));
             } else {
-                start((cx: any) => body(cx, () => {
+                start((cx) => body(cx, () => {
                     writeAll(cx, first);
-                    cx.suspend(ordered ? make : make(), step(cx), (e: any) => {
+                    const onError = (e: Defect) => {
                         failPost(post, e.error);
                         throw e.error;
-                    });
+                    };
+                    if (ordered) {
+                        cx.suspend(make, step(cx), onError);
+                    } else {
+                        cx.suspend(make(), step(cx), onError);
+                    }
                 }));
             }
         }
     };
 
-    const settleOne = (ok: any) => {
+    const settleOne = (ok: boolean) => {
         const ready = posts.filter((p) => p.state === "open" && p.sent && p.settle !== null);
         if (ready.length === 0) {
             return false;
         }
         const post = ready[ri(ready.length)];
-        const settle = post.settle;
+        const settle = post.settle!;
         post.settle = null;
         try {
             settle(ok);
@@ -411,8 +436,8 @@ async function runPosts(seed: any, steps: any) {
         return true;
     };
 
-    const check = (step: any) => {
-        const all = [];
+    const check = (step: number) => {
+        const all: string[] = [];
         for (let i = 0; i < NN; i++) {
             const want = shown(i);
             all.push(show(want));
@@ -468,7 +493,7 @@ async function runPosts(seed: any, steps: any) {
                 const i = ri(NN);
                 if (rnd() < 0.5) {
                     const tok = token();
-                    const updater = (v: any) => v + tok;
+                    const updater = (v: string) => v + tok;
                     c.set(chans[i], updater);
                     enter(i, null, updater);
                 } else {
@@ -505,7 +530,7 @@ async function runPosts(seed: any, steps: any) {
 
 describe("post fuzz", () => {
     test("channels show every unsettled and settled write in order, and the errors of failed posts, over 300 random runs", async () => {
-        const failures = [];
+        const failures: string[] = [];
         for (let seed = 1; seed <= 300 && failures.length === 0; seed++) {
             failures.push(...(await runPosts(seed, 60)));
         }
@@ -520,7 +545,7 @@ describe("post fuzz: a post fn that throws", () => {
         const a = c.channel("a");
         const b = c.channel("b");
         const err = new Error("x");
-        let caught = null;
+        let caught: unknown = null;
         try {
             c.post(a, (cx) => {
                 cx.set(a, "a1");
@@ -532,7 +557,7 @@ describe("post fuzz: a post fn that throws", () => {
         } catch (e) {
             caught = e;
         }
-        expect(caught === err || (caught !== null && caught.error === err)).toBe(true);
+        expect(caught === err || (caught !== null && (caught as Mark).error === err)).toBe(true);
         expect(c.peek(a)).toBe("a");
         expect(c.peek(b)).toBe("b12");
         expect(a.is(Status.Loading)).toBe(false);
