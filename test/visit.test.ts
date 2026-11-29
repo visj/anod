@@ -14,10 +14,10 @@ function tick() {
   return new Promise((r) => setTimeout(r, 0));
 }
 
-/** @returns {{ promise: Promise<*>, resolve: function(*): void }} */
-function later() {
-  let resolve!: (value?: unknown) => void;
-  const promise = new Promise((r) => { resolve = r; });
+/** A promise and its resolve. */
+function later<T = unknown>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => { resolve = r; });
   return { promise, resolve };
 }
 
@@ -27,13 +27,13 @@ function marked(nodes: NodeFields[]) {
 
 describeSrc("FLAG_VISIT", () => {
   test("a task settling to subscribers and waiters leaves no mark", async () => {
-    const gate = later();
+    const gate = later<number>();
     const s = c.signal(1);
-    const t = c.task((cx) => {
+    const t = c.task<number>((cx) => {
       const v = cx.get(s);
-      cx.suspend(gate.promise, (g) => v + (g as any));
+      cx.suspend(gate.promise, (g) => v + g);
     }, 0);
-    const nodes: any[] = [s, t];
+    const nodes: NodeFields[] = [s, t];
     const seen = [];
     c.root((cx) => {
       nodes.push(cx.effect(t, (v) => { seen.push(v); }));
@@ -63,7 +63,7 @@ describeSrc("FLAG_VISIT", () => {
       cx.get(s);
       return gate.promise;
     }, 0);
-    const nodes: any[] = [s, t];
+    const nodes: NodeFields[] = [s, t];
     c.root((cx) => {
       nodes.push(cx.effect(t, () => { }));
       nodes.push(cx.spawn((cx) => { cx.suspend(t, () => { }); }));
@@ -82,15 +82,15 @@ describeSrc("FLAG_VISIT", () => {
   });
 
   test("an array suspend and an error leave no mark", async () => {
-    const a = later();
-    const b = later();
+    const a = later<number>();
+    const b = later<void>();
     const t1 = c.task((cx) => a.promise, 0);
     const t2 = c.task((cx) => {
       cx.suspend(b.promise, () => {
         throw new Error("bad");
       });
     }, 0);
-    const nodes: any[] = [t1, t2];
+    const nodes: NodeFields[] = [t1, t2];
     let got;
     c.root((cx) => {
       cx.recover(() => true);
@@ -108,12 +108,12 @@ describeSrc("FLAG_VISIT", () => {
   });
 
   test("a callback settle inside another node's run leaves no mark", () => {
-    let resolveT: any;
+    let resolveT!: (value: number) => void;
     const t = c.task((cx) => {
       cx.suspend((resolve) => { resolveT = resolve; });
     }, 0);
     const k = c.signal(0);
-    const nodes: any[] = [t, k];
+    const nodes: NodeFields[] = [t, k];
     c.root((cx) => {
       nodes.push(cx.effect(t, () => { }));
       nodes.push(cx.spawn((cx) => { cx.suspend(t, () => { }); }));
@@ -129,7 +129,7 @@ describeSrc("FLAG_VISIT", () => {
   });
 
   test("settling deps with duplicates leaves no mark", async () => {
-    const gate = later();
+    const gate = later<void>();
     const s = c.signal(1);
     const d1 = c.signal("a");
     const t = c.task((cx) => {
@@ -141,7 +141,7 @@ describeSrc("FLAG_VISIT", () => {
         return v + x + cx.get(d1);
       });
     }, 0);
-    const nodes: any[] = [s, d1, t];
+    const nodes: NodeFields[] = [s, d1, t];
     c.root((cx) => { nodes.push(cx.effect(t, () => { })); });
     gate.resolve();
     await tick();
@@ -152,7 +152,7 @@ describeSrc("FLAG_VISIT", () => {
   });
 
   test("a detected suspend cycle leaves no mark", async () => {
-    const gate = later();
+    const gate = later<void>();
     let t2!: Task<number>;
     const t1 = c.task((cx) => {
       cx.suspend(gate.promise, () => {
