@@ -1,6 +1,7 @@
 import { describe, test, expect, SRC, deferred } from "#test-runner";
 import { c } from "#anod";
 import type { Effect, Task } from "#anod";
+import type { Deferred } from "#test-runner";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -14,8 +15,8 @@ const flush = async (n = 10) => {
 
 /** A fake fetch: each call is a deferred, kept in calls, aborted with its signal. */
 function fakeApi() {
-	const calls: any[] = [];
-	const api = function (arg: unknown, signal?: any) {
+	const calls: { arg: unknown; signal: AbortSignal | undefined; resolve: (value: unknown) => void; reject: (error: unknown) => void; aborted: boolean }[] = [];
+	const api = function (arg: unknown, signal?: AbortSignal) {
 		const d = deferred();
 		const call = { arg, signal, resolve: d.resolve, reject: d.reject, aborted: false };
 		if (signal) {
@@ -94,12 +95,12 @@ describe("refresh()", () => {
 		});
 
 		test("a listener that refreshes keeps a compute in sync with an outside source", () => {
-			const listeners = new Set();
+			const listeners = new Set<() => void>();
 			const store = {
 				value: 1,
-				set(v: any) {
+				set(v: number) {
 					this.value = v;
-					[...listeners].forEach((fn) => (fn as any)());
+					[...listeners].forEach((fn) => fn());
 				}
 			};
 			const seen: number[] = [];
@@ -297,7 +298,7 @@ describe("refresh()", () => {
 describe("refresh() of async nodes", () => {
 	test("refresh() on a loading task with a c.loading() reader does not tell the reader twice", async () => {
 		let n = 0;
-		const ds: any[] = [];
+		const ds: Deferred<unknown>[] = [];
 		const t = c.task((c) => {
 			n++;
 			const d = deferred();
@@ -322,7 +323,7 @@ describe("refresh() of async nodes", () => {
 	});
 
 	test("refresh() of a loading task keeps its waiting spawn suspended until the new run settles", async () => {
-		const ds: any[] = [];
+		const ds: Deferred<unknown>[] = [];
 		const t = c.task((c) => {
 			const d = deferred();
 			ds.push(d);
@@ -388,7 +389,7 @@ describe("refresh() of async nodes", () => {
 	test("a refresh() retry after a failure shows loading, then the value", async () => {
 		/** README c.refresh(): "A retry: runs the task again"; readers see it start loading (Task). */
 		let n = 0;
-		const reqs: any[] = [];
+		const reqs: Deferred<unknown>[] = [];
 		const log: string[] = [];
 		let t!: Task<unknown>;
 		const r = c.root((r) => {
