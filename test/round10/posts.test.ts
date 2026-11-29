@@ -181,15 +181,17 @@ describe("posts and their request", () => {
      *  PORTED to callbacks (2026-11-28), and to channels (2026-11-28):
      *  outside its fn and steps, a post's context writes as from outside. */
     test("a listener's write through a parked post's c lands at once, as through a parked node's", async () => {
+        /** Changed 2026-11-29: a context is for the code in its fn: the
+         *  listener is defined in the post's fn. */
         const t = c.channel(1);
-        let pc!: Post;
+        let listener!: () => void;
         c.post(t, (c) => {
-            pc = c;
+            listener = () => c.set(t, 3);
             c.set(t, 2);
             c.suspend(() => {}, () => {});
         });
         await settle();
-        pc.set(t, 3);
+        listener();
         const now = c.peek(t);
         await settle();
         expect(now).toBe(3);

@@ -138,27 +138,35 @@ describe("dispose", () => {
 
     describe("disposed owner guards", () => {
         test("disposed root cannot create compute", () => {
-            const r = c.root(() => {});
+            /** Its context kept past its fn, on purpose: what misuse gets. */
+            let rc!: RootContext;
+            const r = c.root((x) => { rc = x; });
             c.dispose(r);
-            expect(() => r.compute((cx) => 1)).toThrow();
+            expect(() => rc.compute((cx) => 1)).toThrow();
         });
 
         test("disposed root cannot create effect", () => {
-            const r = c.root(() => {});
+            /** Its context kept past its fn, on purpose: what misuse gets. */
+            let rc!: RootContext;
+            const r = c.root((x) => { rc = x; });
             c.dispose(r);
-            expect(() => r.effect(() => {})).toThrow();
+            expect(() => rc.effect(() => {})).toThrow();
         });
 
         test("disposed root cannot create task", () => {
-            const r = c.root(() => {});
+            /** Its context kept past its fn, on purpose: what misuse gets. */
+            let rc!: RootContext;
+            const r = c.root((x) => { rc = x; });
             c.dispose(r);
-            expect(() => r.task((cx) => cx.suspend(Promise.resolve(1), (v: unknown) => v))).toThrow();
+            expect(() => rc.task((cx) => cx.suspend(Promise.resolve(1), (v: unknown) => v))).toThrow();
         });
 
         test("disposed root cannot create spawn", () => {
-            const r = c.root(() => {});
+            /** Its context kept past its fn, on purpose: what misuse gets. */
+            let rc!: RootContext;
+            const r = c.root((x) => { rc = x; });
             c.dispose(r);
-            expect(() => r.spawn((cx) => { cx.suspend(Promise.resolve(), () => { }); })).toThrow();
+            expect(() => rc.spawn((cx) => { cx.suspend(Promise.resolve(), () => { }); })).toThrow();
         });
 
     });
@@ -747,9 +755,8 @@ describe("a dispose made while busy is scheduled", () => {
     test("an effect created and disposed in one batch runs at creation only", () => {
         const s = c.signal(0);
         const log: string[] = [];
-        const r = c.root(() => {});
         c.batch(() => {
-            const e = r.effect((cx) => log.push("e" + cx.get(s)));
+            const e = c.effect((cx) => log.push("e" + cx.get(s)));
             c.set(s, 1);
             c.dispose(e);
         });

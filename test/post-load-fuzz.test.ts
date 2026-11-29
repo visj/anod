@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Channel, Defect, Post, ReadonlySignal, RootContext, Task } from "#anod";
+import type { Channel, Defect, Post, ReadonlySignal, Task } from "#anod";
 import type { Reader } from "#anod-internal";
 
 /** What a reader records of an error. */
@@ -117,9 +117,14 @@ async function runServer(seed: number, steps: number) {
         chans.push(c.channel("s" + i));
         error.push(null);
     }
-    let rc!: RootContext;
+    /** Changed 2026-11-29: a root's context is for the code in its tree:
+     *  the posts and reads made through it at idle go through closures
+     *  its fn defines, as a listener's would. */
+    let rootPost!: (channel: Channel<string>, fn: (c: Post) => void) => void;
+    let rootError!: (channel: Channel<string>) => Defect | null;
     const r = c.root((cx) => {
-        rc = cx;
+        rootPost = (channel, fn) => cx.post(channel, fn);
+        rootError = (channel) => cx.error(channel);
         cx.recover((err) => { errors.push(err); });
         for (let i = 0; i < NT; i++) {
             /** Runs again on any change of the channel: its value, its error, its loading. */
@@ -262,15 +267,15 @@ async function runServer(seed: number, steps: number) {
                 }
             };
         };
-        const ctx = rnd() < 0.5 ? rc : c;
+        const send = rnd() < 0.5 ? rootPost : (channel: Channel<string>, fn: (c: Post) => void) => c.post(channel, fn);
         if (rnd() < 0.5) {
-            ctx.post(chans[i], (cx) => {
+            send(chans[i], (cx) => {
                 guess(cx);
                 /** The setup form: the answer is the post's step. */
                 cx.suspend(settle, (string) => answer(cx, string));
             });
         } else {
-            ctx.post(chans[i], (cx) => {
+            send(chans[i], (cx) => {
                 guess(cx);
                 cx.suspend(() => new Promise<string>(settle), (string) => answer(cx, string));
             });
@@ -303,7 +308,7 @@ async function runServer(seed: number, steps: number) {
             }
             /** The global c and a root read the error without subscribing; a reader subscribes. */
             const globalErr = errorOf(c.error(chans[i]));
-            const rootErr = errorOf(rc.error(chans[i]));
+            const rootErr = errorOf(rootError(chans[i]));
             if (globalErr !== error[i] || rootErr !== error[i] || seenErr[i] !== error[i]) {
                 fail(step, `channel ${i}'s error is ${show(errMark(globalErr))} (root ${show(errMark(rootErr))}, its reader saw ${show(errMark(seenErr[i]))}), want ${show(errMark(error[i]))}`);
             }

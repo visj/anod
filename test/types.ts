@@ -543,11 +543,16 @@ c.root((r) => {
 	r.compute((c) => c.get(age) + 1);
 });
 
-/* What c.root() returns is the root's context: it creates and ends nodes later. */
-const app = c.root(() => {});
-app.effect((c) => { c.get(plain); });
-expectType<Task<User>>()(app.task((c) => fetchUser(c.get(plain))));
+/* What c.root() returns is a handle: its context is the one its fn is given. */
+const app = c.root((r) => {
+	r.effect((c) => { c.get(plain); });
+	expectType<Task<User>>()(r.task((c) => fetchUser(c.get(plain))));
+});
 app.recover(() => {});
+// @ts-expect-error: a root's handle is no context
+app.effect(() => {});
+// @ts-expect-error: a root's handle is no context
+app.fatal("x");
 // @ts-expect-error: an effect's handle is no context
 c.effect(() => {}).effect(() => {});
 

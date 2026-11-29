@@ -837,19 +837,20 @@ describe("whoever settled it gets what no handler took", () => {
 
     test("a new effect that fails, whose task's waiter elsewhere has a reader that fails: the creator gets its own error first", () => {
         const log: string[] = [];
-        const rB = c.root(() => {});
-        const R = c.root(() => {});
         const err = thrown(() =>
-            R.effect((e) => {
+            c.effect((e) => {
                 const T = e.task((cx) => {
                     cx.suspend(() => {});
                 });
-                const W1 = rB.task((cx) => cx.suspend(T, (v: unknown) => v, () => 1));
-                rB.effect((cx) => {
-                    if (cx.get(W1) === 1) {
-                        log.push("reader fails");
-                        throw "reader";
-                    }
+                /** Elsewhere: a tree of its own, made in the run. */
+                e.root((rB) => {
+                    const W1 = rB.task((cx) => cx.suspend(T, (v: unknown) => v, () => 1));
+                    rB.effect((cx) => {
+                        if (cx.get(W1) === 1) {
+                            log.push("reader fails");
+                            throw "reader";
+                        }
+                    });
                 });
                 throw "E fails";
             })

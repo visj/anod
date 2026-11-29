@@ -1489,13 +1489,14 @@ describe("EAGER tasks", () => {
     api.calls[1].resolve("two");
     await flush();
     let got = null;
-    r.spawn((c) => {
+    const sp = c.spawn((c) => {
       c.suspend(t, (v: unknown) => {
         got = v;
       });
     });
     await flush();
     expect(got).toBe("two");
+    c.dispose(sp);
     c.dispose(r);
   });
 

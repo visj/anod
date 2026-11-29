@@ -252,6 +252,9 @@ async function scenario(seed: number) {
         }
     }), "r");
     owners.push(r1);
+    /** Readers from outside, made later: each pair in a root of its
+     *  own that recovers their errors, as r1 does; disposed at the end. */
+    const outs: Root[] = [];
 
     const log: string[] = [];
     const check = (step: string) => {
@@ -281,10 +284,13 @@ async function scenario(seed: number) {
                  *  swept nodes were unlinked from. */
                 if (!(r1._flag & FLAG_DISPOSED)) {
                     const k = pick(senders());
-                    reg(r1.effect(k, () => {}), "out");
-                    reg(r1.effect((c) => {
-                        c.get(k);
-                    }), "out");
+                    outs.push(reg(c.root((rc) => {
+                        rc.recover(() => {});
+                        reg(rc.effect(k, () => {}), "out");
+                        reg(rc.effect((c) => {
+                            c.get(k);
+                        }), "out");
+                    }), "r"));
                 }
             } else {
                 const o = pick(owners);
@@ -311,6 +317,9 @@ async function scenario(seed: number) {
     await settle();
     check("end r0");
     c.dispose(r1, true);
+    for (const out of outs) {
+        c.dispose(out);
+    }
     await settle();
     check("end");
     return log;

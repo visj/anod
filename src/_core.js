@@ -16,7 +16,7 @@ import {
 	Hooks
 } from "./types.js";
 import { AsyncRuntime } from "./art.js";
-import { DEV, checkCurrent, devCall, devGlobal, devRun, enterRun, leaveRun } from "./_dev.js";
+import { DEV, checkCurrent, devCall, devGlobal, devOwn, devRun, enterRun, leaveRun } from "./_dev.js";
 import {
 	DISPOSED,
 	EAGER,
@@ -581,13 +581,17 @@ function makeScope(owner, fn, args) {
  * @returns {void}
  */
 function startScope(scope, fn, args) {
+	/** Its fn is a run, as a root's (startRoot). */
+	scope._flag |= FLAG_RUNNING;
 	try {
 		if (DEV) {
-			devCall(fn, scope, args);
+			devRun(scope, fn, scope, args);
 		} else {
 			fn(scope, args);
 		}
+		scope._flag &= ~FLAG_RUNNING;
 	} catch (error) {
+		scope._flag &= ~FLAG_RUNNING;
 		/** A c.fatal() in it ended its owner's tree, which takes it. */
 		if (error !== UNWIND) {
 			disposeNow(scope);
@@ -3702,6 +3706,9 @@ function addOwned(owner, child) {
  * @returns {void}
  */
 function own(owner, node) {
+	if (DEV) {
+		devOwn(owner, node);
+	}
 	let flag = owner._flag;
 	if (flag & FLAG_DISPOSED) {
 		throw new Error(ILLEGAL_READ);
@@ -3792,7 +3799,11 @@ function clearHooks(node) {
 	}
 	let list = node._hooks !== null ? takeHooks(node, 0) : null;
 	if (list !== null) {
-		error = firstAt(error, callHooks(list, 0), mark);
+		if (DEV) {
+			error = firstAt(error, devRun(node, callHooks, list, 0), mark);
+		} else {
+			error = firstAt(error, callHooks(list, 0), mark);
+		}
 	}
 	node._flag &= flag | ~FLAG_CLEANING;
 	return error;
@@ -3821,7 +3832,11 @@ function cleanupRun(node) {
  * @returns {Defect | null} the first error, see callHooks()
  */
 function clearFinalize(node) {
-	return callHooks(/** @type {!Function | !Array} */(takeHooks(node, FLAG_FINALIZE)), FLAG_FINALIZE);
+	let list = /** @type {!Function | !Array} */(takeHooks(node, FLAG_FINALIZE));
+	if (DEV) {
+		return devRun(node, callHooks, list, FLAG_FINALIZE);
+	}
+	return callHooks(list, FLAG_FINALIZE);
 }
 
 /**
@@ -3945,11 +3960,7 @@ function callHooks(list, kind) {
  */
 function callOne(fn) {
 	try {
-		if (DEV) {
-			devCall(/** @type {function(): void} */(fn));
-		} else {
-			fn();
-		}
+		fn();
 	} catch (err) {
 		if (err !== UNWIND) {
 			return failure(err);
@@ -4396,7 +4407,7 @@ function checkRecover(owner, error, rethrown) {
 				}
 				try {
 					if (DEV) {
-						devCall(single ? list : list[i], error);
+						devRun(owner, single ? list : list[i], error);
 					} else {
 						(single ? list : list[i])(error);
 					}
@@ -4509,14 +4520,59 @@ function killTree(node, error) {
  * @returns {boolean}
  */
 function isKilled(node) {
+	return killedTop(node) !== null;
+}
+
+/**
+ * The top of the tree a c.fatal() ended that `node` is in, see isKilled().
+ * @param {Owner | Subscribe | Receiver | null} node
+ * @returns {Owner | Receiver | null}
+ */
+function killedTop(node) {
 	if (KILLED.length !== 0) {
 		for (let next = node; next !== null; next = next._owner) {
 			if (KILLED.indexOf(next) !== -1) {
-				return true;
+				return /** @type {Owner | Receiver} */(next);
 			}
 		}
 	}
-	return false;
+	return null;
+}
+
+/**
+ * Whether code in the tree under `top` runs: a node's fn, a step, a
+ * guard, or a root's or a scope's fn. The runs nest, so that code is
+ * on the stack below the caller. A scope is not in its owner's _owned,
+ * and is not walked, as sweepTree() does not. The walk is a queue,
+ * WALK, as sweepTree()'s: it runs no code of anyone's.
+ * @param {Owner | Receiver | null} top
+ * @returns {boolean}
+ */
+function runsIn(top) {
+	if (top === null) {
+		return false;
+	}
+	let list = WALK;
+	let count = 1;
+	let found = false;
+	list[0] = top;
+	for (let i = 0; i < count; i++) {
+		let node = /** @type {Owner | Receiver} */(list[i]);
+		list[i] = null;
+		if (!found) {
+			if (isActive(/** @type {Receiver} */(node)) || node === GUARD) {
+				found = true;
+			} else {
+				let owned = node._owned;
+				if (owned !== null) {
+					for (let j = 0; j < owned.length; j++) {
+						list[count++] = owned[j];
+					}
+				}
+			}
+		}
+	}
+	return found;
 }
 
 /**
@@ -4646,14 +4702,19 @@ function endRun(node, error) {
  * @returns {void}
  */
 function startRoot(root, fn) {
+	/** Its fn is a run: a c.fatal() that ends its tree unwinds it
+	 *  (runStart). */
+	root._flag |= FLAG_RUNNING;
 	if (!IDLE) {
 		try {
 			if (DEV) {
-				devCall(fn, root);
+				devRun(root, fn, root);
 			} else {
 				fn(root);
 			}
+			root._flag &= ~FLAG_RUNNING;
 		} catch (error) {
+			root._flag &= ~FLAG_RUNNING;
 			/** Its tree is marked for disposal, which the running flush
 			 *  takes, and the creator goes on. */
 			if (error !== UNWIND) {
@@ -4683,11 +4744,13 @@ function startRoot(root, fn) {
 	TIME++;
 	try {
 		if (DEV) {
-			devCall(fn, root);
+			devRun(root, fn, root);
 		} else {
 			fn(root);
 		}
+		root._flag &= ~FLAG_RUNNING;
 	} catch (error) {
+		root._flag &= ~FLAG_RUNNING;
 		if (error !== UNWIND) {
 			collect(error);
 			DISPOSES[DISPOSER_COUNT++] = root;
@@ -4755,8 +4818,11 @@ function runStart(node) {
 			UNHANDLED = owners;
 			throw err;
 		}
-		/** Its own tree ended: the code that created it unwinds too. */
-		if (error === UNWIND && isKilled(creator)) {
+		/** Its tree ended while code in it runs: the code that created
+		 *  it unwinds too. With none running, it was created from
+		 *  outside the tree, through a context kept past its fn, and
+		 *  that code goes on. */
+		if (error === UNWIND && runsIn(killedTop(creator))) {
 			throw UNWIND;
 		}
 	}

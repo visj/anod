@@ -1083,8 +1083,11 @@ describe("c.fatal() and shields", () => {
   test("c.fatal() on a root whose plain dispose() waits for a shield: the tree goes at once", async () => {
     const log: string[] = [];
     const gate = deferred();
+    /** Code of the tree's that runs at idle, as a listener would. */
+    let end!: (val: unknown) => never;
     const a = c.root((r) => {
       r.cleanup(() => log.push("root cleanup"));
+      end = (val) => r.fatal(val);
       r.spawn((cx) => {
         cx.shield(true);
         cx.suspend(gate.promise, () => {
@@ -1094,7 +1097,7 @@ describe("c.fatal() and shields", () => {
     });
     c.dispose(a);
     expect(a.is(Status.Disposed)).toBe(false);
-    const err = thrown(() => a.fatal("now"));
+    const err = thrown(() => end("now"));
     expect(isFatal(err)).toBe(true);
     expect(a.is(Status.Disposed)).toBe(true);
     expect(log).toEqual(["root cleanup"]);
@@ -1105,7 +1108,15 @@ describe("c.fatal() and shields", () => {
 
   test("a shielded effect whose fn ends another tree: its shield ends, and it re-runs on the next change", () => {
     const s = c.signal(0);
-    const other = c.root(() => {});
+    /** The other tree ends itself when the effect asks it to. */
+    const kill = c.signal(false);
+    const other = c.root((r) => {
+      r.effect((cx) => {
+        if (cx.get(kill)) {
+          cx.fatal("other");
+        }
+      });
+    });
     const log: string[] = [];
     let eff!: Effect;
     const a = c.root((r) => {
@@ -1114,7 +1125,7 @@ describe("c.fatal() and shields", () => {
         log.push("run" + v);
         if (v === 1) {
           cx.shield(true);
-          other.fatal("other");
+          cx.set(kill, true);
         }
       });
     });
@@ -1226,13 +1237,15 @@ describe("dispose(true) errors", () => {
   });
 
   test("of a root whose task a waiter task elsewhere waits on: nothing is thrown, and the waiter recovers through onReject", () => {
-    const rB = c.root(() => {});
     let W!: Task<unknown>;
     const R = c.root((r) => {
       const T = r.task((cx) => {
         cx.suspend(() => {});
       });
-      W = rB.task((cx) => cx.suspend(T, (v: unknown) => v, () => "recovered"));
+      /** Elsewhere: a tree of its own, made in the fn. */
+      r.root((rB) => {
+        W = rB.task((cx) => cx.suspend(T, (v: unknown) => v, () => "recovered"));
+      });
       r.spawn((cx) => {
         cx.shield(true);
         cx.suspend(never(), () => {});

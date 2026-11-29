@@ -33,7 +33,7 @@ import {
 	TYPE_OWNER,
 	TYPE_SENDER
 } from "./_flags.js";
-import { DEV, checkCurrent, devRun } from "./_dev.js";
+import { DEV, checkCurrent, devOwn, devRun } from "./_dev.js";
 import {
 	Clock,
 	Compute,
@@ -1258,7 +1258,12 @@ function post(target, fn, arg) {
 	}
 	/** Anything but a live channel is no target: its writes are plain. */
 	let live = target._fn === keepPrev && !(target._flag & (FLAG_DISPOSED | FLAG_DISPOSING));
-	transact(runPost, new Post(live ? target : null), fn, arg);
+	let posted = new Post(live ? target : null);
+	if (DEV) {
+		/** A post is in the tree of the context that made it. */
+		devOwn(node, posted);
+	}
+	transact(runPost, posted, fn, arg);
 }
 
 /**

@@ -2,7 +2,7 @@ import { describe, test, expect, describeSrc } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import { spawnSync } from "node:child_process";
-import type { Channel, Post, ReadonlySignal, RootContext } from "#anod";
+import type { Channel, Post, ReadonlySignal } from "#anod";
 
 /* c.post(channel, fn, arg): a write that takes time. What it writes to */
 /* its channel is shown at once, kept when the post settles, dropped if */
@@ -148,13 +148,13 @@ describe("c.post()", () => {
          *  the fn made them in. */
         test("a plain write to its channel made in its fn lands over its own write", () => {
             const ch = c.channel("base");
-            /** A root's c writes as from outside any run, as the global c
-             *  does at idle; the global c can't be used in the post's fn. */
-            let rc!: RootContext;
-            const r = c.root((r) => { rc = r; });
-            c.post(ch, (pc) => {
-                rc.set(ch, "plain");
-                pc.set(ch, "post");
+            /** The root that posts writes plain from the post's fn: the
+             *  global c can't be used there. */
+            const r = c.root((rc) => {
+                rc.post(ch, (pc) => {
+                    rc.set(ch, "plain");
+                    pc.set(ch, "post");
+                });
             });
             expect([c.peek(ch), ch.is(Status.Loading)]).toEqual(["plain", false]);
             c.dispose(r);
@@ -1743,13 +1743,15 @@ describe("c.post()", () => {
         });
 
         test("a plain write made after a post's write, outside any run, lands after it", () => {
+            /** Changed 2026-11-29: a context is for the code in its fn:
+             *  the post's write is made by a listener its fn defines. */
             const t = c.channel("base");
-            let pc!: Post, done!: (value: void | PromiseLike<void>) => void;
+            let write!: () => void, done!: (value: void | PromiseLike<void>) => void;
             c.post(t, (c) => {
-                pc = c;
+                write = () => c.set(t, "post-write");
                 c.suspend((resolve) => { done = resolve; });
             });
-            pc.set(t, "post-write");
+            write();
             c.set(t, "plain-write");
             expect(c.peek(t)).toBe("plain-write");
             done();
@@ -1859,13 +1861,13 @@ describe("c.post()", () => {
         test("a post's write lands in the place it started, under a plain write made since, before and after it settles", () => {
             const t = c.channel("base");
             let ok!: (value: void | PromiseLike<void>) => void;
-            /** The plain write goes through a root's c, as from outside any run. */
-            let rc!: RootContext;
-            const r = c.root((r) => { rc = r; });
-            c.post(t, (pc) => {
-                pc.suspend((resolve) => { ok = resolve; });
-                rc.set(t, "plain");
-                pc.set(t, (v) => v + "+a");
+            /** The plain write goes through the c of the root that posts. */
+            const r = c.root((rc) => {
+                rc.post(t, (pc) => {
+                    pc.suspend((resolve) => { ok = resolve; });
+                    rc.set(t, "plain");
+                    pc.set(t, (v) => v + "+a");
+                });
             });
             expect(c.peek(t)).toBe("plain");
             ok();
