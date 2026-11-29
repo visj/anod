@@ -1,7 +1,7 @@
 import { describe, test, expect, errorsOf, thrown } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Effect, EffectReader, Spawn, Task } from "#anod";
+import type { Compute, Effect, EffectReader, Spawn, Task } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick).then(tick);
@@ -99,7 +99,7 @@ describe("a cleanup error on dispose", () => {
      *  own, the flush throws its teardown's error. */
     test("a compute's teardown error goes to its root's handler when the root disposes it, and is thrown when disposed on its own", () => {
         const log: string[] = [];
-        let d1, d2: any;
+        let d1, d2!: Compute<number>;
         const r = c.root((r) => {
             r.recover((err) => log.push("root " + err.error));
             d1 = r.compute((cx) => {
@@ -125,7 +125,7 @@ describe("a cleanup error on dispose", () => {
 
     test("a child and then its root disposed in one batch: the root's handler is asked once", () => {
         const log: string[] = [];
-        let child: any;
+        let child!: Effect;
         const r = c.root((r) => {
             r.recover((err) => log.push("root:" + err.error));
             child = r.effect((cx) => cx.cleanup(() => {

@@ -1,6 +1,6 @@
 import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Channel, Defect, Effect, EffectReader, Post } from "#anod";
+import type { Channel, Defect, Effect, EffectReader, Post, RootContext } from "#anod";
 
 /**
  * Round 10, writable tasks, channels and posts: the post log under
@@ -125,7 +125,7 @@ describe("a post through a context that has ended", () => {
      *  SKEPTIC: CONFIRMED. */
     test("a disposed root's or effect's c.post() throws, and fn never runs", () => {
         const t = c.channel(1);
-        let rc: any, ec!: EffectReader;
+        let rc!: RootContext, ec!: EffectReader;
         const r = c.root((c) => { rc = c; });
         const e = c.effect((c) => { ec = c; });
         c.dispose(r);
@@ -134,7 +134,7 @@ describe("a post through a context that has ended", () => {
         expect(catching(() => rc.batch(() => {}))).not.toBe(null);
         let ran = 0;
         const fromRoot = catching(() => rc.post(t, (c: any) => { ran++; c.set(t, 2); }));
-        const fromEffect = catching(() => ec.post(t, (c: any) => { ran++; c.set(t, 3); }));
+        const fromEffect = catching(() => ec.post(t, (c) => { ran++; c.set(t, 3); }));
         expect([fromRoot !== null, fromEffect !== null, ran, c.peek(t), t.is(Status.Loading)]).toEqual([true, true, 0, 1, false]);
     });
 });

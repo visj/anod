@@ -23,7 +23,7 @@ describe("callback steps", () => {
 		const unit = c.signal("€");
 		const d = deferred();
 		let runs = 0;
-		let t: any;
+		let t!: Task<string>;
 		const r = c.root((r) => {
 			/** Gives unit a stamp from another node's run. */
 			r.effect((c) => {
@@ -156,7 +156,7 @@ describe("thenables", () => {
 
 
 	test("a thenable's first call wins, a sync reject fails the task, and a then() that throws reaches onReject as a Defect", async () => {
-		let both!: Task<any>, rejects: any, throws!: Task<string>, got: Defect<unknown> | null = null;
+		let both!: Task<any>, rejects!: Task<unknown>, throws!: Task<string>, got: Defect<unknown> | null = null;
 		const r = c.root((r) => {
 			both = r.task(() => ({
 				then(res: any, rej: any) {

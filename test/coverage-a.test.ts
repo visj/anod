@@ -19,7 +19,7 @@ describe("a walk that loops around a linked cycle", () => {
     const s = c.signal(0);
     /** Recomputes to the same value: what reads it only checks, never re-runs. */
     const k = c.compute((cx) => (cx.get(s), 1));
-    let b: any;
+    let b!: Compute<number>;
     /** A's step waits on b, which already read A: the link closes
      *  with neither node running, and A never settles to change it. */
     const a = c.task((cx) => {
@@ -63,7 +63,7 @@ describe("a queued write to a node that is torn down before it lands", () => {
   for (const kind of ["compute", "task"]) {
     test(`a ${kind} frozen by a disposal that waits for a shield keeps its last value, and drops the write`, async () => {
       const d = deferred();
-      let w: any;
+      let w!: Compute<number>;
       const seen: unknown[] = [];
       const r = c.root((r) => {
         r.spawn((cx) => {

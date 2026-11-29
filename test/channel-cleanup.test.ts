@@ -1,7 +1,7 @@
 import { describe, test, expect } from "#test-runner";
 import { c } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Spawn } from "#anod";
+import type { Spawn, Task } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -273,7 +273,7 @@ describe("waiters of a disposed task", () => {
 
   test("a task waiting on a task of another root: disposing the waiter, then the awaited, throws nowhere", async () => {
     let release!: (value: any) => void;
-    let B: any;
+    let B!: Task<void>;
     const rB = c.root((r) => {
       B = r.task((cx) => cx.suspend(new Promise<void>((res) => (release = res)), (v) => v));
     });

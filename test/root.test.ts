@@ -161,7 +161,7 @@ describe("a root is its own tree", () => {
             keep = r;
             r.effect((cx) => {
                 if (cx.get(s) === 1 && made === null) {
-                    made = keep.effect((cx2: any) => {
+                    made = keep.effect((cx2) => {
                         log.push("made" + cx2.get(s));
                         cx2.cleanup(() => log.push("made-clean"));
                     });

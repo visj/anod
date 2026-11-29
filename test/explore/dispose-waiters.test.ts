@@ -326,7 +326,7 @@ describe("an owner's teardown and the waiters inside it", () => {
      */
     test("a shielded waiter is rejected, finishes its activation, then is disposed", async () => {
         const seen: string[] = [];
-        let task: any;
+        let task!: Task<never>;
         let spawn!: Spawn;
         const taskRoot = c.root((r) => {
             task = r.task((cx) => cx.suspend(never(), (v) => v));

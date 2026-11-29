@@ -1,7 +1,7 @@
 import { describe, test, expect, errorsOf, thrown, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Compute, Effect, ReadonlySignal } from "#anod";
+import type { Compute, Effect, ReadonlySignal, Root } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -1072,7 +1072,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
     });
 
     test("a cleanup that disposes another root whose cleanup throws: dispose() throws both, in the order the teardowns ended", () => {
-        let r2: any;
+        let r2!: Root;
         const r1 = c.root((r) => {
             r.cleanup(() => {
                 c.dispose(r2);
@@ -1129,7 +1129,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
 
     test("an effect disposed on its own whose cleanup throws: its owner's handler takes it, and dispose() does not throw", () => {
         const errs: unknown[] = [];
-        let a: any;
+        let a!: Effect;
         c.root((r) => {
             r.recover((e) => errs.push(e.error));
             a = r.effect((cx) => {

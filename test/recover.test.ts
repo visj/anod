@@ -447,7 +447,7 @@ describe("the handler walk", () => {
     test("a node's own handlers in order, then each owner up the chain; the failing node goes, the owners live", () => {
         const s = c.signal(0);
         const seen: string[] = [];
-        let mid!: Effect, leaf: any;
+        let mid!: Effect, leaf!: Effect;
         const r1 = c.root((r) => {
             r.recover((err) => {
                 seen.push("root:" + err.error);
@@ -780,7 +780,7 @@ describe("handlers that act", () => {
 
     test("a handler that refreshes its effect forever is stopped by the runaway guard, and the engine recovers", () => {
         const s = c.signal(0);
-        let eff: any;
+        let eff!: Effect;
         let runs = 0;
         c.root((r) => {
             eff = r.effect((cx) => {

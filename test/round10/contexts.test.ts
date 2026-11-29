@@ -1,6 +1,6 @@
 import { describe, describeSrc, test, expect, deferred } from "#test-runner";
 import { c, Mode, Status, Defect } from "#anod";
-import type { Compute, Root, Spawn, SpawnReader, Step, Task } from "#anod";
+import type { Compute, Root, RootContext, Spawn, SpawnReader, Step, Task } from "#anod";
 import type { SenderFields } from "#anod-internal";
 import type { Deferred } from "#test-runner";
 
@@ -373,7 +373,7 @@ describe("pinned (passing)", () => {
 
   test("a root disposed from its own cleanup: the cleanup still writes, the root's c has ended after", () => {
     const s = c.signal(0);
-    let rc: any;
+    let rc!: RootContext;
     const r = c.root((r) => {
       rc = r;
       r.cleanup(() => {
@@ -645,7 +645,7 @@ describe("pinned (passing)", () => {
       const d = deferred();
       const s = c.signal(0);
       const log: string[] = [];
-      let t!: Task<unknown>, w: any;
+      let t!: Task<unknown>, w!: Task<unknown>;
       const r = c.root((r) => {
         t = r.task((c) => c.suspend(d.promise, (x) => x));
         w = r.task((c) => {

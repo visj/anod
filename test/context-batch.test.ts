@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c } from "#anod";
-import type { RootContext } from "#anod";
+import type { ComputeReader, RootContext } from "#anod";
 
 /* c.batch(fn) is on every context: fn gets that context, and what it   */
 /* writes lands together. A disposed compute's, effect's or root's      */
@@ -128,7 +128,7 @@ describe("a disposed node's context", () => {
 
   test("a compute's c throws on set from outside a run", () => {
     const s = c.signal(0);
-    let ctx: any;
+    let ctx!: ComputeReader;
     const k = c.compute((c) => { ctx = c; return 1; });
     c.dispose(k);
     expect(() => ctx.set(s, 1)).toThrow(ENDED);

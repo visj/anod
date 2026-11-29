@@ -276,7 +276,7 @@ describe("a plain write to a stale task", () => {
     test("what its dropped soft-shielded load read still runs it again", async () => {
         const id = c.signal(1);
         let loads = 0;
-        const answers: any[] = [];
+        const answers: ((value: void | PromiseLike<void>) => void)[] = [];
         const t = c.task((cx) => {
             loads++;
             const n = cx.get(id);
@@ -296,7 +296,7 @@ describe("a plain write and a soft shield", () => {
     test("a dep that changed during a soft-shielded load leaves the task stale: it loads again", async () => {
         const id = c.signal(1);
         let loads = 0;
-        const answers: any[] = [];
+        const answers: ((value: void | PromiseLike<void>) => void)[] = [];
         const t = c.task((cx) => {
             loads++;
             const n = cx.get(id);

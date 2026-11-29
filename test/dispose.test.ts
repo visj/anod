@@ -1,7 +1,7 @@
 import { describe, test, expect, expectCollected, thrown, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Effect, RootContext, Spawn } from "#anod";
+import type { Compute, Effect, RootContext, Spawn } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -618,7 +618,7 @@ describe("dispose from inside a run", () => {
 describe("a dispose made while busy is scheduled", () => {
     test("disposals made in an effect's run, of every kind, land once the run is done", () => {
         const t = c.signal(0);
-        let k: any, e2: any, a: any, r2: any;
+        let k: any, e2!: Effect, a: any, r2: any;
         let during;
         c.root((r) => {
             k = r.compute(() => 1);
@@ -727,7 +727,7 @@ describe("a dispose made while busy is scheduled", () => {
     test("a write and a dispose in one batch, in either order: the disposed effect does not see the write", () => {
         const s = c.signal(0);
         const log: string[] = [];
-        let e1: any, e2: any;
+        let e1!: Effect, e2: any;
         c.root((r) => {
             e1 = r.effect((cx) => log.push("a" + cx.get(s)));
             e2 = r.effect((cx) => log.push("b" + cx.get(s)));
@@ -758,7 +758,7 @@ describe("a dispose made while busy is scheduled", () => {
 
     test("dispose() and refresh() of one effect in a batch, in either order: it never runs again", () => {
         const log: string[] = [];
-        let e1: any, e2: any;
+        let e1!: Effect, e2: any;
         c.root((r) => {
             e1 = r.effect(() => log.push("e1"));
             e2 = r.effect(() => log.push("e2"));
@@ -836,7 +836,7 @@ describe("disposing a node others read", () => {
     test("c.get(), c.loading() and c.error() of a disposed compute throw ILLEGAL_READ into the reader", () => {
         const t = c.signal(0);
         const out: unknown[] = [];
-        let k: any;
+        let k!: Compute<number>;
         c.root((r) => {
             k = r.compute(() => 1);
             r.effect((cx) => {
@@ -858,7 +858,7 @@ describe("disposing a node others read", () => {
     });
 
     test("creating any kind of node through a disposed root's kept context throws", () => {
-        let saved: any;
+        let saved!: RootContext;
         const r = c.root((r) => {
             saved = r;
         });

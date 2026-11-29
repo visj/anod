@@ -1,7 +1,7 @@
 import { describe, test, expect, collectAsync, expectCollected } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { RootContext, Task } from "#anod";
+import type { RootContext, Signal, Task } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -684,7 +684,7 @@ describe("ownership: async nodes and disposal", () => {
 
 	test("GC: task with dep + awaiter + controller — all freed", async () => {
 		const refs = capture(() => {
-			const nodes: any[] = [];
+			const nodes: (Signal<number> | Task<number> | RootContext)[] = [];
 			const r = c.root((r) => {
 				const s1 = c.signal(1);
 				const taskA = r.task((cx) => {

@@ -72,7 +72,7 @@ describe("a post's context at idle", () => {
 
   test("c.suspend(request) through a post's context once the post has ended throws, and sends nothing", async () => {
     const ch = c.channel(0);
-    let kept: any;
+    let kept!: Post;
     c.post(ch, (pc) => {
       kept = pc;
     });

@@ -1015,7 +1015,7 @@ describe("c.post()", () => {
             ok();
             expect(c.peek(t)).toBe("base+post+plain");
             const n = c.channel(1);
-            let answer: any;
+            let answer!: (server: unknown) => void;
             c.post(n, (pc) => {
                 pc.set(n, (v) => v + 1);
                 pc.suspend((resolve) => {
@@ -1666,7 +1666,7 @@ describe("c.post()", () => {
 
         test("a reader that throws does not fail a post whose step is about to send", async () => {
             const t = c.channel(1);
-            let bad = false, answer1: any;
+            let bad = false, answer1!: (value: void | PromiseLike<void>) => void;
             const sent: string[] = [], readerErrors: string[] = [];
             const readers = c.root((c) => {
                 c.recover((err) => { readerErrors.push((err.error as Error).message); });

@@ -1,6 +1,6 @@
 import { describe, test, expect, msg, deferred } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Task } from "#anod";
+import type { Spawn, Task } from "#anod";
 
 /**
  * Branches the suite never reached: a suspend in a sync node, a
@@ -90,7 +90,7 @@ describe("a spawn disposed from inside a step", () => {
     const g1 = deferred();
     const g2 = deferred();
     const log: string[] = [];
-    let sp: any;
+    let sp!: Spawn;
     const r = c.root((r) => {
       sp = r.spawn((cx) => {
         cx.cleanup(() => log.push("clean"));

@@ -1,7 +1,7 @@
 import { describe, test, expect, msg, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Spawn, SpawnReader, Task } from "#anod";
+import type { Root, Spawn, SpawnReader, Task } from "#anod";
 
 /**
  * The guard c.suspend() puts on a step: a run that re-runs or is
@@ -130,7 +130,7 @@ describe("a step is guarded: a stale run never runs it", () => {
 		const log: string[] = [];
 		const s = c.signal(0);
 		const ds = [deferred<number>(), deferred<number>()];
-		let r1: any;
+		let r1!: Root;
 		r1 = c.root((r) => {
 			r.spawn((c) => {
 				c.suspend(tick(), () => {
@@ -417,7 +417,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 
 	test("a parent whose child's fetch lands in the same tick runs its step before a change queued after both", async () => {
 		const n = c.signal(1);
-		let resolveChild!: () => void, resolveParent: any;
+		let resolveChild!: () => void, resolveParent!: (value: void | PromiseLike<void>) => void;
 		const childFetch = new Promise<void>((res) => {
 			resolveChild = res;
 		});
@@ -484,7 +484,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 		const s = c.signal(0);
 		const ds = [deferred<number>(), deferred<number>()];
 		const seen: unknown[] = [];
-		let t: any;
+		let t!: Task<number>;
 		const r = c.root((r) => {
 			t = r.task((cx) => {
 				const n = cx.get(s);
@@ -620,7 +620,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 	test("a task that called c.equal() before its first step runs its steps to the end", async () => {
 		const g = deferred();
 		const log: string[] = [];
-		let t: any;
+		let t!: Task<unknown>;
 		const r = c.root((r) => {
 			t = r.task((cx) => {
 				cx.equal();
@@ -796,7 +796,7 @@ describe("writes from a step", () => {
 	 *  any run, and the task settled at the call.) */
 	test("a setup's resolve called from a step settles the waiting task when the step ends", async () => {
 		let resolve: any;
-		let t: any;
+		let t!: Task<void>;
 		let seenAfter;
 		let seenNext;
 		const r = c.root((r) => {

@@ -61,7 +61,7 @@ describe("sync compute with channel", () => {
 
     test("controller() returns the same controller within one activation", () => {
         const s = c.signal(0);
-        let first!: AbortController, second, prev: any, c1!: Compute<void>;
+        let first!: AbortController, second, prev!: AbortController, c1!: Compute<void>;
         c.root((r) => {
             c1 = r.compute((cx) => {
                 cx.get(s);

@@ -1,7 +1,7 @@
 import { describe, test, expect, isFatal, thrown, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { TRACKING } from "#anod-internal";
-import type { Compute, Effect, EffectReader, RootContext, Signal, Task } from "#anod";
+import type { Compute, Effect, EffectReader, RootContext, Signal, Spawn, Task } from "#anod";
 
 /**
  * How c.shield(true) holds the lifecycle of the nodes around it: an owner
@@ -1486,7 +1486,7 @@ describe("c.fatal() ends a held disposal", () => {
     test("a shielded row disposed in the same batch as its tree's c.fatal() is still torn down in full", () => {
         const s = c.signal(0);
         const log: string[] = [];
-        let row: any;
+        let row!: Spawn;
         const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
             row = r.spawn((cx) => {

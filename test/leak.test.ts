@@ -117,7 +117,7 @@ describe("stack retention after disposal", () => {
 		 * c4 onto CSTACK.
 		 */
 		const holders = capture(() => {
-			let s1: any, s2!: Signal<number>, c1: any, c2: any, c3: any, c4: any;
+			let s1!: Signal<number>, s2!: Signal<number>, c1: any, c2: any, c3!: Compute<number>, c4: any;
 			const r = c.root((r) => {
 				s1 = c.signal(1);
 				s2 = c.signal(10);
@@ -147,7 +147,7 @@ describe("stack retention after disposal", () => {
 		 * outer so the shared signal is dropped from its dep set.
 		 */
 		const refs = capture(() => {
-			let outer, sGate: any, sShared: any, sOther: any;
+			let outer, sGate: any, sShared!: Signal<string>, sOther!: Signal<string>;
 			const r = c.root((r) => {
 				sGate = c.signal(true);
 				sShared = c.signal("shared");
@@ -239,7 +239,7 @@ describeSrc("subscriptions left after disposal", () => {
 		const u = c.signal(0);
 		const s = c.signal(0);
 		const log: unknown[] = [];
-		let a: any;
+		let a!: Subscribe;
 		c.root((r) => {
 			r.recover(() => {});
 			r.subscribe(u, (v) => {
@@ -329,7 +329,7 @@ describeSrc("subscriptions left after disposal", () => {
 		const a = c.signal(0);
 		const b = c.signal(0);
 		const log: unknown[] = [];
-		const gates: any[] = [];
+		const gates: ((value: void | PromiseLike<void>) => void)[] = [];
 		const r = c.root((r) => {
 			r.spawn((cx) => {
 				const va = cx.get(a);
@@ -673,7 +673,7 @@ describeSrc("owner lists are compacted", () => {
 	test("a child disposed in the same flush its owner re-runs in is disposed once, and the owner's list stays right", () => {
 		const s = c.signal(0);
 		const log: string[] = [];
-		let kid: any;
+		let kid!: Effect;
 		let A!: Effect;
 		const r = c.root((r) => {
 			/** Owns a child, so it sits at level 1 and is subscribed first: it runs before A. */
@@ -700,7 +700,7 @@ describeSrc("owner lists are compacted", () => {
 
 describe("what a disposed node's handle keeps alive", () => {
 	test("a disposed effect does not keep its owner alive: a root dropped without disposal is collected", async () => {
-		let held: any;
+		let held!: Effect;
 		const refs = capture(() => {
 			const data = new Array(1000).fill(1);
 			const r = c.root((c) => {

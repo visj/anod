@@ -313,7 +313,7 @@ describe("which run owns a child made outside the run's body", () => {
         c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
-                    keepB.effect((cx2: any) => {
+                    keepB.effect((cx2) => {
                         log.push("child");
                         cx2.cleanup(() => log.push("child-clean"));
                     });

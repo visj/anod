@@ -86,7 +86,7 @@ describeSrc("ownership", () => {
     test("a root created inside an effect is not owned by it", () => {
         const s = c.signal(0);
         const log: unknown[] = [];
-        let inner: any;
+        let inner!: Root;
         const outer = c.root((r) => {
             r.effect((cx) => {
                 cx.get(s);

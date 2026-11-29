@@ -1,6 +1,6 @@
 import { describe, test, expect, SRC, deferred } from "#test-runner";
 import { c } from "#anod";
-import type { Task } from "#anod";
+import type { Effect, Task } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -197,7 +197,7 @@ describe("refresh()", () => {
 
 		test("refreshed from another node's run, it runs in the same flush", () => {
 			const go = c.signal(0);
-			let target: any;
+			let target!: Effect;
 			const seen: string[] = [];
 			c.root((r) => {
 				target = r.effect(() => { seen.push("target"); });

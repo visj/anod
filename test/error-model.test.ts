@@ -285,7 +285,7 @@ describe("FATAL tears its tree down", () => {
     test("no handler is asked, the tree is disposed, and the writer gets a Fatal", () => {
         const s = c.signal(0);
         const seen: string[] = [];
-        let r1, inner: any, sibling: any;
+        let r1, inner!: Effect, sibling!: Effect;
         r1 = c.root((r) => {
             r.recover(() => {
                 seen.push("root");
@@ -1357,7 +1357,7 @@ describe("c.fatal() wherever it is called", () => {
 
     test("in a stale compute pulled by get() at idle: get() throws the Fatal", () => {
         const s = c.signal(0);
-        let comp: any;
+        let comp!: Compute<number>;
         const a = c.root((r) => {
             comp = r.compute((cx) => {
                 if (cx.get(s) === 1) {

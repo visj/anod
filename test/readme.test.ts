@@ -259,7 +259,7 @@ describe("README", () => {
 	});
 
 	test("a soft shield: a token change doesn't abort the request in flight, and loads again once it lands", async () => {
-		const requests: any[] = [];
+		const requests: ({ token: unknown; aborted: boolean; answered: boolean; resolve: () => void; })[] = [];
 		const api = {
 			data: (token: unknown, signal: any) => {
 				const d = deferred();

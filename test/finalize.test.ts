@@ -1,7 +1,7 @@
 import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Effect } from "#anod";
+import type { Effect, Task } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -260,7 +260,7 @@ describe("finalizers and cleanups in one list", () => {
     });
 
     test("a task's finalizer that throws fails a run that succeeded", async () => {
-        let t: any;
+        let t!: Task<number>;
         c.root((r) => {
             t = r.task((cx) => {
                 cx.finalize(() => { throw "fin"; });

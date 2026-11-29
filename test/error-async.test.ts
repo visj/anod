@@ -353,7 +353,7 @@ describe("Defect identity through suspends", () => {
 
     test("two spawns waiting on a task that fails: both see its very Defect; the one that handles it lives, the other goes", async () => {
         const seen: any[] = [];
-        let s1!: Spawn, s2: any, t: any;
+        let s1!: Spawn, s2!: Spawn, t!: Task<never>;
         c.root((r) => {
             r.recover((err) => seen.push(["root", err]));
             t = r.task((cx) => cx.suspend(tick(), () => {
@@ -378,7 +378,7 @@ describe("Defect identity through suspends", () => {
 
     test("a spawn whose onReject takes a waited task's refusal gets that very REFUSE and carries on", async () => {
         const log: unknown[] = [];
-        let t: any;
+        let t!: Task<Defect<string>>;
         let sp!: Spawn;
         c.root((r) => {
             t = r.task((cx) => cx.suspend(tick(), () => cx.refuse("nope")));
@@ -485,7 +485,7 @@ describe("a task that fails", () => {
 
     test("a fn that returns a rejected promise: the creator gets nothing, a reader's handler sees it once it settles", async () => {
         const log: string[] = [];
-        let t: any;
+        let t!: Task<never>;
         expect(() => {
             t = c.task(() => Promise.reject("sync part"));
         }).not.toThrow();
@@ -750,7 +750,7 @@ describe("whoever settled it gets what no handler took", () => {
 
     test("a callback waiter on a task a dispose() ends, with no handler: dispose() throws its PANIC", () => {
         let sp!: Spawn;
-        let t: any;
+        let t!: Task<void>;
         const a = c.root((r) => {
             t = r.task((cx) => cx.suspend(never(), () => {}));
         });
@@ -841,7 +841,7 @@ describe("whoever settled it gets what no handler took", () => {
         const R = c.root(() => {});
         const err = thrown(() =>
             R.effect((e) => {
-                const T = e.task((cx: any) => {
+                const T = e.task((cx) => {
                     cx.suspend(() => {});
                 });
                 const W1 = rB.task((cx) => cx.suspend(T, (v: unknown) => v, () => 1));

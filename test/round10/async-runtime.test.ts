@@ -151,7 +151,7 @@ describe("findings", () => {
 		const log: string[] = [];
 		const dA = deferred(), dB = deferred();
 		const r0 = c.root((c) => { c.effect((c) => { log.push("out " + c.get(out)); }); });
-		let rb: any;
+		let rb!: Root;
 		const ra = c.root((c) => {
 			c.spawn((c) => {
 				c.suspend(dA.promise, () => {
@@ -180,7 +180,7 @@ describe("findings", () => {
 		const log: string[] = [];
 		const dA = deferred(), dB = deferred();
 		const r0 = c.root((c) => { c.effect((c) => { log.push("out " + c.get(out)); }); });
-		let rb: any;
+		let rb!: Root;
 		const ra = c.root((c) => {
 			c.spawn((c) => {
 				c.suspend(dA.promise, () => {
@@ -339,7 +339,7 @@ describe("pinned (passing)", () => {
 		const s = c.signal(1);
 		const ds: Deferred<unknown>[] = [];
 		const got: unknown[] = [];
-		let t: any;
+		let t!: Task<unknown>;
 		const r = c.root((c) => {
 			t = c.task(s, (v, c) => {
 				const d = deferred();
@@ -534,7 +534,7 @@ describe("pinned (passing)", () => {
 	test("another spawn's step writes a loading task and its answer comes a microtask later: the write wins", async () => {
 		const d = deferred();
 		const gate = deferred();
-		let t: any;
+		let t!: Task<unknown>;
 		const r = c.root((c) => {
 			t = c.task((c) => c.suspend(d.promise, (x) => x));
 			c.spawn((c) => {
@@ -667,7 +667,7 @@ describe("pinned (passing)", () => {
 	test("a write to a task in the same microtask as its answer, with a reader parked: the reader gets the write", async () => {
 		const d = deferred();
 		const got: unknown[] = [];
-		let t: any;
+		let t!: Task<unknown>;
 		const r = c.root((c) => {
 			t = c.task((c) => c.suspend(d.promise, (x) => x));
 			c.spawn((c) => {
@@ -718,7 +718,7 @@ describe("pinned (passing)", () => {
 	});
 
 	test("an earlier waiter's settle flush disposes a later waiter in the same pass: the later one's callback never runs", () => {
-		let resolveT!: (value: unknown) => void, t: any;
+		let resolveT!: (value: unknown) => void, t!: Task<void>;
 		const log: string[] = [];
 		c.root((c) => {
 			t = c.task((c) => {

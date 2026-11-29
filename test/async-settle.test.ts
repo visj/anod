@@ -164,10 +164,10 @@ describe("a step that settles a task whose dep changed in the same settle", () =
 
 	test("a step that re-runs its own task through a pull does not settle the new activation", async () => {
 		const s = c.signal(0);
-		let resolveOther: any;
+		let resolveOther!: (value: number | PromiseLike<number>) => void;
 		const other = c.task((c) => c.suspend((res) => { resolveOther = res; }), 0);
 		const runs: (number | string)[] = [];
-		let m: any;
+		let m!: Compute<string>;
 		const t = c.task((c) => {
 			const v = c.get(s);
 			runs.push(v);
@@ -196,7 +196,7 @@ describe("a step that settles a task whose dep changed in the same settle", () =
 
 	test("a task re-run nested inside its own step callback adopts the promise it returns", async () => {
 		const s = c.signal(0);
-		let resolveOther: any;
+		let resolveOther!: (value: number | PromiseLike<number>) => void;
 		const other = c.task((c) => c.suspend((res) => { resolveOther = res; }), 0);
 		let m!: Compute<string>;
 		const t = c.task((c) => {

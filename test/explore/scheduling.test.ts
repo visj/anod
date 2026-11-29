@@ -264,7 +264,7 @@ describe("re-entrant flush", () => {
      */
     test("flush() inside a compute does not turn the compute into a FATAL error", () => {
         const s = c.signal(0);
-        let comp: any;
+        let comp!: Compute<number>;
         const r = c.root((r) => {
             r.recover(() => true);
             comp = r.compute((cx) => { const v = cx.get(s); flush(); return v; });

@@ -332,7 +332,7 @@ describeSrc("steps that read the same signals", () => {
 
 describeSrc("a step that reads a dep far back in _deps", () => {
 	test("its copy is dropped when the run settles", async () => {
-		const sigs: any[] = [];
+		const sigs: Signal<number>[] = [];
 		for (let i = 0; i < 12; i++) {
 			sigs.push(c.signal(i));
 		}
@@ -355,7 +355,7 @@ describeSrc("a step that reads a dep far back in _deps", () => {
 
 describeSrc("a task re-run while a step that linked far back still loads", () => {
 	test("drops the copy before the re-run, which ends at once", async () => {
-		const sigs: any[] = [];
+		const sigs: Signal<number>[] = [];
 		for (let i = 0; i < 12; i++) {
 			sigs.push(c.signal(i));
 		}

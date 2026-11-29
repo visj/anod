@@ -23,12 +23,12 @@ function isCycle(x: unknown): x is Defect<Error> {
 describe("cycles between computes", () => {
     test("a compute that reads itself fails with ILLEGAL_READ, through c.get() or c.error()", () => {
         const s = c.signal(0);
-        let a: any;
+        let a!: Compute<0>;
         a = c.compute((c) => (c.get(s) > 0 ? c.get(a) : 0));
         c.set(s, 1);
         expect((c.peek(a) as Defect<Error>).error.message).toBe("Cannot read a disposed node or yourself");
 
-        let b: any;
+        let b!: Compute<number>;
         b = c.compute((c) => {
             if (b !== void 0) {
                 c.error(b);
@@ -78,7 +78,7 @@ describe("cycles between computes", () => {
 
     test("after a cycle is detected in a nested walk, a compute over the failed node is not left stale", () => {
         const flip = c.signal(false), s2 = c.signal(0), s3 = c.signal(0);
-        let y: any;
+        let y!: Compute<number>;
         const x = c.compute((c) => (c.get(flip) ? c.get(y) : 0));
         const p = c.compute((c) => c.get(x) + 1);
         y = c.compute((c) => c.get(p) + c.get(s2));
@@ -147,7 +147,7 @@ describe("cycles between computes", () => {
 
     test("a cycle through a STABLE compute is reported and recovers", () => {
         const gate = c.signal(false);
-        let y: any;
+        let y!: Compute<number>;
         const x = c.compute((c) => (c.get(gate) ? c.get(y) : 0));
         y = c.compute((c) => c.get(x) + 1, void 0, Mode.Stable);
         c.effect((c) => {
@@ -162,7 +162,7 @@ describe("cycles between computes", () => {
 
     test("a cycle closed through a bound compute is reported, as through an unbound one", () => {
         const s = c.signal(1), gate = c.signal(false);
-        let b: any;
+        let b!: Compute<number>;
         const x = c.compute((c) => {
             const v = c.get(s);
             if (c.get(gate)) {
@@ -179,7 +179,7 @@ describe("cycles between computes", () => {
         expect(isCycle(c.peek(b))).toBe(true);
 
         const t = c.signal(1), gate2 = c.signal(false);
-        let u: any;
+        let u!: Compute<number>;
         const w = c.compute((c) => {
             const v = c.get(t);
             if (c.get(gate2)) {

@@ -42,6 +42,10 @@ export declare function expect(actual: unknown): Matchers;
 export declare const SRC: boolean;
 /** A describe whose tests read engine fields: skipped against dist. */
 export declare const describeSrc: Suite;
+/** Whether "#anod" is a development build, with its checks: src or dist/dev. */
+export declare const DEV: boolean;
+/** A describe whose tests need the development build's checks: skipped against the production builds. */
+export declare const describeDev: Suite;
 /** Whether `err` is a Defect of type FATAL, what a c.fatal() throws. */
 export declare function isFatal(err: unknown): boolean;
 /** What each error a Defect holds was given: its own, then its inner ones. */

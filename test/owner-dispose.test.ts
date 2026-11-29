@@ -1,6 +1,6 @@
 import { describe, test, expect, SRC, thrown, deferred } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Compute, Effect } from "#anod";
+import type { Compute, Effect, Root } from "#anod";
 import type { Reader } from "#anod-internal";
 
 /**
@@ -135,7 +135,7 @@ describe("dispose() returns nothing: a cleanup tells when the teardown is done",
 	test("a disposal made in a step waits for the step, and its cleanups run after it", async () => {
 		const log: string[] = [];
 		const load = deferred();
-		let app: any;
+		let app!: Root;
 		app = c.root((r) => {
 			r.cleanup(() => log.push("root cleanup"));
 			r.spawn((cx) => {

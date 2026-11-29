@@ -151,7 +151,7 @@ describe("a soft-shielded task", () => {
     const route = c.signal("a");
     const log: string[] = [];
     const loads: Deferred<unknown>[] = [];
-    let t: any;
+    let t!: Task<unknown>;
     const r = c.root((r) => {
       r.effect((cx) => {
         const at = cx.get(route);
@@ -627,7 +627,7 @@ describe("a soft shield while a step callback runs", () => {
   test("a disposal the step calls waits for the step to return, and its next suspend stops the run", async () => {
     const g = deferred();
     const log: string[] = [];
-    let sp: any;
+    let sp!: Spawn;
     let r;
     r = c.root((r) => {
       sp = r.spawn((cx) => {

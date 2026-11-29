@@ -2,7 +2,7 @@ import { describe, test, expect } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type { Root, Spawn } from "#anod";
+import type { Channel, Root, Spawn } from "#anod";
 
 /**
  * Round 10, guarded writes: c.guard(fn). Where guard(), landGuards(),
@@ -419,7 +419,7 @@ describe("pinned (passing)", () => {
 	test("c.touch() and a write to a channel in fn are guarded", async () => {
 		const s = c.signal({ n: 0 });
 		let runs = 0;
-		let t: any;
+		let t!: Channel<number>;
 		const r = c.root((r) => {
 			t = c.channel(0);
 			r.effect((c) => {

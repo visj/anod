@@ -323,7 +323,7 @@ describe("pinned (passing)", () => {
 	test("a task that writes itself in its step: the write takes the place of the result", async () => {
 		const d = deferred();
 		const seen: unknown[] = [];
-		let t: any;
+		let t!: Task<number>;
 		c.root((c) => {
 			t = c.task((c) => c.suspend(d.promise, () => {
 				c.set(t, 9);
