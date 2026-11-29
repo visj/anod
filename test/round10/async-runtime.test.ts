@@ -1,7 +1,7 @@
 import { describe, test, expect, SRC, msg, deferred } from "#test-runner";
 import { c, Mode, Status, Defect } from "#anod";
 import { spawnSync } from "node:child_process";
-import type { Root, Task } from "#anod";
+import type { Root, Spawn, Task } from "#anod";
 import type { Deferred } from "#test-runner";
 
 /**
@@ -54,12 +54,12 @@ describe("findings", () => {
 	 * SKEPTIC: CONFIRMED — matches the sync graph's skip and errors.md "nothing in it runs again"; adding `!isKilled(awaiter)` to deliver() makes it pass with no other test changing.
 	 */
 	test("after c.fatal() in one waiter's callback, a sibling waiter of the same tree does not run its callback", () => {
-		let resolveT!: (value: unknown) => void, t: any;
+		let resolveT!: (value: number) => void, t!: Task<number>;
 		const out = c.signal(0);
 		const log: string[] = [];
 		c.root((c) => {
-			t = c.task((c) => {
-				c.suspend((res) => {
+			t = c.task<number>((c) => {
+				c.suspend<number>((res) => {
 					resolveT = res;
 				});
 			});
@@ -369,8 +369,8 @@ describe("pinned (passing)", () => {
 
 	/** Reads engine fields, which the dist build renames. */
 	(SRC ? test : test.skip)("a waiter disposed before the task settles leaves the task's waiter list", async () => {
-		const d = deferred();
-		let t: any;
+		const d = deferred<number>();
+		let t!: Task<number>;
 		const r = c.root((c) => {
 			t = c.task((c) => c.suspend(d.promise, (x) => x));
 		});
@@ -379,9 +379,9 @@ describe("pinned (passing)", () => {
 				c.suspend(t, () => { });
 			});
 		});
-		expect((t._fib._wait1 !== null ? 1 : 0) + (t._fib._waiters === null ? 0 : t._fib._waiters.length)).toBe(1);
+		expect((t._fib!._wait1 !== null ? 1 : 0) + (t._fib!._waiters === null ? 0 : t._fib!._waiters.length)).toBe(1);
 		c.dispose(r2);
-		expect(t._fib._wait1).toBe(null);
+		expect(t._fib!._wait1).toBe(null);
 		d.resolve(1);
 		await settle();
 		expect(c.peek(t)).toBe(1);
@@ -391,7 +391,7 @@ describe("pinned (passing)", () => {
 	test("a chain: a callback suspend on a loading task whose callback suspends on a promise settles once both have", async () => {
 		const d = deferred<number>();
 		const d2 = deferred<number>();
-		let t!: Task<any>;
+		let t!: Task<number>;
 		const r = c.root((c) => {
 			const u = c.task((c) => c.suspend(d.promise, (x) => x));
 			t = c.task((c) => c.suspend(u, (a) => c.suspend(d2.promise, (b) => a + b)));
@@ -410,7 +410,7 @@ describe("pinned (passing)", () => {
 	/** Reads engine fields, which the dist build renames. */
 	(SRC ? test : test.skip)("growth: 300 re-runs of tasks that wait on arrays and promises, with a spawn waiting on them, leave no growth", async () => {
 		const s = c.signal(0);
-		let t: any, sp: any, u: any;
+		let t!: Task<number>, sp!: Spawn, u!: Task<number>;
 		const r = c.root((c) => {
 			u = c.task(s, (v, c) => c.suspend(Promise.resolve(), () => v));
 			t = c.task((c) => {
@@ -436,10 +436,10 @@ describe("pinned (passing)", () => {
 		}
 		await settle(40);
 		expect(c.peek(t)).toBe(600);
-		expect(u._fib._wait1).toBe(null);
-		expect(t._fib._wait1).toBe(null);
-		expect(t._fib._responds === null || t._fib._responds.length === 0).toBe(true);
-		expect(sp._fib._responds === null || sp._fib._responds.length === 0).toBe(true);
+		expect(u._fib!._wait1).toBe(null);
+		expect(t._fib!._wait1).toBe(null);
+		expect(t._fib!._responds === null || t._fib!._responds.length === 0).toBe(true);
+		expect(sp._fib!._responds === null || sp._fib!._responds.length === 0).toBe(true);
 		expect(typeof t._hooks).toBe("function");
 		expect(typeof sp._hooks).toBe("function");
 		expect((s._subs ? s._subs.length / 2 : 0) + (s._sub1 ? 1 : 0)).toBe(2);
@@ -554,7 +554,7 @@ describe("pinned (passing)", () => {
 
 	test("an eager task with a parked reader: two dep changes, the reader resumes once with the last value", async () => {
 		const s = c.signal(1);
-		const ds: any[] = [];
+		const ds: [number, Deferred<unknown>][] = [];
 		const got: (string | Mode)[] = [];
 		const r = c.root((c) => {
 			const t = c.task(
@@ -586,15 +586,15 @@ describe("pinned (passing)", () => {
 	});
 
 	test("a callback resolve whose settle makes an effect throw, unhandled: the resolve call throws the Defect", () => {
-		let res!: (value?: unknown) => void;
+		let res!: (value: number) => void;
 		c.root((c) => {
-			const t = c.task((c) => {
-				c.suspend((resolve) => {
+			const t = c.task<number>((c) => {
+				c.suspend<number>((resolve) => {
 					res = resolve;
 				});
 			});
 			c.effect((c) => {
-				if ((c.get(t) as any) === 1) {
+				if (c.get(t) === 1) {
 					throw "bad";
 				}
 			});
