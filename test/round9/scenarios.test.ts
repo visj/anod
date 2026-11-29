@@ -366,7 +366,7 @@ describe("uncovered guarantees (passing)", () => {
 				c.cleanup(() => log.push("shutdown finished"));
 				c.spawn((c) => {
 					c.shield(true);
-					c.recover((e) => log.push("recover " + (e.error as any).name));
+					c.recover((e) => log.push("recover " + (e.error as Error).name));
 					c.cleanup(() => log.push("spawn cleanup"));
 					const signal = AbortSignal.any([c.controller().signal, AbortSignal.timeout(10)]);
 					c.suspend(fakeFetch(signal), () => {

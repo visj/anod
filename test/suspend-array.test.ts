@@ -1,4 +1,5 @@
 import { describe, test, expect, deferred } from "#test-runner";
+import type { Deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import type { Compute, Task } from "#anod";
@@ -237,7 +238,7 @@ describe("suspend([tasks]) cycles", () => {
   test("an array wait that closes a cycle fails each task once, as the single-task form does", async () => {
     for (const array of [false, true]) {
       const go = c.signal(false);
-      let b: any;
+      let b!: Task<number>;
       let ra = 0;
       let rb = 0;
       const a = c.task((c) => {
@@ -347,7 +348,7 @@ describe("suspend([tasks]) members", () => {
     const b = c.signal(0);
     const c3 = c.signal(0);
     const c4 = c.signal(0);
-    let d1!: { promise: Promise<any>; resolve: (value?: unknown) => void; reject: (error?: unknown) => void; }, d2: any;
+    let d1!: Deferred<unknown>, d2!: Deferred<unknown>;
     const log: string[] = [];
     c.root((r) => {
       const t1 = r.task((cx) => {

@@ -1,4 +1,5 @@
 import { describe, test, expect, deferred } from "#test-runner";
+import type { Deferred } from "#test-runner";
 import { c } from "#anod";
 
 /**
@@ -36,7 +37,7 @@ describe("uncovered guarantees (passing)", () => {
     test("a shielded spawn waiting on two tasks that both reload meanwhile steps with a pair from one snapshot", async () => {
         /** README Stale activation safety: "If a run suspends on 10 tasks, it continues once all 10 have settled, each with a valid value"; docs/reference/06-tearing: "Bob | a1, a2 is never shown". */
         const s = c.signal(1);
-        const loads = { a: [] as any[], b: [] as any[] };
+        const loads = { a: [] as [number, Deferred<unknown>][], b: [] as [number, Deferred<unknown>][] };
         const seen: string[] = [];
         c.root((c) => {
             const a = c.task(s, (v, c) => {
@@ -73,7 +74,7 @@ describe("uncovered guarantees (passing)", () => {
         /** The token refresh case, where the old token's request is the one that fails: a soft shield re-runs a run that fails too. */
         const token = c.signal("t1");
         const calls: string[] = [];
-        const loads: any[] = [];
+        const loads: Deferred<unknown>[] = [];
         c.root((c) => {
             const data = c.task((c) => {
                 const t = c.get(token);
