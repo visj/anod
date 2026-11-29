@@ -1,6 +1,6 @@
 import { describe, describeSrc, test, expect, deferred } from "#test-runner";
 import { c, Mode, Status, Defect } from "#anod";
-import type { Compute, ComputeReader, Root, RootContext, Spawn, SpawnReader, Step, Task, TaskReader } from "#anod";
+import type { Compute, ComputeReader, Root, RootContext, Spawn, SpawnReader, Step, Task, TaskContext, TaskReader } from "#anod";
 import type { SenderFields } from "#anod-internal";
 import type { Deferred } from "#test-runner";
 
@@ -208,7 +208,7 @@ describe("adopting thenables", () => {
    *  SKEPTIC: CONFIRMED (low) — settle() sets done = true and then calls val.then() unguarded, so the throw escapes into the caller and nothing settles the task. `onSettle(Promise.resolve(val), adopted)` fixes it with no regressions. A native promise passes through Promise.resolve unchanged, so it gains no extra microtask. */
   test("resolve() of a thenable whose then throws fails the task", async () => {
     const bad = { then() { throw new Error("bad then"); } };
-    let t!: Task<any>;
+    let t!: Task<unknown>;
     let thrown = null;
     const r = c.root((r) => {
       r.recover(() => {});
@@ -238,9 +238,10 @@ describe("adopting thenables", () => {
    *  SKEPTIC: CONFIRMED (low, stays UNCLEAR on priority) — it reproduces and the cause is right, but only a non-A+ thenable ever fulfils with a thenable. `onSettle(Promise.resolve(source), settle)` in resolvePromise() passes this with no regressions in the full suite.
    *  PORTED to callbacks (2026-11-28). */
   test("a thenable returned by a task fn is adopted all the way, as c.suspend(x, onResolve) adopts it", async () => {
-    const inner = { then(f: any) { f(7); } };
-    const outer: PromiseLike<any> = { then(f: any) { f(inner); } } as any;
-    let sync!: Task<{ then(f: unknown): void; }>, viaSuspend!: Task<unknown>;
+    const inner = { then(f: (v: number) => void) { f(7); } };
+    /** Not A+: it fulfils with a thenable, which must be adopted too. */
+    const outer = { then(f: (v: unknown) => void) { f(inner); } } as PromiseLike<number>;
+    let sync!: Task<number>, viaSuspend!: Task<number>;
     const r = c.root((r) => {
       sync = r.task(() => outer);
       viaSuspend = r.task((c) => c.suspend(outer, (v) => v));
@@ -256,7 +257,7 @@ describe("pinned (passing)", () => {
   test("an ended task context: these throw ENDED, the rest answer as async.md lists", async () => {
     const s = c.signal(1);
     const other = c.signal(5);
-    let ctx: any;
+    let ctx!: TaskContext;
     const r = c.root((r) => {
       const t = r.task(s, (v, c) => {
         if (v === 1) ctx = c;
@@ -267,6 +268,7 @@ describe("pinned (passing)", () => {
     c.set(s, 2);
     await tick();
     const ended: Record<string, () => unknown> = {
+      // @ts-expect-error: a bound task's context has no get(); this pins that an ended one throws ENDED all the same
       get: () => ctx.get(other),
       set: () => ctx.set(other, 9),
       touch: () => ctx.touch(other, () => {}),
@@ -332,7 +334,7 @@ describe("pinned (passing)", () => {
   test("a write that takes the place of a load ends the context after its cleanups ran with it", async () => {
     const d = deferred();
     const log: string[] = [];
-    let ctx!: TaskReader, t!: Task<any>;
+    let ctx!: TaskReader, t!: Task<unknown>;
     const r = c.root((r) => {
       t = r.task((c) => {
         ctx = c;
@@ -524,7 +526,7 @@ describe("pinned (passing)", () => {
 
     test("the callback form over promises resolves and rejects through its callbacks", async () => {
       const d1 = deferred<number>(), d2 = deferred<number>(), d3 = deferred();
-      let sum!: Task<any>, caught!: Task<string>;
+      let sum!: Task<number>, caught!: Task<string>;
       const r = c.root((r) => {
         sum = r.task((c) => c.suspend([d1.promise, d2.promise], ([a, b]) => a + b));
         caught = r.task((c) => c.suspend([d3.promise, 1], () => "no", (e) => "caught:" + e.error));
@@ -558,7 +560,7 @@ describe("pinned (passing)", () => {
   describeSrc("responders in _res1 and _responds", () => {
     test("one wait at a time keeps its responder in _res1, and allocates no array", async () => {
       const d1 = deferred(), d2 = deferred();
-      let t1!: Task<unknown>, t2!: Task<unknown>, sp: any;
+      let t1!: Task<unknown>, t2!: Task<unknown>, sp!: Spawn;
       const r = c.root((r) => {
         t1 = r.task((c) => c.suspend(d1.promise, (x) => x));
         t2 = r.task((c) => c.suspend(d2.promise, (x) => x));
@@ -568,13 +570,13 @@ describe("pinned (passing)", () => {
           });
         });
       });
-      expect([sp._fib._res1 === t1, sp._fib._responds]).toEqual([true, null]);
+      expect([sp._fib!._res1 === t1, sp._fib!._responds]).toEqual([true, null]);
       d1.resolve(1);
       await tick();
-      expect([sp._fib._res1 === t2, sp._fib._responds]).toEqual([true, null]);
+      expect([sp._fib!._res1 === t2, sp._fib!._responds]).toEqual([true, null]);
       d2.resolve(2);
       await tick();
-      expect([sp._fib._res1, sp._fib._responds]).toEqual([null, null]);
+      expect([sp._fib!._res1, sp._fib!._responds]).toEqual([null, null]);
       c.dispose(r);
     });
 
@@ -665,7 +667,7 @@ describe("pinned (passing)", () => {
 
   test("the setup form's resolve(promise) adopts it, a rejection too", async () => {
     const ok = deferred(), bad = deferred();
-    let a!: Task<any>, b: any;
+    let a!: Task<unknown>, b!: Task<unknown>;
     const r = c.root((r) => {
       r.recover(() => {});
       a = r.task((c) => c.suspend((res) => { res(ok.promise); }));
