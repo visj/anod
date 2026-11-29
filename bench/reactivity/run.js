@@ -1,7 +1,7 @@
 /**
  * Compare libraries with one fresh process per benchmark and library.
  *
- *   node bench/reactivity/run.js [--rounds 3] [--filter regex] [lib ...]
+ *   node bench/reactivity/run.js [--rounds 3] [--filter regex] [--timeout 30] [lib ...]
  *
  * A lib is a suite name (`anod-ref` runs `anod-ref.js`) or `label=file.js`,
  * optionally with environment variables: `reflex-sab=reflex.js?REFLEX_STRATEGY=sab`.
@@ -15,6 +15,12 @@
  * instead of landing on whichever ran last. The table shows, per library,
  * the median across rounds of each process's mitata p50, and the range of
  * the per-round ratios against the baseline.
+ *
+ * A process that runs longer than `--timeout` seconds is killed, and its
+ * cell reads `>30 s` (`timeout` in the saved run). It isn't run again in
+ * later rounds: what blows up once blows up every time. A cell also says
+ * `failed` when every round's process crashed, and `unsupported` when the
+ * library's suite doesn't define the benchmark.
  */
 import { spawnSync } from 'child_process';
 import { writeFileSync, mkdirSync } from 'fs';
@@ -27,6 +33,7 @@ const __dirname = process.env.BENCH_SUITE_DIR || dirname(fileURLToPath(import.me
 
 let rounds = 3;
 let filter = null;
+let timeout = 30;
 const specs = [];
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i++) {
@@ -34,6 +41,8 @@ for (let i = 0; i < argv.length; i++) {
         rounds = Number(argv[++i]);
     } else if (argv[i] === '--filter') {
         filter = new RegExp(argv[++i]);
+    } else if (argv[i] === '--timeout') {
+        timeout = Number(argv[++i]);
     } else {
         specs.push(argv[i]);
     }
@@ -51,23 +60,33 @@ const libs = specs.map(spec => {
 });
 
 /**
- * Run one suite process and return its stdout.
+ * Run one suite process and return its output, whether it was killed for
+ * running past `--timeout`, and how long it took.
  * @param {{ file: string, env: Object<string, string> }} lib
  * @param {Object<string, string>} extra
  */
 function spawn(lib, extra) {
+    const start = Date.now();
     const out = spawnSync(process.execPath, ['--expose-gc', lib.file], {
         env: { ...process.env, ...lib.env, ...extra },
         encoding: 'utf8',
         maxBuffer: 64 * 1024 * 1024,
+        timeout: timeout * 1000,
+        killSignal: 'SIGKILL',
     });
-    return { stdout: out.stdout, stderr: out.stderr, status: out.status };
+    return {
+        stdout: out.stdout ?? '',
+        stderr: out.stderr ?? '',
+        status: out.status,
+        timedOut: out.error?.code === 'ETIMEDOUT',
+        ms: Date.now() - start,
+    };
 }
 
 /**
  * Benchmarks any library defines, in the first library's order, then the
  * others' extras. A library runs only the ones it defines; the rest of its
- * column stays empty.
+ * column reads `unsupported`.
  */
 const lists = libs.map(lib => {
     const out = spawn(lib, { LIST: '1' });
@@ -96,6 +115,10 @@ function shuffle(list) {
 /** results[name][label] = one stats object per round */
 const results = {};
 const failures = [];
+/** Runs killed at the timeout; `lib|name` keys are skipped in later rounds. */
+const timeouts = [];
+const timedOut = new Set();
+let slowest = 0;
 const total = rounds * names.reduce((n, name) => n + libs.filter(lib => defines(lib, name)).length, 0);
 let done = 0;
 const started = Date.now();
@@ -106,16 +129,27 @@ for (let round = 0; round < rounds; round++) {
             if (!defines(lib, name)) {
                 continue;
             }
+            if (timedOut.has(lib.label + '|' + name)) {
+                done++;
+                continue;
+            }
             const out = spawn(lib, { ONLY: name, RUNNER: '1' });
             const line = out.stdout.split('\n').find(l => l.startsWith('RESULT '));
             done++;
+            if (out.timedOut) {
+                timedOut.add(lib.label + '|' + name);
+                timeouts.push({ round, name, lib: lib.label });
+                process.stderr.write(`\n${lib.label} / ${name}: timed out after ${timeout} s, not run again\n`);
+                continue;
+            }
             if (out.status !== 0 || !line) {
                 const reason = (out.stderr.trim().split('\n').find(l => /Error/.test(l)) ?? `exit ${out.status}`);
                 failures.push({ round, name, lib: lib.label, reason });
                 process.stderr.write(`\n${lib.label} / ${name}: ${reason}\n`);
                 continue;
             }
-            (results[name][lib.label] ??= []).push(JSON.parse(line.slice(7)));
+            slowest = Math.max(slowest, out.ms);
+            (results[name][lib.label] ??= []).push({ ...JSON.parse(line.slice(7)), ms: out.ms });
             const eta = Math.round(((Date.now() - started) / done) * (total - done) / 1000);
             process.stderr.write(`\r[${done}/${total}] round ${round + 1}, ${name.padEnd(40)} eta ${eta}s   `);
         }
@@ -155,20 +189,27 @@ console.log('-'.repeat(header.length));
 
 const logRatios = Object.fromEntries(others.map(label => [label, []]));
 const summary = {};
+/** status[name][label]: why a cell has no time: `timeout`, `failed` or `unsupported`. */
+const status = {};
+const statusText = { timeout: `>${timeout} s`, failed: 'failed', unsupported: 'unsupported' };
 for (const name of names) {
     const row = results[name];
     const medians = {};
     for (const lib of libs) {
         const runs = row[lib.label];
         medians[lib.label] = runs && runs.length ? median(runs.map(r => r.p50)) : null;
+        if (medians[lib.label] == null) {
+            (status[name] ??= {})[lib.label] = !defines(lib, name) ? 'unsupported'
+                : timedOut.has(lib.label + '|' + name) ? 'timeout' : 'failed';
+        }
     }
     summary[name] = medians;
     let line = name.padEnd(nameW);
     line += libs.map(lib => (medians[lib.label] != null ? fmtTime(medians[lib.label]) :
-        defines(lib, name) ? 'failed' : '-').padStart(colW)).join('');
+        statusText[status[name][lib.label]]).padStart(colW)).join('');
     for (const label of others) {
         if (medians[label] == null || medians[base] == null) {
-            line += '-'.padStart(ratioW);
+            line += (medians[label] == null ? statusText[status[name][label]] : '-').padStart(ratioW);
             continue;
         }
         const ratio = medians[label] / medians[base];
@@ -196,12 +237,19 @@ for (const label of others) {
 console.log(geo);
 console.log();
 console.log(`\x1b[90mratio > 1: ${base} is faster. Green/red: every round agrees; gray: the rounds disagree.\x1b[0m`);
+if (timeouts.length) {
+    console.log(`\n${timeouts.length} runs timed out after ${timeout} s (not run again in later rounds):`);
+    for (const t of timeouts) {
+        console.log(`  round ${t.round + 1} ${t.lib} / ${t.name}`);
+    }
+}
 if (failures.length) {
     console.log(`\n${failures.length} failed runs:`);
     for (const f of failures) {
         console.log(`  round ${f.round + 1} ${f.lib} / ${f.name}: ${f.reason}`);
     }
 }
+console.log(`\nSlowest finished process: ${(slowest / 1000).toFixed(1)} s (timeout ${timeout} s).`);
 
 mkdirSync(join(__dirname, 'runs'), { recursive: true });
 const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
@@ -211,9 +259,12 @@ writeFileSync(file, JSON.stringify({
     cpu: os.cpus()[0].model,
     runtime: `node ${process.version}`,
     rounds,
+    timeout,
     libs: libs.map(lib => ({ label: lib.label, file: lib.file, env: lib.env })),
     summary,
+    status,
     results,
     failures,
+    timeouts,
 }, null, 2) + '\n');
 console.log(`Saved to ${file}`);

@@ -86,7 +86,7 @@ Solid, reflex and anod-sync have no run of steps: the steps are an async functio
 
 ## Notes on the libraries
 
-- **Solid** wraps a memo's error in a `StatusError`, with the original as its `cause`. Its effects only see settled values.
+- **Solid** 2.0.4 hands an effect's `error` handler the error the memo threw (earlier builds wrapped it in a `StatusError`, with the original as its `cause`; the suite accepts both). Its effects only see settled values.
 - **Reflex**:
   - `execution.read()` stops at the first pending source, so a fan-in over pending sources discovers them one at a time and re-runs as each settles. That is its documented semantics, not a shortcut.
   - Effects can report an intermediate committed value. The gate ignores it.

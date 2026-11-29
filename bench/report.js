@@ -53,10 +53,10 @@ const ANOD = { pkg: 'anod', version: anodVersion + (anodCommit ? ' · ' + anodCo
 
 /** label → { name, kind, pkg, version, note } */
 const LIBS = {
-    'anod-ref': { ...ANOD, name: 'anod', kind: 'anod',
+    'anod': { ...ANOD, name: 'anod', kind: 'anod',
+        note: 'anod as it is meant to be written, with its full API: computes bound to their dep (c.compute(dep, fn)) skip dependency tracking. The baseline.' },
+    'anod-ref': { ...ANOD, name: 'anod (ref)', kind: 'anod',
         note: 'anod written with c.compute() and c.effect() only, the API the other libraries have.' },
-    'anod': { ...ANOD, name: 'anod (bound)', kind: 'anod',
-        note: 'anod with its full API: computes bound to their dep (c.compute(dep, fn)) skip dependency tracking.' },
     'alien-signals': { name: 'alien-signals', pkg: 'alien-signals', kind: 'lib',
         note: 'Native signal, computed, effect and effectScope.' },
     'reflex': { name: 'reflex', pkg: '@volynets/reflex', kind: 'lib',
@@ -76,7 +76,7 @@ const LIBS = {
     's-js': { name: 'S.js', pkg: 's-js', kind: 'lib',
         note: 'Push-only and eager: no equality cutoff and no lazy pull, so every node below a write re-runs.' },
     'thane': { name: 'thane', pkg: 'thane', kind: 'lib',
-        note: 'Not glitch-free: a node runs once per path from a write, so work doubles at each diamond. The seven deepest graphs never finish and are left out.' },
+        note: 'Not glitch-free: a node runs once per path from a write, so work doubles at each diamond. The seven deepest graphs don\'t finish within the timeout.' },
     'anod-sync': { ...ANOD, name: 'anod (sync form)', kind: 'anod',
         note: 'anod written line for line like the reflex suite: tasks await plain promises, consumers check c.loading(). The like-for-like comparison with Solid and reflex.' },
     'floor-sync': { name: 'floor · sync', kind: 'floor', pkg: null, version: 'plain JS',
@@ -157,7 +157,7 @@ const ASYNC = [
  */
 const CAVEATS = {
     'usignal|Lifecycle: create, update, dispose 32': { exclude: true,
-        text: 'Not comparable: disposing a uSignal effect leaves it subscribed to the computed it read, so subscribers pile up and the time grows the longer the benchmark runs. Left out of the averages.' },
+        text: 'Not comparable: disposing a uSignal effect leaves it subscribed to the computed it read, so subscribers pile up and the time grows the longer the benchmark runs, until it may not finish within the timeout. Left out of the averages.' },
     'usignal|Kairo: mux': { text: 'No equality cutoff: every chain and effect re-runs (301 runs where the others make 103).' },
     'usignal|Kairo: avoidable propagation': { text: 'No equality cutoff: the chain below the constant re-runs (6 runs where the others make 2).' },
     'usignal|$mol_wire': { text: 'No equality cutoff: 15 runs where the others make 13.' },
@@ -180,6 +180,13 @@ const CAVEATS = {
     'preact-signals|Lifecycle: create, update, dispose 32': { text: 'No scope: 32 separate effect disposals.' },
     'reactively|Lifecycle: create, update, dispose 32': { text: 'No disposal: 64 nodes detached one by one.' },
 };
+/** Why a library has no version of a benchmark; without an entry the page says just that. */
+const UNSUPPORTED = {
+    'anod-sync|Post: guess, request, answer': 'Posting to a channel is part of anod\'s callback form; the sync form, like Solid and reflex, has no version of it.',
+    'solid|Post: guess, request, answer': 'Needs a channel to post to, which only anod has.',
+    'reflex|Post: guess, request, answer': 'Needs a channel to post to, which only anod has.',
+};
+
 for (const name of ['CellX 10 layers', 'CellX 1000 layers', 'CellX 2500 layers', '$mol_wire', 'Fan: 128 sources, 8 writes per batch', 'Layered: burst of 16 writes, fan-in 8']) {
     CAVEATS['vue|' + name] = { text: 'Batched: Vue has no public batch, so this goes through a scheduler queue that a native batch would not need.' };
 }
@@ -212,6 +219,18 @@ function suite(file, table, kind) {
             for (const lib of libs) {
                 const rounds = run.results[name]?.[lib.label];
                 if (!rounds || !rounds.length) {
+                    /** timeout, failed or unsupported; runs saved before statuses existed have none. */
+                    const status = run.status?.[name]?.[lib.label];
+                    if (status) {
+                        const why = UNSUPPORTED[lib.label + '|' + name];
+                        const caveat = CAVEATS[lib.label + '|' + name];
+                        results[lib.label] = {
+                            median: null,
+                            status,
+                            ...(status === 'unsupported' && why ? { why } : {}),
+                            ...(caveat ? { caveat: caveat.text, exclude: !!caveat.exclude } : {}),
+                        };
+                    }
                     continue;
                 }
                 const caveat = CAVEATS[lib.label + '|' + name];
@@ -229,10 +248,13 @@ function suite(file, table, kind) {
         cpu: run.cpu,
         runtime: run.runtime,
         rounds: run.rounds,
-        baseline: libs.find(l => l.kind === 'anod')?.label ?? libs[0].label,
+        /** anod's own API is the baseline; another anod build or the first library stands in without it. */
+        baseline: (libs.find(l => l.label === 'anod') ?? libs.find(l => l.kind === 'anod') ?? libs[0]).label,
         libs,
         benches,
         failures: run.failures?.length ?? 0,
+        timeout: run.timeout ?? null,
+        timeouts: run.timeouts?.length ?? 0,
     };
 }
 
