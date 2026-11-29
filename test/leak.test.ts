@@ -1,7 +1,7 @@
 import { describe, describeSrc, test, expect, expectCollected, isFatal } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { inspect } from "node:util";
-import type { Channel, Compute, Effect, RootContext, Signal, Subscribe } from "#anod";
+import type { Channel, Compute, Effect, Root, RootContext, Signal, Subscribe } from "#anod";
 import type { SenderFields } from "#anod-internal";
 
 /**
@@ -60,7 +60,7 @@ describe("stack retention after disposal", () => {
 		 * hold the references.
 		 */
 		const refs = capture(() => {
-			const holders: any[] = [];
+			const holders: object[] = [];
 			c.dispose(c.root((r) => {
 				const s1 = c.signal(1);
 				const s2 = c.signal(2);
@@ -85,8 +85,8 @@ describe("stack retention after disposal", () => {
 			}));
 
 			for (const s of holders) {
-				if (typeof s.dispose === "function") {
-					c.dispose(s);
+				if (typeof (s as { dispose?: unknown }).dispose === "function") {
+					c.dispose(s as Root);
 				}
 			}
 			return holders;
@@ -147,7 +147,7 @@ describe("stack retention after disposal", () => {
 		 * outer so the shared signal is dropped from its dep set.
 		 */
 		const refs = capture(() => {
-			let outer, sGate: any, sShared!: Signal<string>, sOther!: Signal<string>;
+			let outer!: Compute<void>, sGate!: Signal<boolean>, sShared!: Signal<string>, sOther!: Signal<string>;
 			const r = c.root((r) => {
 				sGate = c.signal(true);
 				sShared = c.signal("shared");
@@ -289,9 +289,9 @@ describeSrc("subscriptions left after disposal", () => {
 
 	test("disposing a root while its spawn waits on its task leaves no subscription", async () => {
 		const id = c.signal(1);
-		let release!: (value: any) => void;
+		let release!: (value: number) => void;
 		const r = c.root((r) => {
-			const t = r.task(id, (v, cx) => { cx.suspend(new Promise<void>((res) => (release = res)), (w) => w); });
+			const t = r.task(id, (v, cx) => { cx.suspend(new Promise<number>((res) => (release = res)), (w) => w); });
 			r.spawn((cx) => {
 				cx.suspend(t, () => { });
 			});
@@ -639,7 +639,7 @@ describeSrc("owner lists are compacted", () => {
 	});
 
 	test("a keyed list whose rows the root owns, changed 200 times: the root's list holds only the live rows", () => {
-		const keys = c.signal([] as any[]);
+		const keys = c.signal([] as number[]);
 		const sel = c.signal(0);
 		const r = c.root((r) => {
 			const rows = new Map();
@@ -721,7 +721,7 @@ describe("what a disposed node's handle keeps alive", () => {
 	test("a settled post lets go of its steps: holding its c and its failed channel keeps neither the root that posted nor what a step closed over", async () => {
 		let pc;
 		let ch!: Channel<number>;
-		let fail: any;
+		let fail!: (error: unknown) => void;
 		const refs = capture(() => {
 			const data = new Array(1000).fill(1);
 			ch = c.channel(1);
