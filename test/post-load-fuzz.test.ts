@@ -1,5 +1,15 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Status } from "#anod";
+import type { Channel, Defect, Post, ReadonlySignal, RootContext, Task } from "#anod";
+import type { Reader } from "#anod-internal";
+
+/** What a reader records of an error. */
+type Mark = { error: unknown };
+/** A load a task started: answered with the server's string when it began. */
+interface Load { snapshot: string; resolve: (value: string) => void }
+/** A waiting spawn: how often it ran and resumed, and what it resumed with. */
+interface Waiter { runs: number; done: number; got: unknown; want: () => unknown }
+interface PostRec { target: number; state: "open" | "ok" | "failed"; send: ((ok: boolean) => void) | null }
 
 /* Fuzz: posts to channels that mirror a server, read by tasks that   */
 /* load, with loads, reloads, pushes and posts answered in any order. */
@@ -57,53 +67,57 @@ async function micro() {
     }
 }
 
-function errMark(error: any) {
+function errMark(error: unknown): Mark {
     return { error };
 }
 
-function same(got: any, want: any) {
+function same(got: unknown, want: unknown) {
     if (want !== null && typeof want === "object") {
-        return got !== null && typeof got === "object" && got.error === want.error;
+        return got !== null && typeof got === "object" && (got as Mark).error === (want as Mark).error;
     }
     return got === want;
 }
 
-function show(v: any) {
-    return v !== null && typeof v === "object" ? "error(" + (v.error && v.error.message) + ")" : String(v);
+function show(v: unknown) {
+    if (v !== null && typeof v === "object") {
+        const e = (v as Mark).error as Error | null;
+        return "error(" + (e && e.message) + ")";
+    }
+    return String(v);
 }
 
 /** What a task makes of a client's string. */
-function made(v: any) {
+function made(v: string) {
     return "<" + v + ">";
 }
 
-async function runServer(seed: any, steps: any) {
+async function runServer(seed: number, steps: number) {
     const rnd = mulberry32(seed);
-    const ri = (n: any) => Math.floor(rnd() * n);
+    const ri = (n: number) => Math.floor(rnd() * n);
     let fresh = 0;
     const token = () => "+" + (fresh++);
-    const failures: any[] = [];
-    const fail = (step: any, msg: any) => failures.push(`seed ${seed} step ${step}: ${msg}`);
+    const failures: string[] = [];
+    const fail = (step: number, msg: string) => failures.push(`seed ${seed} step ${step}: ${msg}`);
 
     const NT = 1 + ri(2);
-    const server: any[] = [];
-    const chans: any[] = [];
+    const server: string[] = [];
+    const chans: Channel<string>[] = [];
     /** The error each channel should hold, or null. */
-    const error: any[] = [];
+    const error: (Error | null)[] = [];
     /** Refetch tasks, and tasks made from the client's string. */
-    const remote: any[] = [];
-    const derived: any[] = [];
+    const remote: Task<string>[] = [];
+    const derived: Task<string>[] = [];
     /** Loads that have not been answered: some belong to runs long dropped. */
-    const loads: any[] = [];
+    const loads: Load[] = [];
     const rev = c.signal(0);
-    const failedTokens: any[] = [];
-    const errors: any[] = [];
+    const failedTokens: string[] = [];
+    const errors: unknown[] = [];
     for (let i = 0; i < NT; i++) {
         server.push("s" + i);
         chans.push(c.channel("s" + i));
         error.push(null);
     }
-    let rc: any;
+    let rc!: RootContext;
     const r = c.root((cx) => {
         rc = cx;
         cx.recover((err) => { errors.push(err); });
@@ -112,7 +126,7 @@ async function runServer(seed: any, steps: any) {
             remote.push(cx.task((c) => {
                 c.get(rev);
                 c.error(chans[i]);
-                c.suspend(new Promise<any>((resolve) => {
+                c.suspend(new Promise<string>((resolve) => {
                     loads.push({ snapshot: server[i], resolve });
                 }), (v) => v);
             }, "s" + i));
@@ -120,19 +134,19 @@ async function runServer(seed: any, steps: any) {
             derived.push(cx.task((c) => {
                 c.get(rev);
                 const v = c.get(chans[i]);
-                c.suspend(new Promise<any>((resolve) => {
+                c.suspend(new Promise<string>((resolve) => {
                     loads.push({ snapshot: made(v), resolve });
                 }), (v) => v);
             }, made("s" + i)));
         }
     });
     /** Watching effects, so loads start and settle as in an app. */
-    const seen: any[] = [];
-    const seenRemote: any[] = [];
-    const seenDerived: any[] = [];
-    const seenErr: any[] = [];
-    const errorOf = (defect: any) => (defect === null ? null : defect.error);
-    const read = (c: any, node: any) => {
+    const seen: (string | Mark)[] = [];
+    const seenRemote: (string | Mark)[] = [];
+    const seenDerived: (string | Mark)[] = [];
+    const seenErr: unknown[] = [];
+    const errorOf = (defect: Defect | null) => (defect === null ? null : defect.error);
+    const read = (c: Reader, node: ReadonlySignal<string>): string | Mark => {
         try {
             return c.get(node);
         } catch (e) {
@@ -149,25 +163,25 @@ async function runServer(seed: any, steps: any) {
         }
     });
     /** What each channel should show when nothing is in flight: its value, error or not. */
-    const truth = (i: any) => server[i];
-    const truthDerived = (i: any) => made(server[i]);
+    const truth = (i: number) => server[i];
+    const truthDerived = (i: number) => made(server[i]);
     /** What a waiter on a channel resumes with: onReject gets a failed channel's error. */
-    const waited = (i: any) => (error[i] !== null ? errMark(error[i]) : server[i]);
+    const waited = (i: number) => (error[i] !== null ? errMark(error[i]) : server[i]);
     /** Waiters of every form: each run must resume, with what they wait on holds. */
-    const waiters: any[] = [];
+    const waiters: Waiter[] = [];
     const waitRoot = c.root((cx) => {
         cx.recover((err) => { errors.push(err); });
-        const got = (w: any) => (v: any) => {
+        const got = (w: Waiter) => (v: string) => {
             w.got = v;
             w.done++;
         };
-        const rejected = (w: any) => (e: any) => {
+        const rejected = (w: Waiter) => (e: Defect) => {
             w.got = errMark(e.error);
             w.done++;
         };
         for (let i = 0; i < NT; i++) {
             const j = ri(NT);
-            const single = { runs: 0, done: 0, got: null, want: () => waited(i) };
+            const single: Waiter = { runs: 0, done: 0, got: null, want: () => waited(i) };
             /** Waits on the channel from a step, after a promise. */
             cx.spawn((c) => {
                 single.runs++;
@@ -176,8 +190,8 @@ async function runServer(seed: any, steps: any) {
                 });
             });
             /** An array fails with the first of its channels that holds an error. */
-            const both = {
-                runs: 0, done: 0, got: null as any,
+            const both: Waiter = {
+                runs: 0, done: 0, got: null,
                 want: () => (error[i] !== null ? errMark(error[i]) : error[j] !== null ? errMark(error[j]) : server[i] + "|" + server[j])
             };
             cx.spawn((c) => {
@@ -187,13 +201,13 @@ async function runServer(seed: any, steps: any) {
                     both.done++;
                 }, rejected(both));
             });
-            const called = { runs: 0, done: 0, got: null, want: () => waited(i) };
+            const called: Waiter = { runs: 0, done: 0, got: null, want: () => waited(i) };
             cx.spawn((c) => {
                 called.runs++;
                 c.suspend(chans[i], got(called), rejected(called));
             });
             /** Waits on the refetch task, which never fails. */
-            const fetched = { runs: 0, done: 0, got: null, want: () => server[i] };
+            const fetched: Waiter = { runs: 0, done: 0, got: null, want: () => server[i] };
             cx.spawn((c) => {
                 fetched.runs++;
                 c.suspend(remote[i], got(fetched), rejected(fetched));
@@ -202,20 +216,19 @@ async function runServer(seed: any, steps: any) {
         }
     });
 
-    /** @type {{ target: number, state: string, send: Function | null }[]} */
-    const posts: any[] = [];
-    const openOn = (i: any) => posts.some((p) => p.target === i && p.state === "open");
+    const posts: PostRec[] = [];
+    const openOn = (i: number) => posts.some((p) => p.target === i && p.state === "open");
     const startPost = () => {
         const i = ri(NT);
         const j = rnd() < 0.3 ? ri(NT) : -1;
         const tok = token();
-        const post = { target: i, state: "open", send: null as any };
+        const post: PostRec = { target: i, state: "open", send: null };
         posts.push(post);
         const full = rnd() < 0.5;
         const guessing = !full || rnd() < 0.7;
-        const guess = (cx: any) => {
+        const guess = (cx: Post) => {
             if (guessing) {
-                cx.set(chans[i], (v: any) => v + tok);
+                cx.set(chans[i], (v) => v + tok);
                 error[i] = null;
             }
         };
@@ -224,7 +237,7 @@ async function runServer(seed: any, steps: any) {
             server[i] += tok;
             return server[i];
         };
-        const answer = (cx: any, string: any) => {
+        const answer = (cx: Post, string: string) => {
             if (full) {
                 cx.set(chans[i], string);
                 error[i] = null;
@@ -236,8 +249,8 @@ async function runServer(seed: any, steps: any) {
             }
             post.state = "ok";
         };
-        const settle = (resolve: any, reject: any) => {
-            post.send = (ok: any) => {
+        const settle = (resolve: (value: string) => void, reject: (error: unknown) => void) => {
+            post.send = (ok) => {
                 if (ok) {
                     resolve(process());
                 } else {
@@ -251,25 +264,25 @@ async function runServer(seed: any, steps: any) {
         };
         const ctx = rnd() < 0.5 ? rc : c;
         if (rnd() < 0.5) {
-            ctx.post(chans[i], (cx: any) => {
+            ctx.post(chans[i], (cx) => {
                 guess(cx);
                 /** The setup form: the answer is the post's step. */
-                cx.suspend(settle, (string: any) => answer(cx, string));
+                cx.suspend(settle, (string) => answer(cx, string));
             });
         } else {
-            ctx.post(chans[i], (cx: any) => {
+            ctx.post(chans[i], (cx) => {
                 guess(cx);
-                cx.suspend(() => new Promise(settle), (string: any) => answer(cx, string));
+                cx.suspend(() => new Promise<string>(settle), (string) => answer(cx, string));
             });
         }
     };
-    const answerPost = (ok: any) => {
+    const answerPost = (ok: boolean) => {
         const ready = posts.filter((p) => p.state === "open" && p.send !== null);
         if (ready.length === 0) {
             return false;
         }
         const post = ready[ri(ready.length)];
-        const send = post.send;
+        const send = post.send!;
         post.send = null;
         send(ok);
         return true;
@@ -283,7 +296,7 @@ async function runServer(seed: any, steps: any) {
         return true;
     };
 
-    const check = (step: any) => {
+    const check = (step: number) => {
         for (let i = 0; i < NT; i++) {
             if (chans[i].is(Status.Error) !== (error[i] !== null)) {
                 fail(step, `channel ${i} error is ${chans[i].is(Status.Error)}, want ${error[i] !== null}`);
@@ -333,7 +346,7 @@ async function runServer(seed: any, steps: any) {
                 }
                 const want = truthDerived(i);
                 /** It never fails: a Defect it held would show as an error. */
-                const got = derived[i].is(Status.Error) ? errMark((c.peek(derived[i]) as any).error) : c.peek(derived[i]);
+                const got = derived[i].is(Status.Error) ? errMark((c.peek(derived[i]) as Defect).error) : c.peek(derived[i]);
                 if (!same(got, want) || !same(seenDerived[i], want)) {
                     fail(step, `task ${i} made from the channel holds ${show(got)} (its reader saw ${show(seenDerived[i])}), want ${show(want)}`);
                 }
@@ -363,7 +376,12 @@ async function runServer(seed: any, steps: any) {
                 c.set(rev, step + 1);
             } else if (op === 10) {
                 const k = ri(3);
-                c.refresh((k === 0 ? remote : k === 1 ? derived : chans)[ri(NT)]);
+                if (k === 2) {
+                    // @ts-expect-error: a channel is not refreshable; this pins that refreshing one keeps the run consistent
+                    c.refresh(chans[ri(NT)]);
+                } else {
+                    c.refresh((k === 0 ? remote : derived)[ri(NT)]);
+                }
             } else if (op < 13) {
                 const i = ri(NT);
                 /** A push: only when the client isn't ahead of the server. */
@@ -431,7 +449,7 @@ async function runServer(seed: any, steps: any) {
 
 describe("post fuzz with loads", () => {
     test("a client that sends in turn agrees with the server whenever nothing is in flight, over 300 random runs", async () => {
-        const failures = [];
+        const failures: string[] = [];
         for (let seed = 1; seed <= 300 && failures.length === 0; seed++) {
             failures.push(...(await runServer(seed, 70)));
         }
