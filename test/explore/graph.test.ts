@@ -3,7 +3,7 @@ import { c, Mode, Status, Defect } from "#anod";
 import { flush } from "#anod-internal";
 import { spawnSync } from "node:child_process";
 import type { ReceiverFields, SenderFields } from "#anod-internal";
-import type { Compute } from "#anod";
+import type { Compute, Effect, Signal } from "#anod";
 
 /**
  * Adversarial tests for the reactive graph: dependency tracking,
@@ -715,7 +715,7 @@ describe("lazy pull", () => {
 
 describe("cycles", () => {
     test("a compute reading itself stores an ILLEGAL_READ error", () => {
-        let self: any = null;
+        let self!: Compute<number>;
         const s = c.signal(0);
         self = c.compute((cx) => {
             if (cx.get(s) > 0) {
@@ -727,8 +727,8 @@ describe("cycles", () => {
         c.set(s, 1);
         const v = c.peek(self);
         expect(self.is(Status.Error)).toBe(true);
-        expect((v as any).type).toBe(Defect.Panic);
-        expect((v as any).error.message).toBe("Cannot read a disposed node or yourself");
+        expect((v as Defect).type).toBe(Defect.Panic);
+        expect((v as Defect<Error>).error.message).toBe("Cannot read a disposed node or yourself");
     });
 
     /**
@@ -759,7 +759,7 @@ describe("cycles", () => {
             c.peek(a);
             console.log("terminated");
         `;
-        const args = typeof (globalThis as any).Bun !== "undefined" ? ["-e", code] : ["--input-type=module", "-e", code];
+        const args = typeof (globalThis as { Bun?: unknown }).Bun !== "undefined" ? ["-e", code] : ["--input-type=module", "-e", code];
         const res = spawnSync(process.execPath, args, { timeout: 4000, encoding: "utf8" });
         const timedOut = res.error !== void 0 || res.signal !== null;
         expect(timedOut).toBe(false);
@@ -1058,7 +1058,7 @@ describe("nested creation and disposed deps", () => {
     test("effect created in an effect reads a signal created in the same run", () => {
         const outer = c.signal(1);
         const seen: unknown[] = [];
-        let local: any = null;
+        let local!: Signal<number>;
         const app = c.root((r) => {
             r.effect((cx) => {
                 const n = cx.get(outer);
@@ -1099,7 +1099,7 @@ describeSrc("subscriber bookkeeping", () => {
         let live = s._sub1 !== null ? 1 : 0;
         const subs = s._subs || [];
         for (let i = 0; i < subs.length; i += 2) {
-            if (!((subs[i] as any)._flag & FLAG_DISPOSED)) {
+            if (!((subs[i] as ReceiverFields)._flag & FLAG_DISPOSED)) {
                 live++;
             }
         }
@@ -1109,7 +1109,7 @@ describeSrc("subscriber bookkeeping", () => {
 
     test("an effect disposing a sibling of the same signal: the sibling stops by the next write", () => {
         const s = c.signal(0);
-        let victim: any = null;
+        let victim!: Effect;
         let victimRuns = 0;
         c.effect((cx) => {
             if (cx.get(s) > 0) {
@@ -1130,7 +1130,7 @@ describeSrc("subscriber bookkeeping", () => {
     test("an effect disposing itself mid-run does not run again", () => {
         const s = c.signal(0);
         let runs = 0;
-        let self: any = null;
+        let self!: Effect;
         self = c.effect((cx) => {
             runs++;
             if (cx.get(s) === 1) {
