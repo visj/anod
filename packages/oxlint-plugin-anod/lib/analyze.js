@@ -37,7 +37,7 @@ const OWNED = new Set([
 const METHODS = new Set([
 	"peek", "set", "touch", "batch", "loading", "error", "cleanup", "is",
 	"refresh", "dispose", "version", "get", "signal", "root",
-	"equal", "refuse", "finalize", "recover", "compute", "effect",
+	"equal", "refuse", "defer", "recover", "compute", "effect",
 	"subscribe", "task", "spawn", "post", "channel", "suspend", "current",
 	"shield", "revoke", "mount", "el", "text", "html", "show", "prop",
 	"attr", "style", "class", "on", "submit", "model", "each", "match", "when",
@@ -49,7 +49,7 @@ const AVAILABLE = {
 	current: new Set(["task", "spawn"]),
 	recover: new Set(["root", "scope", "effect", "spawn"]),
 	cleanup: new Set(["root", "scope", "effect", "compute", "task", "spawn"]),
-	finalize: new Set(["effect", "compute", "task", "spawn"]),
+	defer: new Set(["effect", "compute", "task", "spawn"]),
 	refuse: new Set(["compute", "task"]),
 	equal: new Set(["compute", "task"]),
 	shield: new Set(["effect", "task", "spawn"]),
@@ -203,7 +203,7 @@ class FnInfo {
 		/** The function this one is written in, null at the top level. */
 		this.parent = parent;
 		/**
-		 * run: a run of its own (kind); hook: a cleanup, finalizer or
+		 * run: a run of its own (kind); hook: a cleanup, deferred fn or
 		 * recover handler, run as its node; sync: called where it was made; step: a suspend's
 		 * continuation, part of the run; idle: called later, outside any
 		 * run; plain: called wherever it is called (a helper).
@@ -664,7 +664,7 @@ export class Analysis {
 				/* An updater runs when the writes land, outside any run: queued from a run, at once from idle code. */
 				return this.setDeferred(args[1]);
 			case "cleanup":
-			case "finalize":
+			case "defer":
 			case "revoke":
 			case "recover":
 				return this.setRole(args[0], "hook", null, recv);
@@ -1305,7 +1305,7 @@ export class Analysis {
 			if (!node.async && !node.generator) continue;
 			let what = null;
 			if (info.role === "run" && SYNC_KINDS.has(info.kind)) what = `a ${info.kind}'s fn`;
-			else if (info.role === "hook") what = "a cleanup, finalizer or recover handler";
+			else if (info.role === "hook") what = "a cleanup, deferred fn or recover handler";
 			else if (info.role === "batch") what = "a batch's fn";
 			if (what === null) continue;
 			this.report("no-async-sync-run", node, "async", { what, how: node.async ? "async" : "a generator" });

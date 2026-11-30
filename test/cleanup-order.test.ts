@@ -76,15 +76,15 @@ describe("revoke hooks run before cleanups", () => {
     });
 });
 
-describe("teardown runs revoke hooks, then finalize, then children, then cleanups", () => {
+describe("teardown runs revoke hooks, then defer, then children, then cleanups", () => {
     function inflight(s: ReadonlySignal<number>, log: string[]) {
         /** A callback suspend that never resolves keeps the run in
-         *  flight, so its finalizers are still pending. */
+         *  flight, so its deferred fns are still pending. */
         return c.spawn((cx) => {
             const v = cx.get(s);
             cx.revoke(() => log.push("revoke" + v));
             cx.cleanup(() => log.push("cleanup" + v));
-            cx.finalize(() => log.push("finalize" + v));
+            cx.defer(() => log.push("defer" + v));
             cx.effect((cx2) => {
                 cx2.cleanup(() => log.push("child" + v));
             });
@@ -97,7 +97,7 @@ describe("teardown runs revoke hooks, then finalize, then children, then cleanup
         const log: string[] = [];
         inflight(s, log);
         c.set(s, 1);
-        expect(log).toEqual(["revoke0", "finalize0", "child0", "cleanup0"]);
+        expect(log).toEqual(["revoke0", "defer0", "child0", "cleanup0"]);
     });
 
     test("dispose of a run still in flight", () => {
@@ -105,7 +105,7 @@ describe("teardown runs revoke hooks, then finalize, then children, then cleanup
         const log: string[] = [];
         const e = inflight(s, log);
         c.dispose(e);
-        expect(log).toEqual(["revoke0", "finalize0", "child0", "cleanup0"]);
+        expect(log).toEqual(["revoke0", "defer0", "child0", "cleanup0"]);
     });
 
     test("a task in flight is revoked before its cleanups, on re-run and dispose", () => {
@@ -367,7 +367,7 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
         expect(thrown.inner).toBe(null);
     });
 
-    test("a finalizer that throws fails the run it ends", () => {
+    test("a deferred fn that throws fails the run it ends", () => {
         const s = c.signal(0);
         const caught: string[] = [];
         let e!: Effect;
@@ -377,16 +377,16 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
             });
             e = r.effect((cx) => {
                 const v = cx.get(s);
-                cx.finalize(() => {
+                cx.defer(() => {
                     if (v === 1) {
-                        throw new Error("finalize");
+                        throw new Error("defer");
                     }
                 });
             });
         });
         expect(caught).toEqual([]);
         c.set(s, 1);
-        expect(caught).toEqual(["finalize"]);
+        expect(caught).toEqual(["defer"]);
         expect(e.is(Status.Disposed)).toBe(true);
     });
 });
@@ -420,11 +420,11 @@ describe("a run that suspends is torn down by the next run", () => {
             const v = cx.get(s);
             cx.revoke(() => log.push("revoke" + v));
             cx.cleanup(() => log.push("cleanup" + v));
-            cx.finalize(() => log.push("finalize" + v));
+            cx.defer(() => log.push("defer" + v));
             cx.suspend(new Promise(() => {}), () => { });
         });
         c.set(s, 1);
-        expect(log).toEqual(["revoke0", "finalize0", "cleanup0"]);
+        expect(log).toEqual(["revoke0", "defer0", "cleanup0"]);
     });
 
     test("task whose first run is still in flight", async () => {
@@ -525,17 +525,17 @@ describe("teardown order across a tree", () => {
         expect(counts).toEqual({ e: 4, k: 4, ch: 4, runs: 4 });
     });
 
-    test("a parent spawn and its child spawn in flight: parent revoke hook and finalizer, the child's teardown, then the parent's cleanup", () => {
+    test("a parent spawn and its child spawn in flight: parent revoke hook and deferred fn, the child's teardown, then the parent's cleanup", () => {
         const log: string[] = [];
         const never = new Promise(() => {});
         const r = c.root((r) => {
             r.spawn((cx) => {
                 cx.revoke(() => log.push("P revoke"));
-                cx.finalize(() => log.push("P finalize"));
+                cx.defer(() => log.push("P defer"));
                 cx.cleanup(() => log.push("P cleanup"));
                 cx.spawn((cx2) => {
                     cx2.revoke(() => log.push("C revoke"));
-                    cx2.finalize(() => log.push("C finalize"));
+                    cx2.defer(() => log.push("C defer"));
                     cx2.cleanup(() => log.push("C cleanup"));
                     cx2.suspend(never, () => { });
                 });
@@ -543,10 +543,10 @@ describe("teardown order across a tree", () => {
             });
         });
         c.dispose(r);
-        expect(log).toEqual(["P revoke", "P finalize", "C revoke", "C finalize", "C cleanup", "P cleanup"]);
+        expect(log).toEqual(["P revoke", "P defer", "C revoke", "C defer", "C cleanup", "P cleanup"]);
     });
 
-    test("an owner's re-run tears down a child spawn in flight: the child's revoke hook, finalizer and cleanup, before the owner's cleanup", () => {
+    test("an owner's re-run tears down a child spawn in flight: the child's revoke hook, deferred fn and cleanup, before the owner's cleanup", () => {
         const route = c.signal(0);
         const log: string[] = [];
         const owner = c.effect((cx) => {
@@ -554,7 +554,7 @@ describe("teardown order across a tree", () => {
             cx.cleanup(() => log.push("owner-cl" + v));
             cx.spawn((cx2) => {
                 cx2.revoke(() => log.push("revoke" + v));
-                cx2.finalize(() => log.push("fin" + v));
+                cx2.defer(() => log.push("fin" + v));
                 cx2.cleanup(() => log.push("cl" + v));
                 cx2.suspend(new Promise(() => {}), () => { });
             });
@@ -682,7 +682,7 @@ describe("what a cleanup sees", () => {
 describe("revoke hooks in a teardown", () => {
     const never = new Promise<number>(() => {});
 
-    test("a revoke hook that registers a revoke hook, a finalizer and a cleanup: each runs at once, on a spawn's re-run and dispose", () => {
+    test("a revoke hook that registers a revoke hook, a deferred fn and a cleanup: each runs at once, on a spawn's re-run and dispose", () => {
         const s = c.signal(0);
         const log: string[] = [];
         const sp = c.spawn((cx) => {
@@ -690,18 +690,18 @@ describe("revoke hooks in a teardown", () => {
             cx.revoke(() => {
                 log.push("revoke" + v);
                 cx.revoke(() => log.push("inner-revoke" + v));
-                cx.finalize(() => log.push("inner-finalize" + v));
+                cx.defer(() => log.push("inner-defer" + v));
                 cx.cleanup(() => log.push("inner-cleanup" + v));
             });
-            cx.finalize(() => log.push("finalize" + v));
+            cx.defer(() => log.push("defer" + v));
             cx.cleanup(() => log.push("cleanup" + v));
             cx.suspend(never, () => { });
         });
         c.set(s, 1);
-        expect(log).toEqual(["revoke0", "inner-revoke0", "inner-finalize0", "inner-cleanup0", "finalize0", "cleanup0"]);
+        expect(log).toEqual(["revoke0", "inner-revoke0", "inner-defer0", "inner-cleanup0", "defer0", "cleanup0"]);
         log.length = 0;
         c.dispose(sp);
-        expect(log).toEqual(["revoke1", "inner-revoke1", "inner-finalize1", "inner-cleanup1", "finalize1", "cleanup1"]);
+        expect(log).toEqual(["revoke1", "inner-revoke1", "inner-defer1", "inner-cleanup1", "defer1", "cleanup1"]);
     });
 
     test("a revoke hook of a lazy task whose loading run goes stale: what it registers runs at once, the run's own cleanup waits for the read", () => {
@@ -1079,7 +1079,7 @@ describe("nodes and registrations a teardown makes", () => {
         expect(o.is(Status.Disposed)).toBe(true);
     });
 
-    test("a late registration on a disposed node: c.cleanup() and c.finalize() run at once, creating a child throws", async () => {
+    test("a late registration on a disposed node: c.cleanup() and c.defer() run at once, creating a child throws", async () => {
         const d = deferred();
         const log: string[] = [];
         const r = c.root((r) => {
@@ -1087,7 +1087,7 @@ describe("nodes and registrations a teardown makes", () => {
                 /** A plain callback: nothing stops it. */
                 d.promise.then(() => {
                     cx.cleanup(() => log.push("late-cleanup"));
-                    cx.finalize(() => log.push("late-finalize"));
+                    cx.defer(() => log.push("late-defer"));
                     try {
                         cx.effect(() => log.push("zombie"));
                     } catch (e) {
@@ -1099,7 +1099,7 @@ describe("nodes and registrations a teardown makes", () => {
         c.dispose(r);
         d.resolve();
         await settle();
-        expect(log).toEqual(["late-cleanup", "late-finalize", "effect threw"]);
+        expect(log).toEqual(["late-cleanup", "late-defer", "effect threw"]);
     });
 });
 
@@ -1152,7 +1152,7 @@ describe("writes made by cleanups", () => {
         c.dispose(sp);
     });
 
-    test("a cleanup and a finalizer that write signals a sibling reads: the writes land, nothing loops", () => {
+    test("a cleanup and a deferred fn that write signals a sibling reads: the writes land, nothing loops", () => {
         const s = c.signal(0);
         const cleaned = c.signal(0);
         const finalized = c.signal(0);
@@ -1161,7 +1161,7 @@ describe("writes made by cleanups", () => {
             r.effect((cx) => {
                 const v = cx.get(s);
                 cx.cleanup(() => cx.set(cleaned, v + 100));
-                cx.finalize(() => cx.set(finalized, v + 200));
+                cx.defer(() => cx.set(finalized, v + 200));
             });
             r.effect((cx) => {
                 seen.push([cx.get(cleaned), cx.get(finalized)]);

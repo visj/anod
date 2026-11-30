@@ -69,7 +69,7 @@ const FLAG_BOUND = 1 << 15;
  *  though it owns none. A library sets it on an effect that disposes
  *  scopes it made (Scope), so that it runs before their effects. */
 const FLAG_SCOPE = 1 << 16;
-/** Its revoke hooks, finalizers or cleanups run now: a hook added
+/** Its revoke hooks, deferred fns or cleanups run now: a hook added
  *  meanwhile runs at once (addHook). */
 const FLAG_CLEANING = 1 << 17;
 /** Walking an array wait (waitArray): settleNotify neither subscribes
@@ -91,15 +91,15 @@ const FLAG_EAGER = 1 << 23;
 /** On a task or a spawn whose _hooks holds a revoke hook (c.revoke()):
  *  a teardown that ends its activation before it settled runs them
  *  first, and so does the drop of a stale lazy task's run. A settle
- *  drops them unrun (clearFinalize). See Hooks. */
+ *  drops them unrun (clearDefers). See Hooks. */
 const FLAG_REVOKE = 1 << 19;
 /** On a task or a spawn that called c.shield(): while its run loads,
  *  its own re-run waits, and follows when the run settles or fails. It
  *  holds no owner, and no disposal. */
 const FLAG_SOFT = 1 << 24;
-/** On a node whose _hooks holds a finalizer: a single fn is one, and
- *  the run's end runs them (clearFinalize). See Hooks. */
-const FLAG_FINALIZE = 1 << 26;
+/** On a node whose _hooks holds a deferred fn: a single fn is one, and
+ *  the run's end runs them (clearDefers). See Hooks. */
+const FLAG_DEFER = 1 << 26;
 /** A callback suspend was made while the fn, or a step's callback, still
  *  runs: a delivery is held in its fiber's _step until it returns. */
 const FLAG_CALLBACK = 1 << 27;
@@ -173,7 +173,7 @@ export {
 	FLAG_CURSOR,
 	FLAG_EAGER,
 	FLAG_SOFT,
-	FLAG_FINALIZE,
+	FLAG_DEFER,
 	FLAG_REVOKE,
 	FLAG_CALLBACK,
 	FLAG_REFUSE,

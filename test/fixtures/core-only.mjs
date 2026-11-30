@@ -2,7 +2,7 @@
  * Runs the sync engine alone, from the module URL in argv[2] (anod/core,
  * src or dist), through the paths that sit next to the async runtime's
  * hooks: errors, recover, disposal, writable
- * computes, finalizers. The async runtime is never loaded, so a hook the
+ * computes, deferred fns. The async runtime is never loaded, so a hook the
  * engine reached would throw on the null. Prints "ok" or the error.
  */
 const { c, Defect } = await import(process.argv[2]);
@@ -58,16 +58,16 @@ try {
 	check(c.error(refused).type === Defect.Refuse, "refuse");
 	check(caught.length === 1, "recover");
 
-	/* A finalizer, and an effect that ends its tree. */
+	/* A deferred fn, and an effect that ends its tree. */
 	let fin = [];
 	let f = c.root((cx) => {
 		cx.effect((ex) => {
 			ex.get(s);
-			ex.finalize(() => fin.push("fin"));
+			ex.defer(() => fin.push("fin"));
 		});
 	});
 	c.dispose(f);
-	check(fin.length === 1, "finalize");
+	check(fin.length === 1, "defer");
 
 	/* Disposal, and a refresh. */
 	c.refresh(d);

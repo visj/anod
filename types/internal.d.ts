@@ -428,8 +428,9 @@ export interface ComputeContext extends Context, Creator {
 	 * returns. Given a Defect, it keeps it.
 	 */
 	refuse<E>(val: E): Defect<E>;
-	/** Runs fn at the end of this run, as an effect's finalize does. */
-	finalize(fn: () => void): void;
+	/** Runs fn at the end of this run, whether it succeeds or fails:
+	 *  the last deferred runs first, as Go's defer. */
+	defer(fn: () => void): void;
 }
 
 /** Unbound compute callback context. */
@@ -449,7 +450,9 @@ export interface RootContext extends Factory {
 
 /** Bound effect callback context. */
 export interface EffectContext extends RootContext, Context {
-	finalize(fn: () => void): void;
+	/** Runs fn at the end of this run, whether it succeeds or fails:
+	 *  the last deferred runs first, as Go's defer. */
+	defer(fn: () => void): void;
 }
 
 /** Unbound effect callback context. */

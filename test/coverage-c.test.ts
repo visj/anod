@@ -30,7 +30,7 @@ describe("a disposal asked for while a settle runs", () => {
       });
       t = r.task((cx) => {
         cx.get(k);
-        cx.finalize(() => log.push("final"));
+        cx.defer(() => log.push("final"));
         return d.promise;
       });
     });

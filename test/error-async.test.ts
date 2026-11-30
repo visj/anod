@@ -92,7 +92,7 @@ describe("a spawn that fails in a step", () => {
         expect(out).toEqual([[Defect.Panic, "late"]]);
     });
 
-    test("a finalizer that writes: it runs before the handler, and the write lands after it", async () => {
+    test("a deferred fn that writes: it runs before the handler, and the write lands after it", async () => {
         const s = c.signal(0);
         const log: string[] = [];
         c.root((r) => {
@@ -100,9 +100,9 @@ describe("a spawn that fails in a step", () => {
                 log.push("s" + cx.get(s));
             });
             r.spawn((cx) => {
-                cx.finalize(() => {
+                cx.defer(() => {
                     cx.set(s, 1);
-                    log.push("finalize");
+                    log.push("defer");
                 });
                 cx.recover((err) => {
                     log.push("recover:" + err.error + ":" + c.peek(s));
@@ -113,7 +113,7 @@ describe("a spawn that fails in a step", () => {
             });
         });
         await settle();
-        expect(log).toEqual(["s0", "finalize", "recover:x:0", "s1"]);
+        expect(log).toEqual(["s0", "defer", "recover:x:0", "s1"]);
     });
 
     test("an onReject on the rejected suspend: the spawn lives on and no handler is asked", async () => {
@@ -697,11 +697,11 @@ describe("whoever settled it gets what no handler took", () => {
         expect(sp.is(Status.Disposed)).toBe(true);
     });
 
-    test("reject() at idle of a spawn whose finalizer throws: the run's error first, the finalizer's behind, nothing left over", () => {
+    test("reject() at idle of a spawn whose deferred fn throws: the run's error first, the deferred fn's behind, nothing left over", () => {
         let rej!: (error?: unknown) => void;
         c.root((r) => {
             r.spawn((cx) => {
-                cx.finalize(() => {
+                cx.defer(() => {
                     throw "fin";
                 });
                 cx.suspend((res, reject) => {

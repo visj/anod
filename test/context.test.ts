@@ -7,7 +7,7 @@ import type { Defect, SpawnContext, SpawnReader, TaskContext, TaskReader } from 
  * when the node runs again, when a write takes the place of its load, or
  * when the node is disposed: once its teardown is done. An ended context
  * throws, except for the methods whose fallback is what stale code
- * wants: current(), peek(), suspend(), revoke(), cleanup(), finalize() and
+ * wants: current(), peek(), suspend(), revoke(), cleanup(), defer() and
  * version(). A sync compute or effect gets the node itself.
  */
 
@@ -239,14 +239,14 @@ describe("an ended context", () => {
 		c.dispose(t);
 	});
 
-	test("cleanup() and finalize() run their fn at once", () => {
+	test("cleanup() and defer() run their fn at once", () => {
 		const { sp, t, spawnCtx, taskCtx } = ended();
 		const log: string[] = [];
 		spawnCtx!.cleanup(() => log.push("spawn cleanup"));
-		spawnCtx!.finalize(() => log.push("spawn finalize"));
+		spawnCtx!.defer(() => log.push("spawn defer"));
 		taskCtx!.cleanup(() => log.push("task cleanup"));
-		taskCtx!.finalize(() => log.push("task finalize"));
-		expect(log).toEqual(["spawn cleanup", "spawn finalize", "task cleanup", "task finalize"]);
+		taskCtx!.defer(() => log.push("task defer"));
+		expect(log).toEqual(["spawn cleanup", "spawn defer", "task cleanup", "task defer"]);
 		c.dispose(sp);
 		c.dispose(t);
 	});
@@ -774,7 +774,7 @@ describeDev("the global c inside a callback anod runs", () => {
 		expect(c.peek(s)).toBe(0);
 	});
 
-	test("a cleanup and a finalizer that use the global c throw", () => {
+	test("a cleanup and a deferred fn that use the global c throw", () => {
 		const s = c.signal(0);
 		const errors: unknown[] = [];
 		const r = c.root((r) => {
@@ -787,7 +787,7 @@ describeDev("the global c inside a callback anod runs", () => {
 						errors.push(err);
 					}
 				});
-				cx.finalize(() => {
+				cx.defer(() => {
 					try {
 						// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
 						c.set(s, 9);
@@ -1063,11 +1063,11 @@ describeDev("a root's context from a run outside its tree", () => {
 		c.dispose(r);
 	});
 
-	test("a spawn's finalizer, run as its async run ends, throws through the global c", async () => {
+	test("a spawn's deferred fn, run as its async run ends, throws through the global c", async () => {
 		const s = c.signal(0);
 		let error: unknown = null;
 		const sp = c.spawn((cx) => {
-			cx.finalize(() => {
+			cx.defer(() => {
 				try {
 					// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
 					c.set(s, 1);

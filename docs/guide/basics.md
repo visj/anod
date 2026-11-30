@@ -27,7 +27,7 @@ Every callback that anod calls gets a context as `c`. Whatever depends on who is
 | `c.batch(fn)` | Makes the writes in `fn` one tick. |
 | `c.signal()`, `c.channel()`, `c.root()` | Create a node that nothing owns: a signal or a channel is collected when nothing reads it, and a root is a tree of its own. On every context. |
 | `c.compute()`, `c.task()`, `c.effect()`, `c.spawn()`, `c.subscribe()` | Create a node. A root, effect or spawn owns the nodes it creates, and disposes them when it runs again or is disposed. |
-| `c.cleanup()`, `c.recover()`, `c.finalize()`, ... | Register what this run needs done later. |
+| `c.cleanup()`, `c.recover()`, `c.defer()`, ... | Register what this run needs done later. |
 
 Every node is made through a `c`, and every read and write goes through one; a node has no `get()` of its own. `c.get()` subscribes on the contexts of nodes that track what they read. `c.peek()` is on every context, and reads the same value without subscribing.
 

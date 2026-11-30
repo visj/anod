@@ -976,7 +976,7 @@ describe("a body that goes on after its run was replaced", () => {
 		c.dispose(r);
 	});
 
-	test("a context outside its run throws: kept past the settle, in a cleanup, in a finalizer", async () => {
+	test("a context outside its run throws: kept past the settle, in a cleanup, in a deferred fn", async () => {
 		const s = c.signal(0);
 		const s2 = c.signal(1);
 		let ctx!: SpawnReader;
@@ -997,12 +997,12 @@ describe("a body that goes on after its run was replaced", () => {
 						res.push("cleanup threw");
 					}
 				});
-				cx.finalize(() => {
+				cx.defer(() => {
 					try {
 						cx.suspend(Promise.resolve(1), () => {});
-						res.push("finalize ok");
+						res.push("defer ok");
 					} catch (err) {
-						res.push("finalize threw");
+						res.push("defer threw");
 					}
 				});
 				cx.suspend(tick(), () => {});
@@ -1012,7 +1012,7 @@ describe("a body that goes on after its run was replaced", () => {
 		expect(() => ctx.get(s)).toThrow("Cannot use a context outside its run");
 		/** The kept read left no half-linked dep: the re-run does not crash. */
 		expect(() => c.set(s2, 2)).not.toThrow();
-		expect(res).toEqual(["finalize threw", "cleanup threw"]);
+		expect(res).toEqual(["defer threw", "cleanup threw"]);
 		c.dispose(r);
 	});
 });
@@ -1240,12 +1240,12 @@ describe("what a step registers belongs to its run", () => {
 		expect(log).toEqual(["own second", "root sync1"]);
 	});
 
-	test("a finalizer made in a step runs when the run completes", async () => {
+	test("a deferred fn made in a step runs when the run completes", async () => {
 		const log: string[] = [];
 		const r = c.root((r) => {
 			r.spawn((c) => {
 				c.suspend(Promise.resolve(), () => {
-					c.finalize(() => log.push("fin"));
+					c.defer(() => log.push("fin"));
 					c.suspend(Promise.resolve(), () => {
 						log.push("body end");
 					});

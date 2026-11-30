@@ -1,6 +1,6 @@
 # Errors
 
-Every failure in anod is a `Defect`, and every one reaches someone: a handler, or the code that started the work. This page covers the error types, `c.recover()`, `c.finalize()`, and what the caller of a write gets.
+Every failure in anod is a `Defect`, and every one reaches someone: a handler, or the code that started the work. This page covers the error types, `c.recover()`, `c.defer()`, and what the caller of a write gets.
 
 ## c.recover() and Defect types
 
@@ -51,11 +51,11 @@ c.root((c) => {
 });
 ```
 
-## c.finalize()
+## c.defer()
 
-Effects, spawns, computes and tasks support `c.finalize()` for guaranteed cleanup at the end of the current activation, regardless of whether it succeeded or threw. `cleanup` runs at the start of the _next_ run. `recover` handles errors, and `finalize` runs at the end of _this_ run. Together, `recover` and `finalize` work like a `try/catch/finally` clause, with one difference in order: a failed run's finalizers run before its `recover` handlers, so a handler sees the run already closed.
+Effects, spawns, computes and tasks support `c.defer()` for guaranteed cleanup at the end of the current activation, regardless of whether it succeeded or threw. `cleanup` runs at the start of the _next_ run. `recover` handles errors, and `defer` runs at the end of _this_ run. Together, `recover` and `defer` work like a `try/catch/finally` clause, with one difference in order: a failed run's deferred fns run before its `recover` handlers, so a handler sees the run already closed.
 
-The primary use case is spawns that acquire resources in a step and need guaranteed release. Without `finalize` , you'd have to duplicate cleanup logic in both the normal path and `recover` .
+The primary use case is spawns that acquire resources in a step and need guaranteed release. Without `defer` , you'd have to duplicate cleanup logic in both the normal path and `recover` .
 
 ```ts
 import { c } from "anod";
@@ -71,9 +71,9 @@ c.root((c) => {
 			/**
 			 * try:     insert the record (may throw on duplicate key)
 			 * catch:   recover aborts the transaction, keeps the effect alive
-			 * finally: finalize always closes the database handle
+			 * finally: defer always closes the database handle
 			 */
-			c.finalize(() => db.close());
+			c.defer(() => db.close());
 			c.recover((err) => {
 				tx.abort();
 				console.warn("Write failed, rolled back:", err.error);
@@ -87,12 +87,12 @@ c.root((c) => {
 
 A few things to note:
 
-* Multiple `finalize` calls accumulate and run forward in registration order
-* A finalizer that throws fails the run with a panic, as a cleanup does (see [`c.cleanup()`](graph.md#ccleanup)), but it never replaces the run's own error, unlike a throw inside a JS `finally`: it reaches the caller after it (see [What the caller gets](#what-the-caller-gets))
-* `finalize` does not bubble to parent effects, it's scoped to the activation it was registered in
-* When a re-run or dispose interrupts an activation still in flight, its finalizers run right after its revoke hooks, before its children are disposed and its cleanups run. A run that completes has run them already, so they always come before the teardown of the same activation
-* A task's finalizers run when its run settles, before its readers see the value; one that throws fails the task with a panic. On a sync compute, they run when the fn returns
-* This differs from `cleanup`, which runs in reverse order (stack unwinding). Finalize is sequential post-completion work, not resource teardown
+* Multiple `defer` calls accumulate and run last registered first, as Go's `defer` does
+* A deferred fn that throws fails the run with a panic, as a cleanup does (see [`c.cleanup()`](graph.md#ccleanup)), but it never replaces the run's own error, unlike a throw inside a JS `finally`: it reaches the caller after it (see [What the caller gets](#what-the-caller-gets))
+* `defer` does not bubble to parent effects, it's scoped to the activation it was registered in
+* When a re-run or dispose interrupts an activation still in flight, its deferred fns run right after its revoke hooks, before its children are disposed and its cleanups run. A run that completes has run them already, so they always come before the teardown of the same activation
+* A task's deferred fns run when its run settles, before its readers see the value; one that throws fails the task with a panic. On a sync compute, they run when the fn returns
+* `cleanup` runs in the same order, but at the start of the next run or at disposal; `defer` runs when this run ends
 
 ## Error recovery in depth
 
@@ -182,7 +182,7 @@ The code outside anod that started the flush, with a write, `c.root()`, `c.batch
 
 * **The main error is the first one.** Every error that leaves anod is a panic, so the first that happened is the main one.
 * **`inner` holds every other error, in order**, each a `Defect` of its own with `inner` set to `null`. It is `null` when there was only one error, and then the thrown `Defect` is that error itself, the same object a node failed with.
-* **Nothing is dropped.** Errors that happened while another was being handled reach the caller too, without asking a handler: a teardown's errors after its first, and a cleanup or finalizer that throws in a node that has failed already.
+* **Nothing is dropped.** Errors that happened while another was being handled reach the caller too, without asking a handler: a teardown's errors after its first, and a cleanup or deferred fn that throws in a node that has failed already.
 * **Everything is a `Defect`.** A `c.batch()` or `c.root()` fn that throws, a `c.set()` updater that throws inside one, and `"Cycle detected"` reach the caller as a panic holding the value thrown, and a refuse thrown there becomes a panic with the same error, as in an effect. An updater that throws in a write from outside any run throws its own value, before anything is written. A task's updater runs when its write lands even from outside any run: one that throws reaches the caller as a panic, and the task keeps its value. A `c.batch()` inside another batch or a run, or a `c.root()` inside a run, is not where errors leave anod: what its fn throws passes to the code around it as it is.
 
 A `Defect` anod gives a node or a handler has `inner` set to `null`: the errors are joined only where they leave anod. A joined `Defect` you caught and throw back in, from a node or a handler, keeps its `inner`, and when it leaves anod again its errors are flattened into the one the caller gets. One `Defect` that failed several nodes, such as a compute's error read by two effects, is still one error there.

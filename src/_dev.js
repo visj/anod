@@ -52,7 +52,7 @@ let GLOBAL = null;
 
 /**
  * How many callbacks anod runs that aren't runs are in progress: a
- * root's or a scope's fn, a cleanup, a finalizer, a recover handler
+ * root's or a scope's fn, a cleanup, a deferred fn, a recover handler
  * (devCall). The global c throws in them, as in a run. A callback given
  * no context is not counted: a subscription's fn and a suspend's setup
  * talk to the world outside, as a listener does, and the global c may
@@ -90,7 +90,7 @@ export function devCall(fn, a, b) {
 /**
  * The runs in progress, the innermost last: a node's fn, a step, a
  * post, a root's or a scope's fn, and a node's cleanups,
- * finalizers and recover handlers. Development only: a global that
+ * deferred fns and recover handlers. Development only: a global that
  * holds nodes, written at each run, costs the engine up to 18% where it
  * makes nodes, even if nothing reads it.
  * @type {!Array<Object>}

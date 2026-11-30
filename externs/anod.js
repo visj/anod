@@ -203,7 +203,7 @@ anod.ComputeContext.prototype.refuse = function (val) {};
  * @param {?} fn
  * @return {void}
  */
-anod.ComputeContext.prototype.finalize = function (fn) {};
+anod.ComputeContext.prototype.defer = function (fn) {};
 
 /**
  * @interface
@@ -299,7 +299,7 @@ anod.EffectContext = function () {};
  * @param {?} fn
  * @return {void}
  */
-anod.EffectContext.prototype.finalize = function (fn) {};
+anod.EffectContext.prototype.defer = function (fn) {};
 
 /**
  * @interface

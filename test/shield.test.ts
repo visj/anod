@@ -582,7 +582,7 @@ describe("errors under a shield", () => {
     expect(log).toEqual(["P0", "C:c0", "P1", "C:c1"]);
   });
 
-  test("a shielded child whose finalizer throws, taken by the root: the child goes, and the owner re-runs", () => {
+  test("a shielded child whose deferred fn throws, taken by the root: the child goes, and the owner re-runs", () => {
     const s = c.signal(0);
     const log: string[] = [];
     let child!: Effect;
@@ -592,7 +592,7 @@ describe("errors under a shield", () => {
         log.push("P" + cx.get(s));
         child = cx.effect((cx2) => {
           cx2.shield();
-          cx2.finalize(() => {
+          cx2.defer(() => {
             throw "fin";
           });
         });
@@ -607,14 +607,14 @@ describe("errors under a shield", () => {
 });
 
 describe("errors of a shielded tree's disposal", () => {
-  test("they reach the caller in the order they happened: the in-flight finalizer, the spawn's cleanup, the root's", () => {
+  test("they reach the caller in the order they happened: the in-flight deferred fn, the spawn's cleanup, the root's", () => {
     const r = c.root((r) => {
       r.cleanup(() => {
         throw "rootc";
       });
       r.spawn((cx) => {
         cx.shield();
-        cx.finalize(() => {
+        cx.defer(() => {
           throw "fin";
         });
         cx.cleanup(() => {

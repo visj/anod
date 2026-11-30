@@ -11,7 +11,7 @@ import {
 	FLAG_CLEANING,
 	FLAG_DISPOSED,
 	FLAG_ERROR,
-	FLAG_FINALIZE,
+	FLAG_DEFER,
 	FLAG_REVOKE,
 	FLAG_LINKED,
 	FLAG_LOADING,
@@ -75,7 +75,7 @@ const {
 	collect,
 	defect,
 	endContext,
-	endFinalize,
+	endDefers,
 	endRun,
 	failRun,
 	failed,
@@ -585,7 +585,7 @@ function settleTask(task, changed) {
 
 /**
  * Ends the activation of a task that is in flight, for a write that
- * takes its place: its waits are dropped, its revoke hooks, finalizers
+ * takes its place: its waits are dropped, its revoke hooks, deferred fns
  * and cleanups run, and a new activation number makes
  * what it delivers later stale. The task's own waiters stay.
  * @param {Compute} node
@@ -647,8 +647,8 @@ ComputeProto._settle = function (value) {
 	 *  unless it failed, and a soft shield ends with it. */
 	this._flag = flag & ~(FLAG_LOADING | FLAG_SOFT | (flag & FLAG_ERROR ? 0 : FLAG_SETUP));
 
-	if (flag & (FLAG_FINALIZE | FLAG_REVOKE)) {
-		value = endFinalize(this, value);
+	if (flag & (FLAG_DEFER | FLAG_REVOKE)) {
+		value = endDefers(this, value);
 		flag |= this._flag & FLAG_ERROR;
 	}
 
@@ -718,10 +718,10 @@ EffectProto._settle = function (err) {
 	 *  unless it failed, and a soft shield ends with it. */
 	this._flag &= ~(FLAG_LOADING | FLAG_SUSPEND | FLAG_SOFT | (flag & FLAG_ERROR ? 0 : FLAG_SETUP));
 
-	/** A finalizer that throws fails a run that settled without an
+	/** A deferred fn that throws fails a run that settled without an
 	 *  error; a failed run keeps its own. */
-	if (flag & (FLAG_FINALIZE | FLAG_REVOKE)) {
-		err = endFinalize(this, err);
+	if (flag & (FLAG_DEFER | FLAG_REVOKE)) {
+		err = endDefers(this, err);
 		flag |= this._flag & FLAG_ERROR;
 	}
 	/** The activation ends, failed or not: the duplicate deps that
@@ -796,7 +796,7 @@ ComputeProto._fiber = EffectProto._fiber = _fiber;
 /**
  * Registers a revoke hook on the context's activation: it runs if a
  * re-run or a disposal ends the activation before it settles, or the
- * run of a lazy task goes stale while it loads, before the finalizers
+ * run of a lazy task goes stale while it loads, before the deferred fns
  * and the cleanups. An activation that settles drops its revoke hooks
  * unrun. Registered once the activation has settled, fn can never run,
  * and is dropped. On a context that has ended, or in a teardown, fn
@@ -876,7 +876,7 @@ function ctxNode(ctx) {
  * properties sees each of them. Most throw ENDED once the activation
  * has ended. A few give what the caller wants of an ended run instead:
  * current() false, suspend() a wait that never resumes, cleanup(),
- * finalize() and revoke() run their fn at once, to close what the
+ * defer() and revoke() run their fn at once, to close what the
  * stale code opened, version() -1, and peek() reads
  * as it does anywhere.
  */
@@ -960,11 +960,11 @@ TaskContextProto.cleanup = SpawnContextProto.cleanup = function (fn) {
  * @param {function(): void} fn
  * @returns {void}
  */
-TaskContextProto.finalize = SpawnContextProto.finalize = function (fn) {
+TaskContextProto.defer = SpawnContextProto.defer = function (fn) {
 	if (DEV) {
 		checkCurrent(this);
 	}
-	addHook(this._node, fn, FLAG_FINALIZE);
+	addHook(this._node, fn, FLAG_DEFER);
 };
 
 /**

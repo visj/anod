@@ -16,7 +16,7 @@ export {};
 
 declare module "./internal.js" {
 	/** null, a single fn, or [fn, kind] pairs: a node's cleanups,
-	 *  finalizers and recover handlers. */
+	 *  deferred fns and recover handlers. */
 	type Hooks = Function | Array<Function | number> | null;
 
 	/** The async state of a task or a spawn: _async.d.ts declares it. */

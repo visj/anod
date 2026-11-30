@@ -1913,7 +1913,7 @@ describe("revoke across a run", () => {
     expect(log).toEqual([]);
   });
 
-  test("a revoke hook registered in a step callback belongs to the fn's activation, and runs, after the fn's, when the task re-runs", async () => {
+  test("a revoke hook registered in a step callback belongs to the fn's activation, and runs, before the fn's, when the task re-runs", async () => {
     const s = c.signal(0);
     const log: string[] = [];
     const t = c.task((c) => {
@@ -1930,7 +1930,7 @@ describe("revoke across a run", () => {
     await flush();
     expect(log).toEqual([]);
     c.set(s, 1);
-    expect(log).toEqual(["fn0", "step0"]);
+    expect(log).toEqual(["step0", "fn0"]);
   });
 
   test("a revoke hook registered inside a setup function belongs to the fn's activation, and runs when the node re-runs", async () => {
@@ -1952,7 +1952,7 @@ describe("revoke across a run", () => {
     });
     c.set(s, 1);
     expect(setups).toBe(2);
-    expect(log).toEqual(["outer0", "setup0"]);
+    expect(log).toEqual(["setup0", "outer0"]);
     c.dispose(r);
   });
 

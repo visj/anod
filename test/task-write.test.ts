@@ -215,15 +215,15 @@ describe("a plain write to a loading task", () => {
         expect(revoked).toEqual([1]);
     });
 
-    test("its cleanups and finalizers run at the write", () => {
+    test("its cleanups and deferred fns run at the write", () => {
         const log: string[] = [];
         const t = c.task((c) => {
             c.cleanup(() => { log.push("cleanup"); });
-            c.finalize(() => { log.push("finalize"); });
+            c.defer(() => { log.push("defer"); });
             return new Promise(() => {});
         }, 0);
         c.set(t, 5);
-        expect(log).toEqual(["finalize", "cleanup"]);
+        expect(log).toEqual(["defer", "cleanup"]);
     });
 
     test("from its own step: the write takes the place of what the step returns, and readers see it once", async () => {

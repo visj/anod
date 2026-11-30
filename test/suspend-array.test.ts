@@ -612,13 +612,13 @@ describe("suspend([tasks]) waits left behind once it resolves", () => {
     expect(c.peek(t1)).toBe("v10,10");
   });
 
-  test("a spawn whose array lists a loading task twice runs its finalizer after its last step", async () => {
+  test("a spawn whose array lists a loading task twice runs its deferred fn after its last step", async () => {
     const d = deferred();
     const d2 = deferred();
     const t0 = c.task((c) => c.suspend(d.promise, (v) => v));
     const log: string[] = [];
     c.spawn((c) => {
-      c.finalize(() => log.push("fin"));
+      c.defer(() => log.push("fin"));
       c.suspend([t0, t0], () => c.suspend(d2.promise, (x) => {
         log.push("step " + x);
       }));

@@ -10,7 +10,7 @@ run("no-outer-context", {
 		`const s = c.signal(0); c.effect((e) => { const k = e.compute((k) => k.get(s)); e.get(k); });`,
 		/* A batch's fn, a cleanup run as the node: its own c works. */
 		`const s = c.signal(0); c.effect((e) => { e.batch((b) => { e.set(s, 1); b.set(s, 2); }); });`,
-		`const s = c.signal(0); c.effect((e) => { e.cleanup(() => e.set(s, 1)); e.finalize(() => e.set(s, 2)); e.recover(() => true); });`,
+		`const s = c.signal(0); c.effect((e) => { e.cleanup(() => e.set(s, 1)); e.defer(() => e.set(s, 2)); e.recover(() => true); });`,
 		/* A task's or a spawn's steps are part of its run. */
 		`const s = c.signal(0); c.spawn((sp) => { sp.suspend(1, (v) => { sp.set(s, v); }); });`,
 		/* Methods the development build doesn't check. */

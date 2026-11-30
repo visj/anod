@@ -73,7 +73,7 @@ describe("a shield under owners", () => {
 });
 
 describe("a shield never outlives its activation", () => {
-    test("c.shield() outside a run, through a kept context, in a cleanup, a finalizer or a recover handler, holds nothing", () => {
+    test("c.shield() outside a run, through a kept context, in a cleanup, a deferred fn or a recover handler, holds nothing", () => {
         const s = c.signal(0);
         const log: (number | string)[] = [];
         let saved!: EffectReader;
@@ -84,7 +84,7 @@ describe("a shield never outlives its activation", () => {
                 const v = cx.get(s);
                 log.push(v);
                 cx.cleanup(() => cx.shield());
-                cx.finalize(() => cx.shield());
+                cx.defer(() => cx.shield());
                 cx.recover(() => {
                     cx.shield();
                     log.push("rec");

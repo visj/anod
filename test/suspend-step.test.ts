@@ -398,7 +398,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 			g = gate<number>(r);
 			h = gate<number>(r);
 			sp = r.spawn((cx) => {
-				cx.finalize(() => log.push("finalize"));
+				cx.defer(() => log.push("defer"));
 				cx.suspend(g.task, (saved) => {
 					log.push("saved " + saved);
 					cx.suspend(h.task, (receipt) => {
@@ -413,7 +413,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 		h.resolve(2);
 		await settle();
 		expect(sp.is(Status.Loading)).toBe(false);
-		expect(log).toEqual(["saved 1", "receipt 2", "finalize"]);
+		expect(log).toEqual(["saved 1", "receipt 2", "defer"]);
 		c.dispose(r);
 	});
 });
@@ -815,7 +815,7 @@ describe("a step that suspends on a task without callbacks before its callback s
 			const t1 = r.task((cx) => cx.suspend(da.promise));
 			const t2 = r.task((cx) => cx.suspend(db.promise));
 			r.spawn((cx) => {
-				cx.finalize(() => log.push("end"));
+				cx.defer(() => log.push("end"));
 				cx.suspend(settled, () => {
 					cx.suspend(t1);
 					return cx.suspend(t2, (v) => log.push("step " + v));
@@ -1308,7 +1308,7 @@ describe("a loading task's re-run whose first step has settled", () => {
 });
 
 describe("what a step registers and creates belongs to the run", () => {
-	test("a cleanup and a finalizer registered in a step run for that run: the finalizer when it ends, the cleanup before the next", async () => {
+	test("a cleanup and a deferred fn registered in a step run for that run: the deferred fn when it ends, the cleanup before the next", async () => {
 		const s = c.signal(0);
 		const log: string[] = [];
 		const r = c.root((r) => {
@@ -1316,7 +1316,7 @@ describe("what a step registers and creates belongs to the run", () => {
 				const v = c.get(s);
 				c.suspend(Promise.resolve(v), (x) => {
 					c.cleanup(() => log.push("cleanup " + x));
-					c.finalize(() => log.push("finalize " + x));
+					c.defer(() => log.push("defer " + x));
 				});
 			});
 		});
@@ -1324,7 +1324,7 @@ describe("what a step registers and creates belongs to the run", () => {
 		c.set(s, 1);
 		await settle();
 		c.dispose(r);
-		expect(log).toEqual(["finalize 0", "cleanup 0", "finalize 1", "cleanup 1"]);
+		expect(log).toEqual(["defer 0", "cleanup 0", "defer 1", "cleanup 1"]);
 	});
 
 	test("a child effect made in a setup's step lives until the spawn runs again, or is disposed", () => {

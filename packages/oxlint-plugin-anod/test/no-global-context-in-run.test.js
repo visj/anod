@@ -49,9 +49,9 @@ run("no-global-context-in-run", {
 		{ code: `const s = c.signal(0); c.task(async (t) => c.get(s));`, errors: inside },
 		{ code: `const s = c.signal(0); c.spawn(async (sp) => { c.set(s, 1); await 1; });`, errors: inside },
 		{ code: `const ch = c.channel(0); c.post(ch, (pc) => { c.set(ch, 1); });`, errors: inside },
-		/* Callbacks anod runs as a node: cleanups, finalizers, recover handlers. */
+		/* Callbacks anod runs as a node: cleanups, deferred fns, recover handlers. */
 		{ code: `const s = c.signal(0); c.root((r) => { r.cleanup(() => { c.set(s, 1); }); });`, errors: inside },
-		{ code: `const s = c.signal(0); c.effect((e) => { e.finalize(() => { c.set(s, 1); }); });`, errors: inside },
+		{ code: `const s = c.signal(0); c.effect((e) => { e.defer(() => { c.set(s, 1); }); });`, errors: inside },
 		{ code: `const s = c.signal(0); c.root((r) => { r.recover(() => { c.set(s, 1); return true; }); });`, errors: inside },
 		{ code: `const s = c.signal(0); const app = c.root((r) => {}); app.cleanup(() => { c.set(s, 1); });`, errors: inside },
 		{ code: `const s = c.signal(0); const app = c.root((r) => {}); app.recover(() => { c.set(s, 1); return true; });`, errors: inside },

@@ -211,14 +211,14 @@ export interface TaskContext extends ComputeContext, Suspender {
 	 * node has run again, a write took the place of its load, or it was
 	 * disposed. Once it is false, the context throws, except for
 	 * current(), peek(), suspend() (a wait that never resumes),
-	 * cleanup(), finalize() and revoke() (their fn runs at once) and
+	 * cleanup(), defer() and revoke() (their fn runs at once) and
 	 * version() (-1).
 	 */
 	current(): boolean;
 	/**
 	 * Registers fn to run if the run is revoked: a re-run or a disposal
 	 * ends it before it settles, or, on a lazy task, a change ends it
-	 * while nothing reads the task. It runs before the finalizers and
+	 * while nothing reads the task. It runs before the deferred fns and
 	 * the cleanups. A run that settles drops its revoke hooks unrun, and
 	 * one registered after the run settled is dropped. To abort a fetch:
 	 * `const ctrl = new AbortController(); c.revoke(() => ctrl.abort());`
@@ -243,14 +243,14 @@ export interface SpawnContext extends EffectContext, Suspender {
 	 * node has run again, a write took the place of its load, or it was
 	 * disposed. Once it is false, the context throws, except for
 	 * current(), peek(), suspend() (a wait that never resumes),
-	 * cleanup(), finalize() and revoke() (their fn runs at once) and
+	 * cleanup(), defer() and revoke() (their fn runs at once) and
 	 * version() (-1).
 	 */
 	current(): boolean;
 	/**
 	 * Registers fn to run if the run is revoked: a re-run or a disposal
 	 * ends it before it settles, or, on a lazy task, a change ends it
-	 * while nothing reads the task. It runs before the finalizers and
+	 * while nothing reads the task. It runs before the deferred fns and
 	 * the cleanups. A run that settles drops its revoke hooks unrun, and
 	 * one registered after the run settled is dropped. To abort a fetch:
 	 * `const ctrl = new AbortController(); c.revoke(() => ctrl.abort());`

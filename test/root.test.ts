@@ -287,7 +287,7 @@ describe("root() that throws from the flush after its fn", () => {
         expect(log).toEqual(["watch 0", "root cleanup"]);
     });
 
-    test("a finalizer error that makes root() throw: the tree is torn down too", () => {
+    test("a deferred fn error that makes root() throw: the tree is torn down too", () => {
         const log: string[] = [];
         const w = c.signal(0);
         const err = thrown(() =>
@@ -295,15 +295,15 @@ describe("root() that throws from the flush after its fn", () => {
                 r.cleanup(() => log.push("root cleanup"));
                 r.effect((cx) => log.push("watch " + cx.get(w)));
                 r.effect((cx) => {
-                    cx.finalize(() => {
-                        throw "finalizer";
+                    cx.defer(() => {
+                        throw "deferred fn";
                     });
                     cx.recover(() => log.push("handled"));
                     throw "run";
                 });
             })
         );
-        expect(err.error).toBe("finalizer");
+        expect(err.error).toBe("deferred fn");
         c.set(w, 1);
         expect(log).toEqual(["watch 0", "handled", "root cleanup"]);
     });

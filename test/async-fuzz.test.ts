@@ -295,7 +295,7 @@ describe("randomized: every activation ends exactly once", () => {
 					r.spawn((cx) => {
 						const n = cx.get(s);
 						latest = n;
-						cx.finalize(() => finals.set(n, (finals.get(n) || 0) + 1));
+						cx.defer(() => finals.set(n, (finals.get(n) || 0) + 1));
 						if (form === "promise") {
 							const d = deferred<number>();
 							pending.push({ n, d, kind: "own" });

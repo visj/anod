@@ -1147,7 +1147,7 @@ describe("suspend(setupFn): resolve and reject", () => {
 		let resolve!: (value?: unknown) => void;
 		const r = c.root((r) => {
 			r.spawn((cx) => {
-				cx.finalize(() => log.push("end"));
+				cx.defer(() => log.push("end"));
 				cx.suspend((res) => {
 					resolve = res;
 				});
@@ -1251,7 +1251,7 @@ describe("suspend(setupFn): resolve and reject", () => {
 		c.dispose(r);
 	});
 
-	/** Finalizers of a run that resolves at once run after its body, on
+	/** Deferred fns of a run that resolves at once run after its body, on
 	 *  the first run and on a re-run. */
 	test("a callback that resolves synchronously in a re-run finishes that run", () => {
 		const s = c.signal(0);
@@ -1259,13 +1259,13 @@ describe("suspend(setupFn): resolve and reject", () => {
 		const r = c.root((r) => {
 			r.spawn((cx) => {
 				let v = cx.get(s);
-				cx.finalize(() => order.push("finalize " + v));
+				cx.defer(() => order.push("defer " + v));
 				cx.suspend<void>((res) => res());
 				order.push("body " + v);
 			});
 		});
 		c.set(s, 1);
-		expect(order).toEqual(["body 0", "finalize 0", "body 1", "finalize 1"]);
+		expect(order).toEqual(["body 0", "defer 0", "body 1", "defer 1"]);
 		c.dispose(r);
 	});
 
@@ -1291,10 +1291,10 @@ describe("suspend(setupFn): resolve and reject", () => {
 	test("nested runs each settle with their own held delivery", () => {
 		const order: string[] = [];
 		const sp = c.spawn((cx) => {
-			cx.finalize(() => order.push("outer finalize"));
+			cx.defer(() => order.push("outer defer"));
 			cx.suspend<void>((res) => {
 				cx.spawn((cy) => {
-					cy.finalize(() => order.push("inner finalize"));
+					cy.defer(() => order.push("inner defer"));
 					cy.suspend<void>((res2) => res2());
 					res();
 					order.push("inner body");
@@ -1302,7 +1302,7 @@ describe("suspend(setupFn): resolve and reject", () => {
 			});
 			order.push("outer body");
 		});
-		expect(order).toEqual(["inner body", "inner finalize", "outer body", "outer finalize"]);
+		expect(order).toEqual(["inner body", "inner defer", "outer body", "outer defer"]);
 		c.dispose(sp);
 	});
 });

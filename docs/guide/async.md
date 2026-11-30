@@ -446,7 +446,7 @@ The token changes while the first request is in flight. That request lands, and 
 
 ## Cancelling with `c.revoke()`
 
-`c.revoke(fn)` registers `fn` to run if the run is revoked: the node runs again or is disposed before the run settled, or, for a lazy task, a change ends its run while nothing reads it. It runs first in the teardown, before the finalizers and the cleanups. A run that settles, with a value or an error, drops its revoke hooks unrun: there is nothing left to cancel. Only tasks and spawns have it; a compute's or an effect's run never outlives its fn.
+`c.revoke(fn)` registers `fn` to run if the run is revoked: the node runs again or is disposed before the run settled, or, for a lazy task, a change ends its run while nothing reads it. It runs first in the teardown, before the deferred fns and the cleanups. A run that settles, with a value or an error, drops its revoke hooks unrun: there is nothing left to cancel. Only tasks and spawns have it; a compute's or an effect's run never outlives its fn.
 
 anod doesn't use `AbortController` itself, so it runs anywhere. Hand the cancel to whatever API you call: an `AbortController` for `fetch`, `clearTimeout`, `xhr.abort()`, a socket's `close()`.
 
@@ -574,7 +574,7 @@ c.spawn((c) => {
 Anything else it does with an ended `c` throws, `c.get()` and `c.set()` included, so stale code stops at its next use of it. That error goes to whoever called the stale code, such as the promise chain, not to the node: the run it belonged to has ended. A few methods do what stale code wants instead:
 
 * `c.suspend()` gives a wait whose step never runs.
-* `c.cleanup(fn)`, `c.finalize(fn)` and `c.revoke(fn)` run `fn` at once, so a socket the stale code opened is closed, not leaked.
+* `c.cleanup(fn)`, `c.defer(fn)` and `c.revoke(fn)` run `fn` at once, so a socket the stale code opened is closed, not leaked.
 * `c.version()` gives `-1`.
 * `c.peek()` reads as it does anywhere: it never touches the run.
 

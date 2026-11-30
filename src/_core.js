@@ -22,7 +22,7 @@ import {
 	FLAG_EAGER,
 	FLAG_EQUAL,
 	FLAG_ERROR,
-	FLAG_FINALIZE,
+	FLAG_DEFER,
 	FLAG_REVOKE,
 	FLAG_LINKED,
 	FLAG_LOADING,
@@ -104,7 +104,7 @@ var CYCLE = "Cycle detected";
  * Thrown when a node's context reads, waits or suspends outside its
  * activation: kept after its run ended, or before it started (a cleanup).
  * It may still write and create nodes. Thrown too by a cleanup or a
- * finalizer registered on a disposed node, as from a listener that
+ * deferred fn registered on a disposed node, as from a listener that
  * kept the context: it stops there.
  * @const
  */
@@ -620,11 +620,11 @@ function makeEffect(owner, async, depOrFn, fnOrOpts, optsOrArgs, args) {
 	/* An effect is eager, and only a bound one defers: LAZY waits for
 	 * a dep's first change, and an unbound effect has none before its
 	 * first run. A bound node is stable, so it takes no options. */
-	let defer = false, node;
+	let lazy = false, node;
 	if (typeof depOrFn === "function") {
 		node = new Effect((async | FLAG_SETUP | FLAG_TRACKING) ^ ((0 | fnOrOpts) & STABLE), depOrFn, null, owner, optsOrArgs);
 	} else {
-		defer = ((0 | optsOrArgs) & LAZY) !== 0;
+		lazy = ((0 | optsOrArgs) & LAZY) !== 0;
 		node = new Effect(async | FLAG_BOUND, waitBound(/** @type {!Function} */(fnOrOpts), async, depOrFn), depOrFn, owner, args);
 	}
 	own(owner, node);
@@ -636,7 +636,7 @@ function makeEffect(owner, async, depOrFn, fnOrOpts, optsOrArgs, args) {
 		SCOPES.push([]);
 	}
 	node._level = level;
-	if (defer) {
+	if (lazy) {
 		deferEffect(node);
 	} else {
 		startEffect(node);
@@ -2732,9 +2732,9 @@ ComputeProto._update = function () {
 	 *  ended in the setup branch, unless the run threw. */
 	let state = (this._flag &= ~(FLAG_STALE | FLAG_PENDING | FLAG_RUNNING));
 
-	/** Async, or with finalizers to run. The masks fold to one
+	/** Async, or with deferred fns to run. The masks fold to one
 	 *  constant: a sync compute pays a single test. */
-	if (state & (FLAG_ASYNC | FLAG_FINALIZE)) {
+	if (state & (FLAG_ASYNC | FLAG_DEFER)) {
 		/** A stable task tracks the reads of its whole first activation,
 		 *  its steps' too: it stays in setup until that settles. */
 		if ((flag & (FLAG_TRACKING | FLAG_SETUP)) === FLAG_SETUP) {
@@ -2755,8 +2755,8 @@ ComputeProto._update = function () {
 		if (this._flag & FLAG_REFUSE) {
 			this._flag = (this._flag | FLAG_ERROR) & ~FLAG_REFUSE;
 		}
-		if (this._flag & (FLAG_FINALIZE | FLAG_REVOKE)) {
-			value = endFinalize(this, value);
+		if (this._flag & (FLAG_DEFER | FLAG_REVOKE)) {
+			value = endDefers(this, value);
 		}
 		/** A sync result that ends loading is a change whatever the
 		 *  value, as in _settle, and resumes the waiters: quietly, as
@@ -2835,9 +2835,9 @@ ComputeProto._receive = function (depth) {
  */
 ComputeProto._dispose = function () {
 	let flag = this._flag;
-	/** The finalizers of a task's run still in flight are kept, for
+	/** The deferred fns of a task's run still in flight are kept, for
 	 *  cleanupRun. */
-	this._flag = FLAG_DISPOSED | (flag & (FLAG_FINALIZE | FLAG_REVOKE));
+	this._flag = FLAG_DISPOSED | (flag & (FLAG_DEFER | FLAG_REVOKE));
 	clearSubs(this);
 	clearDeps(this);
 	if (this._fib !== null) {
@@ -2921,7 +2921,7 @@ EffectProto._update = function () {
 	if (flag & FLAG_LOADING) {
 		this._flag &= ~(FLAG_LOADING | FLAG_SUSPEND);
 	}
-	/** The new run ends the previous one: its finalizers run if it was
+	/** The new run ends the previous one: its deferred fns run if it was
 	 *  still in flight, after the abort, then its children and
 	 *  cleanups. Its recover handlers are dropped last, so they catch
 	 *  what the teardown throws; what they don't fails this run before
@@ -3038,9 +3038,9 @@ EffectProto._update = function () {
 		}
 	}
 
-	/** Async, or with finalizers. The masks fold to one constant: a
+	/** Async, or with deferred fns. The masks fold to one constant: a
 	 *  sync effect pays a single test. */
-	if (flag & (FLAG_ASYNC | FLAG_FINALIZE)) {
+	if (flag & (FLAG_ASYNC | FLAG_DEFER)) {
 		/** A spawn's run hands its result to the async runtime: a
 		 *  callback or a promise holds it loading. */
 		if (flag & FLAG_ASYNC && ART._runSpawn(this, value, flag, base)) {
@@ -3050,8 +3050,8 @@ EffectProto._update = function () {
 		 *  does a soft shield: nothing could ask for a re-run while it
 		 *  ran. */
 		this._flag &= ~(FLAG_SETUP | FLAG_SUSPEND | FLAG_SOFT);
-		if (this._flag & (FLAG_FINALIZE | FLAG_REVOKE)) {
-			unwrap(clearFinalize(this));
+		if (this._flag & (FLAG_DEFER | FLAG_REVOKE)) {
+			unwrap(clearDefers(this));
 		}
 	}
 };
@@ -3081,11 +3081,11 @@ EffectProto._receive = function () {
  */
 EffectProto._dispose = function () {
 	let flag = this._flag;
-	/** The finalizers of a run still in flight are kept, for clearRun,
+	/** The deferred fns of a run still in flight are kept, for clearRun,
 	 *  and its recover handlers, for the teardown's error. */
-	this._flag = FLAG_DISPOSED | (flag & (FLAG_FINALIZE | FLAG_REVOKE | FLAG_RECOVER));
+	this._flag = FLAG_DISPOSED | (flag & (FLAG_DEFER | FLAG_REVOKE | FLAG_RECOVER));
 	clearDeps(this);
-	/** As on a re-run: abort, then the finalizers of a run still in
+	/** As on a re-run: abort, then the deferred fns of a run still in
 	 *  flight, then the children, then the cleanups. */
 	if (this._fib !== null) {
 		ART._resetFiber(this);
@@ -3181,14 +3181,14 @@ function cleanup(fn) {
 }
 
 /**
- * Adds a cleanup or a finalizer to the node's hooks. Disposed, in its
+ * Adds a cleanup or a deferred fn to the node's hooks. Disposed, in its
  * teardown, on a re-run too, or a context that ended, its hooks have
  * run or run now: one added then, in a hook of the teardown or from a
  * listener that kept the context, runs at once, and what it throws goes to
  * the caller. It never joins the next run.
  * @param {Owner | Receiver | null} node
  * @param {function(): void} fn
- * @param {number} kind - 0 for a cleanup, FLAG_FINALIZE or FLAG_REVOKE
+ * @param {number} kind - 0 for a cleanup, FLAG_DEFER or FLAG_REVOKE
  * @returns {void}
  */
 function addHook(node, fn, kind) {
@@ -3225,20 +3225,21 @@ RootProto.cleanup = EffectProto.cleanup = ComputeProto.cleanup = cleanup;
 RootProto.recover = EffectProto.recover = recover;
 
 /**
- * Registers a finalize callback that runs immediately when this
- * activation completes, regardless of error. Effect-level `finally`.
+ * Defers fn to the end of this activation, whether it succeeds or
+ * fails, as Go's defer does to the end of a function: the last
+ * deferred runs first.
  * @this {Effect}
  * @param {function(): void} fn
  */
-function finalize(fn) {
+function defer(fn) {
 	if (DEV) {
 		checkCurrent(this);
 	}
-	addHook(this, fn, FLAG_FINALIZE);
+	addHook(this, fn, FLAG_DEFER);
 }
 
-/** finalize on Effect and Compute: a task's run ends as a spawn's does. */
-EffectProto.finalize = ComputeProto.finalize = finalize;
+/** defer on Effect and Compute: a task's run ends as a spawn's does. */
+EffectProto.defer = ComputeProto.defer = defer;
 
 /**
  * c.loading(): checks if one or more tasks are currently loading.
@@ -3538,7 +3539,7 @@ function clearOwned(owner) {
 }
 
 /**
- * Tears down what an owner's run made: the finalizers of a run still in
+ * Tears down what an owner's run made: the deferred fns of a run still in
  * flight, its children, then its cleanups. The first error, a
  * child's teardown's included, goes to the run's own recover handlers,
  * which are dropped after; the others are suppressed.
@@ -3559,7 +3560,7 @@ function clearRun(owner) {
 }
 
 /**
- * Runs a node's teardown: the revoke hooks and then the finalizers of a
+ * Runs a node's teardown: the revoke hooks and then the deferred fns of a
  * run still in flight, its children, last created first, then its
  * cleanups, last registered first. Each is taken off the node before
  * any of them runs, so each runs exactly once; the recover handlers
@@ -3573,8 +3574,8 @@ function clearHooks(node) {
 	node._flag = flag | FLAG_CLEANING;
 	let error = flag & FLAG_REVOKE ? runHooks(node, FLAG_REVOKE) : null;
 	let mark = ERRORS.length;
-	if (flag & FLAG_FINALIZE) {
-		error = firstAt(error, runHooks(node, FLAG_FINALIZE), mark);
+	if (flag & FLAG_DEFER) {
+		error = firstAt(error, runHooks(node, FLAG_DEFER), mark);
 		mark = ERRORS.length;
 	}
 	if (node._owned !== null) {
@@ -3591,7 +3592,7 @@ function clearHooks(node) {
 /**
  * Takes the node's hooks of one kind off it, and calls them.
  * @param {Owner | Receiver} node
- * @param {number} kind - 0 for the cleanups, FLAG_FINALIZE or FLAG_REVOKE
+ * @param {number} kind - 0 for the cleanups, FLAG_DEFER or FLAG_REVOKE
  * @returns {Defect | null} the first error, see callHooks()
  */
 function runHooks(node, kind) {
@@ -3608,7 +3609,7 @@ function runHooks(node, kind) {
 /**
  * Revokes the run of a lazy task that went stale while loading (flush):
  * its revoke hooks run, as a teardown's first stage would. Its answer is
- * dropped, and its finalizers and cleanups wait for the re-run or the
+ * dropped, and its deferred fns and cleanups wait for the re-run or the
  * disposal.
  * @param {Compute} node
  * @returns {Defect | null} the first error, see callHooks()
@@ -3638,29 +3639,29 @@ function cleanupRun(node) {
 
 /**
  * Ends a run that finished, failed or not: its revoke hooks are dropped
- * unrun, as nothing can revoke it any more, and its finalizers run,
- * first registered first. Its cleanups stay.
+ * unrun, as nothing can revoke it any more, and its deferred fns run,
+ * last registered first. Its cleanups stay.
  * @param {Owner | Receiver} node
  * @returns {Defect | null} the first error, see callHooks()
  */
-function clearFinalize(node) {
+function clearDefers(node) {
 	if (node._flag & FLAG_REVOKE) {
 		takeHooks(node, FLAG_REVOKE);
 	}
-	return node._flag & FLAG_FINALIZE ? runHooks(node, FLAG_FINALIZE) : null;
+	return node._flag & FLAG_DEFER ? runHooks(node, FLAG_DEFER) : null;
 }
 
 /**
- * Runs the finalizers of a task's or a spawn's run at its end. One that
+ * Runs the deferred fns of a task's or a spawn's run at its end. One that
  * throws fails a run that ended without an error; a failed run keeps
- * its own, read first, in case a finalizer disposes the node.
+ * its own, read first, in case a deferred fn disposes the node.
  * @param {AsyncReceiver} node
  * @param {*} value - what the run ends with
- * @returns {*} that value, or the finalizer's Defect
+ * @returns {*} that value, or the deferred fn's Defect
  */
-function endFinalize(node, value) {
+function endDefers(node, value) {
 	let failed = node._flag & FLAG_ERROR;
-	let error = clearFinalize(node);
+	let error = clearDefers(node);
 	if (error !== null) {
 		if (failed) {
 			suppress(error);
@@ -3676,7 +3677,7 @@ function endFinalize(node, value) {
  * Adds a hook to the node's hooks (see Hooks).
  * @param {Owner | Receiver} node
  * @param {Function} fn
- * @param {number} kind - 0 for a cleanup, FLAG_FINALIZE, FLAG_REVOKE or
+ * @param {number} kind - 0 for a cleanup, FLAG_DEFER, FLAG_REVOKE or
  *     FLAG_RECOVER
  * @returns {void}
  */
@@ -3687,7 +3688,7 @@ function hook(node, fn, kind) {
 		node._hooks = fn;
 	} else {
 		if (typeof list === "function") {
-			list = node._hooks = [list, flag & (FLAG_FINALIZE | FLAG_REVOKE | FLAG_RECOVER)];
+			list = node._hooks = [list, flag & (FLAG_DEFER | FLAG_REVOKE | FLAG_RECOVER)];
 		}
 		list.push(fn, kind);
 	}
@@ -3696,11 +3697,11 @@ function hook(node, fn, kind) {
 
 /**
  * Takes the hooks of one kind off the node, before any of them runs, so
- * each runs exactly once. The others stay, in order. A finalizer, a
+ * each runs exactly once. The others stay, in order. A deferred fn, a
  * revoke hook or a recover handler is only taken from a node that has
  * one.
  * @param {Owner | Receiver} node
- * @param {number} kind - 0 for the cleanups, FLAG_FINALIZE, FLAG_REVOKE
+ * @param {number} kind - 0 for the cleanups, FLAG_DEFER, FLAG_REVOKE
  *     or FLAG_RECOVER
  * @returns {Hooks} the single fn if it is of that kind, or the list the
  *     kind was taken from, for callHooks() to pick it from
@@ -3710,7 +3711,7 @@ function takeHooks(node, kind) {
 	let flag = node._flag;
 	node._flag = flag & ~kind;
 	if (typeof list === "function") {
-		if ((flag & (FLAG_FINALIZE | FLAG_REVOKE | FLAG_RECOVER)) !== kind) {
+		if ((flag & (FLAG_DEFER | FLAG_REVOKE | FLAG_RECOVER)) !== kind) {
 			return null;
 		}
 		node._hooks = null;
@@ -3718,7 +3719,7 @@ function takeHooks(node, kind) {
 	}
 	/** Cleanups alone are all taken. */
 	let kept = null;
-	if (flag & (FLAG_FINALIZE | FLAG_REVOKE | FLAG_RECOVER)) {
+	if (flag & (FLAG_DEFER | FLAG_REVOKE | FLAG_RECOVER)) {
 		for (let i = 0; i < list.length; i += 2) {
 			if (list[i + 1] !== kind) {
 				if (kept === null) {
@@ -3734,14 +3735,13 @@ function takeHooks(node, kind) {
 }
 
 /**
- * Calls the cleanups or the finalizers in a node's hooks: a single fn,
- * which its caller knows is of that kind, or the pairs of that kind.
- * One that throws does not stop the rest: the first error is returned,
- * for the caller to raise once the teardown has finished, and the
- * others are suppressed.
+ * Calls the hooks of one kind in a node's hooks, last registered first,
+ * as a stack unwinds: a single fn, which its caller knows is of that
+ * kind, or the pairs of that kind. One that throws does not stop the
+ * rest: the first error is returned, for the caller to raise once the
+ * teardown has finished, and the others are suppressed.
  * @param {Function | Array<Function | number>} list
- * @param {number} kind - 0 for the cleanups, last registered first, or
- *     FLAG_FINALIZE, first registered first
+ * @param {number} kind - 0 for the cleanups, FLAG_DEFER or FLAG_REVOKE
  * @returns {Defect | null}
  */
 function callHooks(list, kind) {
@@ -3750,9 +3750,7 @@ function callHooks(list, kind) {
 		return callOne(list);
 	}
 	let error = null;
-	let count = list.length;
-	for (let i = 0; i < count; i += 2) {
-		let j = kind === 0 ? count - 2 - i : i;
+	for (let j = list.length - 2; j >= 0; j -= 2) {
 		if (list[j + 1] === kind) {
 			/** What a call suppressed came first: its own error goes after. */
 			let err = callOne(/** @type {Function} */(list[j]));
@@ -3767,7 +3765,7 @@ function callHooks(list, kind) {
 }
 
 /**
- * Calls one cleanup or finalizer, see callHooks().
+ * Calls one cleanup or deferred fn, see callHooks().
  * @param {Function} fn
  * @returns {Defect | null} what it threw
  */
@@ -4175,7 +4173,7 @@ function declined(node, error) {
 
 /**
  * Aborts an effect's run that threw: drops a held delivery, clears the
- * run's flags and `mask`, runs its finalizers, and ends the run.
+ * run's flags and `mask`, runs its deferred fns, and ends the run.
  * @param {Effect | Subscribe} node
  * @param {*} error
  * @param {number} mask
@@ -4186,8 +4184,8 @@ function abortRun(node, error, mask) {
 		ART._dropStep(/** @type {Effect} */(node));
 	}
 	node._flag &= ~(mask | FLAG_SUSPEND | FLAG_CALLBACK | FLAG_SOFT);
-	if (node._flag & (FLAG_FINALIZE | FLAG_REVOKE)) {
-		suppress(clearFinalize(node));
+	if (node._flag & (FLAG_DEFER | FLAG_REVOKE)) {
+		suppress(clearDefers(node));
 	}
 	return endRun(node, failure(error));
 }
@@ -4404,7 +4402,7 @@ function requeue(queue, count, total) {
 
 /**
  * Drains a queue of effect nodes: checks staleness, updates, handles
- * errors with finalize/recover/dispose, and collects the errors no
+ * errors with defer/recover/dispose, and collects the errors no
  * handler took.
  * @param {Array<Effect>} queue
  * @param {number} count
@@ -4667,7 +4665,7 @@ function flush() {
  * refreshes or disposes is queued, and drains once it has returned;
  * busy, fn runs at once, inside the transaction already running. So
  * does anod when it runs user code at idle on its own, such as a settle
- * with its finalizers, recover handlers and callbacks, or a scope's
+ * with its deferred fns, recover handlers and callbacks, or a scope's
  * disposal: a callback continues its run. What the flush has to throw then, a
  * teardown's error, it throws now: nothing else would. It is batch() too.
  * @param {Function} fn
@@ -4852,7 +4850,7 @@ export const CORE = {
 	defect,
 	disposeScope,
 	endContext,
-	endFinalize,
+	endDefers,
 	endRun,
 	failRun,
 	failed,
