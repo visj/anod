@@ -7,3 +7,4 @@ bench/browser/*
 bench/reactivity/runs/*
 bench/async/runs/*
 bench/report.html
+*.tsbuildinfo
