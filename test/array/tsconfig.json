@@ -1,8 +1,0 @@
-{
-  /* The anod/array tests: as test/tsconfig.json, in a program of their
-   * own, since importing anod/array adds its methods to every context's
-   * type. */
-  "extends": "../tsconfig.json",
-  "include": ["*.ts", "../env/runner.d.ts", "../../global.d.ts", "../../types/_core.d.ts", "../../types/_async.d.ts"],
-  "exclude": []
-}

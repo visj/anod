@@ -66,7 +66,6 @@ import {
 import {
 	Defect,
 	Fault,
-	AsyncContext,
 	Clock,
 	Root,
 	Scope,
@@ -461,7 +460,6 @@ var ComputeProto = Compute.prototype;
 var EffectProto = Effect.prototype;
 var SubscribeProto = Subscribe.prototype;
 var ClockProto = Clock.prototype;
-var AsyncContextProto = AsyncContext.prototype;
 
 
 RootProto._type = TYPE_OWNER;
@@ -2101,7 +2099,7 @@ function writeCompute(node, value) {
 
 /**
  * Brings a stale or pending compute up to date before it is written
- * (writeCompute), or changed in place (anod/array). The caller tests
+ * (writeCompute), or changed in place (c.touch()). The caller tests
  * that it is out of date and has no write queued: one queued already
  * brought it up to date, and later writes in the run keep that.
  * @param {Compute} node
@@ -5404,7 +5402,6 @@ export {
 	makeScope,
 	disposeScope,
 	CYCLE,
-	AsyncContextProto,
 	ClockProto,
 	ComputeProto,
 	ENDED,
@@ -5454,9 +5451,6 @@ export {
 	queueGuardStep,
 	queueStep,
 	raise,
-	ended,
-	refreshWrite,
-	runOrPost,
 	removeDep,
 	runOf,
 	senderCount,

@@ -8,7 +8,6 @@ import { describe, describeDev, test, expect } from "#test-runner";
 import { c } from "#anod";
 import type { EffectReader, ReadonlySignal } from "#anod";
 import { html, svg, h, list } from "#anod-vdom";
-import "#anod-array";
 import type { Child, Html, VNode } from "#anod-vdom";
 
 GlobalRegistrator.register();
@@ -600,33 +599,33 @@ describe("list()", () => {
 	});
 });
 
-describe("arrays changed in place (anod/array)", () => {
+describe("arrays changed in place (c.touch)", () => {
 	type Item = { id: number; label: string };
 	const Row = (item: Item) => html`<li>${item.label}</li>`;
 	const items3 = () => [{ id: 1, label: "a" }, { id: 2, label: "b" }, { id: 3, label: "c" }];
 
-	test("a list follows a signal changed in place: put, splice, push, and clearing", () => {
+	test("a list follows a signal changed in place: swaps, removes, adds, and clearing", () => {
 		const app = page();
 		const items = c.signal<Item[]>(items3());
 		const r = c.render(app, html`<ul>${list(items, "id", Row)}</ul>`);
 		const before = all("li");
-		c.batch(() => {
-			const rows = c.peek(items);
-			c.put(items, 0, rows[2]!);
-			c.put(items, 2, rows[0]!);
+		c.touch(items, (rows) => {
+			const first = rows[0]!;
+			rows[0] = rows[2]!;
+			rows[2] = first;
 		});
 		expect(texts("li")).toEqual(["c", "b", "a"]);
 		expect(all("li")).toEqual([before[2], before[1], before[0]]);
-		c.put(items, 1, { id: 2, label: "B" });
+		c.touch(items, (rows) => { rows[1] = { id: 2, label: "B" }; });
 		expect(texts("li")).toEqual(["c", "B", "a"]);
 		expect(all("li")[1]).toBe(before[1]);
-		c.splice(items, 0, 1);
+		c.touch(items, (rows) => { rows.splice(0, 1); });
 		expect(texts("li")).toEqual(["B", "a"]);
-		c.push(items, { id: 4, label: "d" }, { id: 5, label: "e" });
+		c.touch(items, (rows) => { rows.push({ id: 4, label: "d" }, { id: 5, label: "e" }); });
 		expect(texts("li")).toEqual(["B", "a", "d", "e"]);
-		c.splice(items, 0);
+		c.touch(items, (rows) => { rows.length = 0; });
 		expect(all("li").length).toBe(0);
-		c.push(items, { id: 6, label: "f" });
+		c.touch(items, (rows) => { rows.push({ id: 6, label: "f" }); });
 		expect(texts("li")).toEqual(["f"]);
 		c.dispose(r);
 	});
@@ -644,11 +643,11 @@ describe("arrays changed in place (anod/array)", () => {
 		}
 		const r = c.render(app, h(L));
 		const before = all("li");
-		c.put(items, 1, { id: 2, label: "B" });
+		c.touch(items, (rows) => { rows[1] = { id: 2, label: "B" }; });
 		expect(texts("li")).toEqual(["a", "B", "c"]);
 		expect(all("li")).toEqual(before);
 		expect(runs).toBe(4);
-		c.reverse(items);
+		c.touch(items, (rows) => { rows.reverse(); });
 		expect(texts("li")).toEqual(["c", "B", "a"]);
 		expect(runs).toBe(4);
 		c.dispose(r);
@@ -665,11 +664,11 @@ describe("arrays changed in place (anod/array)", () => {
 			return html`<p>${arr}</p>${h(Count, { items: arr })}<ul>${list(arr, (s) => s, (s) => html`<li>${s}</li>`)}</ul>`;
 		}
 		const r = c.render(app, h(C));
-		c.push(items, "c");
+		c.touch(items, (arr) => { arr.push("c"); });
 		expect(one("p").textContent).toBe("abc");
 		expect(one("b").textContent).toBe("3");
 		expect(texts("li")).toEqual(["a", "b", "c"]);
-		c.sort(items, (x, y) => (x < y ? 1 : -1));
+		c.touch(items, (arr) => { arr.sort((x, y) => (x < y ? 1 : -1)); });
 		expect(one("p").textContent).toBe("cba");
 		expect(texts("li")).toEqual(["c", "b", "a"]);
 		c.dispose(r);

@@ -46,14 +46,6 @@ const SOURCES = [
 	"src/index.js"
 ];
 
-/**
- * anod/array, type-checked only, against externs/anod-array.js: it
- * installs methods on the engine's contexts, so it belongs in the same
- * compilation as the engine. A closure build of a program that uses it
- * compiles anod's sources with src/array.js, and adds those externs.
- */
-const ARRAY_SOURCES = ["src/array.js"];
-
 const FLAGS = [
 	"--warning_level", "VERBOSE",
 	"--compilation_level", "ADVANCED",
@@ -91,10 +83,8 @@ if (check) {
 	const output = compile([
 		...FLAGS,
 		"--externs", "externs/anod-async.js",
-		"--externs", "externs/anod-array.js",
 		"--checks_only",
-		...SOURCES.flatMap((file) => ["--js", file]),
-		...ARRAY_SOURCES.flatMap((file) => ["--js", file])
+		...SOURCES.flatMap((file) => ["--js", file])
 	]);
 	/** A clean program prints nothing. */
 	if (output.trim() !== "") {

@@ -35,12 +35,6 @@
       "development": "./dist/dev/dom.js",
       "import": "./dist/dom.js"
     },
-    "./array": {
-      "types": "./dist/array.d.ts",
-      "src": "./src/array.js",
-      "development": "./dist/dev/array.js",
-      "import": "./dist/array.js"
-    },
     "./vdom": {
       "types": "./dist/vdom.d.ts",
       "src": "./src/vdom.js",
@@ -60,8 +54,6 @@
     "dist/internal.d.ts",
     "dist/dom.js",
     "dist/dom.d.ts",
-    "dist/array.js",
-    "dist/array.d.ts",
     "dist/vdom.js",
     "dist/vdom.d.ts",
     "dist/_core.js",
@@ -76,7 +68,6 @@
     "test": "bun test",
     "test:all": "bun scripts/test.js",
     "test:dom": "bun test ./test/dom/dom.run.ts",
-    "test:array": "bun test ./test/array/array.run.ts",
     "test:vdom": "bun test ./test/vdom/vdom.run.ts",
     "test:coverage": "node --expose-gc --test --experimental-test-coverage --test-coverage-include='src/**' test/*.test.ts test/*/*.test.ts",
     "lint": "oxlint --report-unused-disable-directives-severity=error test",
@@ -157,12 +148,6 @@
       "dist": "./dist/dom.js",
       "development": "./dist/dev/dom.js",
       "default": "./src/dom.js"
-    },
-    "#anod-array": {
-      "types": "./types/array.d.ts",
-      "dist": "./dist/array.js",
-      "development": "./dist/dev/array.js",
-      "default": "./src/array.js"
     },
     "#anod-vdom": {
       "types": "./types/vdom.d.ts",

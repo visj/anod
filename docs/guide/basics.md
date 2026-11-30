@@ -90,7 +90,7 @@ c.touch(shape, (s) => {
 });
 ```
 
-`c.touch(x, fn)` is for a value you change in place, such as an object or an array you keep. `fn` changes it, and what it returns is ignored. Then the subscribers are told, as for a write that changed the value. It lands as `c.set()` does, `fn` included: from outside any run, `fn` runs at once, on what a read gives; from a run, it is queued, and runs when the tick's writes land, on what the writes queued before it left. So no run sees an object change under it. `c.touch(x)` without `fn` only tells them. A post's `c.touch()` takes no `fn`: a failed post takes its writes back, and a change made in place can't be taken back.
+`c.touch(x, fn)` is for a value you change in place, such as an object or an array you keep. `fn` changes it, and what it returns is ignored. Then the subscribers are told, as for a write that changed the value. It lands as `c.set()` does, `fn` included: from outside any run, `fn` runs at once, on what a read gives; from a run, it is queued, and runs when the tick's writes land, on what the writes queued before it left. So no run sees an object change under it. Make several changes in one `fn`, such as a loop of pushes: they land together, and the subscribers are told once. `c.touch(x)` without `fn` only tells them. A post's `c.touch()` takes no `fn`: a failed post takes its writes back, and a change made in place can't be taken back.
 
 A change made in place is still the same object: anything that kept it from an earlier tick sees the change. And a compute that returns the same object passes no change on: its readers aren't told, unless it calls `c.equal(false)`.
 

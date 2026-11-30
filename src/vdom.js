@@ -32,7 +32,7 @@
  * template, as JSX drops it, but in <pre> and <textarea>.
  *
  * A render that runs was told something changed. An array changed in
- * place (anod/array) is the same object it was, so an array is never
+ * place (c.touch()) is the same object it was, so an array is never
  * taken as unchanged for being the same: a list() keeps a copy of its
  * items to compare with, an array child is patched again, and a
  * template component given an array runs again.
@@ -1193,7 +1193,7 @@ function setRows(c, m, items) {
 	}
 	/**
 	 * The items are copied, with their keys: an array changed in place
-	 * (anod/array) is the same object next time, and what it held is
+	 * (c.touch()) is the same object next time, and what it held is
 	 * what the next change is compared with.
 	 */
 	let count = items.length;
