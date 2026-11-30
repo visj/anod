@@ -1,7 +1,7 @@
 import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status, Mode } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Post, RootContext, Spawn, Task } from "#anod";
+import type { Channel, Compute, Post, RootContext, Signal, Spawn, SpawnReader, Task } from "#anod";
 import type { Deferred } from "#test-runner";
 
 const tick = () => Promise.resolve();
@@ -309,6 +309,64 @@ describe("steps: a suspend in a callback continues the run", () => {
 		await settle();
 		expect(c.peek(t)).toBe(22);
 		c.dispose(r);
+	});
+
+	/** One read before the step makes a single dep; the compute read in
+	 *  the step is tracked all the same, though its change only marks the
+	 *  task pending. */
+	test("a compute read in a step, after one read in the fn, is tracked", async () => {
+		const a = c.signal(1);
+		const s = c.signal(1);
+		const xc = c.compute((cx) => cx.get(s) * 100);
+		const t = c.task((cx) => {
+			const v = cx.get(a);
+			cx.suspend(Promise.resolve(), () => v + cx.get(xc));
+		});
+		const seen: (string | void)[] = [];
+		const app = c.root((r) => {
+			r.effect((cx) => {
+				seen.push(cx.loading(t) ? "loading" : cx.get(t));
+			});
+		});
+		await settle();
+		expect(seen).toEqual(["loading", 101]);
+		c.set(s, 2);
+		await settle();
+		expect(seen[seen.length - 1]).toBe(201);
+		c.dispose(app);
+		c.dispose(t);
+		c.dispose(xc);
+	});
+
+	test("a dep read in the fn in one run and in the step in the next stays tracked", async () => {
+		const flag = c.signal(true);
+		const x = c.signal(0);
+		let runs = 0;
+		const t = c.task(
+			(cx) => {
+				runs++;
+				const f = cx.get(flag);
+				if (f) {
+					cx.get(x);
+				}
+				return cx.suspend(Promise.resolve(), () => {
+					if (!f) {
+						cx.get(x);
+					}
+					return runs;
+				});
+			},
+			void 0,
+			Mode.Eager
+		);
+		await settle();
+		c.set(flag, false);
+		await settle();
+		expect(runs).toBe(2);
+		c.set(x, 1);
+		await settle();
+		expect(runs).toBe(3);
+		c.dispose(t);
 	});
 
 	test("the task runs again correctly after a chain with a loading step", async () => {
@@ -967,6 +1025,129 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 		d.resolve(1);
 		await settle();
 		expect(log).toEqual(["step1"]);
+	});
+
+	test("a step that reads a stale compute between two writes lands both writes together", async () => {
+		const a = c.signal(0);
+		const b = c.signal(0);
+		const x = c.signal(0);
+		const seen: number[][] = [];
+		const d = deferred();
+		const r = c.root((r) => {
+			const lazy = r.compute((cx) => cx.get(x), 0, Mode.Lazy);
+			r.effect((cx) => {
+				seen.push([cx.get(a), cx.get(b)]);
+			});
+			r.spawn((cx) => {
+				cx.suspend(d.promise, () => {
+					cx.set(a, 1);
+					cx.get(lazy);
+					cx.set(b, 1);
+				});
+			});
+		});
+		d.resolve();
+		await settle();
+		expect(seen).toEqual([[0, 0], [1, 1]]);
+		c.dispose(r);
+	});
+
+	test("a step that creates a child between two writes lands both writes together", async () => {
+		const a = c.signal(0);
+		const b = c.signal(0);
+		const seen: number[][] = [];
+		const d = deferred();
+		const r = c.root((r) => {
+			r.effect((cx) => {
+				seen.push([cx.get(a), cx.get(b)]);
+			});
+			r.spawn((cx) => {
+				cx.suspend(d.promise, () => {
+					cx.set(a, 1);
+					cx.effect(() => {});
+					cx.set(b, 1);
+				});
+			});
+		});
+		d.resolve();
+		await settle();
+		expect(seen).toEqual([[0, 0], [1, 1]]);
+		c.dispose(r);
+	});
+
+	/** Until a step returns the graph holds still: whatever it calls on
+	 *  its context after a write, a read back still gives the old value. */
+	interface Env { x: Signal<number>; ch: Channel<number>; lazy: Compute<number>; task: Task<number> }
+	const entries: [string, (cx: SpawnReader, e: Env) => unknown][] = [
+		["c.get(a stale compute)", (cx, e) => cx.get(e.lazy)],
+		["c.peek(a stale compute)", (cx, e) => cx.peek(e.lazy)],
+		["c.loading(a lazy task)", (cx, e) => cx.loading(e.task)],
+		["c.compute(fn)", (cx, e) => cx.compute((cx) => cx.get(e.x))],
+		["c.effect(fn)", (cx, e) => cx.effect((cx) => cx.get(e.x))],
+		["c.task(fn)", (cx, e) => cx.task((cx) => Promise.resolve(cx.get(e.x)))],
+		["c.spawn(fn)", (cx, e) => cx.spawn((cx) => { cx.get(e.x); })],
+		["c.subscribe(dep, fn)", (cx, e) => cx.subscribe(e.x, () => {})],
+		["channel(value)", (cx) => cx.channel(5)],
+		["c.post(channel, fn)", (cx, e) => cx.post(e.ch, () => {})],
+		["c.refresh()", (cx) => cx.refresh()],
+		["c.suspend(promise)", (cx) => cx.suspend(new Promise(() => {}), () => {})],
+	];
+	for (const [name, action] of entries) {
+		test("a step still reads its own write as the old value after " + name, async () => {
+			const a = c.signal(0);
+			const d = deferred();
+			const log: number[] = [];
+			/** Stops the spawn's own re-run (from c.refresh()) from waiting again. */
+			let first = true;
+			const r = c.root((r) => {
+				const x = r.signal(0);
+				const e: Env = {
+					x,
+					ch: r.channel(0),
+					lazy: r.compute((cx) => cx.get(x), 0, Mode.Lazy),
+					task: r.task((cx) => Promise.resolve(cx.get(x)), 0, Mode.Lazy),
+				};
+				r.spawn((cx) => {
+					if (!first) {
+						return;
+					}
+					first = false;
+					cx.suspend(d.promise, () => {
+						cx.set(a, 1);
+						action(cx, e);
+						log.push(cx.peek(a));
+					});
+				});
+			});
+			d.resolve();
+			await settle();
+			expect(log).toEqual([0]);
+			expect(c.peek(a)).toBe(1);
+			c.dispose(r);
+		});
+	}
+
+	test("a step that disposes another node keeps its writes and the disposal for the step's end", async () => {
+		const a = c.signal(0);
+		const d = deferred();
+		const log: string[] = [];
+		const r = c.root((r) => {
+			const other = r.effect((cx) => {
+				cx.cleanup(() => log.push("cleanup"));
+			});
+			r.spawn((cx) => {
+				cx.suspend(d.promise, () => {
+					cx.set(a, 1);
+					cx.dispose(other);
+					log.push("a=" + cx.peek(a));
+				});
+			});
+		});
+		d.resolve();
+		await settle();
+		expect(log).toEqual(["a=0", "cleanup"]);
+		expect(c.peek(a)).toBe(1);
+		c.dispose(r);
 	});
 });
 

@@ -173,5 +173,60 @@ describe("batch", () => {
             expect(log).toEqual([[0, 0], [0, 1]]);
             expect(c.peek(s1)).toBe(0);
         });
+
+        test("an effect a write notified before a throwing updater runs in that flush, and again on the next write", () => {
+            const s1 = c.signal(0);
+            const s2 = c.signal(0);
+            let runs = 0;
+            c.effect(s1, () => { runs++; });
+            expect(() => c.batch(() => {
+                c.set(s1, 1);
+                c.set(s2, () => { throw new Error("u"); });
+            })).toThrow();
+            expect(runs).toBe(2);
+            c.set(s1, 2);
+            expect(runs).toBe(3);
+        });
+
+        test("a signal whose updater threw takes later batched writes", () => {
+            const s1 = c.signal(0);
+            const s2 = c.signal(0);
+            expect(() => c.batch(() => {
+                c.set(s1, () => { throw new Error("u"); });
+                c.set(s2, 1);
+            })).toThrow();
+            c.batch(() => { c.set(s1, 7); });
+            expect(c.peek(s1)).toBe(7);
+        });
+    });
+
+    describe("flush() inside a run", () => {
+        test("flush() in an effect with siblings queued drains nothing more, and the effect lives on", () => {
+            const s1 = c.signal(0);
+            let errors = 0;
+            let runs = 0;
+            c.root(r => {
+                r.recover(() => { errors++; return true; });
+                r.effect(s1, () => { runs++; flush(); });
+                r.effect(s1, () => { });
+            });
+            c.set(s1, 1);
+            expect(errors).toBe(0);
+            c.set(s1, 2);
+            expect(runs).toBe(3);
+        });
+
+        test("flush() in a compute leaves its value alone", () => {
+            const s1 = c.signal(0);
+            let c1!: Compute<number>;
+            c.root(r => {
+                r.recover(() => true);
+                c1 = r.compute(c => { const v = c.get(s1); flush(); return v; });
+                r.effect(c => { c.get(c1); });
+                r.effect(s1, () => { });
+            });
+            c.set(s1, 1);
+            expect(c.peek(c1)).toBe(1);
+        });
     });
 });

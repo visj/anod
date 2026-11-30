@@ -2,7 +2,7 @@ import { describe, test, expect, expectCollected, thrown, deferred } from "#test
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import type { Disposable } from "#anod-internal";
-import type { Compute, Effect, Root, RootContext, Signal, Spawn, Subscribe } from "#anod";
+import type { Compute, Effect, Root, RootContext, Signal, Spawn, Subscribe, Task } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -134,6 +134,30 @@ describe("dispose", () => {
             // the fn is skipped, so it never sees the disposed dep's null
             expect(calls).toBe(1);
         });
+
+        test("bound effect fails with ILLEGAL_READ when it re-runs after dep1 is disposed, without calling its fn", () => {
+            let dep!: Compute<number>;
+            const other = c.root((r) => {
+                dep = r.compute(() => 1);
+            });
+            const errors: string[] = [];
+            let calls = 0;
+            let e!: Effect;
+            c.root((r) => {
+                r.recover((err) => {
+                    errors.push((err.error as Error).message);
+                    return true;
+                });
+                e = r.effect(dep, () => {
+                    calls++;
+                });
+            });
+            c.dispose(other);
+            c.refresh(e);
+            expect(calls).toBe(1);
+            expect(errors.length).toBe(1);
+            expect(errors[0]).toMatch(/disposed/);
+        });
     });
 
     describe("disposed owner guards", () => {
@@ -203,6 +227,26 @@ describe("dispose", () => {
             // taskA should now be in error state
             expect(taskA.is(Status.Error)).toBe(true);
             expect(taskA.is(Status.Loading)).toBe(false);
+        });
+
+        test("a waiting task that does not catch it settles with the PANIC Defect, not wrapped again", async () => {
+            let taskRoot!: Root;
+            let task!: Task<never>;
+            let waiter!: Task<unknown>;
+            const r = c.root((r) => {
+                taskRoot = r.root((rt) => {
+                    task = rt.task((cx) => cx.suspend(new Promise<never>(() => {}), (v) => v));
+                });
+                waiter = r.task((cx) => cx.suspend(task, (v) => v));
+            });
+            c.dispose(taskRoot);
+            await settle();
+            expect(waiter.is(Status.Error)).toBe(true);
+            const v = c.peek(waiter) as Defect<Error>;
+            expect(v).toBeInstanceOf(Defect);
+            expect(v.type).toBe(Defect.Panic);
+            expect(v.error.message).toBe("Awaited task was disposed");
+            c.dispose(r);
         });
 
         test("task dispose panics awaiting spawn (self-recover keeps alive)", async () => {
@@ -824,6 +868,35 @@ describe("a dispose made while busy is scheduled", () => {
         expect(err.error.message).toBe("x");
         expect(e.is(Status.Disposed)).toBe(true);
         expect(log).toEqual([0]);
+    });
+
+    test("a dispose an effect queues survives another effect throwing in the same flush", () => {
+        const s = c.signal(0);
+        const other = c.signal(0);
+        let runs = 0;
+        let victim!: Effect;
+        c.root((r) => {
+            victim = r.effect((cx) => {
+                cx.get(other);
+                runs++;
+            });
+            r.effect((cx) => {
+                const v = cx.get(s);
+                cx.effect(() => { });
+                if (v === 1) {
+                    cx.dispose(victim);
+                }
+            });
+            r.effect((cx) => {
+                if (cx.get(s) === 1) {
+                    throw new Error("boom");
+                }
+            });
+        });
+        expect(() => c.set(s, 1)).toThrow();
+        c.set(other, 1);
+        expect(victim.is(Status.Disposed)).toBe(true);
+        expect(runs).toBe(1);
     });
 });
 

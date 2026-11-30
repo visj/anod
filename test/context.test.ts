@@ -63,6 +63,30 @@ describe("a context belongs to one activation", () => {
 		expect(ctx.current()).toBe(false);
 	});
 
+	test("a write that takes the place of a load ends the context after its cleanups ran with it, and the step never runs", async () => {
+		const d = deferred<number>();
+		const log: string[] = [];
+		let ctx!: TaskReader;
+		const t = c.task((c) => {
+			// oxlint-disable-next-line anod/no-context-escape -- pins when a kept context ends
+			ctx = c;
+			c.cleanup(() => log.push("cleanup current=" + c.current()));
+			return c.suspend(d.promise, (v) => {
+				log.push("resumed");
+				return v;
+			});
+		}, 0);
+		c.peek(t);
+		c.set(t, 9);
+		expect(ctx.current()).toBe(false);
+		expect(() => ctx.set(c.signal(0), 1)).toThrow(ENDED);
+		d.resolve(1);
+		await settle();
+		expect(log).toEqual(["cleanup current=true"]);
+		expect(c.peek(t)).toBe(9);
+		c.dispose(t);
+	});
+
 	test("a bound task's and a bound spawn's context end too", () => {
 		const s = c.signal(0);
 		const ctxs: (TaskContext | SpawnContext)[] = [];
@@ -188,6 +212,10 @@ describe("an ended context", () => {
 			// @ts-expect-error: is() takes a Status; this pins what other values read
 			expect(() => ctx!.is(1)).toThrow(ENDED);
 			expect(() => ctx!.refresh()).toThrow(ENDED);
+			expect(() => ctx!.touch(s)).toThrow(ENDED);
+			expect(() => ctx!.touch(s, () => {})).toThrow(ENDED);
+			expect(() => ctx!.batch(() => 1)).toThrow(ENDED);
+			expect(() => ctx!.guard(() => {})).toThrow(ENDED);
 			expect(ctx!.peek(s)).toBe(1);
 		}
 		expect(c.peek(s)).toBe(1);
@@ -244,6 +272,70 @@ describe("an ended context", () => {
 		expect(log).toEqual(["spawn cleanup", "spawn finalize", "task cleanup", "task finalize"]);
 		c.dispose(sp);
 		c.dispose(t);
+	});
+});
+
+describe("version() in a teardown", () => {
+	test("a task's cleanup during a re-run sees its own run's version", async () => {
+		const s = c.signal(0);
+		const runs: number[] = [];
+		const cleanups: number[] = [];
+		const r = c.root((r) => {
+			const t = r.task(s, (v, c) => {
+				runs.push(c.version());
+				c.cleanup(() => cleanups.push(c.version()));
+				return Promise.resolve(v);
+			});
+			r.effect((c) => { c.get(t); });
+		});
+		await settle();
+		c.set(s, 1);
+		await settle();
+		expect(cleanups[0]).toBe(runs[0]);
+		c.dispose(r);
+	});
+
+	test("a sync effect's and a sync compute's cleanups see their own run's version", () => {
+		const s = c.signal(0);
+		const log: string[] = [];
+		const r = c.root((r) => {
+			r.effect((c) => {
+				const v = c.get(s) + ":" + c.version();
+				c.cleanup(() => log.push("effect " + v + " " + c.version()));
+			});
+			const n = r.compute((c) => {
+				const v = c.get(s) + ":" + c.version();
+				c.controller();
+				c.cleanup(() => log.push("compute " + v + " " + c.version()));
+				return v;
+			});
+			r.effect((c) => { c.get(n); });
+		});
+		c.set(s, 1);
+		expect(log.length).toBe(2);
+		for (const line of log) {
+			const [, v, seen] = line.split(" ");
+			expect(seen).toBe(v.split(":")[1]);
+		}
+		c.dispose(r);
+	});
+
+	test("a spawn's cleanup sees its run's version on disposal, and the context gives -1 after", () => {
+		const s = c.signal(0);
+		const log: boolean[] = [];
+		let kept!: SpawnReader;
+		const r = c.root((r) => {
+			r.spawn((c) => {
+				c.get(s);
+				// oxlint-disable-next-line anod/no-context-escape -- what an ended context does
+				kept = c;
+				const v = c.version();
+				c.cleanup(() => log.push(c.version() === v));
+			});
+		});
+		c.dispose(r);
+		expect(log).toEqual([true]);
+		expect(kept.version()).toBe(-1);
 	});
 });
 

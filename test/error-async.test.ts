@@ -21,7 +21,8 @@ function runIsolated<T = unknown>(body: string): T {
     const src = new URL("../src/index.js", import.meta.url).href;
     const script = `import { c, Status, Defect } from ${JSON.stringify(src)};\n` +
         `const isFatal = (e) => e !== null && typeof e === "object" && e.type === Defect.Fatal;\n` +
-        `const errorsOf = (e) => [e.error].concat((e.inner || []).map((x) => x.error));\n` + body;
+        `const errorsOf = (e) => [e.error].concat((e.inner || []).map((x) => x.error));\n` +
+        `function deferred() { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; }\n` + body;
     const args = process.versions.bun !== void 0 ? ["-e", script] : ["--input-type=module", "-e", script];
     const out = spawnSync(process.execPath, args, { encoding: "utf8" });
     try {
@@ -240,6 +241,43 @@ describe("a spawn that fails in a step", () => {
         `);
         expect(res).toEqual({ log: ["owner0 continuation failed"], rejected: [] });
     });
+
+    /** The step runs, then the owner's re-run disposes the spawn in its
+     *  teardown: the cleanup's error belongs to the owner's run 0. */
+    test("a spawn whose step ran, disposed by its owner's re-run: its cleanup's error does not reach the owner's new run's handler", () => {
+        const res = runIsolated<{ log: string[]; rejected: unknown[] }>(`
+            const route = c.signal(0);
+            const log = [];
+            const rejected = [];
+            process.on("unhandledRejection", (e) => rejected.push(e && e.error));
+            let res, go;
+            const q = new Promise((r) => (go = r));
+            /** A job queued right behind the step's: it re-runs the spawn's owner. */
+            q.then(() => c.set(route, 1));
+            c.root((r) => {
+                r.recover((err) => { log.push("root " + err.error); });
+                r.effect((cx) => {
+                    const v = cx.get(route);
+                    cx.recover((err) => { log.push("owner" + v + " " + err.error); });
+                    cx.spawn((cx) => {
+                        cx.cleanup(() => {
+                            throw "cleanup" + v;
+                        });
+                        if (v === 0) {
+                            cx.suspend(new Promise((r) => (res = r)), () => {
+                                log.push("continued");
+                            });
+                        }
+                    });
+                });
+            });
+            res();
+            go();
+            setTimeout(() => console.log(JSON.stringify({ log, rejected })), 20);
+        `);
+        expect(res.log).toEqual(["continued", "owner0 cleanup0"]);
+        expect(res.rejected).toEqual([]);
+    });
 });
 
 describe("c.fatal() in a step", () => {
@@ -268,6 +306,73 @@ describe("c.fatal() in a step", () => {
             }, 20);
         `);
         expect(res).toEqual({ caught: true, fatal: false, after: 1, disposedInStep: false, disposed: true, rejected: ["async"] });
+    });
+
+    /** A tree a fatal has ended runs nothing more: a sibling waiter of the
+     *  same task, resumed in the same settle, is skipped. */
+    test("after c.fatal() in one waiter's callback, a sibling waiter of the same tree does not run its callback", () => {
+        let resolveT!: (value: number) => void, t!: Task<number>;
+        const out = c.signal(0);
+        const log: string[] = [];
+        const r1 = c.root((c) => {
+            t = c.task<number>((c) => {
+                c.suspend<number>((res) => {
+                    resolveT = res;
+                });
+            });
+            c.effect((c) => {
+                log.push("out " + c.get(out));
+            });
+        });
+        c.root((c) => {
+            c.spawn((c) => {
+                c.suspend(t, () => {
+                    c.fatal("stop");
+                });
+            });
+            c.spawn((c) => {
+                c.suspend(t, (v) => {
+                    log.push("sibling ran");
+                    c.set(out, v);
+                });
+            });
+        });
+        const err = thrown(() => resolveT(1));
+        expect(err.type).toBe(Defect.Fatal);
+        expect(log).toEqual(["out 0"]);
+        c.dispose(r1);
+    });
+
+    /** The sibling's step is checked when its promise resolves, after the
+     *  fatal ended the tree, so it never runs and its write never lands. */
+    test("after c.fatal() in a step, a sibling's step of the same tree does not run nor write", () => {
+        const res = runIsolated<{ log: string[]; rejected: unknown[] }>(`
+            const out = c.signal(0);
+            const log = [];
+            const rejected = [];
+            process.on("unhandledRejection", (e) => rejected.push(e && e.type));
+            const dA = deferred(), dB = deferred();
+            c.root((c) => { c.effect((c) => log.push("out " + c.get(out))); });
+            c.root((c) => {
+                c.cleanup(() => log.push("root cleanup"));
+                c.spawn((c) => {
+                    c.suspend(dA.promise, () => {
+                        try { c.fatal("stop"); } catch (e) {}
+                    });
+                });
+                c.spawn((c) => {
+                    c.suspend(dB.promise, () => {
+                        log.push("sibling continued");
+                        c.set(out, 1);
+                    });
+                });
+            });
+            dA.resolve();
+            dB.resolve();
+            setTimeout(() => console.log(JSON.stringify({ log, rejected })), 20);
+        `);
+        expect(res.rejected).toEqual([Defect.Fatal]);
+        expect(res.log).toEqual(["out 0", "root cleanup"]);
     });
 });
 
@@ -429,6 +534,41 @@ describe("Defect identity through suspends", () => {
         await settle();
         expect([got.type, got.error]).toEqual([Defect.Panic, "x"]);
     });
+
+    /**
+     * A disposed task never answers, so its waiters get a PANIC: an
+     * expected abort, not a crash (FATAL) nor a task's answer (REFUSE).
+     * It is made once, so every waiter, through recover or onReject,
+     * gets the very same Defect.
+     */
+    test("a disposed task rejects every waiter with the same PANIC Defect", async () => {
+        const seen: Defect<Error>[] = [];
+        let taskRoot;
+        let task!: Task<unknown>;
+        const r = c.root((r) => {
+            taskRoot = r.root((rt) => {
+                task = rt.task((cx) => cx.suspend(never(), (v) => v));
+            });
+            r.spawn((cx) => {
+                cx.recover((err) => {
+                    seen.push(err as Defect<Error>);
+                    return true;
+                });
+                cx.suspend(task, () => { });
+            });
+            r.spawn((cx) => cx.suspend(task, () => { }, (err) => {
+                seen.push(err as Defect<Error>);
+            }));
+        });
+        c.dispose(taskRoot);
+        await later(5);
+        expect(seen.length).toBe(2);
+        expect(seen[0]).toBe(seen[1]);
+        expect(seen[0]).toBeInstanceOf(Defect);
+        expect(seen[0].type).toBe(Defect.Panic);
+        expect(seen[0].error.message).toBe("Awaited task was disposed");
+        c.dispose(r);
+    });
 });
 
 describe("a task that fails", () => {
@@ -508,6 +648,45 @@ describe("a task that fails", () => {
         expect(t.is(Status.Loading)).toBe(false);
         expect((c.peek(t) as Defect).type).toBe(Defect.Panic);
         expect((c.peek(t) as Defect).error).toBe("now");
+    });
+
+    /** The fn refuses, then returns a thenable, so its value settles a
+     *  microtask later: until then, every error a reader sees is a Defect,
+     *  never the previous value. */
+    test("c.refuse() in a fn that returns a promise: a reader in the same flush never sees the previous value as the error", async () => {
+        const s = c.signal(5);
+        const t = c.task((cx) => {
+            const v = cx.get(s);
+            if (v < 0) {
+                return Promise.resolve(cx.refuse("negative"));
+            }
+            return Promise.resolve(v * 2);
+        });
+        await settle();
+        const caught: unknown[] = [];
+        const rejected: (Defect<unknown> | null)[] = [];
+        c.effect((cx) => {
+            cx.get(s);
+            try {
+                cx.get(t);
+            } catch (err) {
+                caught.push(err);
+            }
+            rejected.push(cx.error(t));
+        });
+        c.set(s, -1);
+        for (const err of caught) {
+            expect(err instanceof Defect).toBe(true);
+        }
+        for (const err of rejected) {
+            expect(err === null || err instanceof Defect).toBe(true);
+        }
+        if (t.is(Status.Error)) {
+            expect(c.peek(t) instanceof Defect).toBe(true);
+        }
+        await settle();
+        expect(t.is(Status.Error)).toBe(true);
+        expect((c.peek(t) as Defect).type).toBe(Defect.Refuse);
     });
 });
 
@@ -947,6 +1126,30 @@ describe("a write made in a step whose readers fail", () => {
             }, 20);
         `);
         expect(out).toEqual({ log: ["continued", "cleanup"], caught: [] });
+    });
+
+    /** The step's write lands before its guard, and fails a reader with
+     *  no handler, an unhandled rejection: the guard still lands. */
+    test("a guard still lands when the writes its step queued before it fail", () => {
+        const out = runIsolated<{ a: number; b: number; errors: string[] }>(`
+            const errors = [];
+            process.on("unhandledRejection", (e) => { errors.push(String(e && e.error ? e.error.message : e)); });
+            const a = c.signal(0);
+            const b = c.signal(0);
+            c.root((r) => { r.effect((c) => { if (c.get(a) === 1) throw new Error("boom"); }); });
+            c.root((r) => {
+                r.spawn((c) => {
+                    c.suspend(Promise.resolve(), () => {
+                        c.set(a, 1);
+                        c.guard((c) => c.set(b, 1));
+                    });
+                });
+            });
+            setTimeout(() => console.log(JSON.stringify({ a: c.peek(a), b: c.peek(b), errors })), 5);
+        `);
+        expect(out.a).toBe(1);
+        expect(out.errors).toEqual(["boom"]);
+        expect(out.b).toBe(1);
     });
 });
 

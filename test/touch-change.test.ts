@@ -1,5 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Status } from "#anod";
+import type { Compute } from "#anod";
 
 /* c.touch(s, fn): changes a value in place, and notifies. fn runs     */
 /* when the touch lands, as a write's updater does: at once outside any */
@@ -298,5 +299,13 @@ describe("c.touch(compute, fn)", () => {
     c.touch(d);
     expect(runs).toBe(2);
     expect(d.is(Status.Error)).toBe(true);
+  });
+
+  test("fn may dispose the compute's owner", () => {
+    let comp!: Compute<{ n: number; }>;
+    const r = c.root((r) => { comp = r.compute(() => ({ n: 1 })); });
+    expect(() => c.touch(comp, () => c.dispose(r))).not.toThrow();
+    expect(comp.is(Status.Disposed)).toBe(true);
+    expect(() => c.touch(comp)).toThrow();
   });
 });

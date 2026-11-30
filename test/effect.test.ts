@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Mode, Status } from "#anod";
-import type { Effect, RootContext } from "#anod";
+import type { Effect, RootContext, Signal } from "#anod";
 
 describe("effect", () => {
     describe("modifies signals", () => {
@@ -307,6 +307,22 @@ describe("effect", () => {
             expect(order).toEqual(["leaf"]);
             c.set(a, 1);
             expect(order).toEqual(["leaf", "p", "m", "leaf"]);
+        });
+
+        test("a child reads a signal its parent made in the same run: writes to it run the child, the parent's re-run replaces both", () => {
+            const s1 = c.signal(1);
+            const seen: number[] = [];
+            let local!: Signal<number>;
+            c.root(r => {
+                r.effect(c => {
+                    local = c.signal(c.get(s1) * 100);
+                    c.effect(c => { seen.push(c.get(local)); });
+                });
+            });
+            c.set(local, 101);
+            c.set(s1, 2);
+            c.set(local, 201);
+            expect(seen).toEqual([100, 101, 200, 201]);
         });
     });
 

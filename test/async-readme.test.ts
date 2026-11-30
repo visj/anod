@@ -36,6 +36,97 @@ function fakeApi() {
     return api;
 }
 
+/** Lets every microtask and one macrotask run. */
+const idle = () => new Promise<void>((r) => setTimeout(r, 0));
+
+/** A request to the fake server: it settles once, with what the test responds. */
+interface Req { key: string; settled: boolean; aborted: boolean; resolve(v: unknown): void; reject(e: unknown): void }
+
+/**
+ * A fake server: every request is a deferred, and `log` records each
+ * "req key" and "abort key" in order. An abort rejects the request.
+ */
+function fakeServer() {
+    const log: string[] = [];
+    const reqs: Req[] = [];
+    function call<T = string>(key: string, signal?: AbortSignal): Promise<T> {
+        let res!: (value: T) => void, rej!: (error: unknown) => void;
+        const promise = new Promise<T>((a, b) => {
+            res = a;
+            rej = b;
+        });
+        const req: Req = {
+            key,
+            settled: false,
+            aborted: false,
+            resolve(v) {
+                if (!req.settled) {
+                    req.settled = true;
+                    res(v as T);
+                }
+            },
+            reject(e) {
+                if (!req.settled) {
+                    req.settled = true;
+                    rej(e);
+                }
+            }
+        };
+        log.push("req " + key);
+        reqs.push(req);
+        if (signal) {
+            const onAbort = () => {
+                if (req.settled) {
+                    return;
+                }
+                req.aborted = true;
+                log.push("abort " + key);
+                req.reject(new Error("AbortError"));
+            };
+            if (signal.aborted) {
+                onAbort();
+            } else {
+                signal.addEventListener("abort", onAbort, { once: true });
+            }
+        }
+        return promise;
+    }
+    function find(key: string) {
+        for (let i = 0; i < reqs.length; i++) {
+            if (reqs[i].key === key && !reqs[i].settled) {
+                return reqs[i];
+            }
+        }
+        throw new Error("no open request " + key);
+    }
+    return {
+        log,
+        reqs,
+        call,
+        /** Answers the open request `key`, with `key` in upper case by default. */
+        respond(key: string, v?: unknown) {
+            find(key).resolve(v === void 0 ? key.toUpperCase() : v);
+        },
+        /** The keys of the requests still open. */
+        open() {
+            return reqs.filter((r) => !r.settled).map((r) => r.key);
+        }
+    };
+}
+
+/** Collects unhandled rejections until stop(). */
+function trapRejections() {
+    const seen: unknown[] = [];
+    const fn = (e: unknown) => seen.push(e);
+    process.on("unhandledRejection", fn);
+    return {
+        seen,
+        stop() {
+            process.off("unhandledRejection", fn);
+        }
+    };
+}
+
 
 describe("search as you type", () => {
     test("a spawn re-run on every keystroke renders only the last query's result, and aborts the others", async () => {
@@ -91,6 +182,41 @@ describe("search as you type", () => {
         expect(log).toEqual(["loading:none", "show:R:a", "loading:R:a", "show:R:abc"]);
         expect(results.is(Status.Loading)).toBe(false);
         c.dispose(r);
+    });
+
+    test("a debounced search (setup timer + resolve(fetch)): 1,000 keystrokes leave one timer and send one request", async () => {
+        /** Each re-run's cleanup clears the timer its setup started; resolve() adopts the request's promise. */
+        const api = fakeServer();
+        const q = c.signal("");
+        let live = 0;
+        const ui: unknown[] = [];
+        const app = c.root((c) => {
+            const results = c.task(q, (text, c) => {
+                const sig = c.controller().signal;
+                c.suspend((resolve) => {
+                    live++;
+                    const t = setTimeout(() => {
+                        live--;
+                        resolve(api.call("search " + text, sig));
+                    }, 5);
+                    c.cleanup(() => {
+                        clearTimeout(t);
+                        live--;
+                    });
+                });
+            });
+            c.effect((c) => ui.push(c.loading(results) ? "…" : c.get(results)));
+        });
+        for (let i = 1; i <= 1000; i++) {
+            c.set(q, "q" + i);
+        }
+        expect(live).toBe(1);
+        await new Promise((r) => setTimeout(r, 20));
+        expect(api.log).toEqual(["req search q1000"]);
+        api.respond("search q1000", "R");
+        await idle();
+        expect(ui[ui.length - 1]).toBe("R");
+        c.dispose(app);
     });
 });
 
@@ -312,6 +438,173 @@ describe("README examples", () => {
         }
         expect(saved).toEqual(["buy milk", "write docs", "deploy", "celebrate"]);
         expect(log).toEqual(["batch complete", "batch complete"]);
+        c.dispose(app);
+    });
+
+    test("the guide's shield recipe: unmounting waits for a shielded request, whose AbortSignal.timeout fails it into its handler, then the shutdown hook runs", async () => {
+        /** docs/guide/async.md: a shielded request bounded by AbortSignal.any([c.controller().signal, AbortSignal.timeout(ms)]). */
+        const trap = trapRejections();
+        try {
+            const log: string[] = [];
+            const fakeFetch = (signal: AbortSignal) =>
+                new Promise<never>((res, rej) => {
+                    signal.addEventListener("abort", () => rej(signal.reason));
+                });
+            const app = c.root((c) => {
+                c.cleanup(() => log.push("shutdown finished"));
+                c.spawn((c) => {
+                    c.shield(true);
+                    c.recover((e) => log.push("recover " + (e.error as Error).name));
+                    c.cleanup(() => log.push("spawn cleanup"));
+                    const signal = AbortSignal.any([c.controller().signal, AbortSignal.timeout(10)]);
+                    c.suspend(fakeFetch(signal), () => {
+                        log.push("unreachable");
+                    });
+                });
+            });
+            c.dispose(app);
+            log.push("dispose returned");
+            await new Promise((r) => setTimeout(r, 40));
+            expect(log).toEqual(["dispose returned", "recover TimeoutError", "spawn cleanup", "shutdown finished"]);
+            expect(trap.seen).toEqual([]);
+        } finally {
+            trap.stop();
+        }
+    });
+});
+
+describe("app flows", () => {
+    test("an autosave bound to the draft saves each draft once, and a sibling shows the saving state", async () => {
+        /** The effect that posts is bound to its input, and the saving state is read beside it, so the post never re-runs the effect that made it. */
+        const api = fakeServer();
+        const draft = c.signal("a");
+        const doc = c.channel("");
+        const ui: unknown[] = [];
+        const app = c.root((c) => {
+            c.effect(draft, (d, c) => {
+                c.post(doc, (c) => {
+                    c.set(doc, d);
+                    c.suspend(api.call("save " + d), () => {});
+                });
+            });
+            c.effect((c) => { ui.push(c.loading(doc) ? "saving" : "saved"); });
+        });
+        await idle();
+        api.respond("save a", "a");
+        await idle();
+        c.set(draft, "ab");
+        await idle();
+        api.respond("save ab", "ab");
+        await idle();
+        expect(api.log).toEqual(["req save a", "req save ab"]);
+        expect(ui).toEqual(["saved", "saving", "saved", "saving", "saved"]);
+        c.dispose(app);
+    });
+
+    test("old route's request is aborted, its late response never shows, and the new route renders", async () => {
+        const api = fakeServer();
+        const ui: unknown[] = [];
+        const route = c.signal("home");
+        const app = c.root((c) => {
+            c.effect(route, (r, c) => {
+                const data = c.task((c) => c.suspend(api.call(r, c.controller().signal), (v) => v));
+                c.effect((c) => {
+                    ui.push(c.loading(data) ? r + ": loading" : r + ": " + c.get(data));
+                });
+                c.cleanup(() => api.log.push("unmount " + r));
+            });
+        });
+        c.set(route, "about");
+        await idle();
+        api.respond("about");
+        await idle();
+        expect(api.log).toEqual(["req home", "abort home", "unmount home", "req about"]);
+        expect(ui).toEqual(["home: loading", "about: loading", "about: ABOUT"]);
+        c.dispose(app);
+        expect(api.log[api.log.length - 1]).toBe("unmount about");
+    });
+
+    test("unmounting the app while nested requests are in flight aborts them all, and nothing rejects unhandled", async () => {
+        const trap = trapRejections();
+        try {
+            const api = fakeServer();
+            const ui: unknown[] = [];
+            const app = c.root((c) => {
+                const user = c.task((c) => c.suspend(api.call("user", c.controller().signal), (v) => v));
+                c.spawn((c) => {
+                    c.suspend(user, (u) => {
+                        c.suspend(api.call("posts:" + u, c.controller().signal), (posts) => {
+                            ui.push(posts);
+                        });
+                    });
+                });
+                c.effect((c) => {
+                    const inner = c.task((c) => c.suspend(api.call("inner", c.controller().signal), (v) => v));
+                    c.effect((c) => ui.push("inner " + (c.loading(inner) ? "…" : c.get(inner))));
+                });
+            });
+            api.respond("user", "u1");
+            await idle();
+            expect(api.open()).toEqual(["inner", "posts:u1"]);
+            c.dispose(app);
+            await idle();
+            expect(api.open()).toEqual([]);
+            expect(api.reqs.filter((r) => r.aborted).map((r) => r.key).sort()).toEqual(["inner", "posts:u1"]);
+            expect(ui).toEqual(["inner …"]);
+            expect(trap.seen).toEqual([]);
+        } finally {
+            trap.stop();
+        }
+    });
+
+    test("user -> projects -> details: switching user mid-chain aborts the chain and shows only the new user's data", async () => {
+        const api = fakeServer();
+        const ui: unknown[] = [];
+        const userId = c.signal(1);
+        const app = c.root((c) => {
+            const user = c.task(userId, (id, c) => c.suspend(api.call("user" + id, c.controller().signal), (v) => v));
+            const projects = c.task((c) => {
+                c.suspend(user, (u) => {
+                    c.suspend(api.call("projects:" + u, c.controller().signal), (v) => v);
+                });
+            });
+            const details = c.task((c) => {
+                c.suspend(projects, (p) => {
+                    c.suspend(api.call("details:" + p, c.controller().signal), (v) => v);
+                });
+            });
+            c.effect((c) => {
+                if (c.loading([user, projects, details])) {
+                    ui.push("loading");
+                } else {
+                    ui.push(c.get(user) + "/" + c.get(projects) + "/" + c.get(details));
+                }
+            });
+        });
+        api.respond("user1", "U1");
+        await idle();
+        api.respond("projects:U1", "P1");
+        await idle();
+        /** details:P1 is in flight. */
+        c.set(userId, 2);
+        await idle();
+        api.respond("user2", "U2");
+        await idle();
+        api.respond("projects:U2", "P2");
+        await idle();
+        api.respond("details:P2", "D2");
+        await idle();
+        expect(api.log).toEqual([
+            "req user1",
+            "req projects:U1",
+            "req details:P1",
+            "req user2",
+            "abort details:P1",
+            "req projects:U2",
+            "req details:P2"
+        ]);
+        expect(ui.filter((x) => x !== "loading")).toEqual(["U2/P2/D2"]);
+        expect(ui[ui.length - 1]).toBe("U2/P2/D2");
         c.dispose(app);
     });
 });

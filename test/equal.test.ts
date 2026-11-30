@@ -128,6 +128,29 @@ describe("c.equal()", () => {
       expect(c.peek(c1)).toBe(42);
       expect(runs).toBe(3);
     });
+
+    test("re-runs a compute below, and stops there when that compute's value is unchanged", () => {
+      const s1 = c.signal(1);
+      const c1 = c.compute((cx) => {
+        cx.get(s1);
+        cx.equal(false);
+        return 42;
+      });
+      let midRuns = 0;
+      const mid = c.compute((cx) => {
+        midRuns++;
+        return cx.get(c1) > 0;
+      });
+      let direct = 0;
+      let viaMid = 0;
+      c.effect((cx) => { cx.get(c1); direct++; });
+      c.effect((cx) => { cx.get(mid); viaMid++; });
+      c.set(s1, 2);
+      expect(direct).toBe(2);
+      expect(midRuns).toBe(2);
+      /** mid is still true: the effect over it stays idle. */
+      expect(viaMid).toBe(1);
+    });
   });
 
   describe("equal is per-run", () => {
@@ -227,6 +250,32 @@ describe("c.equal()", () => {
       expect(runs).toBe(3);
     });
 
+  });
+
+  describe("an async settle", () => {
+    test("c.equal(true) in a step still ends the loading its readers saw", async () => {
+      const settle = async () => {
+        for (let i = 0; i < 10; i++) {
+          await Promise.resolve();
+        }
+      };
+      /** Readers that saw the task start loading run again when it settles, even to an equal value. */
+      const id = c.signal(1);
+      const t = c.task<{ name: string }>((cx, prev) => {
+        cx.get(id);
+        return cx.suspend(Promise.resolve({ name: "same" }), (data) => {
+          cx.equal(prev !== void 0 && prev.name === data.name);
+          return data;
+        });
+      });
+      await settle();
+      const seen: boolean[] = [];
+      c.effect((cx) => { seen.push(cx.loading(t)); });
+      c.set(id, 2);
+      c.peek(t);
+      await settle();
+      expect(seen).toEqual([false, true, false]);
+    });
   });
 
   describe("other kinds of compute", () => {

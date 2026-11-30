@@ -1,6 +1,6 @@
 import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Compute } from "#anod";
+import type { Compute, Spawn, Task } from "#anod";
 import type { Deferred } from "#test-runner";
 
 /**
@@ -102,6 +102,66 @@ describe("glitch freedom across async settles", () => {
 		c.set(s, 1);
 		await settle();
 		expect(got).toEqual([[1, "R1"]]);
+	});
+
+	test("a task step that writes and returns lands the write and the settle in one tick", async () => {
+		const s = c.signal(0);
+		const d = deferred();
+		const seen: ((string | number)[])[] = [];
+		const r = c.root((c) => {
+			const t = c.task((c) => c.suspend(d.promise, () => {
+				c.set(s, 1);
+				return "done";
+			}));
+			c.effect((c) => {
+				seen.push([c.get(s), c.get(t)]);
+			});
+		});
+		d.resolve();
+		await settle();
+		expect(seen).toEqual([[0, void 0], [1, "done"]]);
+		c.dispose(r);
+	});
+
+	test("a task step that writes and throws lands the write and the error in one tick", async () => {
+		const s = c.signal(0);
+		const d = deferred();
+		const seen: ((number | boolean)[])[] = [];
+		const r = c.root((c) => {
+			const t = c.task((c) => c.suspend(d.promise, () => {
+				c.set(s, 1);
+				throw new Error("x");
+			}));
+			c.recover(() => {});
+			c.effect((c) => {
+				seen.push([c.get(s), t.is(Status.Error)]);
+				c.get(t);
+			});
+		});
+		d.resolve();
+		await settle();
+		expect(seen).toEqual([[0, false], [1, true]]);
+		c.dispose(r);
+	});
+
+	test("a compute over a task and the signal its step writes is never torn", async () => {
+		const s = c.signal(0);
+		const d = deferred();
+		const seen: string[] = [];
+		const r = c.root((c) => {
+			const t = c.task((c) => c.suspend(d.promise, (v) => {
+				c.set(s, v);
+				return v;
+			}), 0);
+			const both = c.compute((c) => c.get(s) + "," + c.get(t));
+			c.effect((c) => {
+				seen.push(c.get(both));
+			});
+		});
+		d.resolve(5);
+		await settle();
+		expect(seen).toEqual(["0,0", "5,5"]);
+		c.dispose(r);
 	});
 });
 
@@ -412,6 +472,41 @@ describe("a spawn blocked on an array", () => {
 		await settle();
 		expect({ runs, got }).toEqual({ runs: 1, got: ["c", 2] });
 	});
+
+	/** The re-run drops the array wait; its single-task wait then
+	 *  subscribes as usual, so a later change to the task re-runs it. */
+	test("a spawn that re-runs out of a blocked array wait subscribes to the task it waits on next", async () => {
+		const mode = c.signal(0);
+		const tv = c.signal(1);
+		const log: number[] = [];
+		const r = c.root((r) => {
+			const slow = r.task(() => new Promise(() => {}));
+			const t = r.task((c) => {
+				const v = c.get(tv);
+				return c.suspend(tick(), () => v);
+			});
+			r.spawn((c) => {
+				if (c.get(mode) === 0) {
+					c.suspend([slow], () => {});
+					return;
+				}
+				c.suspend(t, (v) => {
+					log.push(v);
+				});
+			});
+		});
+		await settle();
+		c.batch(() => {
+			c.set(mode, 1);
+			c.set(tv, 2);
+		});
+		await settle();
+		expect(log).toEqual([2]);
+		c.set(tv, 3);
+		await settle();
+		expect(log).toEqual([2, 3]);
+		c.dispose(r);
+	});
 });
 
 describe("a write whose change is absorbed", () => {
@@ -440,6 +535,292 @@ describe("a write whose change is absorbed", () => {
 		await settle();
 		expect(reqs.length).toBe(1);
 		expect(shown).toEqual(["R"]);
+		c.dispose(r);
+	});
+
+	/** A compute that re-evaluates to the same value leaves a spawn that
+	 *  reads it waiting: it stays loading and resumes when the task settles. */
+	test("a spawn waiting on a loading task survives an upstream change a compute absorbs", async () => {
+		const s = c.signal(1);
+		const d = deferred();
+		const got: unknown[] = [];
+		let sp!: Spawn;
+		const r = c.root((r) => {
+			const sign = r.compute(s, (v) => v > 0);
+			const t = r.task((c) => c.suspend(d.promise, (v) => v));
+			sp = r.spawn((c) => {
+				c.get(sign);
+				c.suspend(t, (v) => {
+					got.push(v);
+				});
+			});
+		});
+		c.set(s, 2);
+		const loadingAfterChange = sp.is(Status.Loading);
+		d.resolve("ok");
+		await settle();
+		expect(got).toEqual(["ok"]);
+		expect(loadingAfterChange).toBe(true);
+		c.dispose(r);
+	});
+
+	/** A reader's update check walks into the loading task, finds its
+	 *  dep unchanged, and leaves the activation in flight to settle. */
+	test("a loading task can still settle after a subscriber pulls it through an absorbed change", async () => {
+		const s = c.signal(1);
+		const d = deferred();
+		let t!: Task<unknown>;
+		const r = c.root((r) => {
+			const sign = r.compute(s, (v) => v > 0);
+			t = r.task(sign, (v, c) => c.suspend(d.promise, (x) => x));
+			r.effect((c) => {
+				c.get(t);
+			});
+		});
+		c.set(s, 2);
+		d.resolve("done");
+		await settle();
+		expect(t.is(Status.Loading)).toBe(false);
+		expect(c.peek(t)).toBe("done");
+		c.dispose(r);
+	});
+});
+
+/**
+ * A callback suspend's resolve() called from inside another node's
+ * run: the settle is queued like a write, so the running node keeps
+ * its deps and its readers see the settle once the run has ended.
+ */
+describe("a settle made inside another node's run", () => {
+	test("a compute keeps a dep it read before resolving a task", () => {
+		const s = c.signal(1);
+		const u = c.signal(100);
+		const k = c.signal(0);
+		const w = c.signal(7);
+		let resolveT: (() => void) | null = null;
+		c.task((cx) => {
+			const v = cx.get(s) + cx.get(u);
+			cx.suspend((resolve) => {
+				resolveT = () => resolve(v * 10);
+			});
+		});
+		const outer = c.compute((cx) => {
+			const kv = cx.get(k);
+			const sv = cx.get(s);
+			if (kv > 0 && resolveT !== null) {
+				const resolve = resolveT;
+				resolveT = null;
+				resolve();
+			}
+			return sv + (kv > 0 ? cx.get(w) : 0);
+		});
+		const r = c.root((r) => {
+			r.effect((cx) => {
+				cx.get(outer);
+			});
+		});
+		c.set(k, 1);
+		expect(c.peek(outer)).toBe(8);
+		c.set(s, 2);
+		expect(c.peek(outer)).toBe(9);
+		c.dispose(r);
+	});
+
+	/** Same in an effect, as when a transport's send() answers at once. */
+	test("an effect keeps a dep it read before resolving a task", () => {
+		const s = c.signal(1);
+		const u = c.signal(100);
+		const k = c.signal(0);
+		const w = c.signal(7);
+		let resolveT: (() => void) | null = null;
+		c.task((cx) => {
+			const v = cx.get(s) + cx.get(u);
+			cx.suspend((resolve) => {
+				resolveT = () => resolve(v * 10);
+			});
+		});
+		const transport = {
+			send() {
+				if (resolveT !== null) {
+					const resolve = resolveT;
+					resolveT = null;
+					resolve();
+				}
+			}
+		};
+		const seen: number[] = [];
+		const r = c.root((r) => {
+			r.effect((cx) => {
+				const kv = cx.get(k);
+				const sv = cx.get(s);
+				if (kv > 0) {
+					transport.send();
+				}
+				seen.push(sv + (kv > 0 ? cx.get(w) : 0));
+			});
+		});
+		c.set(k, 1);
+		c.set(s, 2);
+		expect(seen).toEqual([1, 8, 9]);
+		c.dispose(r);
+	});
+
+	/** The task still loads for the rest of the run, and fails after it. */
+	test("a task rejected in another node's run errors after it", () => {
+		const k = c.signal(0);
+		let rejectT = null as ((error: unknown) => void) | null;
+		const t = c.task((cx) => {
+			cx.suspend((resolve, reject) => {
+				rejectT = reject;
+			});
+		});
+		const seen: (string | boolean)[] = [];
+		const r = c.root((r) => {
+			r.effect((cx) => {
+				const kv = cx.get(k);
+				seen.push(cx.loading(t) ? "loading" : t.is(Status.Error) ? "error" : "value");
+				if (kv > 0 && rejectT !== null) {
+					const reject = rejectT;
+					rejectT = null;
+					reject(new Error("boom"));
+					seen.push(t.is(Status.Loading));
+				}
+			});
+		});
+		c.set(k, 1);
+		expect(seen).toEqual(["loading", "loading", true, "error"]);
+		c.dispose(r);
+	});
+
+	/** `C` reads the task and is a dep of `outer`, which resolves the
+	 *  task after reading `C`: `C` re-runs with the value, and the next
+	 *  settle reaches `outer` through it as well. */
+	test("a subscriber of the task is not left stale", async () => {
+		const k = c.signal(0);
+		const w = c.signal(7);
+		const base = c.signal(1);
+		let resolveT = null as ((value: number) => void) | null;
+		const t = c.task((cx) => {
+			cx.get(base);
+			cx.suspend((resolve) => {
+				resolveT = resolve;
+			});
+		});
+		const C = c.compute((cx) => (cx.loading(t) ? -1 : cx.get(t)));
+		let outer!: Compute<number>;
+		const r = c.root((r) => {
+			r.spawn((cx) => {
+				cx.suspend(t, () => { });
+			});
+			outer = r.compute((cx) => {
+				const kv = cx.get(k);
+				const cv = cx.get(C);
+				if (kv > 0 && resolveT !== null) {
+					const resolve = resolveT;
+					resolveT = null;
+					resolve(5);
+				}
+				return (cv as number) + (kv > 0 ? cx.get(w) : 0);
+			});
+			r.effect((cx) => {
+				cx.get(outer);
+			});
+		});
+		c.set(k, 1);
+		await settle();
+		expect(c.peek(outer)).toBe(12);
+		c.set(k, 0);
+		c.set(base, 2);
+		resolveT!(9);
+		await settle();
+		expect(c.peek(outer)).toBe(9);
+		c.dispose(r);
+	});
+
+	/** A settle queued in a batch reaches `C` when the batch ends; after
+	 *  a reload, a settle to the same value keeps `C` at 5. */
+	test("a settle in a drain does not leave its readers a tick behind", async () => {
+		const base = c.signal(1);
+		let resolveT!: (value: number) => void;
+		const t = c.task((cx) => {
+			cx.get(base);
+			cx.suspend((resolve) => {
+				resolveT = resolve;
+			});
+		});
+		const C = c.compute((cx) => (cx.loading(t) ? -1 : cx.get(t)));
+		const r = c.root((r) => {
+			r.effect((cx) => {
+				cx.get(C);
+			});
+		});
+		c.batch(() => resolveT(5));
+		expect(c.peek(C)).toBe(5);
+		c.set(base, 2);
+		resolveT(5);
+		await settle();
+		expect(c.peek(C)).toBe(5);
+		c.dispose(r);
+	});
+
+	test("a settle from an effect's run does not leave its readers a tick behind", async () => {
+		const base = c.signal(1);
+		const go = c.signal(0);
+		let resolveT = null as ((value: number) => void) | null;
+		const t = c.task((cx) => {
+			cx.get(base);
+			cx.suspend((resolve) => {
+				resolveT = resolve;
+			});
+		});
+		const C = c.compute((cx) => (cx.loading(t) ? -1 : cx.get(t)));
+		const r = c.root((r) => {
+			r.effect((cx) => {
+				cx.get(C);
+			});
+			r.effect((cx) => {
+				if (cx.get(go) > 0 && resolveT !== null) {
+					const resolve = resolveT;
+					resolveT = null;
+					resolve(5);
+				}
+			});
+		});
+		c.set(go, 1);
+		expect(c.peek(C)).toBe(5);
+		c.set(base, 2);
+		resolveT!(5);
+		await settle();
+		expect(c.peek(C)).toBe(5);
+		c.dispose(r);
+	});
+});
+
+describe("nodes made in a settle's flush", () => {
+	test("an effect that reacts to a settle by creating a task and spawns over the settled task gets the settled value in each", async () => {
+		const d = deferred<number>();
+		const out: (number | string)[] = [];
+		const r = c.root((c) => {
+			const t = c.task((c) => c.suspend(d.promise, (x) => x), 0);
+			c.effect((c) => {
+				if (c.get(t) === 1) {
+					const t2 = c.task((c) => c.suspend(t, (v) => v * 10));
+					c.spawn((c) => {
+						c.suspend(t2, (v) => {
+							out.push(v);
+						});
+					});
+					c.spawn((c) => {
+						c.suspend(t, (v) => {
+							out.push("t" + v);
+						});
+					});
+				}
+			});
+		});
+		d.resolve(1);
+		await settle();
+		expect(out.slice().sort()).toEqual([10, "t1"].sort());
 		c.dispose(r);
 	});
 });

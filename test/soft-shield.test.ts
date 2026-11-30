@@ -147,6 +147,55 @@ describe("a soft-shielded task", () => {
     c.dispose(r);
   });
 
+  test("a change during its load re-runs it once it settles, even when it settles to the value it had", async () => {
+    const s = c.signal(1);
+    const loads: Deferred<unknown>[] = [];
+    let runs = 0;
+    const r = c.root((r) => {
+      const t = r.task((cx) => {
+        runs++;
+        cx.get(s);
+        cx.shield();
+        const d = deferred();
+        loads.push(d);
+        return cx.suspend(d.promise, () => "ok");
+      });
+      r.effect((cx) => { cx.get(t); });
+    });
+    loads[0].resolve();
+    await settle();
+    c.set(s, 2);
+    await settle();
+    expect(runs).toBe(2);
+    c.set(s, 3);
+    loads[1].resolve();
+    await settle();
+    expect(runs).toBe(3);
+    c.dispose(r);
+  });
+
+  test("a change during its load re-runs it even when that load fails", async () => {
+    const token = c.signal("t1");
+    const calls: string[] = [];
+    const loads: Deferred<unknown>[] = [];
+    const r = c.root((r) => {
+      const t = r.task((cx) => {
+        const v = cx.get(token);
+        cx.shield();
+        calls.push(v);
+        const d = deferred();
+        loads.push(d);
+        return cx.suspend(d.promise, (x) => x);
+      });
+      r.effect((cx) => { cx.error(t); });
+    });
+    c.set(token, "t2");
+    loads[0].reject(new Error("401"));
+    await settle();
+    expect(calls).toEqual(["t1", "t2"]);
+    c.dispose(r);
+  });
+
   test("an owner that runs again disposes it at once: its request is aborted, and its answer dropped", async () => {
     const route = c.signal("a");
     const log: string[] = [];

@@ -1,7 +1,7 @@
 import { describe, describeSrc, test, expect, expectCollected, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { DefectType, RootContext, SpawnReader, Task, TaskReader } from "#anod";
+import type { DefectType, Root, RootContext, Spawn, SpawnReader, Task, TaskReader } from "#anod";
 import type { SenderFields } from "#anod-internal";
 
 const tick = () => Promise.resolve();
@@ -495,6 +495,155 @@ describe("settle order", () => {
 		expect(seen).toEqual([[1, 10], [2, 20]]);
 		c.dispose(r);
 	});
+
+	/** A callback waiter runs before the task's readers, so its write
+	 *  and the settle reach a reader of both in one run. */
+	test("a waiter's callback write and the settle reach an effect in one tick", async () => {
+		const d = deferred();
+		const s = c.signal(0);
+		const seen: unknown[][] = [];
+		const r = c.root((c) => {
+			const t = c.task((c) => c.suspend(d.promise, (x) => x), 0);
+			c.spawn((c) => {
+				c.suspend(t, (v) => {
+					c.set(s, v);
+				});
+			});
+			c.effect((c) => {
+				seen.push([c.get(t), c.get(s)]);
+			});
+		});
+		d.resolve(1);
+		await settle();
+		expect(seen).toEqual([[0, 0], [1, 1]]);
+		c.dispose(r);
+	});
+
+	/** Waiter 1 is a task: its settle's flush runs the effect that
+	 *  disposes waiter 2's root before waiter 2 is resumed. */
+	test("an earlier waiter's settle flush disposes a later waiter in the same pass: the later one's callback never runs", () => {
+		let resolveT!: (value: unknown) => void, t!: Task<void>;
+		const log: string[] = [];
+		const r1 = c.root((c) => {
+			t = c.task((c) => {
+				c.suspend((res) => {
+					resolveT = res;
+				});
+			});
+		});
+		let r2!: Root;
+		const r3 = c.root((c) => {
+			const w1 = c.task((c) => c.suspend(t, (v) => "w1:" + v));
+			c.effect((c) => {
+				if (c.get(w1) !== void 0) {
+					log.push("dispose r2");
+					c.dispose(r2);
+				}
+			});
+		});
+		r2 = c.root((c) => {
+			c.spawn((c) => {
+				c.suspend(t, (v) => {
+					log.push("w2 " + v);
+				});
+			});
+		});
+		resolveT(1);
+		expect(log).toEqual(["dispose r2"]);
+		expect(r2.is(Status.Disposed)).toBe(true);
+		c.dispose(r3);
+		c.dispose(r1);
+	});
+});
+
+/**
+ * A settle delivers to its waiters as a transaction: a dispose made
+ * from an earlier waiter's callback is queued, the later waiter still
+ * gets the settle, and the drain disposes it afterwards.
+ */
+describe("a waiter disposed while a settle delivers to it", () => {
+	test("a callback waiter disposed by an earlier waiter's callback is disposed once the settle has delivered", async () => {
+		const seen: unknown[] = [];
+		let resolveTask!: (value: number) => void;
+		let other!: Root;
+		const r = c.root((r) => {
+			const task = r.task<number>((cx) => cx.suspend<number>((resolve) => {
+				resolveTask = resolve;
+			}));
+			r.spawn((cx) => cx.suspend(task, () => {
+				cx.dispose(other);
+			}));
+			other = r.root((r2) => {
+				r2.spawn((cx) => cx.suspend(task, (v: unknown) => seen.push(v)));
+			});
+		});
+		resolveTask(1);
+		await settle();
+		expect(seen).toEqual([1]);
+		expect(other.is(Status.Disposed)).toBe(true);
+		c.dispose(r);
+	});
+
+	test("a callback waiter without onReject, disposed by an earlier waiter's onReject during a failing settle: its recover takes the error, then it is disposed, and nothing escapes reject()", async () => {
+		let rejectTask!: (error?: unknown) => void;
+		let other!: Root;
+		let spawn2!: Spawn;
+		let thrown = null;
+		const recovered: unknown[] = [];
+		const r = c.root((r) => {
+			const task = r.task((cx) => cx.suspend((resolve, reject) => {
+				rejectTask = reject;
+			}));
+			r.spawn((cx) => {
+				cx.recover(() => true);
+				cx.suspend(task, () => { }, () => cx.dispose(other));
+			});
+			other = r.root((r2) => {
+				spawn2 = r2.spawn((cx) => {
+					cx.recover((e) => {
+						recovered.push([e.type, e.error, spawn2.is(Status.Disposed)]);
+						return true;
+					});
+					cx.suspend(task, () => { });
+				});
+			});
+		});
+		try {
+			rejectTask("bad");
+		} catch (err) {
+			thrown = err;
+		}
+		await settle();
+		expect(thrown).toBe(null);
+		expect(recovered).toEqual([[Defect.Panic, "bad", false]]);
+		expect(spawn2.is(Status.Disposed)).toBe(true);
+		c.dispose(r);
+	});
+
+	test("an array waiter disposed by an earlier waiter's callback is disposed once the settle has delivered", async () => {
+		const seen: unknown[] = [];
+		let spawn2!: Spawn;
+		let resolveTask!: (value: unknown) => void;
+		let other!: Root;
+		const r = c.root((r) => {
+			const task = r.task((cx) => cx.suspend((resolve) => {
+				resolveTask = resolve;
+			}));
+			r.spawn((cx) => cx.suspend(task, () => cx.dispose(other)));
+			other = r.root((r2) => {
+				spawn2 = r2.spawn((cx) => {
+					cx.suspend([task], ([v]) => {
+						seen.push({ resumed: v, spawnDisposed: spawn2.is(Status.Disposed) });
+					});
+				});
+			});
+		});
+		resolveTask(1);
+		await settle();
+		expect(seen).toEqual([{ resumed: 1, spawnDisposed: false }]);
+		expect(spawn2.is(Status.Disposed)).toBe(true);
+		c.dispose(r);
+	});
 });
 
 describe("a run that ends before its callbacks run", () => {
@@ -759,6 +908,28 @@ describeSrc("links a callback step leaves", () => {
 		expect(first).toBe(2);
 		c.dispose(ef);
 		c.dispose(sp);
+	});
+
+	/** A held callback runs after the run's deps are tracked, so a read
+	 *  made only there re-runs the node, and links once. */
+	test("reads in a held task callback re-run the node, without piling up links", () => {
+		const s = c.signal(0);
+		let runs = 0;
+		const r = c.root((r) => {
+			const t = r.task((cx) => cx.suspend((res) => res(1)));
+			r.spawn((cx) => {
+				runs++;
+				cx.suspend(t, () => {
+					cx.get(s);
+				});
+			});
+		});
+		expect(runs).toBe(1);
+		c.set(s, 1);
+		c.set(s, 2);
+		expect(runs).toBe(3);
+		expect(links(s)).toBe(1);
+		c.dispose(r);
 	});
 });
 

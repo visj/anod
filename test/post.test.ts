@@ -2,7 +2,7 @@ import { describe, test, expect, describeSrc } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import { spawnSync } from "node:child_process";
-import type { Channel, Post, ReadonlySignal } from "#anod";
+import type { Channel, Effect, Post, ReadonlySignal } from "#anod";
 
 /* c.post(channel, fn, arg): a write that takes time. What it writes to */
 /* its channel is shown at once, kept when the post settles, dropped if */
@@ -401,6 +401,21 @@ describe("c.post()", () => {
             expect(under(list)).toBe("bc");
         });
 
+        test("the newer post settles, then the older fails: only the older's updater is taken back", async () => {
+            const api = endpoint();
+            const qty = c.channel(1);
+            c.post(qty, (c) => { c.set(qty, (n) => n + 1); return api(); });
+            c.post(qty, (c) => { c.set(qty, (n) => n + 10); return api(); });
+            expect(c.peek(qty)).toBe(12);
+            api.calls[1].resolve();
+            await tick();
+            expect([c.peek(qty), qty.is(Status.Loading)]).toEqual([12, true]);
+            api.calls[0].reject(new Error("offline"));
+            await tick();
+            expect([qty.is(Status.Error), qty.is(Status.Loading), (c.error(qty)!.error as Error).message]).toEqual([true, false, "offline"]);
+            expect(under(qty)).toBe(11);
+        });
+
         test("an answer lands at its own post's place, under the later writes", () => {
             const { request, take } = requests();
             const list = c.channel("");
@@ -594,6 +609,35 @@ describe("c.post()", () => {
             c.dispose(r);
         });
 
+        test("whose owner was disposed fails on its channel all the same: reject() throws nothing, and no handler is asked", () => {
+            for (const disposed of ["effect", "root"]) {
+                const qty = c.channel(1);
+                let fail!: (error?: unknown) => void;
+                const errors: unknown[] = [];
+                let eff!: Effect;
+                const r = c.root((c) => {
+                    c.recover((err) => { errors.push(err); return true; });
+                    eff = c.effect((c) => {
+                        c.post(qty, (c) => {
+                            c.set(qty, 2);
+                            c.suspend((_, reject) => { fail = reject; });
+                        });
+                    });
+                });
+                c.dispose(disposed === "effect" ? eff : r);
+                let threw = false;
+                try {
+                    fail(new Error("offline"));
+                } catch (err) {
+                    threw = true;
+                }
+                expect([disposed, threw, errors.length]).toEqual([disposed, false, 0]);
+                expect([qty.is(Status.Error), (c.error(qty)!.error as Error).message]).toEqual([true, "offline"]);
+                expect(under(qty)).toBe(1);
+                c.dispose(r);
+            }
+        });
+
         test("that never wrote still puts its channel in the error state", () => {
             const { request, take } = requests();
             const ch = c.channel(1);
@@ -702,6 +746,28 @@ describe("c.post()", () => {
             expect(seen).toEqual([["ok", false], ["guess", true], ["error: no", false], ["ok+b", true], ["ok+b", false]]);
         });
 
+        test("a retry posted by a reader of the error takes over cleanly, and its write ends the error", () => {
+            const t = c.channel(1);
+            const open: { attempt: number; resolve(value?: unknown): void; reject(error: unknown): void }[] = [];
+            function inc(c: Post, attempt: number) {
+                c.set(t, (n) => n + 1);
+                c.suspend((resolve, reject) => { open.push({ attempt, resolve, reject }); });
+            }
+            c.root((c) => {
+                c.effect((c) => {
+                    if (c.error(t) !== null && open.length === 1) {
+                        c.post(t, inc, 2);
+                    }
+                });
+                c.post(t, inc, 1);
+            });
+            open[0].reject(new Error("offline"));
+            expect(open.length).toBe(2);
+            expect([c.peek(t), t.is(Status.Loading), t.is(Status.Error)]).toEqual([2, true, false]);
+            open[1].resolve();
+            expect([c.peek(t), t.is(Status.Loading)]).toEqual([2, false]);
+        });
+
         test("a new post's write in a later step ends the error then, not when the post starts", async () => {
             const { request, take } = requests();
             const api = endpoint();
@@ -744,6 +810,22 @@ describe("c.post()", () => {
             expect(under(ch)).toBe(1);
         });
 
+        test("two that fail, the newer first: the value from before both, with the last error", async () => {
+            const api = endpoint();
+            const qty = c.channel(1);
+            c.post(qty, (c) => { c.set(qty, (n) => n * 2); return api(); });
+            c.post(qty, (c) => { c.set(qty, (n) => n + 3); return api(); });
+            expect(c.peek(qty)).toBe(5);
+            api.calls[1].reject(new Error("a"));
+            await tick();
+            /** The older post's updater is replayed under the error. */
+            expect([(c.error(qty)!.error as Error).message, c.peek(qty)]).toEqual(["a", 2]);
+            api.calls[0].reject(new Error("b"));
+            await tick();
+            expect([(c.error(qty)!.error as Error).message, qty.is(Status.Loading)]).toEqual(["b", false]);
+            expect(under(qty)).toBe(1);
+        });
+
         test("a throw in a step fails it", async () => {
             const api = endpoint();
             const ch = c.channel(1);
@@ -754,6 +836,24 @@ describe("c.post()", () => {
             api.calls[0].resolve();
             await tick();
             expect((c.error(ch)!.error as Error).message).toBe("parse");
+            expect(under(ch)).toBe(1);
+        });
+
+        test("a step that writes, makes a request and throws sends nothing: the post fails, and its writes are taken back", async () => {
+            const ch = c.channel(1);
+            let sent = 0;
+            let answer!: () => void;
+            c.post(ch, (c) => {
+                c.suspend((resolve) => { answer = resolve; }, () => {
+                    c.set(ch, 3);
+                    c.suspend(() => { sent++; });
+                    throw new Error("invalid");
+                });
+            });
+            expect(() => answer()).not.toThrow();
+            await tick();
+            expect([ch.is(Status.Loading), ch.is(Status.Error), (c.error(ch)!.error as Error).message]).toEqual([false, true, "invalid"]);
+            expect(sent).toBe(0);
             expect(under(ch)).toBe(1);
         });
 
@@ -1089,6 +1189,45 @@ describe("c.post()", () => {
             expect(caught.type).toBe(Defect.Panic);
             expect(caught.error.message).toBe("upd");
             expect([c.peek(t), t.is(Status.Loading)]).toEqual(["base+a+b", false]);
+        });
+
+        test("an updater that throws at idle is thrown by the flush as a PANIC, and the task keeps its value", () => {
+            const t = c.task(() => 0);
+            let caught;
+            try {
+                c.set(t, () => {
+                    throw "upd";
+                });
+            } catch (err) {
+                caught = err;
+            }
+            expect(caught.type).toBe(Defect.Panic);
+            expect(caught.error).toBe("upd");
+            expect(c.peek(t)).toBe(0);
+        });
+
+        /** The write lands when the step ends, so the step's try does not
+         *  catch its updater's throw. The error is an unhandled rejection:
+         *  the spawn's root is not asked (where it should go is open). */
+        test("an updater that throws, written in a step, is not the step's to catch", () => {
+            const out = runIsolated(`
+                const t = c.task(() => 0);
+                const log = [];
+                c.root((rc) => {
+                    rc.recover((e) => log.push("root " + e.error.message));
+                    rc.spawn((c) => {
+                        c.suspend(Promise.resolve(), () => {
+                            try {
+                                c.set(t, () => { throw new Error("upd"); });
+                            } catch (e) {
+                                log.push("caught " + (e !== null && typeof e === "object" && "error" in e ? e.error.message : e));
+                            }
+                        });
+                    });
+                });
+                setTimeout(() => console.log(JSON.stringify({ log, rejected, value: c.peek(t) })), 30);
+            `);
+            expect(out).toEqual({ log: [], rejected: ["upd"], value: 0 });
         });
 
         test("an updater that writes its own task: the write it makes lands after its own", () => {
@@ -1560,6 +1699,19 @@ describe("c.post()", () => {
             c.post(t, (c) => { kept = c; });
             kept.set(t, 5);
             expect([c.peek(t), t.is(Status.Loading)]).toEqual([5, false]);
+        });
+
+        test("outside its fn and steps, a write through a waiting post's context lands at once", async () => {
+            const t = c.channel(1);
+            let listener!: () => void;
+            c.post(t, (c) => {
+                listener = () => c.set(t, 3);
+                c.set(t, 2);
+                c.suspend(() => {}, () => {});
+            });
+            await tick();
+            listener();
+            expect(c.peek(t)).toBe(3);
         });
 
         test("a write its context makes after resolve(), in the same batch, is a plain write", () => {

@@ -2,7 +2,7 @@ import { describe, test, expect, deferred } from "#test-runner";
 import type { Deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Compute, Task } from "#anod";
+import type { Compute, Root, Task } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = async (n = 5) => {
@@ -10,6 +10,7 @@ const settle = async (n = 5) => {
     await tick();
   }
 };
+const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 
 describe("suspend([tasks]) consistency", () => {
@@ -133,6 +134,50 @@ describe("suspend([tasks]) consistency", () => {
     expect(observed![1]).toBe("B");
     expect(observed![2]).toBe("C");
   });
+
+  /**
+   * dep is a bound task over task, so task's settle marks dep stale and
+   * the waiter's re-scan refreshes it: dep's re-run disposes another
+   * waiter of task. The waiter on [task, dep] resumes once, with [1, 1],
+   * never with dep's old value, and not a second time when dep settles.
+   * Any wait on [task, a bound task of task] pins the once.
+   */
+  test("an array waiter resumes once with a consistent snapshot when a member's update disposes another waiter", async () => {
+    const seen: unknown[][] = [];
+    let resolveTask!: (value: unknown) => void;
+    let other!: Root;
+    const r = c.root((r) => {
+      const task = r.task((cx) => cx.suspend((resolve) => {
+        resolveTask = resolve;
+      }));
+      const dep = r.task(task, (v, c) => {
+        if (v === 1) {
+          c.dispose(other);
+        }
+        return v;
+      });
+      r.spawn((cx) => {
+        cx.suspend([task, dep], (values) => {
+          seen.push(["w1", values]);
+        });
+      });
+      other = r.root((r2) => {
+        r2.spawn((cx) => {
+          cx.suspend(task, () => { });
+        });
+      });
+      r.spawn((cx) => {
+        cx.suspend(task, () => {
+          seen.push(["w3"]);
+        });
+      });
+    });
+    resolveTask(1);
+    await settle(20);
+    expect(seen.filter((s) => s[0] === "w1")).toEqual([["w1", [1, 1]]]);
+    expect(seen.filter((s) => s[0] === "w3").length).toBe(1);
+    c.dispose(r);
+  });
 });
 
 describe("suspend([tasks]) keeps its own copy of the array", () => {
@@ -188,6 +233,22 @@ describe("suspend([tasks]) keeps its own copy of the array", () => {
     await settle();
     expect(arr).toEqual([a]);
     expect(got).toEqual([2, 3]);
+  });
+
+  test("an array of plain values resolves to a new array, not the one given", async () => {
+    const input = [1, "a", null];
+    let got = null as (string | number | null)[] | null;
+    const r = c.root((r) => {
+      r.spawn((c) => {
+        c.suspend(input, (v) => {
+          got = v;
+        });
+      });
+    });
+    await settle();
+    expect(got).toEqual([1, "a", null]);
+    expect(got).not.toBe(input);
+    c.dispose(r);
   });
 });
 
@@ -411,6 +472,43 @@ describe("suspend([tasks]) members", () => {
       expect(errs).toBe(1);
     }
   });
+
+  /** As with a single task, which subscribes before it fails the wait. */
+  test("catching an already-failed member keeps the spawn subscribed, so it re-runs when the member recovers", async () => {
+    const ok = c.signal(false);
+    const log: string[] = [];
+    const r = c.root((r) => {
+      const a = r.task((c) => c.suspend(tick(), () => "A"));
+      const b = r.task((c) => {
+        const v = c.get(ok);
+        return c.suspend(tick(), () => {
+          if (!v) {
+            throw new Error("nope");
+          }
+          return "B";
+        });
+      });
+      r.spawn((c) => {
+        c.suspend(delay(5), () => {
+          c.suspend(
+            [a, b],
+            ([x, y]) => {
+              log.push(x + y);
+            },
+            () => {
+              log.push("err");
+            }
+          );
+        });
+      });
+    });
+    await delay(20);
+    expect(log).toEqual(["err"]);
+    c.set(ok, true);
+    await delay(20);
+    expect(log).toEqual(["err", "AB"]);
+    c.dispose(r);
+  });
 });
 
 describe("suspend([tasks]) disposed members", () => {
@@ -470,6 +568,34 @@ describe("suspend([tasks]) disposed members", () => {
     c.dispose(owner);
     await settle(10);
     expect(calls).toEqual([Defect.Panic, "twice Awaited task was disposed"]);
+  });
+
+  test("a settled member disposed while the wait blocks on another rejects the wait instead of resolving with null", async () => {
+    const da = deferred();
+    let out: unknown = "none";
+    const errors: Defect<unknown>[] = [];
+    let b!: Task<string>;
+    const r = c.root((r) => {
+      const a = r.task((c) => c.suspend(da.promise, (v) => v));
+      b = r.task((c) => c.suspend(tick(), () => "B"));
+      r.spawn((c) => {
+        c.recover((e) => {
+          errors.push(e);
+          return true;
+        });
+        c.suspend([a, b], (v) => {
+          out = v;
+        });
+      });
+    });
+    await settle(10);
+    c.dispose(b);
+    da.resolve("A");
+    await settle(10);
+    expect(out).toBe("none");
+    expect(errors.length).toBe(1);
+    expect(errors[0].type).toBe(Defect.Panic);
+    c.dispose(r);
   });
 });
 

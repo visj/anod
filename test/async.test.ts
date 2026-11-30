@@ -1764,6 +1764,27 @@ describe("STABLE tasks over async first runs", () => {
     expect(c.peek(t)).toBe(20);
   });
 
+  test("a STABLE task keeps the task it suspends on", async () => {
+    const s = c.signal(1);
+    const t = c.task((cx) => cx.get(s) * 10);
+    let runs = 0;
+    const outer = c.task((cx) => {
+      runs++;
+      return cx.suspend(t, (v) => v);
+    }, void 0, Mode.Stable);
+    const e = c.effect((cx) => {
+      cx.get(outer);
+    });
+    await flush();
+    const before = runs;
+    c.set(s, 2);
+    c.peek(outer);
+    await flush();
+    expect(runs).toBe(before + 1);
+    expect(c.peek(outer)).toBe(20);
+    c.dispose(e);
+  });
+
   test("a STABLE task tracks a read in the step of a callback resolved synchronously", () => {
     const s = c.signal(1);
     let runs = 0;

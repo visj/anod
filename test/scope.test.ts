@@ -3,6 +3,9 @@ import { c, Status } from "#anod";
 import type { RootContext } from "#anod";
 import { Scope, makeScope, disposeScope, FLAG_SCOPE } from "#anod-internal";
 
+const tick = () => Promise.resolve();
+const settle = () => tick().then(tick).then(tick);
+
 /*
  * Scope: the internal owner that libraries such as anod/dom make for a
  * part of a page. It is part of its owner's tree for errors, c.fatal()
@@ -194,6 +197,43 @@ describe("a scope in its owner's tree", () => {
 		}
 		expect(isFatal(thrown)).toBe(true);
 		expect(app.is(Status.Disposed)).toBe(true);
+	});
+
+	/** Its owner's _owned does not hold it, yet a shield in it holds the
+	 *  path up through its owner: the maker waits for the shield. */
+	test("a hard shield in a scope holds its maker's re-run until it ends", async () => {
+		const items = c.signal([1]);
+		const log: string[] = [];
+		let release!: () => void;
+		const r = c.root((r) => {
+			const scopes = new Map<number, Scope>();
+			r.cleanup(() => scopes.forEach(disposeScope));
+			r.effect(items, (list, e) => {
+				log.push("run " + list.join(","));
+				for (const x of list) {
+					if (!scopes.has(x)) {
+						scopes.set(x, makeScope(e, (sc) => {
+							sc.spawn((cx) => {
+								cx.shield(true);
+								log.push("start " + x);
+								cx.suspend(new Promise<void>((res) => { release = res; }), () => {
+									log.push("end " + x);
+								});
+							});
+						}));
+					}
+				}
+			});
+		});
+		c.set(items, [1, 2]);
+		expect(log).toEqual(["run 1", "start 1"]);
+		release();
+		await settle();
+		expect(log).toEqual(["run 1", "start 1", "end 1", "run 1,2", "start 2"]);
+		release();
+		await settle();
+		c.dispose(r);
+		expect(r.is(Status.Disposed)).toBe(true);
 	});
 });
 

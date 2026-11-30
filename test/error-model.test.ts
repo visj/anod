@@ -2,7 +2,7 @@ import { describe, describeDev, describeProd, test, expect, isFatal, errorsOf, t
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import { spawnSync } from "node:child_process";
-import type { Compute, Effect, Root, RootContext, Task } from "#anod";
+import type { Compute, Effect, EffectReader, Root, RootContext, Task } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -279,6 +279,25 @@ describe("a REFUSE that reaches an effect is a PANIC", () => {
         });
         expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("expected");
+    });
+
+    test("a bound child effect over a refused compute hands its owner's handler a PANIC with the refused error", () => {
+        const s = c.signal(-1);
+        let seen = null;
+        c.root((r) => {
+            const a = r.compute((cx) => {
+                const v = cx.get(s);
+                return v < 0 ? cx.refuse("neg") : v;
+            });
+            r.effect((cx) => {
+                cx.recover((e) => {
+                    seen = e;
+                    return true;
+                });
+                cx.effect(a, () => { });
+            });
+        });
+        expect(seen).toEqual(new Defect("neg", Defect.Panic));
     });
 });
 
@@ -799,6 +818,33 @@ describe("the engine keeps working after a throwing flush", () => {
         expect(healthy()).toEqual(HEALTHY);
     });
 
+    test("a new effect whose first run writes what makes another effect throw is not blamed for it", () => {
+        const trigger = c.signal(0);
+        const s = c.signal(0);
+        const runs: number[] = [];
+        c.root((r) => {
+            r.effect((cx) => {
+                if (cx.get(trigger) === 1) {
+                    throw new Error("downstream");
+                }
+            });
+        });
+        let creator!: EffectReader;
+        try {
+            /** Made at idle: the downstream error escapes this call, so
+             *  capture the node from its context. */
+            c.effect((cx) => {
+                // oxlint-disable-next-line anod/no-context-escape -- c.effect() throws, so its context is the only handle
+                creator = cx;
+                runs.push(cx.get(s));
+                cx.set(trigger, 1);
+            });
+        } catch (e) { }
+        expect(creator.is(Status.Disposed)).toBe(false);
+        c.set(s, 1);
+        expect(runs).toEqual([0, 1]);
+    });
+
     test("one failing effect does not starve its siblings, now or on the next write", () => {
         const s = c.signal(0);
         const log: string[] = [];
@@ -871,6 +917,65 @@ describe("the engine keeps working after a throwing flush", () => {
         expect(log).toEqual(before);
         c.set(t, 5);
         expect(c.peek(t)).toBe(5);
+    });
+
+    test("an unhandled error in a scoped effect does not leave the flat effects of the pass stale", () => {
+        const s = c.signal(0);
+        let e2 = 0;
+        const r = c.root((r) => {
+            /** Scoped: it owns a child. */
+            r.effect(s, (v, cx) => {
+                cx.effect(() => {});
+                if (v === 1) {
+                    throw new Error("boom");
+                }
+            });
+            r.effect(s, () => { e2++; });
+        });
+        expect(() => c.set(s, 1)).toThrow();
+        expect(e2).toBe(2);
+        c.set(s, 2);
+        expect(e2).toBe(3);
+        c.dispose(r);
+    });
+
+    test("an unhandled effect error does not drop a write an effect that ran made in the same flush", () => {
+        const s = c.signal(0);
+        const out = c.signal(0);
+        const r = c.root((r) => {
+            r.effect(s, (v, cx) => { cx.set(out, v); });
+            r.effect(s, (v) => {
+                if (v === 1) {
+                    throw new Error("boom");
+                }
+            });
+        });
+        expect(() => c.set(s, 1)).toThrow();
+        expect(c.peek(out)).toBe(1);
+        c.dispose(r);
+    });
+
+    test("a recover handler that throws during a flush: the failing effect is still disposed, and its sibling keeps reacting", () => {
+        const s = c.signal(0);
+        const log: number[] = [];
+        let bad!: Effect;
+        c.root((r) => {
+            r.recover(() => {
+                throw new Error("handler boom");
+            });
+            bad = r.effect((cx) => {
+                if (cx.get(s) === 1) {
+                    throw new Error("boom");
+                }
+            });
+            r.effect((cx) => {
+                log.push(cx.get(s));
+            });
+        });
+        expect(() => c.set(s, 1)).toThrow();
+        expect(bad.is(Status.Disposed)).toBe(true);
+        c.set(s, 2);
+        expect(log).toEqual([0, 1, 2]);
     });
 });
 

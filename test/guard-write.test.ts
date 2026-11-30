@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { c, Status, Defect } from "#anod";
-import type { Spawn, Task } from "#anod";
+import { c, Mode, Status, Defect } from "#anod";
+import type { Channel, Root, Spawn, Task } from "#anod";
 
 /**
  * c.guard(fn): fn runs once the flush its writer ran in has drained, and
@@ -225,6 +225,165 @@ describe("a guarded write", () => {
 		expect(runs).toBe(1);
 		c.dispose(r);
 	});
+	test("a writable compute that writes itself in a guard keeps the write and doesn't run again", async () => {
+		const s = c.signal(1);
+		let runs = 0;
+		const seen: number[] = [];
+		const w = c.compute((c) => {
+			runs++;
+			const v = c.get(s) * 2;
+			if (v > 2) {
+				c.guard((c) => c.set(w, 100));
+			}
+			return v;
+		});
+		const r = c.root((r) => r.effect((c) => {
+			seen.push(c.get(w));
+		}));
+		c.set(s, 2);
+		expect(c.peek(w)).toBe(100);
+		expect(seen).toEqual([2, 4, 100]);
+		expect(runs).toBe(2);
+		await settle();
+		expect(runs).toBe(2);
+		c.dispose(r);
+	});
+
+	test("an eager compute writer, and an eager compute between writer and write, are guarded", async () => {
+		const s = c.signal(0);
+		let wruns = 0;
+		const w = c.compute((c) => {
+			wruns++;
+			const v = c.get(s);
+			if (v === 0) {
+				c.guard((c) => c.set(s, 1));
+			}
+			return v;
+		}, void 0, Mode.Eager);
+		const s2 = c.signal(0);
+		const b = c.compute((c) => c.get(s2) * 2, void 0, Mode.Eager);
+		let eruns = 0;
+		const r = c.root((r) => {
+			r.effect((c) => {
+				eruns++;
+				c.get(b);
+				if (eruns === 1) {
+					c.guard((c) => c.set(s2, 1));
+				}
+			});
+		});
+		await settle();
+		expect(c.peek(s)).toBe(1);
+		expect(wruns).toBe(1);
+		expect(c.peek(w)).toBe(0);
+		expect(c.peek(b)).toBe(2);
+		expect(eruns).toBe(1);
+		c.dispose(r);
+		c.dispose(w);
+	});
+
+	test("a cleanup's write, run by a dispose fn makes, is guarded though fn writes nothing", async () => {
+		const s = c.signal(0);
+		let runs = 0;
+		const inner = c.root((ir) => {
+			ir.cleanup(() => ir.set(s, 5));
+		});
+		const r = c.root((r) => {
+			r.effect((c) => {
+				runs++;
+				c.get(s);
+				if (runs === 1) {
+					c.guard((c) => c.dispose(inner));
+				}
+			});
+		});
+		await settle();
+		expect(c.peek(s)).toBe(5);
+		expect(runs).toBe(1);
+		c.dispose(r);
+	});
+
+	test("fn that writes and then disposes the writer's owner keeps the write, and other readers see it", () => {
+		const s = c.signal(0);
+		const go = c.signal(false);
+		const seen: number[] = [];
+		let r!: Root;
+		r = c.root((rr) => {
+			rr.effect((c) => {
+				c.get(s);
+				if (c.get(go)) {
+					c.guard((c) => {
+						c.set(s, 1);
+						c.dispose(r);
+					});
+				}
+			});
+		});
+		const r2 = c.root((rr) => rr.effect((c) => {
+			seen.push(c.get(s));
+		}));
+		c.set(go, true);
+		expect(c.peek(s)).toBe(1);
+		expect(seen).toEqual([0, 1]);
+		c.dispose(r2);
+	});
+
+	test("c.touch() and a write to a channel in fn are guarded", async () => {
+		const s = c.signal({ n: 0 });
+		let runs = 0;
+		let t!: Channel<number>;
+		const r = c.root((r) => {
+			t = r.channel(0);
+			r.effect((c) => {
+				runs++;
+				c.get(s);
+				c.get(t);
+				if (runs === 1) {
+					c.guard((c) => {
+						c.touch(s, (o) => {
+							o.n = 1;
+						});
+						c.set(t, 3);
+					});
+				}
+			});
+		});
+		await settle();
+		expect(c.peek(s).n).toBe(1);
+		expect(c.peek(t)).toBe(3);
+		expect(runs).toBe(1);
+		c.dispose(r);
+	});
+
+	test("a post's first write, made in fn, is guarded; its settle is a change of its own", async () => {
+		let runs = 0;
+		let t!: Channel<number>;
+		let answer!: () => void;
+		const r = c.root((r) => {
+			t = r.channel(0);
+			r.effect((c) => {
+				runs++;
+				c.get(t);
+				if (runs === 1) {
+					c.guard((c) => c.post(t, (c) => {
+						c.set(t, 5);
+						c.suspend(() => new Promise<void>((res) => {
+							answer = res;
+						}));
+					}));
+				}
+			});
+		});
+		await settle();
+		expect(c.peek(t)).toBe(5);
+		expect(t.is(Status.Loading)).toBe(true);
+		expect(runs).toBe(1);
+		answer();
+		await settle();
+		expect(t.is(Status.Loading)).toBe(false);
+		expect(runs).toBe(2);
+		c.dispose(r);
+	});
 });
 
 describe("a guard that can't land", () => {
@@ -365,6 +524,30 @@ describe("a guard in an async run", () => {
 		});
 		await settle();
 		expect(c.peek(s)).toBe(1);
+		expect(runs).toBe(1);
+		c.dispose(r);
+	});
+	test("a read in fn through a parked spawn's context throws, as on a sync context, and tracks nothing", async () => {
+		const o = c.signal(0);
+		let runs = 0;
+		let caught = null as Error | null;
+		const r = c.root((r) => {
+			r.spawn((c) => {
+				runs++;
+				c.guard((c) => {
+					try {
+						c.get(o);
+					} catch (e) {
+						caught = e as Error;
+					}
+				});
+				c.suspend(new Promise(() => {}), () => {});
+			});
+		});
+		await settle();
+		expect(caught && caught.message).toBe("Cannot use a context outside its run");
+		c.set(o, 1);
+		await settle();
 		expect(runs).toBe(1);
 		c.dispose(r);
 	});
@@ -1044,6 +1227,30 @@ describe("a change from elsewhere around a guard", () => {
 		expect(tk.is(Status.Loading)).toBe(false);
 		c.dispose(tk);
 		c.dispose(src);
+	});
+	/** A dep that ends unchanged leaves the lazy writer pending, not
+	 *  stale: the guard's write is guarded all the same. */
+	test("a pending lazy writer whose deps didn't change isn't run by its own guard", async () => {
+		const s = c.signal(0);
+		const t = c.signal(0);
+		const par = c.compute((c) => c.get(t) % 2);
+		let runs = 0;
+		const w = c.compute((c) => {
+			runs++;
+			c.get(par);
+			const v = c.get(s);
+			if (v === 0) {
+				c.guard((c) => c.set(s, 1));
+			}
+			return v;
+		});
+		c.peek(w);
+		c.set(t, 2);
+		await settle();
+		expect(c.peek(s)).toBe(1);
+		expect(c.peek(w)).toBe(0);
+		expect(runs).toBe(1);
+		c.dispose(w);
 	});
 });
 

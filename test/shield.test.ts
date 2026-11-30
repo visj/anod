@@ -136,6 +136,46 @@ describe("shield", () => {
       expect(values).toEqual([1, 2]);
     });
 
+    /** The step's write is not a change of the spawn's deps: the re-run
+     *  the shield held back still follows. */
+    test("a shielded step that writes another signal keeps the re-run the shield held back", async () => {
+      const list = c.signal("a");
+      const status = c.signal("idle");
+      const runs: string[] = [];
+      const ds: Deferred<unknown>[] = [];
+      const r = c.root((r) => {
+        r.spawn((cx) => {
+          const v = cx.get(list);
+          runs.push(v);
+          cx.shield(true);
+          const d = deferred();
+          ds.push(d);
+          cx.suspend(d.promise, () => {
+            cx.set(status, "saved:" + v);
+          });
+        });
+      });
+      c.set(list, "b");
+      ds[0].resolve();
+      await settle();
+      expect(c.peek(status)).toBe("saved:a");
+      expect(runs).toEqual(["a", "b"]);
+      c.dispose(r, true);
+    });
+
+    test("a spawn that shields and returns without suspending re-runs on the next change", async () => {
+      const s = c.signal(0);
+      let runs = 0;
+      c.spawn((cx) => {
+        cx.get(s);
+        cx.shield(true);
+        runs++;
+      });
+      c.set(s, 1);
+      await settle();
+      expect(runs).toBe(2);
+    });
+
     test("shielded spawn re-runs when a transitive dep changed (FLAG_PENDING)", async () => {
       const s1 = c.signal(1);
       const c1 = c.compute(s1, (val) => val * 2);
@@ -234,6 +274,20 @@ describe("shield", () => {
       c.set(s, 1);
       expect(runs).toBe(2);
     });
+
+    test("a sync effect that shields is disposed with its owner: its cleanup runs", () => {
+      let cleaned = 0;
+      const r = c.root((r) => {
+        r.effect((cx) => {
+          cx.shield(true);
+          cx.cleanup(() => {
+            cleaned++;
+          });
+        });
+      });
+      c.dispose(r);
+      expect(cleaned).toBe(1);
+    });
   });
 
   describe("owners", () => {
@@ -260,6 +314,35 @@ describe("shield", () => {
       saves[0].resolve();
       await settle();
       expect(log).toEqual(["page:a", "saved:a", "page:b"]);
+    });
+
+    test("an owner's re-run that waited for a shielded child runs once, with the last value", async () => {
+      const s = c.signal(1);
+      const ds: Deferred<unknown>[] = [];
+      const log: string[] = [];
+      const r = c.root((r) => {
+        r.effect((cx) => {
+          const v = cx.get(s);
+          log.push("owner " + v);
+          cx.spawn((sc) => {
+            sc.shield(true);
+            const d = deferred();
+            ds.push(d);
+            sc.cleanup(() => log.push("cleanup " + v));
+            sc.suspend(d.promise, () => {
+              log.push("done " + v);
+            });
+          });
+        });
+      });
+      c.set(s, 2);
+      c.set(s, 3);
+      expect(log).toEqual(["owner 1"]);
+      ds[0].resolve();
+      await settle();
+      expect(log).toEqual(["owner 1", "done 1", "cleanup 1", "owner 3"]);
+      expect(ds.length).toBe(2);
+      c.dispose(r, true);
     });
 
     test("siblings keep updating while a shield is active", async () => {
@@ -713,6 +796,46 @@ describe("shield", () => {
       c.dispose(r1, true);
       c.set(s, 1);
       expect(seen).toEqual([0, 1]);
+    });
+
+    /**
+     * A shielded spawn waiting on a task of its own root: the root's
+     * disposal waits for the shield, so the task stays alive and the
+     * spawn is never rejected, an accepted deadlock. dispose(true) ends
+     * it: the continuation is dropped, and only the cleanup runs.
+     */
+    test("ends a shielded waiter on a task of its own root, which a plain dispose waits for forever", async () => {
+      const seen: string[] = [];
+      let spawn!: Spawn;
+      let task!: Task<never>;
+      const r = c.root((r) => {
+        const go = r.signal(0);
+        /** Made before the task, so the root's teardown reaches the task first. */
+        spawn = r.spawn((cx) => {
+          if (cx.get(go) === 0) {
+            return;
+          }
+          cx.shield(true);
+          cx.cleanup(() => seen.push("cleanup"));
+          cx.suspend(task, () => {
+            seen.push("body finished");
+          }, () => {
+            seen.push("catch");
+          });
+        });
+        task = r.task((cx) => cx.suspend(never() as Promise<never>, (v) => v));
+        r.set(go, 1);
+      });
+      await settle();
+      c.dispose(r);
+      await settle();
+      expect(seen).toEqual([]);
+      expect(task.is(Status.Disposed)).toBe(false);
+      c.dispose(r, true);
+      await settle();
+      expect(seen).toEqual(["cleanup"]);
+      expect(spawn.is(Status.Disposed)).toBe(true);
+      expect(task.is(Status.Disposed)).toBe(true);
     });
   });
 

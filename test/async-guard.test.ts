@@ -618,6 +618,34 @@ describe("a re-run or a disposal around a step's delivery", () => {
 		c.dispose(r);
 	});
 
+	/** A dep change drops the run in flight and aborts its controller: its
+	 *  step never runs, so it can't write to state that has moved on. */
+	test("a lazy task whose run went stale while loading does not run its step, nor write", async () => {
+		const s = c.signal(1);
+		const out = c.signal("none");
+		const d = deferred<string>();
+		const log: string[] = [];
+		let ctrl!: AbortController;
+		const r = c.root((r) => {
+			r.task((cx) => {
+				const v = cx.get(s);
+				ctrl = cx.controller();
+				return cx.suspend(d.promise, (x) => {
+					log.push("continued, current=" + cx.current());
+					cx.set(out, x + v);
+					return x;
+				});
+			});
+		});
+		c.set(s, 2);
+		expect(ctrl.signal.aborted).toBe(true);
+		d.resolve("x");
+		await settle();
+		expect(log).toEqual([]);
+		expect(c.peek(out)).toBe("none");
+		c.dispose(r);
+	});
+
 	test("a task that called c.equal() before its first step runs its steps to the end", async () => {
 		const g = deferred();
 		const log: string[] = [];
@@ -854,6 +882,33 @@ describe("writes from a step", () => {
 		await settle();
 		expect(log).toEqual(["W X=20", "E other=2 X=20"]);
 		c.dispose(r);
+	});
+
+	/** Two spawns' steps resume from one promise, each a read-modify-write
+	 *  of s through c.peek: each step's writes land when it ends, whether
+	 *  it returns or ends at a further c.suspend(), before the second
+	 *  step runs, so no increment is lost. */
+	test("a second step on the same promise sees the writes of a first, whether it returned or ended at a c.suspend()", async () => {
+		for (const suspends of [false, true]) {
+			const s = c.signal(0);
+			const d = deferred();
+			const r = c.root((r) => {
+				for (let i = 0; i < 2; i++) {
+					r.spawn((cx) => {
+						cx.suspend(d.promise, () => {
+							cx.set(s, cx.peek(s) + 1);
+							if (suspends) {
+								cx.suspend(new Promise(() => {}), () => {});
+							}
+						});
+					});
+				}
+			});
+			d.resolve();
+			await settle();
+			expect([suspends, c.peek(s)]).toEqual([suspends, 2]);
+			c.dispose(r);
+		}
 	});
 });
 

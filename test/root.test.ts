@@ -64,6 +64,27 @@ describe("root", () => {
         expect(seen).toBe(1);
         expect(c.peek(c1)).toBe(3);
     });
+
+    test("a root made in an effect during a flush can write a signal without disturbing the flush", () => {
+        const s = c.signal(0);
+        const x = c.signal(0);
+        let errors = 0;
+        let inner = null as Root | null;
+        const r = c.root((r) => {
+            r.recover(() => { errors++; return true; });
+            r.effect(s, (v, c) => {
+                if (v) {
+                    inner = c.root((r) => { r.set(x, v); });
+                }
+            });
+            r.effect(s, () => {});
+        });
+        c.set(s, 1);
+        expect(errors).toBe(0);
+        expect(c.peek(x)).toBe(1);
+        c.dispose(inner!);
+        c.dispose(r);
+    });
 });
 
 describe("a root is its own tree", () => {
@@ -150,6 +171,32 @@ describe("a root is its own tree", () => {
         c.dispose(r);
         expect(log).toEqual(["made1", "made-clean", "made2", "made-clean"]);
         expect(made!.is(Status.Disposed)).toBe(true);
+    });
+
+    test("a root made in an effect's run that pulls a stale compute leaves the effect's deps alone", () => {
+        const gate = c.signal(false);
+        const a = c.signal(1);
+        const extra = c.signal(0);
+        const x = c.compute((cx) => cx.get(a) * 10);
+        let runs = 0;
+        const e = c.effect((cx) => {
+            runs++;
+            if (cx.get(gate)) {
+                cx.get(extra);
+            }
+            cx.get(a);
+            cx.root((r) => {
+                r.peek(x);
+            });
+        });
+        c.batch(() => {
+            c.set(gate, true);
+            c.set(a, 2);
+        });
+        expect(runs).toBe(2);
+        c.set(a, 3);
+        expect(runs).toBe(3);
+        c.dispose(e);
     });
 });
 
@@ -238,6 +285,51 @@ describe("a root fn that throws", () => {
     });
 });
 
+describe("root() that throws from the flush after its fn", () => {
+    test("a root fn whose write fails a child unhandled: root() throws and the tree is torn down", () => {
+        const log: string[] = [];
+        const w = c.signal(0);
+        const s = c.signal(0);
+        const err = thrown(() =>
+            c.root((r) => {
+                r.cleanup(() => log.push("root cleanup"));
+                r.effect((cx) => log.push("watch " + cx.get(w)));
+                r.effect((cx) => {
+                    if (cx.get(s)) {
+                        throw "child";
+                    }
+                });
+                r.set(s, 1);
+            })
+        );
+        expect(err.type).toBe(Defect.Panic);
+        expect(err.error).toBe("child");
+        c.set(w, 1);
+        expect(log).toEqual(["watch 0", "root cleanup"]);
+    });
+
+    test("a finalizer error that makes root() throw: the tree is torn down too", () => {
+        const log: string[] = [];
+        const w = c.signal(0);
+        const err = thrown(() =>
+            c.root((r) => {
+                r.cleanup(() => log.push("root cleanup"));
+                r.effect((cx) => log.push("watch " + cx.get(w)));
+                r.effect((cx) => {
+                    cx.finalize(() => {
+                        throw "finalizer";
+                    });
+                    cx.recover(() => log.push("handled"));
+                    throw "run";
+                });
+            })
+        );
+        expect(err.error).toBe("finalizer");
+        c.set(w, 1);
+        expect(log).toEqual(["watch 0", "handled", "root cleanup"]);
+    });
+});
+
 describe("a root fn is a run: its disposals land when it returns", () => {
     test("dispose() of a child in a root fn lands when the fn returns", () => {
         let child!: Effect;
@@ -264,5 +356,20 @@ describe("a root fn is a run: its disposals land when it returns", () => {
         }).not.toThrow();
         expect(log).toEqual([false, "child", "rc"]);
         expect(r.is(Status.Disposed)).toBe(true);
+    });
+
+    test("a root disposed by its own effect's first run is torn down once its fn returns, with the children made after", () => {
+        let disposedAfterEffect;
+        let child!: Effect;
+        const r1 = c.root((r) => {
+            r.effect((cx) => {
+                cx.dispose(r);
+            });
+            disposedAfterEffect = r.is(Status.Disposed);
+            child = r.effect(() => { });
+        });
+        expect(disposedAfterEffect).toBe(false);
+        expect(r1.is(Status.Disposed)).toBe(true);
+        expect(child.is(Status.Disposed)).toBe(true);
     });
 });

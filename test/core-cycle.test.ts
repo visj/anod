@@ -252,6 +252,100 @@ describe("cycles between computes", () => {
         expect(seen).toEqual([[1, 2], true, [1, 2], [5, 6]]);
         expect(a.is(Status.Error)).toBe(false);
     });
+
+    test("a cycle between two computes that are only pending ends in Cycle detected, not a hang", () => {
+        /** a and b read each other through their first dep, and each is
+         *  only pending when pulled: the check must not descend forever. */
+        const s = c.signal(0), s2 = c.signal(0);
+        const x = c.compute((c) => c.get(s));
+        const y = c.compute((c) => c.get(s2));
+        let b!: Compute<number>;
+        let mode = 0;
+        const a = c.compute((c) => (mode === 0 ? c.get(x) : c.get(b) + c.get(y)));
+        b = c.compute((c) => c.get(a) + 1);
+        expect([c.peek(a), c.peek(b)]).toEqual([0, 1]);
+        mode = 1;
+        c.set(s, 1);
+        expect([isCycle(c.peek(a)), isCycle(c.peek(b))]).toEqual([true, true]);
+        c.set(s2, 1);
+        expect(isCycle(c.peek(a))).toBe(true);
+    });
+});
+
+describe("a cycle met while a flush checks what to run", () => {
+    /** Builds a and b, which read each other once `mode` flips, both
+     *  already failed with Cycle detected; y over s2 feeds a. */
+    function cycle() {
+        const s = c.signal(0), s2 = c.signal(0);
+        const x = c.compute((c) => c.get(s));
+        const y = c.compute((c) => c.get(s2));
+        let b!: Compute<number>;
+        let mode = 0;
+        const a = c.compute((c) => (mode === 0 ? c.get(x) : c.get(b) + c.get(y)));
+        b = c.compute((c) => c.get(a) + 1);
+        c.peek(a);
+        c.peek(b);
+        mode = 1;
+        c.set(s, 1);
+        c.peek(a);
+        c.peek(b);
+        return { a, s2 };
+    }
+
+    test("an effect whose check meets the cycle does not deafen an unrelated effect in the same flush", () => {
+        const { a, s2 } = cycle();
+        const log: string[] = [];
+        c.effect((c) => {
+            try {
+                c.get(a);
+            } catch (err) { }
+            log.push("E1");
+        });
+        const other = c.signal(0);
+        c.effect((c) => {
+            c.get(s2);
+            c.get(other);
+            log.push("E2");
+        });
+        log.length = 0;
+        try {
+            c.set(s2, 1);
+        } catch (err) {
+            /** The cycle may reach the writer. */
+        }
+        expect(log).toContain("E2");
+        log.length = 0;
+        c.set(other, 1);
+        expect(log).toEqual(["E2"]);
+    });
+
+    test("an EAGER compute whose check meets the cycle does not deafen an unrelated effect in the same flush", () => {
+        const { a, s2 } = cycle();
+        c.compute((c) => {
+            try {
+                return c.get(a);
+            } catch (err) {
+                return -1;
+            }
+        }, void 0, Mode.Eager);
+        const log: string[] = [];
+        const other = c.signal(0);
+        c.effect((c) => {
+            c.get(s2);
+            c.get(other);
+            log.push("E2");
+        });
+        log.length = 0;
+        try {
+            c.set(s2, 1);
+        } catch (err) {
+            /** The cycle may reach the writer. */
+        }
+        expect(log).toContain("E2");
+        log.length = 0;
+        c.set(other, 1);
+        expect(log).toEqual(["E2"]);
+    });
 });
 
 describe("deep chains", () => {
@@ -345,5 +439,20 @@ describe("runaway effects", () => {
         c.set(z, 1);
         c.set(z, 2);
         expect(log).toEqual([0, 1, 2]);
+    });
+
+    test("a signal a runaway effect was writing takes later batched writes", () => {
+        const s = c.signal(0);
+        const r = c.root((r) => {
+            r.effect(s, (v, c) => {
+                if (v > 0) {
+                    c.set(s, v + 1);
+                }
+            });
+        });
+        expect(() => c.set(s, 1)).toThrow();
+        c.dispose(r);
+        c.batch(() => { c.set(s, 100); });
+        expect(c.peek(s)).toBe(100);
     });
 });

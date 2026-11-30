@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { c } from "#anod";
+import { c, Status } from "#anod";
 import type { ComputeReader, EffectReader, RootContext, SpawnReader } from "#anod";
 
 /* c.batch(fn) is on every context: fn gets that context, and what it   */
@@ -81,6 +81,24 @@ describe("c.batch(fn)", () => {
     c.dispose(r);
   });
 
+  test("a fn that throws in a step: the writes it made before the throw land with the step", async () => {
+    const a = c.signal(0);
+    const seen: number[] = [];
+    const r = c.root((r) => {
+      r.effect((c) => { seen.push(c.get(a)); });
+      r.spawn((c) => {
+        c.suspend(Promise.resolve(), () => {
+          try {
+            c.batch((c) => { c.set(a, 1); throw new Error("x"); });
+          } catch (e) { }
+        });
+      });
+    });
+    await tick();
+    expect(seen).toEqual([0, 1]);
+    c.dispose(r);
+  });
+
   test("on an ended spawn's c, it throws and fn never runs", async () => {
     const s = c.signal(0);
     let old!: SpawnReader;
@@ -146,6 +164,63 @@ describe("a disposed node's context", () => {
     expect(() => ctx.set(s, 1)).toThrow(ENDED);
     expect(() => ctx.touch(s)).toThrow(ENDED);
     expect(() => ctx.batch(() => {})).toThrow(ENDED);
+  });
+
+  test("a compute's c writes inside another node's run, and throws on set, batch and touch from outside one", () => {
+    const s = c.signal(0);
+    const t = c.signal(0);
+    let cc!: ComputeReader;
+    // oxlint-disable-next-line anod/no-context-escape -- what a disposed node's kept context does
+    const comp = c.compute((c) => { cc = c; return c.get(s); });
+    c.dispose(comp);
+    const inside: unknown[] = [];
+    const e = c.effect((c) => {
+      c.get(s);
+      // oxlint-disable-next-line anod/no-outer-context -- what a disposed node's kept context does
+      inside.push(cc.set(t, 1));
+      // oxlint-disable-next-line anod/no-outer-context -- what a disposed node's kept context does
+      inside.push(cc.batch(() => 2));
+    });
+    expect(inside).toEqual([void 0, 2]);
+    expect(c.peek(t)).toBe(1);
+    expect(() => cc.set(t, 2)).toThrow(ENDED);
+    expect(() => cc.batch(() => 3)).toThrow(ENDED);
+    expect(() => cc.touch(t)).toThrow(ENDED);
+    expect(c.peek(t)).toBe(1);
+    c.dispose(e);
+  });
+
+  test("a root's or an effect's c.post() throws, and fn never runs", () => {
+    const t = c.channel(1);
+    let rc!: RootContext, ec!: EffectReader;
+    // oxlint-disable-next-line anod/no-context-escape -- what a disposed node's kept context does
+    const r = c.root((c) => { rc = c; });
+    // oxlint-disable-next-line anod/no-context-escape -- what a disposed node's kept context does
+    const e = c.effect((c) => { ec = c; });
+    c.dispose(r);
+    c.dispose(e);
+    let ran = 0;
+    expect(() => rc.post(t, (c) => { ran++; c.set(t, 2); })).toThrow(ENDED);
+    expect(() => ec.post(t, (c) => { ran++; c.set(t, 3); })).toThrow(ENDED);
+    expect(ran).toBe(0);
+    expect(c.peek(t)).toBe(1);
+    expect(t.is(Status.Loading)).toBe(false);
+  });
+
+  test("a root disposed from its own cleanup: the cleanup still writes, and the root's c has ended after", () => {
+    const s = c.signal(0);
+    let rc!: RootContext;
+    const r = c.root((r) => {
+      // oxlint-disable-next-line anod/no-context-escape -- what a disposed node's kept context does
+      rc = r;
+      r.cleanup(() => {
+        r.dispose(r);
+        r.set(s, 1);
+      });
+    });
+    c.dispose(r);
+    expect(c.peek(s)).toBe(1);
+    expect(() => rc.batch(() => 1)).toThrow(ENDED);
   });
 
   test("cleanups that run during the disposal still write through it", () => {

@@ -1,10 +1,48 @@
 import { describe, test, expect } from "#test-runner";
-import { c } from "#anod";
+import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Spawn, Task } from "#anod";
+import type { Compute, Root, RootContext, Spawn, SpawnReader, Step, Task } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
+
+/** A promise that never settles. A task suspended on it loads forever. */
+const never = () => new Promise<never>(() => { });
+
+/** What waitOnTask's body gets: the spawn's context, the task, and the spawn. */
+type WaitBody = (cx: SpawnReader, task: Task<never>, me: () => Spawn) => void | PromiseLike<unknown> | Step<unknown>;
+
+/**
+ * Builds, in root r, a spawn that waits on a task that loads forever,
+ * with `body(cx, task, me)` as its waiting code. The creation order
+ * decides which of the two the owner disposes first (the last created
+ * goes first):
+ *
+ *   taskFirst = true:   the spawn is disposed first, then the task
+ *   taskFirst = false:  the task is disposed first, then the spawn
+ *
+ * With taskFirst false the spawn's first run only reads `go`; creating
+ * the task and writing `go` runs it again, and that run calls `body`.
+ */
+function waitOnTask(r: RootContext, taskFirst: boolean, body: WaitBody) {
+  let task: Task<never> | null = null;
+  let spawn: Spawn | null = null;
+  const go = r.signal(0);
+  if (taskFirst) {
+    task = r.task((cx) => cx.suspend(never(), (v) => v));
+  }
+  spawn = r.spawn((cx) => {
+    cx.get(go);
+    if (task !== null) {
+      return body(cx, task, () => spawn!);
+    }
+  });
+  if (!taskFirst) {
+    task = r.task((cx) => cx.suspend(never(), (v) => v));
+    r.set(go, 1);
+  }
+  return { task: task!, spawn };
+}
 
 describe("channel cleanup", () => {
   test("resetChannel clears responds when res1 was already resolved", async () => {
@@ -223,6 +261,155 @@ describe("waiters of a disposed task", () => {
     release(1);
     await settle();
     expect(got).toEqual([]);
+  });
+
+  /**
+   * The creation order does not change what the spawn sees.
+   *
+   * Task created first:
+   *
+   *     dispose(r)
+   *       └─ dispose spawn          ← last created, goes first
+   *            removes its waiter entry from the task's list
+   *       └─ dispose task           nothing left to reject
+   *
+   * Task created second:
+   *
+   *     dispose(r)
+   *       └─ dispose task           ← last created, goes first
+   *            the spawn's rejection is queued
+   *       └─ dispose spawn
+   *       teardown finished → the queued rejection finds the spawn
+   *            disposed, and skips it
+   */
+  test("a spawn and the task it waits on, torn down by one disposal: the spawn is not told, whichever was created first", async () => {
+    const observed: Record<string, string[]> = {};
+    for (const taskFirst of [true, false]) {
+      const seen: string[] = [];
+      const r = c.root((r) => {
+        waitOnTask(r, taskFirst, (cx, task, me) => {
+          cx.suspend(task, () => {
+            seen.push("resumed");
+          }, () => {
+            seen.push("onReject ran (spawn disposed: " + me().is(Status.Disposed) + ")");
+          });
+        });
+      });
+      await settle();
+      c.dispose(r);
+      await settle();
+      observed[taskFirst ? "task created first" : "task created second"] = seen;
+    }
+    expect(observed).toEqual({ "task created first": [], "task created second": [] });
+  });
+
+  /**
+   * A waiter with no onReject fails its run, and the error would go up
+   * to the root. The rejection waits for the end of the teardown, where
+   * the spawn is disposed and skipped:
+   *
+   *     dispose(r)
+   *       └─ dispose task → the spawn's rejection is queued
+   *       └─ dispose spawn
+   *       teardown finished → the spawn is disposed → skipped
+   */
+  test("a root's recover is not asked about the rejection its own teardown queues", async () => {
+    const seen: string[] = [];
+    const r = c.root((r) => {
+      r.recover((err) => {
+        seen.push("root recover: " + (err.error as Error).message);
+        return true;
+      });
+      waitOnTask(r, false, (cx, task) => {
+        cx.suspend(task, () => { });
+      });
+    });
+    await settle();
+    try {
+      c.dispose(r);
+    } catch (err) {
+      seen.push("dispose threw: " + (err instanceof Defect ? err.error : err));
+    }
+    await settle();
+    expect(seen).toEqual([]);
+  });
+
+  /**
+   * The task lives in its own root, next to a sentinel compute created
+   * before it, so the sentinel is the last node the teardown disposes.
+   * Two spawns in another root wait on the task:
+   *
+   *     dispose(taskRoot)
+   *       └─ dispose task → both rejections queued
+   *       └─ dispose sentinel        ← teardown complete
+   *       drain: the first spawn's onReject runs, and the second
+   *              spawn's run fails, which its recover handler is told
+   *     dispose(taskRoot) returns
+   */
+  test("a waiter outside the teardown is told once the teardown has finished, before dispose() returns", async () => {
+    const seen: string[] = [];
+    let taskRoot!: Root;
+    let sentinel!: Compute<number>;
+    let task!: Task<never>;
+    const r = c.root((r) => {
+      taskRoot = r.root((rt) => {
+        sentinel = rt.compute(() => 1);
+        task = rt.task((cx) => cx.suspend(never(), (v) => v));
+      });
+      r.spawn((cx) => cx.suspend(task, () => { }, () => {
+        seen.push("onReject, teardown finished: " + sentinel.is(Status.Disposed));
+      }));
+      r.spawn((cx) => {
+        cx.recover(() => {
+          seen.push("recover, teardown finished: " + sentinel.is(Status.Disposed));
+          return true;
+        });
+        cx.suspend(task, () => { });
+      });
+    });
+    c.dispose(taskRoot);
+    seen.push("dispose returned");
+    await settle();
+    expect(seen).toEqual([
+      "onReject, teardown finished: true",
+      "recover, teardown finished: true",
+      "dispose returned",
+    ]);
+    c.dispose(r);
+  });
+
+  /**
+   * The first waiter has no onReject and its recover declines, so the
+   * root handles its error and it is disposed on the spot, in the middle
+   * of the delivery. The waiters after it are still told, and dispose()
+   * throws nothing.
+   */
+  test("one waiter disposed by its failure does not stop the others from being told", async () => {
+    const calls: string[] = [];
+    let thrown = null;
+    let taskRoot!: Root;
+    let task!: Task<never>;
+    const r = c.root((r) => {
+      r.recover(() => true);
+      taskRoot = r.root((rt) => {
+        task = rt.task((cx) => cx.suspend(never(), (v) => v));
+      });
+      r.spawn((cx) => {
+        cx.recover(() => false);
+        cx.suspend(task, () => { });
+      });
+      r.spawn((cx) => cx.suspend(task, () => { }, () => calls.push("w2")));
+      r.spawn((cx) => cx.suspend(task, () => { }, () => calls.push("w3")));
+    });
+    try {
+      c.dispose(taskRoot);
+    } catch (err) {
+      thrown = err;
+    }
+    await settle();
+    expect(thrown).toBe(null);
+    expect(calls.sort()).toEqual(["w2", "w3"]);
+    c.dispose(r);
   });
 
   test("rows that each own a task and a spawn waiting on it, re-rendered in flight: both aborted, nothing told", async () => {

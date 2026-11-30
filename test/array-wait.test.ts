@@ -1,6 +1,6 @@
 import { describe, test, expect, describeSrc, deferred } from "#test-runner";
-import { c } from "#anod";
-import type { Defect, Spawn, Task } from "#anod";
+import { c, Defect } from "#anod";
+import type { Spawn, Task } from "#anod";
 import type { ReceiverFields } from "#anod-internal";
 
 /**
@@ -18,6 +18,7 @@ const settle = async (n = 10) => {
 		await tick();
 	}
 };
+const delay = <T = void>(ms: number, v?: T) => new Promise<T>((r) => setTimeout(() => r(v as T), ms));
 
 
 /** How many senders a node is linked to. */
@@ -157,6 +158,59 @@ describe("an array wait of tasks, promises and plain values", () => {
 		first.resolve("first");
 		await settle();
 		expect(seen).toEqual(["second"]);
+	});
+
+	test("an array of a channel a post is writing and a loading task resolves once both settle", async () => {
+		const res = c.channel("r0");
+		const dr = deferred();
+		let out = null;
+		c.post(res, (cx) => {
+			cx.set(res, "r0");
+			cx.suspend(dr.promise, (v) => {
+				cx.set(res, v);
+			});
+		});
+		const r = c.root((r) => {
+			const t = r.task((c) => c.suspend(delay(5), () => "T"));
+			r.spawn((c) => {
+				c.suspend([res, t], (v) => {
+					out = v;
+				});
+			});
+		});
+		await delay(15);
+		expect(out).toBeNull();
+		dr.resolve("R");
+		await settle();
+		expect(out).toEqual(["R", "T"]);
+		c.dispose(r);
+	});
+
+	test("the same promise in two slots fills both, the first of two rejections wins, and a then() that throws rejects as a Defect", async () => {
+		const d = deferred(), d1 = deferred(), d2 = deferred();
+		const bad = { then() { throw new Error("bad then"); } };
+		const got: unknown[] = [];
+		const r = c.root((r) => {
+			r.spawn((c) => {
+				c.suspend([d.promise, d.promise], (v) => {
+					got.push(v);
+					c.suspend([d1.promise, d2.promise], () => { }, (e) => {
+						got.push(e.error);
+						c.suspend([bad, 1], () => { }, (e) => {
+							got.push(e instanceof Defect && (e.error as Error).message);
+						});
+					});
+				});
+			});
+		});
+		d.resolve(3);
+		await settle();
+		d2.reject("two");
+		await settle();
+		d1.reject("one");
+		await settle();
+		expect(got).toEqual([[3, 3], "two", "bad then"]);
+		c.dispose(r);
 	});
 });
 

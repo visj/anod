@@ -114,4 +114,23 @@ describe("c.touch()", () => {
     expect(c.peek(log)).toEqual([0]);
     expect(c.peek(dbl)).toBe(10);
   });
+
+  test("c.touch() from an updater as it lands reaches subscribers", () => {
+    const a = c.signal(0);
+    const b = c.signal({ n: 0 });
+    let runs = 0;
+    const r = c.root((r) => {
+      r.effect(b, () => { runs++; });
+    });
+    runs = 0;
+    c.batch(() => {
+      c.set(a, (v) => {
+        c.peek(b).n = 1;
+        c.touch(b);
+        return v + 1;
+      });
+    });
+    expect(runs).toBe(1);
+    c.dispose(r);
+  });
 });

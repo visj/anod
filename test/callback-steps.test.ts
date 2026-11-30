@@ -31,6 +31,24 @@ describe("a task with callback steps", () => {
 		c.dispose(t);
 	});
 
+	test("a long run of settled task and array steps runs in constant stack", () => {
+		const done = c.task(() => 1);
+		const s = c.signal(1);
+		c.peek(done);
+		const t = c.task((c) => {
+			const loop = (i: number, n: number): number | Step<number> => {
+				if (i === 20000) {
+					return n;
+				}
+				return c.suspend(done, (x) => c.suspend([done, s], (xs) => loop(i + 1, n + x + xs[1])));
+			};
+			return loop(0, 0);
+		});
+		expect(c.peek(t)).toBe(40000);
+		c.dispose(t);
+		c.dispose(done);
+	});
+
 	test("a bound task's step gets the dep's value", async () => {
 		const s = c.signal(2);
 		const t = c.task(s, (val, c) => c.suspend(Promise.resolve(val), (x) => x * 10));
@@ -49,6 +67,25 @@ describe("a task with callback steps", () => {
 		const u = c.task(() => it);
 		expect(c.peek(u)).toBe(it);
 		c.dispose(u);
+	});
+
+	test("a suspend whose argument runs another task's steps synchronously keeps both values apart", async () => {
+		const s = c.signal(1);
+		const inner = c.task((c) => c.suspend(c.get(s) * 10, (v) => c.suspend(v + 1, (w) => w)));
+		const outer = c.task((c) =>
+			/** Pulling inner (stale) runs its steps, and their suspends,
+			 *  while this suspend's argument is evaluated. */
+			c.suspend(c.get(inner), (a) => c.suspend([inner, Promise.resolve("p")], (b) => a + ":" + b.join(",")))
+		);
+		c.peek(outer);
+		await settle();
+		expect(c.peek(outer)).toBe("11:11,p");
+		c.set(s, 2);
+		c.peek(outer);
+		await settle();
+		expect(c.peek(outer)).toBe("21:21,p");
+		c.dispose(outer);
+		c.dispose(inner);
 	});
 });
 

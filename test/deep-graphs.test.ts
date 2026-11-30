@@ -43,6 +43,34 @@ describe("a deep chain of computes", () => {
 		c.set(s, 1);
 		expect(c.peek(last)).toBe(DEPTH + 1);
 	});
+
+	test("a chain whose head recomputes to the same value is checked, not re-run, and passes the next change on", () => {
+		const s = c.signal(0);
+		let runs = 0;
+		let prev = c.compute((c) => c.get(s) % 2);
+		for (let i = 0; i < DEPTH; i++) {
+			const p = prev;
+			prev = c.compute((c) => {
+				runs++;
+				return c.get(p) + 1;
+			});
+		}
+		const last = prev;
+		const seen: number[] = [];
+		const r = c.root((r) => {
+			r.effect((c) => {
+				seen.push(c.get(last));
+			});
+		});
+		runs = 0;
+		c.set(s, 2);
+		expect(seen).toEqual([DEPTH]);
+		expect(runs).toBe(0);
+		c.set(s, 3);
+		expect(seen).toEqual([DEPTH, DEPTH + 1]);
+		expect(runs).toBe(DEPTH);
+		c.dispose(r);
+	});
 });
 
 describe("a deep walk wakes in the order a shallow one does", () => {

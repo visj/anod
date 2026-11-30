@@ -387,6 +387,53 @@ describe("reading a failed compute", () => {
     expect(calls).toBe(2);
   });
 
+  test("reading a failed compute twice in one run throws both times", () => {
+    const bad = c.compute(() => {
+      throw new Error("boom");
+    });
+    const reader = c.compute((cx) => {
+      const out: string[] = [];
+      for (let i = 0; i < 2; i++) {
+        try {
+          cx.get(bad);
+          out.push("value");
+        } catch (e) {
+          out.push("threw");
+        }
+      }
+      return out;
+    });
+    expect(c.peek(reader)).toEqual(["threw", "threw"]);
+  });
+
+  test("STABLE and plain computes whose first run threw keep their dep, and recover once it stops throwing", () => {
+    const s = c.signal(-1);
+    const make = (mode: number) => c.compute((cx) => {
+      const v = cx.get(s);
+      if (v < 0) {
+        throw new Error("neg");
+      }
+      return v * 10;
+    }, void 0, mode);
+    const stable = make(Mode.Stable);
+    const plain = make(0);
+    expect(stable.is(Status.Error)).toBe(true);
+    expect(plain.is(Status.Error)).toBe(true);
+    c.set(s, 2);
+    expect(c.peek(stable)).toBe(20);
+    expect(stable.is(Status.Error)).toBe(false);
+    expect(c.peek(plain)).toBe(20);
+    const seen: number[] = [];
+    const e = c.effect(plain, (v) => { seen.push(v); });
+    c.dispose(e);
+    /** Unobserved again, it fails again on read, then recovers. */
+    c.set(s, -1);
+    expect((c.peek(plain) as Defect<Error>).error.message).toBe("neg");
+    c.set(s, 3);
+    expect(c.peek(plain)).toBe(30);
+    expect(seen).toEqual([20]);
+  });
+
   test("an EAGER compute that panics on a write: the writer gets nothing, its reader's handler gets the same Defect", () => {
     const s = c.signal(0);
     const seen: Defect<unknown>[] = [];

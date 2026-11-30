@@ -2,6 +2,7 @@ import { describe, test, expect, isFatal, thrown, deferred } from "#test-runner"
 import { c, Mode, Status } from "#anod";
 import { TRACKING } from "#anod-internal";
 import type { Compute, Effect, EffectReader, RootContext, Signal, Spawn, Task } from "#anod";
+import type { Deferred } from "#test-runner";
 
 /**
  * How c.shield(true) holds the lifecycle of the nodes around it: an owner
@@ -116,6 +117,40 @@ describe("owners held by a shield", () => {
             await settle();
             expect(log).toEqual(innerFirst ? ["A0", "inner", "outer", "A1"] : ["A0", "outer", "inner", "A1"]);
         }
+    });
+
+    /** The outer node is a shielded spawn whose own dep changes: its re-run
+     *  waits for its own step and for its shielded child's. */
+    test("nested shields: the outer ends first, its change waits for the inner shield, then it re-runs once", async () => {
+        const s = c.signal(1);
+        const ds: Deferred<unknown>[] = [];
+        const log: string[] = [];
+        const r = c.root((r) => {
+            r.spawn((cx) => {
+                const v = cx.get(s);
+                cx.shield(true);
+                log.push("outer " + v);
+                cx.spawn((cx2) => {
+                    cx2.shield(true);
+                    const d = deferred();
+                    ds.push(d);
+                    cx2.suspend(d.promise, () => {
+                        log.push("inner done " + v);
+                    });
+                });
+                cx.suspend(Promise.resolve(), () => {
+                    log.push("outer done " + v);
+                });
+            });
+        });
+        await settle();
+        c.set(s, 2);
+        await settle();
+        expect(log).toEqual(["outer 1", "outer done 1"]);
+        ds[0].resolve();
+        await settle();
+        expect(log).toEqual(["outer 1", "outer done 1", "inner done 1", "outer 2", "outer done 2"]);
+        c.dispose(r, true);
     });
 
     test("two stale owners on the path: the topmost re-runs once, and the middle one is replaced without running", async () => {
@@ -865,6 +900,40 @@ describe("a disposal held by a shield", () => {
         d.resolve();
         await settle();
         expect(seen).toEqual({ before: true, held: false, born: [false, false] });
+    });
+
+    /**
+     * The task lives in another root, so its disposal goes ahead while
+     * the spawn's disposal waits for the shield. The spawn is still
+     * alive, so it is told: its onReject handles the PANIC, the run
+     * finishes, and only then does the waiting disposal run its cleanup.
+     */
+    test("a shielded waiter on a task of another root is rejected, finishes its run, then is disposed", async () => {
+        const seen: string[] = [];
+        let task!: Task<never>;
+        let spawn!: Spawn;
+        const taskRoot = c.root((r) => {
+            task = r.task((cx) => cx.suspend(new Promise<never>(() => {}), (v) => v));
+        });
+        const spawnRoot = c.root((r) => {
+            spawn = r.spawn((cx) => {
+                cx.shield(true);
+                cx.cleanup(() => seen.push("cleanup"));
+                cx.suspend(task, () => {
+                    seen.push("body finished");
+                }, (err) => {
+                    seen.push("catch: " + (err.error as Error).message);
+                    seen.push("body finished");
+                });
+            });
+        });
+        await settle();
+        c.dispose(spawnRoot);
+        expect(spawn.is(Status.Disposed)).toBe(false);
+        c.dispose(taskRoot);
+        await settle();
+        expect(seen).toEqual(["catch: Awaited task was disposed", "body finished", "cleanup"]);
+        expect(spawn.is(Status.Disposed)).toBe(true);
     });
 });
 

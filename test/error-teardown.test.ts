@@ -288,6 +288,32 @@ describe("a cleanup error on a re-run", () => {
         expect(kid.is(Status.Disposed)).toBe(true);
     });
 
+    test("a cleanup that throws, taken by the node's own handler: the old run's child is still disposed and stops reacting", () => {
+        const s = c.signal(0);
+        const other = c.signal(0);
+        const log: string[] = [];
+        let child = null as Effect | null;
+        c.effect((cx) => {
+            cx.recover(() => true);
+            const v = cx.get(s);
+            cx.cleanup(() => {
+                if (v === 0) {
+                    throw new Error("cleanup");
+                }
+            });
+            child = cx.effect((cx2) => {
+                cx2.get(other);
+                log.push("child" + v);
+            });
+        });
+        const first = child!;
+        c.set(s, 1);
+        expect(first.is(Status.Disposed)).toBe(true);
+        log.length = 0;
+        c.set(other, 1);
+        expect(log).toEqual(["child1"]);
+    });
+
     test("a cleanup that throws a REFUSE fails a compute's re-run with a PANIC, before its fn", () => {
         const s = c.signal(0);
         const bad = c.compute((cx) => cx.refuse("refused"));

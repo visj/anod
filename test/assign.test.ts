@@ -252,6 +252,56 @@ describe("Signal.set", () => {
       c.dispose(r);
       expect(log).toEqual(["in 0", "out 0", "out 1"]);
     });
+
+    test("a compute's own write to a signal it does not read keeps it stale for a write to its dep in the same drain", () => {
+      const trigger = c.signal(0), a = c.signal(0), b = c.signal(0);
+      c.effect(trigger, (t, c) => { if (t) c.set(a, t); });
+      const comp = c.compute((cx) => {
+        cx.get(trigger);
+        const v = cx.get(a);
+        cx.set(b, v);
+        return v;
+      });
+      c.effect((cx) => { cx.get(comp); });
+      c.set(trigger, 5);
+      expect(c.peek(a)).toBe(5);
+      expect(c.peek(comp)).toBe(5);
+    });
+
+    test("an effect's own write to a signal it does not read keeps a write to its dep in the same drain", () => {
+      const trigger = c.signal(0), a = c.signal(0), b = c.signal(0);
+      const seen: number[] = [];
+      c.effect(trigger, (t, c) => { if (t) c.set(a, t); });
+      c.effect((cx) => {
+        cx.get(trigger);
+        seen.push(cx.get(a));
+        cx.set(b, seen.length);
+      });
+      c.set(trigger, 7);
+      expect(seen).toEqual([0, 0, 7]);
+    });
+
+    test("an interceptor reading its signal through a compute sees another node's write in the same drain", () => {
+      /** It lowercases what it reads; "BOB" and "CAROL" land in one tick, the last wins, and it keeps its own "carol". */
+      const name = c.signal("alice"), trigger = c.signal(0);
+      const seen: string[] = [];
+      const x = c.compute(name, (v) => v);
+      c.effect((cx) => {
+        const v = cx.get(x);
+        seen.push(v);
+        const low = v.toLowerCase();
+        if (low !== v) {
+          cx.set(name, low);
+        }
+      });
+      c.effect(trigger, (t, c) => { if (t) c.set(name, "CAROL"); });
+      c.batch(() => {
+        c.set(name, "BOB");
+        c.set(trigger, 1);
+      });
+      expect(seen).toEqual(["alice", "BOB", "CAROL", "carol"]);
+      expect(c.peek(name)).toBe("carol");
+    });
   });
 
   describe("chained writers", () => {
@@ -336,6 +386,19 @@ describe("Signal.set", () => {
         });
       });
       expect(seen).toEqual([[1, 10], [2, 20]]);
+    });
+
+    test("an updater run outside a batch may write other signals and batch() them", () => {
+      const a = c.signal(0), b = c.signal(0), d = c.signal(0);
+      const seen: string[] = [];
+      c.effect((cx) => { seen.push([cx.get(a), cx.get(b), cx.get(d)].join(",")); });
+      c.set(a, (v) => {
+        c.set(b, 1);
+        c.batch(() => { c.set(d, 2); });
+        return v + 1;
+      });
+      expect([c.peek(a), c.peek(b), c.peek(d)]).toEqual([1, 1, 2]);
+      expect(seen[seen.length - 1]).toBe("1,1,2");
     });
 
     /** Changed 2026-11-23 (snapshot): an updater runs at the c.set call, and reads the snapshot. */

@@ -1,7 +1,7 @@
-import { describe, describeSrc, test, expect, expectCollected, isFatal } from "#test-runner";
-import { c, Mode, Status } from "#anod";
+import { describe, describeSrc, test, expect, expectCollected, isFatal, deferred } from "#test-runner";
+import { c, Mode, Status, Defect } from "#anod";
 import { inspect } from "node:util";
-import type { Channel, Compute, Effect, Root, RootContext, Signal, Subscribe } from "#anod";
+import type { Channel, Compute, Effect, Root, RootContext, Signal, Spawn, Subscribe } from "#anod";
 import type { SenderFields } from "#anod-internal";
 
 /**
@@ -346,6 +346,106 @@ describeSrc("subscriptions left after disposal", () => {
 		expect(subs(b)).toBe(1);
 		c.dispose(r);
 	});
+
+	test("disposing 40 of 50 subscribers: only the 10 live ones run, and the list is compacted to them", () => {
+		const s = c.signal(0);
+		const runs = new Array(50).fill(0);
+		const effects: Effect[] = [];
+		for (let i = 0; i < 50; i++) {
+			effects.push(c.effect((cx) => {
+				cx.get(s);
+				runs[i]++;
+			}));
+		}
+		for (let i = 0; i < 50; i++) {
+			if (i % 5 !== 0) {
+				c.dispose(effects[i]);
+			}
+		}
+		c.set(s, 1);
+		for (let i = 0; i < 50; i++) {
+			expect(runs[i]).toBe(i % 5 === 0 ? 2 : 1);
+		}
+		expect(subs(s)).toBe(10);
+	});
+
+	/** The reject disposes the spawn from inside its own fn, before the run's deps are linked. */
+	test("a spawn disposed by a synchronous reject does not stay subscribed to its deps", () => {
+		const a = c.signal(0);
+		const b = c.signal(0);
+		let sp!: Effect;
+		try {
+			c.root((r) => {
+				r.spawn((cx) => {
+					/** Taken from the context: the creation throws. */
+					sp = cx._node!;
+					cx.get(a);
+					cx.get(b);
+					cx.suspend((res, rej) => rej(new Error("x")));
+				});
+			});
+		} catch (err) {
+			/* the reject reaches the creator */
+		}
+		expect(sp.is(Status.Disposed)).toBe(true);
+		expect(subs(a)).toBe(0);
+		expect(subs(b)).toBe(0);
+		expect(sp._dep1 === null && sp._deps === null).toBe(true);
+	});
+});
+
+/** A bound node created over a disposed compute never runs its fn and leaves no link on it. */
+describeSrc("bound nodes over a disposed sender", () => {
+	function disposedCompute() {
+		let s!: Compute<number>;
+		const other = c.root((r) => {
+			s = r.compute(() => 1);
+		});
+		c.peek(s);
+		c.dispose(other);
+		return s;
+	}
+
+	test("a bound effect throws a Defect, as a c.get() of the compute does, and never runs its fn", () => {
+		const s = disposedCompute();
+		const seen: number[] = [];
+		let thrown = null;
+		try {
+			c.effect(s, (v) => {
+				seen.push(v);
+			});
+		} catch (err) {
+			thrown = err;
+		}
+		expect(thrown).toBeInstanceOf(Defect);
+		expect(seen).toEqual([]);
+		expect(s._sub1).toBe(null);
+	});
+
+	test("a LAZY bound effect throws a Defect, and is not linked", () => {
+		const s = disposedCompute();
+		let thrown = null;
+		try {
+			c.effect(s, () => {}, Mode.Lazy);
+		} catch (err) {
+			thrown = err;
+		}
+		expect(thrown).toBeInstanceOf(Defect);
+		expect(s._sub1).toBe(null);
+	});
+
+	test("a bound compute starts errored with a disposed error, and is not linked", () => {
+		const s = disposedCompute();
+		let calls = 0;
+		const b = c.compute(s, (v) => {
+			calls++;
+			return v;
+		});
+		expect(b.is(Status.Error)).toBe(true);
+		expect((c.peek(b) as Defect<Error>).error.message).toMatch(/disposed/);
+		expect(calls).toBe(0);
+		expect(s._sub1).toBe(null);
+	});
 });
 
 /**
@@ -689,6 +789,24 @@ describeSrc("owner lists are compacted", () => {
 		expect(A._owned!.length).toBe(1);
 		c.dispose(r);
 		expect(log).toEqual(["kid0", "kid1", "kid2"]);
+	});
+	test("a shielded spawn disposed on its own leaves its owner's list once its shield releases", async () => {
+		const d = deferred();
+		let spawn!: Spawn;
+		const r1 = c.root((r) => {
+			r.effect(() => {});
+			spawn = r.spawn((sc) => {
+				sc.shield(true);
+				sc.suspend(d.promise, () => { });
+			});
+		});
+		c.dispose(spawn);
+		expect(r1._owned!.includes(spawn)).toBe(true);
+		d.resolve();
+		await settle();
+		expect(spawn.is(Status.Disposed)).toBe(true);
+		expect(r1._owned!.includes(spawn)).toBe(false);
+		c.dispose(r1);
 	});
 });
 

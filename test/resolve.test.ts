@@ -1,4 +1,4 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import type { Compute, Task } from "#anod";
 
@@ -211,5 +211,27 @@ describe("stale spawn activation", () => {
 		await settle();
 		expect(errors).toEqual([]);
 		c.dispose(r);
+	});
+
+	test("a rejection after the root is disposed reaches no recover handler", async () => {
+		const errors: unknown[] = [];
+		const d = deferred();
+		const r = c.root((r) => {
+			r.recover((e) => {
+				errors.push(e);
+				return true;
+			});
+			r.spawn((c) => {
+				c.recover((e) => {
+					errors.push(e);
+					return true;
+				});
+				c.suspend(d.promise, () => {});
+			});
+		});
+		c.dispose(r);
+		d.reject(new Error("late"));
+		await settle();
+		expect(errors.length).toBe(0);
 	});
 });

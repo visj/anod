@@ -1,4 +1,4 @@
-import { describe, describeDev, test, expect, expectCollected } from "#test-runner";
+import { describe, describeDev, test, expect, expectCollected, deferred } from "#test-runner";
 import { c, Status, Defect } from "#anod";
 import type { Channel, Post } from "#anod";
 
@@ -428,6 +428,23 @@ describe("channel(value)", () => {
         const fn = () => 1;
         const held = c.channel(fn);
         expect(c.peek(held)).toBe(fn);
+    });
+
+    test("a promise is a value: channel(promise) holds it, and is not loading", async () => {
+        const d = deferred();
+        const held = c.channel(d.promise);
+        expect(held.is(Status.Loading)).toBe(false);
+        d.resolve(5);
+        await tick();
+        expect(c.peek(held)).toBe(d.promise);
+    });
+
+    test("an async iterable is a value: channel(response.body) holds the stream untouched", async () => {
+        const body = new Response("abc").body;
+        const held = c.channel(body);
+        await tick();
+        expect(c.peek(held)).toBe(body);
+        expect(body!.locked).toBe(false);
     });
 
     test("is collected like a signal once nothing holds it", async () => {

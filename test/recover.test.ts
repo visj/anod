@@ -696,6 +696,32 @@ describe("surviving a failure", () => {
         expect(log).toEqual(["h"]);
     });
 
+    test("an effect whose own handler takes a failed read stays subscribed, and runs again when the compute recovers", () => {
+        const s = c.signal(1);
+        const x = c.compute((cx) => {
+            const v = cx.get(s);
+            if (v < 0) {
+                throw "negative";
+            }
+            return v;
+        });
+        const seen: number[] = [];
+        const errors: number[] = [];
+        c.root((r) => {
+            r.effect((cx) => {
+                cx.recover((err) => {
+                    errors.push(err.type);
+                    return true;
+                });
+                seen.push(cx.get(x));
+            });
+        });
+        c.set(s, -1);
+        c.set(s, 5);
+        expect(seen).toEqual([1, 5]);
+        expect(errors).toEqual([Defect.Panic]);
+    });
+
     test("a bound effect on a compute that panics: its fn is skipped, so its last run's handler is gone and the root takes it", () => {
         const s = c.signal(0);
         const comp = c.compute(s, (v) => {

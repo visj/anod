@@ -307,6 +307,26 @@ describe("compute", () => {
             c.set(s1, 3);
             expect(seen).toEqual([[1, 1], ["rev", 1, 1], [3, 9], ["rev", 9, 3]]);
         });
+
+        test("a compute over five pending computes, of which only the last changed, runs once", () => {
+            const s1 = c.signal(0);
+            const flags = [100, 200, 300, 400, 5].map(t => c.compute(c => c.get(s1) >= t));
+            let runs = 0;
+            const top = c.compute(c => {
+                runs++;
+                return flags.map(f => (c.get(f) ? 1 : 0)).join("");
+            });
+            const seen: string[] = [];
+            c.effect(c => { seen.push(c.get(top)); });
+            c.set(s1, 1);
+            expect(runs).toBe(1);
+            c.set(s1, 6);
+            expect(seen).toEqual(["00000", "00001"]);
+            c.set(s1, 250);
+            expect(seen).toEqual(["00000", "00001", "11001"]);
+            c.set(s1, 260);
+            expect(runs).toBe(3);
+        });
     });
 
     describe("dependency tracking", () => {
@@ -564,6 +584,31 @@ describe("compute", () => {
             expect(runs).toBe(1);
             c.set(s1, -1);
             expect(runs).toBe(2);
+        });
+
+        test("over a lazy compute that absorbs the change, neither it nor its readers run", () => {
+            const s1 = c.signal(1);
+            const parity = c.compute(c => c.get(s1) % 2);
+            let runs = 0;
+            let effects = 0;
+            const c1 = c.compute(c => { runs++; return c.get(parity) * 10; }, void 0, Mode.Eager);
+            c.effect(c => { c.get(c1); effects++; });
+            c.set(s1, 3);
+            expect([runs, effects]).toEqual([1, 1]);
+        });
+
+        test("over another EAGER compute, with no readers, both run on each change", () => {
+            const s1 = c.signal(1);
+            let runs1 = 0;
+            let runs2 = 0;
+            const c1 = c.compute(c => { runs1++; return c.get(s1); }, void 0, Mode.Eager);
+            const c2 = c.compute(c => { runs2++; return c.get(c1) * 2; }, void 0, Mode.Eager);
+            c.set(s1, 2);
+            c.set(s1, 3);
+            expect([runs1, runs2]).toEqual([3, 3]);
+            expect(c.peek(c2)).toBe(6);
+            expect(c.peek(c1)).toBe(3);
+            expect([runs1, runs2]).toEqual([3, 3]);
         });
 
         test("when its value does not change, its readers do not run", () => {

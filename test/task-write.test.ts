@@ -1,6 +1,7 @@
 import { describe, test, expect, describeSrc, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
+import type { Step, Task } from "#anod";
 
 /* A plain c.set() on a task: the value from now on. It takes the place */
 /* of a load in flight, as a write to a stale compute takes the place   */
@@ -8,6 +9,31 @@ import { Defect } from "#anod-internal";
 /* -------------------------------------------------------------------- */
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+/**
+ * A socket whose reads are thenables that call back synchronously, as a
+ * hand-rolled event thenable does: close() answers the pending read.
+ */
+function syncSocket() {
+    let pending = null as ((value: string) => void) | null;
+    return {
+        next(): PromiseLike<string> {
+            /** Not A+: it keeps the callback and returns nothing. */
+            return {
+                then(res: (value: string) => void) {
+                    pending = res;
+                }
+            } as unknown as PromiseLike<string>;
+        },
+        close() {
+            const res = pending;
+            pending = null;
+            if (res !== null) {
+                res("closed");
+            }
+        }
+    };
+}
 
 
 describe("a plain write to a loading task", () => {
@@ -196,6 +222,136 @@ describe("a plain write to a loading task", () => {
         }, 0);
         c.set(t, 5);
         expect(log).toEqual(["finalize", "cleanup"]);
+    });
+
+    test("from its own step: the write takes the place of what the step returns, and readers see it once", async () => {
+        const d = deferred();
+        const seen: unknown[][] = [];
+        let t!: Task<number>;
+        c.root((c) => {
+            t = c.task((c) => c.suspend(d.promise, () => {
+                c.set(t, 9);
+                return 5;
+            }), 0);
+            c.effect((c) => {
+                seen.push([c.get(t), c.loading(t)]);
+            });
+        });
+        d.resolve();
+        await tick();
+        expect(seen).toEqual([[0, true], [9, false]]);
+        expect([c.peek(t), t.is(Status.Loading)]).toEqual([9, false]);
+    });
+
+    test("runs its cleanups once, and the step of the load it ends never runs", async () => {
+        const d = deferred();
+        const log: string[] = [];
+        const t = c.task((c) => {
+            c.cleanup(() => {
+                log.push("cleanup");
+            });
+            return c.suspend(d.promise, (v) => {
+                log.push("late " + v);
+                return v;
+            });
+        });
+        const w = c.task((c) => c.suspend(t, (v) => "w:" + v));
+        c.peek(w);
+        c.set(t, "written");
+        d.resolve("server");
+        await tick();
+        expect(log).toEqual(["cleanup"]);
+        expect(c.peek(t)).toBe("written");
+        expect(c.peek(w)).toBe("w:written");
+        c.dispose(w);
+        c.dispose(t);
+    });
+
+    /** A cleanup that closes the socket answers the pending read at once,
+     *  while the write tears the load down: the step belongs to the load
+     *  the write ended, and never runs. */
+    test("a cleanup that answers the pending read does not run the load's next step", async () => {
+        const last = c.signal("none");
+        const log: string[] = [];
+        let task!: Task<string>;
+        const r = c.root((r) => {
+            task = r.task((c) => {
+                const socket = syncSocket();
+                /** Cleanups run last-in first-out. */
+                c.cleanup(() => {
+                    log.push("cleanup");
+                });
+                c.cleanup(() => {
+                    log.push("close");
+                    socket.close();
+                });
+                const read = (): Step<string> => c.suspend(socket.next(), (v) => {
+                    log.push("stale step " + v);
+                    c.set(last, v);
+                    return read();
+                });
+                return read();
+            });
+            r.spawn((c) => {
+                c.get(task);
+            });
+        });
+        await tick();
+        c.set(task, "written");
+        await tick();
+        expect(log).toEqual(["close", "cleanup"]);
+        expect(c.peek(last)).toBe("none");
+        expect(c.peek(task)).toBe("written");
+        c.dispose(r);
+    });
+});
+
+describe("a plain write in the flush of a settle", () => {
+    test("an effect that writes back into the task it reads runs once per value", async () => {
+        const d = deferred();
+        const seen: unknown[] = [];
+        let t!: Task<unknown>;
+        c.root((c) => {
+            t = c.task((c) => c.suspend(d.promise, (x) => x), 0);
+            c.effect((c) => {
+                const v = c.get(t);
+                seen.push([v, t.is(Status.Loading)]);
+                if (v === 1) {
+                    c.set(t, 2);
+                }
+            });
+        });
+        d.resolve(1);
+        await tick();
+        expect(seen).toEqual([[0, true], [1, false], [2, false]]);
+    });
+});
+
+describe("a plain write to a task that waits on another task", () => {
+    test("through an array wait: the other's later settle does not run or resume it", async () => {
+        const d = deferred<number>();
+        const t1 = c.task((c) => c.suspend(d.promise, (v) => v));
+        let runs = 0;
+        const t2 = c.task<number>((c) => { runs++; c.suspend([t1], (vs) => vs[0] + 1); });
+        const seen: ((number | boolean)[])[] = [];
+        c.effect((c) => { seen.push([c.get(t2), c.loading(t2)]); });
+        c.set(t2, 50);
+        d.resolve(1);
+        await tick();
+        expect([c.peek(t2), runs, t2.is(Status.Loading)]).toEqual([50, 1, false]);
+        expect(seen).toEqual([[void 0, true], [50, false]]);
+    });
+
+    test("through a single callback wait: the other's later settle does not run or resume it", async () => {
+        const d = deferred<number>();
+        const t1 = c.task((c) => c.suspend(d.promise, (v) => v));
+        let runs = 0;
+        const t2 = c.task<number>((c) => { runs++; c.suspend(t1, (v) => v + 1); });
+        c.effect((c) => { c.get(t2); });
+        c.set(t2, 50);
+        d.resolve(1);
+        await tick();
+        expect([c.peek(t2), runs, t2.is(Status.Loading)]).toEqual([50, 1, false]);
     });
 });
 

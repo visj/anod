@@ -16,7 +16,19 @@ const settle = async (n = 10) => {
 	}
 };
 
-
+/** A thenable that keeps its callbacks, for the test to call by hand. */
+function manual() {
+	const calls: [(value: string) => void, (error: unknown) => void][] = [];
+	return {
+		calls,
+		/** Not A+: it keeps the callbacks and returns nothing. */
+		thenable: {
+			then(res: (value: string) => void, rej: (error: unknown) => void) {
+				calls.push([res, rej]);
+			}
+		} as unknown as PromiseLike<string>
+	};
+}
 
 describe("callback steps", () => {
 	test("a read in a step subscribes the task, and its re-run does not crash on the link", async () => {
@@ -192,6 +204,101 @@ describe("thenables", () => {
 		expect(msg(got)).toBe("bad-then");
 		expect(typeof got!.type).toBe("number");
 		expect(c.peek(throws)).toBe("recovered");
+		c.dispose(r);
+	});
+
+	/** A wait takes one answer, as .then(onResolve, onReject) does: a
+	 *  second call does not answer the run's next step, which waits again
+	 *  in the same activation. */
+	test("a thenable that calls back twice does not answer the next step", async () => {
+		const { calls, thenable } = manual();
+		const d = deferred();
+		const seen: string[] = [];
+		const t = c.task((c) => c.suspend(thenable, (a) => {
+			seen.push("a=" + a);
+			return c.suspend(d.promise, (b) => {
+				seen.push("b=" + b);
+				return a + "," + b;
+			});
+		}));
+		calls[0][0]("first");
+		calls[0][0]("second");
+		expect(seen).toEqual(["a=first"]);
+		expect(t.is(Status.Loading)).toBe(true);
+		d.resolve("real");
+		await settle();
+		expect(seen).toEqual(["a=first", "b=real"]);
+		expect(c.peek(t)).toBe("first,real");
+		c.dispose(t);
+	});
+
+	test("a thenable that resolves and then rejects does not reject the next step", async () => {
+		const { calls, thenable } = manual();
+		const d = deferred();
+		const seen: string[] = [];
+		const t = c.task((c) => c.suspend(thenable, () => c.suspend(d.promise, (b) => {
+			seen.push("b=" + b);
+			return seen.length;
+		}, (err) => {
+			seen.push("caught " + err.error);
+			return seen.length;
+		})));
+		calls[0][0]("first");
+		calls[0][1]("late");
+		expect(seen).toEqual([]);
+		d.resolve("real");
+		await settle();
+		expect(seen).toEqual(["b=real"]);
+		c.dispose(t);
+	});
+
+	/** As a promise's own resolve does: the task settles with what the
+	 *  promise gives, fails if it rejects, and fails if the thenable's
+	 *  then() throws, without throwing into the code that called resolve. */
+	test("the setup form's resolve() adopts a promise, a rejection too, and a then() that throws fails the task", async () => {
+		const ok = deferred(), bad = deferred();
+		const throwing = { then() { throw new Error("bad then"); } };
+		let a!: Task<unknown>, b!: Task<unknown>, d!: Task<unknown>;
+		let threw: unknown = null;
+		const r = c.root((r) => {
+			r.recover(() => {});
+			a = r.task((c) => c.suspend((res) => { res(ok.promise); }));
+			b = r.task((c) => c.suspend((res) => { res(bad.promise); }));
+			d = r.task((c) => c.suspend((res) => {
+				try {
+					res(throwing);
+				} catch (e) {
+					threw = e;
+				}
+			}));
+		});
+		ok.resolve(4);
+		bad.reject("no");
+		await new Promise<void>((res) => setTimeout(res, 0));
+		await settle();
+		expect(c.peek(a)).toBe(4);
+		expect(b.is(Status.Error)).toBe(true);
+		expect((c.peek(b) as Defect).error).toBe("no");
+		expect(threw).toBe(null);
+		expect(d.is(Status.Loading)).toBe(false);
+		expect(d.is(Status.Error)).toBe(true);
+		c.dispose(r);
+	});
+
+	/** A fn's returned thenable is adopted all the way, as a wait adopts
+	 *  it: a thenable it fulfils with is adopted too. */
+	test("a thenable returned by a task fn is adopted all the way, as c.suspend(x, onResolve) adopts it", async () => {
+		const inner = { then(f: (v: number) => void) { f(7); } };
+		/** Not A+: it fulfils with a thenable. */
+		const outer = { then(f: (v: unknown) => void) { f(inner); } } as PromiseLike<number>;
+		let sync!: Task<number>, viaSuspend!: Task<number>;
+		const r = c.root((r) => {
+			sync = r.task(() => outer);
+			viaSuspend = r.task((c) => c.suspend(outer, (v) => v));
+		});
+		await settle();
+		expect(c.peek(viaSuspend)).toBe(7);
+		expect(c.peek(sync)).toBe(7);
 		c.dispose(r);
 	});
 });

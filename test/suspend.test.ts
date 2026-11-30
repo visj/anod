@@ -1215,6 +1215,97 @@ describe("suspend(setupFn): resolve and reject", () => {
 		expect(t.is(Status.Error)).toBe(true);
 		expect(t.is(Status.Loading)).toBe(false);
 	});
+
+	test("task: reject() called synchronously in the setup fn keeps the Defect as its value", () => {
+		let t!: Task<void>;
+		const r = c.root((r) => {
+			t = r.task((c) => {
+				c.suspend((res, rej) => rej("bad"));
+			});
+		});
+		expect(t.is(Status.Error)).toBe(true);
+		expect(c.peek(t)).toEqual(new Defect("bad", Defect.Panic));
+		c.dispose(r);
+	});
+
+	test("a setup-form task that resolves to its seed value still resumes its waiters", async () => {
+		let resolveCb!: (value: unknown) => void;
+		let t!: Task<number>;
+		const got: unknown[] = [];
+		const r = c.root((r) => {
+			t = r.task((c) => {
+				c.suspend((res) => {
+					resolveCb = res;
+				});
+			}, 0);
+			r.spawn((c) => {
+				c.suspend(t, (v) => {
+					got.push(v);
+				});
+			});
+		});
+		expect(t.is(Status.Loading)).toBe(true);
+		resolveCb(0);
+		await settle();
+		expect(t.is(Status.Loading)).toBe(false);
+		expect(got).toEqual([0]);
+		c.dispose(r);
+	});
+
+	/** Finalizers of a run that resolves at once run after its body, on
+	 *  the first run and on a re-run. */
+	test("a callback that resolves synchronously in a re-run finishes that run", () => {
+		const s = c.signal(0);
+		const order: string[] = [];
+		const r = c.root((r) => {
+			r.spawn((cx) => {
+				let v = cx.get(s);
+				cx.finalize(() => order.push("finalize " + v));
+				cx.suspend<void>((res) => res());
+				order.push("body " + v);
+			});
+		});
+		c.set(s, 1);
+		expect(order).toEqual(["body 0", "finalize 0", "body 1", "finalize 1"]);
+		c.dispose(r);
+	});
+
+	/** A throw wins over a resolve held in the same run, and the held
+	 *  resolve is dropped, so it can't settle a later run. */
+	test("a throw after a synchronous resolve drops the held resolve", () => {
+		const s = c.signal(0);
+		const t = c.task((cx) => {
+			if (cx.get(s) === 0) {
+				cx.suspend((res) => res(1));
+				throw new Error("x");
+			}
+			cx.suspend(() => {});
+		});
+		expect(t.is(Status.Error)).toBe(true);
+		c.set(s, 1);
+		c.peek(t);
+		expect(t.is(Status.Loading)).toBe(true);
+	});
+
+	/** The inner spawn holds its own resolve, then resolves the outer one
+	 *  above it. Each run takes its own delivery when its fn returns. */
+	test("nested runs each settle with their own held delivery", () => {
+		const order: string[] = [];
+		const sp = c.spawn((cx) => {
+			cx.finalize(() => order.push("outer finalize"));
+			cx.suspend<void>((res) => {
+				cx.spawn((cy) => {
+					cy.finalize(() => order.push("inner finalize"));
+					cy.suspend<void>((res2) => res2());
+					res();
+					order.push("inner body");
+				});
+			});
+			order.push("outer body");
+		});
+		expect(order).toEqual(["inner body", "inner finalize", "outer body", "outer finalize"]);
+		c.dispose(sp);
+	});
 });
 
 describe("suspend(setupFn): a resolve called while the engine is busy", () => {
@@ -1331,6 +1422,45 @@ describe("suspend(setupFn): a resolve called while the engine is busy", () => {
 		await settle();
 		expect(seen).not.toContain(5);
 		expect(t.is(Status.Disposed)).toBe(true);
+		c.dispose(r);
+	});
+
+	test("a task resolving synchronously inside batch() does not end the batch early", () => {
+		const s = c.signal(0);
+		let inside;
+		const r = c.root((r) => {
+			r.batch(() => {
+				r.task((c) => {
+					c.suspend((res) => res(1));
+				});
+				r.set(s, 1);
+				inside = r.peek(s);
+			});
+		});
+		expect(inside).toBe(0);
+		expect(c.peek(s)).toBe(1);
+		c.dispose(r);
+	});
+
+	/** The task settles while the flush that re-runs the effect is still going. */
+	test("a task resolving synchronously while created inside an effect re-run settles cleanly", () => {
+		const s = c.signal(0);
+		let t!: Task<void>;
+		const r = c.root((r) => {
+			r.effect((c) => {
+				c.get(s);
+			});
+			r.effect((c) => {
+				if (c.get(s) === 1) {
+					t = c.task((tc) => {
+						tc.suspend((res) => res(1));
+					});
+				}
+			});
+		});
+		c.set(s, 1);
+		expect(t.is(Status.Error)).toBe(false);
+		expect(c.peek(t)).toBe(1);
 		c.dispose(r);
 	});
 });

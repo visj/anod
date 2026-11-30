@@ -227,15 +227,23 @@ describe("a cleanup error is a PANIC, raised once the teardown has finished", ()
         expect(e.is(Status.Disposed)).toBe(true);
     });
 
-    test("an unhandled one reaches the writer", () => {
+    test("an unhandled one reaches the writer, the effect is disposed, and the cleanup does not run again", () => {
         const s = c.signal(0);
-        c.effect((cx) => {
-            cx.get(s);
-            cx.cleanup(() => {
-                throw new Error("boom");
+        let calls = 0;
+        let e!: Effect;
+        c.root((r) => {
+            e = r.effect((cx) => {
+                if (cx.get(s) === 0) {
+                    cx.cleanup(() => {
+                        calls++;
+                        throw new Error("boom");
+                    });
+                }
             });
         });
         expect(() => c.set(s, 1)).toThrow();
+        expect(calls).toBe(1);
+        expect(e.is(Status.Disposed)).toBe(true);
     });
 
     test("dispose() finishes the disposal, then throws what no handler took", () => {
@@ -751,7 +759,7 @@ describe("the controller in a teardown", () => {
 
 describe("nodes and registrations a teardown makes", () => {
     /** A hook added in a teardown runs at once, on a re-run as on a
-     *  disposal: it never joins the next run (round 10, D11). */
+     *  disposal: it never joins the next run. */
     test("a cleanup that registers a cleanup: it runs at once, on a re-run as on dispose", () => {
         const s = c.signal(0);
         const log: string[] = [];
@@ -768,6 +776,74 @@ describe("nodes and registrations a teardown makes", () => {
         expect(log).toEqual(["c0", "cc0"]);
         c.dispose(r);
         expect(log).toEqual(["c0", "cc0", "c1", "cc1"]);
+    });
+
+    test("a cleanup that registers a cleanup on the re-run of a spawn waiting in a step: it runs at once", async () => {
+        const s = c.signal(0);
+        const log: string[] = [];
+        const sp = c.spawn((cx) => {
+            const n = cx.get(s);
+            cx.cleanup(() => {
+                log.push("c" + n);
+                cx.cleanup(() => log.push("cc" + n));
+            });
+            cx.suspend(new Promise(() => {}), () => {});
+        });
+        await settle();
+        c.set(s, 1);
+        expect(log).toEqual(["c0", "cc0"]);
+        c.dispose(sp);
+    });
+
+    test("a cleanup that registers a cleanup on a task's re-run: it runs at once, not at the next teardown", async () => {
+        const s = c.signal(1);
+        const log: string[] = [];
+        const r = c.root((r) => {
+            const t = r.task(s, (v, cx) => {
+                log.push("run" + v);
+                cx.cleanup(() => {
+                    log.push("cleanup" + v);
+                    cx.cleanup(() => log.push("inner" + v));
+                });
+                return Promise.resolve(v);
+            });
+            r.effect((cx) => { cx.get(t); });
+        });
+        await settle();
+        c.set(s, 2);
+        await settle();
+        log.push("--");
+        c.set(s, 3);
+        await settle();
+        expect(log).toEqual(["run1", "cleanup1", "inner1", "run2", "--", "cleanup2", "inner2", "run3"]);
+        c.dispose(r);
+    });
+
+    test("a cleanup that registers a cleanup during disposal: it runs at once, for an effect, a spawn and a root", async () => {
+        const log: string[] = [];
+        const e = c.effect((cx) => {
+            cx.cleanup(() => {
+                log.push("e");
+                cx.cleanup(() => log.push("e-inner"));
+            });
+        });
+        const r = c.root((r) => {
+            r.cleanup(() => {
+                log.push("r");
+                r.cleanup(() => log.push("r-inner"));
+            });
+            r.spawn((cx) => {
+                cx.cleanup(() => {
+                    log.push("s");
+                    cx.cleanup(() => log.push("s-inner"));
+                });
+            });
+        });
+        await settle();
+        c.dispose(e);
+        c.dispose(r);
+        log.push("after");
+        expect(log).toEqual(["e", "e-inner", "s", "s-inner", "r", "r-inner", "after"]);
     });
 
     /** Regression: the teardown popped the node a cleanup added instead
@@ -1000,6 +1076,44 @@ describe("writes made by cleanups", () => {
         });
         c.set(s, 1);
         expect(log).toEqual(["0:0", "1:0", "1:1", "1:2"]);
+        c.dispose(r);
+    });
+
+    test("the cleanup of a spawn waiting in a step writes through its c on a re-run: the write lands", async () => {
+        const s = c.signal(0);
+        const out = c.signal("none");
+        const sp = c.spawn((cx) => {
+            const n = cx.get(s);
+            cx.cleanup(() => {
+                cx.set(out, "cleanup " + n);
+            });
+            cx.suspend(new Promise(() => {}), () => {});
+        });
+        await settle();
+        c.set(s, 1);
+        expect(c.peek(out)).toBe("cleanup 0");
+        c.dispose(sp);
+    });
+
+    test("a cleanup and a finalizer that write signals a sibling reads: the writes land, nothing loops", () => {
+        const s = c.signal(0);
+        const cleaned = c.signal(0);
+        const finalized = c.signal(0);
+        const seen: number[][] = [];
+        const r = c.root((r) => {
+            r.effect((cx) => {
+                const v = cx.get(s);
+                cx.cleanup(() => cx.set(cleaned, v + 100));
+                cx.finalize(() => cx.set(finalized, v + 200));
+            });
+            r.effect((cx) => {
+                seen.push([cx.get(cleaned), cx.get(finalized)]);
+            });
+        });
+        c.set(s, 1);
+        expect(c.peek(cleaned)).toBe(100);
+        expect(c.peek(finalized)).toBe(201);
+        expect(seen[seen.length - 1]).toEqual([100, 201]);
         c.dispose(r);
     });
 
