@@ -66,6 +66,7 @@ import {
 import {
 	Defect,
 	Fault,
+	AsyncContext,
 	Clock,
 	Root,
 	Scope,
@@ -460,14 +461,7 @@ var ComputeProto = Compute.prototype;
 var EffectProto = Effect.prototype;
 var SubscribeProto = Subscribe.prototype;
 var ClockProto = Clock.prototype;
-/**
- * What a task's and a spawn's context (_async.js) inherit. A library
- * that adds methods to every context (anod/array) adds them here too,
- * each calling the node's own. It is the engine's, so the method is
- * there whichever loads first, the library or the async runtime.
- * @const
- */
-var AsyncContextProto = {};
+var AsyncContextProto = AsyncContext.prototype;
 
 
 RootProto._type = TYPE_OWNER;

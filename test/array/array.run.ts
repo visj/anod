@@ -70,6 +70,50 @@ describe("outside any run", () => {
 		expect(c.peek(s)).toEqual([1]);
 	});
 
+	test("splice gives what Array's splice gives, for every shape of its arguments", () => {
+		const starts: unknown[] = [0, 1, 3, 5, 6, 99, -1, -3, -5, -99, 1.5, -1.5, NaN, Infinity, -Infinity, "2", void 0];
+		const counts: unknown[] = [0, 1, 2, 5, 99, -1, 1.7, NaN, Infinity, "1", void 0];
+		const extras: unknown[][] = [[], ["x"], ["x", "y"], ["x", "y", "z"]];
+		let checked = 0;
+		for (const start of starts) {
+			const shapes: unknown[][] = [[start]];
+			for (const count of counts) {
+				for (const extra of extras) {
+					shapes.push([start, count, ...extra]);
+				}
+			}
+			for (const args of shapes) {
+				const expected = [1, 2, 3, 4, 5];
+				const removed = (expected.splice as (...a: unknown[]) => unknown[])(...args);
+				const s = c.signal([1, 2, 3, 4, 5] as unknown[]);
+				let runs = 0;
+				c.effect(s, () => { runs++; });
+				(c.splice as (...a: unknown[]) => void)(s, ...args);
+				const label = JSON.stringify(args.map(String));
+				expect([label, c.peek(s)]).toEqual([label, expected]);
+				expect([label, runs]).toEqual([label, removed.length > 0 || args.length > 2 ? 2 : 1]);
+				checked++;
+			}
+		}
+		expect(checked).toBe(starts.length * (1 + counts.length * extras.length));
+	});
+
+	test("splice queued in a run takes each shape's own path, in order", () => {
+		const { s, seen } = watch([1, 2, 3, 4, 5, 6, 7, 8] as (number | string)[]);
+		const go = c.signal(0);
+		c.effect(go, (v, c) => {
+			if (v === 1) {
+				c.splice(s, 6);
+				c.splice(s, 1, 2);
+				c.splice(s, 0, 1, "a");
+				c.splice(s, 1, 0, "b");
+				c.splice(s, -1, 1, "c", "d");
+			}
+		});
+		c.set(go, 1);
+		expect(seen).toEqual([[1, 2, 3, 4, 5, 6, 7, 8], ["a", "b", 4, 5, "c", "d"]]);
+	});
+
 	test("a change that changes nothing notifies no one", () => {
 		const { s, seen } = watch([] as number[]);
 		c.pop(s);

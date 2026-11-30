@@ -93,6 +93,16 @@ Clock.prototype._owner = null;
 
 
 /**
+ * What a task's and a spawn's context (_async.js) extend. It has no
+ * methods of its own: a library that adds methods to every context
+ * (anod/array) adds them here too, each calling the node's own. It is
+ * the engine's, so the methods are there whichever loads first, the
+ * library or the async runtime.
+ * @constructor
+ */
+function AsyncContext() { }
+
+/**
  * @constructor
  * @extends {Clock}
  * @implements {Owner}
@@ -291,6 +301,7 @@ export {
 	Defect,
 	Fault,
 	Clock,
+	AsyncContext,
 	Root,
 	Scope,
 	Signal,

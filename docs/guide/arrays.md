@@ -65,3 +65,7 @@ A `compare` that throws loses only its own change. Outside a run, the call throw
 ## Posts
 
 A post's context has none of these methods. A post can fail, and a change made in place can't be taken back.
+
+## Closure Compiler
+
+`anod/array` adds methods to the engine's contexts, so it has to be compiled together with the engine. Compile `src/array.js` along with anod's sources, and pass `externs/anod-array.js` with `--externs`, next to `externs/anod.js`. The test suite type-checks it that way. `dist/closure/` doesn't include it.

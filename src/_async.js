@@ -35,6 +35,7 @@ import {
 } from "./_flags.js";
 import { DEV, checkCurrent, devOwn, devRun } from "./_dev.js";
 import {
+	AsyncContext,
 	Clock,
 	Compute,
 	Defect,
@@ -269,6 +270,7 @@ function Fiber() {
  * Only a task and a spawn get one. A sync compute or effect gets the
  * node itself, as nothing of its run outlives it but its cleanups.
  * @constructor
+ * @extends {AsyncContext}
  * @implements {Context}
  * @implements {anod.TaskReader}
  * @param {Compute} node
@@ -281,6 +283,7 @@ function TaskContext(node) {
 /**
  * The `c` of one activation of a spawn, as TaskContext is a task's.
  * @constructor
+ * @extends {AsyncContext}
  * @implements {Context}
  * @implements {anod.SpawnReader}
  * @param {Effect} node

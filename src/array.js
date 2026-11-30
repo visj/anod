@@ -214,18 +214,115 @@ function unshiftAll(node, items) {
 }
 
 /**
+ * Where splice() starts in an array of `length` items: as Array's own
+ * reads its start, from the end if negative, clamped to the array, and
+ * 0 for what is not a number.
+ * @param {*} start
+ * @param {number} length
+ * @returns {number}
+ */
+function startOf(start, length) {
+	let at = +start;
+	if (at < 0) {
+		at = length + Math.ceil(at);
+		return at < 0 ? 0 : at;
+	}
+	at = Math.floor(at);
+	return at > length ? length : at === at ? at : 0;
+}
+
+/**
+ * How many items splice() removes at `at`: as Array's own reads its
+ * deleteCount, clamped to what is there, and 0 for what is not a number.
+ * @param {*} count
+ * @param {number} at
+ * @param {number} length
+ * @returns {number}
+ */
+function countOf(count, at, length) {
+	let del = +count;
+	if (!(del > 0)) {
+		return 0;
+	}
+	del = Math.floor(del);
+	return del > length - at ? length - at : del;
+}
+
+/**
+ * c.splice(node, start): removes the rest, by cutting the length.
  * @param {?} node
- * @param {Array} args - splice()'s own: start, and deleteCount and the
- *   items if given
+ * @param {*} start
  * @returns {void}
  */
-function spliceAt(node, args) {
+function spliceRest(node, start) {
 	let list = arrayOf(node);
 	if (list !== null) {
-		let removed = list.splice.apply(list, args);
-		if (removed.length > 0 || args.length > 2) {
+		let at = startOf(start, list.length);
+		if (at < list.length) {
+			list.length = at;
 			changed(node, list);
 		}
+	}
+}
+
+/**
+ * c.splice(node, start, deleteCount): removes, and adds nothing. What
+ * reaches the end is cut off by the length.
+ * @param {?} node
+ * @param {Array} args - start and deleteCount
+ * @returns {void}
+ */
+function spliceDelete(node, args) {
+	let list = arrayOf(node);
+	if (list !== null) {
+		let length = list.length;
+		let at = startOf(args[0], length);
+		let del = countOf(args[1], at, length);
+		if (del > 0) {
+			if (at + del === length) {
+				list.length = at;
+			} else {
+				list.splice(at, del);
+			}
+			changed(node, list);
+		}
+	}
+}
+
+/**
+ * c.splice(node, start, deleteCount, item): one item, inserted, or put
+ * in the place of the one it removes. It always adds, so it notifies.
+ * @param {?} node
+ * @param {Array} args - start, deleteCount and the item
+ * @returns {void}
+ */
+function spliceOne(node, args) {
+	let list = arrayOf(node);
+	if (list !== null) {
+		let length = list.length;
+		let at = startOf(args[0], length);
+		let del = countOf(args[1], at, length);
+		if (del === 1) {
+			list[at] = args[2];
+		} else {
+			list.splice(at, del, args[2]);
+		}
+		changed(node, list);
+	}
+}
+
+/**
+ * c.splice(node, start, deleteCount, ...items), with two items or more.
+ * It always adds, so it notifies.
+ * @param {?} node
+ * @param {Array} args - splice()'s own: start, deleteCount and the items
+ * @returns {void}
+ */
+function spliceAll(node, args) {
+	let list = arrayOf(node);
+	if (list !== null) {
+		list.splice.apply(list, args);
+		changed(node, list);
 	}
 }
 
@@ -361,7 +458,8 @@ function unshift(node, items) {
 /**
  * c.splice(node, start, deleteCount, ...items): as Array's splice.
  * Without deleteCount, it removes the rest. It notifies if it removed
- * or added anything.
+ * or added anything. How many arguments it got picks the handler: each
+ * common shape has its own, and only more than one item packs them.
  * @this {?}
  * @param {?} node
  * @param {number} start
@@ -370,8 +468,15 @@ function unshift(node, items) {
  * @returns {void}
  */
 function splice(node, start, deleteCount, items) {
-	if (arguments.length > 1) {
-		change(this, node, spliceAt, slice.call(arguments, 1));
+	let count = arguments.length;
+	if (count === 2) {
+		change(this, node, spliceRest, start);
+	} else if (count === 3) {
+		change(this, node, spliceDelete, [start, deleteCount]);
+	} else if (count === 4) {
+		change(this, node, spliceOne, [start, deleteCount, items]);
+	} else if (count > 4) {
+		change(this, node, spliceAll, slice.call(arguments, 1));
 	}
 }
 
@@ -425,8 +530,8 @@ function put(node, index, value) {
 /**
  * A task's or a spawn's context calls the method on its node, as its
  * c.set() does, and throws once its activation has ended.
- * @param {Function} method
- * @returns {Function}
+ * @param {function(this:?, ...?): void} method
+ * @returns {function(this:?, ...?): void}
  */
 function forward(method) {
 	return function () {
