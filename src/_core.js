@@ -358,17 +358,23 @@ var ERRORS = [];
 /** Where the next collected error goes in ERRORS. */
 var TAIL = 0;
 
-/**
- * The error runStart last rethrew to a creator after the new effect's
- * owner chain declined it, the creator's _time, then each owner that
- * declined it and how many handlers it had then. When that run of the
- * creator fails with it, each owner has declined it already, so
- * checkRecover() does not ask the same handlers again: only one it
- * registered after. Any other failure, a sibling's with the same Defect
- * or a later run's, is asked about anew (see declined).
- * @type {Array<* | Owner | number>}
+/*
+ * The record of the error runStart last rethrew to a creator after the
+ * new effect's owner chain declined it. When that run of the creator
+ * fails with it, each owner has declined it already, so checkRecover()
+ * does not ask the same handlers again: only one it registered after.
+ * Any other failure, a sibling's with the same Defect or a later run's,
+ * is asked about anew (see declined).
  */
-var UNHANDLED = [];
+/** @type {Defect | null} The error, null once a walk has taken it. */
+var UNHANDLED_ERR = null;
+/** @type {number} The creator's run it was rethrown into. */
+var UNHANDLED_RUN = 0;
+/**
+ * @type {Array<Owner | Receiver | number>} Each owner that declined it,
+ *  from the creator up, and how many recover handlers it had then.
+ */
+var UNHANDLED_OWNERS = [];
 
 /* Node classes (_nodes.js), and what their prototypes share. */
 /** Global unowned context for top-level node creation. */
@@ -2548,7 +2554,7 @@ function stamp(node, time) {
  */
 function failTeardown(node, error, time) {
 	if (declined(node, /** @type {Defect} */(error))) {
-		UNHANDLED[1] = time;
+		UNHANDLED_RUN = time;
 	}
 	stamp(node, time);
 	throw error;
@@ -4067,7 +4073,7 @@ function joinTwo(error, thrown) {
  * @param {Owner | Receiver} owner
  * @param {Defect} error
  * @param {boolean=} rethrown - error is a creation error the owners
- *  declined (UNHANDLED): only handlers registered since are asked
+ *  declined (UNHANDLED_OWNERS): only handlers registered since are asked
  * @returns {Defect | null} null if a handler took it, or the error to pass on
  */
 function checkRecover(owner, error, rethrown) {
@@ -4080,9 +4086,9 @@ function checkRecover(owner, error, rethrown) {
 		let count = single ? 2 : list.length;
 		let skip = 0;
 		if (rethrown) {
-			let j = UNHANDLED.indexOf(owner);
+			let j = UNHANDLED_OWNERS.indexOf(owner);
 			if (j !== -1) {
-				skip = /** @type {number} */(UNHANDLED[j + 1]);
+				skip = /** @type {number} */(UNHANDLED_OWNERS[j + 1]);
 			}
 		}
 		for (let i = 0; i < count; i += 2) {
@@ -4168,7 +4174,7 @@ function raise(owner, error) {
  * @returns {boolean}
  */
 function declined(node, error) {
-	return error === UNHANDLED[0] && node === UNHANDLED[2] && runOf(node) === UNHANDLED[1];
+	return error === UNHANDLED_ERR && node === UNHANDLED_OWNERS[0] && runOf(node) === UNHANDLED_RUN;
 }
 
 /**
@@ -4208,10 +4214,10 @@ function endRun(node, error) {
 	/** The record of who declined it, emptied once the walk below is
 	 *  done with it, so that it keeps no Defect, creator or owner chain
 	 *  alive. A handler may have made a new one meanwhile (runStart). */
-	let record = UNHANDLED;
+	let record = UNHANDLED_OWNERS;
 	/** Once: its owners are still looked up below. */
 	if (rethrown) {
-		UNHANDLED[0] = null;
+		UNHANDLED_ERR = null;
 	}
 	let err = checkRecover(node, error, rethrown);
 	/** One its own handler threw instead is new to its owners. */
@@ -4318,7 +4324,7 @@ function startEffect(node) {
  * Runs a new effect's first activation, and handles the error it
  * throws. The effect's handlers and owner chain see it once. If none
  * handles it, the effect is disposed and the error is rethrown to the
- * creator, recorded in UNHANDLED with the creator's run, so the
+ * creator, recorded (UNHANDLED_ERR) with the creator's run, so the
  * creator's endRun for that run does not ask them again, even when a
  * callback fails it later.
  * @param {Effect | Subscribe} node
@@ -4331,14 +4337,16 @@ function runStart(node) {
 		/** Read first: the teardown clears node._owner. */
 		let creator = node._owner;
 		/** The creator's run: a later run of it has a new one. */
-		let owners = [null, runOf(/** @type {Receiver} */(creator))];
+		let run = runOf(/** @type {Receiver} */(creator));
+		let owners = [];
 		for (let owner = creator; owner !== null; owner = owner._owner) {
 			owners.push(owner, countRecover(owner));
 		}
 		let err = abortRun(node, error, 0);
 		if (err !== null) {
-			owners[0] = err;
-			UNHANDLED = owners;
+			UNHANDLED_ERR = /** @type {Defect} */(err);
+			UNHANDLED_RUN = run;
+			UNHANDLED_OWNERS = owners;
 			throw err;
 		}
 	}
