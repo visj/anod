@@ -35,6 +35,7 @@ describe("a context belongs to one activation", () => {
 		const ctxs: SpawnReader[] = [];
 		const sp = c.spawn((c) => {
 			c.get(s);
+			// oxlint-disable-next-line anod/no-context-escape -- pins when a kept context ends
 			ctxs.push(c);
 		});
 		expect(ctxs[0]).not.toBe(sp);
@@ -51,6 +52,7 @@ describe("a context belongs to one activation", () => {
 		const d = deferred();
 		let ctx!: TaskReader;
 		const t = c.task((c) => {
+			// oxlint-disable-next-line anod/no-context-escape -- pins when a kept context ends
 			ctx = c;
 			return c.suspend(d.promise);
 		}, 0);
@@ -65,10 +67,12 @@ describe("a context belongs to one activation", () => {
 		const s = c.signal(0);
 		const ctxs: (TaskContext | SpawnContext)[] = [];
 		const t = c.task(s, (val, c) => {
+			// oxlint-disable-next-line anod/no-context-escape -- pins when a kept context ends
 			ctxs.push(c);
 			return val;
 		}, 0, Mode.Eager);
 		const sp = c.spawn(s, (val, c) => {
+			// oxlint-disable-next-line anod/no-context-escape -- pins when a kept context ends
 			ctxs.push(c);
 		});
 		expect(ctxs.length).toBe(2);
@@ -84,11 +88,13 @@ describe("a context belongs to one activation", () => {
 	test("a sync compute and a sync effect get the node itself", () => {
 		let fromCompute, fromEffect;
 		const cm = c.compute((c) => {
+			// oxlint-disable-next-line anod/no-context-escape -- c.compute() runs fn before it returns the node to compare with
 			fromCompute = c;
 			return 1;
 		});
 		c.peek(cm);
 		const ef = c.effect((c) => {
+			// oxlint-disable-next-line anod/no-context-escape -- c.effect() runs fn before it returns the node to compare with
 			fromEffect = c;
 		});
 		expect(fromCompute).toBe(cm);
@@ -121,6 +127,7 @@ describe("a context belongs to one activation", () => {
 			c.get(s);
 			c.spawn((cx) => {
 				cx.shield(true);
+				// oxlint-disable-next-line anod/no-context-escape -- pins when a shielded spawn's kept context ends
 				ctxs.push(cx);
 				if (ctxs.length === 1) {
 					cx.suspend(d.promise, () => {});
@@ -145,11 +152,13 @@ describe("an ended context", () => {
 		let taskCtx = null as TaskReader | null;
 		const sp = c.spawn((c) => {
 			if (c.get(s) === 0) {
+				// oxlint-disable-next-line anod/no-context-escape -- what an ended context does
 				spawnCtx = c;
 			}
 		});
 		const t = c.task((c) => {
 			if (c.get(s) === 0) {
+				// oxlint-disable-next-line anod/no-context-escape -- what an ended context does
 				taskCtx = c;
 			}
 			return 1;
@@ -348,6 +357,7 @@ describeDev("an outer context inside an inner run", () => {
 		let error = null as Defect | null;
 		c.effect((c) => {
 			runs++;
+			// oxlint-disable-next-line anod/no-outer-context -- pins that the dev build throws
 			const inner = c.compute(() => c.get(s) * 10);
 			error = c.error(inner);
 		});
@@ -361,6 +371,7 @@ describeDev("an outer context inside an inner run", () => {
 		let error = null as Defect | null;
 		c.effect((c) => {
 			c.effect((c2) => {
+				// oxlint-disable-next-line anod/no-outer-context -- pins that the dev build throws
 				const inner = c2.compute(() => c.get(s));
 				error = c2.error(inner);
 			});
@@ -373,6 +384,7 @@ describeDev("an outer context inside an inner run", () => {
 		expect(() =>
 			c.effect((c) => {
 				c.effect(() => {
+					// oxlint-disable-next-line anod/no-outer-context -- pins that the dev build throws
 					c.get(s);
 				});
 			})
@@ -381,6 +393,7 @@ describeDev("an outer context inside an inner run", () => {
 			c.root((r) => {
 				r.effect((c) => {
 					c.effect(() => {
+						// oxlint-disable-next-line anod/no-outer-context -- pins that the dev build throws
 						c.get(s);
 					});
 				});
@@ -433,6 +446,7 @@ describeDev("an outer context inside an inner run", () => {
 			throwsOuter(() =>
 				c.effect((c) => {
 					c.effect(() => {
+						// oxlint-disable-next-line anod/no-outer-context -- pins that the dev build throws
 						c.set(x, 1);
 					});
 				})
@@ -443,6 +457,7 @@ describeDev("an outer context inside an inner run", () => {
 			throwsOuter(() =>
 				c.effect((c) => {
 					c.effect(() => {
+						// oxlint-disable-next-line anod/no-outer-context -- pins that the dev build throws
 						c.cleanup(() => {});
 					});
 				})
@@ -456,6 +471,7 @@ describeDev("an outer context inside an inner run", () => {
 			throwsOuter(() =>
 				c.effect((c) => {
 					c.effect(() => {
+						// oxlint-disable-next-line anod/no-outer-context -- pins that the dev build throws
 						c.effect(() => {
 							made++;
 						});
@@ -473,6 +489,7 @@ describeDev("an outer context inside an inner run", () => {
 			throwsOuter(() =>
 				c.effect((c) => {
 					c.post(ch, () => {
+						// oxlint-disable-next-line anod/no-outer-context -- pins that the dev build throws
 						c.set(x, 2);
 					});
 				})
@@ -544,6 +561,7 @@ describeDev("an outer context inside a step", () => {
 		c.spawn((c) => {
 			c.suspend(Promise.resolve(1), () => {
 				steps++;
+				// oxlint-disable-next-line anod/no-outer-context -- pins that the dev build throws
 				error = c.error(c.compute(() => c.get(s) * 10));
 			});
 		});
@@ -563,6 +581,7 @@ describeDev("an outer context inside a step", () => {
 			});
 			c.suspend(Promise.resolve(1), () => {
 				c.effect(() => {
+					// oxlint-disable-next-line anod/no-outer-context -- pins that the dev build throws
 					c.get(s);
 				});
 			});
@@ -587,6 +606,7 @@ describeDev("an outer context inside a step", () => {
 		const s = c.signal(1);
 		let error = null as Defect | null;
 		c.effect((c) => {
+			// oxlint-disable-next-line anod/no-outer-context -- pins that the dev build throws
 			const t = c.task((t) => t.suspend<number, number>((resolve) => resolve(1), (v) => v + c.get(s)), 0);
 			error = c.error(t);
 		});
@@ -620,6 +640,7 @@ function isInside(err: unknown): boolean {
 describeDev("the global c inside a callback anod runs", () => {
 	test("a compute's fn that reads through the global c throws, and links nothing", () => {
 		const s = c.signal(1);
+		// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
 		const k = c.compute(() => c.get(s));
 		expect(isInside(c.error(k))).toBe(true);
 		c.set(s, 2);
@@ -628,11 +649,13 @@ describeDev("the global c inside a callback anod runs", () => {
 
 	test("an effect's fn that writes through the global c throws", () => {
 		const s = c.signal(1);
+		// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
 		expect(throwsInside(() => c.effect(() => c.set(s, 2)))).toBe(true);
 		expect(c.peek(s)).toBe(1);
 	});
 
 	test("a root's fn that makes a node through the global c throws, and the global c works again after", () => {
+		// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
 		expect(throwsInside(() => c.root(() => c.signal(1)))).toBe(true);
 		expect(c.peek(c.signal(2))).toBe(2);
 	});
@@ -644,6 +667,7 @@ describeDev("the global c inside a callback anod runs", () => {
 			r.effect((cx) => {
 				cx.recover(() => {
 					try {
+						// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
 						c.set(s, 9);
 					} catch (err) {
 						errors.push(err);
@@ -665,6 +689,7 @@ describeDev("the global c inside a callback anod runs", () => {
 		c.spawn((cx) => {
 			cx.recover(() => {
 				try {
+					// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
 					c.set(s, 9);
 				} catch (err) {
 					errors.push(err);
@@ -688,6 +713,7 @@ describeDev("the global c inside a callback anod runs", () => {
 			r.effect((cx) => {
 				cx.cleanup(() => {
 					try {
+						// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
 						c.set(s, 9);
 					} catch (err) {
 						errors.push(err);
@@ -695,6 +721,7 @@ describeDev("the global c inside a callback anod runs", () => {
 				});
 				cx.finalize(() => {
 					try {
+						// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
 						c.set(s, 9);
 					} catch (err) {
 						errors.push(err);
@@ -712,12 +739,14 @@ describeDev("the global c inside a callback anod runs", () => {
 		const s = c.signal(0);
 		let ended!: SpawnReader;
 		const sp = c.spawn((cx) => {
+			// oxlint-disable-next-line anod/no-context-escape -- what an ended context does
 			ended = cx;
 		});
 		c.dispose(sp);
 		let error: unknown = null;
 		ended.cleanup(() => {
 			try {
+				// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
 				c.set(s, 1);
 			} catch (err) {
 				error = err;
@@ -733,6 +762,7 @@ describeDev("the global c inside a callback anod runs", () => {
 		c.spawn((cx) => {
 			cx.suspend(Promise.resolve(1), () => {
 				try {
+					// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
 					c.get(s);
 				} catch (err) {
 					error = err;
@@ -750,6 +780,7 @@ describeDev("the global c inside a callback anod runs", () => {
 		c.effect((cx) => {
 			cx.guard(() => {
 				try {
+					// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
 					c.set(s, 1);
 				} catch (err) {
 					errors.push(err);
@@ -758,6 +789,7 @@ describeDev("the global c inside a callback anod runs", () => {
 		});
 		c.post(ch, () => {
 			try {
+				// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
 				c.set(s, 2);
 			} catch (err) {
 				errors.push(err);
@@ -813,10 +845,15 @@ describeDev("the global c inside a callback anod runs", () => {
 		};
 		c.effect((outer) => {
 			outer.effect(() => {
+				// oxlint-disable-next-line anod/no-outer-context -- pins that the dev build throws
 				attempt("compute", () => outer.compute(() => 1));
+				// oxlint-disable-next-line anod/no-outer-context -- pins that the dev build throws
 				attempt("effect", () => outer.effect(() => {}));
+				// oxlint-disable-next-line anod/no-outer-context -- pins that the dev build throws
 				attempt("subscribe", () => outer.subscribe(s, () => {}));
+				// oxlint-disable-next-line anod/no-outer-context -- pins that the dev build throws
 				attempt("task", () => outer.task(() => 1, 0));
+				// oxlint-disable-next-line anod/no-outer-context -- pins that the dev build throws
 				attempt("spawn", () => outer.spawn(() => {}));
 			});
 		});
@@ -898,6 +935,7 @@ describeDev("a root's context from a run outside its tree", () => {
 		const a = c.root((r) => {
 			r.effect((cx) => {
 				if (cx.get(s) === 1) {
+					// oxlint-disable-next-line anod/no-foreign-root-context -- pins that the dev build throws
 					message = messageOf(make);
 				}
 			});
@@ -917,10 +955,12 @@ describeDev("a root's context from a run outside its tree", () => {
 		});
 		const messages: string[] = [];
 		const e = c.effect(() => {
+			// oxlint-disable-next-line anod/no-foreign-root-context -- pins that the dev build throws
 			messages.push(messageOf(write));
 		});
 		c.spawn((cx) => {
 			cx.suspend(Promise.resolve(1), () => {
+				// oxlint-disable-next-line anod/no-foreign-root-context -- pins that the dev build throws
 				messages.push(messageOf(write));
 			});
 		});
@@ -971,6 +1011,7 @@ describeDev("a root's context from a run outside its tree", () => {
 		const sp = c.spawn((cx) => {
 			cx.finalize(() => {
 				try {
+					// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
 					c.set(s, 1);
 				} catch (err) {
 					error = err;

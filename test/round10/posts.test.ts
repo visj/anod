@@ -126,7 +126,9 @@ describe("a post through a context that has ended", () => {
     test("a disposed root's or effect's c.post() throws, and fn never runs", () => {
         const t = c.channel(1);
         let rc!: RootContext, ec!: EffectReader;
+        // oxlint-disable-next-line anod/no-context-escape -- what a disposed context's post does
         const r = c.root((c) => { rc = c; });
+        // oxlint-disable-next-line anod/no-context-escape -- what a disposed context's post does
         const e = c.effect((c) => { ec = c; });
         c.dispose(r);
         c.dispose(e);

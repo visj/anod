@@ -60,17 +60,19 @@ describeSrc("ownership", () => {
     test("effects nested beyond the initial level table update and dispose", () => {
         const s = c.signal(0);
         const runs: number[] = [];
-        let leaf!: EffectReader;
+        let leaf!: Effect;
         const r1 = c.root((r) => {
             const nest = (owner: RootContext, depth: number) => {
-                owner.effect((cx) => {
+                const e = owner.effect((cx) => {
                     if (depth === 6) {
                         runs.push(cx.get(s));
-                        leaf = cx;
                         return;
                     }
                     nest(cx, depth + 1);
                 });
+                if (depth === 6) {
+                    leaf = e;
+                }
             };
             nest(r, 0);
         });
@@ -128,6 +130,7 @@ describeSrc("ownership", () => {
             };
         });
         for (let i = 0; i < 100; i++) {
+            // oxlint-disable-next-line anod/no-deferred-creation -- pins that on-demand children don't pile up in the root
             make();
         }
         expect(r1._owned === null || r1._owned.length < 100).toBe(true);
@@ -744,6 +747,7 @@ describe("error propagation", () => {
             /** Made at idle, as in the bug: the downstream error escapes
              *  this call, so capture the node from its context. */
             c.effect((cx) => {
+                // oxlint-disable-next-line anod/no-context-escape -- c.effect() throws, so its context is the only handle
                 creator = cx;
                 runs.push(cx.get(s));
                 cx.set(trigger, 1);

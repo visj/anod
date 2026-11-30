@@ -79,6 +79,8 @@
     "test:array": "bun test ./test/array/array.run.ts",
     "test:vdom": "bun test ./test/vdom/vdom.run.ts",
     "test:coverage": "node --expose-gc --test --experimental-test-coverage --test-coverage-include='src/**' test/*.test.ts test/*/*.test.ts",
+    "lint": "oxlint --report-unused-disable-directives-severity=error test",
+    "test:lint": "node --test packages/oxlint-plugin-anod/test/*.test.js",
     "docs:check": "bun --preload ./docs/reference/_harness/svelte-plugin.js --conditions browser docs/reference/_harness/run.js"
   },
   "keywords": ["signals", "reactive", "async", "state", "compute", "effect", "dom", "vdom"],
@@ -110,6 +112,7 @@
     "google-closure-compiler": "20261109.0.0",
     "jotai": "^3.0.2",
     "mitata": "^1.0.34",
+    "oxlint": "1.95.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "rolldown": "^1.0.0-rc.9",

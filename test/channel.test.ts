@@ -602,11 +602,13 @@ describeDev("the global c on a channel inside a run", () => {
         const errors: string[] = [];
         const e = c.effect(() => {
             try {
+                // oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
                 c.error(qty);
             } catch (err) {
                 errors.push((err as Error).message);
             }
             try {
+                // oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
                 c.loading(qty);
             } catch (err) {
                 errors.push((err as Error).message);

@@ -678,6 +678,7 @@ describe("the controller in a teardown", () => {
                 const v = cx.get(s);
                 cx.controller();
                 cx.effect((cx2) => {
+                    // oxlint-disable-next-line anod/no-outer-context -- pins a child's cleanup asking its owner for the controller
                     cx2.cleanup(() => cx.controller());
                 });
                 cx.cleanup(() => log.push("own" + v + ":" + cx.controller().signal.aborted));
@@ -696,6 +697,7 @@ describe("the controller in a teardown", () => {
                 top.controller();
                 top.effect((mid) => {
                     mid.effect((leaf) => {
+                        // oxlint-disable-next-line anod/no-outer-context -- pins a grandchild's cleanup reading the grandparent's controller
                         leaf.cleanup(() => log.push("leaf" + v + ":" + top.controller().signal.aborted));
                     });
                 });
@@ -717,6 +719,7 @@ describe("the controller in a teardown", () => {
             const otherCtrl = cx.controller();
             cx.effect((cx2) => {
                 cx2.get(s);
+                // oxlint-disable-next-line anod/no-outer-context -- pins a cleanup reading another live node's controller
                 cx2.cleanup(() => seen.push(cx.controller() === otherCtrl, cx.controller().signal.aborted));
             });
         });
@@ -783,6 +786,7 @@ describe("nodes and registrations a teardown makes", () => {
                 cx.effect((cx2) => {
                     cx2.cleanup(() => {
                         if (v === 0) {
+                            // oxlint-disable-next-line anod/no-outer-context -- regression: a child's cleanup makes a node on its re-running owner
                             cx.compute(() => log.push("N"));
                         }
                     });

@@ -164,6 +164,7 @@ describe("version() in a teardown", () => {
     const r = c.root((r) => {
       r.spawn((c) => {
         c.get(s);
+        // oxlint-disable-next-line anod/no-context-escape -- what an ended context does
         kept = c;
         const v = c.version();
         c.cleanup(() => log.push(c.version() === v));
@@ -260,6 +261,7 @@ describe("pinned (passing)", () => {
     let ctx!: TaskContext;
     const r = c.root((r) => {
       const t = r.task(s, (v, c) => {
+        // oxlint-disable-next-line anod/no-context-escape -- what an ended context does
         if (v === 1) ctx = c;
         c.suspend(new Promise(() => {}), () => {});
       });
@@ -269,6 +271,7 @@ describe("pinned (passing)", () => {
     await tick();
     const ended: Record<string, () => unknown> = {
       // @ts-expect-error: a bound task's context has no get(); this pins that an ended one throws ENDED all the same
+      // oxlint-disable-next-line anod/no-unavailable-context-method -- what an ended context does
       get: () => ctx.get(other),
       set: () => ctx.set(other, 9),
       touch: () => ctx.touch(other, () => {}),
@@ -306,6 +309,7 @@ describe("pinned (passing)", () => {
     let ctx!: SpawnReader;
     const r = c.root((r) => {
       r.spawn((c) => {
+        // oxlint-disable-next-line anod/no-context-escape -- what an ended context does
         if (c.get(s) === 1) ctx = c;
         c.suspend(new Promise(() => {}), () => {});
       });
@@ -337,6 +341,7 @@ describe("pinned (passing)", () => {
     let ctx!: TaskReader, t!: Task<unknown>;
     const r = c.root((r) => {
       t = r.task((c) => {
+        // oxlint-disable-next-line anod/no-context-escape -- what an ended context does
         ctx = c;
         c.cleanup(() => log.push("cleanup current=" + c.current()));
         return c.suspend(d.promise, (v) => {
@@ -359,12 +364,15 @@ describe("pinned (passing)", () => {
     const s = c.signal(0);
     const t = c.signal(0);
     let cc!: ComputeReader;
+    // oxlint-disable-next-line anod/no-context-escape -- what a disposed compute's context does
     const comp = c.compute((c) => { cc = c; return c.get(s); });
     c.dispose(comp);
     const inside: unknown[] = [];
     c.effect((c) => {
       c.get(s);
+      // oxlint-disable-next-line anod/no-outer-context -- what a disposed compute's context does
       inside.push(outcome(() => cc.set(t, 1)));
+      // oxlint-disable-next-line anod/no-outer-context -- what a disposed compute's context does
       inside.push(outcome(() => cc.batch(() => 2)));
     });
     expect(inside).toEqual([["ok", void 0], ["ok", 2]]);
@@ -377,6 +385,7 @@ describe("pinned (passing)", () => {
     const s = c.signal(0);
     let rc!: RootContext;
     const r = c.root((r) => {
+      // oxlint-disable-next-line anod/no-context-escape -- what a disposed root's context does
       rc = r;
       r.cleanup(() => {
         r.dispose(r);

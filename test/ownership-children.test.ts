@@ -293,11 +293,13 @@ describe("which run owns a child made outside the run's body", () => {
         let keep!: EffectReader;
         c.root((r) => {
             r.effect((cx) => {
+                // oxlint-disable-next-line anod/no-context-escape -- what a live effect's kept context does
                 keep = cx;
                 log.push("run" + cx.get(s));
             });
         });
         keep.cleanup(() => log.push("late-clean"));
+        // oxlint-disable-next-line anod/no-deferred-creation -- what a live effect's kept context does
         keep.effect((cx) => {
             log.push("late-child");
             cx.cleanup(() => log.push("late-child-clean"));
@@ -313,6 +315,7 @@ describe("which run owns a child made outside the run's body", () => {
         c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
+                    // oxlint-disable-next-line anod/no-outer-context -- what a live effect's kept context does
                     keepB.effect((cx2) => {
                         log.push("child");
                         cx2.cleanup(() => log.push("child-clean"));
@@ -320,6 +323,7 @@ describe("which run owns a child made outside the run's body", () => {
                 }
             });
             r.effect((cx) => {
+                // oxlint-disable-next-line anod/no-context-escape -- what a live effect's kept context does
                 keepB = cx;
                 log.push("b" + cx.get(s));
             });

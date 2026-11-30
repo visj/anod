@@ -937,6 +937,7 @@ describeDev("the global c inside a scope", () => {
 		let error: unknown = null;
 		const e = c.effect(() => {
 			try {
+				// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
 				c.model("#m", s);
 			} catch (err) {
 				error = err;
@@ -952,6 +953,7 @@ describeDev("the global c inside a scope", () => {
 		let error: unknown = null;
 		const r = c.mount("#a", () => {
 			try {
+				// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
 				c.signal(1);
 			} catch (err) {
 				error = err;

@@ -2,7 +2,7 @@ import { describe, describeDev, describeProd, test, expect, isFatal, errorsOf, t
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import { spawnSync } from "node:child_process";
-import type { Compute, ComputeReader, Effect, EffectReader, Root, RootContext, Task } from "#anod";
+import type { Compute, Effect, Root, RootContext, Task } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -189,6 +189,7 @@ describe("failing goes through c", () => {
         let err = null;
         try {
             c.root((r) => {
+                // oxlint-disable-next-line anod/no-context-escape -- c.root() throws, so its context is the only handle
                 r1 = r;
                 /** A compute that reaches it through a closure. */
                 r.compute(() => {
@@ -687,46 +688,59 @@ describe("a teardown released by a shield", () => {
 describe("the error methods each context has", () => {
     test("the global c has no refuse, panic, fatal or recover", () => {
         // @ts-expect-error: not a method of this context; this pins that it's absent
+        // oxlint-disable-next-line anod/no-detached-context-method -- pins that the global c has no such method
         expect(c.refuse).toBe(void 0);
         // @ts-expect-error: not a method of this context; this pins that it's absent
         expect(c.panic).toBe(void 0);
         // @ts-expect-error: not a method of this context; this pins that it's absent
+        // oxlint-disable-next-line anod/no-detached-context-method -- pins that the global c has no such method
         expect(c.fatal).toBe(void 0);
         // @ts-expect-error: not a method of this context; this pins that it's absent
+        // oxlint-disable-next-line anod/no-detached-context-method -- pins that the global c has no such method
         expect(c.recover).toBe(void 0);
     });
 
     test("a root and an effect end trees, a compute refuses, none has panic, a subscription has no context", () => {
-        let rc!: RootContext, ec!: EffectReader, cc!: ComputeReader, args;
+        let root!: Record<string, unknown>, effect!: Record<string, unknown>, compute!: Record<string, unknown>, args;
         c.root((r) => {
-            rc = r;
+            root = {
+                // @ts-expect-error: not a method of this context; this pins that it's absent
+                panic: r.panic,
+                fatal: typeof r.fatal,
+                // @ts-expect-error: not a method of this context; this pins that it's absent
+                // oxlint-disable-next-line anod/no-detached-context-method -- pins that this context has no such method
+                refuse: r.refuse,
+            };
             r.effect((cx) => {
-                ec = cx;
+                effect = {
+                    // @ts-expect-error: not a method of this context; this pins that it's absent
+                    panic: cx.panic,
+                    fatal: typeof cx.fatal,
+                    // @ts-expect-error: not a method of this context; this pins that it's absent
+                    // oxlint-disable-next-line anod/no-detached-context-method -- pins that this context has no such method
+                    refuse: cx.refuse,
+                };
             });
             c.peek(r.compute((cx) => {
-                cc = cx;
+                compute = {
+                    refuse: typeof cx.refuse,
+                    // @ts-expect-error: not a method of this context; this pins that it's absent
+                    panic: cx.panic,
+                    // @ts-expect-error: not a method of this context; this pins that it's absent
+                    // oxlint-disable-next-line anod/no-detached-context-method -- pins that this context has no such method
+                    fatal: cx.fatal,
+                    // @ts-expect-error: not a method of this context; this pins that it's absent
+                    // oxlint-disable-next-line anod/no-detached-context-method -- pins that this context has no such method
+                    recover: cx.recover,
+                };
             }));
             r.subscribe(r.signal(0), (v, a) => {
                 args = a;
             }, "args");
         });
-        // @ts-expect-error: not a method of this context; this pins that it's absent
-        expect(rc.panic).toBe(void 0);
-        expect(typeof rc.fatal).toBe("function");
-        // @ts-expect-error: not a method of this context; this pins that it's absent
-        expect(rc.refuse).toBe(void 0);
-        // @ts-expect-error: not a method of this context; this pins that it's absent
-        expect(ec.panic).toBe(void 0);
-        expect(typeof ec.fatal).toBe("function");
-        // @ts-expect-error: not a method of this context; this pins that it's absent
-        expect(ec.refuse).toBe(void 0);
-        expect(typeof cc.refuse).toBe("function");
-        // @ts-expect-error: not a method of this context; this pins that it's absent
-        expect(cc.panic).toBe(void 0);
-        // @ts-expect-error: not a method of this context; this pins that it's absent
-        expect(cc.fatal).toBe(void 0);
-        // @ts-expect-error: not a method of this context; this pins that it's absent
-        expect(cc.recover).toBe(void 0);
+        expect([root.panic, root.fatal, root.refuse]).toEqual([void 0, "function", void 0]);
+        expect([effect.panic, effect.fatal, effect.refuse]).toEqual([void 0, "function", void 0]);
+        expect([compute.refuse, compute.panic, compute.fatal, compute.recover]).toEqual(["function", void 0, void 0, void 0]);
         expect(args).toBe("args");
     });
 });
@@ -1668,6 +1682,7 @@ describeDev("a root's context kept past its fn, used from a run of another tree"
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
                     try {
+                        // oxlint-disable-next-line anod/no-foreign-root-context -- pins that the dev build throws
                         end("B ends");
                     } catch (err) {
                         error = err;
@@ -1695,6 +1710,7 @@ describeProd("a root's context kept past its fn, used from a run of another tree
         const outer = c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
+                    // oxlint-disable-next-line anod/no-foreign-root-context -- pins what production does with a kept root context
                     child = make();
                     after = true;
                 }
@@ -1722,6 +1738,7 @@ describeProd("a root's context kept past its fn, used from a run of another tree
                 const v = cx.get(s);
                 log.push("a" + v);
                 if (v === 1) {
+                    // oxlint-disable-next-line anod/no-foreign-root-context -- pins what production does with a kept root context
                     end("B ends");
                 }
             });
@@ -1743,6 +1760,7 @@ describeProd("a root's context kept past its fn, used from a run of another tree
         const err = thrown(() =>
             c.root((r) => {
                 r.cleanup(() => {
+                    // oxlint-disable-next-line anod/no-foreign-root-context -- pins what production does with a kept root context
                     end("b ends");
                 });
                 throw "setup";
@@ -1764,6 +1782,7 @@ describeProd("a root's context kept past its fn, used from a run of another tree
         let caught = null;
         const err = thrown(() =>
             c.root(() => {
+                // oxlint-disable-next-line anod/no-foreign-root-context -- pins what production does with a kept root context
                 caught = thrown(() => end("F"));
                 log.push("after");
             })

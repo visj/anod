@@ -140,32 +140,40 @@ describe("dispose", () => {
         test("disposed root cannot create compute", () => {
             /** Its context kept past its fn, on purpose: what misuse gets. */
             let rc!: RootContext;
+            // oxlint-disable-next-line anod/no-context-escape -- what a disposed root's kept context does
             const r = c.root((x) => { rc = x; });
             c.dispose(r);
+            // oxlint-disable-next-line anod/no-deferred-creation -- what a disposed root's kept context does
             expect(() => rc.compute((cx) => 1)).toThrow();
         });
 
         test("disposed root cannot create effect", () => {
             /** Its context kept past its fn, on purpose: what misuse gets. */
             let rc!: RootContext;
+            // oxlint-disable-next-line anod/no-context-escape -- what a disposed root's kept context does
             const r = c.root((x) => { rc = x; });
             c.dispose(r);
+            // oxlint-disable-next-line anod/no-deferred-creation -- what a disposed root's kept context does
             expect(() => rc.effect(() => {})).toThrow();
         });
 
         test("disposed root cannot create task", () => {
             /** Its context kept past its fn, on purpose: what misuse gets. */
             let rc!: RootContext;
+            // oxlint-disable-next-line anod/no-context-escape -- what a disposed root's kept context does
             const r = c.root((x) => { rc = x; });
             c.dispose(r);
+            // oxlint-disable-next-line anod/no-deferred-creation -- what a disposed root's kept context does
             expect(() => rc.task((cx) => cx.suspend(Promise.resolve(1), (v: unknown) => v))).toThrow();
         });
 
         test("disposed root cannot create spawn", () => {
             /** Its context kept past its fn, on purpose: what misuse gets. */
             let rc!: RootContext;
+            // oxlint-disable-next-line anod/no-context-escape -- what a disposed root's kept context does
             const r = c.root((x) => { rc = x; });
             c.dispose(r);
+            // oxlint-disable-next-line anod/no-deferred-creation -- what a disposed root's kept context does
             expect(() => rc.spawn((cx) => { cx.suspend(Promise.resolve(), () => { }); })).toThrow();
         });
 
@@ -296,7 +304,7 @@ describe("dispose", () => {
             const taskB = c.task((cx) => cx.suspend(new Promise((r) => { resolve = r; }), (v) => v));
 
             const refs = (() => {
-                const nodes: RootContext[] = [];
+                const nodes: Root[] = [];
                 const r = c.root((r) => {
                     r.spawn((cx) => {
                         /**
@@ -305,8 +313,8 @@ describe("dispose", () => {
                          */
                         cx.suspend(taskB, () => { }, () => { });
                     });
-                    nodes.push(r);
                 });
+                nodes.push(r);
                 c.dispose(taskB);
                 // r is still alive — dispose it
                 c.dispose(r);
@@ -868,13 +876,19 @@ describe("disposing a node others read", () => {
     test("creating any kind of node through a disposed root's kept context throws", () => {
         let saved!: RootContext;
         const r = c.root((r) => {
+            // oxlint-disable-next-line anod/no-context-escape -- what a disposed root's kept context does
             saved = r;
         });
         c.dispose(r);
+        // oxlint-disable-next-line anod/no-deferred-creation -- what a disposed root's kept context does
         expect(() => saved.effect(() => {})).toThrow();
+        // oxlint-disable-next-line anod/no-deferred-creation -- what a disposed root's kept context does
         expect(() => saved.compute(() => 1)).toThrow();
+        // oxlint-disable-next-line anod/no-deferred-creation -- what a disposed root's kept context does
         expect(() => saved.subscribe(c.signal(0), () => {})).toThrow();
+        // oxlint-disable-next-line anod/no-deferred-creation -- what a disposed root's kept context does
         expect(() => saved.spawn(async () => {})).toThrow();
+        // oxlint-disable-next-line anod/no-deferred-creation -- what a disposed root's kept context does
         expect(() => saved.task(async () => 1)).toThrow();
     });
 });
@@ -1192,6 +1206,7 @@ describe("dispose(true)", () => {
                 cx.shield(true);
                 cx.suspend(d.promise, () => {
                     cx.dispose(r, true);
+                    // oxlint-disable-next-line anod/no-context-escape -- what an ended step context does
                     ended = cx;
                 });
             });

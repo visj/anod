@@ -1556,6 +1556,7 @@ describe("c.post()", () => {
         test("once a post is over, its context writes as from outside", () => {
             const t = c.channel(1);
             let kept!: Post;
+            // oxlint-disable-next-line anod/no-context-escape -- what an ended post's kept context does
             c.post(t, (c) => { kept = c; });
             kept.set(t, 5);
             expect([c.peek(t), t.is(Status.Loading)]).toEqual([5, false]);
@@ -2054,6 +2055,7 @@ describe("c.post()", () => {
             const t = c.channel(1);
             let post!: Post;
             c.post(t, (c) => {
+                // oxlint-disable-next-line anod/no-context-escape -- inspects what a settled post keeps
                 post = c;
                 c.set(t, 2);
                 request(c, "a");

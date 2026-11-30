@@ -723,6 +723,7 @@ describe("what a disposed node's handle keeps alive", () => {
 			const r = c.root((c) => {
 				eff = c.effect((c) => {
 					c.post(ch, (c) => {
+						// oxlint-disable-next-line anod/no-context-escape -- pins that a held post context keeps nothing alive
 						pc = c;
 						c.set(ch, 2);
 						c.suspend((resolve, reject) => { fail = reject; }, () => data.length);

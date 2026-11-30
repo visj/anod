@@ -105,6 +105,7 @@ describe("a node that is not tracking registers no deps", () => {
         const d = c.compute(s, (v, c) => {
             runs++;
             // @ts-expect-error: a bound context declares no get(); this pins its untracked read
+            // oxlint-disable-next-line anod/no-unavailable-context-method -- pins a bound compute's untracked get()
             return v + c.get(t);
         });
         c.effect((c) => { c.get(d); });

@@ -1147,6 +1147,7 @@ describe("creation errors", () => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
                     cx.root((r2) => {
+                        // oxlint-disable-next-line anod/no-context-escape -- root() throws, so its context is the only handle
                         inner = r2;
                         r2.cleanup(() => {
                             throw "inner-cleanup";
