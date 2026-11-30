@@ -16,7 +16,6 @@ declare module "./internal.js" {
 		_waiters: Array<ReceiverFields> | null;
 		_res1: Compute | null;
 		_responds: Array<Compute> | null;
-		_controller: AbortController | null;
 		_run: number;
 		_ctx: object | null;
 		_step: Function | null | undefined;

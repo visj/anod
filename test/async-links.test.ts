@@ -377,7 +377,7 @@ describeSrc("waiter entries", () => {
 			sp = c.spawn((c) => {
 				c.suspend(t, (x) => {
 					c.cleanup(() => { });
-					c.controller();
+					c.revoke(() => { });
 					return x;
 				});
 			});
@@ -397,6 +397,8 @@ describeSrc("waiter entries", () => {
 		expect(sp._fib!._responds === null || sp._fib!._responds.length === 0).toBe(true);
 		/** One cleanup is held as a plain function, not a list. */
 		expect(typeof t._hooks).toBe("function");
+		/** The spawn's revoke hook is dropped when its step settles the
+		 *  run: the one cleanup left is a plain function again. */
 		expect(typeof sp._hooks).toBe("function");
 		expect((s._subs ? s._subs.length / 2 : 0) + (s._sub1 ? 1 : 0)).toBe(2);
 		c.dispose(r);

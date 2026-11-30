@@ -90,7 +90,7 @@ A few things to note:
 * Multiple `finalize` calls accumulate and run forward in registration order
 * A finalizer that throws fails the run with a panic, as a cleanup does (see [`c.cleanup()`](graph.md#ccleanup)), but it never replaces the run's own error, unlike a throw inside a JS `finally`: it reaches the caller after it (see [What the caller gets](#what-the-caller-gets))
 * `finalize` does not bubble to parent effects, it's scoped to the activation it was registered in
-* When a re-run or dispose interrupts an activation still in flight, its finalizers run right after its controller is aborted, before its children are disposed and its cleanups run. A run that completes has run them already, so they always come before the teardown of the same activation
+* When a re-run or dispose interrupts an activation still in flight, its finalizers run right after its revoke hooks, before its children are disposed and its cleanups run. A run that completes has run them already, so they always come before the teardown of the same activation
 * A task's finalizers run when its run settles, before its readers see the value; one that throws fails the task with a panic. On a sync compute, they run when the fn returns
 * This differs from `cleanup`, which runs in reverse order (stack unwinding). Finalize is sequential post-completion work, not resource teardown
 

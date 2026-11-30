@@ -35,9 +35,16 @@ import { c } from "anod";
 
 const query = c.signal("");
 
+/** A signal that aborts if the run is revoked: dropped before it settles. */
+function cancel(c) {
+	const ctrl = new AbortController();
+	c.revoke(() => ctrl.abort());
+	return ctrl.signal;
+}
+
 c.root((c) => {
 	const results = c.task(query, (q, c) =>
-		fetch(`/search?q=${q}`, { signal: c.controller().signal }).then((res) => res.json())
+		fetch(`/search?q=${q}`, { signal: cancel(c) }).then((res) => res.json())
 	);
 
 	c.effect((c) => {
@@ -168,7 +175,7 @@ A request is made with the current auth token, and the token is refreshed while 
 const data = c.task((c) => {
 	const token = c.get(authToken);
 	c.shield();
-	return api.data(token, c.controller().signal);
+	return api.data(token, cancel(c));
 });
 ```
 
@@ -182,7 +189,7 @@ const data = c.task((c) => {
 * **One snapshot per run.** A run's writes land together when it ends, and so do a step's. Nothing reads half a change, and a run never needs `c.batch()`. A write from outside any run has landed, effects included, when `c.set()` returns.
 * **Derived state you can write.** A compute can be written like a signal: a selection that survives while its item is still in the list, a form field that starts from a server value.
 * **Failure is part of the model.** One error shape, `Defect`. `c.recover()` and `c.finalize()` are `catch` and `finally` for a run, async ones included. An error nothing handles walks up the owners, and none is dropped.
-* **Teardown in a fixed order.** When a node runs again or is disposed, its controller is aborted, its children are disposed, and its cleanups run, in that order every time.
+* **Teardown in a fixed order.** When a node runs again or is disposed, a run still in flight is revoked (`c.revoke()`), its children are disposed, and its cleanups run, in that order every time. anod needs no `AbortController`: `c.revoke()` hands the cancel to whatever API you call.
 * **Callbacks and thenables, nothing else.** anod never returns a promise and never awaits. `c.suspend((resolve, reject) => ...)` wraps a callback API, and a result that comes at once settles in the same tick.
 
 [docs/reference](docs/reference/README.md) solves fourteen async problems in anod, React with TanStack Query, Solid 2.0, React with Jotai and Svelte 5. Every version runs, and a harness checks that all five show the same thing. It also says where anod is behind: it has no loading or error boundaries, and two tasks shown together need an explicit join to come from the same moment, which Solid and Svelte give by default.
@@ -203,7 +210,7 @@ The full tables and the method are in [Benchmarks](docs/guide/benchmarks.md).
 ## Documentation
 
 * **[Basics](docs/guide/basics.md)**: the context `c`, roots, signals, computes, effects and subscriptions, and when a write lands.
-* **[Async](docs/guide/async.md)**: tasks and spawns, `c.suspend()` and its steps, `c.controller()`, `c.shield()`.
+* **[Async](docs/guide/async.md)**: tasks and spawns, `c.suspend()` and its steps, `c.revoke()`, `c.shield()`.
 * **[Posts](docs/guide/posts.md)**: `c.channel()` and `c.post()`.
 * **[Errors](docs/guide/errors.md)**: `Defect`, `c.recover()`, `c.finalize()`.
 * **[The reactive graph](docs/guide/graph.md)**: evaluation, `c.cleanup()`, `c.refresh()`, and the creation options.

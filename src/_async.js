@@ -12,6 +12,7 @@ import {
 	FLAG_DISPOSED,
 	FLAG_ERROR,
 	FLAG_FINALIZE,
+	FLAG_REVOKE,
 	FLAG_LINKED,
 	FLAG_LOADING,
 	FLAG_PENDING,
@@ -192,7 +193,7 @@ var CHAIN = 0;
 /**
  * The async state of a task or spawn, held in its _fib field. Created
  * by _fiber() on first use: every run of a task or spawn makes one,
- * for its context (enterTask), and so does a sync node's controller().
+ * for its context (enterTask).
  * A channel, which never runs, needs one only for its waiters: its post
  * log is in its _log.
  * @constructor
@@ -219,8 +220,6 @@ function Fiber() {
 	this._wseq = 0;
 	/** @type {ArrayWait | null} The state of its array waits, kept for the next. */
 	this._arr = null;
-	/** @type {AbortController | null} */
-	this._controller = null;
 	/** @type {number} The node's activation, as runOf() reads it: the time its run started, or a write took its place. */
 	this._run = 0;
 	/** @type {Context | null} The current activation's context. */
@@ -586,8 +585,8 @@ function settleTask(task, changed) {
 
 /**
  * Ends the activation of a task that is in flight, for a write that
- * takes its place: the controller is aborted, its waits are dropped,
- * its finalizers and cleanups run, and a new activation number makes
+ * takes its place: its waits are dropped, its revoke hooks, finalizers
+ * and cleanups run, and a new activation number makes
  * what it delivers later stale. The task's own waiters stay.
  * @param {Compute} node
  * @returns {void}
@@ -648,7 +647,7 @@ ComputeProto._settle = function (value) {
 	 *  unless it failed, and a soft shield ends with it. */
 	this._flag = flag & ~(FLAG_LOADING | FLAG_SOFT | (flag & FLAG_ERROR ? 0 : FLAG_SETUP));
 
-	if (flag & FLAG_FINALIZE) {
+	if (flag & (FLAG_FINALIZE | FLAG_REVOKE)) {
 		value = endFinalize(this, value);
 		flag |= this._flag & FLAG_ERROR;
 	}
@@ -721,7 +720,7 @@ EffectProto._settle = function (err) {
 
 	/** A finalizer that throws fails a run that settled without an
 	 *  error; a failed run keeps its own. */
-	if (flag & FLAG_FINALIZE) {
+	if (flag & (FLAG_FINALIZE | FLAG_REVOKE)) {
 		err = endFinalize(this, err);
 		flag |= this._flag & FLAG_ERROR;
 	}
@@ -795,48 +794,27 @@ function _fiber() {
 ComputeProto._fiber = EffectProto._fiber = _fiber;
 
 /**
- * Returns the AbortController of this async activation, which is
- * aborted on re-run or dispose. Every call in one activation gets
- * the same controller, since they would all be aborted together.
- * A controller the user aborted is replaced with a fresh one.
- * @this {AsyncReceiver}
- * @returns {!AbortController}
+ * Registers a revoke hook on the context's activation: it runs if a
+ * re-run or a disposal ends the activation before it settles, or the
+ * run of a lazy task goes stale while it loads, before the finalizers
+ * and the cleanups. An activation that settles drops its revoke hooks
+ * unrun. Registered once the activation has settled, fn can never run,
+ * and is dropped. On a context that has ended, or in a teardown, fn
+ * runs at once (addHook).
+ * @this {Context}
+ * @param {function(): void} fn
+ * @returns {void}
  */
-function controller() {
+TaskContextProto.revoke = SpawnContextProto.revoke = function (fn) {
 	if (DEV) {
 		checkCurrent(this);
 	}
-	let node = liveOf(this);
-	/** An ended run's is aborted. */
-	if (node === null) {
-		return aborted();
+	let node = this._node;
+	if (node !== null && !(node._flag & (FLAG_RUNNING | FLAG_LOADING | FLAG_DISPOSED | FLAG_CLEANING))) {
+		return;
 	}
-	/** In its own cleanup, after teardown aborted it, or disposed. The
-	 *  fiber of a disposed node is not reallocated. */
-	if (node._flag & (FLAG_DISPOSED | FLAG_CLEANING)) {
-		let ctrl = node._fib !== null ? node._fib._controller : null;
-		/** One an abort listener asked for meanwhile is the next run's. */
-		return ctrl === null || !ctrl.signal.aborted ? aborted() : ctrl;
-	}
-	let fiber = node._fiber();
-	let ctrl = fiber._controller;
-	if (ctrl === null || ctrl.signal.aborted) {
-		ctrl = fiber._controller = new AbortController();
-	}
-	return ctrl;
-}
-
-ComputeProto.controller = EffectProto.controller = TaskContextProto.controller = SpawnContextProto.controller = controller;
-
-/**
- * A new AbortController, aborted: what a run that has ended gets.
- * @returns {!AbortController}
- */
-function aborted() {
-	let ctrl = new AbortController();
-	ctrl.abort();
-	return ctrl;
-}
+	addHook(node, fn, FLAG_REVOKE);
+};
 
 /**
  * The activation's own time, its teardown's included, whether a re-run
@@ -897,9 +875,9 @@ function ctxNode(ctx) {
  * out one by one, not copied in a loop, so that a compiler that renames
  * properties sees each of them. Most throw ENDED once the activation
  * has ended. A few give what the caller wants of an ended run instead:
- * current() false, suspend() a wait that never resumes, controller()
- * an aborted controller, cleanup() and finalize() run their fn at once,
- * to close what the stale code opened, version() -1, and peek() reads
+ * current() false, suspend() a wait that never resumes, cleanup(),
+ * finalize() and revoke() run their fn at once, to close what the
+ * stale code opened, version() -1, and peek() reads
  * as it does anywhere.
  */
 
@@ -3291,9 +3269,9 @@ function dropStep(node) {
 /* Fibers: who waits on whom. */
 
 /**
- * Ends the previous activation's async state before a re-run: aborts
- * its controller, drops its deferred reads and the copies its steps
- * linked (settleDeps), and unbinds its waits,
+ * Ends the previous activation's async state before a re-run: drops
+ * its deferred reads and the copies its steps linked (settleDeps), and
+ * unbinds its waits,
  * abandoning an array wait (FLAG_BLOCKED) and a callback's step with
  * them. Used by a re-run, and by the disposal of a task or spawn.
  * @param {AsyncReceiver} node
@@ -3306,34 +3284,8 @@ function resetFiber(node) {
 	if (node._flag & FLAG_LINKED) {
 		settleDeps(node);
 	}
-	/** Kept, aborted, for the cleanups that run next: controller()
-	 *  replaces it in the next run. */
-	if (fiber._controller !== null) {
-		abortCtrl(node);
-	}
 	clearFiber(fiber, node);
 	node._flag &= ~FLAG_BLOCKED;
-}
-
-/**
- * Aborts the controller of the node's run, if it has one: for a re-run
- * or a disposal (resetFiber), and for a lazy task's run that went
- * stale while loading. That run's answer is dropped anyway; its
- * cleanups and finalizers wait for the re-run or the disposal, which
- * keep their order, and find the controller aborted already. An abort
- * listener sees it aborted too: controller() gives it a new one. Both
- * callers pass a node that has run, so it has a fiber.
- * @param {AsyncReceiver} node
- * @returns {void}
- */
-function abortCtrl(node) {
-	let ctrl = node._fib._controller;
-	if (ctrl !== null && !ctrl.signal.aborted) {
-		let flag = node._flag;
-		node._flag = flag | FLAG_CLEANING;
-		ctrl.abort();
-		node._flag &= flag | ~FLAG_CLEANING;
-	}
 }
 
 /**
@@ -3667,8 +3619,7 @@ install({
 	_settleNotify: settleNotify,
 	_dropFiber: dropFiber,
 	_wakeLog: wakeLog,
-	_dropStep: dropStep,
-	_abortCtrl: abortCtrl
+	_dropStep: dropStep
 });
 
 export {};

@@ -72,7 +72,7 @@ describe("declarations", () => {
             c.task((cx) => Promise.resolve(1));
             c.spawn((cx) => {});
             c.post;
-            c.compute((cx) => cx.controller());
+            c.compute((cx) => cx.channel(0));
             c.root((cx) => cx.effect((ex) => ex.shield()));
             c.compute((cx) => cx.get(c.compute(() => 1)));
         `;

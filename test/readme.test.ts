@@ -17,6 +17,13 @@ const settle = async (n = 20) => {
 
 
 
+/** A signal that aborts if the run is revoked: dropped before it settles. */
+function cancel(c: { revoke(fn: () => void): void }) {
+	const ctrl = new AbortController();
+	c.revoke(() => ctrl.abort());
+	return ctrl.signal;
+}
+
 /** The autosave examples' document. */
 interface Doc { text: string; updatedAt: number }
 
@@ -33,7 +40,7 @@ describe("README", () => {
 		const shown: string[] = [];
 		const query = c.signal("");
 		const r = c.root((c) => {
-			const results = c.task(query, (q, c) => fetchJson(`/search?q=${q}`, { signal: c.controller().signal }));
+			const results = c.task(query, (q, c) => fetchJson(`/search?q=${q}`, { signal: cancel(c) }));
 			c.effect((c) => {
 				shown.push(c.loading(results) ? "Searching..." : c.get(results).join(", "));
 			});
@@ -212,13 +219,13 @@ describe("README", () => {
 	});
 
 	test("a soft shield: a token change doesn't abort the request in flight, and loads again once it lands", async () => {
-		const requests: ({ token: unknown; aborted: boolean; answered: boolean; resolve: () => void; })[] = [];
+		const requests: ({ token: unknown; aborted: boolean; resolve: () => void; })[] = [];
 		const api = {
 			data: (token: unknown, signal: AbortSignal) => {
 				const d = deferred();
-				const req = { token, aborted: false, answered: false, resolve: () => ((req.answered = true), d.resolve("data for " + token)) };
-				/** Only an abort before the answer cancels anything. */
-				signal.addEventListener("abort", () => (req.aborted = !req.answered));
+				const req = { token, aborted: false, resolve: () => d.resolve("data for " + token) };
+				/** A run that has settled is never revoked: its signal never aborts. */
+				signal.addEventListener("abort", () => (req.aborted = true));
 				requests.push(req);
 				return d.promise;
 			}
@@ -229,7 +236,7 @@ describe("README", () => {
 			const data = c.task((c) => {
 				const token = c.get(authToken);
 				c.shield();
-				return api.data(token, c.controller().signal);
+				return api.data(token, cancel(c));
 			});
 			c.effect((c) => {
 				shown.push(c.loading(data) ? "loading" : c.get(data));

@@ -212,8 +212,9 @@ c.root((r) => {
 // A task, written by plain writes; a channel, written by posts
 c.root((r) => {
 	const count = r.task((c) => {
-		const signal = c.controller().signal;
-		return fetch("/count", { signal }).then((res) => res.json() as Promise<number>);
+		const ctrl = new AbortController();
+		c.revoke(() => ctrl.abort());
+		return fetch("/count", { signal: ctrl.signal }).then((res) => res.json() as Promise<number>);
 	}, 0);
 	expectType<Task<number>>()(count);
 	c.refresh(count);
@@ -268,10 +269,10 @@ c.root((r) => {
 	c.post(r.compute(() => 1), (c) => {});
 	// @ts-expect-error
 	c.post((c: Post) => {});
-	// A post has no controller: it runs to completion
+	// A post has no revoke(): it runs to completion
 	c.post(likes, (c) => {
-		// @ts-expect-error
-		c.controller();
+		// @ts-expect-error: revoke() is only on task and spawn contexts
+		c.revoke(() => {});
 		expectType<number>()(c.version());
 	});
 	// A post can post
@@ -484,6 +485,35 @@ c.root((r) => {
 	r.effect((c) => {
 		// @ts-expect-error: c.guard() was removed
 		c.guard(() => {});
+	});
+});
+
+// revoke() is a task's and a spawn's; no context has a controller()
+c.root((r) => {
+	r.task((c) => {
+		c.revoke(() => {});
+		// @ts-expect-error: controller() was removed
+		c.controller();
+		return 1;
+	});
+	r.task(count, (n, c) => {
+		c.revoke(() => {});
+		return n;
+	});
+	r.spawn((c) => {
+		c.revoke(() => {});
+	});
+	r.spawn(count, (n, c) => {
+		c.revoke(() => {});
+	});
+	r.compute((c) => {
+		// @ts-expect-error: revoke() is only on task and spawn contexts
+		c.revoke(() => {});
+		return 1;
+	});
+	r.effect((c) => {
+		// @ts-expect-error: revoke() is only on task and spawn contexts
+		c.revoke(() => {});
 	});
 });
 

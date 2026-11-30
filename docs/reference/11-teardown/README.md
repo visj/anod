@@ -90,8 +90,8 @@ This is the canonical `$effect` with a returned cleanup.
 
 anod's distinctive teardown features aren't exercised here:
 
-- the controller is aborted before the cleanups run;
-- a disposal can wait for a shielded run ([09](../09-run-to-completion/README.md)).
+- a run still in flight is revoked (`c.revoke()`) before the finalizers and the cleanups run;
+- work that must outlive the disposal is a post ([09](../09-run-to-completion/README.md)).
 
 | | Cleanup | Easy to get wrong |
 |---|---|---|

@@ -318,29 +318,28 @@ describe("suspend(promise): memory safety", () => {
 		// No crash, no side effects
 	});
 
-	test("spawn re-run aborts controller and clears old promise", async () => {
+	test("spawn re-run revokes the run in flight and clears old promise", async () => {
 		const s1 = c.signal(1);
-		let aborted = false;
-		let controllers = [];
+		const revoked: number[] = [];
+		let runs = 0;
 
 		const r = c.root((r) => {
 			r.spawn((cx) => {
-				const ctrl = cx.controller();
-				controllers.push(ctrl);
-				ctrl.signal.addEventListener("abort", () => { aborted = true; });
+				const run = ++runs;
+				cx.revoke(() => { revoked.push(run); });
 				cx.get(s1);
 				cx.suspend(new Promise(() => {}), () => {}); // never resolves
 			});
 		});
 
 		await settle();
-		expect(aborted).toBe(false);
-		expect(controllers.length).toBe(1);
+		expect(revoked).toEqual([]);
+		expect(runs).toBe(1);
 
 		c.set(s1, 2); // re-run spawn
 		await settle();
-		expect(aborted).toBe(true); // old controller aborted
-		expect(controllers.length).toBe(2);
+		expect(revoked).toEqual([1]); // old run revoked
+		expect(runs).toBe(2);
 
 		c.dispose(r);
 	});
@@ -683,13 +682,13 @@ describe("ownership: async nodes and disposal", () => {
 		}
 	});
 
-	test("GC: task with dep + awaiter + controller — all freed", async () => {
+	test("GC: task with dep + awaiter + revoke hook — all freed", async () => {
 		const refs = capture(() => {
 			const nodes: (Signal<number> | Task<number> | Root)[] = [];
 			const r = c.root((r) => {
 				const s1 = r.signal(1);
 				const taskA = r.task((cx) => {
-					cx.controller();
+					cx.revoke(() => {});
 					return cx.suspend(Promise.resolve(cx.get(s1)), (v) => v);
 				});
 				r.spawn((cx) => {

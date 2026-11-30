@@ -14,10 +14,10 @@ The second request needs the first one's result: load a user, then the projects 
 ## anod
 
 ```js
-const user = c.task(userId, (id, c) => api.user(id, c.controller().signal));
+const user = c.task(userId, (id, c) => api.user(id, cancel(c)));
 
 /** Bound to a task, it waits for the user: no enabled flag, and no undefined to handle. */
-const projects = c.task(user, ({ team }, c) => api.projects(team, c.controller().signal));
+const projects = c.task(user, ({ team }, c) => api.projects(team, cancel(c)));
 
 c.effect((c) => {
 	if (c.loading([user, projects])) {

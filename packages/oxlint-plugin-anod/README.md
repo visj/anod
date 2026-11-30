@@ -162,7 +162,8 @@ A method that kind of context doesn't have:
 - `current()`: only on a task or a spawn.
 - `recover()`: only on a root, a scope, an effect or a spawn.
 - `cleanup()`: not on a post or the global `c`.
-- `finalize()` and `controller()`: only on an effect, a compute, a task or a spawn.
+- `finalize()`: only on an effect, a compute, a task or a spawn.
+- `revoke()`: only on a task or a spawn.
 - `shield()`: only on an effect, a task or a spawn.
 - `refuse()` and `equal()`: only on a compute or a task.
 - `get()`: not on a bound compute's or task's context, nor on a post's.

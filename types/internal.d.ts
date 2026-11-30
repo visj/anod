@@ -319,7 +319,7 @@ export type Refreshable = Compute | Effect | Subscribe;
 /**
  * Base context available on compute, task, effect and spawn callbacks:
  * contextual set, cleanups, loading/error checks, is(), and the
- * activation's version and controller.
+ * activation's version.
  */
 /**
  * c.set(): the one way to write. In a run, a step, or a root's fn, the

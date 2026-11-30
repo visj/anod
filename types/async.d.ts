@@ -2,7 +2,7 @@
  * The async runtime, anod/async: tasks, spawns, channels, suspend and
  * posts. Its declarations add what it installs to the engine's
  * (internal.d.ts): c.task(), c.spawn(), c.channel(), c.post(), a
- * context's controller() and an effect's shield(). They exist once a program
+ * context's revoke() and an effect's shield(). They exist once a program
  * imports "anod" or "anod/async", as the methods do at run time; with
  * "anod/core" alone, they don't.
  */
@@ -211,10 +211,19 @@ export interface TaskContext extends ComputeContext, Suspender {
 	 * node has run again, a write took the place of its load, or it was
 	 * disposed. Once it is false, the context throws, except for
 	 * current(), peek(), suspend() (a wait that never resumes),
-	 * controller() (an aborted one), cleanup() and finalize() (their fn
-	 * runs at once) and version() (-1).
+	 * cleanup(), finalize() and revoke() (their fn runs at once) and
+	 * version() (-1).
 	 */
 	current(): boolean;
+	/**
+	 * Registers fn to run if the run is revoked: a re-run or a disposal
+	 * ends it before it settles, or, on a lazy task, a change ends it
+	 * while nothing reads the task. It runs before the finalizers and
+	 * the cleanups. A run that settles drops its revoke hooks unrun, and
+	 * one registered after the run settled is dropped. To abort a fetch:
+	 * `const ctrl = new AbortController(); c.revoke(() => ctrl.abort());`
+	 */
+	revoke(fn: () => void): void;
 	/**
 	 * A shield, from the call on: while the run loads, a change does
 	 * not end it; the run settles or fails, its readers and waiters see
@@ -234,10 +243,19 @@ export interface SpawnContext extends EffectContext, Suspender {
 	 * node has run again, a write took the place of its load, or it was
 	 * disposed. Once it is false, the context throws, except for
 	 * current(), peek(), suspend() (a wait that never resumes),
-	 * controller() (an aborted one), cleanup() and finalize() (their fn
-	 * runs at once) and version() (-1).
+	 * cleanup(), finalize() and revoke() (their fn runs at once) and
+	 * version() (-1).
 	 */
 	current(): boolean;
+	/**
+	 * Registers fn to run if the run is revoked: a re-run or a disposal
+	 * ends it before it settles, or, on a lazy task, a change ends it
+	 * while nothing reads the task. It runs before the finalizers and
+	 * the cleanups. A run that settles drops its revoke hooks unrun, and
+	 * one registered after the run settled is dropped. To abort a fetch:
+	 * `const ctrl = new AbortController(); c.revoke(() => ctrl.abort());`
+	 */
+	revoke(fn: () => void): void;
 }
 
 /** Unbound spawn callback context. */
@@ -253,8 +271,6 @@ declare module "./internal.js" {
 	}
 
 	interface Context {
-		/** The AbortController of this run. */
-		controller(): AbortController;
 		/** A channel has no owner: disposing it is up to its maker. */
 		dispose(channel: Channel): void;
 	}

@@ -7,7 +7,7 @@ import type { Defect, SpawnContext, SpawnReader, TaskContext, TaskReader } from 
  * when the node runs again, when a write takes the place of its load, or
  * when the node is disposed: once its teardown is done. An ended context
  * throws, except for the methods whose fallback is what stale code
- * wants: current(), peek(), suspend(), controller(), cleanup(), finalize() and
+ * wants: current(), peek(), suspend(), revoke(), cleanup(), finalize() and
  * version(). A sync compute or effect gets the node itself.
  */
 
@@ -229,10 +229,12 @@ describe("an ended context", () => {
 		c.dispose(t);
 	});
 
-	test("controller() gives an aborted controller", () => {
+	test("revoke() runs its fn at once", () => {
 		const { sp, t, spawnCtx, taskCtx } = ended();
-		expect(spawnCtx!.controller().signal.aborted).toBe(true);
-		expect(taskCtx!.controller().signal.aborted).toBe(true);
+		const log: string[] = [];
+		spawnCtx!.revoke(() => log.push("spawn revoke"));
+		taskCtx!.revoke(() => log.push("task revoke"));
+		expect(log).toEqual(["spawn revoke", "task revoke"]);
 		c.dispose(sp);
 		c.dispose(t);
 	});
@@ -280,7 +282,6 @@ describe("version() in a teardown", () => {
 			});
 			const n = r.compute((c) => {
 				const v = c.get(s) + ":" + c.version();
-				c.controller();
 				c.cleanup(() => log.push("compute " + v + " " + c.version()));
 				return v;
 			});

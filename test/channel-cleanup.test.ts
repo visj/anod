@@ -412,7 +412,7 @@ describe("waiters of a disposed task", () => {
     c.dispose(r);
   });
 
-  test("rows that each own a task and a spawn waiting on it, re-rendered in flight: both aborted, nothing told", async () => {
+  test("rows that each own a task and a spawn waiting on it, re-rendered in flight: both revoked, nothing told", async () => {
     const items = c.signal([1, 2]);
     const log: string[] = [];
     c.root((r) => {
@@ -421,12 +421,12 @@ describe("waiters of a disposed task", () => {
         for (const it of cx.get(items)) {
           cx.effect((cx2) => {
             const t = cx2.task((cx3) => {
-              cx3.controller().signal.addEventListener("abort", () => log.push("task abort " + it));
+              cx3.revoke(() => log.push("task revoke " + it));
               return cx3.suspend(new Promise(() => {}), (v) => v);
             });
             cx2.spawn((cx3) => {
               cx3.recover((e) => log.push("spawn caught " + e.error));
-              cx3.controller().signal.addEventListener("abort", () => log.push("spawn abort " + it));
+              cx3.revoke(() => log.push("spawn revoke " + it));
               cx3.suspend(t, () => { });
             });
           });
@@ -435,7 +435,7 @@ describe("waiters of a disposed task", () => {
     });
     c.set(items, [3]);
     await settle();
-    expect(log).toEqual(["spawn abort 2", "task abort 2", "spawn abort 1", "task abort 1"]);
+    expect(log).toEqual(["spawn revoke 2", "task revoke 2", "spawn revoke 1", "task revoke 1"]);
   });
 
   test("a task disposed on its own while a sibling spawn waits on it: the spawn's handler gets the PANIC after the task's cleanup", async () => {

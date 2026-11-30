@@ -35,7 +35,7 @@ const FLAG_RUNNING = 1 << 6;
  * The owners (Root, Effect) carry PURGE and RECOVER, and FLAG_VISIT
  * goes on any node. A post's flags are a few of a task's (see Post). A
  * bit that only one kind of node carries is shared with one only
- * another kind carries. Bits 19 and 25 are free; 10 is LAZY's, read at
+ * another kind carries. Bit 25 is free; 10 is LAZY's, read at
  * creation alone. */
 /** link() added a sender past the part of _deps it looks through: _deps
  *  may hold a copy, which settleDeps() drops when the activation ends.
@@ -69,8 +69,8 @@ const FLAG_BOUND = 1 << 15;
  *  though it owns none. A library sets it on an effect that disposes
  *  scopes it made (Scope), so that it runs before their effects. */
 const FLAG_SCOPE = 1 << 16;
-/** Its cleanups, finalizers, or the abort before them, run now:
- *  controller() gives the aborted controller. */
+/** Its revoke hooks, finalizers or cleanups run now: a hook added
+ *  meanwhile runs at once (addHook). */
 const FLAG_CLEANING = 1 << 17;
 /** Walking an array wait (waitArray): settleNotify neither subscribes
  *  it as a waiter nor wakes it as one: its walk rescans instead. */
@@ -88,6 +88,11 @@ const FLAG_CURSOR = 1 << 22;
 /** Creation option: a compute re-runs in the flush when notified,
  *  instead of waiting for a read. */
 const FLAG_EAGER = 1 << 23;
+/** On a task or a spawn whose _hooks holds a revoke hook (c.revoke()):
+ *  a teardown that ends its activation before it settled runs them
+ *  first, and so does the drop of a stale lazy task's run. A settle
+ *  drops them unrun (clearFinalize). See Hooks. */
+const FLAG_REVOKE = 1 << 19;
 /** On a task or a spawn that called c.shield(): while its run loads,
  *  its own re-run waits, and follows when the run settles or fails. It
  *  holds no owner, and no disposal. */
@@ -169,6 +174,7 @@ export {
 	FLAG_EAGER,
 	FLAG_SOFT,
 	FLAG_FINALIZE,
+	FLAG_REVOKE,
 	FLAG_CALLBACK,
 	FLAG_REFUSE,
 	TYPE_OWNER,

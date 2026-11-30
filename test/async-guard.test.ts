@@ -618,18 +618,18 @@ describe("a re-run or a disposal around a step's delivery", () => {
 		c.dispose(r);
 	});
 
-	/** A dep change drops the run in flight and aborts its controller: its
+	/** A dep change drops the run in flight and runs its revoke hooks: its
 	 *  step never runs, so it can't write to state that has moved on. */
 	test("a lazy task whose run went stale while loading does not run its step, nor write", async () => {
 		const s = c.signal(1);
 		const out = c.signal("none");
 		const d = deferred<string>();
 		const log: string[] = [];
-		let ctrl!: AbortController;
+		let revoked = false;
 		const r = c.root((r) => {
 			r.task((cx) => {
 				const v = cx.get(s);
-				ctrl = cx.controller();
+				cx.revoke(() => { revoked = true; });
 				return cx.suspend(d.promise, (x) => {
 					log.push("continued, current=" + cx.current());
 					cx.set(out, x + v);
@@ -638,7 +638,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 			});
 		});
 		c.set(s, 2);
-		expect(ctrl.signal.aborted).toBe(true);
+		expect(revoked).toBe(true);
 		d.resolve("x");
 		await settle();
 		expect(log).toEqual([]);
@@ -913,23 +913,22 @@ describe("writes from a step", () => {
 });
 
 describe("a body that goes on after its run was replaced", () => {
-	test("in a plain promise callback of a replaced run, c.version() tells the stale code apart, and c.controller() is an aborted one, not the new run's", async () => {
+	test("in a plain promise callback of a replaced run, c.version() tells the stale code apart, and c.revoke() runs its fn at once, never joining the new run's", async () => {
 		const s = c.signal(0);
 		const ds = [deferred<number>(), deferred<number>()];
 		const log: string[] = [];
-		const ctrls: AbortController[] = [];
 		const r = c.root((r) => {
 			r.spawn((cx) => {
 				const n = cx.get(s);
 				const v = cx.version();
 				if (n === 1) {
-					ctrls.push(cx.controller());
+					cx.revoke(() => log.push("1:revoked"));
 				}
 				/** A callback anod does not know about: it runs, stale or not. */
 				ds[n].promise.then(() => {
 					log.push(n + (cx.version() === v ? ":current" : ":stale"));
 					if (n === 0) {
-						ctrls.push(cx.controller());
+						cx.revoke(() => log.push("0:revoked at once"));
 					}
 				});
 			});
@@ -938,13 +937,11 @@ describe("a body that goes on after its run was replaced", () => {
 		ds[0].resolve();
 		ds[1].resolve();
 		await settle();
-		expect(log).toEqual(["0:stale", "1:current"]);
-		/** The stale body's context has ended: an aborted controller of
-		 *  its own, never the new run's. */
-		expect(ctrls[1]).not.toBe(ctrls[0]);
-		expect(ctrls[1].signal.aborted).toBe(true);
-		expect(ctrls[0].signal.aborted).toBe(false);
+		/** The stale body's context has ended: its revoke runs at once, and
+		 *  the new run, settled when its body returned, revokes nothing. */
+		expect(log).toEqual(["0:stale", "0:revoked at once", "1:current"]);
 		c.dispose(r);
+		expect(log).toEqual(["0:stale", "0:revoked at once", "1:current"]);
 	});
 
 	test("a spawn's onReject step is dropped when the failed task it caught reloads", async () => {
@@ -1021,7 +1018,7 @@ describe("a body that goes on after its run was replaced", () => {
 });
 
 describe("stale results are dropped", () => {
-	test("an abort listener that rejects the old request at once does not fail the new run, nor does a late stale rejection", async () => {
+	test("a revoke hook that rejects the old request at once does not fail the new run, nor does a late stale rejection", async () => {
 		const query = c.signal("a");
 		const reqs: Deferred<unknown>[] = [];
 		let results!: Task<unknown>;
@@ -1029,7 +1026,7 @@ describe("stale results are dropped", () => {
 			results = r.task(query, (q, c) => {
 				const d = deferred();
 				if (q === "a") {
-					c.controller().signal.addEventListener("abort", () => d.reject(new Error("aborted " + q)));
+					c.revoke(() => d.reject(new Error("aborted " + q)));
 				}
 				reqs.push(d);
 				return c.suspend(d.promise, (v) => v);
@@ -1144,7 +1141,7 @@ describe("stale results are dropped", () => {
 		expect(W.is(Status.Loading)).toBe(false);
 	});
 
-	test("an abort listener that calls the old run's setup resolve does not settle the new run", () => {
+	test("a revoke hook that calls the old run's setup resolve does not settle the new run", () => {
 		const s = c.signal(0);
 		const seen: unknown[] = [];
 		let t!: Task<void>;
@@ -1153,7 +1150,7 @@ describe("stale results are dropped", () => {
 				const n = cx.get(s);
 				cx.suspend((res) => {
 					if (n === 0) {
-						cx.controller().signal.addEventListener("abort", () => res("old"));
+						cx.revoke(() => res("old"));
 					}
 				});
 			});

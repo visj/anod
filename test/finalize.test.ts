@@ -243,20 +243,21 @@ describe("finalizers and cleanups in one list", () => {
         expect(log).toEqual(["fin", "value 1"]);
     });
 
-    test("a task re-run while loading runs the old run's finalizers before its cleanups", async () => {
+    test("a task re-run while loading runs the old run's revoke hooks, then its finalizers, then its cleanups", async () => {
         const log: string[] = [];
         const s = c.signal(0);
         c.root((r) => {
             const t = r.task((cx) => {
                 const v = cx.get(s);
                 cx.cleanup(() => log.push("clean" + v));
-                cx.finalize(() => log.push("fin" + v + " aborted " + cx.controller().signal.aborted));
+                cx.finalize(() => log.push("fin" + v));
+                cx.revoke(() => log.push("revoke" + v));
                 return cx.suspend(new Promise(() => { }), (v) => v);
             });
             r.effect((cx) => { cx.loading(t); });
         });
         c.set(s, 1);
-        expect(log).toEqual(["fin0 aborted true", "clean0"]);
+        expect(log).toEqual(["revoke0", "fin0", "clean0"]);
     });
 
     test("a task's finalizer that throws fails a run that succeeded", async () => {
@@ -304,33 +305,35 @@ describe("finalizers and cleanups in one list", () => {
 });
 
 describe("finalizers of an interrupted run", () => {
-    test("see the run's controller aborted and read c.is(DISPOSED) as the cause: false on a re-run, true on dispose", () => {
+    test("run after the run's revoke hooks and read c.is(DISPOSED) as the cause: false on a re-run, true on dispose", () => {
         const s = c.signal(0);
         const log: string[] = [];
         const sp = c.spawn((cx) => {
             const v = cx.get(s);
-            cx.controller();
-            cx.finalize(() => log.push("fin" + v + ":" + cx.controller().signal.aborted + ":" + cx.is(Status.Disposed)));
+            cx.revoke(() => log.push("revoke" + v));
+            cx.finalize(() => log.push("fin" + v + ":" + cx.is(Status.Disposed)));
             cx.suspend(new Promise(() => {}), () => {});
         });
         c.set(s, 1);
-        expect(log).toEqual(["fin0:true:false"]);
+        expect(log).toEqual(["revoke0", "fin0:false"]);
         c.dispose(sp);
-        expect(log).toEqual(["fin0:true:false", "fin1:true:true"]);
+        expect(log).toEqual(["revoke0", "fin0:false", "revoke1", "fin1:true"]);
     });
 
-    test("a cleanup after a finalizer that asked for the controller still sees it aborted", () => {
+    test("a revoke hook registered inside a finalizer runs at once, before the cleanups", () => {
         const s = c.signal(0);
         const log: string[] = [];
         const sp = c.spawn((cx) => {
             const v = cx.get(s);
-            cx.controller();
-            cx.finalize(() => cx.controller());
-            cx.cleanup(() => log.push("clean" + v + ":" + cx.controller().signal.aborted));
+            cx.finalize(() => {
+                cx.revoke(() => log.push("revoke" + v));
+                log.push("fin" + v);
+            });
+            cx.cleanup(() => log.push("clean" + v));
             cx.suspend(new Promise(() => {}), () => {});
         });
         c.set(s, 1);
-        expect(log).toEqual(["clean0:true"]);
+        expect(log).toEqual(["revoke0", "fin0", "clean0"]);
         c.dispose(sp);
     });
 

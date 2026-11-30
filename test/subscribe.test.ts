@@ -123,7 +123,7 @@ describe("subscribe", () => {
     const a = c.subscribe(s, () => { });
     for (const name of [
       "get", "peek", "set", "touch", "loading", "error", "cleanup", "recover",
-      "finalize", "fatal", "suspend", "controller", "defer", "guard",
+      "finalize", "fatal", "suspend", "controller", "revoke", "defer", "guard",
       "compute", "task", "effect", "spawn", "subscribe", "on", "action", "dispose", "refresh"
     ]) {
       expect(typeof (a as unknown as Record<string, unknown>)[name]).toBe("undefined");

@@ -11,7 +11,7 @@ run("no-context-after-await", {
 		/* A step after a wait is the run: the way to read after one. */
 		`const s = c.signal(0); c.task((t) => t.suspend(fetch("/x"), (v) => v + t.get(s)));`,
 		/* What the run needs, passed in; what it gets, returned. */
-		`const s = c.signal(0); c.task(async (t) => { const id = t.get(s); const signal = t.controller().signal; const res = await fetch(id, { signal }); return res.json(); });`,
+		`const s = c.signal(0); c.task(async (t) => { const id = t.get(s); const ctrl = new AbortController(); t.revoke(() => ctrl.abort()); const res = await fetch(id, { signal: ctrl.signal }); return res.json(); });`,
 		/* Methods that work anywhere. */
 		`c.spawn(async (sp) => { await 1; if (!sp.current()) return; sp.peek(s); sp.is(1); sp.version(); });`,
 		/* The global c after an await: a write from outside, as meant. */

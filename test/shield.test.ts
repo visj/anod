@@ -348,23 +348,23 @@ describe("shield", () => {
   });
 
   describe("dispose of a shielded tree", () => {
-    test("does not wait for the shield: aborts, cleans up, drops the continuation", async () => {
+    test("does not wait for the shield: revokes, cleans up, drops the continuation", async () => {
       const d = deferred();
-      let ctrl!: AbortController;
+      let revoked = false;
       let cleaned = false;
       let resumed = false;
       const r1 = c.root((r) => {
         r.spawn((sc) => {
           sc.cleanup(() => { cleaned = true; });
           sc.shield();
-          ctrl = sc.controller();
+          sc.revoke(() => { revoked = true; });
           sc.suspend(d.promise, () => {
             resumed = true;
           });
         });
       });
       c.dispose(r1);
-      expect(ctrl.signal.aborted).toBe(true);
+      expect(revoked).toBe(true);
       expect(cleaned).toBe(true);
       expect(r1.is(Status.Disposed)).toBe(true);
       d.resolve();

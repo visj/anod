@@ -11,9 +11,6 @@
  */
 anod.Creator.prototype.channel = function (value) {};
 
-/** @return {!AbortController} */
-anod.Context.prototype.controller = function () {};
-
 /** @return {void} */
 anod.EffectContext.prototype.shield = function () {};
 
@@ -81,6 +78,11 @@ anod.Post.prototype.version = function () {};
 anod.TaskContext = function () {};
 /** @return {boolean} */
 anod.TaskContext.prototype.current = function () {};
+/**
+ * @param {function(): void} fn
+ * @return {void}
+ */
+anod.TaskContext.prototype.revoke = function (fn) {};
 /** @return {void} */
 anod.TaskContext.prototype.shield = function () {};
 
@@ -99,6 +101,11 @@ anod.TaskReader = function () {};
 anod.SpawnContext = function () {};
 /** @return {boolean} */
 anod.SpawnContext.prototype.current = function () {};
+/**
+ * @param {function(): void} fn
+ * @return {void}
+ */
+anod.SpawnContext.prototype.revoke = function (fn) {};
 
 /**
  * @interface

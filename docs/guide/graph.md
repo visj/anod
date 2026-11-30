@@ -47,7 +47,7 @@ Runs a cleanup method every time the node updates, and finally when it disposes.
 
 The nodes an effect or root created are disposed before its own cleanups run, both on re-run and on dispose. A child was created after the parent acquired what it uses, so it lets go of it first. A cleanup that needs the value of a compute the node created keeps that value in a plain variable: by the time the cleanup runs, the compute is disposed, and reading it throws.
 
-Teardown always runs in the same order, on re-run and on dispose: the node's controller is aborted, the finalizers of a run still in flight run, the children are disposed, and then the node's own cleanups run. A cleanup always sees `c.controller().signal.aborted` as `true`. A compute has no children, so it aborts, runs the finalizers of a task's run still in flight, and then its cleanups. A cleanup or finalizer registered during the teardown, by a cleanup for example, runs at once: it belongs to the run that is ending, never to the next one.
+Teardown always runs in the same order, on re-run and on dispose: the revoke hooks of a task's or spawn's run still in flight run (`c.revoke()`), then its finalizers, the children are disposed, and then the node's own cleanups run. A compute has no children, so it revokes and finalizes a task's run still in flight, and then runs its cleanups. A cleanup, finalizer or revoke hook registered during the teardown, by a cleanup for example, runs at once: it belongs to the run that is ending, never to the next one.
 
 A cleanup that throws doesn't stop the rest: every other cleanup still runs, and every child is still disposed. Once the teardown has finished, the first error is a panic, handled like any other, and the caller gets the others after it (see [What the caller gets](errors.md#what-the-caller-gets)):
 
@@ -87,7 +87,7 @@ Runs a compute, task, effect, spawn or subscription again, as if one of its depe
 * Only the node runs. Its readers run only if its value changes. `c.touch()` is different: everything that reads the signal runs.
 * A compute with no readers goes stale and runs on its next read.
 * While the engine is busy, the node's own run included, the refresh is queued like a write, and runs once the current work is done. In a step, it waits for the step to end, as the step's writes do.
-* A task or spawn in flight is replaced, as on any re-run: its controller is aborted and its result dropped. A shielded one runs again once its run ends.
+* A task or spawn in flight is replaced, as on any re-run: it is revoked and its result dropped. A shielded one runs again once its run ends.
 
 ```ts
 import { c } from "anod";

@@ -1247,14 +1247,14 @@ describe("c.post()", () => {
 
         test("to a loading task takes the load's place, and its late answer is dropped", async () => {
             let answer!: (value: number) => void;
-            let aborted = false;
+            let revoked = false;
             const t = c.task((c) => {
-                c.controller().signal.addEventListener("abort", () => { aborted = true; });
+                c.revoke(() => { revoked = true; });
                 return new Promise<number>((resolve) => { answer = resolve; });
             }, 0);
             expect(t.is(Status.Loading)).toBe(true);
             c.set(t, 5);
-            expect([c.peek(t), t.is(Status.Loading), aborted]).toEqual([5, false, true]);
+            expect([c.peek(t), t.is(Status.Loading), revoked]).toEqual([5, false, true]);
             answer(9);
             await tick();
             expect(c.peek(t)).toBe(5);

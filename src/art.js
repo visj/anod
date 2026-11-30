@@ -82,11 +82,6 @@ class AsyncRuntime {
 	 * @returns {void}
 	 */
 	_dropStep(node) { }
-	/**
-	 * @param {AsyncReceiver} node
-	 * @returns {void}
-	 */
-	_abortCtrl(node) { }
 }
 
 export { AsyncRuntime };

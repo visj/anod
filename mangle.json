@@ -763,7 +763,9 @@
       "$touchCompute": "lw",
       "$touchValue": "ew",
       "$pokeCompute": "uw",
-      "$commitTouch": "fw"
+      "$commitTouch": "fw",
+      "$runHooks": "rw",
+      "$revokeRun": "sw"
     }
   },
   "props": {

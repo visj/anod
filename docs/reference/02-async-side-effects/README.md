@@ -10,7 +10,7 @@ Not every async operation produces a value to display. When the selected photo c
 
 ```js
 c.spawn(selected, (id, c) => {
-	c.suspend(api.load(id, c.controller().signal), (bytes) => {
+	c.suspend(api.load(id, cancel(c)), (bytes) => {
 		c.suspend(api.decode(bytes), (image) => {
 			api.draw(image);
 		});
@@ -20,7 +20,7 @@ c.spawn(selected, (id, c) => {
 
 A spawn is an async effect, and the same guard covers every step:
 
-- a re-run aborts the controller;
+- a re-run revokes it, which aborts the request (`cancel(c)`, a helper over `c.revoke()`);
 - the step after the `c.suspend()` the old run is waiting on never runs, whichever step that is.
 
 There is no `aborted` check and no `AbortError` to swallow.

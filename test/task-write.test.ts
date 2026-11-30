@@ -197,20 +197,22 @@ describe("a plain write to a loading task", () => {
         expect(seen).toEqual(["a", "left"]);
     });
 
-    test("its controller is aborted, and a new one is given to the next run", async () => {
+    test("its run is revoked, and the next run registers its own revoke hooks", async () => {
         const s = c.signal(1);
-        const signals: AbortSignal[] = [];
+        const revoked: number[] = [];
+        let runs = 0;
         const t = c.task((c) => {
             c.get(s);
-            signals.push(c.controller().signal);
+            const run = ++runs;
+            c.revoke(() => { revoked.push(run); });
             return new Promise(() => {});
         }, 0);
         c.set(t, 5);
-        expect(signals[0].aborted).toBe(true);
+        expect(revoked).toEqual([1]);
         c.set(s, 2);
         c.peek(t);
-        expect(signals.length).toBe(2);
-        expect(signals[1].aborted).toBe(false);
+        expect(runs).toBe(2);
+        expect(revoked).toEqual([1]);
     });
 
     test("its cleanups and finalizers run at the write", () => {
@@ -356,13 +358,13 @@ describe("a plain write to a task that waits on another task", () => {
 });
 
 describe("a plain write to a stale task", () => {
-    test("with a load in flight: the load is aborted and cleaned up all the same", async () => {
+    test("with a load in flight: the load is revoked and cleaned up all the same", async () => {
         for (const how of ["fresh", "stale", "batch"]) {
             const s = c.signal(1);
             const log: string[] = [];
             const t = c.task((c) => {
                 c.get(s);
-                c.controller().signal.addEventListener("abort", () => log.push("abort"));
+                c.revoke(() => log.push("revoke"));
                 c.cleanup(() => log.push("cleanup"));
                 return new Promise(() => {});
             });
@@ -378,7 +380,7 @@ describe("a plain write to a stale task", () => {
                     c.set(t, "written");
                 });
             }
-            expect([how, log]).toEqual([how, ["abort", "cleanup"]]);
+            expect([how, log]).toEqual([how, ["revoke", "cleanup"]]);
         }
     });
 

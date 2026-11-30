@@ -22,6 +22,13 @@ function gate<T = unknown>(r: RootContext, opts?: number) {
   return { task, resolve: d.resolve, reject: d.reject };
 }
 
+/** An AbortSignal aborted when the activation is revoked. */
+function cancel(c: { revoke(fn: () => void): void }) {
+  const ctrl = new AbortController();
+  c.revoke(() => ctrl.abort());
+  return ctrl.signal;
+}
+
 /** A fake fetch: each call is a deferred, kept in calls, aborted with its signal. */
 interface ApiCall { arg: unknown; signal: AbortSignal | undefined; resolve(value?: unknown): void; reject(error: unknown): void; aborted: boolean }
 
@@ -586,98 +593,98 @@ describe("async", () => {
     });
   });
 
-  describe("controller", () => {
-    test("returns an AbortController", async () => {
+  describe("revoke", () => {
+    test("a revoke hook does not run while the run is live, nor once it settles", async () => {
+      let revoked = false;
       const c1 = c.task((c) => {
-        const ctrl = c.controller();
-        expect(ctrl).toBeInstanceOf(AbortController);
-        expect(ctrl.signal.aborted).toBe(false);
+        c.revoke(() => { revoked = true; });
         c.suspend(Promise.resolve(42), (v) => v);
       });
+      expect(revoked).toBe(false);
       await settle();
       expect(c.peek(c1)).toBe(42);
+      expect(revoked).toBe(false);
     });
 
-    test("controller is aborted on re-run", async () => {
+    test("a settled run's revoke hook does not run on a re-run", async () => {
       const s1 = c.signal(1);
-      let captured = null as AbortController | null;
+      const log: number[] = [];
 
       const c1 = c.task((c) => {
-        const ctrl = c.controller();
-        if (captured === null) {
-          captured = ctrl;
-        }
         const v = c.get(s1);
+        c.revoke(() => log.push(v));
         c.suspend(Promise.resolve(v), (w) => w);
       });
       await settle();
       expect(c.peek(c1)).toBe(1);
-      expect(captured!.signal.aborted).toBe(false);
+      expect(log).toEqual([]);
 
       c.set(s1, 2);
       c.peek(c1);
-      /** The old controller should be aborted on re-run. */
-      expect(captured!.signal.aborted).toBe(true);
+      /** The first run settled: its revoke hook was dropped. */
+      expect(log).toEqual([]);
 
       await settle();
       expect(c.peek(c1)).toBe(2);
+      expect(log).toEqual([]);
     });
 
-    test("controller is aborted on dispose", async () => {
-      let captured = null;
+    test("a settled run's revoke hook does not run on dispose", async () => {
+      let revoked = false;
 
       const c1 = c.task((c) => {
-        captured = c.controller();
+        c.revoke(() => { revoked = true; });
         c.suspend(Promise.resolve(1), (v) => v);
       });
       await settle();
-      expect(captured!.signal.aborted).toBe(false);
+      expect(revoked).toBe(false);
 
       c.dispose(c1);
-      expect(captured!.signal.aborted).toBe(true);
+      expect(revoked).toBe(false);
     });
 
-    test("controller works with spawn", async () => {
+    test("a spawn's completed activation is not revoked by its re-run", async () => {
       const s1 = c.signal(1);
-      let captured = null as AbortController | null;
+      const log: number[] = [];
 
       c.spawn((c) => {
-        const ctrl = c.controller();
-        if (captured === null) {
-          captured = ctrl;
-        }
-        c.get(s1);
+        const v = c.get(s1);
+        c.revoke(() => log.push(v));
         c.suspend(tick(), () => {});
       });
       await settle();
-      expect(captured!.signal.aborted).toBe(false);
+      expect(log).toEqual([]);
 
       c.set(s1, 2);
       await settle();
-      /** A re-run aborts the previous activation's controller even
-       *  when that activation has completed, as for a compute (D1). */
-      expect(captured!.signal.aborted).toBe(true);
+      /** Changed with revoke: the controller was aborted on a re-run
+       *  even after the activation completed; a revoke hook is dropped
+       *  once the activation settles. */
+      expect(log).toEqual([]);
     });
 
-    test("each run gets a fresh controller", async () => {
+    test("each run's revoke hooks belong to that run: a re-run in flight revokes only the old run's", async () => {
       const s1 = c.signal(1);
-      let controllers: AbortController[] = [];
+      const log: number[] = [];
+      const pending: ((v: number) => void)[] = [];
 
       const c1 = c.task((c) => {
-        controllers.push(c.controller());
         const v = c.get(s1);
-        c.suspend(Promise.resolve(v), (w) => w);
+        c.revoke(() => log.push(v));
+        c.suspend(new Promise<number>((res) => pending.push(res)), (w) => w);
       });
-      await settle();
+      c.peek(c1);
+      expect(log).toEqual([]);
 
       c.set(s1, 2);
       c.peek(c1);
-      await settle();
+      expect(log).toEqual([1]);
 
-      expect(controllers.length).toBe(2);
-      expect(controllers[0]).not.toBe(controllers[1]);
-      expect(controllers[0].signal.aborted).toBe(true);
-      expect(controllers[1].signal.aborted).toBe(false);
+      pending[1](2);
+      await settle();
+      expect(c.peek(c1)).toBe(2);
+      c.dispose(c1);
+      expect(log).toEqual([1]);
     });
   });
 
@@ -1476,13 +1483,13 @@ describe("EAGER tasks", () => {
     expect(seen).toEqual([[false, 1], [true, 1], [false, 2]]);
   });
 
-  test("an EAGER task with no readers re-runs at once on its dep, aborting the old run, and a spawn later gets the newest value", async () => {
+  test("an EAGER task with no readers re-runs at once on its dep, revoking the old run, and a spawn later gets the newest value", async () => {
     /** README EAGER: computes and tasks re-evaluate at once on a change instead of on read. */
     const api = fakeApi();
     const id = c.signal(1);
     let t!: Task<unknown>;
     const r = c.root((r) => {
-      t = r.task(id, (i, c) => c.suspend(api(i, c.controller().signal), (v) => v), void 0, Mode.Eager);
+      t = r.task(id, (i, c) => c.suspend(api(i, cancel(c)), (v) => v), void 0, Mode.Eager);
     });
     c.set(id, 2);
     expect(api.calls.map((x) => x.arg)).toEqual([1, 2]);
@@ -1891,30 +1898,29 @@ describe("STABLE tasks over async first runs", () => {
   });
 });
 
-describe("controller across a run", () => {
-  test("a completed spawn's controller is not aborted until the spawn re-runs", async () => {
+describe("revoke across a run", () => {
+  test("a completed spawn's revoke hook is dropped: the spawn's re-run does not run it", async () => {
     const s = c.signal(0);
-    const ctrls: AbortController[] = [];
+    const log: number[] = [];
     c.spawn((c) => {
-      c.get(s);
-      ctrls.push(c.controller());
+      const v = c.get(s);
+      c.revoke(() => log.push(v));
       c.suspend(tick(), () => {});
     });
     await flush();
-    expect(ctrls[0].signal.aborted).toBe(false);
+    expect(log).toEqual([]);
     c.set(s, 1);
-    expect(ctrls[0].signal.aborted).toBe(true);
-    expect(ctrls[1].signal.aborted).toBe(false);
+    expect(log).toEqual([]);
   });
 
-  test("c.controller() in a step callback is the fn's controller, and is aborted when the task re-runs", async () => {
+  test("a revoke hook registered in a step callback belongs to the fn's activation, and runs, after the fn's, when the task re-runs", async () => {
     const s = c.signal(0);
-    const ctrls: AbortController[][] = [];
+    const log: string[] = [];
     const t = c.task((c) => {
-      c.get(s);
-      const a = c.controller();
+      const v = c.get(s);
+      c.revoke(() => log.push("fn" + v));
       return c.suspend(Promise.resolve(), () => {
-        ctrls.push([a, c.controller()]);
+        c.revoke(() => log.push("step" + v));
         return c.suspend(new Promise(() => {}), () => {});
       });
     });
@@ -1922,21 +1928,22 @@ describe("controller across a run", () => {
       c.loading(t);
     });
     await flush();
-    expect(ctrls[0][0]).toBe(ctrls[0][1]);
-    expect(ctrls[0][0].signal.aborted).toBe(false);
+    expect(log).toEqual([]);
     c.set(s, 1);
-    expect(ctrls[0][0].signal.aborted).toBe(true);
+    expect(log).toEqual(["fn0", "step0"]);
   });
 
-  test("c.controller() inside a setup function is the fn's controller, aborted when the node re-runs", async () => {
+  test("a revoke hook registered inside a setup function belongs to the fn's activation, and runs when the node re-runs", async () => {
     const s = c.signal(0);
-    const pairs: AbortController[][] = [];
+    const log: string[] = [];
+    let setups = 0;
     const r = c.root((r) => {
       const t = r.task((cx) => {
-        cx.get(s);
-        const outer = cx.controller();
+        const v = cx.get(s);
+        cx.revoke(() => log.push("outer" + v));
         cx.suspend(() => {
-          pairs.push([outer, cx.controller()]);
+          setups++;
+          cx.revoke(() => log.push("setup" + v));
         });
       });
       r.effect((cx) => {
@@ -1944,13 +1951,12 @@ describe("controller across a run", () => {
       });
     });
     c.set(s, 1);
-    expect(pairs.length).toBe(2);
-    expect(pairs[0][0]).toBe(pairs[0][1]);
-    expect(pairs[0][0].signal.aborted).toBe(true);
+    expect(setups).toBe(2);
+    expect(log).toEqual(["outer0", "setup0"]);
     c.dispose(r);
   });
 
-  test("an abort listener that writes a signal the task reads re-runs it once more, after the current run", async () => {
+  test("a revoke hook that writes a signal the task reads re-runs it once more, after the current run", async () => {
     const s = c.signal(0);
     const flag = c.signal(0);
     let runs = 0;
@@ -1959,8 +1965,7 @@ describe("controller across a run", () => {
         runs++;
         cx.get(s);
         cx.get(flag);
-        const ctl = cx.controller();
-        ctl.signal.addEventListener("abort", () => cx.set(flag, 1));
+        cx.revoke(() => cx.set(flag, 1));
         cx.suspend(new Promise(() => {}), (v) => v);
       });
       r.effect((cx) => cx.get(t));
@@ -1968,7 +1973,7 @@ describe("controller across a run", () => {
     expect(runs).toBe(1);
     c.set(s, 1);
     await flush();
-    /** Run 2 from s; its abort of run 1 wrote flag=1 -> run 3; run 3's abort of run 2 writes 1 again: no change. */
+    /** Run 2 from s; its revoke of run 1 wrote flag=1 -> run 3; run 3's revoke of run 2 writes 1 again: no change. */
     expect(runs).toBe(3);
     c.dispose(r);
   });
@@ -2681,8 +2686,9 @@ describe("a lazy task whose dep changes while it loads", () => {
     process.on("unhandledRejection", onRejection);
     try {
       const details = c.task(id, (v, c) => {
-        c.cleanup(() => log.push("cleanup " + v + " aborted:" + c.controller().signal.aborted));
-        c.suspend(fetch(v, c.controller().signal), (w) => w);
+        const signal = cancel(c);
+        c.cleanup(() => log.push("cleanup " + v + " aborted:" + signal.aborted));
+        c.suspend(fetch(v, signal), (w) => w);
       });
       c.set(id, 2);
       expect(log).toEqual(["req 1", "abort 1"]);
@@ -2701,7 +2707,7 @@ describe("a lazy task whose dep changes while it loads", () => {
     const fetch = fakeFetch(log);
     const n = c.signal(1);
     const sign = c.compute((c) => c.get(n) > 0);
-    c.task((c) => c.suspend(fetch(String(c.get(sign)), c.controller().signal), (w) => w));
+    c.task((c) => c.suspend(fetch(String(c.get(sign)), cancel(c)), (w) => w));
     c.set(n, 2);
     expect(log).toEqual(["req true"]);
   });
@@ -2710,7 +2716,7 @@ describe("a lazy task whose dep changes while it loads", () => {
     const log: string[] = [];
     const fetch = fakeFetch(log);
     const id = c.signal(1);
-    const details = c.task(id, (v, c) => c.suspend(fetch(v, c.controller().signal), (w) => w));
+    const details = c.task(id, (v, c) => c.suspend(fetch(v, cancel(c)), (w) => w));
     c.effect((c) => { c.loading(details); });
     c.set(id, 2);
     expect(log).toEqual(["req 1", "abort 1", "req 2"]);

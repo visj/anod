@@ -39,7 +39,7 @@ const METHODS = new Set([
 	"refresh", "dispose", "version", "get", "signal", "root",
 	"equal", "refuse", "finalize", "recover", "compute", "effect",
 	"subscribe", "task", "spawn", "post", "channel", "suspend", "current",
-	"shield", "controller", "mount", "el", "text", "html", "show", "prop",
+	"shield", "revoke", "mount", "el", "text", "html", "show", "prop",
 	"attr", "style", "class", "on", "submit", "model", "each", "match", "when",
 ]);
 
@@ -53,7 +53,7 @@ const AVAILABLE = {
 	refuse: new Set(["compute", "task"]),
 	equal: new Set(["compute", "task"]),
 	shield: new Set(["effect", "task", "spawn"]),
-	controller: new Set(["effect", "compute", "task", "spawn"]),
+	revoke: new Set(["task", "spawn"]),
 };
 
 /** What each kind of context is called in messages. */
@@ -665,6 +665,7 @@ export class Analysis {
 				return this.setDeferred(args[1]);
 			case "cleanup":
 			case "finalize":
+			case "revoke":
 			case "recover":
 				return this.setRole(args[0], "hook", null, recv);
 			case "subscribe":

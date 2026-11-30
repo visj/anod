@@ -738,7 +738,7 @@ describe("a dispose made while busy is scheduled", () => {
         expect(a.is(Status.Disposed)).toBe(true);
     });
 
-    test("a spawn disposed by an earlier sibling in the same pass: it starts once more, is aborted, never continues", async () => {
+    test("a spawn disposed by an earlier sibling in the same pass: it starts once more, is revoked, never continues", async () => {
         const s = c.signal(0);
         const log: string[] = [];
         let sp!: Spawn;
@@ -751,7 +751,7 @@ describe("a dispose made while busy is scheduled", () => {
             sp = r.spawn((cx) => {
                 const v = cx.get(s);
                 log.push("start" + v);
-                cx.controller().signal.addEventListener("abort", () => log.push("abort" + v));
+                cx.revoke(() => log.push("revoke" + v));
                 cx.suspend(tick(), () => {
                     log.push("cont" + v);
                 });
@@ -759,7 +759,7 @@ describe("a dispose made while busy is scheduled", () => {
         });
         c.set(s, 1);
         await settle();
-        expect(log).toEqual(["start0", "abort0", "start1", "abort1"]);
+        expect(log).toEqual(["start0", "revoke0", "start1", "revoke1"]);
         expect(sp.is(Status.Disposed)).toBe(true);
     });
 
