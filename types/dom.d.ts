@@ -26,6 +26,10 @@ export type Target = string | Element | Document | Window | null | undefined;
  * tracks what it reads.
  */
 export type Dep<T> = ReadonlySignal<T> | ((c: EffectReader) => T);
+/** A plain value a writer writes once. */
+export type Static = string | number | bigint | boolean | null | undefined;
+/** What a writer takes: a dep, or a plain value, written once. */
+export type Value<T = unknown> = Dep<T> | Static;
 
 /** The fn of a scope: a mount's element, a row's, a branch's or a view's. */
 export type ScopeFn = (c: RootContext, el: Element) => void;
@@ -57,29 +61,29 @@ declare module "./internal.js" {
 		/** The first element the target matches, or null. */
 		el<E extends Element = HTMLElement>(target: Target): E | null;
 		/** Sets textContent. */
-		text(target: Target, dep: Dep<unknown>): void;
+		text(target: Target, value: Value): void;
 		/** Sets innerHTML. */
-		html(target: Target, dep: Dep<unknown>): void;
+		html(target: Target, value: Value): void;
 		/**
 		 * A view: each new markup is bound in a scope of its own, fn(c, el),
 		 * and the old markup's bindings go with it.
 		 */
 		html(target: Target, dep: Dep<unknown>, fn: ScopeFn): void;
 		/** Shows the elements while the value is truthy: `hidden` otherwise. */
-		show(target: Target, dep: Dep<unknown>): void;
+		show(target: Target, value: Value): void;
 		/** Sets a property. */
-		prop(target: Target, name: string, dep: Dep<unknown>): void;
+		prop(target: Target, name: string, value: Value): void;
 		/**
 		 * Sets an attribute: true writes "", false, null or undefined
 		 * removes it, and an `aria-*` boolean writes "true" or "false".
 		 */
-		attr(target: Target, name: string, dep: Dep<unknown>): void;
+		attr(target: Target, name: string, value: Value): void;
 		/** Sets a style property: false, null or undefined removes it. */
-		style(target: Target, name: string, dep: Dep<unknown>): void;
+		style(target: Target, name: string, value: Value): void;
 		/** Toggles one class while the value is truthy. */
-		class(target: Target, name: string, dep: Dep<unknown>): void;
+		class(target: Target, name: string, value: Value): void;
 		/** Sets the classes of a string, replacing those it set before. */
-		class(target: Target, dep: Dep<string | null | undefined | false>): void;
+		class(target: Target, value: Dep<string | null | undefined | false> | string | null | undefined | false): void;
 		/**
 		 * Calls fn(event, el) on each element the target matches, attached
 		 * to each. Its writes land together. Removed when the context's run

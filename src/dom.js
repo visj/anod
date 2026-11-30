@@ -19,10 +19,11 @@
  * scopes it made when they go, and all of them when its driver is
  * disposed (drive).
  */
-import { FLAG_DISPOSED, FLAG_SCOPE, TYPE_OWNER, TYPE_RECEIVER } from "./_flags.js";
-import { Signal } from "./_nodes.js";
+import { FLAG_DISPOSED, FLAG_SCOPE, TYPE_OWNER } from "./_flags.js";
+import { Signal, Compute } from "./_nodes.js";
 import { DEV, checkCurrent } from "./_dev.js";
 import { ClockProto, clockSet, disposeScope, makeScope, peek, transact } from "./_core.js";
+import { ON, SUBMIT, scopeOf, resolve, select, attrOf, setAttr, setStyle, Listener, lis } from "./_html.js";
 
 /* What a Bind writes. */
 const TEXT = 0;
@@ -42,10 +43,6 @@ const RADIO = 2;
 const MULTI = 3;
 const NUMBER = 4;
 const VALUE = 5;
-
-/* What a Listener does with its event. */
-const ON = 0;
-const SUBMIT = 1;
 
 /** What a Bind has written before its first write. */
 const UNSET = {};
@@ -73,85 +70,36 @@ var MOUNT_FN = null;
 /** @type {Array<Element> | null} */
 var MOUNT_ELS = null;
 
+/**
+ * The row being bound while its fn runs, if it is a fresh clone of its
+ * list's template, and the list: a selector matched in it is found by
+ * the path it has in the template (find).
+ * @type {Element | null}
+ */
+var CLONE_EL = null;
+/** @type {List | null} */
+var CLONE_LIST = null;
+/**
+ * Whether find() last matched in the row being bound, a fresh clone:
+ * what it found goes with the row's element, listeners and all.
+ * @type {boolean}
+ */
+var IN_CLONE = false;
+
 /* Scopes and selectors. */
 
 /**
- * The element a context's selectors are matched in: the nearest scope up
- * its owners that has one, the document if none does. An effect is not
- * a scope (its _args is its state): its scope is. A root has no _args,
- * and no owner: it is a tree of its own, matched in the document. A
- * mount's outer scope has none either: its fn's scopes are each
- * element's.
- * @param {*} node - the context
- * @returns {Element | Document}
- */
-function scopeOf(node) {
-	for (let cur = node; cur !== null; cur = cur._owner) {
-		let args = cur._args;
-		if (!(cur._type & TYPE_RECEIVER) && args !== null && args !== void 0) {
-			return args;
-		}
-	}
-	return document;
-}
-
-/**
- * The elements a target names: the scope itself for null or "", the
- * element, document or window itself, or each match of a selector in
- * the scope that is not inside a structure below it (inScope).
- * @param {*} ctx
- * @param {string | EventTarget | null | undefined} target
- * @returns {Array<?>}
- */
-function resolve(ctx, target) {
-	if (target === null || target === void 0 || target === "") {
-		return [scopeOf(ctx)];
-	}
-	if (typeof target !== "string") {
-		return [target];
-	}
-	let scope = scopeOf(ctx);
-	let list = scope.querySelectorAll(target);
-	let els = [];
-	for (let i = 0; i < list.length; i++) {
-		if (inScope(scope, list[i])) {
-			els.push(list[i]);
-		}
-	}
-	return els;
-}
-
-/**
- * Whether a match belongs to the scope, and not to a list or a branch
- * inside it. A structure's container is the element whose last element
- * child is a <template>: its other children are rows or a branch, each
- * a scope of its own, so a match inside one is skipped. Read from the
- * markup alone, so it doesn't matter whether the structure has run yet,
- * or whether the server or the client made its rows. The scope element
- * itself is not checked: templates kept at the end of a mount element
- * don't hide it.
- * @param {Element | Document} scope
- * @param {Element} el
- * @returns {boolean}
- */
-function inScope(scope, el) {
-	for (let p = el.parentNode; p !== scope && p !== null; p = p.parentNode) {
-		let last = p.lastElementChild;
-		if (last !== null && last !== void 0 && last.localName === "template") {
-			return false;
-		}
-	}
-	return true;
-}
-
-/**
- * The root element of a template, which every clone copies. A template
- * holds one element: a list's row, or a branch.
+ * The root element of a template, which every clone copies, imported
+ * into the document once: a clone of it is the document's already, with
+ * no adoption when it is inserted. A template holds one element: a
+ * list's row, or a branch. A custom element in it upgrades here once,
+ * and in each clone.
  * @param {Element | null} tpl
  * @returns {Element | null}
  */
 function rootOf(tpl) {
-	return tpl !== null ? tpl.content.firstElementChild : null;
+	let root = tpl !== null ? tpl.content.firstElementChild : null;
+	return root !== null ? /** @type {Element} */(document.importNode(root, true)) : null;
 }
 
 /**
@@ -169,13 +117,93 @@ function findTemplate(ctx, tpl) {
 }
 
 /**
- * Clones a template's root, into the document: a custom element in it
- * upgrades.
+ * Clones a template's root (rootOf).
  * @param {Element} tpl
  * @returns {Element}
  */
 function clone(tpl) {
-	return /** @type {Element} */(document.importNode(tpl, true));
+	return /** @type {Element} */(tpl.cloneNode(true));
+}
+
+/**
+ * The elements a target names, as resolve() finds them, but in a row
+ * being bound that is a fresh clone of its template, a selector is
+ * found by the paths its matches have in the template, worked out once
+ * per list: every clone has the same. A path that no longer leads to an
+ * element of the same tag, as when the row fn changed the markup first,
+ * falls back to querySelectorAll, as does every selector after c.html()
+ * wrote markup in the row. Markup the row fn changed by hand, before it
+ * binds, is otherwise not looked at: an element it added is not found,
+ * and one in a template element's place, of its tag, is taken for it.
+ * @param {*} ctx
+ * @param {*} target
+ * @returns {Array<?>}
+ */
+function find(ctx, target) {
+	IN_CLONE = false;
+	if (CLONE_EL === null || typeof target !== "string") {
+		return resolve(ctx, target);
+	}
+	let scope = scopeOf(ctx);
+	if (scope !== CLONE_EL) {
+		return target === "" ? [scope] : select(scope, target);
+	}
+	IN_CLONE = true;
+	if (target === "") {
+		return [scope];
+	}
+	let list = /** @type {List} */(CLONE_LIST);
+	let cache = list._paths;
+	if (cache === null) {
+		cache = list._paths = new Map();
+	}
+	let paths = cache.get(target);
+	if (paths === void 0) {
+		paths = pathsOf(list._tpl, target);
+		cache.set(target, paths);
+	}
+	let count = paths.length;
+	let els = new Array(count);
+	for (let i = 0; i < count; i++) {
+		let path = paths[i];
+		let node = scope;
+		let last = path.length - 1;
+		for (let k = 0; k < last && node !== null; k++) {
+			node = node.firstElementChild;
+			for (let n = path[k]; n > 0 && node !== null; n--) {
+				node = node.nextElementSibling;
+			}
+		}
+		if (node === null || node.localName !== path[last]) {
+			return select(scope, target);
+		}
+		els[i] = node;
+	}
+	return els;
+}
+
+/**
+ * The path of each match of a selector in a template's root: the index
+ * among its element siblings of each element down to it, then its tag.
+ * @param {Element} root
+ * @param {string} target
+ * @returns {Array<Array<number | string>>}
+ */
+function pathsOf(root, target) {
+	let els = select(root, target);
+	let paths = new Array(els.length);
+	for (let i = 0; i < els.length; i++) {
+		let path = [els[i].localName];
+		for (let el = els[i]; el !== root; el = el.parentNode) {
+			let n = 0;
+			for (let prev = el.previousElementSibling; prev !== null; prev = prev.previousElementSibling) {
+				n++;
+			}
+			path.unshift(n);
+		}
+		paths[i] = path;
+	}
+	return paths;
 }
 
 /**
@@ -303,18 +331,16 @@ function write(b, value) {
 		swap(els, prev === UNSET ? EMPTY : tokens(prev), tokens(value));
 		return;
 	} else if (kind === ATTR) {
-		if (typeof value === "boolean" && name.lastIndexOf("aria-", 0) === 0) {
-			value = value ? "true" : "false";
-		} else if (value === true) {
-			value = "";
-		}
+		value = attrOf(name, value);
 	}
 	for (let i = 0; i < count; i++) {
 		let el = els[i];
 		switch (kind) {
 			case TEXT: {
 				let str = value === null || value === void 0 ? "" : "" + value;
-				if (el.textContent !== str) {
+				/** A fresh clone holds its template's text, not the
+				 *  server's: its first write needs no read. */
+				if ((prev === UNSET && CLONE_EL !== null) || el.textContent !== str) {
 					el.textContent = str;
 				}
 				break;
@@ -324,6 +350,8 @@ function write(b, value) {
 				 *  form may differ from what was written. */
 				if (prev !== UNSET || el.innerHTML !== value) {
 					el.innerHTML = value;
+					/** The row's markup is not its template's now. */
+					CLONE_EL = null;
 				}
 				break;
 			case SHOW:
@@ -337,20 +365,10 @@ function write(b, value) {
 				}
 				break;
 			case ATTR:
-				if (value === null || value === void 0 || value === false) {
-					if (el.hasAttribute(name)) {
-						el.removeAttribute(name);
-					}
-				} else if (el.getAttribute(name) !== "" + value) {
-					el.setAttribute(name, "" + value);
-				}
+				setAttr(el, name, value);
 				break;
 			case STYLE:
-				if (value === null || value === void 0 || value === false) {
-					el.style.removeProperty(name);
-				} else if (el.style.getPropertyValue(name) !== "" + value) {
-					el.style.setProperty(name, "" + value);
-				}
+				setStyle(el, name, value);
 				break;
 			case CLASS:
 				/** A toggle with force changes nothing when the class is
@@ -402,8 +420,9 @@ function swap(els, prev, next) {
 }
 
 /**
- * Binds a writer: one node for every element the target matches. A
- * target that matches nothing binds nothing.
+ * Binds a writer: one node for every element the target matches, or
+ * for a plain value, none: it is written once. A target that matches
+ * nothing binds nothing.
  * @param {*} ctx
  * @param {number} kind
  * @param {*} target
@@ -412,16 +431,28 @@ function swap(els, prev, next) {
  * @returns {void}
  */
 function bind(ctx, kind, target, name, dep) {
-	let els = resolve(ctx, target);
+	let els = find(ctx, target);
 	if (els.length > 0) {
-		let b = new Bind(kind, els, name, dep, null);
 		if (typeof dep === "function") {
-			ctx.effect(onRun, 0, b);
+			ctx.effect(onRun, 0, new Bind(kind, els, name, dep, null));
+		} else if (dep instanceof Signal || dep instanceof Compute) {
+			ctx.subscribe(dep, onSend, new Bind(kind, els, name, dep, null));
 		} else {
-			ctx.subscribe(dep, onSend, b);
+			/** A plain value is written once, with no node, through a
+			 *  Bind kept for it. */
+			let b = ONCE;
+			b._kind = kind;
+			b._els = els;
+			b._name = name;
+			b._prev = UNSET;
+			write(b, dep);
+			b._els = EMPTY;
 		}
 	}
 }
+
+/** The Bind a plain value is written through (bind). */
+var ONCE = new Bind(0, [], null, null, null);
 
 /**
  * A view's driver, bound: fn(value, c, args).
@@ -475,6 +506,7 @@ function view(c, b, value) {
 		}
 		if (prev !== UNSET || el.innerHTML !== html) {
 			el.innerHTML = html;
+			CLONE_EL = null;
 		}
 		roots[i] = makeScope(c, b._fn, el);
 	}
@@ -500,46 +532,6 @@ function dropView(b) {
 /* Events and forms. */
 
 /**
- * The listener of a c.on() or a c.submit(), one for every element it
- * matched: the DOM calls its handleEvent, and no closure is made.
- * @constructor
- * @param {number} kind
- * @param {Function} fn
- */
-function Listener(kind, fn) {
-	/** @type {number} */
-	this._kind = kind;
-	/** @type {Function} */
-	this._fn = fn;
-}
-
-/**
- * The writes of a handler land together, as c.batch() lands them.
- * @param {Event} ev
- * @returns {void}
- */
-Listener.prototype.handleEvent = function (ev) {
-	transact(dispatch, this, ev);
-};
-
-/**
- * @param {Listener} l
- * @param {Event} ev
- * @returns {void}
- */
-function dispatch(l, ev) {
-	let el = ev.currentTarget;
-	if (l._kind === SUBMIT) {
-		ev.preventDefault();
-		/** The button that submitted it sends its name and value. */
-		let by = ev.submitter;
-		l._fn(new FormData(el, by !== null && by !== void 0 && by !== el ? by : null), el, ev);
-	} else {
-		l._fn(ev, el);
-	}
-}
-
-/**
  * Adds a listener to elements, and removes it when the context's run
  * ends or the context is disposed. On the global `c`, which has no
  * end, it stays.
@@ -558,7 +550,8 @@ function listen(ctx, els, type, l, opts) {
 	for (let i = 0; i < count; i++) {
 		els[i].addEventListener(type, l, opts);
 	}
-	if (ctx._type & TYPE_OWNER) {
+	/** In a fresh row, the listeners go with its elements. */
+	if (ctx._type & TYPE_OWNER && !IN_CLONE) {
 		ctx.cleanup(function () {
 			for (let i = 0; i < count; i++) {
 				els[i].removeEventListener(type, l, opts);
@@ -823,6 +816,8 @@ function List(parent, anchor, tpl, fn, key, dep) {
 	this._items = [];
 	/** @type {function(): void | null} Its cleanup (drive). */
 	this._drop = null;
+	/** @type {Map<string, Array> | null} Where each selector leads in its template (find). */
+	this._paths = null;
 }
 
 /**
@@ -925,7 +920,16 @@ function startRow(r, el) {
 function createRow(c, list, value, next, roots, sigs, j) {
 	let el = clone(/** @type {Element} */(list._tpl));
 	let item = sigs[j] = new Signal(value);
-	roots[j] = row(c, list._fn, el, item);
+	let prevEl = CLONE_EL;
+	let prevList = CLONE_LIST;
+	CLONE_EL = el;
+	CLONE_LIST = list;
+	try {
+		roots[j] = row(c, list._fn, el, item);
+	} finally {
+		CLONE_EL = prevEl;
+		CLONE_LIST = prevList;
+	}
 	list._parent.insertBefore(el, next);
 }
 
@@ -939,6 +943,34 @@ function removeRow(root) {
 	let el = root._args;
 	disposeScope(root);
 	detach(el);
+}
+
+/**
+ * Takes every row down. When the rows, and the template if it is there,
+ * are all the container holds, it is emptied at once, as ivi and
+ * Inferno do, and the template put back, instead of one removal per
+ * row.
+ * @param {List} list
+ * @param {Array<Object>} roots
+ * @returns {void}
+ */
+function clearRows(list, roots) {
+	let parent = list._parent;
+	let anchor = list._anchor;
+	let count = roots.length;
+	if (parent.childNodes.length === (anchor !== null ? count + 1 : count) && (anchor === null || parent.lastChild === anchor)) {
+		for (let i = 0; i < count; i++) {
+			disposeScope(roots[i]);
+		}
+		parent.textContent = "";
+		if (anchor !== null) {
+			parent.appendChild(anchor);
+		}
+	} else {
+		for (let i = 0; i < count; i++) {
+			removeRow(roots[i]);
+		}
+	}
 }
 
 /**
@@ -1037,8 +1069,12 @@ function reconcile(c, list, items) {
 		}
 	} else if (start > nend) {
 		/** Only rows that go. */
-		for (let i = start; i <= oend; i++) {
-			removeRow(roots[i]);
+		if (count === 0) {
+			clearRows(list, roots);
+		} else {
+			for (let i = start; i <= oend; i++) {
+				removeRow(roots[i]);
+			}
 		}
 	} else {
 		let len = nend - start + 1;
@@ -1051,6 +1087,7 @@ function reconcile(c, list, items) {
 		}
 		let moved = false;
 		let last = -1;
+		let kept = 0;
 		for (let j = start; j <= nend; j++) {
 			let k = nkeys[j];
 			let i = map.get(k);
@@ -1068,7 +1105,19 @@ function reconcile(c, list, items) {
 				nsigs[j] = sigs[i];
 				c.set(sigs[i], items[j]);
 				roots[i] = null;
+				kept++;
 			}
+		}
+		if (kept === 0 && start === 0 && oend === keys.length - 1) {
+			/** No row stays: all go at once, and the new ones are cloned. */
+			clearRows(list, roots);
+			for (let j = 0; j < count; j++) {
+				createRow(c, list, items[j], anchor, nroots, nsigs, j);
+			}
+			list._keys = nkeys;
+			list._roots = nroots;
+			list._items = nsigs;
+			return;
 		}
 		for (let i = start; i <= oend; i++) {
 			if (roots[i] !== null) {
@@ -1094,50 +1143,6 @@ function reconcile(c, list, items) {
 	list._keys = nkeys;
 	list._roots = nroots;
 	list._items = nsigs;
-}
-
-/**
- * The positions of the longest strictly increasing run of old
- * positions, skipping new items (-1), in order.
- * @param {Array<number>} a
- * @returns {Array<number>}
- */
-function lis(a) {
-	let prev = new Array(a.length);
-	let tails = [];
-	for (let i = 0; i < a.length; i++) {
-		let v = a[i];
-		if (v === -1) {
-			continue;
-		}
-		let len = tails.length;
-		if (len === 0 || a[tails[len - 1]] < v) {
-			prev[i] = len > 0 ? tails[len - 1] : -1;
-			tails.push(i);
-			continue;
-		}
-		let lo = 0;
-		let hi = len - 1;
-		while (lo < hi) {
-			let mid = (lo + hi) >> 1;
-			if (a[tails[mid]] < v) {
-				lo = mid + 1;
-			} else {
-				hi = mid;
-			}
-		}
-		if (v < a[tails[lo]]) {
-			prev[i] = lo > 0 ? tails[lo - 1] : -1;
-			tails[lo] = i;
-		}
-	}
-	let len = tails.length;
-	let k = len > 0 ? tails[len - 1] : -1;
-	while (len-- > 0) {
-		tails[len] = k;
-		k = prev[k];
-	}
-	return tails;
 }
 
 /* Branches. */
@@ -1319,7 +1324,7 @@ function mount(target, fn) {
 	if (DEV) {
 		checkCurrent(this);
 	}
-	MOUNT_ELS = resolve(this, target);
+	MOUNT_ELS = find(this, target);
 	MOUNT_FN = fn;
 	let scope = makeScope(this, mountAll, null);
 	if (this._type & TYPE_OWNER) {
@@ -1393,7 +1398,7 @@ function el(target) {
 	if (DEV) {
 		checkCurrent(this);
 	}
-	let els = resolve(this, target);
+	let els = find(this, target);
 	return els.length > 0 ? els[0] : null;
 }
 
@@ -1418,7 +1423,7 @@ function html(target, dep, fn) {
 	if (fn === void 0) {
 		bind(this, HTML, target, null, dep);
 	} else {
-		let els = resolve(this, target);
+		let els = find(this, target);
 		if (els.length > 0) {
 			drive(this, dep, new Bind(VIEW, els, null, dep, fn), onView, onViewRun, dropView);
 		}
@@ -1463,7 +1468,11 @@ function style(target, name, dep) {
  * @this {*}
  */
 function cls(target, name, dep) {
-	if (dep === void 0) {
+	if (DEV) {
+		checkCurrent(this);
+	}
+	/** By count: a plain value of a toggle may be undefined. */
+	if (arguments.length < 3) {
 		bind(this, SWAP, target, null, name);
 	} else {
 		bind(this, CLASS, target, name, dep);
@@ -1480,7 +1489,7 @@ function on(target, type, fn, opts) {
 	if (DEV) {
 		checkCurrent(this);
 	}
-	listen(this, resolve(this, target), type, new Listener(ON, fn), opts);
+	listen(this, find(this, target), type, new Listener(ON, fn), opts);
 }
 
 /**
@@ -1492,7 +1501,7 @@ function submit(target, fn) {
 	if (DEV) {
 		checkCurrent(this);
 	}
-	listen(this, resolve(this, target), "submit", new Listener(SUBMIT, fn), void 0);
+	listen(this, find(this, target), "submit", new Listener(SUBMIT, fn), void 0);
 }
 
 /**
@@ -1507,7 +1516,7 @@ function model(target, sig) {
 	if (DEV) {
 		checkCurrent(this);
 	}
-	let els = resolve(this, target);
+	let els = find(this, target);
 	if (els.length === 0) {
 		return;
 	}
@@ -1545,7 +1554,7 @@ function each(target, dep, fn, key, tpl) {
 	if (DEV) {
 		checkCurrent(this);
 	}
-	let els = resolve(this, target);
+	let els = find(this, target);
 	for (let i = 0; i < els.length; i++) {
 		let parent = els[i];
 		let t = tpl === void 0 ? parent.lastElementChild : findTemplate(this, tpl);
@@ -1571,7 +1580,7 @@ function match(target, dep, branches) {
 	if (DEV) {
 		checkCurrent(this);
 	}
-	let els = resolve(this, target);
+	let els = find(this, target);
 	for (let i = 0; i < els.length; i++) {
 		let parent = els[i];
 		let own = [];

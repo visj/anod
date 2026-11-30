@@ -26,7 +26,12 @@ var ANOD_EXPORTS;
 
 /* Nodes. */
 
-/** @interface */
+/**
+ * A node whose value can be read: a signal or a compute. T is its
+ * value's type, which the closure compiler checks invariantly.
+ * @interface
+ * @template T
+ */
 anod.ReadonlySignal = function () {};
 /**
  * @param {?} status
@@ -36,13 +41,15 @@ anod.ReadonlySignal.prototype.is = function (status) {};
 
 /**
  * @interface
- * @extends {anod.ReadonlySignal}
+ * @template T
+ * @extends {anod.ReadonlySignal<T>}
  */
 anod.Signal = function () {};
 
 /**
  * @interface
- * @extends {anod.ReadonlySignal}
+ * @template T
+ * @extends {anod.ReadonlySignal<T>}
  */
 anod.Compute = function () {};
 

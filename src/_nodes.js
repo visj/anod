@@ -154,7 +154,7 @@ Scope.prototype = Object.create(Root.prototype);
  * @template T
  * @constructor
  * @implements {Sender<T>}
- * @implements {anod.Signal}
+ * @implements {anod.Signal<T>}
  * @param {T} value
  */
 function Signal(value) {
@@ -179,7 +179,7 @@ function Signal(value) {
  * @param {T=} seed
  * @implements {ICompute<T>}
  * @implements {anod.ComputeReader}
- * @implements {anod.Compute}
+ * @implements {anod.Compute<T>}
  */
 function Compute(fn, flag, dep1, seed) {
 	/** @type {number} */
