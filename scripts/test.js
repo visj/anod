@@ -52,6 +52,10 @@ const runs = [
     { name: 'bun array', cmd: 'bun', args: ['test', './test/array/array.run.ts'] },
     { name: 'bun array dist', cmd: 'bun', args: ['test', '--conditions=dist', './test/array/array.run.ts'] },
     { name: 'bun array dev', cmd: 'bun', args: ['test', '--conditions=development', './test/array/array.run.ts'] },
+    /** anod/vdom, the same way: it installs c.render() on every context. */
+    { name: 'bun vdom', cmd: 'bun', args: ['test', './test/vdom/vdom.run.ts'] },
+    { name: 'bun vdom dist', cmd: 'bun', args: ['test', '--conditions=dist', './test/vdom/vdom.run.ts'] },
+    { name: 'bun vdom dev', cmd: 'bun', args: ['test', '--conditions=development', './test/vdom/vdom.run.ts'] },
 ];
 
 /**
@@ -60,7 +64,7 @@ const runs = [
  * (types/_core.d.ts, types/_async.d.ts). A test that misuses the API on
  * purpose says so with @ts-expect-error.
  */
-for (const [label, project] of [['Public types', 'tsconfig.json'], ['Test types', 'test/tsconfig.json'], ['DOM test types', 'test/dom/tsconfig.json'], ['Array test types', 'test/array/tsconfig.json']]) {
+for (const [label, project] of [['Public types', 'tsconfig.json'], ['Test types', 'test/tsconfig.json'], ['DOM test types', 'test/dom/tsconfig.json'], ['Array test types', 'test/array/tsconfig.json'], ['VDOM test types', 'test/vdom/tsconfig.json']]) {
     const tsc = spawnSync('bun', ['x', 'tsc', '-p', project, '--noEmit'], { encoding: 'utf8' });
     if (tsc.status !== 0) {
         console.error(tsc.stdout + tsc.stderr);

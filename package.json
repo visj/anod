@@ -41,6 +41,12 @@
       "development": "./dist/dev/array.js",
       "import": "./dist/array.js"
     },
+    "./vdom": {
+      "types": "./dist/vdom.d.ts",
+      "src": "./src/vdom.js",
+      "development": "./dist/dev/vdom.js",
+      "import": "./dist/vdom.js"
+    },
     "./mangle.json": "./mangle.json"
   },
   "files": [
@@ -56,6 +62,8 @@
     "dist/dom.d.ts",
     "dist/array.js",
     "dist/array.d.ts",
+    "dist/vdom.js",
+    "dist/vdom.d.ts",
     "dist/_core.js",
     "dist/dev",
     "mangle.json",
@@ -69,10 +77,11 @@
     "test:all": "bun scripts/test.js",
     "test:dom": "bun test ./test/dom/dom.run.ts",
     "test:array": "bun test ./test/array/array.run.ts",
+    "test:vdom": "bun test ./test/vdom/vdom.run.ts",
     "test:coverage": "node --expose-gc --test --experimental-test-coverage --test-coverage-include='src/**' test/*.test.ts test/*/*.test.ts",
     "docs:check": "bun --preload ./docs/reference/_harness/svelte-plugin.js --conditions browser docs/reference/_harness/run.js"
   },
-  "keywords": ["signals", "reactive", "async", "state", "compute", "effect"],
+  "keywords": ["signals", "reactive", "async", "state", "compute", "effect", "dom", "vdom"],
   "author": "Vilhelm Sjölund",
   "license": "MIT",
   "description": "Fast signal library with built-in async support",
@@ -151,6 +160,12 @@
       "dist": "./dist/array.js",
       "development": "./dist/dev/array.js",
       "default": "./src/array.js"
+    },
+    "#anod-vdom": {
+      "types": "./types/vdom.d.ts",
+      "dist": "./dist/vdom.js",
+      "development": "./dist/dev/vdom.js",
+      "default": "./src/vdom.js"
     },
     "#test-runner": {
       "types": "./test/env/runner.d.ts",

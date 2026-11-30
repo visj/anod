@@ -1,0 +1,7 @@
+{
+  /* The anod/vdom tests: as test/dom, in a program of their own, since
+   * importing anod/vdom adds c.render() to every context's type. */
+  "extends": "../tsconfig.json",
+  "include": ["*.ts", "../env/runner.d.ts", "../../global.d.ts", "../../types/_core.d.ts", "../../types/_async.d.ts"],
+  "exclude": []
+}

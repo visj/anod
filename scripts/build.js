@@ -18,7 +18,7 @@ const devDir = './dist/dev';
  * break every downstream build made against the old one.
  */
 const nameCachePath = path.resolve('./mangle.json');
-const typeFiles = ['./types/index.d.ts', './types/core.d.ts', './types/async.d.ts', './types/internal.d.ts', './types/dom.d.ts', './types/array.d.ts'];
+const typeFiles = ['./types/index.d.ts', './types/core.d.ts', './types/async.d.ts', './types/internal.d.ts', './types/dom.d.ts', './types/array.d.ts', './types/vdom.d.ts'];
 
 /**
  * Resolves src/_dev.js to src/_dev.prod.js, where DEV is false: rolldown
@@ -56,6 +56,8 @@ async function bundle(dev) {
             dom: './src/dom.js',
             /** anod/array: installs its methods on the engine's contexts. */
             array: './src/array.js',
+            /** anod/vdom: installs c.render() on the engine's contexts. */
+            vdom: './src/vdom.js',
         },
         /**
          * The async chunk imports the engine's flags: inline them, so that
