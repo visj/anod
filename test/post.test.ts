@@ -2059,9 +2059,9 @@ describe("c.post()", () => {
                 request(c, "a");
             });
             /** Its place, entered when its fn returned, and its write. */
-            expect(t._pending.length).toBe(5);
+            expect(t._log.length).toBe(5);
             take("a").ok();
-            expect(t._pending).toBe(null);
+            expect(t._log).toBe(null);
             expect(post._target).toBe(null);
             /** REGRET: no request left to send. */
             expect(post._send).toEqual({});
@@ -2079,10 +2079,10 @@ describe("c.post()", () => {
             c.post(t, add, "a");
             c.post(t, add, "b");
             c.post(t, add, "c");
-            expect(t._pending.length).toBe(13);
+            expect(t._log.length).toBe(13);
             take("a").ok();
-            expect(t._pending[0]).toBe("a");
-            expect(t._pending.length).toBe(9);
+            expect(t._log[0]).toBe("a");
+            expect(t._log.length).toBe(9);
         });
     });
 });

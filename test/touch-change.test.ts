@@ -1,9 +1,10 @@
 import { describe, test, expect } from "#test-runner";
 import { c } from "#anod";
 
-/* c.touch(s, fn): changes a value in place, and notifies. fn gets what */
-/* a read would now, the writes queued for it included, and runs at     */
-/* once. What it returns is ignored.                                    */
+/* c.touch(s, fn): changes a value in place, and notifies. fn runs     */
+/* when the touch lands, as a write's updater does: at once outside any */
+/* run, and in a run when its writes land, on the value the writes      */
+/* queued before it left. What it returns is ignored.                   */
 /* -------------------------------------------------------------------- */
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -64,6 +65,53 @@ describe("c.touch(s, fn)", () => {
     expect(next.a).toBe(1);
     expect(first.a).toBe(0);
     expect(seen).toEqual([first, next]);
+  });
+
+  test("in a run, fn runs when the tick's writes land: no run in the tick sees the change", () => {
+    const list = c.signal([1, 2, 3]);
+    const s = c.signal(0);
+    const log: string[] = [];
+    c.effect(list, (l) => { log.push("reader " + l.join(",")); });
+    c.effect(s, (v, c) => {
+      if (v === 1) {
+        c.touch(list, (l) => { l.pop(); log.push("fn"); });
+        log.push("writer after " + c.peek(list).join(","));
+      }
+    });
+    c.effect(s, (v, c) => {
+      if (v === 1) {
+        log.push("sibling " + c.peek(list).join(","));
+      }
+    });
+    log.length = 0;
+    c.set(s, 1);
+    /** Changed 2026-11-30: fn ran at the call, and the writer and its sibling saw [1, 2]. */
+    expect(log).toEqual(["writer after 1,2,3", "sibling 1,2,3", "fn", "reader 1,2"]);
+  });
+
+  test("in a run, a fn that throws loses its own touch: the flush throws, and no reader runs", () => {
+    const m = c.signal({ n: 0 });
+    const s = c.signal(0);
+    let runs = 0;
+    c.effect(m, () => { runs++; });
+    c.effect(s, (v, c) => {
+      if (v === 1) {
+        c.touch(m, () => { throw new Error("fn"); });
+      }
+    });
+    expect(() => c.set(s, 1)).toThrow();
+    expect(runs).toBe(1);
+  });
+
+  test("a fn that is not a function is ignored", () => {
+    const m = c.signal({ n: 0 });
+    let runs = 0;
+    c.effect(m, () => { runs++; });
+    c.batch(() => {
+      // @ts-expect-error: deliberate misuse, masked rather than thrown
+      c.touch(m, 5);
+    });
+    expect(runs).toBe(2);
   });
 
   test("two in one batch both change the value, and readers run once", () => {

@@ -149,33 +149,35 @@ describe("writable compute", () => {
             expect(c.peek(d)).toBe(1);
         });
 
-        test("that throws in a batch throws at the call, and the batch goes on", () => {
+        test("that throws in a batch throws from the batch once it lands, and the other writes land", () => {
             const d = c.compute(() => 1);
             const s = c.signal(0);
-            let caught;
-            c.batch(() => {
-                try {
-                    c.set(d, () => { throw "upd"; });
-                } catch (e) {
-                    caught = e;
-                }
+            let after = false;
+            /** Changed 2026-11-30: a queued updater runs as the tick commits, not at the call. */
+            expect(() => c.batch(() => {
+                c.set(d, () => { throw "upd"; });
+                after = true;
                 c.set(s, 1);
-            });
-            expect(caught).toBe("upd");
+            })).toThrow();
+            expect(after).toBe(true);
             expect([c.peek(d), c.peek(s)]).toEqual([1, 1]);
         });
     });
 
     describe("an updater in a tick that already writes the compute", () => {
-        test("an updater that writes the compute it updates: its own result lands last", () => {
+        test("an updater that writes the compute it updates: that write is queued after it, and lands last", () => {
             const d = c.compute(() => 1);
+            const seen: number[] = [];
+            c.effect((c) => { seen.push(c.get(d)); });
             c.batch(() => {
                 c.set(d, (v) => {
                     c.set(d, 5);
                     return v + 1;
                 });
             });
-            expect(c.peek(d)).toBe(2);
+            /** Changed 2026-11-30: the updater runs in the drain, so its own write comes after it. */
+            expect(c.peek(d)).toBe(5);
+            expect(seen).toEqual([1, 5]);
         });
 
         test("a compute written by the run that an updater's pull starts is not queued twice", () => {
@@ -204,18 +206,17 @@ describe("writable compute", () => {
             d = c.compute((c) => {
                 const v = c.get(s);
                 if (v === 1) {
-                    throw new Error("boom");
-                }
-                if (v === 2) {
                     c.set(d, (cur) => { got = cur; return cur + 100; });
+                    throw new Error("boom");
                 }
                 return v;
             });
+            c.peek(d);
+            /** Changed 2026-11-30: the updater runs as the tick commits, when the run's failure is already the value. */
             c.set(s, 1);
             c.peek(d);
-            c.set(s, 2);
-            expect(c.peek(d)).toBe(100);
             expect(got).toBe(0);
+            expect(c.peek(d)).toBe(100);
         });
 
         test("an updater is not called on a compute that its own pull disposed", () => {
@@ -296,7 +297,7 @@ describe("writable compute", () => {
             expect(seen).toEqual([1, 4]);
         });
 
-        test("a write that puts the value back runs no reader", () => {
+        test("a write that puts the value back runs its readers: each write lands on its own", () => {
             const d = c.compute(() => 1);
             let runs = 0;
             c.effect((c) => { c.get(d); runs++; });
@@ -304,7 +305,8 @@ describe("writable compute", () => {
                 c.set(d, 2);
                 c.set(d, 1);
             });
-            expect(runs).toBe(1);
+            /** Changed 2026-11-30: each write lands on its own, so the change and the change back are both changes. */
+            expect(runs).toBe(2);
         });
     });
 
@@ -602,7 +604,7 @@ describe("writable compute", () => {
             expect(seen).toEqual([10, 20, 21, 30]);
         });
 
-        test("a compute's updater on itself gets the value its run started from", () => {
+        test("a compute's updater on itself gets the value its run returned", () => {
             const s = c.signal(1);
             const d = c.compute((c) => {
                 const v = c.get(s);
@@ -614,7 +616,8 @@ describe("writable compute", () => {
             const seen: number[] = [];
             c.effect((c) => { seen.push(c.get(d)); });
             c.set(s, 2);
-            expect(seen).toEqual([1, 2, 101]);
+            /** Changed 2026-11-30: the updater runs as the tick commits, after the run returned 2. */
+            expect(seen).toEqual([1, 2, 102]);
         });
 
         test("an effect that reads a compute and corrects it runs again once", () => {
@@ -702,15 +705,17 @@ describe("writable compute", () => {
     });
 
     describeSrc("engine state", () => {
-        test("the pending value is dropped once the write has landed", () => {
+        test("a queued write holds nothing on the node, and lands as the tick commits", () => {
             const d = c.compute(() => ({ big: false }));
             const big = { big: true };
+            let during: unknown;
             c.batch(() => {
                 c.set(d, big);
-                expect(d._pending).toBe(big);
+                during = d._value;
             });
+            expect(during).toEqual({ big: false });
             expect(d._value).toBe(big);
-            expect(d._pending).toBe(void 0);
+            expect(d._log).toBe(null);
         });
 
         test("a write keeps the two-way links of the compute and of its deps", () => {

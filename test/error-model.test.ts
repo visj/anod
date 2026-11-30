@@ -1161,7 +1161,7 @@ describe("what the caller gets", () => {
         expect(healthy()).toEqual(HEALTHY);
     });
 
-    test("an updater that throws in an effect fails its run as a PANIC: its later writes are never made", () => {
+    test("an updater that throws, queued by an effect, is thrown by the flush as a PANIC: only its own write is lost", () => {
         const s = c.signal(0);
         const t = c.signal(0);
         const u = c.signal(0);
@@ -1180,7 +1180,8 @@ describe("what the caller gets", () => {
         expect(err.error).toBe("updater");
         expect(err.inner).toBe(null);
         expect(c.peek(t)).toBe(0);
-        expect(c.peek(u)).toBe(0);
+        /** Changed 2026-11-30: the updater runs as the tick commits, not in the effect's run, which goes on. */
+        expect(c.peek(u)).toBe(7);
     });
 
     test("notify() at idle throws what a reader failed with, and the other readers ran", () => {

@@ -179,11 +179,14 @@ function writerFuzz(seed: number, steps: number, o: FuzzOpts = {}) {
     /** Changed 2026-11-23 (snapshot): inside a batch fn, a source written in it still reads the value before the batch. */
     const batchBase = new Map<number, number>();
     let inBatch = false;
+    /** While a probe's updater runs in the drain: each source's write index as the probe was queued. A queued
+     *  updater runs on what the writes queued before it left, so that is what the sources hold then. */
+    let drainAt: number[] | null = null;
     const mark = (i: number): string => {
         const n = nodes[i];
         if (n.type === "src") {
             const vals = srcVals[i];
-            const k = inBatch && batchBase.has(i) ? batchBase.get(i)! : vals.length - 1;
+            const k = drainAt !== null ? drainAt[i] : inBatch && batchBase.has(i) ? batchBase.get(i)! : vals.length - 1;
             if (vals[k] !== c.peek(A[i])) fail(`source ${i} holds ${c.peek(A[i])}, not its last write ${vals[k]}`);
             return "v" + k + "/" + (notifies[i] || 0);
         }
@@ -357,7 +360,7 @@ function writerFuzz(seed: number, steps: number, o: FuzzOpts = {}) {
         });
     };
     const computeIdx: number[] = [];
-    const drainTask = c.channel(0);
+    const drainSig = c.signal(0);
     for (let i = NS; i < N; i++) if (nodes[i].type === "cmp") computeIdx.push(i);
     for (let step = 0; step < steps; step++) {
         const doBatch = rnd() < 0.5;
@@ -388,11 +391,10 @@ function writerFuzz(seed: number, steps: number, o: FuzzOpts = {}) {
             }
         }
         where = `step ${step} ${doBatch ? "batch " : ""}${JSON.stringify(ops)}`;
-        /** Changed 2026-11-23 (snapshot): a signal's updater runs at the c.set call, so "when the drain reaches the op" is
-         *  the updater of a post's write to its channel, which runs in the drain, in queue order. A post that settles in
-         *  front of posts that have written nothing yet replays no updater, so each mark goes in once. */
+        /** A queued updater runs when the drain reaches it, in queue order (changed 2026-11-30: before, it ran at the
+         *  c.set call, and this went through a post's write to a channel). */
         const atDrain = (fn: () => void) => {
-            c.post(drainTask, (cx) => { cx.set(drainTask, (v) => { fn(); return v + 1; }); });
+            c.set(drainSig, (v) => { fn(); return v + 1; });
         };
         const before = Object.assign({}, runs);
         const apply = () => {
@@ -412,12 +414,18 @@ function writerFuzz(seed: number, steps: number, o: FuzzOpts = {}) {
                 /** notify() of a compute tells its readers it changed: a change for the no-change rule. */
                 else if (op[0] === "cnotify") { atDrain(() => { kver[op[1]] = (kver[op[1]] || 0) + 1; }); c.touch(A[op[1]]); }
                 else {
+                    const at = inBatch ? srcVals.map((vals) => vals.length - 1) : null;
                     c.set(dummy, (v) => {
                         const memo = new Map<number, number>();
-                        for (const k of op[1]) {
-                            const got = num(c.peek(A[k]));
-                            const want = cur(k, memo);
-                            if (got !== want) fail(`an updater's get() of compute ${k} = ${got}, but its inputs give ${want}`);
+                        drainAt = at;
+                        try {
+                            for (const k of op[1]) {
+                                const got = num(c.peek(A[k]));
+                                const want = cur(k, memo);
+                                if (got !== want) fail(`an updater's get() of compute ${k} = ${got}, but its inputs give ${want}`);
+                            }
+                        } finally {
+                            drainAt = null;
                         }
                         return v + 1;
                     });

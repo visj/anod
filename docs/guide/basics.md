@@ -90,9 +90,9 @@ c.touch(shape, (s) => {
 });
 ```
 
-`c.touch(x, fn)` is for a value you change in place, such as an object or an array you keep. `fn` gets the value a read would give now, a write queued for it in this run included, and changes it; what it returns is ignored. Then the subscribers are told, as for a write that changed the value, and it lands as `c.set()` does. `c.touch(x)` without `fn` only tells them. A post's `c.touch()` takes no `fn`: a failed post takes its writes back, and a change made in place can't be taken back.
+`c.touch(x, fn)` is for a value you change in place, such as an object or an array you keep. `fn` changes it, and what it returns is ignored. Then the subscribers are told, as for a write that changed the value. It lands as `c.set()` does, `fn` included: from outside any run, `fn` runs at once, on what a read gives; from a run, it is queued, and runs when the tick's writes land, on what the writes queued before it left. So no run sees an object change under it. `c.touch(x)` without `fn` only tells them. A post's `c.touch()` takes no `fn`: a failed post takes its writes back, and a change made in place can't be taken back.
 
-A change made in place is seen at once by anything that holds the object, before the write lands. And a compute that returns the same object passes no change on: its readers aren't told, unless it calls `c.equal(false)`.
+A change made in place is still the same object: anything that kept it from an earlier tick sees the change. And a compute that returns the same object passes no change on: its readers aren't told, unless it calls `c.equal(false)`.
 
 ## Writing: `c.set()` and ticks
 
@@ -128,7 +128,8 @@ console.log("after the write:", c.peek(fahrenheit));
 A few rules follow from this:
 
 * **Nothing reads half of a change.** Computes and effects run only once a tick's writes have all landed.
-* **An updater runs at the call**, on the value that the writes queued before it will leave. Two updaters in one tick both count. A task's or a channel's updater is the exception: it runs when its write lands (see [Channels and posts](posts-and-guards.md#channels-and-posts-channel-cpost)).
+* **An updater runs when its write lands**, on the value the writes queued before it left, so two updaters in one tick both count. The run that wrote it goes on, and never sees it run. One that throws loses its own write alone, and the flush throws its error. From outside any run, the write lands at once, so the updater runs at the call. A task's or a channel's updater runs when its write lands even then (see [Channels and posts](posts-and-guards.md#channels-and-posts-channel-cpost)).
+* **Each write lands on its own**, in the order they were made. A write that changes the value and one that puts it back both count as changes.
 * **A node that writes what it reads runs again** in the next tick. One that never stops is stopped with a `"Cycle detected"` error. A write made with [`c.guard()`](posts-and-guards.md#guarded-writes-cguard) doesn't run its writer again.
 * **A step of a task or a spawn is one run too**: the callback that `c.suspend()` runs once what it waited on is ready ([Async](async.md#steps-csuspend)). Its writes land together when it returns. If its next step is ready at once, that step waits until they have landed and their effects have run.
 * **`c.dispose()` and `c.refresh()` follow the same rule**: called from a run, they take effect when the run ends, and in a step, when the step ends, with its writes.
@@ -196,7 +197,7 @@ c.set(items, ["x", "y"]); // "c" is gone: "x"
 
 * A compute is brought up to date before it is written, as for a read: one that is out of date runs once, and the write then overrides it. A compute with a reader is always up to date, so nothing runs.
 * A dependency that changes after the write runs the fn again. So does one that changes in the same tick, whichever was written first.
-* The write replaces an error. An updater, `c.set(node, (value) => next)`, runs at the call, as a signal's does.
+* The write replaces an error. An updater, `c.set(node, (value) => next)`, runs when its write lands, as a signal's does.
 
 ## Effect
 

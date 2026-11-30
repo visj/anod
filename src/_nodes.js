@@ -158,8 +158,6 @@ function Signal(value) {
 	this._sub1 = null;
 	/** @type {Array<Receiver | number> | null} */
 	this._subs = null;
-	/** @type {T | undefined} The value its queued writes leave, while FLAG_SCHEDULED. */
-	this._pending = void 0;
 }
 
 /**
@@ -185,14 +183,12 @@ function Compute(fn, flag, dep1, seed) {
 	/** @type {Array<Receiver | number> | null} */
 	this._subs = null;
 	/**
-	 * @type {T | Array | null | undefined} The value its queued writes
-	 *  leave, while FLAG_SCHEDULED. A channel takes no queued write: it
-	 *  holds its post log here instead, while posts are in it, and null
-	 *  otherwise. The log is the value it holds for good, then a
+	 * @type {Array | null} A channel's post log, while posts are in it,
+	 *  and null otherwise: the value it holds for good, then a
 	 *  [post, write] pair for each write not yet part of it, in order.
-	 *  The post is null once it has settled.
+	 *  The post is null once it has settled. Other computes leave it null.
 	 */
-	this._pending = void 0;
+	this._log = null;
 	/** @type {(function(U, T): T) | (function(T): T) | null} */
 	this._fn = fn;
 	/** @type {Sender<U> | null} */
