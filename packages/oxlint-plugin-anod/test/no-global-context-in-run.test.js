@@ -5,6 +5,9 @@ const viaCall = errors("viaCall");
 
 run("no-global-context-in-run", {
 	valid: [
+		/* An updater runs when the writes land, outside any run. */
+		`const s = c.signal({}); c.effect((e) => { e.touch(s, () => { c.get(s); }); });`,
+		`const s = c.signal(0); c.effect((e) => { e.set(s, (v) => v + c.get(s)); });`,
 		/* Outside anod: a module's top level, a test's fn. */
 		`const s = c.signal(0); c.set(s, 1); c.effect((e) => { e.get(s); });`,
 		`const s = c.signal(0); test("x", () => { c.set(s, 1); c.root((r) => { r.set(s, 2); }); });`,
@@ -62,8 +65,6 @@ run("no-global-context-in-run", {
 		{ code: `const s = c.signal(0); c.effect((e) => { [1].map((x) => x).filter(() => c.get(s)); });`, errors: inside },
 		{ code: `const s = c.signal(0); c.effect((e) => { (() => c.get(s))(); });`, errors: inside },
 		{ code: `const s = c.signal(0); c.effect((e) => { (function () { c.get(s); })(); });`, errors: inside },
-		{ code: `const s = c.signal({}); c.effect((e) => { e.touch(s, () => { c.get(s); }); });`, errors: inside },
-		{ code: `const s = c.signal(0); c.effect((e) => { e.set(s, (v) => v + c.get(s)); });`, errors: inside },
 		{ code: `const s = c.signal(0); c.effect((e) => { e.batch(() => { c.set(s, 1); }); });`, errors: inside },
 		{ code: `const s = c.signal(0); c.effect((e) => { new Promise((res) => { c.set(s, 1); res(); }); });`, errors: inside },
 		{ code: `const s = c.signal(0); c.effect((e) => { expect(() => c.set(s, 1)).toThrow(); });`, errors: inside },

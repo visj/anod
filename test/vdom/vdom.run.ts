@@ -1372,6 +1372,7 @@ describeDev("the development build", () => {
 			r.effect((outer) => {
 				outer.effect(() => {
 					try {
+						// oxlint-disable-next-line anod/no-outer-context -- the development build must throw here
 						outer.render(app, html`<i></i>`);
 					} catch {
 						thrown = true;

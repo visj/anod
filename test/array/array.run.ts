@@ -420,11 +420,13 @@ describe("contexts", () => {
 		let taskCtx = null as TaskReader | null;
 		const sp = c.spawn((c) => {
 			if (c.get(s) === 0) {
+				// oxlint-disable-next-line anod/no-context-escape -- kept to check an ended spawn's context throws
 				spawnCtx = c;
 			}
 		});
 		const t = c.task((c) => {
 			if (c.get(s) === 0) {
+				// oxlint-disable-next-line anod/no-context-escape -- kept to check an ended task's context throws
 				taskCtx = c;
 			}
 			return 1;
@@ -439,6 +441,7 @@ describe("contexts", () => {
 
 	test("a disposed root's context throws", () => {
 		let ctx!: Parameters<Parameters<typeof c.root>[0]>[0];
+		// oxlint-disable-next-line anod/no-context-escape -- kept to check a disposed root's context throws
 		const r = c.root((c) => { ctx = c; });
 		const s = c.signal([1]);
 		c.dispose(r);
@@ -464,6 +467,7 @@ describeDev("development build", () => {
 		c.effect(go, (v) => {
 			if (v === 1) {
 				try {
+					// oxlint-disable-next-line anod/no-global-context-in-run -- the development build must throw here
 					c.push(s, 1);
 				} catch (e) {
 					err = e;

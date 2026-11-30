@@ -666,7 +666,8 @@ export class Analysis {
 				return this.setRole(args[0], "batch", null, recv);
 			case "touch":
 			case "set":
-				return this.setRole(args[1], "sync");
+				/* An updater runs when the writes land, outside any run: queued from a run, at once from idle code. */
+				return this.setDeferred(args[1]);
 			case "cleanup":
 			case "finalize":
 			case "recover":
