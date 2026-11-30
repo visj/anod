@@ -87,6 +87,7 @@ describe("c.batch(fn)", () => {
     const sp = c.spawn((c) => {
       c.get(s);
       if (old === void 0) {
+        // oxlint-disable-next-line anod/no-context-escape -- what an ended context does
         old = c;
       }
     });
@@ -99,13 +100,13 @@ describe("c.batch(fn)", () => {
 
   test("in a post, fn gets the post's c, and its writes are the post's", () => {
     const t = c.channel(0);
-    let inner: unknown;
+    let same = false;
     c.post(t, (pc) => {
       pc.batch((cx) => {
-        inner = cx;
+        same = cx === pc;
         cx.set(t, 1);
       });
-      expect(inner).toBe(pc);
+      expect(same).toBe(true);
     });
     expect(c.peek(t)).toBe(1);
   });
@@ -115,6 +116,7 @@ describe("a disposed node's context", () => {
   test("an effect's c throws on set, touch and batch from outside a run", () => {
     const s = c.signal(0);
     let ctx!: EffectReader;
+    // oxlint-disable-next-line anod/no-context-escape -- what a disposed node's kept context does
     const e = c.effect((c) => { ctx = c; });
     c.dispose(e);
     let ran = false;
@@ -129,6 +131,7 @@ describe("a disposed node's context", () => {
   test("a compute's c throws on set from outside a run", () => {
     const s = c.signal(0);
     let ctx!: ComputeReader;
+    // oxlint-disable-next-line anod/no-context-escape -- what a disposed node's kept context does
     const k = c.compute((c) => { ctx = c; return 1; });
     c.dispose(k);
     expect(() => ctx.set(s, 1)).toThrow(ENDED);
@@ -137,6 +140,7 @@ describe("a disposed node's context", () => {
   test("a root's c throws on set, touch and batch from outside a run", () => {
     const s = c.signal(0);
     let ctx!: RootContext;
+    // oxlint-disable-next-line anod/no-context-escape -- what a disposed node's kept context does
     const r = c.root((r) => { ctx = r; });
     c.dispose(r);
     expect(() => ctx.set(s, 1)).toThrow(ENDED);

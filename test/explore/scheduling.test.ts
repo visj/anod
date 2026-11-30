@@ -58,9 +58,9 @@ describe("throw mid-drain: engine state afterwards", () => {
         }).toThrow();
         expect(c.peek(a)).toBe(1);
         await settle();
-        /** Changed 2026-11-23 (snapshot): an updater runs at the call, so it
-         *  throws inside the batch's fn, which stops before it writes c2. */
-        expect(c.peek(c2)).toBe(0);
+        /** Changed 2026-11-30: a queued updater runs as the tick commits, and
+         *  loses only its own write. */
+        expect(c.peek(c2)).toBe(5);
         expect(c.peek(b)).toBe(0);
     });
 
@@ -83,8 +83,7 @@ describe("throw mid-drain: engine state afterwards", () => {
             });
         }).toThrow();
         /** Changed 2026-11-23 (snapshot): c.set() returns nothing. A
-         *  phantom marker would now lose the next queued write, which goes
-         *  to _pending without a queue entry: the write must land. */
+         *  write after an aborted drain must still land. */
         c.batch(() => { c.set(a, 7); });
         expect(c.peek(a)).toBe(7);
 

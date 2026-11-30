@@ -38,8 +38,6 @@ declare module "./internal.js" {
 	/** Signal and Compute. */
 	interface SenderFields<T = any> extends NodeFields {
 		_value: T;
-		/** The value its queued writes leave; on a channel, its post log. */
-		_pending: any;
 		_stamp: number;
 		_sub1: ReceiverFields | null;
 		_subs: Array<ReceiverFields | number> | null;
@@ -75,6 +73,8 @@ declare module "./internal.js" {
 	interface ReadonlySignal<T = any> extends SenderFields<T> {}
 
 	interface Compute<T = any> extends ReceiverFields {
+		/** A channel's post log, while posts are in it; null otherwise. */
+		_log: any;
 		_read(sender: SenderFields, stamp: number): void;
 	}
 

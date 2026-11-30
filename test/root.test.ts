@@ -211,6 +211,7 @@ describe("a root fn that throws", () => {
         const attempt = (cx: Creator, name: string) => {
             try {
                 cx.root((r) => {
+                    // oxlint-disable-next-line anod/no-context-escape -- root() throws, so its context is the only handle
                     made.push(r);
                     r.cleanup(() => log.push(name + " cleanup"));
                     throw "bad " + name;

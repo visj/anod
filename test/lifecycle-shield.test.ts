@@ -497,6 +497,7 @@ describe("shields are never left locked", () => {
         let saved!: EffectReader;
         const r = c.root((r) => {
             r.effect((cx) => {
+                // oxlint-disable-next-line anod/no-context-escape -- pins that a kept context's shield holds nothing
                 saved = cx;
                 const v = cx.get(s);
                 log.push(v);

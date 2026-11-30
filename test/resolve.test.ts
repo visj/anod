@@ -164,9 +164,8 @@ describe("stale spawn activation", () => {
 		let spawnRef = null;
 
 		const r = c.root((c) => {
-			c.spawn((c) => {
+			spawnRef = c.spawn((c) => {
 				c.get(trigger);
-				spawnRef = c;
 				c.suspend(tick(), () => {});
 			});
 		});

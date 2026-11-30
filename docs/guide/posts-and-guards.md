@@ -14,7 +14,7 @@ const cart = c.channel([]);
 
 Like a signal, a channel has no owner and is not created through a `c`: it lives until nothing references it. Read it with `c.get()`, and write it with `c.set()`.
 
-**A plain write**, made through any `c` but a post's, is the channel's value from now on, as a message pushed by the server or a cached answer is. It never touches a post: while posts are unsettled, a plain write joins their order, settled already, and shows at once (see the table below). An updater, `c.set(cart, (list) => next)`, runs when the write lands, not at the call as a signal's does.
+**A plain write**, made through any `c` but a post's, is the channel's value from now on, as a message pushed by the server or a cached answer is. It never touches a post: while posts are unsettled, a plain write joins their order, settled already, and shows at once (see the table below). An updater, `c.set(cart, (list) => next)`, runs when the write lands, even from outside any run, where a signal's runs at the call.
 
 **A post's write** is a guess. `c.post(cart, fn, arg)` runs `fn(c, arg)` now, with the post as `c`, and a `c.set(cart, value)` made through that `c` doesn't replace the channel's value. The channel keeps the value it had, and next to it a list of the writes made since, each with the post that made it. What the channel shows is its value with those writes applied in order.
 

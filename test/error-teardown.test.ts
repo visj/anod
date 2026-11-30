@@ -229,6 +229,7 @@ describe("a cleanup error on dispose", () => {
         let kept!: EffectReader;
         const r = c.root((r) => {
             r.effect((cx) => {
+                // oxlint-disable-next-line anod/no-context-escape -- what a disposed node's kept context does
                 kept = cx;
             });
         });

@@ -90,6 +90,7 @@ describe("makeScope", () => {
 	test("a disposed owner makes no scope", () => {
 		/** Its context kept past its fn, on purpose: what misuse gets. */
 		let rc!: RootContext;
+		// oxlint-disable-next-line anod/no-context-escape -- what a disposed owner's kept context does
 		const r = c.root((x) => { rc = x; });
 		c.dispose(r);
 		expect(() => makeScope(rc, () => {})).toThrow();

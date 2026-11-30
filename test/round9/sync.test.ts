@@ -66,7 +66,7 @@ describe("README sync promises vs the shipped API", () => {
 	});
 
 	/** Was DOC: README §Batching said an updater runs at drain time. It runs at the call (README §Writing), and reads see the batch's snapshot. */
-	test("an updater passed to c.set() inside a batch runs at the call, and reads the snapshot", () => {
+	test("an updater passed to c.set() inside a batch runs as the batch lands, on the writes queued before it", () => {
 		const log: string[] = [];
 		const a = c.signal(1);
 		const b = c.signal(0);
@@ -75,8 +75,9 @@ describe("README sync promises vs the shipped API", () => {
 			c.set(b, () => { log.push("updater"); return c.peek(a) * 2; });
 			log.push("batch fn end");
 		});
-		expect(log).toEqual(["updater", "batch fn end"]);
-		expect(c.peek(b)).toBe(2);
+		/** Changed 2026-11-30: a queued updater runs as the tick commits. */
+		expect(log).toEqual(["batch fn end", "updater"]);
+		expect(c.peek(b)).toBe(10);
 		expect(c.peek(a)).toBe(5);
 	});
 

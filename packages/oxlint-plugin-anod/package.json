@@ -1,0 +1,23 @@
+{
+  "name": "oxlint-plugin-anod",
+  "version": "0.1.0",
+  "description": "Lint rules that keep each anod context where it belongs",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js"
+  },
+  "files": ["index.js", "lib", "README.md"],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "keywords": ["anod", "oxlint", "oxlint-plugin", "eslint", "eslintplugin", "signals"],
+  "author": "Vilhelm Sjölund",
+  "license": "MIT",
+  "peerDependencies": {
+    "oxlint": ">=1.95.0"
+  },
+  "peerDependenciesMeta": {
+    "oxlint": { "optional": true }
+  }
+}

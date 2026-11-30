@@ -1,9 +1,10 @@
 import { describe, test, expect } from "#test-runner";
-import { c } from "#anod";
+import { c, Status } from "#anod";
 
-/* c.touch(s, fn): changes a value in place, and notifies. fn gets what */
-/* a read would now, the writes queued for it included, and runs at     */
-/* once. What it returns is ignored.                                    */
+/* c.touch(s, fn): changes a value in place, and notifies. fn runs     */
+/* when the touch lands, as a write's updater does: at once outside any */
+/* run, and in a run when its writes land, on the value the writes      */
+/* queued before it left. What it returns is ignored.                   */
 /* -------------------------------------------------------------------- */
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -64,6 +65,53 @@ describe("c.touch(s, fn)", () => {
     expect(next.a).toBe(1);
     expect(first.a).toBe(0);
     expect(seen).toEqual([first, next]);
+  });
+
+  test("in a run, fn runs when the tick's writes land: no run in the tick sees the change", () => {
+    const list = c.signal([1, 2, 3]);
+    const s = c.signal(0);
+    const log: string[] = [];
+    c.effect(list, (l) => { log.push("reader " + l.join(",")); });
+    c.effect(s, (v, c) => {
+      if (v === 1) {
+        c.touch(list, (l) => { l.pop(); log.push("fn"); });
+        log.push("writer after " + c.peek(list).join(","));
+      }
+    });
+    c.effect(s, (v, c) => {
+      if (v === 1) {
+        log.push("sibling " + c.peek(list).join(","));
+      }
+    });
+    log.length = 0;
+    c.set(s, 1);
+    /** Changed 2026-11-30: fn ran at the call, and the writer and its sibling saw [1, 2]. */
+    expect(log).toEqual(["writer after 1,2,3", "sibling 1,2,3", "fn", "reader 1,2"]);
+  });
+
+  test("in a run, a fn that throws loses its own touch: the flush throws, and no reader runs", () => {
+    const m = c.signal({ n: 0 });
+    const s = c.signal(0);
+    let runs = 0;
+    c.effect(m, () => { runs++; });
+    c.effect(s, (v, c) => {
+      if (v === 1) {
+        c.touch(m, () => { throw new Error("fn"); });
+      }
+    });
+    expect(() => c.set(s, 1)).toThrow();
+    expect(runs).toBe(1);
+  });
+
+  test("a fn that is not a function is ignored", () => {
+    const m = c.signal({ n: 0 });
+    let runs = 0;
+    c.effect(m, () => { runs++; });
+    c.batch(() => {
+      // @ts-expect-error: deliberate misuse, masked rather than thrown
+      c.touch(m, 5);
+    });
+    expect(runs).toBe(2);
   });
 
   test("two in one batch both change the value, and readers run once", () => {
@@ -141,5 +189,114 @@ describe("c.touch(s, fn)", () => {
     });
     expect(called).toBe(false);
     expect(runs).toBe(2);
+  });
+});
+
+/* c.touch(compute, fn): a write, as c.set(compute, updater) is, whose  */
+/* updater changes the value in place. A failed compute gives fn the    */
+/* value it had before it failed, and the touch replaces the error.     */
+/* -------------------------------------------------------------------- */
+
+describe("c.touch(compute, fn)", () => {
+  /** A compute over s that fails while s is 1. */
+  function failing() {
+    const s = c.signal(0);
+    const prevs: (number[] | undefined)[] = [];
+    const d = c.compute<number[]>((c, prev) => {
+      prevs.push(prev && prev.slice());
+      const v = c.get(s);
+      if (v === 1) {
+        throw new Error("boom");
+      }
+      return [v];
+    });
+    return { s, d, prevs };
+  }
+
+  test("on a failed compute, fn gets the value it had before, and the error is replaced", () => {
+    const { s, d, prevs } = failing();
+    const before = c.peek(d);
+    c.set(s, 1);
+    c.peek(d);
+    expect(d.is(Status.Error)).toBe(true);
+    let got;
+    c.touch(d, (l) => {
+      got = l;
+      l.push(5);
+    });
+    expect(got).toBe(before);
+    expect(d.is(Status.Error)).toBe(false);
+    expect(c.peek(d)).toBe(before);
+    expect(c.peek(d)).toEqual([0, 5]);
+    c.set(s, 2);
+    expect(c.peek(d)).toEqual([2]);
+    expect(prevs).toEqual([void 0, [0], [0, 5]]);
+  });
+
+  test("its readers run again, and no longer fail", () => {
+    const { s, d } = failing();
+    const seen: string[] = [];
+    c.effect((c) => {
+      const err = c.error(d);
+      seen.push(err ? "error" : c.get(d).join(","));
+    });
+    c.set(s, 1);
+    c.peek(d);
+    c.touch(d, (l) => { l.push(5); });
+    expect(seen).toEqual(["0", "error", "0,5"]);
+  });
+
+  test("queued from a run, it lands on the value it had before, and replaces the error", () => {
+    const { s, d } = failing();
+    const before = c.peek(d);
+    const go = c.signal(false);
+    c.set(s, 1);
+    c.peek(d);
+    c.effect(go, (v, c) => {
+      if (v) {
+        c.touch(d, (l) => { l.push(5); });
+      }
+    });
+    c.set(go, true);
+    expect(d.is(Status.Error)).toBe(false);
+    expect(c.peek(d)).toBe(before);
+    expect(c.peek(d)).toEqual([0, 5]);
+  });
+
+  test("queued from a run, a compute out of date runs first: fn changes what it derives now", () => {
+    const s = c.signal(1);
+    const list = c.compute((c) => [c.get(s)]);
+    c.peek(list);
+    c.set(s, 2);
+    const go = c.signal(false);
+    c.effect(go, (v, c) => {
+      if (v) {
+        c.touch(list, (l) => { l.push(3); });
+      }
+    });
+    c.set(go, true);
+    expect(c.peek(list)).toEqual([2, 3]);
+  });
+
+  test("a fn that throws changes nothing: the error stays", () => {
+    const { s, d } = failing();
+    c.set(s, 1);
+    c.peek(d);
+    expect(() => c.touch(d, () => { throw new Error("fn"); })).toThrow("fn");
+    expect(d.is(Status.Error)).toBe(true);
+  });
+
+  test("without fn, a failed compute keeps its error: nothing was written", () => {
+    const { s, d } = failing();
+    c.set(s, 1);
+    c.peek(d);
+    let runs = 0;
+    c.effect((c) => {
+      c.error(d);
+      runs++;
+    });
+    c.touch(d);
+    expect(runs).toBe(2);
+    expect(d.is(Status.Error)).toBe(true);
   });
 });

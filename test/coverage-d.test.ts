@@ -21,6 +21,7 @@ describe("c.suspend() in a sync node", () => {
   test("a compute that suspends fails: only a task and a spawn wait", () => {
     const p = c.compute((cx) => {
       // @ts-expect-error: only a task's context has suspend(); this pins that a compute's throws
+      // oxlint-disable-next-line anod/no-unavailable-context-method -- pins that a compute's suspend() throws
       cx.suspend(Promise.resolve(1), () => { });
       return 1;
     });
@@ -43,6 +44,7 @@ describe("c.suspend() in a sync node", () => {
       });
       r.effect((cx) => {
         // @ts-expect-error: only a spawn's context has suspend(); this pins that an effect's throws
+        // oxlint-disable-next-line anod/no-unavailable-context-method -- pins that an effect's suspend() throws
         cx.suspend(Promise.resolve(1), () => { });
       });
     });

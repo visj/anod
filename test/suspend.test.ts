@@ -1,7 +1,7 @@
 import { describe, test, expect, collectAsync, expectCollected } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { RootContext, Signal, Task } from "#anod";
+import type { Root, Signal, Task } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -354,13 +354,13 @@ describe("suspend(task): two-way binding lifecycle", () => {
 		const taskA = c.task((cx) => cx.suspend(new Promise((r) => { resolve = r; }), (v) => v));
 
 		const refs = capture(() => {
-			const nodes: RootContext[] = [];
+			const nodes: Root[] = [];
 			const r = c.root((r) => {
 				r.spawn((cx) => {
 					cx.suspend(taskA, () => {});
 				});
-				nodes.push(r);
 			});
+			nodes.push(r);
 			c.dispose(r);
 			return nodes;
 		});
@@ -378,15 +378,16 @@ describe("suspend(task): two-way binding lifecycle", () => {
 
 	test("responder disposed while awaiter waiting: awaiter freed", async () => {
 		const refs = capture(() => {
-			const nodes: (RootContext | Task<unknown>)[] = [];
+			const nodes: (Root | Task<unknown>)[] = [];
 			let taskA!: Task<unknown>;
 			const r = c.root((r) => {
 				taskA = r.task((cx) => cx.suspend(new Promise(() => {}), (v) => v)); // never resolves
 				r.spawn((cx) => {
 					cx.suspend(taskA, () => {});
 				});
-				nodes.push(r, taskA);
+				nodes.push(taskA);
 			});
+			nodes.push(r);
 			c.dispose(r); // disposes both task and spawn
 			return nodes;
 		});
@@ -402,15 +403,15 @@ describe("suspend(task): two-way binding lifecycle", () => {
 		const taskA = c.task((cx) => cx.suspend(new Promise((r) => { resolve = r; }), (v) => v));
 
 		const refs = capture(() => {
-			const nodes: RootContext[] = [];
+			const nodes: Root[] = [];
 			const r = c.root((r) => {
 				for (let i = 0; i < 5; i++) {
 					r.spawn((cx) => {
 						cx.suspend(taskA, () => {});
 					});
 				}
-				nodes.push(r);
 			});
+			nodes.push(r);
 			c.dispose(r);
 			return nodes;
 		});
@@ -454,7 +455,7 @@ describe("suspend(task): two-way binding lifecycle", () => {
 
 	test("chained tasks: A awaits B awaits C — all freed on dispose", async () => {
 		const refs = capture(() => {
-			const nodes: (RootContext | Task<number>)[] = [];
+			const nodes: (Root | Task<number>)[] = [];
 			const r = c.root((r) => {
 				const taskC = r.task((cx) => cx.suspend(Promise.resolve(1), (v) => v));
 				const taskB = r.task((cx) => {
@@ -463,8 +464,9 @@ describe("suspend(task): two-way binding lifecycle", () => {
 				const taskA = r.task((cx) => {
 					return cx.suspend(taskB, (v) => cx.suspend(Promise.resolve(v + 1), (w) => w));
 				});
-				nodes.push(r, taskA, taskB, taskC);
+				nodes.push(taskA, taskB, taskC);
 			});
+			nodes.push(r);
 			c.dispose(r);
 			return nodes;
 		});
@@ -669,7 +671,6 @@ describe("ownership: async nodes and disposal", () => {
 						});
 					});
 				});
-				nodes.push(r);
 			});
 			nodes.push(r);
 			c.dispose(r);
@@ -684,7 +685,7 @@ describe("ownership: async nodes and disposal", () => {
 
 	test("GC: task with dep + awaiter + controller — all freed", async () => {
 		const refs = capture(() => {
-			const nodes: (Signal<number> | Task<number> | RootContext)[] = [];
+			const nodes: (Signal<number> | Task<number> | Root)[] = [];
 			const r = c.root((r) => {
 				const s1 = r.signal(1);
 				const taskA = r.task((cx) => {
@@ -694,8 +695,9 @@ describe("ownership: async nodes and disposal", () => {
 				r.spawn((cx) => {
 					cx.suspend(taskA, () => {});
 				});
-				nodes.push(s1, taskA, r);
+				nodes.push(s1, taskA);
 			});
+			nodes.push(r);
 			c.dispose(r);
 			return nodes;
 		});
@@ -708,7 +710,7 @@ describe("ownership: async nodes and disposal", () => {
 
 	test("GC: multiple spawns awaiting same task — all freed after resolve + dispose", async () => {
 		const refs = capture(() => {
-			const nodes: (Task<unknown> | RootContext)[] = [];
+			const nodes: (Task<unknown> | Root)[] = [];
 			let resolve!: (value?: unknown) => void;
 			const r = c.root((r) => {
 				const taskA = r.task((cx) => cx.suspend(new Promise((r2) => { resolve = r2; }), (v) => v));
@@ -717,8 +719,9 @@ describe("ownership: async nodes and disposal", () => {
 						cx.suspend(taskA, () => {});
 					});
 				}
-				nodes.push(taskA, r);
+				nodes.push(taskA);
 			});
+			nodes.push(r);
 			resolve(42);
 			// settle synchronously won't work, but dispose should clean up
 			c.dispose(r);

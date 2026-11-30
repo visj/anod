@@ -171,7 +171,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
         const bad = c.signal(false);
         const caught: string[] = [];
         const r = c.root((r) => {
-            const list = For(r, c.signal([1]), (x) => x, (rc) => {
+            const list = For(r, r.signal([1]), (x) => x, (rc) => {
                 rc.effect(bad, (b) => {
                     if (b) {
                         throw new Error("item failed");
@@ -190,7 +190,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
         const bad = c.signal(false);
         const caught: string[] = [];
         const r = c.root((r) => {
-            For(r, c.signal([1]), (x) => x, (rc) => {
+            For(r, r.signal([1]), (x) => x, (rc) => {
                 rc.effect(bad, (b) => {
                     if (b) {
                         throw new Error("item failed");
@@ -209,7 +209,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
         let list!: List<number>;
         const r = c.root((r) => {
             r.cleanup(() => log.push("root"));
-            list = For(r, c.signal([1, 2]), (x) => x, (rc, x) => {
+            list = For(r, r.signal([1, 2]), (x) => x, (rc, x) => {
                 rc.cleanup(() => log.push("item " + x));
             });
             list.cleanup(() => log.push("list"));
@@ -279,7 +279,7 @@ describe.skip("keyed list spike, design C (hook)", () => {
         let caught = null;
         try {
             r = c.root((r) => {
-                For(r, c.signal([1]), (x) => x, (rc) => {
+                For(r, r.signal([1]), (x) => x, (rc) => {
                     rc.effect(boom, (b, c) => {
                         if (b) {
                             c.fatal("item");

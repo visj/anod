@@ -331,8 +331,8 @@ export type Refreshable = Compute | Effect | Subscribe;
 /**
  * c.set(): the one way to write. In a run, a step, or a root's fn, the
  * write lands when it ends; from outside any run, as in a listener, it
- * lands before c.set() returns. An updater runs at once, on the value
- * the writes queued before it leave.
+ * lands before c.set() returns. An updater runs when its write lands, on
+ * the value the writes queued before it left.
  */
 export interface Writer {
 	/**
@@ -359,9 +359,12 @@ export interface Writer {
 
 /**
  * c.touch(sender, fn): changes the value in place, and notifies. fn
- * gets what a read would now, the writes queued for it included, and
- * runs at once. A post has none: a failed post can't take a change made
- * in place back.
+ * runs when the touch lands, as a write's updater does: at once from
+ * outside any run, and in a run when its writes land, on the value the
+ * writes queued before it left. On a compute it is a write, as an
+ * updater is: fn gets the value it had before it failed, and the
+ * change replaces the error. A post has none: a failed post can't
+ * take a change made in place back.
  */
 export interface Toucher extends Writer {
 	touch(sender: ReadonlySignal): void;

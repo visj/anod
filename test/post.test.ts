@@ -1556,6 +1556,7 @@ describe("c.post()", () => {
         test("once a post is over, its context writes as from outside", () => {
             const t = c.channel(1);
             let kept!: Post;
+            // oxlint-disable-next-line anod/no-context-escape -- what an ended post's kept context does
             c.post(t, (c) => { kept = c; });
             kept.set(t, 5);
             expect([c.peek(t), t.is(Status.Loading)]).toEqual([5, false]);
@@ -2054,14 +2055,15 @@ describe("c.post()", () => {
             const t = c.channel(1);
             let post!: Post;
             c.post(t, (c) => {
+                // oxlint-disable-next-line anod/no-context-escape -- inspects what a settled post keeps
                 post = c;
                 c.set(t, 2);
                 request(c, "a");
             });
             /** Its place, entered when its fn returned, and its write. */
-            expect(t._pending.length).toBe(5);
+            expect(t._log.length).toBe(5);
             take("a").ok();
-            expect(t._pending).toBe(null);
+            expect(t._log).toBe(null);
             expect(post._target).toBe(null);
             /** REGRET: no request left to send. */
             expect(post._send).toEqual({});
@@ -2079,10 +2081,10 @@ describe("c.post()", () => {
             c.post(t, add, "a");
             c.post(t, add, "b");
             c.post(t, add, "c");
-            expect(t._pending.length).toBe(13);
+            expect(t._log.length).toBe(13);
             take("a").ok();
-            expect(t._pending[0]).toBe("a");
-            expect(t._pending.length).toBe(9);
+            expect(t._log[0]).toBe("a");
+            expect(t._log.length).toBe(9);
         });
     });
 });

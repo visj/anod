@@ -33,12 +33,13 @@ describe("batch", () => {
         c.batch(() => { });
         c.batch(() => { c.set(s1, 1); });
         c.batch(() => { c.set(s2, v => v); });
-        /** Changed 2026-11-23 (snapshot): the queued writes leave one pending value, compared once at the commit. */
+        expect(runs).toBe(1);
+        /** Changed 2026-11-30: each queued write lands on its own, so a change and a change back are both changes. */
         c.batch(() => {
             c.set(s1, 2);
             c.set(s1, 1);
         });
-        expect(runs).toBe(1);
+        expect(runs).toBe(2);
     });
 
     test("a batch writing every input of a diamond runs each node once", () => {
@@ -156,8 +157,8 @@ describe("batch", () => {
             expect(log).toEqual([[0, 0, 0], [1, 1, 1]]);
         });
 
-        test("an updater that throws throws at its write: the batch fn stops there", () => {
-            /** Changed 2026-11-23 (snapshot): an updater runs at the call, so its throw is the writer's. */
+        test("an updater that throws throws from the batch as it lands: the writes around it land", () => {
+            /** Changed 2026-11-30: a queued updater runs as the tick commits, and only loses its own write. */
             const s1 = c.signal(0);
             const s2 = c.signal(0);
             const log: number[][] = [];
@@ -169,7 +170,7 @@ describe("batch", () => {
             expect(err.type).toBe(Defect.Panic);
             expect(err.error.message).toBe("u");
             expect(err.inner).toBe(null);
-            expect(log).toEqual([[0, 0]]);
+            expect(log).toEqual([[0, 0], [0, 1]]);
             expect(c.peek(s1)).toBe(0);
         });
     });

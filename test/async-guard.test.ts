@@ -935,6 +935,7 @@ describe("a body that goes on after its run was replaced", () => {
 			});
 			r.spawn((cx) => {
 				cx.get(s2);
+				// oxlint-disable-next-line anod/no-context-escape -- pins that a kept context throws outside its run
 				ctx = cx;
 				cx.cleanup(() => {
 					try {

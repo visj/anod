@@ -1,0 +1,23 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": { "correctness": "off" },
+  "jsPlugins": ["./packages/oxlint-plugin-anod/index.js"],
+  "settings": {
+    "anod": {
+      "modules": ["anod", "anod/core", "anod/async", "anod/dom", "anod/internal", "#anod", "#anod-core", "#anod-async", "#anod-internal"]
+    }
+  },
+  "rules": {
+    "anod/no-global-context-in-run": "error",
+    "anod/no-outer-context": "error",
+    "anod/no-foreign-root-context": "error",
+    "anod/no-context-escape": "error",
+    "anod/no-context-after-await": "error",
+    "anod/no-deferred-creation": "error",
+    "anod/no-handle-as-context": "error",
+    "anod/no-detached-context-method": "error",
+    "anod/no-async-sync-run": "error",
+    "anod/no-unavailable-context-method": "error",
+    "anod/no-component-default-params": "error"
+  }
+}

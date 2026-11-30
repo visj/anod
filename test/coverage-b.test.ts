@@ -61,6 +61,7 @@ describe("a post's context at idle", () => {
     const ch = c.channel(0);
     let kept!: Post;
     c.post(ch, (pc) => {
+      // oxlint-disable-next-line anod/no-context-escape -- what an ended post's kept context does
       kept = pc;
     });
     await settle();
@@ -74,6 +75,7 @@ describe("a post's context at idle", () => {
     const ch = c.channel(0);
     let kept!: Post;
     c.post(ch, (pc) => {
+      // oxlint-disable-next-line anod/no-context-escape -- what an ended post's kept context does
       kept = pc;
     });
     await settle();

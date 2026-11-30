@@ -285,15 +285,20 @@ var DISPOSES = [];
 var DISPOSER_COUNT = 0;
 
 /**
- * The write queue: two parallel arrays that share SENDER_COUNT. The
- * drain calls UPDATES[i](SENDERS[i]) for each entry, then clears them
- * back to null. Entries are writes to signals and computes, c.touch()
- * and refresh() marks, and LATER, which runs the steps (later). Sized to the longest queued burst the session has seen.
+ * The write queue: three parallel arrays that share SENDER_COUNT. The
+ * drain calls UPDATES[i](SENDERS[i], PAYLOADS[i]) for each entry, in
+ * order, then clears them back to null. Entries are writes to signals
+ * and computes, with the value or updater as payload, c.touch() (its fn
+ * as payload) and refresh() marks, LATER, which runs the steps (later),
+ * and whatever a library queues through postSettle(), such as an array
+ * change. Sized to the longest queued burst the session has seen.
  * @const @type {Array<Sender>}
  */
 var SENDERS = [];
 /** @const @type {Array<Function | null>} */
 var UPDATES = [];
+/** @const @type {Array<*>} */
+var PAYLOADS = [];
 var SENDER_COUNT = 0;
 
 /** @const @type {Array<Compute>} */
@@ -1974,27 +1979,21 @@ ClockProto.refresh = ComputeProto.refresh = contextRefresh;
 /* Writes: c.set(), c.touch(), and the write queue. */
 
 /**
- * A write to a signal. Outside any run, with no write queued for it,
- * it is a tick of its own: the value is stored, and its readers run
- * before it returns. Otherwise it is queued for the next tick: the
- * value goes to _pending, and the tick commits it. An updater runs at
- * once, on the value the writes queued before it leave, so two updaters
- * in one tick both count, and one that throws throws to the writer,
- * having written nothing. A queued write is only ever found from a run:
- * every tick drains its queue before the engine is idle again.
+ * A write to a signal. Outside any run it is a tick of its own: the
+ * value is stored, and its readers run before it returns; an updater
+ * that throws throws to the writer. In a run it is queued for the next
+ * tick, with the value as payload, and the tick commits the writes in
+ * the order they were made. An updater is queued too, and runs then, on
+ * the value the writes before it left: the run that wrote it never sees
+ * it run. Each tick drains its queue before the engine is idle again.
  * @template T
  * @param {Signal<T>} node
  * @param {T | (function(T): T)} value
  * @returns {void}
  */
 function write(node, value) {
-	let flag = node._flag;
-	if (flag & FLAG_SCHEDULED) {
-		node._pending = resolveValue(node._pending, value);
-		return;
-	}
-	value = resolveValue(node._value, value);
 	if (IDLE) {
+		value = resolveValue(node._value, value);
 		if (node._value !== value) {
 			node._value = value;
 			/** With no subscribers there is nothing to notify or flush.
@@ -2006,9 +2005,7 @@ function write(node, value) {
 			}
 		}
 	} else {
-		node._flag = flag | FLAG_SCHEDULED;
-		node._pending = value;
-		postSettle(node, commit);
+		postSettle(node, commit, value);
 	}
 }
 
@@ -2024,18 +2021,21 @@ function resolveValue(current, value) {
 }
 
 /**
- * Drain handler for a signal's queued writes: stores what they left,
- * and notifies if it changed. The signal takes writes for the next tick
- * from here on. _pending is cleared: a write at idle sets only _value,
- * and would leave it holding a value the signal no longer has.
+ * Drain handler for a queued write to a signal: resolves an updater on
+ * the value the writes before it left, stores the value, and notifies
+ * if it changed. An updater that throws loses its own write alone: the
+ * drain collects its error. What an updater pulled ran at this time:
+ * the clock moves on, so the writes after it count as changes to it.
  * @template T
  * @param {Signal<T>} node
+ * @param {T | (function(T): T)} value
  * @returns {void}
  */
-function commit(node) {
-	let value = node._pending;
-	node._pending = void 0;
-	node._flag &= ~FLAG_SCHEDULED;
+function commit(node, value) {
+	if (typeof value === "function") {
+		value = value(node._value);
+		TIME++;
+	}
 	if (node._value !== value) {
 		node._value = value;
 		notify(node, FLAG_STALE);
@@ -2045,11 +2045,10 @@ function commit(node) {
 /**
  * A write to a compute. It overrides the value the fn derived, until a
  * dep changes: the fn then runs again, with the written value as prev.
- * The value waits in _pending for the tick to commit it, as a signal's
- * does, and outside any run the write is a tick of its own. An updater
- * runs at once, on the value the writes queued before it leave. A
- * disposed node takes no writes. A task, and a compute that waits on a
- * callback, have rules of their own (writeTask).
+ * In a run it is queued for the tick to commit, as a signal's write is,
+ * updater and all, and outside any run it is a tick of its own, whose
+ * updater runs at once. A disposed node takes no writes. A task, and a
+ * compute that waits on a callback, have rules of their own (writeTask).
  *
  * A compute is brought up to date before it is written, as a read
  * would: the write overrides what the fn derives now, so a change of a
@@ -2072,66 +2071,192 @@ function writeCompute(node, value) {
 		return;
 	}
 	if (flag & (FLAG_STALE | FLAG_PENDING) && !(flag & (FLAG_SCHEDULED | FLAG_RUNNING))) {
-		if (IDLE) {
-			pull(node);
-		} else {
-			/** Written from a run that it is being checked for, up the
-			 *  stack: the check throws "Cycle detected". Its own run
-			 *  comes then, and gets the write as prev. */
-			try {
-				node._refresh();
-			} catch (err) { }
-		}
+		refreshWrite(node);
 		/** Its run, or the flush after it, may have disposed it. */
 		flag = node._flag;
 		if (flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
 			return;
 		}
 	}
-	if (typeof value === "function") {
-		let current = flag & FLAG_SCHEDULED ? node._pending : node._value;
-		/** A failed compute, or one that runs after it failed, holds a
-		 *  Fault: the updater gets the value it had before. */
-		value = value(current instanceof Fault ? current._val : current);
-		/** The updater may have written or disposed it: its write was
-		 *  first. */
-		flag = node._flag;
-		if (flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
-			return;
+	if (IDLE) {
+		if (typeof value === "function") {
+			value = updateValue(node, value);
+			/** The updater may have written or disposed it: its write was
+			 *  first. */
+			if (node._flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
+				return;
+			}
 		}
-	}
-	node._pending = value;
-	if (!(flag & FLAG_SCHEDULED)) {
-		/** Outside any run it is committed as a tick of its own, and
-		 *  never enters the write queue: the drain then reads signals
-		 *  alone, as it does in a program that writes no computes. */
-		if (IDLE) {
-			transact(commitCompute, node);
-			return;
-		}
+		/** Committed as a tick of its own, which never enters the write
+		 *  queue: the drain then reads signals alone, as it does in a
+		 *  program that writes no computes. */
+		transact(commitCompute, node, value);
+	} else {
 		node._flag = flag | FLAG_SCHEDULED;
-		postSettle(node, commitCompute);
+		postSettle(node, typeof value === "function" ? updateCompute : commitCompute, value);
 	}
 }
 
 /**
- * Drain handler for a write to a compute: stores what its queued writes
- * left, and tells its readers if that changed. It runs no fn: a dep
- * that changed in the same tick left the node stale, and its run then
- * takes the written value as prev. The write replaces an error.
- * @template T
- * @param {Compute<T>} node
+ * Brings a stale or pending compute up to date before it is written
+ * (writeCompute), or changed in place (c.touch()). The caller tests
+ * that it is out of date and has no write queued: one queued already
+ * brought it up to date, and later writes in the run keep that.
+ * @param {Compute} node
  * @returns {void}
  */
-function commitCompute(node) {
+function refreshWrite(node) {
+	if (IDLE) {
+		pull(node);
+	} else {
+		/** Written from a run that it is being checked for, up the
+		 *  stack: the check throws "Cycle detected". Its own run
+		 *  comes then, and gets the write as prev. */
+		try {
+			node._refresh();
+		} catch (err) { }
+	}
+}
+
+/**
+ * Runs an updater on a compute's value. A failed compute, or one that
+ * runs after it failed, holds a Fault: the updater gets the value it
+ * had before.
+ * @template T
+ * @param {Compute<T>} node
+ * @param {function(T): T} fn
+ * @returns {T}
+ */
+function updateValue(node, fn) {
+	let current = node._value;
+	return fn(current instanceof Fault ? current._val : current);
+}
+
+/**
+ * Drain handler for an updater queued for a compute: it runs on the
+ * value the writes before it left, and its value is committed. One
+ * that throws loses its own write alone.
+ * @template T
+ * @param {Compute<T>} node
+ * @param {function(T): T} fn
+ * @returns {void}
+ */
+function updateCompute(node, fn) {
+	if (!(node._flag & (FLAG_DISPOSED | FLAG_DISPOSING))) {
+		let value = updateValue(node, fn);
+		/** What it pulled ran at this time (commit). */
+		TIME++;
+		commitCompute(node, value);
+	}
+}
+
+/**
+ * Drain handler for a write to a compute: stores the value, and tells
+ * its readers if it changed. It runs no fn: a dep that changed in the
+ * same tick left the node stale, and its run then takes the written
+ * value as prev. The write replaces an error.
+ * @template T
+ * @param {Compute<T>} node
+ * @param {T} value
+ * @returns {void}
+ */
+function commitCompute(node, value) {
 	let flag = (node._flag &= ~FLAG_SCHEDULED);
-	let value = node._pending;
-	node._pending = void 0;
 	if (flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
 		return;
 	}
 	node._flag = flag & ~FLAG_ERROR;
 	if (flag & FLAG_ERROR || node._value !== value) {
+		node._value = value;
+		node._ctime = TIME;
+		notify(node, FLAG_STALE);
+	}
+}
+
+/**
+ * c.touch(node, fn) on a compute: a write, as c.set(node, updater) is,
+ * whose updater changes the value in place. It takes the same path as
+ * writeCompute: an out of date compute runs first, a failed one gives
+ * fn the value it had before it failed, and the change replaces the
+ * error. Unlike a write, it always notifies: the value is the same
+ * object. A fn that throws changes nothing, and the error stays. A task
+ * keeps the plain touch (clockTouch): its value is its fn's to settle.
+ * @template T
+ * @param {Compute<T>} node
+ * @param {function(T): void} fn
+ * @returns {void}
+ */
+function touchCompute(node, fn) {
+	let flag = node._flag;
+	if (flag & FLAG_DISPOSING) {
+		return;
+	}
+	if (flag & (FLAG_STALE | FLAG_PENDING) && !(flag & (FLAG_SCHEDULED | FLAG_RUNNING))) {
+		refreshWrite(node);
+		/** Its run, or the flush after it, may have disposed it. */
+		flag = node._flag;
+		if (flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
+			return;
+		}
+	}
+	if (IDLE) {
+		let value = touchValue(node, fn);
+		/** fn may have disposed it. */
+		if (!(node._flag & (FLAG_DISPOSED | FLAG_DISPOSING))) {
+			transact(commitTouch, node, value);
+		}
+	} else {
+		node._flag = flag | FLAG_SCHEDULED;
+		postSettle(node, pokeCompute, fn);
+	}
+}
+
+/**
+ * Runs a touch's fn on a compute's value, and returns the value: a
+ * failed compute's is the one it had before it failed (updateValue).
+ * @template T
+ * @param {Compute<T>} node
+ * @param {function(T): void} fn
+ * @returns {T}
+ */
+function touchValue(node, fn) {
+	let value = node._value;
+	if (value instanceof Fault) {
+		value = value._val;
+	}
+	fn(value);
+	return value;
+}
+
+/**
+ * Drain handler for a touch queued for a compute, as updateCompute is
+ * for an updater: fn runs on the value the writes before it left.
+ * @template T
+ * @param {Compute<T>} node
+ * @param {function(T): void} fn
+ * @returns {void}
+ */
+function pokeCompute(node, fn) {
+	if (!(node._flag & (FLAG_DISPOSED | FLAG_DISPOSING))) {
+		let value = touchValue(node, fn);
+		/** What it pulled ran at this time (commit). */
+		TIME++;
+		commitTouch(node, value);
+	}
+}
+
+/**
+ * Commits a touch to a compute, as commitCompute commits a write, but
+ * always notifies: the value changed in place.
+ * @template T
+ * @param {Compute<T>} node
+ * @param {T} value
+ * @returns {void}
+ */
+function commitTouch(node, value) {
+	let flag = (node._flag &= ~FLAG_SCHEDULED);
+	if (!(flag & (FLAG_DISPOSED | FLAG_DISPOSING))) {
+		node._flag = flag & ~FLAG_ERROR;
 		node._value = value;
 		node._ctime = TIME;
 		notify(node, FLAG_STALE);
@@ -2150,18 +2275,31 @@ function hasWaiters(node) {
 }
 
 /**
- * Batch-drain handler for c.touch(). No value write: every one notifies,
- * as every changing write does.
+ * Drain handler for c.touch() on a signal or a task, and for a touch
+ * with no fn (a compute's with one is pokeCompute). No value write:
+ * every one notifies, as every changing write does. Its fn, if any,
+ * changes the value first, as the writes queued before it left it. A fn
+ * that throws, or disposes the node, notifies no one.
  * @template T
  * @param {Sender<T>} node
+ * @param {(function(T): void)=} fn
  */
-function poke(node) {
+function poke(node, fn) {
+	if (typeof fn === "function") {
+		let value = node._value;
+		fn(value instanceof Fault ? value._val : value);
+		/** What it pulled ran at this time (commit). */
+		TIME++;
+		if (node._flag & FLAG_DISPOSED) {
+			return;
+		}
+	}
 	notify(node, FLAG_STALE);
 }
 
 /**
- * Queues `fn(node)` on the write queue, which the drain
- * runs in order: a write (write, writeCompute, which mark it
+ * Queues `fn(node, payload)` on the write queue, which the drain
+ * runs in order: a write (write, writeCompute: a compute's is marked
  * FLAG_SCHEDULED), a c.touch(), a refresh(), or a settle made while the
  * engine is busy, such as a callback resolved from inside another
  * node's fn. Each brings its own handler, so the drain loop does not
@@ -2171,26 +2309,29 @@ function poke(node) {
  * held by the node instead.
  * @param {Sender | Disposer} node
  * @param {Function} fn
+ * @param {*=} payload
  * @returns {void}
  */
-function postSettle(node, fn) {
+function postSettle(node, fn, payload) {
 	let index = SENDER_COUNT++;
 	SENDERS[index] = /** @type {Sender} */(node);
 	UPDATES[index] = fn;
+	PAYLOADS[index] = payload;
 }
 
 /**
- * Runs fn(node) now, at idle, as a transaction, or queues it for the
- * running drain (postSettle).
+ * Runs fn(node, payload) now, at idle, as a transaction, or queues it
+ * for the running drain (postSettle).
  * @param {Sender | Disposer} node
- * @param {function(?): void} fn
+ * @param {function(?, ?): void} fn
+ * @param {*=} payload
  * @returns {void}
  */
-function runOrPost(node, fn) {
+function runOrPost(node, fn, payload) {
 	if (IDLE) {
-		transact(fn, node);
+		transact(fn, node, payload);
 	} else {
-		postSettle(node, fn);
+		postSettle(node, fn, payload);
 	}
 }
 
@@ -2209,30 +2350,38 @@ SignalProto._peek = function () {
 /**
  * c.touch() on the global `c`: a write without a new value, for a value
  * changed in place. Every subscriber runs again, as for a write that
- * changes the value. A run or a transaction queues it. Given fn, it
- * changes the value first: fn gets what a read would now, the writes
- * queued for it included, and what it returns is ignored.
+ * changes the value. Given fn, it changes the value first, and what fn
+ * returns is ignored. Outside any run, fn gets what a read would give,
+ * and the touch is a tick of its own. A run or a transaction queues it,
+ * fn and all: fn runs as the tick commits, on the value the writes
+ * queued before it left, so no run in this tick sees the change. On a
+ * compute, fn is a write, as c.set()'s updater is (touchCompute).
  * @template T
  * @param {Sender<T>} sender
  * @param {(function(T): void)=} fn
  * @returns {void}
  */
 function clockTouch(sender, fn) {
-	if (sender._flag & FLAG_DISPOSED) {
+	let flag = sender._flag;
+	if (flag & FLAG_DISPOSED) {
 		throw new Error(ILLEGAL_READ);
 	}
-	if (typeof fn === "function") {
-		fn(sender._flag & FLAG_SCHEDULED ? sender._pending : sender._peek());
-		/** fn may have disposed it. */
-		if (sender._flag & FLAG_DISPOSED) {
-			return;
-		}
+	if (sender._type & TYPE_RECEIVER && !(flag & FLAG_ASYNC) && typeof fn === "function") {
+		touchCompute(/** @type {Compute<T>} */(sender), fn);
+		return;
 	}
 	if (IDLE) {
+		if (typeof fn === "function") {
+			fn(sender._peek());
+			/** fn may have disposed it. */
+			if (sender._flag & FLAG_DISPOSED) {
+				return;
+			}
+		}
 		notify(sender, FLAG_STALE);
 		flush();
 	} else {
-		postSettle(sender, poke);
+		postSettle(sender, poke, fn);
 	}
 }
 
@@ -2995,14 +3144,14 @@ ComputeProto._dispose = function () {
 	}
 	/** A channel's log goes with it: the posts that waited for one of
 	 *  its writes to settle no longer do. */
-	if (this._fn === keepPrev && this._pending !== null) {
-		let log = this._pending;
-		this._pending = null;
+	if (this._log !== null) {
+		let log = this._log;
+		this._log = null;
 		ART._wakeLog(log);
 	}
 	let error = this._hooks !== null ? clearHooks(this) : null;
 	endContext(this);
-	this._fn = this._value = this._pending = this._fib = null;
+	this._fn = this._value = this._fib = null;
 	return error;
 };
 
@@ -5027,7 +5176,7 @@ function flush() {
 						/** A sender disposed after its write was queued takes no writes. */
 						if (!(node._flag & FLAG_DISPOSED)) {
 							try {
-								UPDATES[i](node);
+								UPDATES[i](node, PAYLOADS[i]);
 							} catch (err) {
 								/** A failing updater only loses its own write. */
 								collect(err);
@@ -5040,7 +5189,7 @@ function flush() {
 				count = SENDER_COUNT;
 				for (let i = 0; i < count; i++) {
 					SENDERS[i]._flag &= ~FLAG_SCHEDULED;
-					SENDERS[i] = UPDATES[i] = null;
+					SENDERS[i] = UPDATES[i] = PAYLOADS[i] = null;
 				}
 				SENDER_COUNT = 0;
 				if (GUARD !== null) {
@@ -5118,7 +5267,7 @@ function flush() {
 				}
 				/** The slots let go of what they held: a dispose loop the guard
 				 *  stopped leaves nodes past its count. */
-				SENDERS.length = UPDATES.length = DISPOSES.length =
+				SENDERS.length = UPDATES.length = PAYLOADS.length = DISPOSES.length =
 					COMPUTES.length = RECEIVERS.length = SUBSCRIBES.length = 0;
 				for (let i = 0; i < LEVELS.length; i++) {
 					LEVELS[i] = 0;
@@ -5352,13 +5501,13 @@ export {
 	disposeScope
 };
 /**
- * Everything the async runtime (_async.js) and anod/dom take from the
- * engine, as one object they destructure into their own bindings when
- * they load. A named import from another chunk is read through the
+ * Everything the async runtime (_async.js) and the DOM modules (dom.js,
+ * vdom.js, _html.js) take from the engine, as one object they
+ * destructure into their own bindings when they load. A named import from another chunk is read through the
  * exporting module's binding cell on every call, which V8 doesn't fold
  * or inline as well as a local constant: importing the engine's
  * functions by name cost the async paths 5%. Add new names here, not to
- * the export list. The node classes are the exception: both import them
+ * the export list. The node classes are the exception: they import them
  * from _nodes.js, as the closure compiler needs them as types.
  */
 export const CORE = {

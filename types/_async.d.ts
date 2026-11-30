@@ -59,5 +59,8 @@ declare module "./async.js" {
 		_reject: Function | null;
 	}
 
-	interface Channel<T = any> extends AsyncFields {}
+	interface Channel<T = any> extends AsyncFields {
+		/** Its post log, while posts are in it; null otherwise. */
+		_log: any;
+	}
 }

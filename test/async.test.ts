@@ -310,6 +310,7 @@ describe("async", () => {
       let captured!: TaskReader;
       const c1 = c.task((c) => {
         if (captured === void 0) {
+          // oxlint-disable-next-line anod/no-context-escape -- pins when a kept context ends
           captured = c;
         }
         c.suspend(tick(), () => c.get(s1));

@@ -218,7 +218,7 @@ var CHAIN = 0;
  * by _fiber() on first use: every run of a task or spawn makes one,
  * for its context (enterTask), and so does a sync node's controller().
  * A channel, which never runs, needs one only for its waiters: its post
- * log is in its _pending.
+ * log is in its _log.
  * @constructor
  * @implements {IFiber}
  */
@@ -378,9 +378,6 @@ function channel(value) {
 	let node = new Compute(keepPrev, FLAG_ASYNC, null, value);
 	/** It never runs: no owner, no deps, and its fn keeps the value. */
 	node._flag = FLAG_ASYNC;
-	/** Its post log, while posts are in it: a write to a channel is
-	 *  never queued in _pending (writeTask). */
-	node._pending = null;
 	return node;
 }
 
@@ -550,7 +547,7 @@ function commitTask(node, value) {
 	if (flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
 		return;
 	}
-	let log = node._pending;
+	let log = node._log;
 	if (node._fn === keepPrev && log !== null) {
 		/** A write ends an error the channel holds. */
 		let failed = (flag & FLAG_ERROR) !== 0;
@@ -1459,7 +1456,7 @@ function landPost(node) {
 	node._pending = null;
 	let target = node._target;
 	/** A disposed channel drops its log. */
-	if (writes === null || node._flag & FLAG_ERROR || target === null || target._pending === null) {
+	if (writes === null || node._flag & FLAG_ERROR || target === null || target._log === null) {
 		return;
 	}
 	if (!(target._flag & FLAG_LOADING)) {
@@ -1482,10 +1479,10 @@ function landPost(node) {
  * @returns {void}
  */
 function enterPost(node, target) {
-	let log = target._pending;
+	let log = target._log;
 	if (log === null) {
 		let value = target._value;
-		log = target._pending = [target._flag & FLAG_ERROR ? value._val : value];
+		log = target._log = [target._flag & FLAG_ERROR ? value._val : value];
 	}
 	log.push(node, keep);
 }
@@ -1498,7 +1495,7 @@ function enterPost(node, target) {
  * @returns {void}
  */
 function leavePost(node, target) {
-	let log = target._pending;
+	let log = target._log;
 	for (let i = 1; i < log.length; i += 2) {
 		if (log[i] === node) {
 			log.splice(i, 2);
@@ -1506,7 +1503,7 @@ function leavePost(node, target) {
 		}
 	}
 	if (log.length === 1) {
-		target._pending = null;
+		target._log = null;
 	}
 }
 
@@ -1521,7 +1518,7 @@ function leavePost(node, target) {
  * @returns {void}
  */
 function guess(node, task, write) {
-	let log = task._pending;
+	let log = task._log;
 	let failed = (task._flag & FLAG_ERROR) !== 0;
 	if (failed) {
 		task._value = task._value._val;
@@ -1605,7 +1602,7 @@ function refold(task, log, changed) {
  */
 function canSend(node) {
 	let target = node._target;
-	let log = target !== null ? target._pending : null;
+	let log = target !== null ? target._log : null;
 	return log === null || log[1] === node;
 }
 
@@ -1766,7 +1763,7 @@ function settlePost(node, value) {
 	let flag = node._flag;
 	let failed = (flag & FLAG_ERROR) !== 0;
 	let target = node._target;
-	let log = target !== null ? target._pending : null;
+	let log = target !== null ? target._log : null;
 	node._flag = flag & FLAG_ERROR;
 	node._send = REGRET;
 	node._resolve = node._reject = node._target = null;
@@ -1786,7 +1783,7 @@ function settlePost(node, value) {
 	tick();
 	if (log.length === 1) {
 		target._flag &= ~FLAG_LOADING;
-		target._pending = null;
+		target._log = null;
 		target._ctime = now();
 		settleTask(target, true);
 		/** What its waiters pulled ran at this time. */

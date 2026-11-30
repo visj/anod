@@ -35,10 +35,12 @@ describe("a context outside its run", () => {
         const r = c.root((c) => {
             c.effect((c) => {
                 c.get(a);
+                // oxlint-disable-next-line anod/no-context-escape -- pins that a read through a kept context throws
                 kept = c;
             });
             c.effect((c) => {
                 /** A helper that closes over the other context. */
+                // oxlint-disable-next-line anod/no-outer-context -- pins that a read through a kept context throws
                 expect(() => kept.get(b)).toThrow();
                 seen.push(c.get(b));
             });

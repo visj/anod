@@ -208,6 +208,40 @@ describe("writers", () => {
 	});
 });
 
+describe("plain values", () => {
+	test("a writer given a plain value writes it once, with no node", () => {
+		page(`<p id="t">old</p><p id="a"></p><p id="c" class="x"></p><input id="i">`);
+		const r = c.root((c) => {
+			c.text("#t", 42);
+			c.attr("#a", "data-n", 7);
+			c.attr("#a", "aria-busy", true);
+			c.class("#c", "on", true);
+			c.class("#c", "off", void 0);
+			c.class("#a", "y z");
+			c.prop("#i", "value", "v");
+			c.show("#a", false);
+		});
+		expect(one("#t").textContent).toBe("42");
+		expect(one("#a").getAttribute("data-n")).toBe("7");
+		expect(one("#a").getAttribute("aria-busy")).toBe("true");
+		expect(one("#a").className).toBe("y z");
+		expect(one("#a").hidden).toBe(true);
+		expect(one("#c").className).toBe("x on");
+		expect(one<HTMLInputElement>("#i").value).toBe("v");
+		c.dispose(r);
+	});
+
+	test("a plain value in a fresh row is written over its template's text", () => {
+		page(`<ul><template><li><span class="n">tpl</span></li></template></ul>`);
+		const items = c.signal<Item[]>([{ id: 1, name: "a" }, { id: 2, name: "tpl" }]);
+		const r = c.mount("body", (c) => c.each("ul", items, (c, el, item) => {
+			c.text(".n", c.peek(item).name);
+		}, "id"));
+		expect(names()).toEqual(["a", "tpl"]);
+		c.dispose(r);
+	});
+});
+
 describe("events", () => {
 	test("on attaches to each match, batches, and detaches on dispose", () => {
 		page(`<button>a</button><button>b</button>`);
@@ -342,6 +376,136 @@ function names() {
 }
 
 describe("each", () => {
+	test("a fresh row's selectors find their template's elements, in every row and every nested list", () => {
+		page(`<ul><template><li><b class="n"></b><i class="m"></i><ol><template><li><span class="k"></span></li></template></ol></li></template></ul>`);
+		type Row = { id: number; name: string; kids: Item[] };
+		const items = c.signal<Row[]>([
+			{ id: 1, name: "a", kids: [{ id: 1, name: "x" }, { id: 2, name: "y" }] },
+			{ id: 2, name: "b", kids: [{ id: 3, name: "z" }] },
+		]);
+		const r = c.mount("body", (c) => c.each("ul", items, (c, el, item) => {
+			c.text(".n", (c) => c.get(item).name);
+			c.each("ol", (c) => c.get(item).kids, (c, el, kid) => {
+				c.text(".k", (c) => c.get(kid).name);
+			}, "id");
+			c.text(".m", (c) => c.get(item).name + "!");
+		}, "id"));
+		const text = () => Array.from(document.querySelectorAll("ul > li"), (li) => li.querySelector(".n")!.textContent + li.querySelector(".m")!.textContent + ":" + Array.from(li.querySelectorAll(".k"), (k) => k.textContent).join(""));
+		expect(text()).toEqual(["aa!:xy", "bb!:z"]);
+		c.set(items, [{ id: 3, name: "c", kids: [] }, ...c.peek(items)]);
+		expect(text()).toEqual(["cc!:", "aa!:xy", "bb!:z"]);
+		c.dispose(r);
+	});
+
+	test("rows after the first find their selectors without querySelectorAll", () => {
+		page(`<ul><template><li><b class="n"></b><i class="m"></i></li></template></ul>`);
+		const items = c.signal<Item[]>([]);
+		const r = c.mount("body", (c) => c.each("ul", items, (c, el, item) => {
+			c.text(".n", (c) => c.get(item).name);
+			c.text(".m", (c) => c.get(item).id);
+		}, "id"));
+		const proto = Element.prototype as unknown as { querySelectorAll: (s: string) => NodeList };
+		const qsa = proto.querySelectorAll;
+		let calls = 0;
+		proto.querySelectorAll = function (this: Element, sel: string) {
+			calls++;
+			return qsa.call(this, sel);
+		};
+		try {
+			c.set(items, [{ id: 1, name: "a" }, { id: 2, name: "b" }, { id: 3, name: "c" }, { id: 4, name: "d" }]);
+		} finally {
+			proto.querySelectorAll = qsa;
+		}
+		expect(calls).toBe(2);
+		expect(names()).toEqual(["a1", "b2", "c3", "d4"]);
+		c.dispose(r);
+	});
+
+	test("a fresh row's listeners fire; one it attached outside the row goes when the row does", () => {
+		page(`<ul><template><li><button>x</button></li></template></ul>`);
+		const items = c.signal<Item[]>([{ id: 1, name: "a" }, { id: 2, name: "b" }]);
+		const log: string[] = [];
+		const r = c.mount("body", (c) => c.each("ul", items, (c, el, item) => {
+			c.on("button", "click", () => log.push("b" + c.peek(item).id));
+			c.on("", "click", () => log.push("li" + c.peek(item).id));
+			c.on(document, "ping", () => log.push("doc" + c.peek(item).id));
+		}, "id"));
+		document.querySelectorAll("button")[1].click();
+		document.dispatchEvent(new Event("ping"));
+		expect(log).toEqual(["b2", "li2", "doc1", "doc2"]);
+		c.set(items, [{ id: 2, name: "b" }]);
+		log.length = 0;
+		document.dispatchEvent(new Event("ping"));
+		expect(log).toEqual(["doc2"]);
+		c.dispose(r);
+	});
+
+	test("a row fn that changes its markup first is matched by querySelectorAll", () => {
+		page(`<ul><template><li><b class="n"></b><b class="m"></b><i class="m"></i></li></template></ul>`);
+		const items = c.signal<Item[]>([{ id: 1, name: "a" }, { id: 2, name: "b" }]);
+		const r = c.mount("body", (c) => c.each("ul", items, (c, el, item) => {
+			el.firstElementChild!.remove();
+			c.text(".m", (c) => c.get(item).name);
+		}, "id"));
+		expect(Array.from(document.querySelectorAll("li"), (li) => li.innerHTML)).toEqual([
+			`<b class="m">a</b><i class="m">a</i>`,
+			`<b class="m">b</b><i class="m">b</i>`,
+		]);
+		c.dispose(r);
+	});
+
+	test("selectors after c.html() in a row match its new markup", () => {
+		page(`<ul><template><li><p class="body"><b class="n"></b></p></li></template></ul>`);
+		const items = c.signal<Item[]>([{ id: 1, name: "a" }]);
+		const r = c.mount("body", (c) => c.each("ul", items, (c, el, item) => {
+			c.html(".body", c.signal(`<i>x</i><b class="n"></b>`));
+			c.text(".body .n", (c) => c.get(item).name);
+		}, "id"));
+		expect(one("li").innerHTML).toBe(`<p class="body"><i>x</i><b class="n">a</b></p>`);
+		c.dispose(r);
+	});
+
+	test("clearing a container that holds only the rows and the template empties it at once, and unbinds them", () => {
+		page(`<ul><template><li><span class="n"></span></li></template></ul>`);
+		const log: number[] = [];
+		const items = c.signal<Item[]>([{ id: 1, name: "a" }, { id: 2, name: "b" }]);
+		const r = c.mount("body", (c) => c.each("ul", items, (c, el, item) => {
+			c.cleanup(() => log.push(c.peek(item).id));
+			c.text(".n", (c) => c.get(item).name);
+		}, "id"));
+		c.set(items, []);
+		expect(names()).toEqual([]);
+		expect(one("ul").childNodes.length).toBe(1);
+		expect(one("ul").lastElementChild!.localName).toBe("template");
+		expect(log).toEqual([1, 2]);
+		c.set(items, [{ id: 3, name: "c" }]);
+		expect(names()).toEqual(["c"]);
+		c.dispose(r);
+	});
+
+	test("clearing a container that holds more, as whitespace, removes only the rows", () => {
+		page(`<ul> <template><li><span class="n"></span></li></template> </ul>`);
+		const items = c.signal<Item[]>([]);
+		const r = c.mount("body", (c) => c.each("ul", items, rowFn(), "id"));
+		c.set(items, [{ id: 1, name: "a" }, { id: 2, name: "b" }]);
+		c.set(items, []);
+		expect(names()).toEqual([]);
+		expect(one("ul").childNodes.length).toBe(3);
+		c.dispose(r);
+	});
+
+	test("replacing every row clones the new ones in order, before the template", () => {
+		page(`<ul><template><li><span class="n"></span></li></template></ul>`);
+		const items = c.signal<Item[]>([{ id: 1, name: "a" }, { id: 2, name: "b" }]);
+		const r = c.mount("body", (c) => c.each("ul", items, rowFn(), "id"));
+		c.set(items, [{ id: 3, name: "c" }, { id: 4, name: "d" }, { id: 5, name: "e" }]);
+		expect(names()).toEqual(["c", "d", "e"]);
+		expect(one("ul").lastElementChild!.localName).toBe("template");
+		c.set(items, [{ id: 4, name: "D" }, { id: 6, name: "f" }]);
+		expect(names()).toEqual(["D", "f"]);
+		c.dispose(r);
+	});
+
 	test("hydrates the server's rows, trims the extra ones", () => {
 		page(`<ul><li><span class="n">a</span></li><li><span class="n">b</span></li><li><span class="n">c</span></li><template><li><span class="n"></span></li></template></ul>`);
 		const first = one("li");
@@ -773,6 +937,7 @@ describeDev("the global c inside a scope", () => {
 		let error: unknown = null;
 		const e = c.effect(() => {
 			try {
+				// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
 				c.model("#m", s);
 			} catch (err) {
 				error = err;
@@ -788,6 +953,7 @@ describeDev("the global c inside a scope", () => {
 		let error: unknown = null;
 		const r = c.mount("#a", () => {
 			try {
+				// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
 				c.signal(1);
 			} catch (err) {
 				error = err;

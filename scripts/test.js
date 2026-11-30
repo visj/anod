@@ -48,6 +48,10 @@ const runs = [
     { name: 'bun dom', cmd: 'bun', args: ['test', './test/dom/dom.run.ts'] },
     { name: 'bun dom dist', cmd: 'bun', args: ['test', '--conditions=dist', './test/dom/dom.run.ts'] },
     { name: 'bun dom dev', cmd: 'bun', args: ['test', '--conditions=development', './test/dom/dom.run.ts'] },
+    /** anod/vdom, the same way: it installs c.render() on every context. */
+    { name: 'bun vdom', cmd: 'bun', args: ['test', './test/vdom/vdom.run.ts'] },
+    { name: 'bun vdom dist', cmd: 'bun', args: ['test', '--conditions=dist', './test/vdom/vdom.run.ts'] },
+    { name: 'bun vdom dev', cmd: 'bun', args: ['test', '--conditions=development', './test/vdom/vdom.run.ts'] },
 ];
 
 /**
@@ -56,7 +60,7 @@ const runs = [
  * (types/_core.d.ts, types/_async.d.ts). A test that misuses the API on
  * purpose says so with @ts-expect-error.
  */
-for (const [label, project] of [['Public types', 'tsconfig.json'], ['Test types', 'test/tsconfig.json'], ['DOM test types', 'test/dom/tsconfig.json']]) {
+for (const [label, project] of [['Public types', 'tsconfig.json'], ['Test types', 'test/tsconfig.json'], ['DOM test types', 'test/dom/tsconfig.json'], ['VDOM test types', 'test/vdom/tsconfig.json']]) {
     const tsc = spawnSync('bun', ['x', 'tsc', '-p', project, '--noEmit'], { encoding: 'utf8' });
     if (tsc.status !== 0) {
         console.error(tsc.stdout + tsc.stderr);
@@ -64,6 +68,25 @@ for (const [label, project] of [['Public types', 'tsconfig.json'], ['Test types'
         process.exit(1);
     }
     console.log(`${label} checked.`);
+}
+
+/**
+ * The lint: oxlint with anod's own plugin (packages/oxlint-plugin-anod),
+ * which checks each context is used where it belongs. A test that misuses
+ * a context on purpose says so with an oxlint-disable comment; one that
+ * no longer needs it fails the lint. The plugin's own tests run first.
+ */
+for (const [label, cmd, cmdArgs] of [
+    ['Lint plugin tests', 'node', ['--test', 'packages/oxlint-plugin-anod/test/']],
+    ['Lint', 'node_modules/.bin/oxlint', ['--report-unused-disable-directives-severity=error', 'test']],
+]) {
+    const lint = spawnSync(cmd, cmdArgs, { encoding: 'utf8' });
+    if (lint.status !== 0) {
+        console.error(lint.stdout + lint.stderr);
+        console.error(`${label} failed.`);
+        process.exit(1);
+    }
+    console.log(`${label} passed.`);
 }
 
 if (!args.includes('--no-build')) {

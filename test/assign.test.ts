@@ -339,7 +339,7 @@ describe("Signal.set", () => {
     });
 
     /** Changed 2026-11-23 (snapshot): an updater runs at the c.set call, and reads the snapshot. */
-    test("an updater that reads a derived value mid-batch sees the snapshot, and leaves it fresh for the writes after it", () => {
+    test("an updater that reads a derived value mid-batch sees the writes queued before it, and leaves it fresh for the writes after it", () => {
       const price = c.signal(10), qty = c.signal(1), history = c.signal<string[]>([]);
       const seen: string[] = [];
       const total = c.compute((cx) => cx.get(price) * cx.get(qty));
@@ -350,7 +350,8 @@ describe("Signal.set", () => {
         c.set(history, (h) => h.concat([c.peek(label) as string]));
         c.set(price, 20);
       });
-      expect(c.peek(history)).toEqual(["$10"]);
+      /** Changed 2026-11-30: the updater runs as the tick commits, after the write of qty. */
+      expect(c.peek(history)).toEqual(["$20"]);
       expect(c.peek(label)).toBe("$40");
       expect(seen).toEqual(["$10", "$40"]);
     });
@@ -365,7 +366,8 @@ describe("Signal.set", () => {
         c.set(log, (l) => l.concat([c.peek(dbl) as number]));
         c.set(s, 5);
       });
-      expect(c.peek(log)).toEqual([0]);
+      /** Changed 2026-11-30: the updater runs as the tick commits, after the first write of s. */
+      expect(c.peek(log)).toEqual([14]);
       expect(c.peek(dbl)).toBe(10);
       expect(seen).toEqual([0, 10]);
     });

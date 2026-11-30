@@ -46,7 +46,7 @@ Readers of a task run when it starts loading again, while it keeps its old value
 
 * It takes the place of the task's own load, if the fn is loading at that moment. That load started before the write, so it can only bring older data: its controller is aborted, and what it delivers later is dropped. Nodes waiting on the task resume with the written value.
 * It never runs the task. A task whose dependency has changed still loads when it is next read, and gets the written value as `prev`.
-* An updater, `c.set(task, (value) => next)`, runs when the write lands, not at the call as a signal's does.
+* An updater, `c.set(task, (value) => next)`, runs when the write lands, as a signal's does in a run, and from outside any run too.
 
 For state that posts write, with guesses shown until the server answers, use a [channel](posts-and-guards.md#channels-and-posts-channel-cpost).
 

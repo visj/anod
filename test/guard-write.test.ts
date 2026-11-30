@@ -156,22 +156,21 @@ describe("a guarded write", () => {
 		const a = c.signal(0);
 		const b = c.signal(0);
 		let runs = 0;
-		let given = null;
-		let self = null;
+		let given = false;
 		const r = c.root((r) => {
-			self = r.effect((c) => {
+			r.effect((c) => {
 				runs++;
 				c.get(a);
 				c.get(b);
 				c.guard((g) => {
-					given = g;
+					given = g === c;
 					g.set(a, 1);
 					r.set(b, 1);
 				});
 			});
 		});
 		await settle();
-		expect(given).toBe(self);
+		expect(given).toBe(true);
 		expect(c.peek(a)).toBe(1);
 		expect(c.peek(b)).toBe(1);
 		expect(runs).toBe(1);
