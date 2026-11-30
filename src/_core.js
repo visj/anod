@@ -1,18 +1,10 @@
 import {
 	Context,
 	Disposer,
-	Factory,
 	Owner,
 	Sender,
 	Receiver,
-	Resolver,
-	IFiber,
-	ICompute,
-	IEffect,
-	AsyncSender,
 	AsyncReceiver,
-	AsyncDisposer,
-	ISubscribe,
 	Hooks
 } from "./types.js";
 import { AsyncRuntime } from "./art.js";
@@ -27,7 +19,6 @@ import {
 	FLAG_CLEANING,
 	FLAG_CURSOR,
 	FLAG_DISPOSED,
-	FLAG_DISPOSING,
 	FLAG_EAGER,
 	FLAG_EQUAL,
 	FLAG_ERROR,
@@ -503,9 +494,6 @@ function makeScope(owner, fn, args) {
 		throw new Error(ILLEGAL_READ);
 	}
 	let scope = new Scope((owner._type & TYPE_OWNER) !== 0 ? /** @type {Owner} */(owner) : null, owner._level, args);
-	/** Made in a swept subtree, it is swept: what it makes is born
-	 *  swept too (own). */
-	scope._flag = flag & FLAG_DISPOSING;
 	transact(startScope, scope, fn, args);
 	return scope;
 }
@@ -1043,7 +1031,7 @@ function removeDep(deps, i) {
 }
 
 /**
- * Removes receiver from all its deps' subscriber lists. One swept
+ * Removes receiver from all its deps' subscriber lists. One disposed
  * during its own run may hold deps that run read first, pushed as
  * [sender, 0] to be linked when it ends (see _read): they are only
  * dropped. _dep1 is always linked. _deps goes last: an unlink may move
@@ -1070,22 +1058,6 @@ function clearDeps(receiver) {
 	}
 }
 
-/**
- * Unlinks a receiver being disposed from its deps. A swept bound one
- * only holds its dep, unlinked. A swept unbound one holds none, unless
- * its run threw after the sweep, past the tail that unlinks what it
- * linked since (a setup run's deps).
- * @param {Receiver} node
- * @param {number} flag - its flags before the disposal
- * @returns {void}
- */
-function dropDeps(node, flag) {
-	if ((flag & (FLAG_DISPOSING | FLAG_BOUND)) === (FLAG_DISPOSING | FLAG_BOUND)) {
-		node._dep1 = null;
-	} else {
-		clearDeps(node);
-	}
-}
 
 /**
  * Nulls out sender's subscriber list on disposal.
@@ -1395,9 +1367,8 @@ var NOTIFY_DEPTH = 256;
 
 /**
  * Marks every subscriber of `node` with `flag`, and wakes (_receive)
- * the ones that were neither pending nor stale already. Disposed and
- * swept subscribers are marked but not woken; _receive
- * tests these too. A compute that wakes marks its own subscribers
+ * the ones that were neither pending nor stale already. Disposed
+ * subscribers are marked but not woken; _receive tests this too. A compute that wakes marks its own subscribers
  * pending, recursing until NOTIFY_DEPTH (notifyAt), and on a stack of
  * its own past it (notifyDown).
  * @param {Sender} node
@@ -1424,7 +1395,7 @@ function notifyAt(node, flag, depth) {
 	if (sub !== null) {
 		let flags = sub._flag;
 		sub._flag |= flag;
-		if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_DISPOSING))) {
+		if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED))) {
 			sub._receive(depth);
 		}
 	}
@@ -1436,7 +1407,7 @@ function notifyAt(node, flag, depth) {
 			let flags = sub._flag;
 			sub._flag |= flag;
 			if (
-				!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_DISPOSING))
+				!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED))
 			) {
 				sub._receive(depth);
 			}
@@ -1481,7 +1452,7 @@ function notifyDown(node) {
 		}
 		let flags = sub._flag;
 		sub._flag = flags | FLAG_PENDING;
-		if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_DISPOSING))) {
+		if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED))) {
 			if (sub._type & TYPE_SENDER) {
 				/** ComputeProto._receive, inline. */
 				if (flags & (FLAG_EAGER | FLAG_ASYNC | FLAG_LOADING)) {
@@ -1848,15 +1819,15 @@ function checkCycle(base) {
 
 /**
  * Marks a node stale, as notify() marks a subscriber, and wakes it if
- * nothing had yet. Disposed and swept nodes are marked but not
- * woken, as there. The drain handler for a queued refresh().
+ * nothing had yet. Disposed nodes are marked but not woken, as
+ * there. The drain handler for a queued refresh().
  * @param {Compute | Effect} node
  * @returns {void}
  */
 function markStale(node) {
 	let flag = node._flag;
 	node._flag = flag | FLAG_STALE;
-	if (!(flag & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_DISPOSING))) {
+	if (!(flag & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED))) {
 		node._receive(NOTIFY_DEPTH);
 	}
 }
@@ -1897,7 +1868,12 @@ function refreshNode(node) {
 	}
 	/** A channel has no fn to run. */
 	if (node._type & TYPE_RECEIVER && node._fn !== keepPrev) {
-		runOrPost(node, markStale);
+		/** At idle a transaction; in a drain, queued for it. */
+		if (IDLE) {
+			transact(markStale, node, void 0);
+		} else {
+			postSettle(node, markStale, void 0);
+		}
 	}
 }
 
@@ -1990,7 +1966,7 @@ function commit(node, value) {
  */
 function writeCompute(node, value) {
 	let flag = node._flag;
-	if (flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
+	if (flag & FLAG_DISPOSED) {
 		return;
 	}
 	if (flag & FLAG_ASYNC) {
@@ -2001,7 +1977,7 @@ function writeCompute(node, value) {
 		refreshWrite(node);
 		/** Its run, or the flush after it, may have disposed it. */
 		flag = node._flag;
-		if (flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
+		if (flag & FLAG_DISPOSED) {
 			return;
 		}
 	}
@@ -2010,7 +1986,7 @@ function writeCompute(node, value) {
 			value = updateValue(node, value);
 			/** The updater may have written or disposed it: its write was
 			 *  first. */
-			if (node._flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
+			if (node._flag & FLAG_DISPOSED) {
 				return;
 			}
 		}
@@ -2069,7 +2045,7 @@ function updateValue(node, fn) {
  * @returns {void}
  */
 function updateCompute(node, fn) {
-	if (!(node._flag & (FLAG_DISPOSED | FLAG_DISPOSING))) {
+	if (!(node._flag & FLAG_DISPOSED)) {
 		let value = updateValue(node, fn);
 		/** What it pulled ran at this time (commit). */
 		TIME++;
@@ -2089,7 +2065,7 @@ function updateCompute(node, fn) {
  */
 function commitCompute(node, value) {
 	let flag = (node._flag &= ~FLAG_SCHEDULED);
-	if (flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
+	if (flag & FLAG_DISPOSED) {
 		return;
 	}
 	node._flag = flag & ~FLAG_ERROR;
@@ -2115,21 +2091,18 @@ function commitCompute(node, value) {
  */
 function touchCompute(node, fn) {
 	let flag = node._flag;
-	if (flag & FLAG_DISPOSING) {
-		return;
-	}
 	if (flag & (FLAG_STALE | FLAG_PENDING) && !(flag & (FLAG_SCHEDULED | FLAG_RUNNING))) {
 		refreshWrite(node);
 		/** Its run, or the flush after it, may have disposed it. */
 		flag = node._flag;
-		if (flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
+		if (flag & FLAG_DISPOSED) {
 			return;
 		}
 	}
 	if (IDLE) {
 		let value = touchValue(node, fn);
 		/** fn may have disposed it. */
-		if (!(node._flag & (FLAG_DISPOSED | FLAG_DISPOSING))) {
+		if (!(node._flag & FLAG_DISPOSED)) {
 			transact(commitTouch, node, value);
 		}
 	} else {
@@ -2164,7 +2137,7 @@ function touchValue(node, fn) {
  * @returns {void}
  */
 function pokeCompute(node, fn) {
-	if (!(node._flag & (FLAG_DISPOSED | FLAG_DISPOSING))) {
+	if (!(node._flag & FLAG_DISPOSED)) {
 		let value = touchValue(node, fn);
 		/** What it pulled ran at this time (commit). */
 		TIME++;
@@ -2182,7 +2155,7 @@ function pokeCompute(node, fn) {
  */
 function commitTouch(node, value) {
 	let flag = (node._flag &= ~FLAG_SCHEDULED);
-	if (!(flag & (FLAG_DISPOSED | FLAG_DISPOSING))) {
+	if (!(flag & FLAG_DISPOSED)) {
 		node._flag = flag & ~FLAG_ERROR;
 		node._value = value;
 		node._ctime = TIME;
@@ -2244,22 +2217,6 @@ function postSettle(node, fn, payload) {
 	SENDERS[index] = /** @type {Sender} */(node);
 	UPDATES[index] = fn;
 	PAYLOADS[index] = payload;
-}
-
-/**
- * Runs fn(node, payload) now, at idle, as a transaction, or queues it
- * for the running drain (postSettle).
- * @param {Sender | Disposer} node
- * @param {function(?, ?): void} fn
- * @param {*=} payload
- * @returns {void}
- */
-function runOrPost(node, fn, payload) {
-	if (IDLE) {
-		transact(fn, node, payload);
-	} else {
-		postSettle(node, fn, payload);
-	}
 }
 
 /**
@@ -2775,18 +2732,12 @@ ComputeProto._update = function () {
 	 *  ended in the setup branch, unless the run threw. */
 	let state = (this._flag &= ~(FLAG_STALE | FLAG_PENDING | FLAG_RUNNING));
 
-	/** Async, swept in its run, or with finalizers to run. A disposal
-	 *  waits for the run to end (dispose). The masks fold to one
+	/** Async, or with finalizers to run. The masks fold to one
 	 *  constant: a sync compute pays a single test. */
-	if (state & (FLAG_ASYNC | FLAG_DISPOSING | FLAG_FINALIZE)) {
-		/** Swept in its run: what the run linked after the sweep is
-		 *  unlinked again. A bound run links nothing. */
-		if ((state & (FLAG_DISPOSING | FLAG_BOUND)) === FLAG_DISPOSING) {
-			clearDeps(this);
-		}
+	if (state & (FLAG_ASYNC | FLAG_FINALIZE)) {
 		/** A stable task tracks the reads of its whole first activation,
 		 *  its steps' too: it stays in setup until that settles. */
-		if ((flag & (FLAG_TRACKING | FLAG_SETUP)) === FLAG_SETUP && !(state & FLAG_DISPOSING)) {
+		if ((flag & (FLAG_TRACKING | FLAG_SETUP)) === FLAG_SETUP) {
 			state = this._flag |= FLAG_SETUP;
 		}
 		/** A task's run hands its result to the async runtime: a
@@ -2845,7 +2796,7 @@ ComputeProto._update = function () {
  * to re-run in the flush rather than on its next read. In-flight
  * async work is left alone: the notice may resolve to no change, so
  * it is only torn down when the node actually re-runs (_update) or is
- * disposed. A swept or disposed compute is never woken.
+ * disposed. A disposed compute is never woken.
  * @this {Compute}
  * @param {number=} depth - how much deeper notify() may recurse: a call
  *     from outside notify() passes NOTIFY_DEPTH. Every call that can
@@ -2860,12 +2811,11 @@ ComputeProto._receive = function (depth) {
 			(FLAG_EAGER |
 				FLAG_ASYNC |
 				FLAG_LOADING |
-				FLAG_DISPOSING |
 				FLAG_DISPOSED)
 		)
 	) {
 		notifyAt(this, FLAG_PENDING, depth - 1);
-	} else if (flag & (FLAG_DISPOSING | FLAG_DISPOSED)) {
+	} else if (flag & FLAG_DISPOSED) {
 		return;
 	} else {
 		/** A loading task that nothing pulls stays lazy, but a dep that
@@ -2889,7 +2839,7 @@ ComputeProto._dispose = function () {
 	 *  cleanupRun. */
 	this._flag = FLAG_DISPOSED | (flag & FLAG_FINALIZE);
 	clearSubs(this);
-	dropDeps(this, flag);
+	clearDeps(this);
 	if (this._fib !== null) {
 		ART._dropFiber(this);
 	}
@@ -2954,7 +2904,7 @@ EffectProto._update = function () {
 	let flag = this._flag;
 	/** A soft shield's node does not re-run while its run loads: its
 	 *  flags stay, and the settle replays the change. */
-	if ((flag & (FLAG_SOFT | FLAG_LOADING)) === (FLAG_SOFT | FLAG_LOADING)) {
+	if (flag & FLAG_SOFT && flag & FLAG_LOADING) {
 		return;
 	}
 	/** Tear down the previous activation's fiber: its controller is
@@ -3089,14 +3039,9 @@ EffectProto._update = function () {
 		}
 	}
 
-	/** Async, swept in its run, or with finalizers. The masks fold to
-	 *  one constant: a sync effect pays a single test. */
-	if (flag & (FLAG_ASYNC | FLAG_DISPOSING | FLAG_FINALIZE)) {
-		/** Swept in its run: what the run linked after the sweep is
-		 *  unlinked again. A bound run links nothing. */
-		if ((flag & (FLAG_DISPOSING | FLAG_BOUND)) === FLAG_DISPOSING) {
-			clearDeps(this);
-		}
+	/** Async, or with finalizers. The masks fold to one constant: a
+	 *  sync effect pays a single test. */
+	if (flag & (FLAG_ASYNC | FLAG_FINALIZE)) {
 		/** A spawn's run hands its result to the async runtime: a
 		 *  callback or a promise holds it loading. */
 		if (flag & FLAG_ASYNC && ART._runSpawn(this, value, flag, base)) {
@@ -3121,7 +3066,7 @@ EffectProto._update = function () {
  */
 EffectProto._receive = function () {
 	let flag = this._flag;
-	if (flag & (FLAG_DISPOSING | FLAG_DISPOSED)) {
+	if (flag & FLAG_DISPOSED) {
 		return;
 	}
 	if (this._owned === null && !(flag & FLAG_SCOPE)) {
@@ -3140,7 +3085,7 @@ EffectProto._dispose = function () {
 	/** The finalizers of a run still in flight are kept, for clearRun,
 	 *  and its recover handlers, for the teardown's error. */
 	this._flag = FLAG_DISPOSED | (flag & (FLAG_FINALIZE | FLAG_RECOVER));
-	dropDeps(this, flag);
+	clearDeps(this);
 	/** As on a re-run: abort, then the finalizers of a run still in
 	 *  flight, then the children, then the cleanups. */
 	if (this._fib !== null) {
@@ -3177,7 +3122,7 @@ SubscribeProto._update = function () {
  * @returns {void}
  */
 SubscribeProto._receive = function () {
-	if (!(this._flag & (FLAG_DISPOSING | FLAG_DISPOSED))) {
+	if (!(this._flag & FLAG_DISPOSED)) {
 		SUBSCRIBES[SUBSCRIBE_COUNT++] = this;
 	}
 };
@@ -3187,9 +3132,8 @@ SubscribeProto._receive = function () {
  * @returns {null} no error: a subscription has no teardown of its own
  */
 SubscribeProto._dispose = function () {
-	let flag = this._flag;
 	this._flag = FLAG_DISPOSED;
-	dropDeps(this, flag);
+	clearDeps(this);
 	this._fn = this._args = this._value = this._owner = null;
 	return null;
 };
@@ -3547,10 +3491,8 @@ function addOwned(owner, child) {
 /**
  * Gives a new node to the context that creates it, before its first
  * run: an owner adopts it, so a child that throws on its first run is
- * owned already, and a bound node links its dep. Made in a swept
- * subtree, it is born swept: it links nothing, and its dep is a
- * reference (sweep); an effect still runs once now if it is due. A
- * disposed owner creates nothing.
+ * owned already, and a bound node links its dep. A disposed owner
+ * creates nothing.
  * @param {Owner | Clock} owner
  * @param {Receiver} node
  * @returns {void}
@@ -3563,9 +3505,7 @@ function own(owner, node) {
 	if (flag & FLAG_DISPOSED) {
 		throw new Error(ILLEGAL_READ);
 	}
-	if (flag & FLAG_DISPOSING) {
-		node._flag = (node._flag | FLAG_DISPOSING) & ~(FLAG_TRACKING | FLAG_SETUP);
-	} else if (node._flag & FLAG_BOUND) {
+	if (node._flag & FLAG_BOUND) {
 		node._dep1slot = connect(/** @type {Sender} */(node._dep1), node, -1);
 	}
 	if (owner._type & TYPE_OWNER) {
@@ -3843,16 +3783,6 @@ function purge(owner) {
 }
 
 /**
- * Whether a walk up the owners goes on through `node`: an owner that
- * is not torn down.
- * @param {Owner | Receiver | Clock} node
- * @returns {boolean}
- */
-function isOwner(node) {
-	return (node._type & TYPE_OWNER) !== 0 && !(node._flag & FLAG_DISPOSED);
-}
-
-/**
  * Removes `item` from an unordered list without allocating: the last
  * item takes its place.
  * @template T
@@ -4064,8 +3994,8 @@ function firstAt(error, err, mark) {
 
 /**
  * One Defect for a list of single Defects: a new one for the main error,
- * the first of the highest type, with the others in its `inner`, in
- * order. A lone error is itself.
+ * the first, with the others in its `inner`, in order. Every error that
+ * leaves anod is a panic (collect). A lone error is itself.
  * @param {Array<Defect>} list - taken over
  * @returns {Defect}
  */
@@ -4073,15 +4003,8 @@ function joinAll(list) {
 	if (list.length === 1) {
 		return list[0];
 	}
-	let top = 0;
-	for (let i = 1; i < list.length; i++) {
-		if (list[i].type > list[top].type) {
-			top = i;
-		}
-	}
-	let main = list[top];
+	let main = list.shift();
 	let error = new Defect(main.error, main.type);
-	list.splice(top, 1);
 	error.inner = list;
 	return error;
 }
@@ -4460,15 +4383,10 @@ function flushEffects(queue, count) {
 		/** The pre-run check is inside the try: a throw from it, such as
 		 *  a cycle, is the node's error too, and the queue drains on. */
 		try {
-			/** A node swept after it was queued does not run. */
-			if (
-				(node._flag & (FLAG_STALE | FLAG_DISPOSING)) === FLAG_STALE ||
-				((node._flag & (FLAG_PENDING | FLAG_DISPOSING)) === FLAG_PENDING &&
-					needsUpdate(node))
-			) {
+			if (node._flag & FLAG_STALE || (node._flag & FLAG_PENDING && needsUpdate(node))) {
 				FENCE = SEED;
 				node._update();
-			} else if (!(node._flag & FLAG_DISPOSING)) {
+			} else {
 				node._flag &= ~(FLAG_STALE | FLAG_PENDING);
 			}
 		} catch (error) {
@@ -4493,12 +4411,7 @@ function flushSubscribes(count) {
 		let node = SUBSCRIBES[i];
 		SUBSCRIBES[i] = null;
 		try {
-			/** A node swept after it was queued does not run. */
-			if (
-				(node._flag & (FLAG_STALE | FLAG_DISPOSING)) === FLAG_STALE ||
-				((node._flag & (FLAG_PENDING | FLAG_DISPOSING)) === FLAG_PENDING &&
-					needsUpdate(node))
-			) {
+			if (node._flag & FLAG_STALE || (node._flag & FLAG_PENDING && needsUpdate(node))) {
 				FENCE = SEED;
 				node._update();
 			} else {
@@ -4610,11 +4523,6 @@ function flush() {
 					let node = COMPUTES[i];
 					COMPUTES[i] = null;
 					let flag = node._flag;
-					/** Swept after it was queued: it runs for a read alone,
-					 *  as in flushEffects. */
-					if (flag & FLAG_DISPOSING) {
-						continue;
-					}
 					/** A lazy task whose run went stale while loading: only
 					 *  its request is aborted, and it waits for a read. A
 					 *  soft shield's run goes on. */

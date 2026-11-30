@@ -25,14 +25,12 @@ export declare const FLAG_DISPOSED: number;
 /* Receiver flags (bits 7+): only those an extension needs. A node that
  * registers its deps carries FLAG_TRACKING, and FLAG_SETUP while its
  * first run links them; a task or a spawn carries FLAG_ASYNC. A node
- * made by hand that is bound to one dep carries FLAG_BOUND. A swept
- * node, whose disposal is under way, carries FLAG_DISPOSING. The other
+ * made by hand that is bound to one dep carries FLAG_BOUND. The other
  * bits are internal, and may move. */
 export declare const FLAG_SETUP: number;
 export declare const FLAG_TRACKING: number;
 export declare const FLAG_ASYNC: number;
 export declare const FLAG_BOUND: number;
-export declare const FLAG_DISPOSING: number;
 /** On an effect: queued by level, as an effect that owns children is,
  *  though it owns none. Set it on an effect that disposes scopes it made,
  *  so that it runs before their effects do. */
@@ -90,8 +88,8 @@ export type DefectType = 1 | 2;
  *
  * A node's Defect is single: `inner` is null. Where errors leave anod,
  * from a write, `dispose()`, `c.root()`, `c.batch()` or a flush, several are
- * joined into one Defect for the main error, the first of the highest
- * type, and `inner` holds the others, in order.
+ * joined into one Defect for the main error, the first, and `inner`
+ * holds the others, in order.
  */
 export declare class Defect<T = unknown> {
 	/** An expected failure: what `c.refuse()` makes. */

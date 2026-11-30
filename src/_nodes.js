@@ -31,7 +31,7 @@ import {
  * there if what it holds has one.
  *
  * A node's Defect is single: `inner` is null. Where errors leave anod
- * (see throwCollected), several are joined into one Defect for the main
+ * (see transact), several are joined into one Defect for the main
  * error, whose `inner` holds the others, each single.
  * @constructor
  * @implements {anod.Defect}

@@ -1,8 +1,7 @@
 /**
- * The links a sweep leaves. A disposal that waits on a shield sweeps its
- * subtree at once: every node is unlinked from what it read, and unlinked
- * again by nothing at the teardown. These tests read engine fields and
- * flag bits, so they run against the source only.
+ * The links a disposal leaves: every node is unlinked from what it read,
+ * and a live node's links are two-way. These tests read engine fields
+ * and flag bits, so they run against the source only.
  */
 import { c } from "#anod";
 import { describe, describeSrc, test, expect } from "#test-runner";
@@ -13,7 +12,6 @@ import type { NodeFields, ReceiverFields, Sender, SenderFields } from "#anod-int
 type Named = NodeFields & { __name?: string };
 /** Flag bits come from the internal entry. */
 import {
-  FLAG_DISPOSING,
   FLAG_DISPOSED,
   FLAG_BOUND,
   FLAG_TRACKING,
@@ -41,15 +39,11 @@ function rng(seed: number) {
     };
 }
 
-const GONE = FLAG_DISPOSING | FLAG_DISPOSED;
-
 /**
  * The link invariants of the graph, at rest:
  *
- * - A swept or disposed receiver holds no links: no _deps, no _dep1 but
- *   the dep a swept bound node reads, and it is not tracking.
- * - A swept effect or subscription is not stale: nothing would ever run it.
-   A swept compute may be stale, but never pending.
+ * - A disposed receiver holds no links: no _deps, no _dep1, and it is
+ *   not tracking.
  * - Every link is two-way: a live receiver's dep lists it at the slot
  *   the receiver records, and a sender lists only live receivers that
  *   record it back.
@@ -64,19 +58,15 @@ function violations(nodes: object[]) {
         /** A receiver has _dep1, a sender _sub1: a compute has both. */
         if ((node as Partial<ReceiverFields>)._dep1 !== void 0) {
             const n = node as ReceiverFields;
-            if (f & GONE) {
+            if (f & FLAG_DISPOSED) {
                 if (n._deps !== null) {
                     out.push(`${name(n)}: gone but has _deps`);
                 }
-                if (n._dep1 !== null && !((f & (FLAG_DISPOSING | FLAG_BOUND)) === (FLAG_DISPOSING | FLAG_BOUND))) {
+                if (n._dep1 !== null) {
                     out.push(`${name(n)}: gone but has _dep1`);
                 }
                 if (f & (FLAG_TRACKING | FLAG_SETUP)) {
                     out.push(`${name(n)}: gone but tracking`);
-                }
-                /** A swept compute may be stale: a read runs it once. */
-                if (f & FLAG_DISPOSING && f & FLAG_PENDING || (f & FLAG_DISPOSING && f & FLAG_STALE && (node as Partial<SenderFields>)._sub1 === void 0)) {
-                    out.push(`${name(n)}: swept but stale`);
                 }
             } else {
                 const dep = n._dep1;
@@ -114,7 +104,7 @@ function violations(nodes: object[]) {
             const s1 = n._sub1;
             if (s1 !== null) {
                 const deps1 = s1._deps;
-                if (s1._flag & GONE) {
+                if (s1._flag & FLAG_DISPOSED) {
                     out.push(`${name(n)}: lists gone ${name(s1)} in _sub1`);
                 } else if (!(s1._dep1 === n && s1._dep1slot === -1) && !(deps1 !== null && deps1.some((d, i) => i % 2 === 0 && d === n && deps1[i + 1] === -1))) {
                     out.push(`${name(n)}: _sub1 ${name(s1)} does not record it`);
@@ -124,7 +114,7 @@ function violations(nodes: object[]) {
             if (subs !== null) {
                 for (let i = 0; i < subs.length; i += 2) {
                     const r = subs[i] as ReceiverFields;
-                    if (r._flag & GONE) {
+                    if (r._flag & FLAG_DISPOSED) {
                         out.push(`${name(n)}: lists gone ${name(r)}`);
                     } else if (!backs(r, subs[i + 1] as number)) {
                         out.push(`${name(n)}: sub ${name(r)} does not record it`);
@@ -279,7 +269,7 @@ async function scenario(seed: number) {
                 }
             } else if (action === 6 || action === 7) {
                 /** A new reader from outside: it links to senders that
-                 *  swept nodes were unlinked from. */
+                 *  disposed nodes were unlinked from. */
                 if (!(r1._flag & FLAG_DISPOSED)) {
                     const k = pick(senders());
                     outs.push(reg(c.root((rc) => {
@@ -310,7 +300,7 @@ async function scenario(seed: number) {
         check("drain");
     }
     /** The outside root lives on past the first one's teardown, so a
-     *  teardown that unlinks a swept node again corrupts its links. */
+     *  teardown that unlinks a disposed node again corrupts its links. */
     c.dispose(r0);
     await settle();
     check("end r0");
@@ -323,8 +313,8 @@ async function scenario(seed: number) {
     return log;
 }
 
-describeSrc("randomized: sweeps leave no links behind", () => {
-    test("swept and disposed nodes hold no links, and every link is two-way (seeds 1-500)", async () => {
+describeSrc("randomized: disposals leave no links behind", () => {
+    test("disposed nodes hold no links, and every link is two-way (seeds 1-500)", async () => {
         const failures: string[] = [];
         for (let seed = 1; seed <= 500 && failures.length < 3; seed++) {
             failures.push(...(await scenario(seed)));

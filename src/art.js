@@ -6,8 +6,8 @@
  * classes (_nodes.js) as well as the interfaces (types.js), which
  * types.js can't, as the classes implement those.
  */
-import { Compute, Effect, Subscribe } from "./_nodes.js";
-import { Owner, Receiver, AsyncReceiver, Context } from "./types.js";
+import { Compute, Effect } from "./_nodes.js";
+import { AsyncReceiver, Context } from "./types.js";
 
 /**
  * @record

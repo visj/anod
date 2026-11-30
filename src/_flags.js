@@ -32,11 +32,11 @@ const FLAG_MUTABLE = 1 << 5;
 const FLAG_RUNNING = 1 << 6;
 
 /* Bits 7 and up. Most belong to receivers (Compute, Effect, Subscribe).
- * The owners (Root, Effect) carry PURGE and RECOVER, any owned node
- * DISPOSING, and FLAG_VISIT goes on any node. A post's flags are a few
- * of a task's (see Post). A bit that only one kind of node carries is
- * shared with one only another kind carries. Bit 19 is free; 10 is
- * LAZY's, read at creation alone. */
+ * The owners (Root, Effect) carry PURGE and RECOVER, and FLAG_VISIT
+ * goes on any node. A post's flags are a few of a task's (see Post). A
+ * bit that only one kind of node carries is shared with one only
+ * another kind carries. Bits 19 and 25 are free; 10 is LAZY's, read at
+ * creation alone. */
 /** link() added a sender past the part of _deps it looks through: _deps
  *  may hold a copy, which settleDeps() drops when the activation ends.
  *  Otherwise it holds none, and the settle skips the sweep. A bit left
@@ -92,11 +92,6 @@ const FLAG_EAGER = 1 << 23;
  *  its own re-run waits, and follows when the run settles or fails. It
  *  holds no owner, and no disposal. */
 const FLAG_SOFT = 1 << 24;
-/** Swept, its teardown pending: the node holds no links and links
- *  nothing again (sweep). A bound node keeps _dep1 to read it, unlinked.
- *  A swept compute runs at most once more, if it had no valid value.
- *  Its teardown leaves its deps alone. */
-const FLAG_DISPOSING = 1 << 25;
 /** On a node whose _hooks holds a finalizer: a single fn is one, and
  *  the run's end runs them (clearFinalize). See Hooks. */
 const FLAG_FINALIZE = 1 << 26;
@@ -173,7 +168,6 @@ export {
 	FLAG_CURSOR,
 	FLAG_EAGER,
 	FLAG_SOFT,
-	FLAG_DISPOSING,
 	FLAG_FINALIZE,
 	FLAG_CALLBACK,
 	FLAG_REFUSE,

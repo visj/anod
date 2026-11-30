@@ -10,7 +10,6 @@ import {
 	FLAG_CALLBACK,
 	FLAG_CLEANING,
 	FLAG_DISPOSED,
-	FLAG_DISPOSING,
 	FLAG_ERROR,
 	FLAG_FINALIZE,
 	FLAG_LINKED,
@@ -521,7 +520,7 @@ function runLater(node) {
  */
 function commitTask(node, value) {
 	let flag = node._flag;
-	if (flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
+	if (flag & FLAG_DISPOSED) {
 		return;
 	}
 	let log = node._log;
@@ -542,7 +541,7 @@ function commitTask(node, value) {
 		let current = node._value;
 		value = value(current instanceof Fault ? current._val : current);
 		flag = node._flag;
-		if (flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
+		if (flag & FLAG_DISPOSED) {
 			return;
 		}
 	}
@@ -742,16 +741,10 @@ EffectProto._settle = function (err) {
 		if (err !== null) {
 			collect(err);
 		}
-		/** Its own handler took it: a change that a soft shield held
-		 *  back runs it again. A soft shield holds no disposal, so the
-		 *  re-run is all that waited. */
-		if (flag & FLAG_SOFT && this._flag & (FLAG_STALE | FLAG_PENDING)) {
-			this._receive();
-			flush();
-		}
-		return;
 	}
-	/** A change that a soft shield held back runs it again now. */
+	/** A change that a soft shield held back runs it again now, after a
+	 *  failure its own handler took too. A disposed node has no flags
+	 *  left to run it. */
 	if (flag & FLAG_SOFT && this._flag & (FLAG_STALE | FLAG_PENDING)) {
 		this._receive();
 		flush();
@@ -1216,7 +1209,7 @@ function post(target, fn, arg) {
 		throw new Error(ENDED);
 	}
 	/** Anything but a live channel is no target: its writes are plain. */
-	let live = target._fn === keepPrev && !(target._flag & (FLAG_DISPOSED | FLAG_DISPOSING));
+	let live = target._fn === keepPrev && !(target._flag & FLAG_DISPOSED);
 	let posted = new Post(live ? target : null);
 	if (DEV) {
 		/** A post is in the tree of the context that made it. */
@@ -2631,15 +2624,13 @@ function isCurrent(node, time) {
 
 /**
  * Whether `node`'s run is stale: it is marked so, or a pending dep has
- * changed, which marks it. A swept node is stale only for a read to run
- * it again, which replaces the run in flight: until then, that run is
- * its own.
+ * changed, which marks it.
  * @param {AsyncReceiver} node
  * @returns {boolean}
  */
 function isStale(node) {
 	let flag = node._flag;
-	if ((flag & (FLAG_STALE | FLAG_DISPOSING)) === FLAG_STALE) {
+	if (flag & FLAG_STALE) {
 		return true;
 	}
 	if (flag & FLAG_PENDING && transact(needsUpdate, node)) {
@@ -2836,11 +2827,7 @@ function waitOf(node, waiter, rerun) {
 	let seq = waiter._fib._wseq;
 	if (waiter._flag & FLAG_VISIT) {
 		waiter._flag &= ~FLAG_VISIT;
-		if (
-			rerun &&
-			waiter._flag & (FLAG_STALE | FLAG_PENDING) &&
-			!(waiter._flag & FLAG_DISPOSING)
-		) {
+		if (rerun && waiter._flag & (FLAG_STALE | FLAG_PENDING)) {
 			seq = 0;
 		}
 	} else if (waiter._flag & (FLAG_TRACKING | FLAG_SETUP) && !(waiter._flag & FLAG_BLOCKED)) {
@@ -2907,7 +2894,7 @@ function notifyMarked(sub, quiet) {
 		sub._flag = flags & ~FLAG_VISIT;
 		if (!quiet) {
 			sub._flag |= FLAG_STALE;
-			if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_DISPOSING))) {
+			if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED))) {
 				sub._receive(NOTIFY_DEPTH);
 			}
 		}
@@ -3024,21 +3011,13 @@ function unhold(node) {
  */
 function wake(waiter, task, value, isError) {
 	if (waiter._flag & FLAG_BLOCKED) {
-		if (isAwake(waiter)) {
+		/** A disposed waiter never resumes. */
+		if (!(waiter._flag & FLAG_DISPOSED)) {
 			settleSlot(/** @type {ArrayWait} */(waiter._fib._arr), task, value, isError);
 		}
 	} else {
 		deliverWait(waiter, value, isError);
 	}
-}
-
-/**
- * Whether a waiter may still resume: a disposed node never does.
- * @param {AsyncReceiver} waiter
- * @returns {boolean}
- */
-function isAwake(waiter) {
-	return !(waiter._flag & FLAG_DISPOSED);
 }
 
 /**
@@ -3074,7 +3053,7 @@ function deliverWait(node, value, isError) {
 	fiber._step = REGRET;
 	fiber._arg = null;
 	fiber._wseq = 0;
-	if (isAwake(node)) {
+	if (!(node._flag & FLAG_DISPOSED)) {
 		runDelivery(node, fiber._run, /** @type {Function | null} */(fn), fn !== null && isError ? defect(value) : value);
 	}
 }
