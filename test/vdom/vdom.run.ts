@@ -8,6 +8,7 @@ import { describe, describeDev, test, expect } from "#test-runner";
 import { c } from "#anod";
 import type { EffectReader, ReadonlySignal } from "#anod";
 import { html, svg, h, list } from "#anod-vdom";
+import "#anod-array";
 import type { Child, Html, VNode } from "#anod-vdom";
 
 GlobalRegistrator.register();
@@ -595,6 +596,82 @@ describe("list()", () => {
 		const r = c.render(app, html`<ul>${list(items, "id", (item) => h(R, { item }))}</ul>`);
 		c.set(items, [{ id: 2, label: "b" }, c.peek(items)[0]!]);
 		expect(texts("li")).toEqual(["b", "a"]);
+		c.dispose(r);
+	});
+});
+
+describe("arrays changed in place (anod/array)", () => {
+	type Item = { id: number; label: string };
+	const Row = (item: Item) => html`<li>${item.label}</li>`;
+	const items3 = () => [{ id: 1, label: "a" }, { id: 2, label: "b" }, { id: 3, label: "c" }];
+
+	test("a list follows a signal changed in place: put, splice, push, and clearing", () => {
+		const app = page();
+		const items = c.signal<Item[]>(items3());
+		const r = c.render(app, html`<ul>${list(items, "id", Row)}</ul>`);
+		const before = all("li");
+		c.batch(() => {
+			const rows = c.peek(items);
+			c.put(items, 0, rows[2]!);
+			c.put(items, 2, rows[0]!);
+		});
+		expect(texts("li")).toEqual(["c", "b", "a"]);
+		expect(all("li")).toEqual([before[2], before[1], before[0]]);
+		c.put(items, 1, { id: 2, label: "B" });
+		expect(texts("li")).toEqual(["c", "B", "a"]);
+		expect(all("li")[1]).toBe(before[1]);
+		c.splice(items, 0, 1);
+		expect(texts("li")).toEqual(["B", "a"]);
+		c.push(items, { id: 4, label: "d" }, { id: 5, label: "e" });
+		expect(texts("li")).toEqual(["B", "a", "d", "e"]);
+		c.splice(items, 0);
+		expect(all("li").length).toBe(0);
+		c.push(items, { id: 6, label: "f" });
+		expect(texts("li")).toEqual(["f"]);
+		c.dispose(r);
+	});
+
+	test("keyed components mapped from a signal changed in place", () => {
+		const app = page();
+		const items = c.signal<Item[]>(items3());
+		let runs = 0;
+		function R(props: { item: Item }) {
+			runs++;
+			return html`<li>${props.item.label}</li>`;
+		}
+		function L(c: EffectReader, _: {}) {
+			return html`<ul>${c.get(items).map((item) => h(R, { key: item.id, item }))}</ul>`;
+		}
+		const r = c.render(app, h(L));
+		const before = all("li");
+		c.put(items, 1, { id: 2, label: "B" });
+		expect(texts("li")).toEqual(["a", "B", "c"]);
+		expect(all("li")).toEqual(before);
+		expect(runs).toBe(4);
+		c.reverse(items);
+		expect(texts("li")).toEqual(["c", "B", "a"]);
+		expect(runs).toBe(4);
+		c.dispose(r);
+	});
+
+	test("the same array, changed in place, as a child, a template component's prop, and a list's items", () => {
+		const app = page();
+		const items = c.signal(["a", "b"]);
+		function Count(props: { items: string[] }) {
+			return html`<b>${props.items.length}</b>`;
+		}
+		function C(c: EffectReader, _: {}) {
+			const arr = c.get(items);
+			return html`<p>${arr}</p>${h(Count, { items: arr })}<ul>${list(arr, (s) => s, (s) => html`<li>${s}</li>`)}</ul>`;
+		}
+		const r = c.render(app, h(C));
+		c.push(items, "c");
+		expect(one("p").textContent).toBe("abc");
+		expect(one("b").textContent).toBe("3");
+		expect(texts("li")).toEqual(["a", "b", "c"]);
+		c.sort(items, (x, y) => (x < y ? 1 : -1));
+		expect(one("p").textContent).toBe("cba");
+		expect(texts("li")).toEqual(["c", "b", "a"]);
 		c.dispose(r);
 	});
 });

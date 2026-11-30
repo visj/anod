@@ -31,6 +31,12 @@
  * Whitespace between tags that holds a line break is dropped from a
  * template, as JSX drops it, but in <pre> and <textarea>.
  *
+ * A render that runs was told something changed. An array changed in
+ * place (anod/array) is the same object it was, so an array is never
+ * taken as unchanged for being the same: a list() keeps a copy of its
+ * items to compare with, an array child is patched again, and a
+ * template component given an array runs again.
+ *
  * On the engine: a component's or a region's effect is made in the
  * scope of what it renders in, and queued by level (FLAG_SCOPE), so a
  * parent renders before its children; it gets a scope of its own when
@@ -482,7 +488,8 @@ function propsOf(v) {
 }
 
 /**
- * Whether two props objects hold the same values, by key.
+ * Whether two props objects hold the same values, by key. An array is
+ * never the same: it may have changed in place.
  * @param {Object} a
  * @param {Object} b
  * @returns {boolean}
@@ -493,7 +500,8 @@ function same(a, b) {
 	}
 	let count = 0;
 	for (let name in a) {
-		if (a[name] !== b[name]) {
+		let value = a[name];
+		if (value !== b[name] || Array.isArray(value)) {
 			return false;
 		}
 		count++;
@@ -1183,16 +1191,24 @@ function setRows(c, m, items) {
 	if (items === null || items === void 0) {
 		items = NONE;
 	}
+	/**
+	 * The items are copied, with their keys: an array changed in place
+	 * (anod/array) is the same object next time, and what it held is
+	 * what the next change is compared with.
+	 */
 	let count = items.length;
 	let keys = new Array(count);
+	let vals = new Array(count);
 	let key = st._key;
 	if (typeof key === "function") {
 		for (let j = 0; j < count; j++) {
-			keys[j] = key(items[j], j);
+			let item = vals[j] = items[j];
+			keys[j] = key(item, j);
 		}
 	} else {
 		for (let j = 0; j < count; j++) {
-			keys[j] = items[j][key];
+			let item = vals[j] = items[j];
+			keys[j] = item[key];
 		}
 	}
 	let rows = m._kids;
@@ -1201,17 +1217,17 @@ function setRows(c, m, items) {
 		let fn = st._fn;
 		let blk = st._blk;
 		for (let j = 0; j < count; j++) {
-			rows[j] = mount(c, blk, fn(items[j], j));
+			rows[j] = mount(c, blk, fn(vals[j], j));
 		}
 		m._kids = rows;
 		if (count > 0) {
 			m._dom = null;
 		}
 	} else {
-		reconcile(c, st._blk, m, st._keys, st._items, keys, items, st);
+		reconcile(c, st._blk, m, st._keys, st._items, keys, vals, st);
 	}
 	st._keys = keys;
-	st._items = items;
+	st._items = vals;
 }
 
 /* Running. */
@@ -1419,7 +1435,8 @@ function replace(c, blk, m, v) {
 
 /**
  * Patches a clone with new values of its template: each hole whose
- * value is not the same as the last is brought in line.
+ * value is not the same as the last is brought in line, and an array
+ * child even when it is the same: it may have changed in place.
  * @param {*} c
  * @param {Mount} blk
  * @param {Mount} m
@@ -1429,9 +1446,6 @@ function replace(c, blk, m, v) {
 function patchHtml(c, blk, m, v) {
 	let vals = v._v;
 	let prevs = /** @type {!Array} */(m._x);
-	if (vals === prevs) {
-		return;
-	}
 	m._x = vals;
 	let tpl = /** @type {Tpl} */(m._v);
 	let kinds = tpl._kinds;
@@ -1451,6 +1465,8 @@ function patchHtml(c, blk, m, v) {
 					patchChild(c, blk, parts, i, value);
 					break;
 			}
+		} else if (kinds[i] === H_CHILD && Array.isArray(value)) {
+			patchChild(c, blk, parts, i, value);
 		}
 	}
 }
@@ -1567,8 +1583,9 @@ function patchComp(c, blk, m, v) {
 }
 
 /**
- * An array in place of another: by key when both are keyed components,
- * by position otherwise.
+ * An array in place of another, or the same one again, which may have
+ * changed in place: by key when both are keyed components, by position
+ * otherwise.
  * @param {*} c
  * @param {Mount} blk
  * @param {Mount} m
@@ -1578,9 +1595,6 @@ function patchComp(c, blk, m, v) {
 function patchArray(c, blk, m, arr) {
 	let prev = /** @type {Array} */(m._v);
 	m._v = arr;
-	if (arr === prev) {
-		return;
-	}
 	let keyed = allKeyed(arr);
 	if (m._x !== null && keyed) {
 		let keys = keysOf(arr);
@@ -1636,7 +1650,8 @@ function align(c, blk, m, arr) {
 
 /**
  * A list() in place of another: its new fn and key make the rows from
- * now on; rows stay. New items are set, a new signal or fn followed.
+ * now on; rows stay. Its items are set again, an array even when it is
+ * the same one; a new signal or fn is followed.
  * @param {*} c
  * @param {Mount} m
  * @param {List} v
@@ -1649,6 +1664,10 @@ function patchRows(c, m, v) {
 	st._key = v._key;
 	let src = v._src;
 	if (src === st._src) {
+		/** A signal or a fn its effect follows; the same array may have changed in place. */
+		if (st._node === null) {
+			setRows(c, m, src);
+		}
 		return;
 	}
 	if (st._node !== null) {
