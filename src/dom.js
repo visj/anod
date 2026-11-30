@@ -22,7 +22,10 @@
 import { FLAG_DISPOSED, FLAG_SCOPE, TYPE_OWNER, TYPE_RECEIVER } from "./_flags.js";
 import { Signal } from "./_nodes.js";
 import { DEV, checkCurrent } from "./_dev.js";
-import { ClockProto, clockSet, disposeScope, makeScope, peek, transact } from "./_core.js";
+import { CORE } from "./_core.js";
+
+/** What anod/dom takes from the engine (see CORE in _core.js). */
+const { ClockProto, clockSet, disposeScope, makeScope, peek, transact } = CORE;
 
 /* What a Bind writes. */
 const TEXT = 0;

@@ -1,8 +1,8 @@
 /**
  * anod/internal: the engine's constructors, flags and factory steps, for
  * libraries built on anod. The sync engine only: it doesn't load the
- * async runtime. The engine's other exports are its way in for the async
- * runtime (_async.js), and not part of this.
+ * async runtime. The engine's CORE object is its way in for the async
+ * runtime (_async.js) and anod/dom, and not part of this.
  */
 export {
 	FLAG_STALE,

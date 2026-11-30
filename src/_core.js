@@ -5338,6 +5338,7 @@ function queueGuardStep(node, time) {
 	GUARD_STEPS[GUARD_STEP_COUNT++] = time;
 }
 
+/** The entries' exports: anod/core and anod/internal. */
 export {
 	Mode,
 	Status,
@@ -5348,7 +5349,19 @@ export {
 	startEffect,
 	flush,
 	makeScope,
-	disposeScope,
+	disposeScope
+};
+/**
+ * Everything the async runtime (_async.js) and anod/dom take from the
+ * engine, as one object they destructure into their own bindings when
+ * they load. A named import from another chunk is read through the
+ * exporting module's binding cell on every call, which V8 doesn't fold
+ * or inline as well as a local constant: importing the engine's
+ * functions by name cost the async paths 5%. Add new names here, not to
+ * the export list. The node classes are the exception: both import them
+ * from _nodes.js, as the closure compiler needs them as types.
+ */
+export const CORE = {
 	CYCLE,
 	ClockProto,
 	ComputeProto,
@@ -5366,12 +5379,14 @@ export {
 	clockTouch,
 	collect,
 	defect,
+	disposeScope,
 	endContext,
 	endFinalize,
 	endRun,
 	failRun,
 	failed,
 	failure,
+	flush,
 	flushing,
 	guarding,
 	hasWaiters,
@@ -5386,6 +5401,7 @@ export {
 	liveOf,
 	makeCompute,
 	makeEffect,
+	makeScope,
 	needsUpdate,
 	nodeOf,
 	notify,

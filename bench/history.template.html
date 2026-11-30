@@ -1,0 +1,568 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anod Benchmark History</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Public+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Same instrument-panel look as report.html: one column of panels, colour only in the data. */
+:root {
+    --bg: #f3f4f6;
+    --surface: #ffffff;
+    --sunk: #f7f8fa;
+    --ink: #13161b;
+    --ink-2: #4b5260;
+    --muted: #7c8392;
+    --faint: #c3c8d1;
+    --line: #e3e6eb;
+    --line-2: #cfd4dc;
+    --pos: #2a78d6;
+    --neg: #e34948;
+    --mid: #eceef1;
+    --shadow: 0 1px 2px rgba(19, 22, 27, 0.05), 0 0 0 1px rgba(19, 22, 27, 0.06);
+    --c1: #2563eb; --c2: #d97706; --c3: #059669; --c4: #dc2626; --c5: #7c3aed;
+    --c6: #0891b2; --c7: #db2777; --c8: #65a30d; --c9: #92400e; --c10: #64748b;
+    --display: "Bricolage Grotesque", "Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --body: "Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+        --bg: #0e1014; --surface: #161920; --sunk: #1b1f27; --ink: #e9ebef; --ink-2: #aab1bd;
+        --muted: #7f8795; --faint: #3d434e; --line: #252a33; --line-2: #343a45; --pos: #3987e5; --neg: #e66767;
+        --mid: #232831; --shadow: 0 0 0 1px rgba(255, 255, 255, 0.07);
+        --c1: #60a5fa; --c2: #fbbf24; --c3: #34d399; --c4: #f87171; --c5: #a78bfa;
+        --c6: #22d3ee; --c7: #f472b6; --c8: #a3e635; --c9: #d6a26c; --c10: #94a3b8;
+        color-scheme: dark;
+    }
+}
+:root[data-theme="dark"] {
+    --bg: #0e1014; --surface: #161920; --sunk: #1b1f27; --ink: #e9ebef; --ink-2: #aab1bd;
+    --muted: #7f8795; --faint: #3d434e; --line: #252a33; --line-2: #343a45; --pos: #3987e5; --neg: #e66767;
+    --mid: #232831; --shadow: 0 0 0 1px rgba(255, 255, 255, 0.07);
+    --c1: #60a5fa; --c2: #fbbf24; --c3: #34d399; --c4: #f87171; --c5: #a78bfa;
+    --c6: #22d3ee; --c7: #f472b6; --c8: #a3e635; --c9: #d6a26c; --c10: #94a3b8;
+    color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 400 14px/1.5 var(--body); -webkit-font-smoothing: antialiased; }
+.page {
+    max-width: 1180px; margin: 0 auto; padding-block: 28px 48px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+    display: grid; gap: 20px;
+}
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.top { display: grid; gap: 6px; }
+.eyebrow { margin: 0; font: 500 11px/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+h1 { margin: 0; font: 700 clamp(26px, 4vw, 38px)/1.08 var(--display); letter-spacing: -0.02em; text-wrap: balance; }
+h2 { margin: 0; font: 700 19px/1.2 var(--display); letter-spacing: -0.01em; }
+.meta { margin: 0; color: var(--ink-2); max-width: 90ch; }
+.bar { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
+.seg { display: inline-flex; padding: 3px; border-radius: 9px; background: var(--mid); gap: 2px; }
+.seg button { border: 0; background: transparent; color: var(--ink-2); font: 500 13px/1 var(--body); padding: 7px 14px; border-radius: 7px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
+.field { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 13px; }
+.panel { background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); padding: 18px 20px 20px; display: grid; gap: 12px; min-width: 0; }
+.panel > p, .lede { margin: 0; color: var(--ink-2); max-width: 88ch; }
+.lede b { color: var(--ink); font-weight: 600; }
+
+/* Run strip */
+.runs { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.run { background: var(--surface); border-radius: 12px; box-shadow: var(--shadow); padding: 14px 16px; display: grid; gap: 6px; align-content: start; }
+.run .when { font: 500 11px/1 var(--mono); color: var(--muted); letter-spacing: 0.04em; }
+.run .t { font: 700 16px/1.2 var(--display); }
+.run .t .num { font-size: 12px; font-weight: 500; color: var(--muted); margin-left: 6px; }
+.run .n { color: var(--ink-2); font-size: 13px; }
+.run .k { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 8px; margin-top: 2px; }
+.run .k b { display: block; font: 500 15px/1.2 var(--mono); color: var(--ink); }
+
+/* Headline numbers */
+.heads { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.head { background: var(--sunk); border-radius: 10px; padding: 12px 14px; }
+.head .v { font: 500 24px/1.1 var(--mono); }
+.head .l { color: var(--ink-2); font-size: 13px; margin-top: 4px; }
+.faster { color: var(--pos); }
+.slower { color: var(--neg); }
+
+/* Charts */
+.chart svg { width: 100%; height: auto; display: block; overflow: visible; }
+.chart text { font: 400 11px var(--mono); fill: var(--muted); }
+.chart .lbl { font: 500 11.5px var(--body); }
+.chart .axis { stroke: var(--line-2); }
+.chart .grid { stroke: var(--line); }
+.chart .ref { stroke: var(--ink-2); stroke-dasharray: 2 3; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--ink-2); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend svg { width: 26px; height: 10px; }
+
+/* Heatmap */
+.scroll { overflow-x: auto; margin: 0 -4px; padding: 0 4px; }
+table.heat { border-collapse: separate; border-spacing: 3px; width: 100%; min-width: 640px; font-size: 13px; }
+.heat th { font: 500 11px/1.3 var(--mono); color: var(--muted); text-align: center; vertical-align: bottom; padding: 4px 6px; }
+.heat th:first-child, .heat td:first-child { text-align: left; }
+.heat td:first-child { color: var(--ink); white-space: nowrap; padding-right: 10px; }
+.heat td.c { text-align: center; font: 500 12px/1 var(--mono); padding: 7px 6px; border-radius: 6px; min-width: 76px; }
+.heat td.c.noise { font-style: italic; color: var(--muted); }
+.heat tr.group td { font: 500 11px/1 var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; padding-top: 12px; }
+.heat tr.mean td { border-top: 1px solid var(--line-2); font-weight: 600; }
+.heat th small { display: block; color: var(--muted); font-weight: 400; text-transform: none; }
+
+/* Small multiples */
+.multiples { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.mini { background: var(--sunk); border-radius: 10px; padding: 10px 12px 6px; display: grid; gap: 2px; min-width: 0; }
+.mini .h { font-weight: 600; font-size: 13px; line-height: 1.3; }
+.mini .s { font-size: 12px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; }
+.mini svg { width: 100%; height: auto; display: block; }
+.mini text { font: 400 10px var(--mono); fill: var(--muted); }
+.notes { margin: 0; padding-left: 18px; color: var(--ink-2); display: grid; gap: 6px; max-width: 90ch; }
+.notes b { color: var(--ink); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="page">
+    <header class="top">
+        <p class="eyebrow" id="eyebrow"></p>
+        <h1 id="title"></h1>
+        <p class="meta" id="meta"></p>
+    </header>
+
+    <div class="runs" id="runs"></div>
+
+    <div class="bar">
+        <div class="seg" id="kind"></div>
+        <label class="field">Anod build <span class="seg" id="base"></span></label>
+    </div>
+
+    <section class="panel">
+        <h2 id="speed-head"></h2>
+        <p class="lede" id="speed-lede"></p>
+        <div class="heads" id="heads"></div>
+        <div class="chart" id="speed"></div>
+        <div class="legend" id="speed-legend"></div>
+    </section>
+
+    <section class="panel">
+        <h2 id="lead-head"></h2>
+        <p class="lede" id="lead-lede"></p>
+        <div class="chart" id="lead"></div>
+        <p class="lede" id="lead-far"></p>
+    </section>
+
+    <section class="panel">
+        <h2>Change per benchmark, step by step</h2>
+        <p class="lede" id="heat-lede"></p>
+        <div class="scroll"><table class="heat" id="heat"></table></div>
+    </section>
+
+    <section class="panel">
+        <h2>Every benchmark over time</h2>
+        <p class="lede" id="multi-lede"></p>
+        <div class="legend" id="multi-legend"></div>
+        <div class="multiples" id="multiples"></div>
+    </section>
+
+    <section class="panel">
+        <h2>How to read this</h2>
+        <ul class="notes" id="notes"></ul>
+    </section>
+</div>
+<script>
+const DATA = /*DATA*/null;
+const RUNS = DATA.runs;
+const EXCL = new Set(DATA.exclude);
+const N = RUNS.length;
+
+const state = { kind: location.hash === '#async' ? 'async' : 'sync', base: 'anod' };
+const FORMS = { sync: ['anod', 'anod-ref'], async: ['anod', 'anod-sync'] };
+const name = l => DATA.names[l] ?? l;
+
+/* === Numbers === */
+
+const geo = xs => xs.length ? Math.exp(xs.reduce((s, x) => s + Math.log(x), 0) / xs.length) : null;
+const pct = r => (r < 1 ? '−' : '+') + Math.abs((r - 1) * 100).toFixed(1) + '%';
+const times = r => r.toFixed(2) + '×';
+function fmtTime(ns) {
+    if (ns >= 1e6) return (ns / 1e6).toFixed(2) + ' ms';
+    if (ns >= 1e3) return (ns / 1e3).toFixed(2) + ' µs';
+    return ns.toFixed(1) + ' ns';
+}
+function when(run) {
+    return new Date(run.sync.date).toLocaleString('en-GB', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+const val = (run, kind, n, lib) => {
+    const v = run[kind].summary[n]?.[lib];
+    return v == null || EXCL.has(lib + '|' + n) ? null : v;
+};
+const per = (run, kind, n, lib) => run[kind].perRound[n]?.[lib] ?? null;
+const names = kind => RUNS[0][kind].names;
+const rivals = kind => RUNS[N - 1][kind].libs.filter(l => !l.startsWith('anod'));
+
+/**
+ * The change of `lib` on benchmark `n` from run a to run b, with the range
+ * the rounds allow. Three ways, best first:
+ * - b measured a's build beside its own (`control`): paired rounds.
+ * - a and b both measured the same older build: each against it, so the
+ *   machine's drift between the nights cancels.
+ * - neither: plain across nights; the range is every round of b against
+ *   every round of a.
+ */
+function step(a, b, kind, n, lib) {
+    const A = RUNS[a], B = RUNS[b];
+    const x = val(B, kind, n, lib);
+    if (x == null) return null;
+    const cb = val(B, kind, n, lib + '@control');
+    if (B.control === A.commit && cb != null) {
+        const p = per(B, kind, n, lib), q = per(B, kind, n, lib + '@control');
+        const rs = p.slice(0, q.length).map((v, i) => v / q[i]);
+        return { r: x / cb, lo: Math.min(...rs), hi: Math.max(...rs), how: 'same run' };
+    }
+    const ca = val(A, kind, n, lib + '@control');
+    if (A.control && A.control === B.control && ca != null && cb != null) {
+        const y = val(A, kind, n, lib);
+        const range = (run, l) => {
+            const p = per(run, kind, n, l), q = per(run, kind, n, l + '@control');
+            const rs = p.slice(0, q.length).map((v, i) => v / q[i]);
+            return [Math.min(...rs), Math.max(...rs)];
+        };
+        const [la, ha] = range(A, lib), [lb, hb] = range(B, lib);
+        return { r: (x / cb) / (y / ca), lo: lb / ha, hi: hb / la, how: 'via ' + B.control };
+    }
+    const y = val(A, kind, n, lib);
+    if (y == null) return null;
+    const p = per(B, kind, n, lib), q = per(A, kind, n, lib);
+    return { r: x / y, lo: Math.min(...p) / Math.max(...q), hi: Math.max(...p) / Math.min(...q), how: 'across nights' };
+}
+const agrees = s => s.lo > 1 || s.hi < 1;
+
+/** The chained change of `lib` on `n` from the first run to the last, with the product of the steps' ranges. */
+function chainedStep(kind, lib, n) {
+    let r = 1, lo = 1, hi = 1;
+    for (let i = 1; i < N; i++) {
+        const s = step(i - 1, i, kind, n, lib);
+        if (!s) return null;
+        r *= s.r; lo *= s.lo; hi *= s.hi;
+    }
+    return { r, lo, hi };
+}
+
+/** How each step is measured, for the column heads. */
+function stepHow(a, b, kind) {
+    for (const n of names(kind)) {
+        const s = step(a, b, kind, n, state.base);
+        if (s) return s.how;
+    }
+    return '';
+}
+
+/** Per benchmark, the chained index of `lib` against the first run. */
+function chained(kind, lib, n) {
+    const out = [1];
+    for (let i = 1; i < N; i++) {
+        const s = step(i - 1, i, kind, n, lib);
+        out.push(s && out[i - 1] != null ? out[i - 1] * s.r : null);
+    }
+    return out;
+}
+
+/** Geomean over benchmarks of a per-run series, using only benchmarks with every run. */
+function meanSeries(kind, fn) {
+    const rows = names(kind).map(fn).filter(row => row.every(v => v != null));
+    return RUNS.map((_, i) => geo(rows.map(row => row[i])));
+}
+
+/* === SVG === */
+
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+function niceTicks(lo, hi, count) {
+    const span = hi - lo, raw = span / count, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const stepV = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw);
+    const out = [];
+    for (let v = Math.ceil(lo / stepV) * stepV; v <= hi + 1e-12; v += stepV) out.push(+v.toFixed(10));
+    return out;
+}
+function logTicks(lo, hi) {
+    const cands = [];
+    for (let e = -2; e <= 3; e++) for (const m of [1, 1.25, 1.5, 2, 3, 5, 7.5]) cands.push(m * Math.pow(10, e));
+    let t = cands.filter(v => v >= lo && v <= hi);
+    while (t.length > 8) t = t.filter((_, i) => i % 2 === 0);
+    return t;
+}
+
+/**
+ * series: { name, values, color, dash, width, marker: 'dot' | 'ring' | null, label, opacity }
+ */
+function lineChart({ series, log = false, yFmt, ref = null, height = 300, right = 150, below = 46, yTitle }) {
+    const W = 860, left = 58, top = 14;
+    const H = height, plotH = H - top - below, plotW = W - left - right;
+    const all = series.flatMap(s => s.values).filter(v => v != null);
+    if (ref != null) all.push(ref);
+    let lo = Math.min(...all), hi = Math.max(...all);
+    const f = v => log ? Math.log(v) : v;
+    let flo = f(lo), fhi = f(hi);
+    const pad = (fhi - flo || (log ? 0.1 : 0.02)) * 0.1;
+    flo -= pad; fhi += pad;
+    const X = i => left + (N === 1 ? plotW / 2 : (i * plotW) / (N - 1));
+    const Y = v => top + plotH - ((f(v) - flo) / (fhi - flo)) * plotH;
+    const inv = y => log ? Math.exp(y) : y;
+    const ticks = log ? logTicks(inv(flo), inv(fhi)) : niceTicks(inv(flo), inv(fhi), 5);
+    let svg = `<svg viewBox="0 0 ${W} ${H}" role="img">`;
+    for (const t of ticks) {
+        svg += `<line class="grid" x1="${left}" x2="${left + plotW}" y1="${Y(t)}" y2="${Y(t)}"/>`;
+        svg += `<text x="${left - 8}" y="${Y(t) + 4}" text-anchor="end">${esc(yFmt(t))}</text>`;
+    }
+    if (ref != null) svg += `<line class="ref" x1="${left}" x2="${left + plotW}" y1="${Y(ref)}" y2="${Y(ref)}"/>`;
+    RUNS.forEach((run, i) => {
+        svg += `<line class="grid" x1="${X(i)}" x2="${X(i)}" y1="${top}" y2="${top + plotH}"/>`;
+        svg += `<text x="${X(i)}" y="${top + plotH + 18}" text-anchor="middle">${esc(when(run))}</text>`;
+        svg += `<text x="${X(i)}" y="${top + plotH + 33}" text-anchor="middle" style="fill:var(--ink-2)">${esc(run.commit)}</text>`;
+    });
+    if (yTitle) svg += `<text x="${left}" y="${top - 2}" style="fill:var(--ink-2)">${esc(yTitle)}</text>`;
+    const labels = [];
+    for (const s of series) {
+        const pts = s.values.map((v, i) => v == null ? null : [X(i), Y(v), v, i]);
+        const op = s.opacity ?? 1;
+        let d = '', pen = false;
+        for (const p of pts) {
+            if (!p) { pen = false; continue; }
+            d += (pen ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1);
+            pen = true;
+        }
+        if (d && s.width !== 0) {
+            svg += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.width ?? 2}" stroke-opacity="${op}"${s.dash ? ` stroke-dasharray="${s.dash}"` : ''} stroke-linejoin="round" stroke-linecap="round"/>`;
+        }
+        for (const p of pts) {
+            if (!p || !s.marker) continue;
+            const r = s.marker === 'ring' ? 4.5 : 3.5;
+            svg += `<circle cx="${p[0]}" cy="${p[1]}" r="${r}" fill="${s.marker === 'ring' ? 'var(--surface)' : s.color}" stroke="${s.color}" stroke-width="${s.marker === 'ring' ? 1.8 : 0}" fill-opacity="${s.marker === 'ring' ? 1 : op}"><title>${esc(s.name + ' · ' + RUNS[p[3]].commit + ': ' + yFmt(p[2]))}</title></circle>`;
+        }
+        if (s.label) {
+            const last = pts.filter(Boolean).pop();
+            if (last) labels.push({ y: last[1], x: last[0], text: s.label === true ? s.name + ' ' + yFmt(last[2]) : s.label, color: s.color });
+        }
+    }
+    labels.sort((a, b) => a.y - b.y);
+    for (let i = 1; i < labels.length; i++) labels[i].y = Math.max(labels[i].y, labels[i - 1].y + 13);
+    const overflow = labels.length ? labels[labels.length - 1].y - (top + plotH + 4) : 0;
+    if (overflow > 0) for (const l of labels) l.y -= overflow;
+    for (let i = labels.length - 2; i >= 0; i--) labels[i].y = Math.min(labels[i].y, labels[i + 1].y - 13);
+    for (const l of labels) svg += `<text class="lbl" x="${l.x + 10}" y="${l.y + 4}" style="fill:${l.color}">${esc(l.text)}</text>`;
+    return svg + '</svg>';
+}
+
+function swatch(color, dash, marker) {
+    return `<svg viewBox="0 0 26 10"><line x1="1" x2="25" y1="5" y2="5" stroke="${color}" stroke-width="2"${dash ? ` stroke-dasharray="${dash}"` : ''}/>${marker ? `<circle cx="13" cy="5" r="3.5" fill="${marker === 'ring' ? 'var(--surface)' : color}" stroke="${color}" stroke-width="1.6"/>` : ''}</svg>`;
+}
+
+/* === Sections === */
+
+const $ = id => document.getElementById(id);
+const PALETTE = Array.from({ length: 10 }, (_, i) => `var(--c${i + 1})`);
+
+function renderHeader() {
+    const first = RUNS[0], last = RUNS[N - 1];
+    $('eyebrow').textContent = 'anod · benchmark history';
+    $('title').textContent = `${N} full runs, ${when(first)} to ${when(last)}`;
+    $('meta').textContent = `${last.sync.cpu}, ${last.sync.runtime}. Every run: ${last.sync.rounds} rounds, one process per benchmark and library, pinned to the same two P-cores, ${last.sync.timeout} s timeout. Times are each run's median over rounds of the per-process p50.`;
+    $('runs').innerHTML = RUNS.map((run, i) => {
+        const sync = meanSeries('sync', n => chained('sync', 'anod', n));
+        const alien = (() => {
+            const rs = names('sync').map(n => [val(run, 'sync', n, 'alien-signals'), val(run, 'sync', n, 'anod')]).filter(([a, b]) => a != null && b != null);
+            return geo(rs.map(([a, b]) => a / b));
+        })();
+        return `<div class="run">
+            <div class="when">${esc(when(run))}${run.control ? ' · beside ' + esc(run.control) : ''}</div>
+            <div class="t">${esc(run.title)}<span class="num">${esc(run.commit)}</span></div>
+            <div class="n">${esc(run.note)}</div>
+            <div class="k"><span><b>${i === 0 ? '—' : pct(sync[i])}</b>anod since first</span><span><b>${alien ? times(alien) : '—'}</b>alien ÷ anod</span></div>
+        </div>`;
+    }).join('');
+}
+
+function renderControls() {
+    $('kind').innerHTML = ['sync', 'async'].map(k => `<button aria-pressed="${state.kind === k}" data-k="${k}">${k === 'sync' ? 'Sync suite' : 'Async suite'}</button>`).join('');
+    $('base').innerHTML = FORMS[state.kind].map(l => `<button aria-pressed="${state.base === l}" data-b="${l}">${esc(name(l))}</button>`).join('');
+}
+document.addEventListener('click', e => {
+    const k = e.target.closest('[data-k]')?.dataset.k, b = e.target.closest('[data-b]')?.dataset.b;
+    if (k && k !== state.kind) { state.kind = k; state.base = 'anod'; history.replaceState(null, '', '#' + k); render(); }
+    if (b && b !== state.base) { state.base = b; render(); }
+});
+
+function renderSpeed() {
+    const kind = state.kind, base = state.base, other = FORMS[kind].find(l => l !== base);
+    const chainB = meanSeries(kind, n => chained(kind, base, n));
+    const chainO = meanSeries(kind, n => chained(kind, other, n));
+    const raw = lib => meanSeries(kind, n => { const v0 = val(RUNS[0], kind, n, lib); return RUNS.map(r => { const v = val(r, kind, n, lib); return v0 == null || v == null ? null : v / v0; }); });
+    const rawB = raw(base);
+    const ctrl = (() => {
+        const rows = names(kind).map(n => { const v0 = val(RUNS[0], kind, n, base); return RUNS.map(r => { const v = val(r, kind, n, base + '@control'); return v0 == null || v == null ? null : v / v0; }); });
+        return RUNS.map((_, i) => { const xs = rows.map(r => r[i]).filter(v => v != null); return xs.length >= names(kind).length * 0.9 ? geo(xs) : null; });
+    })();
+    const rivalRaw = rivals(kind).filter(l => !l.startsWith('floor')).map(l => raw(l));
+    const ctrlCommit = RUNS.find(r => r.control)?.control;
+    const ctrlIndex = RUNS.findIndex(r => r.commit === ctrlCommit);
+    const series = [
+        ...rivalRaw.map((v, i) => ({ name: name(rivals(kind)[i]), values: v, color: 'var(--faint)', width: 1.2 })),
+        { name: name(base) + ' as measured', values: rawB, color: 'var(--ink)', width: 1.4, dash: '1 4', opacity: 0.8 },
+        { name: name(other), values: chainO, color: 'var(--ink-2)', dash: '6 4', width: 2, marker: 'dot', label: name(other) + ' ' + pct(chainO[N - 1]) },
+        { name: name(base), values: chainB, color: 'var(--ink)', width: 3, marker: 'dot', label: name(base) + ' ' + pct(chainB[N - 1]) },
+        ...(ctrlCommit ? [{ name: ctrlCommit + ', measured again', values: ctrl, color: 'var(--c1)', width: 0, marker: 'ring' }] : []),
+    ];
+    $('speed-head').textContent = `${name(base)}'s own time, against the first run`;
+    $('speed-lede').innerHTML = `Geometric mean over the ${names(kind).length} ${kind} benchmarks of each run's time ÷ the first run's. <b>Lower is faster.</b> The solid line chains each step the most reliable way it was measured: where a run timed the older build beside the new one, the step is that same-run ratio, so the night-to-night drift of the machine drops out.`;
+    $('speed').innerHTML = lineChart({ series, yFmt: v => { const d = (v - 1) * 100; return (d >= 0 ? '+' : '−') + Math.abs(d).toFixed(Math.abs(d - Math.round(d)) < 0.05 ? 0 : 1) + '%'; }, ref: 1, height: 320, right: 170, yTitle: 'time vs first run' });
+    $('speed-legend').innerHTML = [
+        `<span>${swatch('var(--ink)', null, 'dot')}${esc(name(base))}, chained</span>`,
+        `<span>${swatch('var(--ink-2)', '6 4', 'dot')}${esc(name(other))}, chained</span>`,
+        `<span>${swatch('var(--ink)', '1 4')}${esc(name(base))} as measured each night</span>`,
+        ctrlCommit ? `<span>${swatch('var(--c1)', null, 'ring').replace('stroke-width="2"', 'stroke-width="0"')}${esc(ctrlCommit)} timed again in a later run (same code: its spread is the machine's)</span>` : '',
+        `<span>${swatch('var(--faint)')}the other libraries as measured (unchanged code: drift)</span>`,
+    ].join('');
+    const steps = [];
+    for (let i = 1; i < N; i++) {
+        const xs = names(kind).map(n => step(i - 1, i, kind, n, base)).filter(Boolean);
+        const r = geo(xs.map(s => s.r));
+        steps.push(`<div class="head"><div class="v num ${r < 1 ? 'faster' : 'slower'}">${pct(r)}</div><div class="l">${esc(RUNS[i - 1].commit)} → ${esc(RUNS[i].commit)} · ${esc(xs[0]?.how ?? '')}<br>${xs.filter(s => s.hi < 1).length} faster, ${xs.filter(s => s.lo > 1).length} slower with every round agreeing</div></div>`);
+    }
+    steps.push(`<div class="head"><div class="v num ${chainB[N - 1] < 1 ? 'faster' : 'slower'}">${pct(chainB[N - 1])}</div><div class="l">${esc(RUNS[0].commit)} → ${esc(RUNS[N - 1].commit)}, all steps chained</div></div>`);
+    $('heads').innerHTML = steps.join('');
+}
+
+function renderLead() {
+    const kind = state.kind, base = state.base;
+    const all = rivals(kind);
+    const lead = l => RUNS.map(run => {
+        const rs = names(kind).map(n => [val(run, kind, n, l), val(run, kind, n, base)]).filter(([a, b]) => a != null && b != null);
+        return rs.length ? geo(rs.map(([a, b]) => a / b)) : null;
+    });
+    /** Libraries far behind would squash the close ones: list them below the chart. */
+    const far = all.filter(l => Math.max(...lead(l).filter(v => v != null)) > 3);
+    const libs = all.filter(l => !far.includes(l));
+    const series = libs.map((l, i) => ({
+        name: name(l),
+        values: RUNS.map(run => {
+            const rs = names(kind).map(n => [val(run, kind, n, l), val(run, kind, n, base)]).filter(([a, b]) => a != null && b != null);
+            return rs.length ? geo(rs.map(([a, b]) => a / b)) : null;
+        }),
+        color: PALETTE[all.indexOf(l) % PALETTE.length],
+        dash: l.startsWith('floor') ? '5 4' : null,
+        width: 2,
+        marker: 'dot',
+        label: true,
+    }));
+    series.push({ name: name(base), values: RUNS.map(() => 1), color: 'var(--ink)', width: 0, label: name(base) + ' = 1' });
+    $('lead-head').textContent = `How much slower the other libraries are than ${name(base)}`;
+    $('lead-lede').innerHTML = `Per run, each library's geometric mean of time ÷ ${esc(name(base))}'s time, over the benchmarks both finished${kind === 'sync' ? ' (timeouts and the uSignal Lifecycle cell left out)' : ''}. <b>Higher means ${esc(name(base))} is further ahead</b>; below 1, the library is faster. Log scale. The other libraries' code never changed, so a line that moves is ${esc(name(base))} moving (or the machine, by a percent or two).`;
+    $('lead').innerHTML = lineChart({ series, log: true, yFmt: v => v.toFixed(2) + '×', ref: 1, height: kind === 'sync' ? 400 : 300, right: 190, yTitle: 'library time ÷ ' + name(base) });
+    $('lead-far').innerHTML = far.length ? `Further behind, left off the chart: ${far.map(l => { const v = lead(l); return `<b>${esc(name(l))}</b> <span class="num">${v.map(x => x == null ? '—' : x.toFixed(2) + '×').join(' → ')}</span>`; }).join('; ')}.` : '';
+}
+
+function heatColor(r, agree) {
+    const m = Math.min(1, Math.abs(Math.log(r)) / Math.log(1.25));
+    const pctMix = Math.round((agree ? 14 : 6) + m * (agree ? 56 : 18));
+    return `color-mix(in srgb, ${r < 1 ? 'var(--pos)' : 'var(--neg)'} ${pctMix}%, transparent)`;
+}
+
+function renderHeat() {
+    const kind = state.kind, base = state.base;
+    const cols = [];
+    for (let i = 1; i < N; i++) cols.push({ a: i - 1, b: i, head: RUNS[i - 1].commit + ' → ' + RUNS[i].commit, how: stepHow(i - 1, i, kind) });
+    let html = `<thead><tr><th>Benchmark</th>${cols.map(c => `<th>${esc(c.head)}<small>${esc(c.how)}</small></th>`).join('')}<th>${esc(RUNS[0].commit)} → ${esc(RUNS[N - 1].commit)}<small>chained</small></th></tr></thead><tbody>`;
+    let group = null;
+    const colLogs = cols.map(() => []), totalLogs = [];
+    for (const n of names(kind)) {
+        const g = DATA.groups[n] ?? (kind === 'async' ? n.split(':')[0] : null);
+        if (kind === 'sync' && g !== group) { group = g; html += `<tr class="group"><td colspan="${cols.length + 2}">${esc(g ?? '')}</td></tr>`; }
+        const cells = cols.map((c, j) => {
+            const s = step(c.a, c.b, kind, n, base);
+            if (!s) return `<td class="c">—</td>`;
+            colLogs[j].push(s.r);
+            const ag = agrees(s);
+            return `<td class="c${ag ? '' : ' noise'}" style="background:${heatColor(s.r, ag)}" title="${esc(`${pct(s.r)} (rounds ${s.lo.toFixed(3)}–${s.hi.toFixed(3)}, ${s.how})`)}">${pct(s.r)}</td>`;
+        });
+        const cs = chainedStep(kind, base, n);
+        if (cs) totalLogs.push(cs.r);
+        html += `<tr><td>${esc(n)}</td>${cells.join('')}${cs ? `<td class="c${agrees(cs) ? '' : ' noise'}" style="background:${heatColor(cs.r, agrees(cs))}" title="${esc(`${pct(cs.r)} (steps' ranges multiplied: ${cs.lo.toFixed(3)}–${cs.hi.toFixed(3)})`)}">${pct(cs.r)}</td>` : '<td class="c">—</td>'}</tr>`;
+    }
+    html += `<tr class="mean"><td>Geometric mean</td>${colLogs.map(xs => { const r = geo(xs); return `<td class="c" style="background:${heatColor(r, true)}">${pct(r)}</td>`; }).join('')}<td class="c" style="background:${heatColor(geo(totalLogs), true)}">${pct(geo(totalLogs))}</td></tr></tbody>`;
+    $('heat').innerHTML = html;
+    $('heat-lede').innerHTML = `${esc(name(base))}'s change in time on each benchmark. <span class="faster">Blue is faster</span>, <span class="slower">red is slower</span>. A pale, italic cell means the rounds disagree on the direction: treat it as noise. In the chained column, a cell is solid only if the steps' ranges, multiplied, stay on one side. Hover a cell for the per-round range. Steps across nights carry the machine's drift; a step taken in the same run, or through the same older build, doesn't.`;
+}
+
+function renderMultiples() {
+    const kind = state.kind, base = state.base, other = FORMS[kind].find(l => l !== base);
+    const refs = kind === 'sync' ? ['alien-signals', 'reflex'] : ['reflex'];
+    const W = 260, H = 96, left = 6, right = 6, top = 8, below = 6;
+    const X = i => left + (N === 1 ? (W - left - right) / 2 : (i * (W - left - right)) / (N - 1));
+    $('multi-legend').innerHTML = [
+        `<span>${swatch('var(--ink)', null, 'dot')}${esc(name(base))}</span>`,
+        `<span>${swatch('var(--ink-2)', '5 3')}${esc(name(other))}</span>`,
+        RUNS.some(r => r.control) ? `<span>${swatch('var(--c1)', null, 'ring').replace('stroke-width="2"', 'stroke-width="0"')}${esc(RUNS.find(r => r.control).control)} (${esc(name(base))}) timed again</span>` : '',
+        ...refs.map((l, i) => `<span>${swatch(i ? 'var(--c2)' : 'var(--c6)', i ? '4 3' : null)}${esc(name(l))}</span>`),
+    ].join('');
+    $('multi-lede').innerHTML = `Measured times per run, log scale, each panel on its own axis. The figure beside the name is ${esc(name(base))}'s chained change since the first run; the second is how the fastest other library compares in the last run (above 1: ${esc(name(base))} is faster).`;
+    $('multiples').innerHTML = names(kind).map(n => {
+        const lines = [
+            ...refs.map((l, i) => ({ v: RUNS.map(r => val(r, kind, n, l)), c: i ? 'var(--c2)' : 'var(--c6)', w: 1.4, d: i ? '4 3' : null })),
+            { v: RUNS.map(r => val(r, kind, n, other)), c: 'var(--ink-2)', w: 1.6, d: '5 3' },
+            { v: RUNS.map(r => val(r, kind, n, base)), c: 'var(--ink)', w: 2.4, dot: true },
+        ];
+        const ctrl = RUNS.map(r => val(r, kind, n, base + '@control'));
+        const all = [...lines.flatMap(l => l.v), ...ctrl].filter(v => v != null);
+        if (!all.length) return '';
+        let lo = Math.log(Math.min(...all)), hi = Math.log(Math.max(...all));
+        const pad = Math.max((hi - lo) * 0.12, 0.03);
+        lo -= pad; hi += pad;
+        const Y = v => top + (H - top - below) * (1 - (Math.log(v) - lo) / (hi - lo));
+        let svg = `<svg viewBox="0 0 ${W} ${H}">`;
+        RUNS.forEach((_, i) => { svg += `<line x1="${X(i)}" x2="${X(i)}" y1="${top}" y2="${H - below}" stroke="var(--line)"/>`; });
+        for (const l of lines) {
+            let d = '', pen = false;
+            l.v.forEach((v, i) => { if (v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1); pen = true; });
+            if (d) svg += `<path d="${d}" fill="none" stroke="${l.c}" stroke-width="${l.w}"${l.d ? ` stroke-dasharray="${l.d}"` : ''} stroke-linejoin="round"/>`;
+            if (l.dot) l.v.forEach((v, i) => { if (v != null) svg += `<circle cx="${X(i)}" cy="${Y(v)}" r="2.8" fill="${l.c}"><title>${esc(name(base) + ' · ' + RUNS[i].commit + ': ' + fmtTime(v))}</title></circle>`; });
+        }
+        ctrl.forEach((v, i) => { if (v != null) svg += `<circle cx="${X(i)}" cy="${Y(v)}" r="3.6" fill="var(--sunk)" stroke="var(--c1)" stroke-width="1.6"><title>${esc(RUNS[i].control + ' in run ' + RUNS[i].commit + ': ' + fmtTime(v))}</title></circle>`; });
+        svg += '</svg>';
+        const ch = chained(kind, base, n)[N - 1];
+        const last = RUNS[N - 1];
+        const b = val(last, kind, n, base);
+        let best = null;
+        for (const l of rivals(kind)) { if (l.startsWith('floor')) continue; const v = val(last, kind, n, l); if (v != null && (!best || v < best[1])) best = [l, v]; }
+        const lastStep = N > 1 ? step(N - 2, N - 1, kind, n, base) : null;
+        return `<div class="mini">
+            <div class="h">${esc(n)}</div>
+            <div class="s"><span class="num ${ch == null ? '' : ch < 1 ? 'faster' : 'slower'}">${ch == null ? '—' : pct(ch)}</span><span class="num">${b != null ? fmtTime(b) : last[kind].status?.[n]?.[base] ?? '—'}</span>${best && b != null ? `<span>fastest other: ${esc(name(best[0]))} ${times(best[1] / b)}</span>` : ''}</div>
+            ${svg}
+        </div>`;
+    }).join('');
+}
+
+function renderNotes() {
+    const items = [
+        `<b>Same machine, same method.</b> Every run used the same CPU, node, library versions and runner settings, pinned to the same two P-cores with the other apps closed. Absolute times still drift a percent or two between nights: the grey lines (the other libraries, whose code never changed) show by how much.`,
+        `<b>Chained steps.</b> When a run timed an older anod build beside the new one, that run's step is the same-run ratio of the two. The page chains those steps from the first run, so the result doesn't depend on which night was a little faster.`,
+        `<b>Noise.</b> A step whose per-round range crosses 0% is not a result. The heatmap shows those pale and italic. A lone change of a percent or two on one benchmark usually isn't real either; the geometric means are steadier.`,
+        `<b>Left out.</b> Runs with fewer rounds or several jobs in parallel (the quick run of Nov 29, 01:47) and the one-round A/B checks aren't comparable, so they aren't shown. Timeouts and the uSignal Lifecycle cell are left out of every mean.`,
+        `<b>Files.</b> ${RUNS.map(r => `${esc(r.commit)}: ${esc(r.sync.file)}, ${esc(r.async.file)}`).join('; ')}.`,
+        `Generated ${esc(new Date(DATA.generated).toLocaleString('en-GB'))}.`,
+    ];
+    $('notes').innerHTML = items.map(t => `<li>${t}</li>`).join('');
+}
+
+function render() {
+    renderControls();
+    renderSpeed();
+    renderLead();
+    renderHeat();
+    renderMultiples();
+}
+renderHeader();
+renderNotes();
+render();
+</script>
+</body>
+</html>

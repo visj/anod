@@ -34,6 +34,10 @@ import {
 	TYPE_SENDER
 } from "./_flags.js";
 import { DEV, checkCurrent, devOwn, devRun } from "./_dev.js";
+/**
+ * The node classes are imported by name: they are the closure compiler's
+ * types as well, and it can't take a type from CORE.
+ */
 import {
 	Clock,
 	Compute,
@@ -43,7 +47,22 @@ import {
 	Signal,
 	Subscribe
 } from "./_nodes.js";
+import { CORE } from "./_core.js";
 import {
+	Context,
+	Disposer,
+	Owner,
+	Sender,
+	Receiver,
+	Resolver,
+	IFiber,
+	ICompute,
+	AsyncSender,
+	AsyncReceiver
+} from "./types.js";
+
+/** The engine's functions and constants (see CORE in _core.js). */
+const {
 	CYCLE,
 	ClockProto,
 	ComputeProto,
@@ -103,19 +122,7 @@ import {
 	track,
 	transact,
 	unlist
-} from "./_core.js";
-import {
-	Context,
-	Disposer,
-	Owner,
-	Sender,
-	Receiver,
-	Resolver,
-	IFiber,
-	ICompute,
-	AsyncSender,
-	AsyncReceiver
-} from "./types.js";
+} = CORE;
 
 /**
  * Thrown when the callback form of suspend() follows another suspend()
