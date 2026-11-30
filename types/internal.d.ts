@@ -199,13 +199,16 @@ export interface OwnerHandle {
 /**
  * What c.root() returns: a handle, to check with is() and to end with
  * c.dispose(). Its context is the one its fn is given, for the code in
- * its tree.
+ * its tree. Made in a root's, an effect's or a spawn's run, its errors
+ * go on to that owner's handlers, but the owner never disposes it.
  */
 export interface Root extends OwnerHandle {}
 
 export interface RootConstructor {
-	new (): Root;
-	call(self: Root): void;
+	/** owner: the owner its errors go on to, or null; level: the
+	 *  owner's _level, or -1 without one. */
+	new (owner: Root | Effect | Scope | null, level: number): Root;
+	call(self: Root, owner: Root | Effect | Scope | null, level: number): void;
 	readonly prototype: Root;
 }
 

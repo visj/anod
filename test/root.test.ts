@@ -1,4 +1,4 @@
-import { describe, test, expect, errorsOf, thrown } from "#test-runner";
+import { describe, describeSrc, test, expect, errorsOf, thrown } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import type { Compute, Creator, Effect, Root } from "#anod";
@@ -350,5 +350,155 @@ describe("a root fn is a run: its disposals land when it returns", () => {
         expect(disposedAfterEffect).toBe(false);
         expect(r1.is(Status.Disposed)).toBe(true);
         expect(child.is(Status.Disposed)).toBe(true);
+    });
+});
+
+describe("a nested root's owner", () => {
+    test("an error nothing in the inner root handles goes on to the outer root's handlers", () => {
+        const s = c.signal(0);
+        const log: string[] = [];
+        c.root((r) => {
+            r.recover((e) => {
+                log.push("outer:" + e.error);
+            });
+            r.root((r2) => {
+                r2.effect((cx) => {
+                    if (cx.get(s) === 1) {
+                        throw "boom";
+                    }
+                });
+            });
+        });
+        c.set(s, 1);
+        expect(log).toEqual(["outer:boom"]);
+    });
+
+    test("the inner root's own handler is asked first: one that takes the error keeps it from the outer's", () => {
+        const s = c.signal(0);
+        const log: string[] = [];
+        c.root((r) => {
+            r.recover((e) => {
+                log.push("outer:" + e.error);
+            });
+            r.root((r2) => {
+                r2.recover((e) => {
+                    log.push("inner:" + e.error);
+                });
+                r2.effect((cx) => {
+                    if (cx.get(s) === 1) {
+                        throw "boom";
+                    }
+                });
+            });
+        });
+        c.set(s, 1);
+        expect(log).toEqual(["inner:boom"]);
+    });
+
+    test("made in an effect's run, its errors go to the effect's handlers, and the effect's re-run leaves it alive", () => {
+        const s = c.signal(0);
+        const trigger = c.signal(0);
+        const log: string[] = [];
+        let made: Root | undefined;
+        c.root((r) => {
+            r.effect((cx) => {
+                cx.get(trigger);
+                cx.recover((e) => {
+                    log.push("effect:" + e.error);
+                });
+                if (made === void 0) {
+                    made = cx.root((r2) => {
+                        r2.effect((c2) => {
+                            if (c2.get(s) === 1) {
+                                throw "boom";
+                            }
+                        });
+                    });
+                }
+            });
+        });
+        c.set(trigger, 1);
+        expect(made!.is(Status.Disposed)).toBe(false);
+        c.set(s, 1);
+        expect(log).toEqual(["effect:boom"]);
+        c.dispose(made!);
+    });
+
+    test("a root made on the global c has no owner: an error nothing handles reaches the writer", () => {
+        const s = c.signal(0);
+        const r = c.root((r) => {
+            r.effect((cx) => {
+                if (cx.get(s) === 1) {
+                    throw "boom";
+                }
+            });
+        });
+        const err = thrown(() => c.set(s, 1));
+        expect(err.error).toBe("boom");
+        c.dispose(r);
+    });
+
+    test("a teardown error of an inner root goes on to the outer root's handlers", () => {
+        const log: string[] = [];
+        let inner!: Root;
+        c.root((r) => {
+            r.recover((e) => {
+                log.push("outer:" + e.error);
+            });
+            inner = r.root((r2) => {
+                r2.cleanup(() => {
+                    throw "teardown";
+                });
+            });
+        });
+        c.dispose(inner);
+        expect(log).toEqual(["outer:teardown"]);
+    });
+});
+
+type OwnedFields = { _owner: object | null; _level: number };
+
+describeSrc("a nested root's fields", () => {
+    test("a root on the global c has no owner and level -1; one made in a root's or an effect's run has that owner and its level", () => {
+        let inRoot!: Root;
+        let inEffect!: Root;
+        let effect!: Effect;
+        const outer = c.root((r) => {
+            inRoot = r.root(() => {});
+            effect = r.effect((cx) => {
+                inEffect = cx.root(() => {});
+            });
+        });
+        const f = (x: object) => x as unknown as OwnedFields;
+        expect(f(outer)._owner).toBe(null);
+        expect(f(outer)._level).toBe(-1);
+        expect(f(inRoot)._owner).toBe(outer);
+        expect(f(inRoot)._level).toBe(-1);
+        expect(f(inEffect)._owner).toBe(effect);
+        expect(f(inEffect)._level).toBe(f(effect)._level);
+        c.dispose(inEffect);
+        c.dispose(inRoot);
+        c.dispose(outer);
+    });
+
+    test("a root made in a compute's run has no owner", () => {
+        let made!: Root;
+        const k = c.compute((cx) => {
+            made = cx.root(() => {});
+            return 0;
+        });
+        c.peek(k);
+        expect((made as unknown as OwnedFields)._owner).toBe(null);
+        c.dispose(made);
+    });
+
+    test("a disposed inner root lets go of its owner", () => {
+        let inner!: Root;
+        const outer = c.root((r) => {
+            inner = r.root(() => {});
+        });
+        c.dispose(inner);
+        expect((inner as unknown as OwnedFields)._owner).toBe(null);
+        c.dispose(outer);
     });
 });

@@ -88,33 +88,42 @@ Clock.prototype._fib = null;
 /** @type {Owner | null} */
 Clock.prototype._owner = null;
 
-
-
 /**
+ * A tree of its own: whoever made it disposes it, and nothing else
+ * does. Made in an owner's run (a root, an effect, a spawn), it has that
+ * owner: its errors go on to the owner's handlers, and its effects sit a
+ * level below the owner's. But the owner's _owned never holds it: the
+ * owner's re-run or disposal leaves it alone. Libraries extend it, and
+ * call Root.call(this, owner, level) in their constructor.
  * @constructor
  * @extends {Clock}
  * @implements {Owner}
  * @implements {anod.RootContext}
  * @implements {anod.Root}
+ * @param {Owner | null} owner - null for a root made on the global `c`,
+ *     a compute or a post
+ * @param {number} level - its owner's, -1 without one
  */
-function Root() {
+function Root(owner, level) {
 	/** @type {number} */
 	this._flag = 0;
 	/** @type {Hooks} */
 	this._hooks = null;
 	/** @type {Array<Receiver> | null} */
 	this._owned = null;
+	/** @type {Owner | null} Cleared once it is disposed. */
+	this._owner = owner;
+	/** @type {number} */
+	this._level = level;
 }
 /** A root is a context that owns: it inherits the global `c`'s factories. */
 Root.prototype = Object.create(Clock.prototype);
 
 /**
- * A part of its owner's tree that outlives its owner's runs: internal,
- * for libraries such as anod/dom, which make one for each row of a list
- * or branch of a page. Its errors go to its owner's handlers, and its
- * effects sit a level below its owner. But its owner's _owned never holds it: its owner's
- * re-run leaves it alone, and whoever made it disposes it, with
- * disposeScope(). As a root's, its context reads without subscribing.
+ * A root that a library makes for each row of a list or branch of a
+ * page (anod/dom), with the args its fn was given, and disposes now,
+ * even in a run, with disposeScope(). As a root's, its context reads
+ * without subscribing.
  * @constructor
  * @extends {Root}
  * @param {Owner | null} owner - null when made on the global `c`
@@ -122,18 +131,10 @@ Root.prototype = Object.create(Clock.prototype);
  * @param {*} args
  */
 function Scope(owner, level, args) {
-	/** @type {number} */
-	this._flag = 0;
-	/** @type {Hooks} */
-	this._hooks = null;
-	/** @type {Array<Receiver> | null} */
-	this._owned = null;
-	/** @type {Owner | null} */
-	this._owner = owner;
-	/** @type {number} */
-	this._level = level;
-	/** @type {*} What its fn was given. */
-	this._args = args;
+	Root.call(this, owner, level);
+	/** @type {*} What its fn was given, null for none: a plain root has
+	 *  no _args field, which anod/dom tells it by (scopeOf). */
+	this._args = args === void 0 ? null : args;
 }
 Scope.prototype = Object.create(Root.prototype);
 

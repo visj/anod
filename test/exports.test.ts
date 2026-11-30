@@ -111,7 +111,7 @@ describe("declarations", () => {
         const { diagnostics } = compile(`
             import { c, Compute, Effect, Subscribe, Root, connect, addOwned, startEffect } from "./internal.js";
             const s = c.signal(1);
-            const owner = new Root();
+            const owner = new Root(null, -1);
             const node = new Effect(0, (v: number, c) => {}, s, owner);
             /** connect()'s doc names _dep1slot, which the public types do not declare. */
             type Slotted = { _dep1slot: number };

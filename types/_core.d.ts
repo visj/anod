@@ -78,7 +78,9 @@ declare module "./internal.js" {
 		_read(sender: SenderFields, stamp: number): void;
 	}
 
-	interface Root extends OwnerFields {}
+	interface Root extends OwnerFields {
+		_owner: OwnerFields | null;
+	}
 
 	interface Scope extends OwnerFields {
 		_args: unknown;

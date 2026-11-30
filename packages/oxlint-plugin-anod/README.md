@@ -95,13 +95,16 @@ c.effect((e) => {
 
 ### no-foreign-root-context
 
-A root's or a scope's context is for the code in its tree: its runs, hooks and handlers, at any depth. Used from a run outside the tree, it was kept past its fn. The development build throws there. A root made inside a tree is a tree of its own.
+A root's or a scope's context is for the code in its tree: its runs, hooks and handlers, at any depth, and the roots made in them. Used from a run outside the tree, it was kept past its fn. The development build throws there. A root made on the global `c` or in a post's run is a tree of its own.
 
 ```js
+let keep;
 c.root((r) => {
+	keep = r;
 	r.effect(() => r.set(s, 1)); // ✓
-	r.root((r2) => r.set(s, 1)); // ✗ another tree
+	r.root((r2) => r.set(s, 1)); // ✓ a root made in its tree
 });
+c.root((r2) => r2.effect(() => keep.set(s, 1))); // ✗ another tree
 ```
 
 ### no-context-escape

@@ -765,7 +765,12 @@
       "$pokeCompute": "uw",
       "$commitTouch": "fw",
       "$runHooks": "rw",
-      "$revokeRun": "sw"
+      "$revokeRun": "sw",
+      "$endDefers": "td",
+      "$UNHANDLED_ERR": "ow",
+      "$UNHANDLED_RUN": "hw",
+      "$UNHANDLED_OWNERS": "cw",
+      "$clearDefers": "aw"
     }
   },
   "props": {

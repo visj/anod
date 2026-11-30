@@ -71,6 +71,9 @@ const KIND_NAMES = {
 /** A root's and a scope's context is for code anywhere in its tree. */
 const ROOT_LIKE = new Set(["root", "scope"]);
 
+/** The kinds of context whose node owns: a root made through one has it as its owner. */
+const OWNER_KINDS = new Set(["root", "scope", "effect", "spawn"]);
+
 /** Runs that may not be async: their context ends with their fn. */
 const SYNC_KINDS = new Set(["root", "scope", "effect", "compute"]);
 
@@ -778,11 +781,16 @@ export class Analysis {
 		return run;
 	}
 
-	/** The runs a run belongs under: those whose node owns it. */
+	/**
+	 * The runs a run belongs under: those whose node owns it. A root has
+	 * the owner it was made through, a root, a scope, an effect or a
+	 * spawn: one made on the global c, a compute or a post has none.
+	 */
 	parentsOf(info) {
-		if (info.kind === "root") return [];
 		const out = [];
-		for (const r of info.receivers) if (r.t === "ctx") out.push(r.fn);
+		for (const r of info.receivers) {
+			if (r.t === "ctx" && (info.kind !== "root" || OWNER_KINDS.has(r.kind))) out.push(r.fn);
+		}
 		return out;
 	}
 

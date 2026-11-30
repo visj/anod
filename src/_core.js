@@ -462,9 +462,10 @@ function keepPrev(_, prev) {
 }
 
 /**
- * c.root(fn): creates a root, a tree of its own that lives until it is
- * disposed. Whichever context makes it, nothing owns it: its errors
- * end at the root.
+ * c.root(fn): creates a root, a tree of its own that lives until its
+ * maker disposes it. Made in an owner's run, its errors go on to that
+ * owner's handlers (Root).
+ * @this {Clock | Compute}
  * @param {function(Root): void} fn
  * @returns {Root}
  */
@@ -472,7 +473,9 @@ function root(fn) {
 	if (DEV) {
 		checkCurrent(this);
 	}
-	let node = new Root();
+	/** Made in an owner's run, it has that owner (Root). */
+	let owner = this._type & TYPE_OWNER ? /** @type {Owner} */(this) : null;
+	let node = new Root(owner, owner !== null ? owner._level : -1);
 	startRoot(node, fn);
 	return node;
 }
@@ -500,7 +503,8 @@ function makeScope(owner, fn, args) {
 	if (flag & FLAG_DISPOSED) {
 		throw new Error(ILLEGAL_READ);
 	}
-	let scope = new Scope((owner._type & TYPE_OWNER) !== 0 ? /** @type {Owner} */(owner) : null, owner._level, args);
+	let parent = owner._type & TYPE_OWNER ? /** @type {Owner} */(owner) : null;
+	let scope = new Scope(parent, parent !== null ? parent._level : -1, args);
 	transact(startScope, scope, fn, args);
 	return scope;
 }
@@ -3461,20 +3465,20 @@ RootProto._dispose = function () {
 	/** Its recover handlers are kept, for the teardown's error. */
 	this._flag = FLAG_DISPOSED | (this._flag & FLAG_RECOVER);
 	let error = clearRun(this);
-	this._owned = null;
+	/** It lets go of its owner, which may live on: the caller read it
+	 *  first, for the teardown's error. */
+	this._owned = this._owner = null;
 	return error;
 };
 
 /**
- * Disposes the scope as a root, and lets go of its owner and its args.
+ * Disposes the scope as a root, and lets go of its args.
  * @this {Scope}
  * @returns {Defect | Object | null}
  */
 ScopeProto._dispose = function () {
 	let error = RootProto._dispose.call(this);
-	if (this._flag & FLAG_DISPOSED) {
-		this._owner = this._args = null;
-	}
+	this._args = null;
 	return error;
 };
 
