@@ -35,5 +35,6 @@ export {
 	startRoot,
 	startEffect,
 	disposeRoot,
+	raise,
 	flush
 } from "./_core.js";

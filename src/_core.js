@@ -505,7 +505,7 @@ function disposeNow(root) {
 		let owner = root._owner;
 		let error = root._dispose();
 		if (error !== null) {
-			raise(owner, error);
+			escalate(owner, error);
 		}
 	}
 }
@@ -3690,7 +3690,7 @@ function takeHooks(node, kind) {
  * Calls the hooks of one kind in a node's hooks, last registered first,
  * as a stack unwinds: a single fn, which its caller knows is of that
  * kind, or the pairs of that kind. One that throws does not stop the
- * rest: the first error is returned, for the caller to raise once the
+ * rest: the first error is returned, for the caller to escalate once the
  * teardown has finished, and the others are suppressed.
  * @param {Function | Array<Function | number>} list
  * @param {number} kind - 0 for the cleanups, FLAG_DEFER or FLAG_REVOKE
@@ -4105,11 +4105,27 @@ function bubble(owner, error, rethrown) {
  * @param {Defect | Object} error
  * @returns {void}
  */
-function raise(owner, error) {
+function escalate(owner, error) {
 	error = bubble(owner, /** @type {Defect} */(error));
 	if (error !== null) {
 		collect(error);
 	}
+}
+
+/**
+ * raise(owner, error): hands an error a library caught to `owner`'s
+ * recover handlers and up, as a failed run's would go, for code that
+ * runs outside any run of the owner (a ref callback, a static mount),
+ * so that it needn't make an effect only to catch it. As a failure, a
+ * raw value is a PANIC. One that no handler takes is thrown: from the
+ * flush it was raised in, or at idle to the caller, once the writes
+ * the handlers made have landed.
+ * @param {Owner} owner
+ * @param {*} error
+ * @returns {void}
+ */
+function raise(owner, error) {
+	transact(escalate, owner, failure(error));
 }
 
 /**
@@ -4457,7 +4473,7 @@ function flush() {
 							owner._flag |= FLAG_PURGE;
 						}
 						if (err !== null) {
-							raise(owner, err);
+							escalate(owner, err);
 						}
 					}
 				} while (DISPOSER_COUNT > count && ++cycle < 1e5);
@@ -4772,6 +4788,7 @@ export {
 	startRoot,
 	startEffect,
 	disposeRoot,
+	raise,
 	flush
 };
 /**

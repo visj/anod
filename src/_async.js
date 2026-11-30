@@ -732,7 +732,7 @@ EffectProto._settle = function (err) {
 	if (flag & FLAG_ERROR) {
 		this._flag &= ~FLAG_ERROR;
 		/** What no handler takes is thrown by the flush or transaction
-		 *  the settle runs in, as a disposal's error is (raise), to
+		 *  the settle runs in, as a disposal's error is (escalate), to
 		 *  whoever started it: a settle at idle is a transaction of its
 		 *  own, so it goes to whoever called resolve(), or to the
 		 *  thenable's then(). */

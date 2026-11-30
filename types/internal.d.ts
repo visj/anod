@@ -565,5 +565,11 @@ export declare function startEffect(node: Effect | Subscribe): void;
  * Disposing it again does nothing.
  */
 export declare function disposeRoot(root: Root): void;
+/**
+ * Hands an error caught outside any run to `owner`'s recover handlers
+ * and up, as a failed run's would go. A raw value arrives as a PANIC
+ * Defect. One no handler takes is thrown: at idle, to the caller.
+ */
+export declare function raise(owner: Root | Effect, error: unknown): void;
 
 export declare function flush(): void;

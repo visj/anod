@@ -1,6 +1,6 @@
 import { describe, describeSrc, test, expect, errorsOf, thrown } from "#test-runner";
 import { c, Status } from "#anod";
-import { Defect, FLAG_SCOPE, disposeRoot } from "#anod-internal";
+import { Defect, FLAG_SCOPE, disposeRoot, raise } from "#anod-internal";
 import type { Compute, Creator, Effect, Root } from "#anod";
 
 const tick = () => Promise.resolve();
@@ -607,5 +607,90 @@ describe("disposeRoot", () => {
         });
         disposeRoot(inner);
         expect(log).toEqual(["outer:teardown"]);
+    });
+});
+
+describe("raise", () => {
+    test("outside any run, it hands a raw value to the owner's recover handlers as a PANIC", () => {
+        const got: Defect[] = [];
+        const r = c.root((r) => {
+            r.recover((e) => {
+                got.push(e);
+            });
+        });
+        raise(r, "boom");
+        expect(got.length).toBe(1);
+        expect(got[0] instanceof Defect).toBe(true);
+        expect(got[0].type).toBe(Defect.Panic);
+        expect(got[0].error).toBe("boom");
+        c.dispose(r);
+    });
+
+    test("it goes up the owners: an inner root without a handler passes it to the outer's", () => {
+        const log: string[] = [];
+        let inner!: Root;
+        const outer = c.root((r) => {
+            r.recover((e) => {
+                log.push("outer:" + e.error);
+            });
+            inner = r.root(() => {});
+        });
+        raise(inner, "boom");
+        expect(log).toEqual(["outer:boom"]);
+        c.dispose(inner);
+        c.dispose(outer);
+    });
+
+    test("an effect as the owner: its handlers are asked, and the effect lives on", () => {
+        const log: string[] = [];
+        let eff!: Effect;
+        const r = c.root((r) => {
+            eff = r.effect((cx) => {
+                cx.recover((e) => {
+                    log.push("effect:" + e.error);
+                });
+            });
+        });
+        raise(eff, "boom");
+        expect(log).toEqual(["effect:boom"]);
+        expect(eff.is(Status.Disposed)).toBe(false);
+        c.dispose(r);
+    });
+
+    test("one that no handler takes is thrown to the caller at idle", () => {
+        const r = c.root(() => {});
+        const err = thrown(() => raise(r, "boom"));
+        expect(err instanceof Defect).toBe(true);
+        expect(err.error).toBe("boom");
+        expect(r.is(Status.Disposed)).toBe(false);
+        c.dispose(r);
+    });
+
+    test("the writes a handler makes land before raise() returns", () => {
+        const s = c.signal(0);
+        const r = c.root((r) => {
+            r.recover(() => {
+                r.set(s, 1);
+            });
+        });
+        raise(r, "boom");
+        expect(c.peek(s)).toBe(1);
+        c.dispose(r);
+    });
+
+    test("raised in another tree's run, one no handler takes is thrown from that flush to the writer", () => {
+        const s = c.signal(0);
+        const target = c.root(() => {});
+        const r = c.root((r) => {
+            r.effect((cx) => {
+                if (cx.get(s) === 1) {
+                    raise(target, "boom");
+                }
+            });
+        });
+        const err = thrown(() => c.set(s, 1));
+        expect(err.error).toBe("boom");
+        c.dispose(r);
+        c.dispose(target);
     });
 });
