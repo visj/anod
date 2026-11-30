@@ -197,7 +197,8 @@ c.set(items, ["x", "y"]); // "c" is gone: "x"
 
 * A compute is brought up to date before it is written, as for a read: one that is out of date runs once, and the write then overrides it. A compute with a reader is always up to date, so nothing runs.
 * A dependency that changes after the write runs the fn again. So does one that changes in the same tick, whichever was written first.
-* The write replaces an error. An updater, `c.set(node, (value) => next)`, runs when its write lands, as a signal's does.
+* The write replaces an error. An updater, `c.set(node, (value) => next)`, runs when its write lands, as a signal's does. On a failed compute, it gets the value the compute had before it failed.
+* `c.touch(node, fn)` is a write too, whose `fn` changes the value in place: it brings the compute up to date first, gets the value it had before it failed, and replaces the error. `c.touch(node)` without `fn` writes nothing, and leaves an error in place.
 
 ## Effect
 

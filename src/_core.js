@@ -2174,6 +2174,96 @@ function commitCompute(node, value) {
 }
 
 /**
+ * c.touch(node, fn) on a compute: a write, as c.set(node, updater) is,
+ * whose updater changes the value in place. It takes the same path as
+ * writeCompute: an out of date compute runs first, a failed one gives
+ * fn the value it had before it failed, and the change replaces the
+ * error. Unlike a write, it always notifies: the value is the same
+ * object. A fn that throws changes nothing, and the error stays. A task
+ * keeps the plain touch (clockTouch): its value is its fn's to settle.
+ * @template T
+ * @param {Compute<T>} node
+ * @param {function(T): void} fn
+ * @returns {void}
+ */
+function touchCompute(node, fn) {
+	let flag = node._flag;
+	if (flag & FLAG_DISPOSING) {
+		return;
+	}
+	if (flag & (FLAG_STALE | FLAG_PENDING) && !(flag & (FLAG_SCHEDULED | FLAG_RUNNING))) {
+		refreshWrite(node);
+		/** Its run, or the flush after it, may have disposed it. */
+		flag = node._flag;
+		if (flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
+			return;
+		}
+	}
+	if (IDLE) {
+		let value = touchValue(node, fn);
+		/** fn may have disposed it. */
+		if (!(node._flag & (FLAG_DISPOSED | FLAG_DISPOSING))) {
+			transact(commitTouch, node, value);
+		}
+	} else {
+		node._flag = flag | FLAG_SCHEDULED;
+		postSettle(node, pokeCompute, fn);
+	}
+}
+
+/**
+ * Runs a touch's fn on a compute's value, and returns the value: a
+ * failed compute's is the one it had before it failed (updateValue).
+ * @template T
+ * @param {Compute<T>} node
+ * @param {function(T): void} fn
+ * @returns {T}
+ */
+function touchValue(node, fn) {
+	let value = node._value;
+	if (value instanceof Fault) {
+		value = value._val;
+	}
+	fn(value);
+	return value;
+}
+
+/**
+ * Drain handler for a touch queued for a compute, as updateCompute is
+ * for an updater: fn runs on the value the writes before it left.
+ * @template T
+ * @param {Compute<T>} node
+ * @param {function(T): void} fn
+ * @returns {void}
+ */
+function pokeCompute(node, fn) {
+	if (!(node._flag & (FLAG_DISPOSED | FLAG_DISPOSING))) {
+		let value = touchValue(node, fn);
+		/** What it pulled ran at this time (commit). */
+		TIME++;
+		commitTouch(node, value);
+	}
+}
+
+/**
+ * Commits a touch to a compute, as commitCompute commits a write, but
+ * always notifies: the value changed in place.
+ * @template T
+ * @param {Compute<T>} node
+ * @param {T} value
+ * @returns {void}
+ */
+function commitTouch(node, value) {
+	let flag = (node._flag &= ~FLAG_SCHEDULED);
+	if (!(flag & (FLAG_DISPOSED | FLAG_DISPOSING))) {
+		node._flag = flag & ~FLAG_ERROR;
+		node._value = value;
+		node._ctime = TIME;
+		notify(node, FLAG_STALE);
+	}
+}
+
+/**
  * Whether others wait on a task or a channel through c.suspend(). The
  * list is nulled once its last waiter goes.
  * @param {Compute | Effect | AsyncReceiver} node
@@ -2185,10 +2275,11 @@ function hasWaiters(node) {
 }
 
 /**
- * Drain handler for c.touch(). No value write: every one notifies, as
- * every changing write does. Its fn, if any, changes the value first,
- * as the writes queued before it left it: a failed compute's, the value
- * it had before. A fn that throws, or disposes the node, notifies no one.
+ * Drain handler for c.touch() on a signal or a task, and for a touch
+ * with no fn (a compute's with one is pokeCompute). No value write:
+ * every one notifies, as every changing write does. Its fn, if any,
+ * changes the value first, as the writes queued before it left it. A fn
+ * that throws, or disposes the node, notifies no one.
  * @template T
  * @param {Sender<T>} node
  * @param {(function(T): void)=} fn
@@ -2263,15 +2354,21 @@ SignalProto._peek = function () {
  * returns is ignored. Outside any run, fn gets what a read would give,
  * and the touch is a tick of its own. A run or a transaction queues it,
  * fn and all: fn runs as the tick commits, on the value the writes
- * queued before it left, so no run in this tick sees the change.
+ * queued before it left, so no run in this tick sees the change. On a
+ * compute, fn is a write, as c.set()'s updater is (touchCompute).
  * @template T
  * @param {Sender<T>} sender
  * @param {(function(T): void)=} fn
  * @returns {void}
  */
 function clockTouch(sender, fn) {
-	if (sender._flag & FLAG_DISPOSED) {
+	let flag = sender._flag;
+	if (flag & FLAG_DISPOSED) {
 		throw new Error(ILLEGAL_READ);
+	}
+	if (sender._type & TYPE_RECEIVER && !(flag & FLAG_ASYNC) && typeof fn === "function") {
+		touchCompute(/** @type {Compute<T>} */(sender), fn);
+		return;
 	}
 	if (IDLE) {
 		if (typeof fn === "function") {

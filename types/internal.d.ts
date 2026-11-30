@@ -361,7 +361,9 @@ export interface Writer {
  * c.touch(sender, fn): changes the value in place, and notifies. fn
  * runs when the touch lands, as a write's updater does: at once from
  * outside any run, and in a run when its writes land, on the value the
- * writes queued before it left. A post has none: a failed post can't
+ * writes queued before it left. On a compute it is a write, as an
+ * updater is: fn gets the value it had before it failed, and the
+ * change replaces the error. A post has none: a failed post can't
  * take a change made in place back.
  */
 export interface Toucher extends Writer {
