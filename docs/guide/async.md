@@ -1,6 +1,6 @@
 # Async
 
-A task is an async compute and a spawn is an async effect. Each can wait on thenables and on each other, and only they can: `c.suspend()` in a compute or an effect throws. They share one rule: when a node runs again or is disposed, whatever its previous run was waiting on is dropped. A write has an async counterpart too: `c.post()`, a write to a channel that takes time ([Posts and guards](posts-and-guards.md)).
+A task is an async compute and a spawn is an async effect. Each can wait on thenables and on each other, and only they can: `c.suspend()` in a compute or an effect throws. They share one rule: when a node runs again or is disposed, whatever its previous run was waiting on is dropped. A write has an async counterpart too: `c.post()`, a write to a channel that takes time ([Posts](posts.md)).
 
 anod takes callbacks and thenables, anything with a `then` method. It never returns a promise, never awaits, and queues no microtasks of its own.
 
@@ -48,7 +48,7 @@ Readers of a task run when it starts loading again, while it keeps its old value
 * It never runs the task. A task whose dependency has changed still loads when it is next read, and gets the written value as `prev`.
 * An updater, `c.set(task, (value) => next)`, runs when the write lands, as a signal's does in a run, and from outside any run too.
 
-For state that posts write, with guesses shown until the server answers, use a [channel](posts-and-guards.md#channels-and-posts-channel-cpost).
+For state that posts write, with guesses shown until the server answers, use a [channel](posts.md#channels-and-posts-channel-cpost).
 
 ## Spawn
 

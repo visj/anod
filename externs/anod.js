@@ -183,11 +183,6 @@ anod.Context.prototype.refresh = function (node) {};
 anod.Context.prototype.dispose = function (node, force) {};
 /** @return {number} */
 anod.Context.prototype.version = function () {};
-/**
- * @param {?} fn
- * @return {void}
- */
-anod.Context.prototype.guard = function (fn) {};
 
 /**
  * @interface

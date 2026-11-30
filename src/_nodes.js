@@ -197,7 +197,7 @@ function Compute(fn, flag, dep1, seed) {
 	this._dep1slot = -1;
 	/** @type {Array<Sender | number> | null} */
 	this._deps = null;
-	/** @type {number} What it has seen its deps up to: when it last ran, or when a guard moved it on (unguard). Its activation is runOf(). */
+	/** @type {number} What it has seen its deps up to: when it last ran. Its activation is runOf(). */
 	this._time = 0;
 	/** @type {number} */
 	this._ctime = 0;
@@ -231,7 +231,7 @@ function Effect(flag, fn, dep1, owner, args) {
 	this._dep1slot = -1;
 	/** @type {Array<Sender | number> | null} */
 	this._deps = null;
-	/** @type {number} What it has seen its deps up to: when it last ran, or when a guard moved it on (unguard). Its activation is runOf(). */
+	/** @type {number} What it has seen its deps up to: when it last ran. Its activation is runOf(). */
 	this._time = 0;
 	/** @type {Hooks} */
 	this._hooks = null;

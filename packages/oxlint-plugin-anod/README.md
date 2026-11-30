@@ -55,7 +55,7 @@ The global `c` is the one imported from `anod`, `anod/core`, `anod/async`, `anod
 The plugin follows every value that may be a context: the global `c`, each run's `c`, and their aliases (`const alias = c`, `c as RootContext`, `cond ? a : b`, `(0, c)`, a helper's parameter that is passed one, a parameter's default). For each function, it works out where the function runs:
 
 - **A run of its own:** the fn given to `c.root()`, `c.effect()`, `c.compute()`, `c.task()`, `c.spawn()` or `c.post()`, a scope's fn (`c.mount()`, `c.html()`, `c.each()`, `c.when()`, a branch of `c.match()`), and a binding's dep fn.
-- **As its node:** a cleanup, a finalizer, a recover handler, a guard's fn, a task's or a spawn's step.
+- **As its node:** a cleanup, a finalizer, a recover handler, a task's or a spawn's step.
 - **Where it is written:** the fn given to `forEach()`, `map()` and the other array methods, `c.batch()`, `c.touch()`, an updater of `c.set()`, a task's or a spawn's setup, `new Promise()`, an IIFE, and any function the plugin doesn't know.
 - **After an `await`:** outside the run it was written in.
 - **Later, outside any run:** the fn given to a timer, a listener, `then()`, `c.subscribe()`, `c.on()` or `c.submit()`, and a post's request and steps.
@@ -69,7 +69,7 @@ The test suite also runs a set of cases against anod's development build, and ch
 
 ### no-global-context-in-run
 
-The global `c` used inside code anod runs: a run's fn, a cleanup, a finalizer, a recover handler, a guard's fn, a step, or a helper called from one. The development build throws there. Use the context the fn is given.
+The global `c` used inside code anod runs: a run's fn, a cleanup, a finalizer, a recover handler, a step, or a helper called from one. The development build throws there. Use the context the fn is given.
 
 ```js
 c.effect((e) => {
@@ -89,7 +89,7 @@ An effect's, a compute's, a task's, a spawn's or a post's context used inside an
 c.effect((e) => {
 	e.effect(() => e.get(s)); // ✗ the outer run's c
 	e.effect((e2) => e2.get(s)); // ✓
-	e.guard((g) => e.set(s, 1)); // ✓ a guard runs as its node
+	e.cleanup(() => e.set(s, 1)); // ✓ a cleanup runs as its node
 });
 ```
 
@@ -152,7 +152,7 @@ A context's method read off it without being called (`const set = c.set`, `list.
 
 ### no-async-sync-run
 
-An async fn or a generator given to a root, a scope, an effect, a compute, a guard, a batch, a cleanup, a finalizer or a recover handler. anod runs these fns to completion, so the code after an `await` or a `yield` runs outside them. Async work belongs in a task, a spawn or a post.
+An async fn or a generator given to a root, a scope, an effect, a compute, a batch, a cleanup, a finalizer or a recover handler. anod runs these fns to completion, so the code after an `await` or a `yield` runs outside them. Async work belongs in a task, a spawn or a post.
 
 ### no-unavailable-context-method
 
@@ -162,7 +162,7 @@ A method that kind of context doesn't have:
 - `current()`: only on a task or a spawn.
 - `fatal()` and `recover()`: only on a root, a scope, an effect or a spawn.
 - `cleanup()`: not on a post or the global `c`.
-- `finalize()`, `guard()` and `controller()`: only on an effect, a compute, a task or a spawn.
+- `finalize()` and `controller()`: only on an effect, a compute, a task or a spawn.
 - `shield()`: only on an effect, a task or a spawn.
 - `refuse()` and `equal()`: only on a compute or a task.
 - `get()`: not on a bound compute's or task's context, nor on a post's.

@@ -1,7 +1,7 @@
 /**
  * Runs the sync engine alone, from the module URL in argv[2] (anod/core,
  * src or dist), through the paths that sit next to the async runtime's
- * hooks: errors, recover, fatal, forced disposal, guards, writable
+ * hooks: errors, recover, fatal, forced disposal, writable
  * computes, finalizers. The async runtime is never loaded, so a hook the
  * engine reached would throw on the null. Prints "ok" or the error.
  */
@@ -58,7 +58,7 @@ try {
 	check(c.error(refused).type === Defect.Refuse, "refuse");
 	check(caught.length === 1, "recover");
 
-	/* A finalizer, a guard, and an effect that ends its tree. */
+	/* A finalizer, and an effect that ends its tree. */
 	let fin = [];
 	let f = c.root((cx) => {
 		cx.effect((ex) => {
@@ -68,13 +68,6 @@ try {
 	});
 	c.dispose(f);
 	check(fin.length === 1, "finalize");
-
-	let g = c.signal(0);
-	let guarded = c.compute((cx) => {
-		cx.guard((gx) => gx.set(g, 1));
-		return cx.get(s);
-	});
-	check(c.peek(g) === 1 && c.peek(guarded) === 5, "guard");
 
 	let fatal = false;
 	try {

@@ -478,28 +478,13 @@ c.root((r) => {
 });
 c.touch(plain);
 
-// c.guard(fn) is on the contexts of nodes that read, and fn gets that context
+// No context has a guard()
 c.root((r) => {
 	r.effect((c) => {
-		c.guard((g) => {
-			expectType<number>()(g.get(plain));
-			g.set(plain, 1);
-		});
+		// @ts-expect-error: c.guard() was removed
+		c.guard(() => {});
 	});
-	r.compute((c) => {
-		c.guard((g) => g.set(plain, c.get(plain)));
-		return 0;
-	});
-	r.spawn((c) => {
-		c.guard((g) => {
-			expectType<number>()(g.get(plain));
-		});
-	});
-	// @ts-expect-error: a root reads nothing, so it has no guard
-	r.guard(() => {});
 });
-// @ts-expect-error: nor does the global c
-c.guard(() => {});
 
 /** A setup answers through resolve; an async fn returns its answer. Never both. */
 c.root((r) => {

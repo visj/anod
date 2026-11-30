@@ -215,7 +215,6 @@ describe("an ended context", () => {
 			expect(() => ctx!.touch(s)).toThrow(ENDED);
 			expect(() => ctx!.touch(s, () => {})).toThrow(ENDED);
 			expect(() => ctx!.batch(() => 1)).toThrow(ENDED);
-			expect(() => ctx!.guard(() => {})).toThrow(ENDED);
 			expect(ctx!.peek(s)).toBe(1);
 		}
 		expect(c.peek(s)).toBe(1);
@@ -865,20 +864,10 @@ describeDev("the global c inside a callback anod runs", () => {
 		expect(isInside(error)).toBe(true);
 	});
 
-	test("a guard's fn and a post's fn that use the global c throw", async () => {
+	test("a post's fn that uses the global c throws", async () => {
 		const s = c.signal(0);
 		const ch = c.channel(0);
 		const errors: unknown[] = [];
-		c.effect((cx) => {
-			cx.guard(() => {
-				try {
-					// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
-					c.set(s, 1);
-				} catch (err) {
-					errors.push(err);
-				}
-			});
-		});
 		c.post(ch, () => {
 			try {
 				// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
@@ -888,7 +877,7 @@ describeDev("the global c inside a callback anod runs", () => {
 			}
 		});
 		await settle();
-		expect(errors.length).toBe(2);
+		expect(errors.length).toBe(1);
 		expect(errors.every(isInside)).toBe(true);
 		expect(c.peek(s)).toBe(0);
 	});

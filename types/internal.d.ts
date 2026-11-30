@@ -400,16 +400,6 @@ export interface Context extends Toucher {
 	 * disposal's. -1 once the context has ended.
 	 */
 	version(): number;
-	/**
-	 * Writes that never run this node again. fn runs once the flush this
-	 * node ran in has drained, before the write that started it returns,
-	 * and what it writes lands together: the change reaches every other
-	 * reader, but not this node, whether it reads what was written or a
-	 * compute over it. A change from anywhere else runs it, and it then
-	 * reads its own writes. Dropped if this node has run again or was
-	 * disposed by then. Read with c.peek() in fn.
-	 */
-	guard(fn: (c: this) => void): void;
 }
 
 /** Dependency tracking: get() reads and subscribes. */

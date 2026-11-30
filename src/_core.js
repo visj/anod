@@ -324,45 +324,6 @@ var SUBSCRIBES = [];
 
 var SUBSCRIBE_COUNT = 0;
 
-/**
- * The guarded writes, as quads [writer, context, fn, time, ...], where
- * time is the writer's _time when the guard was made. The flush lands
- * them once it has drained, one writer's at a time (landGuard).
- * @type {Array<Receiver | Context | Function | number | null>}
- */
-var GUARDS = [];
-
-var GUARD_COUNT = 0;
-
-/**
- * The writer whose guarded writes the drain commits: it is marked stale
- * while they commit, so that they never reach it, and the drain releases
- * it once they have (unguard). It is set while its guard fns run too: a
- * guard made in one joins them.
- * @type {Receiver | null}
- */
-var GUARD = null;
-
-/**
- * The callback steps that the guarded writes resumed while they
- * committed, as pairs [node, time, ...], each delivery held in its
- * node's fiber (_step). They run once the writer is
- * released (unguard): their writes are a change from elsewhere, which reaches the writer, and the
- * writer's own step is not taken for a stale run's.
- * @type {Array<AsyncReceiver | number>}
- */
-var GUARD_STEPS = [];
-
-/** @type {number} How much of GUARD_STEPS is queued. */
-var GUARD_STEP_COUNT = 0;
-
-/**
- * The array the last guard landing collected its fns in, emptied, for
- * the next (landGuard).
- * @type {Array | null}
- */
-var LANDING = null;
-
 /* Engine state: the queues of the async runtime's callback steps, which
  * the drain empties last. */
 
@@ -379,8 +340,8 @@ var STEPS = [];
 var STEP_COUNT = 0;
 
 /**
- * The array of the last STEPS or GUARD_STEPS drained, emptied, for the
- * next to queue in: what a drain queues goes to the other.
+ * The array of the last STEPS drained, emptied, for the next to queue
+ * in: what a drain queues goes to the other.
  * @type {Array | null}
  */
 var SPARE_STEPS = null;
@@ -2510,169 +2471,6 @@ ClockProto.batch = ComputeProto.batch = function (fn) {
 };
 
 /**
- * c.guard(fn): writes that never run their writer again. fn runs when
- * the flush the writer ran in has drained, and the writes it makes land
- * together. While they commit, the writer is marked stale, which the
- * walk skips, so a change they make never reaches it: not by the
- * senders it reads, and not by the computes over them. A change from
- * anywhere else does, and it then runs again and reads its own writes.
- * A guard made at idle lands at once, and one made in a step when the
- * step's writes do.
- * @template C
- * @param {Receiver} node - the writer
- * @param {C} ctx - its context, which fn is called with
- * @param {function(C): void} fn
- * @returns {void}
- */
-function guard(node, ctx, fn) {
-	/** Made in a guard fn of the same writer: it joins it. */
-	if (GUARD === node) {
-		fn(ctx);
-		return;
-	}
-	GUARDS[GUARD_COUNT++] = node;
-	GUARDS[GUARD_COUNT++] = ctx;
-	GUARDS[GUARD_COUNT++] = fn;
-	GUARDS[GUARD_COUNT++] = node._time;
-	if (IDLE) {
-		flush();
-	}
-}
-
-/**
- * Lands the guards of the first writer in GUARDS, every one it has made,
- * in order: the flush has drained, and they commit in the pass it runs
- * next. The other writers' wait for their turn, so that the writes of
- * one never hide those of another. A guard is dropped when its writer
- * has run since it was made, or was disposed: a re-run made its own
- * guards, or chose not to. For a task or a spawn, that is when its
- * context has ended. A writer that is stale or pending already runs
- * again, and reads its writes: it is not marked. A fn that throws keeps
- * the writes it made before, as batch() does, and its error goes to the
- * writer's owners.
- * @returns {void}
- */
-function landGuard() {
-	let node = /** @type {Receiver} */(GUARDS[0]);
-	let count = GUARD_COUNT;
-	/** The last landing's array, emptied: a landing inside this one
-	 *  makes its own. */
-	let fns = LANDING === null ? [] : LANDING;
-	LANDING = null;
-	let n = 0;
-	let rest = 0;
-	for (let i = 0; i < count; i += 4) {
-		if (GUARDS[i] === node) {
-			fns[n++] = GUARDS[i + 1];
-			fns[n++] = GUARDS[i + 2];
-			fns[n++] = GUARDS[i + 3];
-		} else {
-			for (let j = 0; j < 4; j++) {
-				GUARDS[rest++] = GUARDS[i + j];
-			}
-		}
-	}
-	for (let i = rest; i < count; i++) {
-		GUARDS[i] = null;
-	}
-	GUARD_COUNT = rest;
-	GUARD = node;
-	for (let i = 0; i < n; i += 3) {
-		let ctx = fns[i];
-		if (
-			!(node._flag & FLAG_DISPOSED) &&
-			(ctx === node ? node._time === fns[i + 2] : ctx._node === node)
-		) {
-			try {
-				if (DEV) {
-					devRun(node, fns[i + 1], ctx);
-				} else {
-					fns[i + 1](ctx);
-				}
-			} catch (err) {
-				/** UNWIND, from a c.fatal() in fn, is no error. */
-				if (err !== UNWIND) {
-					/** A compute's or a task's has no owner: the flush
-					 *  throws it, as an updater's throw. */
-					raise(node._owner, failure(err));
-				}
-			}
-		}
-	}
-	for (let i = 0; i < n; i++) {
-		fns[i] = null;
-	}
-	LANDING = fns;
-	/** A disposal's cleanups write once the flush runs: they are fn's too. */
-	if (SENDER_COUNT + DISPOSER_COUNT > 0 && !(node._flag & (FLAG_STALE | FLAG_PENDING | FLAG_DISPOSED))) {
-		node._flag |= FLAG_STALE;
-	} else {
-		GUARD = null;
-		/** A task fn pulled may have settled and resumed a step. */
-		if (GUARD_STEP_COUNT > 0) {
-			runGuardSteps();
-		}
-	}
-}
-
-/**
- * Releases the guarded writer once its writes have committed. The walk
- * skipped it, so the computes it reads that the writes reached are
- * stale, with no mark on it: they are brought up to date now, while the
- * writes are the only change, or a later change to them would stop
- * there, and never reach it. Its marks go, those the walk left on it
- * included. It has seen the writes then: _time moves on to now, so a
- * later notice through those computes that changes nothing does not run
- * it either. The activation stays as it was, on its fiber (runOf).
- * The callback steps the writes resumed run then (GUARD_STEPS).
- * @returns {void}
- */
-function unguard() {
-	let node = /** @type {Receiver} */(GUARD);
-	GUARD = null;
-	try {
-		let dep = node._dep1;
-		if (dep !== null && dep._flag & (FLAG_STALE | FLAG_PENDING)) {
-			FENCE = SEED;
-			dep._refresh();
-		}
-		let deps = node._deps;
-		if (deps !== null) {
-			let len = deps.length;
-			for (let i = 0; i < len; i += 2) {
-				dep = deps[i];
-				if (dep._flag & (FLAG_STALE | FLAG_PENDING)) {
-					FENCE = SEED;
-					dep._refresh();
-				}
-			}
-		}
-	} catch (err) {
-		collect(err);
-	}
-	node._time = TIME;
-	node._flag &= ~(FLAG_STALE | FLAG_PENDING);
-	if (GUARD_STEP_COUNT > 0) {
-		runGuardSteps();
-	}
-}
-
-/**
- * Runs the callback steps that the guarded writes resumed (GUARD_STEPS),
- * now that the writer is released. Each still checks that its run is
- * current (relay). Their writes land in the same drain.
- * @returns {void}
- */
-function runGuardSteps() {
-	let steps = GUARD_STEPS;
-	let count = GUARD_STEP_COUNT;
-	GUARD_STEPS = takeSpare();
-	GUARD_STEP_COUNT = 0;
-	ART._drainSteps(steps, count);
-	SPARE_STEPS = steps;
-}
-
-/**
  * The spare step queue, or a new one while a drain holds it.
  * @returns {Array}
  */
@@ -2681,18 +2479,6 @@ function takeSpare() {
 	SPARE_STEPS = null;
 	return spare === null ? [] : spare;
 }
-
-/**
- * @this {Receiver}
- * @param {function(Receiver): void} fn
- * @returns {void}
- */
-ComputeProto.guard = EffectProto.guard = function (fn) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	guard(nodeOf(this), this, fn);
-};
 
 EffectProto.get = val;
 
@@ -3702,8 +3488,8 @@ function liveOf(ctx) {
 /**
  * The node's activation: the time its run started, or a write took its
  * run's place. A step records it, and runs only while it is the
- * same. _time is that too until a guard moves it on (unguard): it
- * is what the node has seen its deps up to. Only a task and a spawn
+ * same. _time is that too until a write takes the run's place (only
+ * a task's or a channel's can): it is what the node has seen its deps up to. Only a task and a spawn
  * wait, and each has a fiber from its first run (enterTask): a node
  * without one has no step, and _time serves.
  * @param {Owner | Receiver} node
@@ -4689,8 +4475,8 @@ function killedTop(node) {
 }
 
 /**
- * Whether code in the tree under `top` runs: a node's fn, a step, a
- * guard, or a root's or a scope's fn. The runs nest, so that code is
+ * Whether code in the tree under `top` runs: a node's fn, a step, or a
+ * root's or a scope's fn. The runs nest, so that code is
  * on the stack below the caller. A scope is not in its owner's _owned,
  * and is not walked, as sweepTree() does not. The walk is a queue,
  * WALK, as sweepTree()'s: it runs no code of anyone's.
@@ -4709,7 +4495,7 @@ function runsIn(top) {
 		let node = /** @type {Owner | Receiver} */(list[i]);
 		list[i] = null;
 		if (!found) {
-			if (isActive(/** @type {Receiver} */(node)) || node === GUARD) {
+			if (isActive(/** @type {Receiver} */(node))) {
 				found = true;
 			} else {
 				let owned = node._owned;
@@ -5192,9 +4978,6 @@ function flush() {
 					SENDERS[i] = UPDATES[i] = PAYLOADS[i] = null;
 				}
 				SENDER_COUNT = 0;
-				if (GUARD !== null) {
-					unguard();
-				}
 			}
 			if (COMPUTE_COUNT > 0) {
 				let count = COMPUTE_COUNT;
@@ -5274,13 +5057,8 @@ function flush() {
 					SCOPES[i].length = 0;
 				}
 				DISPOSER_COUNT = SENDER_COUNT = COMPUTE_COUNT = SCOPE_COUNT = RECEIVER_COUNT = SUBSCRIBE_COUNT = 0;
-				GUARDS.length = GUARD_COUNT = GUARD_STEP_COUNT = STEP_COUNT = 0;
-				GUARD_STEPS = [];
+				STEP_COUNT = 0;
 				STEPS = [];
-				if (GUARD !== null) {
-					GUARD._flag &= ~(FLAG_STALE | FLAG_PENDING);
-					GUARD = null;
-				}
 				break;
 			}
 		} while (
@@ -5291,14 +5069,9 @@ function flush() {
 				RECEIVER_COUNT |
 				SUBSCRIBE_COUNT) !== 0
 		);
-		/** Drained. A writer whose guard fns only disposed, with no
-		 *  write after, is released here; else the next writer's guards
-		 *  land, and the drain goes on with their writes. */
-		if (GUARD !== null) {
-			unguard();
-		} else if (GUARD_COUNT > 0) {
-			landGuard();
-		} else if (STEP_COUNT > 0) {
+		/** Drained: the settled steps run, and the drain goes on with
+		 *  their writes. */
+		if (STEP_COUNT > 0) {
 			runSteps();
 		} else {
 			break;
@@ -5384,14 +5157,13 @@ function refreshSender(sender) {
 
 /**
  * Whether a transaction left work for the flush: writes, disposals,
- * guarded writes, steps, queued nodes, or an error to throw.
+ * steps, queued nodes, or an error to throw.
  * @returns {boolean}
  */
 function queued() {
 	/** Counts, never negative: one test for all of them. */
 	return (
 		(ERRORS.length |
-			GUARD_COUNT |
 			STEP_COUNT |
 			SENDER_COUNT |
 			DISPOSER_COUNT |
@@ -5434,11 +5206,6 @@ function tick() {
 	return ++TIME;
 }
 
-/** @returns {boolean} Whether a guarded write holds its writer. */
-function guarding() {
-	return GUARD !== null;
-}
-
 /** @returns {number} How many writes are queued. */
 function senderCount() {
 	return SENDER_COUNT;
@@ -5449,9 +5216,9 @@ function lastSender() {
 	return SENDERS[SENDER_COUNT - 1];
 }
 
-/** @returns {number} The writes, disposals and guards queued. */
+/** @returns {number} The writes and disposals queued. */
 function pendingWork() {
-	return SENDER_COUNT + DISPOSER_COUNT + GUARD_COUNT;
+	return SENDER_COUNT + DISPOSER_COUNT;
 }
 
 /**
@@ -5473,18 +5240,6 @@ function queueStep(node, time) {
 	STEPS[n] = node;
 	STEPS[n + 1] = time;
 	STEP_COUNT = n + 2;
-}
-
-/**
- * Queues a step that a guarded write resumed, to run once the writer is
- * released (runGuardSteps).
- * @param {AsyncReceiver} node
- * @param {number} time
- * @returns {void}
- */
-function queueGuardStep(node, time) {
-	GUARD_STEPS[GUARD_STEP_COUNT++] = node;
-	GUARD_STEPS[GUARD_STEP_COUNT++] = time;
 }
 
 /** The entries' exports: anod/core and anod/internal. */
@@ -5537,7 +5292,6 @@ export const CORE = {
 	failure,
 	flush,
 	flushing,
-	guarding,
 	hasWaiters,
 	idle,
 	install,
@@ -5561,7 +5315,6 @@ export const CORE = {
 	pull,
 	purge,
 	queueCompute,
-	queueGuardStep,
 	queueStep,
 	raise,
 	removeDep,

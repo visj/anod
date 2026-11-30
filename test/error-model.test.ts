@@ -1746,24 +1746,6 @@ describe("a child that ends its creator's tree stops the creator", () => {
         expect(r.is(Status.Disposed)).toBe(true);
     });
 
-    test("a guard's fn", () => {
-        const s = c.signal(0);
-        let after = false;
-        const r = c.root((r) => {
-            r.effect((cx) => {
-                if (cx.get(s) === 1) {
-                    cx.guard((g) => {
-                        g.effect((cx2) => cx2.fatal("tree ends"));
-                        after = true;
-                    });
-                }
-            });
-        });
-        const err = thrown(() => c.set(s, 1));
-        expect(isFatal(err)).toBe(true);
-        expect(after).toBe(false);
-        expect(r.is(Status.Disposed)).toBe(true);
-    });
 });
 
 /**

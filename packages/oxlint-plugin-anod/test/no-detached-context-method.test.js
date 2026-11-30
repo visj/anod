@@ -23,7 +23,6 @@ run("no-detached-context-method", {
 		{ code: `c.root((r) => { const { effect } = r; effect(() => {}); });`, errors: destructure },
 		{ code: `c.effect(({ get }) => { get(s); });`, errors: destructure },
 		{ code: `c.effect(s, (v, { set }) => { set(s, 1); });`, errors: destructure },
-		{ code: `c.effect((e) => { e.guard(({ set }) => { set(s, 1); }); });`, errors: destructure },
 		{ code: `let set; ({ set } = c);`, errors: destructure },
 	],
 });

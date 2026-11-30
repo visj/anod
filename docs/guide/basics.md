@@ -25,7 +25,6 @@ Every callback that anod calls gets a context as `c`. Whatever depends on who is
 | `c.set(x, value)` | Writes `x`. |
 | `c.touch(x, fn)` | Changes `x` in place, and tells its subscribers. |
 | `c.batch(fn)` | Makes the writes in `fn` one tick. |
-| `c.guard(fn)` | Writes without running this node again ([Posts and guards](posts-and-guards.md#guarded-writes-cguard)). |
 | `c.signal()`, `c.channel()`, `c.root()` | Create a node that nothing owns: a signal or a channel is collected when nothing reads it, and a root is a tree of its own. On every context. |
 | `c.compute()`, `c.task()`, `c.effect()`, `c.spawn()`, `c.subscribe()` | Create a node. A root, effect or spawn owns the nodes it creates, and disposes them when it runs again or is disposed. |
 | `c.cleanup()`, `c.recover()`, `c.finalize()`, ... | Register what this run needs done later. |
@@ -128,9 +127,9 @@ console.log("after the write:", c.peek(fahrenheit));
 A few rules follow from this:
 
 * **Nothing reads half of a change.** Computes and effects run only once a tick's writes have all landed.
-* **An updater runs when its write lands**, on the value the writes queued before it left, so two updaters in one tick both count. The run that wrote it goes on, and never sees it run. One that throws loses its own write alone, and the flush throws its error. From outside any run, the write lands at once, so the updater runs at the call. A task's or a channel's updater runs when its write lands even then (see [Channels and posts](posts-and-guards.md#channels-and-posts-channel-cpost)).
+* **An updater runs when its write lands**, on the value the writes queued before it left, so two updaters in one tick both count. The run that wrote it goes on, and never sees it run. One that throws loses its own write alone, and the flush throws its error. From outside any run, the write lands at once, so the updater runs at the call. A task's or a channel's updater runs when its write lands even then (see [Channels and posts](posts.md#channels-and-posts-channel-cpost)).
 * **Each write lands on its own**, in the order they were made. A write that changes the value and one that puts it back both count as changes.
-* **A node that writes what it reads runs again** in the next tick. One that never stops is stopped with a `"Cycle detected"` error. A write made with [`c.guard()`](posts-and-guards.md#guarded-writes-cguard) doesn't run its writer again.
+* **A node that writes what it reads runs again** in the next tick. One that never stops is stopped with a `"Cycle detected"` error.
 * **A step of a task or a spawn is one run too**: the callback that `c.suspend()` runs once what it waited on is ready ([Async](async.md#steps-csuspend)). Its writes land together when it returns. If its next step is ready at once, that step waits until they have landed and their effects have run.
 * **`c.dispose()` and `c.refresh()` follow the same rule**: called from a run, they take effect when the run ends, and in a step, when the step ends, with its writes.
 

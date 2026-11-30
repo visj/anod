@@ -88,7 +88,6 @@ const {
 	failure,
 	flush,
 	flushing,
-	guarding,
 	hasWaiters,
 	idle,
 	install,
@@ -111,7 +110,6 @@ const {
 	pull,
 	purge,
 	queueCompute,
-	queueGuardStep,
 	queueStep,
 	raise,
 	removeDep,
@@ -836,8 +834,8 @@ function _fiber() {
 	let fiber = this._fib;
 	if (fiber === null) {
 		fiber = this._fib = new Fiber();
-		/** A task's or a spawn's first run makes it (enterTask), before
-		 *  a guard can move _time on: _time is the activation. A sync
+		/** A task's or a spawn's first run makes it (enterTask): _time
+		 *  is the activation. A sync
 		 *  node's has no step to keep. */
 		fiber._run = this._time;
 	}
@@ -3149,11 +3147,7 @@ function deliverWait(node, value, isError) {
 function runDelivery(node, time, fn, value) {
 	hold(node, fn, value);
 	if (!isHolding(node)) {
-		if (guarding()) {
-			queueGuardStep(node, time);
-		} else {
-			relay(node, time);
-		}
+		relay(node, time);
 	}
 }
 
@@ -3938,7 +3932,6 @@ function forceShield(node) {
 /* The context methods that a task's and a spawn's context share with
  * the nodes. */
 TaskContextProto.batch = SpawnContextProto.batch = ClockProto.batch;
-TaskContextProto.guard = SpawnContextProto.guard = ComputeProto.guard;
 TaskContextProto.error = SpawnContextProto.error = ClockProto.error;
 SpawnContextProto.fatal = EffectProto.fatal;
 

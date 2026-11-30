@@ -414,25 +414,6 @@ describe("a child created in a step that fails at creation", () => {
         expect(out).toEqual(["spawn child", "unhandled child"]);
     });
 
-    test("the same once a guard of the spawn has landed", () => {
-        const out = runIsolated(`
-            const seen = [];
-            process.on("unhandledRejection", (e) => seen.push("unhandled " + e.error));
-            const s = c.signal(0);
-            c.root((r) => {
-                r.spawn((cx) => {
-                    cx.get(s);
-                    cx.recover((err) => { seen.push("spawn " + err.error); throw err; });
-                    cx.guard((g) => g.set(s, 1));
-                    cx.suspend(new Promise((res) => setTimeout(res, 1)), () => {
-                        cx.effect(() => { throw "child"; });
-                    });
-                });
-            });
-            setTimeout(() => console.log(JSON.stringify(seen)), 30);
-        `);
-        expect(out).toEqual(["spawn child", "unhandled child"]);
-    });
 });
 
 describe("Defect identity through suspends", () => {
@@ -1128,29 +1109,6 @@ describe("a write made in a step whose readers fail", () => {
         expect(out).toEqual({ log: ["continued", "cleanup"], caught: [] });
     });
 
-    /** The step's write lands before its guard, and fails a reader with
-     *  no handler, an unhandled rejection: the guard still lands. */
-    test("a guard still lands when the writes its step queued before it fail", () => {
-        const out = runIsolated<{ a: number; b: number; errors: string[] }>(`
-            const errors = [];
-            process.on("unhandledRejection", (e) => { errors.push(String(e && e.error ? e.error.message : e)); });
-            const a = c.signal(0);
-            const b = c.signal(0);
-            c.root((r) => { r.effect((c) => { if (c.get(a) === 1) throw new Error("boom"); }); });
-            c.root((r) => {
-                r.spawn((c) => {
-                    c.suspend(Promise.resolve(), () => {
-                        c.set(a, 1);
-                        c.guard((c) => c.set(b, 1));
-                    });
-                });
-            });
-            setTimeout(() => console.log(JSON.stringify({ a: c.peek(a), b: c.peek(b), errors })), 5);
-        `);
-        expect(out.a).toBe(1);
-        expect(out.errors).toEqual(["boom"]);
-        expect(out.b).toBe(1);
-    });
 });
 
 describe("a failed run under a soft shield", () => {

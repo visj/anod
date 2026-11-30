@@ -89,7 +89,7 @@ export function devCall(fn, a, b) {
 
 /**
  * The runs in progress, the innermost last: a node's fn, a step, a
- * guard, a post, a root's or a scope's fn, and a node's cleanups,
+ * post, a root's or a scope's fn, and a node's cleanups,
  * finalizers and recover handlers. Development only: a global that
  * holds nodes, written at each run, costs the engine up to 18% where it
  * makes nodes, even if nothing reads it.
@@ -150,7 +150,7 @@ export function leaveRun(depth) {
 
 /**
  * Calls fn(a, b) as the run of `node` (enterRun). For the user code the
- * engine runs outside a node's _update: a step, a guard and a post.
+ * engine runs outside a node's _update: a step and a post.
  * @template R
  * @param {Object} node
  * @param {function(?, ?): R} fn

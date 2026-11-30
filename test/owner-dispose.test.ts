@@ -79,31 +79,6 @@ describe("a compute has no owner to raise to", () => {
 		expect(err.error).toBe("alone");
 	});
 
-	test("a task's guard fn that throws is thrown by the flush, and the owner's handler is not asked", async () => {
-		const errs: unknown[] = [];
-		const s = c.signal(0);
-		let t!: Task<number>;
-		c.root((r) => {
-			r.recover((e) => errs.push(e.error));
-			t = r.task((cx) => {
-				const n = cx.get(s);
-				if (n > 0) {
-					cx.guard(() => {
-						throw "guard failed";
-					});
-				}
-				return Promise.resolve(n);
-			});
-			r.effect((cx) => {
-				cx.get(t);
-			});
-		});
-		await settle();
-		expect(thrown(() => c.set(s, 1)).error).toBe("guard failed");
-		await settle();
-		expect(errs).toEqual([]);
-		expect(c.peek(t)).toBe(1);
-	});
 });
 
 describe("dispose() returns nothing: a cleanup tells when the teardown is done", () => {

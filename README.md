@@ -138,23 +138,6 @@ Each message is a step, and a step only runs while its run is current. A room ch
 **Elsewhere:** an async function can't be stopped from outside. The old loop stays parked at `await socket.next()`, so stopping it means closing the socket from a cleanup and handling the error the loop then throws.
 
 <!-- omit in toc -->
-### Save, and keep the server's copy
-
-An autosave writes back what the server returned, with the timestamp it added. A plain write would run the spawn again, which saves again, gets a new timestamp, writes it back, and loops forever.
-
-```ts
-c.spawn((c) => {
-	c.suspend(api.save(c.get(draft)), (saved) => {
-		c.guard((c) => c.set(draft, saved));
-	});
-});
-```
-
-`c.guard()` makes the write without running the node that made it. Everything else that reads `draft` sees the new copy, so the spawn saves once per edit. If the user types while a save is in flight, that run is dropped, and its copy never overwrites the edit.
-
-**Elsewhere:** compare against a "last saved" copy by hand, or split the state into a local copy and a server copy.
-
-<!-- omit in toc -->
 ### A read after a wait
 
 ```ts
@@ -214,7 +197,7 @@ The full tables and the method are in [Benchmarks](docs/guide/benchmarks.md).
 
 * **[Basics](docs/guide/basics.md)**: the context `c`, roots, signals, computes, effects and subscriptions, and when a write lands.
 * **[Async](docs/guide/async.md)**: tasks and spawns, `c.suspend()` and its steps, `c.controller()`, `c.shield()`.
-* **[Posts and guards](docs/guide/posts-and-guards.md)**: `c.channel()`, `c.post()` and `c.guard()`.
+* **[Posts](docs/guide/posts.md)**: `c.channel()` and `c.post()`.
 * **[Errors](docs/guide/errors.md)**: `Defect`, `c.recover()`, `c.finalize()`, `c.fatal()`.
 * **[The reactive graph](docs/guide/graph.md)**: evaluation, `c.cleanup()`, `c.refresh()`, and the creation options.
 * **[Bundling and limitations](docs/guide/notes.md)**.

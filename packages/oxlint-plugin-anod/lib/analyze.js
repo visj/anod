@@ -36,7 +36,7 @@ const OWNED = new Set([
 /** Every method a context has, for the detached-method rule. */
 const METHODS = new Set([
 	"peek", "set", "touch", "batch", "loading", "error", "cleanup", "is",
-	"refresh", "dispose", "version", "guard", "get", "signal", "root",
+	"refresh", "dispose", "version", "get", "signal", "root",
 	"equal", "refuse", "finalize", "recover", "fatal", "compute", "effect",
 	"subscribe", "task", "spawn", "post", "channel", "suspend", "current",
 	"shield", "controller", "mount", "el", "text", "html", "show", "prop",
@@ -53,7 +53,6 @@ const AVAILABLE = {
 	finalize: new Set(["effect", "compute", "task", "spawn"]),
 	refuse: new Set(["compute", "task"]),
 	equal: new Set(["compute", "task"]),
-	guard: new Set(["effect", "compute", "task", "spawn"]),
 	shield: new Set(["effect", "task", "spawn"]),
 	controller: new Set(["effect", "compute", "task", "spawn"]),
 };
@@ -206,8 +205,7 @@ class FnInfo {
 		this.parent = parent;
 		/**
 		 * run: a run of its own (kind); hook: a cleanup, finalizer or
-		 * recover handler, run as its node; guard: a guard's fn, run as
-		 * its node; sync: called where it was made; step: a suspend's
+		 * recover handler, run as its node; sync: called where it was made; step: a suspend's
 		 * continuation, part of the run; idle: called later, outside any
 		 * run; plain: called wherever it is called (a helper).
 		 * @type {string}
@@ -215,7 +213,7 @@ class FnInfo {
 		this.role = "plain";
 		/** For a run, what kind. */
 		this.kind = null;
-		/** The context values the run, hook or guard was made through. */
+		/** The context values the run or hook was made through. */
 		this.receivers = new Set();
 		/** For a run, the context its fn is given. */
 		this.ctx = null;
@@ -525,7 +523,7 @@ export class Analysis {
 		let infos;
 		if (isFunction(node)) {
 			infos = [this.fns.get(node)];
-		} else if (role === "run" || role === "hook" || role === "guard") {
+		} else if (role === "run" || role === "hook") {
 			infos = this.calleeFns(node);
 		} else {
 			return false;
@@ -551,7 +549,7 @@ export class Analysis {
 				const v = this.paramVar(info.node.params[ctxIndex]);
 				if (v && this.add(v, [info.ctx])) changed = true;
 			}
-			if ((role === "guard" || role === "batch") && info.node.params.length > 0) {
+			if (role === "batch" && info.node.params.length > 0) {
 				const v = this.paramVar(info.node.params[0]);
 				if (v && this.add(v, contexts(receivers))) changed = true;
 			}
@@ -660,8 +658,6 @@ export class Analysis {
 			}
 			case "post":
 				return this.setRole(args[1], "run", "post", recv, 0);
-			case "guard":
-				return this.setRole(args[0], "guard", null, recv);
 			case "batch":
 				return this.setRole(args[0], "batch", null, recv);
 			case "touch":
@@ -758,8 +754,7 @@ export class Analysis {
 			case "run":
 				run = { t: "runs", fns: [info] };
 				break;
-			case "hook":
-			case "guard": {
+			case "hook": {
 				const fns = [];
 				for (const r of info.receivers) {
 					if (r.t === "ctx") fns.push(r.fn);
@@ -1297,7 +1292,7 @@ export class Analysis {
 				if (p && p.type === "AssignmentPattern") p = p.left;
 				if (p && p.type === "ObjectPattern") this.report("no-detached-context-method", p, "destructure", {});
 			}
-			if ((info.role === "guard" || info.role === "batch") && info.node.params[0] && info.node.params[0].type === "ObjectPattern") {
+			if (info.role === "batch" && info.node.params[0] && info.node.params[0].type === "ObjectPattern") {
 				this.report("no-detached-context-method", info.node.params[0], "destructure", {});
 			}
 		}
@@ -1311,7 +1306,6 @@ export class Analysis {
 			let what = null;
 			if (info.role === "run" && SYNC_KINDS.has(info.kind)) what = `a ${info.kind}'s fn`;
 			else if (info.role === "hook") what = "a cleanup, finalizer or recover handler";
-			else if (info.role === "guard") what = "a guard's fn";
 			else if (info.role === "batch") what = "a batch's fn";
 			if (what === null) continue;
 			this.report("no-async-sync-run", node, "async", { what, how: node.async ? "async" : "a generator" });
