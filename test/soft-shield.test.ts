@@ -316,27 +316,7 @@ describe("a soft-shielded spawn", () => {
     c.dispose(r);
   });
 
-  test("c.shield(true) after c.shield() makes it a shield: the owner's disposal waits for the run", async () => {
-    const log: string[] = [];
-    const d = deferred();
-    const r = c.root((r) => {
-      r.cleanup(() => log.push("root cleanup"));
-      r.spawn((cx) => {
-        cx.shield();
-        cx.shield(true);
-        cx.suspend(d.promise, () => {
-          log.push("done");
-        });
-      });
-    });
-    c.dispose(r);
-    expect(log).toEqual([]);
-    d.resolve();
-    await settle();
-    expect(log).toEqual(["done", "root cleanup"]);
-  });
-
-  test("a sync effect's c.shield() holds nothing, and c.shield(true) still locks its run", () => {
+  test("a sync effect's c.shield() holds nothing, and c.shield() still locks its run", () => {
     const s = c.signal(1);
     const runs: number[] = [];
     const r = c.root((r) => {
@@ -511,14 +491,13 @@ describe("a soft shield's lifetime", () => {
     c.dispose(r);
   });
 
-  test("a task's c.shield(true) is a soft shield: a change does not abort it", async () => {
+  test("a task's c.shield(): a change does not abort it", async () => {
     const s = c.signal(1);
     const log: string[] = [];
     const loads: Deferred<string>[] = [];
     const t = c.task((cx) => {
       const v = cx.get(s);
-      // @ts-expect-error: a task's shield() takes no argument; this pins that one is ignored
-      cx.shield(true);
+      cx.shield();
       cx.controller().signal.addEventListener("abort", () => log.push("abort " + v));
       const d = deferred<string>();
       loads.push(d);

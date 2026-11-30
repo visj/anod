@@ -156,7 +156,7 @@ async function fuzz(seed: number) {
 				});
 			} else {
 				rc.spawn((c) => {
-					c.shield(true);
+					c.shield();
 					c.suspend(a.node, () => {
 						c.suspend(delay(), () => {
 							c.suspend(b.node, (bv) => {

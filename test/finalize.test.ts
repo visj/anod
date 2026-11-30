@@ -481,28 +481,6 @@ describe("what a finalizer registers or disposes", () => {
 });
 
 describe("finalizers of a shielded run", () => {
-    test("a graceful dispose waits: the run finalizes at its end, then the abort and the cleanups run, each once", async () => {
-        const d = deferred();
-        const log: string[] = [];
-        const r = c.root((r) => {
-            r.cleanup(() => log.push("root"));
-            r.spawn((cx) => {
-                const ctrl = cx.controller();
-                ctrl.signal.addEventListener("abort", () => log.push("abort"));
-                cx.cleanup(() => log.push("cleanup:" + ctrl.signal.aborted));
-                cx.finalize(() => log.push("finalize"));
-                cx.shield(true);
-                cx.suspend(d.promise, () => {
-                    log.push("end");
-                });
-            });
-        });
-        c.dispose(r);
-        expect(log).toEqual([]);
-        d.resolve();
-        await settle();
-        expect(log).toEqual(["end", "finalize", "abort", "cleanup:true", "root"]);
-    });
 
     test("a shielded spawn's deferred re-run: the old run's finalizer, then its cleanups, then the new run", async () => {
         const s = c.signal(0);
@@ -517,7 +495,7 @@ describe("finalizers of a shielded run", () => {
                 log.push("end" + v);
             };
             if (v === 0) {
-                cx.shield(true);
+                cx.shield();
                 cx.suspend(d.promise, end);
             } else {
                 end();

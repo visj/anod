@@ -78,35 +78,10 @@ class AsyncRuntime {
 	 */
 	_wakeLog(log) { }
 	/**
-	 * @param {Effect | Subscribe} node
-	 * @returns {void}
-	 */
-	_unshield(node) { }
-	/**
-	 * @param {Owner} node
-	 * @returns {void}
-	 */
-	_forceShield(node) { }
-	/**
 	 * @param {AsyncReceiver} node
 	 * @returns {void}
 	 */
 	_dropStep(node) { }
-	/**
-	 * @param {Owner} node
-	 * @returns {void}
-	 */
-	_endShields(node) { }
-	/**
-	 * @param {Owner | Receiver} node
-	 * @returns {boolean}
-	 */
-	_freeLock(node) { }
-	/**
-	 * @param {Owner | Receiver | null} node
-	 * @returns {void}
-	 */
-	_replay(node) { }
 	/**
 	 * @param {AsyncReceiver} node
 	 * @returns {void}

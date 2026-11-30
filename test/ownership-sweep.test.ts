@@ -140,11 +140,10 @@ function violations(nodes: object[]) {
  * A seeded random tree of computes, tasks, effects, spawns and subscriptions,
  * bound and unbound, stable or not, over a few signals. Tasks take a
  * soft shield. Spawns shield their activation and read again in
- * their step, so a
- * held disposal sweeps nodes with activations in flight. A second root
- * reads computes of the first, from outside it. Steps write signals,
- * resolve promises, pull computes, and dispose owners, with and without
- * force; each ends at rest, and the invariants are checked there.
+ * their step, so a disposal takes nodes with activations in flight. A
+ * second root reads computes of the first, from outside it. Steps write
+ * signals, resolve promises, pull computes, and dispose owners; each
+ * ends at rest, and the invariants are checked there.
  */
 async function scenario(seed: number) {
     const rand = rng(seed);
@@ -205,12 +204,11 @@ async function scenario(seed: number) {
                 const late = rand() < 0.5;
                 owners.push(reg(cx.spawn((c) => {
                     c.get(a);
-                    c.shield(true);
+                    c.shield();
                     const k = c.get(b);
                     const step = () => {
                         c.get(pick(senders()));
-                        /** Children made by the step: in a held
-                         *  subtree, they are born swept. */
+                        /** Children made by the step. */
                         if (late) {
                             build(c, Math.min(depth + 1, 1));
                         }
@@ -295,7 +293,7 @@ async function scenario(seed: number) {
             } else {
                 const o = pick(owners);
                 if (!(o._flag & FLAG_DISPOSED)) {
-                    c.dispose(o, action >= 5 && rand() < 0.3);
+                    c.dispose(o);
                 }
             }
         } catch {
@@ -313,10 +311,10 @@ async function scenario(seed: number) {
     }
     /** The outside root lives on past the first one's teardown, so a
      *  teardown that unlinks a swept node again corrupts its links. */
-    c.dispose(r0, true);
+    c.dispose(r0);
     await settle();
     check("end r0");
-    c.dispose(r1, true);
+    c.dispose(r1);
     for (const out of outs) {
         c.dispose(out);
     }
@@ -335,93 +333,3 @@ describeSrc("randomized: sweeps leave no links behind", () => {
     });
 });
 
-describeSrc("a swept node is unlinked exactly once", () => {
-    test("a swept bound compute's teardown leaves the reader that took its slot linked", async () => {
-        const s = c.signal(0);
-        let release!: () => void;
-        let k!: Compute<number>;
-        const r = c.root((c) => {
-            k = c.compute(s, (v) => v);
-            c.spawn((c) => {
-                c.shield(true);
-                c.suspend(new Promise<void>((res) => (release = res)), () => { });
-            });
-        });
-        expect(s._sub1).toBe(k);
-        c.dispose(r);
-        expect(k._flag & FLAG_DISPOSING).toBeTruthy();
-        expect(s._sub1).toBe(null);
-        const seen: (number | string)[] = [];
-        c.root((c) => {
-            c.effect(s, (v) => {
-                seen.push(v);
-            });
-            c.effect((c) => {
-                seen.push(`u${c.get(s)}`);
-            });
-        });
-        release();
-        await settle();
-        expect(k._flag & FLAG_DISPOSED).toBeTruthy();
-        expect(violations([s])).toEqual([]);
-        c.set(s, 1);
-        expect(seen).toEqual([0, "u0", 1, "u1"]);
-    });
-
-    test("a node made in a swept subtree is born swept: linked to nothing, it reads its dep", async () => {
-        const s = c.signal(1);
-        let release!: () => void;
-        const seen: number[] = [];
-        const made: (Compute<number> | Effect)[] = [];
-        const r = c.root((c) => {
-            c.spawn((c) => {
-                c.shield(true);
-                c.suspend(new Promise<void>((res) => (release = res)), () => {
-                    made.push(c.compute(s, (v) => v * 10));
-                    made.push(c.effect(s, (v) => {
-                        seen.push(v);
-                    }));
-                    made.push(c.compute((c) => c.get(s) + 1));
-                });
-            });
-        });
-        c.dispose(r);
-        release();
-        await settle();
-        expect(seen).toEqual([1]);
-        expect(made.map((n) => n._flag & FLAG_DISPOSED ? "gone" : "live")).toEqual(["gone", "gone", "gone"]);
-        expect(s._sub1).toBe(null);
-        expect(s._subs === null || s._subs.length === 0).toBe(true);
-    });
-});
-
-describe("an eager compute swept after it was queued", () => {
-    test("does not run in the flush that sweeps it", async () => {
-        let resolveT!: (value: number) => void;
-        const log: unknown[] = [];
-        let inner!: Effect;
-        c.root((r) => {
-            const t = r.task((c) => c.suspend(new Promise<number>((res) => (resolveT = res))));
-            inner = r.effect((c) => {
-                /** A hard shield holds the disposal: the subtree is swept. */
-                c.spawn((c) => {
-                    c.shield(true);
-                    c.suspend(new Promise(() => {}));
-                });
-                c.compute((c) => {
-                    log.push(c.loading(t) ? "loading" : c.get(t));
-                }, void 0, Mode.Eager);
-            });
-            /** Resumed after t's settle queued the compute. */
-            r.spawn((c) => {
-                c.suspend(t, () => {
-                    c.dispose(inner);
-                });
-            });
-        });
-        await settle();
-        resolveT(7);
-        await settle();
-        expect(log).toEqual(["loading"]);
-    });
-});

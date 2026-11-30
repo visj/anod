@@ -2013,24 +2013,6 @@ describe("version across a run", () => {
     expect(check).toBe("stale");
   });
 
-  test("a shielded spawn disposed during its run keeps its version until the run ends", async () => {
-    const d = deferred();
-    let version = 0;
-    let check = null;
-    const app = c.root((c) => {
-      c.spawn((c) => {
-        c.shield(true);
-        version = c.version();
-        c.suspend(d.promise, () => {
-          check = c.version() !== version ? "stale" : "current";
-        });
-      });
-    });
-    c.dispose(app);
-    d.resolve();
-    await flush();
-    expect(check).toBe("current");
-  });
 });
 
 describe("a soft shield in async runs", () => {
@@ -2545,7 +2527,7 @@ describe("one wait at a time", () => {
 
 describe("shields over suspends", () => {
   test("a shielded save whose request fails releases the shield: the waiting change re-runs it", async () => {
-    /** README c.shield(true): it holds "until the activation ends: when the function returns or throws, when its promise settles". */
+    /** A shield holds until the run settles or fails: a failure ends it too. */
     const api = fakeApi();
     const draft = c.signal("v1");
     const log: string[] = [];
@@ -2555,7 +2537,7 @@ describe("shields over suspends", () => {
         c.recover((e) => {
           log.push("failed " + v);
         });
-        c.shield(true);
+        c.shield();
         c.suspend(api(v), () => {
           log.push("saved " + v);
         });
@@ -2572,27 +2554,8 @@ describe("shields over suspends", () => {
     c.dispose(r);
   });
 
-  test("a shielded save that waits on a task owned by the same root, with the root disposed, still gets the task's value", async () => {
-    /** README c.shield(true): "Meanwhile, the disposed subtree is frozen ... The shielded activation keeps going"; the task it waits on settles. */
-    const d = deferred();
-    const log: string[] = [];
-    const r = c.root((r) => {
-      const token = r.task((c) => c.suspend(d.promise, (v) => v));
-      r.spawn((c) => {
-        c.shield(true);
-        c.suspend(token, (tk) => {
-          log.push("saved with " + tk);
-        });
-      });
-    });
-    c.dispose(r);
-    d.resolve("tok");
-    await flush();
-    expect(log).toEqual(["saved with tok"]);
-  });
-
   test("a shielded save waiting on a task that another root disposes is told, ends, and its pending change re-runs it", async () => {
-    /** README Stale activation safety: "A shielded node ... is told"; c.shield(true) ends when its run fails. */
+    /** A waiter on a disposed task is told; the shield ends when its run fails. */
     let t!: Task<unknown>;
     const n = c.signal(1);
     const log: string[] = [];
@@ -2606,7 +2569,7 @@ describe("shields over suspends", () => {
           log.push("recover " + v + " " + msg(e));
         });
         if (v === 1) {
-          c.shield(true);
+          c.shield();
           c.suspend(t, () => {
             log.push("run " + v);
           });

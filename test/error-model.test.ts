@@ -237,28 +237,6 @@ describe("a REFUSE that reaches an effect is a PANIC", () => {
     });
 });
 
-describe("a teardown released by a shield", () => {
-    test("dispose(true) throws what no handler took", async () => {
-        let release!: () => void;
-        const gate = new Promise<void>((resolve) => { release = resolve; });
-        const r1 = c.root((r) => {
-            r.cleanup(() => {
-                throw new Error("root cleanup");
-            });
-            r.spawn((cx) => {
-                cx.shield(true);
-                cx.suspend(gate, () => { });
-            });
-        });
-        const err = thrown(() => c.dispose(r1, true));
-        expect(err.type).toBe(Defect.Panic);
-        expect(err.error.message).toBe("root cleanup");
-        expect(r1.is(Status.Disposed)).toBe(true);
-        release();
-        await settle();
-    });
-});
-
 describe("the error methods each context has", () => {
     test("the global c has no refuse, panic or recover", () => {
         // @ts-expect-error: not a method of this context; this pins that it's absent

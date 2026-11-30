@@ -216,11 +216,10 @@ export interface TaskContext extends ComputeContext, Suspender {
 	 */
 	current(): boolean;
 	/**
-	 * A soft shield, from the call on: while the run loads, a change does
+	 * A shield, from the call on: while the run loads, a change does
 	 * not end it; the run settles or fails, its readers and waiters see
 	 * what it landed, and then it runs once more. Its disposal does not
-	 * wait, nor does an owner that runs again, which disposes it. A task
-	 * only produces data, so it takes no other shield.
+	 * wait, nor does an owner that runs again, which disposes it.
 	 */
 	shield(): void;
 }
@@ -257,26 +256,23 @@ declare module "./internal.js" {
 		/** The AbortController of this run. */
 		controller(): AbortController;
 		/** A channel has no owner: disposing it is up to its maker. */
-		dispose(channel: Channel, force?: boolean): void;
+		dispose(channel: Channel): void;
 	}
 
 	interface EffectContext {
 		/**
-		 * Shields the current activation, from the call on. A soft shield, by
-		 * default: while the run loads, a change does not end it; the run
-		 * settles or fails, and then runs once more. Its disposal does not
-		 * wait, nor does an owner that runs again, which disposes it. With
-		 * `true`, the run goes to completion: its re-run and disposal, and
-		 * those of every owner above it, wait until it ends. Only
-		 * `dispose(true)` ends it early. A soft shield of a run that never
-		 * loads holds nothing back.
+		 * Shields the current activation, from the call on: while the run
+		 * loads, a change does not end it; the run settles or fails, and
+		 * then runs once more. Its disposal does not wait, nor does an
+		 * owner that runs again, which disposes it. A shield of a run that
+		 * never loads holds nothing back.
 		 */
-		shield(hard?: boolean): void;
+		shield(): void;
 	}
 
 	interface Factory extends Poster {
 		/** A channel has no owner: disposing it is up to its maker. */
-		dispose(channel: Channel, force?: boolean): void;
+		dispose(channel: Channel): void;
 		// Unbound task
 		task<U>(
 			fn: (c: TaskReader, prev: Resolve<U>) => PromiseLike<U> | Step<U> | U | Defect<any>,

@@ -177,10 +177,9 @@ anod.Context.prototype.is = function (status) {};
 anod.Context.prototype.refresh = function (node) {};
 /**
  * @param {?=} node
- * @param {?=} force
  * @return {void}
  */
-anod.Context.prototype.dispose = function (node, force) {};
+anod.Context.prototype.dispose = function (node) {};
 /** @return {number} */
 anod.Context.prototype.version = function () {};
 
@@ -222,10 +221,9 @@ anod.ComputeReader = function () {};
 anod.Factory = function () {};
 /**
  * @param {?=} node
- * @param {?=} force
  * @return {void}
  */
-anod.Factory.prototype.dispose = function (node, force) {};
+anod.Factory.prototype.dispose = function (node) {};
 /**
  * @param {?=} node
  * @return {void}

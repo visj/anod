@@ -403,8 +403,8 @@ describe("README examples", () => {
         c.dispose(r);
     });
 
-    test("the shield example: the batch saves every item, and the update waits for it", async () => {
-        /** README c.shield(true): "This update waits until the current batch finishes". */
+    test("a shielded batch save: the batch saves every item, and the update waits for it", async () => {
+        /** A shield lets the batch in flight finish: the update runs once it has. */
         const saved: string[] = [];
         const pending: (() => void)[] = [];
         const saveToDb = (item: string) => {
@@ -420,7 +420,7 @@ describe("README examples", () => {
         const app = c.root((c) => {
             c.spawn((c) => {
                 const items = c.get(todoList);
-                c.shield(true);
+                c.shield();
                 function save(i: number): void {
                     if (i === items.length) {
                         log.push("batch complete");
@@ -441,36 +441,6 @@ describe("README examples", () => {
         c.dispose(app);
     });
 
-    test("the guide's shield recipe: unmounting waits for a shielded request, whose AbortSignal.timeout fails it into its handler, then the shutdown hook runs", async () => {
-        /** docs/guide/async.md: a shielded request bounded by AbortSignal.any([c.controller().signal, AbortSignal.timeout(ms)]). */
-        const trap = trapRejections();
-        try {
-            const log: string[] = [];
-            const fakeFetch = (signal: AbortSignal) =>
-                new Promise<never>((res, rej) => {
-                    signal.addEventListener("abort", () => rej(signal.reason));
-                });
-            const app = c.root((c) => {
-                c.cleanup(() => log.push("shutdown finished"));
-                c.spawn((c) => {
-                    c.shield(true);
-                    c.recover((e) => log.push("recover " + (e.error as Error).name));
-                    c.cleanup(() => log.push("spawn cleanup"));
-                    const signal = AbortSignal.any([c.controller().signal, AbortSignal.timeout(10)]);
-                    c.suspend(fakeFetch(signal), () => {
-                        log.push("unreachable");
-                    });
-                });
-            });
-            c.dispose(app);
-            log.push("dispose returned");
-            await new Promise((r) => setTimeout(r, 40));
-            expect(log).toEqual(["dispose returned", "recover TimeoutError", "spawn cleanup", "shutdown finished"]);
-            expect(trap.seen).toEqual([]);
-        } finally {
-            trap.stop();
-        }
-    });
 });
 
 describe("app flows", () => {

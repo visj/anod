@@ -257,30 +257,6 @@ describeSrc("subscriptions left after disposal", () => {
 		expect(subs(s)).toBe(0);
 	});
 
-	test("a held root's nodes are unlinked while it waits, and nothing the continuation reads or creates links after", async () => {
-		const s = c.signal(0);
-		let release!: () => void;
-		const r = c.root((r) => {
-			r.effect((cx) => cx.get(s));
-			r.subscribe(s, () => {});
-			r.spawn((cx) => {
-				cx.get(s);
-				cx.shield(true);
-				cx.suspend(new Promise<void>((res) => (release = res)), () => {
-					cx.get(s);
-					cx.effect((cx2) => cx2.get(s));
-				});
-			});
-		});
-		expect(subs(s)).toBe(3);
-		c.dispose(r);
-		expect(subs(s)).toBe(0);
-		release();
-		await settle();
-		expect(r.is(Status.Disposed)).toBe(true);
-		expect(subs(s)).toBe(0);
-	});
-
 	test("disposing a root while its spawn waits on its task leaves no subscription", async () => {
 		const id = c.signal(1);
 		let release!: (value: number) => void;
@@ -449,14 +425,13 @@ describeSrc("bound nodes over a disposed sender", () => {
 });
 
 /**
- * dispose(true) tears its tree down synchronously, so a node of the tree
- * that calls it is disposed while its fn is still on the stack. The run's
- * deps must not be linked to it afterwards.
+ * A node that disposes its own tree in its run is torn down once the
+ * run is done. The run's deps must not be linked to it afterwards.
  */
-describeSrc("a node disposed by dispose(true) in its own run", () => {
-	function held(r: RootContext) {
+describeSrc("a node that disposes its own tree in its run", () => {
+	function shielded(r: RootContext) {
 		r.spawn((cx) => {
-			cx.shield(true);
+			cx.shield();
 			cx.suspend(new Promise(() => {}), () => { });
 		});
 	}
@@ -465,11 +440,11 @@ describeSrc("a node disposed by dispose(true) in its own run", () => {
 		const a = c.signal(0);
 		const b = c.signal(0);
 		const r = c.root((r) => {
-			held(r);
+			shielded(r);
 			r.effect((cx) => {
 				cx.get(a);
 				cx.get(b);
-				cx.dispose(r, true);
+				cx.dispose(r);
 			});
 		});
 		expect(r.is(Status.Disposed)).toBe(true);
@@ -482,12 +457,12 @@ describeSrc("a node disposed by dispose(true) in its own run", () => {
 		const log: unknown[] = [];
 		let r;
 		r = c.root((r) => {
-			held(r);
+			shielded(r);
 			r.effect((cx) => {
 				const v = cx.get(s);
 				cx.cleanup(() => log.push("clean" + v));
 				if (v === 1) {
-					cx.dispose(r, true);
+					cx.dispose(r);
 					cx.get(a);
 					log.push("after");
 					cx.cleanup(() => log.push("late"));
@@ -506,11 +481,11 @@ describeSrc("a node disposed by dispose(true) in its own run", () => {
 		const log: unknown[] = [];
 		let r;
 		r = c.root((r) => {
-			held(r);
+			shielded(r);
 			const k = r.compute((cx) => {
 				const v = cx.get(s);
 				if (v === 1) {
-					cx.dispose(r, true);
+					cx.dispose(r);
 					cx.get(a);
 				}
 				return v;
@@ -614,24 +589,6 @@ describeSrc("owner lists are compacted", () => {
 		expect(A._owned!.length).toBe(1);
 		c.dispose(r);
 		expect(log).toEqual(["kid0", "kid1", "kid2"]);
-	});
-	test("a shielded spawn disposed on its own leaves its owner's list once its shield releases", async () => {
-		const d = deferred();
-		let spawn!: Spawn;
-		const r1 = c.root((r) => {
-			r.effect(() => {});
-			spawn = r.spawn((sc) => {
-				sc.shield(true);
-				sc.suspend(d.promise, () => { });
-			});
-		});
-		c.dispose(spawn);
-		expect(r1._owned!.includes(spawn)).toBe(true);
-		d.resolve();
-		await settle();
-		expect(spawn.is(Status.Disposed)).toBe(true);
-		expect(r1._owned!.includes(spawn)).toBe(false);
-		c.dispose(r1);
 	});
 });
 

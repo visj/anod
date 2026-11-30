@@ -61,31 +61,6 @@ describe("a walk that loops around a linked cycle", () => {
 
 describe("a queued write to a node that is torn down before it lands", () => {
   for (const kind of ["compute", "task"]) {
-    test(`a ${kind} frozen by a disposal that waits for a shield keeps its last value, and drops the write`, async () => {
-      const d = deferred();
-      let w!: Compute<number>;
-      const seen: unknown[] = [];
-      const r = c.root((r) => {
-        r.spawn((cx) => {
-          w = kind === "task" ? cx.task(() => Promise.resolve(0)) : cx.compute(() => 0);
-          cx.effect((cx) => { seen.push(cx.loading(w) ? "loading" : cx.get(w)); });
-          cx.shield(true);
-          cx.suspend(d.promise, () => { });
-        });
-      });
-      await settle();
-      c.batch(() => {
-        c.set(w, 9);
-        c.dispose(r);
-      });
-      expect(w.is(Status.Disposed)).toBe(false);
-      expect(c.peek(w)).toBe(0);
-      d.resolve();
-      await settle();
-      expect(w.is(Status.Disposed)).toBe(true);
-      expect(seen).toEqual(kind === "task" ? ["loading", 0] : [0]);
-    });
-
     test(`a ${kind} written and disposed in one batch takes no write`, async () => {
       let w!: Compute<number>;
       const seen: unknown[] = [];

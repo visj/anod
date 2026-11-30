@@ -278,7 +278,7 @@ describe("refresh()", () => {
 			let resolve!: (value?: unknown) => void;
 			const s = c.spawn((c) => {
 				const run = ++n;
-				c.shield(true);
+				c.shield();
 				c.suspend(new Promise((r) => { resolve = r; }), () => {
 					log.push("done " + run);
 				});

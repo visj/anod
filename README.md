@@ -95,23 +95,30 @@ The first answer lands in its own click's place, under the second click's +1, an
 Most async work should be cancelled when its inputs change. A save of a list, one item at a time, should not: it finishes, and then one more save runs with the latest list.
 
 ```ts
-const app = c.root((c) => {
-	c.cleanup(() => console.log("shutdown complete"));
-	c.spawn(items, (list, c) => {
-		c.shield(true);
-		const save = (i) => {
-			if (i < list.length) {
-				c.suspend(api.save(list[i]), () => save(i + 1));
-			}
-		};
-		save(0);
+const saving = c.channel(null);
+
+function saveList(c, list) {
+	const save = (i) => {
+		if (i < list.length) {
+			c.suspend(() => api.save(list[i]), () => save(i + 1));
+		}
+	};
+	/** Its turn comes once the save before it has finished. */
+	c.suspend((resolve) => resolve(), () => {
+		if (list === c.peek(items)) {
+			save(0);
+		}
 	});
+}
+
+const app = c.root((c) => {
+	c.effect(items, (list, c) => c.post(saving, saveList, list));
 });
 ```
 
-Change the list twice mid-save, and the save in flight completes, the list in between is skipped, and the latest one is saved next. `c.dispose(app)` waits for the save too, and the root's cleanup runs once it's done.
+A post runs to completion: nothing re-runs or disposes it, and the posts to a channel take turns. Change the list twice mid-save, and the save in flight completes, the list in between is skipped, and the latest one is saved next. `c.dispose(app)` doesn't stop it either, and `saving.is(Status.Loading)` tells when every save has landed.
 
-**Elsewhere:** React, Solid, Jotai and Svelte have no run-to-completion primitive: it's a hand-written keep-latest queue, and unmounting can't wait for it.
+**Elsewhere:** React, Solid, Jotai and Svelte have no run-to-completion primitive: it's a hand-written keep-latest queue.
 
 <!-- omit in toc -->
 ### A loop that stops when you leave
@@ -165,7 +172,7 @@ const data = c.task((c) => {
 });
 ```
 
-`c.shield()` lets the request in flight finish: a new token doesn't abort it, and the task loads again once it has landed. `c.shield(true)`, above, also makes disposal wait.
+`c.shield()` lets the request in flight finish: a new token doesn't abort it, and the task loads again once it has landed. Disposal doesn't wait for it: for work that has to finish, use a post, above.
 
 **Elsewhere:** a shadow copy of the token, kept in sync by hand, with a refetch that waits for the request in flight.
 

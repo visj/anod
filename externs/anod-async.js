@@ -14,11 +14,8 @@ anod.Creator.prototype.channel = function (value) {};
 /** @return {!AbortController} */
 anod.Context.prototype.controller = function () {};
 
-/**
- * @param {?=} hard
- * @return {void}
- */
-anod.EffectContext.prototype.shield = function (hard) {};
+/** @return {void} */
+anod.EffectContext.prototype.shield = function () {};
 
 /** @interface */
 anod.Poster = function () {};

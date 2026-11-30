@@ -108,31 +108,3 @@ describe("a deep walk wakes in the order a shallow one does", () => {
 	});
 });
 
-describe("a deep owner tree", () => {
-	test("a disposal held for a shield sweeps every level", () => {
-		const never = new Promise(() => { });
-		const deep = c.signal(false);
-		let leaf!: Signal<boolean>;
-		const grow = (c: RootContext, d: number) => {
-			const s = c.signal(false);
-			leaf = s;
-			c.effect((c) => {
-				if (c.get(s)) {
-					grow(c, d + 1);
-				} else if (d === DEPTH && c.get(deep)) {
-					c.spawn((c) => {
-						c.shield(true);
-						c.suspend(never);
-					});
-				}
-			});
-		};
-		/** Grown one level per flush, so no run nests in another. */
-		const r = c.root((r) => grow(r, 0));
-		for (let i = 0; i < DEPTH; i++) {
-			c.set(leaf, true);
-		}
-		c.set(deep, true);
-		expect(() => c.dispose(r)).not.toThrow();
-	});
-});

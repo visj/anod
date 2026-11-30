@@ -4,48 +4,10 @@ import { c } from "#anod";
 
 /**
  * How an error walks the owner chain's c.recover() handlers when a
- * handler throws, registers another handler, or a shield's replay
- * throws once a handler has taken the run's error.
+ * handler throws, or registers another handler.
  */
 
 describe("the recover walk", () => {
-  test("a replay that throws after a handler took the run's error reaches the platform as its own error", () => {
-    const src = new URL("../src/index.js", import.meta.url).href;
-    const script = `
-      import { c } from ${JSON.stringify(src)};
-      let seen = null;
-      process.on("unhandledRejection", (reason) => {
-        seen = reason instanceof TypeError ? "TypeError" : reason && reason.error;
-      });
-      const s = c.signal(0);
-      let release;
-      const gate = new Promise((r) => { release = r; });
-      c.root((r) => {
-        r.recover((err) => {
-          if (err.error !== "late") {
-            throw err;
-          }
-        });
-        r.effect((cx) => {
-          if (cx.get(s) === 1) {
-            throw "boom";
-          }
-          cx.spawn((cy) => {
-            cy.shield(true);
-            cy.suspend(gate, () => {
-              throw "late";
-            });
-          });
-        });
-      });
-      c.set(s, 1);
-      release();
-      setTimeout(() => console.log(JSON.stringify({ seen })), 20);
-    `;
-    const args = process.versions.bun !== void 0 ? ["-e", script] : ["--input-type=module", "-e", script];
-    const out = spawnSync(process.execPath, args, { encoding: "utf8" });
-    expect(JSON.parse(out.stdout.trim())).toEqual({ seen: "boom" });
-  });
 
   test("an owner is asked about the error a declined creation error's late handler threw instead", () => {
     const log: string[] = [];

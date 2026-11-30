@@ -65,30 +65,6 @@ describe("collection after disposal", () => {
         c.set(s, 1);
     });
 
-    test("a root disposed while a shielded spawn waits is collected with its subtree once released", async () => {
-        const s = c.signal(0);
-        const refs = [];
-        let release = null as (() => void) | null;
-        (() => {
-            const r = c.root((r) => {
-                refs.push(new WeakRef(r.subscribe(s, () => {})));
-                refs.push(new WeakRef(r.spawn((cx) => {
-                    cx.shield(true);
-                    cx.get(s);
-                    cx.suspend(new Promise<void>((res) => (release = res)), () => { });
-                })));
-            });
-            refs.push(new WeakRef(r));
-            c.dispose(r);
-        })();
-        release!();
-        release = null;
-        await settle();
-        await expectCollected(refs);
-        expect(refs.every((r) => r.deref() === void 0)).toBe(true);
-        c.set(s, 1);
-    });
-
     test("a subscription that failed and was disposed is collected while its signal lives", async () => {
         const s = c.signal(0);
         let ref!: WeakRef<Subscribe>;
@@ -101,27 +77,6 @@ describe("collection after disposal", () => {
             }));
         });
         c.set(s, 1);
-        await expectCollected([ref]);
-        expect(ref.deref()).toBe(void 0);
-    });
-
-    /** Regression: a failed effect whose disposal waited for a child's
-     *  shield stayed in the engine's list of failed nodes when the wait
-     *  was ended by dispose(true) of an owner above it. */
-    test("a failed effect held by a shielded child, torn down by its root's dispose(true), is collected", async () => {
-        let ref!: WeakRef<Effect>;
-        const r = c.root((r) => {
-            r.recover(() => {});
-            ref = new WeakRef(r.effect((cx) => {
-                cx.spawn((cx2) => {
-                    cx2.shield(true);
-                    cx2.suspend(() => {});
-                });
-                throw "fail";
-            }));
-        });
-        c.dispose(r, true);
-        expect(ref.deref()!.is(Status.Disposed)).toBe(true);
         await expectCollected([ref]);
         expect(ref.deref()).toBe(void 0);
     });

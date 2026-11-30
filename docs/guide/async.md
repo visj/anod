@@ -407,7 +407,7 @@ By default, a change to a dependency while a task or spawn waits ends the run: i
 
 - **A change waits.** It doesn't abort the run. The run settles as it would, and its readers and waiters see what it landed. Then the node runs once more on the latest values, however many changes came in meanwhile.
 - **A failure still runs it again.** A task that fails holds its error, and then runs again. A spawn whose own `c.recover()` takes the error runs again too; one that nothing in it handles is disposed, as always.
-- **Disposal doesn't wait.** Disposing the node, or an owner above it that runs again, ends the run at once: its controller is aborted, and its next step never runs. To make those wait too, use `c.shield(true)`, below.
+- **Disposal doesn't wait.** Disposing the node, or an owner above it that runs again, ends the run at once: its controller is aborted, and its next step never runs. Work that has to finish anyway is a post (see [Running to completion with a post](#running-to-completion-with-a-post), below).
 
 Tasks and spawns both take it, from the call on until the run ends: there is no way to unshield. A run that never loads has nothing to hold back.
 
@@ -466,17 +466,11 @@ c.root((c) => {
 c.set(url, "/api/other");
 ```
 
-## Running to completion with `c.shield(true)`
+## Running to completion with a post
 
-By default, when a spawn's dependencies change during async work, the spawn re-runs: the old activation is abandoned and a new one starts. Sometimes that is wrong. A run that inserts an order and then its lines, which need the order's id, must not be dropped between the two: that would leave an order with no lines.
+By default, when a spawn's dependencies change during async work, the spawn re-runs: the old activation is abandoned and a new one starts. Sometimes that is wrong. A save that inserts an order and then its lines, which need the order's id, must not be dropped between the two: that would leave an order with no lines.
 
-`c.shield(true)` lets the current activation run to completion. Call it anywhere in the activation; it holds from then on, until the activation ends: when its fn or its last step returns or throws, or when a thenable it returned settles. There is no way to unshield. It is `c.shield()` and more:
-
-- **Changes wait.** A change to a dependency still marks the node stale, but the re-run waits until the activation ends, then runs with the fresh values.
-- **Owners wait.** An owner above the shielded node that would re-run (a route change, say) re-runs once the activation ends, so the old and the new run never overlap. Everything else keeps updating as usual, siblings included.
-- **Disposal waits.** Disposing the node, or any owner above it, waits until the activation ends. Meanwhile, the disposed subtree is frozen: it is unlinked from what it read, so nothing in it starts a new run. A compute in it keeps its last value. One that has none, because it was stale or never ran (`Mode.Lazy`), computes once when it is read, on the values then, and keeps that value. Once the compute is disposed, reading it throws. The shielded activation keeps going, though. It can read and create children, but nothing it reads subscribes it again, and its controller is not aborted. Then the subtree is torn down, children first, so a cleanup on the root is the "shutdown finished" hook.
-
-Only effects and spawns take it, because they perform the side effects that must finish. A task only produces data: its `c.shield(true)` is a soft `c.shield()`, and a disposed task simply stops. `c.shield(true)` after a `c.shield()` in the same run makes it a full shield.
+That work is a post ([Posts](posts.md)): it runs to completion. Nothing re-runs or disposes it, and it has no owner, so the component that posted it may unmount, and it still finishes. The posts to a channel take turns: each request is sent once the post before it has settled, so two saves never overlap. While any is in flight, the channel is loading.
 
 ```ts
 import { c } from "anod";
@@ -493,33 +487,32 @@ const insert = (table, row) =>
 	);
 
 const order = c.signal({ customer: "Ada", items: ["milk", "bread"] });
+const orders = c.channel(null);
 
-const app = c.root((c) => {
-	c.cleanup(() => console.log("shut down"));
-	c.spawn((c) => {
-		const { customer, items } = c.get(order);
-		c.shield(true);
-		/** The parent row first: every line needs its id. */
-		c.suspend(insert("orders", { customer }), (orderId) => {
-			/** Then its lines, together. */
-			c.suspend(items.map((item) => insert("order_lines", { orderId, item })), () => {
-				console.log(`order ${orderId} saved`);
-			});
+function saveOrder(c, { customer, items }) {
+	/** The parent row first: every line needs its id. */
+	c.suspend(() => insert("orders", { customer }), (orderId) => {
+		/** Then its lines, together. */
+		c.suspend(() => Promise.all(items.map((item) => insert("order_lines", { orderId, item }))), () => {
+			console.log(`order ${orderId} saved`);
 		});
 	});
+}
+
+const app = c.root((c) => {
+	c.cleanup(() => console.log("unmounted"));
+	c.effect(order, (o, c) => c.post(orders, saveOrder, o));
 });
 
 /**
- * Ada's order row is on its way. Without the shield, this write would
- * drop that run before it inserts the lines. With it, the write waits,
- * and the spawn runs again once Ada's order is whole.
+ * Ada's order row is on its way. This write posts Grace's order, whose
+ * turn comes once Ada's order is whole.
  */
 c.set(order, { customer: "Grace", items: ["tea"] });
 
-setTimeout(() => {
-	/** So does the disposal: it waits for Grace's order, then tears down. */
-	c.dispose(app);
-}, 30);
+/** Unmounting stops neither save. */
+c.dispose(app);
+// unmounted
 // insert into orders: {"id":1,"customer":"Ada"}
 // insert into order_lines: {"id":2,"orderId":1,"item":"milk"}
 // insert into order_lines: {"id":3,"orderId":1,"item":"bread"}
@@ -527,25 +520,20 @@ setTimeout(() => {
 // insert into orders: {"id":4,"customer":"Grace"}
 // insert into order_lines: {"id":5,"orderId":4,"item":"tea"}
 // order 4 saved
-// shut down
 ```
 
-A search box needs less. The request in flight should finish and show its results, and one more search should follow for what was typed meanwhile, but leaving the page shouldn't wait for it: that is a soft `c.shield()`.
+Every change is saved in turn. To save only the latest, a post can check, when its turn comes, whether what it was given is still current, and end without a request if not (see the README's "A save that has to finish").
 
-`c.dispose(node, true)` doesn't wait. It ends every shield under the node, aborts their controllers, runs the cleanups, and drops each shielded run's next step. It also works on a disposal that is already waiting. Called while anod is busy, inside a run, a cleanup or a `batch()`, it is scheduled as `c.dispose(node)` is: the run that called it finishes first. You need it when a shielded activation waits on something that only its own teardown would deliver, such as its controller's abort, or a cleanup of its owner or of one of its children. Those waits never end on their own.
+A search box needs less. The request in flight should finish and show its results, and one more search should follow for what was typed meanwhile, but leaving the page shouldn't wait for it: that is `c.shield()`.
 
-`c.dispose()` returns nothing, and a disposal that waits is not done when it returns. A cleanup on the node runs once the teardown has, children first, so register one before reusing what the tree held, such as mounting a new tree into the same element: `c.cleanup(() => mountNext())` in the root's fn.
+`c.dispose()` returns nothing. A cleanup on the node runs once the teardown has, children first, so register one before reusing what the tree held, such as mounting a new tree into the same element: `c.cleanup(() => mountNext())` in the root's fn.
 
-A shield waits for whatever the activation waits on, so a thenable that never settles holds the node and every owner above it until `dispose(true)`. Put a timeout on the operation itself. The run then fails at the wait, where `onReject` can roll back, and the shield ends with it:
+A post waits for whatever its request waits on, and the posts after it wait their turn, so a thenable that never settles holds the channel. Put a timeout on the request itself. The post then fails, its writes are taken back, and the next post's turn comes:
 
 ```ts
-c.spawn((c) => {
-	c.shield(true);
-	const signal = AbortSignal.any([c.controller().signal, AbortSignal.timeout(5000)]);
-	c.suspend(fetch(url, { signal }), (res) => {
-		// ...
-	});
-});
+function save(c, body) {
+	c.suspend(() => fetch(url, { method: "POST", body, signal: AbortSignal.timeout(5000) }));
+}
 ```
 
 ## Stale activation safety
@@ -554,9 +542,9 @@ Every call to `c.suspend()` records the run that made it. When what it waits on 
 
 This applies to both resolve and reject: if a thenable rejects after the node was invalidated, the error is also discarded. You are never notified about errors from stale activations.
 
-The same holds for waiting on a task: a node that has been disposed never resumes, whatever it waits on. When a task is disposed, the nodes waiting on it are rejected once the disposal has finished, with a `Defect` of type panic ("Awaited task was disposed"). Signals are not owned, so they are never disposed. It is a panic, which a handler can stop: what you waited on was ended by its owner, like an `AbortError` from `fetch`. Every waiter gets the same value, in `onReject`, or as its run's failure without one. A waiter that the same disposal tore down (a spawn and the task it waits on, owned by the same root) is not told; a waiter elsewhere is. A shielded node (`c.shield(true)`) is not disposed until its activation finishes, so it is told, and is disposed once it completes.
+The same holds for waiting on a task: a node that has been disposed never resumes, whatever it waits on. When a task is disposed, the nodes waiting on it are rejected once the disposal has finished, with a `Defect` of type panic ("Awaited task was disposed"). Signals are not owned, so they are never disposed. It is a panic, which a handler can stop: what you waited on was ended by its owner, like an `AbortError` from `fetch`. Every waiter gets the same value, in `onReject`, or as its run's failure without one. A waiter that the same disposal tore down (a spawn and the task it waits on, owned by the same root) is not told; a waiter elsewhere is.
 
-A dropped step never runs, so it can't clean up after itself either. Register what a run acquires with `c.cleanup()`, which runs when the node runs again or is disposed, and call `c.shield()` to let the run finish, or `c.shield(true)` when its disposal must wait for it too.
+A dropped step never runs, so it can't clean up after itself either. Register what a run acquires with `c.cleanup()`, which runs when the node runs again or is disposed, and call `c.shield()` to let the run finish, or make the work a post when it must finish even if the node goes.
 
 The point is that thenables don't write state at unpredictable times. In the sync graph, every reader sees a consistent state the moment a write returns. The async guarantee is weaker, but of the same kind: an async run always sees a snapshot that was consistent at some point in time, though not necessarily the latest one. If a run suspends on 10 tasks, it continues once all 10 have settled, each with a valid value.
 

@@ -319,7 +319,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 			r.spawn((cx) => {
 				const n = cx.get(s);
 				cx.suspend(ds[n].promise, () => {
-					cx.shield(true);
+					cx.shield();
 					cx.suspend(tick(), () => {
 						log.push("finished " + n);
 					});

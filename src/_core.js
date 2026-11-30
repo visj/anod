@@ -31,9 +31,7 @@ import {
 	FLAG_EAGER,
 	FLAG_EQUAL,
 	FLAG_ERROR,
-	FLAG_FAILED,
 	FLAG_FINALIZE,
-	FLAG_HELD,
 	FLAG_LINKED,
 	FLAG_LOADING,
 	FLAG_MUTABLE,
@@ -45,7 +43,6 @@ import {
 	FLAG_SCHEDULED,
 	FLAG_SCOPE,
 	FLAG_SETUP,
-	FLAG_SHIELD,
 	FLAG_SHUFFLE,
 	FLAG_SOFT,
 	FLAG_STALE,
@@ -337,13 +334,6 @@ var STEP_COUNT = 0;
 var SPARE_STEPS = null;
 
 /**
- * The queue of a walk that runs no code of anyone's, so never nests:
- * sweepTree()'s. Kept empty between walks.
- * @const @type {Array<ICompute | Owner | Receiver | null>}
- */
-var WALK = [];
-
-/**
  * The sender c.error() reads: its error is no throw (failed).
  * @type {Sender | null}
  */
@@ -352,7 +342,7 @@ var SAFE = null;
 /**
  * The async runtime, null until anod/async installs it (install). The
  * engine calls into it only behind the flags and the fields that async
- * alone sets: FLAG_ASYNC, FLAG_CALLBACK, FLAG_SHIELD, FLAG_LOADING, a
+ * alone sets: FLAG_ASYNC, FLAG_CALLBACK, FLAG_LOADING, a
  * fiber (_fib), a channel's log or a queued step. A sync engine never
  * reaches it, and a call that did would throw on the null.
  * @type {AsyncRuntime | null}
@@ -421,8 +411,7 @@ SignalProto._ctime = 0;
 
 /**
  * Read on disposal to find the owner to compact. An owned compute
- * keeps no reference back to its owner. It owns nothing either:
- * sweepTree() walks it as a leaf.
+ * keeps no reference back to its owner. It owns nothing either.
  */
 ComputeProto._owned = null;
 
@@ -546,8 +535,7 @@ function startScope(scope, fn, args) {
 
 /**
  * Disposes a scope now, even in a run: its children, then its cleanups,
- * as a root's disposal does. A shield under it holds the disposal back,
- * as it would a root's. What the teardown throws goes to the scope's
+ * as a root's disposal does. What the teardown throws goes to the scope's
  * owner's handlers, and up. Not from a run inside the scope itself.
  * @param {Scope} scope
  * @returns {void}
@@ -1407,8 +1395,8 @@ var NOTIFY_DEPTH = 256;
 
 /**
  * Marks every subscriber of `node` with `flag`, and wakes (_receive)
- * the ones that were neither pending nor stale already. Disposed,
- * swept and locked subscribers are marked but not woken; _receive
+ * the ones that were neither pending nor stale already. Disposed and
+ * swept subscribers are marked but not woken; _receive
  * tests these too. A compute that wakes marks its own subscribers
  * pending, recursing until NOTIFY_DEPTH (notifyAt), and on a stack of
  * its own past it (notifyDown).
@@ -1436,7 +1424,7 @@ function notifyAt(node, flag, depth) {
 	if (sub !== null) {
 		let flags = sub._flag;
 		sub._flag |= flag;
-		if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_SHIELD | FLAG_DISPOSING))) {
+		if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_DISPOSING))) {
 			sub._receive(depth);
 		}
 	}
@@ -1448,7 +1436,7 @@ function notifyAt(node, flag, depth) {
 			let flags = sub._flag;
 			sub._flag |= flag;
 			if (
-				!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_SHIELD | FLAG_DISPOSING))
+				!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_DISPOSING))
 			) {
 				sub._receive(depth);
 			}
@@ -1493,7 +1481,7 @@ function notifyDown(node) {
 		}
 		let flags = sub._flag;
 		sub._flag = flags | FLAG_PENDING;
-		if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_SHIELD | FLAG_DISPOSING))) {
+		if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_DISPOSING))) {
 			if (sub._type & TYPE_SENDER) {
 				/** ComputeProto._receive, inline. */
 				if (flags & (FLAG_EAGER | FLAG_ASYNC | FLAG_LOADING)) {
@@ -1860,15 +1848,15 @@ function checkCycle(base) {
 
 /**
  * Marks a node stale, as notify() marks a subscriber, and wakes it if
- * nothing had yet. Disposed, swept and locked nodes are marked but
- * not woken, as there. The drain handler for a queued refresh().
+ * nothing had yet. Disposed and swept nodes are marked but not
+ * woken, as there. The drain handler for a queued refresh().
  * @param {Compute | Effect} node
  * @returns {void}
  */
 function markStale(node) {
 	let flag = node._flag;
 	node._flag = flag | FLAG_STALE;
-	if (!(flag & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_SHIELD | FLAG_DISPOSING))) {
+	if (!(flag & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_DISPOSING))) {
 		node._receive(NOTIFY_DEPTH);
 	}
 }
@@ -2964,10 +2952,9 @@ ComputeProto.refuse = function (val) {
 EffectProto._update = function () {
 	let time = TIME;
 	let flag = this._flag;
-	/** A locked node does not re-run: its flags stay, and the shield's
-	 *  release replays the change. Neither does a soft shield's while its
-	 *  run loads: the settle replays it. */
-	if (flag & (FLAG_SHIELD | FLAG_SOFT) && flag & (FLAG_SHIELD | FLAG_LOADING)) {
+	/** A soft shield's node does not re-run while its run loads: its
+	 *  flags stay, and the settle replays the change. */
+	if ((flag & (FLAG_SOFT | FLAG_LOADING)) === (FLAG_SOFT | FLAG_LOADING)) {
 		return;
 	}
 	/** Tear down the previous activation's fiber: its controller is
@@ -3102,10 +3089,9 @@ EffectProto._update = function () {
 		}
 	}
 
-	/** Async, swept in its run, shielded, or with finalizers. A
-	 *  disposal waits for the run to end (dispose). The masks fold to
+	/** Async, swept in its run, or with finalizers. The masks fold to
 	 *  one constant: a sync effect pays a single test. */
-	if (flag & (FLAG_ASYNC | FLAG_SHIELD | FLAG_DISPOSING | FLAG_FINALIZE)) {
+	if (flag & (FLAG_ASYNC | FLAG_DISPOSING | FLAG_FINALIZE)) {
 		/** Swept in its run: what the run linked after the sweep is
 		 *  unlinked again. A bound run links nothing. */
 		if ((flag & (FLAG_DISPOSING | FLAG_BOUND)) === FLAG_DISPOSING) {
@@ -3117,16 +3103,11 @@ EffectProto._update = function () {
 			return;
 		}
 		/** The run ends here: a suspend it made ends with it, and so
-		 *  does a soft
-		 *  shield: nothing could ask for a re-run while it ran. */
+		 *  does a soft shield: nothing could ask for a re-run while it
+		 *  ran. */
 		this._flag &= ~(FLAG_SETUP | FLAG_SUSPEND | FLAG_SOFT);
 		if (this._flag & FLAG_FINALIZE) {
 			unwrap(clearFinalize(this));
-		}
-		/** It ends here, and so does its shield. A node locked only
-		 *  by a shield below it keeps the lock. */
-		if (flag & FLAG_SHIELD) {
-			ART._unshield(this);
 		}
 	}
 };
@@ -3140,7 +3121,7 @@ EffectProto._update = function () {
  */
 EffectProto._receive = function () {
 	let flag = this._flag;
-	if (flag & (FLAG_SHIELD | FLAG_DISPOSING | FLAG_DISPOSED)) {
+	if (flag & (FLAG_DISPOSING | FLAG_DISPOSED)) {
 		return;
 	}
 	if (this._owned === null && !(flag & FLAG_SCOPE)) {
@@ -3155,10 +3136,6 @@ EffectProto._receive = function () {
  * @returns {Defect | Object | null} the teardown's error, if no handler took it
  */
 EffectProto._dispose = function () {
-	if (this._flag & FLAG_SHIELD) {
-		deferDispose(this);
-		return null;
-	}
 	let flag = this._flag;
 	/** The finalizers of a run still in flight are kept, for clearRun,
 	 *  and its recover handlers, for the teardown's error. */
@@ -3476,22 +3453,13 @@ function runSteps() {
  * when idle runs the drain for it at once: writes and disposes made by
  * cleanups join the same transaction and flush once the whole subtree is
  * disposed, so nothing being torn down re-runs. An effect's live owner
- * then drops it from `_owned`. A locked node waits for the shields under
- * it; `force` ends them and disposes it now, also after a plain
- * dispose() it is waiting on. A cleanup on the node runs once it is
- * torn down: at once, once the running drain has disposed it, or once
- * the locks it waits for end.
+ * then drops it from `_owned`. A cleanup on the node runs once it is
+ * torn down: at once, or once the running drain has disposed it.
  * @param {Disposer} node
- * @param {boolean=} force
  * @returns {void}
  */
-function disposeNode(node, force) {
-	if (force === true) {
-		/** A shield anywhere under it locks it. Inside a run or
-		 *  a transaction, it is scheduled as any disposal is: the node
-		 *  that asked may be in the subtree, and finishes its run first. */
-		runOrPost(node, forceDispose);
-	} else if (!(node._flag & FLAG_DISPOSED)) {
+function disposeNode(node) {
+	if (!(node._flag & FLAG_DISPOSED)) {
 		DISPOSES[DISPOSER_COUNT++] = node;
 		if (IDLE) {
 			flush();
@@ -3500,53 +3468,46 @@ function disposeNode(node, force) {
 }
 
 /**
- * c.dispose(node, force): disposes the node (disposeNode). In a step, it
+ * c.dispose(node): disposes the node (disposeNode). In a step, it
  * takes effect when the step ends, with the step's writes, as c.set()
  * does; through an ended context, it throws. Without a node, a node's
  * context disposes its own.
  * @this {Receiver}
  * @param {Disposer=} node
- * @param {boolean=} force
  * @returns {void}
  */
-function contextDispose(node, force) {
+function contextDispose(node) {
 	if (DEV) {
 		checkCurrent(this);
 	}
 	if (IDLE) {
 		ended(this);
 	}
-	disposeNode(node !== void 0 ? node : this, force);
+	disposeNode(node !== void 0 ? node : this);
 }
 
 /**
  * The global `c` has no node of its own, and no step.
  * @this {Receiver}
  * @param {Disposer=} node
- * @param {boolean=} force
  * @returns {void}
  */
-ClockProto.dispose = function (node, force) {
+ClockProto.dispose = function (node) {
 	if (DEV) {
 		checkCurrent(this);
 	}
 	if (node !== void 0) {
-		disposeNode(node, force);
+		disposeNode(node);
 	}
 };
 RootProto.dispose = ComputeProto.dispose = EffectProto.dispose = contextDispose;
 
 /**
- * Disposes the root: its children first, then its cleanups. A locked
- * root waits for the shields under it.
+ * Disposes the root: its children first, then its cleanups.
  * @this {Root}
  * @returns {Defect | Object | null} the teardown's error, if no handler took it
  */
 RootProto._dispose = function () {
-	if (this._flag & FLAG_SHIELD) {
-		deferDispose(this);
-		return null;
-	}
 	/** Its recover handlers are kept, for the teardown's error. */
 	this._flag = FLAG_DISPOSED | (this._flag & FLAG_RECOVER);
 	let error = clearRun(this);
@@ -3883,91 +3844,12 @@ function purge(owner) {
 
 /**
  * Whether a walk up the owners goes on through `node`: an owner that
- * is not torn down. One whose disposal waits (FLAG_HELD) still counts.
+ * is not torn down.
  * @param {Owner | Receiver | Clock} node
  * @returns {boolean}
  */
 function isOwner(node) {
 	return (node._type & TYPE_OWNER) !== 0 && !(node._flag & FLAG_DISPOSED);
-}
-
-/**
- * Sweeps the subtree of an owner that only ends in its disposal: its
- * disposal is held for its shields. It
- * is disposed in part, once: every node in it leaves its deps, and is
- * no longer tracking, so no change reaches it
- * again and nothing links it again. A compute keeps its last value.
- * Its teardown later does the rest. Activations in flight go on, and a
- * run in progress unlinks what it linked after the sweep when it ends.
- * The walk is a queue, WALK, as waitsOn()'s: it runs no code of
- * anyone's, so it never nests, and the order a sweep takes is no
- * matter.
- * @param {Owner | Receiver} node
- * @returns {void}
- */
-function sweepTree(node) {
-	let list = WALK;
-	let count = 1;
-	list[0] = node;
-	for (let i = 0; i < count; i++) {
-		node = /** @type {Owner | Receiver} */(list[i]);
-		list[i] = null;
-		let flag = node._flag;
-		if (!(flag & (FLAG_DISPOSED | FLAG_DISPOSING))) {
-			/** A root tracks nothing. */
-			if (node._type & TYPE_RECEIVER) {
-				sweep(/** @type {Receiver} */(node));
-			} else {
-				node._flag = flag | FLAG_DISPOSING;
-			}
-			let owned = node._owned;
-			if (owned !== null) {
-				let len = owned.length;
-				for (let j = 0; j < len; j++) {
-					list[count++] = owned[j];
-				}
-			}
-		}
-	}
-}
-
-/**
- * Disposes a receiver in part: unlinks it from its deps, and clears its
- * tracking, so nothing links it again. An
- * effect or subscription loses its stale bits, so a queued run is skipped. A
- * compute is fixed at the graph as it is now: up to date, a read gets
- * its value; stale, pending (its deps can no longer be checked) or never
- * run (LAZY), it is stale, and runs once when read, linking nothing. A
- * bound node keeps _dep1 to read, unlinked. Its teardown leaves its deps
- * alone (FLAG_DISPOSING).
- * @param {Receiver} node
- * @returns {void}
- */
-function sweep(node) {
-	let flag = node._flag;
-	let stale = node._type & TYPE_SENDER && flag & (FLAG_STALE | FLAG_PENDING) ? FLAG_STALE : 0;
-	node._flag = ((flag | FLAG_DISPOSING) & ~(FLAG_TRACKING | FLAG_SETUP | FLAG_STALE | FLAG_PENDING)) | stale;
-	if (flag & FLAG_BOUND) {
-		clearReceiver(node._dep1, node._dep1slot);
-	} else {
-		clearDeps(node);
-	}
-}
-
-/* Disposal of a shielded owner: deferred, or forced. The shields
- * themselves are the async runtime's (c.shield()). */
-
-/**
- * Records the disposal of a locked owner, which waits until the shields
- * under it release. It is not marked disposed until then, so it
- * still reads and creates children. Its subtree is swept meanwhile
- * (sweepTree).
- * @param {Owner} node
- * @returns {void}
- */
-function deferDispose(node) {
-	node._flag |= FLAG_HELD;
-	sweepTree(node);
 }
 
 /**
@@ -3988,25 +3870,6 @@ function unlist(list, item) {
 		list[i] = last;
 	}
 	return true;
-}
-
-/**
- * dispose(true), run as a transaction at idle, or by the drain when
- * made while busy (runOrPost). A locked node has every shield under it
- * ended, its own included, and is disposed now. The shielded
- * activations are dropped at their next suspend, and what they deferred
- * is not replayed, since the disposal takes it. An owner above that
- * this frees replays its own deferred request. The shields may have
- * ended meanwhile: then it is a plain disposal, if one is left.
- * @param {Owner} node
- * @returns {void}
- */
-function forceDispose(node) {
-	if (node._flag & FLAG_SHIELD) {
-		ART._forceShield(node);
-	} else if (!(node._flag & FLAG_DISPOSED)) {
-		DISPOSES[DISPOSER_COUNT++] = node;
-	}
 }
 
 /* Errors: classifying, collecting, recovering. */
@@ -4376,8 +4239,7 @@ function abortRun(node, error, mask) {
  * Ends an effect's or subscription's failed run. Its own recover handlers are
  * asked first: one that takes the error keeps it alive. Otherwise its
  * owners' are asked, and it is disposed; the teardown's own error is
- * suppressed, as the run's comes first. The shield ends either way: a locked effect's
- * disposal waits for it, which a throwing teardown does not skip.
+ * suppressed, as the run's comes first.
  *
  * An error that runStart rethrew from one of node's own children has
  * been declined by node and its owners already, so they are not asked
@@ -4405,36 +4267,14 @@ function endRun(node, error) {
 		record.length = 0;
 	}
 	if (err === null) {
-		if (node._flag & FLAG_SHIELD) {
-			ART._unshield(node);
-		}
 		return null;
 	}
-	/** Its own shield ends first, so that its disposal does not wait for
-	 *  it, and the teardown's error is suppressed here. */
-	let owner = node._owner;
-	let shielded = ART !== null && ART._freeLock(node);
-	/** Its handlers declined the run's error: not asked about it again. */
+	/** Its handlers declined the run's error: not asked about it again.
+	 *  The teardown's error is suppressed: the run's came first. */
 	if (node._flag & FLAG_RECOVER) {
 		takeHooks(node, FLAG_RECOVER);
 	}
-	try {
-		suppress(node._dispose());
-	} finally {
-		if (node._flag & FLAG_HELD) {
-			node._flag |= FLAG_FAILED;
-		}
-		/** Its flush may throw what it collected: the run's error, which
-		 *  came first, goes in front, unless an owner took it. A flush
-		 *  only throws a Defect. */
-		if (shielded) {
-			try {
-				ART._replay(owner);
-			} catch (thrown) {
-				error = joinTwo(error, thrown);
-			}
-		}
-	}
+	suppress(node._dispose());
 	return error;
 }
 
@@ -4632,9 +4472,8 @@ function flushEffects(queue, count) {
 				node._flag &= ~(FLAG_STALE | FLAG_PENDING);
 			}
 		} catch (error) {
-			/** The throw ends the activation, a callback suspend's too, and
-			 *  its shield: a locked node is disposed once that releases.
-			 *  A throw before the run clears the flags that queued it. */
+			/** The throw ends the activation, a callback suspend's too. A
+			 *  throw before the run clears the flags that queued it. */
 			let err = abortRun(node, error, FLAG_STALE | FLAG_PENDING);
 			if (err !== null) {
 				collect(err);
@@ -4881,8 +4720,8 @@ function flush() {
  * refreshes or disposes is queued, and drains once it has returned;
  * busy, fn runs at once, inside the transaction already running. So
  * does anod when it runs user code at idle on its own, such as a settle
- * with its finalizers, recover handlers and callbacks, or dispose(true):
- * a callback continues its run. What the flush has to throw then, a
+ * with its finalizers, recover handlers and callbacks, or a scope's
+ * disposal: a callback continues its run. What the flush has to throw then, a
  * teardown's error, it throws now: nothing else would. It is batch() too.
  * @param {Function} fn
  * @param {*=} a
@@ -5077,7 +4916,6 @@ export const CORE = {
 	idle,
 	install,
 	isActive,
-	isOwner,
 	keepPrev,
 	lastSender,
 	link,
@@ -5093,14 +4931,11 @@ export const CORE = {
 	pendingWork,
 	postSettle,
 	pull,
-	purge,
 	queueCompute,
 	queueStep,
-	raise,
 	removeDep,
 	runOf,
 	senderCount,
-	suppress,
 	tick,
 	track,
 	transact,

@@ -127,43 +127,6 @@ describe("dispose() returns nothing: a cleanup tells when the teardown is done",
 		expect(log).toEqual(["returned", "continued", "spawn cleanup", "root cleanup"]);
 	});
 
-	test("a disposal that waits for a shield runs the cleanups once the shield ends", async () => {
-		const log: string[] = [];
-		const done = deferred();
-		const app = c.root((r) => {
-			r.cleanup(() => log.push("root cleanup"));
-			r.spawn((cx) => {
-				cx.shield(true);
-				cx.suspend(done.promise, () => {
-					log.push("saved");
-				});
-			});
-		});
-		c.dispose(app);
-		await settle();
-		expect(log).toEqual([]);
-		done.resolve();
-		await settle();
-		expect(log).toEqual(["saved", "root cleanup"]);
-	});
-
-	test("dispose(true) tears down a node a plain dispose() was waiting on", async () => {
-		const log: string[] = [];
-		const app = c.root((r) => {
-			r.cleanup(() => log.push("root cleanup"));
-			r.spawn((cx) => {
-				cx.shield(true);
-				cx.suspend(new Promise(() => {}), () => {});
-			});
-		});
-		c.dispose(app);
-		await settle();
-		expect(log).toEqual([]);
-		c.dispose(app, true);
-		expect(log).toEqual(["root cleanup"]);
-		expect(app.is(Status.Disposed)).toBe(true);
-	});
-
 	test("a dispose() made inside a run lands once the drain has disposed the node", () => {
 		const log: string[] = [];
 		const s = c.signal(0);
@@ -183,24 +146,6 @@ describe("dispose() returns nothing: a cleanup tells when the teardown is done",
 		expect(log).toEqual(["returned, disposed=false", "child cleanup, disposed=true"]);
 	});
 
-	test("a waiting root's cleanup error goes to its handler", async () => {
-		const log: string[] = [];
-		const done = deferred();
-		const app = c.root((r) => {
-			r.recover((e) => log.push("handled " + e.error));
-			r.cleanup(() => {
-				throw "cleanup failed";
-			});
-			r.spawn((cx) => {
-				cx.shield(true);
-				cx.suspend(done.promise, () => {});
-			});
-		});
-		c.dispose(app);
-		done.resolve();
-		await settle();
-		expect(log).toEqual(["handled cleanup failed"]);
-	});
 });
 
 describe("c.get() on the global c and a root", () => {

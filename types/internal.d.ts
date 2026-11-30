@@ -25,15 +25,13 @@ export declare const FLAG_DISPOSED: number;
 /* Receiver flags (bits 7+): only those an extension needs. A node that
  * registers its deps carries FLAG_TRACKING, and FLAG_SETUP while its
  * first run links them; a task or a spawn carries FLAG_ASYNC. A node
- * made by hand that is bound to one dep carries FLAG_BOUND. A locked
- * effect carries
- * FLAG_SHIELD, and a swept node, whose disposal is under way,
- * FLAG_DISPOSING. The other bits are internal, and may move. */
+ * made by hand that is bound to one dep carries FLAG_BOUND. A swept
+ * node, whose disposal is under way, carries FLAG_DISPOSING. The other
+ * bits are internal, and may move. */
 export declare const FLAG_SETUP: number;
 export declare const FLAG_TRACKING: number;
 export declare const FLAG_ASYNC: number;
 export declare const FLAG_BOUND: number;
-export declare const FLAG_SHIELD: number;
 export declare const FLAG_DISPOSING: number;
 /** On an effect: queued by level, as an effect that owns children is,
  *  though it owns none. Set it on an effect that disposes scopes it made,
@@ -390,7 +388,7 @@ export interface Context extends Toucher {
 	 * does. In a run or a step, it takes effect when that ends, with its
 	 * writes. On an ended context it throws.
 	 */
-	dispose(node?: Disposable, force?: boolean): void;
+	dispose(node?: Disposable): void;
 	/**
 	 * The run's number: a new one each time the node runs, larger than
 	 * the last. A cleanup gets its own run's, a re-run's teardown or a
@@ -462,15 +460,13 @@ export interface EffectReader extends EffectContext, Reader {}
 /** Base factory — unowned node creation. Root and Effect extend this. */
 export interface Factory extends Toucher, Creator {
 	/**
-	 * Disposes a node and everything it owns. A shielded effect under it
-	 * (`c.shield(true)`) makes the disposal wait until its run ends;
-	 * `force` ends it and disposes now. A cleanup on the node runs once
-	 * the teardown has: use one before reusing what the tree held. Called
+	 * Disposes a node and everything it owns. A cleanup on the node runs
+	 * once the teardown has: use one before reusing what the tree held. Called
 	 * during a run or a step, the node is disposed once that is done.
 	 * Without a node, a node's context or a root means its own; the
 	 * global `c` has none.
 	 */
-	dispose(node?: Disposable, force?: boolean): void;
+	dispose(node?: Disposable): void;
 	/**
 	 * Runs a compute, effect or subscription again, as if a dependency had
 	 * changed: for a value derived from outside the graph. Without a

@@ -229,27 +229,6 @@ describe("a root fn that throws", () => {
         expect(errorsOf(err)).toEqual(["setup", "cleanup"]);
     });
 
-    test("after starting a shield: root() throws at once, and the root goes when the shield ends", async () => {
-        let release!: () => void;
-        const log: string[] = [];
-        const err = thrown(() => c.root((r) => {
-            r.cleanup(() => log.push("root-clean"));
-            r.spawn((cx) => {
-                cx.shield(true);
-                cx.suspend(new Promise<void>((res) => (release = res)), () => {
-                    log.push("done");
-                });
-            });
-            throw "setup-fail";
-        }));
-        expect(err.type).toBe(Defect.Panic);
-        expect(err.error).toBe("setup-fail");
-        expect(log).toEqual([]);
-        release();
-        await settle();
-        expect(log).toEqual(["done", "root-clean"]);
-    });
-
     test("inside a run or a batch, root() passes the raw error to the code around it, and the root is disposed", () => {
         const items = c.signal(0);
         const log: string[] = [];

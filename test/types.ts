@@ -146,17 +146,18 @@ c.root((r) => {
 	r.effect(count, (n, c) => {
 		expectType<number>()(n);
 		c.shield();
+		// @ts-expect-error: c.shield(true) was removed
 		c.shield(true);
 	});
 	r.spawn(count, (n, c) => {
 		expectType<number>()(n);
 		c.shield();
+		// @ts-expect-error: c.shield(true) was removed
 		c.shield(true);
 	});
 	r.task((c) => {
 		c.shield();
-		// A task takes only a soft shield
-		// @ts-expect-error
+		// @ts-expect-error: c.shield(true) was removed
 		c.shield(true);
 		return 1;
 	});
@@ -538,6 +539,8 @@ app.recover(() => {});
 app.effect(() => {});
 // @ts-expect-error: c.fatal() was removed
 c.root((r) => r.fatal("x"));
+// @ts-expect-error: dispose() takes no force argument
+c.dispose(c.root(() => {}), true);
 // @ts-expect-error: an effect's handle is no context
 c.effect(() => {}).effect(() => {});
 

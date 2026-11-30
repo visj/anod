@@ -3,9 +3,8 @@ import { c, Status } from "#anod";
 import type { Spawn, Task } from "#anod";
 
 /**
- * Branches that only a disposal racing a run reaches: a frozen tree, a
- * shielded step that fails, and a disposal that waited for a run that
- * settled.
+ * Branches that only a disposal racing a run reaches: a disposal asked
+ * for while a settle runs.
  */
 
 const tick = () => Promise.resolve();
@@ -44,87 +43,3 @@ describe("a disposal asked for while a settle runs", () => {
   });
 });
 
-describe("a soft-shielded spawn in a frozen tree", () => {
-  test("refreshed after its owner's disposal froze it, its run settles and it never runs again", async () => {
-    const log: string[] = [];
-    const dh = deferred();
-    const ds = deferred();
-    let sp!: Spawn;
-    const r = c.root((r) => {
-      r.cleanup(() => log.push("root clean"));
-      r.spawn((cx) => {
-        cx.shield(true);
-        cx.suspend(dh.promise, () => {
-          log.push("hard done");
-        });
-      });
-      sp = r.spawn((cx) => {
-        log.push("soft run");
-        cx.shield();
-        cx.cleanup(() => log.push("soft clean"));
-        return ds.promise.then(() => log.push("soft done"));
-      });
-    });
-    /** The disposal waits for the hard shield: the tree is frozen. */
-    c.dispose(r);
-    c.refresh(sp);
-    ds.resolve();
-    await settle();
-    expect(log).toEqual(["soft run", "soft done"]);
-    dh.resolve();
-    await settle();
-    expect(log).toEqual(["soft run", "soft done", "hard done", "soft clean", "root clean"]);
-    expect(sp.is(Status.Disposed)).toBe(true);
-  });
-});
-
-describe("what waited for a shielded run", () => {
-  test("a shielded step that fails after its disposal was asked goes to its own handler, and the disposal follows", async () => {
-    const log: string[] = [];
-    const d = deferred();
-    let sp!: Spawn;
-    const r = c.root((r) => {
-      r.recover(() => log.push("root recover"));
-      sp = r.spawn((cx) => {
-        cx.shield(true);
-        cx.recover((e) => log.push("own recover " + (e.error as Error).message));
-        cx.cleanup(() => log.push("clean"));
-        cx.suspend(d.promise, () => {
-          log.push("continued");
-          throw new Error("boom");
-        });
-      });
-    });
-    /** The disposal waits for the run in flight. */
-    c.dispose(sp);
-    d.resolve();
-    await settle();
-    expect(log).toEqual(["continued", "own recover boom", "clean"]);
-    expect(sp.is(Status.Disposed)).toBe(true);
-    c.dispose(r);
-  });
-
-  test("a shielded run that settles before the disposal that waited for it is disposed, and a refresh held back is not run", async () => {
-    const log: string[] = [];
-    const d = deferred();
-    let sp!: Spawn;
-    const r = c.root((r) => {
-      sp = r.spawn((cx) => {
-        log.push("run");
-        cx.shield(true);
-        cx.cleanup(() => log.push("clean"));
-        cx.suspend(d.promise, () => {
-          log.push("end");
-        });
-      });
-    });
-    /** The disposal waits for the run; the refresh is held back. */
-    c.dispose(sp);
-    c.refresh(sp);
-    d.resolve();
-    await settle();
-    expect(log).toEqual(["run", "end", "clean"]);
-    expect(sp.is(Status.Disposed)).toBe(true);
-    c.dispose(r);
-  });
-});

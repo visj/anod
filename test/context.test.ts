@@ -143,29 +143,6 @@ describe("a context belongs to one activation", () => {
 		expect(c.peek(open)).toBe(false);
 	});
 
-	test("a shielded spawn's context lasts until its teardown", async () => {
-		const s = c.signal(0);
-		const d = deferred();
-		const ctxs: SpawnReader[] = [];
-		const ef = c.effect((c) => {
-			c.get(s);
-			c.spawn((cx) => {
-				cx.shield(true);
-				// oxlint-disable-next-line anod/no-context-escape -- pins when a shielded spawn's kept context ends
-				ctxs.push(cx);
-				if (ctxs.length === 1) {
-					cx.suspend(d.promise, () => {});
-				}
-			});
-		});
-		c.set(s, 1);
-		expect(ctxs[0].current()).toBe(true);
-		d.resolve();
-		await settle();
-		expect(ctxs[0].current()).toBe(false);
-		expect(ctxs[ctxs.length - 1].current()).toBe(true);
-		c.dispose(ef);
-	});
 });
 
 describe("an ended context", () => {
@@ -236,7 +213,7 @@ describe("an ended context", () => {
 		expect(() => spawnCtx!.post(ch, () => { posted = true; })).toThrow(ENDED);
 		expect([posted, ch.is(Status.Loading)]).toEqual([false, false]);
 		expect(() => spawnCtx!.recover(() => {})).toThrow(ENDED);
-		expect(() => spawnCtx!.shield(true)).toThrow(ENDED);
+		expect(() => spawnCtx!.shield()).toThrow(ENDED);
 		c.dispose(sp);
 		c.dispose(t);
 	});

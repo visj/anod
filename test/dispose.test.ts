@@ -11,7 +11,7 @@ const settle = () => tick().then(tick).then(tick);
 /** A spawn that shields and waits on `promise`, logging its cleanup. */
 function shielded(c: RootContext, promise: PromiseLike<unknown>, log: unknown[], name: string) {
     return c.spawn((c) => {
-        c.shield(true);
+        c.shield();
         c.cleanup(() => log.push("clean:" + name));
         c.suspend(promise, () => {
             log.push("end:" + name);
@@ -618,7 +618,7 @@ describe("dispose from inside a run", () => {
                 cx.cleanup(() => log.push("o"));
                 cx.effect((cx2) => cx2.cleanup(() => {
                     cx2.dispose(o);
-                    cx2.dispose(o, true);
+                    cx2.dispose(o);
                     log.push("child");
                 }));
             });
@@ -966,8 +966,8 @@ describe("disposing a node others read", () => {
     });
 });
 
-describe("dispose(true)", () => {
-    test("without a shield it disposes as dispose() does, for every kind, and any later dispose is a no-op", () => {
+describe("a disposal's teardown", () => {
+    test("it disposes every kind, and any later dispose is a no-op", () => {
         const log: string[] = [];
         const s = c.signal(0);
         let nodes!: Disposable[], r;
@@ -989,48 +989,16 @@ describe("dispose(true)", () => {
             ];
         });
         for (const n of nodes) {
-            c.dispose(n, true);
             c.dispose(n);
-            c.dispose(n, true);
+            c.dispose(n);
+            c.dispose(n);
         }
         expect(nodes.map((n) => n.is(Status.Disposed))).toEqual([true, true, true, true, true]);
         expect(log).toEqual(["compute", "task", "effect", "spawn"]);
-        c.dispose(r, true);
         c.dispose(r);
-        c.dispose(r, true);
+        c.dispose(r);
+        c.dispose(r);
         expect(log).toEqual(["compute", "task", "effect", "spawn", "root"]);
-    });
-
-    test("a forced held tree tears down in order at each level: abort, finalizers, children, cleanups, once", async () => {
-        const log: string[] = [];
-        const r = c.root((r) => {
-            r.cleanup(() => log.push("root-clean"));
-            r.spawn((cx) => {
-                cx.shield(true);
-                cx.controller().signal.addEventListener("abort", () => log.push("A-abort"));
-                cx.finalize(() => log.push("A-fin"));
-                cx.cleanup(() => log.push("A-clean"));
-                cx.spawn((cx2) => {
-                    cx2.shield(true);
-                    cx2.controller().signal.addEventListener("abort", () => log.push("B-abort"));
-                    cx2.finalize(() => log.push("B-fin"));
-                    cx2.cleanup(() => log.push("B-clean"));
-                    cx2.suspend(new Promise(() => {}), () => {
-                        log.push("B-cont");
-                    });
-                });
-                cx.suspend(new Promise(() => {}), () => {
-                    log.push("A-cont");
-                });
-            });
-        });
-        c.dispose(r);
-        expect(log).toEqual([]);
-        c.dispose(r, true);
-        expect(log).toEqual(["A-abort", "A-fin", "B-abort", "B-fin", "B-clean", "A-clean", "root-clean"]);
-        expect(r.is(Status.Disposed)).toBe(true);
-        await settle();
-        expect(log.length).toBe(7);
     });
 
     test("made in another node's run, it is scheduled: the run that asked finishes first", async () => {
@@ -1041,7 +1009,7 @@ describe("dispose(true)", () => {
             r.cleanup(() => log.push("root"));
             r.spawn((cx) => {
                 cx.cleanup(() => log.push("spawn"));
-                cx.shield(true);
+                cx.shield();
                 cx.suspend(d.promise, () => {
                     log.push("never");
                 });
@@ -1049,7 +1017,7 @@ describe("dispose(true)", () => {
         });
         c.effect((cx) => {
             if (cx.get(trig) === 1) {
-                cx.dispose(r, true);
+                cx.dispose(r);
                 log.push("asked");
             }
         });
@@ -1068,7 +1036,7 @@ describe("dispose(true)", () => {
         });
         const other = c.root((r) => {
             r.cleanup(() => {
-                r.dispose(held, true);
+                r.dispose(held);
                 log.push("other");
             });
         });
@@ -1077,53 +1045,27 @@ describe("dispose(true)", () => {
         expect(held.is(Status.Disposed)).toBe(true);
     });
 
-    test("made in a compute pulled by get() at idle, it frees the waiting owner, which re-runs after the compute's run", () => {
-        const z = c.signal(0);
-        const log: string[] = [];
-        let S!: Spawn;
-        c.root((r) => {
-            r.effect((cx) => {
-                log.push("A" + cx.get(z));
-                if (cx.get(z) === 0) {
-                    S = cx.spawn((cx2) => {
-                        cx2.shield(true);
-                        cx2.suspend(new Promise(() => {}), () => { });
-                    });
-                }
-            });
-        });
-        c.set(z, 1);
-        const k = c.compute((cx) => {
-            log.push("k-start");
-            cx.dispose(S, true);
-            log.push("k-end");
-            return 1;
-        }, void 0, Mode.Lazy);
-        c.peek(k);
-        expect(log).toEqual(["A0", "k-start", "k-end", "A1"]);
-    });
-
     test("made in a batch, it is applied when the batch ends, and the batch's writes skip the tree", () => {
         const s = c.signal(0);
         const log: string[] = [];
         const r = c.root((r) => {
             r.effect((cx) => log.push("e" + cx.get(s)));
             r.spawn((cx) => {
-                cx.shield(true);
+                cx.shield();
                 cx.cleanup(() => log.push("clean"));
                 cx.suspend(new Promise(() => {}), () => { });
             });
         });
         c.batch(() => {
             c.set(s, 1);
-            c.dispose(r, true);
+            c.dispose(r);
             expect(r.is(Status.Disposed)).toBe(false);
         });
         expect(r.is(Status.Disposed)).toBe(true);
         expect(log).toEqual(["e0", "clean"]);
     });
 
-    test("dispose() and dispose(true) in one batch, in either order: one forced teardown", async () => {
+    test("two dispose() calls of one shielded tree in one batch: one teardown, which does not wait", async () => {
         const d = deferred();
         const log: string[] = [];
         const make = (name: string) => c.root((r) => {
@@ -1134,8 +1076,8 @@ describe("dispose(true)", () => {
         const r2 = make("b");
         c.batch(() => {
             c.dispose(r1);
-            c.dispose(r1, true);
-            c.dispose(r2, true);
+            c.dispose(r1);
+            c.dispose(r2);
             c.dispose(r2);
         });
         expect(log).toEqual(["clean:a", "a", "clean:b", "b"]);
@@ -1144,67 +1086,7 @@ describe("dispose(true)", () => {
         expect(log).toEqual(["clean:a", "a", "clean:b", "b"]);
     });
 
-    test("of one shielded spawn, it keeps a waiting root held by another shield", async () => {
-        const d1 = deferred();
-        const d2 = deferred();
-        const log: string[] = [];
-        let s1;
-        const r = c.root((r) => {
-            r.cleanup(() => log.push("root"));
-            s1 = shielded(r, d1.promise, log, "s1");
-            shielded(r, d2.promise, log, "s2");
-        });
-        c.dispose(r);
-        c.dispose(s1, true);
-        expect(log).toEqual(["clean:s1"]);
-        expect(r.is(Status.Disposed)).toBe(false);
-        d1.resolve();
-        await settle();
-        expect(log).toEqual(["clean:s1"]);
-        d2.resolve();
-        await settle();
-        expect(log).toEqual(["clean:s1", "end:s2", "clean:s2", "root"]);
-        expect(r.is(Status.Disposed)).toBe(true);
-    });
-
-    test("of the only held child of a waiting root, it tears the whole root down now, in order", () => {
-        const log: string[] = [];
-        let mid;
-        const r = c.root((r) => {
-            r.cleanup(() => log.push("root"));
-            r.effect((cx) => cx.cleanup(() => log.push("first")));
-            mid = r.effect((cx) => {
-                cx.cleanup(() => log.push("mid"));
-                shielded(cx, new Promise(() => {}), log, "s");
-            });
-            r.effect((cx) => cx.cleanup(() => log.push("last")));
-        });
-        c.dispose(r);
-        expect(log).toEqual([]);
-        c.dispose(mid, true);
-        expect(r.is(Status.Disposed)).toBe(true);
-        expect(log).toEqual(["clean:s", "mid", "last", "first", "root"]);
-    });
-
-    test("of a frozen sibling that is not held, while the root waits: it goes now, once, and the root still waits", async () => {
-        const d = deferred();
-        const log: string[] = [];
-        let sib;
-        const r = c.root((r) => {
-            r.cleanup(() => log.push("root"));
-            sib = r.effect((cx) => cx.cleanup(() => log.push("sib")));
-            shielded(r, d.promise, log, "s");
-        });
-        c.dispose(r);
-        c.dispose(sib, true);
-        expect(log).toEqual(["sib"]);
-        expect(r.is(Status.Disposed)).toBe(false);
-        d.resolve();
-        await settle();
-        expect(log).toEqual(["sib", "end:s", "clean:s", "root"]);
-    });
-
-    test("of a middle owner with nested shields: inner cleanups first, each once, and the root lives on", async () => {
+    test("of a middle owner with nested shielded spawns: inner cleanups first, each once, and the root lives on", async () => {
         const d1 = deferred();
         const d2 = deferred();
         const log: string[] = [];
@@ -1214,10 +1096,10 @@ describe("dispose(true)", () => {
             mid = r.effect((cx) => {
                 cx.cleanup(() => log.push("mid"));
                 cx.spawn((cx2) => {
-                    cx2.shield(true);
+                    cx2.shield();
                     cx2.cleanup(() => log.push("outerSpawn"));
                     cx2.spawn((cx3) => {
-                        cx3.shield(true);
+                        cx3.shield();
                         cx3.cleanup(() => log.push("innerSpawn"));
                         cx3.suspend(d2.promise, () => {
                             log.push("innerEnd");
@@ -1229,7 +1111,7 @@ describe("dispose(true)", () => {
                 });
             });
         });
-        c.dispose(mid, true);
+        c.dispose(mid);
         expect(log).toEqual(["innerSpawn", "outerSpawn", "mid"]);
         d1.resolve();
         d2.resolve();
@@ -1239,36 +1121,6 @@ describe("dispose(true)", () => {
         expect(log).toEqual(["innerSpawn", "outerSpawn", "mid", "root"]);
     });
 
-    test("of the root from its shielded step while the root waits: the step finishes first, then one teardown, and its next suspend never calls back", async () => {
-        const d = deferred();
-        const log: string[] = [];
-        let r;
-        r = c.root((r) => {
-            r.cleanup(() => log.push("root"));
-            r.spawn((cx) => {
-                cx.shield(true);
-                cx.finalize(() => log.push("fin"));
-                cx.cleanup(() => log.push("clean"));
-                cx.suspend(d.promise, () => {
-                    cx.dispose(r, true);
-                    log.push("after:" + cx.controller().signal.aborted);
-                    cx.suspend(tick(), () => {
-                        log.push("never");
-                    });
-                });
-            });
-        });
-        c.dispose(r);
-        expect(log).toEqual([]);
-        d.resolve();
-        await settle();
-        /** A step is a run: a dispose made in it is scheduled until it returns. */
-        expect(log).toEqual(["after:false", "fin", "clean", "root"]);
-        await settle();
-        expect(log).toEqual(["after:false", "fin", "clean", "root"]);
-        expect(r.is(Status.Disposed)).toBe(true);
-    });
-
     test("after it, the step's context is ended: its c.cleanup() runs at once and c.effect() throws", async () => {
         const d = deferred();
         const log = [];
@@ -1276,9 +1128,9 @@ describe("dispose(true)", () => {
         let ended = null;
         r = c.root((r) => {
             r.spawn((cx) => {
-                cx.shield(true);
+                cx.shield();
                 cx.suspend(d.promise, () => {
-                    cx.dispose(r, true);
+                    cx.dispose(r);
                     // oxlint-disable-next-line anod/no-context-escape -- what an ended step context does
                     ended = cx;
                 });
@@ -1296,39 +1148,13 @@ describe("dispose(true)", () => {
         expect(log).toEqual(["late", "effect threw"]);
     });
 
-    test("from a finalizer of the last shield of a waiting disposal: one teardown", async () => {
-        const d = deferred();
-        const log: string[] = [];
-        let r;
-        r = c.root((r) => {
-            r.cleanup(() => log.push("root"));
-            r.spawn((cx) => {
-                cx.shield(true);
-                cx.cleanup(() => log.push("spawn"));
-                cx.finalize(() => {
-                    log.push("fin");
-                    cx.dispose(r, true);
-                });
-                cx.suspend(d.promise, () => {
-                    log.push("end");
-                });
-            });
-        });
-        c.dispose(r);
-        expect(r.is(Status.Disposed)).toBe(false);
-        d.resolve();
-        await settle();
-        expect(log).toEqual(["end", "fin", "spawn", "root"]);
-        expect(r.is(Status.Disposed)).toBe(true);
-    });
-
     test("of a root from its own cleanup during a plain teardown is a no-op", () => {
         const log: string[] = [];
         let r;
         r = c.root((r) => {
             r.effect((cx) => cx.cleanup(() => log.push("e")));
             r.cleanup(() => {
-                r.dispose(r, true);
+                r.dispose(r);
                 log.push("r");
             });
         });
@@ -1337,9 +1163,8 @@ describe("dispose(true)", () => {
     });
 
     /**
-     * dispose(true) runs the teardown at idle: the writes of its cleanups
-     * are queued until it has finished, so no node of the tree runs for
-     * them, the same as with a plain dispose().
+     * The teardown runs at idle: the writes of its cleanups are queued
+     * until it has finished, so no node of the tree runs for them.
      */
     test("the writes of its cleanups land once the whole teardown is done, and re-run nothing in the tree", () => {
         const a = c.signal(0);
@@ -1350,12 +1175,12 @@ describe("dispose(true)", () => {
             r.effect((cx) => cx.cleanup(() => cx.set(a, 1)));
             r.effect((cx) => cx.cleanup(() => cx.batch(() => cx.set(b, 1))));
             r.spawn((cx) => {
-                cx.shield(true);
+                cx.shield();
                 cx.suspend(new Promise(() => {}), () => { });
             });
         });
         const out = c.effect((cx) => log.push("out:" + cx.get(a) + ":" + cx.get(b)));
-        c.dispose(r, true);
+        c.dispose(r);
         expect(log).toEqual(["in:0", "out:0:0", "out:1:1"]);
         c.dispose(out);
     });
@@ -1371,15 +1196,15 @@ describe("dispose(true)", () => {
                 throw "bad";
             }));
             r.spawn((cx) => {
-                cx.shield(true);
+                cx.shield();
                 cx.suspend(new Promise(() => {}), () => { });
             });
         });
-        c.dispose(make(true), true);
+        c.dispose(make(true));
         expect(log).toEqual(["root", "rec:bad"]);
         log.length = 0;
         const r2 = make(false);
-        const err = thrown(() => c.dispose(r2, true));
+        const err = thrown(() => c.dispose(r2));
         expect(log).toEqual(["root"]);
         expect(err.error).toBe("bad");
         expect(r2.is(Status.Disposed)).toBe(true);

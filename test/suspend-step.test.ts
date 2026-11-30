@@ -1007,15 +1007,15 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 		expect(seen).toEqual([Defect.Panic + ":Awaited task was disposed"]);
 	});
 
-	test("a shielded spawn force-disposed in a step callback goes when the step returns: its next settled step never runs", async () => {
+	test("a shielded spawn disposed in a step callback goes when the step returns: its next settled step never runs", async () => {
 		const d = deferred();
 		const log: string[] = [];
 		const r = c.root((c) => {
 			c.spawn((c) => {
-				c.shield(true);
+				c.shield();
 				c.suspend(d.promise, () => {
 					log.push("step1");
-					c.dispose(r, true);
+					c.dispose(r);
 					return c.suspend(1, () => {
 						log.push("step2");
 					});
@@ -1165,7 +1165,7 @@ describe("steps and shields", () => {
 			if (k > 1) {
 				return;
 			}
-			c.shield(true);
+			c.shield();
 			c.suspend(d1.promise, () => {
 				log.push("step1");
 				c.suspend(d2.promise, () => {
@@ -1182,30 +1182,6 @@ describe("steps and shields", () => {
 		expect(log).toEqual(["run1:0", "step1", "step2", "run2:1"]);
 	});
 
-	test("a shield taken in a step callback holds the owner's disposal until the chain delivers", async () => {
-		const d = deferred();
-		const d2 = deferred();
-		const t = c.task((c) => c.suspend(d.promise));
-		const log: string[] = [];
-		const r = c.root((c) => {
-			c.cleanup(() => log.push("root cleanup"));
-			c.spawn((c) => {
-				c.suspend(t, (v) => {
-					c.shield(true);
-					return c.suspend(d2.promise, (w) => {
-						log.push("done " + v + w);
-					});
-				});
-			});
-		});
-		d.resolve("a");
-		await settle();
-		c.dispose(r);
-		expect(log).toEqual([]);
-		d2.resolve("b");
-		await settle();
-		expect(log).toEqual(["done ab", "root cleanup"]);
-	});
 });
 
 describe("more step forms", () => {

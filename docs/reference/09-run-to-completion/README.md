@@ -9,29 +9,46 @@ Most async work should be cancelled when its inputs change, but some must not be
 ## anod
 
 ```js
-const app = c.root((c) => {
-	c.cleanup(() => api.shutdown());
+const saving = c.channel(null);
 
-	c.spawn(items, (list, c) => {
-		c.shield(true);
-		const save = (i) => {
-			if (i < list.length) {
-				c.suspend(api.save(list[i]), () => save(i + 1));
-			} else {
-				api.done();
-			}
-		};
-		save(0);
+function saveList(c, list) {
+	const save = (i) => {
+		if (i < list.length) {
+			c.suspend(() => api.save(list[i]), () => save(i + 1));
+		} else {
+			api.done();
+		}
+	};
+	/** Its turn comes once the save before it has finished. */
+	c.suspend((resolve) => resolve(), () => {
+		if (list === c.peek(items)) {
+			save(0);
+		}
 	});
+}
+
+const app = c.root((c) => {
+	c.effect(items, (list, c) => c.post(saving, saveList, list));
 });
+
+function unmount() {
+	c.dispose(app);
+	c.spawn((c) => {
+		c.suspend(saving, () => {
+			api.shutdown();
+			c.dispose();
+		});
+	});
+}
 ```
 
-`c.shield(true)` lets the current run finish:
+Each save is a post to the `saving` channel:
 
-- a change marks the spawn stale, and it runs once more with the latest list when the shielded run ends;
-- `dispose()` waits too, then tears the tree down children first, so the root's cleanup is the "shutdown complete" hook.
+- a post runs to completion: nothing re-runs or disposes it;
+- the posts to a channel take turns, so a save starts once the one before it has finished, and the gate step skips a list that is no longer the latest;
+- the channel is loading while any save is in flight, so `unmount` disposes the tree and waits on the channel before it reports the shutdown.
 
-These are two lines of intent, with no queue.
+There is no queue: the channel is one.
 
 ## React + TanStack Query: workaround
 
@@ -68,16 +85,16 @@ The same hand-written queue, in an `$effect`. Unmounting can't wait, so the shut
 
 ## Verdict
 
-**anod is unique here.**
+**anod is the only one with the queue built in.**
 
-- **anod:** run-to-completion, re-run with the latest value, and disposal that waits are built in.
-- **Everyone else:** about 15 lines of queue code, written outside the framework. The framework only serves as a trigger, and none of them can make teardown wait.
+- **anod:** a post runs to completion, the posts to a channel take turns, and the channel tells when they have all landed. Keep-latest is one check in the post's first step.
+- **Everyone else:** about 15 lines of queue code, written outside the framework. The framework only serves as a trigger, and the unmount awaits the queue by hand.
 
-Without the teardown, `c.shield()` alone is `keepLatest`. The other side of it: anod only has this policy and restart (the default). It has no `drop` (ignore changes while busy) or `enqueue` (run every change in order). See [../README.md](../README.md#amendments).
+Without the gate step, the posts are `enqueue`: every change is saved, in order. `c.shield()` on a spawn is `keepLatest` without the teardown: disposal ends the run. See [../README.md](../README.md#amendments).
 
 | | keepLatest | Teardown waits |
 |---|---|---|
-| anod | `c.shield(true)` | ✓ |
+| anod | posts to a channel | the unmount waits on the channel |
 | React + TanStack Query | hand-written (`scope` queues every change) | no, chained by hand |
 | Solid 2.0 | hand-written | no, awaited by hand |
 | Jotai | hand-written | no, awaited by hand |

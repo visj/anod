@@ -90,41 +90,56 @@ describe("README", () => {
 		c.dispose(r);
 	});
 
-	test("the save that must finish: the save in flight completes, the list in between is skipped, and unmounting waits", async () => {
-		const log: string[] = [];
-		const saves: { item: string; resolve(value: void): void }[] = [];
+	test("the save that must finish: the save in flight completes, the list in between is skipped, and unmounting doesn't stop it", async () => {
+		const calls: { item: string; d: Deferred<void> }[] = [];
 		const api = {
 			save: (item: string) => {
 				const d = deferred<void>();
-				saves.push({ item, resolve: d.resolve });
-				return d.promise.then(() => log.push("saved " + item));
+				calls.push({ item, d });
+				return d.promise;
 			}
 		};
 		const items = c.signal(["a", "b"]);
-		const app = c.root((c) => {
-			c.cleanup(() => log.push("shutdown complete"));
-			c.spawn(items, (list, c) => {
-				c.shield(true);
-				function save(i: number): void {
-					if (i < list.length) {
-						c.suspend(api.save(list[i]), () => save(i + 1));
-					}
+		const saving = c.channel(null);
+		function saveList(c: Post, list: string[]) {
+			const save = (i: number) => {
+				if (i < list.length) {
+					c.suspend(() => api.save(list[i]), () => save(i + 1));
 				}
-				save(0);
+			};
+			/** Its turn comes once the post before it has finished. */
+			c.suspend((resolve) => resolve(), () => {
+				if (list === c.peek(items)) {
+					save(0);
+				}
+			});
+		}
+		const app = c.root((c) => {
+			c.effect(items, (list, c) => {
+				c.post(saving, saveList, list);
 			});
 		});
+		await settle();
+		expect(calls.map((x) => x.item)).toEqual(["a"]);
+		expect(saving.is(Status.Loading)).toBe(true);
 		c.set(items, ["c"]);
-		c.set(items, ["d"]);
-		saves[0].resolve();
+		c.set(items, ["d", "e"]);
 		await settle();
-		saves[1].resolve();
+		/** The save in flight goes on. */
+		calls[0].d.resolve();
 		await settle();
-		expect(saves.map((s) => s.item)).toEqual(["a", "b", "d"]);
+		expect(calls.map((x) => x.item)).toEqual(["a", "b"]);
+		calls[1].d.resolve();
+		await settle();
+		/** ["c"] was no longer the latest when its turn came. */
+		expect(calls.map((x) => x.item)).toEqual(["a", "b", "d"]);
 		c.dispose(app);
-		expect(log).toEqual(["saved a", "saved b"]);
-		saves[2].resolve();
+		calls[2].d.resolve();
 		await settle();
-		expect(log).toEqual(["saved a", "saved b", "saved d", "shutdown complete"]);
+		expect(calls.map((x) => x.item)).toEqual(["a", "b", "d", "e"]);
+		calls[3].d.resolve();
+		await settle();
+		expect(saving.is(Status.Loading)).toBe(false);
 	});
 
 	test("the chat loop: a room change drops the step waiting on the socket, and its cleanup closes it at once", async () => {

@@ -266,7 +266,7 @@ describeSrc("waiter entries", () => {
 		expect(waiterCount(b)).toBe(0);
 	});
 
-	test("disposing the waiters empties the task's waiter list, a forced shielded one included", async () => {
+	test("disposing the waiters empties the task's waiter list, a shielded one included", async () => {
 		const d = deferred();
 		const t = c.task((c) => c.suspend(d.promise), 0);
 		const r1 = c.root((r) => {
@@ -283,14 +283,14 @@ describeSrc("waiter entries", () => {
 		const log: unknown[] = [];
 		const r2 = c.root((r) => {
 			r.spawn((c) => {
-				c.shield(true);
+				c.shield();
 				c.suspend(t, (v) => {
 					log.push(v);
 				});
 			});
 		});
 		c.dispose(r1);
-		c.dispose(r2, true);
+		c.dispose(r2);
 		expect(waiterCount(t)).toBe(0);
 		expect(t.is(Status.Loading)).toBe(true);
 		d.resolve(1);
@@ -649,7 +649,7 @@ describeSrc("reads after a callback suspend in the fn", () => {
 
 /** A write from a node's own run flushes other nodes, which read some of the same senders. */
 describeSrc("a run that writes a signal keeps its deps", () => {
-	test("a shielded spawn replayed at release keeps its deps when its body writes a signal", async () => {
+	test("a shielded spawn that runs again once its run settles keeps its deps when its body writes a signal", async () => {
 		const s = c.signal(1);
 		const mode = c.signal(false);
 		const extra = c.signal(0);
@@ -659,7 +659,7 @@ describeSrc("a run that writes a signal keeps its deps", () => {
 		const sp = c.spawn((cx) => {
 			runs++;
 			cx.get(s);
-			cx.shield(true);
+			cx.shield();
 			cx.set(busy, runs);
 			if (cx.get(mode)) {
 				cx.get(extra);
