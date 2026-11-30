@@ -81,14 +81,14 @@ export declare enum Status {
 	Error = 16
 }
 
-/** The type of a Defect, in order of severity: Defect.Refuse, Defect.Panic or Defect.Fatal. */
-export type DefectType = 1 | 2 | 4;
+/** The type of a Defect, in order of severity: Defect.Refuse or Defect.Panic. */
+export type DefectType = 1 | 2;
 
 /**
- * An error in the signal graph, of type Defect.Refuse, Defect.Panic or
- * Defect.Fatal. It holds any value: pass an `Error` when you want a
- * stack. Check for one with `instanceof Defect`; fail a node by
- * throwing, or through `c.refuse()` and `c.fatal()`.
+ * An error in the signal graph, of type Defect.Refuse or Defect.Panic.
+ * It holds any value: pass an `Error` when you want a stack. Check for
+ * one with `instanceof Defect`; fail a node by throwing, or through
+ * `c.refuse()`.
  *
  * A node's Defect is single: `inner` is null. Where errors leave anod,
  * from a write, `dispose()`, `c.root()`, `c.batch()` or a flush, several are
@@ -100,8 +100,6 @@ export declare class Defect<T = unknown> {
 	static readonly Refuse: 1;
 	/** Anything thrown that was not a Defect: a bug. */
 	static readonly Panic: 2;
-	/** Ends the tree: what `c.fatal()` makes. */
-	static readonly Fatal: 4;
 	constructor(error: T, type: DefectType);
 	type: DefectType;
 	error: T;
@@ -219,9 +217,8 @@ export declare var Root: RootConstructor;
 
 /**
  * A part of its owner's tree that outlives its owner's runs, for
- * libraries such as anod/dom. Its errors go to its owner's handlers, a
- * c.fatal() in it ends its owner's tree, and its effects sit a level
- * below its owner, but its owner's re-run leaves it alone: whoever made
+ * libraries such as anod/dom. Its errors go to its owner's handlers,
+ * and its effects sit a level below its owner, but its owner's re-run leaves it alone: whoever made
  * it disposes it, with disposeScope(). Its context is a root's.
  */
 export interface Scope extends RootContext {
@@ -421,8 +418,8 @@ export interface Creator {
 	signal<T>(value: T): Signal<T>;
 	/**
 	 * Creates a root: a tree of its own that lives until it is disposed.
-	 * Nothing owns it, whichever context makes it: its errors, and a
-	 * c.fatal() in it, end at the root.
+	 * Nothing owns it, whichever context makes it: its errors end at
+	 * the root.
 	 */
 	root(fn: (c: RootContext) => void): Root;
 }
@@ -450,12 +447,6 @@ export interface RootContext extends Factory {
 	 * what it throws on, to the next handler and up the owners.
 	 */
 	recover(fn: (error: Defect) => void): void;
-	/**
-	 * Ends this owner's tree at once: no handler is asked, nothing in it
-	 * runs again, and the flush disposes it and throws a `Defect` of type Defect.Fatal. Given
-	 * a Defect, it escalates its error.
-	 */
-	fatal(val: unknown): never;
 	/** Whether this node has `flag` set: a state. */
 	is(status: Status): boolean;
 }

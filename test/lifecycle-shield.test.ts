@@ -1,4 +1,4 @@
-import { describe, test, expect, isFatal, thrown, deferred } from "#test-runner";
+import { describe, test, expect, thrown, deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { TRACKING } from "#anod-internal";
 import type { Compute, Effect, EffectReader, RootContext, Signal, Spawn, Task } from "#anod";
@@ -1358,32 +1358,6 @@ describe("errors in a held tree", () => {
         c.dispose(r2);
     });
 
-    test("c.fatal() from a cleanup of a held teardown: resolve()'s caller gets the FATAL, and everything is still torn down once", () => {
-        let res!: (value?: unknown) => void;
-        const log: string[] = [];
-        const r = c.root((r) => {
-            r.cleanup(() => log.push("root-clean"));
-            r.spawn((cx) => {
-                cx.shield(true);
-                cx.cleanup(() => {
-                    log.push("sp-clean");
-                    r.fatal("in-cleanup");
-                });
-                cx.suspend((resolve) => {
-                    res = resolve;
-                });
-            });
-            r.effect((cx) => {
-                cx.cleanup(() => log.push("sib-clean"));
-            });
-        });
-        c.dispose(r);
-        expect(isFatal(thrown(() => res()))).toBe(true);
-        expect(log.slice().sort()).toEqual(["root-clean", "sib-clean", "sp-clean"]);
-        expect(log[log.length - 1]).toBe("root-clean");
-        expect(r.is(Status.Disposed)).toBe(true);
-    });
-
     test("an effect that fails while a shielded child holds it is disposed once the shield releases", () => {
         let res!: (value?: unknown) => void;
         const log: string[] = [];
@@ -1550,71 +1524,7 @@ describe("a held tree disposed from its own step", () => {
     });
 });
 
-describe("c.fatal() ends a held disposal", () => {
-    /** Regression: the purge of the row's own waiting disposal dropped it
-     *  from the root's list before the fatal teardown reached it. */
-    test("a shielded row disposed in the same batch as its tree's c.fatal() is still torn down in full", () => {
-        const s = c.signal(0);
-        const log: string[] = [];
-        let row!: Spawn;
-        const r = c.root((r) => {
-            r.cleanup(() => log.push("root"));
-            row = r.spawn((cx) => {
-                cx.controller().signal.addEventListener("abort", () => log.push("abort"));
-                cx.finalize(() => log.push("finalize"));
-                cx.cleanup(() => log.push("row"));
-                cx.shield(true);
-                cx.suspend(new Promise(() => {}), () => {});
-            });
-            r.effect((cx) => {
-                if (cx.get(s) === 1) {
-                    cx.fatal("F");
-                }
-            });
-        });
-        const err = thrown(() => c.batch(() => {
-            c.dispose(row);
-            c.set(s, 1);
-        }));
-        expect(isFatal(err)).toBe(true);
-        expect(r.is(Status.Disposed)).toBe(true);
-        expect(log).toEqual(["abort", "finalize", "row", "root"]);
-    });
-
-    /** Regression: a shield a later sibling took in the run that called
-     *  c.fatal() held the FATAL teardown until its save ended. */
-    test("c.fatal() in a spawn's first step, then a shielding sibling in the same run: the tree goes at once, and the sibling never resumes", async () => {
-        const s = c.signal(0);
-        const d = deferred();
-        const log: string[] = [];
-        const r = c.root((r) => {
-            r.cleanup(() => log.push("root"));
-            r.effect((cx) => {
-                if (cx.get(s) === 1) {
-                    cx.spawn((cx2) => {
-                        /** Caught, as an async fn's throw was, so the
-                         *  owner's run goes on to the shielding sibling. */
-                        try {
-                            cx2.fatal("no session");
-                        } catch (e) { }
-                    });
-                    cx.spawn((cx2) => {
-                        cx2.cleanup(() => log.push("saver"));
-                        cx2.shield(true);
-                        cx2.suspend(d.promise, () => {
-                            log.push("saved");
-                        });
-                    });
-                }
-            });
-        });
-        expect(isFatal(thrown(() => c.set(s, 1)))).toBe(true);
-        expect(r.is(Status.Disposed)).toBe(true);
-        expect(log).toEqual(["saver", "root"]);
-        d.resolve();
-        await settle();
-        expect(log).toEqual(["saver", "root"]);
-    });
+describe("a held disposal", () => {
 
     test("a shielded spawn waiting on a task of another root that is disposed is told: its shield ends and the waiting disposal goes on", async () => {
         const d = deferred();

@@ -48,8 +48,6 @@ export declare const DEV: boolean;
 export declare const describeDev: Suite;
 /** A describe for what misuse does in production, where the development build throws: skipped there. */
 export declare const describeProd: Suite;
-/** Whether `err` is a Defect of type FATAL, what a c.fatal() throws. */
-export declare function isFatal(err: unknown): boolean;
 /** What each error a Defect holds was given: its own, then its inner ones. */
 export declare function errorsOf(err: unknown): unknown[];
 /** Forces a full garbage collection. */

@@ -1,5 +1,4 @@
 import { describe, test } from 'node:test';
-import { Defect } from '#anod';
 export { deferred, msg, thrown } from './shared.js';
 import { strict as assert } from 'node:assert';
 
@@ -25,11 +24,6 @@ export const DEV = SRC || import.meta.resolve('#anod').includes('/dist/dev/');
 export const describeDev = DEV ? describe : describe.skip;
 /** A describe for what misuse does in production, where the development build throws: skipped there. */
 export const describeProd = DEV ? describe.skip : describe;
-
-/** Whether `err` is a Defect of type FATAL, what a c.fatal() throws. */
-export function isFatal(err) {
-    return err !== null && typeof err === 'object' && err.type === Defect.Fatal;
-}
 
 /** What each error a Defect holds was given: its own, then its inner ones. */
 export function errorsOf(err) {

@@ -130,8 +130,8 @@ async function emit(output, dir, dev, nameCache) {
                     reduce_funcs: false,
                 },
                 mangle: {
-                    /** Errors print as Defect { error, type } and Fatal { errors }. */
-                    reserved: ["Defect", "Fatal"],
+                    /** Errors print as Defect { error, type, inner }. */
+                    reserved: ["Defect"],
                     properties: {
                         regex: /^_/
                     }

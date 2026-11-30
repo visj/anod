@@ -29,7 +29,7 @@ declare module "./internal.js" {
 	}
 
 	/** A node that is disposed: what its disposal returns is the
-	 *  teardown's first error, a Defect or UNWIND, or null. */
+	 *  teardown's first error, a Defect, or null. */
 	interface DisposerFields extends NodeFields {
 		_owner: OwnerFields | null;
 		_dispose(): Defect | object | null;

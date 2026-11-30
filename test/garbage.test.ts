@@ -126,25 +126,6 @@ describe("collection after disposal", () => {
         expect(ref.deref()).toBe(void 0);
     });
 
-    test("a tree ended by c.fatal() is collected while its signal lives", async () => {
-        const s = c.signal(0);
-        const refs = [];
-        (() => {
-            const r = c.root((r) => {
-                refs.push(new WeakRef(r.effect((cx) => {
-                    if (cx.get(s) === 1) {
-                        cx.fatal("x");
-                    }
-                })));
-            });
-            refs.push(new WeakRef(r));
-        })();
-        try {
-            c.set(s, 1);
-        } catch (e) {}
-        await expectCollected(refs);
-        expect(refs.every((r) => r.deref() === void 0)).toBe(true);
-    });
 });
 
 describe("a signal's old values", () => {

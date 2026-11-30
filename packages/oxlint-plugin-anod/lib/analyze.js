@@ -37,7 +37,7 @@ const OWNED = new Set([
 const METHODS = new Set([
 	"peek", "set", "touch", "batch", "loading", "error", "cleanup", "is",
 	"refresh", "dispose", "version", "get", "signal", "root",
-	"equal", "refuse", "finalize", "recover", "fatal", "compute", "effect",
+	"equal", "refuse", "finalize", "recover", "compute", "effect",
 	"subscribe", "task", "spawn", "post", "channel", "suspend", "current",
 	"shield", "controller", "mount", "el", "text", "html", "show", "prop",
 	"attr", "style", "class", "on", "submit", "model", "each", "match", "when",
@@ -47,7 +47,6 @@ const METHODS = new Set([
 const AVAILABLE = {
 	suspend: new Set(["task", "spawn", "post"]),
 	current: new Set(["task", "spawn"]),
-	fatal: new Set(["root", "scope", "effect", "spawn"]),
 	recover: new Set(["root", "scope", "effect", "spawn"]),
 	cleanup: new Set(["root", "scope", "effect", "compute", "task", "spawn"]),
 	finalize: new Set(["effect", "compute", "task", "spawn"]),

@@ -1680,30 +1680,3 @@ describe("two ends, and setups with steps", () => {
 	});
 });
 
-describe("c.fatal() in a step", () => {
-	test("ends the tree, and its Defect is thrown to the caller of the setup's resolve", () => {
-		let go!: (value?: unknown) => void, sp!: Spawn;
-		const log: string[] = [];
-		const r = c.root((r) => {
-			r.cleanup(() => log.push("root cleanup"));
-			sp = r.spawn((c) => {
-				c.suspend((resolve) => {
-					go = resolve;
-				}, () => {
-					c.fatal("boom");
-				});
-			});
-		});
-		let caught = null;
-		try {
-			go();
-		} catch (err) {
-			caught = err;
-		}
-		expect(caught instanceof Defect).toBe(true);
-		expect(caught.type).toBe(Defect.Fatal);
-		expect(caught.error).toBe("boom");
-		expect(log).toEqual(["root cleanup"]);
-		expect(sp.is(Status.Disposed) && r.is(Status.Disposed)).toBe(true);
-	});
-});

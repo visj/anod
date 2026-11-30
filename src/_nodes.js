@@ -5,7 +5,6 @@
  * the prototypes.
  */
 import {
-	FATAL,
 	FLAG_BOUND,
 	FLAG_STALE,
 	PANIC,
@@ -25,7 +24,7 @@ import {
 
 /**
  * An error in the signal graph: a value that failed a compute, effect
- * or task, tagged REFUSE, PANIC or FATAL. A Defect keeps its identity
+ * or task, tagged REFUSE or PANIC. A Defect keeps its identity
  * as it travels through reads, waits and owner chains, so a caught
  * Defect passes on unchanged. Anything else was thrown by user code and
  * is wrapped as PANIC, exactly once. It holds any value: a stack is only
@@ -49,7 +48,6 @@ function Defect(error, type) {
 /** A Defect's types by name, on the class: `err.type === Defect.Panic`. */
 Defect.Refuse = REFUSE;
 Defect.Panic = PANIC;
-Defect.Fatal = FATAL;
 
 /**
  * What a failed node holds as its value while FLAG_ERROR is set: the
@@ -113,9 +111,8 @@ Root.prototype = Object.create(Clock.prototype);
 /**
  * A part of its owner's tree that outlives its owner's runs: internal,
  * for libraries such as anod/dom, which make one for each row of a list
- * or branch of a page. Its errors go to its owner's handlers, a
- * c.fatal() in it ends the owner's tree, and its effects sit a level
- * below its owner. But its owner's _owned never holds it: its owner's
+ * or branch of a page. Its errors go to its owner's handlers, and its
+ * effects sit a level below its owner. But its owner's _owned never holds it: its owner's
  * re-run leaves it alone, and whoever made it disposes it, with
  * disposeScope(). As a root's, its context reads without subscribing.
  * @constructor

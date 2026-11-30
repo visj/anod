@@ -5,7 +5,6 @@
  * it only behind flags that this module alone sets.
  */
 import {
-	FATAL,
 	FLAG_ASYNC,
 	FLAG_BLOCKED,
 	FLAG_CALLBACK,
@@ -73,7 +72,6 @@ const {
 	NOOP,
 	NOTIFY_DEPTH,
 	REGRET,
-	UNWIND,
 	addHook,
 	clearHooks,
 	clockSet,
@@ -92,7 +90,6 @@ const {
 	idle,
 	install,
 	isActive,
-	isKilled,
 	isOwner,
 	keepPrev,
 	lastSender,
@@ -743,8 +740,7 @@ EffectProto._settle = function (err) {
 	this._flag &= ~(FLAG_LOADING | FLAG_SUSPEND | FLAG_SOFT | (flag & FLAG_ERROR ? 0 : FLAG_SETUP));
 
 	/** A finalizer that throws fails a run that settled without an
-	 *  error; a failed run keeps its own. One of its own tree's
-	 *  c.fatal() is seen by endRun. */
+	 *  error; a failed run keeps its own. */
 	if (flag & FLAG_FINALIZE) {
 		err = endFinalize(this, err);
 		flag |= this._flag & FLAG_ERROR;
@@ -805,10 +801,8 @@ function shield(hard) {
 	let node = nodeOf(this);
 	let flag = node._flag;
 	/** Outside an activation, from a context kept after its sync run
-	 *  ended or after its disposal, there is nothing to shield. A tree
-	 *  a c.fatal() ended is not locked again: its shields were ended,
-	 *  and it is torn down at once. */
-	if (!(flag & (FLAG_RUNNING | FLAG_LOADING)) || isKilled(node)) {
+	 *  ended or after its disposal, there is nothing to shield. */
+	if (!(flag & (FLAG_RUNNING | FLAG_LOADING))) {
 		return;
 	}
 	if (!hard || !(node._type & TYPE_OWNER)) {
@@ -1769,9 +1763,7 @@ function settlePost(node, value) {
 		return;
 	}
 	settleLog(target, log, node, failed);
-	/** UNWIND, from a c.fatal() in its fn or its request, is no error. */
-	let error = failed && value !== UNWIND;
-	if (error) {
+	if (failed) {
 		let prev = target._value;
 		target._value = new Fault(failure(value), target._flag & FLAG_ERROR ? prev._val : prev);
 		target._flag |= FLAG_ERROR;
@@ -1787,7 +1779,7 @@ function settlePost(node, value) {
 		/** What its waiters pulled ran at this time. */
 		tick();
 	} else {
-		if (error) {
+		if (failed) {
 			target._ctime = now();
 			notify(target, FLAG_STALE);
 		}
@@ -2717,10 +2709,6 @@ function settleIf(node, value, time, failed) {
 		} else {
 			node._settle(value);
 		}
-	} else if (failed && value instanceof Defect && value.type === FATAL) {
-		/** A FATAL that ended a step, after its c.fatal() disposed the
-		 *  node: it has no other caller. */
-		throw value;
 	}
 }
 
@@ -3085,14 +3073,13 @@ function wake(waiter, task, value, isError) {
 }
 
 /**
- * Whether a waiter may still resume: a disposed node never does, nor
- * one in a tree a c.fatal() ended. A locked one is held, not disposed,
- * so it runs to the end.
+ * Whether a waiter may still resume: a disposed node never does. A
+ * locked one is held, not disposed, so it runs to the end.
  * @param {AsyncReceiver} waiter
  * @returns {boolean}
  */
 function isAwake(waiter) {
-	return !(waiter._flag & FLAG_DISPOSED) && !isKilled(waiter);
+	return !(waiter._flag & FLAG_DISPOSED);
 }
 
 /**
@@ -3933,7 +3920,6 @@ function forceShield(node) {
  * the nodes. */
 TaskContextProto.batch = SpawnContextProto.batch = ClockProto.batch;
 TaskContextProto.error = SpawnContextProto.error = ClockProto.error;
-SpawnContextProto.fatal = EffectProto.fatal;
 
 install({
 	_writeTask: writeTask,

@@ -299,7 +299,7 @@ async function scenario(seed: number) {
                 }
             }
         } catch {
-            /** A defect or a Fatal thrown to the step: the graph must
+            /** A defect thrown to the step: the graph must
              *  still be consistent. */
         }
         await settle();

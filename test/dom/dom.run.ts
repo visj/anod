@@ -4,7 +4,7 @@
  * and Bun shares modules across test files.
  */
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { describe, describeDev, test, expect, isFatal, errorsOf } from "#test-runner";
+import { describe, describeDev, test, expect, errorsOf } from "#test-runner";
 import { c, Status } from "#anod";
 import type { ReadonlySignal, Root, RootContext } from "#anod";
 import "#anod-dom";
@@ -676,32 +676,6 @@ describe("each", () => {
 		expect(caught).toBe("row");
 	});
 
-	test("a c.fatal() in a row ends the whole tree", () => {
-		page(LIST);
-		const boom = c.signal(false);
-		let r!: Root;
-		let caught: unknown = null;
-		r = c.root((r) => {
-			r.mount("body", (c) => {
-				c.each("ul", c.signal([1]), (c) => {
-					c.effect((c) => {
-						if (c.get(boom)) {
-							c.fatal("row");
-						}
-					});
-				});
-			});
-		});
-		try {
-			c.set(boom, true);
-		} catch (err) {
-			caught = err;
-		}
-		expect(isFatal(caught)).toBe(true);
-		expect(errorsOf(caught)).toEqual(["row"]);
-		expect(r.is(Status.Disposed)).toBe(true);
-	});
-
 	test("the rows go when the list's owner runs again; their markup stays for the next list", () => {
 		page(LIST);
 		const page2 = c.signal(1);
@@ -843,20 +817,22 @@ describe("html views", () => {
 });
 
 describe("a scope's fn is a run", () => {
-	test("a child made in a mount's fn that ends the tree stops the fn", () => {
+	test("a child made in a mount's fn that throws, with no handler, stops the fn", () => {
 		page(`<div id="a"></div>`);
 		let after = false;
 		let caught: unknown = null;
 		try {
 			c.mount("#a", (c) => {
-				c.effect((cx) => cx.fatal("tree ends"));
+				c.effect(() => {
+					throw "child fails";
+				});
 				after = true;
 			});
 		} catch (err) {
 			caught = err;
 		}
 		expect(after).toBe(false);
-		expect(isFatal(caught)).toBe(true);
+		expect(errorsOf(caught)).toEqual(["child fails"]);
 	});
 });
 

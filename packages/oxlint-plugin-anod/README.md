@@ -160,7 +160,7 @@ A method that kind of context doesn't have:
 
 - `suspend()`: only on a task, a spawn or a post.
 - `current()`: only on a task or a spawn.
-- `fatal()` and `recover()`: only on a root, a scope, an effect or a spawn.
+- `recover()`: only on a root, a scope, an effect or a spawn.
 - `cleanup()`: not on a post or the global `c`.
 - `finalize()` and `controller()`: only on an effect, a compute, a task or a spawn.
 - `shield()`: only on an effect, a task or a spawn.

@@ -224,7 +224,7 @@ describe("an ended context", () => {
 		c.dispose(t);
 	});
 
-	test("a spawn's factories, post, recover, shield and fatal throw", () => {
+	test("a spawn's factories, post, recover and shield throw", () => {
 		const { s, sp, t, spawnCtx } = ended();
 		expect(() => spawnCtx!.compute(() => 1)).toThrow(ENDED);
 		expect(() => spawnCtx!.task(() => 1)).toThrow(ENDED);
@@ -237,7 +237,6 @@ describe("an ended context", () => {
 		expect([posted, ch.is(Status.Loading)]).toEqual([false, false]);
 		expect(() => spawnCtx!.recover(() => {})).toThrow(ENDED);
 		expect(() => spawnCtx!.shield(true)).toThrow(ENDED);
-		expect(() => spawnCtx!.fatal("x")).toThrow(ENDED);
 		c.dispose(sp);
 		c.dispose(t);
 	});

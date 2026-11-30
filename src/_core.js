@@ -21,7 +21,6 @@ import {
 	DISPOSED,
 	EAGER,
 	ERROR,
-	FATAL,
 	FLAG_ASYNC,
 	FLAG_BOUND,
 	FLAG_CALLBACK,
@@ -97,15 +96,6 @@ var REGRET = {};
  * @const
  */
 var NOOP = function () { };
-
-/**
- * What c.fatal() throws once it has marked its tree for disposal: it
- * only unwinds the code that runs, as the tree is dead already. Every
- * catch in anod that sees it stops: no handler is asked and nothing is
- * rethrown. Catching it in user code changes nothing.
- * @const
- */
-const UNWIND = {};
 
 /**
  * Thrown when a node reads a disposed node, or itself, and when a node
@@ -372,21 +362,12 @@ var ART = null;
 /* Engine state: errors on their way out of anod. */
 
 /**
- * The outermost owner of each tree a c.fatal() ended since the last
- * flush ended, for isKilled(), each followed by its FATAL, for c.root()
- * to throw (startRoot).
- * @type {Array<Owner | Receiver | Defect>}
- */
-var KILLED = [];
-
-/**
  * The errors that the running flush, or the transaction it runs in,
  * throws once it ends, in the order the caller gets them: each a single
- * Defect, a c.fatal()'s FATAL included. They are the errors no handler
- * took (see collect), and those that happened while another was being
- * handled, which no handler is asked about: a teardown's errors after
- * its first, a failed node's teardown errors, and those of a tree a
- * c.fatal() ended (see suppress). One of those goes after the error
+ * Defect. They are the errors no handler took (see collect), and those
+ * that happened while another was being handled, which no handler is
+ * asked about: a teardown's errors after its first, and a failed node's
+ * teardown errors (see suppress). One of those goes after the error
  * collected next, the one it happened while handling, or at the end:
  * the errors from TAIL on wait for it.
  * @type {Array<Defect>}
@@ -496,7 +477,7 @@ function keepPrev(_, prev) {
 /**
  * c.root(fn): creates a root, a tree of its own that lives until it is
  * disposed. Whichever context makes it, nothing owns it: its errors
- * and a c.fatal() in it end at the root.
+ * end at the root.
  * @param {function(Root): void} fn
  * @returns {Root}
  */
@@ -558,10 +539,7 @@ function startScope(scope, fn, args) {
 		scope._flag &= ~FLAG_RUNNING;
 	} catch (error) {
 		scope._flag &= ~FLAG_RUNNING;
-		/** A c.fatal() in it ended its owner's tree, which takes it. */
-		if (error !== UNWIND) {
-			disposeNow(scope);
-		}
+		disposeNow(scope);
 		throw error;
 	}
 }
@@ -2367,8 +2345,7 @@ function contextTouch(sender, fn) {
 }
 
 /**
- * Throws if the node's context has ended: the node was disposed, or is
- * in a tree a c.fatal() ended, which is torn down at the tick's end.
+ * Throws if the node's context has ended: the node was disposed.
  * Only code from outside a run is checked, at idle: a teardown's own
  * cleanups still write through it.
  * @throws
@@ -2377,7 +2354,7 @@ function contextTouch(sender, fn) {
  */
 function ended(node) {
 	let flag = node._flag;
-	if (flag & FLAG_DISPOSED || (flag & FLAG_DISPOSING && isKilled(node))) {
+	if (flag & FLAG_DISPOSED) {
 		throw new Error(ENDED);
 	}
 }
@@ -3344,29 +3321,6 @@ function finalize(fn) {
 EffectProto.finalize = ComputeProto.finalize = finalize;
 
 /**
- * Ends this owner's tree: no handler is asked, and nothing in it runs
- * again from now. The tick's flush disposes it and throws a FATAL:
- * outside anod, that is now, so the caller gets the FATAL. Otherwise
- * UNWIND is thrown, to stop the code that runs, and the tree is torn
- * down when the tick ends: once the run, the root's fn or the step is
- * done. Given a Defect, it escalates its error.
- * @this {Owner}
- * @param {*} val
- * @returns {void}
- */
-EffectProto.fatal = RootProto.fatal = function (val) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	let node = nodeOf(this);
-	killTree(node, val instanceof Defect ? val.error : val);
-	if (IDLE) {
-		flush();
-	}
-	throw UNWIND;
-};
-
-/**
  * c.loading(): checks if one or more tasks are currently loading.
  * Subscribes to each task as a dep (so the caller re-runs when they
  * settle). Accepts a single task or an array of tasks. Subscribes
@@ -3687,23 +3641,14 @@ function clearOwned(owner) {
  * Tears down what an owner's run made: the finalizers of a run still in
  * flight, its children, then its cleanups. The first error, a
  * child's teardown's included, goes to the run's own recover handlers,
- * which are dropped after; the others are suppressed. After a c.fatal(),
- * until the flush ends, no handler is asked: it is suppressed too.
+ * which are dropped after; the others are suppressed.
  * @param {Owner} owner
- * @returns {Defect | Object | null} the error, if no handler took it, or
- *     UNWIND if a c.fatal() in it ended the owner's tree
+ * @returns {Defect | Object | null} the error, if no handler took it
  */
 function clearRun(owner) {
 	let error = clearHooks(owner);
-	if (error !== null && !isKilled(owner)) {
+	if (error !== null) {
 		error = checkRecover(owner, /** @type {Defect} */(error), declined(owner, /** @type {Defect} */(error)));
-	}
-	/** A c.fatal() in it, or in a handler, froze the owner: the run it
-	 *  was about to start is aborted. No handler is asked about the
-	 *  teardown's error: the caller gets it. */
-	if (isKilled(owner)) {
-		suppress(error);
-		error = owner._flag & FLAG_DISPOSING ? UNWIND : null;
 	}
 	if (owner._flag & FLAG_RECOVER) {
 		takeHooks(owner, FLAG_RECOVER);
@@ -3858,9 +3803,7 @@ function takeHooks(node, kind) {
  * which its caller knows is of that kind, or the pairs of that kind.
  * One that throws does not stop the rest: the first error is returned,
  * for the caller to raise once the teardown has finished, and the
- * others are suppressed. A c.fatal() only cut its callback short, so
- * UNWIND is no error: one of the node's own tree is seen by isKilled()
- * (see clearRun).
+ * others are suppressed.
  * @param {Function | Array<Function | number>} list
  * @param {number} kind - 0 for the cleanups, last registered first, or
  *     FLAG_FINALIZE, first registered first
@@ -3891,15 +3834,13 @@ function callHooks(list, kind) {
 /**
  * Calls one cleanup or finalizer, see callHooks().
  * @param {Function} fn
- * @returns {Defect | null} what it threw, unless it was UNWIND
+ * @returns {Defect | null} what it threw
  */
 function callOne(fn) {
 	try {
 		fn();
 	} catch (err) {
-		if (err !== UNWIND) {
-			return failure(err);
-		}
+		return failure(err);
 	}
 	return null;
 }
@@ -3951,8 +3892,8 @@ function isOwner(node) {
 }
 
 /**
- * Sweeps the subtree of an owner that only ends in its disposal: a
- * c.fatal() ended its tree, or its disposal is held for its shields. It
+ * Sweeps the subtree of an owner that only ends in its disposal: its
+ * disposal is held for its shields. It
  * is disposed in part, once: every node in it leaves its deps, and is
  * no longer tracking, so no change reaches it
  * again and nothing links it again. A compute keeps its last value.
@@ -4151,15 +4092,12 @@ function classify(error, keep) {
 
 /**
  * A value that becomes a node's value: a compute's or a task's. A
- * REFUSE stays. A FATAL thrown back into a node, by a
- * flush that a write in it started, is a PANIC there.
+ * REFUSE stays.
  * @param {*} error
  * @returns {Defect}
  */
 function defect(error) {
-	/** A c.fatal() in the fn ended the node's tree: it is read as the
-	 *  disposed node it is about to be. UNWIND is never a value. */
-	return classify(error === UNWIND ? new Error(ILLEGAL_READ) : error, REFUSE | PANIC);
+	return classify(error, REFUSE | PANIC);
 }
 
 /**
@@ -4198,20 +4136,16 @@ function addError(list, error) {
 /**
  * Records an error no handler took, for the running flush, or the
  * transaction it runs in, to throw once it ends: a Defect, or a value
- * anything threw, unless it was UNWIND, which only unwinds. It leaves
- * anod as the Defect the caller gets: a REFUSE no node checked is a
- * PANIC, as in failure(). A FATAL stays: it is a flush's, thrown
- * through a fn or a callback.
+ * anything threw. It leaves anod as the Defect the caller gets: a
+ * REFUSE no node checked is a PANIC, as in failure().
  * @param {*} error
  * @returns {void}
  */
 function collect(error) {
-	if (error !== UNWIND) {
-		/** It goes before the errors suppressed while it was handled,
-		 *  which then have their place too. */
-		addAt(classify(error, PANIC | FATAL), TAIL);
-		TAIL = ERRORS.length;
-	}
+	/** It goes before the errors suppressed while it was handled,
+	 *  which then have their place too. */
+	addAt(failure(error), TAIL);
+	TAIL = ERRORS.length;
 }
 
 /**
@@ -4233,11 +4167,11 @@ function addAt(error, at) {
 /**
  * Records an error that happened while another was being handled, which
  * no handler is asked about: the caller gets it, after the others.
- * @param {Defect | Object | null} error - null and UNWIND are no error
+ * @param {Defect | Object | null} error - null is no error
  * @returns {void}
  */
 function suppress(error) {
-	if (error !== null && error !== UNWIND) {
+	if (error !== null) {
 		addError(ERRORS, /** @type {Defect} */(error));
 	}
 }
@@ -4256,7 +4190,7 @@ function firstAt(error, err, mark) {
 	if (error === null) {
 		return err;
 	}
-	if (err !== null && err !== UNWIND) {
+	if (err !== null) {
 		let added = addAt(/** @type {Defect} */(err), mark);
 		if (TAIL > mark) {
 			TAIL += added;
@@ -4311,8 +4245,7 @@ function joinTwo(error, thrown) {
  * that returns has handled the error, whatever it returns. One that
  * throws passes its own error on, to the next handler and then up the
  * owner chain, as a panic in a Go deferred call replaces the one being
- * recovered. A handler that calls c.fatal() ends the walk: its tree is
- * dead already.
+ * recovered.
  * @param {Owner | Receiver} owner
  * @param {Defect} error
  * @param {boolean=} rethrown - error is a creation error the owners
@@ -4348,10 +4281,6 @@ function checkRecover(owner, error, rethrown) {
 					}
 					return null;
 				} catch (err) {
-					/** A c.fatal() of the handler's tree ends the walk. */
-					if (err === UNWIND) {
-						return null;
-					}
 					error = failure(err);
 				}
 			}
@@ -4401,113 +4330,16 @@ function bubble(owner, error, rethrown) {
 /**
  * Passes the error a disposal ended with on from `owner`, the disposed
  * node's owner, up. The flush throws one that no handler takes once it
- * ends. UNWIND, from a tree a c.fatal() ended, is no error.
+ * ends.
  * @param {Owner | null} owner
  * @param {Defect | Object} error
  * @returns {void}
  */
 function raise(owner, error) {
-	if (error !== UNWIND) {
-		error = bubble(owner, /** @type {Defect} */(error));
-		if (error !== null) {
-			collect(error);
-		}
+	error = bubble(owner, /** @type {Defect} */(error));
+	if (error !== null) {
+		collect(error);
 	}
-}
-
-/**
- * Marks the tree `node` is in for disposal, for c.fatal(). Its
- * outermost owner, a root or an effect made on the global `c`, is
- * swept, so nothing in it runs again, and queued: code of the tree may
- * still be on the stack, so the flush disposes it once that has
- * unwound. Its shields are ended now, so the disposal doesn't wait for
- * them, as dispose(true) does. Every other tree is left alone.
- * @param {Owner} node
- * @param {*} error - what c.fatal() was given
- * @returns {Owner} the outermost owner
- */
-function killTree(node, error) {
-	let fatal = new Defect(error, FATAL);
-	collect(fatal);
-	let top = node;
-	while (top._owner !== null && isOwner(top._owner)) {
-		top = top._owner;
-	}
-	KILLED.push(top, fatal);
-	if (top._flag & FLAG_SHIELD) {
-		ART._endShields(top);
-	}
-	sweepTree(top);
-	/** Queued even when disposed already, so that a flush runs and
-	 *  throws the FATAL. */
-	DISPOSES[DISPOSER_COUNT++] = top;
-	return top;
-}
-
-/**
- * Whether a c.fatal() ended the tree `node` is in, during the flush
- * that disposes it. The walk follows `_owner` alone: the tree may be
- * disposed already, which ends isOwner(), and it stops at a root or
- * at the global `c`. A compute has no owner to walk up: a task in the
- * tree was swept, which unlinked it from what it waits on, so nothing
- * resumes it, and the flush disposes it before idle.
- * @param {Owner | Subscribe | Receiver} node
- * @returns {boolean}
- */
-function isKilled(node) {
-	return killedTop(node) !== null;
-}
-
-/**
- * The top of the tree a c.fatal() ended that `node` is in, see isKilled().
- * @param {Owner | Subscribe | Receiver | null} node
- * @returns {Owner | Receiver | null}
- */
-function killedTop(node) {
-	if (KILLED.length !== 0) {
-		for (let next = node; next !== null; next = next._owner) {
-			if (KILLED.indexOf(next) !== -1) {
-				return /** @type {Owner | Receiver} */(next);
-			}
-		}
-	}
-	return null;
-}
-
-/**
- * Whether code in the tree under `top` runs: a node's fn, a step, or a
- * root's or a scope's fn. The runs nest, so that code is
- * on the stack below the caller. A scope is not in its owner's _owned,
- * and is not walked, as sweepTree() does not. The walk is a queue,
- * WALK, as sweepTree()'s: it runs no code of anyone's.
- * @param {Owner | Receiver | null} top
- * @returns {boolean}
- */
-function runsIn(top) {
-	if (top === null) {
-		return false;
-	}
-	let list = WALK;
-	let count = 1;
-	let found = false;
-	list[0] = top;
-	for (let i = 0; i < count; i++) {
-		let node = /** @type {Owner | Receiver} */(list[i]);
-		list[i] = null;
-		if (!found) {
-			if (isActive(/** @type {Receiver} */(node))) {
-				found = true;
-			} else {
-				let owned = node._owned;
-				if (owned !== null) {
-					for (let j = 0; j < owned.length; j++) {
-						list[count++] = owned[j];
-					}
-				}
-			}
-		}
-	}
-	return found;
 }
 
 /**
@@ -4564,22 +4396,7 @@ function endRun(node, error) {
 	if (rethrown) {
 		UNHANDLED[0] = null;
 	}
-	/** A c.fatal() cut the run short. */
-	let unwind = error.error === UNWIND;
-	/** Its tree is ended by a c.fatal(): no handler is asked, and the
-	 *  flush disposes it. */
-	if (isKilled(node)) {
-		if (rethrown) {
-			record.length = 0;
-		}
-		if (!unwind) {
-			suppress(error);
-		}
-		return null;
-	}
-	/** Another tree's c.fatal() only cut the run short, synchronously
-	 *  or before its wait: it ends, and so does its shield. */
-	let err = unwind ? null : checkRecover(node, error, rethrown);
+	let err = checkRecover(node, error, rethrown);
 	/** One its own handler threw instead is new to its owners. */
 	if (err !== null) {
 		error = bubble(node._owner, err, rethrown && err === error);
@@ -4627,8 +4444,7 @@ function endRun(node, error) {
  * Runs `fn` with the root node itself as the argument. Prototype methods
  * on Root (compute, effect, task, etc.) use `this` (the root) as the owner.
  * The fn is a run: what it writes, refreshes or disposes is queued, and
- * lands once it has returned, as one tick; a c.fatal() in it tears the
- * tree down then, and c.root() throws the FATAL. A root created inside a
+ * lands once it has returned, as one tick. A root created inside a
  * running node stays in its transaction, and the dependency fence is
  * kept. If `fn` or its tick throws, the caller never gets the root
  * back, so it is disposed, and the error is thrown first.
@@ -4637,8 +4453,7 @@ function endRun(node, error) {
  * @returns {void}
  */
 function startRoot(root, fn) {
-	/** Its fn is a run: a c.fatal() that ends its tree unwinds it
-	 *  (runStart). */
+	/** Its fn is a run. */
 	root._flag |= FLAG_RUNNING;
 	if (!IDLE) {
 		try {
@@ -4652,25 +4467,8 @@ function startRoot(root, fn) {
 			root._flag &= ~FLAG_RUNNING;
 			/** Its tree is marked for disposal, which the running flush
 			 *  takes, and the creator goes on. */
-			if (error !== UNWIND) {
-				disposeNode(root);
-				throw error;
-			}
-			/** A c.fatal() ended its own tree: c.root() throws the FATAL to
-			 *  the creator, which holds the root, and to no one else. The
-			 *  teardown waits for the tick. */
-			let i = KILLED.indexOf(root);
-			if (i !== -1) {
-				let fatal = /** @type {Defect} */(KILLED[i + 1]);
-				let j = ERRORS.indexOf(fatal);
-				if (j !== -1) {
-					ERRORS.splice(j, 1);
-					if (j < TAIL) {
-						TAIL--;
-					}
-				}
-				throw fatal;
-			}
+			disposeNode(root);
+			throw error;
 		}
 		return;
 	}
@@ -4686,10 +4484,8 @@ function startRoot(root, fn) {
 		root._flag &= ~FLAG_RUNNING;
 	} catch (error) {
 		root._flag &= ~FLAG_RUNNING;
-		if (error !== UNWIND) {
-			collect(error);
-			DISPOSES[DISPOSER_COUNT++] = root;
-		}
+		collect(error);
+		DISPOSES[DISPOSER_COUNT++] = root;
 	} finally {
 		IDLE = true;
 	}
@@ -4730,9 +4526,6 @@ function startEffect(node) {
  * creator, recorded in UNHANDLED with the creator's run, so the
  * creator's endRun for that run does not ask them again, even when a
  * callback fails it later.
- * UNWIND is rethrown when it ended the effect's own tree: the code that
- * created it is the tree's too, and unwinds; the flush throws a FATAL.
- * One of another tree only ended the effect's run.
  * @param {Effect | Subscribe} node
  * @returns {void}
  */
@@ -4752,13 +4545,6 @@ function runStart(node) {
 			owners[0] = err;
 			UNHANDLED = owners;
 			throw err;
-		}
-		/** Its tree ended while code in it runs: the code that created
-		 *  it unwinds too. With none running, it was created from
-		 *  outside the tree, through a context kept past its fn, and
-		 *  that code goes on. */
-		if (error === UNWIND && runsIn(killedTop(creator))) {
-			throw UNWIND;
 		}
 	}
 }
@@ -4917,7 +4703,7 @@ function flush() {
 					for (; i < count; i++) {
 						let node = DISPOSES[i];
 						/** Disposed already: queued twice, or with an owner
-						 *  that went first, or by killTree, to throw. */
+						 *  that went first. */
 						if (node._flag & FLAG_DISPOSED) {
 							DISPOSES[i] = null;
 							continue;
@@ -5081,9 +4867,6 @@ function flush() {
 		/** Only the outermost transaction goes back to idle. */
 		FLUSHING = false;
 		IDLE = idle;
-		if (KILLED.length !== 0) {
-			KILLED = [];
-		}
 		if (ERRORS.length !== 0) {
 			let list = ERRORS;
 			ERRORS = [];
@@ -5099,9 +4882,8 @@ function flush() {
  * busy, fn runs at once, inside the transaction already running. So
  * does anod when it runs user code at idle on its own, such as a settle
  * with its finalizers, recover handlers and callbacks, or dispose(true):
- * a callback continues its run, and a c.fatal() in it waits for it to
- * finish. What the flush has to throw then, a FATAL or a teardown's
- * error, it throws now: nothing else would. It is batch() too.
+ * a callback continues its run. What the flush has to throw then, a
+ * teardown's error, it throws now: nothing else would. It is batch() too.
  * @param {Function} fn
  * @param {*=} a
  * @param {*=} b
@@ -5276,7 +5058,6 @@ export const CORE = {
 	NOOP,
 	NOTIFY_DEPTH,
 	REGRET,
-	UNWIND,
 	addHook,
 	clearHooks,
 	clockSet,
@@ -5296,7 +5077,6 @@ export const CORE = {
 	idle,
 	install,
 	isActive,
-	isKilled,
 	isOwner,
 	keepPrev,
 	lastSender,

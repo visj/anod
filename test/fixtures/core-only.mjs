@@ -1,7 +1,7 @@
 /**
  * Runs the sync engine alone, from the module URL in argv[2] (anod/core,
  * src or dist), through the paths that sit next to the async runtime's
- * hooks: errors, recover, fatal, forced disposal, writable
+ * hooks: errors, recover, forced disposal, writable
  * computes, finalizers. The async runtime is never loaded, so a hook the
  * engine reached would throw on the null. Prints "ok" or the error.
  */
@@ -68,18 +68,6 @@ try {
 	});
 	c.dispose(f);
 	check(fin.length === 1, "finalize");
-
-	let fatal = false;
-	try {
-		c.root((cx) => {
-			cx.effect((ex) => {
-				ex.fatal(new Error("fatal"));
-			});
-		});
-	} catch (err) {
-		fatal = true;
-	}
-	check(fatal, "fatal");
 
 	/* Forced and plain disposal, and a refresh. */
 	c.refresh(d);

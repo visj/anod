@@ -19,7 +19,7 @@ class Disposer {
 		/** @type {Owner | null} */
 		this._owner;
 	}
-	/** @returns {Object | null} the teardown's first error: a Defect, or UNWIND */
+	/** @returns {Object | null} the teardown's first error: a Defect */
 	_dispose() { }
 }
 

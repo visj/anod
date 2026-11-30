@@ -317,9 +317,9 @@ n.is(Defect.Panic);
 // A Defect's type is one of its statics, and narrows
 declare const err: unknown;
 if (err instanceof Defect) {
-	expectType<1 | 2 | 4>()(err.type);
-	if (err.type === Defect.Fatal) {
-		expectType<4>()(err.type);
+	expectType<1 | 2>()(err.type);
+	if (err.type === Defect.Refuse) {
+		expectType<1>()(err.type);
 	}
 	// @ts-expect-error: no overlap
 	if (err.type === Status.Error) {}
@@ -536,8 +536,8 @@ const app = c.root((r) => {
 app.recover(() => {});
 // @ts-expect-error: a root's handle is no context
 app.effect(() => {});
-// @ts-expect-error: a root's handle is no context
-app.fatal("x");
+// @ts-expect-error: c.fatal() was removed
+c.root((r) => r.fatal("x"));
 // @ts-expect-error: an effect's handle is no context
 c.effect(() => {}).effect(() => {});
 

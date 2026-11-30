@@ -1,4 +1,4 @@
-import { describe, describeSrc, test, expect, isFatal } from "#test-runner";
+import { describe, describeSrc, test, expect } from "#test-runner";
 import { c, Status } from "#anod";
 import type { RootContext } from "#anod";
 import { Scope, makeScope, disposeScope, FLAG_SCOPE } from "#anod-internal";
@@ -8,8 +8,8 @@ const settle = () => tick().then(tick).then(tick);
 
 /*
  * Scope: the internal owner that libraries such as anod/dom make for a
- * part of a page. It is part of its owner's tree for errors, c.fatal()
- * and levels, but its owner's _owned never holds it: whoever made it
+ * part of a page. It is part of its owner's tree for errors and
+ * levels, but its owner's _owned never holds it: whoever made it
  * disposes it, with disposeScope(). An owner's re-run leaves it alone.
  */
 
@@ -173,30 +173,6 @@ describe("a scope in its owner's tree", () => {
 		});
 		c.set(s, 1);
 		expect(caught).toBe("deep");
-	});
-
-	test("a c.fatal() in it ends the whole tree, up to the root", () => {
-		const s = c.signal(0);
-		let app;
-		let thrown;
-		app = c.root((r) => {
-			r.effect((e) => {
-				makeScope(e, (sc) => {
-					sc.effect((x) => {
-						if (x.get(s) === 1) {
-							x.fatal("stop");
-						}
-					});
-				});
-			});
-		});
-		try {
-			c.set(s, 1);
-		} catch (err) {
-			thrown = err;
-		}
-		expect(isFatal(thrown)).toBe(true);
-		expect(app.is(Status.Disposed)).toBe(true);
 	});
 
 	/** Its owner's _owned does not hold it, yet a shield in it holds the

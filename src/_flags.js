@@ -135,11 +135,9 @@ const TYPE_RECEIVER = 4;
  *  31-bit Smi range under pointer compression. */
 const FLAG_VISIT = 1 << 29;
 
-/** A Defect's type, in order of severity: `type >= PANIC` is a panic or
- *  worse. */
+/** A Defect's type, in order of severity. */
 const REFUSE = 1;
 const PANIC = 2;
-const FATAL = 4;
 
 /* Creation options, passed in a factory's opts. A node's options are
  * fixed once it is created. */
@@ -199,7 +197,6 @@ export {
 	FLAG_VISIT,
 	REFUSE,
 	PANIC,
-	FATAL,
 	LAZY,
 	STABLE,
 	EAGER,

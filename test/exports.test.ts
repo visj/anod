@@ -1,4 +1,4 @@
-import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
+import { describe, test, expect, errorsOf } from "#test-runner";
 import * as anod from "#anod";
 import * as internal from "#anod-internal";
 import * as core from "#anod-core";
@@ -173,13 +173,12 @@ describe("declarations", () => {
             c.task((cx) => { throw "x"; });
             c.root((cx) => {
                 cx.recover((e: Defect) => {
-                    if (e.type !== Defect.Fatal) {
-                        return;
+                    if (e.type !== Defect.Panic) {
+                        throw e;
                     }
-                    cx.fatal(e);
                 });
                 cx.effect((cx) => { throw "x"; });
-                cx.spawn((cx) => { cx.fatal("x"); });
+                cx.spawn((cx) => { throw "x"; });
                 cx.peek(s);
             });
             try { c.set(s, 2); } catch (e) { if (e instanceof Defect && e.type !== Defect.Panic) { const inner: Defect[] | null = e.inner; } }
@@ -211,14 +210,14 @@ describe("declarations", () => {
             "c.post(n, (pc) => {});",
             "c.post(c.signal(0), (pc) => {});",
             "c.task(1);",
-            "n.is(Defect.Fatal);",
+            "new Defect('x', 4);",
             "c.compute((cx) => { cx.panic('x'); });",
             "n.get();",
             "c.compute(n, (v, cx) => cx.get(n));",
             "c.compute((cx) => cx.val(n));",
             "c.task((cx) => { cx.alive(); });",
             "c.recover(() => {});",
-            "c.compute((cx) => { cx.fatal('x'); });",
+            "c.effect((cx) => { cx.fatal('x'); });",
             "c.compute((cx) => { cx.recover(() => {}); });",
             "c.effect((cx) => { cx.refuse('x'); });",
             "n.stable();",

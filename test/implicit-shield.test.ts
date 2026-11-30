@@ -10,8 +10,8 @@ import type { Deferred } from "#test-runner";
  * owners' re-run or disposal waits until the run settles or fails. A
  * sibling is not held. A task's c.shield(true) is a soft shield, which
  * holds no owner: an owner that moves first drops the task's step. A step's own writes land when it returns, and a change that
- * makes its node stale drops the next step. Only c.fatal() and
- * dispose(true) cut in.
+ * makes its node stale drops the next step. Only dispose(true) cuts
+ * in.
  *
  * Ported to callbacks (2026-11-28): the implicit shield (the hold between
  * a guarded await resuming and its continuation running) is gone, so
@@ -305,42 +305,6 @@ describe("forced endings cut in", () => {
 		expect(log).toEqual(["root cleanup"]);
 	});
 
-	test("c.fatal() in a hard-shielded step ends the tree, and unlocks what the shield locked", () => {
-		const src = new URL("../src/index.js", import.meta.url).href;
-		const script = `import { c } from ${JSON.stringify(src)};
-			const route = c.signal(0);
-			const log = [];
-			const rejected = [];
-			process.on("unhandledRejection", (e) => rejected.push(e && e.type));
-			let release;
-			const load = new Promise((r) => (release = r));
-			c.root((r) => {
-				r.effect((cx) => {
-					const v = cx.get(route);
-					log.push("owner " + v);
-					cx.spawn((cx) => {
-						if (v === 0) {
-							cx.shield(true);
-							cx.suspend(load, () => {
-								try { cx.fatal("stop"); } catch (e) {}
-							});
-						}
-					});
-				});
-			});
-			release();
-			setTimeout(() => {
-				const s = c.signal(0);
-				c.root((r) => r.effect((cx) => log.push("new " + cx.get(s))));
-				c.set(s, 1);
-				console.log(JSON.stringify({ log, rejected }));
-			}, 10);`;
-		const args = process.versions.bun !== void 0 ? ["-e", script] : ["--input-type=module", "-e", script];
-		const out = spawnSync(process.execPath, args, { encoding: "utf8" });
-		const res = JSON.parse(out.stdout.trim());
-		expect(res.rejected).toEqual([4]);
-		expect(res.log).toEqual(["owner 0", "new 0", "new 1"]);
-	});
 });
 
 describe("many shielded runs", () => {

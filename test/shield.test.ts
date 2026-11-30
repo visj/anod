@@ -1,4 +1,4 @@
-import { describe, test, expect, isFatal, errorsOf, thrown, deferred } from "#test-runner";
+import { describe, test, expect, errorsOf, thrown, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import { spawnSync } from "node:child_process";
@@ -1174,95 +1174,6 @@ describe("errors under a shield", () => {
   });
 });
 
-describe("c.fatal() and shields", () => {
-  test("a sibling's c.fatal() ends a shield in flight: its controller is aborted, its cleanup runs, it never resumes", async () => {
-    const s = c.signal(0);
-    const log: string[] = [];
-    let ctrl!: AbortController;
-    const gate = deferred();
-    const a = c.root((r) => {
-      r.spawn((cx) => {
-        cx.shield(true);
-        ctrl = cx.controller();
-        cx.cleanup(() => log.push("cleanup aborted=" + ctrl.signal.aborted));
-        cx.suspend(gate.promise, () => {
-          log.push("resumed");
-        });
-      });
-      r.effect((cx) => {
-        if (cx.get(s) === 1) {
-          cx.fatal("sibling ends");
-        }
-      });
-    });
-    const err = thrown(() => c.set(s, 1));
-    expect(errorsOf(err)).toEqual(["sibling ends"]);
-    expect(a.is(Status.Disposed)).toBe(true);
-    gate.resolve();
-    await settle();
-    expect(log).toEqual(["cleanup aborted=true"]);
-  });
-
-  test("c.fatal() on a root whose plain dispose() waits for a shield: the tree goes at once", async () => {
-    const log: string[] = [];
-    const gate = deferred();
-    /** Code of the tree's that runs at idle, as a listener would. */
-    let end!: (val: unknown) => never;
-    const a = c.root((r) => {
-      r.cleanup(() => log.push("root cleanup"));
-      end = (val) => r.fatal(val);
-      r.spawn((cx) => {
-        cx.shield(true);
-        cx.suspend(gate.promise, () => {
-          log.push("resumed");
-        });
-      });
-    });
-    c.dispose(a);
-    expect(a.is(Status.Disposed)).toBe(false);
-    const err = thrown(() => end("now"));
-    expect(isFatal(err)).toBe(true);
-    expect(a.is(Status.Disposed)).toBe(true);
-    expect(log).toEqual(["root cleanup"]);
-    gate.resolve();
-    await settle();
-    expect(log).toEqual(["root cleanup"]);
-  });
-
-  test("a shielded effect whose fn ends another tree: its shield ends, and it re-runs on the next change", () => {
-    const s = c.signal(0);
-    /** The other tree ends itself when the effect asks it to. */
-    const kill = c.signal(false);
-    const other = c.root((r) => {
-      r.effect((cx) => {
-        if (cx.get(kill)) {
-          cx.fatal("other");
-        }
-      });
-    });
-    const log: string[] = [];
-    let eff!: Effect;
-    const a = c.root((r) => {
-      eff = r.effect((cx) => {
-        const v = cx.get(s);
-        log.push("run" + v);
-        if (v === 1) {
-          cx.shield(true);
-          cx.set(kill, true);
-        }
-      });
-    });
-    const err = thrown(() => c.set(s, 1));
-    expect(isFatal(err)).toBe(true);
-    expect(other.is(Status.Disposed)).toBe(true);
-    c.set(s, 2);
-    expect(log).toEqual(["run0", "run1", "run2"]);
-    c.dispose(a);
-    expect(a.is(Status.Disposed)).toBe(true);
-    expect(eff.is(Status.Disposed)).toBe(true);
-  });
-});
-
 describe("dispose(true) errors", () => {
   test("they reach the caller in the order they happened: the in-flight finalizer, the spawn's cleanup, the root's", () => {
     const r = c.root((r) => {
@@ -1379,37 +1290,4 @@ describe("dispose(true) errors", () => {
     expect(c.peek(W)).toBe("recovered");
   });
 
-  test("a cleanup that resolves another node, then a cleanup that calls c.fatal(): dispose(true) throws the Fatal", () => {
-    const log: string[] = [];
-    let resolveB!: (value: unknown) => void;
-    const b = c.root((r) => {
-      r.spawn((cx) => {
-        cx.suspend((res) => {
-          resolveB = res;
-        });
-      });
-      r.spawn(() => { });
-    });
-    const a = c.root((r) => {
-      r.cleanup(() => {
-        log.push("fatal");
-        r.fatal("x");
-      });
-      r.cleanup(() => {
-        log.push("resolve");
-        resolveB(1);
-      });
-      r.spawn((cx) => {
-        cx.shield(true);
-        cx.suspend(never(), () => {});
-      });
-    });
-    const err = thrown(() => c.dispose(a, true));
-    expect(log).toEqual(["resolve", "fatal"]);
-    expect(isFatal(err)).toBe(true);
-    expect(errorsOf(err)).toEqual(["x"]);
-    expect(a.is(Status.Disposed)).toBe(true);
-    expect(b.is(Status.Disposed)).toBe(false);
-    expect(unrelatedWrite()).toBe(null);
-  });
 });

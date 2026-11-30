@@ -286,11 +286,6 @@ anod.RootContext.prototype.cleanup = function (fn) {};
  */
 anod.RootContext.prototype.recover = function (fn) {};
 /**
- * @param {?} val
- * @return {?}
- */
-anod.RootContext.prototype.fatal = function (val) {};
-/**
  * @param {?} status
  * @return {boolean}
  */

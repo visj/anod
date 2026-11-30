@@ -198,7 +198,7 @@ The full tables and the method are in [Benchmarks](docs/guide/benchmarks.md).
 * **[Basics](docs/guide/basics.md)**: the context `c`, roots, signals, computes, effects and subscriptions, and when a write lands.
 * **[Async](docs/guide/async.md)**: tasks and spawns, `c.suspend()` and its steps, `c.controller()`, `c.shield()`.
 * **[Posts](docs/guide/posts.md)**: `c.channel()` and `c.post()`.
-* **[Errors](docs/guide/errors.md)**: `Defect`, `c.recover()`, `c.finalize()`, `c.fatal()`.
+* **[Errors](docs/guide/errors.md)**: `Defect`, `c.recover()`, `c.finalize()`.
 * **[The reactive graph](docs/guide/graph.md)**: evaluation, `c.cleanup()`, `c.refresh()`, and the creation options.
 * **[Bundling and limitations](docs/guide/notes.md)**.
 
