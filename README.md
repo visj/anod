@@ -215,6 +215,7 @@ The full tables and the method are in [Benchmarks](docs/guide/benchmarks.md).
 * **[Basics](docs/guide/basics.md)**: the context `c`, roots, signals, computes, effects and subscriptions, and when a write lands.
 * **[Async](docs/guide/async.md)**: tasks and spawns, `c.suspend()` and its steps, `c.controller()`, `c.shield()`.
 * **[Posts and guards](docs/guide/posts-and-guards.md)**: `c.channel()`, `c.post()` and `c.guard()`.
+* **[Arrays](docs/guide/arrays.md)**: `anod/array`, which changes an array in a signal in place: `c.push()`, `c.splice()`, `c.put()` and the rest.
 * **[Errors](docs/guide/errors.md)**: `Defect`, `c.recover()`, `c.finalize()`, `c.fatal()`.
 * **[The reactive graph](docs/guide/graph.md)**: evaluation, `c.cleanup()`, `c.refresh()`, and the creation options.
 * **[Bundling and limitations](docs/guide/notes.md)**.

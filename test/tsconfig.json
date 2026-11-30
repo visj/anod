@@ -22,7 +22,7 @@
   },
   "include": ["**/*.ts", "../global.d.ts", "../types/_core.d.ts", "../types/_async.d.ts"],
   /* types.ts checks the public declarations alone: the root tsconfig.
-   * dom/ has its own: importing anod/dom adds methods to every context's
+   * dom/ and array/ have their own: importing either adds methods to every context's
    * type, which the core tests pin as absent. */
-  "exclude": ["types.ts", "dom"]
+  "exclude": ["types.ts", "dom", "array"]
 }

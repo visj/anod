@@ -460,6 +460,14 @@ var ComputeProto = Compute.prototype;
 var EffectProto = Effect.prototype;
 var SubscribeProto = Subscribe.prototype;
 var ClockProto = Clock.prototype;
+/**
+ * What a task's and a spawn's context (_async.js) inherit. A library
+ * that adds methods to every context (anod/array) adds them here too,
+ * each calling the node's own. It is the engine's, so the method is
+ * there whichever loads first, the library or the async runtime.
+ * @const
+ */
+var AsyncContextProto = {};
 
 
 RootProto._type = TYPE_OWNER;
@@ -2071,16 +2079,7 @@ function writeCompute(node, value) {
 		return;
 	}
 	if (flag & (FLAG_STALE | FLAG_PENDING) && !(flag & (FLAG_SCHEDULED | FLAG_RUNNING))) {
-		if (IDLE) {
-			pull(node);
-		} else {
-			/** Written from a run that it is being checked for, up the
-			 *  stack: the check throws "Cycle detected". Its own run
-			 *  comes then, and gets the write as prev. */
-			try {
-				node._refresh();
-			} catch (err) { }
-		}
+		refreshWrite(node);
 		/** Its run, or the flush after it, may have disposed it. */
 		flag = node._flag;
 		if (flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
@@ -2103,6 +2102,27 @@ function writeCompute(node, value) {
 	} else {
 		node._flag = flag | FLAG_SCHEDULED;
 		postSettle(node, typeof value === "function" ? updateCompute : commitCompute, value);
+	}
+}
+
+/**
+ * Brings a stale or pending compute up to date before it is written
+ * (writeCompute), or changed in place (anod/array). The caller tests
+ * that it is out of date and has no write queued: one queued already
+ * brought it up to date, and later writes in the run keep that.
+ * @param {Compute} node
+ * @returns {void}
+ */
+function refreshWrite(node) {
+	if (IDLE) {
+		pull(node);
+	} else {
+		/** Written from a run that it is being checked for, up the
+		 *  stack: the check throws "Cycle detected". Its own run
+		 *  comes then, and gets the write as prev. */
+		try {
+			node._refresh();
+		} catch (err) { }
 	}
 }
 
@@ -5390,6 +5410,7 @@ export {
 	makeScope,
 	disposeScope,
 	CYCLE,
+	AsyncContextProto,
 	ClockProto,
 	ComputeProto,
 	ENDED,
@@ -5439,6 +5460,9 @@ export {
 	queueGuardStep,
 	queueStep,
 	raise,
+	ended,
+	refreshWrite,
+	runOrPost,
 	removeDep,
 	runOf,
 	senderCount,

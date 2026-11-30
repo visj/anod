@@ -35,6 +35,12 @@
       "development": "./dist/dev/dom.js",
       "import": "./dist/dom.js"
     },
+    "./array": {
+      "types": "./dist/array.d.ts",
+      "src": "./src/array.js",
+      "development": "./dist/dev/array.js",
+      "import": "./dist/array.js"
+    },
     "./mangle.json": "./mangle.json"
   },
   "files": [
@@ -48,6 +54,8 @@
     "dist/internal.d.ts",
     "dist/dom.js",
     "dist/dom.d.ts",
+    "dist/array.js",
+    "dist/array.d.ts",
     "dist/_core.js",
     "dist/dev",
     "mangle.json",
@@ -60,6 +68,7 @@
     "test": "bun test",
     "test:all": "bun scripts/test.js",
     "test:dom": "bun test ./test/dom/dom.run.ts",
+    "test:array": "bun test ./test/array/array.run.ts",
     "test:coverage": "node --expose-gc --test --experimental-test-coverage --test-coverage-include='src/**' test/*.test.ts test/*/*.test.ts",
     "docs:check": "bun --preload ./docs/reference/_harness/svelte-plugin.js --conditions browser docs/reference/_harness/run.js"
   },
@@ -136,6 +145,12 @@
       "dist": "./dist/dom.js",
       "development": "./dist/dev/dom.js",
       "default": "./src/dom.js"
+    },
+    "#anod-array": {
+      "types": "./types/array.d.ts",
+      "dist": "./dist/array.js",
+      "development": "./dist/dev/array.js",
+      "default": "./src/array.js"
     },
     "#test-runner": {
       "types": "./test/env/runner.d.ts",

@@ -45,6 +45,7 @@ import {
 } from "./_nodes.js";
 import {
 	CYCLE,
+	AsyncContextProto,
 	ClockProto,
 	ComputeProto,
 	ENDED,
@@ -332,6 +333,8 @@ function Post(target) {
  */
 var LATER = new Signal(void 0);
 var PostProto = Post.prototype;
+TaskContext.prototype = Object.create(AsyncContextProto);
+SpawnContext.prototype = Object.create(AsyncContextProto);
 var TaskContextProto = TaskContext.prototype;
 var SpawnContextProto = SpawnContext.prototype;
 
