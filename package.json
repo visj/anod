@@ -29,18 +29,6 @@
       "development": "./dist/dev/internal.js",
       "import": "./dist/internal.js"
     },
-    "./dom": {
-      "types": "./dist/dom.d.ts",
-      "src": "./src/dom.js",
-      "development": "./dist/dev/dom.js",
-      "import": "./dist/dom.js"
-    },
-    "./vdom": {
-      "types": "./dist/vdom.d.ts",
-      "src": "./src/vdom.js",
-      "development": "./dist/dev/vdom.js",
-      "import": "./dist/vdom.js"
-    },
     "./mangle.json": "./mangle.json"
   },
   "files": [
@@ -52,10 +40,6 @@
     "dist/async.d.ts",
     "dist/internal.js",
     "dist/internal.d.ts",
-    "dist/dom.js",
-    "dist/dom.d.ts",
-    "dist/vdom.js",
-    "dist/vdom.d.ts",
     "dist/_core.js",
     "dist/dev",
     "mangle.json",
@@ -67,14 +51,12 @@
     "closure": "bun scripts/closure.js",
     "test": "bun test",
     "test:all": "bun scripts/test.js",
-    "test:dom": "bun test ./test/dom/dom.run.ts",
-    "test:vdom": "bun test ./test/vdom/vdom.run.ts",
     "test:coverage": "node --expose-gc --test --experimental-test-coverage --test-coverage-include='src/**' test/*.test.ts test/*/*.test.ts",
     "lint": "oxlint --report-unused-disable-directives-severity=error test",
     "test:lint": "node --test packages/oxlint-plugin-anod/test/*.test.js",
     "docs:check": "bun --preload ./docs/reference/_harness/svelte-plugin.js --conditions browser docs/reference/_harness/run.js"
   },
-  "keywords": ["signals", "reactive", "async", "state", "compute", "effect", "dom", "vdom"],
+  "keywords": ["signals", "reactive", "async", "state", "compute", "effect"],
   "author": "Vilhelm Sjölund",
   "license": "MIT",
   "description": "Fast signal library with built-in async support",
@@ -142,18 +124,6 @@
       "closure": "./dist/closure/internal.js",
       "development": "./dist/dev/internal.js",
       "default": "./src/internal.js"
-    },
-    "#anod-dom": {
-      "types": "./types/dom.d.ts",
-      "dist": "./dist/dom.js",
-      "development": "./dist/dev/dom.js",
-      "default": "./src/dom.js"
-    },
-    "#anod-vdom": {
-      "types": "./types/vdom.d.ts",
-      "dist": "./dist/vdom.js",
-      "development": "./dist/dev/vdom.js",
-      "default": "./src/vdom.js"
     },
     "#test-runner": {
       "types": "./test/env/runner.d.ts",

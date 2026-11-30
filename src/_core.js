@@ -56,7 +56,6 @@ import {
 	Fault,
 	Clock,
 	Root,
-	Scope,
 	Signal,
 	Compute,
 	Effect,
@@ -384,7 +383,6 @@ if (DEV) {
 }
 
 var RootProto = Root.prototype;
-var ScopeProto = Scope.prototype;
 var SignalProto = Signal.prototype;
 var ComputeProto = Compute.prototype;
 var EffectProto = Effect.prototype;
@@ -485,72 +483,27 @@ ClockProto.signal = ComputeProto.signal = signal;
 ClockProto.root = ComputeProto.root = root;
 
 /**
- * Makes a scope (Scope) under `owner`, a root, an effect or the global
- * `c`, and runs fn(scope, args) at once, as c.root() runs its fn. The
- * scope is part of the owner's tree, but the owner's _owned doesn't
- * hold it: the caller keeps it, and disposes it with disposeScope(),
- * from a cleanup on the owner at the latest. One made on the global `c`
- * is a tree of its own, as a root is. If fn throws, the scope is
- * disposed, and the error passes on to the caller. A disposed owner
- * makes none.
- * @param {Owner | Clock} owner
- * @param {function(Scope, *): void} fn
- * @param {*=} args
- * @returns {Scope}
+ * Disposes a root now, even in a run, where c.dispose() waits for the
+ * drain: its children, then its cleanups. For a library's effect that
+ * makes roots and drops them as its state changes (FLAG_SCOPE), so that
+ * a dropped root's effects don't run on stale state first. What the
+ * teardown throws goes to the root's owner's handlers, and up. Not from
+ * a run inside the root itself. Disposing it again does nothing.
+ * @param {Root} root
+ * @returns {void}
  */
-function makeScope(owner, fn, args) {
-	let flag = owner._flag;
-	if (flag & FLAG_DISPOSED) {
-		throw new Error(ILLEGAL_READ);
-	}
-	let parent = owner._type & TYPE_OWNER ? /** @type {Owner} */(owner) : null;
-	let scope = new Scope(parent, parent !== null ? parent._level : -1, args);
-	transact(startScope, scope, fn, args);
-	return scope;
+function disposeRoot(root) {
+	transact(disposeNow, root);
 }
 
 /**
- * @param {Scope} scope
- * @param {function(Scope, *): void} fn
- * @param {*} args
+ * @param {Root} root
  * @returns {void}
  */
-function startScope(scope, fn, args) {
-	/** Its fn is a run, as a root's (startRoot). */
-	scope._flag |= FLAG_RUNNING;
-	try {
-		if (DEV) {
-			devRun(scope, fn, scope, args);
-		} else {
-			fn(scope, args);
-		}
-		scope._flag &= ~FLAG_RUNNING;
-	} catch (error) {
-		scope._flag &= ~FLAG_RUNNING;
-		disposeNow(scope);
-		throw error;
-	}
-}
-
-/**
- * Disposes a scope now, even in a run: its children, then its cleanups,
- * as a root's disposal does. What the teardown throws goes to the scope's
- * owner's handlers, and up. Not from a run inside the scope itself.
- * @param {Scope} scope
- * @returns {void}
- */
-function disposeScope(scope) {
-	transact(disposeNow, scope);
-}
-
-/**
- * @param {Scope} scope
- * @returns {void}
- */
-function disposeNow(scope) {
-	if (!(scope._flag & FLAG_DISPOSED)) {
-		let owner = scope._owner;
-		let error = scope._dispose();
+function disposeNow(root) {
+	if (!(root._flag & FLAG_DISPOSED)) {
+		let owner = root._owner;
+		let error = root._dispose();
 		if (error !== null) {
 			raise(owner, error);
 		}
@@ -3068,8 +3021,8 @@ EffectProto._update = function () {
 
 /**
  * Queues the effect: by level when it owns children, or carries
- * FLAG_SCOPE for the scopes it disposes, so that it runs before what it
- * owns; otherwise flat, after every level.
+ * FLAG_SCOPE for the roots it made and disposes, so that it runs before
+ * their effects; otherwise flat, after every level.
  * @this {Effect}
  * @returns {void}
  */
@@ -3468,17 +3421,6 @@ RootProto._dispose = function () {
 	/** It lets go of its owner, which may live on: the caller read it
 	 *  first, for the teardown's error. */
 	this._owned = this._owner = null;
-	return error;
-};
-
-/**
- * Disposes the scope as a root, and lets go of its args.
- * @this {Scope}
- * @returns {Defect | Object | null}
- */
-ScopeProto._dispose = function () {
-	let error = RootProto._dispose.call(this);
-	this._args = null;
 	return error;
 };
 
@@ -4829,9 +4771,8 @@ export {
 	addOwned,
 	startRoot,
 	startEffect,
-	flush,
-	makeScope,
-	disposeScope
+	disposeRoot,
+	flush
 };
 /**
  * Everything the async runtime (_async.js) and the DOM modules (dom.js,
@@ -4860,7 +4801,6 @@ export const CORE = {
 	clockTouch,
 	collect,
 	defect,
-	disposeScope,
 	endContext,
 	endDefers,
 	endRun,
@@ -4879,7 +4819,6 @@ export const CORE = {
 	liveOf,
 	makeCompute,
 	makeEffect,
-	makeScope,
 	needsUpdate,
 	nodeOf,
 	notify,

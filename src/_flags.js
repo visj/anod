@@ -67,7 +67,8 @@ const FLAG_ASYNC = 1 << 14;
 const FLAG_BOUND = 1 << 15;
 /** On an effect: queued by level, as an effect that owns children is,
  *  though it owns none. A library sets it on an effect that disposes
- *  scopes it made (Scope), so that it runs before their effects. */
+ *  roots it made, which its _owned doesn't hold, so that it runs before
+ *  their effects. */
 const FLAG_SCOPE = 1 << 16;
 /** Its revoke hooks, deferred fns or cleanups run now: a hook added
  *  meanwhile runs at once (addHook). */

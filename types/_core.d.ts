@@ -62,7 +62,7 @@ declare module "./internal.js" {
 		_receive(depth?: number): void;
 	}
 
-	/** Root, Scope, Effect, and the global `c`. */
+	/** Root, Effect, and the global `c`. */
 	interface OwnerFields extends DisposerFields {
 		_hooks: Hooks;
 		_owned: Array<ReceiverFields> | null;
@@ -80,10 +80,6 @@ declare module "./internal.js" {
 
 	interface Root extends OwnerFields {
 		_owner: OwnerFields | null;
-	}
-
-	interface Scope extends OwnerFields {
-		_args: unknown;
 	}
 
 	interface Effect extends OwnerFields, ReceiverFields {

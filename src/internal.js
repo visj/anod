@@ -21,7 +21,6 @@ export {
 	Defect,
 	Clock,
 	Root,
-	Scope,
 	Signal,
 	Compute,
 	Effect,
@@ -35,7 +34,6 @@ export {
 	addOwned,
 	startRoot,
 	startEffect,
-	makeScope,
-	disposeScope,
+	disposeRoot,
 	flush
 } from "./_core.js";

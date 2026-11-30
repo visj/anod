@@ -120,25 +120,6 @@ function Root(owner, level) {
 Root.prototype = Object.create(Clock.prototype);
 
 /**
- * A root that a library makes for each row of a list or branch of a
- * page (anod/dom), with the args its fn was given, and disposes now,
- * even in a run, with disposeScope(). As a root's, its context reads
- * without subscribing.
- * @constructor
- * @extends {Root}
- * @param {Owner | null} owner - null when made on the global `c`
- * @param {number} level - its owner's
- * @param {*} args
- */
-function Scope(owner, level, args) {
-	Root.call(this, owner, level);
-	/** @type {*} What its fn was given, null for none: a plain root has
-	 *  no _args field, which anod/dom tells it by (scopeOf). */
-	this._args = args === void 0 ? null : args;
-}
-Scope.prototype = Object.create(Root.prototype);
-
-/**
  * @template T
  * @constructor
  * @implements {Sender<T>}
@@ -290,7 +271,6 @@ export {
 	Fault,
 	Clock,
 	Root,
-	Scope,
 	Signal,
 	Compute,
 	Effect,

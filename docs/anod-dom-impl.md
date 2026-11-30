@@ -1,5 +1,7 @@
 # anod/dom: implementation notes
 
+> **Parked (2026-12-01).** anod/dom and anod/vdom are out of the build and the test gate, and not kept up to date with the engine. `Scope`, `makeScope()` and `disposeScope()` are gone: a nested `c.root()` now has its maker as owner, and `disposeRoot()` (anod/internal) disposes a root at once. What follows describes the code as it was.
+
 `src/dom.js` is written against the split core (`_core.js`, `_nodes.js`, `_flags.js`) and runs on the engine's `Scope` (§1).
 
 ```

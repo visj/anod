@@ -1,6 +1,6 @@
 import { describe, describeSrc, test, expect, errorsOf, thrown } from "#test-runner";
 import { c, Status } from "#anod";
-import { Defect } from "#anod-internal";
+import { Defect, FLAG_SCOPE, disposeRoot } from "#anod-internal";
 import type { Compute, Creator, Effect, Root } from "#anod";
 
 const tick = () => Promise.resolve();
@@ -463,10 +463,13 @@ describeSrc("a nested root's fields", () => {
         let inRoot!: Root;
         let inEffect!: Root;
         let effect!: Effect;
+        let child!: Effect;
         const outer = c.root((r) => {
             inRoot = r.root(() => {});
             effect = r.effect((cx) => {
-                inEffect = cx.root(() => {});
+                inEffect = cx.root((r2) => {
+                    child = r2.effect(() => {});
+                });
             });
         });
         const f = (x: object) => x as unknown as OwnedFields;
@@ -476,6 +479,8 @@ describeSrc("a nested root's fields", () => {
         expect(f(inRoot)._level).toBe(-1);
         expect(f(inEffect)._owner).toBe(effect);
         expect(f(inEffect)._level).toBe(f(effect)._level);
+        /** Its effects sit one level below its owner, as the owner's own do. */
+        expect(f(child)._level).toBe(f(effect)._level + 1);
         c.dispose(inEffect);
         c.dispose(inRoot);
         c.dispose(outer);
@@ -500,5 +505,107 @@ describeSrc("a nested root's fields", () => {
         c.dispose(inner);
         expect((inner as unknown as OwnedFields)._owner).toBe(null);
         c.dispose(outer);
+    });
+});
+
+/** Sets the flag on _flag, which dist renames. */
+describeSrc("FLAG_SCOPE on an effect that makes roots and disposes them with disposeRoot()", () => {
+    /** An effect that owns no children is flat, and drains after every
+     *  level: a scoped effect in a root it is about to dispose runs on
+     *  stale state first. FLAG_SCOPE queues it by level. */
+    function zombie(flag: number) {
+        const selected = c.signal(0);
+        const items = c.signal([1, 2]);
+        const seen: number[][] = [];
+        c.root((r) => {
+            const rows = new Map<number, Root>();
+            const driver = r.effect(items, (list, e) => {
+                for (const [item, row] of rows) {
+                    if (list.indexOf(item) === -1) {
+                        disposeRoot(row);
+                        rows.delete(item);
+                    }
+                }
+                for (const item of list) {
+                    if (!rows.has(item)) {
+                        rows.set(item, e.root((row) => {
+                            row.effect((x) => {
+                                seen.push([item, x.get(selected)]);
+                                /** Owning a child makes it a scoped effect. */
+                                x.effect(() => {});
+                            });
+                        }));
+                    }
+                }
+            });
+            (driver as unknown as { _flag: number })._flag |= flag;
+        });
+        seen.length = 0;
+        c.batch(() => {
+            c.set(selected, 1);
+            c.set(items, [2]);
+        });
+        return seen;
+    }
+
+    test("with the flag, the effect disposes a root before the root's effects run", () => {
+        expect(zombie(FLAG_SCOPE)).toEqual([[2, 1]]);
+    });
+
+    test("without it, the removed root's effect runs once more", () => {
+        expect(zombie(0)).toEqual([[1, 1], [2, 1]]);
+    });
+});
+
+describe("disposeRoot", () => {
+    test("disposes at once, even in its owner's run, with its children and cleanups", () => {
+        const s = c.signal(0);
+        const log: string[] = [];
+        let made: Root | null = null;
+        c.root((r) => {
+            r.effect((e) => {
+                const v = e.get(s);
+                if (made === null) {
+                    made = e.root((r2) => {
+                        r2.cleanup(() => log.push("cleanup"));
+                        r2.effect((x) => {
+                            log.push("child " + x.get(s));
+                        });
+                    });
+                } else if (v === 1) {
+                    disposeRoot(made);
+                    log.push("after dispose");
+                }
+            });
+        });
+        c.set(s, 1);
+        expect(log).toEqual(["child 0", "cleanup", "after dispose"]);
+    });
+
+    test("disposing it twice is a no-op", () => {
+        let made!: Root;
+        c.root((r) => {
+            made = r.root(() => {});
+        });
+        disposeRoot(made);
+        disposeRoot(made);
+        expect(made.is(Status.Disposed)).toBe(true);
+    });
+
+    test("its teardown error goes to the root's owner's handlers", () => {
+        const log: string[] = [];
+        let inner!: Root;
+        c.root((r) => {
+            r.recover((e) => {
+                log.push("outer:" + e.error);
+            });
+            inner = r.root((r2) => {
+                r2.cleanup(() => {
+                    throw "teardown";
+                });
+            });
+        });
+        disposeRoot(inner);
+        expect(log).toEqual(["outer:teardown"]);
     });
 });

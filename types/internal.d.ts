@@ -32,8 +32,8 @@ export declare const FLAG_TRACKING: number;
 export declare const FLAG_ASYNC: number;
 export declare const FLAG_BOUND: number;
 /** On an effect: queued by level, as an effect that owns children is,
- *  though it owns none. Set it on an effect that disposes scopes it made,
- *  so that it runs before their effects do. */
+ *  though it owns none. Set it on an effect that disposes roots it made,
+ *  which its _owned doesn't hold, so that it runs before their effects. */
 export declare const FLAG_SCOPE: number;
 export declare const TYPE_OWNER: number;
 /** A scratch mark on any node, set and cleared within one engine call:
@@ -207,30 +207,12 @@ export interface Root extends OwnerHandle {}
 export interface RootConstructor {
 	/** owner: the owner its errors go on to, or null; level: the
 	 *  owner's _level, or -1 without one. */
-	new (owner: Root | Effect | Scope | null, level: number): Root;
-	call(self: Root, owner: Root | Effect | Scope | null, level: number): void;
+	new (owner: Root | Effect | null, level: number): Root;
+	call(self: Root, owner: Root | Effect | null, level: number): void;
 	readonly prototype: Root;
 }
 
 export declare var Root: RootConstructor;
-
-/**
- * A part of its owner's tree that outlives its owner's runs, for
- * libraries such as anod/dom. Its errors go to its owner's handlers,
- * and its effects sit a level below its owner, but its owner's re-run leaves it alone: whoever made
- * it disposes it, with disposeScope(). Its context is a root's.
- */
-export interface Scope extends RootContext {
-	/** What makeScope() gave its fn; null once disposed. */
-	readonly _args: unknown;
-}
-
-export interface ScopeConstructor {
-	new (owner: Root | Effect | Scope | null, level: number, args?: unknown): Scope;
-	readonly prototype: Scope;
-}
-
-export declare var Scope: ScopeConstructor;
 
 export interface Effect extends OwnerHandle {
 	/** For the type checker only: what c.refresh() takes. */
@@ -578,12 +560,10 @@ export declare function addOwned(owner: Owner, child: Receiver): void;
 export declare function startRoot(root: Root, fn: (c: RootContext) => void): void;
 export declare function startEffect(node: Effect | Subscribe): void;
 /**
- * Makes a scope under `owner`, a root's or an effect's context or the
- * global `c`, and runs fn(scope, args) at once. If fn throws, the scope
- * is disposed and the error passes on.
+ * Disposes a root now, even in a run, where c.dispose() waits for the
+ * drain. Its teardown's error goes to the root's owner's handlers.
+ * Disposing it again does nothing.
  */
-export declare function makeScope<W>(owner: RootContext | Factory, fn: (scope: Scope, args: W) => void, args?: W): Scope;
-/** Disposes a scope now, even in a run. Disposing it again does nothing. */
-export declare function disposeScope(scope: Scope): void;
+export declare function disposeRoot(root: Root): void;
 
 export declare function flush(): void;

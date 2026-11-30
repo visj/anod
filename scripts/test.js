@@ -42,16 +42,10 @@ const runs = [
      */
     { name: 'bun dev', cmd: 'bun', args: ['test', '--conditions=development'] },
     /**
-     * anod/dom runs in a process of its own: Bun shares modules across
-     * test files, and importing it installs methods every context has.
+     * anod/dom and anod/vdom are parked, unbuilt and untested: their
+     * suites (test/dom/, test/vdom/) ran here, each in a process of its
+     * own, as importing either installs methods every context has.
      */
-    { name: 'bun dom', cmd: 'bun', args: ['test', './test/dom/dom.run.ts'] },
-    { name: 'bun dom dist', cmd: 'bun', args: ['test', '--conditions=dist', './test/dom/dom.run.ts'] },
-    { name: 'bun dom dev', cmd: 'bun', args: ['test', '--conditions=development', './test/dom/dom.run.ts'] },
-    /** anod/vdom, the same way: it installs c.render() on every context. */
-    { name: 'bun vdom', cmd: 'bun', args: ['test', './test/vdom/vdom.run.ts'] },
-    { name: 'bun vdom dist', cmd: 'bun', args: ['test', '--conditions=dist', './test/vdom/vdom.run.ts'] },
-    { name: 'bun vdom dev', cmd: 'bun', args: ['test', '--conditions=development', './test/vdom/vdom.run.ts'] },
 ];
 
 /**
@@ -60,7 +54,7 @@ const runs = [
  * (types/_core.d.ts, types/_async.d.ts). A test that misuses the API on
  * purpose says so with @ts-expect-error.
  */
-for (const [label, project] of [['Public types', 'tsconfig.json'], ['Test types', 'test/tsconfig.json'], ['DOM test types', 'test/dom/tsconfig.json'], ['VDOM test types', 'test/vdom/tsconfig.json']]) {
+for (const [label, project] of [['Public types', 'tsconfig.json'], ['Test types', 'test/tsconfig.json']]) {
     const tsc = spawnSync('bun', ['x', 'tsc', '-p', project, '--noEmit'], { encoding: 'utf8' });
     if (tsc.status !== 0) {
         console.error(tsc.stdout + tsc.stderr);
