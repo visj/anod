@@ -90,13 +90,15 @@ async function bundle(dev) {
  * Minifies the chunks into `dir`. Both builds mangle the `_` fields with
  * the same name cache, so a library built against mangle.json works
  * against either. The development build is not compressed, and keeps
- * its function names, so its stack traces read.
+ * its top-level names, so its stack traces read: it shares only the
+ * fields' names.
  * @param {Array} output
  * @param {string} dir
  * @param {boolean} dev
  * @param {Object} nameCache
  */
 async function emit(output, dir, dev, nameCache) {
+    const cache = dev ? { props: nameCache.props } : nameCache;
     if (!fs.existsSync(dir)) {
         fs.mkdirSync(dir, { recursive: true });
     }
@@ -107,7 +109,13 @@ async function emit(output, dir, dev, nameCache) {
                     content: chunk.map,
                     url: `${chunk.fileName}.map`
                 },
-                module: true,
+                /**
+                 * The module option mangles the top-level names too. The
+                 * development build keeps them: its stack traces read, and
+                 * terser's top-level mangler can give a name keep_fnames
+                 * kept to another function, as $queueCompute once took is().
+                 */
+                module: !dev,
                 keep_fnames: dev,
                 compress: dev ? false : {
                     passes: 2,
@@ -128,8 +136,10 @@ async function emit(output, dir, dev, nameCache) {
                         regex: /^_/
                     }
                 },
-                nameCache
+                nameCache: cache
             });
+            /** Terser replaces the cache's fields with new objects. */
+            nameCache.props = cache.props;
 
             fs.writeFileSync(path.resolve(dir, chunk.fileName), minified.code);
             fs.writeFileSync(path.resolve(dir, `${chunk.fileName}.map`), minified.map);
