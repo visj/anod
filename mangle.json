@@ -770,7 +770,24 @@
       "$UNHANDLED_ERR": "ow",
       "$UNHANDLED_RUN": "hw",
       "$UNHANDLED_OWNERS": "cw",
-      "$clearDefers": "aw"
+      "$clearDefers": "aw",
+      "$queueLate": "nd",
+      "$settleArgs": "ld",
+      "$clearHusk": "ud",
+      "$rerunSoft": "id",
+      "$fiberOf": "ed",
+      "$endFault": "fd",
+      "$scanStep": "rd",
+      "$statusChanged": "od",
+      "$failStep": "cd",
+      "$relayStep": "sd",
+      "$quietAll": "hd",
+      "$disposeRoot": "sm",
+      "$LATE": "ww",
+      "$LATE_COUNT": "yw",
+      "$readTasks": "dw",
+      "$escalate": "Ew",
+      "$stopRunaway": "pw"
     }
   },
   "props": {
@@ -914,7 +931,10 @@
       "$_names": "ye",
       "$_walk": "be",
       "$_tops": "ke",
-      "$_blk": "de"
+      "$_blk": "de",
+      "$_status": "En",
+      "$_cutOff": "Cn",
+      "$_statusChanged": "Tn"
     }
   }
 }
