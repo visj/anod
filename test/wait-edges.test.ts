@@ -6,7 +6,8 @@ import type { Defect, Spawn, Task } from "#anod";
  * Waits at their edges: a soft-shielded waiter that reads what it waits
  * on, an array member disposed or settled in the tick another settles,
  * an array blocked on thenables alone, a waiter that reads a member as
- * well, and a wait cycle an array closes. From break-it round 11.
+ * well, a wait cycle an array closes, a step that settles another
+ * task mid-walk, and a long chain of waiters.
  */
 
 const tick = () => Promise.resolve();
@@ -136,11 +137,10 @@ describe("an array wait blocked only on thenables", () => {
 	});
 
 	/**
-	 * The guide: decided in round 9 (B3), pinned in
-	 * test/suspend-array.test.ts "suspend([tasks]) reloads side by side":
-	 * "The awaiter now stays a waiter of every task while the await is
-	 * live". A task with a waiter runs again as soon as its dep changes
-	 * (ComputeProto._receive).
+	 * An array wait is a waiter of every task in it while it is live,
+	 * settled ones too (test/suspend-array.test.ts "suspend([tasks])
+	 * reloads side by side"), and a task with a waiter runs again as soon
+	 * as its dep changes.
 	 */
 	test("a settled member reloads as soon as its dep changes, while the wait blocks on a thenable", async () => {
 		const p = deferred<number>();
@@ -211,6 +211,51 @@ describe("a wait cycle closed by an array, through a task after a loading member
 		gate.resolve();
 		await settle();
 		expect(msg(err)).toBe("Cycle detected");
+	});
+});
+
+describe("a step that settles another task mid-walk", () => {
+	/** A waiter's step settles a second task with several waiters, one of
+	 *  them still to be resumed by the first settle: every step runs once,
+	 *  with its own task's value. */
+	test("resumes each waiter once", async () => {
+		const d = deferred<number>();
+		const s = c.signal(0);
+		const log: string[] = [];
+		c.root((r) => {
+			const t1 = r.task<number>(() => d.promise);
+			const t2 = r.task<number>((c) => {
+				const v = c.get(s);
+				return v === 0 ? c.suspend(never) : v;
+			});
+			r.spawn((c) => {
+				c.suspend(t1, (v) => {
+					log.push("a1 " + v);
+					c.suspend(t2, (w) => {
+						log.push("a2 " + w);
+					});
+				});
+			});
+			r.spawn((c) => {
+				c.suspend(t2, (w) => {
+					log.push("x2 " + w);
+				});
+			});
+			r.spawn((c) => {
+				c.suspend(t1, (v) => {
+					log.push("b1 " + v);
+					c.set(s, 7);
+				});
+			});
+			r.spawn((c) => {
+				c.suspend([t1, t2], (v) => {
+					log.push("c " + v.join(","));
+				});
+			});
+		});
+		d.resolve(5);
+		await settle();
+		expect(log.sort()).toEqual(["a1 5", "a2 7", "b1 5", "c 5,7", "x2 7"]);
 	});
 });
 

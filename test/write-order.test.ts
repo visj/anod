@@ -1,5 +1,6 @@
-import { describe, test, expect, thrown, errorsOf } from "#test-runner";
+import { describe, describeSrc, test, expect, thrown, errorsOf } from "#test-runner";
 import { c, Status, Defect } from "#anod";
+import type { Compute, Effect } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -243,13 +244,12 @@ describe("a step that writes what its node reads, then throws", () => {
 
 describe("c.touch(task, fn) on a failed task", () => {
 	/**
-	 * The guide: basics.md, c.touch(): "It lands as `c.set()` does, `fn`
-	 * included: from outside any run, `fn` runs at once, on what a read
-	 * gives; from a run, it is queued, and runs when the tick's writes land,
-	 * on what the writes queued before it left." async.md / task-write
-	 * tests: an updater on a failed task gets its last good value. The same
-	 * touch must not give fn a different kind of value depending on where it
-	 * is called.
+	 * basics.md, c.touch(): "It lands as `c.set()` does, `fn` included:
+	 * from outside any run, `fn` runs at once, on what a read gives; from a
+	 * run, it is queued, and runs when the tick's writes land, on what the
+	 * writes queued before it left." An updater on a failed task gets its
+	 * last good value, and so does a touch's fn, wherever it is called:
+	 * never the Defect a read gives.
 	 */
 	test("from outside any run, fn gets the value before the failure, as it does in a batch", async () => {
 		const fail = c.signal(false);
@@ -270,5 +270,34 @@ describe("c.touch(task, fn) on a failed task", () => {
 		expect(got[0]).toEqual({ n: 1 });
 		expect(got[1] instanceof Defect).toBe(false);
 		expect(got[1]).toEqual({ n: 1 });
+	});
+});
+
+describeSrc("a refresh and a dispose in one tick", () => {
+	/** An effect is marked scheduled when its refresh is queued, and an
+	 *  owner whose child was disposed is marked to have its owned list
+	 *  compacted: the two marks share a bit, and neither may eat the other. */
+	test("an effect refreshed in the tick its child is disposed runs again, and its owned list is compacted", () => {
+		const s = c.signal(0);
+		let runs = 0;
+		let child!: Compute<number>;
+		let e!: Effect;
+		const r = c.root((r) => {
+			e = r.effect((c) => {
+				runs++;
+				c.get(s);
+				if (runs === 1) {
+					child = c.compute(() => 1);
+					c.compute(() => 2);
+				}
+			});
+		});
+		c.batch(() => {
+			c.dispose(child);
+			c.refresh(e);
+		});
+		expect(runs).toBe(2);
+		expect(e._flag & 4).toBe(0);
+		c.dispose(r);
 	});
 });

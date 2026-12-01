@@ -28,6 +28,7 @@ function deferred<T = void>() {
 }
 
 const ENDED = /run that has ended/;
+const INACTIVE = /outside its run/;
 
 describe("a context belongs to one activation", () => {
 	test("a spawn's context ends when it runs again, and the new run gets a new one", () => {
@@ -143,6 +144,42 @@ describe("a context belongs to one activation", () => {
 		expect(c.peek(open)).toBe(false);
 	});
 
+});
+
+describe("which contexts can post", () => {
+	test("post() is on the global c, a root's, an effect's, a spawn's and a post's context, not a compute's or a task's", () => {
+		const kinds: Record<string, object> = { global: c };
+		const r = c.root((r) => {
+			// oxlint-disable-next-line anod/no-context-escape -- only which methods it has is read
+			kinds.root = r;
+			r.compute((c) => {
+				// oxlint-disable-next-line anod/no-context-escape -- only which methods it has is read
+				kinds.compute = c;
+				return 1;
+			});
+			r.task((c) => {
+				// oxlint-disable-next-line anod/no-context-escape -- only which methods it has is read
+				kinds.task = c;
+				return 1;
+			});
+			r.effect((c) => {
+				// oxlint-disable-next-line anod/no-context-escape -- only which methods it has is read
+				kinds.effect = c;
+			});
+			r.spawn((c) => {
+				// oxlint-disable-next-line anod/no-context-escape -- only which methods it has is read
+				kinds.spawn = c;
+			});
+		});
+		c.post(c.channel(0), (p) => {
+			// oxlint-disable-next-line anod/no-context-escape -- only which methods it has is read
+			kinds.post = p;
+		});
+		const has = (m: string) =>
+			Object.keys(kinds).filter((k) => typeof (kinds[k] as Record<string, unknown>)[m] === "function");
+		expect(has("post")).toEqual(["global", "root", "effect", "spawn", "post"]);
+		c.dispose(r);
+	});
 });
 
 describe("an ended context", () => {
@@ -387,6 +424,51 @@ describe("a write through the context of a run that waits", () => {
 		expect(read).toBe(0);
 		expect(seen).toEqual(["0:0", "1:1"]);
 		c.dispose(sp);
+	});
+
+	test("parked at a suspend, a task's and a spawn's context throw INACTIVE on reads from a listener, and their writes land at once", async () => {
+		const s = c.signal(0);
+		const o = c.signal({ n: 0 });
+		const seen: number[] = [];
+		const watcher = c.effect((c) => {
+			seen.push(c.get(s));
+		});
+		let task!: TaskReader;
+		let spawn!: SpawnReader;
+		const t = c.task((c) => {
+			// oxlint-disable-next-line anod/no-context-escape -- a listener's context
+			task = c;
+			c.suspend(new Promise(() => {}), () => 1);
+		});
+		const sp = c.spawn((c) => {
+			// oxlint-disable-next-line anod/no-context-escape -- a listener's context
+			spawn = c;
+			c.suspend(new Promise(() => {}), () => {});
+		});
+		await settle();
+		for (const x of [task, spawn]) {
+			expect(() => x.get(s)).toThrow(INACTIVE);
+			expect(() => x.loading(s)).toThrow(INACTIVE);
+			expect(() => x.error(s)).toThrow(INACTIVE);
+			expect(() => x.suspend(1, () => {})).toThrow(INACTIVE);
+			const before = c.peek(s);
+			x.set(s, before + 1);
+			expect(c.peek(s)).toBe(before + 1);
+			x.touch(o, (v) => {
+				v.n++;
+			});
+			const inBatch = x.batch(() => {
+				x.set(s, before + 2);
+				return c.peek(s);
+			});
+			expect([inBatch, c.peek(s)]).toEqual([before + 1, before + 2]);
+		}
+		expect(c.peek(o).n).toBe(2);
+		expect(seen).toEqual([0, 1, 2, 3, 4]);
+		expect([task.current(), spawn.current()]).toEqual([true, true]);
+		c.dispose(t);
+		c.dispose(sp);
+		c.dispose(watcher);
 	});
 
 	test("after the spawn settled, a listener's write lands at once", async () => {
@@ -939,6 +1021,41 @@ describeDev("the global c inside a callback anod runs", () => {
 	});
 });
 
+/*
+ * A revoke hook is outside code, as a listener is: it runs when whatever
+ * ends the run does, a re-run a reader's run pulls as well as a disposal
+ * at idle, and the global c writes from it the same way in both.
+ */
+describeDev("the global c inside a revoke hook", () => {
+	test("writes on a disposal at idle and on a re-run a reader pulls", () => {
+		const G = c;
+		const s = G.signal(0);
+		const g = G.signal(0);
+		const results: string[] = [];
+		const t = G.task((c) => {
+			const v = c.get(s);
+			c.revoke(() => {
+				try {
+					G.set(g, v + 10);
+					results.push("ok");
+				} catch (err) {
+					results.push(isInside(err) ? "INSIDE" : String(err));
+				}
+			});
+			return c.suspend(() => {});
+		}, 0);
+		const e = G.effect((c) => {
+			c.get(s);
+			c.get(t);
+		});
+		G.set(s, 1);
+		G.dispose(e);
+		G.dispose(t);
+		expect(results).toEqual(["ok", "ok"]);
+		expect(G.peek(g)).toBe(11);
+	});
+});
+
 const OUTSIDE = /context from a run outside its tree/;
 
 /** What a call throws: its message, raw or in the Defect it is wrapped in. */
@@ -957,41 +1074,6 @@ function messageOf(fn: () => unknown): string {
  * steps, posts and hooks of what it owns. Kept past its fn and used from
  * a run of another tree, it throws.
  */
-/*
- * A revoke hook is outside code, as a listener is: it runs when whatever
- * ends the run does, a re-run a reader's run pulls as well as a disposal
- * at idle, and the global c writes from it the same way in both.
- */
-describeDev("the global c inside a revoke hook", () => {
-    test("writes on a disposal at idle and on a re-run a reader pulls", () => {
-        const G = c;
-        const s = G.signal(0);
-        const g = G.signal(0);
-        const results: string[] = [];
-        const t = G.task((c) => {
-            const v = c.get(s);
-            c.revoke(() => {
-                try {
-                    G.set(g, v + 10);
-                    results.push("ok");
-                } catch (err) {
-                    results.push(isInside(err) ? "INSIDE" : String(err));
-                }
-            });
-            return c.suspend(() => {});
-        }, 0);
-        const e = G.effect((c) => {
-            c.get(s);
-            c.get(t);
-        });
-        G.set(s, 1);
-        G.dispose(e);
-        G.dispose(t);
-        expect(results).toEqual(["ok", "ok"]);
-        expect(G.peek(g)).toBe(11);
-    });
-});
-
 describeDev("a root's context from a run outside its tree", () => {
 	test("a root's c in a compute, a step and a post of its tree does not throw", async () => {
 		const s = c.signal(1);

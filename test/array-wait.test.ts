@@ -1,5 +1,5 @@
 import { describe, test, expect, describeSrc, deferred } from "#test-runner";
-import { c, Defect } from "#anod";
+import { c, Defect, Status } from "#anod";
 import type { Spawn, Task } from "#anod";
 import type { ReceiverFields } from "#anod-internal";
 
@@ -354,5 +354,36 @@ describeSrc("an array wait that ends while it binds its tasks", () => {
 		const fib = ti._fib;
 		const waiters = fib === null ? [] : [fib._wait1, ...(fib._waiters || [])];
 		expect(waiters.includes(sp)).toBe(false);
+	});
+});
+
+describeSrc("an array wait dropped by a re-run", () => {
+	/** A re-run ends the wait: it lets go of its tasks and partial
+	 *  results then, not at the node's next array wait, which may never
+	 *  come. */
+	test("lets go of the tasks it waited on", async () => {
+		const never = new Promise<never>(() => { });
+		const s = c.signal(0);
+		const k = c.signal(0);
+		let tasks: Task<number>[] = [];
+		let sp!: Spawn;
+		c.root((r) => {
+			r.effect((c) => {
+				c.get(k);
+				tasks = [c.task<number>(() => never), c.task<number>(() => never)];
+			});
+			sp = r.spawn((c) => {
+				if (c.get(s) === 0) {
+					c.suspend(tasks, () => { });
+				}
+			});
+		});
+		const old = tasks[0];
+		c.set(s, 1);
+		c.set(k, 1);
+		await settle();
+		expect(old.is(Status.Disposed)).toBe(true);
+		const fib = sp._fib as unknown as { _arr: { _tasks: unknown[] | null } };
+		expect((fib._arr._tasks || []).includes(old)).toBe(false);
 	});
 });

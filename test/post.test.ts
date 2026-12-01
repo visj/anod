@@ -962,6 +962,26 @@ describe("c.post()", () => {
             expect([c.peek(outer), outer.is(Status.Error)]).toEqual([2, false]);
         });
 
+        test("a post made in a post whose fn then throws goes on, and sends its request", async () => {
+            const { request, sent, take } = requests();
+            const ch = c.channel(1);
+            expect(() => c.post(ch, (c) => {
+                c.set(ch, 2);
+                c.post(ch, (c) => {
+                    c.set(ch, (v) => v + 10);
+                    request(c, "inner");
+                });
+                request(c, "outer");
+                throw new Error("outer");
+            })).toThrow();
+            /** The outer post never was on the channel: its write is gone,
+             *  and the inner one's updater lands on the value from before. */
+            expect([c.peek(ch), ch.is(Status.Loading), sent]).toEqual([11, true, ["inner"]]);
+            take("inner").ok();
+            await tick();
+            expect([c.peek(ch), ch.is(Status.Loading), c.error(ch)]).toEqual([11, false, null]);
+        });
+
         test("a waiter in a batch reads the whole batch when it sees the error", () => {
             const s = c.signal(1), s2 = c.signal(10);
             const saw: string[] = [];
@@ -1565,6 +1585,30 @@ describe("c.post()", () => {
             c.dispose(r);
             take("a").ok(3);
             expect([c.peek(t), t.is(Status.Loading)]).toEqual([3, false]);
+        });
+
+        test("posts made in a cleanup and in a recover handler run and land", () => {
+            const ch = c.channel(0);
+            const r = c.root((r) => {
+                r.recover(() => {
+                    r.post(ch, (c) => {
+                        c.set(ch, (v) => v + 1);
+                    });
+                });
+                r.effect((c) => {
+                    c.cleanup(() => {
+                        c.post(ch, (c) => {
+                            c.set(ch, (v) => v + 10);
+                        });
+                    });
+                });
+                r.effect(() => {
+                    throw new Error("x");
+                });
+            });
+            expect(c.peek(ch)).toBe(1);
+            c.dispose(r);
+            expect([c.peek(ch), ch.is(Status.Loading)]).toEqual([11, false]);
         });
 
         test("a channel disposed while a post is unsettled is left alone, and the post's other writes land", () => {

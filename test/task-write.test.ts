@@ -484,6 +484,27 @@ describe("a plain write to a task that waits on a callback", () => {
     });
 });
 
+describe("plain writes to a settled task in one batch", () => {
+    test("a write that changes its value and one that puts it back both reach its readers", async () => {
+        const t = c.task(async () => 0);
+        await tick();
+        let runs = 0;
+        const r = c.root((r) => {
+            r.effect((c) => {
+                c.get(t);
+                runs++;
+            });
+        });
+        c.batch(() => {
+            c.set(t, 1);
+            c.set(t, 0);
+        });
+        expect(c.peek(t)).toBe(0);
+        expect(runs).toBe(2);
+        c.dispose(r);
+    });
+});
+
 describe("a plain write to a failed task", () => {
     test("replaces the error: readers get the value, not a throw", async () => {
         const t = c.task(() => Promise.reject(new Error("net")), 1);

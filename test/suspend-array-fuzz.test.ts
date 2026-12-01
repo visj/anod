@@ -3,7 +3,7 @@ import { c, Status } from "#anod";
 import type { Defect, Signal, Task } from "#anod";
 
 /**
- * A seeded fuzzer of array waits, from break-it round 11.
+ * A seeded fuzzer of array waits.
  *
  * A spawn array-waits on a random array of tasks (duplicates allowed), a
  * signal, plain values and thenables, and may wait again on its tasks in

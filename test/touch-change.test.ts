@@ -1,5 +1,5 @@
 import { describe, test, expect } from "#test-runner";
-import { c, Status } from "#anod";
+import { c, Mode, Status } from "#anod";
 import type { Compute } from "#anod";
 
 /* c.touch(s, fn): changes a value in place, and notifies. fn runs     */
@@ -307,5 +307,42 @@ describe("c.touch(compute, fn)", () => {
     expect(() => c.touch(comp, () => c.dispose(r))).not.toThrow();
     expect(comp.is(Status.Disposed)).toBe(true);
     expect(() => c.touch(comp)).toThrow();
+  });
+
+  test("on a lazy compute that never ran, it runs first, in a batch too", () => {
+    const s = c.signal(1);
+    for (const batched of [false, true]) {
+      let runs = 0;
+      const m = c.compute((c) => {
+        runs++;
+        return { v: c.get(s) };
+      }, void 0, Mode.Lazy);
+      let got = -1;
+      const touch = () => c.touch(m, (o) => {
+        got = o.v;
+        o.v = 7;
+      });
+      if (batched) {
+        c.batch(touch);
+      } else {
+        touch();
+      }
+      expect([runs, got, (c.peek(m) as { v: number }).v]).toEqual([1, 1, 7]);
+    }
+  });
+
+  test("a run that brings it up to date and disposes it: fn is not called, and nothing throws", () => {
+    const s = c.signal(0);
+    let ran = false;
+    const m: Compute<{ v: number }> = c.compute((c) => {
+      if (c.get(s) > 0) {
+        c.dispose(m);
+      }
+      return { v: 1 };
+    });
+    c.set(s, 1);
+    expect(() => c.touch(m, () => (ran = true))).not.toThrow();
+    expect(ran).toBe(false);
+    expect(m.is(Status.Disposed)).toBe(true);
   });
 });

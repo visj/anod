@@ -138,6 +138,21 @@ describe("batch", () => {
             expect(log).toEqual([[0, 0], [1, 0], [1, 1]]);
         });
 
+        test("inside a run, a throw in the batch fn reaches the code around it as it is", () => {
+            const caught: unknown[] = [];
+            const e = c.effect((c) => {
+                try {
+                    c.batch(() => {
+                        throw "b";
+                    });
+                } catch (err) {
+                    caught.push(err);
+                }
+            });
+            expect(caught).toEqual(["b"]);
+            c.dispose(e);
+        });
+
         test("a throw in an inner batch caught inside the outer one keeps every write", () => {
             const s1 = c.signal(0);
             const s2 = c.signal(0);

@@ -3,10 +3,10 @@ import { c, Mode, Status, Defect } from "#anod";
 import type { ComputeReader, SpawnReader, TaskReader } from "#anod";
 
 /**
- * Contexts that ended, and the teardown of the run they belonged to: an
- * ended context's c.batch() and c.suspend(), the number a cleanup gets
- * from c.version() in a disposal, and what counts as a node. From
- * break-it round 11.
+ * Contexts that ended, and the teardown of the run they belonged to: what
+ * each method of an ended context does, its c.batch() and c.suspend(),
+ * the number a cleanup gets from c.version() in a disposal, and what
+ * counts as a node.
  */
 
 const tick = () => Promise.resolve();
@@ -101,8 +101,109 @@ const endedSpawn: Record<string, () => SpawnReader> = {
 	}
 };
 
-describe("an ended task's or spawn's c.batch() runs fn when anod is busy", () => {
-	test("inside a batch on the global c, it runs fn instead of throwing ENDED, as its c.set() does", () => {
+/** Fresh senders and victims for one probe. */
+function kit() {
+	return {
+		s: c.signal(0),
+		ch: c.channel(0),
+		victim: c.effect(() => {}),
+		stale: c.compute(() => 1)
+	};
+}
+type Kit = ReturnType<typeof kit>;
+
+/**
+ * The methods both a task's and a spawn's context have, and what an
+ * ended one does (async.md, "A task's or spawn's c belongs to one run"):
+ * everything throws, but suspend() is a wait that never runs,
+ * revoke()/cleanup()/defer() run fn at once, and peek() reads.
+ */
+const SHARED: Array<[string, (x: TaskReader | SpawnReader, k: Kit) => unknown, string]> = [
+	["get", (x, k) => x.get(k.s), "ENDED"],
+	["peek", (x, k) => x.peek(k.s), "ok"],
+	["set", (x, k) => x.set(k.s, 1), "ENDED"],
+	["touch", (x, k) => x.touch(k.s), "ENDED"],
+	["batch", (x) => x.batch(() => 1), "ENDED"],
+	["signal", (x) => x.signal(0), "ENDED"],
+	["channel", (x) => x.channel(0), "ENDED"],
+	["root", (x) => x.root(() => {}), "ENDED"],
+	["shield", (x) => x.shield(), "ENDED"],
+	["loading()", (x) => x.loading(), "ENDED"],
+	["loading(x)", (x, k) => x.loading(k.s), "ENDED"],
+	["error", (x, k) => x.error(k.s), "ENDED"],
+	["is", (x) => x.is(Status.Disposed), "ENDED"],
+	["dispose(node)", (x, k) => x.dispose(k.victim), "ENDED"],
+	["dispose()", (x) => x.dispose(), "ENDED"],
+	["refresh(node)", (x, k) => x.refresh(k.stale), "ENDED"],
+	["refresh()", (x) => x.refresh(), "ENDED"],
+	["suspend", (x) => x.suspend(new Promise(() => {}), () => {}), "ok"],
+	["revoke", (x) => x.revoke(() => {}), "ok"],
+	["cleanup", (x) => x.cleanup(() => {}), "ok"],
+	["defer", (x) => x.defer(() => {}), "ok"]
+];
+
+/** current(), version(), and whether revoke(), cleanup() and defer() ran fn at once. */
+function fallbacks(x: TaskReader | SpawnReader): unknown[] {
+	const ran: string[] = [];
+	x.revoke(() => ran.push("revoke"));
+	x.cleanup(() => ran.push("cleanup"));
+	x.defer(() => ran.push("defer"));
+	return [x.current(), x.version(), ran];
+}
+
+describe("each method of an ended context", () => {
+	for (const [cause, make] of Object.entries(endedTask)) {
+		test("a task's context ended by " + cause + ": each method throws ENDED but the few whose fallback stale code wants", () => {
+			const got: string[] = [];
+			const want: string[] = [];
+			for (const [name, call, expected] of SHARED) {
+				const k = kit();
+				got.push(name + "=" + outcome(() => call(make(), k)));
+				want.push(name + "=" + expected);
+			}
+			for (const [name, call] of [
+				["equal", (x: TaskReader) => x.equal()],
+				["refuse", (x: TaskReader) => x.refuse("r")]
+			] as const) {
+				got.push(name + "=" + outcome(() => call(make())));
+				want.push(name + "=ENDED");
+			}
+			expect(got).toEqual(want);
+			expect(fallbacks(make())).toEqual([false, -1, ["revoke", "cleanup", "defer"]]);
+		});
+	}
+
+	for (const [cause, make] of Object.entries(endedSpawn)) {
+		test("a spawn's context ended by " + cause + ": each method throws ENDED but the few whose fallback stale code wants", () => {
+			const got: string[] = [];
+			const want: string[] = [];
+			const own: Array<[string, (x: SpawnReader, k: Kit) => unknown]> = [
+				["compute", (x) => x.compute(() => 1)],
+				["task", (x) => x.task(() => 1)],
+				["effect", (x) => x.effect(() => {})],
+				["spawn", (x) => x.spawn(() => {})],
+				["subscribe", (x, k) => x.subscribe(k.s, () => {})],
+				["post", (x, k) => x.post(k.ch, () => {})],
+				["recover", (x) => x.recover(() => {})]
+			];
+			for (const [name, call, expected] of SHARED) {
+				const k = kit();
+				got.push(name + "=" + outcome(() => call(make(), k)));
+				want.push(name + "=" + expected);
+			}
+			for (const [name, call] of own) {
+				const k = kit();
+				got.push(name + "=" + outcome(() => call(make(), k)));
+				want.push(name + "=ENDED");
+			}
+			expect(got).toEqual(want);
+			expect(fallbacks(make())).toEqual([false, -1, ["revoke", "cleanup", "defer"]]);
+		});
+	}
+});
+
+describe("an ended task's or spawn's c.batch() while anod is busy", () => {
+	test("inside a batch on the global c, it throws ENDED without running fn, as its c.set() does", () => {
 		const old = endedSpawn["a re-run"]();
 		const s = c.signal(0);
 		let ran = false;
@@ -113,7 +214,7 @@ describe("an ended task's or spawn's c.batch() runs fn when anod is busy", () =>
 		expect(ran).toBe(false);
 	});
 
-	test("inside another node's run, a stale task context's batch runs fn", () => {
+	test("inside another node's run, a stale task context's batch throws ENDED without running fn", () => {
 		const old = endedTask["a disposal"]();
 		let ran = false;
 		let result = "";
@@ -127,7 +228,7 @@ describe("an ended task's or spawn's c.batch() runs fn when anod is busy", () =>
 	});
 });
 
-describe("a sync effect's and compute's cleanups get -1 from c.version() when a disposal tears the run down", () => {
+describe("c.version() in the cleanups of a disposal", () => {
 	test("on disposal, a cleanup of each kind gets its own run's number", () => {
 		const log: Array<[string, number, number]> = [];
 		const r = c.root((r) => {
@@ -161,7 +262,7 @@ describe("a sync effect's and compute's cleanups get -1 from c.version() when a 
 	});
 });
 
-describe("c.suspend() through an ended context leaves a rejecting promise unhandled", () => {
+describe("c.suspend() through an ended context lets go of a rejecting promise quietly", () => {
 	test("a stale listener's suspend on a promise that rejects: the rejection is discarded", async () => {
 		const old = endedSpawn["a re-run"]();
 		let resumed = 0;
@@ -184,7 +285,7 @@ describe("c.suspend() through an ended context leaves a rejecting promise unhand
 	});
 });
 
-describe("in the minified and closure builds, a plain object with a short key is taken for a node", () => {
+describe("a plain object with a short key is a plain value, in the minified and closure builds too", () => {
 	const keys: string[] = [];
 	for (let i = 0; i < 26; i++) {
 		keys.push(String.fromCharCode(97 + i), String.fromCharCode(65 + i));

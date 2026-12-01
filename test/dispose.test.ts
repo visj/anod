@@ -2,7 +2,7 @@ import { describe, test, expect, expectCollected, thrown, deferred } from "#test
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import type { Disposable } from "#anod-internal";
-import type { Compute, Effect, Root, RootContext, Signal, Spawn, Subscribe, Task } from "#anod";
+import type { Compute, Effect, EffectReader, Root, RootContext, Signal, Spawn, SpawnReader, Subscribe, Task, TaskReader } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -699,6 +699,65 @@ describe("a dispose made while busy is scheduled", () => {
         c.set(t, 1);
         expect(during).toEqual([false, false, false, false, 1]);
         expect([k.is(Status.Disposed), e2.is(Status.Disposed), a.is(Status.Disposed), r2.is(Status.Disposed)]).toEqual([true, true, true, true]);
+    });
+
+    test("c.dispose(), c.refresh() and c.set() in a step, a recover handler and a root's fn take effect when it ends", async () => {
+        const places: Record<string, (body: (x: EffectReader | SpawnReader | TaskReader | RootContext) => void) => void> = {
+            "a spawn's step": (body) => {
+                c.spawn((c) => {
+                    c.suspend(tick(), () => body(c));
+                });
+            },
+            "a task's step": (body) => {
+                c.task((c) => {
+                    c.suspend(tick(), () => {
+                        body(c);
+                        return 1;
+                    });
+                });
+            },
+            "a recover handler": (body) => {
+                c.root((r) => {
+                    r.effect((c) => {
+                        c.recover(() => body(c));
+                        throw "x";
+                    });
+                });
+            },
+            "a root's fn": (body) => {
+                c.root((r) => body(r));
+            }
+        };
+        const results: string[] = [];
+        for (const [name, place] of Object.entries(places)) {
+            const a = c.signal(0);
+            const victim = c.effect(() => {});
+            const src = c.signal(0);
+            let runs = 0;
+            const k = c.compute((c) => {
+                runs++;
+                return c.get(src);
+            });
+            c.effect((c) => {
+                c.get(k);
+            });
+            let mid = "";
+            place((x) => {
+                x.set(a, 1);
+                x.dispose(victim);
+                const before = runs;
+                x.refresh(k);
+                mid = [victim.is(Status.Disposed), runs - before, x.peek(a)].join(",");
+            });
+            await settle();
+            results.push(name + ": " + mid + " / " + [victim.is(Status.Disposed), runs, c.peek(a)].join(","));
+        }
+        expect(results).toEqual([
+            "a spawn's step: false,0,0 / true,2,1",
+            "a task's step: false,0,0 / true,2,1",
+            "a recover handler: false,0,0 / true,2,1",
+            "a root's fn: false,0,0 / true,2,1"
+        ]);
     });
 
     test("a compute disposed inside a batch still reads its value until the batch ends, then throws", () => {

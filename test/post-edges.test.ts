@@ -6,7 +6,7 @@ import type { Channel, Post } from "#anod";
 /*
  * Posts at their edges: a thenable request waiting for its turn, an
  * onReject given without an onResolve, and an updater that throws while
- * the channel holds an error. From break-it round 11.
+ * the channel holds an error.
  */
 
 const settle = async (n = 10) => {
@@ -59,14 +59,13 @@ function errorOf(ch: Channel<number>): string | null {
 
 describe("a thenable passed to a post's suspend()", () => {
     /**
-     * The guide: docs/guide/posts.md: "A thenable passed to
-     * `c.suspend()` is a request already sent, which nothing can order:
-     * its answer is taken in the post's turn." and "An `onReject` that
-     * returns handles the failure: the post settles, and the channel
-     * keeps no error." A rejection the post's onReject handles is no
-     * unhandled rejection; a task's c.suspend(promise) attaches its
-     * handlers at once (waitPromise), and twoEnds()/quiet() exist so that
-     * anod never leaves a thenable it was given unhandled.
+     * docs/guide/posts.md: "A thenable passed to `c.suspend()` is a
+     * request already sent, which nothing can order: its answer is taken
+     * in the post's turn." and "An `onReject` that returns handles the
+     * failure: the post settles, and the channel keeps no error." A
+     * rejection the post's onReject handles is no unhandled rejection,
+     * as with a task's c.suspend(promise): anod never leaves a thenable
+     * it was given unhandled, even one whose turn has not come yet.
      */
     test("rejecting while it waits behind an older post is no unhandled rejection, though onReject handles it", () => {
         const out = runIsolated(`
@@ -87,10 +86,9 @@ describe("a thenable passed to a post's suspend()", () => {
     });
 
     /**
-     * The guide: as above; and "A throw while `c.post()` runs ... its
-     * request is never sent". The thenable it was given is dropped
-     * (runPost's catch sets _send = REGRET, src/_async.js:1311) without
-     * handlers, where a task's dropped wait never leaves one unhandled.
+     * As above; and "A throw while `c.post()` runs ... its request is
+     * never sent". The thenable it was given is dropped, and handled all
+     * the same, as a task's dropped wait is.
      */
     test("a post whose fn throws after suspend(thenable) leaves no unhandled rejection behind", () => {
         const out = runIsolated(`
@@ -111,14 +109,13 @@ describe("a thenable passed to a post's suspend()", () => {
 
 describe("c.suspend(request, undefined, onReject) in a post", () => {
     /**
-     * The guide: docs/guide/posts.md: "`c.suspend(request,
-     * onResolve, onReject)`: the answer runs `onResolve`, or `onReject`
-     * with a `Defect`, as the post's next step ... An `onReject` that
-     * returns handles the failure: the post settles, and the channel
-     * keeps no error." types/async.d.ts types Post.suspend's onResolve as
-     * optional with onReject given (`onResolve?`, `onReject?`), so this
+     * docs/guide/posts.md: "`c.suspend(request, onResolve, onReject)`:
+     * the answer runs `onResolve`, or `onReject` with a `Defect`, as the
+     * post's next step ... An `onReject` that returns handles the
+     * failure: the post settles, and the channel keeps no error."
+     * Post.suspend's onResolve is optional with onReject given, so this
      * call type-checks. A spawn's c.suspend(promise, undefined, onReject)
-     * runs onReject (suspend sets onResolve = keep).
+     * runs onReject too.
      */
     test("a setup request: onReject runs and handles the failure", () => {
         const ch = c.channel(1);
@@ -137,7 +134,6 @@ describe("c.suspend(request, undefined, onReject) in a post", () => {
         expect(errorOf(ch)).toBe(null);
         expect(ch.is(Status.Loading)).toBe(false);
     });
-
 
     test("a thenable request: onReject runs and handles the failure, as a spawn's does", async () => {
         const ch = c.channel(1);
@@ -169,16 +165,22 @@ describe("c.suspend(request, undefined, onReject) in a post", () => {
 
 describe("an updater that throws while the channel holds an error", () => {
     /**
-     * The guide: docs/guide/posts.md: "The error stays until
-     * the channel is written again, by a plain write or by a post", and
-     * docs/1.0-api.md §10: an updater "that throws writes nothing, and is
-     * thrown by the flush as a PANIC". With no post in flight a plain
-     * updater that throws leaves the error in place (pinned below as the
-     * reference); with an unrelated post in flight the same call ends the
-     * error, though it wrote nothing. 1.0-api §10 names this shape as
-     * what the design avoids: the two modes of an updater disagreeing
-     * "because of an unrelated write".
+     * docs/guide/posts.md: "The error stays until the channel is written
+     * again, by a plain write or by a post", and docs/1.0-api.md §10: an
+     * updater "that throws writes nothing, and is thrown by the flush as
+     * a PANIC". So the error stays, with or without a post in flight: an
+     * unrelated write must not make the two modes of an updater disagree.
      */
+    test("with no post in flight, a plain updater that throws leaves the error in place", () => {
+        const ch = c.channel(1);
+        open(ch, 2).fail("boom");
+        expect(() => c.set(ch, () => {
+            throw new Error("updater");
+        })).toThrow();
+        expect(c.peek(ch)).toBe(1);
+        expect(errorOf(ch)).toBe("boom");
+    });
+
     test("while a post is in flight, a plain updater that throws leaves the error in place", () => {
         const ch = c.channel(1);
         const a = open(ch, 2);
@@ -199,7 +201,6 @@ describe("an updater that throws while the channel holds an error", () => {
         expect(errorOf(ch)).toBe("boom");
         b.ok();
     });
-
 
     test("a post's updater that throws leaves the error in place", () => {
         const ch = c.channel(1);

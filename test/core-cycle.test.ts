@@ -399,6 +399,38 @@ describe("deep chains", () => {
         c.set(k, 2);
         expect(seen).toEqual([601, true, 601, 1202]);
     });
+
+    test("a cycle closed at the bottom of a single-dep chain 600 deep is reported as at 10 deep, and the chain recovers", () => {
+        /** Past NOTIFY_DEPTH a single-dep chain is checked on a stack of its
+         *  own: the running node it meets there is the same cycle. */
+        const run = (depth: number, bound: boolean) => {
+            const gate = c.signal(false);
+            const k = c.signal(1);
+            let top!: Compute<number>;
+            const x = c.compute((c) => (c.get(gate) ? c.get(top) : 0) + c.get(k));
+            let p: Compute<number> = x;
+            for (let i = 0; i < depth; i++) {
+                const q = p;
+                p = bound ? c.compute(q, (v: number) => v + 1) : c.compute((c) => c.get(q) + 1);
+            }
+            top = p;
+            const seen: (number | boolean)[] = [];
+            const e = c.effect((c) => {
+                const err = c.error(top);
+                seen.push(err !== null ? isCycle(err) : c.get(top) - depth);
+            });
+            c.set(gate, true);
+            const mid = isCycle(c.peek(x));
+            c.set(gate, false);
+            c.set(k, 5);
+            c.dispose(e);
+            return [mid, (c.peek(top) as number) - depth, seen];
+        };
+        const want = [true, 5, [1, true, 1, 5]];
+        expect(run(10, false)).toEqual(want);
+        expect(run(600, false)).toEqual(want);
+        expect(run(600, true)).toEqual(want);
+    });
 });
 
 describe("runaway effects", () => {

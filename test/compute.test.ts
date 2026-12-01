@@ -484,6 +484,25 @@ describe("compute", () => {
             expect(runs).toBe(3);
             expect(c.peek(c1)).toBe(1);
         });
+
+        test("a compute whose run read nothing, run again by c.refresh(), tracks what it reads now", () => {
+            const s = c.signal(1);
+            let on = false;
+            const comp = c.compute((c) => (on ? c.get(s) * 10 : -1));
+            expect(c.peek(comp)).toBe(-1);
+            on = true;
+            c.refresh(comp);
+            expect(c.peek(comp)).toBe(10);
+            const seen: number[] = [];
+            const e = c.effect(comp, (v) => {
+                seen.push(v);
+            });
+            c.set(s, 2);
+            c.set(s, 3);
+            expect(seen).toEqual([10, 20, 30]);
+            c.dispose(e);
+            c.dispose(comp);
+        });
     });
 
     describe("LAZY", () => {

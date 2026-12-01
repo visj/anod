@@ -1,7 +1,7 @@
-import { describe, describeSrc, test, expect, errorsOf, thrown } from "#test-runner";
+import { describe, describeSrc, test, expect, errorsOf, thrown, deferred } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect, FLAG_SCOPE, disposeRoot, raise } from "#anod-internal";
-import type { Compute, Creator, Effect, Root } from "#anod";
+import type { Compute, Creator, Effect, Root, RootContext } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -197,6 +197,29 @@ describe("a root is its own tree", () => {
         c.set(a, 3);
         expect(runs).toBe(3);
         c.dispose(e);
+    });
+});
+
+describe("reads through a root's c and the global c", () => {
+    test("get(), error() and loading() read, in the root's fn and after it, and subscribe nothing", async () => {
+        const s = c.signal(1);
+        const k = c.compute((c) => c.get(s) * 2);
+        const d = deferred<number>();
+        const t = c.task(() => d.promise);
+        let rootRuns = 0;
+        let kept!: RootContext;
+        const r = c.root((r) => {
+            rootRuns++;
+            // oxlint-disable-next-line anod/no-context-escape -- a root's context after its fn
+            kept = r;
+            expect([r.get(k), r.error(k), r.loading(t), r.loading()]).toEqual([2, null, true, false]);
+        });
+        c.set(s, 2);
+        expect([kept.get(k), c.get(k), c.loading(t), kept.loading(t)]).toEqual([4, 4, true, true]);
+        d.resolve(3);
+        await settle();
+        expect([kept.loading(t), c.get(t), rootRuns]).toEqual([false, 3, 1]);
+        c.dispose(r);
     });
 });
 

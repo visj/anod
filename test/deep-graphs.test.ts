@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
-import { c } from "#anod";
-import type { RootContext, Signal } from "#anod";
+import { c, Mode } from "#anod";
+import type { Compute, RootContext, Signal } from "#anod";
 
 /* Deep graphs: the engine's own walks keep their place on stacks of   */
 /* their own, so a chain far deeper than the call stack still works.   */
@@ -108,3 +108,62 @@ describe("a deep walk wakes in the order a shallow one does", () => {
 	});
 });
 
+describe("a deep walk reaches async nodes and eager computes as a shallow one does", () => {
+	/** Past NOTIFY_DEPTH, a change still runs a task with a waiter again,
+	 *  leaves a lazy task loading until a read, and runs an eager compute,
+	 *  in the same order as five deep. */
+	test("a task with a waiter, a lazy loading task and an eager compute, at 5 and 400 deep", async () => {
+		const settle = async () => {
+			for (let i = 0; i < 10; i++) {
+				await Promise.resolve();
+			}
+		};
+		const run = async (depth: number) => {
+			const s = c.signal(1);
+			const log: string[] = [];
+			const answers: (() => void)[] = [];
+			const r = c.root((r) => {
+				let p: Signal<number> | Compute<number> = s;
+				for (let i = 0; i < depth; i++) {
+					const q: Signal<number> | Compute<number> = p;
+					p = r.compute((c): number => c.get(q));
+				}
+				const end = p;
+				const t = r.task((c) => {
+					const v = c.get(end);
+					log.push("t " + v);
+					return c.suspend((resolve: (x: number) => void) => {
+						answers.push(() => resolve(v * 10));
+					});
+				});
+				r.spawn((c) => {
+					c.suspend(t, (v: number) => {
+						log.push("waiter got " + v);
+					});
+				});
+				r.task((c) => {
+					const v = c.get(end);
+					log.push("lazy " + v);
+					return c.suspend((resolve: (x: number) => void) => {
+						answers.push(() => resolve(v));
+					});
+				});
+				r.compute((c) => {
+					log.push("eager " + c.get(end));
+				}, void 0, Mode.Eager);
+			});
+			log.push("set");
+			c.set(s, 2);
+			log.push("answer");
+			for (const f of answers.splice(0)) {
+				f();
+			}
+			await settle();
+			c.dispose(r);
+			return log;
+		};
+		const shallow = await run(5);
+		expect(shallow).toEqual(["t 1", "lazy 1", "eager 1", "set", "t 2", "eager 2", "answer", "waiter got 20"]);
+		expect(await run(400)).toEqual(shallow);
+	});
+});
