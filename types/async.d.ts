@@ -14,6 +14,7 @@ import type {
 	Effect,
 	EffectContext,
 	Mode,
+	Posted,
 	Reader,
 	ReadonlySignal,
 	Signal,
@@ -45,7 +46,7 @@ declare const CHANNEL: unique symbol;
  * `c.error()` gives it, while `c.get()` gives the value with the failed
  * writes taken back. Like a signal, it has no owner.
  */
-export interface Channel<T = any> extends Signal<T> {
+export interface Channel<T = any> extends Signal<T>, Posted {
 	/** For the type checker only: what c.post() targets. */
 	readonly [CHANNEL]: T;
 }

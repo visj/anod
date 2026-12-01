@@ -293,6 +293,23 @@ export declare var Subscribe: SubscribeConstructor;
 export type Sender<T = any> = Signal<T> | Compute<T>;
 /** What a contextual set() writes to: a signal, a compute or a task. */
 export type Writable<T = any> = Signal<T> | Compute<T>;
+
+declare const POSTED: unique symbol;
+/**
+ * What posts write to: a channel (anod/async). For the type checker
+ * only: c.touch() takes no such sender.
+ */
+export interface Posted {
+	readonly [POSTED]: true;
+}
+
+/**
+ * What c.touch() takes: any sender but a channel. A channel's value is
+ * its writes applied in order, which a failed post takes back and
+ * applies again: a change made in place can't be applied again, so a
+ * channel is written with c.set(), an updater for a change.
+ */
+export type Touchable<T = any> = ReadonlySignal<T> & { readonly [POSTED]?: never };
 export type Receiver = Compute | Effect | Subscribe;
 export type Owner = Root | Effect;
 export type Disposer = Sender | Receiver | Root;
@@ -325,7 +342,7 @@ export interface Writer {
 	 * A write without a new value, for a value changed in place: every
 	 * subscriber runs again. It lands as c.set() does.
 	 */
-	touch(sender: ReadonlySignal): void;
+	touch(sender: Touchable): void;
 	/**
 	 * Runs fn, and its writes land together when it returns. In a run or
 	 * a step, they do already; from outside one, as in a listener, it is
@@ -345,8 +362,8 @@ export interface Writer {
  * take a change made in place back.
  */
 export interface Toucher extends Writer {
-	touch(sender: ReadonlySignal): void;
-	touch<T>(sender: ReadonlySignal<T>, fn: (value: T) => void): void;
+	touch(sender: Touchable): void;
+	touch<T>(sender: Touchable<T>, fn: (value: T) => void): void;
 }
 
 export interface Context extends Toucher {

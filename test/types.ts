@@ -468,7 +468,7 @@ c.root((r) => {
 	});
 });
 
-// c.touch() takes any sender, on every context
+// c.touch() takes any sender but a channel, on every context
 c.root((r) => {
 	r.touch(plain);
 	r.effect((c) => {
@@ -479,6 +479,22 @@ c.root((r) => {
 	});
 });
 c.touch(plain);
+
+// A channel is never touched: a failed post applies its writes again, and a change made in place can't be
+// @ts-expect-error
+c.touch(cart);
+// @ts-expect-error
+c.touch(cart, (l) => l.push(cart as never));
+c.root((r) => {
+	r.effect((c) => {
+		// @ts-expect-error
+		c.touch(cart);
+	});
+	r.post(cart, (c) => {
+		// @ts-expect-error
+		c.touch(cart);
+	});
+});
 
 // No context has a guard()
 c.root((r) => {
