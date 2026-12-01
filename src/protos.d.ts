@@ -1,76 +1,33 @@
 /**
- * What the engine (_core.js) and the async runtime (_async.js) assign to
- * the node classes' prototypes, for TypeScript (tsconfig.src.json): it
- * can't follow an assignment through an alias (`ComputeProto._update =
- * ...`) into another module, nor read @extends and @implements on an
- * ES5 constructor. The closure compiler reads both, and needs none of
- * this. Each interface merges into its class, and lists the interfaces
- * the class implements (types.d.ts): the engine's own fields and
- * methods are typed there. The public methods are typed loosely: their
- * types are the public declarations, in types/.
+ * The node classes' @extends and @implements, for TypeScript
+ * (tsconfig.src.json): it reads neither tag on an ES5 constructor, nor
+ * can it follow what the engine (_core.js) and the async runtime
+ * (_async.js) assign to the prototypes through an alias
+ * (`ComputeProto._update = ...`). Each interface merges into its class
+ * and extends what its JSDoc names, so that the class has the members
+ * the closure compiler checks it for: the engine's interfaces
+ * (types.d.ts) and the public API (anod.d.ts, the externs). Keep each
+ * list the same as the class's tags in _nodes.js.
+ *
+ * Where an engine interface and a public one both declare a method
+ * (get, error), the engine's type wins, and the public one is omitted.
  */
 import type { Factory, ICompute, IEffect, ISubscribe, Owner, Sender } from "./types.js";
 
 export {};
 
-/** A context method, as the engine calls it: anod's public types are in types/. */
-type Method = (...args: any[]) => any;
-
-/** The methods every context has: the global `c`, a root's, an effect's. */
-interface ClockMethods {
-	signal: Method;
-	root: Method;
-	compute: Method;
-	effect: Method;
-	subscribe: Method;
-	task: Method;
-	spawn: Method;
-	channel: Method;
-	post: Method;
-	get: Method;
-	peek: Method;
-	set: Method;
-	touch: Method;
-	batch: Method;
-	refresh: Method;
-	dispose: Method;
-	loading: Method;
-	error: Method;
-}
-
-/** What a node's own context adds: an owner's and a receiver's. */
-interface NodeMethods {
-	is: Method;
-	cleanup: Method;
-	defer: Method;
-	recover: Method;
-	version: Method;
-	revoke: Method;
-	shield: Method;
-	suspend: Method;
-	equal: Method;
-	refuse: Method;
-}
-
 declare module "./_nodes.js" {
-	interface Clock extends Factory, ClockMethods {}
+	interface Defect extends anod.Defect {}
 
-	interface Root extends Clock, Owner {
-		is: Method;
-		cleanup: Method;
-		recover: Method;
-	}
+	interface Clock extends Factory, anod.Factory {}
 
-	interface Signal extends Sender {
-		is: Method;
-	}
+	interface Root extends Clock, Owner, anod.RootContext, anod.Root {}
 
-	/* get() and error() are typed in AsyncReceiver. */
-	interface Compute extends ICompute, Omit<ClockMethods, "get" | "error" | "compute" | "effect" | "subscribe" | "task" | "spawn" | "post">, Omit<NodeMethods, "recover"> {}
+	interface Signal extends Sender, anod.Signal {}
 
-	interface Effect extends IEffect, Omit<ClockMethods, "get" | "error">, Omit<NodeMethods, "equal" | "refuse"> {}
+	interface Compute extends ICompute, Omit<anod.ComputeReader, "get" | "error">, Omit<anod.TaskReader, "get" | "error">, anod.Compute {}
 
-	interface Subscribe extends ISubscribe {
-		is: Method;
-	}
+	interface Effect extends IEffect, Omit<anod.EffectReader, "get" | "error">, Omit<anod.SpawnReader, "get" | "error">, anod.Effect {}
+
+	interface Subscribe extends ISubscribe, anod.Subscribe {}
 }
