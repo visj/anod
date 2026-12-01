@@ -940,7 +940,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 		}
 	});
 
-	test("a step callback that writes its own task's dep re-runs the task, and the old run's result is dropped", async () => {
+	test("a step callback that writes its own task's dep settles the run with its result, then re-runs the task", async () => {
 		const s = c.signal(0);
 		const d = deferred();
 		const runs: number[] = [];
@@ -963,7 +963,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 		await settle();
 		expect(runs).toEqual([0, 1]);
 		expect(t.is(Status.Loading)).toBe(true);
-		expect(c.peek(t)).toBe("seed");
+		expect(c.peek(t)).toBe("old");
 	});
 
 	test("disposing a task in a step callback rejects its other waiters after the step", async () => {

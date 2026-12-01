@@ -345,7 +345,9 @@ describe("refresh() of async nodes", () => {
 		expect(seen).toEqual(["new"]);
 	});
 
-	test("c.refresh() in a task's step replaces its own run, and the task settles with the new run", async () => {
+	/** The step settles its run with what it returns, then the refresh
+	 *  runs the task again: the reader of its loading sees it load again. */
+	test("c.refresh() in a task's step: the run settles, then the task runs again and settles with the new run", async () => {
 		let n = 0;
 		const t = c.task((c) => {
 			const k = ++n;
@@ -363,7 +365,7 @@ describe("refresh() of async nodes", () => {
 		await flush();
 		expect(n).toBe(2);
 		expect(c.peek(t)).toBe("run2");
-		expect(seen).toEqual(["loading", "run2"]);
+		expect(seen).toEqual(["loading", "loading", "run2"]);
 	});
 
 	test("refresh() of a task waiting with callbacks drops the old wait, and only the new run's callback settles it", async () => {

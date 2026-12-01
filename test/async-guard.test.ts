@@ -795,7 +795,7 @@ describe("writes from a step", () => {
 		expect(log).toEqual(["same step"]);
 	});
 
-	test("a task step that writes its own dep re-runs the task, and the old run's result is dropped", async () => {
+	test("a task step that writes its own dep settles the run with its result, then re-runs the task", async () => {
 		const s = c.signal(0);
 		const runs: number[] = [];
 		const t = c.task((c) => {
@@ -816,7 +816,7 @@ describe("writes from a step", () => {
 		await settle();
 		expect(runs).toEqual([0, 1]);
 		expect(t.is(Status.Loading)).toBe(true);
-		expect(c.peek(t)).toBe("seed");
+		expect(c.peek(t)).toBe("old");
 	});
 
 	/** A step is a run: a resolve called in it is queued until the step

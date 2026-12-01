@@ -119,7 +119,7 @@ A step is the run, as the fn is:
 * **Reads are tracked.** `c.get()` in a step subscribes, as in the fn.
 * **Writes land when it returns**, in one tick (see [Writing](basics.md#writing-cset-and-ticks)).
 * **A `c.suspend()` it makes is the next step.** The fn and each step may suspend once; a second throws. Wait on several things at once with an array.
-* **What the last step returns settles the run.** In a task it is the value; in a spawn it is ignored. A thenable it returns is adopted in both: the run settles when it does.
+* **What the last step returns settles the run.** In a task it is the value; in a spawn it is ignored. A thenable it returns is adopted in both: the run settles when it does. It settles before the step's writes land, as the fn's run does: a write to what the node reads runs it again once it has settled.
 * **`onReject(defect)` gets a `Defect`.** Returning handles it: a task settles with what it returns, as with `.then`. Throwing fails the run. Without `onReject`, the failure fails the run, and reaches `c.recover()`.
 * **Without callbacks**, the run ends with the source's outcome: a task settles with its value, or fails with its error.
 

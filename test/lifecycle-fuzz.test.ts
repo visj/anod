@@ -56,14 +56,6 @@ import { c, Status, Defect } from "#anod";
  *   (_owned, _deps, _dep1, _hooks, _owner, _fib, _fn), and no signal or
  *   channel keeps a subscriber.
  *
- * One place where the engine departs from the guide is let through,
- * behind an option that checks the guide's word instead:
- * - strictSettle: a run whose last step writes what the node reads is
- *   revoked (its revoke hooks run, its deferred fns run in the re-run's
- *   teardown), where the guide says what the last step returns settles the
- *   run, and a settled run drops its revoke hooks; the fn's own writes
- *   settle the run first.
- *
  * Debug a seed with runSeed(seed, { ...mode, trace: true }).log.
  */
 
@@ -265,7 +257,7 @@ function runSeed(seed: number, opts: any = {}) {
 			ev(rec, "revoke " + act.n + "." + k);
 			const n = ++act.revokes[k];
 			if (n > 1) bad(name(rec) + " revoke hook ran " + n + " times");
-			if (!act.inFlight && !act.revoked && !act.ambig && !act.replacing) bad(name(rec) + " revoke hook ran for a run that settled");
+			if (!act.inFlight && !act.revoked && !act.replacing) bad(name(rec) + " revoke hook ran for a run that settled");
 			act.finals.forEach((m: number) => { if (m !== 0) bad(name(rec) + " revoke hook ran after a deferred fn"); });
 			act.cleanups.forEach((m: number) => { if (m !== 0) bad(name(rec) + " revoke hook ran after a cleanup"); });
 			act.revoked = true;
@@ -332,18 +324,13 @@ function runSeed(seed: number, opts: any = {}) {
 			if (act.revoked) bad(name(rec) + " revoked step ran");
 			if (gone(rec)) bad(name(rec) + " step ran while disposed");
 			stepHooks(rec, act, cx);
-			let wrote = false;
-			if (rec.spec.pAct && pick(0.3)) { bump(cx); wrote = true; }
+			if (rec.spec.pAct && pick(0.3)) bump(cx);
 			if (rec.spec.stepChild && pick(0.5)) {
-				wrote = true;
 				try { create(rec.spec.stepChild, rec, act, cx); } catch (e) { act.inFlight = false; throw e; }
 			}
 			if (pick(rec.spec.pStepThrow)) { act.inFlight = false; throw token("step", rec, act); }
 			if (left > 1) return suspendChain(rec, act, cx, left - 1);
 			act.inFlight = false;
-			/* the engine revokes a run whose last step's writes run it again, where
-			 * the fn's would not (see opts.strictSettle) */
-			if (wrote && !opts.strictSettle) act.ambig = true;
 			return v;
 		});
 	}
@@ -812,7 +799,7 @@ function runSeed(seed: number, opts: any = {}) {
 					ev(k.rec, "kept revoke");
 					if (!inFlight) { bad("kept revoke hook on a settled run of " + name(k.rec) + " ran"); return; }
 					act.revokes[idx]++;
-					if (!act.inFlight && !act.revoked && !act.ambig) bad(name(k.rec) + " kept revoke hook ran for a run that settled");
+					if (!act.inFlight && !act.revoked) bad(name(k.rec) + " kept revoke hook ran for a run that settled");
 					act.revoked = true;
 				});
 			} catch (e) { bad("kept revoke threw: " + (e.message || e)); }

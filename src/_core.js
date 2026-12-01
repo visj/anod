@@ -4861,11 +4861,6 @@ function tick() {
 	return ++TIME;
 }
 
-/** @returns {number} How many writes are queued. */
-function senderCount() {
-	return SENDER_COUNT;
-}
-
 /** @returns {number} The writes and disposals queued. */
 function pendingWork() {
 	return SENDER_COUNT + DISPOSER_COUNT;
@@ -4986,7 +4981,6 @@ export const CORE = {
 	queueStep,
 	removeDep,
 	runOf,
-	senderCount,
 	tick,
 	track,
 	transact,

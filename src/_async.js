@@ -106,7 +106,6 @@ const {
 	queueStep,
 	removeDep,
 	runOf,
-	senderCount,
 	tick,
 	track,
 	transact,
@@ -3139,17 +3138,12 @@ function relay(node, time) {
 		failed = true;
 	}
 	node._flag &= ~FLAG_CALLBACK;
-	/** A value waits behind the step's own writes, and lands in the same
-	 *  tick: if they made the run stale, its re-run takes over, and the
-	 *  value is dropped, as for a promise (settleIf). A failure settles
-	 *  now, before them, as a sync run's throw does: writes that made
-	 *  the run stale don't lose it, and the re-run they ask for follows. */
+	/** The run settles now, before the step's own writes land, as the
+	 *  fn's run does with what it returns or throws: what the last step
+	 *  returns settles the run, and a write that makes it stale asks for
+	 *  the re-run that follows. */
 	if (failed || result !== REGRET) {
-		if (!failed && senderCount() > 0) {
-			queueSettle(node, result, time, failed);
-		} else {
-			settleIf(node, result, time, failed);
-		}
+		settleIf(node, result, time, failed);
 	}
 }
 

@@ -725,8 +725,9 @@ describeSrc("a run that writes a signal keeps its deps", () => {
 	});
 
 	/**
-	 * The step's write lands before the task settles, and the settle finds
-	 * `k` unchanged: `k` does not re-run, and no effect runs inside its fn.
+	 * The task settles before the step's write lands. The write makes `k`
+	 * stale, and `k` runs again on the task's next read, with no effect
+	 * running inside its fn.
 	 */
 	test("a write from a task's step does not run a dep compute in the middle of its fn", async () => {
 		const s = c.signal(1);
@@ -759,7 +760,9 @@ describeSrc("a run that writes a signal keeps its deps", () => {
 		});
 		c.peek(t);
 		await settle();
-		expect(kRuns).toBe(2);
+		/** The step settled the run before its write landed: the task,
+		 *  which nothing reads, runs again on its next read. */
+		expect(kRuns).toBe(1);
 		c.peek(t);
 		expect(kRuns).toBe(2);
 		expect(nested).toBe(0);
