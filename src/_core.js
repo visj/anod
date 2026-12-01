@@ -4478,10 +4478,11 @@ function requeue(queue, count, total) {
 }
 
 /**
- * Drains a queue of effect nodes: checks staleness, updates, handles
- * errors with defer/recover/dispose, and collects the errors no
- * handler took.
- * @param {Array<Effect>} queue
+ * Drains a queue of effects or subscriptions: checks staleness,
+ * updates, handles errors with defer/recover/dispose, and collects the
+ * errors no handler took. A subscription that throws goes to its
+ * owners' handlers, and is disposed.
+ * @param {Array<Effect | Subscribe>} queue
  * @param {number} count
  * @returns {void}
  */
@@ -4501,32 +4502,6 @@ function flushEffects(queue, count) {
 		} catch (error) {
 			/** The throw ends the activation, a callback suspend's too. A
 			 *  throw before the run clears the flags that queued it. */
-			let err = abortRun(node, error, FLAG_STALE | FLAG_PENDING);
-			if (err !== null) {
-				collect(err);
-			}
-		}
-	}
-}
-
-/**
- * Drains the subscription queue: a subscription runs if its dep changed. One that
- * throws goes to its owners' handlers, and is disposed.
- * @param {number} count
- * @returns {void}
- */
-function flushSubscribes(count) {
-	for (let i = 0; i < count; i++) {
-		let node = SUBSCRIBES[i];
-		SUBSCRIBES[i] = null;
-		try {
-			if (node._flag & FLAG_STALE || (node._flag & FLAG_PENDING && needsUpdate(node))) {
-				FENCE = SEED;
-				node._update();
-			} else {
-				node._flag &= ~(FLAG_STALE | FLAG_PENDING);
-			}
-		} catch (error) {
 			let err = abortRun(node, error, FLAG_STALE | FLAG_PENDING);
 			if (err !== null) {
 				collect(err);
@@ -4701,7 +4676,7 @@ function flush() {
 			}
 			if (SUBSCRIBE_COUNT > 0) {
 				let count = SUBSCRIBE_COUNT;
-				flushSubscribes(count);
+				flushEffects(SUBSCRIBES, count);
 				SUBSCRIBE_COUNT = SUBSCRIBE_COUNT > count ? requeue(SUBSCRIBES, count, SUBSCRIBE_COUNT) : 0;
 			}
 			if (cycle++ >= 1e5) {
