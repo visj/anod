@@ -71,9 +71,9 @@ class IFiber {
 		this._arg;
 		/** @type {number} */
 		this._wseq;
-		/** @type {?} */
+		/** @type {IArrayWait | null} */
 		this._arr;
-		/** @type {?} A Signal or null: this file can't name the classes. */
+		/** @type {Sender | null} A Signal, made on first use (statusOf). */
 		this._status;
 	}
 }
@@ -308,6 +308,45 @@ class ISubscribe {
 }
 
 /**
+ * The state of a node's array waits (ArrayWait), kept in its fiber for
+ * the next.
+ * @interface
+ */
+class IArrayWait {
+	constructor() {
+		/** @type {AsyncReceiver} */
+		this._node;
+		/** @type {Array<ICompute | boolean | null> | null} */
+		this._tasks;
+		/** @type {Array<*> | null} */
+		this._results;
+		/** @type {number} */
+		this._blocked;
+		/** @type {number} */
+		this._left;
+	}
+}
+
+/**
+ * The hooks of an activation a write took the place of, taken off its
+ * task: a plain object, which clearHusk() tears down (supersede).
+ * @interface
+ * @extends {Hooked}
+ */
+class Husk {
+	constructor() {
+		/** @type {Array<Receiver> | null} Always null: a task owns no children. */
+		this._owned;
+		/** @type {AsyncReceiver} */
+		this._node;
+		/** @type {number} The run the hooks belong to. */
+		this._run;
+		/** @type {Context | null | undefined} Set in the development build only. */
+		this._ctx;
+	}
+}
+
+/**
  * A node's cleanups, deferred fns, revoke hooks and recover handlers, in
  * its _hooks field: null, a single fn, or [fn, kind] pairs from the
  * second on, in the order they were registered. The kind is 0 for a
@@ -325,5 +364,6 @@ export {
 	Receiver, AsyncReceiver,
 	Context, Resolver, IFiber,
 	ICompute, IEffect, ISubscribe,
+	IArrayWait, Husk,
 	Hooks
 };

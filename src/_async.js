@@ -57,7 +57,9 @@ import {
 	IEffect,
 	ISubscribe,
 	AsyncSender,
-	AsyncReceiver
+	AsyncReceiver,
+	IArrayWait,
+	Husk
 } from "./types.js";
 
 /** The engine's functions and constants (see CORE in _core.js). */
@@ -184,7 +186,7 @@ function Fiber() {
 	 *  only if its wait is still the same (resumeWaiters).
 	 */
 	this._wseq = 0;
-	/** @type {ArrayWait | null} The state of its array waits, kept for the next. */
+	/** @type {IArrayWait | null} The state of its array waits, kept for the next. */
 	this._arr = null;
 	/** @type {number} The node's activation, as runOf() reads it: the time its run started, or a write took its place. */
 	this._run = 0;
@@ -509,7 +511,7 @@ function supersede(node) {
 	if (node._hooks !== null) {
 		/** A task owns no children: _owned is the prototype's null, and
 		 *  stays so, as writing it would give the node a new shape. */
-		let husk = { _flag: node._flag & (FLAG_DEFER | FLAG_REVOKE), _hooks: node._hooks, _owned: null, _node: node, _run: runOf(node) };
+		let husk = /** @type {Husk} */ ({ _flag: node._flag & (FLAG_DEFER | FLAG_REVOKE), _hooks: node._hooks, _owned: null, _node: node, _run: runOf(node) });
 		node._hooks = null;
 		node._flag &= ~(FLAG_DEFER | FLAG_REVOKE);
 		if (DEV) {
@@ -536,7 +538,7 @@ function supersede(node) {
 /**
  * Runs the hooks of an activation a write took the place of, and tears
  * down what it owned (supersede).
- * @param {?} husk - their hooks, kinds and children, off the node
+ * @param {Husk} husk - their hooks, kinds and children, off the node
  * @returns {void}
  */
 function clearHusk(husk) {
@@ -1910,6 +1912,7 @@ function scanArray(node, tasks, results) {
  * may end the wait and start the next on the same object: each takes
  * the number when it starts, and checks it after (scanWait, bindWait).
  * @constructor
+ * @implements {IArrayWait}
  * @param {AsyncReceiver} node
  */
 function ArrayWait(node) {
@@ -1933,7 +1936,7 @@ function ArrayWait(node) {
  * wait on other things, a wait started before this one. A scan pulls a
  * task, whose settle may resume this wait and end it, inside the scan:
  * the outer scan then finds it over.
- * @param {ArrayWait} wait
+ * @param {IArrayWait} wait
  * @param {*} value
  * @param {boolean} isError
  * @param {boolean} failed - a task's failure ended it
@@ -1969,7 +1972,7 @@ function endWait(wait, value, isError, failed, seq) {
  * brings the tasks after the one it is blocked on up to date. A pull may
  * settle a task that ends the wait, and its callback may start the next
  * on the same object: the bind stops there.
- * @param {ArrayWait} wait
+ * @param {IArrayWait} wait
  * @param {number} seq - the wait's number
  * @returns {boolean} whether the wait is still live
  */
@@ -2006,7 +2009,7 @@ function bindWait(wait, seq) {
  * Scans the wait again. A pull in the scan may settle a task that ends
  * the wait, and its callback may start the next on the same object: the
  * scan leaves that one alone.
- * @param {ArrayWait} wait
+ * @param {IArrayWait} wait
  * @param {number} seq - the wait's number
  * @returns {void}
  */
@@ -2037,7 +2040,7 @@ function scanWait(wait, seq) {
  * the others are still bound, and a task with a waiter runs as soon as
  * its deps change, so the scan that the blocked one's settle starts
  * finds them up to date.
- * @param {ArrayWait} wait
+ * @param {IArrayWait} wait
  * @param {ICompute} task
  * @param {*} value
  * @param {boolean} isError
@@ -2066,7 +2069,7 @@ function settleSlot(wait, task, value, isError) {
 /**
  * The scan of an array wait that a member's settle set off (settleSlot),
  * once the tick's writes have landed: if the wait still is.
- * @param {ArrayWait} wait
+ * @param {IArrayWait} wait
  * @param {number} seq - the wait's number
  * @returns {void}
  */
@@ -2079,7 +2082,7 @@ function scanStep(wait, seq) {
 /**
  * Waits on the thenable for a slot of the wait. Reactions run at idle,
  * so they run in a transaction.
- * @param {ArrayWait} wait
+ * @param {IArrayWait} wait
  * @param {!IThenable<*>} thenable
  * @param {number} slot
  * @param {number} seq - the wait's number
@@ -2094,7 +2097,7 @@ function listenSlot(wait, thenable, slot, seq) {
  * wait it was made for still is.
  * @param {*} value
  * @param {boolean} failed
- * @param {ArrayWait} wait
+ * @param {IArrayWait} wait
  * @param {number} slot
  * @param {number} seq
  * @returns {void}
@@ -2110,7 +2113,7 @@ function answerSlot(value, failed, wait, slot, seq) {
  * fails the wait, and rules no task out: a thenable's failure says
  * nothing of the next run, which makes new ones, so a change of any
  * task re-runs the node.
- * @param {ArrayWait} wait
+ * @param {IArrayWait} wait
  * @param {number} slot
  * @param {*} value
  * @param {boolean} failed
@@ -2305,7 +2308,7 @@ function startedLoading(node, flag, time) {
  * reader of c.loading(task) links it after the task, so a check pulls
  * the task first, which may start it loading, then sees the stamp.
  * @param {ICompute} task
- * @returns {Signal}
+ * @returns {Sender}
  */
 function statusOf(task) {
 	let fiber = fiberOf(task);
@@ -2768,7 +2771,7 @@ function wake(waiter, task, value, isError) {
 	if (waiter._flag & FLAG_BLOCKED) {
 		/** A disposed waiter never resumes. */
 		if (!(waiter._flag & FLAG_DISPOSED)) {
-			settleSlot(/** @type {ArrayWait} */(waiter._fib._arr), task, value, isError);
+			settleSlot(/** @type {IArrayWait} */(waiter._fib._arr), task, value, isError);
 		}
 	} else {
 		deliverWait(waiter, value, isError);

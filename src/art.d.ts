@@ -4,8 +4,7 @@
  * bodies; a module's .d.ts takes the place of its .js for TypeScript
  * (tsconfig.src.json). Keep the two in step.
  */
-import type { Signal } from "./_nodes.js";
-import type { AsyncReceiver, Context, ICompute, IEffect } from "./types.js";
+import type { AsyncReceiver, Context, ICompute, IEffect, Sender } from "./types.js";
 
 export interface AsyncRuntime {
 	_writeTask(node: ICompute, value: any): void;
@@ -16,7 +15,7 @@ export interface AsyncRuntime {
 	/** The node itself in production. */
 	_enterSpawn(node: IEffect): Context | IEffect;
 	_runTask(node: ICompute, value: any, state: number, flag: number, time: number, base: number): any;
-	_status(task: ICompute): Signal<any>;
+	_status(task: ICompute): Sender;
 	_statusChanged(task: ICompute, time: number): void;
 	_runSpawn(node: IEffect, value: any, flag: number, base: number): boolean;
 	_settleNotify(node: ICompute, quiet: boolean, rerun?: boolean, since?: number): void;

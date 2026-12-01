@@ -10,6 +10,7 @@ import {
 	ICompute,
 	IEffect,
 	ISubscribe,
+	Husk,
 	Hooks
 } from "./types.js";
 import { AsyncRuntime } from "./art.js";
@@ -2399,7 +2400,7 @@ ClockProto.batch = ComputeProto.batch = function (fn) {
 		checkCurrent(this);
 	}
 	/** An ended context throws, busy or idle, as its c.set() does. */
-	let node = DEV ? nodeOf(this) : this;
+	let node = /** @type {Receiver} */ (DEV ? nodeOf(this) : this);
 	if (IDLE) {
 		ended(node);
 	}
@@ -3393,8 +3394,10 @@ function endContext(node) {
 
 /**
  * The node of a context whose activation lasts. Throws ENDED otherwise.
- * @param {*} ctx
- * @returns {?}
+ * Typed as production sees it, where the context is the node.
+ * @template T
+ * @param {T} ctx
+ * @returns {T}
  */
 function nodeOf(ctx) {
 	let node = liveOf(ctx);
@@ -3406,9 +3409,11 @@ function nodeOf(ctx) {
 
 /**
  * The node of a context, or null once its activation has ended. A
- * node, a root or the global `c` is its own.
- * @param {*} ctx
- * @returns {?}
+ * node, a root or the global `c` is its own. Typed as production sees
+ * it, where the context is the node.
+ * @template T
+ * @param {T} ctx
+ * @returns {T}
  */
 function liveOf(ctx) {
 	let node = ctx._node;
@@ -3629,7 +3634,7 @@ function clearRun(owner) {
  * any of them runs, so each runs exactly once; the recover handlers
  * stay, for the teardown's error (clearRun). It runs with FLAG_CLEANING
  * set: a hook added meanwhile runs at once (addHook).
- * @param {Scope | Receiver} node
+ * @param {Scope | Receiver | Husk} node
  * @returns {Defect | Object | null} the first error, see callHooks()
  */
 function clearHooks(node) {

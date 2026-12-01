@@ -41,8 +41,9 @@ export interface IFiber extends Resolver {
 	_step: any;
 	_arg: any;
 	_wseq: number;
-	_arr: any;
-	_status: any;
+	_arr: IArrayWait | null;
+	/** A Signal, made on first use (statusOf). */
+	_status: Sender | null;
 }
 export declare var IFiber: unknown;
 
@@ -162,6 +163,27 @@ export interface ISubscribe extends Receiver {
 	_value: any;
 }
 export declare var ISubscribe: unknown;
+
+/** The state of a node's array waits (ArrayWait), kept in its fiber. */
+export interface IArrayWait {
+	_node: AsyncReceiver;
+	_tasks: Array<ICompute | boolean | null> | null;
+	_results: any[] | null;
+	_blocked: number;
+	_left: number;
+}
+export declare var IArrayWait: unknown;
+
+/** The hooks of an activation a write took the place of, off its task. */
+export interface Husk extends Hooked {
+	/** Always null: a task owns no children. */
+	_owned: Array<Receiver> | null;
+	_node: AsyncReceiver;
+	_run: number;
+	/** Set in the development build only. */
+	_ctx?: Context | null;
+}
+export declare var Husk: unknown;
 
 /**
  * A node's cleanups, deferred fns, revoke hooks and recover handlers:

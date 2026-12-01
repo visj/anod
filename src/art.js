@@ -2,12 +2,9 @@
  * The type of the async runtime's hooks, the engine's ART: _async.js
  * installs them (install), and the engine calls each only behind a flag
  * or a field that the async runtime alone sets. For the closure
- * compiler's type checks only: nothing here runs. It names the node
- * classes (_nodes.js) as well as the interfaces (types.js), which
- * types.js can't, as the classes implement those.
+ * compiler's type checks only: nothing here runs.
  */
-import { Signal } from "./_nodes.js";
-import { AsyncReceiver, Context, ICompute, IEffect } from "./types.js";
+import { AsyncReceiver, Context, ICompute, IEffect, Sender } from "./types.js";
 
 /**
  * @record
@@ -56,7 +53,7 @@ class AsyncRuntime {
 	_runTask(node, value, state, flag, time, base) { }
 	/**
 	 * @param {ICompute} task
-	 * @returns {Signal}
+	 * @returns {Sender}
 	 */
 	_status(task) { }
 	/**
