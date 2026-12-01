@@ -79,7 +79,7 @@ c.effect((e) => {
 });
 ```
 
-`peek()`, `is()`, `version()` and `current()` work from anywhere, as in the development build.
+`peek()`, `is()` and `version()` work from anywhere, as in the development build.
 
 ### no-outer-context
 
@@ -162,7 +162,6 @@ An async fn or a generator given to a root, a scope, an effect, a compute, a bat
 A method that kind of context doesn't have:
 
 - `suspend()`: only on a task, a spawn or a post.
-- `current()`: only on a task or a spawn.
 - `recover()`: only on a root, a scope, an effect or a spawn.
 - `cleanup()`: not on a post or the global `c`.
 - `defer()`: only on an effect, a compute, a task or a spawn.

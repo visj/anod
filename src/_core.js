@@ -3382,7 +3382,7 @@ ComputeProto.version = EffectProto.version = function () {
  */
 function endContext(node) {
 	let fiber = node._fib;
-	if (fiber !== null && fiber._ctx !== null) {
+	if (DEV && fiber !== null && fiber._ctx !== null) {
 		fiber._ctx._node = null;
 		fiber._ctx = null;
 	}
@@ -3390,26 +3390,34 @@ function endContext(node) {
 
 /**
  * The node of a context whose activation lasts. Throws ENDED otherwise.
+ * Production has no contexts: `c` is the node.
  * @param {*} ctx
  * @returns {?}
  */
 function nodeOf(ctx) {
-	let node = liveOf(ctx);
-	if (node === null) {
-		throw new Error(ENDED);
+	if (DEV) {
+		let node = liveOf(ctx);
+		if (node === null) {
+			throw new Error(ENDED);
+		}
+		return node;
 	}
-	return node;
+	return ctx;
 }
 
 /**
  * The node of a context, or null once its activation has ended. A
- * node, a root or the global `c` is its own.
+ * node, a root or the global `c` is its own, and so is every `c` in
+ * production, which has no contexts.
  * @param {*} ctx
  * @returns {?}
  */
 function liveOf(ctx) {
-	let node = ctx._node;
-	return node === void 0 ? ctx : node;
+	if (DEV) {
+		let node = ctx._node;
+		return node === void 0 ? ctx : node;
+	}
+	return ctx;
 }
 
 /**

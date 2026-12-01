@@ -8,6 +8,8 @@ The public API is declared in `externs/anod.js`, and the async runtime's in `ext
 
 The npm package ships both the minified build, in `dist/`, and the raw source, in `src/`. Bundlers pick the build by default, and the `src` export condition picks the source.
 
+The `development` export condition picks the development build, in `dist/dev/`, which Vite and webpack use in dev mode. It checks how contexts are used: an outer `c` read inside an inner run, the global `c` used inside one, and the `c` of a task's or a spawn's run used after that run has ended, as by a listener nobody removed. Each throws where it happens, where production goes on: there a task's or a spawn's `c` is the node itself, and stale code checks `c.version()` (see [Code that outlives its run](async.md#code-that-outlives-its-run)). Run your tests with it too: Node and test runners pick it with `--conditions=development`.
+
 The context `c` is the node itself, and its methods live on prototypes. Ordinary bundlers can't tree-shake methods out of a prototype, so they keep all of anod, which is about 14 kB minified and gzipped; to my knowledge, only Closure Compiler can drop the methods you don't call. The build mangles anod's internal property names, and the name map ships as `anod/mangle.json`, so a library that extends anod can minify its own code with the same names.
 
 ## Limitations

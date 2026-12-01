@@ -205,17 +205,17 @@ export interface Suspender {
 	suspend<T extends Plain>(value: T): Step<T>;
 }
 
-/** Bound task callback context. It belongs to one activation of the task. */
+/**
+ * Bound task callback context.
+ *
+ * In the development build, `c` belongs to one run: once the node has
+ * run again, a write took the place of its load, or it was disposed, every
+ * method but peek() and version() throws, so code that kept it is told.
+ * In production, `c` is the node, as a compute's or an effect's is: code
+ * that outlives the run captures c.version() and compares it to know it
+ * is stale.
+ */
 export interface TaskContext extends ComputeContext, Suspender {
-	/**
-	 * Whether this run is still the node's current one: false once the
-	 * node has run again, a write took the place of its load, or it was
-	 * disposed. Once it is false, the context throws, except for
-	 * current(), peek(), suspend() (a wait that never resumes),
-	 * cleanup(), defer() and revoke() (their fn runs at once) and
-	 * version() (-1).
-	 */
-	current(): boolean;
 	/**
 	 * Registers fn to run if the run is revoked: a re-run or a disposal
 	 * ends it before it settles, or, on a lazy task, a change ends it
@@ -237,17 +237,10 @@ export interface TaskContext extends ComputeContext, Suspender {
 /** Unbound task callback context. */
 export interface TaskReader extends TaskContext, Reader {}
 
-/** Bound spawn callback context. It belongs to one activation of the spawn. */
+/**
+ * Bound spawn callback context, as a task's (see TaskContext).
+ */
 export interface SpawnContext extends EffectContext, Suspender {
-	/**
-	 * Whether this run is still the node's current one: false once the
-	 * node has run again, a write took the place of its load, or it was
-	 * disposed. Once it is false, the context throws, except for
-	 * current(), peek(), suspend() (a wait that never resumes),
-	 * cleanup(), defer() and revoke() (their fn runs at once) and
-	 * version() (-1).
-	 */
-	current(): boolean;
 	/**
 	 * Registers fn to run if the run is revoked: a re-run or a disposal
 	 * ends it before it settles, or, on a lazy task, a change ends it

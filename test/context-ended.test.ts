@@ -1,12 +1,13 @@
-import { describe, test, expect, deferred } from "#test-runner";
+import { describe, describeDev, describeProd, test, expect, deferred, DEV } from "#test-runner";
 import { c, Mode, Status, Defect } from "#anod";
 import type { ComputeReader, SpawnReader, TaskReader } from "#anod";
 
 /**
  * Contexts that ended, and the teardown of the run they belonged to: what
- * each method of an ended context does, its c.batch() and c.suspend(),
- * the number a cleanup gets from c.version() in a disposal, and what
- * counts as a node.
+ * each method of an ended context does in the development build, its
+ * c.batch() and c.suspend(), what a kept `c` does in production, where
+ * it is the node, the number a cleanup gets from c.version() in a
+ * disposal, and what counts as a node.
  */
 
 const tick = () => Promise.resolve();
@@ -114,9 +115,9 @@ type Kit = ReturnType<typeof kit>;
 
 /**
  * The methods both a task's and a spawn's context have, and what an
- * ended one does (async.md, "A task's or spawn's c belongs to one run"):
- * everything throws, but suspend() is a wait that never runs,
- * revoke()/cleanup()/defer() run fn at once, and peek() reads.
+ * ended one does in the development build (async.md, "A task's or
+ * spawn's c belongs to one run"): everything throws but peek(), which
+ * reads, and version(), which gives -1.
  */
 const SHARED: Array<[string, (x: TaskReader | SpawnReader, k: Kit) => unknown, string]> = [
 	["get", (x, k) => x.get(k.s), "ENDED"],
@@ -136,24 +137,25 @@ const SHARED: Array<[string, (x: TaskReader | SpawnReader, k: Kit) => unknown, s
 	["dispose()", (x) => x.dispose(), "ENDED"],
 	["refresh(node)", (x, k) => x.refresh(k.stale), "ENDED"],
 	["refresh()", (x) => x.refresh(), "ENDED"],
-	["suspend", (x) => x.suspend(new Promise(() => {}), () => {}), "ok"],
-	["revoke", (x) => x.revoke(() => {}), "ok"],
-	["cleanup", (x) => x.cleanup(() => {}), "ok"],
-	["defer", (x) => x.defer(() => {}), "ok"]
+	["suspend", (x) => x.suspend(new Promise(() => {}), () => {}), "ENDED"],
+	["revoke", (x) => x.revoke(() => {}), "ENDED"],
+	["cleanup", (x) => x.cleanup(() => {}), "ENDED"],
+	["defer", (x) => x.defer(() => {}), "ENDED"]
 ];
 
-/** current(), version(), and whether revoke(), cleanup() and defer() ran fn at once. */
-function fallbacks(x: TaskReader | SpawnReader): unknown[] {
+/** version(), and which of the fns given to revoke(), cleanup() and defer() ever ran. */
+async function fallbacks(x: TaskReader | SpawnReader): Promise<unknown[]> {
 	const ran: string[] = [];
-	x.revoke(() => ran.push("revoke"));
-	x.cleanup(() => ran.push("cleanup"));
-	x.defer(() => ran.push("defer"));
-	return [x.current(), x.version(), ran];
+	outcome(() => x.revoke(() => ran.push("revoke")));
+	outcome(() => x.cleanup(() => ran.push("cleanup")));
+	outcome(() => x.defer(() => ran.push("defer")));
+	await settle();
+	return [x.version(), ran];
 }
 
-describe("each method of an ended context", () => {
+describeDev("each method of an ended context", () => {
 	for (const [cause, make] of Object.entries(endedTask)) {
-		test("a task's context ended by " + cause + ": each method throws ENDED but the few whose fallback stale code wants", () => {
+		test("a task's context ended by " + cause + ": each method throws ENDED but peek() and version()", async () => {
 			const got: string[] = [];
 			const want: string[] = [];
 			for (const [name, call, expected] of SHARED) {
@@ -169,12 +171,12 @@ describe("each method of an ended context", () => {
 				want.push(name + "=ENDED");
 			}
 			expect(got).toEqual(want);
-			expect(fallbacks(make())).toEqual([false, -1, ["revoke", "cleanup", "defer"]]);
+			expect(await fallbacks(make())).toEqual([-1, []]);
 		});
 	}
 
 	for (const [cause, make] of Object.entries(endedSpawn)) {
-		test("a spawn's context ended by " + cause + ": each method throws ENDED but the few whose fallback stale code wants", () => {
+		test("a spawn's context ended by " + cause + ": each method throws ENDED but peek() and version()", async () => {
 			const got: string[] = [];
 			const want: string[] = [];
 			const own: Array<[string, (x: SpawnReader, k: Kit) => unknown]> = [
@@ -197,12 +199,12 @@ describe("each method of an ended context", () => {
 				want.push(name + "=ENDED");
 			}
 			expect(got).toEqual(want);
-			expect(fallbacks(make())).toEqual([false, -1, ["revoke", "cleanup", "defer"]]);
+			expect(await fallbacks(make())).toEqual([-1, []]);
 		});
 	}
 });
 
-describe("an ended task's or spawn's c.batch() while anod is busy", () => {
+describeDev("an ended task's or spawn's c.batch() while anod is busy", () => {
 	test("inside a batch on the global c, it throws ENDED without running fn, as its c.set() does", () => {
 		const old = endedSpawn["a re-run"]();
 		const s = c.signal(0);
@@ -262,16 +264,21 @@ describe("c.version() in the cleanups of a disposal", () => {
 	});
 });
 
-describe("c.suspend() through an ended context lets go of a rejecting promise quietly", () => {
-	test("a stale listener's suspend on a promise that rejects: the rejection is discarded", async () => {
+describe("c.suspend() through a kept context lets go of a rejecting promise quietly", () => {
+	/** The development build's ended context throws ENDED; production's
+	 *  `c` is the node, which is not running: INACTIVE. Either way the
+	 *  promise is let go, and its rejection is no unhandled one. */
+	test("a stale listener's suspend on a promise that rejects: the rejection is discarded, and the context throws", async () => {
 		const old = endedSpawn["a re-run"]();
 		let resumed = 0;
-		old.suspend(Promise.reject(new Error("a stale request failed")), () => resumed++, () => resumed++);
+		expect(outcome(() => old.suspend(Promise.reject(new Error("a stale request failed")), () => resumed++, () => resumed++))).toBe(DEV ? "ENDED" : "INACTIVE");
 		/* A macrotask: Node reports an unhandled rejection after the microtasks. */
 		await new Promise((r) => setTimeout(r, 5));
 		expect(resumed).toBe(0);
 	});
+});
 
+describe("c.suspend() in a teardown lets go of a rejecting promise quietly", () => {
 	test("a suspend in the cleanup of a disposed task: the rejection is discarded", async () => {
 		const t = c.task((c) => {
 			c.cleanup(() => {
@@ -442,5 +449,156 @@ describe("c.refuse() and c.equal() from outside the run", () => {
 		expect(seen).toEqual([0, 1]);
 		expect(got).toEqual(["INACTIVE"]);
 		c.dispose(e);
+	});
+});
+
+/*
+ * Production has no contexts: a task's or a spawn's `c` is the node, as
+ * a compute's or an effect's is. Code that kept it learns that it is
+ * stale from c.version(), captured in its run; through it, a read still
+ * throws INACTIVE outside the node's run, and a hook joins the node's
+ * current activation.
+ */
+describeProd("a kept c in production is the node", () => {
+	test("a task's and a spawn's c is the node, whose version() moves on with each run", () => {
+		const s = c.signal(0);
+		let kt!: TaskReader;
+		let ks!: SpawnReader;
+		const t = c.task((c) => {
+			// oxlint-disable-next-line anod/no-context-escape -- what a kept c is in production
+			kt = c;
+			return c.get(s);
+		}, 0, Mode.Eager);
+		const sp = c.spawn((c) => {
+			// oxlint-disable-next-line anod/no-context-escape -- what a kept c is in production
+			ks = c;
+			c.get(s);
+		});
+		expect([(kt as object) === t, (ks as object) === sp]).toEqual([true, true]);
+		const versions = [kt.version(), ks.version()];
+		c.set(s, 1);
+		expect(versions.concat(kt.version(), ks.version()).every((v) => v > 0)).toBe(true);
+		expect([kt.version() > versions[0], ks.version() > versions[1]]).toEqual([true, true]);
+		c.dispose(t);
+		expect(kt.version()).toBe(-1);
+		c.dispose(sp);
+	});
+
+	test("a stale listener's version check bails out after a re-run", async () => {
+		const s = c.signal(0);
+		const ds = [deferred(), deferred()];
+		const log: string[] = [];
+		const sp = c.spawn((c) => {
+			const n = c.get(s);
+			const v = c.version();
+			ds[n].promise.then(() => {
+				if (v !== c.version()) {
+					log.push(n + ":stale");
+					return;
+				}
+				log.push(n + ":current");
+			});
+		});
+		c.set(s, 1);
+		ds[0].resolve();
+		ds[1].resolve();
+		await settle();
+		expect(log).toEqual(["0:stale", "1:current"]);
+		c.dispose(sp);
+	});
+
+	test("a stale listener's version check bails out after a write that took the place of the load", async () => {
+		const d = deferred();
+		const out = c.signal(0);
+		const t = c.task<number>((c) => {
+			const v = c.version();
+			d.promise.then(() => {
+				if (v !== c.version()) {
+					return;
+				}
+				c.set(out, 1);
+			});
+			return c.suspend(new Promise<number>(() => {}));
+		});
+		c.peek(t);
+		c.set(t, 5);
+		d.resolve();
+		await settle();
+		expect([c.peek(t), c.peek(out)]).toEqual([5, 0]);
+		c.dispose(t);
+	});
+
+	test("a stale listener's version check bails out after a disposal: version() is -1", async () => {
+		const d = deferred();
+		const log: number[] = [];
+		const sp = c.spawn((c) => {
+			const v = c.version();
+			d.promise.then(() => {
+				log.push(v === c.version() ? 1 : c.version());
+			});
+		});
+		c.dispose(sp);
+		d.resolve();
+		await settle();
+		expect(log).toEqual([-1]);
+	});
+
+	test("a kept c's get() throws INACTIVE outside the run, as loading(), equal() and refuse() do", () => {
+		const s = c.signal(0);
+		let kt!: TaskReader;
+		let ks!: SpawnReader;
+		const t = c.task((c) => {
+			// oxlint-disable-next-line anod/no-context-escape -- what a kept c does in production
+			kt = c;
+			return c.get(s);
+		}, 0, Mode.Eager);
+		const sp = c.spawn((c) => {
+			// oxlint-disable-next-line anod/no-context-escape -- what a kept c does in production
+			ks = c;
+			c.get(s);
+		});
+		expect([outcome(() => kt.get(s)), outcome(() => ks.get(s))]).toEqual(["INACTIVE", "INACTIVE"]);
+		expect([outcome(() => kt.loading(s)), outcome(() => ks.loading(s))]).toEqual(["INACTIVE", "INACTIVE"]);
+		expect([outcome(() => kt.equal()), outcome(() => kt.refuse("x"))]).toEqual(["INACTIVE", "INACTIVE"]);
+		c.set(s, 1);
+		expect(outcome(() => kt.get(s))).toBe("INACTIVE");
+		expect(c.peek(t)).toBe(1);
+		c.dispose(t);
+		c.dispose(sp);
+	});
+
+	test("a kept c's cleanup registers on the current run, and runs at its teardown", () => {
+		const s = c.signal(0);
+		const log: string[] = [];
+		let kept!: SpawnReader;
+		const sp = c.spawn((c) => {
+			const n = c.get(s);
+			// oxlint-disable-next-line anod/no-context-escape -- what a kept c does in production
+			kept = c;
+			c.cleanup(() => log.push("own " + n));
+		});
+		c.set(s, 1);
+		kept.cleanup(() => log.push("kept"));
+		expect(log).toEqual(["own 0"]);
+		c.set(s, 2);
+		/** Cleanups run last registered first. */
+		expect(log.slice(1)).toEqual(["kept", "own 1"]);
+		c.dispose(sp);
+		expect(log.slice(3)).toEqual(["own 2"]);
+	});
+
+	test("a kept c's cleanup, defer and revoke run at once once the node is disposed", () => {
+		let kept!: TaskReader;
+		const t = c.task((c) => {
+			// oxlint-disable-next-line anod/no-context-escape -- what a kept c does in production
+			kept = c;
+			return 1;
+		});
+		c.dispose(t);
+		const log: string[] = [];
+		kept.cleanup(() => log.push("cleanup"));
+		kept.defer(() => log.push("defer"));
+		kept.revoke(() => log.push("revoke"));
+		expect(log).toEqual(["cleanup", "defer", "revoke"]);
 	});
 });

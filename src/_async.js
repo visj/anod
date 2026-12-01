@@ -213,13 +213,14 @@ function Fiber() {
 }
 
 /**
- * The `c` of one activation of a task. Its methods are the node's, and
- * call them on the node while the activation lasts. Once it has ended,
- * when the node runs again, a write takes the place of its load, or the
- * node is disposed, `_node` is null, and the context throws ENDED: a
- * listener that kept it cannot reach the node's next activation. Its teardown still has it: a cleanup may write through it.
- * Only a task and a spawn get one. A sync compute or effect gets the
- * node itself, as nothing of its run outlives it but its cleanups.
+ * The `c` of one activation of a task, in the development build only.
+ * Its methods are the node's, and call them on the node while the
+ * activation lasts. Once it has ended, when the node runs again, a write
+ * takes the place of its load, or the node is disposed, `_node` is null,
+ * and the context throws ENDED: a listener that kept it is told, at its
+ * next use of it. Its teardown still has it: a cleanup may write through
+ * it. In production, and for a sync compute or effect in both, `c` is
+ * the node itself.
  * @constructor
  * @implements {Context}
  * @implements {anod.TaskReader}
@@ -279,8 +280,6 @@ function Post(target) {
 }
 
 var PostProto = Post.prototype;
-var TaskContextProto = TaskContext.prototype;
-var SpawnContextProto = SpawnContext.prototype;
 
 ComputeProto._readAsync = EffectProto._readAsync = _readAsync;
 
@@ -505,7 +504,7 @@ function supersede(node) {
 	 *  next activation gets a new one meanwhile. A task has no recover
 	 *  handlers: the husk takes all its hooks. */
 	if (node._hooks !== null) {
-		let ctx = node._fib !== null ? node._fib._ctx : null;
+		let ctx = DEV && node._fib !== null ? node._fib._ctx : null;
 		let husk = { _flag: node._flag & (FLAG_DEFER | FLAG_REVOKE), _hooks: node._hooks, _owned: node._owned, _ctx: ctx, _node: node, _run: runOf(node) };
 		node._hooks = node._owned = null;
 		node._flag &= ~(FLAG_DEFER | FLAG_REVOKE);
@@ -732,7 +731,29 @@ function shield() {
 	}
 }
 
-EffectProto.shield = TaskContextProto.shield = SpawnContextProto.shield = shield;
+ComputeProto.shield = EffectProto.shield = shield;
+
+/**
+ * Registers a revoke hook on the node's activation: it runs if a re-run
+ * or a disposal ends the activation before it settles, or the run of a
+ * lazy task goes stale while it loads, before the deferred fns and the
+ * cleanups. An activation that settles drops its revoke hooks unrun.
+ * Registered once the activation has settled, fn can never run, and is
+ * dropped. Disposed, or in a teardown, fn runs at once (addHook).
+ * @this {AsyncReceiver}
+ * @param {function(): void} fn
+ * @returns {void}
+ */
+function revoke(fn) {
+	if (DEV) {
+		checkCurrent(this);
+	}
+	if (this._flag & (FLAG_RUNNING | FLAG_LOADING | FLAG_DISPOSED | FLAG_CLEANING)) {
+		addHook(this, fn, FLAG_REVOKE);
+	}
+}
+
+ComputeProto.revoke = EffectProto.revoke = revoke;
 
 /**
  * Returns this node's Fiber, allocating it into _fib on first use
@@ -754,66 +775,40 @@ function _fiber() {
 
 ComputeProto._fiber = EffectProto._fiber = _fiber;
 
-/**
- * Registers a revoke hook on the context's activation: it runs if a
- * re-run or a disposal ends the activation before it settles, or the
- * run of a lazy task goes stale while it loads, before the deferred fns
- * and the cleanups. An activation that settles drops its revoke hooks
- * unrun. Registered once the activation has settled, fn can never run,
- * and is dropped. On a context that has ended, or in a teardown, fn
- * runs at once (addHook).
- * @this {Context}
- * @param {function(): void} fn
- * @returns {void}
- */
-TaskContextProto.revoke = SpawnContextProto.revoke = function (fn) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	let node = this._node;
-	if (node !== null && !(node._flag & (FLAG_RUNNING | FLAG_LOADING | FLAG_DISPOSED | FLAG_CLEANING))) {
-		return;
-	}
-	addHook(node, fn, FLAG_REVOKE);
-};
-
-/**
- * The activation's own time, its teardown's included, whether a re-run
- * or a disposal ends it: -1 once it has ended.
- * @this {TaskContext | SpawnContext}
- * @returns {number}
- */
-TaskContextProto.version = SpawnContextProto.version = function () {
-	return this._node === null ? -1 : this._node._fib._run;
-};
-
 /* Activation contexts: the `c` of a task's or a spawn's run. */
 
 /**
- * Starts a task's activation: the context of the one before ends, if
- * its teardown has not ended it already, and the run gets a new one.
+ * Starts a task's activation, and gives the `c` of its run: the node
+ * itself, or in the development build a new context, which ends the
+ * one before if its teardown has not ended it already.
  * @param {Compute} node
- * @returns {TaskContext}
+ * @returns {TaskContext | Compute}
  */
 function enterTask(node) {
 	let fiber = node._fiber();
-	if (fiber._ctx !== null) {
-		fiber._ctx._node = null;
+	if (DEV) {
+		if (fiber._ctx !== null) {
+			fiber._ctx._node = null;
+		}
+		return (fiber._ctx = new TaskContext(node));
 	}
-	return (fiber._ctx = new TaskContext(node));
+	return node;
 }
 
 /**
  * Starts a spawn's activation, as enterTask() does a task's.
  * @param {Effect} node
- * @returns {SpawnContext}
+ * @returns {SpawnContext | Effect}
  */
 function enterSpawn(node) {
 	let fiber = node._fiber();
-	if (fiber._ctx !== null) {
-		fiber._ctx._node = null;
+	if (DEV) {
+		if (fiber._ctx !== null) {
+			fiber._ctx._node = null;
+		}
+		return (fiber._ctx = new SpawnContext(node));
 	}
-	return (fiber._ctx = new SpawnContext(node));
+	return node;
 }
 
 /**
@@ -830,281 +825,6 @@ function ctxNode(ctx) {
 	}
 	return node;
 }
-
-/*
- * The methods of a context call the node's own, on the node. Written
- * out one by one, not copied in a loop, so that a compiler that renames
- * properties sees each of them. Most throw ENDED once the activation
- * has ended. A few give what the caller wants of an ended run instead:
- * current() false, suspend() a wait that never resumes, cleanup(),
- * defer() and revoke() run their fn at once, to close what the
- * stale code opened, version() -1, and peek() reads
- * as it does anywhere.
- */
-
-/**
- * Whether the run this context belongs to is still the node's current
- * one: false once the node has run again, a write took the place of its
- * load, or it was disposed. A listener checks it to stop early.
- * @this {Context}
- * @returns {boolean}
- */
-TaskContextProto.current = SpawnContextProto.current = function () {
-	return this._node !== null;
-};
-
-/**
- * @template T
- * @this {Context}
- * @param {Sender<T>} sender
- * @returns {T}
- */
-TaskContextProto.get = SpawnContextProto.get = function (sender) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	return ctxNode(this).get(sender);
-};
-
-/** Reads as peek() does anywhere, an ended context's too. */
-TaskContextProto.peek = SpawnContextProto.peek = peek;
-
-/* The methods a sync run calls too stay on the node, and its context
- * forwards them: on a node they read `this`, with no context to check. */
-
-/**
- * @this {Context}
- * @param {number} flag
- * @returns {boolean}
- */
-TaskContextProto.is = SpawnContextProto.is = function (flag) {
-	return ctxNode(this).is(flag);
-};
-
-/**
- * @this {Context}
- * @returns {void}
- */
-TaskContextProto.refresh = SpawnContextProto.refresh = function (node) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	ctxNode(this).refresh(node);
-};
-
-/**
- * @this {Context}
- * @param {(Sender | Array<Sender>)=} tasks
- * @returns {boolean}
- */
-TaskContextProto.loading = SpawnContextProto.loading = function (tasks) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	return ctxNode(this).loading(tasks);
-};
-
-/**
- * @this {Context}
- * @param {function(): void} fn
- * @returns {void}
- */
-TaskContextProto.cleanup = SpawnContextProto.cleanup = function (fn) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	addHook(this._node, fn, 0);
-};
-
-/**
- * @this {Context}
- * @param {function(): void} fn
- * @returns {void}
- */
-TaskContextProto.defer = SpawnContextProto.defer = function (fn) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	addHook(this._node, fn, FLAG_DEFER);
-};
-
-/**
- * @this {TaskContext}
- * @param {boolean=} eq
- * @returns {void}
- */
-TaskContextProto.equal = function (eq) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	ctxNode(this).equal(eq);
-};
-
-/**
- * @this {TaskContext}
- * @param {*} val
- * @returns {Defect}
- */
-TaskContextProto.refuse = function (val) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	return ctxNode(this).refuse(val);
-};
-
-/**
- * @this {SpawnContext}
- * @param {function(Defect): void} fn
- * @returns {void}
- */
-SpawnContextProto.recover = function (fn) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	ctxNode(this).recover(fn);
-};
-
-/**
- * @template T
- * @this {Context}
- * @param {Sender<T>} sender
- * @param {(function(T): T) | T} value
- * @returns {void}
- */
-TaskContextProto.set = SpawnContextProto.set = function (sender, value) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	ctxNode(this).set(sender, value);
-};
-
-/**
- * @template T
- * @this {Context}
- * @param {Sender<T>} sender
- * @param {(function(T): void)=} fn
- * @returns {void}
- */
-TaskContextProto.touch = SpawnContextProto.touch = function (sender, fn) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	ctxNode(this).touch(sender, fn);
-};
-
-/**
- * @this {SpawnContext}
- * @param {*} depOrFn
- * @param {*=} fnOrSeed
- * @param {*=} optsOrSeed
- * @param {number=} opts
- * @returns {Compute}
- */
-SpawnContextProto.compute = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	return ctxNode(this).compute(depOrFn, fnOrSeed, optsOrSeed, opts);
-};
-
-/**
- * @this {SpawnContext}
- * @param {*} depOrFn
- * @param {*=} fnOrSeed
- * @param {*=} optsOrSeed
- * @param {number=} opts
- * @returns {Compute}
- */
-SpawnContextProto.task = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	return ctxNode(this).task(depOrFn, fnOrSeed, optsOrSeed, opts);
-};
-
-/**
- * @this {SpawnContext}
- * @param {*} depOrFn
- * @param {*=} fnOrOpts
- * @param {*=} optsOrArgs
- * @param {*=} args
- * @returns {Effect}
- */
-SpawnContextProto.effect = function (depOrFn, fnOrOpts, optsOrArgs, args) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	return ctxNode(this).effect(depOrFn, fnOrOpts, optsOrArgs, args);
-};
-
-/**
- * @this {SpawnContext}
- * @param {*} depOrFn
- * @param {*=} fnOrOpts
- * @param {*=} optsOrArgs
- * @param {*=} args
- * @returns {Effect}
- */
-SpawnContextProto.spawn = function (depOrFn, fnOrOpts, optsOrArgs, args) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	return ctxNode(this).spawn(depOrFn, fnOrOpts, optsOrArgs, args);
-};
-
-/**
- * @template U, W, R
- * @this {SpawnContext}
- * @param {Sender<U>} dep
- * @param {function(U, W, R): R} fn
- * @param {W=} args
- * @returns {Subscribe}
- */
-SpawnContextProto.subscribe = function (dep, fn, args) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	return ctxNode(this).subscribe(dep, fn, args);
-};
-
-/**
- * c.signal(), c.root() and c.channel() through a task's or a spawn's
- * context: as every factory, they throw ENDED once its activation has
- * ended.
- * @this {TaskContext | SpawnContext}
- * @param {*} value
- * @returns {Signal}
- */
-TaskContextProto.signal = SpawnContextProto.signal = function (value) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	return ctxNode(this).signal(value);
-};
-
-/**
- * @this {TaskContext | SpawnContext}
- * @param {function(?): void} fn
- * @returns {?}
- */
-TaskContextProto.root = SpawnContextProto.root = function (fn) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	return ctxNode(this).root(fn);
-};
-
-/**
- * @this {TaskContext | SpawnContext}
- * @param {*} value
- * @returns {Compute}
- */
-TaskContextProto.channel = SpawnContextProto.channel = function (value) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	return ctxNode(this).channel(value);
-};
 
 /** A post's context makes them as the global `c` does. */
 PostProto.signal = ClockProto.signal;
@@ -1275,11 +995,9 @@ PostProto.suspend = function (request, onResolve, onReject) {
 		checkCurrent(this);
 	}
 	let flag = this._flag;
-	if (flag & FLAG_SUSPEND) {
-		throw new Error(SUSPEND_TWICE);
-	}
-	if (!(flag & FLAG_RUNNING)) {
-		throw new Error(INACTIVE);
+	if (flag & FLAG_SUSPEND || !(flag & FLAG_RUNNING)) {
+		quietAll(request);
+		throw new Error(flag & FLAG_SUSPEND ? SUSPEND_TWICE : INACTIVE);
 	}
 	this._flag = flag | FLAG_SUSPEND;
 	this._send = request;
@@ -1324,7 +1042,7 @@ PostProto.batch = function (fn) {
 /** A post is no node: it owns nothing, and has no owner. */
 PostProto._type = 0;
 
-ClockProto.post = PostProto.post = SpawnContextProto.post = post;
+ClockProto.post = PostProto.post = post;
 
 /**
  * Lands what a post wrote to its channel in one tick: each write enters
@@ -1839,31 +1557,32 @@ function suspend(source, onResolve, onReject) {
 	}
 	/** A disposed node never resumes, whatever it waits on. A promise
 	 *  it was given gets a handler, so that its rejection isn't
-	 *  unhandled. */
+	 *  unhandled. A context that has ended, in the development build,
+	 *  throws then, as its other methods do. */
 	let node = liveOf(this);
 	if (node === null || node._flag & FLAG_DISPOSED) {
-		if (Array.isArray(source)) {
-			for (let i = 0; i < source.length; i++) {
-				if (isThenable(source[i])) {
-					quiet(source[i]);
-				}
-			}
-		} else if (isThenable(source)) {
-			quiet(/** @type {!IThenable<*>} */(source));
+		quietAll(source);
+		if (node === null) {
+			throw new Error(ENDED);
 		}
 		return;
 	}
 	/** Only a task and a spawn wait: they have a fiber, which keeps
 	 *  their activation (runOf). */
 	if (!(node._flag & FLAG_ASYNC)) {
+		quietAll(source);
 		throw new Error(SUSPEND_SYNC);
 	}
+	/** From outside the run, as a listener that kept `c`: the promise
+	 *  is let go too. */
 	if (!isActive(node)) {
+		quietAll(source);
 		throw new Error(INACTIVE);
 	}
 	/** A run waits on one thing at a time: the fn and each step may
 	 *  suspend once. */
 	if (node._flag & FLAG_SUSPEND) {
+		quietAll(source);
 		throw new Error(SUSPEND_TWICE);
 	}
 	if (onResolve === void 0) {
@@ -2480,7 +2199,7 @@ function stepWait(value, isError, node, time, onResolve, onReject) {
 	}
 }
 
-ComputeProto.suspend = EffectProto.suspend = TaskContextProto.suspend = SpawnContextProto.suspend = suspend;
+ComputeProto.suspend = EffectProto.suspend = suspend;
 
 /**
  * c.suspend(setup): the callback form, setup(resolve, reject). Sets
@@ -3320,6 +3039,24 @@ function twoEnds(promise) {
 }
 
 /**
+ * Lets go of what a suspend that never waits was given: a thenable, or
+ * each thenable of an array, settled or not.
+ * @param {*} source
+ * @returns {void}
+ */
+function quietAll(source) {
+	if (Array.isArray(source)) {
+		for (let i = 0; i < source.length; i++) {
+			if (isThenable(source[i])) {
+				quiet(source[i]);
+			}
+		}
+	} else if (isThenable(source)) {
+		quiet(/** @type {!IThenable<*>} */(source));
+	}
+}
+
+/**
  * Lets a thenable go, settled or not: a rejection is no unhandled one.
  * @param {!IThenable<*>} thenable
  * @returns {void}
@@ -3580,18 +3317,6 @@ function isWaiting(waiter, seq) {
 }
 
 /**
- * @this {Context}
- * @param {Disposer=} node
- * @returns {void}
- */
-TaskContextProto.dispose = SpawnContextProto.dispose = function (node) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	ctxNode(this).dispose(node);
-};
-
-/**
  * The queue of waitsOn()'s walk, which runs no code of anyone's, so
  * never nests. Kept empty between walks.
  * @type {Array<ICompute>}
@@ -3686,10 +3411,281 @@ function dropFiber(node) {
 	}
 }
 
-/* The context methods that a task's and a spawn's context share with
- * the nodes. */
-TaskContextProto.batch = SpawnContextProto.batch = ClockProto.batch;
-TaskContextProto.error = SpawnContextProto.error = ClockProto.error;
+/*
+ * The contexts of the development build. There, a task and a spawn get a
+ * new `c` for each run (enterTask, enterSpawn), whose methods call the
+ * node's own, on the node, while the run lasts. Once it has ended, every
+ * method but peek() and version() throws ENDED: code that kept the old
+ * `c`, such as a listener nobody removed, is a bug, reported where it
+ * uses it. Production has no contexts: a task's or a spawn's `c` is the
+ * node itself, as a compute's or an effect's is, and the code that kept
+ * it checks c.version() to know it is stale.
+ *
+ * Written out one by one, not copied in a loop, so that a compiler that
+ * renames properties sees each of them.
+ */
+if (DEV) {
+	var TaskContextProto = TaskContext.prototype;
+	var SpawnContextProto = SpawnContext.prototype;
+
+	TaskContextProto.shield = SpawnContextProto.shield = shield;
+
+	/**
+	 * Ended, a context throws ENDED, as for every method but peek() and
+	 * version(): stale code that registers a hook is a bug, which the
+	 * development build reports, where production runs the hook in the
+	 * node's current activation.
+	 * @this {Context}
+	 * @param {function(): void} fn
+	 * @returns {void}
+	 */
+	TaskContextProto.revoke = SpawnContextProto.revoke = function (fn) {
+		checkCurrent(this);
+		ctxNode(this).revoke(fn);
+	};
+
+	/**
+	 * The activation's own time, its teardown's included, whether a re-run
+	 * or a disposal ends it: -1 once it has ended.
+	 * @this {TaskContext | SpawnContext}
+	 * @returns {number}
+	 */
+	TaskContextProto.version = SpawnContextProto.version = function () {
+		return this._node === null ? -1 : this._node._fib._run;
+	};
+
+	/**
+	 * @template T
+	 * @this {Context}
+	 * @param {Sender<T>} sender
+	 * @returns {T}
+	 */
+	TaskContextProto.get = SpawnContextProto.get = function (sender) {
+		checkCurrent(this);
+		return ctxNode(this).get(sender);
+	};
+
+	/** Reads as peek() does anywhere, an ended context's too. */
+	TaskContextProto.peek = SpawnContextProto.peek = peek;
+
+	/**
+	 * @this {Context}
+	 * @param {number} flag
+	 * @returns {boolean}
+	 */
+	TaskContextProto.is = SpawnContextProto.is = function (flag) {
+		return ctxNode(this).is(flag);
+	};
+
+	/**
+	 * @this {Context}
+	 * @returns {void}
+	 */
+	TaskContextProto.refresh = SpawnContextProto.refresh = function (node) {
+		checkCurrent(this);
+		ctxNode(this).refresh(node);
+	};
+
+	/**
+	 * @this {Context}
+	 * @param {(Sender | Array<Sender>)=} tasks
+	 * @returns {boolean}
+	 */
+	TaskContextProto.loading = SpawnContextProto.loading = function (tasks) {
+		checkCurrent(this);
+		return ctxNode(this).loading(tasks);
+	};
+
+	/**
+	 * @this {Context}
+	 * @param {function(): void} fn
+	 * @returns {void}
+	 */
+	TaskContextProto.cleanup = SpawnContextProto.cleanup = function (fn) {
+		checkCurrent(this);
+		ctxNode(this).cleanup(fn);
+	};
+
+	/**
+	 * @this {Context}
+	 * @param {function(): void} fn
+	 * @returns {void}
+	 */
+	TaskContextProto.defer = SpawnContextProto.defer = function (fn) {
+		checkCurrent(this);
+		ctxNode(this).defer(fn);
+	};
+
+	/**
+	 * @this {TaskContext}
+	 * @param {boolean=} eq
+	 * @returns {void}
+	 */
+	TaskContextProto.equal = function (eq) {
+		checkCurrent(this);
+		ctxNode(this).equal(eq);
+	};
+
+	/**
+	 * @this {TaskContext}
+	 * @param {*} val
+	 * @returns {Defect}
+	 */
+	TaskContextProto.refuse = function (val) {
+		checkCurrent(this);
+		return ctxNode(this).refuse(val);
+	};
+
+	/**
+	 * @this {SpawnContext}
+	 * @param {function(Defect): void} fn
+	 * @returns {void}
+	 */
+	SpawnContextProto.recover = function (fn) {
+		checkCurrent(this);
+		ctxNode(this).recover(fn);
+	};
+
+	/**
+	 * @template T
+	 * @this {Context}
+	 * @param {Sender<T>} sender
+	 * @param {(function(T): T) | T} value
+	 * @returns {void}
+	 */
+	TaskContextProto.set = SpawnContextProto.set = function (sender, value) {
+		checkCurrent(this);
+		ctxNode(this).set(sender, value);
+	};
+
+	/**
+	 * @template T
+	 * @this {Context}
+	 * @param {Sender<T>} sender
+	 * @param {(function(T): void)=} fn
+	 * @returns {void}
+	 */
+	TaskContextProto.touch = SpawnContextProto.touch = function (sender, fn) {
+		checkCurrent(this);
+		ctxNode(this).touch(sender, fn);
+	};
+
+	/**
+	 * @this {SpawnContext}
+	 * @param {*} depOrFn
+	 * @param {*=} fnOrSeed
+	 * @param {*=} optsOrSeed
+	 * @param {number=} opts
+	 * @returns {Compute}
+	 */
+	SpawnContextProto.compute = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
+		checkCurrent(this);
+		return ctxNode(this).compute(depOrFn, fnOrSeed, optsOrSeed, opts);
+	};
+
+	/**
+	 * @this {SpawnContext}
+	 * @param {*} depOrFn
+	 * @param {*=} fnOrSeed
+	 * @param {*=} optsOrSeed
+	 * @param {number=} opts
+	 * @returns {Compute}
+	 */
+	SpawnContextProto.task = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
+		checkCurrent(this);
+		return ctxNode(this).task(depOrFn, fnOrSeed, optsOrSeed, opts);
+	};
+
+	/**
+	 * @this {SpawnContext}
+	 * @param {*} depOrFn
+	 * @param {*=} fnOrOpts
+	 * @param {*=} optsOrArgs
+	 * @param {*=} args
+	 * @returns {Effect}
+	 */
+	SpawnContextProto.effect = function (depOrFn, fnOrOpts, optsOrArgs, args) {
+		checkCurrent(this);
+		return ctxNode(this).effect(depOrFn, fnOrOpts, optsOrArgs, args);
+	};
+
+	/**
+	 * @this {SpawnContext}
+	 * @param {*} depOrFn
+	 * @param {*=} fnOrOpts
+	 * @param {*=} optsOrArgs
+	 * @param {*=} args
+	 * @returns {Effect}
+	 */
+	SpawnContextProto.spawn = function (depOrFn, fnOrOpts, optsOrArgs, args) {
+		checkCurrent(this);
+		return ctxNode(this).spawn(depOrFn, fnOrOpts, optsOrArgs, args);
+	};
+
+	/**
+	 * @template U, W, R
+	 * @this {SpawnContext}
+	 * @param {Sender<U>} dep
+	 * @param {function(U, W, R): R} fn
+	 * @param {W=} args
+	 * @returns {Subscribe}
+	 */
+	SpawnContextProto.subscribe = function (dep, fn, args) {
+		checkCurrent(this);
+		return ctxNode(this).subscribe(dep, fn, args);
+	};
+
+	/**
+	 * c.signal(), c.root() and c.channel() through a task's or a spawn's
+	 * context: as every factory, they throw ENDED once its activation has
+	 * ended.
+	 * @this {TaskContext | SpawnContext}
+	 * @param {*} value
+	 * @returns {Signal}
+	 */
+	TaskContextProto.signal = SpawnContextProto.signal = function (value) {
+		checkCurrent(this);
+		return ctxNode(this).signal(value);
+	};
+
+	/**
+	 * @this {TaskContext | SpawnContext}
+	 * @param {function(?): void} fn
+	 * @returns {?}
+	 */
+	TaskContextProto.root = SpawnContextProto.root = function (fn) {
+		checkCurrent(this);
+		return ctxNode(this).root(fn);
+	};
+
+	/**
+	 * @this {TaskContext | SpawnContext}
+	 * @param {*} value
+	 * @returns {Compute}
+	 */
+	TaskContextProto.channel = SpawnContextProto.channel = function (value) {
+		checkCurrent(this);
+		return ctxNode(this).channel(value);
+	};
+
+	SpawnContextProto.post = post;
+
+	TaskContextProto.suspend = SpawnContextProto.suspend = suspend;
+
+	/**
+	 * @this {Context}
+	 * @param {Disposer=} node
+	 * @returns {void}
+	 */
+	TaskContextProto.dispose = SpawnContextProto.dispose = function (node) {
+		checkCurrent(this);
+		ctxNode(this).dispose(node);
+	};
+
+	TaskContextProto.batch = SpawnContextProto.batch = ClockProto.batch;
+
+	TaskContextProto.error = SpawnContextProto.error = ClockProto.error;
+}
 
 install({
 	_writeTask: writeTask,

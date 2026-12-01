@@ -76,8 +76,6 @@ anod.Post.prototype.version = function () {};
  * @extends {anod.Suspender}
  */
 anod.TaskContext = function () {};
-/** @return {boolean} */
-anod.TaskContext.prototype.current = function () {};
 /**
  * @param {function(): void} fn
  * @return {void}
@@ -99,8 +97,6 @@ anod.TaskReader = function () {};
  * @extends {anod.Suspender}
  */
 anod.SpawnContext = function () {};
-/** @return {boolean} */
-anod.SpawnContext.prototype.current = function () {};
 /**
  * @param {function(): void} fn
  * @return {void}

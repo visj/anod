@@ -631,7 +631,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 				const v = cx.get(s);
 				cx.revoke(() => { revoked = true; });
 				return cx.suspend(d.promise, (x) => {
-					log.push("continued, current=" + cx.current());
+					log.push("continued, version=" + cx.version());
 					cx.set(out, x + v);
 					return x;
 				});
@@ -913,7 +913,7 @@ describe("writes from a step", () => {
 });
 
 describe("a body that goes on after its run was replaced", () => {
-	test("in a plain promise callback of a replaced run, c.version() tells the stale code apart, and c.revoke() runs its fn at once, never joining the new run's", async () => {
+	test("in a plain promise callback of a replaced run, c.version() tells the stale code apart, and it stops before it uses the context", async () => {
 		const s = c.signal(0);
 		const ds = [deferred<number>(), deferred<number>()];
 		const log: string[] = [];
@@ -921,15 +921,14 @@ describe("a body that goes on after its run was replaced", () => {
 			r.spawn((cx) => {
 				const n = cx.get(s);
 				const v = cx.version();
-				if (n === 1) {
-					cx.revoke(() => log.push("1:revoked"));
-				}
+				cx.revoke(() => log.push(n + ":revoked"));
 				/** A callback anod does not know about: it runs, stale or not. */
 				ds[n].promise.then(() => {
-					log.push(n + (cx.version() === v ? ":current" : ":stale"));
-					if (n === 0) {
-						cx.revoke(() => log.push("0:revoked at once"));
+					if (cx.version() !== v) {
+						log.push(n + ":stale");
+						return;
 					}
+					log.push(n + ":current");
 				});
 			});
 		});
@@ -937,11 +936,11 @@ describe("a body that goes on after its run was replaced", () => {
 		ds[0].resolve();
 		ds[1].resolve();
 		await settle();
-		/** The stale body's context has ended: its revoke runs at once, and
-		 *  the new run, settled when its body returned, revokes nothing. */
-		expect(log).toEqual(["0:stale", "0:revoked at once", "1:current"]);
+		/** Each run settled when its body returned, and dropped its revoke
+		 *  hook unrun: neither the re-run nor the disposal revokes. */
+		expect(log).toEqual(["0:stale", "1:current"]);
 		c.dispose(r);
-		expect(log).toEqual(["0:stale", "0:revoked at once", "1:current"]);
+		expect(log).toEqual(["0:stale", "1:current"]);
 	});
 
 	test("a spawn's onReject step is dropped when the failed task it caught reloads", async () => {

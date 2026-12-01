@@ -395,17 +395,25 @@ c.root((r) => {
 // @ts-expect-error
 c.task((c) => c.suspend(plain, (n) => n));
 
-// A task's and a spawn's context belong to one activation
-c.task((c) => c.suspend(Promise.resolve(), () => {
-	expectType<boolean>()(c.current());
-	return 1;
-}));
-c.spawn((c) => {
-	c.suspend(Promise.resolve(), () => {
-		expectType<boolean>()(c.current());
+// Code that outlives a task's or a spawn's run tells it is stale by c.version()
+c.task((c) => {
+	const v = c.version();
+	return c.suspend(Promise.resolve(), () => {
+		expectType<number>()(c.version());
+		return v === c.version() ? 1 : 0;
 	});
 });
-// A sync compute's and effect's context is the node itself: no current()
+c.spawn((c) => {
+	const v = c.version();
+	c.suspend(Promise.resolve(), () => {
+		expectType<boolean>()(v === c.version());
+	});
+});
+// There is no current(), on any context
+// @ts-expect-error
+c.task((c) => c.current());
+// @ts-expect-error
+c.spawn((c) => { c.current(); });
 // @ts-expect-error
 c.compute((c) => c.current());
 // @ts-expect-error

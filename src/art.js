@@ -36,12 +36,12 @@ class AsyncRuntime {
 	_resetFiber(node) { }
 	/**
 	 * @param {Compute} node
-	 * @returns {Context}
+	 * @returns {Context | Compute} the node itself in production
 	 */
 	_enterTask(node) { }
 	/**
 	 * @param {Effect} node
-	 * @returns {Context}
+	 * @returns {Context | Effect} the node itself in production
 	 */
 	_enterSpawn(node) { }
 	/**

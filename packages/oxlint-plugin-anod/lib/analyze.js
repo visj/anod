@@ -24,7 +24,7 @@
 const DEFAULT_MODULES = ["anod", "anod/core", "anod/async", "anod/dom", "anod/internal"];
 
 /** Methods the development build doesn't check: they work anywhere. */
-const UNCHECKED = new Set(["peek", "is", "version", "current"]);
+const UNCHECKED = new Set(["peek", "is", "version"]);
 
 /** Methods that make a node owned by the context's node. */
 const OWNED = new Set([
@@ -38,7 +38,7 @@ const METHODS = new Set([
 	"peek", "set", "touch", "batch", "loading", "error", "cleanup", "is",
 	"refresh", "dispose", "version", "get", "signal", "root",
 	"equal", "refuse", "defer", "recover", "compute", "effect",
-	"subscribe", "task", "spawn", "post", "channel", "suspend", "current",
+	"subscribe", "task", "spawn", "post", "channel", "suspend",
 	"shield", "revoke", "mount", "el", "text", "html", "show", "prop",
 	"attr", "style", "class", "on", "submit", "model", "each", "match", "when",
 ]);
@@ -46,7 +46,6 @@ const METHODS = new Set([
 /** The contexts that have a method, where only some do. */
 const AVAILABLE = {
 	suspend: new Set(["task", "spawn", "post"]),
-	current: new Set(["task", "spawn"]),
 	recover: new Set(["root", "scope", "effect", "spawn"]),
 	cleanup: new Set(["root", "scope", "effect", "compute", "task", "spawn"]),
 	defer: new Set(["effect", "compute", "task", "spawn"]),

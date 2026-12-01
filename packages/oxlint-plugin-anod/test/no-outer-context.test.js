@@ -15,7 +15,7 @@ run("no-outer-context", {
 		`const s = c.signal(0); c.spawn((sp) => { sp.suspend(1, (v) => { sp.set(s, v); }); });`,
 		/* Methods the development build doesn't check. */
 		`const s = c.signal(0); c.effect((e) => { e.effect((e2) => { e.peek(s); e.is(1); e.version(); }); });`,
-		`const s = c.signal(0); c.spawn((sp) => { sp.effect((e) => { if (!sp.current()) return; }); });`,
+		`const s = c.signal(0); c.spawn((sp) => { sp.effect((e) => { if (sp.version() < 0) return; }); });`,
 		/* A listener in an inner run is not a run. */
 		`const s = c.signal(0); c.effect((e) => { e.effect((e2) => { setTimeout(() => e.set(s, 1)); }); });`,
 		/* A helper given the context of the run it is called in. */

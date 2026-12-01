@@ -1,4 +1,4 @@
-import { describe, test, expect, msg, deferred } from "#test-runner";
+import { describe, test, expect, msg, deferred, DEV } from "#test-runner";
 import type { Deferred } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
@@ -312,25 +312,27 @@ describe("async", () => {
       expect(c.peek(c2)).toBe(21);
     });
 
-    test("a captured context is the activation's, and ends when the task runs again", async () => {
+    test("a captured context goes stale when the task runs again: its version() changes", async () => {
       const s1 = c.signal(1);
       let captured!: TaskReader;
       const c1 = c.task((c) => {
         if (captured === void 0) {
-          // oxlint-disable-next-line anod/no-context-escape -- pins when a kept context ends
+          // oxlint-disable-next-line anod/no-context-escape -- pins when a kept context goes stale
           captured = c;
         }
         c.suspend(tick(), () => c.get(s1));
       });
       await settle();
       expect(c.peek(c1)).toBe(1);
-      /** A task's context is its activation's, not the node. */
-      expect(captured).not.toBe(c1);
-      expect(captured.current()).toBe(true);
+      /** The development build gives each activation a context of its
+       *  own; production gives the node itself. */
+      expect((captured as object) === c1).toBe(!DEV);
+      const v = captured.version();
+      expect(v).not.toBe(-1);
       /** A lazy task runs again on its next read. */
       c.set(s1, 2);
       c.peek(c1);
-      expect(captured.current()).toBe(false);
+      expect(captured.version()).not.toBe(v);
       await settle();
       expect(c.peek(c1)).toBe(2);
     });

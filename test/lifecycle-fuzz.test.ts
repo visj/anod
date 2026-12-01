@@ -37,10 +37,13 @@ import { c, Status, Defect } from "#anod";
  *   revoked step never runs; a re-run comes after the last run's teardown;
  *   a shielded spawn or task does not re-run while its run is in flight;
  *   a disposal from outside has finished when c.dispose() returns;
- * - kept contexts (async.md "A task's or spawn's c belongs to one run"):
- *   ended, cleanup(), defer() and revoke() run their fn at once, set()
- *   throws and version() is -1; live, a cleanup joins the run, a revoke
- *   hook joins a run in flight and is dropped once it settled;
+ * - kept contexts (async.md "A task's or spawn's c belongs to one run"),
+ *   in the development build the sources are: a task's or a spawn's,
+ *   ended, throws ENDED from cleanup(), defer(), revoke() and set(), and
+ *   never runs the fn, and version() is -1; an effect's `c` is the node,
+ *   which once disposed runs a cleanup or deferred fn at once and throws
+ *   from set(); live, a cleanup joins the run, a revoke hook joins a run
+ *   in flight and is dropped once it settled;
  * - every error reaches exactly one place (errors.md): the handler that
  *   takes it, or the caller ("nothing is dropped"); a handler sees a panic
  *   with inner null, and its own node's errors only from its own run; the
@@ -745,13 +748,16 @@ function runSeed(seed: number, opts: any = {}) {
 		act.revokes.forEach((n: number, k: number) => { if (n !== 1) bad(name(t) + " write in flight left revoke hook " + k + " at " + n); });
 		act.finals.forEach((n: number, k: number) => { if (n !== 1) bad(name(t) + " write in flight left deferred fn " + k + " at " + n); });
 		act.cleanups.forEach((n: number, k: number) => { if (n !== 1) bad(name(t) + " write in flight left cleanup " + k + " at " + n); });
-		if (act.ctx.current()) bad(name(t) + " write in flight left its run's c current");
+		if (act.ctx.version() !== -1) bad(name(t) + " write in flight left its run's c live");
 		act.inFlight = false;
 		act.revoked = true;
 	}
 	function keptOp(k: any) {
 		const async = k.rec.kind === "spawn" || k.rec.kind === "task";
-		const ended = async ? !k.cx.current() : gone(k.rec);
+		/* a task's or a spawn's context ends with its run; an effect's c is the node */
+		const ended = async ? k.cx._node === null : gone(k.rec);
+		/* what an ended task's or spawn's context throws from every method but peek() and version() */
+		const isEnded = (e: any) => e !== null && !(e instanceof Defect) && String(e.message).indexOf("ended") !== -1;
 		const act = async ? k.act : cur(k.rec);
 		if (trace) log.push("== kept " + name(k.rec) + " run " + act.n + (ended ? " ended" : " live"));
 		opName = "kept " + name(k.rec);
@@ -759,15 +765,23 @@ function runSeed(seed: number, opts: any = {}) {
 		failedThisOp = null;
 		chWrites = 0;
 		if (r2 < 0.3) {
-			/* a cleanup through a kept context: at once once ended, else it joins the run */
+			/* a cleanup through a kept context: ENDED once a task's or a spawn's
+			 * has ended, at once on a disposed effect, else it joins the run */
 			let ran = 0;
+			let threw: any = null;
 			const idx = act.cleanups.length;
 			if (!ended) act.cleanups.push(0);
 			try {
 				k.cx.cleanup(() => { ran++; if (!ended) { ev(k.rec, "kept cleanup"); cleanupChecks(k.rec, act, idx); } });
-			} catch (e) { bad("kept cleanup threw: " + (e.message || e)); }
-			if (ended && ran !== 1) bad("kept cleanup on an ended context of " + name(k.rec) + " ran " + ran + " times at once");
-			if (!ended && ran !== 0) bad("kept cleanup on a live context of " + name(k.rec) + " ran at once");
+			} catch (e) { threw = e; }
+			if (ended && async) {
+				if (!isEnded(threw)) bad("kept cleanup on an ended context of " + name(k.rec) + (threw === null ? " did not throw" : " threw " + (threw.message || threw)));
+				if (ran !== 0) bad("kept cleanup on an ended context of " + name(k.rec) + " ran " + ran + " times");
+			} else {
+				if (threw !== null) bad("kept cleanup threw: " + (threw.message || threw));
+				if (ended && ran !== 1) bad("kept cleanup on a disposed " + name(k.rec) + " ran " + ran + " times at once");
+				if (!ended && ran !== 0) bad("kept cleanup on a live context of " + name(k.rec) + " ran at once");
+			}
 		} else if (r2 < 0.45) {
 			const v = k.cx.version();
 			if (ended && v !== -1) bad("kept version on an ended context of " + name(k.rec) + " gave " + v);
@@ -787,8 +801,9 @@ function runSeed(seed: number, opts: any = {}) {
 		} else if (r2 < 0.85 && async && !act.blind && (ended || !act.revoked)) {
 			/* (a run revoked but not yet torn down, a lazy task's, is neither settled
 			 * nor ended: the guide doesn't say what a revoke hook added then does) */
-			/* a revoke hook: at once once ended, joins a run in flight, dropped once it settled */
+			/* a revoke hook: ENDED once ended, joins a run in flight, dropped once it settled */
 			let ran = 0;
+			let threw: any = null;
 			const inFlight = !ended && loading(act);
 			const idx = inFlight ? act.revokes.length : -1;
 			if (inFlight) act.revokes.push(0);
@@ -802,13 +817,26 @@ function runSeed(seed: number, opts: any = {}) {
 					if (!act.inFlight && !act.revoked) bad(name(k.rec) + " kept revoke hook ran for a run that settled");
 					act.revoked = true;
 				});
-			} catch (e) { bad("kept revoke threw: " + (e.message || e)); }
-			if (ended && ran !== 1) bad("kept revoke on an ended context of " + name(k.rec) + " ran " + ran + " times at once");
-			if (!ended && ran !== 0) bad("kept revoke on a live context of " + name(k.rec) + " ran at once");
+			} catch (e) { threw = e; }
+			if (ended) {
+				if (!isEnded(threw)) bad("kept revoke on an ended context of " + name(k.rec) + (threw === null ? " did not throw" : " threw " + (threw.message || threw)));
+				if (ran !== 0) bad("kept revoke on an ended context of " + name(k.rec) + " ran " + ran + " times");
+			} else {
+				if (threw !== null) bad("kept revoke threw: " + (threw.message || threw));
+				if (ran !== 0) bad("kept revoke on a live context of " + name(k.rec) + " ran at once");
+			}
 		} else if (ended) {
+			/* a deferred fn: ENDED on an ended task's or spawn's context, at once on a disposed effect */
 			let ran = 0;
-			try { k.cx.defer(() => { ran++; }); } catch (e) { bad("kept defer threw: " + (e.message || e)); }
-			if (ran !== 1) bad("kept defer on an ended context of " + name(k.rec) + " ran " + ran + " times at once");
+			let threw: any = null;
+			try { k.cx.defer(() => { ran++; }); } catch (e) { threw = e; }
+			if (async) {
+				if (!isEnded(threw)) bad("kept defer on an ended context of " + name(k.rec) + (threw === null ? " did not throw" : " threw " + (threw.message || threw)));
+				if (ran !== 0) bad("kept defer on an ended context of " + name(k.rec) + " ran " + ran + " times");
+			} else {
+				if (threw !== null) bad("kept defer threw: " + (threw.message || threw));
+				if (ran !== 1) bad("kept defer on a disposed " + name(k.rec) + " ran " + ran + " times at once");
+			}
 		}
 	}
 	/* end: dispose every root, then answer what is left */

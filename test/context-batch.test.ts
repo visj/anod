@@ -1,11 +1,11 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, DEV } from "#test-runner";
 import { c, Status } from "#anod";
 import type { ComputeReader, EffectReader, RootContext, SpawnReader } from "#anod";
 
 /* c.batch(fn) is on every context: fn gets that context, and what it   */
 /* writes lands together. A disposed compute's, effect's or root's      */
-/* context has ended, as an ended task's or spawn's has: from outside a */
-/* run, its writes throw.                                               */
+/* context has ended, as an ended task's or spawn's has in the          */
+/* development build: from outside a run, its writes throw.             */
 /* -------------------------------------------------------------------- */
 
 const ENDED = "Cannot use the context of a run that has ended";
@@ -99,7 +99,9 @@ describe("c.batch(fn)", () => {
     c.dispose(r);
   });
 
-  test("on an ended spawn's c, it throws and fn never runs", async () => {
+  /** In production a spawn's c is the node, which lives on: its batch is
+   *  the global c's. */
+  test("on an ended spawn's c, it throws and fn never runs in the development build", async () => {
     const s = c.signal(0);
     let old!: SpawnReader;
     const sp = c.spawn((c) => {
@@ -111,8 +113,13 @@ describe("c.batch(fn)", () => {
     });
     c.set(s, 1);
     let ran = false;
-    expect(() => old.batch(() => { ran = true; })).toThrow(ENDED);
-    expect(ran).toBe(false);
+    let threw = "";
+    try {
+      old.batch(() => { ran = true; });
+    } catch (err) {
+      threw = (err as Error).message;
+    }
+    expect([threw, ran]).toEqual(DEV ? [ENDED, false] : ["", true]);
     c.dispose(sp);
   });
 

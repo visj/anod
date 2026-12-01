@@ -333,7 +333,7 @@ export interface Writer {
 	/**
 	 * Reads a sender without subscribing to it. A compute that is out of
 	 * date runs first, and a failed one gives its Defect. Every context
-	 * has it, an ended one too.
+	 * has it, an ended one too (see TaskContext).
 	 */
 	peek<T>(sender: Compute<T>): T | Defect;
 	peek<T>(sender: ReadonlySignal<T>): T;
@@ -347,7 +347,7 @@ export interface Writer {
 	 * Runs fn, and its writes land together when it returns. In a run or
 	 * a step, they do already; from outside one, as in a listener, it is
 	 * a transaction of its own. Returns what fn returns.
-	 * On an ended context it throws, and fn never runs.
+	 * On an ended context (see TaskContext) it throws, and fn never runs.
 	 */
 	batch<R>(fn: (c: this) => R): R;
 }
@@ -386,13 +386,16 @@ export interface Context extends Toucher {
 	/**
 	 * Disposes `node`, or this node, as `c.dispose()` on the global `c`
 	 * does. In a run or a step, it takes effect when that ends, with its
-	 * writes. On an ended context it throws.
+	 * writes. On an ended context (see TaskContext) it throws.
 	 */
 	dispose(node?: Disposable): void;
 	/**
-	 * The run's number: a new one each time the node runs, larger than
-	 * the last. A cleanup gets its own run's, a re-run's teardown or a
-	 * disposal's. -1 once the context has ended.
+	 * The run's number: a new one each time the node runs, or a write
+	 * takes the place of a task's load, larger than the last. A cleanup
+	 * gets its own run's, a re-run's teardown or a disposal's. -1 once
+	 * the node is disposed, and in the development build once the
+	 * context of a task's or a spawn's run has ended. Code that outlives
+	 * the run captures it, and compares it later to know it is stale.
 	 */
 	version(): number;
 }
@@ -405,8 +408,8 @@ export interface Reader {
 /**
  * Every node is made through a context. c.signal() and c.root() are on
  * every one: a signal has no owner and a root is a tree of its own, so
- * the context only decides where they are made. Through a task's or a
- * spawn's context, they throw once its activation has ended.
+ * the context only decides where they are made. Through an ended context
+ * (see TaskContext), they throw.
  */
 export interface Creator {
 	/**

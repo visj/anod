@@ -13,7 +13,7 @@ run("no-context-after-await", {
 		/* What the run needs, passed in; what it gets, returned. */
 		`const s = c.signal(0); c.task(async (t) => { const id = t.get(s); const ctrl = new AbortController(); t.revoke(() => ctrl.abort()); const res = await fetch(id, { signal: ctrl.signal }); return res.json(); });`,
 		/* Methods that work anywhere. */
-		`c.spawn(async (sp) => { await 1; if (!sp.current()) return; sp.peek(s); sp.is(1); sp.version(); });`,
+		`c.spawn(async (sp) => { await 1; sp.peek(s); sp.is(1); sp.version(); });`,
 		/* The global c after an await: a write from outside, as meant. */
 		`const s = c.signal(0); c.spawn(async (sp) => { await 1; c.set(s, 1); });`,
 		/* An async function that doesn't use a context. */

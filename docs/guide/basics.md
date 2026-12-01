@@ -317,4 +317,4 @@ c.batch(() => {
 });
 ```
 
-Every context has it, and `fn` gets the context it was called on. A run never needs it: its writes are one tick already (see [Writing](#writing-cset-and-ticks)). It matters where a node's `c` is used from outside its run, as in a listener: there it is a transaction of its own. The context of a node that has run again or was disposed has ended, and its `c.batch()` throws without running `fn`, as its `c.set()` does.
+Every context has it, and `fn` gets the context it was called on. A run never needs it: its writes are one tick already (see [Writing](#writing-cset-and-ticks)). It matters where a node's `c` is used from outside its run, as in a listener: there it is a transaction of its own. Through the `c` of a node that was disposed, or in the development build of a task's or a spawn's run that has ended (see [Code that outlives its run](async.md#code-that-outlives-its-run)), `c.batch()` throws without running `fn`, as `c.set()` does.

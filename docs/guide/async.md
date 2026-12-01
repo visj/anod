@@ -474,7 +474,7 @@ c.root((c) => {
 c.set(url, "/api/other");
 ```
 
-A revoke hook registered after its run settled never runs. One registered through a context that has ended runs at once, as a cleanup does.
+A revoke hook registered after its run settled never runs. One registered during the run's teardown runs at once, as a cleanup does.
 
 ## Running to completion with a post
 
@@ -558,43 +558,26 @@ A dropped step never runs, so it can't clean up after itself either. Register wh
 
 The point is that thenables don't write state at unpredictable times. In the sync graph, every reader sees a consistent state the moment a write returns. The async guarantee is weaker, but of the same kind: an async run always sees a snapshot that was consistent at some point in time, though not necessarily the latest one. If a run suspends on 10 tasks, it continues once all 10 have settled, each with a valid value.
 
-## A task's or spawn's `c` belongs to one run
+## Code that outlives its run
 
-A task and a spawn get a new `c` for each run. When the run ends, because the node runs again, a write takes the place of its load, or it is disposed, its `c` ends with it, once its cleanups have run: a cleanup may still write through it. Code that kept the old `c`, a `.then()` reaction chained by hand or a listener nobody removed, can't reach the node's new run. `c.current()` tells it so:
-
-```ts
-c.spawn((c) => {
-	fetch(c.get(url)).then((data) => {
-		if (!c.current()) return; // the node has run again, or was disposed
-		processData(data);
-	});
-});
-```
-
-Anything else it does with an ended `c` throws, `c.get()` and `c.set()` included, so stale code stops at its next use of it. That error goes to whoever called the stale code, such as the promise chain, not to the node: the run it belonged to has ended. A few methods do what stale code wants instead:
-
-* `c.suspend()` gives a wait whose step never runs.
-* `c.cleanup(fn)`, `c.defer(fn)` and `c.revoke(fn)` run `fn` at once, so a socket the stale code opened is closed, not leaked.
-* `c.version()` gives `-1`.
-* `c.peek()` reads as it does anywhere: it never touches the run.
-
-A listener still writes through `c` after the run has settled, until the node runs again: remove it in a `c.cleanup()`. A sync compute's or effect's `c` is the node itself: nothing of its run outlives it but its cleanups.
-
-## Manual versioning with `c.version()`
-
-`c.version()` returns a number for the current run: a new one each time the node runs, larger than the last, though not by one. A cleanup gets the number of the run it belongs to, whether a re-run or a disposal tears that run down. An ended `c`, and a disposed compute's or effect's, gives `-1`. Use it to tag a request, a log line or a cache key with the run that made it. A post's `c.version()` is the post's number: posts are numbered in the order they start, which is the order their requests are sent in.
-
-You can also use `c.version()` without `c.suspend()` for full manual control over async flows:
+A run's code is its fn and its steps, but a run can leave code behind that runs later: a `.then()` reaction chained by hand, or a listener nobody removed. That code may run after the node has run again, a write has taken the place of its load, or the node was disposed. It is stale, and it should stop: check `c.version()`, which changes in each of those cases (see [below](#manual-versioning-with-cversion)):
 
 ```ts
 c.spawn((c) => {
 	const version = c.version();
 	fetch(c.get(url)).then((data) => {
-		// Check if we've been invalidated since the fetch started
-		if (c.version() !== version) return; // stale, bail out
+		if (c.version() !== version) return; // the node has run again, or was disposed
 		processData(data);
 	});
 });
 ```
 
-This is useful when you need the stale code to run (for cleanup, logging, or cancellation) rather than being silently dropped. `c.current()` asks the same question without saving the number (see [above](#a-tasks-or-spawns-c-belongs-to-one-run)).
+In production, a task's or a spawn's `c` is the node itself, as a compute's or an effect's is. Through it, stale code that reads, as with `c.get()` or `c.suspend()`, throws `"Cannot use a context outside its run"` whenever the node isn't running. A write is a write from outside, as through the global `c`, until the node is disposed: then it throws. A `c.cleanup()`, `c.defer()` or `c.revoke()` joins the node's current run.
+
+In the development build, a task and a spawn get a new `c` for each run, which ends with it, once its cleanups have run: a cleanup may still write through it. Every method of an ended `c` but `c.peek()` and `c.version()` throws `"Cannot use the context of a run that has ended"`, so stale code that skipped its check is told at its first use of the old `c`, where production would act on the node's current run. That error goes to whoever called the stale code, such as the promise chain, not to the node. An ended `c`'s `c.version()` gives `-1`.
+
+A listener still writes through `c` after the run has settled, until the node runs again: remove it in a `c.cleanup()`.
+
+## Manual versioning with `c.version()`
+
+`c.version()` returns a number for the current run: a new one each time the node runs, or a write takes the place of a task's load, larger than the last, though not by one. A cleanup gets the number of the run it belongs to, whether a re-run, a write or a disposal tears that run down. A disposed node's is `-1`, and so, in the development build, is an ended `c`'s. Use it to tag a request, a log line or a cache key with the run that made it, and to tell stale code apart, as in [Code that outlives its run](#code-that-outlives-its-run): unlike a step, which is dropped, code checked that way still runs, for cleanup, logging or cancellation. A post's `c.version()` is the post's number: posts are numbered in the order they start, which is the order their requests are sent in.

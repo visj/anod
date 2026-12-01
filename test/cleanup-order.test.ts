@@ -1,4 +1,4 @@
-import { describe, test, expect, errorsOf, thrown, deferred } from "#test-runner";
+import { describe, test, expect, errorsOf, thrown, deferred, DEV } from "#test-runner";
 import { c, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import type { Compute, Effect, EffectReader, ReadonlySignal, Root } from "#anod";
@@ -1079,27 +1079,35 @@ describe("nodes and registrations a teardown makes", () => {
         expect(o.is(Status.Disposed)).toBe(true);
     });
 
-    test("a late registration on a disposed node: c.cleanup() and c.defer() run at once, creating a child throws", async () => {
+    /** The development build reports stale code at its use of an ended
+     *  context; in production `c` is the node, which runs a hook
+     *  registered once it is disposed at once. */
+    test("a late registration on a disposed node: c.cleanup() and c.defer() throw ENDED in the development build and run at once in production, creating a child throws", async () => {
         const d = deferred();
         const log: string[] = [];
+        const attempt = (name: string, fn: () => unknown) => {
+            try {
+                fn();
+            } catch (e) {
+                log.push(name + (/run that has ended/.test((e as Error).message) ? " ENDED" : " threw"));
+            }
+        };
         const r = c.root((r) => {
             r.spawn((cx) => {
                 /** A plain callback: nothing stops it. */
                 d.promise.then(() => {
-                    cx.cleanup(() => log.push("late-cleanup"));
-                    cx.defer(() => log.push("late-defer"));
-                    try {
-                        cx.effect(() => log.push("zombie"));
-                    } catch (e) {
-                        log.push("effect threw");
-                    }
+                    attempt("cleanup", () => cx.cleanup(() => log.push("late-cleanup")));
+                    attempt("defer", () => cx.defer(() => log.push("late-defer")));
+                    attempt("effect", () => cx.effect(() => log.push("zombie")));
                 });
             });
         });
         c.dispose(r);
         d.resolve();
         await settle();
-        expect(log).toEqual(["late-cleanup", "late-defer", "effect threw"]);
+        expect(log).toEqual(DEV
+            ? ["cleanup ENDED", "defer ENDED", "effect ENDED"]
+            : ["late-cleanup", "late-defer", "effect threw"]);
     });
 });
 

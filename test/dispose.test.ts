@@ -1,4 +1,4 @@
-import { describe, test, expect, expectCollected, thrown, deferred } from "#test-runner";
+import { describe, test, expect, expectCollected, thrown, deferred, DEV } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
 import type { Disposable } from "#anod-internal";
@@ -1180,7 +1180,7 @@ describe("a disposal's teardown", () => {
         expect(log).toEqual(["innerSpawn", "outerSpawn", "mid", "root"]);
     });
 
-    test("after it, the step's context is ended: its c.cleanup() runs at once and c.effect() throws", async () => {
+    test("after it, the step's context is ended: its c.cleanup() throws ENDED in the development build and runs at once in production, and c.effect() throws", async () => {
         const d = deferred();
         const log = [];
         let r;
@@ -1198,13 +1198,17 @@ describe("a disposal's teardown", () => {
         d.resolve();
         await settle();
         expect(r.is(Status.Disposed)).toBe(true);
-        ended!.cleanup(() => log.push("late"));
+        try {
+            ended!.cleanup(() => log.push("late"));
+        } catch (e) {
+            log.push("cleanup threw " + (e as Error).message);
+        }
         try {
             ended!.effect(() => log.push("never"));
         } catch (e) {
             log.push("effect threw");
         }
-        expect(log).toEqual(["late", "effect threw"]);
+        expect(log).toEqual([DEV ? "cleanup threw Cannot use the context of a run that has ended" : "late", "effect threw"]);
     });
 
     test("of a root from its own cleanup during a plain teardown is a no-op", () => {

@@ -4,7 +4,7 @@ const missing = errors("missing");
 
 run("no-unavailable-context-method", {
 	valid: [
-		`c.task((t) => t.suspend(1)); c.spawn((sp) => { sp.suspend(1); sp.current(); });`,
+		`c.task((t) => t.suspend(1)); c.spawn((sp) => { sp.suspend(1); sp.revoke(() => {}); });`,
 		`const ch = c.channel(0); c.post(ch, (p) => { p.suspend(1); });`,
 		`c.root((r) => { r.recover(() => true); r.cleanup(() => {}); });`,
 		`c.effect((e) => { e.defer(() => {}); e.shield(); });`,
@@ -20,7 +20,6 @@ run("no-unavailable-context-method", {
 		{ code: `c.compute((k) => { k.suspend(1); });`, errors: missing },
 		{ code: `c.root((r) => { r.suspend(1); });`, errors: missing },
 		{ code: `c.suspend(1);`, errors: missing },
-		{ code: `c.effect((e) => { e.current(); });`, errors: missing },
 		{ code: `c.task((t) => { t.recover(() => true); });`, errors: missing },
 		{ code: `c.effect((e) => { e.refuse(1); });`, errors: missing },
 		{ code: `c.root((r) => { r.defer(() => {}); });`, errors: missing },
