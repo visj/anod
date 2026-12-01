@@ -61,6 +61,18 @@ const RUNS = [
             async: { 'anod': 'anod-db9ad11', 'anod-sync': 'anod-sync-db9ad11' },
         },
     },
+    {
+        commit: '4374a11',
+        title: 'One CORE object',
+        note: 'The async runtime and the DOM modules destructure the engine from one CORE object, so no engine function is called through a cross-chunk binding (bc1f7c3). Also the 13 commits merged from origin/master: anod/vdom, the shared _html module and the lint plugin. Measured beside a6234fa.',
+        sync: 'reactivity/runs/compare-2026-11-30-15-04.json',
+        async: 'async/runs/compare-2026-11-30-15-30.json',
+        control: {
+            commit: 'a6234fa',
+            sync: { 'anod': 'anod-a6234fa', 'anod-ref': 'anod-ref-a6234fa' },
+            async: { 'anod': 'anod-a6234fa', 'anod-sync': 'anod-sync-a6234fa' },
+        },
+    },
 ];
 
 const NAMES = {
