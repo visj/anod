@@ -1188,4 +1188,36 @@ describe("creation errors", () => {
         expect(inner.is(Status.Disposed)).toBe(true);
         expect(err.error).toBe("inner-cleanup");
     });
+
+    /** The record of who declined it outlives the flush that made it: a
+     *  spawn may keep the error and fail its run with it from a callback. */
+    test("a spawn that keeps a child's creation error and fails with it later doesn't ask its owners again", () => {
+        const seen: unknown[] = [];
+        let fail!: () => void;
+        c.root((r) => {
+            r.recover((err) => {
+                seen.push(err.error);
+                throw err;
+            });
+            r.spawn((c) => {
+                let kept: unknown;
+                try {
+                    c.effect(() => {
+                        throw "child";
+                    });
+                } catch (err) {
+                    kept = err;
+                }
+                c.suspend((_resolve, reject) => {
+                    fail = () => reject(kept);
+                }, () => {}, (err) => {
+                    throw err;
+                });
+            });
+        });
+        expect(seen).toEqual(["child"]);
+        const err = thrown(fail);
+        expect(err.error).toBe("child");
+        expect(seen).toEqual(["child"]);
+    });
 });

@@ -376,7 +376,12 @@ var TAIL = 0;
  * fails with it, each owner has declined it already, so checkRecover()
  * does not ask the same handlers again: only one it registered after.
  * Any other failure, a sibling's with the same Defect or a later run's,
- * is asked about anew (see declined).
+ * is asked about anew (see declined). It outlives the flush that made
+ * it: a spawn may keep the error and fail its run with it from a later
+ * callback. It ends when that run fails with it (endRun), when the
+ * error reaches the caller (flush), or with the next one: a creator
+ * that catches the error and never fails with it leaves one record,
+ * not one per error.
  */
 /** @type {Defect | null} The error, null once a walk has taken it. */
 var UNHANDLED_ERR = null;
@@ -3267,7 +3272,9 @@ function loadingOf(tasks) {
 	if (DEV) {
 		checkCurrent(this);
 	}
-	if (tasks === void 0) {
+	/** With no argument, the tasks the run has read: linked already. */
+	let read = tasks === void 0;
+	if (read) {
 		/** The global `c` and a root read nothing. */
 		if (!(this._type & TYPE_RECEIVER)) {
 			return false;
@@ -3278,7 +3285,9 @@ function loadingOf(tasks) {
 	let count = list ? tasks.length : 1;
 	for (let i = 0; i < count; i++) {
 		let task = list ? /** @type {Array<Sender>} */(tasks)[i] : /** @type {Sender} */(tasks);
-		this.error(task);
+		if (!read) {
+			this.error(task);
+		}
 		if (task._flag & FLAG_LOADING) {
 			this.get(ART._status(/** @type {Compute} */(task)));
 			return true;
@@ -4702,8 +4711,10 @@ function flush() {
 			ERRORS = [];
 			TAIL = 0;
 			/** A creation error that reaches the caller is done with: its
-			 *  record (UNHANDLED_ERR) keeps no Defect or owner chain alive. */
-			if (idle) {
+			 *  record (UNHANDLED_ERR) keeps no Defect or owner chain alive.
+			 *  Only that error ends it: a spawn may still keep another
+			 *  one, to fail its run with it later (declined). */
+			if (idle && list.indexOf(UNHANDLED_ERR) !== -1) {
 				UNHANDLED_ERR = null;
 				UNHANDLED_OWNERS = [];
 			}
