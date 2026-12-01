@@ -76,7 +76,6 @@ const {
 	clockTouch,
 	collect,
 	defect,
-	endContext,
 	endDefers,
 	endRun,
 	failRun,
@@ -90,11 +89,9 @@ const {
 	isActive,
 	keepPrev,
 	link,
-	liveOf,
 	makeCompute,
 	makeEffect,
 	needsUpdate,
-	nodeOf,
 	notify,
 	now,
 	peek,
@@ -189,8 +186,11 @@ function Fiber() {
 	this._arr = null;
 	/** @type {number} The node's activation, as runOf() reads it: the time its run started, or a write took its place. */
 	this._run = 0;
-	/** @type {Context | null} The current activation's context. */
-	this._ctx = null;
+	if (DEV) {
+		/** @type {Context | null} The current activation's context, in
+		 *  the development build only: production has no contexts. */
+		this._ctx = null;
+	}
 	/**
 	 * @type {Function | null | undefined | ?} The run's next step. While
 	 *  it waits (_wseq), the step for a resolve, its onResolve. Once a
@@ -504,18 +504,22 @@ function supersede(node) {
 	 *  next activation gets a new one meanwhile. A task has no recover
 	 *  handlers: the husk takes all its hooks. */
 	if (node._hooks !== null) {
-		let ctx = DEV && node._fib !== null ? node._fib._ctx : null;
 		/** A task owns no children: _owned is the prototype's null, and
 		 *  stays so, as writing it would give the node a new shape. */
-		let husk = { _flag: node._flag & (FLAG_DEFER | FLAG_REVOKE), _hooks: node._hooks, _owned: null, _ctx: ctx, _node: node, _run: runOf(node) };
+		let husk = { _flag: node._flag & (FLAG_DEFER | FLAG_REVOKE), _hooks: node._hooks, _owned: null, _node: node, _run: runOf(node) };
 		node._hooks = null;
 		node._flag &= ~(FLAG_DEFER | FLAG_REVOKE);
-		if (ctx !== null) {
-			node._fib._ctx = null;
+		if (DEV) {
+			/** The husk ends the context after the hooks it takes. */
+			let fiber = node._fib;
+			husk._ctx = fiber !== null ? fiber._ctx : null;
+			if (fiber !== null) {
+				fiber._ctx = null;
+			}
 		}
 		queueStep(clearHusk, husk);
-	} else {
-		endContext(node);
+	} else if (DEV) {
+		CORE.endContext(node);
 	}
 	node._flag &= ~(FLAG_LOADING | FLAG_SOFT | FLAG_REFUSE);
 	/** The cleanups ran at this time, and the activation it replaces may
@@ -545,7 +549,7 @@ function clearHusk(husk) {
 	if (fiber !== null && husk._node._fib === fiber) {
 		fiber._run = run;
 	}
-	if (husk._ctx !== null) {
+	if (DEV && husk._ctx !== null) {
 		husk._ctx._node = null;
 	}
 	if (error !== null) {
@@ -724,7 +728,7 @@ function shield() {
 	if (DEV) {
 		checkCurrent(this);
 	}
-	let node = nodeOf(this);
+	let node = DEV ? CORE.nodeOf(this) : this;
 	let flag = node._flag;
 	/** Outside an activation, from a context kept after its sync run
 	 *  ended or after its disposal, there is nothing to shield. */
@@ -861,7 +865,7 @@ function post(target, fn, arg) {
 	if (DEV) {
 		checkCurrent(this);
 	}
-	let node = nodeOf(this);
+	let node = DEV ? CORE.nodeOf(this) : this;
 	/** A disposed node's context has ended, as for c.set() (ended). */
 	if (idle() && node._flag & FLAG_DISPOSED) {
 		throw new Error(ENDED);
@@ -1558,10 +1562,10 @@ function suspend(source, onResolve, onReject) {
 	 *  it was given gets a handler, so that its rejection isn't
 	 *  unhandled. A context that has ended, in the development build,
 	 *  throws then, as its other methods do. */
-	let node = liveOf(this);
-	if (node === null || node._flag & FLAG_DISPOSED) {
+	let node = DEV ? CORE.liveOf(this) : this;
+	if ((DEV && node === null) || node._flag & FLAG_DISPOSED) {
 		quietAll(source);
-		if (node === null) {
+		if (DEV && node === null) {
 			throw new Error(ENDED);
 		}
 		return;

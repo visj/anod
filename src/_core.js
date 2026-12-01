@@ -2395,7 +2395,7 @@ ClockProto.batch = ComputeProto.batch = function (fn) {
 		checkCurrent(this);
 	}
 	/** An ended context throws, busy or idle, as its c.set() does. */
-	let node = nodeOf(this);
+	let node = DEV ? nodeOf(this) : this;
 	if (IDLE) {
 		ended(node);
 	}
@@ -2871,7 +2871,9 @@ ComputeProto._dispose = function () {
 		ART._wakeLog(log);
 	}
 	let error = this._hooks !== null ? clearHooks(this) : null;
-	endContext(this);
+	if (DEV) {
+		endContext(this);
+	}
 	this._fn = this._value = this._fib = null;
 	return error;
 };
@@ -3376,13 +3378,15 @@ ComputeProto.version = EffectProto.version = function () {
 /**
  * Ends the context of the node's activation, if it has one. Called once
  * its teardown is done, so that its cleanups may still use it, and when
- * a run fails before its fn gets a new one.
+ * a run fails before its fn gets a new one. Development build only, as
+ * the contexts are, and so are nodeOf() and liveOf(): production calls
+ * none of them.
  * @param {Receiver | Owner} node
  * @returns {void}
  */
 function endContext(node) {
 	let fiber = node._fib;
-	if (DEV && fiber !== null && fiber._ctx !== null) {
+	if (fiber !== null && fiber._ctx !== null) {
 		fiber._ctx._node = null;
 		fiber._ctx = null;
 	}
@@ -3390,34 +3394,26 @@ function endContext(node) {
 
 /**
  * The node of a context whose activation lasts. Throws ENDED otherwise.
- * Production has no contexts: `c` is the node.
  * @param {*} ctx
  * @returns {?}
  */
 function nodeOf(ctx) {
-	if (DEV) {
-		let node = liveOf(ctx);
-		if (node === null) {
-			throw new Error(ENDED);
-		}
-		return node;
+	let node = liveOf(ctx);
+	if (node === null) {
+		throw new Error(ENDED);
 	}
-	return ctx;
+	return node;
 }
 
 /**
  * The node of a context, or null once its activation has ended. A
- * node, a root or the global `c` is its own, and so is every `c` in
- * production, which has no contexts.
+ * node, a root or the global `c` is its own.
  * @param {*} ctx
  * @returns {?}
  */
 function liveOf(ctx) {
-	if (DEV) {
-		let node = ctx._node;
-		return node === void 0 ? ctx : node;
-	}
-	return ctx;
+	let node = ctx._node;
+	return node === void 0 ? ctx : node;
 }
 
 /**
@@ -3621,7 +3617,9 @@ function clearRun(owner) {
 		takeHooks(owner, FLAG_RECOVER);
 	}
 	/** The run's teardown is done: a spawn's context ends with it. */
-	endContext(owner);
+	if (DEV) {
+		endContext(owner);
+	}
 	return error;
 }
 
@@ -3700,7 +3698,9 @@ function cleanupRun(node) {
 	let error = clearHooks(node);
 	node._flag |= FLAG_RUNNING;
 	/** The run's teardown is done: a task's context ends with it. */
-	endContext(node);
+	if (DEV) {
+		endContext(node);
+	}
 	return error;
 }
 
@@ -3942,7 +3942,9 @@ function boundValue(node, dep) {
 			return void 0;
 		}
 	}
-	endContext(node);
+	if (DEV) {
+		endContext(node);
+	}
 	/** A running dep is a cycle, as c.get() reads it. */
 	if (flag & FLAG_RUNNING) {
 		throw defect(new Error(CYCLE));
@@ -4976,7 +4978,6 @@ export const CORE = {
 	clockTouch,
 	collect,
 	defect,
-	endContext,
 	endDefers,
 	endRun,
 	failRun,
@@ -4990,11 +4991,9 @@ export const CORE = {
 	isActive,
 	keepPrev,
 	link,
-	liveOf,
 	makeCompute,
 	makeEffect,
 	needsUpdate,
-	nodeOf,
 	notify,
 	now,
 	peek,
@@ -5011,3 +5010,11 @@ export const CORE = {
 	transact,
 	unlist
 };
+
+/** The context helpers: the development build's async runtime reads
+ *  them off CORE, and production has no contexts. */
+if (DEV) {
+	CORE.endContext = endContext;
+	CORE.liveOf = liveOf;
+	CORE.nodeOf = nodeOf;
+}
