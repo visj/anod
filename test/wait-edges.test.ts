@@ -213,3 +213,45 @@ describe("a wait cycle closed by an array, through a task after a loading member
 		expect(msg(err)).toBe("Cycle detected");
 	});
 });
+
+/*
+ * A settle never resumes its waiters nested in itself: each waiter's
+ * step is queued, and runs in the flush's write phase, one round per
+ * link. A chain of waiters takes no stack, however it settles.
+ */
+describe("a long chain of tasks, each waiting on the one before", () => {
+	function chain(n: number) {
+		let resolve!: (v: number) => void;
+		let head!: Task<number>;
+		let last!: Task<number>;
+		const r = c.root((r) => {
+			head = r.task<number>((c) => c.suspend((res: (v: number) => void) => {
+				resolve = res;
+			}));
+			let prev = head;
+			for (let i = 0; i < n; i++) {
+				const p = prev;
+				prev = r.task<number>((c) => c.suspend(p, (v) => v + 1));
+			}
+			last = prev;
+		});
+		return { r, head, last, resolve: (v: number) => resolve(v) };
+	}
+
+	test("10,000 tasks settle when the head's setup resolves", () => {
+		const { r, last, resolve } = chain(10000);
+		resolve(0);
+		expect(last.is(Status.Loading)).toBe(false);
+		expect(c.peek(last)).toBe(10000);
+		c.dispose(r);
+	});
+
+	test("10,000 tasks settle when the head is written", () => {
+		const { r, head, last } = chain(10000);
+		c.set(head, 5);
+		expect(last.is(Status.Loading)).toBe(false);
+		expect(c.peek(last)).toBe(10005);
+		c.dispose(r);
+	});
+});
+

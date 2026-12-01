@@ -302,22 +302,33 @@ var SUBSCRIBES = [];
 
 var SUBSCRIBE_COUNT = 0;
 
-/* Engine state: the async runtime's reactions, which the drain empties
- * last. */
+/* Engine state: the async runtime's reactions. */
 
 /**
  * The reactions the async runtime queues, as fives [fn, node, a, b, c]
- * run as fn(node, a, b, c): a settled step that waits behind its run's
- * writes or that a landing state change resumed, a post's request, a
- * waiter's rejection. They run user code, so they run once the flush
- * has drained (runSteps): every write, and what it set off, has landed,
- * and none sees half a tick. What they write drains after.
+ * run as fn(node, a, b, c): a waiter a settle resumed, an array wait's
+ * scan, a post's request, a waiter's rejection, a superseded load's
+ * cleanups. They run user code, in the flush's write phase, once the
+ * writes queued before them have landed and before any compute or
+ * effect runs (runSteps): a reader sees a settle and what its waiters
+ * wrote in one run. What they write drains in the same phase.
  * @type {Array}
  */
 var STEPS = [];
 
 /** @type {number} How much of STEPS is queued. */
 var STEP_COUNT = 0;
+
+/**
+ * A run's next step that waits behind its own writes (queueLate), as
+ * fives like STEPS: it runs once the flush has drained, so its writes
+ * have landed and their effects have run, and joins STEPS then.
+ * @type {Array}
+ */
+var LATE = [];
+
+/** @type {number} How much of LATE is queued. */
+var LATE_COUNT = 0;
 
 /**
  * The array of the last STEPS drained, emptied, for the next to queue
@@ -4532,6 +4543,13 @@ function flush() {
 				 *  come after it. */
 				TIME++;
 			}
+			/** The write phase: the writes, then the steps they settled,
+			 *  whose writes drain in the same phase, until neither is
+			 *  left. A step runs before any compute or effect, so a
+			 *  reader sees a settle and its waiters' writes in one run,
+			 *  however the settle came. One round per step, never
+			 *  nested: a chain of waiters takes no stack. */
+			while ((SENDER_COUNT | STEP_COUNT) !== 0) {
 			if (SENDER_COUNT > 0) {
 				let count = 0;
 				let i = 0;
@@ -4560,6 +4578,11 @@ function flush() {
 					SENDERS[i] = UPDATES[i] = PAYLOADS[i] = null;
 				}
 				SENDER_COUNT = 0;
+			}
+			if (STEP_COUNT === 0 || ++cycle >= 1e5) {
+				break;
+			}
+			runSteps();
 			}
 			if (COMPUTE_COUNT > 0) {
 				let count = COMPUTE_COUNT;
@@ -4632,6 +4655,12 @@ function flush() {
 				 *  nothing stays loading for good, and the steps the stop
 				 *  cut off fail with the cycle. A second stop drops
 				 *  everything. */
+				for (let i = 0; i < LATE_COUNT; i++) {
+					STEPS[STEP_COUNT + i] = LATE[i];
+					LATE[i] = null;
+				}
+				STEP_COUNT += LATE_COUNT;
+				LATE_COUNT = 0;
 				let kept = stopped || ART === null ? null : ART._cutOff(SENDERS, UPDATES, PAYLOADS, SENDER_COUNT, STEPS, STEP_COUNT);
 				stopped = true;
 				for (let i = 0; i < SENDER_COUNT; i++) {
@@ -4658,19 +4687,23 @@ function flush() {
 			}
 		} while (
 			(SENDER_COUNT |
+				STEP_COUNT |
 				DISPOSER_COUNT |
 				COMPUTE_COUNT |
 				SCOPE_COUNT |
 				RECEIVER_COUNT |
 				SUBSCRIBE_COUNT) !== 0
 		);
-		/** Drained: the settled steps run, and the drain goes on with
-		 *  their writes. */
-		if (STEP_COUNT > 0) {
-			runSteps();
-		} else {
+		/** Drained: the steps that waited behind their runs' writes run,
+		 *  now that those have landed and their effects have run. */
+		if (LATE_COUNT === 0) {
 			break;
 		}
+		let late = LATE;
+		LATE = STEPS;
+		STEPS = late;
+		STEP_COUNT = LATE_COUNT;
+		LATE_COUNT = 0;
 		}
 	} finally {
 		/** Only the outermost transaction goes back to idle. */
@@ -4835,6 +4868,23 @@ function queueStep(fn, node, a, b, c) {
 	STEP_COUNT = n + 5;
 }
 
+/**
+ * Queues fn(node, a) on LATE: a run's next step, once its writes have
+ * landed and their effects have run.
+ * @param {Function} fn
+ * @param {?} node
+ * @param {*=} a
+ * @returns {void}
+ */
+function queueLate(fn, node, a) {
+	let n = LATE_COUNT;
+	LATE[n] = fn;
+	LATE[n + 1] = node;
+	LATE[n + 2] = a;
+	LATE[n + 3] = LATE[n + 4] = void 0;
+	LATE_COUNT = n + 5;
+}
+
 /** The entries' exports: anod/core and anod/internal. */
 export {
 	Mode,
@@ -4901,6 +4951,7 @@ export const CORE = {
 	postSettle,
 	pull,
 	queueCompute,
+	queueLate,
 	queueStep,
 	removeDep,
 	runOf,

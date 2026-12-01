@@ -164,6 +164,39 @@ describe("what a write sets off runs once the tick's writes have landed", () => 
 	});
 });
 
+describe("a settle and what its waiters write reach a reader in one run", () => {
+	/** A waiter's step runs in the write phase, before any effect,
+	 *  whether the task settled by a resolve or by a write. */
+	for (const how of ["a resolve", "a write"]) {
+		test(`settled by ${how}`, () => {
+			let answer!: (v: number) => void;
+			const s = c.signal(0);
+			const seen: number[][] = [];
+			let t!: ReturnType<typeof c.task<number>>;
+			const r = c.root((r) => {
+				t = r.task<number>((c) => c.suspend((res: (v: number) => void) => {
+					answer = res;
+				}), 0);
+				r.spawn((c) => {
+					c.suspend(t, (v) => {
+						c.set(s, v);
+					});
+				});
+				r.effect((c) => {
+					seen.push([c.get(t), c.get(s)]);
+				});
+			});
+			if (how === "a resolve") {
+				answer(1);
+			} else {
+				c.set(t, 1);
+			}
+			expect(seen).toEqual([[0, 0], [1, 1]]);
+			c.dispose(r);
+		});
+	}
+});
+
 describe("a step that writes what its node reads, then throws", () => {
 	/** Its value would wait behind its writes, which make the run stale,
 	 *  and be dropped for the re-run. Its failure settles at once instead,

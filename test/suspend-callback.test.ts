@@ -519,9 +519,11 @@ describe("settle order", () => {
 		c.dispose(r);
 	});
 
-	/** Waiter 1 is a task: its settle's flush runs the effect that
-	 *  disposes waiter 2's root before waiter 2 is resumed. */
-	test("an earlier waiter's settle flush disposes a later waiter in the same pass: the later one's callback never runs", () => {
+	/** Waiter 1 is a task, whose settle runs an effect that disposes
+	 *  waiter 2's root. The waiters a settle resumes run before any
+	 *  effect, as one tick with it: waiter 2 gets the value, and the
+	 *  effect disposes it after. */
+	test("the waiters a settle resumes all run before an effect that one of their settles sets off", () => {
 		let resolveT!: (value: unknown) => void, t!: Task<void>;
 		const log: string[] = [];
 		const r1 = c.root((c) => {
@@ -549,7 +551,7 @@ describe("settle order", () => {
 			});
 		});
 		resolveT(1);
-		expect(log).toEqual(["dispose r2"]);
+		expect(log).toEqual(["w2 1", "dispose r2"]);
 		expect(r2.is(Status.Disposed)).toBe(true);
 		c.dispose(r3);
 		c.dispose(r1);

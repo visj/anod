@@ -244,7 +244,7 @@ c.set(url, "/api/other"); // the first run is dropped
 **Task**: the node subscribes to the task, as with `c.get()`, and the step gets its value:
 
 * **Settled task**: the step runs as soon as your fn returns, so the code after `c.suspend()` runs first, as it does for a loading task. If the fn wrote nothing, it runs in the same tick; otherwise it waits for those writes to land (see [A step's writes land first](#a-steps-writes-land-first)).
-* **Loading task**: the step is stored on the task, and the node is loading until it runs. When the task settles, the step runs synchronously, in the same tick, after everything that depends on the task has been marked stale. So a read inside it sees the graph as it is after the settle. A task that settles while your fn is still running is treated like a settled one.
+* **Loading task**: the step is stored on the task, and the node is loading until it runs. When the task settles, the step runs in the same tick, once the tick's writes have landed and before any effect runs, whether a `resolve()` or a write settled the task. So a read inside it sees the graph as it is after the settle, and an effect that reads both the task and what the step wrote runs once, with both. A settle never runs its waiters nested inside itself: a chain of tasks, each waiting on the one before, takes no stack, however long it is. A task that settles while your fn is still running is treated like a settled one.
 * **Errors**: a failing task calls `onReject(error)` with its `Defect`. Without `onReject`, the error fails the node, so it reaches `c.recover()`.
 * **Re-runs**: if the task settles again later, the node runs again, and calls `c.suspend()` again.
 

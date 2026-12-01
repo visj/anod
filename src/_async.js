@@ -100,6 +100,7 @@ const {
 	postSettle,
 	pull,
 	queueCompute,
+	queueLate,
 	queueStep,
 	removeDep,
 	runOf,
@@ -154,15 +155,6 @@ var WSEQS = [];
 
 /** @type {number} */
 var WSEQ_TOP = 0;
-
-/**
- * True while a state change lands in the write phase (landed): a
- * delivery it makes, a waiter it resumes, is queued as a step
- * (runDelivery), to run once the writes have landed, so that no
- * callback sees half a tick.
- * @type {boolean}
- */
-var LANDING = false;
 
 /**
  * The async state of a task or spawn, held in its _fib field. Created
@@ -384,72 +376,10 @@ function _readAsync(sender) {
  * @returns {void}
  */
 function writeTask(node, value) {
-	postSettle(node, landTask, value);
+	postSettle(node, commitTask, value);
 	if (idle()) {
 		flush();
 	}
-}
-
-/**
- * Runs fn(node, payload), a state change that a write queued on the
- * write queue (postSettle), with LANDING set: it lands in the order the
- * writes were made, among the plain writes, and a waiter it resumes
- * runs once they all have.
- * @param {function(?, ?): void} fn
- * @param {?} node
- * @param {?} payload
- * @returns {void}
- */
-function land(fn, node, payload) {
-	LANDING = true;
-	try {
-		fn(node, payload);
-	} finally {
-		LANDING = false;
-	}
-}
-
-/**
- * @param {Compute} node
- * @param {*} value
- * @returns {void}
- */
-function landTask(node, value) {
-	land(commitTask, node, value);
-}
-
-/**
- * @param {Post} node
- * @returns {void}
- */
-function landEnter(node) {
-	land(enterPost, node, null);
-}
-
-/**
- * @param {Post} node
- * @returns {void}
- */
-function landWrites(node) {
-	land(landPost, node, null);
-}
-
-/**
- * @param {Post} node
- * @param {*} value
- * @returns {void}
- */
-function landSettle(node, value) {
-	land(settlePost, node, value);
-}
-
-/**
- * @param {AsyncReceiver} node
- * @param {Array} args - [value, time, failed]
- * @returns {void}
- */
-function landRun(node, args) {
-	land(settleArgs, node, args);
 }
 
 /**
@@ -675,19 +605,35 @@ ComputeProto._settle = function (value) {
 		collect(err);
 	}
 
-	/** The held re-run. It is queued and flushed, as a fn must never
-	 *  run while idle, and its readers are told, as by _receive: they
-	 *  see it start loading again. Unless the flush disposed it, or a
-	 *  reader ran it again already. */
+	/** The held re-run, once its readers have seen the settle: at
+	 *  idle, after the flush above; in a drain, where that flush
+	 *  returned at once, after the drain (queueLate). */
 	if (stale) {
-		if (runOf(this) === time && !(this._flag & FLAG_DISPOSED)) {
-			this._flag |= FLAG_STALE;
-			queueCompute(this);
-			notify(this, FLAG_PENDING);
+		if (flushing()) {
+			queueLate(rerunSoft, this, time);
+		} else {
+			rerunSoft(this, time);
+			flush();
 		}
-		flush();
 	}
 };
+
+/**
+ * A soft-shielded task's held re-run (_settle). It is queued, as a fn
+ * must never run while idle, and its readers are told, as by _receive:
+ * they see it start loading again. Unless it was disposed, or a reader
+ * ran it again already.
+ * @param {Compute} node
+ * @param {number} time - the run that settled
+ * @returns {void}
+ */
+function rerunSoft(node, time) {
+	if (runOf(node) === time && !(node._flag & FLAG_DISPOSED)) {
+		node._flag |= FLAG_STALE;
+		queueCompute(node);
+		notify(node, FLAG_PENDING);
+	}
+}
 
 /**
  * Settles an async effect. Clears loading, checks deferred deps, and
@@ -1197,7 +1143,7 @@ function runPost(node, fn, arg) {
 	 *  the writes were made: after a plain write made before it, and
 	 *  before a post its fn makes (enterPost). */
 	if (target !== null) {
-		postSettle(node, landEnter, null);
+		postSettle(node, enterPost, null);
 	}
 	let result;
 	try {
@@ -1234,7 +1180,7 @@ function runPost(node, fn, arg) {
 			return;
 		}
 	}
-	postSettle(node, landSettle, error);
+	postSettle(node, settlePost, error);
 }
 
 /**
@@ -1258,7 +1204,7 @@ PostProto.set = function (sender, value) {
 		let writes = this._pending;
 		if (writes === null) {
 			this._pending = [value];
-			postSettle(this, landWrites, null);
+			postSettle(this, landPost, null);
 		} else {
 			writes.push(value);
 		}
@@ -1647,7 +1593,7 @@ function endPost(node, value, failed) {
 		flag |= FLAG_ERROR;
 	}
 	node._flag = flag;
-	postSettle(node, landSettle, failed ? value : null);
+	postSettle(node, settlePost, failed ? value : null);
 	if (idle()) {
 		flush();
 	}
@@ -2348,18 +2294,16 @@ function settleSlot(wait, task, value, isError) {
 	} else if (wait._blocked !== -1 && tasks[(wait._blocked << 1) + 1]) {
 		tasks[slot + 1] = true;
 		send(wait._node, task);
-	} else if (LANDING) {
-		/** A write landing: the scan, which takes the snapshot, waits for
-		 *  the tick's other writes, which may change or reload a task. */
-		queueStep(scanStep, wait, seq);
 	} else {
-		scanWait(wait, seq);
+		/** The scan, which takes the snapshot, waits for the tick's other
+		 *  writes, which may change or reload a task. */
+		queueStep(scanStep, wait, seq);
 	}
 }
 
 /**
- * The scan of an array wait that a task settled while a write landed
- * (settleSlot), once the tick's writes have: if the wait still is.
+ * The scan of an array wait that a member's settle set off (settleSlot),
+ * once the tick's writes have landed: if the wait still is.
  * @param {ArrayWait} wait
  * @param {number} seq - the wait's number
  * @returns {void}
@@ -2697,7 +2641,7 @@ function settleOrQueue(node, value, time, failed) {
  * @returns {void}
  */
 function queueSettle(node, value, time, failed) {
-	postSettle(node, landRun, [value, time, failed]);
+	postSettle(node, settleArgs, [value, time, failed]);
 }
 
 /**
@@ -3074,8 +3018,11 @@ function deliverWait(node, value, isError) {
 /**
  * Hands a step its delivery, through its fiber's _step: an earlier one held
  * already wins. One made while the node's fn or a step's callback still
- * runs stays held until it returns. Otherwise the callback runs now
- * (relay).
+ * runs stays held until it returns. Otherwise the callback is queued
+ * (relayStep), and runs in the flush's write phase, before any compute
+ * or effect: a reader sees the settle and what the callback writes in
+ * one run. Never nested in the settle, so a chain of waiters takes no
+ * stack.
  * @param {AsyncReceiver} node
  * @param {number} time
  * @param {Function | null | undefined} fn
@@ -3085,11 +3032,7 @@ function deliverWait(node, value, isError) {
 function runDelivery(node, time, fn, value) {
 	hold(node, fn, value);
 	if (!isHolding(node)) {
-		if (LANDING) {
-			queueStep(relayStep, node, time);
-		} else {
-			relay(node, time);
-		}
+		queueStep(relayStep, node, time);
 	}
 }
 
@@ -3195,10 +3138,10 @@ function runStep(node, base) {
 	/** A run that waits holds its wait's steps, not a delivery. */
 	while (fiber._wseq === 0 && fiber._step !== REGRET) {
 		let fn = /** @type {Function | null | undefined} */(fiber._step);
-		/** A callback waits behind the writes queued before it, and stays
-		 *  held meanwhile. */
+		/** A callback waits behind the writes queued before it, and
+		 *  their effects, and stays held meanwhile (queueLate). */
 		if (fn !== void 0 && fn !== null && pendingWork() !== base) {
-			queueStep(relayStep, node, time);
+			queueLate(relayStep, node, time);
 			return REGRET;
 		}
 		let value = fiber._arg;
@@ -3256,7 +3199,7 @@ function cutOff(senders, updates, payloads, count, steps, stepCount) {
 	let kept = [];
 	for (let i = 0; i < count; i++) {
 		let fn = updates[i];
-		if (fn === landEnter || fn === landWrites || fn === landSettle || fn === landRun) {
+		if (fn === enterPost || fn === landPost || fn === settlePost || fn === settleArgs) {
 			kept.push(senders[i], fn, payloads[i]);
 		}
 	}
@@ -3283,8 +3226,8 @@ function failStep(node, time) {
 }
 
 /**
- * A settled step whose delivery waited behind writes, or was made as a
- * state change landed (STEPS): it runs if its run is still live and
+ * A waiter's step that a settle resumed (STEPS), or that waited behind
+ * its run's writes (LATE): it runs if its run is still live and
  * suspended. One that is over leaves the fiber alone: a re-run or a
  * disposal cleared it, and a new activation may hold its own.
  * @param {AsyncReceiver} node
