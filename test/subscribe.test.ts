@@ -123,7 +123,7 @@ describe("subscribe", () => {
     const a = c.subscribe(s, () => { });
     for (const name of [
       "get", "peek", "set", "touch", "loading", "error", "cleanup", "recover",
-      "finalize", "fatal", "suspend", "controller", "defer", "guard",
+      "defer", "fatal", "suspend", "controller", "revoke", "defer", "guard",
       "compute", "task", "effect", "spawn", "subscribe", "on", "action", "dispose", "refresh"
     ]) {
       expect(typeof (a as unknown as Record<string, unknown>)[name]).toBe("undefined");
@@ -240,23 +240,6 @@ describe("subscription ownership", () => {
     expect(subscriptions[1].is(Status.Disposed)).toBe(false);
     c.set(inner, "y");
     expect(seen).toEqual([[0, "x"], [1, "x"], [1, "y"]]);
-  });
-
-  test("a disposal waiting on a shield freezes the subscriptions under it", () => {
-    const s = c.signal(1);
-    const seen: number[] = [];
-    let release!: () => void;
-    const r = c.root((cx) => {
-      cx.spawn((cx) => {
-        cx.shield(true);
-        cx.suspend(new Promise<void>((res) => { release = res; }), () => { });
-      });
-      cx.subscribe(s, (v) => { seen.push(v); });
-    });
-    c.dispose(r);
-    c.set(s, 2);
-    expect(seen).toEqual([1]);
-    release();
   });
 
   test("a subscription created on a root's c is not owned by the effect it is created in", () => {

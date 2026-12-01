@@ -1,8 +1,8 @@
 /**
  * Runs the sync engine alone, from the module URL in argv[2] (anod/core,
  * src or dist), through the paths that sit next to the async runtime's
- * hooks: errors, recover, fatal, forced disposal, guards, writable
- * computes, finalizers. The async runtime is never loaded, so a hook the
+ * hooks: errors, recover, disposal, writable
+ * computes, deferred fns. The async runtime is never loaded, so a hook the
  * engine reached would throw on the null. Prints "ok" or the error.
  */
 const { c, Defect } = await import(process.argv[2]);
@@ -58,39 +58,20 @@ try {
 	check(c.error(refused).type === Defect.Refuse, "refuse");
 	check(caught.length === 1, "recover");
 
-	/* A finalizer, a guard, and an effect that ends its tree. */
+	/* A deferred fn, and an effect that ends its tree. */
 	let fin = [];
 	let f = c.root((cx) => {
 		cx.effect((ex) => {
 			ex.get(s);
-			ex.finalize(() => fin.push("fin"));
+			ex.defer(() => fin.push("fin"));
 		});
 	});
 	c.dispose(f);
-	check(fin.length === 1, "finalize");
+	check(fin.length === 1, "defer");
 
-	let g = c.signal(0);
-	let guarded = c.compute((cx) => {
-		cx.guard((gx) => gx.set(g, 1));
-		return cx.get(s);
-	});
-	check(c.peek(g) === 1 && c.peek(guarded) === 5, "guard");
-
-	let fatal = false;
-	try {
-		c.root((cx) => {
-			cx.effect((ex) => {
-				ex.fatal(new Error("fatal"));
-			});
-		});
-	} catch (err) {
-		fatal = true;
-	}
-	check(fatal, "fatal");
-
-	/* Forced and plain disposal, and a refresh. */
+	/* Disposal, and a refresh. */
 	c.refresh(d);
-	c.dispose(r, true);
+	c.dispose(r);
 	c.dispose(d);
 	c.set(s, 6);
 	check(log.includes("cleanup"), "dispose");

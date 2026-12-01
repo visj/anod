@@ -146,17 +146,18 @@ c.root((r) => {
 	r.effect(count, (n, c) => {
 		expectType<number>()(n);
 		c.shield();
+		// @ts-expect-error: c.shield(true) was removed
 		c.shield(true);
 	});
 	r.spawn(count, (n, c) => {
 		expectType<number>()(n);
 		c.shield();
+		// @ts-expect-error: c.shield(true) was removed
 		c.shield(true);
 	});
 	r.task((c) => {
 		c.shield();
-		// A task takes only a soft shield
-		// @ts-expect-error
+		// @ts-expect-error: c.shield(true) was removed
 		c.shield(true);
 		return 1;
 	});
@@ -211,8 +212,9 @@ c.root((r) => {
 // A task, written by plain writes; a channel, written by posts
 c.root((r) => {
 	const count = r.task((c) => {
-		const signal = c.controller().signal;
-		return fetch("/count", { signal }).then((res) => res.json() as Promise<number>);
+		const ctrl = new AbortController();
+		c.revoke(() => ctrl.abort());
+		return fetch("/count", { signal: ctrl.signal }).then((res) => res.json() as Promise<number>);
 	}, 0);
 	expectType<Task<number>>()(count);
 	c.refresh(count);
@@ -267,10 +269,10 @@ c.root((r) => {
 	c.post(r.compute(() => 1), (c) => {});
 	// @ts-expect-error
 	c.post((c: Post) => {});
-	// A post has no controller: it runs to completion
+	// A post has no revoke(): it runs to completion
 	c.post(likes, (c) => {
-		// @ts-expect-error
-		c.controller();
+		// @ts-expect-error: revoke() is only on task and spawn contexts
+		c.revoke(() => {});
 		expectType<number>()(c.version());
 	});
 	// A post can post
@@ -317,9 +319,9 @@ n.is(Defect.Panic);
 // A Defect's type is one of its statics, and narrows
 declare const err: unknown;
 if (err instanceof Defect) {
-	expectType<1 | 2 | 4>()(err.type);
-	if (err.type === Defect.Fatal) {
-		expectType<4>()(err.type);
+	expectType<1 | 2>()(err.type);
+	if (err.type === Defect.Refuse) {
+		expectType<1>()(err.type);
 	}
 	// @ts-expect-error: no overlap
 	if (err.type === Status.Error) {}
@@ -393,17 +395,25 @@ c.root((r) => {
 // @ts-expect-error
 c.task((c) => c.suspend(plain, (n) => n));
 
-// A task's and a spawn's context belong to one activation
-c.task((c) => c.suspend(Promise.resolve(), () => {
-	expectType<boolean>()(c.current());
-	return 1;
-}));
-c.spawn((c) => {
-	c.suspend(Promise.resolve(), () => {
-		expectType<boolean>()(c.current());
+// Code that outlives a task's or a spawn's run tells it is stale by c.version()
+c.task((c) => {
+	const v = c.version();
+	return c.suspend(Promise.resolve(), () => {
+		expectType<number>()(c.version());
+		return v === c.version() ? 1 : 0;
 	});
 });
-// A sync compute's and effect's context is the node itself: no current()
+c.spawn((c) => {
+	const v = c.version();
+	c.suspend(Promise.resolve(), () => {
+		expectType<boolean>()(v === c.version());
+	});
+});
+// There is no current(), on any context
+// @ts-expect-error
+c.task((c) => c.current());
+// @ts-expect-error
+c.spawn((c) => { c.current(); });
 // @ts-expect-error
 c.compute((c) => c.current());
 // @ts-expect-error
@@ -466,7 +476,7 @@ c.root((r) => {
 	});
 });
 
-// c.touch() takes any sender, on every context
+// c.touch() takes any sender but a channel, on every context
 c.root((r) => {
 	r.touch(plain);
 	r.effect((c) => {
@@ -478,28 +488,58 @@ c.root((r) => {
 });
 c.touch(plain);
 
-// c.guard(fn) is on the contexts of nodes that read, and fn gets that context
+// A channel is never touched: a failed post applies its writes again, and a change made in place can't be
+// @ts-expect-error
+c.touch(cart);
+// @ts-expect-error
+c.touch(cart, (l) => l.push(cart as never));
 c.root((r) => {
 	r.effect((c) => {
-		c.guard((g) => {
-			expectType<number>()(g.get(plain));
-			g.set(plain, 1);
-		});
+		// @ts-expect-error
+		c.touch(cart);
 	});
-	r.compute((c) => {
-		c.guard((g) => g.set(plain, c.get(plain)));
-		return 0;
+	r.post(cart, (c) => {
+		// @ts-expect-error
+		c.touch(cart);
+	});
+});
+
+// No context has a guard()
+c.root((r) => {
+	r.effect((c) => {
+		// @ts-expect-error: c.guard() was removed
+		c.guard(() => {});
+	});
+});
+
+// revoke() is a task's and a spawn's; no context has a controller()
+c.root((r) => {
+	r.task((c) => {
+		c.revoke(() => {});
+		// @ts-expect-error: controller() was removed
+		c.controller();
+		return 1;
+	});
+	r.task(count, (n, c) => {
+		c.revoke(() => {});
+		return n;
 	});
 	r.spawn((c) => {
-		c.guard((g) => {
-			expectType<number>()(g.get(plain));
-		});
+		c.revoke(() => {});
 	});
-	// @ts-expect-error: a root reads nothing, so it has no guard
-	r.guard(() => {});
+	r.spawn(count, (n, c) => {
+		c.revoke(() => {});
+	});
+	r.compute((c) => {
+		// @ts-expect-error: revoke() is only on task and spawn contexts
+		c.revoke(() => {});
+		return 1;
+	});
+	r.effect((c) => {
+		// @ts-expect-error: revoke() is only on task and spawn contexts
+		c.revoke(() => {});
+	});
 });
-// @ts-expect-error: nor does the global c
-c.guard(() => {});
 
 /** A setup answers through resolve; an async fn returns its answer. Never both. */
 c.root((r) => {
@@ -551,8 +591,10 @@ const app = c.root((r) => {
 app.recover(() => {});
 // @ts-expect-error: a root's handle is no context
 app.effect(() => {});
-// @ts-expect-error: a root's handle is no context
-app.fatal("x");
+// @ts-expect-error: c.fatal() was removed
+c.root((r) => r.fatal("x"));
+// @ts-expect-error: dispose() takes no force argument
+c.dispose(c.root(() => {}), true);
 // @ts-expect-error: an effect's handle is no context
 c.effect(() => {}).effect(() => {});
 

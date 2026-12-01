@@ -8,9 +8,9 @@ const settle = () => tick().then(tick).then(tick).then(tick);
 
 
 /**
- * Errors thrown by cleanups and finalizers: which handlers are asked,
+ * Errors thrown by cleanups and deferred fns: which handlers are asked,
  * what reaches the caller, and in what order. See also
- * cleanup-order.test.js and finalize.test.js.
+ * cleanup-order.test.js and defer.test.js.
  */
 describe("a cleanup error on dispose", () => {
     test("the node's own handler takes it: dispose() returns, and the owners are not asked", () => {
@@ -225,7 +225,7 @@ describe("a cleanup error on dispose", () => {
         expect((err.inner![0].error as Error).message).toBe("Awaited task was disposed");
     });
 
-    test("on a disposed node's kept context, a cleanup or finalizer runs at once, and a handler is never asked", () => {
+    test("on a disposed node's kept context, a cleanup or deferred fn runs at once, and a handler is never asked", () => {
         let kept!: EffectReader;
         const r = c.root((r) => {
             r.effect((cx) => {
@@ -236,9 +236,9 @@ describe("a cleanup error on dispose", () => {
         c.dispose(r);
         const log: string[] = [];
         kept.cleanup(() => log.push("cleanup"));
-        kept.finalize(() => log.push("finalize"));
+        kept.defer(() => log.push("defer"));
         kept.recover(() => log.push("recover"));
-        expect(log).toEqual(["cleanup", "finalize"]);
+        expect(log).toEqual(["cleanup", "defer"]);
     });
 });
 
@@ -362,7 +362,7 @@ describe("a cleanup error on a re-run", () => {
     });
 });
 
-describe("a finalizer error", () => {
+describe("a deferred fn error", () => {
     test("in a run that succeeded, the effect's own handler takes it: it lives on and re-runs", () => {
         const s = c.signal(0);
         const log: string[] = [];
@@ -372,7 +372,7 @@ describe("a finalizer error", () => {
                 const v = cx.get(s);
                 log.push("run" + v);
                 cx.recover((err) => log.push("own:" + err.error));
-                cx.finalize(() => {
+                cx.defer(() => {
                     if (v === 1) {
                         throw "fin";
                     }
@@ -385,7 +385,7 @@ describe("a finalizer error", () => {
         expect(eff.is(Status.Disposed)).toBe(false);
     });
 
-    test("every finalizer runs in registration order: the first error goes to the handler, the second to the writer", () => {
+    test("every deferred fn runs, last registered first: the first error goes to the handler, the second to the writer", () => {
         const s = c.signal(0);
         const log: string[] = [];
         c.root((r) => {
@@ -396,31 +396,31 @@ describe("a finalizer error", () => {
                 cx.recover((err) => {
                     log.push("recover:" + err.error);
                 });
-                cx.finalize(() => {
+                cx.defer(() => {
                     log.push("f1");
                     throw "e1";
                 });
-                cx.finalize(() => {
+                cx.defer(() => {
                     log.push("f2");
                     throw "e2";
                 });
-                cx.finalize(() => {
+                cx.defer(() => {
                     log.push("f3");
                 });
             });
         });
         const err = thrown(() => c.set(s, 1));
-        expect(log).toEqual(["f1", "f2", "f3", "recover:e1"]);
+        expect(log).toEqual(["f3", "f2", "f1", "recover:e2"]);
         expect(err.type).toBe(Defect.Panic);
-        expect(errorsOf(err)).toEqual(["e2"]);
+        expect(errorsOf(err)).toEqual(["e1"]);
     });
 
-    test("in a run that failed, unhandled: the run's error is main, the finalizer's behind it", () => {
+    test("in a run that failed, unhandled: the run's error is main, the deferred fn's behind it", () => {
         const s = c.signal(0);
         c.root((r) => {
             r.effect((cx) => {
                 if (cx.get(s) === 1) {
-                    cx.finalize(() => {
+                    cx.defer(() => {
                         throw "fin";
                     });
                     throw "run";
@@ -438,7 +438,7 @@ describe("a finalizer error", () => {
             r.spawn((cx) => {
                 const v = cx.get(s);
                 cx.recover((err) => log.push("rec" + v + " " + err.error));
-                cx.finalize(() => {
+                cx.defer(() => {
                     log.push("fin " + v);
                     if (v === 0) {
                         throw "fin0";
@@ -465,16 +465,16 @@ describe("a finalizer error", () => {
             sp = r.spawn((cx) => {
                 const v = cx.get(s);
                 log.push("run" + v);
-                cx.finalize(() => {
+                cx.defer(() => {
                     if (v === 0) {
-                        throw "finalizer";
+                        throw "deferred fn";
                     }
                 });
                 cx.suspend(new Promise(() => {}), () => { });
             });
         });
         c.set(s, 1);
-        expect(log).toEqual(["run0", "root:finalizer"]);
+        expect(log).toEqual(["run0", "root:deferred fn"]);
         expect(sp.is(Status.Disposed)).toBe(true);
     });
 });

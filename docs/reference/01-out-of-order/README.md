@@ -9,7 +9,7 @@ A search box sends a request on every keystroke. Responses can arrive out of ord
 ## anod
 
 ```js
-const results = c.task(query, (q, c) => api.search(q, c.controller().signal));
+const results = c.task(query, (q, c) => api.search(q, cancel(c)));
 
 c.effect((c) => {
 	if (c.loading(results)) {
@@ -23,7 +23,7 @@ c.effect((c) => {
 
 When `query` changes, the task runs again. Two things then happen to the previous run:
 
-- its controller is aborted;
+- it is revoked: `cancel(c)` hands `c.revoke()` an `AbortController`, which aborts the request (anod uses none itself);
 - its response is dropped if it arrives anyway.
 
 ## React + TanStack Query
@@ -76,11 +76,11 @@ const text = $derived($effect.pending() ? "searching" : `${results.items.length}
 
 ## Verdict
 
-**A tie.** Every library drops the stale response by default, and aborting is a one-liner in all but Solid.
+**A tie.** Every library drops the stale response by default. Aborting is a one-liner with TanStack and Jotai, which hand the fn a signal; anod and Solid wire an `AbortController` to a hook.
 
 | | Drops stale result | Aborts | Notes |
 |---|---|---|---|
-| anod | ✓ | ✓ `c.controller()` | |
+| anod | ✓ | `c.revoke()` hook | Runs only if the run is still in flight |
 | React + TanStack Query | ✓ (keyed cache) | ✓ `signal` | Raw React without TanStack has the bug |
 | Solid 2.0 | ✓ | manual (`onCleanup`) | |
 | Jotai | ✓ | ✓ `signal` | Suspense is the idiomatic read |

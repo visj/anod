@@ -16,7 +16,7 @@ export {};
 
 declare module "./internal.js" {
 	/** null, a single fn, or [fn, kind] pairs: a node's cleanups,
-	 *  finalizers and recover handlers. */
+	 *  deferred fns and recover handlers. */
 	type Hooks = Function | Array<Function | number> | null;
 
 	/** The async state of a task or a spawn: _async.d.ts declares it. */
@@ -29,7 +29,7 @@ declare module "./internal.js" {
 	}
 
 	/** A node that is disposed: what its disposal returns is the
-	 *  teardown's first error, a Defect or UNWIND, or null. */
+	 *  teardown's first error, a Defect, or null. */
 	interface DisposerFields extends NodeFields {
 		_owner: OwnerFields | null;
 		_dispose(): Defect | object | null;
@@ -62,7 +62,7 @@ declare module "./internal.js" {
 		_receive(depth?: number): void;
 	}
 
-	/** Root, Scope, Effect, and the global `c`. */
+	/** Root, Effect, and the global `c`. */
 	interface OwnerFields extends DisposerFields {
 		_hooks: Hooks;
 		_owned: Array<ReceiverFields> | null;
@@ -78,10 +78,8 @@ declare module "./internal.js" {
 		_read(sender: SenderFields, stamp: number): void;
 	}
 
-	interface Root extends OwnerFields {}
-
-	interface Scope extends OwnerFields {
-		_args: unknown;
+	interface Root extends OwnerFields {
+		_owner: OwnerFields | null;
 	}
 
 	interface Effect extends OwnerFields, ReceiverFields {

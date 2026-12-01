@@ -1,6 +1,6 @@
 import { describe, describeDev, test, expect, expectCollected, deferred } from "#test-runner";
 import { c, Status, Defect } from "#anod";
-import type { Channel, Post } from "#anod";
+import type { Channel, Post, Task } from "#anod";
 
 /* channel(value): a value with no fn, which changes only by writes. A  */
 /* post's write to it is shown on top of it until the post settles.    */
@@ -70,8 +70,9 @@ describe("channel(value)", () => {
         take("b").ok();
         expect(c.peek(cart)).toEqual(["a", "b"]);
         expect(cart.is(Status.Loading)).toBe(false);
-        /** The settle notifies too, so a reader sees the loading end. */
-        expect(seen).toEqual(["a", "a,b", "a,b"]);
+        /** A confirm that keeps the value its guess showed changes no
+         *  value: a reader of the value alone doesn't run again. */
+        expect(seen).toEqual(["a", "a,b"]);
     });
 
     test("a post that writes nothing still makes the channel load until it settles", () => {
@@ -310,7 +311,7 @@ describe("channel(value)", () => {
         const cart = c.channel(["a"]);
         const size = c.task((c) => { c.suspend(cart, (l) => l.length); });
         const seen: ((boolean | void)[])[] = [];
-        c.effect((c) => { seen.push([c.get(size), size.is(Status.Loading)]); });
+        c.effect((c) => { seen.push([c.get(size), c.loading(size)]); });
         await tick();
         c.post(cart, (c) => {
             c.set(cart, (l) => [...l, "b"]);
@@ -385,6 +386,38 @@ describe("channel(value)", () => {
         expect([c.peek(read), read.is(Status.Loading), read.is(Status.Error)]).toEqual([-1, false, false]);
     });
 
+    test("a spawn that suspends on it: a failure in flight and a plain write that ends it, then the last post settling resumes it with the plain write", async () => {
+        const { request, take } = requests();
+        const qty = c.channel(1);
+        c.post(qty, (c) => {
+            c.set(qty, 2);
+            request(c, "A");
+        });
+        const got: unknown[] = [];
+        const r = c.root((r) => {
+            r.spawn((c) => {
+                c.suspend(qty, (v) => {
+                    got.push(v);
+                }, (err) => {
+                    got.push("error: " + (err.error as Error).message);
+                });
+            });
+        });
+        c.post(qty, (c) => {
+            c.set(qty, 3);
+            request(c, "B");
+        });
+        failed(take("A"));
+        expect(c.error(qty)!.error).toEqual(new Error("offline"));
+        c.set(qty, 50);
+        expect(c.error(qty)).toBe(null);
+        expect(got).toEqual([]);
+        take("B").ok();
+        await tick();
+        expect(got).toEqual([50]);
+        c.dispose(r);
+    });
+
     test("a bound compute and a bound effect read it", () => {
         const cart = c.channel(["a"]);
         const size = c.compute(cart, (l) => l.length);
@@ -393,6 +426,27 @@ describe("channel(value)", () => {
         c.set(cart, (l) => [...l, "b"]);
         expect(c.peek(size)).toBe(2);
         expect(seen).toEqual([1, 2]);
+    });
+
+    test("a bound task and a bound spawn read a post's guess, and the value taken back when it fails, and never fail", () => {
+        const { request, take } = requests();
+        const qty = c.channel(1);
+        const seen: number[] = [];
+        let t!: Task<number>;
+        const r = c.root((r) => {
+            t = r.task(qty, (v) => v * 10);
+            r.spawn(qty, (v) => {
+                seen.push(v);
+            });
+        });
+        c.post(qty, (c) => {
+            c.set(qty, 2);
+            request(c, "A");
+        });
+        expect([c.peek(t), seen]).toEqual([20, [1, 2]]);
+        failed(take("A"));
+        expect([c.peek(t), t.is(Status.Error), seen]).toEqual([10, false, [1, 2, 1]]);
+        c.dispose(r);
     });
 
     test("one made in a root is not owned by it, and outlives it", () => {

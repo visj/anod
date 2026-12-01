@@ -197,31 +197,33 @@ describe("a plain write to a loading task", () => {
         expect(seen).toEqual(["a", "left"]);
     });
 
-    test("its controller is aborted, and a new one is given to the next run", async () => {
+    test("its run is revoked, and the next run registers its own revoke hooks", async () => {
         const s = c.signal(1);
-        const signals: AbortSignal[] = [];
+        const revoked: number[] = [];
+        let runs = 0;
         const t = c.task((c) => {
             c.get(s);
-            signals.push(c.controller().signal);
+            const run = ++runs;
+            c.revoke(() => { revoked.push(run); });
             return new Promise(() => {});
         }, 0);
         c.set(t, 5);
-        expect(signals[0].aborted).toBe(true);
+        expect(revoked).toEqual([1]);
         c.set(s, 2);
         c.peek(t);
-        expect(signals.length).toBe(2);
-        expect(signals[1].aborted).toBe(false);
+        expect(runs).toBe(2);
+        expect(revoked).toEqual([1]);
     });
 
-    test("its cleanups and finalizers run at the write", () => {
+    test("its cleanups and deferred fns run at the write", () => {
         const log: string[] = [];
         const t = c.task((c) => {
             c.cleanup(() => { log.push("cleanup"); });
-            c.finalize(() => { log.push("finalize"); });
+            c.defer(() => { log.push("defer"); });
             return new Promise(() => {});
         }, 0);
         c.set(t, 5);
-        expect(log).toEqual(["finalize", "cleanup"]);
+        expect(log).toEqual(["defer", "cleanup"]);
     });
 
     test("from its own step: the write takes the place of what the step returns, and readers see it once", async () => {
@@ -356,13 +358,13 @@ describe("a plain write to a task that waits on another task", () => {
 });
 
 describe("a plain write to a stale task", () => {
-    test("with a load in flight: the load is aborted and cleaned up all the same", async () => {
+    test("with a load in flight: the load is revoked and cleaned up all the same", async () => {
         for (const how of ["fresh", "stale", "batch"]) {
             const s = c.signal(1);
             const log: string[] = [];
             const t = c.task((c) => {
                 c.get(s);
-                c.controller().signal.addEventListener("abort", () => log.push("abort"));
+                c.revoke(() => log.push("revoke"));
                 c.cleanup(() => log.push("cleanup"));
                 return new Promise(() => {});
             });
@@ -378,7 +380,7 @@ describe("a plain write to a stale task", () => {
                     c.set(t, "written");
                 });
             }
-            expect([how, log]).toEqual([how, ["abort", "cleanup"]]);
+            expect([how, log]).toEqual([how, ["revoke", "cleanup"]]);
         }
     });
 
@@ -479,6 +481,27 @@ describe("a plain write to a task that waits on a callback", () => {
         c.set(t, 100);
         res(2);
         expect([c.peek(t), t.is(Status.Loading)]).toEqual([100, false]);
+    });
+});
+
+describe("plain writes to a settled task in one batch", () => {
+    test("a write that changes its value and one that puts it back both reach its readers", async () => {
+        const t = c.task(async () => 0);
+        await tick();
+        let runs = 0;
+        const r = c.root((r) => {
+            r.effect((c) => {
+                c.get(t);
+                runs++;
+            });
+        });
+        c.batch(() => {
+            c.set(t, 1);
+            c.set(t, 0);
+        });
+        expect(c.peek(t)).toBe(0);
+        expect(runs).toBe(2);
+        c.dispose(r);
     });
 });
 
@@ -605,5 +628,38 @@ describeSrc("engine state after a write to a loading task", () => {
         const before = t._time;
         c.set(t, 1);
         expect(t._time).toBeGreaterThan(before);
+    });
+
+    /** A task owns no children: _owned stays the prototype's, and the
+     *  node keeps its shape. */
+    test("the hooks of the load it takes the place of go, and the task gets no _owned of its own", () => {
+        const t = c.task((c) => {
+            c.cleanup(() => { });
+            return c.suspend(new Promise<number>(() => { }), (v) => v);
+        }, 0);
+        expect(Object.prototype.hasOwnProperty.call(t, "_owned")).toBe(false);
+        c.set(t, 1);
+        expect(Object.prototype.hasOwnProperty.call(t, "_owned")).toBe(false);
+        expect(t._hooks).toBe(null);
+    });
+});
+
+describe("c.version() in the hooks of a load a write took the place of", () => {
+    test("a cleanup and a deferred fn get their own run's number, not the write's", () => {
+        let t!: Task<number>;
+        let run = -2;
+        const seen: number[] = [];
+        const r = c.root((r) => {
+            t = r.task((c) => {
+                run = c.version();
+                c.cleanup(() => seen.push(c.version()));
+                c.defer(() => seen.push(c.version()));
+                return c.suspend({ then() { } } as unknown as PromiseLike<number>, (v) => v);
+            }, 0);
+        });
+        c.set(t, 42);
+        expect(seen).toEqual([run, run]);
+        expect(c.peek(t)).toBe(42);
+        c.dispose(r);
     });
 });

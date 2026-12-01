@@ -22,7 +22,6 @@ const CASES = [
  ["compute global get read", `const s = c.signal(0); c.effect((e) => { const x = e.compute((cc) => c.get(s)); e.get(x); });`],
  ["root cleanup global", `const s = c.signal(0); const r = c.root((r) => { r.cleanup(() => { c.set(s, 1); }); }); c.dispose(r);`],
  ["recover global", `const s = c.signal(0); c.root((r) => { r.recover(() => { c.set(s, 2); return true; }); r.effect((e) => { throw new Error("x"); }); });`],
- ["guard global", `const s = c.signal(0); c.effect((e) => { e.guard((g) => { c.set(s, 1); }); });`],
  ["forEach global", `const s = c.signal(0); c.effect((e) => { [1].forEach(() => c.get(s)); });`],
  ["helper global", `const s = c.signal(0); function h() { return c.get(s); } c.effect((e) => { h(); });`],
  ["subscribe global", `const s = c.signal(0); const t = c.signal(0); c.subscribe(s, (v) => { c.set(t, v); }); c.set(s, 1);`],
@@ -38,7 +37,6 @@ const CASES = [
  ["closure outer", `const s = c.signal(0); c.effect((e) => { const f = () => e.get(s); e.effect((e2) => { f(); }); });`],
  ["root in effect uses e", `const s = c.signal(0); c.effect((e) => { e.root((r) => { e.get(s); }); });`],
  ["post in effect uses e", `const ch = c.channel(0); c.effect((e) => { e.post(ch, (p) => { e.set(ch, 1); }); });`],
- ["guard uses e", `const s = c.signal(0); c.effect((e) => { e.guard((g) => { e.set(s, 1); }); });`],
  ["batch uses e", `const s = c.signal(0); c.effect((e) => { e.batch((b) => { e.set(s, 1); }); });`],
  ["cleanup uses e", `const s = c.signal(0); const h = c.effect((e) => { e.cleanup(() => { e.set(s, 1); }); }); c.dispose(h);`],
  ["nested root uses r", `const s = c.signal(0); c.root((r) => { r.root((r2) => { r.set(s, 1); }); });`],
@@ -53,8 +51,6 @@ const CASES = [
  ["root handle cleanup global", `const s = c.signal(0); const h = c.root((r) => {}); h.cleanup(() => { c.set(s, 1); }); c.dispose(h);`],
  ["iife global in run", `const s = c.signal(0); c.effect((e) => { (() => c.get(s))(); });`],
  ["batch global at idle", `const s = c.signal(0); c.batch(() => { c.set(s, 1); });`],
- ["guard via param g", `const s = c.signal(0); c.effect((e) => { e.guard((g) => { g.set(s, 1); }); });`],
- ["outer in guard of inner", `const s = c.signal(0); c.effect((e) => { e.effect((e2) => { e2.guard((g) => { e.set(s, 1); }); }); });`],
  ["spawn global", `const s = c.signal(0); c.spawn((sp) => { c.get(s); });`],
  ["touch updater global in run", `const s = c.signal({}); c.effect((e) => { e.touch(s, () => { c.peek(s); c.get(s); }); });`],
  ["set updater global in run", `const s = c.signal(0); c.effect((e) => { e.set(s, (v) => c.get(s)); });`],
@@ -73,11 +69,7 @@ const CASES = [
  * Where the rules see more than the development build can: it checks
  * the run stack when a method is called, the rules see the code.
  */
-const STRICTER = [
-	/* The guard runs at the flush, when the outer run is no longer on the
-	 * stack: the outer context is still the wrong one. */
-	["outer in guard of inner", "no-outer-context"],
-];
+const STRICTER = [];
 
 const RULES = { inside: "no-global-context-in-run", outer: "no-outer-context", outside: "no-foreign-root-context" };
 

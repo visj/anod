@@ -21,21 +21,23 @@ run("no-foreign-root-context", {
 		`const s = c.signal(0); c.root((r) => { r.root((r2) => { r.peek(s); r.is(1); }); });`,
 		/* Its own context in a nested root: fine. */
 		`const s = c.signal(0); c.root((r) => { r.root((r2) => { r2.set(s, 1); }); });`,
+		/* A root made through a root's, an effect's or a scope's context is in its maker's tree. */
+		`const s = c.signal(0); c.root((r) => { r.root((r2) => { r.set(s, 1); }); });`,
+		`const s = c.signal(0); c.root((r) => { r.root((r2) => { r2.effect((e) => { r.get(s); }); }); });`,
+		`const s = c.signal(0); c.root((r) => { r.effect((e) => { e.root((r2) => { r.set(s, 1); }); }); });`,
+		`const s = c.signal(0); c.root((r) => { r.mount("#a", (m) => { r.set(s, 1); }); });`,
+		`const s = c.signal(0); function write(x) { x.set(s, 1); } c.root((r) => { r.root((r2) => { write(r); }); });`,
+		`const s = c.signal(0); c.mount("#app", (r) => { r.html("#v", s, (sc) => { sc.root((x) => { sc.set(s, 1); }); }); });`,
 	],
 	invalid: [
-		/* A root made through a root's context is a tree of its own. */
-		{ code: `const s = c.signal(0); c.root((r) => { r.root((r2) => { r.set(s, 1); }); });`, errors: outside },
-		{ code: `const s = c.signal(0); c.root((r) => { r.root((r2) => { r2.effect((e) => { r.get(s); }); }); });`, errors: outside },
-		/* A mount is a root too. */
-		{ code: `const s = c.signal(0); c.root((r) => { r.mount("#a", (m) => { r.set(s, 1); }); });`, errors: outside },
+		/* A root made in a post's run is a tree of its own. */
+		{ code: `const s = c.signal(0); const ch = c.channel(0); c.root((r) => { r.post(ch, (p) => { p.root((r2) => { r2.effect((e) => { r.set(s, 1); }); }); }); });`, errors: outside },
 		/* A closure of one tree, called from a run of another. */
 		{ code: `const s = c.signal(0); let end; c.root((r) => { end = () => r.set(s, 1); }); c.root((r2) => { r2.effect((e) => { end(); }); });`, errors: viaCall },
 		{ code: `const s = c.signal(0); let make; c.root((r) => { make = () => r.effect(() => {}); }); c.effect((e) => { make(); });`, errors: viaCall },
 		/* A helper passed another tree's root context. */
-		{ code: `const s = c.signal(0); function write(x) { x.set(s, 1); } c.root((r) => { r.root((r2) => { write(r); }); });`, errors: viaCall },
+		{ code: `const s = c.signal(0); function write(x) { x.set(s, 1); } let keep; c.root((r) => { keep = r; }); c.root((r2) => { write(keep); });`, errors: viaCall },
 		/* A kept root context, used straight from another tree's run. */
 		{ code: `const s = c.signal(0); let keep; c.root((r) => { keep = r; }); c.effect((e) => { keep.set(s, 1); });`, errors: outside },
-		/* A scope's context, from a root made inside it. */
-		{ code: `const s = c.signal(0); c.mount("#app", (r) => { r.html("#v", s, (sc) => { sc.root((x) => { sc.set(s, 1); }); }); });`, errors: outside },
 	],
 });

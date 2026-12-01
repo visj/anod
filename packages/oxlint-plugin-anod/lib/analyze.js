@@ -24,7 +24,7 @@
 const DEFAULT_MODULES = ["anod", "anod/core", "anod/async", "anod/dom", "anod/internal"];
 
 /** Methods the development build doesn't check: they work anywhere. */
-const UNCHECKED = new Set(["peek", "is", "version", "current"]);
+const UNCHECKED = new Set(["peek", "is", "version"]);
 
 /** Methods that make a node owned by the context's node. */
 const OWNED = new Set([
@@ -36,26 +36,23 @@ const OWNED = new Set([
 /** Every method a context has, for the detached-method rule. */
 const METHODS = new Set([
 	"peek", "set", "touch", "batch", "loading", "error", "cleanup", "is",
-	"refresh", "dispose", "version", "guard", "get", "signal", "root",
-	"equal", "refuse", "finalize", "recover", "fatal", "compute", "effect",
-	"subscribe", "task", "spawn", "post", "channel", "suspend", "current",
-	"shield", "controller", "mount", "el", "text", "html", "show", "prop",
+	"refresh", "dispose", "version", "get", "signal", "root",
+	"equal", "refuse", "defer", "recover", "compute", "effect",
+	"subscribe", "task", "spawn", "post", "channel", "suspend",
+	"shield", "revoke", "mount", "el", "text", "html", "show", "prop",
 	"attr", "style", "class", "on", "submit", "model", "each", "match", "when",
 ]);
 
 /** The contexts that have a method, where only some do. */
 const AVAILABLE = {
 	suspend: new Set(["task", "spawn", "post"]),
-	current: new Set(["task", "spawn"]),
-	fatal: new Set(["root", "scope", "effect", "spawn"]),
 	recover: new Set(["root", "scope", "effect", "spawn"]),
 	cleanup: new Set(["root", "scope", "effect", "compute", "task", "spawn"]),
-	finalize: new Set(["effect", "compute", "task", "spawn"]),
+	defer: new Set(["effect", "compute", "task", "spawn"]),
 	refuse: new Set(["compute", "task"]),
 	equal: new Set(["compute", "task"]),
-	guard: new Set(["effect", "compute", "task", "spawn"]),
 	shield: new Set(["effect", "task", "spawn"]),
-	controller: new Set(["effect", "compute", "task", "spawn"]),
+	revoke: new Set(["task", "spawn"]),
 };
 
 /** What each kind of context is called in messages. */
@@ -72,6 +69,9 @@ const KIND_NAMES = {
 
 /** A root's and a scope's context is for code anywhere in its tree. */
 const ROOT_LIKE = new Set(["root", "scope"]);
+
+/** The kinds of context whose node owns: a root made through one has it as its owner. */
+const OWNER_KINDS = new Set(["root", "scope", "effect", "spawn"]);
 
 /** Runs that may not be async: their context ends with their fn. */
 const SYNC_KINDS = new Set(["root", "scope", "effect", "compute"]);
@@ -205,9 +205,8 @@ class FnInfo {
 		/** The function this one is written in, null at the top level. */
 		this.parent = parent;
 		/**
-		 * run: a run of its own (kind); hook: a cleanup, finalizer or
-		 * recover handler, run as its node; guard: a guard's fn, run as
-		 * its node; sync: called where it was made; step: a suspend's
+		 * run: a run of its own (kind); hook: a cleanup, deferred fn or
+		 * recover handler, run as its node; sync: called where it was made; step: a suspend's
 		 * continuation, part of the run; idle: called later, outside any
 		 * run; plain: called wherever it is called (a helper).
 		 * @type {string}
@@ -215,7 +214,7 @@ class FnInfo {
 		this.role = "plain";
 		/** For a run, what kind. */
 		this.kind = null;
-		/** The context values the run, hook or guard was made through. */
+		/** The context values the run or hook was made through. */
 		this.receivers = new Set();
 		/** For a run, the context its fn is given. */
 		this.ctx = null;
@@ -525,7 +524,7 @@ export class Analysis {
 		let infos;
 		if (isFunction(node)) {
 			infos = [this.fns.get(node)];
-		} else if (role === "run" || role === "hook" || role === "guard") {
+		} else if (role === "run" || role === "hook") {
 			infos = this.calleeFns(node);
 		} else {
 			return false;
@@ -551,7 +550,7 @@ export class Analysis {
 				const v = this.paramVar(info.node.params[ctxIndex]);
 				if (v && this.add(v, [info.ctx])) changed = true;
 			}
-			if ((role === "guard" || role === "batch") && info.node.params.length > 0) {
+			if (role === "batch" && info.node.params.length > 0) {
 				const v = this.paramVar(info.node.params[0]);
 				if (v && this.add(v, contexts(receivers))) changed = true;
 			}
@@ -660,8 +659,6 @@ export class Analysis {
 			}
 			case "post":
 				return this.setRole(args[1], "run", "post", recv, 0);
-			case "guard":
-				return this.setRole(args[0], "guard", null, recv);
 			case "batch":
 				return this.setRole(args[0], "batch", null, recv);
 			case "touch":
@@ -669,9 +666,12 @@ export class Analysis {
 				/* An updater runs when the writes land, outside any run: queued from a run, at once from idle code. */
 				return this.setDeferred(args[1]);
 			case "cleanup":
-			case "finalize":
+			case "defer":
 			case "recover":
 				return this.setRole(args[0], "hook", null, recv);
+			case "revoke":
+				/* A revoke hook runs when whatever ends the run does, a re-run another run pulled or a disposal at idle: outside code, as a listener is. */
+				return this.setDeferred(args[0]);
 			case "subscribe":
 				return this.setDeferred(args[1]);
 			case "suspend":
@@ -758,8 +758,7 @@ export class Analysis {
 			case "run":
 				run = { t: "runs", fns: [info] };
 				break;
-			case "hook":
-			case "guard": {
+			case "hook": {
 				const fns = [];
 				for (const r of info.receivers) {
 					if (r.t === "ctx") fns.push(r.fn);
@@ -783,11 +782,16 @@ export class Analysis {
 		return run;
 	}
 
-	/** The runs a run belongs under: those whose node owns it. */
+	/**
+	 * The runs a run belongs under: those whose node owns it. A root has
+	 * the owner it was made through, a root, a scope, an effect or a
+	 * spawn: one made on the global c, a compute or a post has none.
+	 */
 	parentsOf(info) {
-		if (info.kind === "root") return [];
 		const out = [];
-		for (const r of info.receivers) if (r.t === "ctx") out.push(r.fn);
+		for (const r of info.receivers) {
+			if (r.t === "ctx" && (info.kind !== "root" || OWNER_KINDS.has(r.kind))) out.push(r.fn);
+		}
 		return out;
 	}
 
@@ -1297,7 +1301,7 @@ export class Analysis {
 				if (p && p.type === "AssignmentPattern") p = p.left;
 				if (p && p.type === "ObjectPattern") this.report("no-detached-context-method", p, "destructure", {});
 			}
-			if ((info.role === "guard" || info.role === "batch") && info.node.params[0] && info.node.params[0].type === "ObjectPattern") {
+			if (info.role === "batch" && info.node.params[0] && info.node.params[0].type === "ObjectPattern") {
 				this.report("no-detached-context-method", info.node.params[0], "destructure", {});
 			}
 		}
@@ -1310,8 +1314,7 @@ export class Analysis {
 			if (!node.async && !node.generator) continue;
 			let what = null;
 			if (info.role === "run" && SYNC_KINDS.has(info.kind)) what = `a ${info.kind}'s fn`;
-			else if (info.role === "hook") what = "a cleanup, finalizer or recover handler";
-			else if (info.role === "guard") what = "a guard's fn";
+			else if (info.role === "hook") what = "a cleanup, deferred fn or recover handler";
 			else if (info.role === "batch") what = "a batch's fn";
 			if (what === null) continue;
 			this.report("no-async-sync-run", node, "async", { what, how: node.async ? "async" : "a generator" });

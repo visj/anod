@@ -177,17 +177,11 @@ anod.Context.prototype.is = function (status) {};
 anod.Context.prototype.refresh = function (node) {};
 /**
  * @param {?=} node
- * @param {?=} force
  * @return {void}
  */
-anod.Context.prototype.dispose = function (node, force) {};
+anod.Context.prototype.dispose = function (node) {};
 /** @return {number} */
 anod.Context.prototype.version = function () {};
-/**
- * @param {?} fn
- * @return {void}
- */
-anod.Context.prototype.guard = function (fn) {};
 
 /**
  * @interface
@@ -209,7 +203,7 @@ anod.ComputeContext.prototype.refuse = function (val) {};
  * @param {?} fn
  * @return {void}
  */
-anod.ComputeContext.prototype.finalize = function (fn) {};
+anod.ComputeContext.prototype.defer = function (fn) {};
 
 /**
  * @interface
@@ -227,10 +221,9 @@ anod.ComputeReader = function () {};
 anod.Factory = function () {};
 /**
  * @param {?=} node
- * @param {?=} force
  * @return {void}
  */
-anod.Factory.prototype.dispose = function (node, force) {};
+anod.Factory.prototype.dispose = function (node) {};
 /**
  * @param {?=} node
  * @return {void}
@@ -291,11 +284,6 @@ anod.RootContext.prototype.cleanup = function (fn) {};
  */
 anod.RootContext.prototype.recover = function (fn) {};
 /**
- * @param {?} val
- * @return {?}
- */
-anod.RootContext.prototype.fatal = function (val) {};
-/**
  * @param {?} status
  * @return {boolean}
  */
@@ -311,7 +299,7 @@ anod.EffectContext = function () {};
  * @param {?} fn
  * @return {void}
  */
-anod.EffectContext.prototype.finalize = function (fn) {};
+anod.EffectContext.prototype.defer = function (fn) {};
 
 /**
  * @interface

@@ -52,7 +52,7 @@ let GLOBAL = null;
 
 /**
  * How many callbacks anod runs that aren't runs are in progress: a
- * root's or a scope's fn, a cleanup, a finalizer, a recover handler
+ * root's or a scope's fn, a cleanup, a deferred fn, a recover handler
  * (devCall). The global c throws in them, as in a run. A callback given
  * no context is not counted: a subscription's fn and a suspend's setup
  * talk to the world outside, as a listener does, and the global c may
@@ -89,8 +89,8 @@ export function devCall(fn, a, b) {
 
 /**
  * The runs in progress, the innermost last: a node's fn, a step, a
- * guard, a post, a root's or a scope's fn, and a node's cleanups,
- * finalizers and recover handlers. Development only: a global that
+ * post, a root's or a scope's fn, and a node's cleanups,
+ * deferred fns and recover handlers. Development only: a global that
  * holds nodes, written at each run, costs the engine up to 18% where it
  * makes nodes, even if nothing reads it.
  * @type {!Array<Object>}
@@ -150,7 +150,7 @@ export function leaveRun(depth) {
 
 /**
  * Calls fn(a, b) as the run of `node` (enterRun). For the user code the
- * engine runs outside a node's _update: a step, a guard and a post.
+ * engine runs outside a node's _update: a step and a post.
  * @template R
  * @param {Object} node
  * @param {function(?, ?): R} fn
@@ -164,6 +164,32 @@ export function devRun(node, fn, a, b) {
 		return fn(a, b);
 	} finally {
 		leaveRun(depth);
+	}
+}
+
+/**
+ * Calls fn(a, b) as code outside anod: a revoke hook, which runs when
+ * whatever ends the run does, a re-run another run pulled as well as a
+ * disposal at idle. The runs in progress are set aside meanwhile, so it
+ * behaves the same either way: the global c writes as from outside.
+ * @template R
+ * @param {function(?, ?): R} fn
+ * @param {*} a
+ * @param {*=} b
+ * @returns {R}
+ */
+export function devFree(fn, a, b) {
+	let runs = RUNS.splice(0, RUNS.length);
+	let calls = CALLS;
+	CALLS = 0;
+	try {
+		return fn(a, b);
+	} finally {
+		RUNS.length = 0;
+		for (let i = 0; i < runs.length; i++) {
+			RUNS.push(runs[i]);
+		}
+		CALLS = calls;
 	}
 }
 

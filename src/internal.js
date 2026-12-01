@@ -12,8 +12,6 @@ export {
 	FLAG_TRACKING,
 	FLAG_ASYNC,
 	FLAG_BOUND,
-	FLAG_SHIELD,
-	FLAG_DISPOSING,
 	FLAG_SCOPE,
 	TYPE_OWNER,
 	FLAG_VISIT,
@@ -23,7 +21,6 @@ export {
 	Defect,
 	Clock,
 	Root,
-	Scope,
 	Signal,
 	Compute,
 	Effect,
@@ -37,7 +34,7 @@ export {
 	addOwned,
 	startRoot,
 	startEffect,
-	makeScope,
-	disposeScope,
+	disposeRoot,
+	raise,
 	flush
 } from "./_core.js";

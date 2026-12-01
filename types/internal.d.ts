@@ -25,19 +25,15 @@ export declare const FLAG_DISPOSED: number;
 /* Receiver flags (bits 7+): only those an extension needs. A node that
  * registers its deps carries FLAG_TRACKING, and FLAG_SETUP while its
  * first run links them; a task or a spawn carries FLAG_ASYNC. A node
- * made by hand that is bound to one dep carries FLAG_BOUND. A locked
- * effect carries
- * FLAG_SHIELD, and a swept node, whose disposal is under way,
- * FLAG_DISPOSING. The other bits are internal, and may move. */
+ * made by hand that is bound to one dep carries FLAG_BOUND. The other
+ * bits are internal, and may move. */
 export declare const FLAG_SETUP: number;
 export declare const FLAG_TRACKING: number;
 export declare const FLAG_ASYNC: number;
 export declare const FLAG_BOUND: number;
-export declare const FLAG_SHIELD: number;
-export declare const FLAG_DISPOSING: number;
 /** On an effect: queued by level, as an effect that owns children is,
- *  though it owns none. Set it on an effect that disposes scopes it made,
- *  so that it runs before their effects do. */
+ *  though it owns none. Set it on an effect that disposes roots it made,
+ *  which its _owned doesn't hold, so that it runs before their effects. */
 export declare const FLAG_SCOPE: number;
 export declare const TYPE_OWNER: number;
 /** A scratch mark on any node, set and cleared within one engine call:
@@ -81,27 +77,25 @@ export declare enum Status {
 	Error = 16
 }
 
-/** The type of a Defect, in order of severity: Defect.Refuse, Defect.Panic or Defect.Fatal. */
-export type DefectType = 1 | 2 | 4;
+/** The type of a Defect, in order of severity: Defect.Refuse or Defect.Panic. */
+export type DefectType = 1 | 2;
 
 /**
- * An error in the signal graph, of type Defect.Refuse, Defect.Panic or
- * Defect.Fatal. It holds any value: pass an `Error` when you want a
- * stack. Check for one with `instanceof Defect`; fail a node by
- * throwing, or through `c.refuse()` and `c.fatal()`.
+ * An error in the signal graph, of type Defect.Refuse or Defect.Panic.
+ * It holds any value: pass an `Error` when you want a stack. Check for
+ * one with `instanceof Defect`; fail a node by throwing, or through
+ * `c.refuse()`.
  *
  * A node's Defect is single: `inner` is null. Where errors leave anod,
  * from a write, `dispose()`, `c.root()`, `c.batch()` or a flush, several are
- * joined into one Defect for the main error, the first of the highest
- * type, and `inner` holds the others, in order.
+ * joined into one Defect for the main error, the first, and `inner`
+ * holds the others, in order.
  */
 export declare class Defect<T = unknown> {
 	/** An expected failure: what `c.refuse()` makes. */
 	static readonly Refuse: 1;
 	/** Anything thrown that was not a Defect: a bug. */
 	static readonly Panic: 2;
-	/** Ends the tree: what `c.fatal()` makes. */
-	static readonly Fatal: 4;
 	constructor(error: T, type: DefectType);
 	type: DefectType;
 	error: T;
@@ -205,36 +199,20 @@ export interface OwnerHandle {
 /**
  * What c.root() returns: a handle, to check with is() and to end with
  * c.dispose(). Its context is the one its fn is given, for the code in
- * its tree.
+ * its tree. Made in a root's, an effect's or a spawn's run, its errors
+ * go on to that owner's handlers, but the owner never disposes it.
  */
 export interface Root extends OwnerHandle {}
 
 export interface RootConstructor {
-	new (): Root;
-	call(self: Root): void;
+	/** owner: the owner its errors go on to, or null; level: the
+	 *  owner's _level, or -1 without one. */
+	new (owner: Root | Effect | null, level: number): Root;
+	call(self: Root, owner: Root | Effect | null, level: number): void;
 	readonly prototype: Root;
 }
 
 export declare var Root: RootConstructor;
-
-/**
- * A part of its owner's tree that outlives its owner's runs, for
- * libraries such as anod/dom. Its errors go to its owner's handlers, a
- * c.fatal() in it ends its owner's tree, and its effects sit a level
- * below its owner, but its owner's re-run leaves it alone: whoever made
- * it disposes it, with disposeScope(). Its context is a root's.
- */
-export interface Scope extends RootContext {
-	/** What makeScope() gave its fn; null once disposed. */
-	readonly _args: unknown;
-}
-
-export interface ScopeConstructor {
-	new (owner: Root | Effect | Scope | null, level: number, args?: unknown): Scope;
-	readonly prototype: Scope;
-}
-
-export declare var Scope: ScopeConstructor;
 
 export interface Effect extends OwnerHandle {
 	/** For the type checker only: what c.refresh() takes. */
@@ -315,6 +293,23 @@ export declare var Subscribe: SubscribeConstructor;
 export type Sender<T = any> = Signal<T> | Compute<T>;
 /** What a contextual set() writes to: a signal, a compute or a task. */
 export type Writable<T = any> = Signal<T> | Compute<T>;
+
+declare const POSTED: unique symbol;
+/**
+ * What posts write to: a channel (anod/async). For the type checker
+ * only: c.touch() takes no such sender.
+ */
+export interface Posted {
+	readonly [POSTED]: true;
+}
+
+/**
+ * What c.touch() takes: any sender but a channel. A channel's value is
+ * its writes applied in order, which a failed post takes back and
+ * applies again: a change made in place can't be applied again, so a
+ * channel is written with c.set(), an updater for a change.
+ */
+export type Touchable<T = any> = ReadonlySignal<T> & { readonly [POSTED]?: never };
 export type Receiver = Compute | Effect | Subscribe;
 export type Owner = Root | Effect;
 export type Disposer = Sender | Receiver | Root;
@@ -326,7 +321,7 @@ export type Refreshable = Compute | Effect | Subscribe;
 /**
  * Base context available on compute, task, effect and spawn callbacks:
  * contextual set, cleanups, loading/error checks, is(), and the
- * activation's version and controller.
+ * activation's version.
  */
 /**
  * c.set(): the one way to write. In a run, a step, or a root's fn, the
@@ -338,7 +333,7 @@ export interface Writer {
 	/**
 	 * Reads a sender without subscribing to it. A compute that is out of
 	 * date runs first, and a failed one gives its Defect. Every context
-	 * has it, an ended one too.
+	 * has it, an ended one too (see TaskContext).
 	 */
 	peek<T>(sender: Compute<T>): T | Defect;
 	peek<T>(sender: ReadonlySignal<T>): T;
@@ -347,12 +342,12 @@ export interface Writer {
 	 * A write without a new value, for a value changed in place: every
 	 * subscriber runs again. It lands as c.set() does.
 	 */
-	touch(sender: ReadonlySignal): void;
+	touch(sender: Touchable): void;
 	/**
 	 * Runs fn, and its writes land together when it returns. In a run or
 	 * a step, they do already; from outside one, as in a listener, it is
 	 * a transaction of its own. Returns what fn returns.
-	 * On an ended context it throws, and fn never runs.
+	 * On an ended context (see TaskContext) it throws, and fn never runs.
 	 */
 	batch<R>(fn: (c: this) => R): R;
 }
@@ -367,8 +362,8 @@ export interface Writer {
  * take a change made in place back.
  */
 export interface Toucher extends Writer {
-	touch(sender: ReadonlySignal): void;
-	touch<T>(sender: ReadonlySignal<T>, fn: (value: T) => void): void;
+	touch(sender: Touchable): void;
+	touch<T>(sender: Touchable<T>, fn: (value: T) => void): void;
 }
 
 export interface Context extends Toucher {
@@ -391,25 +386,18 @@ export interface Context extends Toucher {
 	/**
 	 * Disposes `node`, or this node, as `c.dispose()` on the global `c`
 	 * does. In a run or a step, it takes effect when that ends, with its
-	 * writes. On an ended context it throws.
+	 * writes. On an ended context (see TaskContext) it throws.
 	 */
-	dispose(node?: Disposable, force?: boolean): void;
+	dispose(node?: Disposable): void;
 	/**
-	 * The run's number: a new one each time the node runs, larger than
-	 * the last. A cleanup gets its own run's, a re-run's teardown or a
-	 * disposal's. -1 once the context has ended.
+	 * The run's number: a new one each time the node runs, or a write
+	 * takes the place of a task's load, larger than the last. A cleanup
+	 * gets its own run's, a re-run's teardown or a disposal's. -1 once
+	 * the node is disposed, and in the development build once the
+	 * context of a task's or a spawn's run has ended. Code that outlives
+	 * the run captures it, and compares it later to know it is stale.
 	 */
 	version(): number;
-	/**
-	 * Writes that never run this node again. fn runs once the flush this
-	 * node ran in has drained, before the write that started it returns,
-	 * and what it writes lands together: the change reaches every other
-	 * reader, but not this node, whether it reads what was written or a
-	 * compute over it. A change from anywhere else runs it, and it then
-	 * reads its own writes. Dropped if this node has run again or was
-	 * disposed by then. Read with c.peek() in fn.
-	 */
-	guard(fn: (c: this) => void): void;
 }
 
 /** Dependency tracking: get() reads and subscribes. */
@@ -420,8 +408,8 @@ export interface Reader {
 /**
  * Every node is made through a context. c.signal() and c.root() are on
  * every one: a signal has no owner and a root is a tree of its own, so
- * the context only decides where they are made. Through a task's or a
- * spawn's context, they throw once its activation has ended.
+ * the context only decides where they are made. Through an ended context
+ * (see TaskContext), they throw.
  */
 export interface Creator {
 	/**
@@ -431,8 +419,8 @@ export interface Creator {
 	signal<T>(value: T): Signal<T>;
 	/**
 	 * Creates a root: a tree of its own that lives until it is disposed.
-	 * Nothing owns it, whichever context makes it: its errors, and a
-	 * c.fatal() in it, end at the root.
+	 * Nothing owns it, whichever context makes it: its errors end at
+	 * the root.
 	 */
 	root(fn: (c: RootContext) => void): Root;
 }
@@ -445,8 +433,9 @@ export interface ComputeContext extends Context, Creator {
 	 * returns. Given a Defect, it keeps it.
 	 */
 	refuse<E>(val: E): Defect<E>;
-	/** Runs fn at the end of this run, as an effect's finalize does. */
-	finalize(fn: () => void): void;
+	/** Runs fn at the end of this run, whether it succeeds or fails:
+	 *  the last deferred runs first, as Go's defer. */
+	defer(fn: () => void): void;
 }
 
 /** Unbound compute callback context. */
@@ -460,19 +449,15 @@ export interface RootContext extends Factory {
 	 * what it throws on, to the next handler and up the owners.
 	 */
 	recover(fn: (error: Defect) => void): void;
-	/**
-	 * Ends this owner's tree at once: no handler is asked, nothing in it
-	 * runs again, and the flush disposes it and throws a `Defect` of type Defect.Fatal. Given
-	 * a Defect, it escalates its error.
-	 */
-	fatal(val: unknown): never;
 	/** Whether this node has `flag` set: a state. */
 	is(status: Status): boolean;
 }
 
 /** Bound effect callback context. */
 export interface EffectContext extends RootContext, Context {
-	finalize(fn: () => void): void;
+	/** Runs fn at the end of this run, whether it succeeds or fails:
+	 *  the last deferred runs first, as Go's defer. */
+	defer(fn: () => void): void;
 }
 
 /** Unbound effect callback context. */
@@ -481,15 +466,13 @@ export interface EffectReader extends EffectContext, Reader {}
 /** Base factory — unowned node creation. Root and Effect extend this. */
 export interface Factory extends Toucher, Creator {
 	/**
-	 * Disposes a node and everything it owns. A shielded effect under it
-	 * (`c.shield(true)`) makes the disposal wait until its run ends;
-	 * `force` ends it and disposes now. A cleanup on the node runs once
-	 * the teardown has: use one before reusing what the tree held. Called
+	 * Disposes a node and everything it owns. A cleanup on the node runs
+	 * once the teardown has: use one before reusing what the tree held. Called
 	 * during a run or a step, the node is disposed once that is done.
 	 * Without a node, a node's context or a root means its own; the
 	 * global `c` has none.
 	 */
-	dispose(node?: Disposable, force?: boolean): void;
+	dispose(node?: Disposable): void;
 	/**
 	 * Runs a compute, effect or subscription again, as if a dependency had
 	 * changed: for a value derived from outside the graph. Without a
@@ -597,12 +580,16 @@ export declare function addOwned(owner: Owner, child: Receiver): void;
 export declare function startRoot(root: Root, fn: (c: RootContext) => void): void;
 export declare function startEffect(node: Effect | Subscribe): void;
 /**
- * Makes a scope under `owner`, a root's or an effect's context or the
- * global `c`, and runs fn(scope, args) at once. If fn throws, the scope
- * is disposed and the error passes on.
+ * Disposes a root now, even in a run, where c.dispose() waits for the
+ * drain. Its teardown's error goes to the root's owner's handlers.
+ * Disposing it again does nothing.
  */
-export declare function makeScope<W>(owner: RootContext | Factory, fn: (scope: Scope, args: W) => void, args?: W): Scope;
-/** Disposes a scope now, even in a run. Disposing it again does nothing. */
-export declare function disposeScope(scope: Scope): void;
+export declare function disposeRoot(root: Root): void;
+/**
+ * Hands an error caught outside any run to `owner`'s recover handlers
+ * and up, as a failed run's would go. A raw value arrives as a PANIC
+ * Defect. One no handler takes is thrown: at idle, to the caller.
+ */
+export declare function raise(owner: Root | Effect, error: unknown): void;
 
 export declare function flush(): void;

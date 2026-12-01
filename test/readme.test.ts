@@ -17,6 +17,13 @@ const settle = async (n = 20) => {
 
 
 
+/** A signal that aborts if the run is revoked: dropped before it settles. */
+function cancel(c: { revoke(fn: () => void): void }) {
+	const ctrl = new AbortController();
+	c.revoke(() => ctrl.abort());
+	return ctrl.signal;
+}
+
 /** The autosave examples' document. */
 interface Doc { text: string; updatedAt: number }
 
@@ -33,7 +40,7 @@ describe("README", () => {
 		const shown: string[] = [];
 		const query = c.signal("");
 		const r = c.root((c) => {
-			const results = c.task(query, (q, c) => fetchJson(`/search?q=${q}`, { signal: c.controller().signal }));
+			const results = c.task(query, (q, c) => fetchJson(`/search?q=${q}`, { signal: cancel(c) }));
 			c.effect((c) => {
 				shown.push(c.loading(results) ? "Searching..." : c.get(results).join(", "));
 			});
@@ -90,41 +97,56 @@ describe("README", () => {
 		c.dispose(r);
 	});
 
-	test("the save that must finish: the save in flight completes, the list in between is skipped, and unmounting waits", async () => {
-		const log: string[] = [];
-		const saves: { item: string; resolve(value: void): void }[] = [];
+	test("the save that must finish: the save in flight completes, the list in between is skipped, and unmounting doesn't stop it", async () => {
+		const calls: { item: string; d: Deferred<void> }[] = [];
 		const api = {
 			save: (item: string) => {
 				const d = deferred<void>();
-				saves.push({ item, resolve: d.resolve });
-				return d.promise.then(() => log.push("saved " + item));
+				calls.push({ item, d });
+				return d.promise;
 			}
 		};
 		const items = c.signal(["a", "b"]);
-		const app = c.root((c) => {
-			c.cleanup(() => log.push("shutdown complete"));
-			c.spawn(items, (list, c) => {
-				c.shield(true);
-				function save(i: number): void {
-					if (i < list.length) {
-						c.suspend(api.save(list[i]), () => save(i + 1));
-					}
+		const saving = c.channel(null);
+		function saveList(c: Post, list: string[]) {
+			const save = (i: number) => {
+				if (i < list.length) {
+					c.suspend(() => api.save(list[i]), () => save(i + 1));
 				}
-				save(0);
+			};
+			/** Its turn comes once the post before it has finished. */
+			c.suspend((resolve) => resolve(), () => {
+				if (list === c.peek(items)) {
+					save(0);
+				}
+			});
+		}
+		const app = c.root((c) => {
+			c.effect(items, (list, c) => {
+				c.post(saving, saveList, list);
 			});
 		});
+		await settle();
+		expect(calls.map((x) => x.item)).toEqual(["a"]);
+		expect(saving.is(Status.Loading)).toBe(true);
 		c.set(items, ["c"]);
-		c.set(items, ["d"]);
-		saves[0].resolve();
+		c.set(items, ["d", "e"]);
 		await settle();
-		saves[1].resolve();
+		/** The save in flight goes on. */
+		calls[0].d.resolve();
 		await settle();
-		expect(saves.map((s) => s.item)).toEqual(["a", "b", "d"]);
+		expect(calls.map((x) => x.item)).toEqual(["a", "b"]);
+		calls[1].d.resolve();
+		await settle();
+		/** ["c"] was no longer the latest when its turn came. */
+		expect(calls.map((x) => x.item)).toEqual(["a", "b", "d"]);
 		c.dispose(app);
-		expect(log).toEqual(["saved a", "saved b"]);
-		saves[2].resolve();
+		calls[2].d.resolve();
 		await settle();
-		expect(log).toEqual(["saved a", "saved b", "saved d", "shutdown complete"]);
+		expect(calls.map((x) => x.item)).toEqual(["a", "b", "d", "e"]);
+		calls[3].d.resolve();
+		await settle();
+		expect(saving.is(Status.Loading)).toBe(false);
 	});
 
 	test("the chat loop: a room change drops the step waiting on the socket, and its cleanup closes it at once", async () => {
@@ -175,72 +197,6 @@ describe("README", () => {
 		expect(log).toEqual(["close general", "close random"]);
 	});
 
-	test("the autosave: a guarded write of the server's copy saves once per edit, and a plain one loops", async () => {
-		let stamp = 0;
-		const api = { save: (doc: Doc) => Promise.resolve({ ...doc, updatedAt: ++stamp }) };
-		const draft = c.signal({ text: "hello", updatedAt: 0 });
-		let saves = 0;
-		const r = c.root((c) => {
-			c.spawn((c) => {
-				const doc = c.get(draft);
-				saves++;
-				c.suspend(api.save(doc), (saved) => {
-					c.guard((c) => c.set(draft, saved));
-				});
-			});
-		});
-		await settle();
-		expect(saves).toBe(1);
-		expect(c.peek(draft)).toEqual({ text: "hello", updatedAt: 1 });
-		c.set(draft, { ...c.peek(draft), text: "hello world" });
-		await settle();
-		expect(saves).toBe(2);
-		expect(c.peek(draft)).toEqual({ text: "hello world", updatedAt: 2 });
-		c.dispose(r);
-
-		let plain = 0;
-		const loop = c.root((c) => {
-			c.spawn((c) => {
-				const doc = c.get(draft);
-				plain++;
-				c.suspend(api.save(doc), (saved) => {
-					c.set(draft, saved);
-				});
-			});
-		});
-		await settle(40);
-		c.dispose(loop);
-		expect(plain).toBeGreaterThan(5);
-	});
-
-	test("the autosave: an edit made while a save is in flight is not overwritten by that save", async () => {
-		const pending: (() => void)[] = [];
-		const api = {
-			save: (doc: Doc) => {
-				const d = deferred<Doc>();
-				pending.push(() => d.resolve({ ...doc, updatedAt: pending.length }));
-				return d.promise;
-			}
-		};
-		const draft = c.signal({ text: "a", updatedAt: 0 });
-		const r = c.root((c) => {
-			c.spawn((c) => {
-				const doc = c.get(draft);
-				c.suspend(api.save(doc), (saved) => {
-					c.guard((c) => c.set(draft, saved));
-				});
-			});
-		});
-		c.set(draft, { text: "ab", updatedAt: 0 });
-		pending[0]();
-		await settle();
-		expect(c.peek(draft).text).toBe("ab");
-		pending[1]();
-		await settle();
-		expect(c.peek(draft)).toEqual({ text: "ab", updatedAt: 2 });
-		c.dispose(r);
-	});
-
 	test("a read in a step is tracked: the view follows the language", async () => {
 		const api = {
 			doc: (_id: number) => Promise.resolve({ text: "Hello", translatable: true })
@@ -263,13 +219,13 @@ describe("README", () => {
 	});
 
 	test("a soft shield: a token change doesn't abort the request in flight, and loads again once it lands", async () => {
-		const requests: ({ token: unknown; aborted: boolean; answered: boolean; resolve: () => void; })[] = [];
+		const requests: ({ token: unknown; aborted: boolean; resolve: () => void; })[] = [];
 		const api = {
 			data: (token: unknown, signal: AbortSignal) => {
 				const d = deferred();
-				const req = { token, aborted: false, answered: false, resolve: () => ((req.answered = true), d.resolve("data for " + token)) };
-				/** Only an abort before the answer cancels anything. */
-				signal.addEventListener("abort", () => (req.aborted = !req.answered));
+				const req = { token, aborted: false, resolve: () => d.resolve("data for " + token) };
+				/** A run that has settled is never revoked: its signal never aborts. */
+				signal.addEventListener("abort", () => (req.aborted = true));
 				requests.push(req);
 				return d.promise;
 			}
@@ -280,7 +236,7 @@ describe("README", () => {
 			const data = c.task((c) => {
 				const token = c.get(authToken);
 				c.shield();
-				return api.data(token, c.controller().signal);
+				return api.data(token, cancel(c));
 			});
 			c.effect((c) => {
 				shown.push(c.loading(data) ? "loading" : c.get(data));

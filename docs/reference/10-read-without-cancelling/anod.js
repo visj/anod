@@ -1,5 +1,12 @@
 import { c } from "anod";
 
+/** A signal that aborts if the run is revoked: re-run or disposed before it settles. */
+function cancel(c) {
+	const ctrl = new AbortController();
+	c.revoke(() => ctrl.abort());
+	return ctrl.signal;
+}
+
 export function mount({ api, show }) {
 	const token = c.signal("t1");
 
@@ -11,7 +18,7 @@ export function mount({ api, show }) {
 			 * runs it again once it is done.
 			 */
 			c.shield();
-			return api.data(t, c.controller().signal);
+			return api.data(t, cancel(c));
 		});
 
 		c.effect(data, (text) => show(text ?? "loading"));

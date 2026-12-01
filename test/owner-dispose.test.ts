@@ -79,31 +79,6 @@ describe("a compute has no owner to raise to", () => {
 		expect(err.error).toBe("alone");
 	});
 
-	test("a task's guard fn that throws is thrown by the flush, and the owner's handler is not asked", async () => {
-		const errs: unknown[] = [];
-		const s = c.signal(0);
-		let t!: Task<number>;
-		c.root((r) => {
-			r.recover((e) => errs.push(e.error));
-			t = r.task((cx) => {
-				const n = cx.get(s);
-				if (n > 0) {
-					cx.guard(() => {
-						throw "guard failed";
-					});
-				}
-				return Promise.resolve(n);
-			});
-			r.effect((cx) => {
-				cx.get(t);
-			});
-		});
-		await settle();
-		expect(thrown(() => c.set(s, 1)).error).toBe("guard failed");
-		await settle();
-		expect(errs).toEqual([]);
-		expect(c.peek(t)).toBe(1);
-	});
 });
 
 describe("dispose() returns nothing: a cleanup tells when the teardown is done", () => {
@@ -152,43 +127,6 @@ describe("dispose() returns nothing: a cleanup tells when the teardown is done",
 		expect(log).toEqual(["returned", "continued", "spawn cleanup", "root cleanup"]);
 	});
 
-	test("a disposal that waits for a shield runs the cleanups once the shield ends", async () => {
-		const log: string[] = [];
-		const done = deferred();
-		const app = c.root((r) => {
-			r.cleanup(() => log.push("root cleanup"));
-			r.spawn((cx) => {
-				cx.shield(true);
-				cx.suspend(done.promise, () => {
-					log.push("saved");
-				});
-			});
-		});
-		c.dispose(app);
-		await settle();
-		expect(log).toEqual([]);
-		done.resolve();
-		await settle();
-		expect(log).toEqual(["saved", "root cleanup"]);
-	});
-
-	test("dispose(true) tears down a node a plain dispose() was waiting on", async () => {
-		const log: string[] = [];
-		const app = c.root((r) => {
-			r.cleanup(() => log.push("root cleanup"));
-			r.spawn((cx) => {
-				cx.shield(true);
-				cx.suspend(new Promise(() => {}), () => {});
-			});
-		});
-		c.dispose(app);
-		await settle();
-		expect(log).toEqual([]);
-		c.dispose(app, true);
-		expect(log).toEqual(["root cleanup"]);
-		expect(app.is(Status.Disposed)).toBe(true);
-	});
-
 	test("a dispose() made inside a run lands once the drain has disposed the node", () => {
 		const log: string[] = [];
 		const s = c.signal(0);
@@ -208,24 +146,6 @@ describe("dispose() returns nothing: a cleanup tells when the teardown is done",
 		expect(log).toEqual(["returned, disposed=false", "child cleanup, disposed=true"]);
 	});
 
-	test("a waiting root's cleanup error goes to its handler", async () => {
-		const log: string[] = [];
-		const done = deferred();
-		const app = c.root((r) => {
-			r.recover((e) => log.push("handled " + e.error));
-			r.cleanup(() => {
-				throw "cleanup failed";
-			});
-			r.spawn((cx) => {
-				cx.shield(true);
-				cx.suspend(done.promise, () => {});
-			});
-		});
-		c.dispose(app);
-		done.resolve();
-		await settle();
-		expect(log).toEqual(["handled cleanup failed"]);
-	});
 });
 
 describe("c.get() on the global c and a root", () => {

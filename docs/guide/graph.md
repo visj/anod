@@ -25,7 +25,7 @@ Lets you control whether downstream subscribers are notified after a compute re-
 * `c.equal()` or `c.equal(true)` — "my result is equal to the previous one, don't notify subscribers"
 * `c.equal(false)` — "my result changed, always notify subscribers" (even if `===` would say otherwise)
 
-It applies to a result returned synchronously. A task that settles after it loaded always notifies, since its subscribers were told it started loading and must see it end.
+It applies to a task's settle too, from a step: whether the value it settles with changed, for the readers of its value. A reader of `c.loading()` runs when the load ends whatever `c.equal()` says, as the loading changed. It belongs to the run: called from anywhere else, a cleanup or a listener, it throws `"Cannot use a context outside its run"`.
 
 ```ts
 import { c } from "anod";
@@ -47,7 +47,7 @@ Runs a cleanup method every time the node updates, and finally when it disposes.
 
 The nodes an effect or root created are disposed before its own cleanups run, both on re-run and on dispose. A child was created after the parent acquired what it uses, so it lets go of it first. A cleanup that needs the value of a compute the node created keeps that value in a plain variable: by the time the cleanup runs, the compute is disposed, and reading it throws.
 
-Teardown always runs in the same order, on re-run and on dispose: the node's controller is aborted, the finalizers of a run still in flight run, the children are disposed, and then the node's own cleanups run. A cleanup always sees `c.controller().signal.aborted` as `true`. A compute has no children, so it aborts, runs the finalizers of a task's run still in flight, and then its cleanups. A cleanup or finalizer registered during the teardown, by a cleanup for example, runs at once: it belongs to the run that is ending, never to the next one.
+Teardown always runs in the same order, on re-run and on dispose: the revoke hooks of a task's or spawn's run still in flight run (`c.revoke()`), then its deferred fns, the children are disposed, and then the node's own cleanups run. A compute has no children, so it revokes a task's run still in flight and runs its deferred fns, and then runs its cleanups. A cleanup, deferred fn or revoke hook registered during the teardown, by a cleanup for example, runs at once: it belongs to the run that is ending, never to the next one.
 
 A cleanup that throws doesn't stop the rest: every other cleanup still runs, and every child is still disposed. Once the teardown has finished, the first error is a panic, handled like any other, and the caller gets the others after it (see [What the caller gets](errors.md#what-the-caller-gets)):
 
@@ -55,7 +55,7 @@ A cleanup that throws doesn't stop the rest: every other cleanup still runs, and
 * On dispose, it goes to the node's own handlers, then to the owners above it. Unhandled, `dispose()` or the write that caused it throws it, once the disposal has finished.
 * A compute has no handlers: its re-run fails with the error before its fn is called, and keeps its dependencies, so the next change runs it again. Disposed with its owner, the error goes to the owner's handlers, as a child's would. A compute knows no owner of its own, though: disposed on its own, with `c.dispose(compute)`, or made on the global `c`, `dispose()` or the write that caused it throws the error.
 
-It never replaces an error: if the node is failing already, the first error is the one handled, and no handler is asked about the cleanup's, which the caller gets after it. A bug in a cleanup can't hide the failure that caused the teardown, and isn't lost either. A `c.fatal()` in a cleanup ends the tree, as it does anywhere else.
+It never replaces an error: if the node is failing already, the first error is the one handled, and no handler is asked about the cleanup's, which the caller gets after it. A bug in a cleanup can't hide the failure that caused the teardown, and isn't lost either.
 
 ```ts
 import { c } from "anod";
@@ -87,7 +87,7 @@ Runs a compute, task, effect, spawn or subscription again, as if one of its depe
 * Only the node runs. Its readers run only if its value changes. `c.touch()` is different: everything that reads the signal runs.
 * A compute with no readers goes stale and runs on its next read.
 * While the engine is busy, the node's own run included, the refresh is queued like a write, and runs once the current work is done. In a step, it waits for the step to end, as the step's writes do.
-* A task or spawn in flight is replaced, as on any re-run: its controller is aborted and its result dropped. A shielded one runs again once its run ends.
+* A task or spawn in flight is replaced, as on any re-run: it is revoked and its result dropped. A shielded one runs again once its run ends.
 
 ```ts
 import { c } from "anod";
@@ -108,9 +108,11 @@ c.root((c) => {
 
 ## Async state checks: `c.loading()` / `c.error()`
 
-`c.loading(sender)` subscribes to a sender and returns `true` if it is loading. It works with tasks, or any sender, and accepts an array of senders, returning `true` if any of them is loading.
+`c.loading(sender)` subscribes to a sender and returns `true` if it is loading. It works with tasks, or any sender, and accepts an array of senders, returning `true` if any of them is loading: it walks them in order and stops at the first that loads.
 
-`c.loading()` with no argument asks "am I pending?": whether anything the node has read so far in this run is loading. It doesn't subscribe to anything new. Read first, then ask:
+A task's loading is told apart from its value. Only a run that asks `c.loading()` runs when a load starts, or ends on an equal value; a reader of the value alone runs when the value changes. `is(Status.Loading)` reads the state without subscribing: in a run, ask `c.loading()` to be told.
+
+`c.loading()` with no argument asks "am I pending?": whether anything the node has read so far in this run is loading, and subscribes to their loading. Read first, then ask:
 
 ```ts
 c.effect((c) => {

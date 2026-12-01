@@ -1,6 +1,6 @@
 # Async
 
-A task is an async compute and a spawn is an async effect. Each can wait on thenables and on each other, and only they can: `c.suspend()` in a compute or an effect throws. They share one rule: when a node runs again or is disposed, whatever its previous run was waiting on is dropped. A write has an async counterpart too: `c.post()`, a write to a channel that takes time ([Posts and guards](posts-and-guards.md)).
+A task is an async compute and a spawn is an async effect. Each can wait on thenables and on each other, and only they can: `c.suspend()` in a compute or an effect throws. They share one rule: when a node runs again or is disposed, whatever its previous run was waiting on is dropped. A write has an async counterpart too: `c.post()`, a write to a channel that takes time ([Posts](posts.md)).
 
 anod takes callbacks and thenables, anything with a `then` method. It never returns a promise, never awaits, and queues no microtasks of its own.
 
@@ -13,6 +13,13 @@ import { c } from "anod";
 
 const userId = c.signal(1);
 
+/** A signal that aborts if the run is revoked (see c.revoke(), below). */
+function cancel(c) {
+	const ctrl = new AbortController();
+	c.revoke(() => ctrl.abort());
+	return ctrl.signal;
+}
+
 c.root((c) => {
 	/**
 	 * A task's fn returns a thenable. While it loads, reads give
@@ -20,7 +27,7 @@ c.root((c) => {
 	 * When it settles, its readers are told.
 	 */
 	const user = c.task(userId, (id, c) =>
-		fetch(`/api/users/${id}`, { signal: c.controller().signal }).then((res) => res.json())
+		fetch(`/api/users/${id}`, { signal: cancel(c) }).then((res) => res.json())
 	);
 
 	/**
@@ -40,15 +47,15 @@ c.root((c) => {
 c.set(userId, 2);
 ```
 
-Readers of a task run when it starts loading again, while it keeps its old value, so `c.loading(task)` sees the reload. They run again when it settles, even to an equal value. A task that re-runs while it is still loading doesn't tell them twice.
+A task's loading and its value are told apart. A run that asks `c.loading(task)` runs again when the task starts loading and when it settles. Every other reader runs only when its value changes: a reload that keeps the old value meanwhile, and ends on an equal one, runs nothing that only reads the value. A task that reads another task's value doesn't send a request with the old value when that one reloads; it waits for the new value. A task that re-runs while it is still loading doesn't tell anyone twice.
 
 `c.set(task, value)` is the task's value from now on, as a message pushed by the server or a cached answer is:
 
-* It takes the place of the task's own load, if the fn is loading at that moment. That load started before the write, so it can only bring older data: its controller is aborted, and what it delivers later is dropped. Nodes waiting on the task resume with the written value.
+* It takes the place of the task's own load, if the fn is loading at that moment. That load started before the write, so it can only bring older data: it is revoked, and what it delivers later is dropped. Nodes waiting on the task resume with the written value.
 * It never runs the task. A task whose dependency has changed still loads when it is next read, and gets the written value as `prev`.
 * An updater, `c.set(task, (value) => next)`, runs when the write lands, as a signal's does in a run, and from outside any run too.
 
-For state that posts write, with guesses shown until the server answers, use a [channel](posts-and-guards.md#channels-and-posts-channel-cpost).
+For state that posts write, with guesses shown until the server answers, use a [channel](posts.md#channels-and-posts-channel-cpost).
 
 ## Spawn
 
@@ -112,7 +119,7 @@ A step is the run, as the fn is:
 * **Reads are tracked.** `c.get()` in a step subscribes, as in the fn.
 * **Writes land when it returns**, in one tick (see [Writing](basics.md#writing-cset-and-ticks)).
 * **A `c.suspend()` it makes is the next step.** The fn and each step may suspend once; a second throws. Wait on several things at once with an array.
-* **What the last step returns settles the run.** In a task it is the value; in a spawn it is ignored. A thenable it returns is adopted in both: the run settles when it does.
+* **What the last step returns settles the run.** In a task it is the value; in a spawn it is ignored. A thenable it returns is adopted in both: the run settles when it does. It settles before the step's writes land, as the fn's run does: a write to what the node reads runs it again once it has settled.
 * **`onReject(defect)` gets a `Defect`.** Returning handles it: a task settles with what it returns, as with `.then`. Throwing fails the run. Without `onReject`, the failure fails the run, and reaches `c.recover()`.
 * **Without callbacks**, the run ends with the source's outcome: a task settles with its value, or fails with its error.
 
@@ -130,7 +137,7 @@ anod provides four ways to consume async values, each suited to a different use 
 
 ### 1. Sync check with `c.loading()`
 
-`c.loading(task)` returns `true` if the task is still loading. This lets you branch synchronously without waiting. The current node subscribes to the task for future updates but does not block.
+`c.loading(task)` returns `true` if the task is still loading. This lets you branch synchronously without waiting. The current node subscribes to the task, its value and its loading, but does not block. Given an array, it walks it in order and stops at the first task that loads: until that one ends, nothing about the others can change the answer. With none loading, it subscribes to every one's loading.
 
 ```ts
 import { c } from "anod";
@@ -159,7 +166,7 @@ import { c } from "anod";
 c.root((c) => {
 	const id = c.signal(1);
 	/** A re-run aborts the request in flight, and drops its response. */
-	const user = c.task(id, (id, c) => api.user(id, c.controller().signal));
+	const user = c.task(id, (id, c) => api.user(id, cancel(c)));
 });
 ```
 
@@ -185,12 +192,12 @@ async function loadUser(id, signal) {
 
 c.root((c) => {
 	const userId = c.signal(1);
-	const user = c.task(userId, (id, c) => loadUser(id, c.controller().signal));
+	const user = c.task(userId, (id, c) => loadUser(id, cancel(c)));
 });
 ```
 
 * **Keep `c` out of async functions.** Pass in what they need, and return what they get. Code after an `await` runs outside the run: a read through a `c` it closed over throws, and a write is a write from outside, which lands at once, whatever has happened to the node since.
-* **A re-run doesn't stop them.** When the node runs again or is disposed, anod drops what the old run's promise gives, but the function itself goes on to its end. Pass it `c.controller().signal`, which anod aborts first: `fetch` stops, and `signal.throwIfAborted()` after an `await` stops the rest before it does anything outside.
+* **A re-run doesn't stop them.** When the node runs again or is disposed, anod drops what the old run's promise gives, but the function itself goes on to its end. Pass it a signal that `c.revoke()` aborts (`cancel(c)`, above), which runs first: `fetch` stops, and `signal.throwIfAborted()` after an `await` stops the rest before it does anything outside.
 * **Read or write the graph after a wait in a step**, `c.suspend(promise, (value) => ...)`, or make the next value a task of its own (below). A step's reads subscribe and its writes land as the run's, and a step of a run that has moved on never runs.
 
 ### Chains of tasks
@@ -201,14 +208,14 @@ A task or a spawn bound to a task waits for it. Its fn runs on the value each lo
 import { c } from "anod";
 c.root((c) => {
 	const userId = c.signal(1);
-	const user = c.task(userId, (id, c) => api.user(id, c.controller().signal));
-	const projects = c.task(user, ({ team }, c) => api.projects(team, c.controller().signal));
+	const user = c.task(userId, (id, c) => api.user(id, cancel(c)));
+	const projects = c.task(user, ({ team }, c) => api.projects(team, cancel(c)));
 });
 ```
 
-While `user` loads, `projects` is loading too. When `user` settles, `projects` runs on its value; when `user` fails, `projects` fails with the same `Defect`. A change to `userId` reloads `user`, and `projects` waits for that load, then runs once, on the new user. Each link has its own loading state, error and controller, and a change re-runs only the links after it.
+While `user` loads, `projects` is loading too. When `user` settles, `projects` runs on its value; when `user` fails, `projects` fails with the same `Defect`. A change to `userId` reloads `user`, and `projects` waits for that load, then runs once, on the new user. Each link has its own loading state, error and revoke hooks, and a change re-runs only the links after it.
 
-Only a task or a spawn waits, and only for a task. A compute or an effect bound to a task runs on its value as it is, and reads `c.loading()` to tell. Bound to a channel, a task runs on the channel's value too: what posts wrote is meant to be seen while they settle. Wait for them with `c.suspend(channel, fn)`.
+Only a task or a spawn waits, and only for a task. A compute or an effect bound to a task runs on its value as it is. A bound node subscribes to its dep alone, so it runs for the value, not for the loading: `c.loading()` in it answers when it runs, but doesn't make it run. Bound to a channel, a task runs on the channel's value too: what posts wrote is meant to be seen while they settle. A post that confirms what it wrote changes no value, and runs it no more. Wait for them with `c.suspend(channel, fn)`.
 
 ### 3. Steps with `c.suspend(source, onResolve, onReject)`
 
@@ -237,7 +244,7 @@ c.set(url, "/api/other"); // the first run is dropped
 **Task**: the node subscribes to the task, as with `c.get()`, and the step gets its value:
 
 * **Settled task**: the step runs as soon as your fn returns, so the code after `c.suspend()` runs first, as it does for a loading task. If the fn wrote nothing, it runs in the same tick; otherwise it waits for those writes to land (see [A step's writes land first](#a-steps-writes-land-first)).
-* **Loading task**: the step is stored on the task, and the node is loading until it runs. When the task settles, the step runs synchronously, in the same tick, after everything that depends on the task has been marked stale. So a read inside it sees the graph as it is after the settle. A task that settles while your fn is still running is treated like a settled one.
+* **Loading task**: the step is stored on the task, and the node is loading until it runs. When the task settles, the step runs in the same tick, once the tick's writes have landed and before any effect runs, whether a `resolve()` or a write settled the task. So a read inside it sees the graph as it is after the settle, and an effect that reads both the task and what the step wrote runs once, with both. A settle never runs its waiters nested inside itself: a chain of tasks, each waiting on the one before, takes no stack, however long it is. A task that settles while your fn is still running is treated like a settled one.
 * **Errors**: a failing task calls `onReject(error)` with its `Defect`. Without `onReject`, the error fails the node, so it reaches `c.recover()`.
 * **Re-runs**: if the task settles again later, the node runs again, and calls `c.suspend()` again.
 
@@ -285,7 +292,7 @@ import { c } from "anod";
 c.root((c) => {
 	const id = c.signal(1);
 	const user = c.task(id, (id, c) =>
-		fetch(`/api/users/${id}`, { signal: c.controller().signal }).then((res) => res.json())
+		fetch(`/api/users/${id}`, { signal: cancel(c) }).then((res) => res.json())
 	);
 
 	/** Settles with what onResolve returns, or with what onReject returns. */
@@ -401,13 +408,13 @@ A setup function counts as the step's one `c.suspend()`: calling `c.suspend()` t
 
 ## Letting the run in flight finish with `c.shield()`
 
-By default, a change to a dependency while a task or spawn waits ends the run: its controller is aborted, and the node runs again on the new value. Sometimes the request in flight is still worth having. A refreshed auth token doesn't make a request made with the old one wrong, and aborting a save that has been sent doesn't take it back.
+By default, a change to a dependency while a task or spawn waits ends the run: it is revoked, and the node runs again on the new value. Sometimes the request in flight is still worth having. A refreshed auth token doesn't make a request made with the old one wrong, and aborting a save that has been sent doesn't take it back.
 
 `c.shield()` marks the point from which the current run is committed. A change before it ends the run as usual. From the call on, while the run loads:
 
 - **A change waits.** It doesn't abort the run. The run settles as it would, and its readers and waiters see what it landed. Then the node runs once more on the latest values, however many changes came in meanwhile.
 - **A failure still runs it again.** A task that fails holds its error, and then runs again. A spawn whose own `c.recover()` takes the error runs again too; one that nothing in it handles is disposed, as always.
-- **Disposal doesn't wait.** Disposing the node, or an owner above it that runs again, ends the run at once: its controller is aborted, and its next step never runs. To make those wait too, use `c.shield(true)`, below.
+- **Disposal doesn't wait.** Disposing the node, or an owner above it that runs again, ends the run at once: it is revoked, and its next step never runs. Work that has to finish anyway is a post (see [Running to completion with a post](#running-to-completion-with-a-post), below).
 
 Tasks and spawns both take it, from the call on until the run ends: there is no way to unshield. A run that never loads has nothing to hold back.
 
@@ -437,11 +444,11 @@ setTimeout(() => c.set(authToken, "token_def"), 10);
 
 The token changes while the first request is in flight. That request lands, and its result is shown. Then the task loads again with the new token.
 
-## Abort controller with `c.controller()`
+## Cancelling with `c.revoke()`
 
-`c.controller()` returns an `AbortController` that is automatically aborted when the node re-runs or is disposed, before its cleanups run. Useful for cancelling fetch requests or other abortable operations.
+`c.revoke(fn)` registers `fn` to run if the run is revoked: the node runs again or is disposed before the run settled, or, for a lazy task, a change ends its run while nothing reads it. It runs first in the teardown, before the deferred fns and the cleanups. A run that settles, with a value or an error, drops its revoke hooks unrun: there is nothing left to cancel. Only tasks and spawns have it; a compute's or an effect's run never outlives its fn.
 
-Every call within one activation returns the same controller, so several requests can share its signal. If you abort it yourself, the next call returns a fresh one.
+anod doesn't use `AbortController` itself, so it runs anywhere. Hand the cancel to whatever API you call: an `AbortController` for `fetch`, `clearTimeout`, `xhr.abort()`, a socket's `close()`.
 
 ```ts
 import { c } from "anod";
@@ -451,9 +458,10 @@ const url = c.signal("/api/data");
 c.root((c) => {
 	c.spawn((c) => {
 		const endpoint = c.get(url);
-		const ctrl = c.controller();
-		// When the spawn runs again, the old fetch is aborted through
-		// its controller, and the old run's steps never run.
+		const ctrl = new AbortController();
+		// When the spawn runs again before the fetch is done, the old
+		// fetch is aborted, and the old run's steps never run.
+		c.revoke(() => ctrl.abort());
 		// Use recover for errors in the current activation.
 		c.recover((err) => {
 			console.error("Fetch failed:", err.error);
@@ -466,17 +474,13 @@ c.root((c) => {
 c.set(url, "/api/other");
 ```
 
-## Running to completion with `c.shield(true)`
+A revoke hook registered after its run settled never runs. One registered during the run's teardown runs at once, as a cleanup does.
 
-By default, when a spawn's dependencies change during async work, the spawn re-runs: the old activation is abandoned and a new one starts. Sometimes that is wrong. A run that inserts an order and then its lines, which need the order's id, must not be dropped between the two: that would leave an order with no lines.
+## Running to completion with a post
 
-`c.shield(true)` lets the current activation run to completion. Call it anywhere in the activation; it holds from then on, until the activation ends: when its fn or its last step returns or throws, or when a thenable it returned settles. There is no way to unshield. It is `c.shield()` and more:
+By default, when a spawn's dependencies change during async work, the spawn re-runs: the old activation is abandoned and a new one starts. Sometimes that is wrong. A save that inserts an order and then its lines, which need the order's id, must not be dropped between the two: that would leave an order with no lines.
 
-- **Changes wait.** A change to a dependency still marks the node stale, but the re-run waits until the activation ends, then runs with the fresh values.
-- **Owners wait.** An owner above the shielded node that would re-run (a route change, say) re-runs once the activation ends, so the old and the new run never overlap. Everything else keeps updating as usual, siblings included.
-- **Disposal waits.** Disposing the node, or any owner above it, waits until the activation ends. Meanwhile, the disposed subtree is frozen: it is unlinked from what it read, so nothing in it starts a new run. A compute in it keeps its last value. One that has none, because it was stale or never ran (`Mode.Lazy`), computes once when it is read, on the values then, and keeps that value. Once the compute is disposed, reading it throws. The shielded activation keeps going, though. It can read and create children, but nothing it reads subscribes it again, and its controller is not aborted. Then the subtree is torn down, children first, so a cleanup on the root is the "shutdown finished" hook.
-
-Only effects and spawns take it, because they perform the side effects that must finish. A task only produces data: its `c.shield(true)` is a soft `c.shield()`, and a disposed task simply stops. `c.shield(true)` after a `c.shield()` in the same run makes it a full shield.
+That work is a post ([Posts](posts.md)): it runs to completion. Nothing re-runs or disposes it, and it has no owner, so the component that posted it may unmount, and it still finishes. The posts to a channel take turns: each request is sent once the post before it has settled, so two saves never overlap. While any is in flight, the channel is loading.
 
 ```ts
 import { c } from "anod";
@@ -493,33 +497,32 @@ const insert = (table, row) =>
 	);
 
 const order = c.signal({ customer: "Ada", items: ["milk", "bread"] });
+const orders = c.channel(null);
 
-const app = c.root((c) => {
-	c.cleanup(() => console.log("shut down"));
-	c.spawn((c) => {
-		const { customer, items } = c.get(order);
-		c.shield(true);
-		/** The parent row first: every line needs its id. */
-		c.suspend(insert("orders", { customer }), (orderId) => {
-			/** Then its lines, together. */
-			c.suspend(items.map((item) => insert("order_lines", { orderId, item })), () => {
-				console.log(`order ${orderId} saved`);
-			});
+function saveOrder(c, { customer, items }) {
+	/** The parent row first: every line needs its id. */
+	c.suspend(() => insert("orders", { customer }), (orderId) => {
+		/** Then its lines, together. */
+		c.suspend(() => Promise.all(items.map((item) => insert("order_lines", { orderId, item }))), () => {
+			console.log(`order ${orderId} saved`);
 		});
 	});
+}
+
+const app = c.root((c) => {
+	c.cleanup(() => console.log("unmounted"));
+	c.effect(order, (o, c) => c.post(orders, saveOrder, o));
 });
 
 /**
- * Ada's order row is on its way. Without the shield, this write would
- * drop that run before it inserts the lines. With it, the write waits,
- * and the spawn runs again once Ada's order is whole.
+ * Ada's order row is on its way. This write posts Grace's order, whose
+ * turn comes once Ada's order is whole.
  */
 c.set(order, { customer: "Grace", items: ["tea"] });
 
-setTimeout(() => {
-	/** So does the disposal: it waits for Grace's order, then tears down. */
-	c.dispose(app);
-}, 30);
+/** Unmounting stops neither save. */
+c.dispose(app);
+// unmounted
 // insert into orders: {"id":1,"customer":"Ada"}
 // insert into order_lines: {"id":2,"orderId":1,"item":"milk"}
 // insert into order_lines: {"id":3,"orderId":1,"item":"bread"}
@@ -527,25 +530,20 @@ setTimeout(() => {
 // insert into orders: {"id":4,"customer":"Grace"}
 // insert into order_lines: {"id":5,"orderId":4,"item":"tea"}
 // order 4 saved
-// shut down
 ```
 
-A search box needs less. The request in flight should finish and show its results, and one more search should follow for what was typed meanwhile, but leaving the page shouldn't wait for it: that is a soft `c.shield()`.
+Every change is saved in turn. To save only the latest, a post can check, when its turn comes, whether what it was given is still current, and end without a request if not (see the README's "A save that has to finish").
 
-`c.dispose(node, true)` doesn't wait. It ends every shield under the node, aborts their controllers, runs the cleanups, and drops each shielded run's next step. It also works on a disposal that is already waiting. Called while anod is busy, inside a run, a cleanup or a `batch()`, it is scheduled as `c.dispose(node)` is: the run that called it finishes first. You need it when a shielded activation waits on something that only its own teardown would deliver, such as its controller's abort, or a cleanup of its owner or of one of its children. Those waits never end on their own.
+A search box needs less. The request in flight should finish and show its results, and one more search should follow for what was typed meanwhile, but leaving the page shouldn't wait for it: that is `c.shield()`.
 
-`c.dispose()` returns nothing, and a disposal that waits is not done when it returns. A cleanup on the node runs once the teardown has, children first, so register one before reusing what the tree held, such as mounting a new tree into the same element: `c.cleanup(() => mountNext())` in the root's fn.
+`c.dispose()` returns nothing. A cleanup on the node runs once the teardown has, children first, so register one before reusing what the tree held, such as mounting a new tree into the same element: `c.cleanup(() => mountNext())` in the root's fn.
 
-A shield waits for whatever the activation waits on, so a thenable that never settles holds the node and every owner above it until `dispose(true)`. Put a timeout on the operation itself. The run then fails at the wait, where `onReject` can roll back, and the shield ends with it:
+A post waits for whatever its request waits on, and the posts after it wait their turn, so a thenable that never settles holds the channel. Put a timeout on the request itself. The post then fails, its writes are taken back, and the next post's turn comes:
 
 ```ts
-c.spawn((c) => {
-	c.shield(true);
-	const signal = AbortSignal.any([c.controller().signal, AbortSignal.timeout(5000)]);
-	c.suspend(fetch(url, { signal }), (res) => {
-		// ...
-	});
-});
+function save(c, body) {
+	c.suspend(() => fetch(url, { method: "POST", body, signal: AbortSignal.timeout(5000) }));
+}
 ```
 
 ## Stale activation safety
@@ -554,50 +552,32 @@ Every call to `c.suspend()` records the run that made it. When what it waits on 
 
 This applies to both resolve and reject: if a thenable rejects after the node was invalidated, the error is also discarded. You are never notified about errors from stale activations.
 
-The same holds for waiting on a task: a node that has been disposed never resumes, whatever it waits on. When a task is disposed, the nodes waiting on it are rejected once the disposal has finished, with a `Defect` of type panic ("Awaited task was disposed"). Signals are not owned, so they are never disposed. It is a panic, which a handler can stop: what you waited on was ended by its owner, like an `AbortError` from `fetch`. Every waiter gets the same value, in `onReject`, or as its run's failure without one. A waiter that the same disposal tore down (a spawn and the task it waits on, owned by the same root) is not told; a waiter elsewhere is. A shielded node (`c.shield(true)`) is not disposed until its activation finishes, so it is told, and is disposed once it completes.
+The same holds for waiting on a task: a node that has been disposed never resumes, whatever it waits on. When a task is disposed, the nodes waiting on it are rejected once the disposal has finished, with a `Defect` of type panic ("Awaited task was disposed"). Signals are not owned, so they are never disposed. It is a panic, which a handler can stop: what you waited on was ended by its owner, like an `AbortError` from `fetch`. Every waiter gets the same value, in `onReject`, or as its run's failure without one. A waiter that the same disposal tore down (a spawn and the task it waits on, owned by the same root) is not told; a waiter elsewhere is.
 
-A dropped step never runs, so it can't clean up after itself either. Register what a run acquires with `c.cleanup()`, which runs when the node runs again or is disposed, and call `c.shield()` to let the run finish, or `c.shield(true)` when its disposal must wait for it too.
+A dropped step never runs, so it can't clean up after itself either. Register what a run acquires with `c.cleanup()`, which runs when the node runs again or is disposed, and call `c.shield()` to let the run finish, or make the work a post when it must finish even if the node goes.
 
 The point is that thenables don't write state at unpredictable times. In the sync graph, every reader sees a consistent state the moment a write returns. The async guarantee is weaker, but of the same kind: an async run always sees a snapshot that was consistent at some point in time, though not necessarily the latest one. If a run suspends on 10 tasks, it continues once all 10 have settled, each with a valid value.
 
-## A task's or spawn's `c` belongs to one run
+## Code that outlives its run
 
-A task and a spawn get a new `c` for each run. When the run ends, because the node runs again, a write takes the place of its load, or it is disposed, its `c` ends with it, once its cleanups have run: a cleanup may still write through it. Code that kept the old `c`, a `.then()` reaction chained by hand or a listener nobody removed, can't reach the node's new run. `c.current()` tells it so:
-
-```ts
-c.spawn((c) => {
-	fetch(c.get(url)).then((data) => {
-		if (!c.current()) return; // the node has run again, or was disposed
-		processData(data);
-	});
-});
-```
-
-Anything else it does with an ended `c` throws, `c.get()` and `c.set()` included, so stale code stops at its next use of it. That error goes to whoever called the stale code, such as the promise chain, not to the node: the run it belonged to has ended. A few methods do what stale code wants instead:
-
-* `c.suspend()` gives a wait whose step never runs.
-* `c.controller()` gives an aborted controller.
-* `c.cleanup(fn)` and `c.finalize(fn)` run `fn` at once, so a socket the stale code opened is closed, not leaked.
-* `c.version()` gives `-1`.
-* `c.peek()` reads as it does anywhere: it never touches the run.
-
-A listener still writes through `c` after the run has settled, until the node runs again: remove it in a `c.cleanup()`. A sync compute's or effect's `c` is the node itself: nothing of its run outlives it but its cleanups.
-
-## Manual versioning with `c.version()`
-
-`c.version()` returns a number for the current run: a new one each time the node runs, larger than the last, though not by one. A cleanup gets the number of the run it belongs to, whether a re-run or a disposal tears that run down. An ended `c`, and a disposed compute's or effect's, gives `-1`. Use it to tag a request, a log line or a cache key with the run that made it. A post's `c.version()` is the post's number: posts are numbered in the order they start, which is the order their requests are sent in.
-
-You can also use `c.version()` without `c.suspend()` for full manual control over async flows:
+A run's code is its fn and its steps, but a run can leave code behind that runs later: a `.then()` reaction chained by hand, or a listener nobody removed. That code may run after the node has run again, a write has taken the place of its load, or the node was disposed. It is stale, and it should stop: check `c.version()`, which changes in each of those cases (see [below](#manual-versioning-with-cversion)):
 
 ```ts
 c.spawn((c) => {
 	const version = c.version();
 	fetch(c.get(url)).then((data) => {
-		// Check if we've been invalidated since the fetch started
-		if (c.version() !== version) return; // stale, bail out
+		if (c.version() !== version) return; // the node has run again, or was disposed
 		processData(data);
 	});
 });
 ```
 
-This is useful when you need the stale code to run (for cleanup, logging, or cancellation) rather than being silently dropped. `c.current()` asks the same question without saving the number (see [above](#a-tasks-or-spawns-c-belongs-to-one-run)).
+In production, a task's or a spawn's `c` is the node itself, as a compute's or an effect's is. Through it, stale code that reads, as with `c.get()` or `c.suspend()`, throws `"Cannot use a context outside its run"` whenever the node isn't running. A write is a write from outside, as through the global `c`, until the node is disposed: then it throws. A `c.cleanup()`, `c.defer()` or `c.revoke()` joins the node's current run.
+
+In the development build, a task and a spawn get a new `c` for each run, which ends with it, once its cleanups have run: a cleanup may still write through it. Every method of an ended `c` but `c.peek()` and `c.version()` throws `"Cannot use the context of a run that has ended"`, so stale code that skipped its check is told at its first use of the old `c`, where production would act on the node's current run. That error goes to whoever called the stale code, such as the promise chain, not to the node. An ended `c`'s `c.version()` gives `-1`.
+
+A listener still writes through `c` after the run has settled, until the node runs again: remove it in a `c.cleanup()`.
+
+## Manual versioning with `c.version()`
+
+`c.version()` returns a number for the current run: a new one each time the node runs, or a write takes the place of a task's load, larger than the last, though not by one. A cleanup gets the number of the run it belongs to, whether a re-run, a write or a disposal tears that run down. A disposed node's is `-1`, and so, in the development build, is an ended `c`'s. Use it to tag a request, a log line or a cache key with the run that made it, and to tell stale code apart, as in [Code that outlives its run](#code-that-outlives-its-run): unlike a step, which is dropped, code checked that way still runs, for cleanup, logging or cancellation. A post's `c.version()` is the post's number: posts are numbered in the order they start, which is the order their requests are sent in.

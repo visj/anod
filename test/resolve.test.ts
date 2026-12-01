@@ -60,7 +60,7 @@ describe("stale task activation", () => {
 
 	test("_time++ abort in _receive does not break needsUpdate for PENDING nodes", async () => {
 		/**
-		 * A task with FLAG_FIBER (has abort controller) is still
+		 * A task with FLAG_FIBER (has a revoke hook) is still
 		 * loading (mid-flight promise) when its dep changes.
 		 * _receive sees FLAG_LOADING + FLAG_FIBER, bumps _time,
 		 * clears fiber. Then a downstream effect pulls through
@@ -77,7 +77,7 @@ describe("stale task activation", () => {
 			doubled = c.compute(source, (val) => val * 2);
 
 			task = c.task(doubled, (val, c) => {
-				const ctrl = c.controller(); // creates fiber -> FLAG_FIBER
+				c.revoke(() => {});
 				taskRuns++;
 				/** Slow promise — task stays FLAG_LOADING. */
 				return c.suspend(new Promise((r) => { taskResolve = r; }), (v) => v);

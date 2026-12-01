@@ -2,7 +2,7 @@
  * The async runtime, anod/async: tasks, spawns, channels, suspend and
  * posts. Its declarations add what it installs to the engine's
  * (internal.d.ts): c.task(), c.spawn(), c.channel(), c.post(), a
- * context's controller() and an effect's shield(). They exist once a program
+ * context's revoke() and an effect's shield(). They exist once a program
  * imports "anod" or "anod/async", as the methods do at run time; with
  * "anod/core" alone, they don't.
  */
@@ -14,6 +14,7 @@ import type {
 	Effect,
 	EffectContext,
 	Mode,
+	Posted,
 	Reader,
 	ReadonlySignal,
 	Signal,
@@ -45,7 +46,7 @@ declare const CHANNEL: unique symbol;
  * `c.error()` gives it, while `c.get()` gives the value with the failed
  * writes taken back. Like a signal, it has no owner.
  */
-export interface Channel<T = any> extends Signal<T> {
+export interface Channel<T = any> extends Signal<T>, Posted {
 	/** For the type checker only: what c.post() targets. */
 	readonly [CHANNEL]: T;
 }
@@ -204,23 +205,31 @@ export interface Suspender {
 	suspend<T extends Plain>(value: T): Step<T>;
 }
 
-/** Bound task callback context. It belongs to one activation of the task. */
+/**
+ * Bound task callback context.
+ *
+ * In the development build, `c` belongs to one run: once the node has
+ * run again, a write took the place of its load, or it was disposed, every
+ * method but peek() and version() throws, so code that kept it is told.
+ * In production, `c` is the node, as a compute's or an effect's is: code
+ * that outlives the run captures c.version() and compares it to know it
+ * is stale.
+ */
 export interface TaskContext extends ComputeContext, Suspender {
 	/**
-	 * Whether this run is still the node's current one: false once the
-	 * node has run again, a write took the place of its load, or it was
-	 * disposed. Once it is false, the context throws, except for
-	 * current(), peek(), suspend() (a wait that never resumes),
-	 * controller() (an aborted one), cleanup() and finalize() (their fn
-	 * runs at once) and version() (-1).
+	 * Registers fn to run if the run is revoked: a re-run or a disposal
+	 * ends it before it settles, or, on a lazy task, a change ends it
+	 * while nothing reads the task. It runs before the deferred fns and
+	 * the cleanups. A run that settles drops its revoke hooks unrun, and
+	 * one registered after the run settled is dropped. To abort a fetch:
+	 * `const ctrl = new AbortController(); c.revoke(() => ctrl.abort());`
 	 */
-	current(): boolean;
+	revoke(fn: () => void): void;
 	/**
-	 * A soft shield, from the call on: while the run loads, a change does
+	 * A shield, from the call on: while the run loads, a change does
 	 * not end it; the run settles or fails, its readers and waiters see
 	 * what it landed, and then it runs once more. Its disposal does not
-	 * wait, nor does an owner that runs again, which disposes it. A task
-	 * only produces data, so it takes no other shield.
+	 * wait, nor does an owner that runs again, which disposes it.
 	 */
 	shield(): void;
 }
@@ -228,17 +237,19 @@ export interface TaskContext extends ComputeContext, Suspender {
 /** Unbound task callback context. */
 export interface TaskReader extends TaskContext, Reader {}
 
-/** Bound spawn callback context. It belongs to one activation of the spawn. */
+/**
+ * Bound spawn callback context, as a task's (see TaskContext).
+ */
 export interface SpawnContext extends EffectContext, Suspender {
 	/**
-	 * Whether this run is still the node's current one: false once the
-	 * node has run again, a write took the place of its load, or it was
-	 * disposed. Once it is false, the context throws, except for
-	 * current(), peek(), suspend() (a wait that never resumes),
-	 * controller() (an aborted one), cleanup() and finalize() (their fn
-	 * runs at once) and version() (-1).
+	 * Registers fn to run if the run is revoked: a re-run or a disposal
+	 * ends it before it settles, or, on a lazy task, a change ends it
+	 * while nothing reads the task. It runs before the deferred fns and
+	 * the cleanups. A run that settles drops its revoke hooks unrun, and
+	 * one registered after the run settled is dropped. To abort a fetch:
+	 * `const ctrl = new AbortController(); c.revoke(() => ctrl.abort());`
 	 */
-	current(): boolean;
+	revoke(fn: () => void): void;
 }
 
 /** Unbound spawn callback context. */
@@ -254,29 +265,24 @@ declare module "./internal.js" {
 	}
 
 	interface Context {
-		/** The AbortController of this run. */
-		controller(): AbortController;
 		/** A channel has no owner: disposing it is up to its maker. */
-		dispose(channel: Channel, force?: boolean): void;
+		dispose(channel: Channel): void;
 	}
 
 	interface EffectContext {
 		/**
-		 * Shields the current activation, from the call on. A soft shield, by
-		 * default: while the run loads, a change does not end it; the run
-		 * settles or fails, and then runs once more. Its disposal does not
-		 * wait, nor does an owner that runs again, which disposes it. With
-		 * `true`, the run goes to completion: its re-run and disposal, and
-		 * those of every owner above it, wait until it ends. Only
-		 * `dispose(true)` ends it early. A soft shield of a run that never
-		 * loads holds nothing back.
+		 * Shields the current activation, from the call on: while the run
+		 * loads, a change does not end it; the run settles or fails, and
+		 * then runs once more. Its disposal does not wait, nor does an
+		 * owner that runs again, which disposes it. A shield of a run that
+		 * never loads holds nothing back.
 		 */
-		shield(hard?: boolean): void;
+		shield(): void;
 	}
 
 	interface Factory extends Poster {
 		/** A channel has no owner: disposing it is up to its maker. */
-		dispose(channel: Channel, force?: boolean): void;
+		dispose(channel: Channel): void;
 		// Unbound task
 		task<U>(
 			fn: (c: TaskReader, prev: Resolve<U>) => PromiseLike<U> | Step<U> | U | Defect<any>,

@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Mode, Status, Defect } from "#anod";
-import { FLAG_STALE, FLAG_SHIELD, TRACKING } from "#anod-internal";
+import { FLAG_STALE, FLAG_SETUP, TRACKING } from "#anod-internal";
 import type { Effect } from "#anod";
 
 const tick = () => Promise.resolve();
@@ -164,7 +164,7 @@ describe("is()", () => {
         // @ts-expect-error: is() takes a Status; this pins what other values read
         expect(n.is(Defect.Panic)).toBe(false);
         const r = c.root(() => {});
-        expect(r.is(FLAG_SHIELD)).toBe(false);
+        expect(r.is(FLAG_SETUP)).toBe(false);
     });
 
     test("nodes have no option setters and no state getters", () => {

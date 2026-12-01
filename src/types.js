@@ -19,7 +19,7 @@ class Disposer {
 		/** @type {Owner | null} */
 		this._owner;
 	}
-	/** @returns {Object | null} the teardown's first error: a Defect, or UNWIND */
+	/** @returns {Object | null} the teardown's first error: a Defect */
 	_dispose() { }
 }
 
@@ -47,8 +47,6 @@ class IFiber {
 		this._res1;
 		/** @type {Array<ICompute> | null} */
 		this._responds;
-		/** @type {AbortController | null} */
-		this._controller;
 		/** @type {number} */
 		this._run;
 		/** @type {Context | null} */
@@ -61,6 +59,8 @@ class IFiber {
 		this._wseq;
 		/** @type {?} */
 		this._arr;
+		/** @type {?} */
+		this._status;
 	}
 }
 
@@ -144,8 +144,6 @@ class AsyncDisposer {
 		/** @type {IFiber | null} */
 		this._fib;
 	}
-	/** @returns {IFiber} */
-	_fiber() { }
 	/**
 	 * @param {*} value
 	 * @returns {void}
@@ -281,12 +279,12 @@ class ISubscribe {
 }
 
 /**
- * A node's cleanups, finalizers and recover handlers, in its _hooks
- * field: null, a single fn, or [fn, kind] pairs from the second on, in
- * the order they were registered. The kind is 0 for a cleanup, or the
- * flag the node carries while it has one of that kind: FLAG_FINALIZE
- * or FLAG_RECOVER. A single fn is of the kind its node's flag says, a
- * cleanup if neither.
+ * A node's cleanups, deferred fns, revoke hooks and recover handlers, in
+ * its _hooks field: null, a single fn, or [fn, kind] pairs from the
+ * second on, in the order they were registered. The kind is 0 for a
+ * cleanup, or the flag the node carries while it has one of that kind:
+ * FLAG_DEFER, FLAG_REVOKE or FLAG_RECOVER. A single fn is of the
+ * kind its node's flag says, a cleanup if none.
  * @typedef {Function | Array<Function | number> | null}
  */
 var Hooks;

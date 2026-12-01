@@ -8,15 +8,14 @@ run("no-outer-context", {
 		/* Each fn uses the context it is given. */
 		`const s = c.signal(0); c.effect((e) => { e.get(s); e.effect((e2) => { e2.get(s); e2.compute((k) => k.get(s)); }); });`,
 		`const s = c.signal(0); c.effect((e) => { const k = e.compute((k) => k.get(s)); e.get(k); });`,
-		/* A guard's fn, a batch's fn, a cleanup run as the node: its own c works. */
-		`const s = c.signal(0); c.effect((e) => { e.guard((g) => { e.set(s, 1); g.set(s, 2); }); });`,
+		/* A batch's fn, a cleanup run as the node: its own c works. */
 		`const s = c.signal(0); c.effect((e) => { e.batch((b) => { e.set(s, 1); b.set(s, 2); }); });`,
-		`const s = c.signal(0); c.effect((e) => { e.cleanup(() => e.set(s, 1)); e.finalize(() => e.set(s, 2)); e.recover(() => true); });`,
+		`const s = c.signal(0); c.effect((e) => { e.cleanup(() => e.set(s, 1)); e.defer(() => e.set(s, 2)); e.recover(() => true); });`,
 		/* A task's or a spawn's steps are part of its run. */
 		`const s = c.signal(0); c.spawn((sp) => { sp.suspend(1, (v) => { sp.set(s, v); }); });`,
 		/* Methods the development build doesn't check. */
 		`const s = c.signal(0); c.effect((e) => { e.effect((e2) => { e.peek(s); e.is(1); e.version(); }); });`,
-		`const s = c.signal(0); c.spawn((sp) => { sp.effect((e) => { if (!sp.current()) return; }); });`,
+		`const s = c.signal(0); c.spawn((sp) => { sp.effect((e) => { if (sp.version() < 0) return; }); });`,
 		/* A listener in an inner run is not a run. */
 		`const s = c.signal(0); c.effect((e) => { e.effect((e2) => { setTimeout(() => e.set(s, 1)); }); });`,
 		/* A helper given the context of the run it is called in. */
@@ -52,8 +51,7 @@ run("no-outer-context", {
 		{ code: `const s = c.signal(0); c.effect((e) => { e.root((r) => { e.get(s); }); });`, errors: outer },
 		/* Two levels out. */
 		{ code: `const s = c.signal(0); c.effect((e) => { e.effect((e2) => { e2.effect((e3) => { e.get(s); }); }); });`, errors: outer },
-		/* A run inside a guard, a step, a cleanup of an inner node. */
-		{ code: `const s = c.signal(0); c.effect((e) => { e.effect((e2) => { e2.guard((g) => { e.set(s, 1); }); }); });`, errors: outer },
+		/* A run inside a step, a cleanup of an inner node. */
 		{ code: `const s = c.signal(0); c.effect((e) => { e.effect((e2) => { e2.cleanup(() => { e.set(s, 1); }); }); });`, errors: outer },
 		{ code: `const s = c.signal(0); c.spawn((sp) => { sp.suspend(1, () => { sp.effect(() => { sp.get(s); }); }); });`, errors: outer },
 		/* Through an alias, of every shape. */

@@ -418,6 +418,37 @@ describe("writable compute", () => {
             expect(c.peek(outer)).toBe(8);
         });
 
+        test("in one batch, a refresh and a write, in either order: the fn runs again with the write as prev", () => {
+            const s = c.signal(1);
+            for (const order of [0, 1]) {
+                const prevs: (number | undefined)[] = [];
+                const m = c.compute<number>((c, prev) => {
+                    prevs.push(prev);
+                    return c.get(s) * 10;
+                });
+                const seen: number[] = [];
+                const r = c.root((r) => {
+                    r.effect((c) => {
+                        seen.push(c.get(m) as number);
+                    });
+                });
+                c.batch(() => {
+                    if (order === 0) {
+                        c.refresh(m);
+                        c.set(m, 99);
+                    } else {
+                        c.set(m, 99);
+                        c.refresh(m);
+                    }
+                });
+                expect(prevs).toEqual([void 0, 99]);
+                /** The write told the reader, which runs, though the fn
+                 *  gives 10 again: each write lands on its own. */
+                expect(seen).toEqual([10, 10]);
+                c.dispose(r);
+            }
+        });
+
         test("no fn runs while a batch's writes land: a compute sees the whole batch or none of it", () => {
             const s = c.signal(1), x = c.signal(10);
             const views: string[] = [];

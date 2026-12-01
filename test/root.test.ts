@@ -1,7 +1,7 @@
-import { describe, test, expect, errorsOf, thrown } from "#test-runner";
+import { describe, describeSrc, test, expect, errorsOf, thrown, deferred } from "#test-runner";
 import { c, Status } from "#anod";
-import { Defect } from "#anod-internal";
-import type { Compute, Creator, Effect, Root } from "#anod";
+import { Defect, FLAG_SCOPE, disposeRoot, raise } from "#anod-internal";
+import type { Compute, Creator, Effect, Root, RootContext } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -200,6 +200,29 @@ describe("a root is its own tree", () => {
     });
 });
 
+describe("reads through a root's c and the global c", () => {
+    test("get(), error() and loading() read, in the root's fn and after it, and subscribe nothing", async () => {
+        const s = c.signal(1);
+        const k = c.compute((c) => c.get(s) * 2);
+        const d = deferred<number>();
+        const t = c.task(() => d.promise);
+        let rootRuns = 0;
+        let kept!: RootContext;
+        const r = c.root((r) => {
+            rootRuns++;
+            // oxlint-disable-next-line anod/no-context-escape -- a root's context after its fn
+            kept = r;
+            expect([r.get(k), r.error(k), r.loading(t), r.loading()]).toEqual([2, null, true, false]);
+        });
+        c.set(s, 2);
+        expect([kept.get(k), c.get(k), c.loading(t), kept.loading(t)]).toEqual([4, 4, true, true]);
+        d.resolve(3);
+        await settle();
+        expect([kept.loading(t), c.get(t), rootRuns]).toEqual([false, 3, 1]);
+        c.dispose(r);
+    });
+});
+
 describe("a root fn that throws", () => {
     test("the children it made are disposed, its cleanups run once, and root() throws a PANIC", () => {
         const log: string[] = [];
@@ -227,27 +250,6 @@ describe("a root fn that throws", () => {
         }));
         expect(log).toEqual(["row"]);
         expect(errorsOf(err)).toEqual(["setup", "cleanup"]);
-    });
-
-    test("after starting a shield: root() throws at once, and the root goes when the shield ends", async () => {
-        let release!: () => void;
-        const log: string[] = [];
-        const err = thrown(() => c.root((r) => {
-            r.cleanup(() => log.push("root-clean"));
-            r.spawn((cx) => {
-                cx.shield(true);
-                cx.suspend(new Promise<void>((res) => (release = res)), () => {
-                    log.push("done");
-                });
-            });
-            throw "setup-fail";
-        }));
-        expect(err.type).toBe(Defect.Panic);
-        expect(err.error).toBe("setup-fail");
-        expect(log).toEqual([]);
-        release();
-        await settle();
-        expect(log).toEqual(["done", "root-clean"]);
     });
 
     test("inside a run or a batch, root() passes the raw error to the code around it, and the root is disposed", () => {
@@ -308,7 +310,7 @@ describe("root() that throws from the flush after its fn", () => {
         expect(log).toEqual(["watch 0", "root cleanup"]);
     });
 
-    test("a finalizer error that makes root() throw: the tree is torn down too", () => {
+    test("a deferred fn error that makes root() throw: the tree is torn down too", () => {
         const log: string[] = [];
         const w = c.signal(0);
         const err = thrown(() =>
@@ -316,15 +318,15 @@ describe("root() that throws from the flush after its fn", () => {
                 r.cleanup(() => log.push("root cleanup"));
                 r.effect((cx) => log.push("watch " + cx.get(w)));
                 r.effect((cx) => {
-                    cx.finalize(() => {
-                        throw "finalizer";
+                    cx.defer(() => {
+                        throw "deferred fn";
                     });
                     cx.recover(() => log.push("handled"));
                     throw "run";
                 });
             })
         );
-        expect(err.error).toBe("finalizer");
+        expect(err.error).toBe("deferred fn");
         c.set(w, 1);
         expect(log).toEqual(["watch 0", "handled", "root cleanup"]);
     });
@@ -371,5 +373,347 @@ describe("a root fn is a run: its disposals land when it returns", () => {
         expect(disposedAfterEffect).toBe(false);
         expect(r1.is(Status.Disposed)).toBe(true);
         expect(child.is(Status.Disposed)).toBe(true);
+    });
+});
+
+describe("a nested root's owner", () => {
+    test("an error nothing in the inner root handles goes on to the outer root's handlers", () => {
+        const s = c.signal(0);
+        const log: string[] = [];
+        c.root((r) => {
+            r.recover((e) => {
+                log.push("outer:" + e.error);
+            });
+            r.root((r2) => {
+                r2.effect((cx) => {
+                    if (cx.get(s) === 1) {
+                        throw "boom";
+                    }
+                });
+            });
+        });
+        c.set(s, 1);
+        expect(log).toEqual(["outer:boom"]);
+    });
+
+    test("the inner root's own handler is asked first: one that takes the error keeps it from the outer's", () => {
+        const s = c.signal(0);
+        const log: string[] = [];
+        c.root((r) => {
+            r.recover((e) => {
+                log.push("outer:" + e.error);
+            });
+            r.root((r2) => {
+                r2.recover((e) => {
+                    log.push("inner:" + e.error);
+                });
+                r2.effect((cx) => {
+                    if (cx.get(s) === 1) {
+                        throw "boom";
+                    }
+                });
+            });
+        });
+        c.set(s, 1);
+        expect(log).toEqual(["inner:boom"]);
+    });
+
+    test("made in an effect's run, its errors go to the effect's handlers, and the effect's re-run leaves it alive", () => {
+        const s = c.signal(0);
+        const trigger = c.signal(0);
+        const log: string[] = [];
+        let made: Root | undefined;
+        c.root((r) => {
+            r.effect((cx) => {
+                cx.get(trigger);
+                cx.recover((e) => {
+                    log.push("effect:" + e.error);
+                });
+                if (made === void 0) {
+                    made = cx.root((r2) => {
+                        r2.effect((c2) => {
+                            if (c2.get(s) === 1) {
+                                throw "boom";
+                            }
+                        });
+                    });
+                }
+            });
+        });
+        c.set(trigger, 1);
+        expect(made!.is(Status.Disposed)).toBe(false);
+        c.set(s, 1);
+        expect(log).toEqual(["effect:boom"]);
+        c.dispose(made!);
+    });
+
+    test("a root made on the global c has no owner: an error nothing handles reaches the writer", () => {
+        const s = c.signal(0);
+        const r = c.root((r) => {
+            r.effect((cx) => {
+                if (cx.get(s) === 1) {
+                    throw "boom";
+                }
+            });
+        });
+        const err = thrown(() => c.set(s, 1));
+        expect(err.error).toBe("boom");
+        c.dispose(r);
+    });
+
+    test("a teardown error of an inner root goes on to the outer root's handlers", () => {
+        const log: string[] = [];
+        let inner!: Root;
+        c.root((r) => {
+            r.recover((e) => {
+                log.push("outer:" + e.error);
+            });
+            inner = r.root((r2) => {
+                r2.cleanup(() => {
+                    throw "teardown";
+                });
+            });
+        });
+        c.dispose(inner);
+        expect(log).toEqual(["outer:teardown"]);
+    });
+});
+
+type OwnedFields = { _owner: object | null; _level: number };
+
+describeSrc("a nested root's fields", () => {
+    test("a root on the global c has no owner and level -1; one made in a root's or an effect's run has that owner and its level", () => {
+        let inRoot!: Root;
+        let inEffect!: Root;
+        let effect!: Effect;
+        let child!: Effect;
+        const outer = c.root((r) => {
+            inRoot = r.root(() => {});
+            effect = r.effect((cx) => {
+                inEffect = cx.root((r2) => {
+                    child = r2.effect(() => {});
+                });
+            });
+        });
+        const f = (x: object) => x as unknown as OwnedFields;
+        expect(f(outer)._owner).toBe(null);
+        expect(f(outer)._level).toBe(-1);
+        expect(f(inRoot)._owner).toBe(outer);
+        expect(f(inRoot)._level).toBe(-1);
+        expect(f(inEffect)._owner).toBe(effect);
+        expect(f(inEffect)._level).toBe(f(effect)._level);
+        /** Its effects sit one level below its owner, as the owner's own do. */
+        expect(f(child)._level).toBe(f(effect)._level + 1);
+        c.dispose(inEffect);
+        c.dispose(inRoot);
+        c.dispose(outer);
+    });
+
+    test("a root made in a compute's run has no owner", () => {
+        let made!: Root;
+        const k = c.compute((cx) => {
+            made = cx.root(() => {});
+            return 0;
+        });
+        c.peek(k);
+        expect((made as unknown as OwnedFields)._owner).toBe(null);
+        c.dispose(made);
+    });
+
+    test("a disposed inner root lets go of its owner", () => {
+        let inner!: Root;
+        const outer = c.root((r) => {
+            inner = r.root(() => {});
+        });
+        c.dispose(inner);
+        expect((inner as unknown as OwnedFields)._owner).toBe(null);
+        c.dispose(outer);
+    });
+});
+
+/** Sets the flag on _flag, which dist renames. */
+describeSrc("FLAG_SCOPE on an effect that makes roots and disposes them with disposeRoot()", () => {
+    /** An effect that owns no children is flat, and drains after every
+     *  level: a scoped effect in a root it is about to dispose runs on
+     *  stale state first. FLAG_SCOPE queues it by level. */
+    function zombie(flag: number) {
+        const selected = c.signal(0);
+        const items = c.signal([1, 2]);
+        const seen: number[][] = [];
+        c.root((r) => {
+            const rows = new Map<number, Root>();
+            const driver = r.effect(items, (list, e) => {
+                for (const [item, row] of rows) {
+                    if (list.indexOf(item) === -1) {
+                        disposeRoot(row);
+                        rows.delete(item);
+                    }
+                }
+                for (const item of list) {
+                    if (!rows.has(item)) {
+                        rows.set(item, e.root((row) => {
+                            row.effect((x) => {
+                                seen.push([item, x.get(selected)]);
+                                /** Owning a child makes it a scoped effect. */
+                                x.effect(() => {});
+                            });
+                        }));
+                    }
+                }
+            });
+            (driver as unknown as { _flag: number })._flag |= flag;
+        });
+        seen.length = 0;
+        c.batch(() => {
+            c.set(selected, 1);
+            c.set(items, [2]);
+        });
+        return seen;
+    }
+
+    test("with the flag, the effect disposes a root before the root's effects run", () => {
+        expect(zombie(FLAG_SCOPE)).toEqual([[2, 1]]);
+    });
+
+    test("without it, the removed root's effect runs once more", () => {
+        expect(zombie(0)).toEqual([[1, 1], [2, 1]]);
+    });
+});
+
+describe("disposeRoot", () => {
+    test("disposes at once, even in its owner's run, with its children and cleanups", () => {
+        const s = c.signal(0);
+        const log: string[] = [];
+        let made: Root | null = null;
+        c.root((r) => {
+            r.effect((e) => {
+                const v = e.get(s);
+                if (made === null) {
+                    made = e.root((r2) => {
+                        r2.cleanup(() => log.push("cleanup"));
+                        r2.effect((x) => {
+                            log.push("child " + x.get(s));
+                        });
+                    });
+                } else if (v === 1) {
+                    disposeRoot(made);
+                    log.push("after dispose");
+                }
+            });
+        });
+        c.set(s, 1);
+        expect(log).toEqual(["child 0", "cleanup", "after dispose"]);
+    });
+
+    test("disposing it twice is a no-op", () => {
+        let made!: Root;
+        c.root((r) => {
+            made = r.root(() => {});
+        });
+        disposeRoot(made);
+        disposeRoot(made);
+        expect(made.is(Status.Disposed)).toBe(true);
+    });
+
+    test("its teardown error goes to the root's owner's handlers", () => {
+        const log: string[] = [];
+        let inner!: Root;
+        c.root((r) => {
+            r.recover((e) => {
+                log.push("outer:" + e.error);
+            });
+            inner = r.root((r2) => {
+                r2.cleanup(() => {
+                    throw "teardown";
+                });
+            });
+        });
+        disposeRoot(inner);
+        expect(log).toEqual(["outer:teardown"]);
+    });
+});
+
+describe("raise", () => {
+    test("outside any run, it hands a raw value to the owner's recover handlers as a PANIC", () => {
+        const got: Defect[] = [];
+        const r = c.root((r) => {
+            r.recover((e) => {
+                got.push(e);
+            });
+        });
+        raise(r, "boom");
+        expect(got.length).toBe(1);
+        expect(got[0] instanceof Defect).toBe(true);
+        expect(got[0].type).toBe(Defect.Panic);
+        expect(got[0].error).toBe("boom");
+        c.dispose(r);
+    });
+
+    test("it goes up the owners: an inner root without a handler passes it to the outer's", () => {
+        const log: string[] = [];
+        let inner!: Root;
+        const outer = c.root((r) => {
+            r.recover((e) => {
+                log.push("outer:" + e.error);
+            });
+            inner = r.root(() => {});
+        });
+        raise(inner, "boom");
+        expect(log).toEqual(["outer:boom"]);
+        c.dispose(inner);
+        c.dispose(outer);
+    });
+
+    test("an effect as the owner: its handlers are asked, and the effect lives on", () => {
+        const log: string[] = [];
+        let eff!: Effect;
+        const r = c.root((r) => {
+            eff = r.effect((cx) => {
+                cx.recover((e) => {
+                    log.push("effect:" + e.error);
+                });
+            });
+        });
+        raise(eff, "boom");
+        expect(log).toEqual(["effect:boom"]);
+        expect(eff.is(Status.Disposed)).toBe(false);
+        c.dispose(r);
+    });
+
+    test("one that no handler takes is thrown to the caller at idle", () => {
+        const r = c.root(() => {});
+        const err = thrown(() => raise(r, "boom"));
+        expect(err instanceof Defect).toBe(true);
+        expect(err.error).toBe("boom");
+        expect(r.is(Status.Disposed)).toBe(false);
+        c.dispose(r);
+    });
+
+    test("the writes a handler makes land before raise() returns", () => {
+        const s = c.signal(0);
+        const r = c.root((r) => {
+            r.recover(() => {
+                r.set(s, 1);
+            });
+        });
+        raise(r, "boom");
+        expect(c.peek(s)).toBe(1);
+        c.dispose(r);
+    });
+
+    test("raised in another tree's run, one no handler takes is thrown from that flush to the writer", () => {
+        const s = c.signal(0);
+        const target = c.root(() => {});
+        const r = c.root((r) => {
+            r.effect((cx) => {
+                if (cx.get(s) === 1) {
+                    raise(target, "boom");
+                }
+            });
+        });
+        const err = thrown(() => c.set(s, 1));
+        expect(err.error).toBe("boom");
+        c.dispose(r);
+        c.dispose(target);
     });
 });

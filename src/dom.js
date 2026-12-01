@@ -1316,7 +1316,7 @@ function choose(c, sw, value) {
  * once its fn has run.
  *
  * The scopes are part of the context's tree: their errors go to its
- * recover handlers, and a c.fatal() in one ends it. Made in a run, they
+ * recover handlers. Made in a run, they
  * go when the run does; made on a root or a scope, with it. Made on the
  * global `c`, they are a tree of their own, until disposed.
  * @param {*} target

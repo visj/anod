@@ -20,6 +20,8 @@ run("no-global-context-in-run", {
 		`const s = c.signal(0); c.effect((e) => { fetch("/x").then((v) => c.set(s, v)).catch(() => c.set(s, 0)).finally(() => {}); });`,
 		/* After an await, the code is no longer the run: a write from outside. */
 		`const s = c.signal(0); c.spawn(async (sp) => { await 1; c.set(s, 1); });`,
+		/* A revoke hook runs as outside code: a re-run another run pulls ends the run as a disposal at idle does. */
+		`const s = c.signal(0); c.task((t) => { t.revoke(() => { c.set(s, 1); }); return t.suspend(() => {}); });`,
 		/* A subscription's fn is not a run. */
 		`const s = c.signal(0); const t = c.signal(0); c.subscribe(s, (v) => { c.set(t, v); });`,
 		/* Unchecked methods work anywhere. */
@@ -49,11 +51,10 @@ run("no-global-context-in-run", {
 		{ code: `const s = c.signal(0); c.task(async (t) => c.get(s));`, errors: inside },
 		{ code: `const s = c.signal(0); c.spawn(async (sp) => { c.set(s, 1); await 1; });`, errors: inside },
 		{ code: `const ch = c.channel(0); c.post(ch, (pc) => { c.set(ch, 1); });`, errors: inside },
-		/* Callbacks anod runs as a node: cleanups, finalizers, recover handlers, guards. */
+		/* Callbacks anod runs as a node: cleanups, deferred fns, recover handlers. */
 		{ code: `const s = c.signal(0); c.root((r) => { r.cleanup(() => { c.set(s, 1); }); });`, errors: inside },
-		{ code: `const s = c.signal(0); c.effect((e) => { e.finalize(() => { c.set(s, 1); }); });`, errors: inside },
+		{ code: `const s = c.signal(0); c.effect((e) => { e.defer(() => { c.set(s, 1); }); });`, errors: inside },
 		{ code: `const s = c.signal(0); c.root((r) => { r.recover(() => { c.set(s, 1); return true; }); });`, errors: inside },
-		{ code: `const s = c.signal(0); c.effect((e) => { e.guard((g) => { c.set(s, 1); }); });`, errors: inside },
 		{ code: `const s = c.signal(0); const app = c.root((r) => {}); app.cleanup(() => { c.set(s, 1); });`, errors: inside },
 		{ code: `const s = c.signal(0); const app = c.root((r) => {}); app.recover(() => { c.set(s, 1); return true; });`, errors: inside },
 		/* A task's or a spawn's steps and setup are part of its run. */

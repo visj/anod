@@ -1,8 +1,7 @@
 /**
- * The links a sweep leaves. A disposal that waits on a shield sweeps its
- * subtree at once: every node is unlinked from what it read, and unlinked
- * again by nothing at the teardown. These tests read engine fields and
- * flag bits, so they run against the source only.
+ * The links a disposal leaves: every node is unlinked from what it read,
+ * and a live node's links are two-way. These tests read engine fields
+ * and flag bits, so they run against the source only.
  */
 import { c } from "#anod";
 import { describe, describeSrc, test, expect } from "#test-runner";
@@ -13,7 +12,6 @@ import type { NodeFields, ReceiverFields, Sender, SenderFields } from "#anod-int
 type Named = NodeFields & { __name?: string };
 /** Flag bits come from the internal entry. */
 import {
-  FLAG_DISPOSING,
   FLAG_DISPOSED,
   FLAG_BOUND,
   FLAG_TRACKING,
@@ -41,15 +39,11 @@ function rng(seed: number) {
     };
 }
 
-const GONE = FLAG_DISPOSING | FLAG_DISPOSED;
-
 /**
  * The link invariants of the graph, at rest:
  *
- * - A swept or disposed receiver holds no links: no _deps, no _dep1 but
- *   the dep a swept bound node reads, and it is not tracking.
- * - A swept effect or subscription is not stale: nothing would ever run it.
-   A swept compute may be stale, but never pending.
+ * - A disposed receiver holds no links: no _deps, no _dep1, and it is
+ *   not tracking.
  * - Every link is two-way: a live receiver's dep lists it at the slot
  *   the receiver records, and a sender lists only live receivers that
  *   record it back.
@@ -64,19 +58,15 @@ function violations(nodes: object[]) {
         /** A receiver has _dep1, a sender _sub1: a compute has both. */
         if ((node as Partial<ReceiverFields>)._dep1 !== void 0) {
             const n = node as ReceiverFields;
-            if (f & GONE) {
+            if (f & FLAG_DISPOSED) {
                 if (n._deps !== null) {
                     out.push(`${name(n)}: gone but has _deps`);
                 }
-                if (n._dep1 !== null && !((f & (FLAG_DISPOSING | FLAG_BOUND)) === (FLAG_DISPOSING | FLAG_BOUND))) {
+                if (n._dep1 !== null) {
                     out.push(`${name(n)}: gone but has _dep1`);
                 }
                 if (f & (FLAG_TRACKING | FLAG_SETUP)) {
                     out.push(`${name(n)}: gone but tracking`);
-                }
-                /** A swept compute may be stale: a read runs it once. */
-                if (f & FLAG_DISPOSING && f & FLAG_PENDING || (f & FLAG_DISPOSING && f & FLAG_STALE && (node as Partial<SenderFields>)._sub1 === void 0)) {
-                    out.push(`${name(n)}: swept but stale`);
                 }
             } else {
                 const dep = n._dep1;
@@ -114,7 +104,7 @@ function violations(nodes: object[]) {
             const s1 = n._sub1;
             if (s1 !== null) {
                 const deps1 = s1._deps;
-                if (s1._flag & GONE) {
+                if (s1._flag & FLAG_DISPOSED) {
                     out.push(`${name(n)}: lists gone ${name(s1)} in _sub1`);
                 } else if (!(s1._dep1 === n && s1._dep1slot === -1) && !(deps1 !== null && deps1.some((d, i) => i % 2 === 0 && d === n && deps1[i + 1] === -1))) {
                     out.push(`${name(n)}: _sub1 ${name(s1)} does not record it`);
@@ -124,7 +114,7 @@ function violations(nodes: object[]) {
             if (subs !== null) {
                 for (let i = 0; i < subs.length; i += 2) {
                     const r = subs[i] as ReceiverFields;
-                    if (r._flag & GONE) {
+                    if (r._flag & FLAG_DISPOSED) {
                         out.push(`${name(n)}: lists gone ${name(r)}`);
                     } else if (!backs(r, subs[i + 1] as number)) {
                         out.push(`${name(n)}: sub ${name(r)} does not record it`);
@@ -140,11 +130,10 @@ function violations(nodes: object[]) {
  * A seeded random tree of computes, tasks, effects, spawns and subscriptions,
  * bound and unbound, stable or not, over a few signals. Tasks take a
  * soft shield. Spawns shield their activation and read again in
- * their step, so a
- * held disposal sweeps nodes with activations in flight. A second root
- * reads computes of the first, from outside it. Steps write signals,
- * resolve promises, pull computes, and dispose owners, with and without
- * force; each ends at rest, and the invariants are checked there.
+ * their step, so a disposal takes nodes with activations in flight. A
+ * second root reads computes of the first, from outside it. Steps write
+ * signals, resolve promises, pull computes, and dispose owners; each
+ * ends at rest, and the invariants are checked there.
  */
 async function scenario(seed: number) {
     const rand = rng(seed);
@@ -205,12 +194,11 @@ async function scenario(seed: number) {
                 const late = rand() < 0.5;
                 owners.push(reg(cx.spawn((c) => {
                     c.get(a);
-                    c.shield(true);
+                    c.shield();
                     const k = c.get(b);
                     const step = () => {
                         c.get(pick(senders()));
-                        /** Children made by the step: in a held
-                         *  subtree, they are born swept. */
+                        /** Children made by the step. */
                         if (late) {
                             build(c, Math.min(depth + 1, 1));
                         }
@@ -281,7 +269,7 @@ async function scenario(seed: number) {
                 }
             } else if (action === 6 || action === 7) {
                 /** A new reader from outside: it links to senders that
-                 *  swept nodes were unlinked from. */
+                 *  disposed nodes were unlinked from. */
                 if (!(r1._flag & FLAG_DISPOSED)) {
                     const k = pick(senders());
                     outs.push(reg(c.root((rc) => {
@@ -295,11 +283,11 @@ async function scenario(seed: number) {
             } else {
                 const o = pick(owners);
                 if (!(o._flag & FLAG_DISPOSED)) {
-                    c.dispose(o, action >= 5 && rand() < 0.3);
+                    c.dispose(o);
                 }
             }
         } catch {
-            /** A defect or a Fatal thrown to the step: the graph must
+            /** A defect thrown to the step: the graph must
              *  still be consistent. */
         }
         await settle();
@@ -312,11 +300,11 @@ async function scenario(seed: number) {
         check("drain");
     }
     /** The outside root lives on past the first one's teardown, so a
-     *  teardown that unlinks a swept node again corrupts its links. */
-    c.dispose(r0, true);
+     *  teardown that unlinks a disposed node again corrupts its links. */
+    c.dispose(r0);
     await settle();
     check("end r0");
-    c.dispose(r1, true);
+    c.dispose(r1);
     for (const out of outs) {
         c.dispose(out);
     }
@@ -325,8 +313,8 @@ async function scenario(seed: number) {
     return log;
 }
 
-describeSrc("randomized: sweeps leave no links behind", () => {
-    test("swept and disposed nodes hold no links, and every link is two-way (seeds 1-500)", async () => {
+describeSrc("randomized: disposals leave no links behind", () => {
+    test("disposed nodes hold no links, and every link is two-way (seeds 1-500)", async () => {
         const failures: string[] = [];
         for (let seed = 1; seed <= 500 && failures.length < 3; seed++) {
             failures.push(...(await scenario(seed)));
@@ -335,93 +323,3 @@ describeSrc("randomized: sweeps leave no links behind", () => {
     });
 });
 
-describeSrc("a swept node is unlinked exactly once", () => {
-    test("a swept bound compute's teardown leaves the reader that took its slot linked", async () => {
-        const s = c.signal(0);
-        let release!: () => void;
-        let k!: Compute<number>;
-        const r = c.root((c) => {
-            k = c.compute(s, (v) => v);
-            c.spawn((c) => {
-                c.shield(true);
-                c.suspend(new Promise<void>((res) => (release = res)), () => { });
-            });
-        });
-        expect(s._sub1).toBe(k);
-        c.dispose(r);
-        expect(k._flag & FLAG_DISPOSING).toBeTruthy();
-        expect(s._sub1).toBe(null);
-        const seen: (number | string)[] = [];
-        c.root((c) => {
-            c.effect(s, (v) => {
-                seen.push(v);
-            });
-            c.effect((c) => {
-                seen.push(`u${c.get(s)}`);
-            });
-        });
-        release();
-        await settle();
-        expect(k._flag & FLAG_DISPOSED).toBeTruthy();
-        expect(violations([s])).toEqual([]);
-        c.set(s, 1);
-        expect(seen).toEqual([0, "u0", 1, "u1"]);
-    });
-
-    test("a node made in a swept subtree is born swept: linked to nothing, it reads its dep", async () => {
-        const s = c.signal(1);
-        let release!: () => void;
-        const seen: number[] = [];
-        const made: (Compute<number> | Effect)[] = [];
-        const r = c.root((c) => {
-            c.spawn((c) => {
-                c.shield(true);
-                c.suspend(new Promise<void>((res) => (release = res)), () => {
-                    made.push(c.compute(s, (v) => v * 10));
-                    made.push(c.effect(s, (v) => {
-                        seen.push(v);
-                    }));
-                    made.push(c.compute((c) => c.get(s) + 1));
-                });
-            });
-        });
-        c.dispose(r);
-        release();
-        await settle();
-        expect(seen).toEqual([1]);
-        expect(made.map((n) => n._flag & FLAG_DISPOSED ? "gone" : "live")).toEqual(["gone", "gone", "gone"]);
-        expect(s._sub1).toBe(null);
-        expect(s._subs === null || s._subs.length === 0).toBe(true);
-    });
-});
-
-describe("an eager compute swept after it was queued", () => {
-    test("does not run in the flush that sweeps it", async () => {
-        let resolveT!: (value: number) => void;
-        const log: unknown[] = [];
-        let inner!: Effect;
-        c.root((r) => {
-            const t = r.task((c) => c.suspend(new Promise<number>((res) => (resolveT = res))));
-            inner = r.effect((c) => {
-                /** A hard shield holds the disposal: the subtree is swept. */
-                c.spawn((c) => {
-                    c.shield(true);
-                    c.suspend(new Promise(() => {}));
-                });
-                c.compute((c) => {
-                    log.push(c.loading(t) ? "loading" : c.get(t));
-                }, void 0, Mode.Eager);
-            });
-            /** Resumed after t's settle queued the compute. */
-            r.spawn((c) => {
-                c.suspend(t, () => {
-                    c.dispose(inner);
-                });
-            });
-        });
-        await settle();
-        resolveT(7);
-        await settle();
-        expect(log).toEqual(["loading"]);
-    });
-});

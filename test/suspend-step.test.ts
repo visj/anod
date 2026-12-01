@@ -398,7 +398,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 			g = gate<number>(r);
 			h = gate<number>(r);
 			sp = r.spawn((cx) => {
-				cx.finalize(() => log.push("finalize"));
+				cx.defer(() => log.push("defer"));
 				cx.suspend(g.task, (saved) => {
 					log.push("saved " + saved);
 					cx.suspend(h.task, (receipt) => {
@@ -413,7 +413,7 @@ describe("steps: a suspend in a callback continues the run", () => {
 		h.resolve(2);
 		await settle();
 		expect(sp.is(Status.Loading)).toBe(false);
-		expect(log).toEqual(["saved 1", "receipt 2", "finalize"]);
+		expect(log).toEqual(["saved 1", "receipt 2", "defer"]);
 		c.dispose(r);
 	});
 });
@@ -815,7 +815,7 @@ describe("a step that suspends on a task without callbacks before its callback s
 			const t1 = r.task((cx) => cx.suspend(da.promise));
 			const t2 = r.task((cx) => cx.suspend(db.promise));
 			r.spawn((cx) => {
-				cx.finalize(() => log.push("end"));
+				cx.defer(() => log.push("end"));
 				cx.suspend(settled, () => {
 					cx.suspend(t1);
 					return cx.suspend(t2, (v) => log.push("step " + v));
@@ -940,7 +940,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 		}
 	});
 
-	test("a step callback that writes its own task's dep re-runs the task, and the old run's result is dropped", async () => {
+	test("a step callback that writes its own task's dep settles the run with its result, then re-runs the task", async () => {
 		const s = c.signal(0);
 		const d = deferred();
 		const runs: number[] = [];
@@ -963,7 +963,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 		await settle();
 		expect(runs).toEqual([0, 1]);
 		expect(t.is(Status.Loading)).toBe(true);
-		expect(c.peek(t)).toBe("seed");
+		expect(c.peek(t)).toBe("old");
 	});
 
 	test("disposing a task in a step callback rejects its other waiters after the step", async () => {
@@ -1007,15 +1007,15 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 		expect(seen).toEqual([Defect.Panic + ":Awaited task was disposed"]);
 	});
 
-	test("a shielded spawn force-disposed in a step callback goes when the step returns: its next settled step never runs", async () => {
+	test("a shielded spawn disposed in a step callback goes when the step returns: its next settled step never runs", async () => {
 		const d = deferred();
 		const log: string[] = [];
 		const r = c.root((c) => {
 			c.spawn((c) => {
-				c.shield(true);
+				c.shield();
 				c.suspend(d.promise, () => {
 					log.push("step1");
-					c.dispose(r, true);
+					c.dispose(r);
 					return c.suspend(1, () => {
 						log.push("step2");
 					});
@@ -1165,7 +1165,7 @@ describe("steps and shields", () => {
 			if (k > 1) {
 				return;
 			}
-			c.shield(true);
+			c.shield();
 			c.suspend(d1.promise, () => {
 				log.push("step1");
 				c.suspend(d2.promise, () => {
@@ -1182,30 +1182,6 @@ describe("steps and shields", () => {
 		expect(log).toEqual(["run1:0", "step1", "step2", "run2:1"]);
 	});
 
-	test("a shield taken in a step callback holds the owner's disposal until the chain delivers", async () => {
-		const d = deferred();
-		const d2 = deferred();
-		const t = c.task((c) => c.suspend(d.promise));
-		const log: string[] = [];
-		const r = c.root((c) => {
-			c.cleanup(() => log.push("root cleanup"));
-			c.spawn((c) => {
-				c.suspend(t, (v) => {
-					c.shield(true);
-					return c.suspend(d2.promise, (w) => {
-						log.push("done " + v + w);
-					});
-				});
-			});
-		});
-		d.resolve("a");
-		await settle();
-		c.dispose(r);
-		expect(log).toEqual([]);
-		d2.resolve("b");
-		await settle();
-		expect(log).toEqual(["done ab", "root cleanup"]);
-	});
 });
 
 describe("more step forms", () => {
@@ -1332,7 +1308,7 @@ describe("a loading task's re-run whose first step has settled", () => {
 });
 
 describe("what a step registers and creates belongs to the run", () => {
-	test("a cleanup and a finalizer registered in a step run for that run: the finalizer when it ends, the cleanup before the next", async () => {
+	test("a cleanup and a deferred fn registered in a step run for that run: the deferred fn when it ends, the cleanup before the next", async () => {
 		const s = c.signal(0);
 		const log: string[] = [];
 		const r = c.root((r) => {
@@ -1340,7 +1316,7 @@ describe("what a step registers and creates belongs to the run", () => {
 				const v = c.get(s);
 				c.suspend(Promise.resolve(v), (x) => {
 					c.cleanup(() => log.push("cleanup " + x));
-					c.finalize(() => log.push("finalize " + x));
+					c.defer(() => log.push("defer " + x));
 				});
 			});
 		});
@@ -1348,7 +1324,7 @@ describe("what a step registers and creates belongs to the run", () => {
 		c.set(s, 1);
 		await settle();
 		c.dispose(r);
-		expect(log).toEqual(["finalize 0", "cleanup 0", "finalize 1", "cleanup 1"]);
+		expect(log).toEqual(["defer 0", "cleanup 0", "defer 1", "cleanup 1"]);
 	});
 
 	test("a child effect made in a setup's step lives until the spawn runs again, or is disposed", () => {
@@ -1680,30 +1656,3 @@ describe("two ends, and setups with steps", () => {
 	});
 });
 
-describe("c.fatal() in a step", () => {
-	test("ends the tree, and its Defect is thrown to the caller of the setup's resolve", () => {
-		let go!: (value?: unknown) => void, sp!: Spawn;
-		const log: string[] = [];
-		const r = c.root((r) => {
-			r.cleanup(() => log.push("root cleanup"));
-			sp = r.spawn((c) => {
-				c.suspend((resolve) => {
-					go = resolve;
-				}, () => {
-					c.fatal("boom");
-				});
-			});
-		});
-		let caught = null;
-		try {
-			go();
-		} catch (err) {
-			caught = err;
-		}
-		expect(caught instanceof Defect).toBe(true);
-		expect(caught.type).toBe(Defect.Fatal);
-		expect(caught.error).toBe("boom");
-		expect(log).toEqual(["root cleanup"]);
-		expect(sp.is(Status.Disposed) && r.is(Status.Disposed)).toBe(true);
-	});
-});

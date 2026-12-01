@@ -27,5 +27,8 @@ export const devGlobal = /** @type {?} */ (void 0);
 /** @type {function(Function, *=, *=): ?} */
 export const devCall = /** @type {?} */ (void 0);
 
+/** @type {function(Function, *, *=): ?} */
+export const devFree = /** @type {?} */ (void 0);
+
 /** @type {function(Object, Object): void} */
 export const devOwn = /** @type {?} */ (void 0);

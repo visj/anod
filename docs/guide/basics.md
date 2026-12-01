@@ -25,10 +25,9 @@ Every callback that anod calls gets a context as `c`. Whatever depends on who is
 | `c.set(x, value)` | Writes `x`. |
 | `c.touch(x, fn)` | Changes `x` in place, and tells its subscribers. |
 | `c.batch(fn)` | Makes the writes in `fn` one tick. |
-| `c.guard(fn)` | Writes without running this node again ([Posts and guards](posts-and-guards.md#guarded-writes-cguard)). |
 | `c.signal()`, `c.channel()`, `c.root()` | Create a node that nothing owns: a signal or a channel is collected when nothing reads it, and a root is a tree of its own. On every context. |
 | `c.compute()`, `c.task()`, `c.effect()`, `c.spawn()`, `c.subscribe()` | Create a node. A root, effect or spawn owns the nodes it creates, and disposes them when it runs again or is disposed. |
-| `c.cleanup()`, `c.recover()`, `c.finalize()`, ... | Register what this run needs done later. |
+| `c.cleanup()`, `c.recover()`, `c.defer()`, ... | Register what this run needs done later. |
 
 Every node is made through a `c`, and every read and write goes through one; a node has no `get()` of its own. `c.get()` subscribes on the contexts of nodes that track what they read. `c.peek()` is on every context, and reads the same value without subscribing.
 
@@ -52,7 +51,9 @@ const app = c.root((c: RootContext) => {
 c.dispose(app);
 ```
 
-What `c.root()` returns is a handle, not a context: check it with `is()`, and end it with `c.dispose()`. Its context is the `c` its fn is given, for the code in its tree. In the development build, a root's `c` used from a run of another tree throws.
+What `c.root()` returns is a handle, not a context: check it with `is()`, and end it with `c.dispose()`. Its context is the `c` its fn is given, for the code in its tree.
+
+A root made in another root's fn, or in an effect's or a spawn's run, is still a tree of its own: its maker's re-run or disposal leaves it alone, and whoever made it disposes it. But the errors it doesn't handle go on to its maker's `c.recover()` handlers, and up from there. A root made on the global `c`, or in a compute's run, has no one above it. In the development build, a root's `c` used from a run of another tree throws.
 
 Create nodes in the run of their owner: the root's fn, or an effect's. A root's or an effect's `c` kept past its run and used to create nodes later, from an event handler or a timer, is not supported: each node it creates stays in its owner's list until the owner runs again or is disposed, so an owner that lives long keeps every one of them, even those disposed on their own. For nodes made on demand, create an effect for them, or use the global `c`, whose nodes nothing owns.
 
@@ -90,7 +91,7 @@ c.touch(shape, (s) => {
 });
 ```
 
-`c.touch(x, fn)` is for a value you change in place, such as an object or an array you keep. `fn` changes it, and what it returns is ignored. Then the subscribers are told, as for a write that changed the value. It lands as `c.set()` does, `fn` included: from outside any run, `fn` runs at once, on what a read gives; from a run, it is queued, and runs when the tick's writes land, on what the writes queued before it left. So no run sees an object change under it. Make several changes in one `fn`, such as a loop of pushes: they land together, and the subscribers are told once. `c.touch(x)` without `fn` only tells them. A post's `c.touch()` takes no `fn`: a failed post takes its writes back, and a change made in place can't be taken back.
+`c.touch(x, fn)` is for a value you change in place, such as an object or an array you keep. `fn` changes it, and what it returns is ignored. Then the subscribers are told, as for a write that changed the value. It lands as `c.set()` does, `fn` included: from outside any run, `fn` runs at once, on what a read gives; from a run, it is queued, and runs when the tick's writes land, on what the writes queued before it left. So no run sees an object change under it. Make several changes in one `fn`, such as a loop of pushes: they land together, and the subscribers are told once. `c.touch(x)` without `fn` only tells them. A post's `c.touch()` takes no `fn`: a failed post takes its writes back, and a change made in place can't be taken back. For the same reason a channel is never touched ([Posts](posts.md)): write it with an updater instead.
 
 A change made in place is still the same object: anything that kept it from an earlier tick sees the change. And a compute that returns the same object passes no change on: its readers aren't told, unless it calls `c.equal(false)`.
 
@@ -128,9 +129,9 @@ console.log("after the write:", c.peek(fahrenheit));
 A few rules follow from this:
 
 * **Nothing reads half of a change.** Computes and effects run only once a tick's writes have all landed.
-* **An updater runs when its write lands**, on the value the writes queued before it left, so two updaters in one tick both count. The run that wrote it goes on, and never sees it run. One that throws loses its own write alone, and the flush throws its error. From outside any run, the write lands at once, so the updater runs at the call. A task's or a channel's updater runs when its write lands even then (see [Channels and posts](posts-and-guards.md#channels-and-posts-channel-cpost)).
+* **An updater runs when its write lands**, on the value the writes queued before it left, so two updaters in one tick both count. The run that wrote it goes on, and never sees it run. One that throws loses its own write alone, and the flush throws its error. From outside any run, the write lands at once, so the updater runs at the call. A task's or a channel's updater runs when its write lands even then (see [Channels and posts](posts.md#channels-and-posts-channel-cpost)).
 * **Each write lands on its own**, in the order they were made. A write that changes the value and one that puts it back both count as changes.
-* **A node that writes what it reads runs again** in the next tick. One that never stops is stopped with a `"Cycle detected"` error. A write made with [`c.guard()`](posts-and-guards.md#guarded-writes-cguard) doesn't run its writer again.
+* **A node that writes what it reads runs again** in the next tick. One that never stops is stopped with a `"Cycle detected"` error.
 * **A step of a task or a spawn is one run too**: the callback that `c.suspend()` runs once what it waited on is ready ([Async](async.md#steps-csuspend)). Its writes land together when it returns. If its next step is ready at once, that step waits until they have landed and their effects have run.
 * **`c.dispose()` and `c.refresh()` follow the same rule**: called from a run, they take effect when the run ends, and in a step, when the step ends, with its writes.
 
@@ -316,4 +317,4 @@ c.batch(() => {
 });
 ```
 
-Every context has it, and `fn` gets the context it was called on. A run never needs it: its writes are one tick already (see [Writing](#writing-cset-and-ticks)). It matters where a node's `c` is used from outside its run, as in a listener: there it is a transaction of its own. The context of a node that has run again or was disposed has ended, and its `c.batch()` throws without running `fn`, as its `c.set()` does.
+Every context has it, and `fn` gets the context it was called on. A run never needs it: its writes are one tick already (see [Writing](#writing-cset-and-ticks)). It matters where a node's `c` is used from outside its run, as in a listener: there it is a transaction of its own. Through the `c` of a node that was disposed, or in the development build of a task's or a spawn's run that has ended (see [Code that outlives its run](async.md#code-that-outlives-its-run)), `c.batch()` throws without running `fn`, as `c.set()` does.

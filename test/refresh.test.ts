@@ -140,12 +140,12 @@ describe("refresh()", () => {
 	});
 
 	describe("task", () => {
-		test("loads again: the run in flight is aborted, and readers see it load", async () => {
+		test("loads again: the run in flight is revoked, a settled one is not, and readers see it load", async () => {
 			let calls = 0;
-			const aborted: number[] = [];
+			const revoked: number[] = [];
 			const t = c.task((c) => {
 				const n = ++calls;
-				c.controller().signal.addEventListener("abort", () => aborted.push(n));
+				c.revoke(() => revoked.push(n));
 				return c.suspend(Promise.resolve(), () => n);
 			});
 			const seen: (string | number)[] = [];
@@ -158,7 +158,8 @@ describe("refresh()", () => {
 			c.refresh(t);
 			await settle();
 			expect(seen).toEqual(["loading", 1, "loading", 3]);
-			expect(aborted).toEqual([1, 2]);
+			/** Run 1 had settled by the first refresh: only run 2 was in flight. */
+			expect(revoked).toEqual([2]);
 		});
 	});
 
@@ -253,13 +254,13 @@ describe("refresh()", () => {
 	});
 
 	describe("spawn", () => {
-		test("runs again: the run in flight is aborted and dropped", async () => {
+		test("runs again: the run in flight is revoked and dropped", async () => {
 			const log: string[] = [];
 			let n = 0;
 			let resolve!: (value?: unknown) => void;
 			const s = c.spawn((c) => {
 				const run = ++n;
-				c.controller().signal.addEventListener("abort", () => log.push("abort " + run));
+				c.revoke(() => log.push("revoke " + run));
 				c.suspend(new Promise((r) => { resolve = r; }), () => {
 					log.push("done " + run);
 				});
@@ -269,7 +270,7 @@ describe("refresh()", () => {
 			first();
 			resolve();
 			await settle();
-			expect(log).toEqual(["abort 1", "done 2"]);
+			expect(log).toEqual(["revoke 1", "done 2"]);
 		});
 
 		test("a shielded spawn runs again once its run ends", async () => {
@@ -278,7 +279,7 @@ describe("refresh()", () => {
 			let resolve!: (value?: unknown) => void;
 			const s = c.spawn((c) => {
 				const run = ++n;
-				c.shield(true);
+				c.shield();
 				c.suspend(new Promise((r) => { resolve = r; }), () => {
 					log.push("done " + run);
 				});
@@ -344,7 +345,9 @@ describe("refresh() of async nodes", () => {
 		expect(seen).toEqual(["new"]);
 	});
 
-	test("c.refresh() in a task's step replaces its own run, and the task settles with the new run", async () => {
+	/** The step settles its run with what it returns, then the refresh
+	 *  runs the task again: the reader of its loading sees it load again. */
+	test("c.refresh() in a task's step: the run settles, then the task runs again and settles with the new run", async () => {
 		let n = 0;
 		const t = c.task((c) => {
 			const k = ++n;
@@ -362,7 +365,7 @@ describe("refresh() of async nodes", () => {
 		await flush();
 		expect(n).toBe(2);
 		expect(c.peek(t)).toBe("run2");
-		expect(seen).toEqual(["loading", "run2"]);
+		expect(seen).toEqual(["loading", "loading", "run2"]);
 	});
 
 	test("refresh() of a task waiting with callbacks drops the old wait, and only the new run's callback settles it", async () => {

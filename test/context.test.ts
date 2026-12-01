@@ -1,14 +1,16 @@
 import { describe, describeDev, test, expect, expectCollected } from "#test-runner";
 import { c, Mode, Status } from "#anod";
-import type { Defect, SpawnContext, SpawnReader, TaskContext, TaskReader } from "#anod";
+import type { Defect, EffectReader, SpawnContext, SpawnReader, TaskContext, TaskReader } from "#anod";
 
 /**
- * The context of a task or a spawn belongs to one activation. It ends
- * when the node runs again, when a write takes the place of its load, or
- * when the node is disposed: once its teardown is done. An ended context
- * throws, except for the methods whose fallback is what stale code
- * wants: current(), peek(), suspend(), controller(), cleanup(), finalize() and
- * version(). A sync compute or effect gets the node itself.
+ * In the development build, the context of a task or a spawn belongs to
+ * one activation. It ends when the node runs again, when a write takes
+ * the place of its load, or when the node is disposed: once its teardown
+ * is done. An ended context throws ENDED from every method but peek()
+ * and version(), which gives -1. In production, and for a sync compute
+ * or effect in both builds, `c` is the node itself. Either way, code
+ * that outlives its run captures c.version() and compares it later to
+ * know it is stale.
  */
 
 const tick = () => Promise.resolve();
@@ -28,8 +30,9 @@ function deferred<T = void>() {
 }
 
 const ENDED = /run that has ended/;
+const INACTIVE = /outside its run/;
 
-describe("a context belongs to one activation", () => {
+describeDev("a context belongs to one activation", () => {
 	test("a spawn's context ends when it runs again, and the new run gets a new one", () => {
 		const s = c.signal(0);
 		const ctxs: SpawnReader[] = [];
@@ -39,13 +42,14 @@ describe("a context belongs to one activation", () => {
 			ctxs.push(c);
 		});
 		expect(ctxs[0]).not.toBe(sp);
-		expect(ctxs[0].current()).toBe(true);
+		expect(ctxs[0].version()).not.toBe(-1);
 		c.set(s, 1);
 		expect(ctxs.length).toBe(2);
-		expect(ctxs[0].current()).toBe(false);
-		expect(ctxs[1].current()).toBe(true);
+		expect(ctxs[1]).not.toBe(ctxs[0]);
+		expect(ctxs[0].version()).toBe(-1);
+		expect(ctxs[1].version()).not.toBe(-1);
 		c.dispose(sp);
-		expect(ctxs[1].current()).toBe(false);
+		expect(ctxs[1].version()).toBe(-1);
 	});
 
 	test("a task's context ends when a write takes the place of its load", () => {
@@ -57,10 +61,10 @@ describe("a context belongs to one activation", () => {
 			return c.suspend(d.promise);
 		}, 0);
 		c.peek(t);
-		expect(ctx.current()).toBe(true);
+		expect(ctx.version()).not.toBe(-1);
 		c.set(t, 5);
 		expect(c.peek(t)).toBe(5);
-		expect(ctx.current()).toBe(false);
+		expect(ctx.version()).toBe(-1);
 	});
 
 	test("a write that takes the place of a load ends the context after its cleanups ran with it, and the step never runs", async () => {
@@ -70,7 +74,7 @@ describe("a context belongs to one activation", () => {
 		const t = c.task((c) => {
 			// oxlint-disable-next-line anod/no-context-escape -- pins when a kept context ends
 			ctx = c;
-			c.cleanup(() => log.push("cleanup current=" + c.current()));
+			c.cleanup(() => log.push("cleanup ended=" + (c.version() === -1)));
 			return c.suspend(d.promise, (v) => {
 				log.push("resumed");
 				return v;
@@ -78,11 +82,11 @@ describe("a context belongs to one activation", () => {
 		}, 0);
 		c.peek(t);
 		c.set(t, 9);
-		expect(ctx.current()).toBe(false);
+		expect(ctx.version()).toBe(-1);
 		expect(() => ctx.set(c.signal(0), 1)).toThrow(ENDED);
 		d.resolve(1);
 		await settle();
-		expect(log).toEqual(["cleanup current=true"]);
+		expect(log).toEqual(["cleanup ended=false"]);
 		expect(c.peek(t)).toBe(9);
 		c.dispose(t);
 	});
@@ -102,12 +106,14 @@ describe("a context belongs to one activation", () => {
 		expect(ctxs.length).toBe(2);
 		c.set(s, 1);
 		expect(ctxs.length).toBe(4);
-		expect(ctxs[0].current()).toBe(false);
-		expect(ctxs[1].current()).toBe(false);
-		expect(ctxs[2].current() && ctxs[3].current()).toBe(true);
+		expect(ctxs.map((x) => x.version() === -1)).toEqual([true, true, false, false]);
 		c.dispose(t);
 		c.dispose(sp);
+		expect(ctxs.map((x) => x.version() === -1)).toEqual([true, true, true, true]);
 	});
+});
+
+describe("a context in every build", () => {
 
 	test("a sync compute and a sync effect get the node itself", () => {
 		let fromCompute, fromEffect;
@@ -143,32 +149,45 @@ describe("a context belongs to one activation", () => {
 		expect(c.peek(open)).toBe(false);
 	});
 
-	test("a shielded spawn's context lasts until its teardown", async () => {
-		const s = c.signal(0);
-		const d = deferred();
-		const ctxs: SpawnReader[] = [];
-		const ef = c.effect((c) => {
-			c.get(s);
-			c.spawn((cx) => {
-				cx.shield(true);
-				// oxlint-disable-next-line anod/no-context-escape -- pins when a shielded spawn's kept context ends
-				ctxs.push(cx);
-				if (ctxs.length === 1) {
-					cx.suspend(d.promise, () => {});
-				}
+});
+
+describe("which contexts can post", () => {
+	test("post() is on the global c, a root's, an effect's, a spawn's and a post's context, not a compute's or a task's", () => {
+		const kinds: Record<string, object> = { global: c };
+		const r = c.root((r) => {
+			// oxlint-disable-next-line anod/no-context-escape -- only which methods it has is read
+			kinds.root = r;
+			r.compute((c) => {
+				// oxlint-disable-next-line anod/no-context-escape -- only which methods it has is read
+				kinds.compute = c;
+				return 1;
+			});
+			r.task((c) => {
+				// oxlint-disable-next-line anod/no-context-escape -- only which methods it has is read
+				kinds.task = c;
+				return 1;
+			});
+			r.effect((c) => {
+				// oxlint-disable-next-line anod/no-context-escape -- only which methods it has is read
+				kinds.effect = c;
+			});
+			r.spawn((c) => {
+				// oxlint-disable-next-line anod/no-context-escape -- only which methods it has is read
+				kinds.spawn = c;
 			});
 		});
-		c.set(s, 1);
-		expect(ctxs[0].current()).toBe(true);
-		d.resolve();
-		await settle();
-		expect(ctxs[0].current()).toBe(false);
-		expect(ctxs[ctxs.length - 1].current()).toBe(true);
-		c.dispose(ef);
+		c.post(c.channel(0), (p) => {
+			// oxlint-disable-next-line anod/no-context-escape -- only which methods it has is read
+			kinds.post = p;
+		});
+		const has = (m: string) =>
+			Object.keys(kinds).filter((k) => typeof (kinds[k] as Record<string, unknown>)[m] === "function");
+		expect(has("post")).toEqual(["global", "root", "effect", "spawn", "post"]);
+		c.dispose(r);
 	});
 });
 
-describe("an ended context", () => {
+describeDev("an ended context", () => {
 	/** A spawn's and a task's context, both ended by a re-run. */
 	function ended() {
 		const s = c.signal(0);
@@ -191,10 +210,8 @@ describe("an ended context", () => {
 		return { s, sp, t, spawnCtx, taskCtx };
 	}
 
-	test("current() is false, and version() is -1", () => {
+	test("version() is -1", () => {
 		const { sp, t, spawnCtx, taskCtx } = ended();
-		expect(spawnCtx!.current()).toBe(false);
-		expect(taskCtx!.current()).toBe(false);
 		expect(spawnCtx!.version()).toBe(-1);
 		expect(taskCtx!.version()).toBe(-1);
 		c.dispose(sp);
@@ -215,7 +232,6 @@ describe("an ended context", () => {
 			expect(() => ctx!.touch(s)).toThrow(ENDED);
 			expect(() => ctx!.touch(s, () => {})).toThrow(ENDED);
 			expect(() => ctx!.batch(() => 1)).toThrow(ENDED);
-			expect(() => ctx!.guard(() => {})).toThrow(ENDED);
 			expect(ctx!.peek(s)).toBe(1);
 		}
 		expect(c.peek(s)).toBe(1);
@@ -225,7 +241,7 @@ describe("an ended context", () => {
 		c.dispose(t);
 	});
 
-	test("a spawn's factories, post, recover, shield and fatal throw", () => {
+	test("a spawn's factories, post, recover and shield throw", () => {
 		const { s, sp, t, spawnCtx } = ended();
 		expect(() => spawnCtx!.compute(() => 1)).toThrow(ENDED);
 		expect(() => spawnCtx!.task(() => 1)).toThrow(ENDED);
@@ -237,41 +253,48 @@ describe("an ended context", () => {
 		expect(() => spawnCtx!.post(ch, () => { posted = true; })).toThrow(ENDED);
 		expect([posted, ch.is(Status.Loading)]).toEqual([false, false]);
 		expect(() => spawnCtx!.recover(() => {})).toThrow(ENDED);
-		expect(() => spawnCtx!.shield(true)).toThrow(ENDED);
-		expect(() => spawnCtx!.fatal("x")).toThrow(ENDED);
+		expect(() => spawnCtx!.shield()).toThrow(ENDED);
 		c.dispose(sp);
 		c.dispose(t);
 	});
 
-	test("suspend() never runs its step", async () => {
+	test("suspend() throws, and never runs its step", async () => {
 		const { sp, t, spawnCtx, taskCtx } = ended();
 		let resumed = 0;
-		spawnCtx!.suspend(Promise.resolve(1), () => resumed++, () => resumed++);
-		taskCtx!.suspend(Promise.resolve(1), () => resumed++, () => resumed++);
+		expect(() => spawnCtx!.suspend(Promise.resolve(1), () => resumed++, () => resumed++)).toThrow(ENDED);
+		expect(() => taskCtx!.suspend(Promise.resolve(1), () => resumed++, () => resumed++)).toThrow(ENDED);
 		await settle();
 		expect(resumed).toBe(0);
 		c.dispose(sp);
 		c.dispose(t);
 	});
 
-	test("controller() gives an aborted controller", () => {
-		const { sp, t, spawnCtx, taskCtx } = ended();
-		expect(spawnCtx!.controller().signal.aborted).toBe(true);
-		expect(taskCtx!.controller().signal.aborted).toBe(true);
-		c.dispose(sp);
-		c.dispose(t);
-	});
-
-	test("cleanup() and finalize() run their fn at once", () => {
+	test("revoke(), cleanup() and defer() throw, and their fn never runs", async () => {
 		const { sp, t, spawnCtx, taskCtx } = ended();
 		const log: string[] = [];
-		spawnCtx!.cleanup(() => log.push("spawn cleanup"));
-		spawnCtx!.finalize(() => log.push("spawn finalize"));
-		taskCtx!.cleanup(() => log.push("task cleanup"));
-		taskCtx!.finalize(() => log.push("task finalize"));
-		expect(log).toEqual(["spawn cleanup", "spawn finalize", "task cleanup", "task finalize"]);
+		for (const ctx of [spawnCtx!, taskCtx!]) {
+			expect(() => ctx.revoke(() => log.push("revoke"))).toThrow(ENDED);
+			expect(() => ctx.cleanup(() => log.push("cleanup"))).toThrow(ENDED);
+			expect(() => ctx.defer(() => log.push("defer"))).toThrow(ENDED);
+		}
 		c.dispose(sp);
 		c.dispose(t);
+		await settle();
+		expect(log).toEqual([]);
+	});
+
+	test("a listener's context does not keep a disposed spawn alive", async () => {
+		const listeners: (() => number)[] = [];
+		const ref = (() => {
+			const sp = c.spawn((c) => {
+				listeners.push(() => c.version());
+			});
+			c.dispose(sp);
+			return new WeakRef(sp);
+		})();
+		await expectCollected([ref]);
+		expect(ref.deref()).toBeUndefined();
+		expect(listeners[0]()).toBe(-1);
 	});
 });
 
@@ -305,7 +328,6 @@ describe("version() in a teardown", () => {
 			});
 			const n = r.compute((c) => {
 				const v = c.get(s) + ":" + c.version();
-				c.controller();
 				c.cleanup(() => log.push("compute " + v + " " + c.version()));
 				return v;
 			});
@@ -340,36 +362,23 @@ describe("version() in a teardown", () => {
 });
 
 describe("code that outlives its activation", () => {
-	test("c.current() in a plain callback tells stale code to stop", async () => {
+	test("c.version(), captured in the run and compared in a plain callback, tells stale code to stop", async () => {
 		const s = c.signal(0);
 		const ds = [deferred(), deferred()];
 		const log: string[] = [];
 		const sp = c.spawn((c) => {
 			const n = c.get(s);
+			const v = c.version();
 			ds[n].promise.then(() => {
-				log.push(n + (c.current() ? ":alive" : ":ended"));
+				log.push(n + (c.version() === v ? ":alive" : ":stale"));
 			});
 		});
 		c.set(s, 1);
 		ds[0].resolve();
 		ds[1].resolve();
 		await settle();
-		expect(log).toEqual(["0:ended", "1:alive"]);
+		expect(log).toEqual(["0:stale", "1:alive"]);
 		c.dispose(sp);
-	});
-
-	test("a listener's context does not keep a disposed spawn alive", async () => {
-		const listeners: (() => boolean)[] = [];
-		const ref = (() => {
-			const sp = c.spawn((c) => {
-				listeners.push(() => c.current());
-			});
-			c.dispose(sp);
-			return new WeakRef(sp);
-		})();
-		await expectCollected([ref]);
-		expect(ref.deref()).toBeUndefined();
-		expect(listeners[0]()).toBe(false);
 	});
 });
 
@@ -411,6 +420,54 @@ describe("a write through the context of a run that waits", () => {
 		expect(read).toBe(0);
 		expect(seen).toEqual(["0:0", "1:1"]);
 		c.dispose(sp);
+	});
+
+	test("parked at a suspend, a task's and a spawn's context throw INACTIVE on reads from a listener, and their writes land at once", async () => {
+		const s = c.signal(0);
+		const o = c.signal({ n: 0 });
+		const seen: number[] = [];
+		const watcher = c.effect((c) => {
+			seen.push(c.get(s));
+		});
+		let task!: TaskReader;
+		let spawn!: SpawnReader;
+		const versions: number[] = [];
+		const t = c.task((c) => {
+			// oxlint-disable-next-line anod/no-context-escape -- a listener's context
+			task = c;
+			versions[0] = c.version();
+			c.suspend(new Promise(() => {}), () => 1);
+		});
+		const sp = c.spawn((c) => {
+			// oxlint-disable-next-line anod/no-context-escape -- a listener's context
+			spawn = c;
+			versions[1] = c.version();
+			c.suspend(new Promise(() => {}), () => {});
+		});
+		await settle();
+		for (const x of [task, spawn]) {
+			expect(() => x.get(s)).toThrow(INACTIVE);
+			expect(() => x.loading(s)).toThrow(INACTIVE);
+			expect(() => x.error(s)).toThrow(INACTIVE);
+			expect(() => x.suspend(1, () => {})).toThrow(INACTIVE);
+			const before = c.peek(s);
+			x.set(s, before + 1);
+			expect(c.peek(s)).toBe(before + 1);
+			x.touch(o, (v) => {
+				v.n++;
+			});
+			const inBatch = x.batch(() => {
+				x.set(s, before + 2);
+				return c.peek(s);
+			});
+			expect([inBatch, c.peek(s)]).toEqual([before + 1, before + 2]);
+		}
+		expect(c.peek(o).n).toBe(2);
+		expect(seen).toEqual([0, 1, 2, 3, 4]);
+		expect([task.version(), spawn.version()]).toEqual(versions);
+		c.dispose(t);
+		c.dispose(sp);
+		c.dispose(watcher);
 	});
 
 	test("after the spawn settled, a listener's write lands at once", async () => {
@@ -798,7 +855,7 @@ describeDev("the global c inside a callback anod runs", () => {
 		expect(c.peek(s)).toBe(0);
 	});
 
-	test("a cleanup and a finalizer that use the global c throw", () => {
+	test("a cleanup and a deferred fn that use the global c throw", () => {
 		const s = c.signal(0);
 		const errors: unknown[] = [];
 		const r = c.root((r) => {
@@ -811,7 +868,7 @@ describeDev("the global c inside a callback anod runs", () => {
 						errors.push(err);
 					}
 				});
-				cx.finalize(() => {
+				cx.defer(() => {
 					try {
 						// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
 						c.set(s, 9);
@@ -827,16 +884,16 @@ describeDev("the global c inside a callback anod runs", () => {
 		expect(c.peek(s)).toBe(0);
 	});
 
-	test("a cleanup given to an ended context runs at once, and the global c throws in it there too", () => {
+	test("a cleanup given to a disposed effect runs at once, and the global c throws in it there too", () => {
 		const s = c.signal(0);
-		let ended!: SpawnReader;
-		const sp = c.spawn((cx) => {
-			// oxlint-disable-next-line anod/no-context-escape -- what an ended context does
-			ended = cx;
+		let kept!: EffectReader;
+		const ef = c.effect((cx) => {
+			// oxlint-disable-next-line anod/no-context-escape -- what a disposed node's c does
+			kept = cx;
 		});
-		c.dispose(sp);
+		c.dispose(ef);
 		let error: unknown = null;
-		ended.cleanup(() => {
+		kept.cleanup(() => {
 			try {
 				// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
 				c.set(s, 1);
@@ -865,20 +922,10 @@ describeDev("the global c inside a callback anod runs", () => {
 		expect(isInside(error)).toBe(true);
 	});
 
-	test("a guard's fn and a post's fn that use the global c throw", async () => {
+	test("a post's fn that uses the global c throws", async () => {
 		const s = c.signal(0);
 		const ch = c.channel(0);
 		const errors: unknown[] = [];
-		c.effect((cx) => {
-			cx.guard(() => {
-				try {
-					// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
-					c.set(s, 1);
-				} catch (err) {
-					errors.push(err);
-				}
-			});
-		});
 		c.post(ch, () => {
 			try {
 				// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
@@ -888,7 +935,7 @@ describeDev("the global c inside a callback anod runs", () => {
 			}
 		});
 		await settle();
-		expect(errors.length).toBe(2);
+		expect(errors.length).toBe(1);
 		expect(errors.every(isInside)).toBe(true);
 		expect(c.peek(s)).toBe(0);
 	});
@@ -970,6 +1017,41 @@ describeDev("the global c inside a callback anod runs", () => {
 		c.set(s, 2);
 		expect(c.peek(t)).toBe(20);
 		c.dispose(sub);
+	});
+});
+
+/*
+ * A revoke hook is outside code, as a listener is: it runs when whatever
+ * ends the run does, a re-run a reader's run pulls as well as a disposal
+ * at idle, and the global c writes from it the same way in both.
+ */
+describeDev("the global c inside a revoke hook", () => {
+	test("writes on a disposal at idle and on a re-run a reader pulls", () => {
+		const G = c;
+		const s = G.signal(0);
+		const g = G.signal(0);
+		const results: string[] = [];
+		const t = G.task((c) => {
+			const v = c.get(s);
+			c.revoke(() => {
+				try {
+					G.set(g, v + 10);
+					results.push("ok");
+				} catch (err) {
+					results.push(isInside(err) ? "INSIDE" : String(err));
+				}
+			});
+			return c.suspend(() => {});
+		}, 0);
+		const e = G.effect((c) => {
+			c.get(s);
+			c.get(t);
+		});
+		G.set(s, 1);
+		G.dispose(e);
+		G.dispose(t);
+		expect(results).toEqual(["ok", "ok"]);
+		expect(G.peek(g)).toBe(11);
 	});
 });
 
@@ -1097,11 +1179,11 @@ describeDev("a root's context from a run outside its tree", () => {
 		c.dispose(r);
 	});
 
-	test("a spawn's finalizer, run as its async run ends, throws through the global c", async () => {
+	test("a spawn's deferred fn, run as its async run ends, throws through the global c", async () => {
 		const s = c.signal(0);
 		let error: unknown = null;
 		const sp = c.spawn((cx) => {
-			cx.finalize(() => {
+			cx.defer(() => {
 				try {
 					// oxlint-disable-next-line anod/no-global-context-in-run -- pins that the dev build throws
 					c.set(s, 1);

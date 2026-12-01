@@ -22,7 +22,7 @@ function shieldedTask(s: Signal<number>, log: string[]) {
     cx.shield();
     const d = deferred<string>();
     loads.push(d);
-    cx.controller().signal.addEventListener("abort", () => log.push("abort " + v));
+    cx.revoke(() => log.push("revoke " + v));
     return cx.suspend(d.promise, (res) => {
       log.push("done " + v);
       return res + v;
@@ -50,7 +50,7 @@ describe("a soft-shielded task", () => {
     expect(loads.length).toBe(2);
     loads[1].resolve("b");
     await settle();
-    expect(log).toEqual(["done 1", "abort 1", "done 3"]);
+    expect(log).toEqual(["done 1", "done 3"]);
     expect(seen).toEqual(["loading", "a1", "loading", "b3"]);
     c.dispose(r);
   });
@@ -62,7 +62,7 @@ describe("a soft-shielded task", () => {
     const loads: Deferred<string>[] = [];
     const t = c.task((cx) => {
       const v = cx.get(s);
-      cx.controller().signal.addEventListener("abort", () => log.push("abort " + v));
+      cx.revoke(() => log.push("revoke " + v));
       const g = deferred();
       gates.push(g);
       return cx.suspend(g.promise, () => {
@@ -76,12 +76,12 @@ describe("a soft-shielded task", () => {
       r.effect((cx) => { cx.get(t); });
     });
     c.set(s, 2);
-    expect(log).toEqual(["abort 1"]);
+    expect(log).toEqual(["revoke 1"]);
     expect(gates.length).toBe(2);
     gates[1].resolve();
     await settle();
     c.set(s, 3);
-    expect(log).toEqual(["abort 1"]);
+    expect(log).toEqual(["revoke 1"]);
     loads[0].resolve("x");
     await settle();
     expect(gates.length).toBe(3);
@@ -119,7 +119,7 @@ describe("a soft-shielded task", () => {
     expect(log).toEqual([]);
     loads[0].resolve("a");
     await settle();
-    expect(log).toEqual(["done 1", "abort 1"]);
+    expect(log).toEqual(["done 1"]);
     expect(loads.length).toBe(2);
     loads[1].resolve("b");
     await settle();
@@ -206,7 +206,7 @@ describe("a soft-shielded task", () => {
         const at = cx.get(route);
         t = cx.task((cx) => {
           cx.shield();
-          cx.controller().signal.addEventListener("abort", () => log.push("abort " + at));
+          cx.revoke(() => log.push("revoke " + at));
           cx.cleanup(() => log.push("cleanup " + at));
           const d = deferred();
           loads.push(d);
@@ -216,7 +216,7 @@ describe("a soft-shielded task", () => {
     });
     const first = t;
     c.set(route, "b");
-    expect(log).toEqual(["abort a", "cleanup a"]);
+    expect(log).toEqual(["revoke a", "cleanup a"]);
     expect(first!.is(Status.Disposed)).toBe(true);
     loads[0].resolve("late");
     await settle();
@@ -234,7 +234,7 @@ describe("a soft-shielded spawn", () => {
       r.spawn((cx) => {
         const v = cx.get(s);
         cx.shield();
-        cx.controller().signal.addEventListener("abort", () => log.push("abort " + v));
+        cx.revoke(() => log.push("revoke " + v));
         const d = deferred();
         loads.push(d);
         cx.suspend(d.promise, () => {
@@ -247,10 +247,10 @@ describe("a soft-shielded spawn", () => {
     expect(loads.length).toBe(1);
     loads[0].resolve();
     await settle();
-    expect(log).toEqual(["done 1", "abort 1"]);
+    expect(log).toEqual(["done 1"]);
     loads[1].resolve();
     await settle();
-    expect(log).toEqual(["done 1", "abort 1", "done 3"]);
+    expect(log).toEqual(["done 1", "done 3"]);
     c.dispose(r);
   });
 
@@ -261,7 +261,7 @@ describe("a soft-shielded spawn", () => {
     const r = c.root((r) => {
       sp = r.spawn((cx) => {
         cx.shield();
-        cx.controller().signal.addEventListener("abort", () => log.push("abort"));
+        cx.revoke(() => log.push("revoke"));
         cx.cleanup(() => log.push("cleanup"));
         cx.suspend(d.promise, () => {
           log.push("resumed");
@@ -269,11 +269,11 @@ describe("a soft-shielded spawn", () => {
       });
     });
     c.dispose(r);
-    expect(log).toEqual(["abort", "cleanup"]);
+    expect(log).toEqual(["revoke", "cleanup"]);
     expect(sp.is(Status.Disposed)).toBe(true);
     d.resolve();
     await settle();
-    expect(log).toEqual(["abort", "cleanup"]);
+    expect(log).toEqual(["revoke", "cleanup"]);
   });
 
   test("an unhandled failure disposes it, and the held re-run is dropped", async () => {
@@ -316,27 +316,7 @@ describe("a soft-shielded spawn", () => {
     c.dispose(r);
   });
 
-  test("c.shield(true) after c.shield() makes it a shield: the owner's disposal waits for the run", async () => {
-    const log: string[] = [];
-    const d = deferred();
-    const r = c.root((r) => {
-      r.cleanup(() => log.push("root cleanup"));
-      r.spawn((cx) => {
-        cx.shield();
-        cx.shield(true);
-        cx.suspend(d.promise, () => {
-          log.push("done");
-        });
-      });
-    });
-    c.dispose(r);
-    expect(log).toEqual([]);
-    d.resolve();
-    await settle();
-    expect(log).toEqual(["done", "root cleanup"]);
-  });
-
-  test("a sync effect's c.shield() holds nothing, and c.shield(true) still locks its run", () => {
+  test("a sync effect's c.shield() holds nothing, and c.shield() still locks its run", () => {
     const s = c.signal(1);
     const runs: number[] = [];
     const r = c.root((r) => {
@@ -386,7 +366,7 @@ describe("a soft shield over a returned promise or a chain of steps", () => {
       r.spawn((cx) => {
         const v = cx.get(s);
         cx.shield();
-        cx.controller().signal.addEventListener("abort", () => log.push("abort " + v));
+        cx.revoke(() => log.push("revoke " + v));
         const d = deferred();
         loads.push(d);
         return d.promise.then(() => { log.push("done " + v); });
@@ -396,7 +376,7 @@ describe("a soft shield over a returned promise or a chain of steps", () => {
     expect(loads.length).toBe(1);
     loads[0].resolve();
     await settle();
-    expect(log).toEqual(["done 1", "abort 1"]);
+    expect(log).toEqual(["done 1"]);
     expect(loads.length).toBe(2);
     c.dispose(r);
   });
@@ -477,7 +457,7 @@ describe("a soft shield's lifetime", () => {
         cx.shield();
         return v;
       }
-      cx.controller().signal.addEventListener("abort", () => log.push("abort " + v));
+      cx.revoke(() => log.push("revoke " + v));
       return cx.suspend(new Promise(() => {}), () => {});
     });
     const r = c.root((r) => {
@@ -486,7 +466,7 @@ describe("a soft shield's lifetime", () => {
     await settle();
     c.set(s, 2);
     c.set(s, 3);
-    expect(log).toEqual(["abort 2"]);
+    expect(log).toEqual(["revoke 2"]);
     c.dispose(r);
   });
 
@@ -500,26 +480,25 @@ describe("a soft shield's lifetime", () => {
           cx.shield();
           return;
         }
-        cx.controller().signal.addEventListener("abort", () => log.push("abort " + v));
+        cx.revoke(() => log.push("revoke " + v));
         cx.suspend(new Promise(() => {}), () => {});
       });
     });
     await settle();
     c.set(s, 2);
     c.set(s, 3);
-    expect(log).toEqual(["abort 2"]);
+    expect(log).toEqual(["revoke 2"]);
     c.dispose(r);
   });
 
-  test("a task's c.shield(true) is a soft shield: a change does not abort it", async () => {
+  test("a task's c.shield(): a change does not abort it", async () => {
     const s = c.signal(1);
     const log: string[] = [];
     const loads: Deferred<string>[] = [];
     const t = c.task((cx) => {
       const v = cx.get(s);
-      // @ts-expect-error: a task's shield() takes no argument; this pins that one is ignored
-      cx.shield(true);
-      cx.controller().signal.addEventListener("abort", () => log.push("abort " + v));
+      cx.shield();
+      cx.revoke(() => log.push("revoke " + v));
       const d = deferred<string>();
       loads.push(d);
       return cx.suspend(d.promise, (x) => x + v);

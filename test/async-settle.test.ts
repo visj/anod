@@ -393,7 +393,11 @@ describe("a node re-run inside an idle settle", () => {
 		const u = c.task((c) => (c.get(s) === 0 ? "u0" : c.suspend(new Promise((r) => (du = r)))));
 		const ds: Deferred<unknown>[] = [];
 		const versions: number[] = [];
+		/** k starts X's second load while u reloads: u's loading alone
+		 *  doesn't run X, as it changes no value. */
+		const k = c.signal(0);
 		const X = c.task((c) => {
+			c.get(k);
 			const v = c.get(u);
 			versions.push(c.version());
 			const d = deferred();
@@ -411,7 +415,10 @@ describe("a node re-run inside an idle settle", () => {
 		});
 		ds[0].resolve();
 		await settle();
-		c.set(s, 1);
+		c.batch(() => {
+			c.set(s, 1);
+			c.set(k, 1);
+		});
 		du("u1");
 		await settle();
 		expect(ds.length).toBe(3);
@@ -823,4 +830,44 @@ describe("nodes made in a settle's flush", () => {
 		expect(out.slice().sort()).toEqual([10, "t1"].sort());
 		c.dispose(r);
 	});
+});
+
+describe("a write and a late answer to the load in one batch", () => {
+	/** The write is made first: it takes the place of the load, and the
+	 *  waiter resumes with it, whichever callback form the load has. The
+	 *  plain setup form is pinned in post.test.ts. */
+	for (const form of ["setup with callbacks", "thenable with callbacks"]) {
+		test(`the write wins, and the waiter resumes with it: ${form}`, async () => {
+			const log: unknown[] = [];
+			let answer!: (v: number) => void;
+			let t!: Task<number>;
+			const r = c.root((r) => {
+				t = r.task<number>((c) => {
+					if (form === "setup with callbacks") {
+						return c.suspend((res: (v: number) => void) => {
+							answer = res;
+						}, (v) => v);
+					}
+					return c.suspend({
+						then(f: (v: number) => void) {
+							answer = f;
+						}
+					} as PromiseLike<number>, (v) => v);
+				});
+				r.spawn((c) => {
+					c.suspend(t, (v) => {
+						log.push(v);
+					});
+				});
+			});
+			c.batch(() => {
+				c.set(t, 5);
+				answer(9);
+			});
+			await settle();
+			expect(log).toEqual([5]);
+			expect(c.peek(t)).toBe(5);
+			c.dispose(r);
+		});
+	}
 });

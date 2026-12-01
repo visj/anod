@@ -55,7 +55,7 @@ React and Svelte run in happy-dom. Solid runs headless, through its reactive cor
 | [06](06-tearing/README.md) | Tearing | **Solid and Svelte**: consistent by default; anod and Jotai need a join |
 | [07](07-refetch-vs-optimistic/README.md) | Refetch vs. optimistic write | **anod and Solid**: handled structurally; TanStack by recipe |
 | [08](08-overlapping-optimistic/README.md) | Overlapping optimistic writes | **anod and Solid**: rollback with no code; TanStack's official recipe is wrong |
-| [09](09-run-to-completion/README.md) | Run to completion | **anod**: `c.shield(true)`; everyone else hand-writes a queue |
+| [09](09-run-to-completion/README.md) | Run to completion | **anod**: posts to a channel; everyone else hand-writes a queue |
 | [10](10-read-without-cancelling/README.md) | Read without cancelling | **anod**: `c.shield()`; everyone else shadows the value |
 | [11](11-teardown/README.md) | Teardown | Tie |
 | [12](12-callback-apis/README.md) | Callback APIs | Tie on correctness; anod needs no promise |
@@ -181,12 +181,11 @@ State a server owns, written by the page, is a channel, and a write to the serve
 
 ### 5. Concurrency policies (09)
 
-`c.shield()` is ember-concurrency's `keepLatest`, `c.shield(true)` is `keepLatest` with a teardown that waits, and restart is the default. The other two common policies are missing:
+`c.shield()` is ember-concurrency's `keepLatest`, and restart is the default. Posts to a channel are `enqueue`: every change runs, in order, to completion, and a check in a post's first step makes them `keepLatest` with work that outlives its owner (09). One common policy is missing:
 
-- `drop`: ignore changes while busy, for example a double-submit guard;
-- `enqueue`: run every change, in order.
+- `drop`: ignore changes while busy, for example a double-submit guard.
 
-Both can be written in user code. If they come up often, an option to `shield()` could select them. This is low priority.
+It can be written in user code: post only when the channel is not loading. This is low priority.
 
 ### Not proposed
 

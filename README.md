@@ -35,9 +35,16 @@ import { c } from "anod";
 
 const query = c.signal("");
 
+/** A signal that aborts if the run is revoked: dropped before it settles. */
+function cancel(c) {
+	const ctrl = new AbortController();
+	c.revoke(() => ctrl.abort());
+	return ctrl.signal;
+}
+
 c.root((c) => {
 	const results = c.task(query, (q, c) =>
-		fetch(`/search?q=${q}`, { signal: c.controller().signal }).then((res) => res.json())
+		fetch(`/search?q=${q}`, { signal: cancel(c) }).then((res) => res.json())
 	);
 
 	c.effect((c) => {
@@ -95,23 +102,30 @@ The first answer lands in its own click's place, under the second click's +1, an
 Most async work should be cancelled when its inputs change. A save of a list, one item at a time, should not: it finishes, and then one more save runs with the latest list.
 
 ```ts
-const app = c.root((c) => {
-	c.cleanup(() => console.log("shutdown complete"));
-	c.spawn(items, (list, c) => {
-		c.shield(true);
-		const save = (i) => {
-			if (i < list.length) {
-				c.suspend(api.save(list[i]), () => save(i + 1));
-			}
-		};
-		save(0);
+const saving = c.channel(null);
+
+function saveList(c, list) {
+	const save = (i) => {
+		if (i < list.length) {
+			c.suspend(() => api.save(list[i]), () => save(i + 1));
+		}
+	};
+	/** Its turn comes once the save before it has finished. */
+	c.suspend((resolve) => resolve(), () => {
+		if (list === c.peek(items)) {
+			save(0);
+		}
 	});
+}
+
+const app = c.root((c) => {
+	c.effect(items, (list, c) => c.post(saving, saveList, list));
 });
 ```
 
-Change the list twice mid-save, and the save in flight completes, the list in between is skipped, and the latest one is saved next. `c.dispose(app)` waits for the save too, and the root's cleanup runs once it's done.
+A post runs to completion: nothing re-runs or disposes it, and the posts to a channel take turns. Change the list twice mid-save, and the save in flight completes, the list in between is skipped, and the latest one is saved next. `c.dispose(app)` doesn't stop it either, and `saving.is(Status.Loading)` tells when every save has landed.
 
-**Elsewhere:** React, Solid, Jotai and Svelte have no run-to-completion primitive: it's a hand-written keep-latest queue, and unmounting can't wait for it.
+**Elsewhere:** React, Solid, Jotai and Svelte have no run-to-completion primitive: it's a hand-written keep-latest queue.
 
 <!-- omit in toc -->
 ### A loop that stops when you leave
@@ -138,23 +152,6 @@ Each message is a step, and a step only runs while its run is current. A room ch
 **Elsewhere:** an async function can't be stopped from outside. The old loop stays parked at `await socket.next()`, so stopping it means closing the socket from a cleanup and handling the error the loop then throws.
 
 <!-- omit in toc -->
-### Save, and keep the server's copy
-
-An autosave writes back what the server returned, with the timestamp it added. A plain write would run the spawn again, which saves again, gets a new timestamp, writes it back, and loops forever.
-
-```ts
-c.spawn((c) => {
-	c.suspend(api.save(c.get(draft)), (saved) => {
-		c.guard((c) => c.set(draft, saved));
-	});
-});
-```
-
-`c.guard()` makes the write without running the node that made it. Everything else that reads `draft` sees the new copy, so the spawn saves once per edit. If the user types while a save is in flight, that run is dropped, and its copy never overwrites the edit.
-
-**Elsewhere:** compare against a "last saved" copy by hand, or split the state into a local copy and a server copy.
-
-<!-- omit in toc -->
 ### A read after a wait
 
 ```ts
@@ -178,11 +175,11 @@ A request is made with the current auth token, and the token is refreshed while 
 const data = c.task((c) => {
 	const token = c.get(authToken);
 	c.shield();
-	return api.data(token, c.controller().signal);
+	return api.data(token, cancel(c));
 });
 ```
 
-`c.shield()` lets the request in flight finish: a new token doesn't abort it, and the task loads again once it has landed. `c.shield(true)`, above, also makes disposal wait.
+`c.shield()` lets the request in flight finish: a new token doesn't abort it, and the task loads again once it has landed. Disposal doesn't wait for it: for work that has to finish, use a post, above.
 
 **Elsewhere:** a shadow copy of the token, kept in sync by hand, with a refetch that waits for the request in flight.
 
@@ -191,8 +188,8 @@ const data = c.task((c) => {
 
 * **One snapshot per run.** A run's writes land together when it ends, and so do a step's. Nothing reads half a change, and a run never needs `c.batch()`. A write from outside any run has landed, effects included, when `c.set()` returns.
 * **Derived state you can write.** A compute can be written like a signal: a selection that survives while its item is still in the list, a form field that starts from a server value.
-* **Failure is part of the model.** One error shape, `Defect`. `c.recover()` and `c.finalize()` are `catch` and `finally` for a run, async ones included. An error nothing handles walks up the owners, and none is dropped.
-* **Teardown in a fixed order.** When a node runs again or is disposed, its controller is aborted, its children are disposed, and its cleanups run, in that order every time.
+* **Failure is part of the model.** One error shape, `Defect`. `c.recover()` and `c.defer()` are `catch` and `finally` for a run, async ones included. An error nothing handles walks up the owners, and none is dropped.
+* **Teardown in a fixed order.** When a node runs again or is disposed, a run still in flight is revoked (`c.revoke()`), its children are disposed, and its cleanups run, in that order every time. anod needs no `AbortController`: `c.revoke()` hands the cancel to whatever API you call.
 * **Callbacks and thenables, nothing else.** anod never returns a promise and never awaits. `c.suspend((resolve, reject) => ...)` wraps a callback API, and a result that comes at once settles in the same tick.
 
 [docs/reference](docs/reference/README.md) solves fourteen async problems in anod, React with TanStack Query, Solid 2.0, React with Jotai and Svelte 5. Every version runs, and a harness checks that all five show the same thing. It also says where anod is behind: it has no loading or error boundaries, and two tasks shown together need an explicit join to come from the same moment, which Solid and Svelte give by default.
@@ -213,9 +210,9 @@ The full tables and the method are in [Benchmarks](docs/guide/benchmarks.md).
 ## Documentation
 
 * **[Basics](docs/guide/basics.md)**: the context `c`, roots, signals, computes, effects and subscriptions, and when a write lands.
-* **[Async](docs/guide/async.md)**: tasks and spawns, `c.suspend()` and its steps, `c.controller()`, `c.shield()`.
-* **[Posts and guards](docs/guide/posts-and-guards.md)**: `c.channel()`, `c.post()` and `c.guard()`.
-* **[Errors](docs/guide/errors.md)**: `Defect`, `c.recover()`, `c.finalize()`, `c.fatal()`.
+* **[Async](docs/guide/async.md)**: tasks and spawns, `c.suspend()` and its steps, `c.revoke()`, `c.shield()`.
+* **[Posts](docs/guide/posts.md)**: `c.channel()` and `c.post()`.
+* **[Errors](docs/guide/errors.md)**: `Defect`, `c.recover()`, `c.defer()`.
 * **[The reactive graph](docs/guide/graph.md)**: evaluation, `c.cleanup()`, `c.refresh()`, and the creation options.
 * **[Bundling and limitations](docs/guide/notes.md)**.
 

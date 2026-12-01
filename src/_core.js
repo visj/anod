@@ -1,40 +1,29 @@
 import {
 	Context,
 	Disposer,
-	Factory,
 	Owner,
 	Sender,
 	Receiver,
-	Resolver,
-	IFiber,
-	ICompute,
-	IEffect,
-	AsyncSender,
 	AsyncReceiver,
-	AsyncDisposer,
-	ISubscribe,
 	Hooks
 } from "./types.js";
 import { AsyncRuntime } from "./art.js";
-import { DEV, checkCurrent, devCall, devGlobal, devOwn, devRun, enterRun, leaveRun } from "./_dev.js";
+import { DEV, checkCurrent, devCall, devFree, devGlobal, devOwn, devRun, enterRun, leaveRun } from "./_dev.js";
 import {
 	DISPOSED,
 	EAGER,
 	ERROR,
-	FATAL,
 	FLAG_ASYNC,
 	FLAG_BOUND,
 	FLAG_CALLBACK,
 	FLAG_CLEANING,
 	FLAG_CURSOR,
 	FLAG_DISPOSED,
-	FLAG_DISPOSING,
 	FLAG_EAGER,
 	FLAG_EQUAL,
 	FLAG_ERROR,
-	FLAG_FAILED,
-	FLAG_FINALIZE,
-	FLAG_HELD,
+	FLAG_DEFER,
+	FLAG_REVOKE,
 	FLAG_LINKED,
 	FLAG_LOADING,
 	FLAG_MUTABLE,
@@ -46,7 +35,6 @@ import {
 	FLAG_SCHEDULED,
 	FLAG_SCOPE,
 	FLAG_SETUP,
-	FLAG_SHIELD,
 	FLAG_SHUFFLE,
 	FLAG_SOFT,
 	FLAG_STALE,
@@ -68,7 +56,6 @@ import {
 	Fault,
 	Clock,
 	Root,
-	Scope,
 	Signal,
 	Compute,
 	Effect,
@@ -99,15 +86,6 @@ var REGRET = {};
 var NOOP = function () { };
 
 /**
- * What c.fatal() throws once it has marked its tree for disposal: it
- * only unwinds the code that runs, as the tree is dead already. Every
- * catch in anod that sees it stops: no handler is asked and nothing is
- * rethrown. Catching it in user code changes nothing.
- * @const
- */
-const UNWIND = {};
-
-/**
  * Thrown when a node reads a disposed node, or itself, and when a node
  * is created under a disposed owner.
  * @const
@@ -125,7 +103,7 @@ var CYCLE = "Cycle detected";
  * Thrown when a node's context reads, waits or suspends outside its
  * activation: kept after its run ended, or before it started (a cleanup).
  * It may still write and create nodes. Thrown too by a cleanup or a
- * finalizer registered on a disposed node, as from a listener that
+ * deferred fn registered on a disposed node, as from a listener that
  * kept the context: it stops there.
  * @const
  */
@@ -289,9 +267,9 @@ var DISPOSER_COUNT = 0;
  * drain calls UPDATES[i](SENDERS[i], PAYLOADS[i]) for each entry, in
  * order, then clears them back to null. Entries are writes to signals
  * and computes, with the value or updater as payload, c.touch() (its fn
- * as payload) and refresh() marks, LATER, which runs the steps (later),
- * and whatever a library queues through postSettle(), such as an array
- * change. Sized to the longest queued burst the session has seen.
+ * as payload), refresh() marks, the async runtime's state changes (a
+ * task write, a post's place, writes and settle, a queued settle), and
+ * whatever a library queues through postSettle(). Sized to the longest queued burst the session has seen.
  * @const @type {Array<Sender>}
  */
 var SENDERS = [];
@@ -324,54 +302,17 @@ var SUBSCRIBES = [];
 
 var SUBSCRIBE_COUNT = 0;
 
-/**
- * The guarded writes, as quads [writer, context, fn, time, ...], where
- * time is the writer's _time when the guard was made. The flush lands
- * them once it has drained, one writer's at a time (landGuard).
- * @type {Array<Receiver | Context | Function | number | null>}
- */
-var GUARDS = [];
-
-var GUARD_COUNT = 0;
+/* Engine state: the async runtime's reactions. */
 
 /**
- * The writer whose guarded writes the drain commits: it is marked stale
- * while they commit, so that they never reach it, and the drain releases
- * it once they have (unguard). It is set while its guard fns run too: a
- * guard made in one joins them.
- * @type {Receiver | null}
- */
-var GUARD = null;
-
-/**
- * The callback steps that the guarded writes resumed while they
- * committed, as pairs [node, time, ...], each delivery held in its
- * node's fiber (_step). They run once the writer is
- * released (unguard): their writes are a change from elsewhere, which reaches the writer, and the
- * writer's own step is not taken for a stale run's.
- * @type {Array<AsyncReceiver | number>}
- */
-var GUARD_STEPS = [];
-
-/** @type {number} How much of GUARD_STEPS is queued. */
-var GUARD_STEP_COUNT = 0;
-
-/**
- * The array the last guard landing collected its fns in, emptied, for
- * the next (landGuard).
- * @type {Array | null}
- */
-var LANDING = null;
-
-/* Engine state: the queues of the async runtime's callback steps, which
- * the drain empties last. */
-
-/**
- * The settled steps that wait for the writes of the step before them,
- * as pairs [node, time, ...] (runStep), each delivery held in its node's
- * fiber (_step). They run once the flush has drained: the writes, and
- * what they set off, have landed (runSteps).
- * @type {Array<AsyncReceiver | number>}
+ * The reactions the async runtime queues, as fives [fn, node, a, b, c]
+ * run as fn(node, a, b, c): a waiter a settle resumed, an array wait's
+ * scan, a post's request, a waiter's rejection, a superseded load's
+ * cleanups. They run user code, in the flush's write phase, once the
+ * writes queued before them have landed and before any compute or
+ * effect runs (runSteps): a reader sees a settle and what its waiters
+ * wrote in one run. What they write drains in the same phase.
+ * @type {Array}
  */
 var STEPS = [];
 
@@ -379,18 +320,22 @@ var STEPS = [];
 var STEP_COUNT = 0;
 
 /**
- * The array of the last STEPS or GUARD_STEPS drained, emptied, for the
- * next to queue in: what a drain queues goes to the other.
+ * A run's next step that waits behind its own writes (queueLate), as
+ * fives like STEPS: it runs once the flush has drained, so its writes
+ * have landed and their effects have run, and joins STEPS then.
+ * @type {Array}
+ */
+var LATE = [];
+
+/** @type {number} How much of LATE is queued. */
+var LATE_COUNT = 0;
+
+/**
+ * The array of the last STEPS drained, emptied, for the next to queue
+ * in: what a drain queues goes to the other.
  * @type {Array | null}
  */
 var SPARE_STEPS = null;
-
-/**
- * The queue of a walk that runs no code of anyone's, so never nests:
- * sweepTree()'s. Kept empty between walks.
- * @const @type {Array<ICompute | Owner | Receiver | null>}
- */
-var WALK = [];
 
 /**
  * The sender c.error() reads: its error is no throw (failed).
@@ -401,7 +346,7 @@ var SAFE = null;
 /**
  * The async runtime, null until anod/async installs it (install). The
  * engine calls into it only behind the flags and the fields that async
- * alone sets: FLAG_ASYNC, FLAG_CALLBACK, FLAG_SHIELD, FLAG_LOADING, a
+ * alone sets: FLAG_ASYNC, FLAG_CALLBACK, FLAG_LOADING, a
  * fiber (_fib), a channel's log or a queued step. A sync engine never
  * reaches it, and a call that did would throw on the null.
  * @type {AsyncRuntime | null}
@@ -411,21 +356,12 @@ var ART = null;
 /* Engine state: errors on their way out of anod. */
 
 /**
- * The outermost owner of each tree a c.fatal() ended since the last
- * flush ended, for isKilled(), each followed by its FATAL, for c.root()
- * to throw (startRoot).
- * @type {Array<Owner | Receiver | Defect>}
- */
-var KILLED = [];
-
-/**
  * The errors that the running flush, or the transaction it runs in,
  * throws once it ends, in the order the caller gets them: each a single
- * Defect, a c.fatal()'s FATAL included. They are the errors no handler
- * took (see collect), and those that happened while another was being
- * handled, which no handler is asked about: a teardown's errors after
- * its first, a failed node's teardown errors, and those of a tree a
- * c.fatal() ended (see suppress). One of those goes after the error
+ * Defect. They are the errors no handler took (see collect), and those
+ * that happened while another was being handled, which no handler is
+ * asked about: a teardown's errors after its first, and a failed node's
+ * teardown errors (see suppress). One of those goes after the error
  * collected next, the one it happened while handling, or at the end:
  * the errors from TAIL on wait for it.
  * @type {Array<Defect>}
@@ -434,17 +370,23 @@ var ERRORS = [];
 /** Where the next collected error goes in ERRORS. */
 var TAIL = 0;
 
-/**
- * The error runStart last rethrew to a creator after the new effect's
- * owner chain declined it, the creator's _time, then each owner that
- * declined it and how many handlers it had then. When that run of the
- * creator fails with it, each owner has declined it already, so
- * checkRecover() does not ask the same handlers again: only one it
- * registered after. Any other failure, a sibling's with the same Defect
- * or a later run's, is asked about anew (see declined).
- * @type {Array<* | Owner | number>}
+/*
+ * The record of the error runStart last rethrew to a creator after the
+ * new effect's owner chain declined it. When that run of the creator
+ * fails with it, each owner has declined it already, so checkRecover()
+ * does not ask the same handlers again: only one it registered after.
+ * Any other failure, a sibling's with the same Defect or a later run's,
+ * is asked about anew (see declined).
  */
-var UNHANDLED = [];
+/** @type {Defect | null} The error, null once a walk has taken it. */
+var UNHANDLED_ERR = null;
+/** @type {number} The creator's run it was rethrown into. */
+var UNHANDLED_RUN = 0;
+/**
+ * @type {Array<Owner | Receiver | number>} Each owner that declined it,
+ *  from the creator up, and how many recover handlers it had then.
+ */
+var UNHANDLED_OWNERS = [];
 
 /* Node classes (_nodes.js), and what their prototypes share. */
 /** Global unowned context for top-level node creation. */
@@ -454,7 +396,6 @@ if (DEV) {
 }
 
 var RootProto = Root.prototype;
-var ScopeProto = Scope.prototype;
 var SignalProto = Signal.prototype;
 var ComputeProto = Compute.prototype;
 var EffectProto = Effect.prototype;
@@ -479,8 +420,7 @@ SignalProto._ctime = 0;
 
 /**
  * Read on disposal to find the owner to compact. An owned compute
- * keeps no reference back to its owner. It owns nothing either:
- * sweepTree() walks it as a leaf.
+ * keeps no reference back to its owner. It owns nothing either.
  */
 ComputeProto._owned = null;
 
@@ -533,9 +473,10 @@ function keepPrev(_, prev) {
 }
 
 /**
- * c.root(fn): creates a root, a tree of its own that lives until it is
- * disposed. Whichever context makes it, nothing owns it: its errors
- * and a c.fatal() in it end at the root.
+ * c.root(fn): creates a root, a tree of its own that lives until its
+ * maker disposes it. Made in an owner's run, its errors go on to that
+ * owner's handlers (Root).
+ * @this {Clock | Compute}
  * @param {function(Root): void} fn
  * @returns {Root}
  */
@@ -543,7 +484,9 @@ function root(fn) {
 	if (DEV) {
 		checkCurrent(this);
 	}
-	let node = new Root();
+	/** Made in an owner's run, it has that owner (Root). */
+	let owner = this._type & TYPE_OWNER ? /** @type {Owner} */(this) : null;
+	let node = new Root(owner, owner !== null ? owner._level : -1);
 	startRoot(node, fn);
 	return node;
 }
@@ -553,80 +496,29 @@ ClockProto.signal = ComputeProto.signal = signal;
 ClockProto.root = ComputeProto.root = root;
 
 /**
- * Makes a scope (Scope) under `owner`, a root, an effect or the global
- * `c`, and runs fn(scope, args) at once, as c.root() runs its fn. The
- * scope is part of the owner's tree, but the owner's _owned doesn't
- * hold it: the caller keeps it, and disposes it with disposeScope(),
- * from a cleanup on the owner at the latest. One made on the global `c`
- * is a tree of its own, as a root is. If fn throws, the scope is
- * disposed, and the error passes on to the caller. A disposed owner
- * makes none.
- * @param {Owner | Clock} owner
- * @param {function(Scope, *): void} fn
- * @param {*=} args
- * @returns {Scope}
+ * Disposes a root now, even in a run, where c.dispose() waits for the
+ * drain: its children, then its cleanups. For a library's effect that
+ * makes roots and drops them as its state changes (FLAG_SCOPE), so that
+ * a dropped root's effects don't run on stale state first. What the
+ * teardown throws goes to the root's owner's handlers, and up. Not from
+ * a run inside the root itself. Disposing it again does nothing.
+ * @param {Root} root
+ * @returns {void}
  */
-function makeScope(owner, fn, args) {
-	let flag = owner._flag;
-	if (flag & FLAG_DISPOSED) {
-		throw new Error(ILLEGAL_READ);
-	}
-	let scope = new Scope((owner._type & TYPE_OWNER) !== 0 ? /** @type {Owner} */(owner) : null, owner._level, args);
-	/** Made in a swept subtree, it is swept: what it makes is born
-	 *  swept too (own). */
-	scope._flag = flag & FLAG_DISPOSING;
-	transact(startScope, scope, fn, args);
-	return scope;
+function disposeRoot(root) {
+	transact(disposeNow, root);
 }
 
 /**
- * @param {Scope} scope
- * @param {function(Scope, *): void} fn
- * @param {*} args
+ * @param {Root} root
  * @returns {void}
  */
-function startScope(scope, fn, args) {
-	/** Its fn is a run, as a root's (startRoot). */
-	scope._flag |= FLAG_RUNNING;
-	try {
-		if (DEV) {
-			devRun(scope, fn, scope, args);
-		} else {
-			fn(scope, args);
-		}
-		scope._flag &= ~FLAG_RUNNING;
-	} catch (error) {
-		scope._flag &= ~FLAG_RUNNING;
-		/** A c.fatal() in it ended its owner's tree, which takes it. */
-		if (error !== UNWIND) {
-			disposeNow(scope);
-		}
-		throw error;
-	}
-}
-
-/**
- * Disposes a scope now, even in a run: its children, then its cleanups,
- * as a root's disposal does. A shield under it holds the disposal back,
- * as it would a root's. What the teardown throws goes to the scope's
- * owner's handlers, and up. Not from a run inside the scope itself.
- * @param {Scope} scope
- * @returns {void}
- */
-function disposeScope(scope) {
-	transact(disposeNow, scope);
-}
-
-/**
- * @param {Scope} scope
- * @returns {void}
- */
-function disposeNow(scope) {
-	if (!(scope._flag & FLAG_DISPOSED)) {
-		let owner = scope._owner;
-		let error = scope._dispose();
+function disposeNow(root) {
+	if (!(root._flag & FLAG_DISPOSED)) {
+		let owner = root._owner;
+		let error = root._dispose();
 		if (error !== null) {
-			raise(owner, error);
+			escalate(owner, error);
 		}
 	}
 }
@@ -704,11 +596,11 @@ function makeEffect(owner, async, depOrFn, fnOrOpts, optsOrArgs, args) {
 	/* An effect is eager, and only a bound one defers: LAZY waits for
 	 * a dep's first change, and an unbound effect has none before its
 	 * first run. A bound node is stable, so it takes no options. */
-	let defer = false, node;
+	let lazy = false, node;
 	if (typeof depOrFn === "function") {
 		node = new Effect((async | FLAG_SETUP | FLAG_TRACKING) ^ ((0 | fnOrOpts) & STABLE), depOrFn, null, owner, optsOrArgs);
 	} else {
-		defer = ((0 | optsOrArgs) & LAZY) !== 0;
+		lazy = ((0 | optsOrArgs) & LAZY) !== 0;
 		node = new Effect(async | FLAG_BOUND, waitBound(/** @type {!Function} */(fnOrOpts), async, depOrFn), depOrFn, owner, args);
 	}
 	own(owner, node);
@@ -720,7 +612,7 @@ function makeEffect(owner, async, depOrFn, fnOrOpts, optsOrArgs, args) {
 		SCOPES.push([]);
 	}
 	node._level = level;
-	if (defer) {
+	if (lazy) {
 		deferEffect(node);
 	} else {
 		startEffect(node);
@@ -1116,7 +1008,7 @@ function removeDep(deps, i) {
 }
 
 /**
- * Removes receiver from all its deps' subscriber lists. One swept
+ * Removes receiver from all its deps' subscriber lists. One disposed
  * during its own run may hold deps that run read first, pushed as
  * [sender, 0] to be linked when it ends (see _read): they are only
  * dropped. _dep1 is always linked. _deps goes last: an unlink may move
@@ -1143,22 +1035,6 @@ function clearDeps(receiver) {
 	}
 }
 
-/**
- * Unlinks a receiver being disposed from its deps. A swept bound one
- * only holds its dep, unlinked. A swept unbound one holds none, unless
- * its run threw after the sweep, past the tail that unlinks what it
- * linked since (a setup run's deps).
- * @param {Receiver} node
- * @param {number} flag - its flags before the disposal
- * @returns {void}
- */
-function dropDeps(node, flag) {
-	if ((flag & (FLAG_DISPOSING | FLAG_BOUND)) === (FLAG_DISPOSING | FLAG_BOUND)) {
-		node._dep1 = null;
-	} else {
-		clearDeps(node);
-	}
-}
 
 /**
  * Nulls out sender's subscriber list on disposal.
@@ -1409,50 +1285,46 @@ function leaveCursor(node) {
 }
 
 /**
- * Whether any dep the node has read in its current run is loading:
- * c.loading() with no argument. The reads already subscribed, so this
- * only scans. In the sync part of a first run, the deps read so far
- * are _dep1 and the run's DSTACK slice; in a dynamic re-run, the deps
- * stamped with its version, since the others may be dropped after it.
- * A stable node reads the same deps every run, and in a step the deps
- * are linked as they are read, so then every dep counts.
+ * The tasks the node has read in its current run: c.loading() with no
+ * argument takes them as its array. The reads already subscribed, so
+ * this only scans. In the sync part of a first run, the deps read so
+ * far are _dep1 and the run's DSTACK slice; in a dynamic re-run, the
+ * deps stamped with its version, since the others may be dropped after
+ * it. A stable node reads the same deps every run, and in a step the
+ * deps are linked as they are read, so then every dep counts. Only a
+ * task ever loads.
  * @param {Receiver} node
- * @returns {boolean}
+ * @returns {Array<Sender>}
  */
-function depsLoading(node) {
+function readTasks(node) {
 	let flag = node._flag;
 	let dep = node._dep1;
 	let deps = node._deps;
+	let tasks = [];
 	let version = -1;
 	if (!(flag & FLAG_LOADING) && flag & (FLAG_TRACKING | FLAG_SETUP)) {
 		if (flag & FLAG_SETUP) {
-			if (dep !== null && dep._flag & FLAG_LOADING) {
-				return true;
+			/** DSTACK holds pairs from DBASE, as _deps does from 0. */
+			deps = DSTACK.slice(DBASE, DCOUNT);
+		} else {
+			if (flag & FLAG_CURSOR) {
+				leaveCursor(node);
 			}
-			for (let i = DBASE; i < DCOUNT; i += 2) {
-				if (DSTACK[i]._flag & FLAG_LOADING) {
-					return true;
-				}
-			}
-			return false;
+			version = STAMP;
 		}
-		if (node._flag & FLAG_CURSOR) {
-			leaveCursor(node);
-		}
-		version = STAMP;
 	}
-	if (dep !== null && dep._flag & FLAG_LOADING && (version < 0 || dep._stamp === version)) {
-		return true;
+	if (dep !== null && (version < 0 || dep._stamp === version) && dep._flag & FLAG_ASYNC) {
+		tasks.push(dep);
 	}
 	if (deps !== null) {
 		for (let i = 0; i < deps.length; i += 2) {
 			let sender = deps[i];
-			if (sender._flag & FLAG_LOADING && (version < 0 || sender._stamp === version)) {
-				return true;
+			if ((version < 0 || sender._stamp === version) && sender._flag & FLAG_ASYNC) {
+				tasks.push(sender);
 			}
 		}
 	}
-	return false;
+	return tasks;
 }
 
 /* Propagation: notify() marks, needsUpdate() and checkRun() pull. */
@@ -1468,9 +1340,8 @@ var NOTIFY_DEPTH = 256;
 
 /**
  * Marks every subscriber of `node` with `flag`, and wakes (_receive)
- * the ones that were neither pending nor stale already. Disposed,
- * swept and locked subscribers are marked but not woken; _receive
- * tests these too. A compute that wakes marks its own subscribers
+ * the ones that were neither pending nor stale already. Disposed
+ * subscribers are marked but not woken; _receive tests this too. A compute that wakes marks its own subscribers
  * pending, recursing until NOTIFY_DEPTH (notifyAt), and on a stack of
  * its own past it (notifyDown).
  * @param {Sender} node
@@ -1497,7 +1368,7 @@ function notifyAt(node, flag, depth) {
 	if (sub !== null) {
 		let flags = sub._flag;
 		sub._flag |= flag;
-		if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_SHIELD | FLAG_DISPOSING))) {
+		if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED))) {
 			sub._receive(depth);
 		}
 	}
@@ -1509,7 +1380,7 @@ function notifyAt(node, flag, depth) {
 			let flags = sub._flag;
 			sub._flag |= flag;
 			if (
-				!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_SHIELD | FLAG_DISPOSING))
+				!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED))
 			) {
 				sub._receive(depth);
 			}
@@ -1554,7 +1425,7 @@ function notifyDown(node) {
 		}
 		let flags = sub._flag;
 		sub._flag = flags | FLAG_PENDING;
-		if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_SHIELD | FLAG_DISPOSING))) {
+		if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED))) {
 			if (sub._type & TYPE_SENDER) {
 				/** ComputeProto._receive, inline. */
 				if (flags & (FLAG_EAGER | FLAG_ASYNC | FLAG_LOADING)) {
@@ -1921,15 +1792,15 @@ function checkCycle(base) {
 
 /**
  * Marks a node stale, as notify() marks a subscriber, and wakes it if
- * nothing had yet. Disposed, swept and locked nodes are marked but
- * not woken, as there. The drain handler for a queued refresh().
+ * nothing had yet. Disposed nodes are marked but not woken, as
+ * there. The drain handler for a queued refresh().
  * @param {Compute | Effect} node
  * @returns {void}
  */
 function markStale(node) {
 	let flag = node._flag;
 	node._flag = flag | FLAG_STALE;
-	if (!(flag & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED | FLAG_SHIELD | FLAG_DISPOSING))) {
+	if (!(flag & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED))) {
 		node._receive(NOTIFY_DEPTH);
 	}
 }
@@ -1970,7 +1841,12 @@ function refreshNode(node) {
 	}
 	/** A channel has no fn to run. */
 	if (node._type & TYPE_RECEIVER && node._fn !== keepPrev) {
-		runOrPost(node, markStale);
+		/** At idle a transaction; in a drain, queued for it. */
+		if (IDLE) {
+			transact(markStale, node, void 0);
+		} else {
+			postSettle(node, markStale, void 0);
+		}
 	}
 }
 
@@ -2063,7 +1939,7 @@ function commit(node, value) {
  */
 function writeCompute(node, value) {
 	let flag = node._flag;
-	if (flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
+	if (flag & FLAG_DISPOSED) {
 		return;
 	}
 	if (flag & FLAG_ASYNC) {
@@ -2074,7 +1950,7 @@ function writeCompute(node, value) {
 		refreshWrite(node);
 		/** Its run, or the flush after it, may have disposed it. */
 		flag = node._flag;
-		if (flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
+		if (flag & FLAG_DISPOSED) {
 			return;
 		}
 	}
@@ -2083,7 +1959,7 @@ function writeCompute(node, value) {
 			value = updateValue(node, value);
 			/** The updater may have written or disposed it: its write was
 			 *  first. */
-			if (node._flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
+			if (node._flag & FLAG_DISPOSED) {
 				return;
 			}
 		}
@@ -2142,7 +2018,7 @@ function updateValue(node, fn) {
  * @returns {void}
  */
 function updateCompute(node, fn) {
-	if (!(node._flag & (FLAG_DISPOSED | FLAG_DISPOSING))) {
+	if (!(node._flag & FLAG_DISPOSED)) {
 		let value = updateValue(node, fn);
 		/** What it pulled ran at this time (commit). */
 		TIME++;
@@ -2162,7 +2038,7 @@ function updateCompute(node, fn) {
  */
 function commitCompute(node, value) {
 	let flag = (node._flag &= ~FLAG_SCHEDULED);
-	if (flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
+	if (flag & FLAG_DISPOSED) {
 		return;
 	}
 	node._flag = flag & ~FLAG_ERROR;
@@ -2188,21 +2064,18 @@ function commitCompute(node, value) {
  */
 function touchCompute(node, fn) {
 	let flag = node._flag;
-	if (flag & FLAG_DISPOSING) {
-		return;
-	}
 	if (flag & (FLAG_STALE | FLAG_PENDING) && !(flag & (FLAG_SCHEDULED | FLAG_RUNNING))) {
 		refreshWrite(node);
 		/** Its run, or the flush after it, may have disposed it. */
 		flag = node._flag;
-		if (flag & (FLAG_DISPOSED | FLAG_DISPOSING)) {
+		if (flag & FLAG_DISPOSED) {
 			return;
 		}
 	}
 	if (IDLE) {
 		let value = touchValue(node, fn);
 		/** fn may have disposed it. */
-		if (!(node._flag & (FLAG_DISPOSED | FLAG_DISPOSING))) {
+		if (!(node._flag & FLAG_DISPOSED)) {
 			transact(commitTouch, node, value);
 		}
 	} else {
@@ -2237,7 +2110,7 @@ function touchValue(node, fn) {
  * @returns {void}
  */
 function pokeCompute(node, fn) {
-	if (!(node._flag & (FLAG_DISPOSED | FLAG_DISPOSING))) {
+	if (!(node._flag & FLAG_DISPOSED)) {
 		let value = touchValue(node, fn);
 		/** What it pulled ran at this time (commit). */
 		TIME++;
@@ -2255,7 +2128,7 @@ function pokeCompute(node, fn) {
  */
 function commitTouch(node, value) {
 	let flag = (node._flag &= ~FLAG_SCHEDULED);
-	if (!(flag & (FLAG_DISPOSED | FLAG_DISPOSING))) {
+	if (!(flag & FLAG_DISPOSED)) {
 		node._flag = flag & ~FLAG_ERROR;
 		node._value = value;
 		node._ctime = TIME;
@@ -2299,15 +2172,19 @@ function poke(node, fn) {
 
 /**
  * Queues `fn(node, payload)` on the write queue, which the drain
- * runs in order: a write (write, writeCompute: a compute's is marked
- * FLAG_SCHEDULED), a c.touch(), a refresh(), or a settle made while the
- * engine is busy, such as a callback resolved from inside another
- * node's fn. Each brings its own handler, so the drain loop does not
- * branch. A queued settle leaves the node loading until the drain
- * settles it, so a run in progress never sees the graph change under
- * it. A settle made while the node's own fn runs (FLAG_CALLBACK) is
- * held by the node instead.
- * @param {Sender | Disposer} node
+ * runs in the order the writes were made: a write (write, writeCompute:
+ * a compute's is marked FLAG_SCHEDULED), a c.touch(), a refresh(), and
+ * the async runtime's state changes: a write to a task or a channel, a
+ * post entering its channel's log, its writes and its settle, and a
+ * settle made while the engine is busy, such as a callback resolved
+ * from inside another node's fn. Each brings its own handler, so the
+ * drain loop does not branch. A queued settle leaves the node loading
+ * until the drain settles it, so a run in progress never sees the graph
+ * change under it. A settle made while the node's own fn runs
+ * (FLAG_CALLBACK) is held by the node instead. What a state change sets
+ * off that runs user code, a waiter's step or a post's request, waits
+ * for the drain (queueStep).
+ * @param {?} node - a sender, a disposer, or a post
  * @param {Function} fn
  * @param {*=} payload
  * @returns {void}
@@ -2317,22 +2194,6 @@ function postSettle(node, fn, payload) {
 	SENDERS[index] = /** @type {Sender} */(node);
 	UPDATES[index] = fn;
 	PAYLOADS[index] = payload;
-}
-
-/**
- * Runs fn(node, payload) now, at idle, as a transaction, or queues it
- * for the running drain (postSettle).
- * @param {Sender | Disposer} node
- * @param {function(?, ?): void} fn
- * @param {*=} payload
- * @returns {void}
- */
-function runOrPost(node, fn, payload) {
-	if (IDLE) {
-		transact(fn, node, payload);
-	} else {
-		postSettle(node, fn, payload);
-	}
 }
 
 /**
@@ -2372,7 +2233,13 @@ function clockTouch(sender, fn) {
 	}
 	if (IDLE) {
 		if (typeof fn === "function") {
-			fn(sender._peek());
+			/** Brought up to date as a read would; a failed task's fn gets
+			 *  the value from before the failure, as poke() gives it. */
+			let value = sender._peek();
+			if (sender._flag & FLAG_ERROR) {
+				value = /** @type {Fault} */(sender._value)._val;
+			}
+			fn(value);
 			/** fn may have disposed it. */
 			if (sender._flag & FLAG_DISPOSED) {
 				return;
@@ -2406,8 +2273,7 @@ function contextTouch(sender, fn) {
 }
 
 /**
- * Throws if the node's context has ended: the node was disposed, or is
- * in a tree a c.fatal() ended, which is torn down at the tick's end.
+ * Throws if the node's context has ended: the node was disposed.
  * Only code from outside a run is checked, at idle: a teardown's own
  * cleanups still write through it.
  * @throws
@@ -2416,7 +2282,7 @@ function contextTouch(sender, fn) {
  */
 function ended(node) {
 	let flag = node._flag;
-	if (flag & FLAG_DISPOSED || (flag & FLAG_DISPOSING && isKilled(node))) {
+	if (flag & FLAG_DISPOSED) {
 		throw new Error(ENDED);
 	}
 }
@@ -2503,174 +2369,13 @@ ClockProto.batch = ComputeProto.batch = function (fn) {
 	if (DEV) {
 		checkCurrent(this);
 	}
+	/** An ended context throws, busy or idle, as its c.set() does. */
+	let node = DEV ? nodeOf(this) : this;
 	if (IDLE) {
-		ended(nodeOf(this));
+		ended(node);
 	}
 	return transact(fn, this);
 };
-
-/**
- * c.guard(fn): writes that never run their writer again. fn runs when
- * the flush the writer ran in has drained, and the writes it makes land
- * together. While they commit, the writer is marked stale, which the
- * walk skips, so a change they make never reaches it: not by the
- * senders it reads, and not by the computes over them. A change from
- * anywhere else does, and it then runs again and reads its own writes.
- * A guard made at idle lands at once, and one made in a step when the
- * step's writes do.
- * @template C
- * @param {Receiver} node - the writer
- * @param {C} ctx - its context, which fn is called with
- * @param {function(C): void} fn
- * @returns {void}
- */
-function guard(node, ctx, fn) {
-	/** Made in a guard fn of the same writer: it joins it. */
-	if (GUARD === node) {
-		fn(ctx);
-		return;
-	}
-	GUARDS[GUARD_COUNT++] = node;
-	GUARDS[GUARD_COUNT++] = ctx;
-	GUARDS[GUARD_COUNT++] = fn;
-	GUARDS[GUARD_COUNT++] = node._time;
-	if (IDLE) {
-		flush();
-	}
-}
-
-/**
- * Lands the guards of the first writer in GUARDS, every one it has made,
- * in order: the flush has drained, and they commit in the pass it runs
- * next. The other writers' wait for their turn, so that the writes of
- * one never hide those of another. A guard is dropped when its writer
- * has run since it was made, or was disposed: a re-run made its own
- * guards, or chose not to. For a task or a spawn, that is when its
- * context has ended. A writer that is stale or pending already runs
- * again, and reads its writes: it is not marked. A fn that throws keeps
- * the writes it made before, as batch() does, and its error goes to the
- * writer's owners.
- * @returns {void}
- */
-function landGuard() {
-	let node = /** @type {Receiver} */(GUARDS[0]);
-	let count = GUARD_COUNT;
-	/** The last landing's array, emptied: a landing inside this one
-	 *  makes its own. */
-	let fns = LANDING === null ? [] : LANDING;
-	LANDING = null;
-	let n = 0;
-	let rest = 0;
-	for (let i = 0; i < count; i += 4) {
-		if (GUARDS[i] === node) {
-			fns[n++] = GUARDS[i + 1];
-			fns[n++] = GUARDS[i + 2];
-			fns[n++] = GUARDS[i + 3];
-		} else {
-			for (let j = 0; j < 4; j++) {
-				GUARDS[rest++] = GUARDS[i + j];
-			}
-		}
-	}
-	for (let i = rest; i < count; i++) {
-		GUARDS[i] = null;
-	}
-	GUARD_COUNT = rest;
-	GUARD = node;
-	for (let i = 0; i < n; i += 3) {
-		let ctx = fns[i];
-		if (
-			!(node._flag & FLAG_DISPOSED) &&
-			(ctx === node ? node._time === fns[i + 2] : ctx._node === node)
-		) {
-			try {
-				if (DEV) {
-					devRun(node, fns[i + 1], ctx);
-				} else {
-					fns[i + 1](ctx);
-				}
-			} catch (err) {
-				/** UNWIND, from a c.fatal() in fn, is no error. */
-				if (err !== UNWIND) {
-					/** A compute's or a task's has no owner: the flush
-					 *  throws it, as an updater's throw. */
-					raise(node._owner, failure(err));
-				}
-			}
-		}
-	}
-	for (let i = 0; i < n; i++) {
-		fns[i] = null;
-	}
-	LANDING = fns;
-	/** A disposal's cleanups write once the flush runs: they are fn's too. */
-	if (SENDER_COUNT + DISPOSER_COUNT > 0 && !(node._flag & (FLAG_STALE | FLAG_PENDING | FLAG_DISPOSED))) {
-		node._flag |= FLAG_STALE;
-	} else {
-		GUARD = null;
-		/** A task fn pulled may have settled and resumed a step. */
-		if (GUARD_STEP_COUNT > 0) {
-			runGuardSteps();
-		}
-	}
-}
-
-/**
- * Releases the guarded writer once its writes have committed. The walk
- * skipped it, so the computes it reads that the writes reached are
- * stale, with no mark on it: they are brought up to date now, while the
- * writes are the only change, or a later change to them would stop
- * there, and never reach it. Its marks go, those the walk left on it
- * included. It has seen the writes then: _time moves on to now, so a
- * later notice through those computes that changes nothing does not run
- * it either. The activation stays as it was, on its fiber (runOf).
- * The callback steps the writes resumed run then (GUARD_STEPS).
- * @returns {void}
- */
-function unguard() {
-	let node = /** @type {Receiver} */(GUARD);
-	GUARD = null;
-	try {
-		let dep = node._dep1;
-		if (dep !== null && dep._flag & (FLAG_STALE | FLAG_PENDING)) {
-			FENCE = SEED;
-			dep._refresh();
-		}
-		let deps = node._deps;
-		if (deps !== null) {
-			let len = deps.length;
-			for (let i = 0; i < len; i += 2) {
-				dep = deps[i];
-				if (dep._flag & (FLAG_STALE | FLAG_PENDING)) {
-					FENCE = SEED;
-					dep._refresh();
-				}
-			}
-		}
-	} catch (err) {
-		collect(err);
-	}
-	node._time = TIME;
-	node._flag &= ~(FLAG_STALE | FLAG_PENDING);
-	if (GUARD_STEP_COUNT > 0) {
-		runGuardSteps();
-	}
-}
-
-/**
- * Runs the callback steps that the guarded writes resumed (GUARD_STEPS),
- * now that the writer is released. Each still checks that its run is
- * current (relay). Their writes land in the same drain.
- * @returns {void}
- */
-function runGuardSteps() {
-	let steps = GUARD_STEPS;
-	let count = GUARD_STEP_COUNT;
-	GUARD_STEPS = takeSpare();
-	GUARD_STEP_COUNT = 0;
-	ART._drainSteps(steps, count);
-	SPARE_STEPS = steps;
-}
 
 /**
  * The spare step queue, or a new one while a drain holds it.
@@ -2681,18 +2386,6 @@ function takeSpare() {
 	SPARE_STEPS = null;
 	return spare === null ? [] : spare;
 }
-
-/**
- * @this {Receiver}
- * @param {function(Receiver): void} fn
- * @returns {void}
- */
-ComputeProto.guard = EffectProto.guard = function (fn) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	guard(nodeOf(this), this, fn);
-};
 
 EffectProto.get = val;
 
@@ -2839,7 +2532,7 @@ function stamp(node, time) {
  */
 function failTeardown(node, error, time) {
 	if (declined(node, /** @type {Defect} */(error))) {
-		UNHANDLED[1] = time;
+		UNHANDLED_RUN = time;
 	}
 	stamp(node, time);
 	throw error;
@@ -2876,9 +2569,8 @@ ComputeProto._update = function () {
 			)) |
 		FLAG_RUNNING;
 
-	/** Reset fiber state from previous activation. Handles both
-	 *  async nodes and sync nodes using controller().
-	 *  The controller is aborted before the cleanups run. */
+	/** Reset fiber state from previous activation, before the
+	 *  cleanups run. Only a task has a fiber. */
 	if (this._fib !== null) {
 		ART._resetFiber(this);
 	}
@@ -2894,7 +2586,7 @@ ComputeProto._update = function () {
 	 *  cleanup that throws fails the run before the fn is called, and
 	 *  the deps are kept, so the next change runs it again. */
 	let value = this._hooks !== null ? cleanupRun(this) : null;
-	/** What was queued when an async fn started (queuedWork): its first
+	/** What was queued when an async fn started (pendingWork): its first
 	 *  step waits for what the fn queued. */
 	let base = 0;
 	stamp(this, time);
@@ -2906,7 +2598,7 @@ ComputeProto._update = function () {
 		this._flag |= FLAG_ERROR;
 	} else if (!(flag & (FLAG_TRACKING | FLAG_SETUP))) {
 		try {
-			let ctx = flag & FLAG_ASYNC ? ((base = ART._queuedWork()), ART._enterTask(this)) : this;
+			let ctx = flag & FLAG_ASYNC ? ((base = pendingWork()), ART._enterTask(this)) : this;
 			if (flag & FLAG_BOUND) {
 				let dep = this._dep1;
 				if (dep._flag & (FLAG_STALE | FLAG_PENDING)) {
@@ -2959,7 +2651,7 @@ ComputeProto._update = function () {
 		 *  those of its first run that completes. */
 		let threw = false;
 		try {
-			value = this._fn(flag & FLAG_ASYNC ? ((base = ART._queuedWork()), ART._enterTask(this)) : this, prev);
+			value = this._fn(flag & FLAG_ASYNC ? ((base = pendingWork()), ART._enterTask(this)) : this, prev);
 		} catch (error) {
 			value = failRun(this, error);
 			threw = true;
@@ -3024,18 +2716,12 @@ ComputeProto._update = function () {
 	 *  ended in the setup branch, unless the run threw. */
 	let state = (this._flag &= ~(FLAG_STALE | FLAG_PENDING | FLAG_RUNNING));
 
-	/** Async, swept in its run, or with finalizers to run. A disposal
-	 *  waits for the run to end (dispose). The masks fold to one
+	/** Async, or with deferred fns to run. The masks fold to one
 	 *  constant: a sync compute pays a single test. */
-	if (state & (FLAG_ASYNC | FLAG_DISPOSING | FLAG_FINALIZE)) {
-		/** Swept in its run: what the run linked after the sweep is
-		 *  unlinked again. A bound run links nothing. */
-		if ((state & (FLAG_DISPOSING | FLAG_BOUND)) === FLAG_DISPOSING) {
-			clearDeps(this);
-		}
+	if (state & (FLAG_ASYNC | FLAG_DEFER)) {
 		/** A stable task tracks the reads of its whole first activation,
 		 *  its steps' too: it stays in setup until that settles. */
-		if ((flag & (FLAG_TRACKING | FLAG_SETUP)) === FLAG_SETUP && !(state & FLAG_DISPOSING)) {
+		if ((flag & (FLAG_TRACKING | FLAG_SETUP)) === FLAG_SETUP) {
 			state = this._flag |= FLAG_SETUP;
 		}
 		/** A task's run hands its result to the async runtime: a
@@ -3053,19 +2739,30 @@ ComputeProto._update = function () {
 		if (this._flag & FLAG_REFUSE) {
 			this._flag = (this._flag | FLAG_ERROR) & ~FLAG_REFUSE;
 		}
-		if (this._flag & FLAG_FINALIZE) {
-			value = endFinalize(this, value);
+		if (this._flag & (FLAG_DEFER | FLAG_REVOKE)) {
+			value = endDefers(this, value);
 		}
-		/** A sync result that ends loading is a change whatever the
-		 *  value, as in _settle, and resumes the waiters: quietly, as
-		 *  the readers see the change through _ctime. So is one that a
-		 *  waiter bound in a step saw loading. */
+		/** A sync result that ends loading is a change of loading, as in
+		 *  _settle, for the readers of c.loading(), and resumes the
+		 *  waiters: quietly, as the readers see a change of value
+		 *  through _ctime. So is one that a waiter bound in a step saw
+		 *  loading. */
 		let waiters = hasWaiters(this);
 		if (flag & FLAG_LOADING || waiters) {
-			this._value = this._flag & FLAG_ERROR ? new Fault(/** @type {Defect} */(value), prev) : value;
-			this._ctime = time;
+			let cur = this._flag;
+			let failed = (cur & FLAG_ERROR) !== 0;
+			let changed = failed || (flag & FLAG_ERROR) !== 0 || (value !== (prev instanceof Fault ? prev._val : prev) ? !(cur & FLAG_EQUAL) : (cur & FLAG_MUTABLE) !== 0);
+			if (changed) {
+				this._ctime = time;
+			}
+			this._value = failed ? new Fault(/** @type {Defect} */(value), prev) : value;
+			if (flag & FLAG_LOADING) {
+				ART._statusChanged(this, time);
+			}
+			/** A waiter that reads it too runs again for a change, and
+			 *  isn't resumed; without one, it is. */
 			if (waiters) {
-				ART._settleNotify(this, true, true);
+				ART._settleNotify(this, true, changed);
 			}
 			return;
 		}
@@ -3094,7 +2791,7 @@ ComputeProto._update = function () {
  * to re-run in the flush rather than on its next read. In-flight
  * async work is left alone: the notice may resolve to no change, so
  * it is only torn down when the node actually re-runs (_update) or is
- * disposed. A swept or disposed compute is never woken.
+ * disposed. A disposed compute is never woken.
  * @this {Compute}
  * @param {number=} depth - how much deeper notify() may recurse: a call
  *     from outside notify() passes NOTIFY_DEPTH. Every call that can
@@ -3109,17 +2806,16 @@ ComputeProto._receive = function (depth) {
 			(FLAG_EAGER |
 				FLAG_ASYNC |
 				FLAG_LOADING |
-				FLAG_DISPOSING |
 				FLAG_DISPOSED)
 		)
 	) {
 		notifyAt(this, FLAG_PENDING, depth - 1);
-	} else if (flag & (FLAG_DISPOSING | FLAG_DISPOSED)) {
+	} else if (flag & FLAG_DISPOSED) {
 		return;
 	} else {
 		/** A loading task that nothing pulls stays lazy, but a dep that
-		 *  changed ends its run, whose answer is dropped: the drain aborts
-		 *  its request (abortCtrl). A pending notice may still resolve
+		 *  changed ends its run, whose answer is dropped: the drain
+		 *  revokes it (revokeRun). A pending notice may still resolve
 		 *  to no change, so it is left alone. */
 		if (flag & FLAG_EAGER || (flag & (FLAG_LOADING | FLAG_STALE)) === (FLAG_LOADING | FLAG_STALE) || hasWaiters(this)) {
 			COMPUTES[COMPUTE_COUNT++] = this;
@@ -3134,11 +2830,11 @@ ComputeProto._receive = function (depth) {
  */
 ComputeProto._dispose = function () {
 	let flag = this._flag;
-	/** The finalizers of a task's run still in flight are kept, for
+	/** The deferred fns of a task's run still in flight are kept, for
 	 *  cleanupRun. */
-	this._flag = FLAG_DISPOSED | (flag & FLAG_FINALIZE);
+	this._flag = FLAG_DISPOSED | (flag & (FLAG_DEFER | FLAG_REVOKE));
 	clearSubs(this);
-	dropDeps(this, flag);
+	clearDeps(this);
 	if (this._fib !== null) {
 		ART._dropFiber(this);
 	}
@@ -3150,7 +2846,9 @@ ComputeProto._dispose = function () {
 		ART._wakeLog(log);
 	}
 	let error = this._hooks !== null ? clearHooks(this) : null;
-	endContext(this);
+	if (DEV) {
+		endContext(this);
+	}
 	this._fn = this._value = this._fib = null;
 	return error;
 };
@@ -3165,6 +2863,10 @@ ComputeProto._dispose = function () {
 function equal(eq) {
 	if (DEV) {
 		checkCurrent(this);
+	}
+	/** From outside its run, it would mark the run in flight or the next. */
+	if (!isActive(this)) {
+		throw new Error(INACTIVE);
 	}
 	this._flag =
 		(this._flag & ~(FLAG_EQUAL | FLAG_MUTABLE)) |
@@ -3189,6 +2891,9 @@ ComputeProto.refuse = function (val) {
 	if (DEV) {
 		checkCurrent(this);
 	}
+	if (!isActive(this)) {
+		throw new Error(INACTIVE);
+	}
 	this._flag |= this._flag & FLAG_ASYNC ? FLAG_REFUSE : FLAG_ERROR;
 	return val instanceof Defect ? val : new Defect(val, REFUSE);
 };
@@ -3201,17 +2906,15 @@ ComputeProto.refuse = function (val) {
 EffectProto._update = function () {
 	let time = TIME;
 	let flag = this._flag;
-	/** A locked node does not re-run: its flags stay, and the shield's
-	 *  release replays the change. Neither does a soft shield's while its
-	 *  run loads: the settle replays it. */
-	if (flag & (FLAG_SHIELD | FLAG_SOFT) && flag & (FLAG_SHIELD | FLAG_LOADING)) {
+	/** A soft shield's node does not re-run while its run loads: its
+	 *  flags stay, and the settle replays the change. */
+	if (flag & FLAG_SOFT && flag & FLAG_LOADING) {
 		return;
 	}
-	/** Tear down the previous activation's fiber: its controller is
-	 *  aborted whether the activation is in flight or has completed,
-	 *  as a compute's is. Done here rather than in _receive, so a
-	 *  pending notice that resolves to no change leaves its waiters
-	 *  and controller alone. */
+	/** Tear down the previous activation's fiber, whether the
+	 *  activation is in flight or has completed, as a compute's is.
+	 *  Done here rather than in _receive, so a pending notice that
+	 *  resolves to no change leaves its waiters alone. */
 	if (this._fib !== null) {
 		ART._resetFiber(this);
 		this._flag &= ~FLAG_SOFT;
@@ -3222,7 +2925,7 @@ EffectProto._update = function () {
 	if (flag & FLAG_LOADING) {
 		this._flag &= ~(FLAG_LOADING | FLAG_SUSPEND);
 	}
-	/** The new run ends the previous one: its finalizers run if it was
+	/** The new run ends the previous one: its deferred fns run if it was
 	 *  still in flight, after the abort, then its children and
 	 *  cleanups. Its recover handlers are dropped last, so they catch
 	 *  what the teardown throws; what they don't fails this run before
@@ -3246,7 +2949,7 @@ EffectProto._update = function () {
 
 	if (!(flag & (FLAG_TRACKING | FLAG_SETUP))) {
 		try {
-			let ctx = flag & FLAG_ASYNC ? ((base = ART._queuedWork()), ART._enterSpawn(this)) : this;
+			let ctx = flag & FLAG_ASYNC ? ((base = pendingWork()), ART._enterSpawn(this)) : this;
 			if (flag & FLAG_BOUND) {
 				let dep = this._dep1;
 				if (dep._flag & (FLAG_STALE | FLAG_PENDING)) {
@@ -3293,7 +2996,7 @@ EffectProto._update = function () {
 		 *  does. */
 		let threw = true;
 		try {
-			value = this._fn(flag & FLAG_ASYNC ? ((base = ART._queuedWork()), ART._enterSpawn(this)) : this, args);
+			value = this._fn(flag & FLAG_ASYNC ? ((base = pendingWork()), ART._enterSpawn(this)) : this, args);
 			threw = false;
 		} finally {
 			if (flag & FLAG_SETUP) {
@@ -3339,45 +3042,34 @@ EffectProto._update = function () {
 		}
 	}
 
-	/** Async, swept in its run, shielded, or with finalizers. A
-	 *  disposal waits for the run to end (dispose). The masks fold to
-	 *  one constant: a sync effect pays a single test. */
-	if (flag & (FLAG_ASYNC | FLAG_SHIELD | FLAG_DISPOSING | FLAG_FINALIZE)) {
-		/** Swept in its run: what the run linked after the sweep is
-		 *  unlinked again. A bound run links nothing. */
-		if ((flag & (FLAG_DISPOSING | FLAG_BOUND)) === FLAG_DISPOSING) {
-			clearDeps(this);
-		}
+	/** Async, or with deferred fns. The masks fold to one constant: a
+	 *  sync effect pays a single test. */
+	if (flag & (FLAG_ASYNC | FLAG_DEFER)) {
 		/** A spawn's run hands its result to the async runtime: a
 		 *  callback or a promise holds it loading. */
 		if (flag & FLAG_ASYNC && ART._runSpawn(this, value, flag, base)) {
 			return;
 		}
 		/** The run ends here: a suspend it made ends with it, and so
-		 *  does a soft
-		 *  shield: nothing could ask for a re-run while it ran. */
+		 *  does a soft shield: nothing could ask for a re-run while it
+		 *  ran. */
 		this._flag &= ~(FLAG_SETUP | FLAG_SUSPEND | FLAG_SOFT);
-		if (this._flag & FLAG_FINALIZE) {
-			unwrap(clearFinalize(this));
-		}
-		/** It ends here, and so does its shield. A node locked only
-		 *  by a shield below it keeps the lock. */
-		if (flag & FLAG_SHIELD) {
-			ART._unshield(this);
+		if (this._flag & (FLAG_DEFER | FLAG_REVOKE)) {
+			unwrap(clearDefers(this));
 		}
 	}
 };
 
 /**
  * Queues the effect: by level when it owns children, or carries
- * FLAG_SCOPE for the scopes it disposes, so that it runs before what it
- * owns; otherwise flat, after every level.
+ * FLAG_SCOPE for the roots it made and disposes, so that it runs before
+ * their effects; otherwise flat, after every level.
  * @this {Effect}
  * @returns {void}
  */
 EffectProto._receive = function () {
 	let flag = this._flag;
-	if (flag & (FLAG_SHIELD | FLAG_DISPOSING | FLAG_DISPOSED)) {
+	if (flag & FLAG_DISPOSED) {
 		return;
 	}
 	if (this._owned === null && !(flag & FLAG_SCOPE)) {
@@ -3392,16 +3084,12 @@ EffectProto._receive = function () {
  * @returns {Defect | Object | null} the teardown's error, if no handler took it
  */
 EffectProto._dispose = function () {
-	if (this._flag & FLAG_SHIELD) {
-		deferDispose(this);
-		return null;
-	}
 	let flag = this._flag;
-	/** The finalizers of a run still in flight are kept, for clearRun,
+	/** The deferred fns of a run still in flight are kept, for clearRun,
 	 *  and its recover handlers, for the teardown's error. */
-	this._flag = FLAG_DISPOSED | (flag & (FLAG_FINALIZE | FLAG_RECOVER));
-	dropDeps(this, flag);
-	/** As on a re-run: abort, then the finalizers of a run still in
+	this._flag = FLAG_DISPOSED | (flag & (FLAG_DEFER | FLAG_REVOKE | FLAG_RECOVER));
+	clearDeps(this);
+	/** As on a re-run: abort, then the deferred fns of a run still in
 	 *  flight, then the children, then the cleanups. */
 	if (this._fib !== null) {
 		ART._resetFiber(this);
@@ -3437,7 +3125,7 @@ SubscribeProto._update = function () {
  * @returns {void}
  */
 SubscribeProto._receive = function () {
-	if (!(this._flag & (FLAG_DISPOSING | FLAG_DISPOSED))) {
+	if (!(this._flag & FLAG_DISPOSED)) {
 		SUBSCRIBES[SUBSCRIBE_COUNT++] = this;
 	}
 };
@@ -3447,9 +3135,8 @@ SubscribeProto._receive = function () {
  * @returns {null} no error: a subscription has no teardown of its own
  */
 SubscribeProto._dispose = function () {
-	let flag = this._flag;
 	this._flag = FLAG_DISPOSED;
-	dropDeps(this, flag);
+	clearDeps(this);
 	this._fn = this._args = this._value = this._owner = null;
 	return null;
 };
@@ -3498,14 +3185,14 @@ function cleanup(fn) {
 }
 
 /**
- * Adds a cleanup or a finalizer to the node's hooks. Disposed, in its
+ * Adds a cleanup or a deferred fn to the node's hooks. Disposed, in its
  * teardown, on a re-run too, or a context that ended, its hooks have
  * run or run now: one added then, in a hook of the teardown or from a
  * listener that kept the context, runs at once, and what it throws goes to
  * the caller. It never joins the next run.
  * @param {Owner | Receiver | null} node
  * @param {function(): void} fn
- * @param {number} kind - 0 for a cleanup, or FLAG_FINALIZE
+ * @param {number} kind - 0 for a cleanup, FLAG_DEFER or FLAG_REVOKE
  * @returns {void}
  */
 function addHook(node, fn, kind) {
@@ -3542,51 +3229,33 @@ RootProto.cleanup = EffectProto.cleanup = ComputeProto.cleanup = cleanup;
 RootProto.recover = EffectProto.recover = recover;
 
 /**
- * Registers a finalize callback that runs immediately when this
- * activation completes, regardless of error. Effect-level `finally`.
+ * Defers fn to the end of this activation, whether it succeeds or
+ * fails, as Go's defer does to the end of a function: the last
+ * deferred runs first.
  * @this {Effect}
  * @param {function(): void} fn
  */
-function finalize(fn) {
+function defer(fn) {
 	if (DEV) {
 		checkCurrent(this);
 	}
-	addHook(this, fn, FLAG_FINALIZE);
+	addHook(this, fn, FLAG_DEFER);
 }
 
-/** finalize on Effect and Compute: a task's run ends as a spawn's does. */
-EffectProto.finalize = ComputeProto.finalize = finalize;
-
-/**
- * Ends this owner's tree: no handler is asked, and nothing in it runs
- * again from now. The tick's flush disposes it and throws a FATAL:
- * outside anod, that is now, so the caller gets the FATAL. Otherwise
- * UNWIND is thrown, to stop the code that runs, and the tree is torn
- * down when the tick ends: once the run, the root's fn or the step is
- * done. Given a Defect, it escalates its error.
- * @this {Owner}
- * @param {*} val
- * @returns {void}
- */
-EffectProto.fatal = RootProto.fatal = function (val) {
-	if (DEV) {
-		checkCurrent(this);
-	}
-	let node = nodeOf(this);
-	killTree(node, val instanceof Defect ? val.error : val);
-	if (IDLE) {
-		flush();
-	}
-	throw UNWIND;
-};
+/** defer on Effect and Compute: a task's run ends as a spawn's does. */
+EffectProto.defer = ComputeProto.defer = defer;
 
 /**
  * c.loading(): checks if one or more tasks are currently loading.
- * Subscribes to each task as a dep (so the caller re-runs when they
- * settle). Accepts a single task or an array of tasks. Subscribes
- * through c.error(), which tracks like c.get() but never throws for an
- * errored task: checking errors is c.error()'s job. With no argument,
- * checks what the node has read so far in its run.
+ * Accepts a single task or an array of tasks. It walks them in order,
+ * each read as a dep through c.error(), which tracks like c.get() but
+ * never throws for an errored task, and stops at the first that loads:
+ * the answer depends on that one alone until it ends, and the walk
+ * starts over then, as an array wait does. A task's loading state is a
+ * sender of its own (statusOf), linked after it: the one that loads, or
+ * every one if none does, as any of them that starts loading changes
+ * the answer. Only those readers hear a change of loading alone. With
+ * no argument, checks what the node has read so far in its run.
  *
  * Usage: `if (c.loading([taskA, taskB])) return;`
  *
@@ -3600,19 +3269,30 @@ function loadingOf(tasks) {
 	}
 	if (tasks === void 0) {
 		/** The global `c` and a root read nothing. */
-		return this._type & TYPE_RECEIVER ? depsLoading(this) : false;
+		if (!(this._type & TYPE_RECEIVER)) {
+			return false;
+		}
+		tasks = readTasks(this);
 	}
 	let list = Array.isArray(tasks);
 	let count = list ? tasks.length : 1;
-	let loading = false;
 	for (let i = 0; i < count; i++) {
 		let task = list ? /** @type {Array<Sender>} */(tasks)[i] : /** @type {Sender} */(tasks);
 		this.error(task);
 		if (task._flag & FLAG_LOADING) {
-			loading = true;
+			this.get(ART._status(/** @type {Compute} */(task)));
+			return true;
 		}
 	}
-	return loading;
+	/** None loads: any that starts to changes the answer. Only a task
+	 *  ever loads. */
+	for (let i = 0; i < count; i++) {
+		let task = list ? /** @type {Array<Sender>} */(tasks)[i] : /** @type {Sender} */(tasks);
+		if (task._flag & FLAG_ASYNC && !(task._flag & FLAG_DISPOSED)) {
+			this.get(ART._status(/** @type {Compute} */(task)));
+		}
+	}
+	return false;
 }
 
 /**
@@ -3652,18 +3332,21 @@ ClockProto.error = ComputeProto.error = errorOf;
  * with a write that takes the place of a load. Useful for manual
  * staleness detection across async boundaries. A disposed node's is
  * -1, which matches no activation: a listener that checks its version
- * bails out, as it does after a re-run.
+ * bails out, as it does after a re-run. Its cleanups, which run while
+ * the disposal tears its run down, still get that run's number.
  * @this {Receiver}
  * @returns {number}
  */
 ComputeProto.version = EffectProto.version = function () {
-	return this._flag & FLAG_DISPOSED ? -1 : runOf(this);
+	return (this._flag & (FLAG_DISPOSED | FLAG_CLEANING)) === FLAG_DISPOSED ? -1 : runOf(this);
 };
 
 /**
  * Ends the context of the node's activation, if it has one. Called once
  * its teardown is done, so that its cleanups may still use it, and when
- * a run fails before its fn gets a new one.
+ * a run fails before its fn gets a new one. Development build only, as
+ * the contexts are, and so are nodeOf() and liveOf(): production calls
+ * none of them.
  * @param {Receiver | Owner} node
  * @returns {void}
  */
@@ -3702,8 +3385,8 @@ function liveOf(ctx) {
 /**
  * The node's activation: the time its run started, or a write took its
  * run's place. A step records it, and runs only while it is the
- * same. _time is that too until a guard moves it on (unguard): it
- * is what the node has seen its deps up to. Only a task and a spawn
+ * same. _time is that too until a write takes the run's place (only
+ * a task's or a channel's can): it is what the node has seen its deps up to. Only a task and a spawn
  * wait, and each has a fiber from its first run (enterTask): a node
  * without one has no step, and _time serves.
  * @param {Owner | Receiver} node
@@ -3725,7 +3408,19 @@ function runSteps() {
 	let count = STEP_COUNT;
 	STEPS = takeSpare();
 	STEP_COUNT = 0;
-	ART._drainSteps(steps, count);
+	for (let i = 0; i < count; i += 5) {
+		let fn = steps[i];
+		let node = steps[i + 1];
+		let a = steps[i + 2];
+		let b = steps[i + 3];
+		let c = steps[i + 4];
+		steps[i] = steps[i + 1] = steps[i + 2] = steps[i + 3] = steps[i + 4] = null;
+		try {
+			fn(node, a, b, c);
+		} catch (err) {
+			collect(err);
+		}
+	}
 	SPARE_STEPS = steps;
 }
 
@@ -3736,22 +3431,13 @@ function runSteps() {
  * when idle runs the drain for it at once: writes and disposes made by
  * cleanups join the same transaction and flush once the whole subtree is
  * disposed, so nothing being torn down re-runs. An effect's live owner
- * then drops it from `_owned`. A locked node waits for the shields under
- * it; `force` ends them and disposes it now, also after a plain
- * dispose() it is waiting on. A cleanup on the node runs once it is
- * torn down: at once, once the running drain has disposed it, or once
- * the locks it waits for end.
+ * then drops it from `_owned`. A cleanup on the node runs once it is
+ * torn down: at once, or once the running drain has disposed it.
  * @param {Disposer} node
- * @param {boolean=} force
  * @returns {void}
  */
-function disposeNode(node, force) {
-	if (force === true) {
-		/** A shield anywhere under it locks it. Inside a run or
-		 *  a transaction, it is scheduled as any disposal is: the node
-		 *  that asked may be in the subtree, and finishes its run first. */
-		runOrPost(node, forceDispose);
-	} else if (!(node._flag & FLAG_DISPOSED)) {
+function disposeNode(node) {
+	if (!(node._flag & FLAG_DISPOSED)) {
 		DISPOSES[DISPOSER_COUNT++] = node;
 		if (IDLE) {
 			flush();
@@ -3760,70 +3446,52 @@ function disposeNode(node, force) {
 }
 
 /**
- * c.dispose(node, force): disposes the node (disposeNode). In a step, it
+ * c.dispose(node): disposes the node (disposeNode). In a step, it
  * takes effect when the step ends, with the step's writes, as c.set()
  * does; through an ended context, it throws. Without a node, a node's
  * context disposes its own.
  * @this {Receiver}
  * @param {Disposer=} node
- * @param {boolean=} force
  * @returns {void}
  */
-function contextDispose(node, force) {
+function contextDispose(node) {
 	if (DEV) {
 		checkCurrent(this);
 	}
 	if (IDLE) {
 		ended(this);
 	}
-	disposeNode(node !== void 0 ? node : this, force);
+	disposeNode(node !== void 0 ? node : this);
 }
 
 /**
  * The global `c` has no node of its own, and no step.
  * @this {Receiver}
  * @param {Disposer=} node
- * @param {boolean=} force
  * @returns {void}
  */
-ClockProto.dispose = function (node, force) {
+ClockProto.dispose = function (node) {
 	if (DEV) {
 		checkCurrent(this);
 	}
 	if (node !== void 0) {
-		disposeNode(node, force);
+		disposeNode(node);
 	}
 };
 RootProto.dispose = ComputeProto.dispose = EffectProto.dispose = contextDispose;
 
 /**
- * Disposes the root: its children first, then its cleanups. A locked
- * root waits for the shields under it.
+ * Disposes the root: its children first, then its cleanups.
  * @this {Root}
  * @returns {Defect | Object | null} the teardown's error, if no handler took it
  */
 RootProto._dispose = function () {
-	if (this._flag & FLAG_SHIELD) {
-		deferDispose(this);
-		return null;
-	}
 	/** Its recover handlers are kept, for the teardown's error. */
 	this._flag = FLAG_DISPOSED | (this._flag & FLAG_RECOVER);
 	let error = clearRun(this);
-	this._owned = null;
-	return error;
-};
-
-/**
- * Disposes the scope as a root, and lets go of its owner and its args.
- * @this {Scope}
- * @returns {Defect | Object | null}
- */
-ScopeProto._dispose = function () {
-	let error = RootProto._dispose.call(this);
-	if (this._flag & FLAG_DISPOSED) {
-		this._owner = this._args = null;
-	}
+	/** It lets go of its owner, which may live on: the caller read it
+	 *  first, for the teardown's error. */
+	this._owned = this._owner = null;
 	return error;
 };
 
@@ -3846,10 +3514,8 @@ function addOwned(owner, child) {
 /**
  * Gives a new node to the context that creates it, before its first
  * run: an owner adopts it, so a child that throws on its first run is
- * owned already, and a bound node links its dep. Made in a swept
- * subtree, it is born swept: it links nothing, and its dep is a
- * reference (sweep); an effect still runs once now if it is due. A
- * disposed owner creates nothing.
+ * owned already, and a bound node links its dep. A disposed owner
+ * creates nothing.
  * @param {Owner | Clock} owner
  * @param {Receiver} node
  * @returns {void}
@@ -3862,9 +3528,7 @@ function own(owner, node) {
 	if (flag & FLAG_DISPOSED) {
 		throw new Error(ILLEGAL_READ);
 	}
-	if (flag & FLAG_DISPOSING) {
-		node._flag = (node._flag | FLAG_DISPOSING) & ~(FLAG_TRACKING | FLAG_SETUP);
-	} else if (node._flag & FLAG_BOUND) {
+	if (node._flag & FLAG_BOUND) {
 		node._dep1slot = connect(/** @type {Sender} */(node._dep1), node, -1);
 	}
 	if (owner._type & TYPE_OWNER) {
@@ -3898,70 +3562,100 @@ function clearOwned(owner) {
 }
 
 /**
- * Tears down what an owner's run made: the finalizers of a run still in
+ * Tears down what an owner's run made: the deferred fns of a run still in
  * flight, its children, then its cleanups. The first error, a
  * child's teardown's included, goes to the run's own recover handlers,
- * which are dropped after; the others are suppressed. After a c.fatal(),
- * until the flush ends, no handler is asked: it is suppressed too.
+ * which are dropped after; the others are suppressed.
  * @param {Owner} owner
- * @returns {Defect | Object | null} the error, if no handler took it, or
- *     UNWIND if a c.fatal() in it ended the owner's tree
+ * @returns {Defect | Object | null} the error, if no handler took it
  */
 function clearRun(owner) {
 	let error = clearHooks(owner);
-	if (error !== null && !isKilled(owner)) {
+	if (error !== null) {
+		/** The handlers are the ending run's: a hook they register runs
+		 *  at once, and never joins the next run. */
+		let flag = owner._flag;
+		owner._flag = flag | FLAG_CLEANING;
 		error = checkRecover(owner, /** @type {Defect} */(error), declined(owner, /** @type {Defect} */(error)));
-	}
-	/** A c.fatal() in it, or in a handler, froze the owner: the run it
-	 *  was about to start is aborted. No handler is asked about the
-	 *  teardown's error: the caller gets it. */
-	if (isKilled(owner)) {
-		suppress(error);
-		error = owner._flag & FLAG_DISPOSING ? UNWIND : null;
+		owner._flag &= flag | ~FLAG_CLEANING;
 	}
 	if (owner._flag & FLAG_RECOVER) {
 		takeHooks(owner, FLAG_RECOVER);
 	}
 	/** The run's teardown is done: a spawn's context ends with it. */
-	endContext(owner);
+	if (DEV) {
+		endContext(owner);
+	}
 	return error;
 }
 
 /**
- * Runs a node's teardown: the finalizers of a run still in flight, its
- * children, last created first, then its cleanups, last registered
- * first. Each is taken off the node before any of them runs, so each
- * runs exactly once; the recover handlers stay, for the teardown's
- * error (clearRun). It runs with FLAG_CLEANING set, after the abort:
- * the finalizers see the run's aborted controller, as the cleanups do.
+ * Runs a node's teardown: the revoke hooks and then the deferred fns of a
+ * run still in flight, its children, last created first, then its
+ * cleanups, last registered first. Each is taken off the node before
+ * any of them runs, so each runs exactly once; the recover handlers
+ * stay, for the teardown's error (clearRun). It runs with FLAG_CLEANING
+ * set: a hook added meanwhile runs at once (addHook).
  * @param {Owner | Receiver} node
  * @returns {Defect | Object | null} the first error, see callHooks()
  */
 function clearHooks(node) {
 	let flag = node._flag;
 	node._flag = flag | FLAG_CLEANING;
-	let error = flag & FLAG_FINALIZE ? clearFinalize(node) : null;
+	let error = flag & FLAG_REVOKE ? runHooks(node, FLAG_REVOKE) : null;
 	let mark = ERRORS.length;
+	if (flag & FLAG_DEFER) {
+		error = firstAt(error, runHooks(node, FLAG_DEFER), mark);
+		mark = ERRORS.length;
+	}
 	if (node._owned !== null) {
 		error = firstAt(error, clearOwned(/** @type {Owner} */(node)), mark);
 		mark = ERRORS.length;
 	}
-	let list = node._hooks !== null ? takeHooks(node, 0) : null;
-	if (list !== null) {
-		if (DEV) {
-			error = firstAt(error, devRun(node, callHooks, list, 0), mark);
-		} else {
-			error = firstAt(error, callHooks(list, 0), mark);
-		}
+	if (node._hooks !== null) {
+		error = firstAt(error, runHooks(node, 0), mark);
 	}
 	node._flag &= flag | ~FLAG_CLEANING;
 	return error;
 }
 
 /**
+ * Takes the node's hooks of one kind off it, and calls them.
+ * @param {Owner | Receiver} node
+ * @param {number} kind - 0 for the cleanups, FLAG_DEFER or FLAG_REVOKE
+ * @returns {Defect | null} the first error, see callHooks()
+ */
+function runHooks(node, kind) {
+	let list = takeHooks(node, kind);
+	if (list === null) {
+		return null;
+	}
+	if (DEV) {
+		/** Revoke hooks are outside code, as a listener is (devFree). */
+		return kind === FLAG_REVOKE ? devFree(callHooks, list, kind) : devRun(node, callHooks, list, kind);
+	}
+	return callHooks(list, kind);
+}
+
+/**
+ * Revokes the run of a lazy task that went stale while loading (flush):
+ * its revoke hooks run, as a teardown's first stage would. Its answer is
+ * dropped, and its deferred fns and cleanups wait for the re-run or the
+ * disposal.
+ * @param {Compute} node
+ * @returns {Defect | null} the first error, see callHooks()
+ */
+function revokeRun(node) {
+	let flag = node._flag;
+	node._flag = flag | FLAG_CLEANING;
+	let error = runHooks(node, FLAG_REVOKE);
+	node._flag &= flag | ~FLAG_CLEANING;
+	return error;
+}
+
+/**
  * Runs a compute's teardown before its run, which it marks running
- * already: the teardown is outside the run, as an effect's is, and
- * after the abort: its finalizers see the aborted controller too.
+ * already: the teardown is outside the run, as an effect's is.
  * @param {Compute} node
  * @returns {Defect | Object | null} the first error, see callHooks()
  */
@@ -3970,35 +3664,48 @@ function cleanupRun(node) {
 	let error = clearHooks(node);
 	node._flag |= FLAG_RUNNING;
 	/** The run's teardown is done: a task's context ends with it. */
-	endContext(node);
+	if (DEV) {
+		endContext(node);
+	}
 	return error;
 }
 
 /**
- * Runs a node's finalizers, first registered first. They are taken off
- * the node before any of them runs, and its cleanups stay.
+ * Ends a run that finished, failed or not: its revoke hooks are dropped
+ * unrun, as nothing can revoke it any more, and its deferred fns run,
+ * last registered first. Its cleanups stay.
  * @param {Owner | Receiver} node
  * @returns {Defect | null} the first error, see callHooks()
  */
-function clearFinalize(node) {
-	let list = /** @type {!Function | !Array} */(takeHooks(node, FLAG_FINALIZE));
-	if (DEV) {
-		return devRun(node, callHooks, list, FLAG_FINALIZE);
+function clearDefers(node) {
+	if (node._flag & FLAG_REVOKE) {
+		takeHooks(node, FLAG_REVOKE);
 	}
-	return callHooks(list, FLAG_FINALIZE);
+	/** A deferred fn that defers another: it belongs to the run that is
+	 *  ending, and runs in this end, never the next run's. */
+	let error = null;
+	while (node._flag & FLAG_DEFER) {
+		let err = runHooks(node, FLAG_DEFER);
+		if (error === null) {
+			error = err;
+		} else if (err !== null) {
+			suppress(err);
+		}
+	}
+	return error;
 }
 
 /**
- * Runs the finalizers of a task's or a spawn's run at its end. One that
+ * Runs the deferred fns of a task's or a spawn's run at its end. One that
  * throws fails a run that ended without an error; a failed run keeps
- * its own, read first, in case a finalizer disposes the node.
+ * its own, read first, in case a deferred fn disposes the node.
  * @param {AsyncReceiver} node
  * @param {*} value - what the run ends with
- * @returns {*} that value, or the finalizer's Defect
+ * @returns {*} that value, or the deferred fn's Defect
  */
-function endFinalize(node, value) {
+function endDefers(node, value) {
 	let failed = node._flag & FLAG_ERROR;
-	let error = clearFinalize(node);
+	let error = clearDefers(node);
 	if (error !== null) {
 		if (failed) {
 			suppress(error);
@@ -4014,7 +3721,8 @@ function endFinalize(node, value) {
  * Adds a hook to the node's hooks (see Hooks).
  * @param {Owner | Receiver} node
  * @param {Function} fn
- * @param {number} kind - 0 for a cleanup, FLAG_FINALIZE or FLAG_RECOVER
+ * @param {number} kind - 0 for a cleanup, FLAG_DEFER, FLAG_REVOKE or
+ *     FLAG_RECOVER
  * @returns {void}
  */
 function hook(node, fn, kind) {
@@ -4024,7 +3732,7 @@ function hook(node, fn, kind) {
 		node._hooks = fn;
 	} else {
 		if (typeof list === "function") {
-			list = node._hooks = [list, flag & (FLAG_FINALIZE | FLAG_RECOVER)];
+			list = node._hooks = [list, flag & (FLAG_DEFER | FLAG_REVOKE | FLAG_RECOVER)];
 		}
 		list.push(fn, kind);
 	}
@@ -4033,10 +3741,12 @@ function hook(node, fn, kind) {
 
 /**
  * Takes the hooks of one kind off the node, before any of them runs, so
- * each runs exactly once. The others stay, in order. A finalizer or a
- * recover handler is only taken from a node that has one.
+ * each runs exactly once. The others stay, in order. A deferred fn, a
+ * revoke hook or a recover handler is only taken from a node that has
+ * one.
  * @param {Owner | Receiver} node
- * @param {number} kind - 0 for the cleanups, FLAG_FINALIZE or FLAG_RECOVER
+ * @param {number} kind - 0 for the cleanups, FLAG_DEFER, FLAG_REVOKE
+ *     or FLAG_RECOVER
  * @returns {Hooks} the single fn if it is of that kind, or the list the
  *     kind was taken from, for callHooks() to pick it from
  */
@@ -4045,7 +3755,7 @@ function takeHooks(node, kind) {
 	let flag = node._flag;
 	node._flag = flag & ~kind;
 	if (typeof list === "function") {
-		if ((flag & (FLAG_FINALIZE | FLAG_RECOVER)) !== kind) {
+		if ((flag & (FLAG_DEFER | FLAG_REVOKE | FLAG_RECOVER)) !== kind) {
 			return null;
 		}
 		node._hooks = null;
@@ -4053,7 +3763,7 @@ function takeHooks(node, kind) {
 	}
 	/** Cleanups alone are all taken. */
 	let kept = null;
-	if (flag & (FLAG_FINALIZE | FLAG_RECOVER)) {
+	if (flag & (FLAG_DEFER | FLAG_REVOKE | FLAG_RECOVER)) {
 		for (let i = 0; i < list.length; i += 2) {
 			if (list[i + 1] !== kind) {
 				if (kept === null) {
@@ -4063,21 +3773,19 @@ function takeHooks(node, kind) {
 			}
 		}
 	}
-	node._hooks = kept;
+	/** One left is a single fn again: the flags still say its kind. */
+	node._hooks = kept !== null && kept.length === 2 ? kept[0] : kept;
 	return list;
 }
 
 /**
- * Calls the cleanups or the finalizers in a node's hooks: a single fn,
- * which its caller knows is of that kind, or the pairs of that kind.
- * One that throws does not stop the rest: the first error is returned,
- * for the caller to raise once the teardown has finished, and the
- * others are suppressed. A c.fatal() only cut its callback short, so
- * UNWIND is no error: one of the node's own tree is seen by isKilled()
- * (see clearRun).
+ * Calls the hooks of one kind in a node's hooks, last registered first,
+ * as a stack unwinds: a single fn, which its caller knows is of that
+ * kind, or the pairs of that kind. One that throws does not stop the
+ * rest: the first error is returned, for the caller to escalate once the
+ * teardown has finished, and the others are suppressed.
  * @param {Function | Array<Function | number>} list
- * @param {number} kind - 0 for the cleanups, last registered first, or
- *     FLAG_FINALIZE, first registered first
+ * @param {number} kind - 0 for the cleanups, FLAG_DEFER or FLAG_REVOKE
  * @returns {Defect | null}
  */
 function callHooks(list, kind) {
@@ -4086,9 +3794,7 @@ function callHooks(list, kind) {
 		return callOne(list);
 	}
 	let error = null;
-	let count = list.length;
-	for (let i = 0; i < count; i += 2) {
-		let j = kind === 0 ? count - 2 - i : i;
+	for (let j = list.length - 2; j >= 0; j -= 2) {
 		if (list[j + 1] === kind) {
 			/** What a call suppressed came first: its own error goes after. */
 			let err = callOne(/** @type {Function} */(list[j]));
@@ -4103,17 +3809,15 @@ function callHooks(list, kind) {
 }
 
 /**
- * Calls one cleanup or finalizer, see callHooks().
+ * Calls one cleanup or deferred fn, see callHooks().
  * @param {Function} fn
- * @returns {Defect | null} what it threw, unless it was UNWIND
+ * @returns {Defect | null} what it threw
  */
 function callOne(fn) {
 	try {
 		fn();
 	} catch (err) {
-		if (err !== UNWIND) {
-			return failure(err);
-		}
+		return failure(err);
 	}
 	return null;
 }
@@ -4155,95 +3859,6 @@ function purge(owner) {
 }
 
 /**
- * Whether a walk up the owners goes on through `node`: an owner that
- * is not torn down. One whose disposal waits (FLAG_HELD) still counts.
- * @param {Owner | Receiver | Clock} node
- * @returns {boolean}
- */
-function isOwner(node) {
-	return (node._type & TYPE_OWNER) !== 0 && !(node._flag & FLAG_DISPOSED);
-}
-
-/**
- * Sweeps the subtree of an owner that only ends in its disposal: a
- * c.fatal() ended its tree, or its disposal is held for its shields. It
- * is disposed in part, once: every node in it leaves its deps, and is
- * no longer tracking, so no change reaches it
- * again and nothing links it again. A compute keeps its last value.
- * Its teardown later does the rest. Activations in flight go on, and a
- * run in progress unlinks what it linked after the sweep when it ends.
- * The walk is a queue, WALK, as waitsOn()'s: it runs no code of
- * anyone's, so it never nests, and the order a sweep takes is no
- * matter.
- * @param {Owner | Receiver} node
- * @returns {void}
- */
-function sweepTree(node) {
-	let list = WALK;
-	let count = 1;
-	list[0] = node;
-	for (let i = 0; i < count; i++) {
-		node = /** @type {Owner | Receiver} */(list[i]);
-		list[i] = null;
-		let flag = node._flag;
-		if (!(flag & (FLAG_DISPOSED | FLAG_DISPOSING))) {
-			/** A root tracks nothing. */
-			if (node._type & TYPE_RECEIVER) {
-				sweep(/** @type {Receiver} */(node));
-			} else {
-				node._flag = flag | FLAG_DISPOSING;
-			}
-			let owned = node._owned;
-			if (owned !== null) {
-				let len = owned.length;
-				for (let j = 0; j < len; j++) {
-					list[count++] = owned[j];
-				}
-			}
-		}
-	}
-}
-
-/**
- * Disposes a receiver in part: unlinks it from its deps, and clears its
- * tracking, so nothing links it again. An
- * effect or subscription loses its stale bits, so a queued run is skipped. A
- * compute is fixed at the graph as it is now: up to date, a read gets
- * its value; stale, pending (its deps can no longer be checked) or never
- * run (LAZY), it is stale, and runs once when read, linking nothing. A
- * bound node keeps _dep1 to read, unlinked. Its teardown leaves its deps
- * alone (FLAG_DISPOSING).
- * @param {Receiver} node
- * @returns {void}
- */
-function sweep(node) {
-	let flag = node._flag;
-	let stale = node._type & TYPE_SENDER && flag & (FLAG_STALE | FLAG_PENDING) ? FLAG_STALE : 0;
-	node._flag = ((flag | FLAG_DISPOSING) & ~(FLAG_TRACKING | FLAG_SETUP | FLAG_STALE | FLAG_PENDING)) | stale;
-	if (flag & FLAG_BOUND) {
-		clearReceiver(node._dep1, node._dep1slot);
-	} else {
-		clearDeps(node);
-	}
-}
-
-/* Disposal of a shielded owner: deferred, or forced. The shields
- * themselves are the async runtime's (c.shield()). */
-
-/**
- * Records the disposal of a locked owner, which waits until the shields
- * under it release. It is not marked disposed until then, so it
- * still reads and creates children. Its subtree is swept meanwhile
- * (sweepTree).
- * @param {Owner} node
- * @returns {void}
- */
-function deferDispose(node) {
-	node._flag |= FLAG_HELD;
-	sweepTree(node);
-}
-
-/**
  * Removes `item` from an unordered list without allocating: the last
  * item takes its place.
  * @template T
@@ -4261,25 +3876,6 @@ function unlist(list, item) {
 		list[i] = last;
 	}
 	return true;
-}
-
-/**
- * dispose(true), run as a transaction at idle, or by the drain when
- * made while busy (runOrPost). A locked node has every shield under it
- * ended, its own included, and is disposed now. The shielded
- * activations are dropped at their next suspend, and what they deferred
- * is not replayed, since the disposal takes it. An owner above that
- * this frees replays its own deferred request. The shields may have
- * ended meanwhile: then it is a plain disposal, if one is left.
- * @param {Owner} node
- * @returns {void}
- */
-function forceDispose(node) {
-	if (node._flag & FLAG_SHIELD) {
-		ART._forceShield(node);
-	} else if (!(node._flag & FLAG_DISPOSED)) {
-		DISPOSES[DISPOSER_COUNT++] = node;
-	}
 }
 
 /* Errors: classifying, collecting, recovering. */
@@ -4312,7 +3908,9 @@ function boundValue(node, dep) {
 			return void 0;
 		}
 	}
-	endContext(node);
+	if (DEV) {
+		endContext(node);
+	}
 	/** A running dep is a cycle, as c.get() reads it. */
 	if (flag & FLAG_RUNNING) {
 		throw defect(new Error(CYCLE));
@@ -4365,15 +3963,12 @@ function classify(error, keep) {
 
 /**
  * A value that becomes a node's value: a compute's or a task's. A
- * REFUSE stays. A FATAL thrown back into a node, by a
- * flush that a write in it started, is a PANIC there.
+ * REFUSE stays.
  * @param {*} error
  * @returns {Defect}
  */
 function defect(error) {
-	/** A c.fatal() in the fn ended the node's tree: it is read as the
-	 *  disposed node it is about to be. UNWIND is never a value. */
-	return classify(error === UNWIND ? new Error(ILLEGAL_READ) : error, REFUSE | PANIC);
+	return classify(error, REFUSE | PANIC);
 }
 
 /**
@@ -4412,20 +4007,16 @@ function addError(list, error) {
 /**
  * Records an error no handler took, for the running flush, or the
  * transaction it runs in, to throw once it ends: a Defect, or a value
- * anything threw, unless it was UNWIND, which only unwinds. It leaves
- * anod as the Defect the caller gets: a REFUSE no node checked is a
- * PANIC, as in failure(). A FATAL stays: it is a flush's, thrown
- * through a fn or a callback.
+ * anything threw. It leaves anod as the Defect the caller gets: a
+ * REFUSE no node checked is a PANIC, as in failure().
  * @param {*} error
  * @returns {void}
  */
 function collect(error) {
-	if (error !== UNWIND) {
-		/** It goes before the errors suppressed while it was handled,
-		 *  which then have their place too. */
-		addAt(classify(error, PANIC | FATAL), TAIL);
-		TAIL = ERRORS.length;
-	}
+	/** It goes before the errors suppressed while it was handled,
+	 *  which then have their place too. */
+	addAt(failure(error), TAIL);
+	TAIL = ERRORS.length;
 }
 
 /**
@@ -4447,11 +4038,11 @@ function addAt(error, at) {
 /**
  * Records an error that happened while another was being handled, which
  * no handler is asked about: the caller gets it, after the others.
- * @param {Defect | Object | null} error - null and UNWIND are no error
+ * @param {Defect | Object | null} error - null is no error
  * @returns {void}
  */
 function suppress(error) {
-	if (error !== null && error !== UNWIND) {
+	if (error !== null) {
 		addError(ERRORS, /** @type {Defect} */(error));
 	}
 }
@@ -4470,7 +4061,7 @@ function firstAt(error, err, mark) {
 	if (error === null) {
 		return err;
 	}
-	if (err !== null && err !== UNWIND) {
+	if (err !== null) {
 		let added = addAt(/** @type {Defect} */(err), mark);
 		if (TAIL > mark) {
 			TAIL += added;
@@ -4481,8 +4072,8 @@ function firstAt(error, err, mark) {
 
 /**
  * One Defect for a list of single Defects: a new one for the main error,
- * the first of the highest type, with the others in its `inner`, in
- * order. A lone error is itself.
+ * the first, with the others in its `inner`, in order. Every error that
+ * leaves anod is a panic (collect). A lone error is itself.
  * @param {Array<Defect>} list - taken over
  * @returns {Defect}
  */
@@ -4490,15 +4081,8 @@ function joinAll(list) {
 	if (list.length === 1) {
 		return list[0];
 	}
-	let top = 0;
-	for (let i = 1; i < list.length; i++) {
-		if (list[i].type > list[top].type) {
-			top = i;
-		}
-	}
-	let main = list[top];
+	let main = list.shift();
 	let error = new Defect(main.error, main.type);
-	list.splice(top, 1);
 	error.inner = list;
 	return error;
 }
@@ -4525,12 +4109,11 @@ function joinTwo(error, thrown) {
  * that returns has handled the error, whatever it returns. One that
  * throws passes its own error on, to the next handler and then up the
  * owner chain, as a panic in a Go deferred call replaces the one being
- * recovered. A handler that calls c.fatal() ends the walk: its tree is
- * dead already.
+ * recovered.
  * @param {Owner | Receiver} owner
  * @param {Defect} error
  * @param {boolean=} rethrown - error is a creation error the owners
- *  declined (UNHANDLED): only handlers registered since are asked
+ *  declined (UNHANDLED_OWNERS): only handlers registered since are asked
  * @returns {Defect | null} null if a handler took it, or the error to pass on
  */
 function checkRecover(owner, error, rethrown) {
@@ -4543,9 +4126,9 @@ function checkRecover(owner, error, rethrown) {
 		let count = single ? 2 : list.length;
 		let skip = 0;
 		if (rethrown) {
-			let j = UNHANDLED.indexOf(owner);
+			let j = UNHANDLED_OWNERS.indexOf(owner);
 			if (j !== -1) {
-				skip = /** @type {number} */(UNHANDLED[j + 1]);
+				skip = /** @type {number} */(UNHANDLED_OWNERS[j + 1]);
 			}
 		}
 		for (let i = 0; i < count; i += 2) {
@@ -4562,10 +4145,6 @@ function checkRecover(owner, error, rethrown) {
 					}
 					return null;
 				} catch (err) {
-					/** A c.fatal() of the handler's tree ends the walk. */
-					if (err === UNWIND) {
-						return null;
-					}
 					error = failure(err);
 				}
 			}
@@ -4615,113 +4194,32 @@ function bubble(owner, error, rethrown) {
 /**
  * Passes the error a disposal ended with on from `owner`, the disposed
  * node's owner, up. The flush throws one that no handler takes once it
- * ends. UNWIND, from a tree a c.fatal() ended, is no error.
+ * ends.
  * @param {Owner | null} owner
  * @param {Defect | Object} error
  * @returns {void}
  */
+function escalate(owner, error) {
+	error = bubble(owner, /** @type {Defect} */(error));
+	if (error !== null) {
+		collect(error);
+	}
+}
+
+/**
+ * raise(owner, error): hands an error a library caught to `owner`'s
+ * recover handlers and up, as a failed run's would go, for code that
+ * runs outside any run of the owner (a ref callback, a static mount),
+ * so that it needn't make an effect only to catch it. As a failure, a
+ * raw value is a PANIC. One that no handler takes is thrown: from the
+ * flush it was raised in, or at idle to the caller, once the writes
+ * the handlers made have landed.
+ * @param {Owner} owner
+ * @param {*} error
+ * @returns {void}
+ */
 function raise(owner, error) {
-	if (error !== UNWIND) {
-		error = bubble(owner, /** @type {Defect} */(error));
-		if (error !== null) {
-			collect(error);
-		}
-	}
-}
-
-/**
- * Marks the tree `node` is in for disposal, for c.fatal(). Its
- * outermost owner, a root or an effect made on the global `c`, is
- * swept, so nothing in it runs again, and queued: code of the tree may
- * still be on the stack, so the flush disposes it once that has
- * unwound. Its shields are ended now, so the disposal doesn't wait for
- * them, as dispose(true) does. Every other tree is left alone.
- * @param {Owner} node
- * @param {*} error - what c.fatal() was given
- * @returns {Owner} the outermost owner
- */
-function killTree(node, error) {
-	let fatal = new Defect(error, FATAL);
-	collect(fatal);
-	let top = node;
-	while (top._owner !== null && isOwner(top._owner)) {
-		top = top._owner;
-	}
-	KILLED.push(top, fatal);
-	if (top._flag & FLAG_SHIELD) {
-		ART._endShields(top);
-	}
-	sweepTree(top);
-	/** Queued even when disposed already, so that a flush runs and
-	 *  throws the FATAL. */
-	DISPOSES[DISPOSER_COUNT++] = top;
-	return top;
-}
-
-/**
- * Whether a c.fatal() ended the tree `node` is in, during the flush
- * that disposes it. The walk follows `_owner` alone: the tree may be
- * disposed already, which ends isOwner(), and it stops at a root or
- * at the global `c`. A compute has no owner to walk up: a task in the
- * tree was swept, which unlinked it from what it waits on, so nothing
- * resumes it, and the flush disposes it before idle.
- * @param {Owner | Subscribe | Receiver} node
- * @returns {boolean}
- */
-function isKilled(node) {
-	return killedTop(node) !== null;
-}
-
-/**
- * The top of the tree a c.fatal() ended that `node` is in, see isKilled().
- * @param {Owner | Subscribe | Receiver | null} node
- * @returns {Owner | Receiver | null}
- */
-function killedTop(node) {
-	if (KILLED.length !== 0) {
-		for (let next = node; next !== null; next = next._owner) {
-			if (KILLED.indexOf(next) !== -1) {
-				return /** @type {Owner | Receiver} */(next);
-			}
-		}
-	}
-	return null;
-}
-
-/**
- * Whether code in the tree under `top` runs: a node's fn, a step, a
- * guard, or a root's or a scope's fn. The runs nest, so that code is
- * on the stack below the caller. A scope is not in its owner's _owned,
- * and is not walked, as sweepTree() does not. The walk is a queue,
- * WALK, as sweepTree()'s: it runs no code of anyone's.
- * @param {Owner | Receiver | null} top
- * @returns {boolean}
- */
-function runsIn(top) {
-	if (top === null) {
-		return false;
-	}
-	let list = WALK;
-	let count = 1;
-	let found = false;
-	list[0] = top;
-	for (let i = 0; i < count; i++) {
-		let node = /** @type {Owner | Receiver} */(list[i]);
-		list[i] = null;
-		if (!found) {
-			if (isActive(/** @type {Receiver} */(node)) || node === GUARD) {
-				found = true;
-			} else {
-				let owned = node._owned;
-				if (owned !== null) {
-					for (let j = 0; j < owned.length; j++) {
-						list[count++] = owned[j];
-					}
-				}
-			}
-		}
-	}
-	return found;
+	transact(escalate, owner, failure(error));
 }
 
 /**
@@ -4732,12 +4230,12 @@ function runsIn(top) {
  * @returns {boolean}
  */
 function declined(node, error) {
-	return error === UNHANDLED[0] && node === UNHANDLED[2] && runOf(node) === UNHANDLED[1];
+	return error === UNHANDLED_ERR && node === UNHANDLED_OWNERS[0] && runOf(node) === UNHANDLED_RUN;
 }
 
 /**
  * Aborts an effect's run that threw: drops a held delivery, clears the
- * run's flags and `mask`, runs its finalizers, and ends the run.
+ * run's flags and `mask`, runs its deferred fns, and ends the run.
  * @param {Effect | Subscribe} node
  * @param {*} error
  * @param {number} mask
@@ -4748,8 +4246,8 @@ function abortRun(node, error, mask) {
 		ART._dropStep(/** @type {Effect} */(node));
 	}
 	node._flag &= ~(mask | FLAG_SUSPEND | FLAG_CALLBACK | FLAG_SOFT);
-	if (node._flag & FLAG_FINALIZE) {
-		suppress(clearFinalize(node));
+	if (node._flag & (FLAG_DEFER | FLAG_REVOKE)) {
+		suppress(clearDefers(node));
 	}
 	return endRun(node, failure(error));
 }
@@ -4758,8 +4256,7 @@ function abortRun(node, error, mask) {
  * Ends an effect's or subscription's failed run. Its own recover handlers are
  * asked first: one that takes the error keeps it alive. Otherwise its
  * owners' are asked, and it is disposed; the teardown's own error is
- * suppressed, as the run's comes first. The shield ends either way: a locked effect's
- * disposal waits for it, which a throwing teardown does not skip.
+ * suppressed, as the run's comes first.
  *
  * An error that runStart rethrew from one of node's own children has
  * been declined by node and its owners already, so they are not asked
@@ -4773,27 +4270,12 @@ function endRun(node, error) {
 	/** The record of who declined it, emptied once the walk below is
 	 *  done with it, so that it keeps no Defect, creator or owner chain
 	 *  alive. A handler may have made a new one meanwhile (runStart). */
-	let record = UNHANDLED;
+	let record = UNHANDLED_OWNERS;
 	/** Once: its owners are still looked up below. */
 	if (rethrown) {
-		UNHANDLED[0] = null;
+		UNHANDLED_ERR = null;
 	}
-	/** A c.fatal() cut the run short. */
-	let unwind = error.error === UNWIND;
-	/** Its tree is ended by a c.fatal(): no handler is asked, and the
-	 *  flush disposes it. */
-	if (isKilled(node)) {
-		if (rethrown) {
-			record.length = 0;
-		}
-		if (!unwind) {
-			suppress(error);
-		}
-		return null;
-	}
-	/** Another tree's c.fatal() only cut the run short, synchronously
-	 *  or before its wait: it ends, and so does its shield. */
-	let err = unwind ? null : checkRecover(node, error, rethrown);
+	let err = checkRecover(node, error, rethrown);
 	/** One its own handler threw instead is new to its owners. */
 	if (err !== null) {
 		error = bubble(node._owner, err, rethrown && err === error);
@@ -4802,36 +4284,14 @@ function endRun(node, error) {
 		record.length = 0;
 	}
 	if (err === null) {
-		if (node._flag & FLAG_SHIELD) {
-			ART._unshield(node);
-		}
 		return null;
 	}
-	/** Its own shield ends first, so that its disposal does not wait for
-	 *  it, and the teardown's error is suppressed here. */
-	let owner = node._owner;
-	let shielded = ART !== null && ART._freeLock(node);
-	/** Its handlers declined the run's error: not asked about it again. */
+	/** Its handlers declined the run's error: not asked about it again.
+	 *  The teardown's error is suppressed: the run's came first. */
 	if (node._flag & FLAG_RECOVER) {
 		takeHooks(node, FLAG_RECOVER);
 	}
-	try {
-		suppress(node._dispose());
-	} finally {
-		if (node._flag & FLAG_HELD) {
-			node._flag |= FLAG_FAILED;
-		}
-		/** Its flush may throw what it collected: the run's error, which
-		 *  came first, goes in front, unless an owner took it. A flush
-		 *  only throws a Defect. */
-		if (shielded) {
-			try {
-				ART._replay(owner);
-			} catch (thrown) {
-				error = joinTwo(error, thrown);
-			}
-		}
-	}
+	suppress(node._dispose());
 	return error;
 }
 
@@ -4841,8 +4301,7 @@ function endRun(node, error) {
  * Runs `fn` with the root node itself as the argument. Prototype methods
  * on Root (compute, effect, task, etc.) use `this` (the root) as the owner.
  * The fn is a run: what it writes, refreshes or disposes is queued, and
- * lands once it has returned, as one tick; a c.fatal() in it tears the
- * tree down then, and c.root() throws the FATAL. A root created inside a
+ * lands once it has returned, as one tick. A root created inside a
  * running node stays in its transaction, and the dependency fence is
  * kept. If `fn` or its tick throws, the caller never gets the root
  * back, so it is disposed, and the error is thrown first.
@@ -4851,8 +4310,7 @@ function endRun(node, error) {
  * @returns {void}
  */
 function startRoot(root, fn) {
-	/** Its fn is a run: a c.fatal() that ends its tree unwinds it
-	 *  (runStart). */
+	/** Its fn is a run. */
 	root._flag |= FLAG_RUNNING;
 	if (!IDLE) {
 		try {
@@ -4866,25 +4324,8 @@ function startRoot(root, fn) {
 			root._flag &= ~FLAG_RUNNING;
 			/** Its tree is marked for disposal, which the running flush
 			 *  takes, and the creator goes on. */
-			if (error !== UNWIND) {
-				disposeNode(root);
-				throw error;
-			}
-			/** A c.fatal() ended its own tree: c.root() throws the FATAL to
-			 *  the creator, which holds the root, and to no one else. The
-			 *  teardown waits for the tick. */
-			let i = KILLED.indexOf(root);
-			if (i !== -1) {
-				let fatal = /** @type {Defect} */(KILLED[i + 1]);
-				let j = ERRORS.indexOf(fatal);
-				if (j !== -1) {
-					ERRORS.splice(j, 1);
-					if (j < TAIL) {
-						TAIL--;
-					}
-				}
-				throw fatal;
-			}
+			disposeNode(root);
+			throw error;
 		}
 		return;
 	}
@@ -4900,10 +4341,8 @@ function startRoot(root, fn) {
 		root._flag &= ~FLAG_RUNNING;
 	} catch (error) {
 		root._flag &= ~FLAG_RUNNING;
-		if (error !== UNWIND) {
-			collect(error);
-			DISPOSES[DISPOSER_COUNT++] = root;
-		}
+		collect(error);
+		DISPOSES[DISPOSER_COUNT++] = root;
 	} finally {
 		IDLE = true;
 	}
@@ -4941,12 +4380,9 @@ function startEffect(node) {
  * Runs a new effect's first activation, and handles the error it
  * throws. The effect's handlers and owner chain see it once. If none
  * handles it, the effect is disposed and the error is rethrown to the
- * creator, recorded in UNHANDLED with the creator's run, so the
+ * creator, recorded (UNHANDLED_ERR) with the creator's run, so the
  * creator's endRun for that run does not ask them again, even when a
  * callback fails it later.
- * UNWIND is rethrown when it ended the effect's own tree: the code that
- * created it is the tree's too, and unwinds; the flush throws a FATAL.
- * One of another tree only ended the effect's run.
  * @param {Effect | Subscribe} node
  * @returns {void}
  */
@@ -4957,22 +4393,17 @@ function runStart(node) {
 		/** Read first: the teardown clears node._owner. */
 		let creator = node._owner;
 		/** The creator's run: a later run of it has a new one. */
-		let owners = [null, runOf(/** @type {Receiver} */(creator))];
+		let run = runOf(/** @type {Receiver} */(creator));
+		let owners = [];
 		for (let owner = creator; owner !== null; owner = owner._owner) {
 			owners.push(owner, countRecover(owner));
 		}
 		let err = abortRun(node, error, 0);
 		if (err !== null) {
-			owners[0] = err;
-			UNHANDLED = owners;
+			UNHANDLED_ERR = /** @type {Defect} */(err);
+			UNHANDLED_RUN = run;
+			UNHANDLED_OWNERS = owners;
 			throw err;
-		}
-		/** Its tree ended while code in it runs: the code that created
-		 *  it unwinds too. With none running, it was created from
-		 *  outside the tree, through a context kept past its fn, and
-		 *  that code goes on. */
-		if (error === UNWIND && runsIn(killedTop(creator))) {
-			throw UNWIND;
 		}
 	}
 }
@@ -5034,10 +4465,11 @@ function requeue(queue, count, total) {
 }
 
 /**
- * Drains a queue of effect nodes: checks staleness, updates, handles
- * errors with finalize/recover/dispose, and collects the errors no
- * handler took.
- * @param {Array<Effect>} queue
+ * Drains a queue of effects or subscriptions: checks staleness,
+ * updates, handles errors with defer/recover/dispose, and collects the
+ * errors no handler took. A subscription that throws goes to its
+ * owners' handlers, and is disposed.
+ * @param {Array<Effect | Subscribe>} queue
  * @param {number} count
  * @returns {void}
  */
@@ -5048,52 +4480,15 @@ function flushEffects(queue, count) {
 		/** The pre-run check is inside the try: a throw from it, such as
 		 *  a cycle, is the node's error too, and the queue drains on. */
 		try {
-			/** A node swept after it was queued does not run. */
-			if (
-				(node._flag & (FLAG_STALE | FLAG_DISPOSING)) === FLAG_STALE ||
-				((node._flag & (FLAG_PENDING | FLAG_DISPOSING)) === FLAG_PENDING &&
-					needsUpdate(node))
-			) {
-				FENCE = SEED;
-				node._update();
-			} else if (!(node._flag & FLAG_DISPOSING)) {
-				node._flag &= ~(FLAG_STALE | FLAG_PENDING);
-			}
-		} catch (error) {
-			/** The throw ends the activation, a callback suspend's too, and
-			 *  its shield: a locked node is disposed once that releases.
-			 *  A throw before the run clears the flags that queued it. */
-			let err = abortRun(node, error, FLAG_STALE | FLAG_PENDING);
-			if (err !== null) {
-				collect(err);
-			}
-		}
-	}
-}
-
-/**
- * Drains the subscription queue: a subscription runs if its dep changed. One that
- * throws goes to its owners' handlers, and is disposed.
- * @param {number} count
- * @returns {void}
- */
-function flushSubscribes(count) {
-	for (let i = 0; i < count; i++) {
-		let node = SUBSCRIBES[i];
-		SUBSCRIBES[i] = null;
-		try {
-			/** A node swept after it was queued does not run. */
-			if (
-				(node._flag & (FLAG_STALE | FLAG_DISPOSING)) === FLAG_STALE ||
-				((node._flag & (FLAG_PENDING | FLAG_DISPOSING)) === FLAG_PENDING &&
-					needsUpdate(node))
-			) {
+			if (node._flag & FLAG_STALE || (node._flag & FLAG_PENDING && needsUpdate(node))) {
 				FENCE = SEED;
 				node._update();
 			} else {
 				node._flag &= ~(FLAG_STALE | FLAG_PENDING);
 			}
 		} catch (error) {
+			/** The throw ends the activation, a callback suspend's too. A
+			 *  throw before the run clears the flags that queued it. */
 			let err = abortRun(node, error, FLAG_STALE | FLAG_PENDING);
 			if (err !== null) {
 				collect(err);
@@ -5114,6 +4509,8 @@ function flush() {
 	}
 	/** @type {number} */
 	let cycle = 0;
+	/** @type {boolean} Whether the drain was stopped as a cycle once. */
+	let stopped = false;
 	/** @type {boolean} */
 	let idle = IDLE;
 	FLUSHING = true;
@@ -5131,7 +4528,7 @@ function flush() {
 					for (; i < count; i++) {
 						let node = DISPOSES[i];
 						/** Disposed already: queued twice, or with an owner
-						 *  that went first, or by killTree, to throw. */
+						 *  that went first. */
 						if (node._flag & FLAG_DISPOSED) {
 							DISPOSES[i] = null;
 							continue;
@@ -5147,7 +4544,7 @@ function flush() {
 							owner._flag |= FLAG_PURGE;
 						}
 						if (err !== null) {
-							raise(owner, err);
+							escalate(owner, err);
 						}
 					}
 				} while (DISPOSER_COUNT > count && ++cycle < 1e5);
@@ -5164,6 +4561,13 @@ function flush() {
 				 *  come after it. */
 				TIME++;
 			}
+			/** The write phase: the writes, then the steps they settled,
+			 *  whose writes drain in the same phase, until neither is
+			 *  left. A step runs before any compute or effect, so a
+			 *  reader sees a settle and its waiters' writes in one run,
+			 *  however the settle came. One round per step, never
+			 *  nested: a chain of waiters takes no stack. */
+			while ((SENDER_COUNT | STEP_COUNT) !== 0) {
 			if (SENDER_COUNT > 0) {
 				let count = 0;
 				let i = 0;
@@ -5192,9 +4596,11 @@ function flush() {
 					SENDERS[i] = UPDATES[i] = PAYLOADS[i] = null;
 				}
 				SENDER_COUNT = 0;
-				if (GUARD !== null) {
-					unguard();
-				}
+			}
+			if (STEP_COUNT === 0 || ++cycle >= 1e5) {
+				break;
+			}
+			runSteps();
 			}
 			if (COMPUTE_COUNT > 0) {
 				let count = COMPUTE_COUNT;
@@ -5202,16 +4608,16 @@ function flush() {
 					let node = COMPUTES[i];
 					COMPUTES[i] = null;
 					let flag = node._flag;
-					/** Swept after it was queued: it runs for a read alone,
-					 *  as in flushEffects. */
-					if (flag & FLAG_DISPOSING) {
-						continue;
-					}
 					/** A lazy task whose run went stale while loading: only
-					 *  its request is aborted, and it waits for a read. A
-					 *  soft shield's run goes on. */
+					 *  its run is revoked, and it waits for a read. A soft
+					 *  shield's run goes on. */
 					if ((flag & (FLAG_EAGER | FLAG_LOADING | FLAG_STALE | FLAG_SOFT)) === (FLAG_LOADING | FLAG_STALE) && !hasWaiters(node)) {
-						ART._abortCtrl(node);
+						if (flag & FLAG_REVOKE) {
+							let err = revokeRun(node);
+							if (err !== null) {
+								collect(err);
+							}
+						}
 						continue;
 					}
 					try {
@@ -5257,67 +4663,92 @@ function flush() {
 			}
 			if (SUBSCRIBE_COUNT > 0) {
 				let count = SUBSCRIBE_COUNT;
-				flushSubscribes(count);
+				flushEffects(SUBSCRIBES, count);
 				SUBSCRIBE_COUNT = SUBSCRIBE_COUNT > count ? requeue(SUBSCRIBES, count, SUBSCRIBE_COUNT) : 0;
 			}
 			if (cycle++ >= 1e5) {
-				collect(new Error(CYCLE));
-				for (let i = 0; i < SENDER_COUNT; i++) {
-					SENDERS[i]._flag &= ~FLAG_SCHEDULED;
+				if (stopRunaway(stopped)) {
+					break;
 				}
-				/** The slots let go of what they held: a dispose loop the guard
-				 *  stopped leaves nodes past its count. */
-				SENDERS.length = UPDATES.length = PAYLOADS.length = DISPOSES.length =
-					COMPUTES.length = RECEIVERS.length = SUBSCRIBES.length = 0;
-				for (let i = 0; i < LEVELS.length; i++) {
-					LEVELS[i] = 0;
-					SCOPES[i].length = 0;
-				}
-				DISPOSER_COUNT = SENDER_COUNT = COMPUTE_COUNT = SCOPE_COUNT = RECEIVER_COUNT = SUBSCRIBE_COUNT = 0;
-				GUARDS.length = GUARD_COUNT = GUARD_STEP_COUNT = STEP_COUNT = 0;
-				GUARD_STEPS = [];
-				STEPS = [];
-				if (GUARD !== null) {
-					GUARD._flag &= ~(FLAG_STALE | FLAG_PENDING);
-					GUARD = null;
-				}
-				break;
+				stopped = true;
+				cycle = 0;
 			}
 		} while (
 			(SENDER_COUNT |
+				STEP_COUNT |
 				DISPOSER_COUNT |
 				COMPUTE_COUNT |
 				SCOPE_COUNT |
 				RECEIVER_COUNT |
 				SUBSCRIBE_COUNT) !== 0
 		);
-		/** Drained. A writer whose guard fns only disposed, with no
-		 *  write after, is released here; else the next writer's guards
-		 *  land, and the drain goes on with their writes. */
-		if (GUARD !== null) {
-			unguard();
-		} else if (GUARD_COUNT > 0) {
-			landGuard();
-		} else if (STEP_COUNT > 0) {
-			runSteps();
-		} else {
+		/** Drained: the steps that waited behind their runs' writes run,
+		 *  now that those have landed and their effects have run. */
+		if (LATE_COUNT === 0) {
 			break;
 		}
+		let late = LATE;
+		LATE = STEPS;
+		STEPS = late;
+		STEP_COUNT = LATE_COUNT;
+		LATE_COUNT = 0;
 		}
 	} finally {
 		/** Only the outermost transaction goes back to idle. */
 		FLUSHING = false;
 		IDLE = idle;
-		if (KILLED.length !== 0) {
-			KILLED = [];
-		}
 		if (ERRORS.length !== 0) {
 			let list = ERRORS;
 			ERRORS = [];
 			TAIL = 0;
+			/** A creation error that reaches the caller is done with: its
+			 *  record (UNHANDLED_ERR) keeps no Defect or owner chain alive. */
+			if (idle) {
+				UNHANDLED_ERR = null;
+				UNHANDLED_OWNERS = [];
+			}
 			throw joinAll(list);
 		}
 	}
+}
+
+/**
+ * Stops a flush that runs away, as a cycle. The first stop drops the
+ * writes the dead pass made, and lets the work already in flight finish
+ * once (cutOff keeps it at the front of the write queue): nothing stays
+ * loading for good, and the steps the stop cut off fail with the cycle.
+ * A second stop, or one without the async runtime, drops everything,
+ * and the flush ends.
+ * @param {boolean} stopped - whether the flush has stopped once already
+ * @returns {boolean} whether the flush ends
+ */
+function stopRunaway(stopped) {
+	collect(new Error(CYCLE));
+	for (let i = 0; i < LATE_COUNT; i++) {
+		STEPS[STEP_COUNT + i] = LATE[i];
+		LATE[i] = null;
+	}
+	STEP_COUNT += LATE_COUNT;
+	LATE_COUNT = 0;
+	for (let i = 0; i < SENDER_COUNT; i++) {
+		SENDERS[i]._flag &= ~FLAG_SCHEDULED;
+	}
+	let end = stopped || ART === null;
+	let kept = end ? 0 : ART._cutOff(SENDERS, UPDATES, PAYLOADS, SENDER_COUNT, STEPS, STEP_COUNT);
+	/** The slots let go of what they held: a dispose loop the stop cut
+	 *  short leaves nodes past its count. */
+	SENDERS.length = UPDATES.length = PAYLOADS.length = SENDER_COUNT = kept;
+	DISPOSES.length = COMPUTES.length = RECEIVERS.length = SUBSCRIBES.length = 0;
+	for (let i = 0; i < LEVELS.length; i++) {
+		LEVELS[i] = 0;
+		SCOPES[i].length = 0;
+	}
+	DISPOSER_COUNT = COMPUTE_COUNT = SCOPE_COUNT = RECEIVER_COUNT = SUBSCRIBE_COUNT = 0;
+	if (end) {
+		STEP_COUNT = 0;
+		STEPS = [];
+	}
+	return end;
 }
 
 /**
@@ -5325,10 +4756,9 @@ function flush() {
  * refreshes or disposes is queued, and drains once it has returned;
  * busy, fn runs at once, inside the transaction already running. So
  * does anod when it runs user code at idle on its own, such as a settle
- * with its finalizers, recover handlers and callbacks, or dispose(true):
- * a callback continues its run, and a c.fatal() in it waits for it to
- * finish. What the flush has to throw then, a FATAL or a teardown's
- * error, it throws now: nothing else would. It is batch() too.
+ * with its deferred fns, recover handlers and callbacks, or a scope's
+ * disposal: a callback continues its run. What the flush has to throw then, a
+ * teardown's error, it throws now: nothing else would. It is batch() too.
  * @param {Function} fn
  * @param {*=} a
  * @param {*=} b
@@ -5384,14 +4814,13 @@ function refreshSender(sender) {
 
 /**
  * Whether a transaction left work for the flush: writes, disposals,
- * guarded writes, steps, queued nodes, or an error to throw.
+ * steps, queued nodes, or an error to throw.
  * @returns {boolean}
  */
 function queued() {
 	/** Counts, never negative: one test for all of them. */
 	return (
 		(ERRORS.length |
-			GUARD_COUNT |
 			STEP_COUNT |
 			SENDER_COUNT |
 			DISPOSER_COUNT |
@@ -5434,24 +4863,9 @@ function tick() {
 	return ++TIME;
 }
 
-/** @returns {boolean} Whether a guarded write holds its writer. */
-function guarding() {
-	return GUARD !== null;
-}
-
-/** @returns {number} How many writes are queued. */
-function senderCount() {
-	return SENDER_COUNT;
-}
-
-/** @returns {Sender | undefined} The last write queued. */
-function lastSender() {
-	return SENDERS[SENDER_COUNT - 1];
-}
-
-/** @returns {number} The writes, disposals and guards queued. */
+/** @returns {number} The writes and disposals queued. */
 function pendingWork() {
-	return SENDER_COUNT + DISPOSER_COUNT + GUARD_COUNT;
+	return SENDER_COUNT + DISPOSER_COUNT;
 }
 
 /**
@@ -5463,28 +4877,40 @@ function queueCompute(node) {
 }
 
 /**
- * Queues a settled step to run once the flush has drained (runSteps).
- * @param {AsyncReceiver} node
- * @param {number} time
+ * Queues a reaction, fn(node, a, b, c), to run once the flush has
+ * drained (runSteps).
+ * @param {function(?, ?, ?, ?): void} fn
+ * @param {*} node
+ * @param {*=} a
+ * @param {*=} b
+ * @param {*=} c
  * @returns {void}
  */
-function queueStep(node, time) {
+function queueStep(fn, node, a, b, c) {
 	let n = STEP_COUNT;
-	STEPS[n] = node;
-	STEPS[n + 1] = time;
-	STEP_COUNT = n + 2;
+	STEPS[n] = fn;
+	STEPS[n + 1] = node;
+	STEPS[n + 2] = a;
+	STEPS[n + 3] = b;
+	STEPS[n + 4] = c;
+	STEP_COUNT = n + 5;
 }
 
 /**
- * Queues a step that a guarded write resumed, to run once the writer is
- * released (runGuardSteps).
- * @param {AsyncReceiver} node
- * @param {number} time
+ * Queues fn(node, a) on LATE: a run's next step, once its writes have
+ * landed and their effects have run.
+ * @param {Function} fn
+ * @param {?} node
+ * @param {*=} a
  * @returns {void}
  */
-function queueGuardStep(node, time) {
-	GUARD_STEPS[GUARD_STEP_COUNT++] = node;
-	GUARD_STEPS[GUARD_STEP_COUNT++] = time;
+function queueLate(fn, node, a) {
+	let n = LATE_COUNT;
+	LATE[n] = fn;
+	LATE[n + 1] = node;
+	LATE[n + 2] = a;
+	LATE[n + 3] = LATE[n + 4] = void 0;
+	LATE_COUNT = n + 5;
 }
 
 /** The entries' exports: anod/core and anod/internal. */
@@ -5496,9 +4922,9 @@ export {
 	addOwned,
 	startRoot,
 	startEffect,
-	flush,
-	makeScope,
-	disposeScope
+	disposeRoot,
+	raise,
+	flush
 };
 /**
  * Everything the async runtime (_async.js) and the DOM modules (dom.js,
@@ -5521,55 +4947,49 @@ export const CORE = {
 	NOOP,
 	NOTIFY_DEPTH,
 	REGRET,
-	UNWIND,
 	addHook,
 	clearHooks,
 	clockSet,
 	clockTouch,
 	collect,
 	defect,
-	disposeScope,
-	endContext,
-	endFinalize,
+	endDefers,
 	endRun,
 	failRun,
 	failed,
 	failure,
 	flush,
 	flushing,
-	guarding,
 	hasWaiters,
 	idle,
 	install,
 	isActive,
-	isKilled,
-	isOwner,
 	keepPrev,
-	lastSender,
 	link,
-	liveOf,
 	makeCompute,
 	makeEffect,
-	makeScope,
 	needsUpdate,
-	nodeOf,
 	notify,
 	now,
 	peek,
 	pendingWork,
 	postSettle,
 	pull,
-	purge,
 	queueCompute,
-	queueGuardStep,
+	queueLate,
 	queueStep,
-	raise,
 	removeDep,
 	runOf,
-	senderCount,
-	suppress,
 	tick,
 	track,
 	transact,
 	unlist
 };
+
+/** The context helpers: the development build's async runtime reads
+ *  them off CORE, and production has no contexts. */
+if (DEV) {
+	CORE.endContext = endContext;
+	CORE.liveOf = liveOf;
+	CORE.nodeOf = nodeOf;
+}

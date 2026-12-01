@@ -6,8 +6,8 @@
  * classes (_nodes.js) as well as the interfaces (types.js), which
  * types.js can't, as the classes implement those.
  */
-import { Compute, Effect, Subscribe } from "./_nodes.js";
-import { Owner, Receiver, AsyncReceiver, Context } from "./types.js";
+import { Compute, Effect, Signal } from "./_nodes.js";
+import { AsyncReceiver, Context } from "./types.js";
 
 /**
  * @record
@@ -20,26 +20,28 @@ class AsyncRuntime {
 	 */
 	_writeTask(node, value) { }
 	/**
-	 * @param {Array<AsyncReceiver | number>} steps
+	 * @param {Array} senders
+	 * @param {Array<Function>} updates
+	 * @param {Array} payloads
 	 * @param {number} count
-	 * @returns {void}
+	 * @param {Array} steps
+	 * @param {number} stepCount
+	 * @returns {number}
 	 */
-	_drainSteps(steps, count) { }
+	_cutOff(senders, updates, payloads, count, steps, stepCount) { }
 	/**
 	 * @param {AsyncReceiver} node
 	 * @returns {void}
 	 */
 	_resetFiber(node) { }
-	/** @returns {number} */
-	_queuedWork() { }
 	/**
 	 * @param {Compute} node
-	 * @returns {Context}
+	 * @returns {Context | Compute} the node itself in production
 	 */
 	_enterTask(node) { }
 	/**
 	 * @param {Effect} node
-	 * @returns {Context}
+	 * @returns {Context | Effect} the node itself in production
 	 */
 	_enterSpawn(node) { }
 	/**
@@ -53,6 +55,17 @@ class AsyncRuntime {
 	 */
 	_runTask(node, value, state, flag, time, base) { }
 	/**
+	 * @param {Compute} task
+	 * @returns {Signal}
+	 */
+	_status(task) { }
+	/**
+	 * @param {Compute} task
+	 * @param {number} time
+	 * @returns {void}
+	 */
+	_statusChanged(task, time) { }
+	/**
 	 * @param {Effect} node
 	 * @param {*} value
 	 * @param {number} flag
@@ -64,9 +77,10 @@ class AsyncRuntime {
 	 * @param {Compute} node
 	 * @param {boolean} quiet
 	 * @param {boolean=} rerun
+	 * @param {number=} since
 	 * @returns {void}
 	 */
-	_settleNotify(node, quiet, rerun) { }
+	_settleNotify(node, quiet, rerun, since) { }
 	/**
 	 * @param {Compute} node
 	 * @returns {void}
@@ -78,40 +92,10 @@ class AsyncRuntime {
 	 */
 	_wakeLog(log) { }
 	/**
-	 * @param {Effect | Subscribe} node
-	 * @returns {void}
-	 */
-	_unshield(node) { }
-	/**
-	 * @param {Owner} node
-	 * @returns {void}
-	 */
-	_forceShield(node) { }
-	/**
 	 * @param {AsyncReceiver} node
 	 * @returns {void}
 	 */
 	_dropStep(node) { }
-	/**
-	 * @param {Owner} node
-	 * @returns {void}
-	 */
-	_endShields(node) { }
-	/**
-	 * @param {Owner | Receiver} node
-	 * @returns {boolean}
-	 */
-	_freeLock(node) { }
-	/**
-	 * @param {Owner | Receiver | null} node
-	 * @returns {void}
-	 */
-	_replay(node) { }
-	/**
-	 * @param {AsyncReceiver} node
-	 * @returns {void}
-	 */
-	_abortCtrl(node) { }
 }
 
 export { AsyncRuntime };

@@ -1,5 +1,7 @@
 import { describe, describeSrc, test, expect } from "#test-runner";
 import { c, FLAG_VISIT } from "#anod-internal";
+/** anod/internal is the sync engine alone: anod loads the async runtime. */
+import "#anod";
 import type { NodeFields } from "#anod-internal";
 import type { Task } from "#anod";
 

@@ -13,7 +13,6 @@ run("no-handle-as-context", {
 	invalid: [
 		{ code: `const app = c.root((r) => {}); app.effect(() => {});`, errors: handle },
 		{ code: `const app = c.root((r) => {}); app.set(s, 1);`, errors: handle },
-		{ code: `const app = c.root((r) => {}); app.fatal("x");`, errors: handle },
 		{ code: `let app; app = c.root((r) => {}); (app as any).compute(() => 1);`, errors: handle },
 		{ code: `const e = c.effect((e) => {}); e.get(s);`, errors: handle },
 		{ code: `const sp = c.spawn(async () => {}); sp.suspend(1);`, errors: handle },

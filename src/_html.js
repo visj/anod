@@ -20,18 +20,23 @@ const SUBMIT = 1;
 /**
  * The element a context's selectors are matched in: the nearest scope up
  * its owners that has one, the document if none does. An effect is not
- * a scope (its _args is its state): its scope is. A root has no _args,
- * and no owner: it is a tree of its own, matched in the document. A
- * mount's outer scope has none either: its fn's scopes are each
- * element's.
+ * a scope (its _args is its state): its scope is. A root has no _args
+ * field: it is a tree of its own, matched in the document, though its
+ * errors go on to its owner. A mount's outer scope has null _args: its
+ * fn's scopes are each element's.
  * @param {*} node - the context
  * @returns {Element | Document}
  */
 function scopeOf(node) {
 	for (let cur = node; cur !== null; cur = cur._owner) {
-		let args = cur._args;
-		if (!(cur._type & TYPE_RECEIVER) && args !== null && args !== void 0) {
-			return args;
+		if (!(cur._type & TYPE_RECEIVER)) {
+			let args = cur._args;
+			if (args === void 0) {
+				break;
+			}
+			if (args !== null) {
+				return args;
+			}
 		}
 	}
 	return document;

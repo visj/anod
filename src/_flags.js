@@ -13,14 +13,13 @@ const FLAG_STALE = 1 << 0;
 const FLAG_PENDING = 1 << 1;
 /** A compute has writes in the queue (writeCompute), until the tick
  *  commits them (commitCompute): a write made then doesn't bring it up
- *  to date again. LATER carries it while its steps wait. A signal's
+ *  to date again. A signal's
  *  writes need no mark: each is an entry, with its value as payload. */
 const FLAG_SCHEDULED = 1 << 2;
 /** On an owner, which is never written to: the dispose drain took a
  *  child of it down, and compacts its _owned (purge). */
 const FLAG_PURGE = FLAG_SCHEDULED;
-/** Torn down. A node whose disposal waits for its shields is FLAG_HELD
- *  until its teardown runs. */
+/** Torn down. */
 const FLAG_DISPOSED = 1 << 3;
 /** The value is a Fault: reading it throws its Defect. A channel's read
  *  gives the value with the failed writes taken back instead. */
@@ -33,11 +32,11 @@ const FLAG_MUTABLE = 1 << 5;
 const FLAG_RUNNING = 1 << 6;
 
 /* Bits 7 and up. Most belong to receivers (Compute, Effect, Subscribe).
- * The owners (Root, Effect) carry PURGE, HELD, SHIELD and RECOVER, any
- * owned node DISPOSING, and FLAG_VISIT goes on any node. A post's flags
- * are a few of a task's (see Post). A bit that only one kind of node
- * carries is shared with one only another kind carries. Bit 16 is
- * free; 10 is LAZY's, read at creation alone. */
+ * The owners (Root, Effect) carry PURGE and RECOVER, and FLAG_VISIT
+ * goes on any node. A post's flags are a few of a task's (see Post). A
+ * bit that only one kind of node carries is shared with one only
+ * another kind carries. Bit 25 is free; 10 is LAZY's, read at
+ * creation alone. */
 /** link() added a sender past the part of _deps it looks through: _deps
  *  may hold a copy, which settleDeps() drops when the activation ends.
  *  Otherwise it holds none, and the settle skips the sweep. A bit left
@@ -57,11 +56,9 @@ const FLAG_TRACKING = 1 << 11;
 /** On an owner whose _hooks holds a recover handler: a single fn is
  *  one. See Hooks. */
 const FLAG_RECOVER = 1 << 12;
-/** A shielded owner's disposal is held until its shields end. */
-const FLAG_HELD = 1 << 13;
-/** On a compute, which has no shields: c.equal() in this run, the new
- *  value counts as unchanged. c.equal(false) sets FLAG_MUTABLE instead. */
-const FLAG_EQUAL = FLAG_HELD;
+/** On a compute: c.equal() in this run, the new value counts as
+ *  unchanged. c.equal(false) sets FLAG_MUTABLE instead. */
+const FLAG_EQUAL = 1 << 13;
 /** A task or spawn: it may suspend, and a thenable its fn returns is
  *  waited on, and settles it. */
 const FLAG_ASYNC = 1 << 14;
@@ -70,17 +67,15 @@ const FLAG_ASYNC = 1 << 14;
 const FLAG_BOUND = 1 << 15;
 /** On an effect: queued by level, as an effect that owns children is,
  *  though it owns none. A library sets it on an effect that disposes
- *  scopes it made (Scope), so that it runs before their effects. */
+ *  roots it made, which its _owned doesn't hold, so that it runs before
+ *  their effects. */
 const FLAG_SCOPE = 1 << 16;
-/** Its cleanups, finalizers, or the abort before them, run now:
- *  controller() gives the aborted controller. */
+/** Its revoke hooks, deferred fns or cleanups run now: a hook added
+ *  meanwhile runs at once (addHook). */
 const FLAG_CLEANING = 1 << 17;
 /** Walking an array wait (waitArray): settleNotify neither subscribes
  *  it as a waiter nor wakes it as one: its walk rescans instead. */
 const FLAG_BLOCKED = 1 << 18;
-/** Locked, by a shield, its own or one below it: its re-run and its
- *  disposal wait until the lock ends (LOCKS). */
-const FLAG_SHIELD = 1 << 19;
 /** c.suspend() was called in this activation. With the callback form,
  *  the callback settles it. */
 const FLAG_SUSPEND = 1 << 20;
@@ -94,19 +89,18 @@ const FLAG_CURSOR = 1 << 22;
 /** Creation option: a compute re-runs in the flush when notified,
  *  instead of waiting for a read. */
 const FLAG_EAGER = 1 << 23;
-/** On a task or a spawn that called c.shield() without `true`: a soft
- *  shield. While its run loads, its own re-run waits, and follows when
- *  the run settles or fails. Unlike a shield (FLAG_SHIELD), it locks no
- *  owner, and holds no disposal. */
+/** On a task or a spawn whose _hooks holds a revoke hook (c.revoke()):
+ *  a teardown that ends its activation before it settled runs them
+ *  first, and so does the drop of a stale lazy task's run. A settle
+ *  drops them unrun (clearDefers). See Hooks. */
+const FLAG_REVOKE = 1 << 19;
+/** On a task or a spawn that called c.shield(): while its run loads,
+ *  its own re-run waits, and follows when the run settles or fails. It
+ *  holds no owner, and no disposal. */
 const FLAG_SOFT = 1 << 24;
-/** Swept, its teardown pending: the node holds no links and links
- *  nothing again (sweep). A bound node keeps _dep1 to read it, unlinked.
- *  A swept compute runs at most once more, if it had no valid value.
- *  Its teardown leaves its deps alone. */
-const FLAG_DISPOSING = 1 << 25;
-/** On a node whose _hooks holds a finalizer: a single fn is one, and
- *  the run's end runs them (clearFinalize). See Hooks. */
-const FLAG_FINALIZE = 1 << 26;
+/** On a node whose _hooks holds a deferred fn: a single fn is one, and
+ *  the run's end runs them (clearDefers). See Hooks. */
+const FLAG_DEFER = 1 << 26;
 /** A callback suspend was made while the fn, or a step's callback, still
  *  runs: a delivery is held in its fiber's _step until it returns. */
 const FLAG_CALLBACK = 1 << 27;
@@ -114,10 +108,6 @@ const FLAG_CALLBACK = 1 << 27;
  *  failed (_error). It becomes FLAG_ERROR when the activation settles, so
  *  readers never see the error flag next to the previous value. */
 const FLAG_REFUSE = 1 << 28;
-/** On an owner, which has no c.refuse(): its run failed and its
- *  disposal waits for a child's shield. No handler is asked about its
- *  teardown's error then either, as endRun() asks none now. */
-const FLAG_FAILED = FLAG_REFUSE;
 /* What a node is, fixed by its class: `_type` on the prototype. */
 /** Keeps an _owned list: a Root or an Effect, not the global `c` or an
  *  Subscribe. See isOwner(). */
@@ -135,11 +125,9 @@ const TYPE_RECEIVER = 4;
  *  31-bit Smi range under pointer compression. */
 const FLAG_VISIT = 1 << 29;
 
-/** A Defect's type, in order of severity: `type >= PANIC` is a panic or
- *  worse. */
+/** A Defect's type, in order of severity. */
 const REFUSE = 1;
 const PANIC = 2;
-const FATAL = 4;
 
 /* Creation options, passed in a factory's opts. A node's options are
  * fixed once it is created. */
@@ -175,31 +163,27 @@ export {
 	FLAG_LOADING,
 	FLAG_TRACKING,
 	FLAG_RECOVER,
-	FLAG_HELD,
 	FLAG_EQUAL,
 	FLAG_ASYNC,
 	FLAG_BOUND,
 	FLAG_SCOPE,
 	FLAG_CLEANING,
 	FLAG_BLOCKED,
-	FLAG_SHIELD,
 	FLAG_SUSPEND,
 	FLAG_SHUFFLE,
 	FLAG_CURSOR,
 	FLAG_EAGER,
 	FLAG_SOFT,
-	FLAG_DISPOSING,
-	FLAG_FINALIZE,
+	FLAG_DEFER,
+	FLAG_REVOKE,
 	FLAG_CALLBACK,
 	FLAG_REFUSE,
-	FLAG_FAILED,
 	TYPE_OWNER,
 	TYPE_SENDER,
 	TYPE_RECEIVER,
 	FLAG_VISIT,
 	REFUSE,
 	PANIC,
-	FATAL,
 	LAZY,
 	STABLE,
 	EAGER,

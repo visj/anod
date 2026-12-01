@@ -18,12 +18,11 @@ run("no-detached-context-method", {
 		{ code: `const set = c.set;`, errors: detached },
 		{ code: `c.effect((e) => { const get = e.get; get(s); });`, errors: detached },
 		{ code: `c.effect((e) => { [s].forEach(e.get); });`, errors: detached },
-		{ code: `c.effect((e) => { expect(e.fatal).toBeDefined(); });`, errors: detached },
+		{ code: `c.effect((e) => { expect(e.recover).toBeDefined(); });`, errors: detached },
 		{ code: `const { set, get } = c;`, errors: destructure },
 		{ code: `c.root((r) => { const { effect } = r; effect(() => {}); });`, errors: destructure },
 		{ code: `c.effect(({ get }) => { get(s); });`, errors: destructure },
 		{ code: `c.effect(s, (v, { set }) => { set(s, 1); });`, errors: destructure },
-		{ code: `c.effect((e) => { e.guard(({ set }) => { set(s, 1); }); });`, errors: destructure },
 		{ code: `let set; ({ set } = c);`, errors: destructure },
 	],
 });

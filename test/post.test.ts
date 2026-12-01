@@ -962,6 +962,26 @@ describe("c.post()", () => {
             expect([c.peek(outer), outer.is(Status.Error)]).toEqual([2, false]);
         });
 
+        test("a post made in a post whose fn then throws goes on, and sends its request", async () => {
+            const { request, sent, take } = requests();
+            const ch = c.channel(1);
+            expect(() => c.post(ch, (c) => {
+                c.set(ch, 2);
+                c.post(ch, (c) => {
+                    c.set(ch, (v) => v + 10);
+                    request(c, "inner");
+                });
+                request(c, "outer");
+                throw new Error("outer");
+            })).toThrow();
+            /** The outer post never was on the channel: its write is gone,
+             *  and the inner one's updater lands on the value from before. */
+            expect([c.peek(ch), ch.is(Status.Loading), sent]).toEqual([11, true, ["inner"]]);
+            take("inner").ok();
+            await tick();
+            expect([c.peek(ch), ch.is(Status.Loading), c.error(ch)]).toEqual([11, false, null]);
+        });
+
         test("a waiter in a batch reads the whole batch when it sees the error", () => {
             const s = c.signal(1), s2 = c.signal(10);
             const saw: string[] = [];
@@ -1247,14 +1267,14 @@ describe("c.post()", () => {
 
         test("to a loading task takes the load's place, and its late answer is dropped", async () => {
             let answer!: (value: number) => void;
-            let aborted = false;
+            let revoked = false;
             const t = c.task((c) => {
-                c.controller().signal.addEventListener("abort", () => { aborted = true; });
+                c.revoke(() => { revoked = true; });
                 return new Promise<number>((resolve) => { answer = resolve; });
             }, 0);
             expect(t.is(Status.Loading)).toBe(true);
             c.set(t, 5);
-            expect([c.peek(t), t.is(Status.Loading), aborted]).toEqual([5, false, true]);
+            expect([c.peek(t), t.is(Status.Loading), revoked]).toEqual([5, false, true]);
             answer(9);
             await tick();
             expect(c.peek(t)).toBe(5);
@@ -1523,104 +1543,6 @@ describe("c.post()", () => {
             expect(c.peek(t)).toBe(1);
         });
 
-        /** A post has no c.fatal(): an owner's, closed over, ends the
-         *  owner's tree. UNWIND is no failure of the post: its writes are
-         *  taken back, and the channel keeps no error. */
-        test("c.fatal() in a post's fn throws the FATAL to the creator, and the channel never sees the post", () => {
-            const ch = c.channel(1);
-            const seen: ((number | boolean)[])[] = [];
-            const view = c.root((r) => {
-                r.effect((c) => {
-                    seen.push([c.get(ch), c.loading(ch), c.error(ch) !== null]);
-                });
-            });
-            let after = false;
-            let caught = null;
-            try {
-                c.root((r) => {
-                    r.post(ch, (c) => {
-                        c.set(ch, 2);
-                        r.fatal("in fn");
-                        after = true;
-                    });
-                });
-            } catch (err) {
-                caught = err;
-            }
-            expect(caught instanceof Defect).toBe(true);
-            expect(caught.type).toBe(Defect.Fatal);
-            expect(caught.error).toBe("in fn");
-            expect(after).toBe(false);
-            expect(c.peek(ch)).toBe(1);
-            expect(ch.is(Status.Loading)).toBe(false);
-            expect(ch.is(Status.Error)).toBe(false);
-            expect(seen).toEqual([[1, false, false]]);
-            c.dispose(view);
-        });
-
-        test("c.fatal() in a post's step throws the FATAL to resolve()'s caller, tears the tree down, and takes the post's writes back", () => {
-            const ch = c.channel(1);
-            const seen: ((number | boolean)[] | string)[] = [];
-            const view = c.root((r) => {
-                r.effect((c) => {
-                    seen.push([c.get(ch), c.loading(ch), c.error(ch) !== null]);
-                });
-            });
-            let resolve!: (value: number) => void;
-            const tree = c.root((r) => {
-                r.effect((c) => {
-                    c.cleanup(() => seen.push("cleanup"));
-                });
-                r.post(ch, (c) => {
-                    c.set(ch, 2);
-                    c.suspend<number>((res) => {
-                        resolve = res;
-                    }, (v) => {
-                        c.set(ch, v);
-                        r.fatal("in step");
-                        seen.push("after");
-                    });
-                });
-            });
-            expect(seen).toEqual([[1, false, false], [2, true, false]]);
-            let caught = null;
-            try {
-                resolve(3);
-            } catch (err) {
-                caught = err;
-            }
-            expect(caught instanceof Defect).toBe(true);
-            expect(caught.type).toBe(Defect.Fatal);
-            expect(caught.error).toBe("in step");
-            expect(tree.is(Status.Disposed)).toBe(true);
-            expect(c.peek(ch)).toBe(1);
-            expect(ch.is(Status.Loading)).toBe(false);
-            expect(ch.is(Status.Error)).toBe(false);
-            expect(seen).toEqual([[1, false, false], [2, true, false], "cleanup", [1, false, false]]);
-            c.dispose(view);
-        });
-
-        test("c.fatal() in a post's request ends the post as no failure: the channel keeps no error", () => {
-            const ch = c.channel(1);
-            let caught = null;
-            try {
-                c.root((r) => {
-                    r.post(ch, (c) => {
-                        c.set(ch, 2);
-                        c.suspend(() => {
-                            r.fatal("in request");
-                        });
-                    });
-                });
-            } catch (err) {
-                caught = err;
-            }
-            expect(caught.type).toBe(Defect.Fatal);
-            expect(caught.error).toBe("in request");
-            expect(c.peek(ch)).toBe(1);
-            expect(ch.is(Status.Loading)).toBe(false);
-            expect(ch.is(Status.Error)).toBe(false);
-        });
     });
 
     describe("edges", () => {
@@ -1663,6 +1585,30 @@ describe("c.post()", () => {
             c.dispose(r);
             take("a").ok(3);
             expect([c.peek(t), t.is(Status.Loading)]).toEqual([3, false]);
+        });
+
+        test("posts made in a cleanup and in a recover handler run and land", () => {
+            const ch = c.channel(0);
+            const r = c.root((r) => {
+                r.recover(() => {
+                    r.post(ch, (c) => {
+                        c.set(ch, (v) => v + 1);
+                    });
+                });
+                r.effect((c) => {
+                    c.cleanup(() => {
+                        c.post(ch, (c) => {
+                            c.set(ch, (v) => v + 10);
+                        });
+                    });
+                });
+                r.effect(() => {
+                    throw new Error("x");
+                });
+            });
+            expect(c.peek(ch)).toBe(1);
+            c.dispose(r);
+            expect([c.peek(ch), ch.is(Status.Loading)]).toEqual([11, false]);
         });
 
         test("a channel disposed while a post is unsettled is left alone, and the post's other writes land", () => {

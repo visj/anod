@@ -41,7 +41,7 @@ function rule(name, description, messages, extra = {}) {
 const rules = {
 	"no-global-context-in-run": rule(
 		"no-global-context-in-run",
-		"Disallow the global c inside code anod runs: a run's fn, a cleanup, a guard, a post.",
+		"Disallow the global c inside code anod runs: a run's fn, a cleanup, a post.",
 		{
 			inside: "`c.{{method}}()` uses the global c inside code anod runs. Use the context its fn is given.",
 			viaCall: "{{callee}} uses the global c (line {{line}}), and is called here inside code anod runs. Pass it the run's context.",

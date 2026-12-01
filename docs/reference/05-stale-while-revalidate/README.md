@@ -9,7 +9,7 @@ When the page of a list changes, the screen shouldn't go blank. The old page sta
 ## anod
 
 ```js
-const list = c.task(page, (n, c) => api.page(n, c.controller().signal));
+const list = c.task(page, (n, c) => api.page(n, cancel(c)));
 
 c.effect((c) => {
 	const data = c.get(list);

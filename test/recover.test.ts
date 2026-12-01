@@ -348,7 +348,7 @@ describe("recover", () => {
         });
     });
 
-    describe("recover handlers in one list with the cleanups and finalizers", () => {
+    describe("recover handlers in one list with the cleanups and deferred fns", () => {
         test("a cleanup that throws at the re-run goes to its run's handler, registered after it", () => {
             const s = c.signal(0);
             const log: string[] = [];
@@ -370,7 +370,7 @@ describe("recover", () => {
             expect(log).toEqual(["run0", "rec0:c0", "run1", "clean1", "run2"]);
         });
 
-        test("finalizers run at the run's end; its cleanups and handler stay for the re-run", () => {
+        test("deferred fns run at the run's end; its cleanups and handler stay for the re-run", () => {
             const s = c.signal(0);
             const log: string[] = [];
             c.root(r => {
@@ -383,7 +383,7 @@ describe("recover", () => {
                             throw "boom";
                         }
                     });
-                    c.finalize(() => { log.push("fin" + v); });
+                    c.defer(() => { log.push("fin" + v); });
                     log.push("run" + v);
                 });
             });

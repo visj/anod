@@ -137,7 +137,10 @@ describeSrc("reads across steps keep one link", () => {
 				c.suspend(t, () => {});
 			}
 		];
-		for (const form of forms) {
+		/** c.loading(t) links t's loading state too, a sender of its own. */
+		const links = [1, 2, 1];
+		for (let f = 0; f < forms.length; f++) {
+			const form = forms[f];
 			const id = c.signal(0);
 			let t!: Task<number>, s!: Spawn;
 			const r = c.root((r) => {
@@ -149,7 +152,7 @@ describeSrc("reads across steps keep one link", () => {
 				c.set(id, i);
 			}
 			await settle();
-			expect(depCount(s)).toBe(1);
+			expect(depCount(s)).toBe(links[f]);
 			expect(subCount(t, s)).toBe(1);
 			expect(waiterCount(t)).toBe(0);
 			c.dispose(r);
@@ -266,7 +269,7 @@ describeSrc("waiter entries", () => {
 		expect(waiterCount(b)).toBe(0);
 	});
 
-	test("disposing the waiters empties the task's waiter list, a forced shielded one included", async () => {
+	test("disposing the waiters empties the task's waiter list, a shielded one included", async () => {
 		const d = deferred();
 		const t = c.task((c) => c.suspend(d.promise), 0);
 		const r1 = c.root((r) => {
@@ -283,14 +286,14 @@ describeSrc("waiter entries", () => {
 		const log: unknown[] = [];
 		const r2 = c.root((r) => {
 			r.spawn((c) => {
-				c.shield(true);
+				c.shield();
 				c.suspend(t, (v) => {
 					log.push(v);
 				});
 			});
 		});
 		c.dispose(r1);
-		c.dispose(r2, true);
+		c.dispose(r2);
 		expect(waiterCount(t)).toBe(0);
 		expect(t.is(Status.Loading)).toBe(true);
 		d.resolve(1);
@@ -377,7 +380,7 @@ describeSrc("waiter entries", () => {
 			sp = c.spawn((c) => {
 				c.suspend(t, (x) => {
 					c.cleanup(() => { });
-					c.controller();
+					c.revoke(() => { });
 					return x;
 				});
 			});
@@ -397,6 +400,8 @@ describeSrc("waiter entries", () => {
 		expect(sp._fib!._responds === null || sp._fib!._responds.length === 0).toBe(true);
 		/** One cleanup is held as a plain function, not a list. */
 		expect(typeof t._hooks).toBe("function");
+		/** The spawn's revoke hook is dropped when its step settles the
+		 *  run: the one cleanup left is a plain function again. */
 		expect(typeof sp._hooks).toBe("function");
 		expect((s._subs ? s._subs.length / 2 : 0) + (s._sub1 ? 1 : 0)).toBe(2);
 		c.dispose(r);
@@ -649,7 +654,7 @@ describeSrc("reads after a callback suspend in the fn", () => {
 
 /** A write from a node's own run flushes other nodes, which read some of the same senders. */
 describeSrc("a run that writes a signal keeps its deps", () => {
-	test("a shielded spawn replayed at release keeps its deps when its body writes a signal", async () => {
+	test("a shielded spawn that runs again once its run settles keeps its deps when its body writes a signal", async () => {
 		const s = c.signal(1);
 		const mode = c.signal(false);
 		const extra = c.signal(0);
@@ -659,7 +664,7 @@ describeSrc("a run that writes a signal keeps its deps", () => {
 		const sp = c.spawn((cx) => {
 			runs++;
 			cx.get(s);
-			cx.shield(true);
+			cx.shield();
 			cx.set(busy, runs);
 			if (cx.get(mode)) {
 				cx.get(extra);
@@ -720,8 +725,9 @@ describeSrc("a run that writes a signal keeps its deps", () => {
 	});
 
 	/**
-	 * The step's write lands before the task settles, and the settle finds
-	 * `k` unchanged: `k` does not re-run, and no effect runs inside its fn.
+	 * The task settles before the step's write lands. The write makes `k`
+	 * stale, and `k` runs again on the task's next read, with no effect
+	 * running inside its fn.
 	 */
 	test("a write from a task's step does not run a dep compute in the middle of its fn", async () => {
 		const s = c.signal(1);
@@ -754,7 +760,9 @@ describeSrc("a run that writes a signal keeps its deps", () => {
 		});
 		c.peek(t);
 		await settle();
-		expect(kRuns).toBe(2);
+		/** The step settled the run before its write landed: the task,
+		 *  which nothing reads, runs again on its next read. */
+		expect(kRuns).toBe(1);
 		c.peek(t);
 		expect(kRuns).toBe(2);
 		expect(nested).toBe(0);

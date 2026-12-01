@@ -18,7 +18,6 @@ run("no-async-sync-run", {
 		{ code: `c.root(async (r) => {});`, errors: async },
 		{ code: `c.mount("#a", async (r) => {});`, errors: async },
 		{ code: `c.effect(function* (e) { yield 1; });`, errors: async },
-		{ code: `c.effect((e) => { e.guard(async (g) => {}); });`, errors: async },
 		{ code: `c.effect((e) => { e.batch(async (b) => {}); });`, errors: async },
 		{ code: `c.root((r) => { r.cleanup(async () => {}); r.recover(async () => true); });`, errors: errors("async", 2) },
 		{ code: `const run = async (e) => {}; c.effect(run);`, errors: async },

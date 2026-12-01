@@ -1,4 +1,4 @@
-import { describe, test, expect, isFatal, errorsOf } from "#test-runner";
+import { describe, test, expect, errorsOf } from "#test-runner";
 import * as anod from "#anod";
 import * as internal from "#anod-internal";
 import * as core from "#anod-core";
@@ -72,7 +72,7 @@ describe("declarations", () => {
             c.task((cx) => Promise.resolve(1));
             c.spawn((cx) => {});
             c.post;
-            c.compute((cx) => cx.controller());
+            c.compute((cx) => cx.channel(0));
             c.root((cx) => cx.effect((ex) => ex.shield()));
             c.compute((cx) => cx.get(c.compute(() => 1)));
         `;
@@ -111,7 +111,7 @@ describe("declarations", () => {
         const { diagnostics } = compile(`
             import { c, Compute, Effect, Subscribe, Root, connect, addOwned, startEffect } from "./internal.js";
             const s = c.signal(1);
-            const owner = new Root();
+            const owner = new Root(null, -1);
             const node = new Effect(0, (v: number, c) => {}, s, owner);
             /** connect()'s doc names _dep1slot, which the public types do not declare. */
             type Slotted = { _dep1slot: number };
@@ -173,13 +173,12 @@ describe("declarations", () => {
             c.task((cx) => { throw "x"; });
             c.root((cx) => {
                 cx.recover((e: Defect) => {
-                    if (e.type !== Defect.Fatal) {
-                        return;
+                    if (e.type !== Defect.Panic) {
+                        throw e;
                     }
-                    cx.fatal(e);
                 });
                 cx.effect((cx) => { throw "x"; });
-                cx.spawn((cx) => { cx.fatal("x"); });
+                cx.spawn((cx) => { throw "x"; });
                 cx.peek(s);
             });
             try { c.set(s, 2); } catch (e) { if (e instanceof Defect && e.type !== Defect.Panic) { const inner: Defect[] | null = e.inner; } }
@@ -211,14 +210,14 @@ describe("declarations", () => {
             "c.post(n, (pc) => {});",
             "c.post(c.signal(0), (pc) => {});",
             "c.task(1);",
-            "n.is(Defect.Fatal);",
+            "new Defect('x', 4);",
             "c.compute((cx) => { cx.panic('x'); });",
             "n.get();",
             "c.compute(n, (v, cx) => cx.get(n));",
             "c.compute((cx) => cx.val(n));",
             "c.task((cx) => { cx.alive(); });",
             "c.recover(() => {});",
-            "c.compute((cx) => { cx.fatal('x'); });",
+            "c.effect((cx) => { cx.fatal('x'); });",
             "c.compute((cx) => { cx.recover(() => {}); });",
             "c.effect((cx) => { cx.refuse('x'); });",
             "n.stable();",

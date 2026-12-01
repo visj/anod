@@ -13,7 +13,7 @@ A request is made with the current auth token, and the token is refreshed while 
 const data = c.task((c) => {
 	const t = c.get(token);
 	c.shield();
-	return api.data(t, c.controller().signal);
+	return api.data(t, cancel(c));
 });
 ```
 

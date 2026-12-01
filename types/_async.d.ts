@@ -16,7 +16,6 @@ declare module "./internal.js" {
 		_waiters: Array<ReceiverFields> | null;
 		_res1: Compute | null;
 		_responds: Array<Compute> | null;
-		_controller: AbortController | null;
 		_run: number;
 		_ctx: object | null;
 		_step: Function | null | undefined;
@@ -27,7 +26,6 @@ declare module "./internal.js" {
 
 	/** A task or a spawn: settles a run, and fails it. */
 	interface AsyncFields {
-		_fiber(): Fiber;
 		_settle(value: unknown): void;
 		_error(err: unknown): void;
 		_readAsync(sender: SenderFields): unknown;

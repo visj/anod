@@ -1,4 +1,4 @@
-import { describe, describeSrc, test, expect, expectCollected, isFatal, deferred } from "#test-runner";
+import { describe, describeSrc, test, expect, expectCollected, deferred } from "#test-runner";
 import { c, Mode, Status, Defect } from "#anod";
 import { inspect } from "node:util";
 import type { Channel, Compute, Effect, Root, RootContext, Signal, Spawn, Subscribe } from "#anod";
@@ -257,30 +257,6 @@ describeSrc("subscriptions left after disposal", () => {
 		expect(subs(s)).toBe(0);
 	});
 
-	test("a held root's nodes are unlinked while it waits, and nothing the continuation reads or creates links after", async () => {
-		const s = c.signal(0);
-		let release!: () => void;
-		const r = c.root((r) => {
-			r.effect((cx) => cx.get(s));
-			r.subscribe(s, () => {});
-			r.spawn((cx) => {
-				cx.get(s);
-				cx.shield(true);
-				cx.suspend(new Promise<void>((res) => (release = res)), () => {
-					cx.get(s);
-					cx.effect((cx2) => cx2.get(s));
-				});
-			});
-		});
-		expect(subs(s)).toBe(3);
-		c.dispose(r);
-		expect(subs(s)).toBe(0);
-		release();
-		await settle();
-		expect(r.is(Status.Disposed)).toBe(true);
-		expect(subs(s)).toBe(0);
-	});
-
 	test("disposing a root while its spawn waits on its task leaves no subscription", async () => {
 		const id = c.signal(1);
 		let release!: (value: number) => void;
@@ -449,14 +425,13 @@ describeSrc("bound nodes over a disposed sender", () => {
 });
 
 /**
- * dispose(true) tears its tree down synchronously, so a node of the tree
- * that calls it is disposed while its fn is still on the stack. The run's
- * deps must not be linked to it afterwards.
+ * A node that disposes its own tree in its run is torn down once the
+ * run is done. The run's deps must not be linked to it afterwards.
  */
-describeSrc("a node disposed by dispose(true) in its own run", () => {
-	function held(r: RootContext) {
+describeSrc("a node that disposes its own tree in its run", () => {
+	function shielded(r: RootContext) {
 		r.spawn((cx) => {
-			cx.shield(true);
+			cx.shield();
 			cx.suspend(new Promise(() => {}), () => { });
 		});
 	}
@@ -465,11 +440,11 @@ describeSrc("a node disposed by dispose(true) in its own run", () => {
 		const a = c.signal(0);
 		const b = c.signal(0);
 		const r = c.root((r) => {
-			held(r);
+			shielded(r);
 			r.effect((cx) => {
 				cx.get(a);
 				cx.get(b);
-				cx.dispose(r, true);
+				cx.dispose(r);
 			});
 		});
 		expect(r.is(Status.Disposed)).toBe(true);
@@ -482,12 +457,12 @@ describeSrc("a node disposed by dispose(true) in its own run", () => {
 		const log: unknown[] = [];
 		let r;
 		r = c.root((r) => {
-			held(r);
+			shielded(r);
 			r.effect((cx) => {
 				const v = cx.get(s);
 				cx.cleanup(() => log.push("clean" + v));
 				if (v === 1) {
-					cx.dispose(r, true);
+					cx.dispose(r);
 					cx.get(a);
 					log.push("after");
 					cx.cleanup(() => log.push("late"));
@@ -506,11 +481,11 @@ describeSrc("a node disposed by dispose(true) in its own run", () => {
 		const log: unknown[] = [];
 		let r;
 		r = c.root((r) => {
-			held(r);
+			shielded(r);
 			const k = r.compute((cx) => {
 				const v = cx.get(s);
 				if (v === 1) {
-					cx.dispose(r, true);
+					cx.dispose(r);
 					cx.get(a);
 				}
 				return v;
@@ -520,181 +495,6 @@ describeSrc("a node disposed by dispose(true) in its own run", () => {
 		c.set(s, 1);
 		expect(log).toEqual(["E0", "E1"]);
 		expect([subs(s), subs(a)]).toEqual([0, 0]);
-	});
-});
-
-describeSrc("a node that calls c.fatal() in its own run", () => {
-	test("an effect that reads a, b, d and calls c.fatal() in its first run leaves no links", () => {
-		const a = c.signal(1);
-		const b = c.signal(2);
-		const d = c.signal(3);
-		let caught = null;
-		try {
-			c.root((r) => {
-				r.effect((cx) => {
-					cx.get(a);
-					cx.get(b);
-					cx.get(d);
-					cx.fatal("x");
-				});
-			});
-		} catch (e) {
-			caught = e;
-		}
-		expect(isFatal(caught)).toBe(true);
-		expect([subs(a), subs(b), subs(d)]).toEqual([0, 0, 0]);
-	});
-
-	test("a compute that reads a, b and calls its root's fatal() in its first run leaves no links", () => {
-		const a = c.signal(1);
-		const b = c.signal(2);
-		let caught = null;
-		try {
-			c.root((r) => {
-				r.compute((cx) => {
-					cx.get(a);
-					cx.get(b);
-					r.fatal("z");
-				});
-			});
-		} catch (e) {
-			caught = e;
-		}
-		expect(isFatal(caught)).toBe(true);
-		expect([subs(a), subs(b)]).toEqual([0, 0]);
-	});
-
-	test("a subscription that catches its root's fatal() in its first run leaves no links", () => {
-		const s1 = c.signal(1);
-		let caught = null;
-		try {
-			c.root((r) => {
-				r.subscribe(s1, () => {
-					try {
-						r.fatal("y");
-					} catch (e) {}
-				});
-			});
-		} catch (e) {
-			caught = e;
-		}
-		expect(isFatal(caught)).toBe(true);
-		expect(subs(s1)).toBe(0);
-	});
-
-	/** Regression: a dep the re-run read for the first time was still an
-	 *  unconnected placeholder when the sweep unlinked it, which crashed
-	 *  the sweep, so the tree was never torn down. */
-	test("an effect that calls c.fatal() in a re-run after reading a new dep: the tree is torn down and leaves no links", () => {
-		const a = c.signal(0);
-		const b = c.signal(0);
-		const n = c.signal(0);
-		const log: unknown[] = [];
-		let caught = null;
-		const r = c.root((r) => {
-			r.cleanup(() => log.push("root-clean"));
-			r.effect((cx) => {
-				cx.cleanup(() => log.push("sib-clean"));
-				log.push("sib" + cx.get(a));
-			});
-			r.effect((cx) => {
-				cx.get(a);
-				if (cx.get(n) === 1) {
-					cx.get(b);
-					cx.fatal("w");
-				}
-			});
-		});
-		try {
-			c.set(n, 1);
-		} catch (e) {
-			caught = e;
-		}
-		expect(isFatal(caught)).toBe(true);
-		expect(r.is(Status.Disposed)).toBe(true);
-		expect(log).toEqual(["sib0", "sib-clean", "root-clean"]);
-		expect([subs(a), subs(b), subs(n)]).toEqual([0, 0, 0]);
-	});
-
-	test("a spawn that calls c.fatal() in a callback step, having read signals before and in it, leaves no links", () => {
-		const a = c.signal(1);
-		const b = c.signal(2);
-		let res!: (value?: unknown) => void;
-		let caught = null;
-		const r = c.root((r) => {
-			const t = r.task((cx) => cx.suspend((resolve) => {
-				res = resolve;
-			}));
-			r.spawn((cx) => {
-				cx.get(a);
-				return cx.suspend(t, () => {
-					cx.get(b);
-					cx.fatal("v");
-				});
-			});
-		});
-		try {
-			res(1);
-		} catch (e) {
-			caught = e;
-		}
-		expect(isFatal(caught)).toBe(true);
-		expect(r.is(Status.Disposed)).toBe(true);
-		expect([subs(a), subs(b)]).toEqual([0, 0]);
-	});
-});
-
-describe("a node that calls c.fatal() in a re-run after reading a new dep", () => {
-	/** Regression: the sweep treated the unconnected new dep as a real link
-	 *  and unlinked the last subscriber of an unrelated tree instead. */
-	test("other trees keep their subscriptions to that dep", () => {
-		const a = c.signal(0);
-		const b = c.signal(0);
-		const n = c.signal(0);
-		const log: unknown[] = [];
-		c.root((r) => {
-			r.effect((cx) => log.push("Y" + cx.get(b)));
-			r.effect((cx) => log.push("Z" + cx.get(b)));
-		});
-		c.root((r) => {
-			r.effect((cx) => {
-				cx.get(a);
-				if (cx.get(n) === 1) {
-					cx.get(b);
-					cx.fatal("w");
-				}
-			});
-		});
-		expect(() => c.set(n, 1)).toThrow();
-		c.set(b, 1);
-		expect(log).toEqual(["Y0", "Z0", "Y1", "Z1"]);
-	});
-
-	test("a compute calling its root's fatal(): the tree is torn down", () => {
-		const b = c.signal(0);
-		const n = c.signal(0);
-		const log: unknown[] = [];
-		let k!: Compute<number>;
-		const r = c.root((r) => {
-			r.cleanup(() => log.push("root-clean"));
-			k = r.compute((cx) => {
-				if (cx.get(n) === 1) {
-					cx.get(b);
-					r.fatal("u");
-				}
-				return cx.get(n);
-			});
-		});
-		let caught = null;
-		try {
-			c.set(n, 1);
-			c.peek(k);
-		} catch (e) {
-			caught = e;
-		}
-		expect(isFatal(caught)).toBe(true);
-		expect(r.is(Status.Disposed)).toBe(true);
-		expect(log).toEqual(["root-clean"]);
 	});
 });
 
@@ -789,24 +589,6 @@ describeSrc("owner lists are compacted", () => {
 		expect(A._owned!.length).toBe(1);
 		c.dispose(r);
 		expect(log).toEqual(["kid0", "kid1", "kid2"]);
-	});
-	test("a shielded spawn disposed on its own leaves its owner's list once its shield releases", async () => {
-		const d = deferred();
-		let spawn!: Spawn;
-		const r1 = c.root((r) => {
-			r.effect(() => {});
-			spawn = r.spawn((sc) => {
-				sc.shield(true);
-				sc.suspend(d.promise, () => { });
-			});
-		});
-		c.dispose(spawn);
-		expect(r1._owned!.includes(spawn)).toBe(true);
-		d.resolve();
-		await settle();
-		expect(spawn.is(Status.Disposed)).toBe(true);
-		expect(r1._owned!.includes(spawn)).toBe(false);
-		c.dispose(r1);
 	});
 });
 

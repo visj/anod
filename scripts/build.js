@@ -18,7 +18,8 @@ const devDir = './dist/dev';
  * break every downstream build made against the old one.
  */
 const nameCachePath = path.resolve('./mangle.json');
-const typeFiles = ['./types/index.d.ts', './types/core.d.ts', './types/async.d.ts', './types/internal.d.ts', './types/dom.d.ts', './types/vdom.d.ts'];
+const typeFiles = ['./types/index.d.ts', './types/core.d.ts', './types/async.d.ts', './types/internal.d.ts'];
+/** anod/dom and anod/vdom are parked: their sources stay, unbuilt and untested, until they are brought up to date. */
 
 /**
  * Resolves src/_dev.js to src/_dev.prod.js, where DEV is false: rolldown
@@ -52,10 +53,6 @@ async function bundle(dev) {
              * export theirs.
              */
             internal: './src/internal.js',
-            /** anod/dom: installs its methods on the engine's contexts. */
-            dom: './src/dom.js',
-            /** anod/vdom: installs c.render() on the engine's contexts. */
-            vdom: './src/vdom.js',
         },
         /**
          * The async chunk imports the engine's flags: inline them, so that
@@ -130,8 +127,8 @@ async function emit(output, dir, dev, nameCache) {
                     reduce_funcs: false,
                 },
                 mangle: {
-                    /** Errors print as Defect { error, type } and Fatal { errors }. */
-                    reserved: ["Defect", "Fatal"],
+                    /** Errors print as Defect { error, type, inner }. */
+                    reserved: ["Defect"],
                     properties: {
                         regex: /^_/
                     }

@@ -1,6 +1,6 @@
-# Posts and guards
+# Posts
 
-Two writes with rules of their own. A post is a write to a channel that takes time: a guess shown at once, kept or dropped when the server answers. A guard is a write that doesn't run the node that made it again.
+A post is a write to a channel that takes time: a guess shown at once, kept or dropped when the server answers.
 
 ## Channels and posts: `c.channel()`, `c.post()`
 
@@ -93,48 +93,13 @@ function setQuantity(c, n) {
 c.post(qty, setQuantity, 3);
 ```
 
-* **Requests are sent in order.** A request passed to `c.suspend()` as a function is called when it is the post's turn: the posts to a channel send one at a time, in the order they started. Three clicks on a plus button send three requests, one after the other, while the count shows the last click at once. Posts to different channels send at once. A thenable passed to `c.suspend()` is a request already sent, which nothing can order: its answer is taken in the post's turn.
+* **Requests are sent in order.** A request passed to `c.suspend()` as a function is called when it is the post's turn: the posts to a channel send one at a time, in the order they started. Three clicks on a plus button send three requests, one after the other, while the count shows the last click at once. Posts to different channels send at once, so give writes that don't depend on each other channels of their own: a channel holding a whole list makes a slow request for one item hold back the requests for every other. A thenable passed to `c.suspend()` is a request already sent, which nothing can order: its answer is taken in the post's turn.
 * **An answer lands in its own post's place.** A write a post makes when its request is answered goes where its first write went: under the writes that other posts made since. The answer to the first click never overwrites the third.
 * **Values and updaters.** A value, `c.set(cart, 4)`, is what the channel shows until a later write. An updater, `c.set(cart, (v) => v + 1)`, is kept and replayed when the writes before it change: when an earlier post fails, or its answer differs from its guess.
 * **The channel is loading meanwhile.** From the time the tick that started the post lands, with its first writes, until the post settles, `is(Status.Loading)` is true, `c.loading(cart)` sees it, and a node that waits on the channel waits for the value the posts leave, or for their error.
 * **A plain updater written while posts are unsettled** is replayed like a post's, so a message the server pushes meanwhile is applied over a post's answer, not over its guess.
+* **A channel is never touched.** Its value is its writes applied in order, which a failed post applies again without its own: a change made in place can't be applied again, nor taken back. So `c.touch()` doesn't take a channel, posts or none: `c.set(cart, (list) => [...list, item])` is the change as an updater, which can.
 * **Nothing sees half a tick.** A post's request is sent, and its failure handled, once every write of the tick that started it has landed.
 * **A post runs to completion.** Nothing re-runs or disposes it, and it has no owner: the component that posted may unmount, and the post still lands on its channel.
 * **A throw while `c.post()` runs** is thrown to its caller, as a throw in an updater of `c.set()` is. Its writes to the channel are dropped, its request is never sent, and the channel never sees it: it doesn't load, and keeps no error. Its plain writes made before the throw land, as in `c.batch()`.
 * **Other writes are plain.** A post writes signals, computes, tasks and other channels as any run does: a plain write, which a failure doesn't undo. Only its own channel's writes are guesses.
-
-## Guarded writes: `c.guard()`
-
-A node that writes what it reads runs again: its write is a change like any other. Usually that's what you want. Sometimes the write *is* the node's own result, and running again only repeats the work. The classic case is a save that writes the server's copy back, with a timestamp the server added:
-
-```ts
-c.spawn((c) => {
-	c.suspend(api.save(c.get(draft)), (saved) => {
-		c.set(draft, saved); // runs the spawn again: it saves again, gets a new stamp, writes it...
-	});
-});
-```
-
-That is an endless save loop. `c.guard(fn)` makes the write without running its writer again:
-
-```ts
-c.spawn((c) => {
-	c.suspend(api.save(c.get(draft)), (saved) => {
-		c.guard((c) => c.set(draft, saved)); // saved once per edit
-	});
-});
-```
-
-Everything else that reads `draft` sees the new copy. Only the spawn that wrote it doesn't run.
-
-* **It lands when the flush its writer ran in has drained**, before the write that started that flush returns: everything else that flush runs has run, and only then do the writer's guards land, together, in a commit of their own. A guard made in a step lands once the flush that the step ran in has drained. What `fn` writes lands together, a guard made inside `fn` joins it, and all of a writer's guards land as one.
-* **It guards the writer through computes too.** A compute over `draft` that the spawn reads doesn't run it again either. That compute is brought up to date as the guard lands, so a later change to it from anywhere else still reaches the spawn.
-* **A change from anywhere else runs the writer**, and it then reads its own writes as they are. If the writer has been marked by another change by the time the guard lands, it runs again as usual.
-* **Every write `fn` makes is guarded**, through whichever `c`. Writes made outside `fn` are plain writes.
-* **A guard whose run has ended is dropped**, as a stale step is: if the writer ran again or was disposed before the guard lands, `fn` never runs, and the new run decides for itself. In the save above, an edit made while a save is in flight runs the spawn again, so that save's copy never overwrites the edit. An effect that clamps what it reads works the same way: if the same flush changes the value again before its guard lands, the effect runs again, and the old clamp is dropped.
-* **`fn` gets the writer's context**, after its run: read with `c.peek(x)`. `c.get()` throws there, `"Cannot use a context outside its run"`, on every context: on a task or a spawn that is waiting too, since only its fn and its steps are its run.
-* **A throw keeps the writes made before it**, as in `c.batch()`. An effect's or a spawn's error goes to its owners' `c.recover()` handlers, and what none takes the flush throws, as it does an effect's error. A compute or a task has no owner to raise to, so the flush throws its guard's error, as it does an updater's.
-* **Async derivations aren't covered.** If a task reads `draft`, it loads again, and its settle later reaches the spawn as a change of its own.
-* **A post inside `fn` is a plain post.** Its first write is made while `fn` runs, so it is guarded, but its answer and its rollback land later, unguarded. Guards are for sync writes.
-
-`c.guard()` is on the contexts of computes, tasks, effects and spawns. A root and the global `c` read nothing, so they have none.

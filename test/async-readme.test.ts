@@ -17,6 +17,13 @@ const settle = async (n = 10) => {
 };
 
 
+/** A signal that aborts if the run is revoked (docs/guide/async.md's `cancel(c)`). */
+function cancel(c: { revoke(fn: () => void): void }) {
+    const ctrl = new AbortController();
+    c.revoke(() => ctrl.abort());
+    return ctrl.signal;
+}
+
 /** A fake fetch: each call is a deferred, kept in `calls`, aborted with its signal. */
 function fakeApi() {
     const calls: { arg: unknown; signal: AbortSignal | undefined; resolve: (value: unknown) => void; reject: (error: unknown) => void; aborted: boolean }[] = [];
@@ -130,7 +137,7 @@ function trapRejections() {
 
 describe("search as you type", () => {
     test("a spawn re-run on every keystroke renders only the last query's result, and aborts the others", async () => {
-        /** README Spawn: "When a spawn re-runs, any in-flight async work from the previous run is silently dropped"; c.controller(): aborted on re-run. */
+        /** README Spawn: "When a spawn re-runs, any in-flight async work from the previous run is silently dropped"; c.revoke(): runs when a re-run ends a run in flight. */
         const api = fakeApi();
         const query = c.signal("a");
         const rendered: unknown[] = [];
@@ -138,7 +145,7 @@ describe("search as you type", () => {
         const r = c.root((r) => {
             s = r.spawn((c) => {
                 const q = c.get(query);
-                c.suspend(api(q, c.controller().signal), (res) => {
+                c.suspend(api(q, cancel(c)), (res) => {
                     rendered.push(res);
                 });
             });
@@ -163,7 +170,7 @@ describe("search as you type", () => {
         const log: string[] = [];
         let results!: Task<unknown>;
         const r = c.root((r) => {
-            results = r.task(query, (q, c) => api(q, c.controller().signal), "none");
+            results = r.task(query, (q, c) => api(q, cancel(c)), "none");
             r.effect((c) => {
                 log.push(c.loading(results) ? "loading:" + c.get(results) : "show:" + c.get(results));
             });
@@ -192,7 +199,7 @@ describe("search as you type", () => {
         const ui: unknown[] = [];
         const app = c.root((c) => {
             const results = c.task(q, (text, c) => {
-                const sig = c.controller().signal;
+                const sig = cancel(c);
                 c.suspend((resolve) => {
                     live++;
                     const t = setTimeout(() => {
@@ -403,8 +410,8 @@ describe("README examples", () => {
         c.dispose(r);
     });
 
-    test("the shield example: the batch saves every item, and the update waits for it", async () => {
-        /** README c.shield(true): "This update waits until the current batch finishes". */
+    test("a shielded batch save: the batch saves every item, and the update waits for it", async () => {
+        /** A shield lets the batch in flight finish: the update runs once it has. */
         const saved: string[] = [];
         const pending: (() => void)[] = [];
         const saveToDb = (item: string) => {
@@ -420,7 +427,7 @@ describe("README examples", () => {
         const app = c.root((c) => {
             c.spawn((c) => {
                 const items = c.get(todoList);
-                c.shield(true);
+                c.shield();
                 function save(i: number): void {
                     if (i === items.length) {
                         log.push("batch complete");
@@ -441,36 +448,6 @@ describe("README examples", () => {
         c.dispose(app);
     });
 
-    test("the guide's shield recipe: unmounting waits for a shielded request, whose AbortSignal.timeout fails it into its handler, then the shutdown hook runs", async () => {
-        /** docs/guide/async.md: a shielded request bounded by AbortSignal.any([c.controller().signal, AbortSignal.timeout(ms)]). */
-        const trap = trapRejections();
-        try {
-            const log: string[] = [];
-            const fakeFetch = (signal: AbortSignal) =>
-                new Promise<never>((res, rej) => {
-                    signal.addEventListener("abort", () => rej(signal.reason));
-                });
-            const app = c.root((c) => {
-                c.cleanup(() => log.push("shutdown finished"));
-                c.spawn((c) => {
-                    c.shield(true);
-                    c.recover((e) => log.push("recover " + (e.error as Error).name));
-                    c.cleanup(() => log.push("spawn cleanup"));
-                    const signal = AbortSignal.any([c.controller().signal, AbortSignal.timeout(10)]);
-                    c.suspend(fakeFetch(signal), () => {
-                        log.push("unreachable");
-                    });
-                });
-            });
-            c.dispose(app);
-            log.push("dispose returned");
-            await new Promise((r) => setTimeout(r, 40));
-            expect(log).toEqual(["dispose returned", "recover TimeoutError", "spawn cleanup", "shutdown finished"]);
-            expect(trap.seen).toEqual([]);
-        } finally {
-            trap.stop();
-        }
-    });
 });
 
 describe("app flows", () => {
@@ -507,7 +484,7 @@ describe("app flows", () => {
         const route = c.signal("home");
         const app = c.root((c) => {
             c.effect(route, (r, c) => {
-                const data = c.task((c) => c.suspend(api.call(r, c.controller().signal), (v) => v));
+                const data = c.task((c) => c.suspend(api.call(r, cancel(c)), (v) => v));
                 c.effect((c) => {
                     ui.push(c.loading(data) ? r + ": loading" : r + ": " + c.get(data));
                 });
@@ -530,16 +507,16 @@ describe("app flows", () => {
             const api = fakeServer();
             const ui: unknown[] = [];
             const app = c.root((c) => {
-                const user = c.task((c) => c.suspend(api.call("user", c.controller().signal), (v) => v));
+                const user = c.task((c) => c.suspend(api.call("user", cancel(c)), (v) => v));
                 c.spawn((c) => {
                     c.suspend(user, (u) => {
-                        c.suspend(api.call("posts:" + u, c.controller().signal), (posts) => {
+                        c.suspend(api.call("posts:" + u, cancel(c)), (posts) => {
                             ui.push(posts);
                         });
                     });
                 });
                 c.effect((c) => {
-                    const inner = c.task((c) => c.suspend(api.call("inner", c.controller().signal), (v) => v));
+                    const inner = c.task((c) => c.suspend(api.call("inner", cancel(c)), (v) => v));
                     c.effect((c) => ui.push("inner " + (c.loading(inner) ? "…" : c.get(inner))));
                 });
             });
@@ -562,15 +539,15 @@ describe("app flows", () => {
         const ui: unknown[] = [];
         const userId = c.signal(1);
         const app = c.root((c) => {
-            const user = c.task(userId, (id, c) => c.suspend(api.call("user" + id, c.controller().signal), (v) => v));
+            const user = c.task(userId, (id, c) => c.suspend(api.call("user" + id, cancel(c)), (v) => v));
             const projects = c.task((c) => {
                 c.suspend(user, (u) => {
-                    c.suspend(api.call("projects:" + u, c.controller().signal), (v) => v);
+                    c.suspend(api.call("projects:" + u, cancel(c)), (v) => v);
                 });
             });
             const details = c.task((c) => {
                 c.suspend(projects, (p) => {
-                    c.suspend(api.call("details:" + p, c.controller().signal), (v) => v);
+                    c.suspend(api.call("details:" + p, cancel(c)), (v) => v);
                 });
             });
             c.effect((c) => {
