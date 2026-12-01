@@ -10,6 +10,6 @@
       "#test-runner": ["../../../test/env/runner.d.ts"]
     }
   },
-  "include": ["*.ts", "../../../test/env/runner.d.ts", "../../../global.d.ts", "../../../types/_core.d.ts", "../../../types/_async.d.ts"],
+  "include": ["*.ts", "../../../test/env/runner.d.ts", "../../../types/_core.d.ts", "../../../types/_async.d.ts"],
   "exclude": []
 }

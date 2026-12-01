@@ -20,7 +20,7 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["**/*.ts", "../global.d.ts", "../types/_core.d.ts", "../types/_async.d.ts"],
+  "include": ["**/*.ts", "../types/_core.d.ts", "../types/_async.d.ts"],
   /* types.ts checks the public declarations alone: the root tsconfig. */
   "exclude": ["types.ts"]
 }

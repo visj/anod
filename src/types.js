@@ -119,6 +119,7 @@ class Scope {
  * Value-producing node: Signal and Compute.
  * @interface
  * @template T
+ * @extends {anod.ReadonlySignal<T>}
  */
 class Sender {
 	constructor() {

@@ -9,17 +9,17 @@
     "noEmit": true,
     "allowJs": true
   },
-  /* src/*.d.ts and anod.d.ts type the source for its checkJs
+  /* src/*.d.ts and externs/anod.d.ts type the source for its checkJs
    * (tsconfig.src.json); here they are checked as declarations, and an
    * editor finds a program for them, with allowJs, which the module
    * augmentation in src/protos.d.ts needs. */
   "include": [
     "src/**.js",
     "src/*.d.ts",
-    "anod.d.ts",
+    "externs/anod.d.ts",
     "types/*.d.ts",
     "test/types.ts",
-    "global.d.ts"
+    "externs/closure.d.ts"
   ],
   /* The engine's fields, for the tests only (test/tsconfig.json): the
    * public type tests in test/types.ts must not see them. */

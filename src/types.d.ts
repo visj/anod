@@ -71,7 +71,7 @@ export interface Scope extends Owner, Disposer, Hooked {
 export declare var Scope: unknown;
 
 /** Value-producing node: Signal and Compute. */
-export interface Sender<T = any> {
+export interface Sender<T = any> extends anod.ReadonlySignal<T> {
 	_flag: number;
 	_type: number;
 	_value: T;

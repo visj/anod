@@ -17,6 +17,6 @@
     "noImplicitAny": false,
     "strictNullChecks": false
   },
-  "include": ["src/*.js", "src/*.d.ts", "global.d.ts", "anod.d.ts"],
+  "include": ["src/*.js", "src/*.d.ts", "externs/closure.d.ts", "externs/anod.d.ts"],
   "exclude": []
 }
