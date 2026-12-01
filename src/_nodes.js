@@ -11,13 +11,13 @@ import {
 	REFUSE
 } from "./_flags.js";
 import {
-	Factory,
 	Hooks,
 	ICompute,
 	IEffect,
 	IFiber,
 	ISubscribe,
 	Owner,
+	Scope,
 	Receiver,
 	Sender
 } from "./types.js";
@@ -73,7 +73,7 @@ function Fault(err, val) {
  * through Clock are unowned — they live until GC or manual dispose.
  * Extensible via Clock.prototype for user-defined context methods.
  * @constructor
- * @implements {Factory}
+ * @implements {Owner}
  * @implements {anod.Factory}
  */
 function Clock() { }
@@ -97,7 +97,7 @@ Clock.prototype._owner = null;
  * call Root.call(this, owner, level) in their constructor.
  * @constructor
  * @extends {Clock}
- * @implements {Owner}
+ * @implements {Scope}
  * @implements {anod.RootContext}
  * @implements {anod.Root}
  * @param {Owner | null} owner - null for a root made on the global `c`,
@@ -197,7 +197,7 @@ function Compute(fn, flag, dep1, seed) {
  * @param {number} flag - FLAG_ASYNC, the setup or bound flags, and the options
  * @param {!Function} fn - fn(c, args), or fn(value, c, args) when bound
  * @param {Sender<U> | null} dep1
- * @param {Owner | Clock} owner - the global `c` for an effect made on it
+ * @param {Owner} owner - the global `c` for an effect made on it
  * @param {W=} args
  * @implements {IEffect}
  */
@@ -221,7 +221,7 @@ function Effect(flag, fn, dep1, owner, args) {
 	/** @type {number} */
 	this._level = 0;
 	/** @type {Owner | null} */
-	this._owner = /** @type {Owner} */(owner);
+	this._owner = owner;
 	/** @type {IFiber | null} */
 	this._fib = null;
 	/** @type {W | undefined} */
@@ -242,7 +242,7 @@ Effect.prototype = Object.create(Clock.prototype);
  * @template U, W, R
  * @param {function(U, W, R): R} fn
  * @param {Sender<U>} dep1
- * @param {Owner | Clock} owner
+ * @param {Owner} owner
  * @param {W=} args
  * @implements {ISubscribe}
  * @implements {anod.Subscribe}
@@ -261,7 +261,7 @@ function Subscribe(fn, dep1, owner, args) {
 	/** @type {number} */
 	this._time = 0;
 	/** @type {Owner | null} */
-	this._owner = /** @type {Owner} */(owner);
+	this._owner = owner;
 	/** @type {W | undefined} */
 	this._args = args;
 }

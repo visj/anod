@@ -1,7 +1,9 @@
 import {
 	Context,
 	Disposer,
+	Hooked,
 	Owner,
+	Scope,
 	Sender,
 	Receiver,
 	AsyncReceiver,
@@ -263,7 +265,7 @@ var NINDEX = [];
 /**
  * The disposal queue. The drain puts each node's owner in its slot once
  * it has disposed it, to compact the owner's _owned (purge).
- * @const @type {Array<Disposer | Owner | Clock | null>}
+ * @const @type {Array<Disposer | Owner | null>}
  */
 var DISPOSES = [];
 
@@ -489,7 +491,7 @@ function keepPrev(_, prev) {
  * c.root(fn): creates a root, a tree of its own that lives until its
  * maker disposes it. Made in an owner's run, its errors go on to that
  * owner's handlers (Root).
- * @this {Owner | Clock | Compute}
+ * @this {Owner | Compute}
  * @param {function(Root): void} fn
  * @returns {Root}
  */
@@ -541,7 +543,7 @@ function disposeNow(root) {
  * Unbound: compute(fn, seed?, opts?)
  * Bound:   compute(dep, fn, seed?, opts?)
  * @template T, U
- * @param {Owner | Clock} owner
+ * @param {Owner} owner
  * @param {number} async
  * @param {Sender<U> | !Function} depOrFn
  * @param {!Function | T=} fnOrSeed
@@ -597,7 +599,7 @@ function waitBound(fn, async, dep) {
  * Unbound: effect(fn, opts?, args?)
  * Bound:   effect(dep, fn, opts?, args?)
  * @template U, W
- * @param {Owner | Clock} owner
+ * @param {Owner} owner
  * @param {number} async
  * @param {Sender<U> | !Function} depOrFn
  * @param {!Function | number=} fnOrOpts
@@ -634,7 +636,7 @@ function makeEffect(owner, async, depOrFn, fnOrOpts, optsOrArgs, args) {
 }
 
 /**
- * @this {Owner | Clock}
+ * @this {Owner}
  * @param {?} depOrFn
  * @param {?=} fnOrSeed
  * @param {?=} optsOrSeed
@@ -649,7 +651,7 @@ function compute(depOrFn, fnOrSeed, optsOrSeed, opts) {
 }
 
 /**
- * @this {Owner | Clock}
+ * @this {Owner}
  * @param {?} depOrFn
  * @param {?=} fnOrOpts
  * @param {?=} optsOrArgs
@@ -668,7 +670,7 @@ function effect(depOrFn, fnOrOpts, optsOrArgs, args) {
  * value now, and again each time the dep changes, prev being what fn
  * returned the time before (undefined the first time). Its owner
  * disposes it, and its errors go to its owner's recover handlers.
- * @this {Owner | Clock}
+ * @this {Owner}
  * @template U, W, R
  * @param {Sender<U>} dep
  * @param {function(U, W, R): R} fn
@@ -3185,8 +3187,8 @@ function isActive(node) {
 }
 
 /**
- * Registers a cleanup fn on this owner, in its hooks (see Hooks).
- * @this {Owner}
+ * Registers a cleanup fn on this node, in its hooks (see Hooks).
+ * @this {Hooked}
  * @param {function(): void} fn
  * @returns {void}
  */
@@ -3203,7 +3205,7 @@ function cleanup(fn) {
  * run or run now: one added then, in a hook of the teardown or from a
  * listener that kept the context, runs at once, and what it throws goes to
  * the caller. It never joins the next run.
- * @param {Owner | Receiver | null} node
+ * @param {Hooked | null} node
  * @param {function(): void} fn
  * @param {number} kind - 0 for a cleanup, FLAG_DEFER or FLAG_REVOKE
  * @returns {void}
@@ -3223,7 +3225,7 @@ function addHook(node, fn, kind) {
 /**
  * Registers a recover handler on this owner. A handler that returns
  * has handled the error; one that throws passes what it throws on.
- * @this {Owner}
+ * @this {Scope}
  * @param {function(Defect): void} fn
  * @returns {void}
  */
@@ -3516,7 +3518,7 @@ RootProto._dispose = function () {
  * Appends `child` to `owner._owned`, lazily allocating the array. An
  * effect or a subscription knows its owner from its constructor; a compute
  * has none: it only stores its errors, and its owner disposes it.
- * @param {Owner} owner
+ * @param {Scope} owner
  * @param {Receiver} child
  * @returns {void}
  */
@@ -3533,7 +3535,7 @@ function addOwned(owner, child) {
  * run: an owner adopts it, so a child that throws on its first run is
  * owned already, and a bound node links its dep. A disposed owner
  * creates nothing.
- * @param {Owner | Clock} owner
+ * @param {Owner} owner
  * @param {Receiver} node
  * @returns {void}
  */
@@ -3549,7 +3551,7 @@ function own(owner, node) {
 		node._dep1slot = connect(/** @type {Sender} */(node._dep1), node, -1);
 	}
 	if (owner._type & TYPE_OWNER) {
-		addOwned(/** @type {Owner} */(owner), node);
+		addOwned(/** @type {Scope} */(owner), node);
 	}
 }
 
@@ -3558,7 +3560,7 @@ function own(owner, node) {
  * re-running an owner effect and on disposal. Only call when
  * `_owned !== null` — owned is lazy and only allocated when an effect
  * or root actually adopts children.
- * @param {Owner} owner
+ * @param {Scope} owner
  * @returns {Defect | Object | null} the first error a child's teardown ended with
  */
 function clearOwned(owner) {
@@ -3583,7 +3585,7 @@ function clearOwned(owner) {
  * flight, its children, then its cleanups. The first error, a
  * child's teardown's included, goes to the run's own recover handlers,
  * which are dropped after; the others are suppressed.
- * @param {Owner} owner
+ * @param {Scope} owner
  * @returns {Defect | Object | null} the error, if no handler took it
  */
 function clearRun(owner) {
@@ -3613,7 +3615,7 @@ function clearRun(owner) {
  * any of them runs, so each runs exactly once; the recover handlers
  * stay, for the teardown's error (clearRun). It runs with FLAG_CLEANING
  * set: a hook added meanwhile runs at once (addHook).
- * @param {Owner | Receiver} node
+ * @param {Scope | Receiver} node
  * @returns {Defect | Object | null} the first error, see callHooks()
  */
 function clearHooks(node) {
@@ -3626,7 +3628,7 @@ function clearHooks(node) {
 		mark = ERRORS.length;
 	}
 	if (node._owned !== null) {
-		error = firstAt(error, clearOwned(/** @type {Owner} */(node)), mark);
+		error = firstAt(error, clearOwned(/** @type {Scope} */(node)), mark);
 		mark = ERRORS.length;
 	}
 	if (node._hooks !== null) {
@@ -3638,7 +3640,7 @@ function clearHooks(node) {
 
 /**
  * Takes the node's hooks of one kind off it, and calls them.
- * @param {Owner | Receiver} node
+ * @param {Hooked} node
  * @param {number} kind - 0 for the cleanups, FLAG_DEFER or FLAG_REVOKE
  * @returns {Defect | null} the first error, see callHooks()
  */
@@ -3691,7 +3693,7 @@ function cleanupRun(node) {
  * Ends a run that finished, failed or not: its revoke hooks are dropped
  * unrun, as nothing can revoke it any more, and its deferred fns run,
  * last registered first. Its cleanups stay.
- * @param {Owner | Receiver} node
+ * @param {Hooked} node
  * @returns {Defect | null} the first error, see callHooks()
  */
 function clearDefers(node) {
@@ -3736,7 +3738,7 @@ function endDefers(node, value) {
 
 /**
  * Adds a hook to the node's hooks (see Hooks).
- * @param {Owner | Receiver} node
+ * @param {Hooked} node
  * @param {Function} fn
  * @param {number} kind - 0 for a cleanup, FLAG_DEFER, FLAG_REVOKE or
  *     FLAG_RECOVER
@@ -3761,7 +3763,7 @@ function hook(node, fn, kind) {
  * each runs exactly once. The others stay, in order. A deferred fn, a
  * revoke hook or a recover handler is only taken from a node that has
  * one.
- * @param {Owner | Receiver} node
+ * @param {Hooked} node
  * @param {number} kind - 0 for the cleanups, FLAG_DEFER, FLAG_REVOKE
  *     or FLAG_RECOVER
  * @returns {Hooks} the single fn if it is of that kind, or the list the
@@ -3856,7 +3858,7 @@ function unwrap(error) {
  * The dispose drain calls it once per owner (FLAG_PURGE) after it has
  * taken children down on their own. Keeps creation order, so clearOwned
  * still disposes them in reverse.
- * @param {Owner} owner
+ * @param {Scope} owner
  * @returns {void}
  */
 function purge(owner) {
@@ -4135,7 +4137,8 @@ function joinTwo(error, thrown) {
  */
 function checkRecover(owner, error, rethrown) {
 	if (owner._flag & FLAG_RECOVER) {
-		let list = owner._hooks;
+		/** The global `c` never recovers: an owner that does is a scope. */
+		let list = /** @type {Hooked} */(owner)._hooks;
 		/** One handler, the common case, is not a list. A handler
 		 *  registered during the walk is not asked in it, whether the
 		 *  list grew in place or not: it is new since (see runStart). */
@@ -4172,13 +4175,14 @@ function checkRecover(owner, error, rethrown) {
 
 /**
  * How many recover handlers the owner has.
- * @param {Owner | Clock} owner
+ * @param {Owner} owner
  * @returns {number}
  */
 function countRecover(owner) {
 	let count = 0;
 	if (owner._flag & FLAG_RECOVER) {
-		let list = owner._hooks;
+		/** Only a scope recovers: the global `c` has no handlers. */
+		let list = /** @type {Scope} */(owner)._hooks;
 		if (typeof list === "function") {
 			return 1;
 		}
@@ -4570,7 +4574,7 @@ function flush() {
 					let owner = DISPOSES[j];
 					DISPOSES[j] = null;
 					if (owner !== null && owner._flag & FLAG_PURGE) {
-						purge(/** @type {Owner} */(owner));
+						purge(/** @type {Scope} */(owner));
 					}
 				}
 				DISPOSER_COUNT = 0;

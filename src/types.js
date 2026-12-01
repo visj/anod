@@ -24,6 +24,20 @@ class Disposer {
 }
 
 /**
+ * A node that keeps hooks (Hooks): cleanups, deferred fns, revoke hooks
+ * and recover handlers. A scope and a receiver.
+ * @interface
+ */
+class Hooked {
+	constructor() {
+		/** @type {number} */
+		this._flag;
+		/** @type {Hooks} */
+		this._hooks;
+	}
+}
+
+/**
  * Waiters on a task: what settles them.
  * @interface
  */
@@ -65,38 +79,39 @@ class IFiber {
 }
 
 /**
- * What an owner needs to create nodes: Root, Effect and the global `c`.
+ * What makes nodes, and what a node's _owner is: the global `c` (Clock),
+ * a root and an effect. Its errors go up its _owner chain, and the
+ * effects made in it sit a level below its _level.
  * @interface
  */
-class Factory {
+class Owner {
 	constructor() {
 		/** @type {number} */
 		this._flag;
-		/** @type {number} */
+		/** @type {number} TYPE_OWNER on a Scope, 0 on the global `c`. */
 		this._type;
-		/** @type {number} */
+		/** @type {number} -1 on the global `c` and a root made on it. */
 		this._level;
 		/** @type {Owner | null} */
 		this._owner;
+		/** @type {IFiber | null} */
+		this._fib;
 	}
 }
 
 /**
- * Ownership boundary: Root and Effect.
+ * An owner that holds what it made, and is disposed: Root and Effect,
+ * the owners with TYPE_OWNER. The global `c` holds nothing: an owner
+ * whose _type has TYPE_OWNER is cast to this.
  * @interface
+ * @extends {Owner}
  * @extends {Disposer}
- * @extends {Factory}
+ * @extends {Hooked}
  */
-class Owner {
+class Scope {
 	constructor() {
-		/** @type {Function | Array<Function | number> | null} */
-		this._hooks;
 		/** @type {Array<Receiver> | null} */
 		this._owned;
-		/** @type {IFiber | null} */
-		this._fib;
-		/** @type {Owner | null} */
-		this._owner;
 	}
 }
 
@@ -169,6 +184,7 @@ class AsyncSender { }
  * Value-consuming node: Compute, Effect and Subscribe.
  * @interface
  * @extends {Disposer}
+ * @extends {Hooked}
  */
 class Receiver {
 	constructor() {
@@ -184,8 +200,6 @@ class Receiver {
 		this._fn;
 		/** @type {IFiber | null} */
 		this._fib;
-		/** @type {Function | Array<Function | number> | null} */
-		this._hooks;
 		/** @type {Array<Receiver> | null} */
 		this._owned;
 		/** @type {Owner | null} Null on a compute, from its prototype. */
@@ -252,9 +266,9 @@ class Context {
 class ICompute { }
 
 /**
- * An effect or a spawn: an owner and a receiver at once.
+ * An effect or a spawn: a scope and a receiver at once.
  * @interface
- * @extends {Owner}
+ * @extends {Scope}
  * @extends {AsyncReceiver}
  */
 class IEffect {
@@ -290,8 +304,8 @@ class ISubscribe {
 var Hooks;
 
 export {
-	Disposer, Owner,
-	AsyncDisposer, Factory,
+	Disposer, Hooked, Owner, Scope,
+	AsyncDisposer,
 	Sender, AsyncSender,
 	Receiver, AsyncReceiver,
 	Context, Resolver, IFiber,

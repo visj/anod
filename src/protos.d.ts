@@ -12,16 +12,16 @@
  * Where an engine interface and a public one both declare a method
  * (get, error), the engine's type wins, and the public one is omitted.
  */
-import type { Factory, ICompute, IEffect, ISubscribe, Owner, Sender } from "./types.js";
+import type { ICompute, IEffect, ISubscribe, Owner, Scope, Sender } from "./types.js";
 
 export {};
 
 declare module "./_nodes.js" {
 	interface Defect extends anod.Defect {}
 
-	interface Clock extends Factory, anod.Factory {}
+	interface Clock extends Owner, anod.Factory {}
 
-	interface Root extends Clock, Owner, anod.RootContext, anod.Root {}
+	interface Root extends Clock, Scope, anod.RootContext, anod.Root {}
 
 	interface Signal extends Sender, anod.Signal {}
 

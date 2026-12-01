@@ -285,7 +285,7 @@ ComputeProto._readAsync = EffectProto._readAsync = _readAsync;
 
 /**
  * c.task(fn) and c.task(dep, fn).
- * @this {Owner | Clock}
+ * @this {Owner}
  * @param {?} depOrFn
  * @param {?=} fnOrSeed
  * @param {?=} optsOrSeed
@@ -325,7 +325,7 @@ function channel(value) {
 ClockProto.channel = ComputeProto.channel = channel;
 
 /**
- * @this {Owner | Clock}
+ * @this {Owner}
  * @param {?} depOrFn
  * @param {?=} fnOrOpts
  * @param {?=} optsOrArgs
@@ -855,7 +855,7 @@ PostProto.channel = channel;
  * - c.suspend(request, onResolve, onReject): its steps run, and it ends
  *   with the last one (PostProto.suspend);
  * - a thenable it returns: it ends when that settles.
- * @this {Owner | Clock | Post}
+ * @this {Owner | Post}
  * @template A
  * @param {Compute} target - the channel
  * @param {function(Post, A): *} fn

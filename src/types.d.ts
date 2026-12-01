@@ -17,6 +17,13 @@ export interface Disposer {
 }
 export declare var Disposer: unknown;
 
+/** A node that keeps hooks: a scope and a receiver. */
+export interface Hooked {
+	_flag: number;
+	_hooks: Hooks;
+}
+export declare var Hooked: unknown;
+
 /** Waiters on a task: what settles them. */
 export interface Resolver {
 	_wait1: AsyncReceiver | null;
@@ -39,23 +46,29 @@ export interface IFiber extends Resolver {
 }
 export declare var IFiber: unknown;
 
-/** What an owner needs to create nodes: Root, Effect and the global `c`. */
-export interface Factory {
+/**
+ * What makes nodes, and what a node's _owner is: the global `c` (Clock),
+ * a root and an effect.
+ */
+export interface Owner {
 	_flag: number;
+	/** TYPE_OWNER on a Scope, 0 on the global `c`. */
 	_type: number;
+	/** -1 on the global `c` and a root made on it. */
 	_level: number;
 	_owner: Owner | null;
-}
-export declare var Factory: unknown;
-
-/** Ownership boundary: Root and Effect. */
-export interface Owner extends Disposer, Factory {
-	_hooks: Hooks;
-	_owned: Array<Receiver> | null;
 	_fib: IFiber | null;
-	_owner: Owner | null;
 }
 export declare var Owner: unknown;
+
+/**
+ * An owner that holds what it made, and is disposed: Root and Effect,
+ * the owners with TYPE_OWNER.
+ */
+export interface Scope extends Owner, Disposer, Hooked {
+	_owned: Array<Receiver> | null;
+}
+export declare var Scope: unknown;
 
 /** Value-producing node: Signal and Compute. */
 export interface Sender<T = any> {
@@ -87,14 +100,13 @@ export interface AsyncSender<T = any> extends Sender<T>, AsyncDisposer {}
 export declare var AsyncSender: unknown;
 
 /** Value-consuming node: Compute, Effect and Subscribe. */
-export interface Receiver extends Disposer {
+export interface Receiver extends Disposer, Hooked {
 	_dep1: Sender | null;
 	_dep1slot: number;
 	_deps: Array<Sender | number> | null;
 	_time: number;
 	_fn: Function | null;
 	_fib: IFiber | null;
-	_hooks: Hooks;
 	_owned: Array<Receiver> | null;
 	/** Null on a compute, from its prototype. */
 	_owner: Owner | null;
@@ -131,8 +143,8 @@ export interface ICompute<T = any> extends AsyncSender<T>, AsyncReceiver {
 }
 export declare var ICompute: unknown;
 
-/** An effect or a spawn: an owner and a receiver at once. */
-export interface IEffect extends Owner, AsyncReceiver {
+/** An effect or a spawn: a scope and a receiver at once. */
+export interface IEffect extends Scope, AsyncReceiver {
 	_fib: IFiber | null;
 	_owner: Owner | null;
 	_args: any;
