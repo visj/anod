@@ -4938,14 +4938,14 @@ export {
 	flush
 };
 /**
- * Everything the async runtime (_async.js) and the DOM modules (dom.js,
- * vdom.js, _html.js) take from the engine, as one object they
- * destructure into their own bindings when they load. A named import from another chunk is read through the
- * exporting module's binding cell on every call, which V8 doesn't fold
- * or inline as well as a local constant: importing the engine's
- * functions by name cost the async paths 5%. Add new names here, not to
- * the export list. The node classes are the exception: they import them
- * from _nodes.js, as the closure compiler needs them as types.
+ * Everything the async runtime (_async.js) takes from the engine, as
+ * one object it destructures into its own bindings when it loads. A
+ * named import from another chunk is read through the exporting
+ * module's binding cell on every call, which V8 doesn't fold or inline
+ * as well as a local constant: importing the engine's functions by name
+ * cost the async paths 5%. Add new names here, not to the export list.
+ * The node classes are the exception: it imports them from _nodes.js,
+ * as the closure compiler needs them as types.
  */
 export const CORE = {
 	CYCLE,

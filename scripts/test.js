@@ -41,11 +41,6 @@ const runs = [
      * needs its checks (describeDev), so this runs them against a build.
      */
     { name: 'bun dev', cmd: 'bun', args: ['test', '--conditions=development'] },
-    /**
-     * anod/dom and anod/vdom are parked, unbuilt and untested: their
-     * suites (test/dom/, test/vdom/) ran here, each in a process of its
-     * own, as importing either installs methods every context has.
-     */
 ];
 
 /**

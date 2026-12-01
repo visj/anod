@@ -7,7 +7,7 @@
  * element: an attribute's value, an `on…` handler, a `ref`, or a child.
  * A component's props are checked where h() is called.
  */
-import type { EffectReader, ReadonlySignal, Root } from "./internal.js";
+import type { EffectReader, ReadonlySignal, Root } from "../../../types/internal.js";
 
 export {};
 
@@ -114,7 +114,7 @@ export function list<T>(
  */
 export type Target = string | Element | null | undefined;
 
-declare module "./internal.js" {
+declare module "../../../types/internal.js" {
 	interface Factory {
 		/**
 		 * Renders a child into each element the target matches, replacing

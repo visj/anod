@@ -1,0 +1,8 @@
+{
+  "name": "anod-dom",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Binds server-rendered markup to anod signals: CSS selectors find the elements, <template> elements hold what lists and branches clone. Parked.",
+  "license": "MIT"
+}

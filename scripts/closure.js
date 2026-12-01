@@ -53,7 +53,6 @@ const FLAGS = [
 	"--language_in", "ECMASCRIPT_NEXT",
 	"--language_out", "ECMASCRIPT_2020",
 	"--rewrite_polyfills", "false",
-	"--externs", "externs/externs.js",
 	"--externs", "externs/anod.js"
 ];
 

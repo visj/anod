@@ -19,7 +19,6 @@ const devDir = './dist/dev';
  */
 const nameCachePath = path.resolve('./mangle.json');
 const typeFiles = ['./types/index.d.ts', './types/core.d.ts', './types/async.d.ts', './types/internal.d.ts'];
-/** anod/dom and anod/vdom are parked: their sources stay, unbuilt and untested, until they are brought up to date. */
 
 /**
  * Resolves src/_dev.js to src/_dev.prod.js, where DEV is false: rolldown

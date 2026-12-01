@@ -49,7 +49,7 @@ class IFiber {
 		this._responds;
 		/** @type {number} */
 		this._run;
-		/** @type {Context | null} */
+		/** @type {Context | null} Set in the development build only. */
 		this._ctx;
 		/** @type {Function | null | undefined | ?} */
 		this._step;
@@ -59,7 +59,7 @@ class IFiber {
 		this._wseq;
 		/** @type {?} */
 		this._arr;
-		/** @type {?} */
+		/** @type {?} A Signal or null: this file can't name the classes. */
 		this._status;
 	}
 }

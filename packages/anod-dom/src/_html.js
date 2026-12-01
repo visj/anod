@@ -5,8 +5,8 @@
  * has a side effect, so a page that loads only one of them carries
  * only what it uses.
  */
-import { TYPE_RECEIVER } from "./_flags.js";
-import { CORE } from "./_core.js";
+import { TYPE_RECEIVER } from "../../../src/_flags.js";
+import { CORE } from "../../../src/_core.js";
 
 /** What the DOM modules' shared code takes from the engine (see CORE in _core.js). */
 const { transact } = CORE;

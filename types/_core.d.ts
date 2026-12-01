@@ -6,9 +6,10 @@
  * compiler's interfaces in src/types.js and the constructors in
  * src/_nodes.js; _async.d.ts adds what the async runtime does.
  *
- * A context is its node at run time, except a task's or a spawn's,
- * which is an object of its own (_async.d.ts): the fields go on the
- * node interfaces, and on the contexts of nodes that are their own.
+ * A context is its node at run time, except a task's or a spawn's in
+ * the development build, which is an object of its own (_async.d.ts):
+ * the fields go on the node interfaces, and on the contexts that are
+ * their nodes.
  */
 import type { Defect } from "./internal.js";
 
@@ -16,7 +17,7 @@ export {};
 
 declare module "./internal.js" {
 	/** null, a single fn, or [fn, kind] pairs: a node's cleanups,
-	 *  deferred fns and recover handlers. */
+	 *  deferred fns, revoke hooks and recover handlers. */
 	type Hooks = Function | Array<Function | number> | null;
 
 	/** The async state of a task or a spawn: _async.d.ts declares it. */

@@ -9,7 +9,7 @@
  * has none of these methods, though its type, an effect's context, says
  * it has.
  */
-import type { EffectReader, ReadonlySignal, Root, RootContext, Signal } from "./internal.js";
+import type { EffectReader, ReadonlySignal, Root, RootContext, Signal } from "../../../types/internal.js";
 
 export {};
 
@@ -47,7 +47,7 @@ export interface Branch<T> {
 /** A form control's value as a signal holds it. */
 export type ModelValue = string | number | boolean | null | (string | number)[];
 
-declare module "./internal.js" {
+declare module "../../../types/internal.js" {
 	interface Factory {
 		/**
 		 * Runs fn(c, el, data) once per element the target matches, each in
