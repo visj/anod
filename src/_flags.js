@@ -13,7 +13,7 @@ const FLAG_STALE = 1 << 0;
 const FLAG_PENDING = 1 << 1;
 /** A compute has writes in the queue (writeCompute), until the tick
  *  commits them (commitCompute): a write made then doesn't bring it up
- *  to date again. LATER carries it while its steps wait. A signal's
+ *  to date again. A signal's
  *  writes need no mark: each is an entry, with its value as payload. */
 const FLAG_SCHEDULED = 1 << 2;
 /** On an owner, which is never written to: the dispose drain took a

@@ -20,18 +20,10 @@ class AsyncRuntime {
 	 */
 	_writeTask(node, value) { }
 	/**
-	 * @param {Array<AsyncReceiver | number>} steps
-	 * @param {number} count
-	 * @returns {void}
-	 */
-	_drainSteps(steps, count) { }
-	/**
 	 * @param {AsyncReceiver} node
 	 * @returns {void}
 	 */
 	_resetFiber(node) { }
-	/** @returns {number} */
-	_queuedWork() { }
 	/**
 	 * @param {Compute} node
 	 * @returns {Context}

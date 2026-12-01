@@ -87,7 +87,6 @@ const {
 	install,
 	isActive,
 	keepPrev,
-	lastSender,
 	link,
 	liveOf,
 	makeCompute,
@@ -157,38 +156,13 @@ var WSEQS = [];
 var WSEQ_TOP = 0;
 
 /**
- * A post's writes while it has none: its landing is queued already,
- * to start the channel loading (runPost). Never written to.
- * @const @type {Array}
+ * True while a state change lands in the write phase (landed): a
+ * delivery it makes, a waiter it resumes, is queued as a step
+ * (runDelivery), to run once the writes have landed, so that no
+ * callback sees half a tick.
+ * @type {boolean}
  */
-var NO_WRITES = [];
-
-/**
- * What waits for the tick's writes to land, as [fn, node, a, b, c]
- * fives up to LATER_COUNT, run in order as fn(node, a, b, c): a write to a task, every
- * step of a post (its writes, its request, its settle), and a queued
- * settle of a task or spawn. These run user code, a request, an
- * updater, a waiter's callback, a recover handler, which must see the
- * whole tick, not the writes that happened to be queued before it. One
- * entry on the write queue stands for all of them (LATER, runLater).
- * @const @type {Array}
- */
-var LATERS = [];
-
-/** @type {number} How much of LATERS is queued. */
-var LATER_COUNT = 0;
-
-/** @type {number} Where runLater goes on from, once a write stopped it. */
-var LATER_HEAD = 0;
-
-/**
- * How many slots of LATERS steps filled since it was last empty, five
- * to a step. A step that queues another, which queues another, without
- * end, is stopped as a cycle past 100000 steps (runLater). Steps that a
- * batch or an effect queues don't count: a batch may hold any number.
- * @type {number}
- */
-var CHAIN = 0;
+var LANDING = false;
 
 /**
  * The async state of a task or spawn, held in its _fib field. Created
@@ -307,12 +281,6 @@ function Post(target) {
 	this._reject = null;
 }
 
-/**
- * The node that stands on the write queue for what LATERS holds: a
- * signal, so that the drain sees no new kind of node.
- * @const
- */
-var LATER = new Signal(void 0);
 var PostProto = Post.prototype;
 var TaskContextProto = TaskContext.prototype;
 var SpawnContextProto = SpawnContext.prototype;
@@ -400,9 +368,11 @@ function _readAsync(sender) {
  * never runs the task: one that is stale loads on its next read, with
  * the write as prev.
  *
- * Each write is a step of its own, which lands once the tick's other
- * writes have (later), in the order it was made among the task's
- * writes, the posts' steps and the settles. An updater is kept, and
+ * Each write lands in the order it was made among the tick's writes,
+ * plain and async: a signal's, a touch, a post's place and its writes,
+ * a settle (postSettle). What it sets off that runs user code, a
+ * superseded load's cleanups and the waiters it resumes, runs once
+ * every write has landed (queueStep). An updater is kept, and
  * runs when its write lands, on the value the task holds then: not at
  * the call, as a signal's does. While posts hold writes in a channel's
  * log, a write to it goes into the log as it is, and is replayed with
@@ -414,99 +384,85 @@ function _readAsync(sender) {
  * @returns {void}
  */
 function writeTask(node, value) {
-	later(commitTask, node, value);
+	postSettle(node, landTask, value);
 	if (idle()) {
 		flush();
 	}
 }
 
 /**
- * Queues fn(node, a, b, c) to run once the tick's writes have landed
- * (LATERS). LATER carries FLAG_SCHEDULED while it is on the write
- * queue, and the drain clears it with the queue. So when a drain is
- * stopped as a cycle, the steps it left behind are not lost: a post's
- * settle among them would leave its tasks loading for good. They run
- * with the next step that is queued, before it.
- * @param {function(?, ?, ?, ?): void} fn
- * @param {AsyncReceiver | Post} node
- * @param {*} a
- * @param {*=} b
- * @param {*=} c
+ * Runs fn(node, payload), a state change that a write queued on the
+ * write queue (postSettle), with LANDING set: it lands in the order the
+ * writes were made, among the plain writes, and a waiter it resumes
+ * runs once they all have.
+ * @param {function(?, ?): void} fn
+ * @param {?} node
+ * @param {?} payload
  * @returns {void}
  */
-function later(fn, node, a, b, c) {
-	let n = LATER_COUNT;
-	LATERS[n] = fn;
-	LATERS[n + 1] = node;
-	LATERS[n + 2] = a;
-	LATERS[n + 3] = b;
-	LATERS[n + 4] = c;
-	LATER_COUNT = n + 5;
-	if (!(LATER._flag & FLAG_SCHEDULED)) {
-		LATER._flag |= FLAG_SCHEDULED;
-		postSettle(LATER, runLater);
+function land(fn, node, payload) {
+	LANDING = true;
+	try {
+		fn(node, payload);
+	} finally {
+		LANDING = false;
 	}
 }
 
 /**
- * Drain handler for LATER: runs what LATERS holds, in order. A write
- * queued behind it lands first: it moves to the end of the queue until
- * it is the last entry, and again whenever one of the steps it runs
- * queues a write, so the next step sees that too. Each step runs at a
- * time of its own: what it pulled is older than what the next one
- * changes. One that throws does not keep the rest from running. Steps
- * that queue steps without end are stopped as a cycle (CHAIN), and
- * what is queued then is dropped.
- * @param {Signal} node - LATER
+ * @param {Compute} node
+ * @param {*} value
  * @returns {void}
  */
-function runLater(node) {
-	if (lastSender() !== node) {
-		postSettle(node, runLater);
-		return;
-	}
-	let laters = LATERS;
-	let i = LATER_HEAD;
-	while (i < LATER_COUNT) {
-		/** What ran lets go of what it held. */
-		let fn = laters[i];
-		let a = laters[i + 1];
-		let b = laters[i + 2];
-		let c = laters[i + 3];
-		let d = laters[i + 4];
-		laters[i] = laters[i + 1] = laters[i + 2] = laters[i + 3] = laters[i + 4] = null;
-		LATER_HEAD = i += 5;
-		/** What the step queues is queued by a step: runLater never
-		 *  nests, as a flush in a step leaves the work to this one. */
-		let before = LATER_COUNT;
-		try {
-			fn(a, b, c, d);
-		} catch (err) {
-			collect(err);
-		}
-		CHAIN += LATER_COUNT - before;
-		tick();
-		if (CHAIN > 5e5) {
-			for (; i < LATER_COUNT; i++) {
-				laters[i] = null;
-			}
-			CHAIN = 0;
-			collect(new Error(CYCLE));
-		} else if (lastSender() !== node) {
-			break;
-		}
-	}
-	if (i < LATER_COUNT) {
-		postSettle(node, runLater);
-	} else {
-		LATER_HEAD = LATER_COUNT = 0;
-		CHAIN = 0;
-		node._flag &= ~FLAG_SCHEDULED;
-	}
+function landTask(node, value) {
+	land(commitTask, node, value);
 }
 
 /**
- * Lands one write to a task, once the tick's other writes have. It
+ * @param {Post} node
+ * @returns {void}
+ */
+function landEnter(node) {
+	land(enterPost, node, null);
+}
+
+/**
+ * @param {Post} node
+ * @returns {void}
+ */
+function landWrites(node) {
+	land(landPost, node, null);
+}
+
+/**
+ * @param {Post} node
+ * @param {*} value
+ * @returns {void}
+ */
+function landSettle(node, value) {
+	land(settlePost, node, value);
+}
+
+/**
+ * @param {AsyncReceiver} node
+ * @param {Array} args - [value, time, failed]
+ * @returns {void}
+ */
+function landRun(node, args) {
+	land(settleArgs, node, args);
+}
+
+/**
+ * @param {AsyncReceiver} node
+ * @param {Array} args - [value, time, failed]
+ * @returns {void}
+ */
+function settleArgs(node, args) {
+	settleIf(node, args[0], args[1], args[2]);
+}
+
+/**
+ * Lands one write to a task, in its place among the tick's writes. It
  * replaces an error. A load in flight started before the write, so the
  * write takes its place (supersede), and the task's waiters resume with
  * the value (settleTask). On a channel that holds the writes of posts,
@@ -599,19 +555,46 @@ function supersede(node) {
 	/** It waits no more before its cleanups run, as for a re-run (_update):
 	 *  a callback one of them answers never resumes it. */
 	node._flag &= ~(FLAG_SUSPEND | FLAG_CALLBACK);
+	/** The activation ends now, in the write's place among the tick's
+	 *  writes; its hooks are user code, and run once every write has
+	 *  landed, as a reaction (clearHusk), so they see the whole tick.
+	 *  Its context ends after them, as a re-run's does, and the node's
+	 *  next activation gets a new one meanwhile. A task has no recover
+	 *  handlers: the husk takes all its hooks. */
 	if (node._hooks !== null) {
-		let error = clearHooks(node);
-		if (error !== null) {
-			collect(error);
+		let ctx = node._fib !== null ? node._fib._ctx : null;
+		let husk = { _flag: node._flag & (FLAG_DEFER | FLAG_REVOKE), _hooks: node._hooks, _owned: node._owned, _ctx: ctx };
+		node._hooks = node._owned = null;
+		node._flag &= ~(FLAG_DEFER | FLAG_REVOKE);
+		if (ctx !== null) {
+			node._fib._ctx = null;
 		}
+		queueStep(clearHusk, husk);
+	} else {
+		endContext(node);
 	}
-	endContext(node);
 	node._flag &= ~(FLAG_LOADING | FLAG_SOFT | FLAG_REFUSE);
 	/** The cleanups ran at this time, and the activation it replaces may
 	 *  have started at it. */
 	let time = (node._time = tick());
 	if (node._fib !== null) {
 		node._fib._run = time;
+	}
+}
+
+/**
+ * Runs the hooks of an activation a write took the place of, and tears
+ * down what it owned (supersede).
+ * @param {?} husk - their hooks, kinds and children, off the node
+ * @returns {void}
+ */
+function clearHusk(husk) {
+	let error = clearHooks(husk);
+	if (husk._ctx !== null) {
+		husk._ctx._node = null;
+	}
+	if (error !== null) {
+		collect(error);
 	}
 }
 
@@ -1208,15 +1191,11 @@ function post(target, fn, arg) {
  */
 function runPost(node, fn, arg) {
 	let target = node._target;
-	/** Its place, taken before a post its fn makes takes one. The
-	 *  channel loads when the tick's writes land, with the post's: a
-	 *  channel loading already waits for its first write alone. */
+	/** Its place in the log is taken when the tick lands, in the order
+	 *  the writes were made: after a plain write made before it, and
+	 *  before a post its fn makes (enterPost). */
 	if (target !== null) {
-		enterPost(node, target);
-		if (!(target._flag & FLAG_LOADING)) {
-			node._pending = NO_WRITES;
-			later(landPost, node, null);
-		}
+		postSettle(node, landEnter, null);
 	}
 	let result;
 	try {
@@ -1232,9 +1211,6 @@ function runPost(node, fn, arg) {
 		node._flag = FLAG_ERROR;
 		node._send = REGRET;
 		node._target = null;
-		if (target !== null) {
-			leavePost(node, target);
-		}
 		throw err;
 	}
 	/** What the fn pulled ran at this time (see commitCompute). */
@@ -1256,7 +1232,7 @@ function runPost(node, fn, arg) {
 			return;
 		}
 	}
-	later(settlePost, node, error);
+	postSettle(node, landSettle, error);
 }
 
 /**
@@ -1280,9 +1256,7 @@ PostProto.set = function (sender, value) {
 		let writes = this._pending;
 		if (writes === null) {
 			this._pending = [value];
-			later(landPost, this, null);
-		} else if (writes === NO_WRITES) {
-			this._pending = [value];
+			postSettle(this, landWrites, null);
 		} else {
 			writes.push(value);
 		}
@@ -1333,8 +1307,8 @@ PostProto.suspend = function (request, onResolve, onReject) {
 	this._send = request;
 	this._resolve = onResolve === void 0 ? null : onResolve;
 	this._reject = onReject === void 0 ? null : onReject;
-	/** Behind what the step wrote. */
-	later(sendPost, this, null);
+	/** Once what the step wrote has landed. */
+	queueStep(sendPost, this);
 };
 
 /**
@@ -1385,51 +1359,36 @@ function landPost(node) {
 	if (writes === null || node._flag & FLAG_ERROR || target === null || target._log === null) {
 		return;
 	}
-	if (!(target._flag & FLAG_LOADING)) {
-		target._flag |= FLAG_LOADING;
-		target._ctime = now();
-		notify(target, FLAG_STALE);
-	}
 	for (let i = 0; i < writes.length; i++) {
 		guess(node, target, writes[i]);
 	}
 }
 
 /**
- * Enters a post into its channel's log, in the order the posts started,
- * with no write yet, before its fn runs. The channel loads from the
- * tick's commit (landPost) until every post in the log has settled. An
- * error the channel holds stays: a post that starts is no write.
+ * Enters a post into its channel's log, in the order the writes were
+ * made, as the tick that started it lands, before the writes its fn
+ * made land (landPost). The channel loads from then until every post
+ * in the log has settled, which its readers are told whatever the
+ * value. An error the channel holds stays: a post that starts is no
+ * write. A post whose fn threw has no target, and never enters.
  * @param {Post} node
- * @param {Compute} target
  * @returns {void}
  */
-function enterPost(node, target) {
+function enterPost(node) {
+	let target = node._target;
+	if (target === null || target._flag & FLAG_DISPOSED) {
+		return;
+	}
 	let log = target._log;
 	if (log === null) {
 		let value = target._value;
 		log = target._log = [target._flag & FLAG_ERROR ? value._val : value];
 	}
 	log.push(node, keep);
-}
-
-/**
- * Takes a post whose fn threw back out of its channel's log: the
- * channel never saw it. A log it leaves empty ends.
- * @param {Post} node
- * @param {Compute} target
- * @returns {void}
- */
-function leavePost(node, target) {
-	let log = target._log;
-	for (let i = 1; i < log.length; i += 2) {
-		if (log[i] === node) {
-			log.splice(i, 2);
-			break;
-		}
-	}
-	if (log.length === 1) {
-		target._log = null;
+	if (!(target._flag & FLAG_LOADING)) {
+		target._flag |= FLAG_LOADING;
+		target._ctime = now();
+		notify(target, FLAG_STALE);
 	}
 }
 
@@ -1544,7 +1503,7 @@ function canSend(node) {
  */
 function sendPost(node) {
 	if (node._pending !== null) {
-		later(sendPost, node, null);
+		queueStep(sendPost, node);
 		return;
 	}
 	let request = node._send;
@@ -1665,14 +1624,15 @@ function endPost(node, value, failed) {
 		flag |= FLAG_ERROR;
 	}
 	node._flag = flag;
-	later(settlePost, node, failed ? value : null);
+	postSettle(node, landSettle, failed ? value : null);
 	if (idle()) {
 		flush();
 	}
 }
 
 /**
- * Settles a post that ended, once the tick's writes have landed, and
+ * Settles a post that ended, in its place among the tick's writes, after
+ * what its last step wrote, and
  * takes it out of its channel's log: its writes stay, settled, or are
  * removed if it failed. A failure is the channel's error from then on,
  * over the value it shows, until it is written again: c.error() gives
@@ -1721,7 +1681,7 @@ function settlePost(node, value) {
 		 *  it may send (canSend). The rest wake as they reach the front. */
 		let front = /** @type {Post} */(log[1]);
 		if (front._send !== REGRET) {
-			later(sendPost, front, null);
+			queueStep(sendPost, front);
 		}
 	}
 }
@@ -1790,7 +1750,7 @@ function wakeLog(log) {
 	for (let i = 1; i < log.length; i += 2) {
 		let node = /** @type {Post | null} */ (log[i]);
 		if (node !== null && node._send !== REGRET) {
-			later(sendPost, node, null);
+			queueStep(sendPost, node);
 		}
 	}
 }
@@ -2654,15 +2614,16 @@ function settleOrQueue(node, value, time, failed) {
 	if (idle() || node._flag & FLAG_CALLBACK) {
 		transact(settleIf, node, value, time, failed);
 	} else {
-		/** Once the tick's writes have landed, in order with the writes
-		 *  to tasks: one made before the answer takes the load's place,
-		 *  and the answer is dropped. */
+		/** In its place among the tick's writes: a task write made
+		 *  before the answer takes the load's place, and the answer is
+		 *  dropped. */
 		queueSettle(node, value, time, failed);
 	}
 }
 
 /**
- * Queues a settle of `node`, for once the tick's writes have landed.
+ * Queues a settle of `node` on the write queue, behind the writes made
+ * before it.
  * @param {AsyncReceiver} node
  * @param {*} value
  * @param {number} time
@@ -2670,7 +2631,7 @@ function settleOrQueue(node, value, time, failed) {
  * @returns {void}
  */
 function queueSettle(node, value, time, failed) {
-	later(settleIf, node, value, time, failed);
+	postSettle(node, landRun, [value, time, failed]);
 }
 
 /**
@@ -3050,7 +3011,11 @@ function deliverWait(node, value, isError) {
 function runDelivery(node, time, fn, value) {
 	hold(node, fn, value);
 	if (!isHolding(node)) {
-		relay(node, time);
+		if (LANDING) {
+			queueStep(relayStep, node, time);
+		} else {
+			relay(node, time);
+		}
 	}
 }
 
@@ -3078,7 +3043,7 @@ function relay(node, time) {
 	let result;
 	let failed = false;
 	try {
-		result = runStep(node, queuedWork());
+		result = runStep(node, pendingWork());
 	} catch (err) {
 		dropStep(node);
 		result = err;
@@ -3138,7 +3103,7 @@ function settleHeldEffect(node, base) {
  * - Otherwise, the run settles with what it returned.
  *
  * A step's writes land before the next step runs: if the fn or a step
- * queued any, a settled next step waits behind them (stepLater), and
+ * queued any, a settled next step waits behind them (queueStep), and
  * runs if its run is still current then. One that queued nothing goes
  * straight on.
  *
@@ -3157,8 +3122,8 @@ function runStep(node, base) {
 		let fn = /** @type {Function | null | undefined} */(fiber._step);
 		/** A callback waits behind the writes queued before it, and stays
 		 *  held meanwhile. */
-		if (fn !== void 0 && fn !== null && queuedWork() !== base) {
-			queueStep(node, time);
+		if (fn !== void 0 && fn !== null && pendingWork() !== base) {
+			queueStep(relayStep, node, time);
 			return REGRET;
 		}
 		let value = fiber._arg;
@@ -3195,36 +3160,17 @@ function runStep(node, base) {
 }
 
 /**
- * What a run, or a step, queued so far: writes, disposals, and what
- * waits for them. Only grows while a fn or a step runs.
- * @returns {number}
- */
-function queuedWork() {
-	return pendingWork() + LATER_COUNT;
-}
-
-/**
- * Runs a drained queue of steps, pairs [node, time, ...]: each whose run
- * is still live and suspended, with the delivery held for it. A step
- * that is over leaves the fiber alone: a re-run or a disposal cleared
- * it, and a new activation may hold its own. What the steps queue goes
- * to the other queue, and the drained one is the spare after (runSteps).
- * @param {Array<AsyncReceiver | number>} steps
- * @param {number} count
+ * A settled step whose delivery waited behind writes, or was made as a
+ * state change landed (STEPS): it runs if its run is still live and
+ * suspended. One that is over leaves the fiber alone: a re-run or a
+ * disposal cleared it, and a new activation may hold its own.
+ * @param {AsyncReceiver} node
+ * @param {number} time
  * @returns {void}
  */
-function drainSteps(steps, count) {
-	for (let i = 0; i < count; i += 2) {
-		let node = /** @type {AsyncReceiver} */(steps[i]);
-		let time = /** @type {number} */(steps[i + 1]);
-		steps[i] = null;
-		if (isLive(node, time) && node._flag & FLAG_SUSPEND) {
-			try {
-				relay(node, time);
-			} catch (err) {
-				collect(err);
-			}
-		}
+function relayStep(node, time) {
+	if (isLive(node, time) && node._flag & FLAG_SUSPEND) {
+		relay(node, time);
 	}
 }
 
@@ -3447,7 +3393,7 @@ function clearRespond(waiter, responder) {
  * Rejects every waiter of a responder that is being disposed. The list
  * is detached and every waiter's link back to the responder cleared
  * first, so nothing a reject does can reach the list. The rejections
- * are steps (later): every dispose runs inside a flush or a
+ * are reactions (queueStep): every dispose runs inside a flush or a
  * transaction, whose flush delivers them once the disposal has
  * finished. Each carries the waiter's wait, so a waiter that waits on
  * something else by then never sees it.
@@ -3478,7 +3424,7 @@ function rejectWaiters(responder, responderCh, error) {
 function rejectLater(waiter, error, task, seq) {
 	if (seq === -1) {
 		clearRespond(waiter, task);
-		later(rejectLater, waiter, error, task, waiter._fib._wseq);
+		queueStep(rejectLater, waiter, error, task, waiter._fib._wseq);
 	} else if (isWaiting(waiter, seq)) {
 		wake(waiter, task, error, true);
 	}
@@ -3529,7 +3475,7 @@ var WALK = [];
  * @param {number} state The flags after the run.
  * @param {number} flag The flags before the run.
  * @param {number} time
- * @param {number} base The work queued when the run began (queuedWork).
+ * @param {number} base The work queued when the run began (pendingWork).
  * @returns {*} The run's value, or REGRET when it is loading from here on.
  */
 function runTask(node, value, state, flag, time, base) {
@@ -3572,7 +3518,7 @@ function runTask(node, value, state, flag, time, base) {
  * @param {Effect} node
  * @param {*} value
  * @param {number} flag The flags after the run.
- * @param {number} base The work queued when the run began (queuedWork).
+ * @param {number} base The work queued when the run began (pendingWork).
  * @returns {boolean} Whether the run is loading from here on.
  */
 function runSpawn(node, value, flag, base) {
@@ -3609,9 +3555,7 @@ TaskContextProto.error = SpawnContextProto.error = ClockProto.error;
 
 install({
 	_writeTask: writeTask,
-	_drainSteps: drainSteps,
 	_resetFiber: resetFiber,
-	_queuedWork: queuedWork,
 	_enterTask: enterTask,
 	_enterSpawn: enterSpawn,
 	_runTask: runTask,

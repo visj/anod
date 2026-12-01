@@ -267,9 +267,9 @@ var DISPOSER_COUNT = 0;
  * drain calls UPDATES[i](SENDERS[i], PAYLOADS[i]) for each entry, in
  * order, then clears them back to null. Entries are writes to signals
  * and computes, with the value or updater as payload, c.touch() (its fn
- * as payload) and refresh() marks, LATER, which runs the steps (later),
- * and whatever a library queues through postSettle(), such as an array
- * change. Sized to the longest queued burst the session has seen.
+ * as payload), refresh() marks, the async runtime's state changes (a
+ * task write, a post's place, writes and settle, a queued settle), and
+ * whatever a library queues through postSettle(). Sized to the longest queued burst the session has seen.
  * @const @type {Array<Sender>}
  */
 var SENDERS = [];
@@ -302,15 +302,17 @@ var SUBSCRIBES = [];
 
 var SUBSCRIBE_COUNT = 0;
 
-/* Engine state: the queues of the async runtime's callback steps, which
- * the drain empties last. */
+/* Engine state: the async runtime's reactions, which the drain empties
+ * last. */
 
 /**
- * The settled steps that wait for the writes of the step before them,
- * as pairs [node, time, ...] (runStep), each delivery held in its node's
- * fiber (_step). They run once the flush has drained: the writes, and
- * what they set off, have landed (runSteps).
- * @type {Array<AsyncReceiver | number>}
+ * The reactions the async runtime queues, as fives [fn, node, a, b, c]
+ * run as fn(node, a, b, c): a settled step that waits behind its run's
+ * writes or that a landing state change resumed, a post's request, a
+ * waiter's rejection. They run user code, so they run once the flush
+ * has drained (runSteps): every write, and what it set off, has landed,
+ * and none sees half a tick. What they write drains after.
+ * @type {Array}
  */
 var STEPS = [];
 
@@ -2163,15 +2165,19 @@ function poke(node, fn) {
 
 /**
  * Queues `fn(node, payload)` on the write queue, which the drain
- * runs in order: a write (write, writeCompute: a compute's is marked
- * FLAG_SCHEDULED), a c.touch(), a refresh(), or a settle made while the
- * engine is busy, such as a callback resolved from inside another
- * node's fn. Each brings its own handler, so the drain loop does not
- * branch. A queued settle leaves the node loading until the drain
- * settles it, so a run in progress never sees the graph change under
- * it. A settle made while the node's own fn runs (FLAG_CALLBACK) is
- * held by the node instead.
- * @param {Sender | Disposer} node
+ * runs in the order the writes were made: a write (write, writeCompute:
+ * a compute's is marked FLAG_SCHEDULED), a c.touch(), a refresh(), and
+ * the async runtime's state changes: a write to a task or a channel, a
+ * post entering its channel's log, its writes and its settle, and a
+ * settle made while the engine is busy, such as a callback resolved
+ * from inside another node's fn. Each brings its own handler, so the
+ * drain loop does not branch. A queued settle leaves the node loading
+ * until the drain settles it, so a run in progress never sees the graph
+ * change under it. A settle made while the node's own fn runs
+ * (FLAG_CALLBACK) is held by the node instead. What a state change sets
+ * off that runs user code, a waiter's step or a post's request, waits
+ * for the drain (queueStep).
+ * @param {?} node - a sender, a disposer, or a post
  * @param {Function} fn
  * @param {*=} payload
  * @returns {void}
@@ -2565,7 +2571,7 @@ ComputeProto._update = function () {
 	 *  cleanup that throws fails the run before the fn is called, and
 	 *  the deps are kept, so the next change runs it again. */
 	let value = this._hooks !== null ? cleanupRun(this) : null;
-	/** What was queued when an async fn started (queuedWork): its first
+	/** What was queued when an async fn started (pendingWork): its first
 	 *  step waits for what the fn queued. */
 	let base = 0;
 	stamp(this, time);
@@ -2577,7 +2583,7 @@ ComputeProto._update = function () {
 		this._flag |= FLAG_ERROR;
 	} else if (!(flag & (FLAG_TRACKING | FLAG_SETUP))) {
 		try {
-			let ctx = flag & FLAG_ASYNC ? ((base = ART._queuedWork()), ART._enterTask(this)) : this;
+			let ctx = flag & FLAG_ASYNC ? ((base = pendingWork()), ART._enterTask(this)) : this;
 			if (flag & FLAG_BOUND) {
 				let dep = this._dep1;
 				if (dep._flag & (FLAG_STALE | FLAG_PENDING)) {
@@ -2630,7 +2636,7 @@ ComputeProto._update = function () {
 		 *  those of its first run that completes. */
 		let threw = false;
 		try {
-			value = this._fn(flag & FLAG_ASYNC ? ((base = ART._queuedWork()), ART._enterTask(this)) : this, prev);
+			value = this._fn(flag & FLAG_ASYNC ? ((base = pendingWork()), ART._enterTask(this)) : this, prev);
 		} catch (error) {
 			value = failRun(this, error);
 			threw = true;
@@ -2908,7 +2914,7 @@ EffectProto._update = function () {
 
 	if (!(flag & (FLAG_TRACKING | FLAG_SETUP))) {
 		try {
-			let ctx = flag & FLAG_ASYNC ? ((base = ART._queuedWork()), ART._enterSpawn(this)) : this;
+			let ctx = flag & FLAG_ASYNC ? ((base = pendingWork()), ART._enterSpawn(this)) : this;
 			if (flag & FLAG_BOUND) {
 				let dep = this._dep1;
 				if (dep._flag & (FLAG_STALE | FLAG_PENDING)) {
@@ -2955,7 +2961,7 @@ EffectProto._update = function () {
 		 *  does. */
 		let threw = true;
 		try {
-			value = this._fn(flag & FLAG_ASYNC ? ((base = ART._queuedWork()), ART._enterSpawn(this)) : this, args);
+			value = this._fn(flag & FLAG_ASYNC ? ((base = pendingWork()), ART._enterSpawn(this)) : this, args);
 			threw = false;
 		} finally {
 			if (flag & FLAG_SETUP) {
@@ -3349,7 +3355,19 @@ function runSteps() {
 	let count = STEP_COUNT;
 	STEPS = takeSpare();
 	STEP_COUNT = 0;
-	ART._drainSteps(steps, count);
+	for (let i = 0; i < count; i += 5) {
+		let fn = steps[i];
+		let node = steps[i + 1];
+		let a = steps[i + 2];
+		let b = steps[i + 3];
+		let c = steps[i + 4];
+		steps[i] = steps[i + 1] = steps[i + 2] = steps[i + 3] = steps[i + 4] = null;
+		try {
+			fn(node, a, b, c);
+		} catch (err) {
+			collect(err);
+		}
+	}
 	SPARE_STEPS = steps;
 }
 
@@ -4747,11 +4765,6 @@ function senderCount() {
 	return SENDER_COUNT;
 }
 
-/** @returns {Sender | undefined} The last write queued. */
-function lastSender() {
-	return SENDERS[SENDER_COUNT - 1];
-}
-
 /** @returns {number} The writes and disposals queued. */
 function pendingWork() {
 	return SENDER_COUNT + DISPOSER_COUNT;
@@ -4766,16 +4779,23 @@ function queueCompute(node) {
 }
 
 /**
- * Queues a settled step to run once the flush has drained (runSteps).
- * @param {AsyncReceiver} node
- * @param {number} time
+ * Queues a reaction, fn(node, a, b, c), to run once the flush has
+ * drained (runSteps).
+ * @param {function(?, ?, ?, ?): void} fn
+ * @param {*} node
+ * @param {*=} a
+ * @param {*=} b
+ * @param {*=} c
  * @returns {void}
  */
-function queueStep(node, time) {
+function queueStep(fn, node, a, b, c) {
 	let n = STEP_COUNT;
-	STEPS[n] = node;
-	STEPS[n + 1] = time;
-	STEP_COUNT = n + 2;
+	STEPS[n] = fn;
+	STEPS[n + 1] = node;
+	STEPS[n + 2] = a;
+	STEPS[n + 3] = b;
+	STEPS[n + 4] = c;
+	STEP_COUNT = n + 5;
 }
 
 /** The entries' exports: anod/core and anod/internal. */
@@ -4831,7 +4851,6 @@ export const CORE = {
 	install,
 	isActive,
 	keepPrev,
-	lastSender,
 	link,
 	liveOf,
 	makeCompute,
