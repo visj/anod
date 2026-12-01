@@ -4458,6 +4458,8 @@ function flush() {
 	}
 	/** @type {number} */
 	let cycle = 0;
+	/** @type {boolean} Whether the drain was stopped as a cycle once. */
+	let stopped = false;
 	/** @type {boolean} */
 	let idle = IDLE;
 	FLUSHING = true;
@@ -4603,6 +4605,13 @@ function flush() {
 			}
 			if (cycle++ >= 1e5) {
 				collect(new Error(CYCLE));
+				/** The first stop lets the async runtime keep what it
+				 *  started, so that none of it stays loading for good: its
+				 *  state changes land, and the steps the stop cut off fail
+				 *  with the cycle. The sync writes are dropped. A second
+				 *  stop drops everything. */
+				let kept = stopped || ART === null ? null : ART._cutOff(SENDERS, UPDATES, PAYLOADS, SENDER_COUNT, STEPS, STEP_COUNT);
+				stopped = true;
 				for (let i = 0; i < SENDER_COUNT; i++) {
 					SENDERS[i]._flag &= ~FLAG_SCHEDULED;
 				}
@@ -4615,9 +4624,15 @@ function flush() {
 					SCOPES[i].length = 0;
 				}
 				DISPOSER_COUNT = SENDER_COUNT = COMPUTE_COUNT = SCOPE_COUNT = RECEIVER_COUNT = SUBSCRIBE_COUNT = 0;
-				STEP_COUNT = 0;
-				STEPS = [];
-				break;
+				if (kept === null) {
+					STEP_COUNT = 0;
+					STEPS = [];
+					break;
+				}
+				for (let i = 0; i < kept.length; i += 3) {
+					postSettle(kept[i], kept[i + 1], kept[i + 2]);
+				}
+				cycle = 0;
 			}
 		} while (
 			(SENDER_COUNT |

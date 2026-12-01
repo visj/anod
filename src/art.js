@@ -20,6 +20,16 @@ class AsyncRuntime {
 	 */
 	_writeTask(node, value) { }
 	/**
+	 * @param {Array} senders
+	 * @param {Array<Function>} updates
+	 * @param {Array} payloads
+	 * @param {number} count
+	 * @param {Array} steps
+	 * @param {number} stepCount
+	 * @returns {Array}
+	 */
+	_cutOff(senders, updates, payloads, count, steps, stepCount) { }
+	/**
 	 * @param {AsyncReceiver} node
 	 * @returns {void}
 	 */

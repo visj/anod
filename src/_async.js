@@ -3161,6 +3161,52 @@ function runStep(node, base) {
 }
 
 /**
+ * The flush's first stop as a cycle: picks the async state changes out
+ * of the write queue, to land again once the queues are emptied, as
+ * [node, fn, payload] threes: a task's write, a post's place, writes
+ * and settle, a queued settle. Without them, a post or a task would
+ * stay loading for good. The plain writes are dropped. A step the stop
+ * cut off, which may be the cycle itself, fails with it (failStep);
+ * the other reactions stay queued.
+ * @param {Array} senders
+ * @param {Array<Function>} updates
+ * @param {Array} payloads
+ * @param {number} count
+ * @param {Array} steps
+ * @param {number} stepCount
+ * @returns {Array}
+ */
+function cutOff(senders, updates, payloads, count, steps, stepCount) {
+	let kept = [];
+	for (let i = 0; i < count; i++) {
+		let fn = updates[i];
+		if (fn === landTask || fn === landEnter || fn === landWrites || fn === landSettle || fn === landRun) {
+			kept.push(senders[i], fn, payloads[i]);
+		}
+	}
+	for (let i = 0; i < stepCount; i += 5) {
+		if (steps[i] === relayStep) {
+			steps[i] = failStep;
+		}
+	}
+	return kept;
+}
+
+/**
+ * Fails a run whose step a runaway stop cut off, with the cycle, if it
+ * is still live and suspended (cutOff).
+ * @param {AsyncReceiver} node
+ * @param {number} time
+ * @returns {void}
+ */
+function failStep(node, time) {
+	if (isLive(node, time) && node._flag & FLAG_SUSPEND) {
+		dropStep(node);
+		settleIf(node, new Error(CYCLE), time, true);
+	}
+}
+
+/**
  * A settled step whose delivery waited behind writes, or was made as a
  * state change landed (STEPS): it runs if its run is still live and
  * suspended. One that is over leaves the fiber alone: a re-run or a
@@ -3556,6 +3602,7 @@ TaskContextProto.error = SpawnContextProto.error = ClockProto.error;
 
 install({
 	_writeTask: writeTask,
+	_cutOff: cutOff,
 	_resetFiber: resetFiber,
 	_enterTask: enterTask,
 	_enterSpawn: enterSpawn,

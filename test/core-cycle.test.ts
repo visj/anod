@@ -1,7 +1,10 @@
 import { describe, test, expect, thrown } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Compute } from "#anod";
+import type { Compute, Step, Task } from "#anod";
+
+const tick = () => Promise.resolve();
+const settle = () => tick().then(tick).then(tick);
 
 /**
  * Cycles are unsupported, but they must never hang or leave the graph
@@ -454,5 +457,163 @@ describe("runaway effects", () => {
         c.dispose(r);
         c.batch(() => { c.set(s, 100); });
         expect(c.peek(s)).toBe(100);
+    });
+});
+
+/*
+ * A runaway stop with async work queued. The first stop drops the sync
+ * writes, lands the async runtime's state changes (a task write, a
+ * post's place, writes and settle, a queued settle), and fails the
+ * steps it cut off with the cycle: nothing it started stays loading for
+ * good, nor waits for an unrelated write. A second stop in the same
+ * flush drops everything.
+ */
+describe("a runaway stop and the async work queued with it", () => {
+    test("an unrelated task whose step waits behind its writes doesn't stay loading", () => {
+        const s = c.signal(0);
+        const u = c.signal(0);
+        const w = c.signal(0);
+        let q!: Task<number>;
+        c.root((r) => {
+            /** The runaway: writes what it reads, without end. */
+            r.effect((c) => {
+                const v = c.get(s);
+                if (v > 0) {
+                    c.set(s, v + 1);
+                }
+            });
+            /** Unrelated: writes, then waits on a plain value. */
+            q = r.task((c) => {
+                const v = c.get(u);
+                c.set(w, v);
+                return c.suspend(v, (x: number) => x * 10);
+            });
+            r.effect((c) => {
+                c.loading(q);
+            });
+        });
+        expect(c.peek(q)).toBe(0);
+        const err = thrown(() => c.batch(() => {
+            c.set(u, 1);
+            c.set(s, 1);
+        }));
+        expect((err.error as Error).message).toBe("Cycle detected");
+        /** Settled with 10, or failed with the cycle: anything but loading. */
+        expect(q.is(Status.Loading)).toBe(false);
+    });
+
+    test("a step that loops on itself is stopped, and its task fails with the cycle", () => {
+        const x = c.signal(0);
+        const go = c.signal(0);
+        let t!: Task<number>;
+        c.root((r) => {
+            t = r.task<number>((c) => {
+                if (c.get(go) === 0) {
+                    return 0;
+                }
+                const loop = (v: number): Step<number> => {
+                    c.set(x, v);
+                    return c.suspend(v + 1, loop);
+                };
+                c.set(x, -1);
+                return c.suspend(1, loop);
+            });
+            r.effect((c) => {
+                c.loading(t);
+            });
+        });
+        const err = thrown(() => c.set(go, 1));
+        expect((err.error as Error).message).toBe("Cycle detected");
+        expect(t.is(Status.Loading)).toBe(false);
+        expect(t.is(Status.Error)).toBe(true);
+    });
+
+    test("a step queued behind its run's writes still settles", async () => {
+        const x = c.signal(0);
+        const go = c.signal(0);
+        const n = c.signal(0);
+        let t!: Task<number>;
+        c.root((r) => {
+            const u = r.task(() => 5);
+            t = r.task<number>((c) => {
+                if (c.get(go) === 0) {
+                    return 0;
+                }
+                c.set(x, 1);
+                return c.suspend(u, (v) => v);
+            });
+            r.effect((c) => {
+                c.loading(t);
+            });
+            r.effect((c) => {
+                if (c.get(go) !== 0) {
+                    c.set(n, c.get(n) + 1);
+                }
+            });
+        });
+        const err = thrown(() => c.set(go, 1));
+        expect((err.error as Error).message).toBe("Cycle detected");
+        await settle();
+        expect(t.is(Status.Loading)).toBe(false);
+    });
+
+    test("a task write from the runaway's last pass lands with the flush, not at the next unrelated task write", () => {
+        const s = c.signal(0);
+        const t = c.task(() => 0);
+        const other = c.task(() => 0);
+        const r = c.root((r) => {
+            r.effect((c) => {
+                const v = c.get(s);
+                if (v > 0) {
+                    c.set(s, v + 1);
+                }
+            });
+            /** Mirrors s into the task, in every pass. */
+            r.effect((c) => {
+                const v = c.get(s);
+                if (v > 0) {
+                    c.set(t, v);
+                }
+            });
+        });
+        expect(() => c.set(s, 1)).toThrow();
+        c.dispose(r);
+        const before = c.peek(t);
+        expect(before).toBeGreaterThan(0);
+        c.set(other, 1);
+        expect(c.peek(t)).toBe(before);
+    });
+
+    test("a resolve called in a runaway's last pass settles its task with the flush", () => {
+        const s = c.signal(0);
+        const other = c.task(() => 0);
+        let answer: (() => void) | null = null;
+        let t!: Task<number>;
+        const r = c.root((r) => {
+            /** Eager: it runs again in every pass, so every pass has a fresh run to resolve. */
+            t = r.task((c) => {
+                const v = c.get(s);
+                return c.suspend((resolve: (x: number) => void) => {
+                    answer = () => resolve(v);
+                });
+            }, void 0, Mode.Eager);
+            r.effect((c) => {
+                const v = c.get(s);
+                if (v > 0) {
+                    c.set(s, v + 1);
+                }
+            });
+            /** Answers the task's current run, from a run: the settle is queued. */
+            r.effect((c) => {
+                if (c.get(s) > 0 && answer !== null) {
+                    answer();
+                }
+            });
+        });
+        expect(() => c.set(s, 1)).toThrow();
+        const loading = t.is(Status.Loading);
+        c.set(other, 1);
+        expect(t.is(Status.Loading)).toBe(loading);
+        c.dispose(r);
     });
 });
