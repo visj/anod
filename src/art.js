@@ -6,15 +6,15 @@
  * classes (_nodes.js) as well as the interfaces (types.js), which
  * types.js can't, as the classes implement those.
  */
-import { Compute, Effect, Signal } from "./_nodes.js";
-import { AsyncReceiver, Context } from "./types.js";
+import { Signal } from "./_nodes.js";
+import { AsyncReceiver, Context, ICompute, IEffect } from "./types.js";
 
 /**
  * @record
  */
 class AsyncRuntime {
 	/**
-	 * @param {Compute} node
+	 * @param {ICompute} node
 	 * @param {*} value
 	 * @returns {void}
 	 */
@@ -35,17 +35,17 @@ class AsyncRuntime {
 	 */
 	_resetFiber(node) { }
 	/**
-	 * @param {Compute} node
-	 * @returns {Context | Compute} the node itself in production
+	 * @param {ICompute} node
+	 * @returns {Context | ICompute} the node itself in production
 	 */
 	_enterTask(node) { }
 	/**
-	 * @param {Effect} node
-	 * @returns {Context | Effect} the node itself in production
+	 * @param {IEffect} node
+	 * @returns {Context | IEffect} the node itself in production
 	 */
 	_enterSpawn(node) { }
 	/**
-	 * @param {Compute} node
+	 * @param {ICompute} node
 	 * @param {*} value
 	 * @param {number} state
 	 * @param {number} flag
@@ -55,18 +55,18 @@ class AsyncRuntime {
 	 */
 	_runTask(node, value, state, flag, time, base) { }
 	/**
-	 * @param {Compute} task
+	 * @param {ICompute} task
 	 * @returns {Signal}
 	 */
 	_status(task) { }
 	/**
-	 * @param {Compute} task
+	 * @param {ICompute} task
 	 * @param {number} time
 	 * @returns {void}
 	 */
 	_statusChanged(task, time) { }
 	/**
-	 * @param {Effect} node
+	 * @param {IEffect} node
 	 * @param {*} value
 	 * @param {number} flag
 	 * @param {number} base
@@ -74,7 +74,7 @@ class AsyncRuntime {
 	 */
 	_runSpawn(node, value, flag, base) { }
 	/**
-	 * @param {Compute} node
+	 * @param {ICompute} node
 	 * @param {boolean} quiet
 	 * @param {boolean=} rerun
 	 * @param {number=} since
@@ -82,7 +82,7 @@ class AsyncRuntime {
 	 */
 	_settleNotify(node, quiet, rerun, since) { }
 	/**
-	 * @param {Compute} node
+	 * @param {ICompute} node
 	 * @returns {void}
 	 */
 	_dropFiber(node) { }

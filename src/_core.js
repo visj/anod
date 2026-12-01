@@ -7,6 +7,9 @@ import {
 	Sender,
 	Receiver,
 	AsyncReceiver,
+	ICompute,
+	IEffect,
+	ISubscribe,
 	Hooks
 } from "./types.js";
 import { AsyncRuntime } from "./art.js";
@@ -288,24 +291,24 @@ var UPDATES = [];
 var PAYLOADS = [];
 var SENDER_COUNT = 0;
 
-/** @const @type {Array<Compute>} */
+/** @const @type {Array<ICompute>} */
 var COMPUTES = [];
 
 var COMPUTE_COUNT = 0;
 
 /** @const @type {Array<number>} */
 var LEVELS = [0, 0, 0, 0];
-/** @const @type {Array<Array<Effect>>} */
+/** @const @type {Array<Array<IEffect>>} */
 var SCOPES = [[], [], [], []];
 
 var SCOPE_COUNT = 0;
 
-/** @const @type {Array<Effect>} */
+/** @const @type {Array<IEffect>} */
 var RECEIVERS = [];
 
 var RECEIVER_COUNT = 0;
 
-/** @const @type {Array<Subscribe>} Subscriptions have a queue of their own, so
+/** @const @type {Array<ISubscribe>} Subscriptions have a queue of their own, so
  *  its drain only ever sees one shape. */
 var SUBSCRIBES = [];
 
@@ -479,7 +482,7 @@ function signal(value) {
  * The fn of a channel, which never runs: it marks the compute as a
  * channel, compared by identity.
  * @template T
- * @param {Compute<T>} _
+ * @param {ICompute<T>} _
  * @param {T} prev
  * @returns {T}
  */
@@ -491,7 +494,7 @@ function keepPrev(_, prev) {
  * c.root(fn): creates a root, a tree of its own that lives until its
  * maker disposes it. Made in an owner's run, its errors go on to that
  * owner's handlers (Root).
- * @this {Owner | Compute}
+ * @this {Owner | ICompute}
  * @param {function(Root): void} fn
  * @returns {Root}
  */
@@ -549,7 +552,7 @@ function disposeNow(root) {
  * @param {!Function | T=} fnOrSeed
  * @param {number | T=} optsOrSeed
  * @param {number=} opts
- * @returns {Compute<T, U>}
+ * @returns {ICompute<T>}
  */
 function makeCompute(owner, async, depOrFn, fnOrSeed, optsOrSeed, opts) {
 	let node;
@@ -581,7 +584,7 @@ function makeCompute(owner, async, depOrFn, fnOrSeed, optsOrSeed, opts) {
  * @returns {!Function}
  */
 function waitBound(fn, async, dep) {
-	if (!(async & dep._flag) || /** @type {Compute} */(dep)._fn === keepPrev) {
+	if (!(async & dep._flag) || /** @type {ICompute} */(dep)._fn === keepPrev) {
 		return fn;
 	}
 	return function (value, c, arg) {
@@ -605,7 +608,7 @@ function waitBound(fn, async, dep) {
  * @param {!Function | number=} fnOrOpts
  * @param {number | W=} optsOrArgs
  * @param {W=} args
- * @returns {Effect<U, W>}
+ * @returns {IEffect}
  */
 function makeEffect(owner, async, depOrFn, fnOrOpts, optsOrArgs, args) {
 	/* An effect is eager, and only a bound one defers: LAZY waits for
@@ -641,7 +644,7 @@ function makeEffect(owner, async, depOrFn, fnOrOpts, optsOrArgs, args) {
  * @param {?=} fnOrSeed
  * @param {?=} optsOrSeed
  * @param {?=} opts
- * @returns {Compute}
+ * @returns {ICompute}
  */
 function compute(depOrFn, fnOrSeed, optsOrSeed, opts) {
 	if (DEV) {
@@ -656,7 +659,7 @@ function compute(depOrFn, fnOrSeed, optsOrSeed, opts) {
  * @param {?=} fnOrOpts
  * @param {?=} optsOrArgs
  * @param {?=} args
- * @returns {Effect}
+ * @returns {IEffect}
  */
 function effect(depOrFn, fnOrOpts, optsOrArgs, args) {
 	if (DEV) {
@@ -675,7 +678,7 @@ function effect(depOrFn, fnOrOpts, optsOrArgs, args) {
  * @param {Sender<U>} dep
  * @param {function(U, W, R): R} fn
  * @param {W=} args
- * @returns {Subscribe<U, W, R>}
+ * @returns {ISubscribe}
  */
 function subscribe(dep, fn, args) {
 	if (DEV) {
@@ -817,7 +820,7 @@ function readOutside(node, sender) {
  */
 function failed(sender) {
 	/** Only a compute fails. c.error() reads it without the throw. */
-	if (/** @type {Compute} */(sender)._fn === keepPrev || sender === SAFE) {
+	if (/** @type {ICompute} */(sender)._fn === keepPrev || sender === SAFE) {
 		return sender._value._val;
 	}
 	throw sender._value._err;
@@ -1809,7 +1812,7 @@ function checkCycle(base) {
  * Marks a node stale, as notify() marks a subscriber, and wakes it if
  * nothing had yet. Disposed nodes are marked but not woken, as
  * there. The drain handler for a queued refresh().
- * @param {Compute | Effect} node
+ * @param {ICompute | IEffect} node
  * @returns {void}
  */
 function markStale(node) {
@@ -1832,7 +1835,7 @@ function markStale(node) {
  * node's context refreshes its own. Anything else, a signal or a root,
  * has nothing to run again.
  * @this {Receiver}
- * @param {(Compute | Effect | Subscribe)=} node
+ * @param {(ICompute | IEffect | ISubscribe)=} node
  * @returns {void}
  */
 function contextRefresh(node) {
@@ -1948,7 +1951,7 @@ function commit(node, value) {
  * marked fresh over them could miss a dep it reads now, or be left
  * waiting on one that waits on it.
  * @template T
- * @param {Compute<T>} node
+ * @param {ICompute<T>} node
  * @param {T | (function(T): T)} value
  * @returns {void}
  */
@@ -1993,7 +1996,7 @@ function writeCompute(node, value) {
  * (writeCompute), or changed in place (c.touch()). The caller tests
  * that it is out of date and has no write queued: one queued already
  * brought it up to date, and later writes in the run keep that.
- * @param {Compute} node
+ * @param {ICompute} node
  * @returns {void}
  */
 function refreshWrite(node) {
@@ -2014,7 +2017,7 @@ function refreshWrite(node) {
  * runs after it failed, holds a Fault: the updater gets the value it
  * had before.
  * @template T
- * @param {Compute<T>} node
+ * @param {ICompute<T>} node
  * @param {function(T): T} fn
  * @returns {T}
  */
@@ -2028,7 +2031,7 @@ function updateValue(node, fn) {
  * value the writes before it left, and its value is committed. One
  * that throws loses its own write alone.
  * @template T
- * @param {Compute<T>} node
+ * @param {ICompute<T>} node
  * @param {function(T): T} fn
  * @returns {void}
  */
@@ -2047,7 +2050,7 @@ function updateCompute(node, fn) {
  * same tick left the node stale, and its run then takes the written
  * value as prev. The write replaces an error.
  * @template T
- * @param {Compute<T>} node
+ * @param {ICompute<T>} node
  * @param {T} value
  * @returns {void}
  */
@@ -2073,7 +2076,7 @@ function commitCompute(node, value) {
  * object. A fn that throws changes nothing, and the error stays. A task
  * keeps the plain touch (clockTouch): its value is its fn's to settle.
  * @template T
- * @param {Compute<T>} node
+ * @param {ICompute<T>} node
  * @param {function(T): void} fn
  * @returns {void}
  */
@@ -2103,7 +2106,7 @@ function touchCompute(node, fn) {
  * Runs a touch's fn on a compute's value, and returns the value: a
  * failed compute's is the one it had before it failed (updateValue).
  * @template T
- * @param {Compute<T>} node
+ * @param {ICompute<T>} node
  * @param {function(T): void} fn
  * @returns {T}
  */
@@ -2120,7 +2123,7 @@ function touchValue(node, fn) {
  * Drain handler for a touch queued for a compute, as updateCompute is
  * for an updater: fn runs on the value the writes before it left.
  * @template T
- * @param {Compute<T>} node
+ * @param {ICompute<T>} node
  * @param {function(T): void} fn
  * @returns {void}
  */
@@ -2137,7 +2140,7 @@ function pokeCompute(node, fn) {
  * Commits a touch to a compute, as commitCompute commits a write, but
  * always notifies: the value changed in place.
  * @template T
- * @param {Compute<T>} node
+ * @param {ICompute<T>} node
  * @param {T} value
  * @returns {void}
  */
@@ -2154,7 +2157,7 @@ function commitTouch(node, value) {
 /**
  * Whether others wait on a task or a channel through c.suspend(). The
  * list is nulled once its last waiter goes.
- * @param {Compute | Effect | AsyncReceiver} node
+ * @param {ICompute | IEffect | AsyncReceiver} node
  * @returns {boolean}
  */
 function hasWaiters(node) {
@@ -2243,7 +2246,7 @@ function clockTouch(sender, fn) {
 		throw new Error(ILLEGAL_READ);
 	}
 	if (sender._type & TYPE_RECEIVER && !(flag & FLAG_ASYNC) && typeof fn === "function") {
-		touchCompute(/** @type {Compute<T>} */(sender), fn);
+		touchCompute(/** @type {ICompute<T>} */(sender), fn);
 		return;
 	}
 	if (IDLE) {
@@ -2315,7 +2318,7 @@ function ended(node) {
  */
 function clockSet(sender, value) {
 	if (sender._type & TYPE_RECEIVER) {
-		writeCompute(/** @type {Compute<T>} */(sender), value);
+		writeCompute(/** @type {ICompute<T>} */(sender), value);
 	} else {
 		write(/** @type {Signal<T>} */(sender), value);
 	}
@@ -2448,7 +2451,7 @@ function devClockGet(sender) {
  * has no value, so reading it throws ILLEGAL_READ, as c.get() does. A
  * failed one gives its Defect.
  * @template T
- * @this {Compute<T>}
+ * @this {ICompute<T>}
  * @returns {T}
  */
 ComputeProto._peek = function () {
@@ -2476,7 +2479,7 @@ ComputeProto._peek = function () {
  * reads it before the flush that follows. A pending compute checks its
  * deps with needsUpdate(), lighter than checkRun() for the common case
  * of a read from outside the graph.
- * @param {Compute} node
+ * @param {ICompute} node
  * @returns {*}
  */
 function readCompute(node) {
@@ -2490,7 +2493,7 @@ function readCompute(node) {
 /**
  * c.peek() of a compute that failed: its Defect, or for a channel, the
  * value its failed posts left.
- * @param {Compute} node
+ * @param {ICompute} node
  * @returns {*}
  */
 function peekFailed(node) {
@@ -2502,7 +2505,7 @@ ComputeProto.get = val;
 /**
  * Brings the compute up to date before a read: re-runs it if stale,
  * or checks its deps if pending.
- * @this {Compute}
+ * @this {ICompute}
  * @returns {void}
  */
 ComputeProto._refresh = function () {
@@ -2540,7 +2543,7 @@ function stamp(node, time) {
  * creation error its owners declined in the teardown, which ran under
  * the previous run's stamp, is marked as declined in the new run, which
  * the error now fails (endRun).
- * @param {Effect} node
+ * @param {IEffect} node
  * @param {Defect | Object} error
  * @param {number} time
  * @returns {void}
@@ -2555,7 +2558,7 @@ function failTeardown(node, error, time) {
 
 /**
  * @template T
- * @this {Compute<T>}
+ * @this {ICompute<T>}
  */
 ComputeProto._update = function () {
 	let flag = this._flag;
@@ -2807,7 +2810,7 @@ ComputeProto._update = function () {
  * async work is left alone: the notice may resolve to no change, so
  * it is only torn down when the node actually re-runs (_update) or is
  * disposed. A disposed compute is never woken.
- * @this {Compute}
+ * @this {ICompute}
  * @param {number=} depth - how much deeper notify() may recurse: a call
  *     from outside notify() passes NOTIFY_DEPTH. Every call that can
  *     reach a compute passes it: only an effect's ignores it.
@@ -2840,7 +2843,7 @@ ComputeProto._receive = function (depth) {
 };
 
 /**
- * @this {Compute}
+ * @this {ICompute}
  * @returns {Defect | Object | null} a cleanup's error
  */
 ComputeProto._dispose = function () {
@@ -2871,7 +2874,7 @@ ComputeProto._dispose = function () {
 /**
  * Marks the node's output semantically equal (or not) to its previous
  * value. Only a compute has it.
- * @this {Compute}
+ * @this {ICompute}
  * @param {boolean=} eq
  * @returns {void}
  */
@@ -2898,7 +2901,7 @@ ComputeProto.equal = equal;
  * activation settles: until then the task still holds its previous
  * value. Given a Defect, it keeps it rather than wrapping it again.
  * @template T
- * @this {Compute<T>}
+ * @this {ICompute<T>}
  * @param {T} val
  * @returns {Defect}
  */
@@ -2916,7 +2919,7 @@ ComputeProto.refuse = function (val) {
 /* Effects, spawns and subscriptions. */
 
 /**
- * @this {Effect}
+ * @this {IEffect}
  */
 EffectProto._update = function () {
 	let time = TIME;
@@ -3079,7 +3082,7 @@ EffectProto._update = function () {
  * Queues the effect: by level when it owns children, or carries
  * FLAG_SCOPE for the roots it made and disposes, so that it runs before
  * their effects; otherwise flat, after every level.
- * @this {Effect}
+ * @this {IEffect}
  * @returns {void}
  */
 EffectProto._receive = function () {
@@ -3095,7 +3098,7 @@ EffectProto._receive = function () {
 };
 
 /**
- * @this {Effect}
+ * @this {IEffect}
  * @returns {Defect | Object | null} the teardown's error, if no handler took it
  */
 EffectProto._dispose = function () {
@@ -3123,7 +3126,7 @@ EffectProto._dispose = function () {
  * A subscription's run: its dep, brought up to date, gives fn its value,
  * and fn's return is kept as the next prev. There is nothing to tear
  * down before it, and it tracks nothing.
- * @this {Subscribe}
+ * @this {ISubscribe}
  */
 SubscribeProto._update = function () {
 	let dep = this._dep1;
@@ -3136,7 +3139,7 @@ SubscribeProto._update = function () {
 };
 
 /**
- * @this {Subscribe}
+ * @this {ISubscribe}
  * @returns {void}
  */
 SubscribeProto._receive = function () {
@@ -3146,7 +3149,7 @@ SubscribeProto._receive = function () {
 };
 
 /**
- * @this {Subscribe}
+ * @this {ISubscribe}
  * @returns {null} no error: a subscription has no teardown of its own
  */
 SubscribeProto._dispose = function () {
@@ -3247,7 +3250,7 @@ RootProto.recover = EffectProto.recover = recover;
  * Defers fn to the end of this activation, whether it succeeds or
  * fails, as Go's defer does to the end of a function: the last
  * deferred runs first.
- * @this {Effect}
+ * @this {IEffect}
  * @param {function(): void} fn
  */
 function defer(fn) {
@@ -3299,7 +3302,7 @@ function loadingOf(tasks) {
 			this.error(task);
 		}
 		if (task._flag & FLAG_LOADING) {
-			this.get(ART._status(/** @type {Compute} */(task)));
+			this.get(ART._status(/** @type {ICompute} */(task)));
 			return true;
 		}
 	}
@@ -3308,7 +3311,7 @@ function loadingOf(tasks) {
 	for (let i = 0; i < count; i++) {
 		let task = list ? /** @type {Array<Sender>} */(tasks)[i] : /** @type {Sender} */(tasks);
 		if (task._flag & FLAG_ASYNC && !(task._flag & FLAG_DISPOSED)) {
-			this.get(ART._status(/** @type {Compute} */(task)));
+			this.get(ART._status(/** @type {ICompute} */(task)));
 		}
 	}
 	return false;
@@ -3661,7 +3664,7 @@ function runHooks(node, kind) {
  * its revoke hooks run, as a teardown's first stage would. Its answer is
  * dropped, and its deferred fns and cleanups wait for the re-run or the
  * disposal.
- * @param {Compute} node
+ * @param {ICompute} node
  * @returns {Defect | null} the first error, see callHooks()
  */
 function revokeRun(node) {
@@ -3675,7 +3678,7 @@ function revokeRun(node) {
 /**
  * Runs a compute's teardown before its run, which it marks running
  * already: the teardown is outside the run, as an effect's is.
- * @param {Compute} node
+ * @param {ICompute} node
  * @returns {Defect | Object | null} the first error, see callHooks()
  */
 function cleanupRun(node) {
@@ -3918,7 +3921,7 @@ function boundValue(node, dep) {
 	let flag = dep._flag;
 	/** Only a compute fails: a signal here is disposed. */
 	if ((flag & (FLAG_DISPOSED | FLAG_RUNNING)) === 0) {
-		if (/** @type {Compute} */(dep)._fn === keepPrev) {
+		if (/** @type {ICompute} */(dep)._fn === keepPrev) {
 			return dep._value._val;
 		}
 		/** A failed task that loads again: a task or a spawn bound to it
@@ -3945,7 +3948,7 @@ function boundValue(node, dep) {
  * Fails a compute's run with what it threw. A throw wins over a
  * callback, settled or not: the step is dropped. Kept out of _update,
  * where it would only add bytecode.
- * @param {Compute} node
+ * @param {ICompute} node
  * @param {*} error
  * @returns {Defect}
  */
@@ -4257,14 +4260,14 @@ function declined(node, error) {
 /**
  * Aborts an effect's run that threw: drops a held delivery, clears the
  * run's flags and `mask`, runs its deferred fns, and ends the run.
- * @param {Effect | Subscribe} node
+ * @param {IEffect | ISubscribe} node
  * @param {*} error
  * @param {number} mask
  * @returns {Defect | null} what endRun() returns
  */
 function abortRun(node, error, mask) {
 	if (node._flag & FLAG_CALLBACK) {
-		ART._dropStep(/** @type {Effect} */(node));
+		ART._dropStep(/** @type {IEffect} */(node));
 	}
 	node._flag &= ~(mask | FLAG_SUSPEND | FLAG_CALLBACK | FLAG_SOFT);
 	if (node._flag & (FLAG_DEFER | FLAG_REVOKE)) {
@@ -4282,7 +4285,7 @@ function abortRun(node, error, mask) {
  * An error that runStart rethrew from one of node's own children has
  * been declined by node and its owners already, so they are not asked
  * again: only a handler node registered since then is.
- * @param {Effect | Subscribe} node
+ * @param {IEffect | ISubscribe} node
  * @param {Defect} error
  * @returns {Defect | null} the error, if no handler took it
  */
@@ -4390,7 +4393,7 @@ function startRoot(root, fn) {
  * the flush throws the run's error first. The flush sits outside the
  * run's try: an error from an effect it triggers belongs to that
  * effect's owners, and passes straight to the caller.
- * @param {Subscribe | Effect} node
+ * @param {ISubscribe | IEffect} node
  * @returns {void}
  */
 function startEffect(node) {
@@ -4404,7 +4407,7 @@ function startEffect(node) {
  * creator, recorded (UNHANDLED_ERR) with the creator's run, so the
  * creator's endRun for that run does not ask them again, even when a
  * callback fails it later.
- * @param {Effect | Subscribe} node
+ * @param {IEffect | ISubscribe} node
  * @returns {void}
  */
 function runStart(node) {
@@ -4435,7 +4438,7 @@ function runStart(node) {
  * dep is brought up to date first: its next change then reaches the
  * effect. The effect counts as having run now, so a dep that does not
  * change after this does not run it either.
- * @param {Effect} node
+ * @param {IEffect} node
  * @returns {void}
  */
 function deferEffect(node) {
@@ -4447,7 +4450,7 @@ function deferEffect(node) {
 	}
 	node._time = TIME;
 	if (dep._flag & (FLAG_STALE | FLAG_PENDING)) {
-		pull(/** @type {Compute} */(dep));
+		pull(/** @type {ICompute} */(dep));
 	}
 }
 
@@ -4455,7 +4458,7 @@ function deferEffect(node) {
  * Enqueues a scoped effect into the level-indexed SCOPES queue.
  * Only used for effects with owned children, flat effects go
  * directly to RECEIVERS in the hot path.
- * @param {Effect} node
+ * @param {IEffect} node
  */
 function enqueueScope(node) {
 	let level = node._level;
@@ -4490,7 +4493,7 @@ function requeue(queue, count, total) {
  * updates, handles errors with defer/recover/dispose, and collects the
  * errors no handler took. A subscription that throws goes to its
  * owners' handlers, and is disposed.
- * @param {Array<Effect | Subscribe>} queue
+ * @param {Array<IEffect | ISubscribe>} queue
  * @param {number} count
  * @returns {void}
  */
@@ -4892,7 +4895,7 @@ function pendingWork() {
 }
 
 /**
- * @param {Compute} node
+ * @param {ICompute} node
  * @returns {void}
  */
 function queueCompute(node) {

@@ -140,6 +140,8 @@ export declare var Context: unknown;
 export interface ICompute<T = any> extends AsyncSender<T>, AsyncReceiver {
 	_fib: IFiber | null;
 	_update(): void;
+	/** A channel's post log, while posts are in it: null on every other compute. */
+	_log: any[] | null;
 }
 export declare var ICompute: unknown;
 
@@ -148,6 +150,8 @@ export interface IEffect extends Scope, AsyncReceiver {
 	_fib: IFiber | null;
 	_owner: Owner | null;
 	_args: any;
+	/** None: a spawn settles with nothing. */
+	_settle(value?: any): void;
 }
 export declare var IEffect: unknown;
 

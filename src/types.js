@@ -263,7 +263,13 @@ class Context {
  * @extends {AsyncSender<T>}
  * @extends {AsyncReceiver}
  */
-class ICompute { }
+class ICompute {
+	constructor() {
+		/** @type {Array<?> | null} A channel's post log, while posts are
+		 *  in it: null on every other compute. */
+		this._log;
+	}
+}
 
 /**
  * An effect or a spawn: a scope and a receiver at once.
@@ -276,6 +282,11 @@ class IEffect {
 		/** @type {*} */
 		this._args;
 	}
+	/**
+	 * @param {*=} value - none: a spawn settles with nothing
+	 * @returns {void}
+	 */
+	_settle(value) { }
 }
 
 /**
