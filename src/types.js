@@ -45,7 +45,7 @@ class Resolver {
 	constructor() {
 		/** @type {AsyncReceiver | null} */
 		this._wait1;
-		/** @type {Array<AsyncReceiver> | null} */
+		/** @type {Array<!AsyncReceiver> | null} */
 		this._waiters;
 	}
 }
@@ -59,7 +59,7 @@ class IFiber {
 	constructor() {
 		/** @type {ICompute | null} */
 		this._res1;
-		/** @type {Array<ICompute> | null} */
+		/** @type {Array<!ICompute> | null} */
 		this._responds;
 		/** @type {number} */
 		this._run;
@@ -110,7 +110,7 @@ class Owner {
  */
 class Scope {
 	constructor() {
-		/** @type {Array<Receiver> | null} */
+		/** @type {Array<!Receiver> | null} */
 		this._owned;
 	}
 }
@@ -133,7 +133,7 @@ class Sender {
 		this._stamp;
 		/** @type {Receiver | null} */
 		this._sub1;
-		/** @type {Array<Receiver | number> | null} */
+		/** @type {Array<!Receiver | number> | null} */
 		this._subs;
 		/** @type {number} */
 		this._ctime;
@@ -193,7 +193,7 @@ class Receiver {
 		this._dep1;
 		/** @type {number} */
 		this._dep1slot;
-		/** @type {Array<Sender | number> | null} */
+		/** @type {Array<!Sender | number> | null} */
 		this._deps;
 		/** @type {number} */
 		this._time;
@@ -201,7 +201,7 @@ class Receiver {
 		this._fn;
 		/** @type {IFiber | null} */
 		this._fib;
-		/** @type {Array<Receiver> | null} */
+		/** @type {Array<!Receiver> | null} */
 		this._owned;
 		/** @type {Owner | null} Null on a compute, from its prototype. */
 		this._owner;
@@ -223,23 +223,23 @@ class Receiver {
  */
 class AsyncReceiver {
 	/**
-	 * @param {Sender} sender
+	 * @param {!Sender} sender
 	 * @returns {*}
 	 */
 	get(sender) { }
 	/**
-	 * @param {Sender} sender
+	 * @param {!Sender} sender
 	 * @returns {*}
 	 */
 	error(sender) { }
 	/**
-	 * @param {Sender} sender
+	 * @param {!Sender} sender
 	 * @param {number} stamp
 	 * @returns {void}
 	 */
 	_read(sender, stamp) { }
 	/**
-	 * @param {Sender} sender
+	 * @param {!Sender} sender
 	 * @returns {*}
 	 */
 	_readAsync(sender) { }
@@ -314,7 +314,7 @@ class ISubscribe {
  */
 class IArrayWait {
 	constructor() {
-		/** @type {AsyncReceiver} */
+		/** @type {!AsyncReceiver} */
 		this._node;
 		/** @type {Array<ICompute | boolean | null> | null} */
 		this._tasks;
@@ -335,9 +335,9 @@ class IArrayWait {
  */
 class Husk {
 	constructor() {
-		/** @type {Array<Receiver> | null} Always null: a task owns no children. */
+		/** @type {Array<!Receiver> | null} Always null: a task owns no children. */
 		this._owned;
-		/** @type {AsyncReceiver} */
+		/** @type {!AsyncReceiver} */
 		this._node;
 		/** @type {number} The run the hooks belong to. */
 		this._run;
@@ -353,7 +353,7 @@ class Husk {
  * cleanup, or the flag the node carries while it has one of that kind:
  * FLAG_DEFER, FLAG_REVOKE or FLAG_RECOVER. A single fn is of the
  * kind its node's flag says, a cleanup if none.
- * @typedef {Function | Array<Function | number> | null}
+ * @typedef {Function | Array<!Function | number> | null}
  */
 var Hooks;
 

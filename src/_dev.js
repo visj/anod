@@ -46,7 +46,7 @@ const INSIDE = "Cannot use the global c inside a callback anod runs: use the con
 
 /**
  * The global c (devGlobal).
- * @type {Object}
+ * @type {Object | null}
  */
 let GLOBAL = null;
 
@@ -63,7 +63,7 @@ let CALLS = 0;
 
 /**
  * Registers the global c, which checkCurrent() tells apart.
- * @param {Object} ctx
+ * @param {!Object} ctx
  * @returns {void}
  */
 export function devGlobal(ctx) {
@@ -93,7 +93,7 @@ export function devCall(fn, a, b) {
  * deferred fns and recover handlers. Development only: a global that
  * holds nodes, written at each run, costs the engine up to 18% where it
  * makes nodes, even if nothing reads it.
- * @type {!Array<Object>}
+ * @type {!Array<!Object>}
  */
 const RUNS = [];
 
@@ -102,14 +102,14 @@ const RUNS = [];
  * not say: a compute keeps no owner, a node a compute made is not owned,
  * and a post has none. What tree a run is in. Weak both ways: a node's
  * handle keeps what made it alive no more than it does in production.
- * @type {!WeakMap<Object, !WeakRef<Object>>}
+ * @type {!WeakMap<!Object, !WeakRef<!Object>>}
  */
 const OWNERS = new WeakMap();
 
 /**
  * Records the context a node was made through, see OWNERS.
- * @param {Object} owner
- * @param {Object} node
+ * @param {!Object} owner
+ * @param {!Object} node
  * @returns {void}
  */
 export function devOwn(owner, node) {
@@ -120,18 +120,18 @@ export function devOwn(owner, node) {
 
 /**
  * What made `node`, or what owns it: the next one up its tree.
- * @param {Object} node
- * @returns {Object}
+ * @param {!Object} node
+ * @returns {Object | null}
  */
 function parentOf(node) {
 	let ref = OWNERS.get(node);
 	let parent = ref !== void 0 ? ref.deref() : node._owner;
-	return parent === void 0 ? null : /** @type {Object} */(parent);
+	return parent === void 0 ? null : /** @type {!Object} */(parent);
 }
 
 /**
  * Enters `node` as the innermost run. Returns the depth to restore.
- * @param {Object} node
+ * @param {!Object} node
  * @returns {number}
  */
 export function enterRun(node) {
@@ -151,7 +151,7 @@ export function leaveRun(depth) {
 /**
  * Calls fn(a, b) as the run of `node` (enterRun). For the user code the
  * engine runs outside a node's _update: a step and a post.
- * @param {Object} node
+ * @param {!Object} node
  * @template R, A, B
  * @param {function(A, B): R} fn - it may take fewer
  * @param {A} a
@@ -218,9 +218,9 @@ export function checkCurrent(ctx) {
 		return;
 	}
 	/** A task's or a spawn's context: its node, or null once ended. */
-	let node = /** @type {Object} */ (ctx._node);
+	let node = /** @type {!Object} */ (ctx._node);
 	if (node === void 0) {
-		node = /** @type {Object} */ (ctx);
+		node = /** @type {!Object} */ (ctx);
 	}
 	let run = RUNS[top];
 	if (node === null || node === run) {

@@ -163,7 +163,7 @@ anod.Context = function () {};
 anod.Context.prototype.loading = function (senders) {};
 /**
  * @param {?} sender
- * @return {anod.Defect}
+ * @return {anod.Defect | null}
  */
 anod.Context.prototype.error = function (sender) {};
 /**
@@ -242,7 +242,7 @@ anod.Factory.prototype.refresh = function (node) {};
 anod.Factory.prototype.get = function (sender) {};
 /**
  * @param {?} sender
- * @return {anod.Defect}
+ * @return {anod.Defect | null}
  */
 anod.Factory.prototype.error = function (sender) {};
 /**

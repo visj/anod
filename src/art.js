@@ -11,38 +11,38 @@ import { AsyncReceiver, Context, ICompute, IEffect, Sender } from "./types.js";
  */
 class AsyncRuntime {
 	/**
-	 * @param {ICompute} node
+	 * @param {!ICompute} node
 	 * @param {*} value
 	 * @returns {void}
 	 */
 	_writeTask(node, value) { }
 	/**
-	 * @param {Array<*>} senders
-	 * @param {Array<Function>} updates
-	 * @param {Array<*>} payloads
+	 * @param {!Array<*>} senders
+	 * @param {!Array<!Function>} updates
+	 * @param {!Array<*>} payloads
 	 * @param {number} count
-	 * @param {Array<?>} steps
+	 * @param {!Array<?>} steps
 	 * @param {number} stepCount
 	 * @returns {number}
 	 */
 	_cutOff(senders, updates, payloads, count, steps, stepCount) { }
 	/**
-	 * @param {AsyncReceiver} node
+	 * @param {!AsyncReceiver} node
 	 * @returns {void}
 	 */
 	_resetFiber(node) { }
 	/**
-	 * @param {ICompute} node
-	 * @returns {Context | ICompute} the node itself in production
+	 * @param {!ICompute} node
+	 * @returns {!Context | !ICompute} the node itself in production
 	 */
 	_enterTask(node) { }
 	/**
-	 * @param {IEffect} node
-	 * @returns {Context | IEffect} the node itself in production
+	 * @param {!IEffect} node
+	 * @returns {!Context | !IEffect} the node itself in production
 	 */
 	_enterSpawn(node) { }
 	/**
-	 * @param {ICompute} node
+	 * @param {!ICompute} node
 	 * @param {*} value
 	 * @param {number} state
 	 * @param {number} flag
@@ -52,18 +52,18 @@ class AsyncRuntime {
 	 */
 	_runTask(node, value, state, flag, time, base) { }
 	/**
-	 * @param {ICompute} task
-	 * @returns {Sender}
+	 * @param {!ICompute} task
+	 * @returns {!Sender}
 	 */
 	_status(task) { }
 	/**
-	 * @param {ICompute} task
+	 * @param {!ICompute} task
 	 * @param {number} time
 	 * @returns {void}
 	 */
 	_statusChanged(task, time) { }
 	/**
-	 * @param {IEffect} node
+	 * @param {!IEffect} node
 	 * @param {*} value
 	 * @param {number} flag
 	 * @param {number} base
@@ -71,7 +71,7 @@ class AsyncRuntime {
 	 */
 	_runSpawn(node, value, flag, base) { }
 	/**
-	 * @param {ICompute} node
+	 * @param {!ICompute} node
 	 * @param {boolean} quiet
 	 * @param {boolean=} rerun
 	 * @param {number=} since
@@ -79,17 +79,17 @@ class AsyncRuntime {
 	 */
 	_settleNotify(node, quiet, rerun, since) { }
 	/**
-	 * @param {ICompute} node
+	 * @param {!ICompute} node
 	 * @returns {void}
 	 */
 	_dropFiber(node) { }
 	/**
-	 * @param {Array<*>} log
+	 * @param {!Array<*>} log
 	 * @returns {void}
 	 */
 	_wakeLog(log) { }
 	/**
-	 * @param {AsyncReceiver} node
+	 * @param {!AsyncReceiver} node
 	 * @returns {void}
 	 */
 	_dropStep(node) { }

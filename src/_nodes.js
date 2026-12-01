@@ -41,7 +41,7 @@ import {
 function Defect(error, type) {
 	this.error = error;
 	this.type = type;
-	/** @type {Array<Defect> | null} */
+	/** @type {Array<!Defect> | null} */
 	this.inner = null;
 }
 
@@ -62,7 +62,7 @@ Defect.Panic = PANIC;
  * @param {T} val
  */
 function Fault(err, val) {
-	/** @type {Defect} */
+	/** @type {!Defect} */
 	this._err = err instanceof Defect ? err : new Defect(err, REFUSE);
 	/** @type {T} */
 	this._val = val;
@@ -109,7 +109,7 @@ function Root(owner, level) {
 	this._flag = 0;
 	/** @type {Hooks} */
 	this._hooks = null;
-	/** @type {Array<Receiver> | null} */
+	/** @type {Array<!Receiver> | null} */
 	this._owned = null;
 	/** @type {Owner | null} Cleared once it is disposed. */
 	this._owner = owner;
@@ -135,7 +135,7 @@ function Signal(value) {
 	this._stamp = -1;
 	/** @type {Receiver | null} */
 	this._sub1 = null;
-	/** @type {Array<Receiver | number> | null} */
+	/** @type {Array<!Receiver | number> | null} */
 	this._subs = null;
 }
 
@@ -160,7 +160,7 @@ function Compute(fn, flag, dep1, seed) {
 	this._stamp = -1;
 	/** @type {Receiver | null} */
 	this._sub1 = null;
-	/** @type {Array<Receiver | number> | null} */
+	/** @type {Array<!Receiver | number> | null} */
 	this._subs = null;
 	/**
 	 * @type {Array<*> | null} A channel's post log, while posts are in it,
@@ -175,7 +175,7 @@ function Compute(fn, flag, dep1, seed) {
 	this._dep1 = dep1;
 	/** @type {number} */
 	this._dep1slot = -1;
-	/** @type {Array<Sender | number> | null} */
+	/** @type {Array<!Sender | number> | null} */
 	this._deps = null;
 	/** @type {number} What it has seen its deps up to: when it last ran. Its activation is runOf(). */
 	this._time = 0;
@@ -197,7 +197,7 @@ function Compute(fn, flag, dep1, seed) {
  * @param {number} flag - FLAG_ASYNC, the setup or bound flags, and the options
  * @param {!Function} fn - fn(c, args), or fn(value, c, args) when bound
  * @param {Sender<U> | null} dep1
- * @param {Owner} owner - the global `c` for an effect made on it
+ * @param {!Owner} owner - the global `c` for an effect made on it
  * @param {W=} args
  * @implements {IEffect}
  */
@@ -210,13 +210,13 @@ function Effect(flag, fn, dep1, owner, args) {
 	this._dep1 = dep1;
 	/** @type {number} */
 	this._dep1slot = -1;
-	/** @type {Array<Sender | number> | null} */
+	/** @type {Array<!Sender | number> | null} */
 	this._deps = null;
 	/** @type {number} What it has seen its deps up to: when it last ran. Its activation is runOf(). */
 	this._time = 0;
 	/** @type {Hooks} */
 	this._hooks = null;
-	/** @type {Array<Receiver> | null} */
+	/** @type {Array<!Receiver> | null} */
 	this._owned = null;
 	/** @type {number} */
 	this._level = 0;
@@ -241,8 +241,8 @@ Effect.prototype = Object.create(Clock.prototype);
  * @constructor
  * @template U, W, R
  * @param {function(U, W, R): R} fn
- * @param {Sender<U>} dep1
- * @param {Owner} owner
+ * @param {!Sender<U>} dep1
+ * @param {!Owner} owner
  * @param {W=} args
  * @implements {ISubscribe}
  * @implements {anod.Subscribe}
@@ -254,7 +254,7 @@ function Subscribe(fn, dep1, owner, args) {
 	this._fn = fn;
 	/** @type {R | undefined} What fn returned last: its next prev. */
 	this._value = void 0;
-	/** @type {Sender<U>} */
+	/** @type {!Sender<U>} */
 	this._dep1 = dep1;
 	/** @type {number} */
 	this._dep1slot = -1;
