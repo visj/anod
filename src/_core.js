@@ -8,7 +8,7 @@ import {
 	Hooks
 } from "./types.js";
 import { AsyncRuntime } from "./art.js";
-import { DEV, checkCurrent, devCall, devGlobal, devOwn, devRun, enterRun, leaveRun } from "./_dev.js";
+import { DEV, checkCurrent, devCall, devFree, devGlobal, devOwn, devRun, enterRun, leaveRun } from "./_dev.js";
 import {
 	DISPOSED,
 	EAGER,
@@ -2226,7 +2226,13 @@ function clockTouch(sender, fn) {
 	}
 	if (IDLE) {
 		if (typeof fn === "function") {
-			fn(sender._peek());
+			/** Brought up to date as a read would; a failed task's fn gets
+			 *  the value from before the failure, as poke() gives it. */
+			let value = sender._peek();
+			if (sender._flag & FLAG_ERROR) {
+				value = /** @type {Fault} */(sender._value)._val;
+			}
+			fn(value);
 			/** fn may have disposed it. */
 			if (sender._flag & FLAG_DISPOSED) {
 				return;
@@ -2356,8 +2362,10 @@ ClockProto.batch = ComputeProto.batch = function (fn) {
 	if (DEV) {
 		checkCurrent(this);
 	}
+	/** An ended context throws, busy or idle, as its c.set() does. */
+	let node = nodeOf(this);
 	if (IDLE) {
-		ended(nodeOf(this));
+		ended(node);
 	}
 	return transact(fn, this);
 };
@@ -3282,12 +3290,13 @@ ClockProto.error = ComputeProto.error = errorOf;
  * with a write that takes the place of a load. Useful for manual
  * staleness detection across async boundaries. A disposed node's is
  * -1, which matches no activation: a listener that checks its version
- * bails out, as it does after a re-run.
+ * bails out, as it does after a re-run. Its cleanups, which run while
+ * the disposal tears its run down, still get that run's number.
  * @this {Receiver}
  * @returns {number}
  */
 ComputeProto.version = EffectProto.version = function () {
-	return this._flag & FLAG_DISPOSED ? -1 : runOf(this);
+	return (this._flag & (FLAG_DISPOSED | FLAG_CLEANING)) === FLAG_DISPOSED ? -1 : runOf(this);
 };
 
 /**
@@ -3519,7 +3528,12 @@ function clearOwned(owner) {
 function clearRun(owner) {
 	let error = clearHooks(owner);
 	if (error !== null) {
+		/** The handlers are the ending run's: a hook they register runs
+		 *  at once, and never joins the next run. */
+		let flag = owner._flag;
+		owner._flag = flag | FLAG_CLEANING;
 		error = checkRecover(owner, /** @type {Defect} */(error), declined(owner, /** @type {Defect} */(error)));
+		owner._flag &= flag | ~FLAG_CLEANING;
 	}
 	if (owner._flag & FLAG_RECOVER) {
 		takeHooks(owner, FLAG_RECOVER);
@@ -3571,7 +3585,8 @@ function runHooks(node, kind) {
 		return null;
 	}
 	if (DEV) {
-		return devRun(node, callHooks, list, kind);
+		/** Revoke hooks are outside code, as a listener is (devFree). */
+		return kind === FLAG_REVOKE ? devFree(callHooks, list, kind) : devRun(node, callHooks, list, kind);
 	}
 	return callHooks(list, kind);
 }

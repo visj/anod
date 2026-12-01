@@ -668,9 +668,11 @@ export class Analysis {
 				return this.setDeferred(args[1]);
 			case "cleanup":
 			case "defer":
-			case "revoke":
 			case "recover":
 				return this.setRole(args[0], "hook", null, recv);
+			case "revoke":
+				/* A revoke hook runs when whatever ends the run does, a re-run another run pulled or a disposal at idle: outside code, as a listener is. */
+				return this.setDeferred(args[0]);
 			case "subscribe":
 				return this.setDeferred(args[1]);
 			case "suspend":

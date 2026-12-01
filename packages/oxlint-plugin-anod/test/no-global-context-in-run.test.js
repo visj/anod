@@ -20,6 +20,8 @@ run("no-global-context-in-run", {
 		`const s = c.signal(0); c.effect((e) => { fetch("/x").then((v) => c.set(s, v)).catch(() => c.set(s, 0)).finally(() => {}); });`,
 		/* After an await, the code is no longer the run: a write from outside. */
 		`const s = c.signal(0); c.spawn(async (sp) => { await 1; c.set(s, 1); });`,
+		/* A revoke hook runs as outside code: a re-run another run pulls ends the run as a disposal at idle does. */
+		`const s = c.signal(0); c.task((t) => { t.revoke(() => { c.set(s, 1); }); return t.suspend(() => {}); });`,
 		/* A subscription's fn is not a run. */
 		`const s = c.signal(0); const t = c.signal(0); c.subscribe(s, (v) => { c.set(t, v); });`,
 		/* Unchecked methods work anywhere. */

@@ -1,6 +1,6 @@
 # One write queue
 
-Status: proposal (2026-12-01), direction A agreed. Supersedes LATERS and the LATER marker.
+Status: built on fix/round11 (2026-12-01): e9659cd (the queue), b0a3927 (failures), 0fbedd8 (runaway). Supersedes LATERS and the LATER marker.
 
 ## The problem
 
@@ -68,3 +68,14 @@ Split state changes from reactions, as the sync engine already does: a write mar
 ## Bugs this closes
 
 H2-4, H3-1, H3-2 (as "land"), H4-1, H4-5 (by construction: no exception left to document), H5-7. The others in round 11 are independent of the queues, and get their own fixes after this lands.
+
+## As built
+
+- **Reactions are STEPS.** Its entries became generic `[fn, node, a, b, c]` fives that the core drains itself (`runSteps`), so the `_drainSteps` hook went. They run once per drain, after effects, as steps did. Nothing in the suite depended on the difference.
+- **LANDING** marks the write phase: each async state change runs through `land()`, and `runDelivery` queues a relay step instead of resuming a waiter at once while it is set. 53 tests go through that path.
+- **A superseded load's hooks are a reaction too.** `supersede` ends the activation at landing (new run number, waits dropped), but moves its cleanups, revoke and deferred fns, with the context they end after, to a husk that `clearHusk` tears down after the drain. The test that pinned "the cleanups of a load that a write takes the place of read the whole batch" kept passing only this way.
+- **Payloads.** Only a queued settle needs more than one value: it packs `[value, time, failed]` into an array, on a cold path. Reactions use the five slots.
+- **Failures** settle at once in `relay`; values still wait behind the step's writes.
+- **The runaway stop**, on its first stop in a flush, hands the queues to the async runtime (`ART._cutOff`): its state changes on SENDERS are kept and queued again after the reset, relay steps on STEPS become `failStep` (the run fails with the cycle), and the cycle count resets once. The sync writes are dropped. A second stop drops everything. With the core alone, the stop is as before. This costs about 135 B gzipped.
+- **An array wait's scan is a reaction too.** A member that settles while a write lands ends the wait only after the drain (`scanStep`), so that the snapshot its step gets is taken once the tick's writes have landed. Ending it at once held results that a later write in the same drain could change or reload. The array-wait fuzz caught this (`test/suspend-array-fuzz.test.ts`); the suite didn't.
+- **Gone:** LATERS, LATER, `later()`, `runLater`, CHAIN, NO_WRITES, `leavePost`, `lastSender`, the `_queuedWork` and `_drainSteps` hooks.

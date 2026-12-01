@@ -1,0 +1,290 @@
+import { describe, test, expect } from "#test-runner";
+import { c, Mode, Status, Defect } from "#anod";
+import type { SpawnReader, TaskReader } from "#anod";
+
+/**
+ * Contexts that ended, and the teardown of the run they belonged to: an
+ * ended context's c.batch() and c.suspend(), the number a cleanup gets
+ * from c.version() in a disposal, and what counts as a node. From
+ * break-it round 11.
+ */
+
+const tick = () => Promise.resolve();
+const settle = async (n = 10) => {
+	for (let i = 0; i < n; i++) {
+		await tick();
+	}
+};
+
+const ENDED = /run that has ended/;
+const INACTIVE = /outside its run/;
+
+/** What a call did: "ok", or which error it threw, raw or in a Defect. */
+function outcome(fn: () => unknown): string {
+	try {
+		fn();
+		return "ok";
+	} catch (err) {
+		const e = err as { error?: { message?: string } | string; message?: string };
+		const text = String(e !== null && typeof e === "object" && e.error !== void 0 ? (typeof e.error === "object" && e.error !== null ? e.error.message : e.error) : e.message);
+		if (ENDED.test(text)) {
+			return "ENDED";
+		}
+		if (INACTIVE.test(text)) {
+			return "INACTIVE";
+		}
+		return "threw " + text;
+	}
+}
+
+/* Contexts in each state: made fresh for each probe. */
+
+/** A task's context, ended by each of the three ways a run ends. */
+const endedTask: Record<string, () => TaskReader> = {
+	"a re-run": () => {
+		const s = c.signal(0);
+		let kept!: TaskReader;
+		c.task((c) => {
+			if (c.get(s) === 0) {
+				// oxlint-disable-next-line anod/no-context-escape -- what an ended context does
+				kept = c;
+			}
+			return 1;
+		}, 0, Mode.Eager);
+		c.set(s, 1);
+		return kept;
+	},
+	"a disposal": () => {
+		let kept!: TaskReader;
+		const t = c.task((c) => {
+			// oxlint-disable-next-line anod/no-context-escape -- what an ended context does
+			kept = c;
+			return 1;
+		});
+		c.dispose(t);
+		return kept;
+	},
+	"a write that took the place of its load": () => {
+		let kept!: TaskReader;
+		const t = c.task<number>((c) => {
+			// oxlint-disable-next-line anod/no-context-escape -- what an ended context does
+			kept = c;
+			return new Promise<number>(() => {});
+		});
+		c.set(t, 5);
+		return kept;
+	}
+};
+
+/** A spawn's context, ended by a re-run or a disposal. */
+const endedSpawn: Record<string, () => SpawnReader> = {
+	"a re-run": () => {
+		const s = c.signal(0);
+		let kept!: SpawnReader;
+		c.spawn((c) => {
+			if (c.get(s) === 0) {
+				// oxlint-disable-next-line anod/no-context-escape -- what an ended context does
+				kept = c;
+			}
+		});
+		c.set(s, 1);
+		return kept;
+	},
+	"a disposal": () => {
+		let kept!: SpawnReader;
+		const sp = c.spawn((c) => {
+			// oxlint-disable-next-line anod/no-context-escape -- what an ended context does
+			kept = c;
+		});
+		c.dispose(sp);
+		return kept;
+	}
+};
+
+describe("an ended task's or spawn's c.batch() runs fn when anod is busy", () => {
+	test("inside a batch on the global c, it runs fn instead of throwing ENDED, as its c.set() does", () => {
+		const old = endedSpawn["a re-run"]();
+		const s = c.signal(0);
+		let ran = false;
+		expect(outcome(() => c.batch(() => old.set(s, 1)))).toBe("ENDED");
+		expect(outcome(() => c.batch(() => old.batch(() => {
+			ran = true;
+		})))).toBe("ENDED");
+		expect(ran).toBe(false);
+	});
+
+	test("inside another node's run, a stale task context's batch runs fn", () => {
+		const old = endedTask["a disposal"]();
+		let ran = false;
+		let result = "";
+		const e = c.effect(() => {
+			result = outcome(() => old.batch(() => {
+				ran = true;
+			}));
+		});
+		expect([result, ran]).toEqual(["ENDED", false]);
+		c.dispose(e);
+	});
+});
+
+describe("a sync effect's and compute's cleanups get -1 from c.version() when a disposal tears the run down", () => {
+	test("on disposal, a cleanup of each kind gets its own run's number", () => {
+		const log: Array<[string, number, number]> = [];
+		const r = c.root((r) => {
+			r.effect((c) => {
+				const v = c.version();
+				c.cleanup(() => log.push(["effect", v, c.version()]));
+			});
+			const k = r.compute((c) => {
+				const v = c.version();
+				c.cleanup(() => log.push(["compute", v, c.version()]));
+				return 1;
+			});
+			r.effect((c) => {
+				c.get(k);
+			});
+			r.spawn((c) => {
+				const v = c.version();
+				c.cleanup(() => log.push(["spawn", v, c.version()]));
+			});
+			r.task((c) => {
+				const v = c.version();
+				c.cleanup(() => log.push(["task", v, c.version()]));
+				return 1;
+			});
+		});
+		c.dispose(r);
+		expect(log.length).toBe(4);
+		for (const [kind, inRun, inCleanup] of log) {
+			expect(kind + " " + inCleanup).toBe(kind + " " + inRun);
+		}
+	});
+});
+
+describe("c.suspend() through an ended context leaves a rejecting promise unhandled", () => {
+	test("a stale listener's suspend on a promise that rejects: the rejection is discarded", async () => {
+		const old = endedSpawn["a re-run"]();
+		let resumed = 0;
+		old.suspend(Promise.reject(new Error("a stale request failed")), () => resumed++, () => resumed++);
+		/* A macrotask: Node reports an unhandled rejection after the microtasks. */
+		await new Promise((r) => setTimeout(r, 5));
+		expect(resumed).toBe(0);
+	});
+
+	test("a suspend in the cleanup of a disposed task: the rejection is discarded", async () => {
+		const t = c.task((c) => {
+			c.cleanup(() => {
+				c.suspend(Promise.reject(new Error("a teardown request failed")));
+			});
+			return 1;
+		});
+		c.dispose(t);
+		await new Promise((r) => setTimeout(r, 5));
+		expect(t.is(Status.Disposed)).toBe(true);
+	});
+});
+
+describe("in the minified and closure builds, a plain object with a short key is taken for a node", () => {
+	const keys: string[] = [];
+	for (let i = 0; i < 26; i++) {
+		keys.push(String.fromCharCode(97 + i), String.fromCharCode(65 + i));
+	}
+	for (const a of "abcdefghijklmnopqrstuvwxyz") {
+		for (const b of "abcdefghijklmnopqrstuvwxyz$_") {
+			keys.push(a + b);
+		}
+	}
+	keys.push("_", "$");
+
+	test("a task's c.suspend(value, fn) gives fn the value, whatever its one key is called", () => {
+		const bad: string[] = [];
+		for (const key of keys) {
+			const value = { [key]: 1 };
+			let got: unknown;
+			try {
+				const t = c.task((c) => c.suspend(value, (v) => v));
+				got = c.peek(t);
+				c.dispose(t);
+			} catch (err) {
+				got = err;
+			}
+			if (got !== value) {
+				bad.push(key);
+			}
+		}
+		expect(bad).toEqual([]);
+	});
+
+	test("a plain object in an array wait is passed as it is", async () => {
+		const bad: string[] = [];
+		const tasks: Array<[string, object, ReturnType<typeof c.task>]> = [];
+		for (const key of keys) {
+			const value = { [key]: 2 };
+			tasks.push([key, value, c.task((c) => c.suspend([tick(), value], ([, v]) => v))]);
+		}
+		await settle();
+		for (const [key, value, t] of tasks) {
+			let got: unknown;
+			try {
+				got = c.peek(t);
+			} catch (err) {
+				got = err;
+			}
+			if (got !== value) {
+				bad.push(key);
+			}
+			c.dispose(t);
+		}
+		expect(bad).toEqual([]);
+	});
+});
+
+describe("hooks registered by a handler asked about a re-run's teardown error", () => {
+	/**
+	 * The guide: graph.md, c.cleanup(): "A cleanup or deferred fn
+	 * registered during the teardown, by a cleanup for example, runs at
+	 * once: it belongs to the run that is ending, never to the next one."
+	 * A recover handler asked about the teardown's error is part of it.
+	 */
+	test("an effect's: the cleanup runs at once, not at the next run's teardown", () => {
+		const s = c.signal(0);
+		const log: string[] = [];
+		c.root((r) => {
+			r.effect((e) => {
+				const v = e.get(s);
+				log.push("run " + v);
+				e.recover(() => {
+					e.cleanup(() => log.push("handler's cleanup of run " + v));
+				});
+				e.cleanup(() => {
+					if (v === 0) {
+						throw "teardown";
+					}
+				});
+			});
+		});
+		c.set(s, 1);
+		expect(log).toEqual(["run 0", "handler's cleanup of run 0", "run 1"]);
+	});
+
+	test("a spawn's, through the ending run's c: the deferred fn runs at once, not at the next run's end", () => {
+		const s = c.signal(0);
+		const log: string[] = [];
+		c.root((r) => {
+			r.spawn((cx) => {
+				const v = cx.get(s);
+				log.push("run " + v);
+				cx.recover(() => {
+					cx.defer(() => log.push("handler's deferred fn of run " + v));
+				});
+				cx.cleanup(() => {
+					if (v === 0) {
+						throw "teardown";
+					}
+				});
+			});
+		});
+		c.set(s, 1);
+		expect(log).toEqual(["run 0", "handler's deferred fn of run 0", "run 1"]);
+	});
+});

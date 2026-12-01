@@ -1,5 +1,5 @@
 import { describe, test, expect, thrown, errorsOf } from "#test-runner";
-import { c, Status } from "#anod";
+import { c, Status, Defect } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -205,5 +205,37 @@ describe("a step that writes what its node reads, then throws", () => {
 			});
 		});
 		expect(errorsOf(thrown(() => g.f(1)))).toEqual(["boom"]);
+	});
+});
+
+describe("c.touch(task, fn) on a failed task", () => {
+	/**
+	 * The guide: basics.md, c.touch(): "It lands as `c.set()` does, `fn`
+	 * included: from outside any run, `fn` runs at once, on what a read
+	 * gives; from a run, it is queued, and runs when the tick's writes land,
+	 * on what the writes queued before it left." async.md / task-write
+	 * tests: an updater on a failed task gets its last good value. The same
+	 * touch must not give fn a different kind of value depending on where it
+	 * is called.
+	 */
+	test("from outside any run, fn gets the value before the failure, as it does in a batch", async () => {
+		const fail = c.signal(false);
+		const t = c.task(async (c) => {
+			if (c.get(fail)) {
+				throw new Error("down");
+			}
+			return { n: 1 };
+		});
+		await settle();
+		c.set(fail, true);
+		c.peek(t);
+		await settle();
+		expect(t.is(Status.Error)).toBe(true);
+		const got: unknown[] = [];
+		c.batch(() => c.touch(t, (v) => got.push(v)));
+		c.touch(t, (v) => got.push(v));
+		expect(got[0]).toEqual({ n: 1 });
+		expect(got[1] instanceof Defect).toBe(false);
+		expect(got[1]).toEqual({ n: 1 });
 	});
 });

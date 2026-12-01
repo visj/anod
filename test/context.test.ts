@@ -957,6 +957,41 @@ function messageOf(fn: () => unknown): string {
  * steps, posts and hooks of what it owns. Kept past its fn and used from
  * a run of another tree, it throws.
  */
+/*
+ * A revoke hook is outside code, as a listener is: it runs when whatever
+ * ends the run does, a re-run a reader's run pulls as well as a disposal
+ * at idle, and the global c writes from it the same way in both.
+ */
+describeDev("the global c inside a revoke hook", () => {
+    test("writes on a disposal at idle and on a re-run a reader pulls", () => {
+        const G = c;
+        const s = G.signal(0);
+        const g = G.signal(0);
+        const results: string[] = [];
+        const t = G.task((c) => {
+            const v = c.get(s);
+            c.revoke(() => {
+                try {
+                    G.set(g, v + 10);
+                    results.push("ok");
+                } catch (err) {
+                    results.push(isInside(err) ? "INSIDE" : String(err));
+                }
+            });
+            return c.suspend(() => {});
+        }, 0);
+        const e = G.effect((c) => {
+            c.get(s);
+            c.get(t);
+        });
+        G.set(s, 1);
+        G.dispose(e);
+        G.dispose(t);
+        expect(results).toEqual(["ok", "ok"]);
+        expect(G.peek(g)).toBe(11);
+    });
+});
+
 describeDev("a root's context from a run outside its tree", () => {
 	test("a root's c in a compute, a step and a post of its tree does not throw", async () => {
 		const s = c.signal(1);

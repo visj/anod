@@ -168,6 +168,32 @@ export function devRun(node, fn, a, b) {
 }
 
 /**
+ * Calls fn(a, b) as code outside anod: a revoke hook, which runs when
+ * whatever ends the run does, a re-run another run pulled as well as a
+ * disposal at idle. The runs in progress are set aside meanwhile, so it
+ * behaves the same either way: the global c writes as from outside.
+ * @template R
+ * @param {function(?, ?): R} fn
+ * @param {*} a
+ * @param {*=} b
+ * @returns {R}
+ */
+export function devFree(fn, a, b) {
+	let runs = RUNS.splice(0, RUNS.length);
+	let calls = CALLS;
+	CALLS = 0;
+	try {
+		return fn(a, b);
+	} finally {
+		RUNS.length = 0;
+		for (let i = 0; i < runs.length; i++) {
+			RUNS.push(runs[i]);
+		}
+		CALLS = calls;
+	}
+}
+
+/**
  * Throws if `ctx` is the context of a run that is in progress, but not
  * the innermost one (OUTER), a root's or a scope's context while the
  * innermost run is outside its tree (OUTSIDE), or the global c, while

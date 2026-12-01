@@ -66,9 +66,10 @@ class AsyncRuntime {
 	 * @param {Compute} node
 	 * @param {boolean} quiet
 	 * @param {boolean=} rerun
+	 * @param {boolean=} settled
 	 * @returns {void}
 	 */
-	_settleNotify(node, quiet, rerun) { }
+	_settleNotify(node, quiet, rerun, settled) { }
 	/**
 	 * @param {Compute} node
 	 * @returns {void}
