@@ -1463,3 +1463,23 @@ describe("suspend(setupFn): a resolve called while the engine is busy", () => {
 		c.dispose(r);
 	});
 });
+
+describe("c.suspend() given an effect or a spawn", () => {
+	/** Types reject it; at run time it holds no value to wait on, and is a
+	 *  plain value, as any object that is not a sender. */
+	test("the step gets the node itself, as a plain value", () => {
+		let got: unknown = null;
+		let sp: unknown = null;
+		const r = c.root((r) => {
+			sp = r.spawn(() => { });
+			r.spawn((c) => {
+				// @ts-expect-error a spawn is no sender to wait on
+				c.suspend(sp, (v: unknown) => {
+					got = v;
+				});
+			});
+		});
+		expect(got).toBe(sp);
+		c.dispose(r);
+	});
+});

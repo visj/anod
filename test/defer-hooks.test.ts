@@ -481,6 +481,36 @@ describe("what a deferred fn registers or disposes", () => {
         c.set(s, 1);
         expect(log).toEqual(["run0", "fin-from-clean0", "run1"]);
     });
+
+    /** It belongs to the run that is ending, as one a cleanup registers. */
+    test("a deferred fn a deferred fn registers runs in the same end, never a run late", async () => {
+        const s = c.signal(0);
+        const log: string[] = [];
+        const r = c.root((r) => {
+            r.effect((cx) => {
+                const v = cx.get(s);
+                cx.defer(() => {
+                    log.push("effect fin" + v);
+                    cx.defer(() => log.push("effect nested fin" + v));
+                });
+            });
+            r.spawn((cx) => {
+                const v = cx.get(s);
+                cx.defer(() => {
+                    log.push("spawn fin" + v);
+                    cx.defer(() => log.push("spawn nested fin" + v));
+                });
+                return cx.suspend(Promise.resolve(v), () => { });
+            });
+        });
+        await settle();
+        expect(log).toEqual(["effect fin0", "effect nested fin0", "spawn fin0", "spawn nested fin0"]);
+        log.length = 0;
+        c.set(s, 1);
+        await settle();
+        expect(log).toEqual(["effect fin1", "effect nested fin1", "spawn fin1", "spawn nested fin1"]);
+        c.dispose(r);
+    });
 });
 
 describe("deferred fns of a shielded run", () => {

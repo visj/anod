@@ -159,7 +159,7 @@ var WSEQ_TOP = 0;
 
 /**
  * The async state of a task or spawn, held in its _fib field. Created
- * by _fiber() on first use: every run of a task or spawn makes one,
+ * by fiberOf() on first use: every run of a task or spawn makes one,
  * for its context (enterTask).
  * A channel, which never runs, needs one only for its waiters: its post
  * log is in its _log.
@@ -505,8 +505,10 @@ function supersede(node) {
 	 *  handlers: the husk takes all its hooks. */
 	if (node._hooks !== null) {
 		let ctx = DEV && node._fib !== null ? node._fib._ctx : null;
-		let husk = { _flag: node._flag & (FLAG_DEFER | FLAG_REVOKE), _hooks: node._hooks, _owned: node._owned, _ctx: ctx, _node: node, _run: runOf(node) };
-		node._hooks = node._owned = null;
+		/** A task owns no children: _owned is the prototype's null, and
+		 *  stays so, as writing it would give the node a new shape. */
+		let husk = { _flag: node._flag & (FLAG_DEFER | FLAG_REVOKE), _hooks: node._hooks, _owned: null, _ctx: ctx, _node: node, _run: runOf(node) };
+		node._hooks = null;
 		node._flag &= ~(FLAG_DEFER | FLAG_REVOKE);
 		if (ctx !== null) {
 			node._fib._ctx = null;
@@ -756,24 +758,21 @@ function revoke(fn) {
 ComputeProto.revoke = EffectProto.revoke = revoke;
 
 /**
- * Returns this node's Fiber, allocating it into _fib on first use
- * (see Fiber). A sync node that never uses one keeps _fib null.
- * @this {AsyncReceiver}
+ * Returns the node's Fiber, allocating it into _fib on first use (see
+ * Fiber). A sync node that never uses one keeps _fib null.
+ * @param {AsyncReceiver} node
  * @returns {IFiber}
  */
-function _fiber() {
-	let fiber = this._fib;
+function fiberOf(node) {
+	let fiber = node._fib;
 	if (fiber === null) {
-		fiber = this._fib = new Fiber();
+		fiber = node._fib = new Fiber();
 		/** A task's or a spawn's first run makes it (enterTask): _time
-		 *  is the activation. A sync
-		 *  node's has no step to keep. */
-		fiber._run = this._time;
+		 *  is the activation. */
+		fiber._run = node._time;
 	}
 	return fiber;
 }
-
-ComputeProto._fiber = EffectProto._fiber = _fiber;
 
 /* Activation contexts: the `c` of a task's or a spawn's run. */
 
@@ -785,7 +784,7 @@ ComputeProto._fiber = EffectProto._fiber = _fiber;
  * @returns {TaskContext | Compute}
  */
 function enterTask(node) {
-	let fiber = node._fiber();
+	let fiber = fiberOf(node);
 	if (DEV) {
 		if (fiber._ctx !== null) {
 			fiber._ctx._node = null;
@@ -801,7 +800,7 @@ function enterTask(node) {
  * @returns {SpawnContext | Effect}
  */
 function enterSpawn(node) {
-	let fiber = node._fiber();
+	let fiber = fiberOf(node);
 	if (DEV) {
 		if (fiber._ctx !== null) {
 			fiber._ctx._node = null;
@@ -2229,14 +2228,15 @@ function callbackFlags(node) {
 }
 
 /**
- * Whether `value` is a node: a signal, a compute or a task, an effect or
- * a spawn. By class, as the builds rename _flag: a plain object with a
+ * Whether `value` is a sender a suspend waits on: a signal, a compute or
+ * a task. An effect or a spawn holds no value, and is a plain value
+ * there. By class, as the builds rename _flag: a plain object with a
  * short key is a plain value.
  * @param {*} value
  * @returns {boolean}
  */
 function isNode(value) {
-	return value instanceof Compute || value instanceof Signal || value instanceof Effect;
+	return value instanceof Compute || value instanceof Signal;
 }
 
 /**
@@ -2300,7 +2300,7 @@ function startedLoading(node, flag, time) {
  * @returns {Signal}
  */
 function statusOf(task) {
-	let fiber = task._fib !== null ? task._fib : task._fiber();
+	let fiber = fiberOf(task);
 	let status = fiber._status;
 	if (status === null) {
 		status = fiber._status = new Signal(void 0);
@@ -3112,8 +3112,8 @@ function resetFiber(node) {
  * @returns {void}
  */
 function send(waiter, task) {
-	let waiterCh = waiter._fiber();
-	let responderCh = task._fiber();
+	let waiterCh = fiberOf(waiter);
+	let responderCh = fiberOf(task);
 	if (responderCh._wait1 === null) {
 		responderCh._wait1 = waiter;
 	} else if (responderCh._waiters === null) {

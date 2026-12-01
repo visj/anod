@@ -81,6 +81,28 @@ describe("collection after disposal", () => {
         expect(ref.deref()).toBe(void 0);
     });
 
+    /** The record of an error a new effect's owners declined is dropped
+     *  once the error reaches the caller: it keeps no tree alive. */
+    test("a root whose effect fails its first run, unhandled, is collected with its error", async () => {
+        let root: WeakRef<object> | null = null;
+        let error: WeakRef<object> | null = null;
+        (() => {
+            try {
+                c.root((r) => {
+                    root = new WeakRef(r);
+                    r.effect(() => {
+                        throw new Error("first run");
+                    });
+                });
+            } catch (err) {
+                error = new WeakRef(err as object);
+            }
+        })();
+        expect(root).not.toBe(null);
+        expect(error).not.toBe(null);
+        await expectCollected([root!, error!]);
+    });
+
 });
 
 describe("a signal's old values", () => {

@@ -26,7 +26,6 @@ declare module "./internal.js" {
 
 	/** A task or a spawn: settles a run, and fails it. */
 	interface AsyncFields {
-		_fiber(): Fiber;
 		_settle(value: unknown): void;
 		_error(err: unknown): void;
 		_readAsync(sender: SenderFields): unknown;

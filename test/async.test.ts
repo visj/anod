@@ -2426,17 +2426,18 @@ describe("wait cycles", () => {
     expect(c.peek(a)).toBe("a:b");
   });
 
-  test("a task waiting on a spawn that waits on it fails with Cycle detected", async () => {
+  /** A spawn holds no value to wait on: c.suspend() takes it as a plain
+   *  value, so no wait forms, and nothing loads for good. */
+  test("a task that suspends on a spawn waiting on it settles with the spawn, as a plain value", async () => {
     const d = deferred();
     const s = c.signal(0);
     let sp!: Spawn;
     const t = c.task(s, (v, c) => {
       if (v === 1) {
-        // @ts-expect-error: c.suspend() takes no spawn; the cycle through one must still fail.
-        c.suspend(sp, (w) => w);
-        return;
+        // @ts-expect-error: c.suspend() takes no spawn.
+        return c.suspend(sp, (w) => w);
       }
-      c.suspend(d.promise, (w) => w);
+      return c.suspend(d.promise, (w) => w);
     });
     sp = c.spawn((c) => {
       c.recover(() => {});
@@ -2445,8 +2446,9 @@ describe("wait cycles", () => {
     c.set(s, 1);
     c.peek(t);
     await flush();
-    expect(t.is(Status.Error)).toBe(true);
-    expect((c.peek(c.compute((c) => c.error(t)))!.error as Error).message).toBe("Cycle detected");
+    expect(t.is(Status.Error)).toBe(false);
+    expect(t.is(Status.Loading)).toBe(false);
+    expect(c.peek(t)).toBe(sp);
   });
 
   test("a task that waits on itself in a step fails instead of loading forever", async () => {

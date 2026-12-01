@@ -629,6 +629,19 @@ describeSrc("engine state after a write to a loading task", () => {
         c.set(t, 1);
         expect(t._time).toBeGreaterThan(before);
     });
+
+    /** A task owns no children: _owned stays the prototype's, and the
+     *  node keeps its shape. */
+    test("the hooks of the load it takes the place of go, and the task gets no _owned of its own", () => {
+        const t = c.task((c) => {
+            c.cleanup(() => { });
+            return c.suspend(new Promise<number>(() => { }), (v) => v);
+        }, 0);
+        expect(Object.prototype.hasOwnProperty.call(t, "_owned")).toBe(false);
+        c.set(t, 1);
+        expect(Object.prototype.hasOwnProperty.call(t, "_owned")).toBe(false);
+        expect(t._hooks).toBe(null);
+    });
 });
 
 describe("c.version() in the hooks of a load a write took the place of", () => {

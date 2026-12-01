@@ -144,8 +144,6 @@ class AsyncDisposer {
 		/** @type {IFiber | null} */
 		this._fib;
 	}
-	/** @returns {IFiber} */
-	_fiber() { }
 	/**
 	 * @param {*} value
 	 * @returns {void}

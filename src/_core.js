@@ -3715,7 +3715,18 @@ function clearDefers(node) {
 	if (node._flag & FLAG_REVOKE) {
 		takeHooks(node, FLAG_REVOKE);
 	}
-	return node._flag & FLAG_DEFER ? runHooks(node, FLAG_DEFER) : null;
+	/** A deferred fn that defers another: it belongs to the run that is
+	 *  ending, and runs in this end, never the next run's. */
+	let error = null;
+	while (node._flag & FLAG_DEFER) {
+		let err = runHooks(node, FLAG_DEFER);
+		if (error === null) {
+			error = err;
+		} else if (err !== null) {
+			suppress(err);
+		}
+	}
+	return error;
 }
 
 /**
@@ -4705,8 +4716,8 @@ function flush() {
 				for (let i = 0; i < SENDER_COUNT; i++) {
 					SENDERS[i]._flag &= ~FLAG_SCHEDULED;
 				}
-				/** The slots let go of what they held: a dispose loop the guard
-				 *  stopped leaves nodes past its count. */
+				/** The slots let go of what they held: a dispose loop the stop
+				 *  cut short leaves nodes past its count. */
 				SENDERS.length = UPDATES.length = PAYLOADS.length = DISPOSES.length =
 					COMPUTES.length = RECEIVERS.length = SUBSCRIBES.length = 0;
 				for (let i = 0; i < LEVELS.length; i++) {
@@ -4752,6 +4763,12 @@ function flush() {
 			let list = ERRORS;
 			ERRORS = [];
 			TAIL = 0;
+			/** A creation error that reaches the caller is done with: its
+			 *  record (UNHANDLED_ERR) keeps no Defect or owner chain alive. */
+			if (idle) {
+				UNHANDLED_ERR = null;
+				UNHANDLED_OWNERS = [];
+			}
 			throw joinAll(list);
 		}
 	}
