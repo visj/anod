@@ -1242,7 +1242,7 @@ function sweepDeps(version, cur, dep1, deps) {
 	if (deps !== null) {
 		let count = deps.length;
 		for (let i = 0; i < count; i += 2) {
-			let dep = deps[i];
+			let dep = /** @type {Sender} */(deps[i]);
 			let depver = dep._stamp;
 			if (depver > transaction) {
 				vstack[vcount++] = dep;
@@ -1394,7 +1394,7 @@ function notifyAt(node, flag, depth) {
 	if (subs !== null) {
 		let count = subs.length;
 		for (let i = 0; i < count; i += 2) {
-			sub = subs[i];
+			sub = /** @type {Receiver} */(subs[i]);
 			let flags = sub._flag;
 			sub._flag |= flag;
 			if (
@@ -1427,7 +1427,7 @@ function notifyDown(node) {
 	for (; ;) {
 		if (sub === null) {
 			if (i < count) {
-				sub = subs[i];
+				sub = /** @type {Receiver} */(subs[i]);
 				i += 2;
 			} else if (top === 0) {
 				return;
@@ -1448,8 +1448,8 @@ function notifyDown(node) {
 				/** ComputeProto._receive, inline. */
 				if (flags & (FLAG_EAGER | FLAG_ASYNC | FLAG_LOADING)) {
 					flags |= FLAG_PENDING;
-					if (flags & FLAG_EAGER || (flags & (FLAG_LOADING | FLAG_STALE)) === (FLAG_LOADING | FLAG_STALE) || hasWaiters(sub)) {
-						COMPUTES[COMPUTE_COUNT++] = sub;
+					if (flags & FLAG_EAGER || (flags & (FLAG_LOADING | FLAG_STALE)) === (FLAG_LOADING | FLAG_STALE) || hasWaiters(/** @type {ICompute} */(sub))) {
+						COMPUTES[COMPUTE_COUNT++] = /** @type {ICompute} */(sub);
 					}
 				}
 				if (sub._sub1 !== null || sub._subs !== null) {
@@ -1457,7 +1457,7 @@ function notifyDown(node) {
 						NSTACK[top] = node;
 						NINDEX[top++] = i;
 					}
-					node = sub;
+					node = /** @type {ICompute} */(sub);
 					sub = node._sub1;
 					subs = node._subs;
 					count = subs === null ? 0 : subs.length;
@@ -1502,7 +1502,7 @@ function needsUpdate(node) {
 	if (deps !== null) {
 		let len = deps.length;
 		for (let i = 0; i < len; i += 2) {
-			dep = deps[i];
+			dep = /** @type {Sender} */(deps[i]);
 			let flag = dep._flag;
 			if (flag & (FLAG_STALE | FLAG_PENDING)) {
 				FENCE = SEED;
@@ -1625,7 +1625,7 @@ function checkRun(node) {
 			if (++CTOP === mark) {
 				mark = checkCycle(base);
 			}
-			node = dep;
+			node = /** @type {ICompute} */(dep);
 			dep = node._dep1;
 		} while (
 			dep !== null &&
@@ -1659,7 +1659,7 @@ function checkRun(node) {
 						if (++CTOP === mark) {
 							mark = checkCycle(base);
 						}
-						node = dep;
+						node = /** @type {ICompute} */(dep);
 						continue outer;
 					} else if (flag & FLAG_RUNNING) {
 						cycleAt(base);
@@ -1680,7 +1680,7 @@ function checkRun(node) {
 			if (deps !== null) {
 				let count = deps.length;
 				for (; i < count; i += 2) {
-					dep = deps[i];
+					dep = /** @type {Sender} */(deps[i]);
 					let flag = dep._flag;
 					if (flag & FLAG_STALE) {
 						dep._update();
@@ -1691,7 +1691,7 @@ function checkRun(node) {
 						if (++CTOP === mark) {
 							mark = checkCycle(base);
 						}
-						node = dep;
+						node = /** @type {ICompute} */(dep);
 						resumeFrom = -2;
 						continue outer;
 					} else if (flag & FLAG_RUNNING) {
@@ -1727,7 +1727,7 @@ function checkRun(node) {
 			 * node is the child the parent was scanning when it pushed.
 			 * CINDEX is only read when that child did not change.
 			 */
-			if (node._ctime > parent._time) {
+			if (/** @type {ICompute} */(node)._ctime > parent._time) {
 				/** Child changed — update parent and keep cascading */
 				parent._update();
 				node = parent;
