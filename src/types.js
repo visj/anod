@@ -263,6 +263,7 @@ class Context {
  * @template T
  * @extends {AsyncSender<T>}
  * @extends {AsyncReceiver}
+ * @extends {anod.Compute<T>}
  */
 class ICompute {
 	constructor() {
@@ -277,6 +278,7 @@ class ICompute {
  * @interface
  * @extends {Scope}
  * @extends {AsyncReceiver}
+ * @extends {anod.Effect}
  */
 class IEffect {
 	constructor() {
@@ -294,6 +296,7 @@ class IEffect {
  * A subscription: the slimmest receiver, bound to one dep at creation.
  * @interface
  * @extends {Receiver}
+ * @extends {anod.Subscribe}
  */
 class ISubscribe {
 	constructor() {

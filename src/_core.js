@@ -469,7 +469,7 @@ ComputeProto._read = EffectProto._read = _read;
  * @this {Object}
  * @template T
  * @param {T} value
- * @returns {Signal<T>}
+ * @returns {!Signal<T>}
  */
 function signal(value) {
 	if (DEV) {
@@ -495,8 +495,8 @@ function keepPrev(_, prev) {
  * maker disposes it. Made in an owner's run, its errors go on to that
  * owner's handlers (Root).
  * @this {Owner | ICompute}
- * @param {function(Root): void} fn
- * @returns {Root}
+ * @param {function(!Root): void} fn
+ * @returns {!Root}
  */
 function root(fn) {
 	if (DEV) {
@@ -552,7 +552,7 @@ function disposeNow(root) {
  * @param {!Function | T=} fnOrSeed
  * @param {number | T=} optsOrSeed
  * @param {number=} opts
- * @returns {ICompute<T>}
+ * @returns {!ICompute<T>}
  */
 function makeCompute(owner, async, depOrFn, fnOrSeed, optsOrSeed, opts) {
 	let node;
@@ -608,7 +608,7 @@ function waitBound(fn, async, dep) {
  * @param {!Function | number=} fnOrOpts
  * @param {number | W=} optsOrArgs
  * @param {W=} args
- * @returns {IEffect}
+ * @returns {!IEffect}
  */
 function makeEffect(owner, async, depOrFn, fnOrOpts, optsOrArgs, args) {
 	/* An effect is eager, and only a bound one defers: LAZY waits for
@@ -644,7 +644,7 @@ function makeEffect(owner, async, depOrFn, fnOrOpts, optsOrArgs, args) {
  * @param {?=} fnOrSeed
  * @param {?=} optsOrSeed
  * @param {?=} opts
- * @returns {ICompute}
+ * @returns {!ICompute}
  */
 function compute(depOrFn, fnOrSeed, optsOrSeed, opts) {
 	if (DEV) {
@@ -659,7 +659,7 @@ function compute(depOrFn, fnOrSeed, optsOrSeed, opts) {
  * @param {?=} fnOrOpts
  * @param {?=} optsOrArgs
  * @param {?=} args
- * @returns {IEffect}
+ * @returns {!IEffect}
  */
 function effect(depOrFn, fnOrOpts, optsOrArgs, args) {
 	if (DEV) {
@@ -678,7 +678,7 @@ function effect(depOrFn, fnOrOpts, optsOrArgs, args) {
  * @param {Sender<U>} dep
  * @param {function(U, W, R): R} fn
  * @param {W=} args
- * @returns {ISubscribe}
+ * @returns {!ISubscribe}
  */
 function subscribe(dep, fn, args) {
 	if (DEV) {
@@ -2902,8 +2902,8 @@ ComputeProto.equal = equal;
  * value. Given a Defect, it keeps it rather than wrapping it again.
  * @template T
  * @this {ICompute<T>}
- * @param {T} val
- * @returns {Defect}
+ * @param {*} val
+ * @returns {!Defect}
  */
 ComputeProto.refuse = function (val) {
 	if (DEV) {
@@ -3229,7 +3229,7 @@ function addHook(node, fn, kind) {
  * Registers a recover handler on this owner. A handler that returns
  * has handled the error; one that throws passes what it throws on.
  * @this {Scope}
- * @param {function(Defect): void} fn
+ * @param {function(!Defect): void} fn
  * @returns {void}
  */
 function recover(fn) {
@@ -3327,7 +3327,7 @@ function loadingOf(tasks) {
  * Usage: `let err = c.error(task); if (err) handleError(err);`
  * @this {AsyncReceiver | Clock | Root}
  * @param {Sender} sender
- * @returns {{ error: *, type: number } | null}
+ * @returns {Defect} the Defect, or null
  */
 function errorOf(sender) {
 	if (DEV) {
@@ -4330,7 +4330,7 @@ function endRun(node, error) {
  * kept. If `fn` or its tick throws, the caller never gets the root
  * back, so it is disposed, and the error is thrown first.
  * @param {Root} root
- * @param {function(Root): void} fn
+ * @param {function(!Root): void} fn
  * @returns {void}
  */
 function startRoot(root, fn) {

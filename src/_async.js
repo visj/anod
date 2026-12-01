@@ -292,7 +292,7 @@ ComputeProto._readAsync = EffectProto._readAsync = _readAsync;
  * @param {?=} fnOrSeed
  * @param {?=} optsOrSeed
  * @param {?=} opts
- * @returns {ICompute}
+ * @returns {!ICompute}
  */
 function task(depOrFn, fnOrSeed, optsOrSeed, opts) {
 	if (DEV) {
@@ -311,7 +311,7 @@ function task(depOrFn, fnOrSeed, optsOrSeed, opts) {
  * @this {Object}
  * @template T
  * @param {T} value
- * @returns {ICompute<T>}
+ * @returns {!ICompute<T>}
  */
 function channel(value) {
 	if (DEV) {
@@ -332,7 +332,7 @@ ClockProto.channel = ComputeProto.channel = channel;
  * @param {?=} fnOrOpts
  * @param {?=} optsOrArgs
  * @param {?=} args
- * @returns {IEffect}
+ * @returns {!IEffect}
  */
 function spawn(depOrFn, fnOrOpts, optsOrArgs, args) {
 	if (DEV) {
@@ -860,7 +860,7 @@ PostProto.channel = channel;
  * @this {Owner | Post}
  * @template A
  * @param {ICompute} target - the channel
- * @param {function(Post, A): *} fn
+ * @param {function(!Post, A): *} fn
  * @param {A=} arg
  * @returns {void}
  */
@@ -993,7 +993,7 @@ PostProto.touch = function (sender) {
  * @this {Post}
  * @param {*} request
  * @param {(function(*): *)=} onResolve
- * @param {(function(*): *) | null=} onReject
+ * @param {(function(!Defect): *) | null=} onReject
  * @returns {void}
  */
 PostProto.suspend = function (request, onResolve, onReject) {
@@ -1554,7 +1554,7 @@ EffectProto._error = function (err) {
  * @this {AsyncReceiver}
  * @param {IThenable<T> | ICompute<T> | Array<ICompute> | (function(Function, Function): ?)} source
  * @param {(function(*): *)=} onResolve
- * @param {(function(*): *) | null=} onReject
+ * @param {(function(!Defect): *) | null=} onReject
  * @returns {void}
  */
 function suspend(source, onResolve, onReject) {
@@ -3539,7 +3539,7 @@ if (DEV) {
 	/**
 	 * @this {TaskContext}
 	 * @param {*} val
-	 * @returns {Defect}
+	 * @returns {!Defect}
 	 */
 	TaskContextProto.refuse = function (val) {
 		checkCurrent(this);
@@ -3548,7 +3548,7 @@ if (DEV) {
 
 	/**
 	 * @this {SpawnContext}
-	 * @param {function(Defect): void} fn
+	 * @param {function(!Defect): void} fn
 	 * @returns {void}
 	 */
 	SpawnContextProto.recover = function (fn) {
@@ -3586,7 +3586,7 @@ if (DEV) {
 	 * @param {*=} fnOrSeed
 	 * @param {*=} optsOrSeed
 	 * @param {number=} opts
-	 * @returns {ICompute}
+	 * @returns {!ICompute}
 	 */
 	SpawnContextProto.compute = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
 		checkCurrent(this);
@@ -3599,7 +3599,7 @@ if (DEV) {
 	 * @param {*=} fnOrSeed
 	 * @param {*=} optsOrSeed
 	 * @param {number=} opts
-	 * @returns {ICompute}
+	 * @returns {!ICompute}
 	 */
 	SpawnContextProto.task = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
 		checkCurrent(this);
@@ -3612,7 +3612,7 @@ if (DEV) {
 	 * @param {*=} fnOrOpts
 	 * @param {*=} optsOrArgs
 	 * @param {*=} args
-	 * @returns {IEffect}
+	 * @returns {!IEffect}
 	 */
 	SpawnContextProto.effect = function (depOrFn, fnOrOpts, optsOrArgs, args) {
 		checkCurrent(this);
@@ -3625,7 +3625,7 @@ if (DEV) {
 	 * @param {*=} fnOrOpts
 	 * @param {*=} optsOrArgs
 	 * @param {*=} args
-	 * @returns {IEffect}
+	 * @returns {!IEffect}
 	 */
 	SpawnContextProto.spawn = function (depOrFn, fnOrOpts, optsOrArgs, args) {
 		checkCurrent(this);
@@ -3638,7 +3638,7 @@ if (DEV) {
 	 * @param {Sender<U>} dep
 	 * @param {function(U, W, R): R} fn
 	 * @param {W=} args
-	 * @returns {ISubscribe}
+	 * @returns {!ISubscribe}
 	 */
 	SpawnContextProto.subscribe = function (dep, fn, args) {
 		checkCurrent(this);
@@ -3650,8 +3650,9 @@ if (DEV) {
 	 * context: as every factory, they throw ENDED once its activation has
 	 * ended.
 	 * @this {TaskContext | SpawnContext}
-	 * @param {*} value
-	 * @returns {Signal}
+	 * @template T
+	 * @param {T} value
+	 * @returns {!Signal<T>}
 	 */
 	TaskContextProto.signal = SpawnContextProto.signal = function (value) {
 		checkCurrent(this);
@@ -3670,8 +3671,9 @@ if (DEV) {
 
 	/**
 	 * @this {TaskContext | SpawnContext}
-	 * @param {*} value
-	 * @returns {ICompute}
+	 * @template T
+	 * @param {T} value
+	 * @returns {!ICompute<T>}
 	 */
 	TaskContextProto.channel = SpawnContextProto.channel = function (value) {
 		checkCurrent(this);

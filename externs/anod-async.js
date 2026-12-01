@@ -6,8 +6,9 @@
  */
 
 /**
- * @param {?} value
- * @return {?}
+ * @template T
+ * @param {T} value
+ * @return {!anod.Compute<T>} a channel: a compute that never runs
  */
 anod.Creator.prototype.channel = function (value) {};
 
@@ -18,8 +19,8 @@ anod.EffectContext.prototype.shield = function () {};
 anod.Poster = function () {};
 /**
  * @param {?} channel
- * @param {?} fn
- * @param {?=} arg
+ * @param {function(!anod.Post, ?): ?} fn
+ * @param {*=} arg
  * @return {void}
  */
 anod.Poster.prototype.post = function (channel, fn, arg) {};
@@ -28,22 +29,22 @@ anod.Poster.prototype.post = function (channel, fn, arg) {};
  * @param {?} depOrFn
  * @param {?=} fnOrSeed
  * @param {?=} seedOrOpts
- * @param {?=} opts
- * @return {?}
+ * @param {number=} opts
+ * @return {!anod.Compute<?>}
  */
 anod.Factory.prototype.task = function (depOrFn, fnOrSeed, seedOrOpts, opts) {};
 /**
  * @param {?} depOrFn
  * @param {?=} fnOrOpts
  * @param {?=} optsOrArgs
- * @param {?=} args
- * @return {?}
+ * @param {*=} args
+ * @return {!anod.Effect}
  */
 anod.Factory.prototype.spawn = function (depOrFn, fnOrOpts, optsOrArgs, args) {};
 /**
  * @param {?} channel
- * @param {?} fn
- * @param {?=} arg
+ * @param {function(!anod.Post, ?): ?} fn
+ * @param {*=} arg
  * @return {void}
  */
 anod.Factory.prototype.post = function (channel, fn, arg) {};
@@ -52,9 +53,9 @@ anod.Factory.prototype.post = function (channel, fn, arg) {};
 anod.Suspender = function () {};
 /**
  * @param {?} input
- * @param {?=} onResolve
- * @param {?=} onReject
- * @return {?}
+ * @param {(function(?): ?)=} onResolve
+ * @param {(function(!anod.Defect): ?)=} onReject
+ * @return {?} a step, for the type checker: undefined at run time
  */
 anod.Suspender.prototype.suspend = function (input, onResolve, onReject) {};
 

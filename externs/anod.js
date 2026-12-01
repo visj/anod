@@ -4,8 +4,12 @@
  * every prototype method that nothing in the build reads: the methods
  * named here keep their names, and stay. The node classes and contexts
  * in src implement these interfaces, so a public method a class lacks
- * is a warning. The interfaces mirror types/*.d.ts, but their types are
- * loose (`?`): they name the API, and the declarations type it.
+ * is a warning. The interfaces mirror types/*.d.ts, as far as the
+ * closure compiler's types go: no overloads, so a factory's arguments
+ * are `?`, and its return type is what every form returns. A node
+ * passed in is `?` too: the engine's methods take its own Sender, a
+ * narrower type than a public interface, which the closure compiler
+ * would flag on every implementation.
  *
  * The async runtime adds its methods to the same interfaces in
  * externs/anod-async.js, which only the build that includes it reads.
@@ -34,7 +38,7 @@ var ANOD_EXPORTS;
  */
 anod.ReadonlySignal = function () {};
 /**
- * @param {?} status
+ * @param {number} status - a Status
  * @return {boolean}
  */
 anod.ReadonlySignal.prototype.is = function (status) {};
@@ -56,17 +60,17 @@ anod.Compute = function () {};
 /** @interface */
 anod.Root = function () {};
 /**
- * @param {?} status
+ * @param {number} status - a Status
  * @return {boolean}
  */
 anod.Root.prototype.is = function (status) {};
 /**
- * @param {?} fn
+ * @param {function(!anod.Defect): void} fn
  * @return {void}
  */
 anod.Root.prototype.recover = function (fn) {};
 /**
- * @param {?} fn
+ * @param {function(): void} fn
  * @return {void}
  */
 anod.Root.prototype.cleanup = function (fn) {};
@@ -80,7 +84,7 @@ anod.Effect = function () {};
 /** @interface */
 anod.Subscribe = function () {};
 /**
- * @param {?} status
+ * @param {number} status - a Status
  * @return {boolean}
  */
 anod.Subscribe.prototype.is = function (status) {};
@@ -102,25 +106,26 @@ anod.Defect.prototype.inner;
 /** @interface */
 anod.Writer = function () {};
 /**
- * @param {?} sender
+ * @param {?} sender - a node of anod's: the engine takes its own
  * @return {?}
  */
 anod.Writer.prototype.peek = function (sender) {};
 /**
  * @param {?} sender
- * @param {?} value
+ * @param {*} value - or an updater, fn(prev)
  * @return {void}
  */
 anod.Writer.prototype.set = function (sender, value) {};
 /**
  * @param {?} sender
- * @param {?=} fn
+ * @param {(function(?): void)=} fn
  * @return {void}
  */
 anod.Writer.prototype.touch = function (sender, fn) {};
 /**
- * @param {?} fn
- * @return {?}
+ * @template R
+ * @param {function(?): R} fn
+ * @return {R}
  */
 anod.Writer.prototype.batch = function (fn) {};
 
@@ -135,13 +140,14 @@ anod.Reader.prototype.get = function (sender) {};
 /** @interface */
 anod.Creator = function () {};
 /**
- * @param {?} value
- * @return {?}
+ * @template T
+ * @param {T} value
+ * @return {!anod.Signal<T>}
  */
 anod.Creator.prototype.signal = function (value) {};
 /**
- * @param {?} fn
- * @return {?}
+ * @param {function(!anod.RootContext): void} fn
+ * @return {!anod.Root}
  */
 anod.Creator.prototype.root = function (fn) {};
 
@@ -157,16 +163,16 @@ anod.Context = function () {};
 anod.Context.prototype.loading = function (senders) {};
 /**
  * @param {?} sender
- * @return {?}
+ * @return {anod.Defect}
  */
 anod.Context.prototype.error = function (sender) {};
 /**
- * @param {?} fn
+ * @param {function(): void} fn
  * @return {void}
  */
 anod.Context.prototype.cleanup = function (fn) {};
 /**
- * @param {?} status
+ * @param {number} status - a Status
  * @return {boolean}
  */
 anod.Context.prototype.is = function (status) {};
@@ -190,17 +196,17 @@ anod.Context.prototype.version = function () {};
  */
 anod.ComputeContext = function () {};
 /**
- * @param {?=} equal
+ * @param {boolean=} equal
  * @return {void}
  */
 anod.ComputeContext.prototype.equal = function (equal) {};
 /**
- * @param {?} val
- * @return {?}
+ * @param {*} val
+ * @return {!anod.Defect}
  */
 anod.ComputeContext.prototype.refuse = function (val) {};
 /**
- * @param {?} fn
+ * @param {function(): void} fn
  * @return {void}
  */
 anod.ComputeContext.prototype.defer = function (fn) {};
@@ -236,7 +242,7 @@ anod.Factory.prototype.refresh = function (node) {};
 anod.Factory.prototype.get = function (sender) {};
 /**
  * @param {?} sender
- * @return {?}
+ * @return {anod.Defect}
  */
 anod.Factory.prototype.error = function (sender) {};
 /**
@@ -248,23 +254,23 @@ anod.Factory.prototype.loading = function (senders) {};
  * @param {?} depOrFn
  * @param {?=} fnOrSeed
  * @param {?=} seedOrOpts
- * @param {?=} opts
- * @return {?}
+ * @param {number=} opts
+ * @return {!anod.Compute<?>}
  */
 anod.Factory.prototype.compute = function (depOrFn, fnOrSeed, seedOrOpts, opts) {};
 /**
  * @param {?} depOrFn
  * @param {?=} fnOrOpts
  * @param {?=} optsOrArgs
- * @param {?=} args
- * @return {?}
+ * @param {*=} args
+ * @return {!anod.Effect}
  */
 anod.Factory.prototype.effect = function (depOrFn, fnOrOpts, optsOrArgs, args) {};
 /**
  * @param {?} dep
- * @param {?} fn
- * @param {?=} args
- * @return {?}
+ * @param {function(?, ?, ?): ?} fn - fn(value, args, prev)
+ * @param {*=} args
+ * @return {!anod.Subscribe}
  */
 anod.Factory.prototype.subscribe = function (dep, fn, args) {};
 
@@ -274,17 +280,17 @@ anod.Factory.prototype.subscribe = function (dep, fn, args) {};
  */
 anod.RootContext = function () {};
 /**
- * @param {?} fn
+ * @param {function(): void} fn
  * @return {void}
  */
 anod.RootContext.prototype.cleanup = function (fn) {};
 /**
- * @param {?} fn
+ * @param {function(!anod.Defect): void} fn
  * @return {void}
  */
 anod.RootContext.prototype.recover = function (fn) {};
 /**
- * @param {?} status
+ * @param {number} status - a Status
  * @return {boolean}
  */
 anod.RootContext.prototype.is = function (status) {};
@@ -296,7 +302,7 @@ anod.RootContext.prototype.is = function (status) {};
  */
 anod.EffectContext = function () {};
 /**
- * @param {?} fn
+ * @param {function(): void} fn
  * @return {void}
  */
 anod.EffectContext.prototype.defer = function (fn) {};
