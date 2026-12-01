@@ -26,7 +26,7 @@ class AsyncRuntime {
 	 * @param {number} count
 	 * @param {Array} steps
 	 * @param {number} stepCount
-	 * @returns {Array}
+	 * @returns {number}
 	 */
 	_cutOff(senders, updates, payloads, count, steps, stepCount) { }
 	/**

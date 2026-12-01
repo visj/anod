@@ -1285,71 +1285,46 @@ function leaveCursor(node) {
 }
 
 /**
- * The first dep the node has read in its current run that is loading,
- * or null: c.loading() with no argument. The reads already subscribed,
- * so this only scans. With none loading, the task deps go on `tasks`,
- * whose loading the caller then links. In the sync part of a first
- * run, the deps read so far are _dep1 and the run's DSTACK slice; in a
- * dynamic re-run, the deps stamped with its version, since the others
- * may be dropped after it. A stable node reads the same deps every run,
- * and in a step the deps are linked as they are read, so then every dep
- * counts.
+ * The tasks the node has read in its current run: c.loading() with no
+ * argument takes them as its array. The reads already subscribed, so
+ * this only scans. In the sync part of a first run, the deps read so
+ * far are _dep1 and the run's DSTACK slice; in a dynamic re-run, the
+ * deps stamped with its version, since the others may be dropped after
+ * it. A stable node reads the same deps every run, and in a step the
+ * deps are linked as they are read, so then every dep counts. Only a
+ * task ever loads.
  * @param {Receiver} node
- * @param {Array<Compute>} tasks
- * @returns {Compute | null}
+ * @returns {Array<Sender>}
  */
-function depsLoading(node, tasks) {
+function readTasks(node) {
 	let flag = node._flag;
 	let dep = node._dep1;
 	let deps = node._deps;
+	let tasks = [];
 	let version = -1;
 	if (!(flag & FLAG_LOADING) && flag & (FLAG_TRACKING | FLAG_SETUP)) {
 		if (flag & FLAG_SETUP) {
-			if (dep !== null && readLoading(dep, tasks)) {
-				return /** @type {Compute} */(dep);
+			/** DSTACK holds pairs from DBASE, as _deps does from 0. */
+			deps = DSTACK.slice(DBASE, DCOUNT);
+		} else {
+			if (flag & FLAG_CURSOR) {
+				leaveCursor(node);
 			}
-			for (let i = DBASE; i < DCOUNT; i += 2) {
-				if (readLoading(/** @type {Sender} */(DSTACK[i]), tasks)) {
-					return /** @type {Compute} */(DSTACK[i]);
-				}
-			}
-			return null;
+			version = STAMP;
 		}
-		if (node._flag & FLAG_CURSOR) {
-			leaveCursor(node);
-		}
-		version = STAMP;
 	}
-	if (dep !== null && (version < 0 || dep._stamp === version) && readLoading(dep, tasks)) {
-		return /** @type {Compute} */(dep);
+	if (dep !== null && (version < 0 || dep._stamp === version) && dep._flag & FLAG_ASYNC) {
+		tasks.push(dep);
 	}
 	if (deps !== null) {
 		for (let i = 0; i < deps.length; i += 2) {
 			let sender = deps[i];
-			if ((version < 0 || sender._stamp === version) && readLoading(/** @type {Sender} */(sender), tasks)) {
-				return /** @type {Compute} */(sender);
+			if ((version < 0 || sender._stamp === version) && sender._flag & FLAG_ASYNC) {
+				tasks.push(sender);
 			}
 		}
 	}
-	return null;
-}
-
-/**
- * depsLoading for one dep: whether it loads; a task that doesn't goes
- * on `tasks`.
- * @param {Sender} sender
- * @param {Array<Compute>} tasks
- * @returns {boolean}
- */
-function readLoading(sender, tasks) {
-	let flag = sender._flag;
-	if (flag & FLAG_LOADING) {
-		return true;
-	}
-	if (flag & FLAG_ASYNC && !(flag & FLAG_DISPOSED)) {
-		tasks.push(/** @type {Compute} */(sender));
-	}
-	return false;
+	return tasks;
 }
 
 /* Propagation: notify() marks, needsUpdate() and checkRun() pull. */
@@ -2774,8 +2749,8 @@ ComputeProto._update = function () {
 		 *  loading. */
 		let waiters = hasWaiters(this);
 		if (flag & FLAG_LOADING || waiters) {
-			let failed = (this._flag & FLAG_ERROR) !== 0;
 			let cur = this._flag;
+			let failed = (cur & FLAG_ERROR) !== 0;
 			let changed = failed || (flag & FLAG_ERROR) !== 0 || (value !== (prev instanceof Fault ? prev._val : prev) ? !(cur & FLAG_EQUAL) : (cur & FLAG_MUTABLE) !== 0);
 			if (changed) {
 				this._ctime = time;
@@ -3297,16 +3272,7 @@ function loadingOf(tasks) {
 		if (!(this._type & TYPE_RECEIVER)) {
 			return false;
 		}
-		let read = [];
-		let found = depsLoading(this, read);
-		if (found !== null) {
-			this.get(ART._status(found));
-			return true;
-		}
-		for (let i = 0; i < read.length; i++) {
-			this.get(ART._status(read[i]));
-		}
-		return false;
+		tasks = readTasks(this);
 	}
 	let list = Array.isArray(tasks);
 	let count = list ? tasks.length : 1;
@@ -4701,40 +4667,10 @@ function flush() {
 				SUBSCRIBE_COUNT = SUBSCRIBE_COUNT > count ? requeue(SUBSCRIBES, count, SUBSCRIBE_COUNT) : 0;
 			}
 			if (cycle++ >= 1e5) {
-				collect(new Error(CYCLE));
-				/** The first stop drops the writes the dead pass made, and
-				 *  lets the work already in flight finish once (cutOff):
-				 *  nothing stays loading for good, and the steps the stop
-				 *  cut off fail with the cycle. A second stop drops
-				 *  everything. */
-				for (let i = 0; i < LATE_COUNT; i++) {
-					STEPS[STEP_COUNT + i] = LATE[i];
-					LATE[i] = null;
-				}
-				STEP_COUNT += LATE_COUNT;
-				LATE_COUNT = 0;
-				let kept = stopped || ART === null ? null : ART._cutOff(SENDERS, UPDATES, PAYLOADS, SENDER_COUNT, STEPS, STEP_COUNT);
-				stopped = true;
-				for (let i = 0; i < SENDER_COUNT; i++) {
-					SENDERS[i]._flag &= ~FLAG_SCHEDULED;
-				}
-				/** The slots let go of what they held: a dispose loop the stop
-				 *  cut short leaves nodes past its count. */
-				SENDERS.length = UPDATES.length = PAYLOADS.length = DISPOSES.length =
-					COMPUTES.length = RECEIVERS.length = SUBSCRIBES.length = 0;
-				for (let i = 0; i < LEVELS.length; i++) {
-					LEVELS[i] = 0;
-					SCOPES[i].length = 0;
-				}
-				DISPOSER_COUNT = SENDER_COUNT = COMPUTE_COUNT = SCOPE_COUNT = RECEIVER_COUNT = SUBSCRIBE_COUNT = 0;
-				if (kept === null) {
-					STEP_COUNT = 0;
-					STEPS = [];
+				if (stopRunaway(stopped)) {
 					break;
 				}
-				for (let i = 0; i < kept.length; i += 3) {
-					postSettle(kept[i], kept[i + 1], kept[i + 2]);
-				}
+				stopped = true;
 				cycle = 0;
 			}
 		} while (
@@ -4774,6 +4710,45 @@ function flush() {
 			throw joinAll(list);
 		}
 	}
+}
+
+/**
+ * Stops a flush that runs away, as a cycle. The first stop drops the
+ * writes the dead pass made, and lets the work already in flight finish
+ * once (cutOff keeps it at the front of the write queue): nothing stays
+ * loading for good, and the steps the stop cut off fail with the cycle.
+ * A second stop, or one without the async runtime, drops everything,
+ * and the flush ends.
+ * @param {boolean} stopped - whether the flush has stopped once already
+ * @returns {boolean} whether the flush ends
+ */
+function stopRunaway(stopped) {
+	collect(new Error(CYCLE));
+	for (let i = 0; i < LATE_COUNT; i++) {
+		STEPS[STEP_COUNT + i] = LATE[i];
+		LATE[i] = null;
+	}
+	STEP_COUNT += LATE_COUNT;
+	LATE_COUNT = 0;
+	for (let i = 0; i < SENDER_COUNT; i++) {
+		SENDERS[i]._flag &= ~FLAG_SCHEDULED;
+	}
+	let end = stopped || ART === null;
+	let kept = end ? 0 : ART._cutOff(SENDERS, UPDATES, PAYLOADS, SENDER_COUNT, STEPS, STEP_COUNT);
+	/** The slots let go of what they held: a dispose loop the stop cut
+	 *  short leaves nodes past its count. */
+	SENDERS.length = UPDATES.length = PAYLOADS.length = SENDER_COUNT = kept;
+	DISPOSES.length = COMPUTES.length = RECEIVERS.length = SUBSCRIBES.length = 0;
+	for (let i = 0; i < LEVELS.length; i++) {
+		LEVELS[i] = 0;
+		SCOPES[i].length = 0;
+	}
+	DISPOSER_COUNT = COMPUTE_COUNT = SCOPE_COUNT = RECEIVER_COUNT = SUBSCRIBE_COUNT = 0;
+	if (end) {
+		STEP_COUNT = 0;
+		STEPS = [];
+	}
+	return end;
 }
 
 /**

@@ -663,7 +663,7 @@ ComputeProto._settle = function (value) {
  * @returns {void}
  */
 function rerunSoft(node, time) {
-	if (runOf(node) === time && !(node._flag & FLAG_DISPOSED)) {
+	if (isLive(node, time)) {
 		node._flag |= FLAG_STALE;
 		queueCompute(node);
 		notify(node, FLAG_PENDING);
@@ -2969,9 +2969,9 @@ function runStep(node, base) {
 /**
  * The flush's first stop as a cycle. The writes the dead pass made are
  * dropped, a task's as a signal's; the work already in flight finishes
- * once: a post's place, writes and settle, and a queued settle, picked
- * out of the write queue as [node, fn, payload] threes, to land again
- * once the queues are emptied. Without them, a post or a run would stay
+ * once: a post's place, writes and settle, and a queued settle, moved
+ * to the front of the write queue, in order, to land once the rest is
+ * emptied: it returns how many. Without them, a post or a run would stay
  * loading for good, and a channel's later posts with it. Each ends
  * once, so they can't loop on their own. A step the stop cut off, which
  * may be the cycle itself, fails with it (failStep); the other
@@ -2982,14 +2982,16 @@ function runStep(node, base) {
  * @param {number} count
  * @param {Array} steps
  * @param {number} stepCount
- * @returns {Array}
+ * @returns {number}
  */
 function cutOff(senders, updates, payloads, count, steps, stepCount) {
-	let kept = [];
+	let kept = 0;
 	for (let i = 0; i < count; i++) {
 		let fn = updates[i];
 		if (fn === enterPost || fn === landPost || fn === settlePost || fn === settleArgs) {
-			kept.push(senders[i], fn, payloads[i]);
+			senders[kept] = senders[i];
+			updates[kept] = fn;
+			payloads[kept++] = payloads[i];
 		}
 	}
 	for (let i = 0; i < stepCount; i += 5) {
