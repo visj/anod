@@ -105,7 +105,7 @@ anod's error model is Go's, adapted to a graph. Errors that are data are plain v
 
 The types are static members of `Defect`, so a check needs no other import: `err.type === Defect.Refuse`. `err instanceof Defect` tells a Defect from anything else. A `c.recover()` handler only ever gets panics.
 
-**`c.refuse(x)`** is available on computes and tasks. It sets the compute into an error state without throwing, and returns the `Defect` for the fn to return. A task keeps its previous value until the activation settles. Given a `Defect`, it keeps it rather than wrapping it again, so a compute can pass a failure it checked on: `return c.refuse(c.error(input))`.
+**`c.refuse(x)`** is available on computes and tasks. It sets the compute into an error state without throwing, and returns the `Defect` for the fn to return. A task keeps its previous value until the activation settles. Given a `Defect`, it keeps it rather than wrapping it again, so a compute can pass a failure it checked on: `return c.refuse(c.error(input))`. It belongs to the run, as `c.equal()` does: called from a cleanup or a listener, it throws `"Cannot use a context outside its run"`.
 
 **`throw`** fails the current run with a panic, holding what was thrown. A thrown `Defect` passes on as it is, so `throw c.error(x)` passes a refuse on as a refuse; `throw c.error(x).error` makes a panic of it. An engine error such as `"Cycle detected"` and a rejected thenable are panics too. anod uses them as well: when a task is disposed while a node waits on it, the waiter is rejected with a panic (see [Stale activation safety](async.md#stale-activation-safety)).
 

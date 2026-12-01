@@ -1,6 +1,6 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, deferred } from "#test-runner";
 import { c, Mode, Status, Defect } from "#anod";
-import type { SpawnReader, TaskReader } from "#anod";
+import type { ComputeReader, SpawnReader, TaskReader } from "#anod";
 
 /**
  * Contexts that ended, and the teardown of the run they belonged to: an
@@ -286,5 +286,60 @@ describe("hooks registered by a handler asked about a re-run's teardown error", 
 		});
 		c.set(s, 1);
 		expect(log).toEqual(["run 0", "handler's deferred fn of run 0", "run 1"]);
+	});
+});
+
+/*
+ * c.refuse() and c.equal() belong to the run, as a read does: from
+ * anywhere else, a listener or a cleanup, they throw INACTIVE, and the
+ * run in flight and the next one stay as they were.
+ */
+describe("c.refuse() and c.equal() from outside the run", () => {
+	test("a listener's c.refuse() while a task waits throws INACTIVE, and the load settles with its value", async () => {
+		const d = deferred<number>();
+		let kept!: TaskReader;
+		const t = c.task<number>((c) => {
+			// oxlint-disable-next-line anod/no-context-escape -- a listener's context
+			kept = c;
+			return d.promise;
+		});
+		expect(outcome(() => kept.refuse("from a listener"))).toBe("INACTIVE");
+		d.resolve(5);
+		await settle();
+		expect(c.error(t)).toBeNull();
+		expect(c.peek(t)).toBe(5);
+		c.dispose(t);
+	});
+
+	test("a listener's c.refuse() on an idle compute throws INACTIVE, and leaves it as it was", () => {
+		const s = c.signal(1);
+		let kept!: ComputeReader;
+		const k = c.compute((c) => {
+			// oxlint-disable-next-line anod/no-context-escape -- a listener's context
+			kept = c;
+			return c.get(s) * 2;
+		});
+		c.peek(k);
+		expect(outcome(() => kept.refuse("late"))).toBe("INACTIVE");
+		expect([k.is(Status.Error), c.error(k), c.peek(k)]).toEqual([false, null, 2]);
+	});
+
+	test("c.equal() in a compute's cleanup throws INACTIVE, and the next run's value reaches its readers", () => {
+		const s = c.signal(0);
+		const got: string[] = [];
+		const k = c.compute((c) => {
+			c.cleanup(() => {
+				got.push(outcome(() => c.equal()));
+			});
+			return c.get(s);
+		});
+		const seen: number[] = [];
+		const e = c.effect(k, (v) => {
+			seen.push(v);
+		});
+		c.set(s, 1);
+		expect(seen).toEqual([0, 1]);
+		expect(got).toEqual(["INACTIVE"]);
+		c.dispose(e);
 	});
 });

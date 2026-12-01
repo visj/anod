@@ -2844,6 +2844,10 @@ function equal(eq) {
 	if (DEV) {
 		checkCurrent(this);
 	}
+	/** From outside its run, it would mark the run in flight or the next. */
+	if (!isActive(this)) {
+		throw new Error(INACTIVE);
+	}
 	this._flag =
 		(this._flag & ~(FLAG_EQUAL | FLAG_MUTABLE)) |
 		(eq === false ? FLAG_MUTABLE : FLAG_EQUAL);
@@ -2866,6 +2870,9 @@ ComputeProto.equal = equal;
 ComputeProto.refuse = function (val) {
 	if (DEV) {
 		checkCurrent(this);
+	}
+	if (!isActive(this)) {
+		throw new Error(INACTIVE);
 	}
 	this._flag |= this._flag & FLAG_ASYNC ? FLAG_REFUSE : FLAG_ERROR;
 	return val instanceof Defect ? val : new Defect(val, REFUSE);

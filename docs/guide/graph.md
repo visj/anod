@@ -25,7 +25,7 @@ Lets you control whether downstream subscribers are notified after a compute re-
 * `c.equal()` or `c.equal(true)` — "my result is equal to the previous one, don't notify subscribers"
 * `c.equal(false)` — "my result changed, always notify subscribers" (even if `===` would say otherwise)
 
-It applies to a result returned synchronously. A task that settles after it loaded always notifies, since its subscribers were told it started loading and must see it end.
+It applies to a result returned synchronously. A task that settles after it loaded always notifies, since its subscribers were told it started loading and must see it end. It belongs to the run: called from anywhere else, a cleanup or a listener, it throws `"Cannot use a context outside its run"`.
 
 ```ts
 import { c } from "anod";
