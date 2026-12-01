@@ -1862,7 +1862,7 @@ function contextRefresh(node) {
 
 /**
  * contextRefresh()'s body.
- * @param {?} node
+ * @param {Sender | Receiver} node
  * @returns {void}
  */
 function refreshNode(node) {
@@ -4942,7 +4942,7 @@ function queueStep(fn, node, a, b, c) {
  * Queues fn(node, a) on LATE: a run's next step, once its writes have
  * landed and their effects have run.
  * @param {Function} fn
- * @param {?} node
+ * @param {AsyncReceiver} node
  * @param {*=} a
  * @returns {void}
  */
