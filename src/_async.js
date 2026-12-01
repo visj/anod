@@ -1682,11 +1682,12 @@ function suspendTask(node, taskNode, onResolve, onReject) {
  * that calls resolve() is not undone by the promise it returns. Nothing is queued: fn runs when the source
  * calls back. a to d are passed on, so that fn needs no closure.
  * @param {!IThenable<*> | function(function(*): void, function(*): void): ?} source
- * @param {function(*, boolean, ?, ?, ?, ?): void} fn
- * @param {*=} a
- * @param {*=} b
- * @param {*=} c
- * @param {*=} d
+ * @template A, B, C, D
+ * @param {function(*, boolean, A, B, C, D): void} fn - it may take fewer
+ * @param {A=} a
+ * @param {B=} b
+ * @param {C=} c
+ * @param {D=} d
  * @returns {void}
  */
 function listen(source, fn, a, b, c, d) {

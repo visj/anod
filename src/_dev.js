@@ -72,10 +72,10 @@ export function devGlobal(ctx) {
 
 /**
  * Calls fn(a, b), user code anod runs that isn't a run (CALLS).
- * @template R
- * @param {function(?, ?): R} fn
- * @param {*=} a
- * @param {*=} b
+ * @template R, A, B
+ * @param {function(A, B): R} fn - it may take fewer
+ * @param {A=} a
+ * @param {B=} b
  * @returns {R}
  */
 export function devCall(fn, a, b) {
@@ -152,10 +152,11 @@ export function leaveRun(depth) {
  * Calls fn(a, b) as the run of `node` (enterRun). For the user code the
  * engine runs outside a node's _update: a step and a post.
  * @param {Object} node
- * @param {!Function} fn
- * @param {*} a
- * @param {*=} b
- * @returns {?}
+ * @template R, A, B
+ * @param {function(A, B): R} fn - it may take fewer
+ * @param {A} a
+ * @param {B=} b
+ * @returns {R}
  */
 export function devRun(node, fn, a, b) {
 	let depth = enterRun(node);
@@ -171,10 +172,10 @@ export function devRun(node, fn, a, b) {
  * whatever ends the run does, a re-run another run pulled as well as a
  * disposal at idle. The runs in progress are set aside meanwhile, so it
  * behaves the same either way: the global c writes as from outside.
- * @template R
- * @param {function(?, ?): R} fn
- * @param {*} a
- * @param {*=} b
+ * @template R, A, B
+ * @param {function(A, B): R} fn - it may take fewer
+ * @param {A} a
+ * @param {B=} b
  * @returns {R}
  */
 export function devFree(fn, a, b) {

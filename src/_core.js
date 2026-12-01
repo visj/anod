@@ -1824,7 +1824,7 @@ function checkCycle(base) {
  * Marks a node stale, as notify() marks a subscriber, and wakes it if
  * nothing had yet. Disposed nodes are marked but not woken, as
  * there. The drain handler for a queued refresh().
- * @param {ICompute | IEffect} node
+ * @param {Receiver} node
  * @returns {void}
  */
 function markStale(node) {
@@ -1873,9 +1873,9 @@ function refreshNode(node) {
 	if (node._type & TYPE_RECEIVER && node._fn !== keepPrev) {
 		/** At idle a transaction; in a drain, queued for it. */
 		if (IDLE) {
-			transact(markStale, node, void 0);
+			transact(markStale, /** @type {Receiver} */(node), void 0);
 		} else {
-			postSettle(node, markStale, void 0);
+			postSettle(/** @type {Receiver} */(node), markStale, void 0);
 		}
 	}
 }
@@ -2214,9 +2214,10 @@ function poke(node, fn) {
  * (FLAG_CALLBACK) is held by the node instead. What a state change sets
  * off that runs user code, a waiter's step or a post's request, waits
  * for the drain (queueStep).
- * @param {?} node - a sender, a disposer, or a post
- * @param {Function} fn
- * @param {*=} payload
+ * @template N, P
+ * @param {N} node - a sender, a disposer, or a post
+ * @param {function(N, P): void} fn - it may take fewer
+ * @param {P=} payload
  * @returns {void}
  */
 function postSettle(node, fn, payload) {
@@ -4801,14 +4802,15 @@ function stopRunaway(stopped) {
  * with its deferred fns, recover handlers and callbacks, or a scope's
  * disposal: a callback continues its run. What the flush has to throw then, a
  * teardown's error, it throws now: nothing else would. It is batch() too.
- * @param {Function} fn
- * @param {*=} a
- * @param {*=} b
- * @param {*=} c
- * @param {*=} d
- * @param {*=} e
- * @param {*=} f
- * @returns {*} what fn returned
+ * @template R, A, B, C, D, E, F
+ * @param {function(A, B, C, D, E, F): R} fn - it may take fewer
+ * @param {A} a
+ * @param {B=} b
+ * @param {C=} c
+ * @param {D=} d
+ * @param {E=} e
+ * @param {F=} f
+ * @returns {R} what fn returned
  */
 function transact(fn, a, b, c, d, e, f) {
 	if (!IDLE) {
@@ -4921,11 +4923,12 @@ function queueCompute(node) {
 /**
  * Queues a reaction, fn(node, a, b, c), to run once the flush has
  * drained (runSteps).
- * @param {function(?, ?, ?, ?): void} fn
- * @param {*} node
- * @param {*=} a
- * @param {*=} b
- * @param {*=} c
+ * @template N, A, B, C
+ * @param {function(N, A, B, C): void} fn - it may take fewer
+ * @param {N} node
+ * @param {A=} a
+ * @param {B=} b
+ * @param {C=} c
  * @returns {void}
  */
 function queueStep(fn, node, a, b, c) {
@@ -4941,9 +4944,10 @@ function queueStep(fn, node, a, b, c) {
 /**
  * Queues fn(node, a) on LATE: a run's next step, once its writes have
  * landed and their effects have run.
- * @param {Function} fn
- * @param {AsyncReceiver} node
- * @param {*=} a
+ * @template N, A
+ * @param {function(N, A): void} fn - it may take fewer
+ * @param {N} node - a task or a spawn
+ * @param {A=} a
  * @returns {void}
  */
 function queueLate(fn, node, a) {
