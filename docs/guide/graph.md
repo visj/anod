@@ -82,7 +82,7 @@ c.set(url, "ws://localhost:9090");
 
 ### `c.refresh()`
 
-Runs a compute, task, effect, spawn or subscription again, as if one of its dependencies had changed: `c.refresh(node)` through any context, the global `c` included, or `c.refresh()` for the node whose context it is. It is for a value the node derives from outside the graph, such as storage or a server, which the graph can't see change.
+Runs a compute, task, effect, spawn or subscription again, as if one of its dependencies had changed: `c.refresh(node)` through any context, the global `c` included, or `c.refresh()` for the node whose context it is. It is for a value the node derives from outside the graph that can't tell you it changed, such as a server you poll or a clock, or for a retry.
 
 * Only the node runs. Its readers run only if its value changes. `c.touch()` is different: everything that reads the signal runs.
 * A compute with no readers goes stale and runs on its next read.
@@ -92,17 +92,28 @@ Runs a compute, task, effect, spawn or subscription again, as if one of its depe
 ```ts
 import { c } from "anod";
 c.root((c) => {
-	const theme = c.compute((c) => {
-		const onStorage = () => c.refresh();
-		window.addEventListener("storage", onStorage);
-		c.cleanup(() => window.removeEventListener("storage", onStorage));
-		return localStorage.getItem("theme") ?? "light";
-	});
-	c.effect(theme, (t) => document.body.dataset.theme = t);
-
 	const user = c.task(() => fetch("/api/user").then((r) => r.json()));
 	// A retry: runs the task again, with nothing it reads changed.
 	document.querySelector("#retry").onclick = () => c.refresh(user);
+
+	// A source with no change event: read it again every minute.
+	const status = c.task(() => fetch("/api/status").then((r) => r.json()));
+	const timer = setInterval(() => c.refresh(status), 60_000);
+	c.cleanup(() => clearInterval(timer));
+});
+```
+
+A source that does tell you it changed, such as the `storage` event, is a signal instead: register the listener once, in the root, and write the signal from it. Refreshing a node from a listener it registers itself would remove and add the listener on every change, as each run's cleanup removes what the run added.
+
+```ts
+c.root((c) => {
+	const theme = c.signal(localStorage.getItem("theme") ?? "light");
+	const onStorage = (e) => {
+		if (e.key === "theme") c.set(theme, e.newValue ?? "light");
+	};
+	window.addEventListener("storage", onStorage);
+	c.cleanup(() => window.removeEventListener("storage", onStorage));
+	c.effect(theme, (t) => (document.body.dataset.theme = t));
 });
 ```
 

@@ -646,17 +646,16 @@ export interface Context extends Toucher {
 	is(status: Status): boolean;
 	/**
 	 * Runs `node`, or this node, again, as if a dependency had changed:
-	 * for a value derived from outside the graph, such as storage or a
-	 * server. Only the node runs; its readers run if its value changes.
-	 * Called in a run or a step, it waits for that to end.
+	 * for a value derived from outside the graph that can't tell you it
+	 * changed, such as a server you poll, or for a retry. Only the node
+	 * runs; its readers run if its value changes. Called in a run or a
+	 * step, it waits for that to end. A source with a change event is a
+	 * signal instead, written from a listener registered once.
 	 * @example
 	 * ```ts
-	 * const theme = c.compute((c) => {
-	 *     const onStorage = () => c.refresh();
-	 *     window.addEventListener("storage", onStorage);
-	 *     c.cleanup(() => window.removeEventListener("storage", onStorage));
-	 *     return localStorage.getItem("theme") ?? "light";
-	 * });
+	 * const status = c.task(() => fetch("/api/status").then((r) => r.json()));
+	 * const timer = setInterval(() => c.refresh(status), 60_000);
+	 * c.cleanup(() => clearInterval(timer));
 	 * ```
 	 * @see {@link Toucher.touch} to run a value's readers instead.
 	 */
