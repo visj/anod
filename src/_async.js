@@ -11,10 +11,12 @@ import {
 	FLAG_CLEANING,
 	FLAG_DISPOSED,
 	FLAG_ERROR,
+	FLAG_EQUAL,
 	FLAG_DEFER,
 	FLAG_REVOKE,
 	FLAG_LINKED,
 	FLAG_LOADING,
+	FLAG_MUTABLE,
 	FLAG_PENDING,
 	FLAG_REFUSE,
 	FLAG_RUNNING,
@@ -205,6 +207,10 @@ function Fiber() {
 	 *  step for a reject, its onReject; once a delivery is held, the value
 	 *  _step takes. */
 	this._arg = null;
+	/** @type {Signal | null} The task's loading state as a sender of its
+	 *  own (statusOf): c.loading() links it, and a change of loading
+	 *  alone stamps and notifies it, not the task. Made on first use. */
+	this._status = null;
 }
 
 /**
@@ -431,17 +437,24 @@ function commitTask(node, value) {
 		}
 	}
 	let loading = (flag & FLAG_LOADING) !== 0;
+	/** Its readers' value dates from before the load it ends. */
+	let since = loading ? runOf(node) : Infinity;
 	if (loading) {
 		supersede(node);
 		flag = node._flag;
 	}
 	node._flag = flag & ~FLAG_ERROR;
-	let changed = loading || (flag & FLAG_ERROR) !== 0 || node._value !== value;
+	/** A load the write ends is a change of loading, told to the readers
+	 *  of c.loading(); the value is a change only if it is another. */
+	let changed = (flag & FLAG_ERROR) !== 0 || node._value !== value;
 	if (changed) {
 		node._value = value;
 		node._ctime = now();
 	}
-	settleTask(node, changed, !loading);
+	if (loading) {
+		statusChanged(node, now());
+	}
+	settleTask(node, changed, since);
 }
 
 /**
@@ -452,11 +465,10 @@ function commitTask(node, value) {
  * check: a check that finds no change would leave its waiters waiting.
  * @param {Compute} task
  * @param {boolean} changed - whether its readers are told
- * @param {boolean=} settled - it wasn't loading: a waiter that reads it
- *     too waits on another task, and is told of the change as a reader
+ * @param {number} since - see settleNotify
  * @returns {void}
  */
-function settleTask(task, changed, settled) {
+function settleTask(task, changed, since) {
 	let flag = task._flag;
 	if (flag & (FLAG_STALE | FLAG_PENDING)) {
 		task._flag = flag | FLAG_STALE;
@@ -465,7 +477,7 @@ function settleTask(task, changed, settled) {
 		}
 		task._receive(NOTIFY_DEPTH);
 	} else if (hasWaiters(task)) {
-		settleNotify(task, !changed, false, settled === true);
+		settleNotify(task, !changed, false, since);
 	} else if (changed) {
 		notify(task, FLAG_STALE);
 	}
@@ -551,7 +563,8 @@ ComputeProto._settle = function (value) {
 	 *  the error of the last run is kept (startedLoading), in a Fault
 	 *  that holds the value before it. */
 	let last = this._value;
-	if (flag & FLAG_ERROR) {
+	let failed = (flag & FLAG_ERROR) !== 0;
+	if (failed) {
 		last = last._val;
 		flag &= ~FLAG_ERROR;
 	}
@@ -567,15 +580,22 @@ ComputeProto._settle = function (value) {
 		flag |= this._flag & FLAG_ERROR;
 	}
 
-	/** Only a loading run settles here, and ending loading is a change
-	 *  whatever the value: its readers were told it started
-	 *  (startedLoading), and a reader of c.loading() must see it end. */
+	/** Only a loading run settles here: its end is a change of loading,
+	 *  for the readers of c.loading(). The value is a change if it fails
+	 *  or ends a failure, or as for a sync result: another value, unless
+	 *  c.equal() says it is the same, or the same one c.equal(false)
+	 *  says changed. */
+	let changed = failed || (flag & FLAG_ERROR) !== 0 || (value !== last ? !(flag & FLAG_EQUAL) : (flag & FLAG_MUTABLE) !== 0);
 	this._value = flag & FLAG_ERROR ? new Fault(/** @type {Defect} */(value), last) : value;
 
 	/** Outside a drain, the flush() below starts the pass at TIME + 1.
 	 *  Inside one (a queued settle), that flush() returns at once, and
 	 *  the readers re-run in the current pass, at TIME. */
-	this._ctime = flushing() ? now() : now() + 1;
+	let stamp = flushing() ? now() : now() + 1;
+	if (changed) {
+		this._ctime = stamp;
+	}
+	statusChanged(this, stamp);
 
 	/** A callback step that ends the run settles it here too: its
 	 *  steps read after the fn has, and may link a dep twice. */
@@ -591,8 +611,8 @@ ComputeProto._settle = function (value) {
 	}
 
 	if (hasWaiters(this)) {
-		settleNotify(this, false);
-	} else {
+		settleNotify(this, !changed, false, time);
+	} else if (changed) {
 		notify(this, FLAG_STALE);
 	}
 	try {
@@ -1341,8 +1361,7 @@ function enterPost(node) {
 	log.push(node, keep);
 	if (!(target._flag & FLAG_LOADING)) {
 		target._flag |= FLAG_LOADING;
-		target._ctime = now();
-		notify(target, FLAG_STALE);
+		statusChanged(target, now());
 	}
 }
 
@@ -1625,6 +1644,7 @@ function settlePost(node, value) {
 	if (log === null) {
 		return;
 	}
+	let shown = target._value;
 	settleLog(target, log, node, failed);
 	if (failed) {
 		let prev = target._value;
@@ -1637,8 +1657,14 @@ function settlePost(node, value) {
 	if (log.length === 1) {
 		target._flag &= ~FLAG_LOADING;
 		target._log = null;
-		target._ctime = now();
-		settleTask(target, true);
+		/** The log's end is a change of loading; a confirm that keeps
+		 *  the value its guess showed changes no value. */
+		let changed = failed || target._value !== shown;
+		if (changed) {
+			target._ctime = now();
+		}
+		statusChanged(target, now());
+		settleTask(target, changed, Infinity);
 		/** What its waiters pulled ran at this time. */
 		tick();
 	} else {
@@ -2533,7 +2559,40 @@ function startedLoading(node, flag, time) {
 		node._flag |= FLAG_ERROR;
 	}
 	if (!(flag & FLAG_LOADING)) {
-		node._ctime = time;
+		statusChanged(node, time);
+	}
+}
+
+/**
+ * The sender that carries a task's loading state (Fiber._status): a
+ * reader of c.loading(task) links it after the task, so a check pulls
+ * the task first, which may start it loading, then sees the stamp.
+ * @param {Compute} task
+ * @returns {Signal}
+ */
+function statusOf(task) {
+	let fiber = task._fib !== null ? task._fib : task._fiber();
+	let status = fiber._status;
+	if (status === null) {
+		status = fiber._status = new Signal(void 0);
+	}
+	return status;
+}
+
+/**
+ * A task's loading state changed, its value maybe not: only the readers
+ * that asked c.loading() about it are told, through its status sender,
+ * at `time`. A value change stamps and notifies the task itself, as
+ * any write does.
+ * @param {Compute} task
+ * @param {number} time
+ * @returns {void}
+ */
+function statusChanged(task, time) {
+	let status = task._fib !== null ? task._fib._status : null;
+	if (status !== null) {
+		status._ctime = time;
+		notify(status, FLAG_STALE);
 	}
 }
 
@@ -2705,10 +2764,12 @@ function settlePromise(val, failed, node, time, setup) {
  * @param {boolean=} rerun - The subscribers see the change through the
  *     run's _ctime, and re-run: a waiter that is one of them is not
  *     resumed, as its re-run takes over, unless it runs to the end.
- * @param {boolean=} settled - The task wasn't loading (settleTask): a
- *     waiter that also reads it is told of the change as a reader.
+ * @param {number=} since - When the value its readers may hold dates
+ *     from: the start of the load that settles, or Infinity if it
+ *     wasn't loading. A waiter that also reads it, from a run older than
+ *     that, is told of the change as a reader: it read an older value.
  */
-function settleNotify(node, quiet, rerun, settled) {
+function settleNotify(node, quiet, rerun, since) {
 	let fiber = node._fib;
 	let wait1 = /** @type {AsyncReceiver} */(fiber._wait1);
 	let waiters = fiber._waiters;
@@ -2735,12 +2796,12 @@ function settleNotify(node, quiet, rerun, settled) {
 	 *  Each one's wait is taken now: one that a step re-runs before
 	 *  pass 4 reaches it waits on something else by then. They go on
 	 *  WSEQS, in order, from base. */
-	let seq1 = waitOf(node, wait1, rerun, settled);
+	let seq1 = waitOf(node, wait1, rerun, since);
 	let base = WSEQ_TOP;
 	if (waiters !== null) {
 		WSEQS[WSEQ_TOP++] = seq1;
 		for (let i = 0; i < count; i++) {
-			WSEQS[WSEQ_TOP++] = waitOf(node, waiters[i], rerun, settled);
+			WSEQS[WSEQ_TOP++] = waitOf(node, waiters[i], rerun, since);
 		}
 	}
 
@@ -2772,13 +2833,13 @@ function settleNotify(node, quiet, rerun, settled) {
  * @param {Compute} node
  * @param {AsyncReceiver} waiter
  * @param {boolean=} rerun
- * @param {boolean=} settled - see settleTask: a reader stays marked, and
- *     pass 3 tells it of the change, as its read of the task is older
+ * @param {number=} since - see settleNotify: a reader whose run is older
+ *     stays marked, and pass 3 tells it of the change
  * @returns {number}
  */
-function waitOf(node, waiter, rerun, settled) {
+function waitOf(node, waiter, rerun, since) {
 	let seq = waiter._fib._wseq;
-	if (settled && waiter._flag & FLAG_VISIT) {
+	if (since !== void 0 && waiter._flag & FLAG_VISIT && runOf(waiter) < since) {
 		/** Marked still: pass 3 notifies it. */
 	} else if (waiter._flag & FLAG_VISIT) {
 		waiter._flag &= ~FLAG_VISIT;
@@ -3632,6 +3693,8 @@ install({
 	_enterTask: enterTask,
 	_enterSpawn: enterSpawn,
 	_runTask: runTask,
+	_status: statusOf,
+	_statusChanged: statusChanged,
 	_runSpawn: runSpawn,
 	_settleNotify: settleNotify,
 	_dropFiber: dropFiber,

@@ -393,7 +393,11 @@ describe("a node re-run inside an idle settle", () => {
 		const u = c.task((c) => (c.get(s) === 0 ? "u0" : c.suspend(new Promise((r) => (du = r)))));
 		const ds: Deferred<unknown>[] = [];
 		const versions: number[] = [];
+		/** k starts X's second load while u reloads: u's loading alone
+		 *  doesn't run X, as it changes no value. */
+		const k = c.signal(0);
 		const X = c.task((c) => {
+			c.get(k);
 			const v = c.get(u);
 			versions.push(c.version());
 			const d = deferred();
@@ -411,7 +415,10 @@ describe("a node re-run inside an idle settle", () => {
 		});
 		ds[0].resolve();
 		await settle();
-		c.set(s, 1);
+		c.batch(() => {
+			c.set(s, 1);
+			c.set(k, 1);
+		});
 		du("u1");
 		await settle();
 		expect(ds.length).toBe(3);

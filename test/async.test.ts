@@ -1302,7 +1302,9 @@ describe("async", () => {
       c.set(id, 2);
       await settle();
       expect(stable).toEqual([false, true, false]);
-      expect(bound).toEqual([false, true, false]);
+      /** A bound node links its dep alone, not its loading: it runs for
+       *  the dep's value, and c.loading() answers when it runs. */
+      expect(bound).toEqual([false, false]);
     });
 
     test("c.loading() in a step sees the deps read in it", async () => {

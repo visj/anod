@@ -70,8 +70,9 @@ describe("channel(value)", () => {
         take("b").ok();
         expect(c.peek(cart)).toEqual(["a", "b"]);
         expect(cart.is(Status.Loading)).toBe(false);
-        /** The settle notifies too, so a reader sees the loading end. */
-        expect(seen).toEqual(["a", "a,b", "a,b"]);
+        /** A confirm that keeps the value its guess showed changes no
+         *  value: a reader of the value alone doesn't run again. */
+        expect(seen).toEqual(["a", "a,b"]);
     });
 
     test("a post that writes nothing still makes the channel load until it settles", () => {
@@ -310,7 +311,7 @@ describe("channel(value)", () => {
         const cart = c.channel(["a"]);
         const size = c.task((c) => { c.suspend(cart, (l) => l.length); });
         const seen: ((boolean | void)[])[] = [];
-        c.effect((c) => { seen.push([c.get(size), size.is(Status.Loading)]); });
+        c.effect((c) => { seen.push([c.get(size), c.loading(size)]); });
         await tick();
         c.post(cart, (c) => {
             c.set(cart, (l) => [...l, "b"]);

@@ -25,7 +25,7 @@ Lets you control whether downstream subscribers are notified after a compute re-
 * `c.equal()` or `c.equal(true)` — "my result is equal to the previous one, don't notify subscribers"
 * `c.equal(false)` — "my result changed, always notify subscribers" (even if `===` would say otherwise)
 
-It applies to a result returned synchronously. A task that settles after it loaded always notifies, since its subscribers were told it started loading and must see it end. It belongs to the run: called from anywhere else, a cleanup or a listener, it throws `"Cannot use a context outside its run"`.
+It applies to a task's settle too, from a step: whether the value it settles with changed, for the readers of its value. A reader of `c.loading()` runs when the load ends whatever `c.equal()` says, as the loading changed. It belongs to the run: called from anywhere else, a cleanup or a listener, it throws `"Cannot use a context outside its run"`.
 
 ```ts
 import { c } from "anod";
@@ -108,9 +108,11 @@ c.root((c) => {
 
 ## Async state checks: `c.loading()` / `c.error()`
 
-`c.loading(sender)` subscribes to a sender and returns `true` if it is loading. It works with tasks, or any sender, and accepts an array of senders, returning `true` if any of them is loading.
+`c.loading(sender)` subscribes to a sender and returns `true` if it is loading. It works with tasks, or any sender, and accepts an array of senders, returning `true` if any of them is loading: it walks them in order and stops at the first that loads.
 
-`c.loading()` with no argument asks "am I pending?": whether anything the node has read so far in this run is loading. It doesn't subscribe to anything new. Read first, then ask:
+A task's loading is told apart from its value. Only a run that asks `c.loading()` runs when a load starts, or ends on an equal value; a reader of the value alone runs when the value changes. `is(Status.Loading)` reads the state without subscribing: in a run, ask `c.loading()` to be told.
+
+`c.loading()` with no argument asks "am I pending?": whether anything the node has read so far in this run is loading, and subscribes to their loading. Read first, then ask:
 
 ```ts
 c.effect((c) => {

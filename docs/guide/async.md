@@ -47,7 +47,7 @@ c.root((c) => {
 c.set(userId, 2);
 ```
 
-Readers of a task run when it starts loading again, while it keeps its old value, so `c.loading(task)` sees the reload. They run again when it settles, even to an equal value. A task that re-runs while it is still loading doesn't tell them twice.
+A task's loading and its value are told apart. A run that asks `c.loading(task)` runs again when the task starts loading and when it settles. Every other reader runs only when its value changes: a reload that keeps the old value meanwhile, and ends on an equal one, runs nothing that only reads the value. A task that reads another task's value doesn't send a request with the old value when that one reloads; it waits for the new value. A task that re-runs while it is still loading doesn't tell anyone twice.
 
 `c.set(task, value)` is the task's value from now on, as a message pushed by the server or a cached answer is:
 
@@ -137,7 +137,7 @@ anod provides four ways to consume async values, each suited to a different use 
 
 ### 1. Sync check with `c.loading()`
 
-`c.loading(task)` returns `true` if the task is still loading. This lets you branch synchronously without waiting. The current node subscribes to the task for future updates but does not block.
+`c.loading(task)` returns `true` if the task is still loading. This lets you branch synchronously without waiting. The current node subscribes to the task, its value and its loading, but does not block. Given an array, it walks it in order and stops at the first task that loads: until that one ends, nothing about the others can change the answer. With none loading, it subscribes to every one's loading.
 
 ```ts
 import { c } from "anod";
@@ -215,7 +215,7 @@ c.root((c) => {
 
 While `user` loads, `projects` is loading too. When `user` settles, `projects` runs on its value; when `user` fails, `projects` fails with the same `Defect`. A change to `userId` reloads `user`, and `projects` waits for that load, then runs once, on the new user. Each link has its own loading state, error and revoke hooks, and a change re-runs only the links after it.
 
-Only a task or a spawn waits, and only for a task. A compute or an effect bound to a task runs on its value as it is, and reads `c.loading()` to tell. Bound to a channel, a task runs on the channel's value too: what posts wrote is meant to be seen while they settle. Wait for them with `c.suspend(channel, fn)`.
+Only a task or a spawn waits, and only for a task. A compute or an effect bound to a task runs on its value as it is. A bound node subscribes to its dep alone, so it runs for the value, not for the loading: `c.loading()` in it answers when it runs, but doesn't make it run. Bound to a channel, a task runs on the channel's value too: what posts wrote is meant to be seen while they settle. A post that confirms what it wrote changes no value, and runs it no more. Wait for them with `c.suspend(channel, fn)`.
 
 ### 3. Steps with `c.suspend(source, onResolve, onReject)`
 

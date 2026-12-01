@@ -137,7 +137,10 @@ describeSrc("reads across steps keep one link", () => {
 				c.suspend(t, () => {});
 			}
 		];
-		for (const form of forms) {
+		/** c.loading(t) links t's loading state too, a sender of its own. */
+		const links = [1, 2, 1];
+		for (let f = 0; f < forms.length; f++) {
+			const form = forms[f];
 			const id = c.signal(0);
 			let t!: Task<number>, s!: Spawn;
 			const r = c.root((r) => {
@@ -149,7 +152,7 @@ describeSrc("reads across steps keep one link", () => {
 				c.set(id, i);
 			}
 			await settle();
-			expect(depCount(s)).toBe(1);
+			expect(depCount(s)).toBe(links[f]);
 			expect(subCount(t, s)).toBe(1);
 			expect(waiterCount(t)).toBe(0);
 			c.dispose(r);

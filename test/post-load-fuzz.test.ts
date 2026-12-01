@@ -127,10 +127,12 @@ async function runServer(seed: number, steps: number) {
         rootError = (channel) => cx.error(channel);
         cx.recover((err) => { errors.push(err); });
         for (let i = 0; i < NT; i++) {
-            /** Runs again on any change of the channel: its value, its error, its loading. */
+            /** Runs again on any change of the channel: its value, its error, its loading,
+             *  which it asks for with c.loading(). */
             remote.push(cx.task((c) => {
                 c.get(rev);
                 c.error(chans[i]);
+                c.loading(chans[i]);
                 c.suspend(new Promise<string>((resolve) => {
                     loads.push({ snapshot: server[i], resolve });
                 }), (v) => v);

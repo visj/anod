@@ -1285,48 +1285,69 @@ function leaveCursor(node) {
 }
 
 /**
- * Whether any dep the node has read in its current run is loading:
- * c.loading() with no argument. The reads already subscribed, so this
- * only scans. In the sync part of a first run, the deps read so far
- * are _dep1 and the run's DSTACK slice; in a dynamic re-run, the deps
- * stamped with its version, since the others may be dropped after it.
- * A stable node reads the same deps every run, and in a step the deps
- * are linked as they are read, so then every dep counts.
+ * The first dep the node has read in its current run that is loading,
+ * or null: c.loading() with no argument. The reads already subscribed,
+ * so this only scans. With none loading, the task deps go on `tasks`,
+ * whose loading the caller then links. In the sync part of a first
+ * run, the deps read so far are _dep1 and the run's DSTACK slice; in a
+ * dynamic re-run, the deps stamped with its version, since the others
+ * may be dropped after it. A stable node reads the same deps every run,
+ * and in a step the deps are linked as they are read, so then every dep
+ * counts.
  * @param {Receiver} node
- * @returns {boolean}
+ * @param {Array<Compute>} tasks
+ * @returns {Compute | null}
  */
-function depsLoading(node) {
+function depsLoading(node, tasks) {
 	let flag = node._flag;
 	let dep = node._dep1;
 	let deps = node._deps;
 	let version = -1;
 	if (!(flag & FLAG_LOADING) && flag & (FLAG_TRACKING | FLAG_SETUP)) {
 		if (flag & FLAG_SETUP) {
-			if (dep !== null && dep._flag & FLAG_LOADING) {
-				return true;
+			if (dep !== null && readLoading(dep, tasks)) {
+				return /** @type {Compute} */(dep);
 			}
 			for (let i = DBASE; i < DCOUNT; i += 2) {
-				if (DSTACK[i]._flag & FLAG_LOADING) {
-					return true;
+				if (readLoading(/** @type {Sender} */(DSTACK[i]), tasks)) {
+					return /** @type {Compute} */(DSTACK[i]);
 				}
 			}
-			return false;
+			return null;
 		}
 		if (node._flag & FLAG_CURSOR) {
 			leaveCursor(node);
 		}
 		version = STAMP;
 	}
-	if (dep !== null && dep._flag & FLAG_LOADING && (version < 0 || dep._stamp === version)) {
-		return true;
+	if (dep !== null && (version < 0 || dep._stamp === version) && readLoading(dep, tasks)) {
+		return /** @type {Compute} */(dep);
 	}
 	if (deps !== null) {
 		for (let i = 0; i < deps.length; i += 2) {
 			let sender = deps[i];
-			if (sender._flag & FLAG_LOADING && (version < 0 || sender._stamp === version)) {
-				return true;
+			if ((version < 0 || sender._stamp === version) && readLoading(/** @type {Sender} */(sender), tasks)) {
+				return /** @type {Compute} */(sender);
 			}
 		}
+	}
+	return null;
+}
+
+/**
+ * depsLoading for one dep: whether it loads; a task that doesn't goes
+ * on `tasks`.
+ * @param {Sender} sender
+ * @param {Array<Compute>} tasks
+ * @returns {boolean}
+ */
+function readLoading(sender, tasks) {
+	let flag = sender._flag;
+	if (flag & FLAG_LOADING) {
+		return true;
+	}
+	if (flag & FLAG_ASYNC && !(flag & FLAG_DISPOSED)) {
+		tasks.push(/** @type {Compute} */(sender));
 	}
 	return false;
 }
@@ -2746,16 +2767,27 @@ ComputeProto._update = function () {
 		if (this._flag & (FLAG_DEFER | FLAG_REVOKE)) {
 			value = endDefers(this, value);
 		}
-		/** A sync result that ends loading is a change whatever the
-		 *  value, as in _settle, and resumes the waiters: quietly, as
-		 *  the readers see the change through _ctime. So is one that a
-		 *  waiter bound in a step saw loading. */
+		/** A sync result that ends loading is a change of loading, as in
+		 *  _settle, for the readers of c.loading(), and resumes the
+		 *  waiters: quietly, as the readers see a change of value
+		 *  through _ctime. So is one that a waiter bound in a step saw
+		 *  loading. */
 		let waiters = hasWaiters(this);
 		if (flag & FLAG_LOADING || waiters) {
-			this._value = this._flag & FLAG_ERROR ? new Fault(/** @type {Defect} */(value), prev) : value;
-			this._ctime = time;
+			let failed = (this._flag & FLAG_ERROR) !== 0;
+			let cur = this._flag;
+			let changed = failed || (flag & FLAG_ERROR) !== 0 || (value !== (prev instanceof Fault ? prev._val : prev) ? !(cur & FLAG_EQUAL) : (cur & FLAG_MUTABLE) !== 0);
+			if (changed) {
+				this._ctime = time;
+			}
+			this._value = failed ? new Fault(/** @type {Defect} */(value), prev) : value;
+			if (flag & FLAG_LOADING) {
+				ART._statusChanged(this, time);
+			}
+			/** A waiter that reads it too runs again for a change, and
+			 *  isn't resumed; without one, it is. */
 			if (waiters) {
-				ART._settleNotify(this, true, true);
+				ART._settleNotify(this, true, changed);
 			}
 			return;
 		}
@@ -3238,11 +3270,15 @@ EffectProto.defer = ComputeProto.defer = defer;
 
 /**
  * c.loading(): checks if one or more tasks are currently loading.
- * Subscribes to each task as a dep (so the caller re-runs when they
- * settle). Accepts a single task or an array of tasks. Subscribes
- * through c.error(), which tracks like c.get() but never throws for an
- * errored task: checking errors is c.error()'s job. With no argument,
- * checks what the node has read so far in its run.
+ * Accepts a single task or an array of tasks. It walks them in order,
+ * each read as a dep through c.error(), which tracks like c.get() but
+ * never throws for an errored task, and stops at the first that loads:
+ * the answer depends on that one alone until it ends, and the walk
+ * starts over then, as an array wait does. A task's loading state is a
+ * sender of its own (statusOf), linked after it: the one that loads, or
+ * every one if none does, as any of them that starts loading changes
+ * the answer. Only those readers hear a change of loading alone. With
+ * no argument, checks what the node has read so far in its run.
  *
  * Usage: `if (c.loading([taskA, taskB])) return;`
  *
@@ -3256,19 +3292,39 @@ function loadingOf(tasks) {
 	}
 	if (tasks === void 0) {
 		/** The global `c` and a root read nothing. */
-		return this._type & TYPE_RECEIVER ? depsLoading(this) : false;
+		if (!(this._type & TYPE_RECEIVER)) {
+			return false;
+		}
+		let read = [];
+		let found = depsLoading(this, read);
+		if (found !== null) {
+			this.get(ART._status(found));
+			return true;
+		}
+		for (let i = 0; i < read.length; i++) {
+			this.get(ART._status(read[i]));
+		}
+		return false;
 	}
 	let list = Array.isArray(tasks);
 	let count = list ? tasks.length : 1;
-	let loading = false;
 	for (let i = 0; i < count; i++) {
 		let task = list ? /** @type {Array<Sender>} */(tasks)[i] : /** @type {Sender} */(tasks);
 		this.error(task);
 		if (task._flag & FLAG_LOADING) {
-			loading = true;
+			this.get(ART._status(/** @type {Compute} */(task)));
+			return true;
 		}
 	}
-	return loading;
+	/** None loads: any that starts to changes the answer. Only a task
+	 *  ever loads. */
+	for (let i = 0; i < count; i++) {
+		let task = list ? /** @type {Array<Sender>} */(tasks)[i] : /** @type {Sender} */(tasks);
+		if (task._flag & FLAG_ASYNC && !(task._flag & FLAG_DISPOSED)) {
+			this.get(ART._status(/** @type {Compute} */(task)));
+		}
+	}
+	return false;
 }
 
 /**

@@ -217,8 +217,8 @@ describe("c.equal()", () => {
       const s1 = c.signal(1);
       /**
        * Odd inputs settle async, after equal(false); even ones return
-       * at once. An async settle always notifies (it ends a loading its
-       * readers saw), so the leak would show on the sync run after it.
+       * at once. equal(false) makes the async settle a change of value,
+       * so the leak would show on the sync run after it.
        */
       const t = c.task((cx) => {
         if (cx.get(s1) % 2 === 1) {
@@ -241,13 +241,14 @@ describe("c.equal()", () => {
       c.set(s1, 3);
       c.peek(t);
       await settle();
-      /** Told when it started loading, and when it settled. */
-      expect(runs).toBe(3);
+      /** A reader of the value isn't told the load started; it is told
+       *  of the settle, which equal(false) counts as a change. */
+      expect(runs).toBe(2);
 
       /** Sync, and 42 again: equal(false) from the last run is gone. */
       c.set(s1, 4);
       c.peek(t);
-      expect(runs).toBe(3);
+      expect(runs).toBe(2);
     });
 
   });
@@ -259,7 +260,7 @@ describe("c.equal()", () => {
           await Promise.resolve();
         }
       };
-      /** Readers that saw the task start loading run again when it settles, even to an equal value. */
+      /** A reader of c.loading() runs again when the load ends, whatever c.equal() says of the value. */
       const id = c.signal(1);
       const t = c.task<{ name: string }>((cx, prev) => {
         cx.get(id);
