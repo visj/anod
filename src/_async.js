@@ -431,7 +431,7 @@ function commitTask(node, value) {
 	 *  nothing. It may have disposed the task. */
 	if (typeof value === "function") {
 		let current = node._value;
-		value = value(current instanceof Fault ? current._val : current);
+		value = value(current instanceof Fault ? /** @type {Fault} */(current)._val : current);
 		flag = node._flag;
 		if (flag & FLAG_DISPOSED) {
 			return;
@@ -822,14 +822,14 @@ function enterSpawn(node) {
  * only a context has read it here, where it has two shapes, not every
  * kind of node that liveOf() sees.
  * @param {Context} ctx
- * @returns {?}
+ * @returns {!anod.TaskReader | !anod.SpawnReader}
  */
 function ctxNode(ctx) {
 	let node = ctx._node;
 	if (node === null) {
 		throw new Error(ENDED);
 	}
-	return node;
+	return /** @type {!anod.TaskReader | !anod.SpawnReader} */(node);
 }
 
 /** A post's context makes them as the global `c` does. */
@@ -1090,7 +1090,7 @@ function enterPost(node) {
 	let log = target._log;
 	if (log === null) {
 		let value = target._value;
-		log = target._log = [target._flag & FLAG_ERROR ? value._val : value];
+		log = target._log = [target._flag & FLAG_ERROR ? /** @type {Fault} */(value)._val : value];
 	}
 	log.push(node, keep);
 	if (!(target._flag & FLAG_LOADING)) {
@@ -1131,7 +1131,7 @@ function guess(node, task, write) {
  * @returns {void}
  */
 function endFault(task) {
-	task._value = task._value._val;
+	task._value = /** @type {Fault} */(task._value)._val;
 	task._flag &= ~FLAG_ERROR;
 	task._ctime = now();
 	notify(task, FLAG_STALE);
@@ -1187,7 +1187,7 @@ function refold(task, log, changed) {
 	/** What the updaters pulled ran at this time (see commitCompute). */
 	tick();
 	if (task._flag & FLAG_ERROR) {
-		task._value._val = value;
+		/** @type {Fault} */(task._value)._val = value;
 	} else if (changed || value !== task._value) {
 		task._value = value;
 		task._ctime = now();
@@ -1382,7 +1382,7 @@ function settlePost(node, value) {
 	settleLog(target, log, node, failed);
 	if (failed) {
 		let prev = target._value;
-		target._value = new Fault(failure(value), target._flag & FLAG_ERROR ? prev._val : prev);
+		target._value = new Fault(failure(value), target._flag & FLAG_ERROR ? /** @type {Fault} */(prev)._val : prev);
 		target._flag |= FLAG_ERROR;
 	}
 	/** What the updaters pulled while the log folded ran at this time:
@@ -1462,7 +1462,7 @@ function settleLog(task, log, node, failed) {
 			rest += 2;
 		}
 		let value = task._value;
-		log[0] = rest < log.length ? fold(log, end) : task._flag & FLAG_ERROR ? value._val : value;
+		log[0] = rest < log.length ? fold(log, end) : task._flag & FLAG_ERROR ? /** @type {Fault} */(value)._val : value;
 		log.splice(1, end - 1);
 	}
 }
@@ -1501,7 +1501,7 @@ ComputeProto._error = function (err) {
 	/** A task that failed and loads again still holds the last run's
 	 *  Fault: this failure keeps the value from before that one. */
 	if (flag & FLAG_ERROR) {
-		this._value = this._value._val;
+		this._value = /** @type {Fault} */(this._value)._val;
 	}
 	this._flag = (flag & ~FLAG_ERROR) | FLAG_REFUSE;
 	this._settle(defect(err));
@@ -1660,7 +1660,7 @@ function suspendTask(node, taskNode, onResolve, onReject) {
 			track(node, taskNode);
 		}
 		if (taskNode._flag & FLAG_ERROR) {
-			throw taskNode._value._err;
+			throw /** @type {Fault} */(taskNode._value)._err;
 		}
 		return taskNode._value;
 	}
@@ -1810,12 +1810,12 @@ function suspendArray(node, input, onResolve, onReject) {
 		for (i = 0; promises !== null && i < promises.length; i += 2) {
 			quiet(/** @type {!IThenable<*>} */(promises[i]));
 		}
-		return REGRET;
+		return /** @type {?} */(REGRET);
 	}
 	for (i = 0; promises !== null && i < promises.length; i += 2) {
 		listenSlot(wait, /** @type {!IThenable<*>} */(promises[i]), /** @type {number} */(promises[i + 1]), seq);
 	}
-	return REGRET;
+	return /** @type {?} */(REGRET);
 }
 
 /**
@@ -1880,7 +1880,7 @@ function scanArray(node, tasks, results) {
 			return i;
 		}
 		if (task._flag & FLAG_ERROR) {
-			throw task._value._err;
+			throw /** @type {Fault} */(task._value)._err;
 		}
 		results[i] = task._value;
 	}
@@ -2512,7 +2512,7 @@ function settleNotify(node, quiet, rerun, since) {
 	let waiters = fiber._waiters;
 	let count = waiters === null ? 0 : waiters.length;
 	let isError = (node._flag & FLAG_ERROR) !== 0;
-	let value = isError ? node._value._err : node._value;
+	let value = isError ? /** @type {Fault} */(node._value)._err : node._value;
 	fiber._wait1 = fiber._waiters = null;
 
 	/** Pass 1: mark all sync subs. */
@@ -3539,7 +3539,7 @@ if (DEV) {
 	/**
 	 * @this {TaskContext}
 	 * @param {*} val
-	 * @returns {!Defect}
+	 * @returns {!anod.Defect}
 	 */
 	TaskContextProto.refuse = function (val) {
 		checkCurrent(this);
@@ -3548,7 +3548,7 @@ if (DEV) {
 
 	/**
 	 * @this {SpawnContext}
-	 * @param {function(!Defect): void} fn
+	 * @param {function(!anod.Defect): void} fn
 	 * @returns {void}
 	 */
 	SpawnContextProto.recover = function (fn) {
@@ -3586,7 +3586,7 @@ if (DEV) {
 	 * @param {*=} fnOrSeed
 	 * @param {*=} optsOrSeed
 	 * @param {number=} opts
-	 * @returns {!ICompute}
+	 * @returns {!anod.Compute<?>}
 	 */
 	SpawnContextProto.compute = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
 		checkCurrent(this);
@@ -3599,7 +3599,7 @@ if (DEV) {
 	 * @param {*=} fnOrSeed
 	 * @param {*=} optsOrSeed
 	 * @param {number=} opts
-	 * @returns {!ICompute}
+	 * @returns {!anod.Compute<?>}
 	 */
 	SpawnContextProto.task = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
 		checkCurrent(this);
@@ -3612,7 +3612,7 @@ if (DEV) {
 	 * @param {*=} fnOrOpts
 	 * @param {*=} optsOrArgs
 	 * @param {*=} args
-	 * @returns {!IEffect}
+	 * @returns {!anod.Effect}
 	 */
 	SpawnContextProto.effect = function (depOrFn, fnOrOpts, optsOrArgs, args) {
 		checkCurrent(this);
@@ -3625,7 +3625,7 @@ if (DEV) {
 	 * @param {*=} fnOrOpts
 	 * @param {*=} optsOrArgs
 	 * @param {*=} args
-	 * @returns {!IEffect}
+	 * @returns {!anod.Effect}
 	 */
 	SpawnContextProto.spawn = function (depOrFn, fnOrOpts, optsOrArgs, args) {
 		checkCurrent(this);
@@ -3638,7 +3638,7 @@ if (DEV) {
 	 * @param {Sender<U>} dep
 	 * @param {function(U, W, R): R} fn
 	 * @param {W=} args
-	 * @returns {!ISubscribe}
+	 * @returns {!anod.Subscribe}
 	 */
 	SpawnContextProto.subscribe = function (dep, fn, args) {
 		checkCurrent(this);
@@ -3652,7 +3652,7 @@ if (DEV) {
 	 * @this {TaskContext | SpawnContext}
 	 * @template T
 	 * @param {T} value
-	 * @returns {!Signal<T>}
+	 * @returns {!anod.Signal<T>}
 	 */
 	TaskContextProto.signal = SpawnContextProto.signal = function (value) {
 		checkCurrent(this);
@@ -3673,7 +3673,7 @@ if (DEV) {
 	 * @this {TaskContext | SpawnContext}
 	 * @template T
 	 * @param {T} value
-	 * @returns {!ICompute<T>}
+	 * @returns {!anod.Compute<T>}
 	 */
 	TaskContextProto.channel = SpawnContextProto.channel = function (value) {
 		checkCurrent(this);

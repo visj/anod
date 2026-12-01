@@ -87,8 +87,7 @@ var Status = { Disposed: DISPOSED, Loading: LOADING, Error: ERROR };
  * what a step's run gives back while it waits for its next step
  * (runStep), and what a fiber's _step is while it holds no step:
  * never a value anyone produces.
- * @const
- * @type {?}
+ * @const {!Object}
  */
 var REGRET = {};
 
@@ -141,7 +140,10 @@ var ENDED = "Cannot use the context of a run that has ended";
  */
 var IDLE = true;
 
-/** Whether flush() is draining the queues. A nested flush() leaves the work to it. */
+/**
+ * Whether flush() is draining the queues. A nested flush() leaves the work to it.
+ * @type {boolean}
+ */
 var FLUSHING = false;
 
 /**
@@ -272,6 +274,7 @@ var NINDEX = [];
  */
 var DISPOSES = [];
 
+/** @type {number} */
 var DISPOSER_COUNT = 0;
 
 /**
@@ -289,11 +292,13 @@ var SENDERS = [];
 var UPDATES = [];
 /** @const @type {Array<*>} */
 var PAYLOADS = [];
+/** @type {number} */
 var SENDER_COUNT = 0;
 
 /** @const @type {Array<ICompute>} */
 var COMPUTES = [];
 
+/** @type {number} */
 var COMPUTE_COUNT = 0;
 
 /** @const @type {Array<number>} */
@@ -301,17 +306,20 @@ var LEVELS = [0, 0, 0, 0];
 /** @const @type {Array<Array<IEffect>>} */
 var SCOPES = [[], [], [], []];
 
+/** @type {number} */
 var SCOPE_COUNT = 0;
 
 /** @const @type {Array<IEffect>} */
 var RECEIVERS = [];
 
+/** @type {number} */
 var RECEIVER_COUNT = 0;
 
 /** @const @type {Array<ISubscribe>} Subscriptions have a queue of their own, so
  *  its drain only ever sees one shape. */
 var SUBSCRIBES = [];
 
+/** @type {number} */
 var SUBSCRIBE_COUNT = 0;
 
 /* Engine state: the async runtime's reactions. */
@@ -379,7 +387,10 @@ var ART = null;
  * @type {Array<Defect>}
  */
 var ERRORS = [];
-/** Where the next collected error goes in ERRORS. */
+/**
+ * Where the next collected error goes in ERRORS.
+ * @type {number}
+ */
 var TAIL = 0;
 
 /*
@@ -821,9 +832,9 @@ function readOutside(node, sender) {
 function failed(sender) {
 	/** Only a compute fails. c.error() reads it without the throw. */
 	if (/** @type {ICompute} */(sender)._fn === keepPrev || sender === SAFE) {
-		return sender._value._val;
+		return /** @type {Fault} */(sender._value)._val;
 	}
-	throw sender._value._err;
+	throw /** @type {Fault} */(sender._value)._err;
 }
 
 /**
@@ -2023,7 +2034,7 @@ function refreshWrite(node) {
  */
 function updateValue(node, fn) {
 	let current = node._value;
-	return fn(current instanceof Fault ? current._val : current);
+	return fn(current instanceof Fault ? /** @type {Fault} */(current)._val : current);
 }
 
 /**
@@ -2113,7 +2124,7 @@ function touchCompute(node, fn) {
 function touchValue(node, fn) {
 	let value = node._value;
 	if (value instanceof Fault) {
-		value = value._val;
+		value = /** @type {Fault} */(value)._val;
 	}
 	fn(value);
 	return value;
@@ -2178,7 +2189,7 @@ function hasWaiters(node) {
 function poke(node, fn) {
 	if (typeof fn === "function") {
 		let value = node._value;
-		fn(value instanceof Fault ? value._val : value);
+		fn(value instanceof Fault ? /** @type {Fault} */(value)._val : value);
 		/** What it pulled ran at this time (commit). */
 		TIME++;
 		if (node._flag & FLAG_DISPOSED) {
@@ -2497,7 +2508,7 @@ function readCompute(node) {
  * @returns {*}
  */
 function peekFailed(node) {
-	return node._fn === keepPrev ? node._value._val : node._value._err;
+	return node._fn === keepPrev ? /** @type {Fault} */(node._value)._val : /** @type {Fault} */(node._value)._err;
 }
 
 ComputeProto.get = val;
@@ -2597,7 +2608,7 @@ ComputeProto._update = function () {
 	 *  had before it failed. */
 	let prev = this._value;
 	if (flag & FLAG_ERROR) {
-		prev = prev._val;
+		prev = /** @type {Fault} */(prev)._val;
 	}
 
 	/** A new node has no cleanups, so its first run skips them too. A
@@ -2769,7 +2780,7 @@ ComputeProto._update = function () {
 		if (flag & FLAG_LOADING || waiters) {
 			let cur = this._flag;
 			let failed = (cur & FLAG_ERROR) !== 0;
-			let changed = failed || (flag & FLAG_ERROR) !== 0 || (value !== (prev instanceof Fault ? prev._val : prev) ? !(cur & FLAG_EQUAL) : (cur & FLAG_MUTABLE) !== 0);
+			let changed = failed || (flag & FLAG_ERROR) !== 0 || (value !== (prev instanceof Fault ? /** @type {Fault} */(prev)._val : prev) ? !(cur & FLAG_EQUAL) : (cur & FLAG_MUTABLE) !== 0);
 			if (changed) {
 				this._ctime = time;
 			}
@@ -3342,7 +3353,7 @@ function errorOf(sender) {
 	} finally {
 		SAFE = prev;
 	}
-	return sender._flag & FLAG_ERROR ? sender._value._err : null;
+	return sender._flag & FLAG_ERROR ? /** @type {Fault} */(sender._value)._err : null;
 }
 
 ClockProto.loading = ComputeProto.loading = loadingOf;
@@ -3922,7 +3933,7 @@ function boundValue(node, dep) {
 	/** Only a compute fails: a signal here is disposed. */
 	if ((flag & (FLAG_DISPOSED | FLAG_RUNNING)) === 0) {
 		if (/** @type {ICompute} */(dep)._fn === keepPrev) {
-			return dep._value._val;
+			return /** @type {Fault} */(dep._value)._val;
 		}
 		/** A failed task that loads again: a task or a spawn bound to it
 		 *  waits for the load (waitBound). */
@@ -3941,7 +3952,7 @@ function boundValue(node, dep) {
 		clearSubs(dep);
 		throw defect(new Error(ILLEGAL_READ));
 	}
-	throw dep._value._err;
+	throw /** @type {Fault} */(dep._value)._err;
 }
 
 /**
