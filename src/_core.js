@@ -4627,11 +4627,11 @@ function flush() {
 			}
 			if (cycle++ >= 1e5) {
 				collect(new Error(CYCLE));
-				/** The first stop lets the async runtime keep what it
-				 *  started, so that none of it stays loading for good: its
-				 *  state changes land, and the steps the stop cut off fail
-				 *  with the cycle. The sync writes are dropped. A second
-				 *  stop drops everything. */
+				/** The first stop drops the writes the dead pass made, and
+				 *  lets the work already in flight finish once (cutOff):
+				 *  nothing stays loading for good, and the steps the stop
+				 *  cut off fail with the cycle. A second stop drops
+				 *  everything. */
 				let kept = stopped || ART === null ? null : ART._cutOff(SENDERS, UPDATES, PAYLOADS, SENDER_COUNT, STEPS, STEP_COUNT);
 				stopped = true;
 				for (let i = 0; i < SENDER_COUNT; i++) {

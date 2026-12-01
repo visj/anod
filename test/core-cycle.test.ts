@@ -461,12 +461,12 @@ describe("runaway effects", () => {
 });
 
 /*
- * A runaway stop with async work queued. The first stop drops the sync
- * writes, lands the async runtime's state changes (a task write, a
- * post's place, writes and settle, a queued settle), and fails the
- * steps it cut off with the cycle: nothing it started stays loading for
- * good, nor waits for an unrelated write. A second stop in the same
- * flush drops everything.
+ * A runaway stop with async work queued. The first stop drops the writes
+ * the dead pass made, a task's as a signal's, and lets the work already
+ * in flight finish once: a post's place, writes and settle, a queued
+ * settle. The steps it cut off fail with the cycle. Nothing stays
+ * loading for good, nor waits for an unrelated write. A second stop in
+ * the same flush drops everything.
  */
 describe("a runaway stop and the async work queued with it", () => {
     test("an unrelated task whose step waits behind its writes doesn't stay loading", () => {
@@ -557,7 +557,7 @@ describe("a runaway stop and the async work queued with it", () => {
         expect(t.is(Status.Loading)).toBe(false);
     });
 
-    test("a task write from the runaway's last pass lands with the flush, not at the next unrelated task write", () => {
+    test("a task write from the runaway's last pass is dropped, as its signal writes are", () => {
         const s = c.signal(0);
         const t = c.task(() => 0);
         const other = c.task(() => 0);
@@ -578,11 +578,16 @@ describe("a runaway stop and the async work queued with it", () => {
         });
         expect(() => c.set(s, 1)).toThrow();
         c.dispose(r);
-        const before = c.peek(t);
-        expect(before).toBeGreaterThan(0);
+        /** The last pass read s and wrote s + 1 and t = s: both dropped. The
+         *  task holds the pass before's write, one behind the signal. */
+        const last = c.peek(s);
+        expect(last).toBeGreaterThan(1);
+        expect(c.peek(t)).toBe(last - 1);
+        /** And nothing of it lands later, with an unrelated task write. */
         c.set(other, 1);
-        expect(c.peek(t)).toBe(before);
+        expect(c.peek(t)).toBe(last - 1);
     });
+
 
     test("a resolve called in a runaway's last pass settles its task with the flush", () => {
         const s = c.signal(0);

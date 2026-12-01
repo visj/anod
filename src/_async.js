@@ -3235,13 +3235,15 @@ function runStep(node, base) {
 }
 
 /**
- * The flush's first stop as a cycle: picks the async state changes out
- * of the write queue, to land again once the queues are emptied, as
- * [node, fn, payload] threes: a task's write, a post's place, writes
- * and settle, a queued settle. Without them, a post or a task would
- * stay loading for good. The plain writes are dropped. A step the stop
- * cut off, which may be the cycle itself, fails with it (failStep);
- * the other reactions stay queued.
+ * The flush's first stop as a cycle. The writes the dead pass made are
+ * dropped, a task's as a signal's; the work already in flight finishes
+ * once: a post's place, writes and settle, and a queued settle, picked
+ * out of the write queue as [node, fn, payload] threes, to land again
+ * once the queues are emptied. Without them, a post or a run would stay
+ * loading for good, and a channel's later posts with it. Each ends
+ * once, so they can't loop on their own. A step the stop cut off, which
+ * may be the cycle itself, fails with it (failStep); the other
+ * reactions stay queued.
  * @param {Array} senders
  * @param {Array<Function>} updates
  * @param {Array} payloads
@@ -3254,7 +3256,7 @@ function cutOff(senders, updates, payloads, count, steps, stepCount) {
 	let kept = [];
 	for (let i = 0; i < count; i++) {
 		let fn = updates[i];
-		if (fn === landTask || fn === landEnter || fn === landWrites || fn === landSettle || fn === landRun) {
+		if (fn === landEnter || fn === landWrites || fn === landSettle || fn === landRun) {
 			kept.push(senders[i], fn, payloads[i]);
 		}
 	}
