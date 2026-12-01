@@ -112,21 +112,21 @@ const {
 /**
  * Thrown when the callback form of suspend() follows another suspend()
  * in the same activation.
- * @const
+ * @const {string}
  */
 var SUSPEND_TWICE = "Cannot call suspend() on a node that is already suspended";
 
 /**
  * What a run, a step or a post fails with when it suspends and returns
  * a thenable too: it would have two ends.
- * @const
+ * @const {string}
  */
 var SUSPEND_ASYNC = "Cannot both suspend() and return a thenable";
 
 /**
  * Thrown by suspend() in a compute or an effect: only a task and a spawn
  * wait, the callback form included.
- * @const
+ * @const {string}
  */
 var SUSPEND_SYNC = "Cannot suspend() in a compute or an effect: use a task or a spawn";
 
@@ -268,7 +268,7 @@ function Post(target) {
 	this._target = target;
 	/** @type {number} Its place among the posts: they send in this order. */
 	this._time = ++POSTS;
-	/** @type {Array | null} What it wrote to its channel this tick, until it commits them. */
+	/** @type {Array<*> | null} What it wrote to its channel this tick, until it commits them. */
 	this._pending = null;
 	/** @type {*} Its request, until its turn to send it: REGRET when it
 	 *  has none, as null is a value to send. */
@@ -306,6 +306,7 @@ function task(depOrFn, fnOrSeed, optsOrSeed, opts) {
  * of its value. A post that fails takes its writes back, and the channel
  * holds the error until it is written again. Like a signal it has no
  * owner, and is collected when nothing reads it.
+ * @this {Object}
  * @template T
  * @param {T} value
  * @returns {Compute<T>}
@@ -388,7 +389,7 @@ function writeTask(node, value) {
 
 /**
  * @param {AsyncReceiver} node
- * @param {Array} args - [value, time, failed]
+ * @param {Array<?>} args - [value, time, failed]
  * @returns {void}
  */
 function settleArgs(node, args) {
@@ -1138,7 +1139,7 @@ function endFault(task) {
  * The value a log holds up to index `end`: its writes over its first
  * slot, in order. An updater that throws writes nothing from then on
  * (keep), and its error is thrown by the flush, once.
- * @param {Array} log
+ * @param {Array<*>} log
  * @param {number} end
  * @returns {*}
  */
@@ -1175,7 +1176,7 @@ function keep(value) {
  * Shows what a channel's log holds now, and notifies if that changed. A
  * channel that holds an error keeps it, over the new value.
  * @param {Compute} task
- * @param {Array} log
+ * @param {Array<*>} log
  * @param {boolean} changed - notify whatever the value: an error ended
  * @returns {void}
  */
@@ -1423,7 +1424,7 @@ function settlePost(node, value) {
  * shows does not change by that, so a write the server confirmed runs
  * no reader.
  * @param {Compute} task
- * @param {Array} log
+ * @param {Array<*>} log
  * @param {Post} node
  * @param {boolean} failed
  * @returns {void}
@@ -1469,7 +1470,7 @@ function settleLog(task, log, node, failed) {
  * post in the log has settled, or the log is gone. Only the oldest post
  * with an unsettled write there can send: every other one still waits
  * for it (canSend).
- * @param {Array} log
+ * @param {Array<*>} log
  * @returns {void}
  */
 function wakeLog(log) {
@@ -1549,7 +1550,7 @@ EffectProto._error = function (err) {
  * inside it is the next step, and a thenable it returns is adopted.
  * @template T
  * @this {AsyncReceiver}
- * @param {IThenable<T> | Compute<T> | Array<Compute> | (function(Function, Function))} source
+ * @param {IThenable<T> | Compute<T> | Array<Compute> | (function(Function, Function): ?)} source
  * @param {(function(*): *)=} onResolve
  * @param {(function(*): *) | null=} onReject
  * @returns {void}
@@ -1598,11 +1599,12 @@ function suspend(source, onResolve, onReject) {
 	if (onReject === void 0) {
 		onReject = null;
 	}
+	/** @type {*} The source, then what the wait gave, or a Defect. */
 	let value = source;
 	let failed = false;
 	try {
 		if (Array.isArray(source)) {
-			value = suspendArray(node, /** @type {Array} */(source), onResolve, onReject);
+			value = suspendArray(node, /** @type {Array<*>} */(source), onResolve, onReject);
 		} else if (isNode(source)) {
 			value = suspendTask(node, /** @type {Compute<T>} */(source), onResolve, onReject);
 		} else if (typeof source === "function" || isThenable(source)) {
@@ -1675,7 +1677,7 @@ function suspendTask(node, taskNode, onResolve, onReject) {
  * resolve and reject: whichever answers first wins, so an async setup
  * that calls resolve() is not undone by the promise it returns. Nothing is queued: fn runs when the source
  * calls back. a to d are passed on, so that fn needs no closure.
- * @param {!IThenable<*> | function(function(*): void, function(*): void)} source
+ * @param {!IThenable<*> | function(function(*): void, function(*): void): ?} source
  * @param {function(*, boolean, ?, ?, ?, ?): void} fn
  * @param {*=} a
  * @param {*=} b
@@ -1735,7 +1737,7 @@ function listen(source, fn, a, b, c, d) {
  * @param {Array<Compute | IThenable<*> | *>} input
  * @param {Function | undefined} onResolve
  * @param {Function | null | undefined} onReject
- * @returns {Array} the values, or REGRET while it waits
+ * @returns {Array<*>} the values, or REGRET while it waits
  */
 function suspendArray(node, input, onResolve, onReject) {
 	let count = input.length;
@@ -1857,7 +1859,7 @@ function pullTask(node, task) {
  * throws. The slots of promises and plain values are null.
  * @param {AsyncReceiver} node
  * @param {Array<Compute | boolean | null>} tasks - [task, bound, ...] per slot
- * @param {Array} results
+ * @param {Array<*>} results
  * @returns {number} the index of the first loading task, or -1
  */
 function scanArray(node, tasks, results) {
@@ -1916,7 +1918,7 @@ function ArrayWait(node) {
 	 *  task has the node as a waiter. A task drops its waiters when it
 	 *  settles or is disposed. */
 	this._tasks = null;
-	/** @type {Array | null} */
+	/** @type {Array<*> | null} */
 	this._results = null;
 	/** @type {number} The first loading task, or -1. */
 	this._blocked = -1;
@@ -2009,7 +2011,7 @@ function bindWait(wait, seq) {
 function scanWait(wait, seq) {
 	let blocked;
 	try {
-		blocked = scanArray(wait._node, /** @type {Array<Compute | boolean | null>} */(wait._tasks), /** @type {Array} */(wait._results));
+		blocked = scanArray(wait._node, /** @type {Array<Compute | boolean | null>} */(wait._tasks), /** @type {Array<*>} */(wait._results));
 	} catch (error) {
 		endWait(wait, error, true, true, seq);
 		return;
@@ -2117,7 +2119,7 @@ function fillSlot(wait, slot, value, failed, seq) {
 	if (failed) {
 		endWait(wait, defect(value), true, false, seq);
 	} else {
-		/** @type {Array} */(wait._results)[slot] = value;
+		/** @type {Array<*>} */(wait._results)[slot] = value;
 		if (--wait._left === 0) {
 			scanWait(wait, seq);
 		}
@@ -2174,7 +2176,7 @@ function linkArray(node, tasks, sync, failed) {
  * suspend, which dropped it (dropStep clears FLAG_SUSPEND). The reaction
  * runs at idle, so it runs in a transaction, as a settle does.
  * @param {AsyncReceiver} node
- * @param {!IThenable<*> | function(function(*): void, function(*): void)} source
+ * @param {!IThenable<*> | function(function(*): void, function(*): void): ?} source
  * @param {Function} onResolve
  * @param {Function | null} onReject
  * @returns {void}
@@ -2210,7 +2212,7 @@ ComputeProto.suspend = EffectProto.suspend = suspend;
  * returned promise. A resolve or reject made before the node's fn
  * returns is held until it does (callbackFlags). Once per step.
  * @param {AsyncReceiver} node
- * @param {function(function(*): void, function(*): void)} setup
+ * @param {function(function(*): void, function(*): void): ?} setup
  * @returns {void}
  */
 function suspendWith(node, setup) {
@@ -2443,12 +2445,12 @@ function queueSettle(node, value, time, failed) {
  * promise's executor, rejects.
  * @template T
  * @param {AsyncReceiver} node
- * @param {IThenable<T> | function(function(T): void, function(*): void)} source
+ * @param {IThenable<T> | function(function(T): void, function(*): void): ?} source
  * @param {number} time
  * @returns {void}
  */
 function resolvePromise(node, source, time) {
-	listen(/** @type {!IThenable<*> | function(function(*): void, function(*): void)} */(source), settlePromise, node, time, typeof source === "function");
+	listen(/** @type {!IThenable<*> | function(function(*): void, function(*): void): ?} */(source), settlePromise, node, time, typeof source === "function");
 }
 
 /**
@@ -2976,11 +2978,11 @@ function runStep(node, base) {
  * once, so they can't loop on their own. A step the stop cut off, which
  * may be the cycle itself, fails with it (failStep); the other
  * reactions stay queued.
- * @param {Array} senders
+ * @param {Array<*>} senders
  * @param {Array<Function>} updates
- * @param {Array} payloads
+ * @param {Array<*>} payloads
  * @param {number} count
- * @param {Array} steps
+ * @param {Array<?>} steps
  * @param {number} stepCount
  * @returns {number}
  */

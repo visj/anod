@@ -20,11 +20,11 @@ class AsyncRuntime {
 	 */
 	_writeTask(node, value) { }
 	/**
-	 * @param {Array} senders
+	 * @param {Array<*>} senders
 	 * @param {Array<Function>} updates
-	 * @param {Array} payloads
+	 * @param {Array<*>} payloads
 	 * @param {number} count
-	 * @param {Array} steps
+	 * @param {Array<?>} steps
 	 * @param {number} stepCount
 	 * @returns {number}
 	 */
@@ -87,7 +87,7 @@ class AsyncRuntime {
 	 */
 	_dropFiber(node) { }
 	/**
-	 * @param {Array} log
+	 * @param {Array<*>} log
 	 * @returns {void}
 	 */
 	_wakeLog(log) { }

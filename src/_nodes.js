@@ -142,12 +142,13 @@ function Signal(value) {
 /**
  * @constructor
  * @template T, U
- * @param {(function(U, T): T) | (function(T): T)} fn
+ * @param {!Function} fn - fn(c, prev), or fn(value, c, prev) when bound
  * @param {number} flag - FLAG_ASYNC, the setup or bound flags, and the options
  * @param {Sender<U> | null} dep1
  * @param {T=} seed
  * @implements {ICompute<T>}
  * @implements {anod.ComputeReader}
+ * @implements {anod.TaskReader} a task's context is the node, in production
  * @implements {anod.Compute<T>}
  */
 function Compute(fn, flag, dep1, seed) {
@@ -162,13 +163,13 @@ function Compute(fn, flag, dep1, seed) {
 	/** @type {Array<Receiver | number> | null} */
 	this._subs = null;
 	/**
-	 * @type {Array | null} A channel's post log, while posts are in it,
+	 * @type {Array<*> | null} A channel's post log, while posts are in it,
 	 *  and null otherwise: the value it holds for good, then a
 	 *  [post, write] pair for each write not yet part of it, in order.
 	 *  The post is null once it has settled. Other computes leave it null.
 	 */
 	this._log = null;
-	/** @type {(function(U, T): T) | (function(T): T) | null} */
+	/** @type {Function | null} */
 	this._fn = fn;
 	/** @type {Sender<U> | null} */
 	this._dep1 = dep1;
@@ -190,10 +191,11 @@ function Compute(fn, flag, dep1, seed) {
  * @constructor
  * @extends {Clock}
  * @implements {anod.EffectReader}
+ * @implements {anod.SpawnReader} a spawn's context is the node, in production
  * @implements {anod.Effect}
  * @template U, W
  * @param {number} flag - FLAG_ASYNC, the setup or bound flags, and the options
- * @param {(function(U,W): void) | (function(W): void)} fn
+ * @param {!Function} fn - fn(c, args), or fn(value, c, args) when bound
  * @param {Sender<U> | null} dep1
  * @param {Owner | Clock} owner - the global `c` for an effect made on it
  * @param {W=} args
@@ -202,7 +204,7 @@ function Compute(fn, flag, dep1, seed) {
 function Effect(flag, fn, dep1, owner, args) {
 	/** @type {number} */
 	this._flag = flag;
-	/** @type {(function(U,W): void) | (function(W): void) | null} */
+	/** @type {Function | null} */
 	this._fn = fn;
 	/** @type {Sender<U> | null} */
 	this._dep1 = dep1;
@@ -263,8 +265,6 @@ function Subscribe(fn, dep1, owner, args) {
 	/** @type {W | undefined} */
 	this._args = args;
 }
-
-/** The prototypes, which the methods are assigned to. @const */
 
 export {
 	Defect,

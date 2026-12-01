@@ -1,0 +1,22 @@
+{
+  /* TypeScript over the engine's JavaScript (bun x tsc -p tsconfig.src.json).
+   * Not part of test:all: the source's types are the closure compiler's,
+   * and TypeScript reads some of them differently (ES5 constructors with
+   * @implements, prototype methods assigned in another module), so this
+   * reports errors that are no bugs. Two checks are off, to read the
+   * types as the closure compiler does: noImplicitAny, as a bare generic
+   * (Compute) means `?` arguments, and strictNullChecks, as an object
+   * type such as {Fiber | null} may be read without a check, where the
+   * engine knows it is set (a task's fiber, once it has run).
+   * src/types.d.ts and src/art.d.ts take the place of their .js here,
+   * and src/protos.d.ts adds what the engine assigns to the prototypes. */
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "checkJs": true,
+    "lib": ["ES2021", "DOM"],
+    "noImplicitAny": false,
+    "strictNullChecks": false
+  },
+  "include": ["src/*.js", "src/*.d.ts", "global.d.ts"],
+  "exclude": []
+}

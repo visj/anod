@@ -64,11 +64,17 @@ import {
 
 /* The flags, the node types, the options and the states: _flags.js. */
 
-/** The creation options by name, as the public API has them:
- *  `Mode.Lazy | Mode.Stable`. The engine reads the bits. */
+/**
+ * The creation options by name, as the public API has them:
+ * `Mode.Lazy | Mode.Stable`. The engine reads the bits.
+ * @enum {number}
+ */
 var Mode = { Lazy: LAZY, Stable: STABLE, Eager: EAGER };
 
-/** The states is() answers for by name: `is(Status.Loading)`. */
+/**
+ * The states is() answers for by name: `is(Status.Loading)`.
+ * @enum {number}
+ */
 var Status = { Disposed: DISPOSED, Loading: LOADING, Error: ERROR };
 
 /**
@@ -76,26 +82,27 @@ var Status = { Disposed: DISPOSED, Loading: LOADING, Error: ERROR };
  * what a step's run gives back while it waits for its next step
  * (runStep), and what a fiber's _step is while it holds no step:
  * never a value anyone produces.
- * @const {?}
+ * @const
+ * @type {?}
  */
 var REGRET = {};
 
 /**
- * @const
+ * @const {function(): void}
  */
 var NOOP = function () { };
 
 /**
  * Thrown when a node reads a disposed node, or itself, and when a node
  * is created under a disposed owner.
- * @const
+ * @const {string}
  */
 var ILLEGAL_READ = "Cannot read a disposed node or yourself";
 
 /**
  * Thrown when a pull walks a dependency cycle (checkCycle), or when an
  * wait would wait on itself through other tasks (waitsOn).
- * @const
+ * @const {string}
  */
 var CYCLE = "Cycle detected";
 
@@ -105,7 +112,7 @@ var CYCLE = "Cycle detected";
  * It may still write and create nodes. Thrown too by a cleanup or a
  * deferred fn registered on a disposed node, as from a listener that
  * kept the context: it stops there.
- * @const
+ * @const {string}
  */
 var INACTIVE = "Cannot use a context outside its run";
 
@@ -114,7 +121,7 @@ var INACTIVE = "Cannot use a context outside its run";
  * ended: its node ran again, a write took the place of its load, or it
  * was disposed. Code that kept the context, such as a listener, stops
  * at its next use of it. See TaskContext.
- * @const
+ * @const {string}
  */
 var ENDED = "Cannot use the context of a run that has ended";
 
@@ -312,7 +319,7 @@ var SUBSCRIBE_COUNT = 0;
  * writes queued before them have landed and before any compute or
  * effect runs (runSteps): a reader sees a settle and what its waiters
  * wrote in one run. What they write drains in the same phase.
- * @type {Array}
+ * @type {Array<?>}
  */
 var STEPS = [];
 
@@ -323,7 +330,7 @@ var STEP_COUNT = 0;
  * A run's next step that waits behind its own writes (queueLate), as
  * fives like STEPS: it runs once the flush has drained, so its writes
  * have landed and their effects have run, and joins STEPS then.
- * @type {Array}
+ * @type {Array<?>}
  */
 var LATE = [];
 
@@ -333,7 +340,7 @@ var LATE_COUNT = 0;
 /**
  * The array of the last STEPS drained, emptied, for the next to queue
  * in: what a drain queues goes to the other.
- * @type {Array | null}
+ * @type {Array<?> | null}
  */
 var SPARE_STEPS = null;
 
@@ -454,6 +461,7 @@ ComputeProto._read = EffectProto._read = _read;
  * not `===` the current one. For an object changed in place, c.touch(s,
  * fn) changes it and notifies. A signal has no owner, whichever context
  * makes it: it is collected when nothing reads it.
+ * @this {Object}
  * @template T
  * @param {T} value
  * @returns {Signal<T>}
@@ -481,7 +489,7 @@ function keepPrev(_, prev) {
  * c.root(fn): creates a root, a tree of its own that lives until its
  * maker disposes it. Made in an owner's run, its errors go on to that
  * owner's handlers (Root).
- * @this {Clock | Compute}
+ * @this {Owner | Clock | Compute}
  * @param {function(Root): void} fn
  * @returns {Root}
  */
@@ -535,8 +543,8 @@ function disposeNow(root) {
  * @template T, U
  * @param {Owner | Clock} owner
  * @param {number} async
- * @param {Sender<U> | Function} depOrFn
- * @param {(function(U, T): T) | T=} fnOrSeed
+ * @param {Sender<U> | !Function} depOrFn
+ * @param {!Function | T=} fnOrSeed
  * @param {number | T=} optsOrSeed
  * @param {number=} opts
  * @returns {Compute<T, U>}
@@ -544,7 +552,7 @@ function disposeNow(root) {
 function makeCompute(owner, async, depOrFn, fnOrSeed, optsOrSeed, opts) {
 	let node;
 	if (typeof depOrFn === "function") {
-		opts = 0 | optsOrSeed;
+		opts = 0 | /** @type {number} */(optsOrSeed);
 		node = new Compute(depOrFn, (async | FLAG_SETUP | FLAG_TRACKING) ^ (opts & (STABLE | EAGER)), null, fnOrSeed);
 	} else {
 		opts = 0 | opts;
@@ -591,8 +599,8 @@ function waitBound(fn, async, dep) {
  * @template U, W
  * @param {Owner | Clock} owner
  * @param {number} async
- * @param {Sender<U> | (function(W): void)} depOrFn
- * @param {(function(U, W): void) | number=} fnOrOpts
+ * @param {Sender<U> | !Function} depOrFn
+ * @param {!Function | number=} fnOrOpts
  * @param {number | W=} optsOrArgs
  * @param {W=} args
  * @returns {Effect<U, W>}
@@ -603,9 +611,9 @@ function makeEffect(owner, async, depOrFn, fnOrOpts, optsOrArgs, args) {
 	 * first run. A bound node is stable, so it takes no options. */
 	let lazy = false, node;
 	if (typeof depOrFn === "function") {
-		node = new Effect((async | FLAG_SETUP | FLAG_TRACKING) ^ ((0 | fnOrOpts) & STABLE), depOrFn, null, owner, optsOrArgs);
+		node = new Effect((async | FLAG_SETUP | FLAG_TRACKING) ^ ((0 | /** @type {number} */(fnOrOpts)) & STABLE), depOrFn, null, owner, /** @type {W} */(optsOrArgs));
 	} else {
-		lazy = ((0 | optsOrArgs) & LAZY) !== 0;
+		lazy = ((0 | /** @type {number} */(optsOrArgs)) & LAZY) !== 0;
 		node = new Effect(async | FLAG_BOUND, waitBound(/** @type {!Function} */(fnOrOpts), async, depOrFn), depOrFn, owner, args);
 	}
 	own(owner, node);
@@ -1209,7 +1217,7 @@ function patchDeps(node, version, depCount, newLen) {
  * @param {number} version
  * @param {number} cur
  * @param {Sender | null} dep1
- * @param {Array<Sender> | null} deps
+ * @param {Array<Sender | number> | null} deps - [sender, slot] pairs
  * @returns {number} the number of deps
  */
 function sweepDeps(version, cur, dep1, deps) {
@@ -1323,7 +1331,7 @@ function readTasks(node) {
 	}
 	if (deps !== null) {
 		for (let i = 0; i < deps.length; i += 2) {
-			let sender = deps[i];
+			let sender = /** @type {Sender} */(deps[i]);
 			if ((version < 0 || sender._stamp === version) && sender._flag & FLAG_ASYNC) {
 				tasks.push(sender);
 			}
@@ -2384,7 +2392,7 @@ ClockProto.batch = ComputeProto.batch = function (fn) {
 
 /**
  * The spare step queue, or a new one while a drain holds it.
- * @returns {Array}
+ * @returns {Array<?>}
  */
 function takeSpare() {
 	let spare = SPARE_STEPS;

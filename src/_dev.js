@@ -35,13 +35,13 @@ import { TYPE_OWNER, TYPE_RECEIVER } from "./_flags.js";
  */
 export const DEV = true;
 
-/** @const */
+/** @const {string} */
 const OUTER = "Cannot use an outer context inside an inner run";
 
-/** @const */
+/** @const {string} */
 const OUTSIDE = "Cannot use a root's or a scope's context from a run outside its tree";
 
-/** @const */
+/** @const {string} */
 const INSIDE = "Cannot use the global c inside a callback anod runs: use the context it gives";
 
 /**
@@ -151,12 +151,11 @@ export function leaveRun(depth) {
 /**
  * Calls fn(a, b) as the run of `node` (enterRun). For the user code the
  * engine runs outside a node's _update: a step and a post.
- * @template R
  * @param {Object} node
- * @param {function(?, ?): R} fn
+ * @param {!Function} fn
  * @param {*} a
  * @param {*=} b
- * @returns {R}
+ * @returns {?}
  */
 export function devRun(node, fn, a, b) {
 	let depth = enterRun(node);
