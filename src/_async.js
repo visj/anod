@@ -3050,12 +3050,13 @@ function relay(node, time) {
 		failed = true;
 	}
 	node._flag &= ~FLAG_CALLBACK;
-	/** A dep that changed meanwhile made the run stale, as for a
-	 *  promise (settleIf): its re-run takes over, and the step's result
-	 *  or error is dropped. The step's own writes land first, in the
-	 *  same tick. */
+	/** A value waits behind the step's own writes, and lands in the same
+	 *  tick: if they made the run stale, its re-run takes over, and the
+	 *  value is dropped, as for a promise (settleIf). A failure settles
+	 *  now, before them, as a sync run's throw does: writes that made
+	 *  the run stale don't lose it, and the re-run they ask for follows. */
 	if (failed || result !== REGRET) {
-		if (senderCount() > 0) {
+		if (!failed && senderCount() > 0) {
 			queueSettle(node, result, time, failed);
 		} else {
 			settleIf(node, result, time, failed);

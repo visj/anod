@@ -1,8 +1,23 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, test, expect, thrown, errorsOf } from "#test-runner";
 import { c, Status } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
+
+/** A hand-made thenable: the test answers it, synchronously, through f or r. */
+type Gate = PromiseLike<number> & { f: (v: number) => void; r: (e: unknown) => void };
+function gate(): Gate {
+	const g = {
+		f: (_v: number) => {},
+		r: (_e: unknown) => {},
+		then(f: (v: number) => void, r: (e: unknown) => void) {
+			g.f = f;
+			g.r = r;
+			return g;
+		},
+	};
+	return g as unknown as Gate;
+}
 
 /*
  * One write queue: every write of a tick lands in the order it was made,
@@ -146,5 +161,49 @@ describe("what a write sets off runs once the tick's writes have landed", () => 
 		});
 		expect(seen).toEqual(["1/2"]);
 		c.dispose(r);
+	});
+});
+
+describe("a step that writes what its node reads, then throws", () => {
+	/** Its value would wait behind its writes, which make the run stale,
+	 *  and be dropped for the re-run. Its failure settles at once instead,
+	 *  as a sync run's throw does. */
+	test("its error reaches its recover handler, and the re-run follows", () => {
+		const s = c.signal(0);
+		const log: string[] = [];
+		const g = gate();
+		c.root((r) => {
+			r.spawn((cx) => {
+				const v = cx.get(s);
+				log.push("run " + v);
+				cx.recover((e) => {
+					log.push("handler " + e.error);
+				});
+				if (v === 0) {
+					cx.suspend(g, () => {
+						cx.set(s, 1);
+						throw "boom";
+					});
+				}
+			});
+		});
+		g.f(1);
+		expect(log).toEqual(["run 0", "handler boom", "run 1"]);
+	});
+
+	test("with no handler, the caller of resolve gets it", () => {
+		const s = c.signal(0);
+		const g = gate();
+		c.root((r) => {
+			r.spawn((cx) => {
+				if (cx.get(s) === 0) {
+					cx.suspend(g, () => {
+						cx.set(s, 1);
+						throw "boom";
+					});
+				}
+			});
+		});
+		expect(errorsOf(thrown(() => g.f(1)))).toEqual(["boom"]);
 	});
 });
