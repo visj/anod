@@ -136,6 +136,15 @@ async function emit(output, dir, dev, nameCache) {
             });
             /** Terser replaces the cache's fields with new objects. */
             nameCache.props = cache.props;
+            /**
+             * The sources carry JSDoc for the closure compiler, casts
+             * included: `/** @type {T} *\/ (x)`. Terser reprints from its
+             * syntax tree, which keeps no parentheses, and drops the
+             * comments: if either ever reaches dist, fail the build.
+             */
+            if (/\/\*|@type|@const/.test(minified.code)) {
+                throw new Error(`${chunk.fileName}: a comment or JSDoc survived minification`);
+            }
 
             fs.writeFileSync(path.resolve(dir, chunk.fileName), minified.code);
             fs.writeFileSync(path.resolve(dir, `${chunk.fileName}.map`), minified.map);
