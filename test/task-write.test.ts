@@ -609,3 +609,23 @@ describeSrc("engine state after a write to a loading task", () => {
         expect(t._time).toBeGreaterThan(before);
     });
 });
+
+describe("c.version() in the hooks of a load a write took the place of", () => {
+    test("a cleanup and a deferred fn get their own run's number, not the write's", () => {
+        let t!: Task<number>;
+        let run = -2;
+        const seen: number[] = [];
+        const r = c.root((r) => {
+            t = r.task((c) => {
+                run = c.version();
+                c.cleanup(() => seen.push(c.version()));
+                c.defer(() => seen.push(c.version()));
+                return c.suspend({ then() { } } as unknown as PromiseLike<number>, (v) => v);
+            }, 0);
+        });
+        c.set(t, 42);
+        expect(seen).toEqual([run, run]);
+        expect(c.peek(t)).toBe(42);
+        c.dispose(r);
+    });
+});

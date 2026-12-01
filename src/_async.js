@@ -507,7 +507,7 @@ function supersede(node) {
 	 *  handlers: the husk takes all its hooks. */
 	if (node._hooks !== null) {
 		let ctx = node._fib !== null ? node._fib._ctx : null;
-		let husk = { _flag: node._flag & (FLAG_DEFER | FLAG_REVOKE), _hooks: node._hooks, _owned: node._owned, _ctx: ctx };
+		let husk = { _flag: node._flag & (FLAG_DEFER | FLAG_REVOKE), _hooks: node._hooks, _owned: node._owned, _ctx: ctx, _node: node, _run: runOf(node) };
 		node._hooks = node._owned = null;
 		node._flag &= ~(FLAG_DEFER | FLAG_REVOKE);
 		if (ctx !== null) {
@@ -533,7 +533,18 @@ function supersede(node) {
  * @returns {void}
  */
 function clearHusk(husk) {
+	/** Its hooks get its own run's number from c.version(), as a re-run's
+	 *  cleanups do, though the node has a new one by now. */
+	let fiber = husk._node._fib;
+	let run = 0;
+	if (fiber !== null) {
+		run = fiber._run;
+		fiber._run = husk._run;
+	}
 	let error = clearHooks(husk);
+	if (fiber !== null && husk._node._fib === fiber) {
+		fiber._run = run;
+	}
 	if (husk._ctx !== null) {
 		husk._ctx._node = null;
 	}
