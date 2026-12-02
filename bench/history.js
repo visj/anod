@@ -77,9 +77,9 @@ const RUNS = [
         },
     },
     {
-        commit: 'ab7db5f+',
+        commit: 'c1e2f67',
         title: 'Loading flag, direct promise steps',
-        note: 'Master ab7db5f (34 commits of fixes and removals since 4374a11) with two changes not yet committed: a run that asks c.loading() is marked by a flag instead of linking a status signal per task, and a callback step whose promise settles at idle runs at once instead of through a flush. They recover the async slowdown the fixes caused. Measured beside 4374a11.',
+        note: 'The 34 commits of fixes and removals since 4374a11 (to ab7db5f), and two changes on top: a run that asks c.loading() is marked by a flag instead of linking a status signal per task, and a callback step whose promise settles at idle runs at once instead of through a flush. They recover the async slowdown the fixes caused. Measured beside 4374a11.',
         settings: 'The CPU runs at its base clock: performance governor, turbo off. It was powersave with turbo before, whose clock varies with heat.',
         sync: 'reactivity/runs/compare-2026-12-01-23-06.json',
         async: 'async/runs/compare-2026-12-01-23-33.json',
@@ -87,6 +87,18 @@ const RUNS = [
             commit: '4374a11',
             sync: { 'anod': 'anod-4374a11', 'anod-ref': 'anod-ref-4374a11' },
             async: { 'anod': 'anod-4374a11', 'anod-sync': 'anod-sync-4374a11' },
+        },
+    },
+    {
+        commit: '54273d8',
+        title: 'Clean slate',
+        note: 'c1e2f67 merged with the closure type work from origin/master: types, TSDoc and the anod-dom and anod-vdom packages split out, with no change to the engine. The run to compare later fixes with. Measured beside c1e2f67. The async suite ran on its own an hour after the sync suite, its first run having been stopped to free the machine. The waiting form stays 6-8% behind 4374a11 on Chain, Fan-in and Diamond, by design: since 9398f5c (one delivery rule, no nesting) a resumed waiter, or an array wait\'s rescan, is queued as a step and run in the flush\'s write phase, where it was called inside the settle. The flushes are as many as before (11, 11 and 5 per iteration); each queued reaction adds queueStep, a step round in flush and a liveness check before the same relay, about 220 instructions, some 30 ns at base clock. Fan-in pays it on every member\'s settle, as each queues a rescan. The sync form doesn\'t wait, and is level.',
+        sync: 'reactivity/runs/compare-2026-12-02-15-47.json',
+        async: 'async/runs/compare-2026-12-02-17-12.json',
+        control: {
+            commit: 'c1e2f67',
+            sync: { 'anod': 'anod-c1e2f67', 'anod-ref': 'anod-ref-c1e2f67' },
+            async: { 'anod': 'anod-c1e2f67', 'anod-sync': 'anod-sync-c1e2f67' },
         },
     },
 ];
