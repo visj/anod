@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Mode } from "#anod";
-import type { Compute, RootContext, Signal } from "#anod";
+import type { Compute, RootContext, Signal, ReadonlySignal } from "#anod";
 
 /* Deep graphs: the engine's own walks keep their place on stacks of   */
 /* their own, so a chain far deeper than the call stack still works.   */
@@ -13,7 +13,7 @@ describe("a deep chain of computes", () => {
 	test("a write marks every compute of a chain with two deps each", () => {
 		const s = c.signal(0);
 		const k = c.signal(1);
-		let prev = s;
+		let prev: ReadonlySignal<number> = s;
 		for (let i = 0; i < DEPTH; i++) {
 			const p = prev;
 			prev = c.compute((c) => c.get(p) + c.get(k));
@@ -33,7 +33,7 @@ describe("a deep chain of computes", () => {
 
 	test("a read pulls a chain of computes with one dep each", () => {
 		const s = c.signal(0);
-		let prev = s;
+		let prev: ReadonlySignal<number> = s;
 		for (let i = 0; i < DEPTH; i++) {
 			const p = prev;
 			prev = c.compute((c) => c.get(p) + 1);
@@ -78,7 +78,7 @@ describe("a deep walk wakes in the order a shallow one does", () => {
 	 *  queues must come out in the same order as below it. */
 	function order(depth: number) {
 		const s = c.signal(0);
-		let prev = s;
+		let prev: ReadonlySignal<number> = s;
 		for (let i = 0; i < depth; i++) {
 			const p = prev;
 			prev = c.compute((c) => c.get(p) + 1);

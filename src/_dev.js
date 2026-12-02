@@ -44,6 +44,37 @@ const OUTSIDE = "Cannot use a root's or a scope's context from a run outside its
 /** @const {string} */
 const INSIDE = "Cannot use the global c inside a callback anod runs: use the context it gives";
 
+/** @const {string} */
+const READONLY = "Cannot write a compute or a task: make a writable one with c.link()";
+
+/**
+ * The computes c.set() may write: links, and channels. The production
+ * build doesn't tell them apart, and leaves the check to the types.
+ * @type {!WeakSet<!Object>}
+ */
+const WRITABLE = new WeakSet();
+
+/**
+ * Marks a node as one c.set() and c.touch(node, fn) may write.
+ * @param {!Object} node
+ * @returns {void}
+ */
+export function devWritable(node) {
+	WRITABLE.add(node);
+}
+
+/**
+ * Throws for a write to a compute or a task that isn't a link or a
+ * channel: a derived value is the fn's alone.
+ * @param {!Object} node
+ * @returns {void}
+ */
+export function checkWritable(node) {
+	if (!WRITABLE.has(node)) {
+		throw new Error(READONLY);
+	}
+}
+
 /**
  * The global c (devGlobal).
  * @type {Object | null}

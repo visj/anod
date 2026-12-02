@@ -903,11 +903,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 	test("two writes in a step callback run their common reader once, whatever delivered the callback", async () => {
 		const deliveries: Record<string, (r: Task<number>, d: Deferred<number>) => void> = {
 			promise: (r, d) => d.resolve(5),
-			"plain write to the task": (r) => c.set(r, 5),
-			"refresh with a sync result": (r) => c.refresh(r),
-			"a post to the task, which is no channel, so its write is plain": (r) =>
-				// @ts-expect-error: c.post() takes a channel; a task's post is a plain write.
-				c.post(r, (cx) => cx.set(r, 5))
+			"refresh with a sync result": (r) => c.refresh(r)
 		};
 		for (const name in deliveries) {
 			let first = true;

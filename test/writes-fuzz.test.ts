@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Mode, Defect } from "#anod";
-import type { Compute, ReadonlySignal, Signal } from "#anod";
+import type { Compute, ReadonlySignal, Signal, Link } from "#anod";
 import type { Toucher } from "#anod-internal";
 
 /* Fuzz: one tick of mixed writes, updaters and touches.                 */
@@ -108,10 +108,10 @@ function runFuzz(seed: number, steps: number): string[] {
 	/* The graph. */
 	const S: Signal<Box>[] = sv.map((v) => c.signal({ v }));
 	const F: Signal<boolean>[] = fv.map((v) => c.signal(v));
-	const M: Compute<Box>[] = [];
+	const M: Link<Box>[] = [];
 	for (let j = 0; j < NM; j++) {
 		const jj = j;
-		M.push(c.compute((cx) => {
+		M.push(c.link((cx) => {
 			const fail = cx.get(F[jj]);
 			let sum = 1000 * (jj + 1);
 			for (const i of mdeps[jj]) {

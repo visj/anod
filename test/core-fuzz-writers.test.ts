@@ -1,6 +1,6 @@
 import { describe, test, expect, msg } from "#test-runner";
 import { c, Mode } from "#anod";
-import type { Compute, ComputeContext, ComputeReader, Context, EffectContext, EffectReader } from "#anod";
+import type { Compute, ComputeContext, ComputeReader, Context, EffectContext, EffectReader, Signal } from "#anod";
 import type { Reader, Sender } from "#anod-internal";
 
 /** What an "obj" compute holds: its number, boxed. */
@@ -247,7 +247,7 @@ function writerFuzz(seed: number, steps: number, o: FuzzOpts = {}) {
                 const w = writers[n.writer];
                 const label = `writer ${n.writer} (${w.kind} ${w.mode}${w.twice ? " twice" : ""}${w.batched ? " batched" : ""} ${w.sp.kind})`;
                 const key = "w" + n.writer;
-                const sink = A[i];
+                const sink = A[i] as Signal<Val>;
                 /** Only a subscription has no context. A plain write goes
                  *  through the root's c: it writes as from outside, as the
                  *  global c does outside anod, and the global c throws in
@@ -405,8 +405,8 @@ function writerFuzz(seed: number, steps: number, o: FuzzOpts = {}) {
                     if (inBatch && !batchBase.has(i)) batchBase.set(i, vals.length - 1);
                     /** At idle the value lands before any reader runs; in a batch, the last write wins when it lands. */
                     if (vals[vals.length - 1] !== v) vals.push(v);
-                    if (op[0] === "set") c.set(A[i], v);
-                    else c.set(A[i], () => v);
+                    if (op[0] === "set") c.set(A[i] as Signal<Val>, v);
+                    else c.set(A[i] as Signal<Val>, () => v);
                 }
                 /** The marks go in when the drain reaches the op, as a queued updater, not when it is queued. */
                 else if (op[0] === "notify") { atDrain(() => { notifies[op[1]] = (notifies[op[1]] || 0) + 1; }); c.touch(A[op[1]]); }

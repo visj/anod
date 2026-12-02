@@ -537,9 +537,9 @@ function fuzzOne(seed: number, steps: number, opts: Opts = {}) {
             for (const op of ops) {
                 if (op[0] === "set") {
                     const [, i, v, mode] = op;
-                    if (mode === "upd") c.set(A[i], () => v);
-                    else if (mode === "touch") c.touch(A[i], () => {});
-                    else c.set(A[i], v);
+                    if (mode === "upd") c.set(A[i] as Signal<Val>, () => v);
+                    else if (mode === "touch") c.touch(A[i] as Signal<Val>, () => {});
+                    else c.set(A[i] as Signal<Val>, v);
                 } else if (op[0] === "notify") {
                     c.touch(A[op[1]]);
                 } else if (op[0] === "dispose") {
@@ -908,8 +908,8 @@ function cycleFuzz(seed: number, steps: number) {
             if (!writes.some((x) => x[0] === i)) writes.push([i, i === gate ? ri(4) : ri(4)]);
         }
         try {
-            if (writes.length > 1) c.batch(() => { for (const [i, v] of writes) c.set(A[i], v); });
-            else c.set(A[writes[0][0]], writes[0][1]);
+            if (writes.length > 1) c.batch(() => { for (const [i, v] of writes) c.set(A[i] as Signal<number>, v); });
+            else c.set(A[writes[0][0]] as Signal<number>, writes[0][1]);
         } catch (e) {
             /** A cycle met by an eager compute's pre-run check reaches the writer. */
             if (!(isDefect(e) && e.error instanceof Error && e.error.message === "Cycle detected")) {

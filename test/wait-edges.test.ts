@@ -1,6 +1,6 @@
 import { describe, test, expect, deferred, msg } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Defect, Spawn, Task } from "#anod";
+import type { Defect, Spawn, Task, Link } from "#anod";
 
 /**
  * Waits at their edges: a soft-shielded waiter that reads what it waits
@@ -86,8 +86,9 @@ describe("a disposed member of an array wait, another member settling in the sam
 		let single: Defect<unknown> | null = null;
 		let array: Defect<unknown> | null = null;
 		let x!: Task<number>, t!: Task<number>;
+		let settleX!: (v: number) => void;
 		c.root((r) => {
-			x = r.task<number>(() => never);
+			x = r.task<number>((c) => c.suspend((ok: (v: number) => void) => { settleX = ok; }));
 			t = r.task<number>(() => never);
 			r.spawn((c) => {
 				c.suspend(t, () => { }, (e) => {
@@ -102,7 +103,7 @@ describe("a disposed member of an array wait, another member settling in the sam
 		});
 		c.batch(() => {
 			c.dispose(t);
-			c.set(x, 1);
+			settleX(1);
 		});
 		await settle();
 		expect(msg(array)).toBe("Awaited task was disposed");
@@ -169,12 +170,12 @@ describe("a reader of a settled task that is also in the array it waits on", () 
 	 * changes after the write runs the fn again." Without `t` in the array,
 	 * the same spawn runs again on the write.
 	 */
-	test("runs again when a write changes that task while the array waits on another", async () => {
+	test("runs again when a write changes a link it read while the array waits on a task", async () => {
 		const runs: unknown[] = [];
-		let t!: Task<number>;
+		let t!: Link<number>;
 		c.root((r) => {
 			const x = r.task<number>(() => never);
-			t = r.task(() => 1);
+			t = r.link(() => 1);
 			r.spawn((c) => {
 				runs.push(c.get(t));
 				c.suspend([x, t], () => { });
@@ -288,14 +289,6 @@ describe("a long chain of tasks, each waiting on the one before", () => {
 		resolve(0);
 		expect(last.is(Status.Loading)).toBe(false);
 		expect(c.peek(last)).toBe(10000);
-		c.dispose(r);
-	});
-
-	test("10,000 tasks settle when the head is written", () => {
-		const { r, head, last } = chain(10000);
-		c.set(head, 5);
-		expect(last.is(Status.Loading)).toBe(false);
-		expect(c.peek(last)).toBe(10005);
 		c.dispose(r);
 	});
 });

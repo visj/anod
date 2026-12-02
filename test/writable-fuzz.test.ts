@@ -1,7 +1,7 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Mode } from "#anod";
 import type { Effect } from "#anod";
-import type { Sender } from "#anod-internal";
+import type { Writable } from "#anod";
 
 /** A compute of the graph: what it reads, how, and its options. */
 interface Spec { deps: number[]; kind: "dynamic" | "stable" | "bound"; opt: number }
@@ -105,7 +105,7 @@ function runGraph(seed: number, steps: number) {
         }
     };
 
-    const nodes: Sender<string>[] = [];
+    const nodes: Writable<string>[] = [];
     const runs = new Array(NC).fill(0);
     for (let i = 0; i < NS; i++) {
         sigVal.push(next("s" + i));
@@ -128,9 +128,9 @@ function runGraph(seed: number, steps: number) {
                 return value;
             };
             if (sp.kind === "bound") {
-                nodes.push(cx.compute(deps[0], (v) => derived("c" + j + "(" + v + ")"), void 0, sp.opt));
+                nodes.push(cx.link(deps[0], (v) => derived("c" + j + "(" + v + ")"), void 0, sp.opt));
             } else {
-                nodes.push(cx.compute((c) => {
+                nodes.push(cx.link((c) => {
                     const parts: string[] = [];
                     for (let k = 0; k < deps.length; k++) {
                         parts.push(c.get(deps[k]));

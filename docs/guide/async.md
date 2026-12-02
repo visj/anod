@@ -49,13 +49,7 @@ c.set(userId, 2);
 
 A task's loading and its value are told apart. A run that asks `c.loading(task)` runs again when the task starts loading and when it settles, and so it does for every other task it reads. Every other reader runs only when its value changes: a reload that keeps the old value meanwhile, and ends on an equal one, runs nothing that only reads the value. A task that reads another task's value doesn't send a request with the old value when that one reloads; it waits for the new value. A task that re-runs while it is still loading doesn't tell anyone twice.
 
-`c.set(task, value)` is the task's value from now on, as a message pushed by the server or a cached answer is:
-
-* It takes the place of the task's own load, if the fn is loading at that moment. That load started before the write, so it can only bring older data: it is revoked, and what it delivers later is dropped. Nodes waiting on the task resume with the written value.
-* It never runs the task. A task whose dependency has changed still loads when it is next read, and gets the written value as `prev`.
-* An updater, `c.set(task, (value) => next)`, runs when the write lands, as a signal's does in a run, and from outside any run too.
-
-For state that posts write, with guesses shown until the server answers, use a [channel](posts.md#channels-and-posts-channel-cpost).
+A task is its fn's alone: `c.set()` on one is a type error, and the development build throws. A value the server pushes, or one the user edits, is a signal or a [link](basics.md#link); state that posts write, with guesses shown until the server answers, is a [channel](posts.md#channels-and-posts-channel-cpost).
 
 ## Spawn
 
@@ -582,4 +576,4 @@ A listener still writes through `c` after the run has settled, until the node ru
 
 ## Manual versioning with `c.version()`
 
-`c.version()` returns a number for the current run: a new one each time the node runs, or a write takes the place of a task's load, larger than the last, though not by one. A cleanup gets the number of the run it belongs to, whether a re-run, a write or a disposal tears that run down. A disposed node's is `-1`, and so, in the development build, is an ended `c`'s. Use it to tag a request, a log line or a cache key with the run that made it, and to tell stale code apart, as in [Code that outlives its run](#code-that-outlives-its-run): unlike a step, which is dropped, code checked that way still runs, for cleanup, logging or cancellation. A post's `c.version()` is the post's number: posts are numbered in the order they start, which is the order their requests are sent in.
+`c.version()` returns a number for the current run: a new one each time the node runs, larger than the last, though not by one. A cleanup gets the number of the run it belongs to, whether a re-run, a write or a disposal tears that run down. A disposed node's is `-1`, and so, in the development build, is an ended `c`'s. Use it to tag a request, a log line or a cache key with the run that made it, and to tell stale code apart, as in [Code that outlives its run](#code-that-outlives-its-run): unlike a step, which is dropped, code checked that way still runs, for cleanup, logging or cancellation. A post's `c.version()` is the post's number: posts are numbered in the order they start, which is the order their requests are sent in.

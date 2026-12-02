@@ -10,6 +10,7 @@ import type {
 	Post,
 	Spawn,
 	Compute,
+	Link,
 	ReadonlySignal,
 	Context,
 	ComputeReader,
@@ -170,14 +171,23 @@ c.root((r) => {
 	// A subscription's fn gets no context
 	// @ts-expect-error
 	r.subscribe(count, (n, c) => c.get(count));
-	// A compute takes a write of its own value type, or an updater of it
+	// A link takes a write of its own value type, or an updater of it
 	r.effect((c) => {
-		c.set(r.compute(count, (n) => n), 1);
-		c.set(r.compute(count, (n) => n), (n) => n + 1);
+		expectType<Link<number>>()(r.link(count, (n) => n));
+		c.set(r.link(count, (n) => n), 1);
+		c.set(r.link(count, (n) => n), (n) => n + 1);
 		// @ts-expect-error
-		c.set(r.compute(count, (n) => n), "one");
+		c.set(r.link(count, (n) => n), "one");
+		// @ts-expect-error: a compute is its fn's alone
+		c.set(r.compute(count, (n) => n), 1);
+		// @ts-expect-error: a task is never written
 		c.set(userId, 1);
-		c.set(flag, true);
+		// @ts-expect-error: c.touch(x, fn) is a write
+		c.touch(userId, () => {});
+		// A touch without fn writes nothing: any compute takes it
+		c.touch(userId);
+		// A link is a compute: it reads, and waits, as one
+		c.get(r.link(() => 1));
 	});
 	// A concrete node still gives its own value type
 	expectType<Compute<boolean>>()(r.compute(flag, (b) => !b));
@@ -217,7 +227,8 @@ c.root((r) => {
 	}, 0);
 	expectType<Task<number>>()(count);
 	c.refresh(count);
-	// A plain write, as a server's push
+	// A task is never written
+	// @ts-expect-error
 	c.set(count, 5);
 	const likes = c.channel(0);
 	expectType<Channel<number>>()(likes);
@@ -254,7 +265,6 @@ c.root((r) => {
 	});
 	// A post's write elsewhere is a plain write, still typed
 	c.post(likes, (c) => {
-		c.set(count, 1);
 		c.set(plain, 2);
 		// @ts-expect-error
 		c.set(count, "one");
@@ -348,10 +358,12 @@ plain.set(1);
 // An updater of a signal that isn't mutable returns the value
 // @ts-expect-error
 c.set(plain, (n) => {});
-// A compute can be written, with its own value type
-c.set(c.compute(() => 1), 2);
+// A link can be written, with its own value type; a compute can't
+c.set(c.link(() => 1), 2);
 // @ts-expect-error
-c.set(c.compute(() => 1), "two");
+c.set(c.link(() => 1), "two");
+// @ts-expect-error
+c.set(c.compute(() => 1), 2);
 // A compute's fn gets no args
 // @ts-expect-error
 c.compute((c, prev, args) => 1, 0, void 0, {});

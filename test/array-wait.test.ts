@@ -293,8 +293,9 @@ describe("an array wait that ends during its own scan", () => {
 		const s = c.signal(0);
 		const log: [string, unknown[]][] = [];
 		let t1!: Task<unknown>;
+		let settle1!: (v: unknown) => void;
 		c.root((r) => {
-			t1 = r.task((c) => c.suspend(never));
+			t1 = r.task((c) => c.suspend((ok: (v: unknown) => void) => { settle1 = ok; }));
 			const t2 = r.task((c) => c.get(s));
 			const t3 = r.task((c) => c.suspend(never));
 			r.spawn((c) => {
@@ -309,7 +310,7 @@ describe("an array wait that ends during its own scan", () => {
 		await settle();
 		c.batch(() => {
 			c.set(s, 1);
-			c.set(t1, "a");
+			settle1("a");
 		});
 		await settle();
 		expect(log).toEqual([["first", ["a", 1]]]);

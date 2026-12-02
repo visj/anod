@@ -1,6 +1,6 @@
 import { describe, test, expect, msg } from "#test-runner";
 import { c, Mode, Status } from "#anod";
-import type { Compute, ComputeContext, ComputeReader, Defect, Effect, EffectContext, Signal, Subscribe } from "#anod";
+import type { Compute, ComputeContext, ComputeReader, Defect, Effect, EffectContext, Signal, Subscribe, Link } from "#anod";
 import type { Reader, Sender } from "#anod-internal";
 
 /**
@@ -536,9 +536,9 @@ function fuzzGraph(seed: number, steps: number, opts: Opts = {}) {
             const o = (n.kind === "stable" ? Mode.Stable : 0) | (n.eager ? Mode.Eager : 0) | (n.lazy ? Mode.Lazy : 0);
             const fn = body(k, n.sp, label, n.eq);
             if (n.kind === "bound") {
-                A[k] = rc.compute(A[n.sp.cond] as Compute<Val>, (v: Val, cx: ComputeContext, prev: Val | undefined) => fn(cx, prev, v), void 0 as unknown as Val, o) as Sender<Val>;
+                A[k] = rc.link(A[n.sp.cond] as Compute<Val>, (v: Val, cx: ComputeContext, prev: Val | undefined) => fn(cx, prev, v), void 0 as unknown as Val, o) as Sender<Val>;
             } else {
-                A[k] = rc.compute((cx: ComputeContext, prev: Val | undefined) => fn(cx, prev), void 0 as unknown as Val, o) as Sender<Val>;
+                A[k] = rc.link((cx: ComputeContext, prev: Val | undefined) => fn(cx, prev), void 0 as unknown as Val, o) as Sender<Val>;
             }
         }
         for (let e = 0; e < effects.length; e++) {
@@ -658,7 +658,7 @@ function fuzzGraph(seed: number, steps: number, opts: Opts = {}) {
                     c.touch(A[op[1]] as Signal<Val>);
                 } else if (op[0] === "wc") {
                     if (TRACE) console.log(`  wc: flag of ${op[1]} before: ${(A[op[1]] as unknown as { _flag: number })._flag.toString(2)}`);
-                    c.set(A[op[1]] as Compute<Val>, op[2]);
+                    c.set(A[op[1]] as Link<Val>, op[2]);
                     if (TRACE) console.log(`  wc: flag of ${op[1]} after: ${(A[op[1]] as unknown as { _flag: number })._flag.toString(2)}`);
                 } else if (op[0] === "pull") {
                     pulled = c.peek(A[op[1]]);

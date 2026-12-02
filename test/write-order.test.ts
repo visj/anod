@@ -29,61 +29,6 @@ function gate(): Gate {
  * tick has landed.
  */
 
-describe("a task's writes, in order with the tick's other writes", () => {
-	test("a touch after a write to the task: fn gets the value the write left", async () => {
-		const old = { n: 0 };
-		const t = c.task(async () => old);
-		await settle();
-		const fresh = { n: 1 };
-		let got: { n: number } | null = null;
-		c.batch(() => {
-			c.set(t, fresh);
-			c.touch(t, (v) => {
-				got = v;
-				v.n += 10;
-			});
-		});
-		expect(got).toBe(fresh);
-		expect(c.peek(t)).toEqual({ n: 11 });
-		expect(old).toEqual({ n: 0 });
-	});
-
-	test("from a run, a touch after an updater on the task: fn sees the updater's result", async () => {
-		const t = c.task(async () => ({ n: 0 }));
-		await settle();
-		const go = c.signal(0);
-		let got = -1;
-		const r = c.root((r) => {
-			r.effect(go, (v, c) => {
-				if (v > 0) {
-					c.set(t, (p) => ({ n: p.n + 1 }));
-					c.touch(t, (p) => {
-						got = p.n;
-					});
-				}
-			});
-		});
-		c.set(go, 1);
-		expect(got).toBe(1);
-		c.dispose(r);
-	});
-
-	test("an updater of a signal written after the task sees the task's write", async () => {
-		const t = c.task(async () => 1);
-		await settle();
-		const s = c.signal(0);
-		let seen = -1;
-		c.batch(() => {
-			c.set(t, 5);
-			c.set(s, () => {
-				seen = c.peek(t) as number;
-				return 1;
-			});
-		});
-		expect(seen).toBe(5);
-	});
-});
-
 describe("a post's place, in order with the tick's plain writes", () => {
 	test("in one batch, c.set(ch, v) then a post that writes: the post's write shows, and stays when it settles", () => {
 		const ch = c.channel(1);
@@ -144,31 +89,9 @@ describe("a post's place, in order with the tick's plain writes", () => {
 	});
 });
 
-describe("what a write sets off runs once the tick's writes have landed", () => {
-	test("a waiter resumed by a task write reads the whole batch", async () => {
-		const t = c.task(() => new Promise<number>(() => {}), 0);
-		const s = c.signal(0);
-		const seen: string[] = [];
-		const r = c.root((r) => {
-			r.spawn((c) => {
-				c.suspend(t, (v) => {
-					seen.push(v + "/" + c.peek(s));
-				});
-			});
-		});
-		c.batch(() => {
-			c.set(t, 1);
-			c.set(s, 2);
-		});
-		expect(seen).toEqual(["1/2"]);
-		c.dispose(r);
-	});
-});
-
 describe("a settle and what its waiters write reach a reader in one run", () => {
-	/** A waiter's step runs in the write phase, before any effect,
-	 *  whether the task settled by a resolve or by a write. */
-	for (const how of ["a resolve", "a write"]) {
+	/** A waiter's step runs in the write phase, before any effect. */
+	for (const how of ["a resolve"]) {
 		test(`settled by ${how}`, () => {
 			let answer!: (v: number) => void;
 			const s = c.signal(0);
@@ -187,11 +110,7 @@ describe("a settle and what its waiters write reach a reader in one run", () => 
 					seen.push([c.get(t), c.get(s)]);
 				});
 			});
-			if (how === "a resolve") {
-				answer(1);
-			} else {
-				c.set(t, 1);
-			}
+			answer(1);
 			expect(seen).toEqual([[0, 0], [1, 1]]);
 			c.dispose(r);
 		});
@@ -239,37 +158,6 @@ describe("a step that writes what its node reads, then throws", () => {
 			});
 		});
 		expect(errorsOf(thrown(() => g.f(1)))).toEqual(["boom"]);
-	});
-});
-
-describe("c.touch(task, fn) on a failed task", () => {
-	/**
-	 * basics.md, c.touch(): "It lands as `c.set()` does, `fn` included:
-	 * from outside any run, `fn` runs at once, on what a read gives; from a
-	 * run, it is queued, and runs when the tick's writes land, on what the
-	 * writes queued before it left." An updater on a failed task gets its
-	 * last good value, and so does a touch's fn, wherever it is called:
-	 * never the Defect a read gives.
-	 */
-	test("from outside any run, fn gets the value before the failure, as it does in a batch", async () => {
-		const fail = c.signal(false);
-		const t = c.task(async (c) => {
-			if (c.get(fail)) {
-				throw new Error("down");
-			}
-			return { n: 1 };
-		});
-		await settle();
-		c.set(fail, true);
-		c.peek(t);
-		await settle();
-		expect(t.is(Status.Error)).toBe(true);
-		const got: unknown[] = [];
-		c.batch(() => c.touch(t, (v) => got.push(v)));
-		c.touch(t, (v) => got.push(v));
-		expect(got[0]).toEqual({ n: 1 });
-		expect(got[1] instanceof Defect).toBe(false);
-		expect(got[1]).toEqual({ n: 1 });
 	});
 });
 

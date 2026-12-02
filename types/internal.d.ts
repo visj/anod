@@ -264,27 +264,42 @@ declare const RECEIVER: unique symbol;
 
 /**
  * A derived value. It runs when created, then only when it is read
- * after a dependency changed. `c.set()` writes it too: the write stands
- * until a dependency changes, and the fn then runs again, with the
- * written value as its `prev`.
+ * after a dependency changed. Only its fn sets its value: for a derived
+ * value you may also write, make a {@link Link} instead.
+ * @example
+ * ```ts
+ * const first = c.signal("Ada"), last = c.signal("Lovelace");
+ * const full = c.compute((c) => c.get(first) + " " + c.get(last));
+ * ```
+ * @see {@link Factory.compute}
+ */
+export interface Compute<T = any> extends ReadonlySignal<T> {
+	/** For the type checker only: what c.refresh() takes. */
+	readonly [RECEIVER]: true;
+	/** Registers fn to run before the compute's next run, and when it is disposed. */
+	cleanup(fn: () => void): void;
+}
+
+/**
+ * A compute you may also write. `c.set()` writes it, and the write
+ * stands until a dependency changes: the fn then runs again, with the
+ * written value as its `prev`. A write replaces an error, so a link
+ * that starts failed (`c.refuse()`) can be set later.
  * @example
  * ```ts
  * const items = c.signal(["a", "b", "c"]);
- * const selected = c.compute((c, prev) => {
+ * const selected = c.link((c, prev) => {
  *     const list = c.get(items);
  *     return list.includes(prev) ? prev : list[0];
  * });
  * c.set(selected, "c"); // the user picks one; it survives while it is listed
  * ```
- * @see {@link Factory.compute}
+ * @see {@link Factory.link}
+ * @see {@link Compute}, which only its fn sets.
  */
-export interface Compute<T = any> extends ReadonlySignal<T> {
+export interface Link<T = any> extends Compute<T> {
 	/** For the type checker only: what c.set() takes. */
 	readonly [WRITABLE]: T;
-	/** For the type checker only: what c.refresh() takes. */
-	readonly [RECEIVER]: true;
-	/** Registers fn to run before the compute's next run, and when it is disposed. */
-	cleanup(fn: () => void): void;
 }
 
 /**
@@ -494,8 +509,9 @@ export declare var Subscribe: SubscribeConstructor;
 /** A node that holds a value; a task is a compute, a channel a signal. */
 export type Sender<T = any> = Signal<T> | Compute<T>;
 /**
- * What `c.set()` writes: a signal, a compute, a task or a channel. A
- * written compute or task holds the value until it runs again.
+ * What `c.set()` writes: a signal, a channel or a link. A computed
+ * value is writable only as a link: a compute or a task is its fn's
+ * alone. A written link holds the value until it runs again.
  * @example
  * ```ts
  * function reset<T>(node: Writable<T>, value: T) {
@@ -504,7 +520,7 @@ export type Sender<T = any> = Signal<T> | Compute<T>;
  * ```
  * @see {@link Writer.set}
  */
-export type Writable<T = any> = Signal<T> | Compute<T>;
+export type Writable<T = any> = Signal<T> | Link<T>;
 
 declare const POSTED: unique symbol;
 /**
@@ -547,7 +563,7 @@ export interface Writer {
 	peek<T>(sender: Compute<T>): T | Defect;
 	peek<T>(sender: ReadonlySignal<T>): T;
 	/**
-	 * Writes a signal, a compute, a task or a channel. An updater,
+	 * Writes a signal, a channel or a link. An updater,
 	 * `(prev) => next`, runs when its write lands, on the value the
 	 * writes queued before it left, so two in one run both count.
 	 * @param value - the new value, or an updater
@@ -590,9 +606,9 @@ export interface Toucher extends Writer {
 	 * changed it would. fn runs when the touch lands, as an updater
 	 * does: at once from outside any run, and in a run once its writes
 	 * land, so no run sees the object change under it. Make several
-	 * changes in one fn, and readers are told once. On a failed compute
-	 * fn gets the value it had before it failed, and the change
-	 * replaces the error.
+	 * changes in one fn, and readers are told once. It is a write: it
+	 * takes a signal or a link. On a failed link fn gets the value it
+	 * had before it failed, and the change replaces the error.
 	 * @example
 	 * ```ts
 	 * const todos = c.signal([]);
@@ -603,7 +619,7 @@ export interface Toucher extends Writer {
 	 * ```
 	 * @see {@link Writer.set}
 	 */
-	touch<T>(sender: Touchable<T>, fn: (value: T) => void): void;
+	touch<T>(sender: Writable<T> & Touchable<T>, fn: (value: T) => void): void;
 }
 
 /** What the context of every node's run has. */
@@ -929,6 +945,77 @@ export interface Factory extends Toucher, Creator {
 		seed?: NoInfer<U>,
 		opts?: Mode
 	): Compute<U>;
+
+	/**
+	 * Creates a link: a compute you may also write. A write stands until
+	 * a dependency changes, and the fn then runs again, with the written
+	 * value as its `prev`. It takes what {@link Factory.compute} takes.
+	 * @param fn - `fn(c, prev)`: prev is the last value, written or not, or the seed
+	 * @param seed - prev on the first run
+	 * @param opts - a {@link Mode}
+	 * @see {@link Link}
+	 */
+	link<U>(fn: (c: ComputeReader, prev: U) => U | Defect<any>, seed: U & ({} | null), opts?: Mode): Link<U>;
+	/**
+	 * Creates a link: a compute you may also write. A write stands until
+	 * a dependency changes, and the fn then runs again, with the written
+	 * value as its `prev`. It takes what {@link Factory.compute} takes.
+	 * @param fn - `fn(c, prev)`: prev is the last value, written or not, or the seed
+	 * @param seed - prev on the first run, if any
+	 * @param opts - a {@link Mode}
+	 * @example
+	 * ```ts
+	 * const items = c.signal(["a", "b", "c"]);
+	 * const selected = c.link((c, prev) => {
+	 *     const list = c.get(items);
+	 *     return list.includes(prev) ? prev : list[0];
+	 * });
+	 * c.set(selected, "c"); // stands while "c" is listed
+	 * ```
+	 * @see {@link Link}
+	 */
+	link<U>(
+		fn: (c: ComputeReader, prev: U | undefined) => U | Defect<any>,
+		seed?: NoInfer<U>,
+		opts?: Mode
+	): Link<U>;
+	/**
+	 * Creates a link bound to one dep: a compute you may also write,
+	 * which runs again when the dep changes, with the written value as
+	 * its `prev`.
+	 * @param dep - the sender it derives from
+	 * @param fn - `fn(value, c, prev)`
+	 * @param seed - prev on the first run
+	 * @param opts - a {@link Mode}
+	 * @see {@link Link}
+	 */
+	link<T, U>(
+		dep: ReadonlySignal<T>,
+		fn: (val: T, c: ComputeContext, prev: U) => U | Defect<any>,
+		seed: U & ({} | null),
+		opts?: Mode
+	): Link<U>;
+	/**
+	 * Creates a link bound to one dep: a compute you may also write,
+	 * which runs again when the dep changes, with the written value as
+	 * its `prev`.
+	 * @param dep - the sender it derives from
+	 * @param fn - `fn(value, c, prev)`
+	 * @param seed - prev on the first run, if any
+	 * @param opts - a {@link Mode}
+	 * @example
+	 * ```ts
+	 * const draft = c.link(saved, (text) => text); // edits stand until saved changes
+	 * c.set(draft, "edited");
+	 * ```
+	 * @see {@link Link}
+	 */
+	link<T, U>(
+		dep: ReadonlySignal<T>,
+		fn: (val: T, c: ComputeContext, prev: U | undefined) => U | Defect<any>,
+		seed?: NoInfer<U>,
+		opts?: Mode
+	): Link<U>;
 
 	/**
 	 * Creates an effect: a side effect that runs now, and again when

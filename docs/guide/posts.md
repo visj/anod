@@ -102,4 +102,4 @@ c.post(qty, setQuantity, 3);
 * **Nothing sees half a tick.** A post's request is sent, and its failure handled, once every write of the tick that started it has landed.
 * **A post runs to completion.** Nothing re-runs or disposes it, and it has no owner: the component that posted may unmount, and the post still lands on its channel.
 * **A throw while `c.post()` runs** is thrown to its caller, as a throw in an updater of `c.set()` is. Its writes to the channel are dropped, its request is never sent, and the channel never sees it: it doesn't load, and keeps no error. Its plain writes made before the throw land, as in `c.batch()`.
-* **Other writes are plain.** A post writes signals, computes, tasks and other channels as any run does: a plain write, which a failure doesn't undo. Only its own channel's writes are guesses.
+* **Other writes are plain.** A post writes signals, links and other channels as any run does: a plain write, which a failure doesn't undo. Only its own channel's writes are guesses.

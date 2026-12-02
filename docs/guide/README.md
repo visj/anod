@@ -2,7 +2,7 @@
 
 The [README](../../README.md) shows what anod is for. This guide is how it works.
 
-1. **[Basics](basics.md)**: the context `c`, roots, signals, computes, effects and subscriptions, and when a write lands.
+1. **[Basics](basics.md)**: the context `c`, roots, signals, computes, links, effects and subscriptions, and when a write lands.
 2. **[Async](async.md)**: tasks and spawns, `c.suspend()` and its steps, the ways to wait, `c.revoke()`, `c.shield()`, running to completion with a post, and what happens to a run that is no longer current.
 3. **[Posts](posts.md)**: channels and the writes to them that take time, `c.post()`.
 4. **[Errors](errors.md)**: `Defect` and its types `Defect.Refuse` and `Defect.Panic`, `c.recover()`, `c.defer()`, and what the caller gets.

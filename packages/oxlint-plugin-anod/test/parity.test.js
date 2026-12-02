@@ -26,6 +26,8 @@ const CASES = [
  ["helper global", `const s = c.signal(0); function h() { return c.get(s); } c.effect((e) => { h(); });`],
  ["subscribe global", `const s = c.signal(0); const t = c.signal(0); c.subscribe(s, (v) => { c.set(t, v); }); c.set(s, 1);`],
  ["peek global in effect", `const s = c.signal(0); c.effect((e) => { c.peek(s); });`],
+ ["link global get read", `const s = c.signal(0); c.effect((e) => { const x = e.link((cc) => c.get(s)); e.get(x); });`],
+ ["link own context", `const s = c.signal(0); c.effect((e) => { const x = e.link((cc) => cc.get(s)); e.get(x); c.set(x, 1); });`],
  ["task global", `const s = c.signal(0); c.effect((e) => { const t = e.task((tc) => c.get(s)); e.get(t); });`],
  ["post global", `const ch = c.channel(0); c.post(ch, (p) => { c.set(ch, 1); });`],
  ["outer effect in effect", `const s = c.signal(0); c.effect((e) => { e.effect((e2) => { e.get(s); }); });`],

@@ -28,7 +28,7 @@ const UNCHECKED = new Set(["peek", "is", "version"]);
 
 /** Methods that make a node owned by the context's node. */
 const OWNED = new Set([
-	"compute", "effect", "task", "spawn", "subscribe",
+	"compute", "link", "effect", "task", "spawn", "subscribe",
 	"html", "text", "show", "prop", "attr", "style", "class",
 	"each", "match", "when", "on", "submit", "model",
 ]);
@@ -37,7 +37,7 @@ const OWNED = new Set([
 const METHODS = new Set([
 	"peek", "set", "touch", "batch", "loading", "error", "cleanup", "is",
 	"refresh", "dispose", "version", "get", "signal", "root",
-	"equal", "refuse", "defer", "recover", "compute", "effect",
+	"equal", "refuse", "defer", "recover", "compute", "link", "effect",
 	"subscribe", "task", "spawn", "post", "channel", "suspend",
 	"shield", "revoke", "mount", "el", "text", "html", "show", "prop",
 	"attr", "style", "class", "on", "submit", "model", "each", "match", "when",
@@ -647,10 +647,13 @@ export class Analysis {
 				return changed;
 			case "effect":
 			case "compute":
+			case "link":
 			case "task":
 			case "spawn": {
 				const bound = !fnLike(args[0]) && fnLike(args[1]);
-				changed = this.setRole(bound ? args[1] : args[0], "run", method, recv, bound ? 1 : 0);
+				/* A link's fn runs as a compute's does. */
+				const kind = method === "link" ? "compute" : method;
+				changed = this.setRole(bound ? args[1] : args[0], "run", kind, recv, bound ? 1 : 0);
 				if ((method === "effect" || method === "spawn") && !this.handles.has(call)) {
 					this.handles.set(call, { t: "handle", kind: method, fn: null, node: call });
 					changed = true;

@@ -2598,18 +2598,6 @@ describe("shields over suspends", () => {
 });
 
 describe("waiting on a task that is written", () => {
-  test("a task waiting on a loading task settles with a plain write to it, and the late load is dropped", async () => {
-    let res!: (value: number) => void;
-    const r = c.task(() => new Promise<number>((x) => (res = x)), 0);
-    const t = c.task((c) => c.suspend(r, (v) => v + 1));
-    c.set(r, 5);
-    await flush();
-    expect(c.peek(t)).toBe(6);
-    res(100);
-    await flush();
-    expect(c.peek(t)).toBe(6);
-    expect(c.peek(r)).toBe(5);
-  });
 
   test("a spawn waiting on a channel whose post fails gets the channel's error, and runs again once the channel is written", async () => {
     const r = c.channel(1);

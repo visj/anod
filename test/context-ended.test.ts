@@ -64,16 +64,6 @@ const endedTask: Record<string, () => TaskReader> = {
 		});
 		c.dispose(t);
 		return kept;
-	},
-	"a write that took the place of its load": () => {
-		let kept!: TaskReader;
-		const t = c.task<number>((c) => {
-			// oxlint-disable-next-line anod/no-context-escape -- what an ended context does
-			kept = c;
-			return new Promise<number>(() => {});
-		});
-		c.set(t, 5);
-		return kept;
 	}
 };
 
@@ -505,27 +495,6 @@ describeProd("a kept c in production is the node", () => {
 		await settle();
 		expect(log).toEqual(["0:stale", "1:current"]);
 		c.dispose(sp);
-	});
-
-	test("a stale listener's version check bails out after a write that took the place of the load", async () => {
-		const d = deferred();
-		const out = c.signal(0);
-		const t = c.task<number>((c) => {
-			const v = c.version();
-			d.promise.then(() => {
-				if (v !== c.version()) {
-					return;
-				}
-				c.set(out, 1);
-			});
-			return c.suspend(new Promise<number>(() => {}));
-		});
-		c.peek(t);
-		c.set(t, 5);
-		d.resolve();
-		await settle();
-		expect([c.peek(t), c.peek(out)]).toEqual([5, 0]);
-		c.dispose(t);
 	});
 
 	test("a stale listener's version check bails out after a disposal: version() is -1", async () => {

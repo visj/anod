@@ -107,18 +107,22 @@ describe("declarations", () => {
         expect(diagnostics[0].includes("exported using 'export type'")).toBe(true);
     });
 
-    test("anod and anod/core export Writable: what c.set() takes", () => {
+    test("anod and anod/core export Writable and Link: what c.set() takes", () => {
         const { diagnostics } = compile(`
-            import { c, type Writable, type Signal, type Compute, type ReadonlySignal } from "./index.js";
+            import { c, type Writable, type Signal, type Compute, type Link, type ReadonlySignal } from "./index.js";
             import type { Writable as CoreWritable } from "./core.js";
             import type { Task, Channel } from "./async.js";
             function reset<T>(node: Writable<T>, value: T): void { c.set(node, value); }
-            declare const s: Signal<number>, k: Compute<number>, t: Task<number>, ch: Channel<number>;
-            reset(s, 1); reset(k, 1); reset(t, 1); reset(ch, 1);
+            declare const s: Signal<number>, l: Link<number>, k: Compute<number>, t: Task<number>, ch: Channel<number>;
+            reset(s, 1); reset(l, 1); reset(ch, 1);
             const w: CoreWritable<number> = s;
             declare const r: ReadonlySignal<number>;
             // @ts-expect-error a readonly signal isn't writable
             reset(r, 1);
+            // @ts-expect-error only a link is a writable compute
+            reset(k, 1);
+            // @ts-expect-error a task is never writable
+            reset(t, 1);
         `);
         expect(diagnostics).toEqual([]);
     });

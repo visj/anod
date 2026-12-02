@@ -30,7 +30,7 @@ import {
 	PANIC,
 	TYPE_SENDER
 } from "./_flags.js";
-import { DEV, checkCurrent, devOwn, devRun } from "./_dev.js";
+import { DEV, checkCurrent, devOwn, devRun, devWritable } from "./_dev.js";
 /**
  * The node classes are imported by name: they are the closure compiler's
  * types as well, and it can't take a type from CORE.
@@ -326,6 +326,9 @@ function channel(value) {
 		checkCurrent(this);
 	}
 	let node = new Compute(keepPrev, FLAG_ASYNC, null, value);
+	if (DEV) {
+		devWritable(node);
+	}
 	/** It never runs: no owner, no deps, and its fn keeps the value. */
 	node._flag = FLAG_ASYNC;
 	return node;
@@ -3603,6 +3606,19 @@ if (DEV) {
 	SpawnContextProto.task = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
 		checkCurrent(this);
 		return ctxNode(this).task(depOrFn, fnOrSeed, optsOrSeed, opts);
+	};
+
+	/**
+	 * @this {!SpawnContext}
+	 * @param {*} depOrFn
+	 * @param {*=} fnOrSeed
+	 * @param {*=} optsOrSeed
+	 * @param {number=} opts
+	 * @returns {!anod.Compute<?>}
+	 */
+	SpawnContextProto.link = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
+		checkCurrent(this);
+		return ctxNode(this).link(depOrFn, fnOrSeed, optsOrSeed, opts);
 	};
 
 	/**

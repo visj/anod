@@ -748,8 +748,9 @@ describe("whoever settled it gets what no handler took", () => {
         expect(w2.is(Status.Disposed)).toBe(true);
     });
 
-    test("c.set(task, v) at idle resumes a waiter whose onResolve throws: the write throws it", async () => {
-        const res = c.task((cx) => cx.suspend(never(), () => 1), 0);
+    test("a resolve at idle resumes a waiter whose onResolve throws: the resolve throws it", async () => {
+        let answer!: (v: number) => void;
+        const res = c.task<number>((cx) => cx.suspend((ok: (v: number) => void) => { answer = ok; }), 0);
         let waiter!: Spawn;
         c.root((r) => {
             waiter = r.spawn((cx) => {
@@ -759,7 +760,7 @@ describe("whoever settled it gets what no handler took", () => {
             });
         });
         await settle();
-        const err = thrown(() => c.set(res, 5));
+        const err = thrown(() => answer(5));
         expect(waiter.is(Status.Disposed)).toBe(true);
         expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("onResolve 5");
@@ -877,8 +878,9 @@ describe("whoever settled it gets what no handler took", () => {
         expect(sp.is(Status.Loading)).toBe(false);
     });
 
-    test("the readers of two waiter tasks of one write fail in two trees: the error holds both", async () => {
-        const res = c.task((cx) => cx.suspend(never(), () => 1), 0);
+    test("the readers of two waiter tasks of one resolve fail in two trees: the error holds both", async () => {
+        let answer!: (v: number) => void;
+        const res = c.task<number>((cx) => cx.suspend((ok: (v: number) => void) => { answer = ok; }), 0);
         const make = (name: string) =>
             c.root((r) => {
                 const t = r.task((cx) => cx.suspend(res, (v) => v * 10));
@@ -891,7 +893,7 @@ describe("whoever settled it gets what no handler took", () => {
         const a = make("A ends");
         const b = make("B ends");
         await settle();
-        const err = thrown(() => c.set(res, 5));
+        const err = thrown(() => answer(5));
         expect(err.type).toBe(Defect.Panic);
         expect(errorsOf(err)).toEqual(["A ends", "B ends"]);
         c.dispose(a);
@@ -1161,5 +1163,25 @@ describe("prev after a failed task run", () => {
         d.resolve(5);
         await settle();
         expect(c.peek(t)).toBe(5);
+    });
+});
+
+describe("a task that fails twice in a row", () => {
+    test("keeps the value from before the first failure for prev", async () => {
+        let res!: (value: unknown) => void, rej!: (error: unknown) => void;
+        const prevs: string[] = [];
+        const t = c.task((c, prev) => {
+            prevs.push(prev);
+            c.suspend((resolve, reject) => { res = resolve; rej = reject; });
+        }, "seed");
+        res("good");
+        c.refresh(t);
+        c.peek(t);
+        rej(new Error("one"));
+        c.refresh(t);
+        c.peek(t);
+        rej(new Error("two"));
+        expect(t.is(Status.Error)).toBe(true);
+        expect(prevs).toEqual(["seed", "good", "good"]);
     });
 });

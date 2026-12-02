@@ -89,8 +89,11 @@ export interface Channel<T = any> extends Signal<T>, Posted {
  */
 export interface Spawn extends Effect {}
 
-/** A node that can be waited on: a task or a channel. */
-export type AsyncSender<T = any> = Task<T> | Channel<T>;
+/**
+ * A node that can be waited on: a task or a channel, or a compute or a
+ * link, which never loads, so a wait on it is settled at once.
+ */
+export type AsyncSender<T = any> = Task<T> | Channel<T> | Compute<T>;
 /**
  * What `c.suspend()` gives for one of its inputs in an array: a
  * sender's or a promise's value, or a plain value as it is. A signal in
@@ -266,7 +269,7 @@ export interface Suspender {
 	 * @see {@link Context.version}, to check staleness by hand instead.
 	 */
 	suspend<T>(input: AsyncSender<T> | PromiseLike<T>): Step<T>;
-	/** Waits on a task, a channel or a thenable, and runs `onResolve` with its value. */
+	/** Waits on a task, a channel, a compute or a thenable, and runs `onResolve` with its value. */
 	suspend<T, R, E = never>(
 		input: AsyncSender<T> | PromiseLike<T>,
 		onResolve: (value: T) => R,

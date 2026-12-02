@@ -52,45 +52,6 @@ describeDev("a context belongs to one activation", () => {
 		expect(ctxs[1].version()).toBe(-1);
 	});
 
-	test("a task's context ends when a write takes the place of its load", () => {
-		const d = deferred();
-		let ctx!: TaskReader;
-		const t = c.task((c) => {
-			// oxlint-disable-next-line anod/no-context-escape -- pins when a kept context ends
-			ctx = c;
-			return c.suspend(d.promise);
-		}, 0);
-		c.peek(t);
-		expect(ctx.version()).not.toBe(-1);
-		c.set(t, 5);
-		expect(c.peek(t)).toBe(5);
-		expect(ctx.version()).toBe(-1);
-	});
-
-	test("a write that takes the place of a load ends the context after its cleanups ran with it, and the step never runs", async () => {
-		const d = deferred<number>();
-		const log: string[] = [];
-		let ctx!: TaskReader;
-		const t = c.task((c) => {
-			// oxlint-disable-next-line anod/no-context-escape -- pins when a kept context ends
-			ctx = c;
-			c.cleanup(() => log.push("cleanup ended=" + (c.version() === -1)));
-			return c.suspend(d.promise, (v) => {
-				log.push("resumed");
-				return v;
-			});
-		}, 0);
-		c.peek(t);
-		c.set(t, 9);
-		expect(ctx.version()).toBe(-1);
-		expect(() => ctx.set(c.signal(0), 1)).toThrow(ENDED);
-		d.resolve(1);
-		await settle();
-		expect(log).toEqual(["cleanup ended=false"]);
-		expect(c.peek(t)).toBe(9);
-		c.dispose(t);
-	});
-
 	test("a bound task's and a bound spawn's context end too", () => {
 		const s = c.signal(0);
 		const ctxs: (TaskContext | SpawnContext)[] = [];

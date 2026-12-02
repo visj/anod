@@ -32,3 +32,9 @@ export const devFree = /** @type {?} */ (void 0);
 
 /** @type {function(Object, Object): void} */
 export const devOwn = /** @type {?} */ (void 0);
+
+/** @type {function(Object): void} */
+export const devWritable = /** @type {?} */ (void 0);
+
+/** @type {function(Object): void} */
+export const checkWritable = /** @type {?} */ (void 0);

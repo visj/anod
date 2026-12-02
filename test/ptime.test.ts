@@ -1,5 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Mode } from "#anod";
+import type { ReadonlySignal } from "#anod";
 
 /**
  * Tests exploring whether _ptime is necessary when the library
@@ -361,7 +362,7 @@ describe("ptime guard: correct usage patterns", () => {
 
         test("20-deep chain propagates correctly across multiple updates", () => {
             const head = c.signal(0);
-            let current = head;
+            let current: ReadonlySignal<number> = head;
             for (let i = 0; i < 20; i++) {
                 let prev = current;
                 current = c.compute(prev, val => val + 1);

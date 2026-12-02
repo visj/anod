@@ -14,7 +14,7 @@ import {
 	Hooks
 } from "./types.js";
 import { AsyncRuntime } from "./art.js";
-import { DEV, checkCurrent, devCall, devFree, devGlobal, devOwn, devRun, enterRun, leaveRun } from "./_dev.js";
+import { DEV, checkCurrent, checkWritable, devCall, devFree, devGlobal, devOwn, devRun, devWritable, enterRun, leaveRun } from "./_dev.js";
 import {
 	DISPOSED,
 	EAGER,
@@ -707,8 +707,29 @@ function subscribe(dep, fn, args) {
 	return node;
 }
 
+/**
+ * Creates a link: a compute that c.set() and c.touch(node, fn) may
+ * write, the write standing until a dependency changes. It is a compute
+ * in every other way: the production build makes it with compute(), and
+ * leaves telling the two apart to the types; the development build
+ * records it, to throw for a write to any other compute (checkWritable).
+ * @this {!Owner}
+ * @param {?} depOrFn
+ * @param {?=} fnOrSeed
+ * @param {?=} optsOrSeed
+ * @param {?=} opts
+ * @returns {!ICompute}
+ */
+function devLink(depOrFn, fnOrSeed, optsOrSeed, opts) {
+	checkCurrent(this);
+	let node = makeCompute(this, 0, depOrFn, fnOrSeed, optsOrSeed, opts);
+	devWritable(node);
+	return node;
+}
+
 /** Install factory methods on Clock, which Root and Effect inherit. */
 ClockProto.compute = compute;
+ClockProto.link = DEV ? devLink : compute;
 ClockProto.effect = effect;
 ClockProto.subscribe = subscribe;
 
@@ -2316,6 +2337,11 @@ function clockTouch(sender, fn) {
 	if (flag & FLAG_DISPOSED) {
 		throw new Error(ILLEGAL_READ);
 	}
+	/** Given fn, a touch writes: a compute or a task takes it only as a
+	 *  link, a touch without fn tells its readers alone. */
+	if (DEV && sender._type & TYPE_RECEIVER && typeof fn === "function") {
+		checkWritable(sender);
+	}
 	if (sender._type & TYPE_RECEIVER && !(flag & FLAG_ASYNC) && typeof fn === "function") {
 		touchCompute(/** @type {!ICompute<T>} */(sender), fn);
 		return;
@@ -2394,6 +2420,9 @@ function ended(node) {
  */
 function clockSet(sender, value) {
 	if (sender._type & TYPE_RECEIVER) {
+		if (DEV) {
+			checkWritable(sender);
+		}
 		writeCompute(/** @type {!ICompute<T>} */(sender), value);
 	} else {
 		write(/** @type {!Signal<T>} */(sender), value);

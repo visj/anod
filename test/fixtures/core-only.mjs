@@ -19,7 +19,7 @@ try {
 	let s = c.signal(1);
 	let log = [];
 	let d = c.compute((cx) => cx.get(s) * 2);
-	let w = c.compute((cx) => cx.get(s) + 1);
+	let w = c.link((cx) => cx.get(s) + 1);
 	let r = c.root((cx) => {
 		cx.effect((ex) => {
 			log.push(ex.get(d));

@@ -191,7 +191,7 @@ function runSeed(seed: number, opts: any = {}) {
 		if (rec.node !== void 0 && gone(rec)) bad(name(rec) + " ran while disposed");
 		const prev = cur(rec);
 		if (prev) {
-			if (loading(prev) && prev.shield && !prev.replacing && (rec.kind === "spawn" || rec.kind === "task")) bad(name(rec) + " re-ran while its shielded run was in flight");
+			if (loading(prev) && prev.shield && (rec.kind === "spawn" || rec.kind === "task")) bad(name(rec) + " re-ran while its shielded run was in flight");
 			if (rec.kind !== "sub") {
 				prev.cleanups.forEach((n: number, k: number) => { if (n !== 1) bad(name(rec) + " re-ran before cleanup " + k + " of its last run ran (" + n + ")"); });
 				prev.finals.forEach((n: number, k: number) => { if (n !== 1) bad(name(rec) + " re-ran before deferred fn " + k + " of its last run ran (" + n + ")"); });
@@ -208,7 +208,7 @@ function runSeed(seed: number, opts: any = {}) {
 	function teardownAt(rec: any, act: any, what: string) {
 		const ranRevokes = act.revokes.every((n: number) => n === 1);
 		const noRevokes = act.revokes.every((n: number) => n === 0);
-		if (act.inFlight || act.revoked || act.replacing) {
+		if (act.inFlight || act.revoked) {
 			if (!ranRevokes) bad(name(rec) + " " + what + " of a run torn down in flight ran before its revoke hooks");
 		} else if (!noRevokes) {
 			bad(name(rec) + " ran revoke hooks of a run that settled");
@@ -260,7 +260,7 @@ function runSeed(seed: number, opts: any = {}) {
 			ev(rec, "revoke " + act.n + "." + k);
 			const n = ++act.revokes[k];
 			if (n > 1) bad(name(rec) + " revoke hook ran " + n + " times");
-			if (!act.inFlight && !act.revoked && !act.replacing) bad(name(rec) + " revoke hook ran for a run that settled");
+			if (!act.inFlight && !act.revoked) bad(name(rec) + " revoke hook ran for a run that settled");
 			act.finals.forEach((m: number) => { if (m !== 0) bad(name(rec) + " revoke hook ran after a deferred fn"); });
 			act.cleanups.forEach((m: number) => { if (m !== 0) bad(name(rec) + " revoke hook ran after a cleanup"); });
 			act.revoked = true;
@@ -713,8 +713,7 @@ function runSeed(seed: number, opts: any = {}) {
 			const l = live().filter((r) => r.kind !== "root" && r.kind !== "nroot");
 			if (!l.length) continue;
 			const t = l[ri(l.length)];
-			if (t.kind === "task" && pick(0.4)) writeTask(t);
-			else op("refresh " + name(t), () => c.refresh(t.node));
+			op("refresh " + name(t), () => c.refresh(t.node));
 		} else if (r < 0.74) {
 			const l = live();
 			if (!l.length) continue;
@@ -734,23 +733,6 @@ function runSeed(seed: number, opts: any = {}) {
 		} else if (r < 0.95 && kept.length && !opts.noKept) {
 			keptOp(kept[ri(kept.length)]);
 		}
-	}
-	/* c.set(task, v) takes the place of a load in flight: the run is revoked
-	 * and torn down, and its c ends (async.md Task, "A task's or spawn's c
-	 * belongs to one run"); on a settled task it is a value, and ends nothing */
-	function writeTask(t: any) {
-		const act = cur(t);
-		const replaces = t.node.is(Status.Loading);
-		if (replaces && act) act.replacing = true;
-		op("write " + name(t) + (replaces ? " in flight" : ""), () => c.set(t.node, 100 + ri(5)));
-		if (!replaces || !act) return;
-		act.replacing = false;
-		act.revokes.forEach((n: number, k: number) => { if (n !== 1) bad(name(t) + " write in flight left revoke hook " + k + " at " + n); });
-		act.finals.forEach((n: number, k: number) => { if (n !== 1) bad(name(t) + " write in flight left deferred fn " + k + " at " + n); });
-		act.cleanups.forEach((n: number, k: number) => { if (n !== 1) bad(name(t) + " write in flight left cleanup " + k + " at " + n); });
-		if (act.ctx.version() !== -1) bad(name(t) + " write in flight left its run's c live");
-		act.inFlight = false;
-		act.revoked = true;
 	}
 	function keptOp(k: any) {
 		const async = k.rec.kind === "spawn" || k.rec.kind === "task";

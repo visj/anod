@@ -259,6 +259,15 @@ anod.Factory.prototype.loading = function (senders) {};
  */
 anod.Factory.prototype.compute = function (depOrFn, fnOrSeed, seedOrOpts, opts) {};
 /**
+ * A compute that c.set() may write: a Compute to the closure compiler.
+ * @param {?} depOrFn
+ * @param {?=} fnOrSeed
+ * @param {?=} seedOrOpts
+ * @param {number=} opts
+ * @return {!anod.Compute<?>}
+ */
+anod.Factory.prototype.link = function (depOrFn, fnOrSeed, seedOrOpts, opts) {};
+/**
  * @param {?} depOrFn
  * @param {?=} fnOrOpts
  * @param {?=} optsOrArgs

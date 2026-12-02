@@ -1,7 +1,7 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Compute } from "#anod";
+import type { Compute, ReadonlySignal } from "#anod";
 
 const tick = () => Promise.resolve();
 
@@ -819,7 +819,7 @@ describe("edge cases", () => {
     describe("stress: deep chain", () => {
         test("50-deep chain propagates correctly", () => {
             const head = c.signal(0);
-            let current = head;
+            let current: ReadonlySignal<number> = head;
             for (let i = 0; i < 50; i++) {
                 const prev = current;
                 current = c.compute(prev, val => val + 1);

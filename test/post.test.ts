@@ -135,7 +135,7 @@ describe("c.post()", () => {
         test("writes a signal and a compute as any run does", () => {
             const ch = c.channel(0);
             const s = c.signal(1);
-            const d = c.compute(() => 1);
+            const d = c.link(() => 1);
             c.post(ch, (c) => {
                 c.set(s, 2);
                 c.set(d, 3);
@@ -1024,9 +1024,9 @@ describe("c.post()", () => {
             expect([c.peek(s), s.is(Status.Error)]).toEqual([2, false]);
         });
 
-        test("on a task: its writes are plain, and it neither loads nor fails the task", () => {
+        test("on a link: its writes are plain, and it neither loads nor fails the link", () => {
             const { request, take } = requests();
-            const t = c.task(() => 1);
+            const t = c.link(() => 1);
             // @ts-expect-error: c.post() takes a channel; this pins a post to another sender
             c.post(t, (c) => {
                 c.set(t, 2);
@@ -1155,179 +1155,6 @@ describe("c.post()", () => {
                 c.set(n, (v) => v + 1);
             });
             expect(c.peek(n)).toBe(101);
-        });
-    });
-
-    describe("a plain write to a task", () => {
-        test("with no post: it is the value at once", () => {
-            let runs = 0;
-            const t = c.task(() => { runs++; return 1; });
-            const seen: number[] = [];
-            c.effect((c) => { seen.push(c.get(t)); });
-            c.set(t, 5);
-            expect([c.peek(t), runs]).toEqual([5, 1]);
-            expect(seen).toEqual([1, 5]);
-        });
-
-        test("an updater runs when its write lands, on the value the task holds then", () => {
-            const t = c.task(() => 1);
-            const log: string[] = [];
-            c.batch(() => {
-                c.set(t, (v) => { log.push("updater " + v); return v + 1; });
-                c.set(t, (v) => { log.push("updater " + v); return v * 10; });
-                log.push("after");
-            });
-            expect(log).toEqual(["after", "updater 1", "updater 2"]);
-            expect(c.peek(t)).toBe(20);
-        });
-
-        test("each write is a step of its own: a value, an updater and a value, in order", () => {
-            const t = c.task(() => 1);
-            const seen: number[] = [];
-            c.effect((c) => { seen.push(c.get(t)); });
-            c.batch(() => {
-                c.set(t, 5);
-                c.set(t, (v) => v + 1);
-                c.set(t, (v) => v * 2);
-            });
-            expect(c.peek(t)).toBe(12);
-            expect(seen).toEqual([1, 12]);
-        });
-
-        test("an updater that throws writes nothing, and loses no other write of the tick", () => {
-            const t = c.task(() => "base");
-            let caught;
-            try {
-                c.batch(() => {
-                    c.set(t, (v) => v + "+a");
-                    c.set(t, () => { throw new Error("upd"); });
-                    c.set(t, (v) => v + "+b");
-                });
-            } catch (err) {
-                caught = err;
-            }
-            expect(caught.type).toBe(Defect.Panic);
-            expect(caught.error.message).toBe("upd");
-            expect([c.peek(t), t.is(Status.Loading)]).toEqual(["base+a+b", false]);
-        });
-
-        test("an updater that throws at idle is thrown by the flush as a PANIC, and the task keeps its value", () => {
-            const t = c.task(() => 0);
-            let caught;
-            try {
-                c.set(t, () => {
-                    throw "upd";
-                });
-            } catch (err) {
-                caught = err;
-            }
-            expect(caught.type).toBe(Defect.Panic);
-            expect(caught.error).toBe("upd");
-            expect(c.peek(t)).toBe(0);
-        });
-
-        /** The write lands when the step ends, so the step's try does not
-         *  catch its updater's throw. The error is an unhandled rejection:
-         *  the spawn's root is not asked (where it should go is open). */
-        test("an updater that throws, written in a step, is not the step's to catch", () => {
-            const out = runIsolated(`
-                const t = c.task(() => 0);
-                const log = [];
-                c.root((rc) => {
-                    rc.recover((e) => log.push("root " + e.error.message));
-                    rc.spawn((c) => {
-                        c.suspend(Promise.resolve(), () => {
-                            try {
-                                c.set(t, () => { throw new Error("upd"); });
-                            } catch (e) {
-                                log.push("caught " + (e !== null && typeof e === "object" && "error" in e ? e.error.message : e));
-                            }
-                        });
-                    });
-                });
-                setTimeout(() => console.log(JSON.stringify({ log, rejected, value: c.peek(t) })), 30);
-            `);
-            expect(out).toEqual({ log: [], rejected: ["upd"], value: 0 });
-        });
-
-        test("an updater that writes its own task: the write it makes lands after its own", () => {
-            const t = c.task(() => "base");
-            c.set(t, (v) => {
-                c.set(t, "inner");
-                return v + "+outer";
-            });
-            expect(c.peek(t)).toBe("inner");
-            const d = c.task(() => "base");
-            c.set(d, (v) => {
-                c.dispose(d);
-                return v + "+u";
-            });
-            expect(() => c.peek(d)).toThrow();
-        });
-
-        test("to a loading task takes the load's place, and its late answer is dropped", async () => {
-            let answer!: (value: number) => void;
-            let revoked = false;
-            const t = c.task((c) => {
-                c.revoke(() => { revoked = true; });
-                return new Promise<number>((resolve) => { answer = resolve; });
-            }, 0);
-            expect(t.is(Status.Loading)).toBe(true);
-            c.set(t, 5);
-            expect([c.peek(t), t.is(Status.Loading), revoked]).toEqual([5, false, true]);
-            answer(9);
-            await tick();
-            expect(c.peek(t)).toBe(5);
-        });
-
-        test("to a loading task resumes what waits on it, with the value", async () => {
-            const t = c.task(() => new Promise(() => {}), 0);
-            let got;
-            const r = c.root((c) => {
-                c.spawn((c) => {
-                    c.suspend(t, (v) => { got = v; });
-                });
-            });
-            await tick();
-            c.set(t, 5);
-            await tick();
-            expect(got).toBe(5);
-            c.dispose(r);
-        });
-
-        test("to a stale task is its value until the load that was due answers, which gets it as prev", async () => {
-            const s = c.signal(1);
-            const prevs: unknown[] = [];
-            const t = c.task((c, prev) => { prevs.push(prev); return Promise.resolve(c.get(s) * 10); });
-            await tick();
-            expect(c.peek(t)).toBe(10);
-            c.set(s, 2);
-            c.set(t, 5);
-            expect(prevs.length).toBe(1);
-            expect(c.peek(t)).toBe(5);
-            expect(t.is(Status.Loading)).toBe(true);
-            await tick();
-            expect(c.peek(t)).toBe(20);
-            expect(prevs).toEqual([void 0, 5]);
-        });
-
-        test("to a task that has never run seeds it: its first run gets the write as prev", async () => {
-            const prevs: string[] = [];
-            const t = c.task((c, prev) => { prevs.push(prev); return Promise.resolve("loaded"); }, "seed", Mode.Lazy);
-            c.set(t, "written");
-            expect(prevs).toEqual([]);
-            expect(c.peek(t)).toBe("written");
-            await tick();
-            expect(prevs).toEqual(["written"]);
-            expect(c.peek(t)).toBe("loaded");
-        });
-
-        test("to a failed task replaces the error", async () => {
-            const t = c.task(() => Promise.reject(new Error("boom")));
-            await tick();
-            expect(t.is(Status.Error)).toBe(true);
-            c.set(t, "fine");
-            expect([t.is(Status.Error), c.peek(t)]).toEqual([false, "fine"]);
         });
     });
 
@@ -1858,7 +1685,7 @@ describe("c.post()", () => {
         });
     });
 
-    describe("nothing a post or a task write runs sees half a batch", () => {
+    describe("nothing a post runs sees half a batch", () => {
         const graph = () => {
             const s = c.signal(1), s2 = c.signal(10);
             const saw: string[] = [];
@@ -1883,38 +1710,6 @@ describe("c.post()", () => {
             expect(payload).toBe("rr(2,20)");
             expect(saw).toEqual(["2,20"]);
             expect(c.peek(rr)).toBe("rr(2,20)");
-        });
-
-        test("a waiter resumed by a write to a loading task reads the whole batch", () => {
-            const { s, s2, saw, x, rr } = graph();
-            const t = c.task(() => new Promise(() => {}), "seed");
-            const w = c.task((c) => {
-                const r = c.get(rr);
-                c.suspend(t, (v) => v + "/" + r);
-            }, void 0, Mode.Eager);
-            saw.length = 0;
-            c.batch(() => {
-                c.set(s, 2);
-                c.set(t, "written");
-                c.set(s2, 20);
-            });
-            expect(saw).toEqual(["2,20"]);
-            expect([c.peek(x), c.peek(rr), c.peek(w)]).toEqual(["2,20", "rr(2,20)", "written/rr(2,20)"]);
-        });
-
-        test("the cleanups of a load that a write takes the place of read the whole batch", () => {
-            const { s, s2 } = graph();
-            const seen: string[] = [];
-            const t = c.task((c) => {
-                c.cleanup(() => { seen.push(c.peek(s) + "/" + c.peek(s2)); });
-                return new Promise(() => {});
-            }, "seed");
-            c.batch(() => {
-                c.set(s, 2);
-                c.set(t, "written");
-                c.set(s2, 20);
-            });
-            expect(seen).toEqual(["2/20"]);
         });
 
         test("a request made before the post's write in one fn still takes its turn on that channel", () => {
@@ -1972,45 +1767,6 @@ describe("c.post()", () => {
             ok();
             expect([c.peek(t), t.is(Status.Loading)]).toEqual(["plain", false]);
             c.dispose(r);
-        });
-
-        test("a write made before the load is answered, in one batch, takes the load's place", () => {
-            let done!: (value: string) => void;
-            const t = c.task((c) => { c.suspend((resolve) => { done = resolve; }); }, "seed");
-            let got;
-            const w = c.task((c) => { c.suspend(t, (v) => { got = v; return v; }); });
-            c.batch(() => {
-                c.set(t, "written");
-                done("answer");
-            });
-            expect([got, c.peek(t), c.peek(w)]).toEqual(["written", "written", "written"]);
-        });
-
-        test("an answer made before a write, in one batch: the write's updater gets the answer", () => {
-            let done!: (value: string) => void;
-            const t = c.task((c) => { c.suspend((resolve) => { done = resolve; }); }, "seed");
-            c.batch(() => {
-                done("answer");
-                c.set(t, (v) => v + "+u");
-            });
-            expect(c.peek(t)).toBe("answer+u");
-        });
-
-        test("what a request writes has landed when the next step runs", () => {
-            const s = c.signal(1);
-            const ch = c.channel(0);
-            const t = c.task(() => new Promise(() => {}), "seed");
-            let saw;
-            const w = c.task((c) => { c.suspend(t, (v) => { saw = "t=" + v + ", s=" + c.peek(s); return v; }); });
-            c.post(ch, (pc) => {
-                pc.suspend((resolve) => {
-                    c.set(s, 2);
-                    c.set(t, "written");
-                    resolve();
-                });
-            });
-            expect(saw).toBe("t=written, s=2");
-            expect(c.peek(w)).toBe("written");
         });
 
         test("a request that posts again without end is stopped as a cycle", () => {

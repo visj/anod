@@ -1,7 +1,7 @@
 import { describe, test, expect, thrown } from "#test-runner";
 import { c, Mode, Status } from "#anod";
 import { Defect } from "#anod-internal";
-import type { Compute, Step, Task } from "#anod";
+import type { Compute, Step, Task, ReadonlySignal } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -354,7 +354,7 @@ describe("a cycle met while a flush checks what to run", () => {
 describe("deep chains", () => {
     test("deep acyclic chains, of single-dep and two-dep computes, are not mistaken for cycles", () => {
         const s = c.signal(0);
-        let one = s;
+        let one: ReadonlySignal<number> = s;
         /** Deeper than the walk's first cycle check, at 1024. */
         for (let i = 0; i < 1500; i++) {
             const p = one;
@@ -589,41 +589,10 @@ describe("a runaway stop and the async work queued with it", () => {
         expect(t.is(Status.Loading)).toBe(false);
     });
 
-    test("a task write from the runaway's last pass is dropped, as its signal writes are", () => {
-        const s = c.signal(0);
-        const t = c.task(() => 0);
-        const other = c.task(() => 0);
-        const r = c.root((r) => {
-            r.effect((c) => {
-                const v = c.get(s);
-                if (v > 0) {
-                    c.set(s, v + 1);
-                }
-            });
-            /** Mirrors s into the task, in every pass. */
-            r.effect((c) => {
-                const v = c.get(s);
-                if (v > 0) {
-                    c.set(t, v);
-                }
-            });
-        });
-        expect(() => c.set(s, 1)).toThrow();
-        c.dispose(r);
-        /** The last pass read s and wrote s + 1 and t = s: both dropped. The
-         *  task holds the pass before's write, one behind the signal. */
-        const last = c.peek(s);
-        expect(last).toBeGreaterThan(1);
-        expect(c.peek(t)).toBe(last - 1);
-        /** And nothing of it lands later, with an unrelated task write. */
-        c.set(other, 1);
-        expect(c.peek(t)).toBe(last - 1);
-    });
-
 
     test("a resolve called in a runaway's last pass settles its task with the flush", () => {
         const s = c.signal(0);
-        const other = c.task(() => 0);
+        const other = c.signal(0);
         let answer: (() => void) | null = null;
         let t!: Task<number>;
         const r = c.root((r) => {

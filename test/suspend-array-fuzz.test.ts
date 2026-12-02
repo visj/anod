@@ -181,7 +181,7 @@ async function fuzz(seed: number, soft: boolean): Promise<string[]> {
 			if (op === 3) {
 				c.set(sigs[i], (v) => v + 1);
 			} else if (op === 4) {
-				c.set(tasks[i], 1000 + k);
+				c.refresh(tasks[i]);
 			} else if (op === 5) {
 				c.set(extra, k);
 			} else if (op === 6) {
