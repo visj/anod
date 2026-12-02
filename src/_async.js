@@ -1613,13 +1613,20 @@ function suspend(source, onResolve, onReject) {
 	let value = source;
 	let failed = false;
 	try {
+		/** A node by class, as the builds rename _flag: a plain object
+		 *  with a short key is a plain value. A task first, the usual
+		 *  wait; then a thenable, which would miss both classes; a
+		 *  signal, which never loads, last. An effect or a spawn holds
+		 *  no value, and is a plain value here. */
 		if (Array.isArray(source)) {
 			value = suspendArray(node, /** @type {!Array<*>} */(source), onResolve, onReject);
-		} else if (isNode(source)) {
+		} else if (source instanceof Compute) {
 			value = suspendTask(node, /** @type {!ICompute<T>} */(source), onResolve, onReject);
 		} else if (typeof source === "function" || isThenable(source)) {
 			waitPromise(node, /** @type {!IThenable<*>} */(source), onResolve, onReject);
 			return;
+		} else if (source instanceof Signal) {
+			value = suspendTask(node, /** @type {!ICompute<T>} */(source), onResolve, onReject);
 		}
 	} catch (err) {
 		/** onReject takes any throw: a task's failure, and misuse, a task
@@ -1770,18 +1777,20 @@ function suspendArray(node, input, onResolve, onReject) {
 	for (i = 0; i < count; i++) {
 		let item = input[i];
 		tasks[(i << 1) + 1] = false;
-		if (isNode(item)) {
+		/** In suspend()'s order: a task, a thenable, a signal. */
+		if (item instanceof Compute) {
+			tasks[i << 1] = /** @type {!ICompute} */(item);
+		} else if (isThenable(item)) {
+			tasks[i << 1] = null;
+			if (promises === null) {
+				promises = [];
+			}
+			promises.push(item, i);
+		} else if (item instanceof Signal) {
 			tasks[i << 1] = /** @type {!ICompute} */(item);
 		} else {
 			tasks[i << 1] = null;
-			if (isThenable(item)) {
-				if (promises === null) {
-					promises = [];
-				}
-				promises.push(item, i);
-			} else {
-				results[i] = item;
-			}
+			results[i] = item;
 		}
 	}
 	/** Fast path: collect the tasks synchronously. A failing task
@@ -2264,18 +2273,6 @@ function suspendWith(node, setup) {
  */
 function callbackFlags(node) {
 	return node._flag & FLAG_LOADING ? FLAG_SUSPEND : FLAG_SUSPEND | FLAG_CALLBACK;
-}
-
-/**
- * Whether `value` is a sender a suspend waits on: a signal, a compute or
- * a task. An effect or a spawn holds no value, and is a plain value
- * there. By class, as the builds rename _flag: a plain object with a
- * short key is a plain value.
- * @param {*} value
- * @returns {boolean}
- */
-function isNode(value) {
-	return value instanceof Compute || value instanceof Signal;
 }
 
 /**
