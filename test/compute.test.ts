@@ -693,8 +693,7 @@ describe("compute", () => {
             const pick = c.signal(true);
             let runs = 0;
             const c1 = c.compute(c => { runs++; return c.get(pick) ? c.get(a) : c.get(b); }, void 0, Mode.Eager | Mode.Lazy | Mode.Stable);
-            // @ts-expect-error: is() takes a Status; this pins what other values read
-            expect([runs, c1.is(Mode.Eager), c1.is(TRACKING)]).toEqual([0, true, false]);
+            expect([runs, c1.is(TRACKING)]).toEqual([0, false]);
             c.set(a, 2);
             expect(runs).toBe(0);
             expect(c.peek(c1)).toBe(2);

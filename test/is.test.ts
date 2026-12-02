@@ -7,7 +7,7 @@ const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
 
 describe("is()", () => {
-    test("reads back EAGER; LAZY only applies at creation, and reads as false", () => {
+    test("the creation options aren't states: EAGER and LAZY read as false", () => {
         const s = c.signal(1);
         const plain = c.compute((cx) => cx.get(s));
         const eager = c.compute((cx) => cx.get(s), void 0, Mode.Eager);
@@ -15,7 +15,7 @@ describe("is()", () => {
         // @ts-expect-error: is() takes a Status; this pins what other values read
         expect([plain.is(Mode.Eager), plain.is(Mode.Lazy)]).toEqual([false, false]);
         // @ts-expect-error: is() takes a Status; this pins what other values read
-        expect(eager.is(Mode.Eager)).toBe(true);
+        expect(eager.is(Mode.Eager)).toBe(false);
         // @ts-expect-error: is() takes a Status; this pins what other values read
         expect(deferred.is(Mode.Lazy)).toBe(false);
         // @ts-expect-error: is() takes a Status; this pins what other values read
@@ -34,7 +34,7 @@ describe("is()", () => {
         const s = c.signal(1);
         const n = c.compute((cx) => cx.get(s), void 0, Mode.Stable | Mode.Eager);
         // @ts-expect-error: is() takes a Status; this pins what other values read
-        expect([n.is(TRACKING), n.is(Mode.Eager), n.is(Mode.Lazy)]).toEqual([false, true, false]);
+        expect([n.is(TRACKING), n.is(Mode.Eager), n.is(Mode.Lazy)]).toEqual([false, false, false]);
     });
 
     test("a bound node never tracks", () => {

@@ -3234,9 +3234,9 @@ SubscribeProto._dispose = function () {
 /* The context methods every run shares. */
 
 /**
- * Whether the node has any of the bits in `flag` set: the creation
- * option EAGER, or a state (DISPOSED, LOADING, ERROR, TRACKING). Any
- * other bit reads as unset, LAZY too: it only applies at creation.
+ * Whether the node has any of the bits in `flag` set: a state
+ * (DISPOSED, LOADING, ERROR, TRACKING). Any other bit reads as unset,
+ * the creation options too: they aren't states.
  * @this {!Disposer}
  * @param {number} flag
  * @returns {boolean}

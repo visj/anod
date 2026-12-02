@@ -152,7 +152,7 @@ const ERROR = FLAG_ERROR;
 const TRACKING = FLAG_TRACKING;
 
 /** The bits is() answers for. Every other bit reads as unset. */
-const PUBLIC = EAGER | TRACKING | DISPOSED | LOADING | ERROR;
+const PUBLIC = TRACKING | DISPOSED | LOADING | ERROR;
 
 export {
 	FLAG_STALE,
