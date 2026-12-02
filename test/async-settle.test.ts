@@ -43,7 +43,7 @@ describe("glitch freedom across async settles", () => {
 	test("a compute over the awaited task, read in the step, is fresh", async () => {
 		const s = c.signal(1);
 		const t = c.task(s, (v, c) => c.suspend(tick(), () => v));
-		const doubled = c.compute(t, (v) => v * 2);
+		const doubled = c.compute(t, (v) => v! * 2);
 		const seen: number[][] = [];
 		c.spawn((c) => {
 			c.suspend(t, (v) => {
@@ -114,7 +114,7 @@ describe("glitch freedom across async settles", () => {
 				return "done";
 			}));
 			c.effect((c) => {
-				seen.push([c.get(s), c.get(t)]);
+				seen.push([c.get(s), c.get(t)!]);
 			});
 		});
 		d.resolve();
@@ -259,7 +259,7 @@ describe("a step that settles a task whose dep changed in the same settle", () =
 		const s = c.signal(0);
 		let resolveOther!: (value: number | PromiseLike<number>) => void;
 		const other = c.task((c) => c.suspend((res) => { resolveOther = res; }), 0);
-		let m!: Compute<string>;
+		let m!: Compute<string | number>;
 		const t = c.task((c) => {
 			if (c.get(s) > 0) {
 				return c.suspend(Promise.resolve(7));
@@ -406,7 +406,7 @@ describe("a node re-run inside an idle settle", () => {
 		});
 		const seen: string[] = [];
 		c.effect((c) => {
-			seen.push(c.loading(X) ? "loading" : c.get(X));
+			seen.push(c.loading(X) ? "loading" : c.get(X)!);
 		});
 		c.spawn((c) => {
 			c.suspend(u, () => {

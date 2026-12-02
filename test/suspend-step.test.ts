@@ -450,9 +450,9 @@ describe("steps: a promise a callback returns is adopted", () => {
 	});
 
 	test("a returned task or signal is the run's value, as the fn's would be", () => {
-		let fromStep!: Task<void>, fromFn!: Task<Task<number>>, fromRes!: Task<void>;
+		let fromStep!: Task<void>, fromFn!: Task<Task<number, undefined>>, fromRes!: Task<void>;
 		const res = c.signal(0);
-		let a!: Task<number>;
+		let a!: Task<number, undefined>;
 		const r = c.root((r) => {
 			a = done(r, 1);
 			fromStep = r.task((cx) => {
@@ -901,7 +901,7 @@ describe("a callback continues the run: what it writes, refreshes or disposes wa
 	});
 
 	test("two writes in a step callback run their common reader once, whatever delivered the callback", async () => {
-		const deliveries: Record<string, (r: Task<number>, d: Deferred<number>) => void> = {
+		const deliveries: Record<string, (r: Task<number, undefined>, d: Deferred<number>) => void> = {
 			promise: (r, d) => d.resolve(5),
 			"refresh with a sync result": (r) => c.refresh(r)
 		};
@@ -1262,7 +1262,7 @@ describe("a loading task's re-run whose first step has settled", () => {
 		);
 		const seen: ((number | boolean)[])[] = [];
 		c.effect((c) => {
-			seen.push([c.loading(t), c.get(t)]);
+			seen.push([c.loading(t), c.get(t)!]);
 		});
 		ds[0].resolve();
 		await settle();

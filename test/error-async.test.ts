@@ -336,7 +336,7 @@ describe("Defect identity through suspends", () => {
             return cx.suspend(src, (v) => v);
         });
         await settle();
-        expect(c.peek(src).type).toBe(Defect.Refuse);
+        expect(c.peek(src)!.type).toBe(Defect.Refuse);
         expect(c.peek(t)).toBe(c.peek(src));
     });
 

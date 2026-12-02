@@ -41,7 +41,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 
 	test("a loading task calls onResolve once it settles, without a microtask", async () => {
 		const got: unknown[] = [];
-		let g!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; };
+		let g!: { task: Task<unknown, undefined>; resolve: (v: unknown) => void; reject: (e: unknown) => void; };
 		const r = c.root((r) => {
 			g = gate(r);
 			r.spawn((cx) => {
@@ -77,7 +77,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 	});
 
 	test("a task settles with what onResolve returns, and is loading until then", async () => {
-		let g!: ReturnType<typeof gate<number>>, doubled!: Task<number>;
+		let g!: ReturnType<typeof gate<number>>, doubled!: Task<number, undefined>;
 		const r = c.root((r) => {
 			g = gate<number>(r);
 			doubled = r.task<number>((cx) => {
@@ -106,7 +106,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 	});
 
 	test("an error calls onReject with the error, and the task settles with its result", async () => {
-		let g!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; }, safe!: Task<void>, seen!: Defect<unknown>;
+		let g!: { task: Task<unknown, undefined>; resolve: (v: unknown) => void; reject: (e: unknown) => void; }, safe!: Task<void>, seen!: Defect<unknown>;
 		const r = c.root((r) => {
 			g = gate(r);
 			safe = r.task((cx) => {
@@ -149,7 +149,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 	});
 
 	test("an error with no onReject reaches the spawn's recover", async () => {
-		let g!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; };
+		let g!: { task: Task<unknown, undefined>; resolve: (v: unknown) => void; reject: (e: unknown) => void; };
 		const errors: unknown[] = [];
 		const r = c.root((r) => {
 			g = gate(r);
@@ -168,7 +168,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 	});
 
 	test("a throwing onResolve fails the node as PANIC", async () => {
-		let g!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; }, dst!: Task<void>;
+		let g!: { task: Task<unknown, undefined>; resolve: (v: unknown) => void; reject: (e: unknown) => void; }, dst!: Task<void>;
 		const r = c.root((r) => {
 			g = gate(r);
 			dst = r.task((cx) => {
@@ -210,7 +210,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 	test("a re-run before the task settles drops the old callback", async () => {
 		const s = c.signal("a");
 		const got: unknown[] = [];
-		let g!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; };
+		let g!: { task: Task<unknown, undefined>; resolve: (v: unknown) => void; reject: (e: unknown) => void; };
 		const r = c.root((r) => {
 			g = gate(r);
 			r.spawn((cx) => {
@@ -229,7 +229,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 
 	test("disposing the waiting node before the task settles drops the callback", async () => {
 		const got: unknown[] = [];
-		let g!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; }, spawn;
+		let g!: { task: Task<unknown, undefined>; resolve: (v: unknown) => void; reject: (e: unknown) => void; }, spawn;
 		const r = c.root((r) => {
 			g = gate(r);
 			spawn = r.spawn((cx) => {
@@ -314,7 +314,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 				const v = cx.get(s);
 				return cx.suspend(tick(), () => v);
 			});
-			const tenfold = r.compute(task, (v) => v * 10);
+			const tenfold = r.compute(task, (v) => v! * 10);
 			r.spawn((cx) => {
 				cx.suspend(task, (v) => {
 					got.push([v, cx.get(tenfold)]);
@@ -329,7 +329,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 	});
 
 	test("a second suspend while one is pending throws", async () => {
-		let g!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; }, h!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; }, caught;
+		let g!: { task: Task<unknown, undefined>; resolve: (v: unknown) => void; reject: (e: unknown) => void; }, h!: { task: Task<unknown, undefined>; resolve: (v: unknown) => void; reject: (e: unknown) => void; }, caught;
 		const r = c.root((r) => {
 			g = gate(r);
 			h = gate(r);
@@ -395,7 +395,7 @@ describe("c.suspend(tasks, onResolve, onReject)", () => {
 
 	test("loading tasks call onResolve once all have settled", async () => {
 		const got: unknown[] = [];
-		let a!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; }, b!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; };
+		let a!: { task: Task<unknown, undefined>; resolve: (v: unknown) => void; reject: (e: unknown) => void; }, b!: { task: Task<unknown, undefined>; resolve: (v: unknown) => void; reject: (e: unknown) => void; };
 		const r = c.root((r) => {
 			a = gate(r);
 			b = gate(r);
@@ -415,7 +415,7 @@ describe("c.suspend(tasks, onResolve, onReject)", () => {
 	});
 
 	test("a task settles with what onResolve returns for the snapshot", async () => {
-		let a!: ReturnType<typeof gate<number>>, b!: ReturnType<typeof gate<number>>, sum!: Task<number>;
+		let a!: ReturnType<typeof gate<number>>, b!: ReturnType<typeof gate<number>>, sum!: Task<number, undefined>;
 		const r = c.root((r) => {
 			a = gate<number>(r);
 			b = gate<number>(r);
@@ -431,7 +431,7 @@ describe("c.suspend(tasks, onResolve, onReject)", () => {
 	});
 
 	test("a failing member calls onReject", async () => {
-		let a!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; }, b!: { task: Task<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void; };
+		let a!: { task: Task<unknown, undefined>; resolve: (v: unknown) => void; reject: (e: unknown) => void; }, b!: { task: Task<unknown, undefined>; resolve: (v: unknown) => void; reject: (e: unknown) => void; };
 		const errors: unknown[] = [];
 		const r = c.root((r) => {
 			a = gate(r);
@@ -481,7 +481,7 @@ describe("settle order", () => {
 				const v = cx.get(s);
 				return cx.suspend(new Promise<void>((res) => setTimeout(res, 1)), () => v);
 			});
-			const d = r.task((cx) => Promise.resolve(cx.get(t) * 10));
+			const d = r.task((cx) => Promise.resolve(cx.get(t)! * 10));
 			r.spawn((cx) => {
 				cx.suspend([t, d], (values) => {
 					seen.push(values);

@@ -39,7 +39,7 @@ describe("a soft-shielded task", () => {
     const seen: string[] = [];
     const r = c.root((r) => {
       r.effect((cx) => {
-        seen.push(cx.loading(t) ? "loading" : cx.get(t));
+        seen.push(cx.loading(t) ? "loading" : cx.get(t)!);
       });
     });
     c.set(s, 2);
@@ -346,7 +346,7 @@ describe("a soft shield over a returned promise or a chain of steps", () => {
     const seen: string[] = [];
     const r = c.root((r) => {
       r.effect((cx) => {
-        seen.push(cx.loading(t) ? "loading" : cx.get(t));
+        seen.push(cx.loading(t) ? "loading" : cx.get(t)!);
       });
     });
     c.set(s, 2);

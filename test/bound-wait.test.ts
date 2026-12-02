@@ -49,7 +49,7 @@ describe("a task bound to a task", () => {
 		const count = c.task(projects, (list) => list.length);
 		const shown: string[] = [];
 		c.effect((c) => {
-			shown.push(c.loading([user, projects, count]) ? "loading" : c.get(count) + " " + c.get(projects)[0]);
+			shown.push(c.loading([user, projects, count]) ? "loading" : c.get(count) + " " + c.get(projects)![0]);
 		});
 		await settle();
 		expect(shown[shown.length - 1]).toBe("2 t1/a");

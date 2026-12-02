@@ -331,7 +331,9 @@ c.root((c) => {
 
 If `order` changes, the task re-runs, and the steps the old run hadn't reached are dropped: a dropped step never runs, and what it would have received is discarded. A step whose input has settled runs at once, in the same run, so a chain over settled tasks runs in constant stack however long it is.
 
-In TypeScript, `c.suspend()` returns a `Step<T>`, where `T` is what the run settles with. It exists only for the type checker: at run time it is `undefined`, and anod ignores it. It is not a promise, and nothing can await it. Return it from the fn and from each step that continues the run, as above, and the task is typed from the last step: `total` is a `Task<number>`. A fn that doesn't return its step needs the type named, as in `c.task<number>((c) => { c.suspend(...); })`.
+In TypeScript, `c.suspend()` returns a `Step<T>`, where `T` is what the run settles with. It exists only for the type checker: at run time it is `undefined`, and anod ignores it. It is not a promise, and nothing can await it. Return it from the fn and from each step that continues the run, as above, and the task is typed from the last step. A fn that returns a value at once, a thenable or a step, in any mix, settles with what each gives: `c.task((c) => (c.get(cached) ? 5 : c.suspend(load, (n) => n)))` settles with a number either way. A fn that doesn't return its step needs the type named, as in `c.task<number>((c) => { c.suspend(...); })`; the `anod/return-suspend` lint rule flags it.
+
+The types follow the returned step for reads too. A `Task<T, S>` settles with `T`, and before its first load settles a read gives `S`: the seed's type, or `undefined` with no seed. So `total` is a `Task<number, undefined>`, and `c.get(total)` is `number | undefined`, while a wait, `c.suspend(total, (n) => ...)`, or a task or spawn bound to it, gets `number` alone. With a seed of the value's type, `c.task(fn, 0)`, reads are `number` from the start, and a fn that never loads is a `Task<T>` too.
 
 **Loops**: a step that suspends again with itself is a loop. Each turn is a step of its own, so a re-run or a disposal ends it between two turns:
 

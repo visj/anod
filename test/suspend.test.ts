@@ -51,7 +51,7 @@ describe("pull-flow: c.loading() with tasks", () => {
 			if (cx.loading([taskA, taskB, taskC])) {
 				return;
 			}
-			observed = cx.get(taskA) + cx.get(taskB) + cx.get(taskC);
+			observed = cx.get(taskA)! + cx.get(taskB)! + cx.get(taskC)!;
 		});
 
 		expect(runs).toBe(1);
@@ -454,7 +454,7 @@ describe("suspend(task): two-way binding lifecycle", () => {
 
 	test("chained tasks: A awaits B awaits C — all freed on dispose", async () => {
 		const refs = capture(() => {
-			const nodes: (Root | Task<number>)[] = [];
+			const nodes: (Root | Task<number, undefined>)[] = [];
 			const r = c.root((r) => {
 				const taskC = r.task((cx) => cx.suspend(Promise.resolve(1), (v) => v));
 				const taskB = r.task((cx) => {
@@ -684,7 +684,7 @@ describe("ownership: async nodes and disposal", () => {
 
 	test("GC: task with dep + awaiter + revoke hook — all freed", async () => {
 		const refs = capture(() => {
-			const nodes: (Signal<number> | Task<number> | Root)[] = [];
+			const nodes: (Signal<number> | Task<number, undefined> | Root)[] = [];
 			const r = c.root((r) => {
 				const s1 = r.signal(1);
 				const taskA = r.task((cx) => {

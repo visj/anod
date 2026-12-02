@@ -151,7 +151,7 @@ describe("refresh()", () => {
 			const seen: (string | number)[] = [];
 			c.effect((c) => {
 				const v = c.get(t);
-				seen.push(c.loading() ? "loading" : v);
+				seen.push(c.loading() ? "loading" : v!);
 			});
 			await settle();
 			c.refresh(t);
@@ -360,7 +360,7 @@ describe("refresh() of async nodes", () => {
 		});
 		const seen: string[] = [];
 		c.effect((c) => {
-			seen.push(c.loading(t) ? "loading" : c.get(t));
+			seen.push(c.loading(t) ? "loading" : c.get(t)!);
 		});
 		await flush();
 		expect(n).toBe(2);

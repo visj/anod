@@ -537,7 +537,7 @@ describe("a runaway stop and the async work queued with it", () => {
     test("a step that loops on itself is stopped, and its task fails with the cycle", () => {
         const x = c.signal(0);
         const go = c.signal(0);
-        let t!: Task<number>;
+        let t!: Task<number, undefined>;
         c.root((r) => {
             t = r.task<number>((c) => {
                 if (c.get(go) === 0) {
@@ -564,7 +564,7 @@ describe("a runaway stop and the async work queued with it", () => {
         const x = c.signal(0);
         const go = c.signal(0);
         const n = c.signal(0);
-        let t!: Task<number>;
+        let t!: Task<number, undefined>;
         c.root((r) => {
             const u = r.task(() => 5);
             t = r.task<number>((c) => {
@@ -594,7 +594,7 @@ describe("a runaway stop and the async work queued with it", () => {
         const s = c.signal(0);
         const other = c.signal(0);
         let answer: (() => void) | null = null;
-        let t!: Task<number>;
+        let t!: Task<number, undefined>;
         const r = c.root((r) => {
             /** Eager: it runs again in every pass, so every pass has a fresh run to resolve. */
             t = r.task((c) => {

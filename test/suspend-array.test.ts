@@ -210,7 +210,7 @@ describe("suspend([tasks]) keeps its own copy of the array", () => {
 
   test("a member whose re-run changes the array while the wait reads it does not change the wait", async () => {
     const s = c.signal(1);
-    const arr: (Compute<number> | Task<number>)[] = [];
+    const arr: (Compute<number> | Task<number, undefined>)[] = [];
     const a = c.compute((cx) => {
       const v = cx.get(s);
       if (v === 2) {

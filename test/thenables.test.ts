@@ -89,7 +89,7 @@ describe("thenables", () => {
 				setTimeout(() => res(v), 0);
 			}
 		} as unknown as PromiseLike<T>);
-		let fromFn!: Task<number>, fromStep!: Task<number>, fromSetup!: Task<number>, resolve!: (value: number | PromiseLike<number>) => void;
+		let fromFn!: Task<number>, fromStep!: Task<number>, fromSetup!: Task<number, undefined>, resolve!: (value: number | PromiseLike<number>) => void;
 		const got: (number | [number, string, string])[] = [];
 		const r = c.root((r) => {
 			fromFn = r.task(() => later(9));
@@ -177,7 +177,7 @@ describe("thenables", () => {
 				}
 			}) as unknown as PromiseLike<number>);
 			rejects = r.task(() => ({
-				then(res, rej) {
+				then(res: (value: never) => void, rej?: (error: unknown) => void) {
 					rej!(new Error("sync-reject"));
 				}
 			}));

@@ -4,8 +4,8 @@ import type { Signal, Step, Task, TaskReader } from "#anod";
 import type { Deferred } from "#test-runner";
 
 /** A task's dep: a signal it reads, or an earlier task it waits on. */
-type Dep = { sig: true; n: Signal<number>; idx: number } | { sig: false; n: Task<number>; idx: number };
-type Spec = { node: Task<number>; deps: Dep[]; id: number };
+type Dep = { sig: true; n: Signal<number>; idx: number } | { sig: false; n: Task<number, undefined>; idx: number };
+type Spec = { node: Task<number, undefined>; deps: Dep[]; id: number };
 /** A reader of two tasks, and the last pair it saw. */
 type Rec = { a: Spec; b: Spec; last: unknown };
 type Run = Step<number> | PromiseLike<number>;
@@ -48,7 +48,8 @@ async function fuzz(seed: number) {
 	const ri = (n: number) => Math.floor(R() * n);
 	const pending: (() => void)[] = [];
 	const delay = () => new Promise<void>((res) => pending.push(() => res()));
-	const comb = (vals: number[], id: number) => vals.reduce((a, b) => (a * 7 + b) % 100003, id);
+	/** A task read before its first load settles gives undefined: the model reads it the same. */
+	const comb = (vals: readonly (number | undefined)[], id: number) => (vals as number[]).reduce((a, b) => (a * 7 + b) % 100003, id);
 	const KINDS = [0, 2, 3, 5, 6, 7, 8];
 	/** Reads deps in order, a signal with c.get(), a task as a step, then
 	 *  ends with last(c, vals). */

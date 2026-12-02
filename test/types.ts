@@ -34,17 +34,17 @@ declare function org(id: number): Task<{ title: string }>;
 
 c.root((r) => {
 	// One step: a returned promise is adopted
-	expectType<Task<User>>()(r.task((c) => c.suspend(userId, (id) => fetchUser(id))));
+	expectType<Task<User, undefined>>()(r.task((c) => c.suspend(userId, (id) => fetchUser(id))));
 
 	// Two steps
-	expectType<Task<number>>()(
+	expectType<Task<number, undefined>>()(
 		r.task((c) =>
 			c.suspend(userId, (id) => c.suspend(fetchUser(id), (u) => u.name.length))
 		)
 	);
 
 	// One arm returns a value, the other suspends
-	expectType<Task<string>>()(
+	expectType<Task<string, undefined>>()(
 		r.task((c) =>
 			c.suspend(userId, (id) =>
 				id < 0 ? "guest" : c.suspend(org(id), (o) => o.title)
@@ -53,17 +53,17 @@ c.root((r) => {
 	);
 
 	// onReject joins the value
-	expectType<Task<number | null>>()(
+	expectType<Task<number | null, undefined>>()(
 		r.task((c) => c.suspend(userId, (id) => id, () => null))
 	);
 
 	// A step that returns a thenable
-	expectType<Task<string>>()(
+	expectType<Task<string, undefined>>()(
 		r.task((c) => c.suspend(userId, (id) => fetchUser(id).then((u) => u.name)))
 	);
 
 	// Arrays of tasks, resources and promises
-	expectType<Task<string>>()(
+	expectType<Task<string, undefined>>()(
 		r.task((c) =>
 			c.suspend([userId, flag, fetchUser(1)], ([id, on, u]) =>
 				on ? u.name : String(id)
@@ -72,22 +72,22 @@ c.root((r) => {
 	);
 
 	// The setup-fn form
-	expectType<Task<number>>()(r.task((c) => c.suspend<number>((resolve) => resolve(1))));
+	expectType<Task<number, undefined>>()(r.task((c) => c.suspend<number>((resolve) => resolve(1))));
 
 	// A step that isn't returned: name the value
-	expectType<Task<string>>()(
+	expectType<Task<string, undefined>>()(
 		r.task<string>((c) => {
 			c.suspend(userId, (id) => String(id));
 		})
 	);
 
 	// Bound
-	expectType<Task<User>>()(
+	expectType<Task<User, undefined>>()(
 		r.task(userId, (id, c) => c.suspend(fetchUser(id), (u) => u))
 	);
 
 	// A fn that returns a thenable: it is adopted
-	expectType<Task<User>>()(r.task((c) => fetchUser(c.get(userId))));
+	expectType<Task<User, undefined>>()(r.task((c) => fetchUser(c.get(userId))));
 
 	// A step is no promise: awaiting it gives no value
 	r.task(async (c) => {
@@ -117,13 +117,34 @@ c.root((r) => {
 	// @ts-expect-error
 	expectType<Task<string>>()(r.task((c) => c.suspend(userId, (id) => id)));
 
+	// A task's type follows the step it returns; one that may load reads
+	// as its seed too, or undefined, until the first load settles
+	expectType<Task<number>>()(r.task((c) => c.suspend(userId, (id) => id + 1), 0));
+	// A null seed joins the value: reads and waits give number | null
+	expectType<Task<number | null>>()(r.task((c) => c.suspend(userId, (id) => id + 1), null));
+	// A plain value returned beside a step keeps its literal type, as a compute's does in a union
+	expectType<Task<string | 5, undefined>>()(r.task((c) => (c.get(plain) > 0 ? c.suspend(userId, (id) => String(id)) : 5)));
+	expectType<Task<number, undefined>>()(r.task((c) => c.suspend(Promise.resolve(1)), void 0, Mode.Eager));
+	// A read gives the seed's type; a wait gives the settled value alone
+	r.task((c) => {
+		const t = r.task((c) => c.suspend(userId, (id) => id + 1));
+		expectType<number | undefined>()(c.get(t));
+		return c.suspend(t, (v) => {
+			expectType<number>()(v);
+			return v;
+		});
+	});
+	// A task with no seed isn't a task that always has a value
+	const unseeded = r.task((c) => c.suspend(userId, (id) => id));
+	// @ts-expect-error
+	const always: Task<number> = unseeded;
 	// A fn that returns its value at once
 	expectType<Task<number>>()(r.task(() => 1));
 	expectType<Task<User[]>>()(r.task((c, prev) => prev, [] as User[]));
-	expectType<Task<string>>()(r.task(userId, (id) => String(id)));
+	expectType<Task<string, undefined>>()(r.task(userId, (id) => String(id)));
 	expectType<Task<number>>()(r.task(userId, (id, c, prev) => id + prev, 0));
 	// A callback-form fn that names U still types
-	expectType<Task<number>>()(
+	expectType<Task<number, undefined>>()(
 		r.task<number>((c) => {
 			c.suspend(userId, (id) => id);
 		})
@@ -143,7 +164,7 @@ function watch(c: ComputeReader) {
 }
 c.root((r) => {
 	expectType<Compute<string>>()(r.compute(count, (n) => String(n)));
-	expectType<Task<number>>()(r.task(count, async (n) => n + 1));
+	expectType<Task<number, undefined>>()(r.task(count, async (n) => n + 1));
 	r.effect(count, (n, c) => {
 		expectType<number>()(n);
 		// @ts-expect-error: a sync effect has no run in flight to shield
@@ -396,7 +417,7 @@ c.post(cart, (c) => {
 });
 c.root((r) => {
 	expectType<Compute<number>>()(r.compute(cart, (list) => list.length));
-	expectType<Task<number>>()(r.task((c) => c.suspend(cart, (list) => list.length)));
+	expectType<Task<number, undefined>>()(r.task((c) => c.suspend(cart, (list) => list.length)));
 	r.effect((c) => {
 		expectType<User[]>()(c.get(cart));
 		expectType<boolean>()(c.loading(cart));
@@ -554,8 +575,8 @@ c.root((r) => {
 
 /** A setup answers through resolve; an async fn returns its answer. Never both. */
 c.root((r) => {
-	expectType<Task<number>>()(r.task((c) => c.suspend(async () => 5, (n) => n + 1)));
-	expectType<Task<number>>()(r.task((c) => c.suspend(() => fetchUser(1), (u) => u.orgId)));
+	expectType<Task<number, undefined>>()(r.task((c) => c.suspend(async () => 5, (n) => n + 1)));
+	expectType<Task<number, undefined>>()(r.task((c) => c.suspend(() => fetchUser(1), (u) => u.orgId)));
 	r.task<number>((c) => {
 		c.suspend<number>((resolve) => {
 			setTimeout(() => resolve(1), 1);
@@ -574,7 +595,7 @@ c.root((r) => {
 /** A task bound to a task gets its settled value: it waits for each load. */
 c.root((r) => {
 	const user = r.task(userId, (id) => fetchUser(id));
-	expectType<Task<number>>()(r.task(user, (u) => u.orgId));
+	expectType<Task<number, undefined>>()(r.task(user, (u) => u.orgId));
 });
 
 /* c.peek(): a failed compute or task gives its Defect; a signal never holds one. */
@@ -597,7 +618,7 @@ c.root((r) => {
 /* What c.root() returns is a handle: its context is the one its fn is given. */
 const app = c.root((r) => {
 	r.effect((c) => { c.get(plain); });
-	expectType<Task<User>>()(r.task((c) => fetchUser(c.get(plain))));
+	expectType<Task<User, undefined>>()(r.task((c) => fetchUser(c.get(plain))));
 });
 app.recover(() => {});
 // @ts-expect-error: a root's handle is no context
@@ -611,8 +632,8 @@ c.effect(() => {}).effect(() => {});
 
 /* A plain value waited on is its own result; a signal is not waited on. */
 c.root((r) => {
-	expectType<Task<number>>()(r.task((c) => c.suspend(5, (n) => n + 1)));
-	expectType<Task<string>>()(r.task((c) => c.suspend(null, () => "none")));
+	expectType<Task<number, undefined>>()(r.task((c) => c.suspend(5, (n) => n + 1)));
+	expectType<Task<string, undefined>>()(r.task((c) => c.suspend(null, () => "none")));
 	r.spawn((c) => {
 		c.suspend({ id: 1 }, (o) => { expectType<{ id: number }>()(o); });
 		// @ts-expect-error: a fn is a setup or a request, never a plain value
@@ -660,7 +681,7 @@ c.root((r) => {
 
 /* A task that steps in one branch and returns a value in another: name U. */
 c.root((r) => {
-	expectType<Task<number>>()(r.task<number>((c) => (c.get(plain) > 0 ? c.suspend(fetchUser(1), (u) => u.orgId) : 0)));
+	expectType<Task<number, undefined>>()(r.task<number>((c) => (c.get(plain) > 0 ? c.suspend(fetchUser(1), (u) => u.orgId) : 0)));
 });
 
 /* A void 0 seed, passed to reach opts, does not add undefined to U. */
@@ -671,7 +692,7 @@ c.root((r) => {
 	expectType<Compute<number>>()(r.compute(plain, (n, c, prev) => n + prev, 0));
 	// A seed and an option: prev is still the seed's type
 	expectType<Compute<number>>()(r.compute(plain, (n, c, prev) => n + prev, 0, Mode.Eager));
-	expectType<Task<number>>()(r.task((c) => c.suspend(Promise.resolve(c.get(plain))), void 0, Mode.Eager));
+	expectType<Task<number, undefined>>()(r.task((c) => c.suspend(Promise.resolve(c.get(plain))), void 0, Mode.Eager));
 });
 /* A void 0 seed with a named U, and a bound fn typed apart. */
 declare function stepBound(n: number, c: ComputeContext, prev: number | undefined): number;

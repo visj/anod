@@ -85,7 +85,7 @@ describe("a disposed member of an array wait, another member settling in the sam
 	test("the array waiter gets the disposal's PANIC, the same Defect as a single waiter", async () => {
 		let single: Defect<unknown> | null = null;
 		let array: Defect<unknown> | null = null;
-		let x!: Task<number>, t!: Task<number>;
+		let x!: Task<number, undefined>, t!: Task<number, undefined>;
 		let settleX!: (v: number) => void;
 		c.root((r) => {
 			x = r.task<number>((c) => c.suspend((ok: (v: number) => void) => { settleX = ok; }));
@@ -199,7 +199,7 @@ describe("a wait cycle closed by an array, through a task after a loading member
 	test("onReject gets Cycle detected at the suspend, though a member before it still loads", async () => {
 		const gate = deferred<void>();
 		let err: Defect<unknown> | null = null;
-		let a!: Task<number>, b!: Task<string>;
+		let a!: Task<number, undefined>, b!: Task<string>;
 		c.root((r) => {
 			const x = r.task<number>(() => never);
 			a = r.task<number>((c) => c.suspend(gate.promise, () => c.suspend([x, b], () => 1, (e) => {
@@ -268,8 +268,8 @@ describe("a step that settles another task mid-walk", () => {
 describe("a long chain of tasks, each waiting on the one before", () => {
 	function chain(n: number) {
 		let resolve!: (v: number) => void;
-		let head!: Task<number>;
-		let last!: Task<number>;
+		let head!: Task<number, undefined>;
+		let last!: Task<number, undefined>;
 		const r = c.root((r) => {
 			head = r.task<number>((c) => c.suspend((res: (v: number) => void) => {
 				resolve = res;

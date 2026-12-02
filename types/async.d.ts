@@ -39,9 +39,14 @@ export type Resolve<T> = T extends PromiseLike<infer U> ? U : T;
 /**
  * An async compute: a value that comes from elsewhere, over time. Its
  * fn returns a thenable, or waits with `c.suspend()`; while it loads,
- * reads give the previous value. A re-run drops what the old run waited
- * on. A plain `c.set()` is its value from now on, and takes the place
- * of the task's own load, if it is loading.
+ * reads give the previous value, or the seed before the first load
+ * settles. A re-run drops what the old run waited on. Only its fn sets
+ * its value.
+ * @typeParam T - what it settles with: what a wait on it gives
+ * @typeParam S - what a read gives before the first load settles: the
+ *     seed's type, `undefined` with no seed, or `never` for a task that
+ *     has a value from the start. A bare `Task` or `Task<unknown>` takes any
+ *     task
  * @example
  * ```ts
  * const user = c.task(userId, (id, c) =>
@@ -51,7 +56,26 @@ export type Resolve<T> = T extends PromiseLike<infer U> ? U : T;
  * @see {@link Factory.task}
  * @see {@link Context.loading}
  */
-export interface Task<T = any> extends Compute<T> {}
+export interface Task<T = any, S = unknown extends T ? T : never> extends Compute<T | S> {
+	/** For the type checker only: what a wait on it gives. */
+	readonly [SETTLED]: T;
+}
+
+declare const SETTLED: unique symbol;
+
+/**
+ * Whether a run that returns R may still be loading when it is read: R
+ * holds a step or a thenable.
+ */
+type Loads<R> = [Extract<R, Step<any> | PromiseLike<any>>] extends [never] ? false : true;
+
+/**
+ * What a task shows before its first load settles, besides its value:
+ * the seed's type S when the run may load, as Loads tells from what its
+ * fn returns, R, or when it is bound to a task, which it waits for (D).
+ * A task that never loads has its value from the start: nothing.
+ */
+export type Seeded<R, S, D = false> = Loads<R> extends true ? S : D extends true ? S : never;
 
 declare const CHANNEL: unique symbol;
 
@@ -93,13 +117,13 @@ export interface Spawn extends Effect {}
  * A node that can be waited on: a task or a channel, or a compute or a
  * link, which never loads, so a wait on it is settled at once.
  */
-export type AsyncSender<T = any> = Task<T> | Channel<T> | Compute<T>;
+export type AsyncSender<T = any> = Task<T, any> | Channel<T> | Compute<T>;
 /**
  * What `c.suspend()` gives for one of its inputs in an array: a
  * sender's or a promise's value, or a plain value as it is. A signal in
  * the array is read when the last of the others settles.
  */
-export type Settled<T> = T extends AsyncSender<infer U>
+export type Settled<T> = T extends { readonly [SETTLED]: infer U }
 	? U
 	: T extends PromiseLike<infer U>
 		? U
@@ -118,10 +142,11 @@ export interface Step<T> {
 	readonly [STEP]: T;
 }
 /**
- * What a run settles with when a callback returns R: a step's value,
- * what a thenable gives, or R as it is.
+ * What a run settles with when a fn or a callback returns R: a step's
+ * value, what a thenable gives, or R as it is. A Defect (`c.refuse()`)
+ * fails the run, and gives no value.
  */
-export type Outcome<R> = R extends Step<infer U> ? U : Resolve<R>;
+export type Outcome<R> = R extends Step<infer U> ? U : R extends Defect<any> ? never : Resolve<R>;
 
 /** What posts to a channel: the global `c`, roots, effects, spawns and posts. */
 export interface Poster {
@@ -268,11 +293,11 @@ export interface Suspender {
 	 * @see {@link Step}
 	 * @see {@link Context.version}, to check staleness by hand instead.
 	 */
-	suspend<T>(input: AsyncSender<T> | PromiseLike<T>): Step<T>;
+	suspend<X extends AsyncSender | PromiseLike<any>>(input: X): Step<Settled<X>>;
 	/** Waits on a task, a channel, a compute or a thenable, and runs `onResolve` with its value. */
-	suspend<T, R, E = never>(
-		input: AsyncSender<T> | PromiseLike<T>,
-		onResolve: (value: T) => R,
+	suspend<X extends AsyncSender | PromiseLike<any>, R, E = never>(
+		input: X,
+		onResolve: (value: Settled<X>) => R,
 		onReject?: (error: Defect) => E
 	): Step<Outcome<R> | Outcome<E>>;
 	/* A setup before a request: in this order, resolve keeps its type. */
@@ -437,109 +462,120 @@ declare module "./internal.js" {
 		/**
 		 * Creates a task: an async compute. Its fn returns the value, a
 		 * thenable, or the step of a `c.suspend()`; while it loads, reads
-		 * give the previous value. Like a compute, it runs now, and then
-		 * only when read after a dependency changed. A re-run revokes the
-		 * run in flight, and drops what it waited on.
-		 * @param fn - `fn(c, prev)`
-		 * @param seed - the value until the first load settles
+		 * give the previous value, or the seed before the first load
+		 * settles. Like a compute, it runs now, and then only when read
+		 * after a dependency changed. A re-run revokes the run in flight,
+		 * and drops what it waited on.
+		 *
+		 * Its type follows what fn returns: return the step, and the task
+		 * settles with what the last step gives. A fn that can load reads
+		 * as the seed's type too, or `undefined` with no seed, until its
+		 * first load settles.
+		 * @param fn - `fn(c, prev)`: prev is the last value, or the seed
+		 * @param seed - the value until the first load settles: with one
+		 *     of the value's type, reads give that type from the start
 		 * @param opts - a {@link Mode}
 		 * @example
 		 * ```ts
-		 * const posts = c.task((c) => api.posts(c.get(userId)), []);
+		 * const posts = c.task((c) => api.posts(c.get(userId)), []); // Task<Post[]>
+		 * const user = c.task((c) => c.suspend(api.user(c.get(userId)))); // Task<User, undefined>
 		 * ```
 		 * @see {@link Task}
 		 * @see {@link TaskContext.revoke}
 		 */
-		task<U>(
-			fn: (c: TaskReader, prev: Resolve<U>) => PromiseLike<U> | Step<U> | U | Defect<any>,
-			seed?: Resolve<U>,
+		task<T>(
+			fn: (c: TaskReader, prev: T) => T | Step<T> | PromiseLike<T> | Defect<any> | void,
+			seed: T & ({} | null),
 			opts?: Mode
-		): Task<Resolve<U>>;
+		): Task<T>;
 		/**
 		 * Creates a task: an async compute. Its fn returns the value, a
-		 * thenable, or the step of a `c.suspend()`; while it loads, reads
-		 * give the previous value. A re-run revokes the run in flight.
+		 * thenable, or the step of a `c.suspend()`. Its type follows what
+		 * fn returns; a fn that can load reads as the seed's type too, or
+		 * `undefined` with no seed, until its first load settles.
+		 * @param fn - `fn(c, prev)`: prev is the last value, or the seed
+		 * @param seed - the value until the first load settles
+		 * @param opts - a {@link Mode}
 		 * @see {@link Task}
 		 */
-		task<U>(fn: (c: TaskReader, prev: U) => U | Defect<any>, seed: U, opts?: Mode): Task<U>;
-		/**
-		 * Creates a task: an async compute. Its fn returns the value, a
-		 * thenable, or the step of a `c.suspend()`; while it loads, reads
-		 * give the previous value. A re-run revokes the run in flight.
-		 * @see {@link Task}
-		 */
-		task<U>(
-			fn: (c: TaskReader, prev: U | undefined) => U | Defect<any>,
-			seed?: U,
+		task<R, S = undefined>(
+			fn: (c: TaskReader, prev: Outcome<R> | S) => R,
+			seed?: S,
 			opts?: Mode
-		): Task<U>;
+		): Task<Outcome<R>, Seeded<R, S>>;
 		/**
-		 * Creates a task: an async compute. Its fn returns the value, a
-		 * thenable, or the step of a `c.suspend()`; while it loads, reads
-		 * give the previous value. A re-run revokes the run in flight.
-		 * A fn that doesn't return its step names U: `c.task<number>(...)`.
+		 * Creates a task that settles with T, named: for a fn that doesn't
+		 * return its step. With no seed, reads give `undefined` until the
+		 * first load settles.
 		 * @see {@link Task}
 		 */
-		task<U>(
-			fn: (c: TaskReader, prev: U) => void,
-			seed?: U,
+		task<T>(
+			fn: (c: TaskReader, prev: T | undefined) => T | Step<T> | PromiseLike<T> | Defect<any> | void,
+			seed?: undefined,
 			opts?: Mode
-		): Task<U>;
+		): Task<T, undefined>;
 		/**
 		 * Creates a task bound to one dep. Bound to a task, it waits for
 		 * each load, and fn runs on the value it settles with: a chain of
-		 * tasks needs no check for a value that isn't there yet.
+		 * tasks needs no check for a value that isn't there yet. Until its
+		 * first run settles, it reads as the seed, or `undefined`.
 		 * @param dep - the sender it derives from
 		 * @param fn - `fn(value, c, prev)`
+		 * @param seed - the value until the first run settles
+		 * @param opts - a {@link Mode}
 		 * @example
 		 * ```ts
 		 * const user = c.task(userId, (id) => api.user(id));
 		 * const projects = c.task(user, ({ team }) => api.projects(team));
 		 * ```
-		 */
-		task<T, U>(
-			dep: ReadonlySignal<T>,
-			fn: (val: T, c: TaskContext, prev: Resolve<U>) => PromiseLike<U> | Step<U> | U | Defect<any>,
-			seed?: Resolve<U>,
-			opts?: Mode
-		): Task<Resolve<U>>;
-		/**
-		 * Creates a task bound to one dep: an async compute. Bound to a
-		 * task, it waits for each load, and fn runs on the value it
-		 * settles with. A re-run revokes the run in flight.
 		 * @see {@link Task}
 		 */
-		task<T, U>(
-			dep: ReadonlySignal<T>,
-			fn: (val: T, c: TaskContext, prev: U) => U | Defect<any>,
-			seed: U,
+		task<X extends ReadonlySignal<any>, T>(
+			dep: X,
+			fn: (val: Settled<X>, c: TaskContext, prev: T) => T | Step<T> | PromiseLike<T> | Defect<any> | void,
+			seed: T & ({} | null),
 			opts?: Mode
-		): Task<U>;
+		): Task<T>;
 		/**
-		 * Creates a task bound to one dep: an async compute. Bound to a
-		 * task, it waits for each load, and fn runs on the value it
-		 * settles with. A re-run revokes the run in flight.
+		 * Creates a task bound to one dep. Bound to a task, it waits for
+		 * each load, and fn runs on the value it settles with. Until its
+		 * first run settles, it reads as the seed, or `undefined`.
+		 * @param dep - the sender it derives from
+		 * @param fn - `fn(value, c, prev)`
+		 * @param seed - the value until the first run settles
+		 * @param opts - a {@link Mode}
 		 * @see {@link Task}
 		 */
-		task<T, U>(
-			dep: ReadonlySignal<T>,
-			fn: (val: T, c: TaskContext, prev: U | undefined) => U | Defect<any>,
-			seed?: U,
+		task<X extends ReadonlySignal<any>, R, S = undefined>(
+			dep: X,
+			fn: (val: Settled<X>, c: TaskContext, prev: Outcome<R> | S) => R,
+			seed?: S,
 			opts?: Mode
-		): Task<U>;
+		): Task<Outcome<R>, Seeded<R, S, X extends { readonly [SETTLED]: any } ? true : false>>;
 		/**
-		 * Creates a task bound to one dep: an async compute. Bound to a
-		 * task, it waits for each load, and fn runs on the value it
-		 * settles with. A re-run revokes the run in flight.
-		 * A fn that doesn't return its step names U: `c.task<number>(...)`.
+		 * Creates a task bound to one dep, its types named: D is the dep's
+		 * value, T what the task settles with. With a seed of T, reads
+		 * give T from the start.
 		 * @see {@link Task}
 		 */
-		task<T, U>(
-			dep: ReadonlySignal<T>,
-			fn: (val: T, c: TaskContext, prev: U) => void,
-			seed?: U,
+		task<D, T>(
+			dep: ReadonlySignal<D>,
+			fn: (val: D, c: TaskContext, prev: T) => T | Step<T> | PromiseLike<T> | Defect<any> | void,
+			seed: T,
 			opts?: Mode
-		): Task<U>;
+		): Task<T>;
+		/**
+		 * Creates a task bound to one dep, its types named: D is the dep's
+		 * value, T what the task settles with. With no seed, reads give
+		 * `undefined` until the first run settles.
+		 * @see {@link Task}
+		 */
+		task<D, T>(
+			dep: ReadonlySignal<D>,
+			fn: (val: D, c: TaskContext, prev: T | undefined) => T | Step<T> | PromiseLike<T> | Defect<any> | void,
+			seed?: undefined,
+			opts?: Mode
+		): Task<T, undefined>;
 
 		/**
 		 * Creates a spawn: an async effect. It runs now and again when
@@ -578,9 +614,9 @@ declare module "./internal.js" {
 		 * each load, and fn runs on the value it settles with.
 		 * @param opts - {@link Mode.Lazy} to wait for the dep's first change
 		 */
-		spawn<T>(
-			dep: ReadonlySignal<T>,
-			fn: (val: T, c: SpawnContext) => PromiseLike<unknown> | Step<unknown> | void,
+		spawn<X extends ReadonlySignal<any>>(
+			dep: X,
+			fn: (val: Settled<X>, c: SpawnContext) => PromiseLike<unknown> | Step<unknown> | void,
 			opts?: Mode.Lazy | Mode.Stable
 		): Spawn;
 		/**
@@ -588,9 +624,9 @@ declare module "./internal.js" {
 		 * Bound to a task, it waits for each load.
 		 * @see {@link Spawn}
 		 */
-		spawn<T, W>(
-			dep: ReadonlySignal<T>,
-			fn: (val: T, c: SpawnContext, args: W) => PromiseLike<unknown> | Step<unknown> | void,
+		spawn<X extends ReadonlySignal<any>, W>(
+			dep: X,
+			fn: (val: Settled<X>, c: SpawnContext, args: W) => PromiseLike<unknown> | Step<unknown> | void,
 			opts: Mode.Lazy | Mode.Stable | undefined,
 			args: W
 		): Spawn;

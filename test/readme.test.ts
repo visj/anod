@@ -42,7 +42,7 @@ describe("README", () => {
 		const r = c.root((c) => {
 			const results = c.task(query, (q, c) => fetchJson(`/search?q=${q}`, { signal: cancel(c) }));
 			c.effect((c) => {
-				shown.push(c.loading(results) ? "Searching..." : c.get(results).join(", "));
+				shown.push(c.loading(results) ? "Searching..." : c.get(results)!.join(", "));
 			});
 		});
 		c.set(query, "a");

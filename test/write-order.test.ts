@@ -1,6 +1,6 @@
 import { describe, describeSrc, test, expect, thrown, errorsOf } from "#test-runner";
 import { c, Status, Defect } from "#anod";
-import type { Compute, Effect } from "#anod";
+import type { Compute, Effect, Task } from "#anod";
 
 const tick = () => Promise.resolve();
 const settle = () => tick().then(tick).then(tick);
@@ -96,7 +96,7 @@ describe("a settle and what its waiters write reach a reader in one run", () => 
 			let answer!: (v: number) => void;
 			const s = c.signal(0);
 			const seen: number[][] = [];
-			let t!: ReturnType<typeof c.task<number>>;
+			let t!: Task<number>;
 			const r = c.root((r) => {
 				t = r.task<number>((c) => c.suspend((res: (v: number) => void) => {
 					answer = res;

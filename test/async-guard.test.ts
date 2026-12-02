@@ -706,7 +706,7 @@ describe("a re-run or a disposal around a step's delivery", () => {
 		const s = c.signal(0);
 		const ds = [deferred<number>(), deferred<number>()];
 		const log: string[] = [];
-		let t!: Task<number | undefined>;
+		let t!: Task<number | undefined, undefined>;
 		const r = c.root((r) => {
 			t = r.task((cx) => {
 				const n = cx.get(s);
@@ -825,7 +825,7 @@ describe("writes from a step", () => {
 	 *  any run, and the task settled at the call.) */
 	test("a setup's resolve called from a step settles the waiting task when the step ends", async () => {
 		let resolve!: (value: number) => void;
-		let t!: Task<number>;
+		let t!: Task<number, undefined>;
 		let seenAfter;
 		let seenNext;
 		const r = c.root((r) => {

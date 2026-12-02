@@ -876,7 +876,7 @@ describeSrc("a step that reads a dep far back in _deps", () => {
 		for (let i = 0; i < 12; i++) {
 			sigs.push(c.signal(i));
 		}
-		let node!: Task<number>;
+		let node!: Task<number, undefined>;
 		c.root((r) => {
 			node = r.task<number>((c) => {
 				for (const s of sigs) {

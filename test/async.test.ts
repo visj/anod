@@ -119,8 +119,8 @@ describe("async", () => {
       await settle();
 
       expect(c1.is(Status.Error)).toBe(true);
-      expect(c.peek(c1).type).toBe(2);
-      expect((c.peek(c1).error as Error).message).toBe("async error");
+      expect(c.peek(c1)!.type).toBe(2);
+      expect((c.peek(c1)!.error as Error).message).toBe("async error");
     });
 
     test("clears error on subsequent successful resolution", async () => {
@@ -1083,7 +1083,7 @@ describe("async", () => {
         if (c.loading([taskA, taskB])) {
           return;
         }
-        observed = c.get(taskA) + c.get(taskB);
+        observed = c.get(taskA)! + c.get(taskB)!;
       });
 
       expect(runs).toBe(1);
@@ -1491,7 +1491,7 @@ describe("EAGER tasks", () => {
     /** README EAGER: computes and tasks re-evaluate at once on a change instead of on read. */
     const api = fakeApi();
     const id = c.signal(1);
-    let t!: Task<unknown>;
+    let t!: Task<unknown, undefined>;
     const r = c.root((r) => {
       t = r.task(id, (i, c) => c.suspend(api(i, cancel(c)), (v) => v), void 0, Mode.Eager);
     });

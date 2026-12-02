@@ -140,7 +140,7 @@ async function scenario(seed: number) {
     const pick = <T,>(list: T[]) => list[Math.floor(rand() * list.length)];
     const nodes: object[] = [];
     const owners: (Root | Effect | Spawn)[] = [];
-    const computes: (Compute<number> | Task<number>)[] = [];
+    const computes: (Compute<number> | Task<number, undefined>)[] = [];
     const pending: (() => void)[] = [];
     let id = 0;
     const reg = <T extends object>(n: T, kind: string): T => {
@@ -149,7 +149,7 @@ async function scenario(seed: number) {
         return n;
     };
     const signals: Signal<number>[] = [0, 1, 2, 3].map((i) => reg(c.signal(i), "s"));
-    const senders = () => ([] as Sender<number>[]).concat(signals, computes.filter((k) => !(k._flag & FLAG_DISPOSED)));
+    const senders = () => ([] as Sender<number | undefined>[]).concat(signals, computes.filter((k) => !(k._flag & FLAG_DISPOSED)));
     const wait = () => {
         let resolve!: () => void;
         const promise = new Promise<void>((r) => (resolve = r));
@@ -165,15 +165,15 @@ async function scenario(seed: number) {
             const a = pick(senders());
             const b = pick(senders());
             if (kind === 0) {
-                computes.push(reg(cx.compute((c) => c.get(a) + c.get(b), void 0, opt()! | (rand() < 0.2 ? Mode.Eager : void 0)!), "k"));
+                computes.push(reg(cx.compute((c) => c.get(a)! + c.get(b)!, void 0, opt()! | (rand() < 0.2 ? Mode.Eager : void 0)!), "k"));
             } else if (kind === 1) {
-                computes.push(reg(cx.compute(a, (v) => v + 1), "kb"));
+                computes.push(reg(cx.compute(a, (v) => v! + 1), "kb"));
             } else if (kind === 2) {
                 computes.push(reg(cx.task<number>((c) => {
                     const v = c.get(a);
                     const k = c.get(b);
                     c.shield();
-                    c.suspend(wait(), () => v + k + c.get(a));
+                    c.suspend(wait(), () => v! + k! + c.get(a)!);
                 }, 0, opt()), "t"));
             } else if (kind === 3 && depth < 2) {
                 owners.push(reg(cx.effect((c) => {
@@ -189,7 +189,7 @@ async function scenario(seed: number) {
                 }), "eb"));
             } else if (kind === 5) {
                 /** A task is the async kind of compute. */
-                const tasks = computes.filter((k): k is Task<number> => (k._flag & FLAG_ASYNC) !== 0 && !(k._flag & FLAG_DISPOSED));
+                const tasks = computes.filter((k): k is Task<number, undefined> => (k._flag & FLAG_ASYNC) !== 0 && !(k._flag & FLAG_DISPOSED));
                 const task = tasks.length > 0 && rand() < 0.5 ? pick(tasks) : null;
                 const late = rand() < 0.5;
                 owners.push(reg(cx.spawn((c) => {
@@ -218,8 +218,8 @@ async function scenario(seed: number) {
             } else if (kind === 7) {
                 reg(cx.subscribe(a, () => {}), "ab");
             } else {
-                computes.push(reg(cx.task<number, number>(a, (v, c) => {
-                    c.suspend(wait(), () => v);
+                computes.push(reg(cx.task<number | undefined, number>(a, (v, c) => {
+                    c.suspend(wait(), () => v!);
                 }), "tb"));
             }
         }

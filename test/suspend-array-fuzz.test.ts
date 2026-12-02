@@ -57,7 +57,7 @@ async function fuzz(seed: number, soft: boolean): Promise<string[]> {
 	/** 0 loads, 1 ends at once, 2 loads on an even dep. */
 	const kinds = Array.from({ length: NT }, () => I(3));
 	const disposed: boolean[] = Array(NT).fill(false);
-	const tasks: Task<number>[] = [];
+	const tasks: Task<number, undefined>[] = [];
 	const wsig = c.signal(0);
 	const extra = c.signal(100);
 	const thenables: Open[] = [];

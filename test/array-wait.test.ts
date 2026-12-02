@@ -327,7 +327,7 @@ describeSrc("an array wait that ends while it binds its tasks", () => {
 		const s = c.signal(0);
 		const so = c.signal(0);
 		const log: [string, unknown[]][] = [];
-		let ti!: Task<number>, sp!: Spawn;
+		let ti!: Task<number, undefined>, sp!: Spawn;
 		c.root((r) => {
 			const old = r.task((c) => (c.get(so) === 0 ? c.suspend(never) : "a"));
 			ti = r.task<number>((c) => {
@@ -366,7 +366,7 @@ describeSrc("an array wait dropped by a re-run", () => {
 		const never = new Promise<never>(() => { });
 		const s = c.signal(0);
 		const k = c.signal(0);
-		let tasks: Task<number>[] = [];
+		let tasks: Task<number, undefined>[] = [];
 		let sp!: Spawn;
 		c.root((r) => {
 			r.effect((c) => {
