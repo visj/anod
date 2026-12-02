@@ -55,7 +55,7 @@ What `c.root()` returns is a handle, not a context: check it with `is()`, and en
 
 A root made in another root's fn, or in an effect's or a spawn's run, is still a tree of its own: its maker's re-run or disposal leaves it alone, and whoever made it disposes it. But the errors it doesn't handle go on to its maker's `c.recover()` handlers, and up from there. A root made on the global `c`, or in a compute's run, has no one above it. In the development build, a root's `c` used from a run of another tree throws.
 
-Create nodes in the run of their owner: the root's fn, or an effect's. A root's or an effect's `c` kept past its run and used to create nodes later, from an event handler or a timer, is not supported: each node it creates stays in its owner's list until the owner runs again or is disposed, so an owner that lives long keeps every one of them, even those disposed on their own. For nodes made on demand, create an effect for them, or use the global `c`, whose nodes nothing owns.
+Create nodes in the run of their owner: the root's fn, or an effect's. A root's or an effect's `c` kept past its run and used to create nodes later, from an event handler or a timer, is not supported: each node it creates belongs to the owner until the owner runs again or is disposed. A compute stays in the owner's list until then, even one disposed on its own, so an owner that lives long collects every one of them. For nodes made on demand, create an effect for them, or use the global `c`, whose nodes nothing owns.
 
 ## Signal
 

@@ -73,7 +73,7 @@ describe("declarations", () => {
             c.spawn((cx) => {});
             c.post;
             c.compute((cx) => cx.channel(0));
-            c.root((cx) => cx.effect((ex) => ex.shield()));
+            c.root((cx) => cx.spawn((sx) => sx.shield()));
             c.compute((cx) => cx.get(c.compute(() => 1)));
         `;
         const alone = compile(source, [corePath]).lines;

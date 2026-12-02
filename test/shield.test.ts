@@ -267,6 +267,7 @@ describe("shield", () => {
       let runs = 0;
       c.effect((cx) => {
         cx.get(s);
+        // @ts-expect-error: a sync effect has no run in flight to shield
         cx.shield();
         runs++;
       });
@@ -278,6 +279,7 @@ describe("shield", () => {
       let cleaned = 0;
       const r = c.root((r) => {
         r.effect((cx) => {
+          // @ts-expect-error: a sync effect has no run in flight to shield
           cx.shield();
           cx.cleanup(() => {
             cleaned++;
@@ -323,6 +325,7 @@ describe("shield", () => {
         r.effect((cx) => {
           cx.cleanup(() => cleaned++);
           if (cx.get(s) > 0) {
+            // @ts-expect-error: a sync effect has no run in flight to shield
             cx.shield();
             throw new Error("boom");
           }
@@ -339,6 +342,7 @@ describe("shield", () => {
         r.recover(() => true);
         r.effect((cx) => {
           cx.cleanup(() => cleaned++);
+          // @ts-expect-error: a sync effect has no run in flight to shield
           cx.shield();
           throw new Error("boom");
         });
@@ -528,6 +532,7 @@ describe("errors under a shield", () => {
       });
       eff = r.effect((cx) => {
         if (cx.get(s) === 1) {
+          // @ts-expect-error: a sync effect has no run in flight to shield
           cx.shield();
           cx.cleanup(() => {
             throw "cleanup";
@@ -573,6 +578,7 @@ describe("errors under a shield", () => {
         log.push("P" + cx.get(s));
         cx.effect((cx2) => {
           cx2.recover((err) => log.push("C:" + err.error));
+          // @ts-expect-error: a sync effect has no run in flight to shield
           cx2.shield();
           throw "c" + c.peek(s);
         });
@@ -591,6 +597,7 @@ describe("errors under a shield", () => {
       r.effect((cx) => {
         log.push("P" + cx.get(s));
         child = cx.effect((cx2) => {
+          // @ts-expect-error: a sync effect has no run in flight to shield
           cx2.shield();
           cx2.defer(() => {
             throw "fin";

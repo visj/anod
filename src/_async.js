@@ -562,8 +562,9 @@ function clearHusk(husk) {
 /**
  * Settles an async compute. Clears loading, resolves waiters, notifies
  * subscribers, and re-runs if a change arrived while a soft shield held
- * the run. It only settles a loading run, and a settle that ends
- * loading is a change whatever the value, so c.equal() has no say.
+ * the run. It only settles a loading run: its end is a change of
+ * loading, which the readers of c.loading() always hear. The value is
+ * a change as a sync result's is, so c.equal() has its say there.
  * Handles both value and error: when FLAG_REFUSE is set, by c.refuse()
  * or by _error(), the value is treated as an error. FLAG_ERROR before
  * the call is the last run's error, which the settle replaces.
@@ -1292,16 +1293,12 @@ function deliverPost(node, value, failed) {
  * the post, a thenable it returns once that settles, and its throw fails
  * it. A failure with no onReject fails it.
  * @param {!Post} node
- * @param {Function | null} fn
+ * @param {!Function} fn
  * @param {*} value
  * @param {boolean} failed
  * @returns {void}
  */
 function stepPost(node, fn, value, failed) {
-	if (fn === null) {
-		endPost(node, value, true);
-		return;
-	}
 	node._flag |= FLAG_RUNNING;
 	let result;
 	try {
@@ -1467,10 +1464,10 @@ function settleLog(task, log, node, failed) {
 }
 
 /**
- * Lets the posts that a log held back try to send their requests, once a
- * post in the log has settled, or the log is gone. Only the oldest post
- * with an unsettled write there can send: every other one still waits
- * for it (canSend).
+ * Lets the posts that a channel's log held back try to send their
+ * requests, once the log is gone with its disposed channel: nothing is
+ * left for them to wait behind. While the log lives, a post that
+ * settles wakes the one at its front instead (settlePost).
  * @param {!Array<*>} log
  * @returns {void}
  */
@@ -2298,22 +2295,18 @@ function startAsync(node, value) {
 }
 
 /**
- * A task that starts loading tells its readers: its value is
- * unchanged, but a reader of
- * c.loading() must run again to see it. The reader checking it, and
- * the others it marked pending, see the change time. Already loading,
- * its readers know. On a first run no reader has run before it, so the
- * stamp is no news to anyone. A task that failed keeps its failure while
+ * A task that starts loading tells the readers of c.loading()
+ * (loadingChanged): its value is unchanged, so no other reader runs.
+ * Already loading, its readers know. A task that failed keeps its failure while
  * it loads again, as it keeps an old value: c.get() throws the same
  * Defect and c.error() returns it. FLAG_ERROR on a loading task marks
  * the error as the last run's, which the settle replaces (a channel
  * never settles here).
  * @param {!ICompute} node
  * @param {number} flag the state before the run
- * @param {number} time
  * @returns {void}
  */
-function startedLoading(node, flag, time) {
+function startedLoading(node, flag) {
 	if (flag & FLAG_ERROR) {
 		node._flag |= FLAG_ERROR;
 	}
@@ -3352,11 +3345,12 @@ function runTask(node, value, state, flag, time, base) {
 			value = failRun(node, err);
 		}
 		/** Nothing delivered yet, or a step waits: loading from here on.
-		 *  Like the promise path, the settle that ends loading notifies
-		 *  even if it resolves to the seed. */
+		 *  Like the promise path, the settle that ends loading tells the
+		 *  readers of c.loading() even if it resolves to the seed; the
+		 *  value's readers hear it only if the value changed. */
 		if (value === REGRET) {
 			node._flag = (node._flag | FLAG_LOADING) & ~FLAG_CALLBACK;
-			startedLoading(node, flag, time);
+			startedLoading(node, flag);
 			return REGRET;
 		}
 		/** The run never started loading: runStep marked it loading only
@@ -3367,7 +3361,7 @@ function runTask(node, value, state, flag, time, base) {
 			settleDeps(node);
 		}
 	} else if (startAsync(node, value)) {
-		startedLoading(node, flag, time);
+		startedLoading(node, flag);
 		return REGRET;
 	}
 	return value;

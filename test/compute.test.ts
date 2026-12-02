@@ -527,7 +527,7 @@ describe("compute", () => {
             const s1 = c.signal(1);
             let prev: unknown = "unset";
             let runs = 0;
-            const c1 = c.compute(s1, (v, c, p) => {
+            const c1 = c.compute<number, number | string>(s1, (v, c, p) => {
                 runs++;
                 prev = p;
                 return v * 2;

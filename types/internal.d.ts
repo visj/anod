@@ -900,12 +900,14 @@ export interface Factory extends Toucher, Creator {
 	 * @param dep - the sender it derives from
 	 * @param fn - `fn(value, c, prev)`
 	 * @param seed - prev on the first run
+	 * @param opts - a {@link Mode}
 	 * @see {@link Compute}
 	 */
 	compute<T, U>(
 		dep: ReadonlySignal<T>,
 		fn: (val: T, c: ComputeContext, prev: U) => U | Defect<any>,
-		seed: U & ({} | null)
+		seed: U & ({} | null),
+		opts?: Mode
 	): Compute<U>;
 	/**
 	 * Creates a compute bound to one dep: fn gets its value, and tracks

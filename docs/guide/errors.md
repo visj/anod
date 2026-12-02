@@ -129,7 +129,7 @@ const age = c.compute((c) => {
 // c.peek(age) is 42, or a Defect: a refuse, or a panic
 ```
 
-`Defect` is exported as a type, so `c.error()` narrows; there is no public constructor.
+`c.error()` returns a `Defect` or `null`, so a check narrows it. There is no need to create a `Defect` yourself: `c.refuse()` and `throw` make them.
 
 ### Recovery
 

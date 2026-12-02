@@ -145,9 +145,8 @@ c.root((r) => {
 	expectType<Task<number>>()(r.task(count, async (n) => n + 1));
 	r.effect(count, (n, c) => {
 		expectType<number>()(n);
+		// @ts-expect-error: a sync effect has no run in flight to shield
 		c.shield();
-		// @ts-expect-error: c.shield(true) was removed
-		c.shield(true);
 	});
 	r.spawn(count, (n, c) => {
 		expectType<number>()(n);
@@ -658,6 +657,8 @@ c.root((r) => {
 	expectType<Compute<number>>()(r.compute(plain, (n) => n, void 0, Mode.Eager));
 	expectType<Compute<number>>()(r.compute((c, prev) => prev + 1, 0));
 	expectType<Compute<number>>()(r.compute(plain, (n, c, prev) => n + prev, 0));
+	// A seed and an option: prev is still the seed's type
+	expectType<Compute<number>>()(r.compute(plain, (n, c, prev) => n + prev, 0, Mode.Eager));
 	expectType<Task<number>>()(r.task((c) => c.suspend(Promise.resolve(c.get(plain))), void 0, Mode.Eager));
 });
 /* A void 0 seed with a named U, and a bound fn typed apart. */

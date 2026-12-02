@@ -59,6 +59,7 @@ describe("a shield under owners", () => {
                 const v = cx.get(s);
                 log.push("O" + v);
                 cx.effect((cx2) => {
+                    // @ts-expect-error: a sync effect has no run in flight to shield
                     cx2.shield();
                     if (v === 0) {
                         cx2.set(s, 1);
@@ -83,9 +84,12 @@ describe("a shield never outlives its activation", () => {
                 saved = cx;
                 const v = cx.get(s);
                 log.push(v);
+                // @ts-expect-error: a sync effect has no run in flight to shield
                 cx.cleanup(() => cx.shield());
+                // @ts-expect-error: a sync effect has no run in flight to shield
                 cx.defer(() => cx.shield());
                 cx.recover(() => {
+                    // @ts-expect-error: a sync effect has no run in flight to shield
                     cx.shield();
                     log.push("rec");
                 });
@@ -94,8 +98,10 @@ describe("a shield never outlives its activation", () => {
                 }
             });
         });
+        // @ts-expect-error: a sync effect has no run in flight to shield
         saved.shield();
         c.set(s, 1);
+        // @ts-expect-error: a sync effect has no run in flight to shield
         saved.shield();
         c.set(s, 2);
         expect(log).toEqual([0, 1, "rec", 2]);

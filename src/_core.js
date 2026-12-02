@@ -2453,7 +2453,8 @@ ClockProto.batch = ComputeProto.batch = function (fn) {
 	if (DEV) {
 		checkCurrent(this);
 	}
-	/** An ended context throws, busy or idle, as its c.set() does. */
+	/** An ended context throws at idle, as its c.set() does; busy, the
+	 *  transaction already running takes fn. */
 	let node = /** @type {!Receiver} */ (DEV ? nodeOf(this) : this);
 	if (IDLE) {
 		ended(node);
@@ -2836,7 +2837,7 @@ ComputeProto._update = function () {
 		if (flag & FLAG_LOADING || waiters) {
 			let cur = this._flag;
 			let failed = (cur & FLAG_ERROR) !== 0;
-			let changed = failed || (flag & FLAG_ERROR) !== 0 || (value !== (prev instanceof Fault ? /** @type {!Fault} */(prev)._val : prev) ? !(cur & FLAG_EQUAL) : (cur & FLAG_MUTABLE) !== 0);
+			let changed = failed || (flag & FLAG_ERROR) !== 0 || (value !== prev ? !(cur & FLAG_EQUAL) : (cur & FLAG_MUTABLE) !== 0);
 			if (changed) {
 				this._ctime = time;
 			}
@@ -4846,7 +4847,7 @@ function stopRunaway(stopped) {
 }
 
 /**
- * Runs fn(a, b, c, d) as a transaction: at idle, what it writes,
+ * Runs fn(a, b, c, d, e, f) as a transaction: at idle, what it writes,
  * refreshes or disposes is queued, and drains once it has returned;
  * busy, fn runs at once, inside the transaction already running. So
  * does anod when it runs user code at idle on its own, such as a settle

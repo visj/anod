@@ -9,7 +9,7 @@ In anod, a value that loads is a node, a side effect that waits is a node, and a
 npm install anod
 ```
 
-About 15 kB minified and gzipped, with no dependencies.
+About 14 kB minified and gzipped, with no dependencies.
 
 ```ts
 import { c } from "anod";

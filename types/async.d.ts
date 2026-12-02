@@ -384,9 +384,28 @@ export interface SpawnContext extends EffectContext, Suspender {
 	 *     c.suspend(fetch(c.get(url), { signal: ctrl.signal }), (res) => show(res));
 	 * });
 	 * ```
-	 * @see {@link EffectContext.shield}, to let the run finish instead.
+	 * @see {@link SpawnContext.shield}, to let the run finish instead.
 	 */
 	revoke(fn: () => void): void;
+	/**
+	 * Lets a spawn's run in flight finish. From the call on, while the
+	 * run loads, a change no longer ends it: the run settles or fails,
+	 * and then runs once more, on the latest values. A change before
+	 * the call ends the run as usual. Disposal doesn't wait, nor does
+	 * an owner that runs again. A run that never loads has nothing to
+	 * hold back.
+	 * @example
+	 * ```ts
+	 * c.spawn((c) => {
+	 *     const query = c.get(search);
+	 *     c.shield(); // the search in flight shows its results, then one more runs
+	 *     c.suspend(api.search(query), (hits) => c.set(results, hits));
+	 * });
+	 * ```
+	 * @see {@link TaskContext.shield}
+	 * @see {@link SpawnContext.revoke}
+	 */
+	shield(): void;
 }
 
 /** The context of an unbound spawn: it tracks what it reads. */
@@ -407,28 +426,6 @@ declare module "./internal.js" {
 	interface Context {
 		/** A channel has no owner: disposing it is up to its maker. */
 		dispose(channel: Channel): void;
-	}
-
-	interface EffectContext {
-		/**
-		 * Lets a spawn's run in flight finish. From the call on, while the
-		 * run loads, a change no longer ends it: the run settles or fails,
-		 * and then runs once more, on the latest values. A change before
-		 * the call ends the run as usual. Disposal doesn't wait, nor does
-		 * an owner that runs again. A run that never loads has nothing to
-		 * hold back.
-		 * @example
-		 * ```ts
-		 * c.spawn((c) => {
-		 *     const query = c.get(search);
-		 *     c.shield(); // the search in flight shows its results, then one more runs
-		 *     c.suspend(api.search(query), (hits) => c.set(results, hits));
-		 * });
-		 * ```
-		 * @see {@link TaskContext.shield}
-		 * @see {@link SpawnContext.revoke}
-		 */
-		shield(): void;
 	}
 
 	interface Factory extends Poster {
@@ -557,7 +554,7 @@ declare module "./internal.js" {
 		 * ```
 		 * @see {@link Spawn}
 		 * @see {@link SpawnContext.revoke}
-		 * @see {@link EffectContext.shield}
+		 * @see {@link SpawnContext.shield}
 		 */
 		spawn(
 			fn: (c: SpawnReader) => PromiseLike<unknown> | Step<unknown> | void,

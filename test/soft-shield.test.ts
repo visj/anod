@@ -322,6 +322,7 @@ describe("a soft-shielded spawn", () => {
     const r = c.root((r) => {
       r.effect((cx) => {
         runs.push(cx.get(s));
+        // @ts-expect-error: a sync effect has no run in flight to shield
         cx.shield();
       });
     });
