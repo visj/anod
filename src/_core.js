@@ -2553,6 +2553,10 @@ function readCompute(node) {
 	if (node._flag & FLAG_STALE || needsUpdate(node)) {
 		FENCE = SEED;
 		node._update();
+	} else {
+		/** No dep changed: up to date, as checkSingle leaves it, so the
+		 *  next read and the next notice see it so. */
+		node._flag &= ~FLAG_PENDING;
 	}
 	return node._flag & FLAG_ERROR ? peekFailed(node) : node._value;
 }

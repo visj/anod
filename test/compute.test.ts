@@ -1,6 +1,7 @@
-import { describe, test, expect } from "#test-runner";
+import { describe, describeSrc, test, expect } from "#test-runner";
 import { c, Mode } from "#anod";
-import { TRACKING } from "#anod-internal";
+import { TRACKING, FLAG_PENDING } from "#anod-internal";
+import type { ReceiverFields } from "#anod-internal";
 import type { Signal } from "#anod";
 
 describe("compute", () => {
@@ -806,5 +807,25 @@ describe("prev after a failed run", () => {
         c.set(s, 2);
         c.set(s, 3);
         expect(seen).toEqual(["ok", "error", "ok"]);
+    });
+});
+
+describeSrc("a peek at idle that finds no dep changed", () => {
+    test("clears the compute's pending flag, as a read inside a run does", () => {
+        const s = c.signal(0);
+        const a = c.compute((c) => c.get(s) >> 1);
+        let runs = 0;
+        const b = c.compute((c) => {
+            runs++;
+            return c.get(a) + 100;
+        });
+        c.set(s, 1); // a runs again to the same value: b is pending
+        expect((b as unknown as ReceiverFields)._flag & FLAG_PENDING).not.toBe(0);
+        expect(c.peek(b)).toBe(100);
+        expect(runs).toBe(1);
+        expect((b as unknown as ReceiverFields)._flag & FLAG_PENDING).toBe(0);
+        c.set(s, 2); // a changes: b runs on its next read
+        expect(c.peek(b)).toBe(101);
+        expect(runs).toBe(2);
     });
 });
