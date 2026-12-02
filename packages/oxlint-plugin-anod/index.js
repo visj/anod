@@ -130,6 +130,13 @@ const rules = {
 			missing: "{{What}} has no `{{method}}()`.",
 		},
 	),
+	"return-suspend": rule(
+		"return-suspend",
+		"Require a task's fn and steps to return the step of their c.suspend().",
+		{
+			statement: "`c.suspend()` in {{what}} isn't returned. The run settles with what its step gives, and the task's type follows only a returned step: write `return c.suspend(...)`.",
+		},
+	),
 	"no-component-default-params": componentArity,
 };
 

@@ -27,7 +27,8 @@ With oxlint (tested with 1.95), in `.oxlintrc.json`:
     "anod/no-handle-as-context": "error",
     "anod/no-detached-context-method": "error",
     "anod/no-async-sync-run": "error",
-    "anod/no-unavailable-context-method": "error"
+    "anod/no-unavailable-context-method": "error",
+    "anod/return-suspend": "error"
   }
 }
 ```
@@ -169,6 +170,10 @@ A method that kind of context doesn't have:
 - `shield()`: only on an effect, a task or a spawn.
 - `refuse()` and `equal()`: only on a compute or a task.
 - `get()`: not on a bound compute's or task's context, nor on a post's.
+
+### return-suspend
+
+A task's `c.suspend()` left as a statement, in the task's fn or in a step that continues the run. The run settles with what the step gives, and the task's TypeScript type follows only a returned step: `c.task((c) => { c.suspend(load, (r) => r.items); })` types as nothing the run gives. Write `return c.suspend(...)`, in the fn and in each step. A branch, a `??` or `||` fallback, or a cast still counts as returned. A spawn's and a post's return is ignored, so their suspends aren't checked, nor are a suspend in a helper and a step stored in a variable.
 
 ### no-component-default-params
 

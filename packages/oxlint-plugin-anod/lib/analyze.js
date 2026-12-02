@@ -76,6 +76,9 @@ const OWNER_KINDS = new Set(["root", "scope", "effect", "spawn"]);
 /** Runs that may not be async: their context ends with their fn. */
 const SYNC_KINDS = new Set(["root", "scope", "effect", "compute"]);
 
+/** Nodes that wrap an expression and give it back as it is. */
+const WRAPPERS = new Set(["ParenthesizedExpression", "TSAsExpression", "TSNonNullExpression", "TSSatisfiesExpression", "TSTypeAssertion", "ChainExpression"]);
+
 /** Array methods that call their fn before they return. */
 const SYNC_METHODS = new Set([
 	"forEach", "map", "filter", "reduce", "reduceRight", "some", "every",
@@ -875,6 +878,7 @@ export class Analysis {
 			const ctxs = contexts(recv);
 			if (ctxs.length > 0) {
 				this.checkAvailable(callee, method, ctxs);
+				if (method === "suspend") this.checkReturned(call, fn, ctxs);
 				if (method !== null && UNCHECKED.has(method)) continue;
 				this.use(callee.object, ctxs, method, fn, callee);
 				continue;
@@ -1266,6 +1270,35 @@ export class Analysis {
 		if (!avail) return;
 		if (ctxs.every((k) => !avail.has(k.kind))) {
 			this.report("no-unavailable-context-method", callee.property, "missing", { method, what: describeAll(ctxs) });
+		}
+	}
+
+	/**
+	 * A task's `c.suspend()` left as a statement in the task's fn or a
+	 * step: the run settles with the step, so the types follow only a
+	 * step that is returned. A suspend in a helper, or assigned, is left
+	 * alone.
+	 */
+	checkReturned(call, fn, ctxs) {
+		if (!fn || !ctxs.every((k) => k.t === "ctx" && k.kind === "task")) return;
+		const encl = fn.node;
+		const up = encl.parent;
+		const callee = up && up.type === "CallExpression" && up.arguments.indexOf(encl) > 0 ? unwrap(up.callee) : null;
+		const step = callee !== null && callee.type === "MemberExpression" && propName(callee) === "suspend";
+		if (!step && !ctxs.some((k) => k.fn === fn)) return;
+		let node = call;
+		let p = call.parent;
+		while (p) {
+			if (WRAPPERS.has(p.type)) { /* (x), x as T, x!, x satisfies T */ }
+			else if (p.type === "ConditionalExpression" && p.test !== node) { /* a branch */ }
+			else if (p.type === "LogicalExpression" && p.right === node) { /* the value it ends with */ }
+			else if (p.type === "SequenceExpression" && p.expressions[p.expressions.length - 1] === node) { /* the last */ }
+			else break;
+			node = p;
+			p = p.parent;
+		}
+		if (p && p.type === "ExpressionStatement") {
+			this.report("return-suspend", call, "statement", { what: step ? "a step" : "a task's fn" });
 		}
 	}
 
