@@ -14,8 +14,8 @@ const settle = async (n = 10) => {
  * A task's loading state and its value are two things a reader can
  * observe. A run that asks c.loading() about a task hears its loading
  * change: it starts, it ends. Every other reader hears only its value
- * change. A task's loading state is a sender of its own, which
- * c.loading() links after the task.
+ * change. The run is what asks: one that called c.loading() hears the
+ * loading of every task it reads, and the next run starts without it.
  */
 
 describe("a load that starts or ends", () => {
@@ -220,7 +220,7 @@ describe("what c.loading() links", () => {
 		}, 0);
 	}
 
-	test("the loading of the tasks it asks about, not of the others the run reads", async () => {
+	test("once it asks about one task, the loading of every task the run reads", async () => {
 		const a = c.signal(0);
 		const b = c.signal(0);
 		const la: Deferred<number>[] = [];
@@ -239,16 +239,47 @@ describe("what c.loading() links", () => {
 		lb[0].resolve(1);
 		await settle();
 		const before = runs;
-		/** B loads again and ends on its value: no change this run reads. */
+		/** B loads again and ends on its value: the run asked c.loading(),
+		 *  so it hears both, though it asked about A alone. */
 		c.set(b, 1);
 		c.peek(B);
+		expect(runs).toBe(before + 1);
 		lb[1].resolve(1);
 		await settle();
-		expect(runs).toBe(before);
-		/** A loads again: its loading is what the run asked about. */
+		expect(runs).toBe(before + 2);
+		/** A loads again. */
 		c.set(a, 1);
 		c.peek(A);
-		expect(runs).toBe(before + 1);
+		expect(runs).toBe(before + 3);
+		c.dispose(r);
+	});
+
+	test("a run that no longer asks no longer hears a load", async () => {
+		const a = c.signal(0);
+		const ask = c.signal(true);
+		const la: Deferred<number>[] = [];
+		const A = reloadable(la, a);
+		let runs = 0;
+		const r = c.root((r) => {
+			r.effect((c) => {
+				if (c.get(ask)) {
+					c.loading(A);
+				} else {
+					c.get(A);
+				}
+				runs++;
+			});
+		});
+		la[0].resolve(1);
+		await settle();
+		c.set(ask, false);
+		const before = runs;
+		/** A loads again and ends on its value: nothing this run reads. */
+		c.set(a, 1);
+		c.peek(A);
+		la[1].resolve(1);
+		await settle();
+		expect(runs).toBe(before);
 		c.dispose(r);
 	});
 

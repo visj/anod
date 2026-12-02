@@ -47,7 +47,7 @@ c.root((c) => {
 c.set(userId, 2);
 ```
 
-A task's loading and its value are told apart. A run that asks `c.loading(task)` runs again when the task starts loading and when it settles. Every other reader runs only when its value changes: a reload that keeps the old value meanwhile, and ends on an equal one, runs nothing that only reads the value. A task that reads another task's value doesn't send a request with the old value when that one reloads; it waits for the new value. A task that re-runs while it is still loading doesn't tell anyone twice.
+A task's loading and its value are told apart. A run that asks `c.loading(task)` runs again when the task starts loading and when it settles, and so it does for every other task it reads. Every other reader runs only when its value changes: a reload that keeps the old value meanwhile, and ends on an equal one, runs nothing that only reads the value. A task that reads another task's value doesn't send a request with the old value when that one reloads; it waits for the new value. A task that re-runs while it is still loading doesn't tell anyone twice.
 
 `c.set(task, value)` is the task's value from now on, as a message pushed by the server or a cached answer is:
 
@@ -137,7 +137,7 @@ anod provides four ways to consume async values, each suited to a different use 
 
 ### 1. Sync check with `c.loading()`
 
-`c.loading(task)` returns `true` if the task is still loading. This lets you branch synchronously without waiting. The current node subscribes to the task, its value and its loading, but does not block. Given an array, it walks it in order and stops at the first task that loads: until that one ends, nothing about the others can change the answer. With none loading, it subscribes to every one's loading.
+`c.loading(task)` returns `true` if the task is still loading. This lets you branch synchronously without waiting. The current node subscribes to the task, and hears its loading as well as its value, but does not block. Given an array, it walks it in order and stops at the first task that loads: until that one ends, nothing about the others can change the answer. With none loading, it has read every one.
 
 ```ts
 import { c } from "anod";

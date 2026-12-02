@@ -59,8 +59,6 @@ class IFiber {
 		this._wseq;
 		/** @type {?} */
 		this._arr;
-		/** @type {?} */
-		this._status;
 	}
 }
 

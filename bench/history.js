@@ -20,7 +20,10 @@ const out = outIndex >= 0 ? args[outIndex + 1] : join(__dirname, 'history.html')
 
 /**
  * commit: the build in the anod columns. control: label → older build's
- * label, and the commit of that build.
+ * label, and the commit of that build. settings: the machine's settings
+ * changed with this run; it needs a control, an older run's build, whose
+ * two timings give the factor that the lines of absolute times divide
+ * out.
  */
 const RUNS = [
     {
@@ -71,6 +74,19 @@ const RUNS = [
             commit: 'a6234fa',
             sync: { 'anod': 'anod-a6234fa', 'anod-ref': 'anod-ref-a6234fa' },
             async: { 'anod': 'anod-a6234fa', 'anod-sync': 'anod-sync-a6234fa' },
+        },
+    },
+    {
+        commit: 'ab7db5f+',
+        title: 'Loading flag, direct promise steps',
+        note: 'Master ab7db5f (34 commits of fixes and removals since 4374a11) with two changes not yet committed: a run that asks c.loading() is marked by a flag instead of linking a status signal per task, and a callback step whose promise settles at idle runs at once instead of through a flush. They recover the async slowdown the fixes caused. Measured beside 4374a11.',
+        settings: 'The CPU runs at its base clock: performance governor, turbo off. It was powersave with turbo before, whose clock varies with heat.',
+        sync: 'reactivity/runs/compare-2026-12-01-23-06.json',
+        async: 'async/runs/compare-2026-12-01-23-33.json',
+        control: {
+            commit: '4374a11',
+            sync: { 'anod': 'anod-4374a11', 'anod-ref': 'anod-ref-4374a11' },
+            async: { 'anod': 'anod-4374a11', 'anod-sync': 'anod-sync-4374a11' },
         },
     },
 ];
@@ -131,10 +147,40 @@ const runs = RUNS.filter(r => !missing.includes(r)).map(r => ({
     commit: r.commit,
     title: r.title,
     note: r.note,
+    settings: r.settings ?? null,
     control: r.control ? r.control.commit : null,
     sync: slim(r.sync, r.control?.sync),
     async: slim(r.async, r.control?.async),
 }));
+
+/**
+ * The machine's settings, as a factor on every time: 1 up to the first
+ * change. At a change, the control build's time in that run over its
+ * time in the run that measured it as its own, anod's geometric mean.
+ */
+let scale = { sync: 1, async: 1 };
+for (const run of runs) {
+    if (run.settings) {
+        const own = runs.find(r => r.commit === run.control);
+        if (!own) {
+            throw new Error(`${run.commit}: its settings change needs ${run.control}'s own run`);
+        }
+        run.factor = {};
+        for (const kind of ['sync', 'async']) {
+            const xs = [];
+            for (const n of run[kind].names) {
+                const a = run[kind].summary[n]?.['anod@control'];
+                const b = own[kind].summary[n]?.['anod'];
+                if (typeof a === 'number' && typeof b === 'number') {
+                    xs.push(Math.log(a / b));
+                }
+            }
+            run.factor[kind] = Math.exp(xs.reduce((s, x) => s + x, 0) / xs.length);
+        }
+        scale = { sync: scale.sync * run.factor.sync, async: scale.async * run.factor.async };
+    }
+    run.scale = scale;
+}
 
 for (const kind of ['sync', 'async']) {
     const first = runs[0][kind].names.join('|');

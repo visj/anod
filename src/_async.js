@@ -89,6 +89,7 @@ const {
 	isActive,
 	keepPrev,
 	link,
+	loadingChanged,
 	makeCompute,
 	makeEffect,
 	needsUpdate,
@@ -206,10 +207,6 @@ function Fiber() {
 	 *  step for a reject, its onReject; once a delivery is held, the value
 	 *  _step takes. */
 	this._arg = null;
-	/** @type {Signal | null} The task's loading state as a sender of its
-	 *  own (statusOf): c.loading() links it, and a change of loading
-	 *  alone stamps and notifies it, not the task. Made on first use. */
-	this._status = null;
 }
 
 /**
@@ -450,7 +447,7 @@ function commitTask(node, value) {
 		node._ctime = now();
 	}
 	if (loading) {
-		statusChanged(node, now());
+		loadingChanged(node);
 	}
 	settleTask(node, changed, since);
 }
@@ -610,7 +607,7 @@ ComputeProto._settle = function (value) {
 	if (changed) {
 		this._ctime = stamp;
 	}
-	statusChanged(this, stamp);
+	loadingChanged(this);
 
 	/** A callback step that ends the run settles it here too: its
 	 *  steps read after the fn has, and may link a dep twice. */
@@ -1092,7 +1089,7 @@ function enterPost(node) {
 	log.push(node, keep);
 	if (!(target._flag & FLAG_LOADING)) {
 		target._flag |= FLAG_LOADING;
-		statusChanged(target, now());
+		loadingChanged(target);
 	}
 }
 
@@ -1394,7 +1391,7 @@ function settlePost(node, value) {
 		if (changed) {
 			target._ctime = now();
 		}
-		statusChanged(target, now());
+		loadingChanged(target);
 		settleTask(target, changed, Infinity);
 		/** What its waiters pulled ran at this time. */
 		tick();
@@ -2186,7 +2183,10 @@ function waitPromise(node, source, onResolve, onReject) {
 
 /**
  * The reaction of waitPromise: runs the step, in a transaction, if the
- * run still waits on it.
+ * run still waits on it. At idle, the step runs at once (relayNow):
+ * nothing is queued before it, so that is where the queue would run it,
+ * without a flush to get there. A thenable that calls back while anod
+ * is busy queues it (runDelivery).
  * @param {*} value
  * @param {boolean} isError
  * @param {AsyncReceiver} node
@@ -2198,7 +2198,25 @@ function waitPromise(node, source, onResolve, onReject) {
 function stepWait(value, isError, node, time, onResolve, onReject) {
 	if (node._flag & FLAG_SUSPEND && isLive(node, time)) {
 		let fn = isError ? onReject : onResolve;
-		transact(runDelivery, node, time, fn, fn !== null && isError ? defect(value) : value);
+		transact(idle() ? relayNow : runDelivery, node, time, fn, fn !== null && isError ? defect(value) : value);
+	}
+}
+
+/**
+ * runDelivery for a step whose thenable settled at idle: the outermost
+ * transaction, with nothing queued. The callback runs now; what it
+ * writes, and the waiters its settle resumes, are queued, as anod is
+ * busy from here on, so nothing nests in it.
+ * @param {AsyncReceiver} node
+ * @param {number} time
+ * @param {Function | null | undefined} fn
+ * @param {*} value
+ * @returns {void}
+ */
+function relayNow(node, time, fn, value) {
+	hold(node, fn, value);
+	if (!isHolding(node)) {
+		relay(node, time);
 	}
 }
 
@@ -2292,40 +2310,7 @@ function startedLoading(node, flag, time) {
 		node._flag |= FLAG_ERROR;
 	}
 	if (!(flag & FLAG_LOADING)) {
-		statusChanged(node, time);
-	}
-}
-
-/**
- * The sender that carries a task's loading state (Fiber._status): a
- * reader of c.loading(task) links it after the task, so a check pulls
- * the task first, which may start it loading, then sees the stamp.
- * @param {Compute} task
- * @returns {Signal}
- */
-function statusOf(task) {
-	let fiber = fiberOf(task);
-	let status = fiber._status;
-	if (status === null) {
-		status = fiber._status = new Signal(void 0);
-	}
-	return status;
-}
-
-/**
- * A task's loading state changed, its value maybe not: only the readers
- * that asked c.loading() about it are told, through its status sender,
- * at `time`. A value change stamps and notifies the task itself, as
- * any write does.
- * @param {Compute} task
- * @param {number} time
- * @returns {void}
- */
-function statusChanged(task, time) {
-	let status = task._fib !== null ? task._fib._status : null;
-	if (status !== null) {
-		status._ctime = time;
-		notify(status, FLAG_STALE);
+		loadingChanged(node);
 	}
 }
 
@@ -3700,8 +3685,6 @@ install({
 	_enterTask: enterTask,
 	_enterSpawn: enterSpawn,
 	_runTask: runTask,
-	_status: statusOf,
-	_statusChanged: statusChanged,
 	_runSpawn: runSpawn,
 	_settleNotify: settleNotify,
 	_dropFiber: dropFiber,

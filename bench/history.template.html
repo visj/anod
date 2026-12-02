@@ -232,8 +232,10 @@ function step(a, b, kind, n, lib) {
     }
     const y = val(A, kind, n, lib);
     if (y == null) return null;
+    /** Across a change of the machine's settings, its factor comes out. */
+    const k = A.scale[kind] / B.scale[kind];
     const p = per(B, kind, n, lib), q = per(A, kind, n, lib);
-    return { r: x / y, lo: Math.min(...p) / Math.max(...q), hi: Math.max(...p) / Math.min(...q), how: 'across nights' };
+    return { r: x / y * k, lo: Math.min(...p) / Math.max(...q) * k, hi: Math.max(...p) / Math.min(...q) * k, how: 'across nights' };
 }
 const agrees = s => s.lo > 1 || s.hi < 1;
 
@@ -395,10 +397,11 @@ function renderSpeed() {
     const kind = state.kind, base = state.base, other = FORMS[kind].find(l => l !== base);
     const chainB = meanSeries(kind, n => chained(kind, base, n));
     const chainO = meanSeries(kind, n => chained(kind, other, n));
-    const raw = lib => meanSeries(kind, n => { const v0 = val(RUNS[0], kind, n, lib); return RUNS.map(r => { const v = val(r, kind, n, lib); return v0 == null || v == null ? null : v / v0; }); });
+    /** Absolute times, with the machine's settings divided out (scale). */
+    const raw = lib => meanSeries(kind, n => { const v0 = val(RUNS[0], kind, n, lib); return RUNS.map(r => { const v = val(r, kind, n, lib); return v0 == null || v == null ? null : v / v0 / r.scale[kind]; }); });
     const rawB = raw(base);
     const ctrl = (() => {
-        const rows = names(kind).map(n => { const v0 = val(RUNS[0], kind, n, base); return RUNS.map(r => { const v = val(r, kind, n, base + '@control'); return v0 == null || v == null ? null : v / v0; }); });
+        const rows = names(kind).map(n => { const v0 = val(RUNS[0], kind, n, base); return RUNS.map(r => { const v = val(r, kind, n, base + '@control'); return v0 == null || v == null ? null : v / v0 / r.scale[kind]; }); });
         return RUNS.map((_, i) => { const xs = rows.map(r => r[i]).filter(v => v != null); return xs.length >= names(kind).length * 0.9 ? geo(xs) : null; });
     })();
     const rivalRaw = rivals(kind).filter(l => !l.startsWith('floor')).map(l => raw(l));
@@ -544,6 +547,7 @@ function renderMultiples() {
 function renderNotes() {
     const items = [
         `<b>Same machine, same method.</b> Every run used the same CPU, node, library versions and runner settings, pinned to the same two P-cores with the other apps closed. Absolute times still drift a percent or two between nights: the grey lines (the other libraries, whose code never changed) show by how much.`,
+        ...RUNS.filter(r => r.settings).map(r => `<b>Settings from ${esc(r.commit)} on.</b> ${esc(r.settings)} Every time is ${times(r.factor.sync)} longer in sync and ${times(r.factor.async)} in async, measured on ${esc(r.control)}, timed under both. The lines of absolute times divide that out; the chained steps and the libraries' ratios are taken within one run, and need nothing.`),
         `<b>Chained steps.</b> When a run timed an older anod build beside the new one, that run's step is the same-run ratio of the two. The page chains those steps from the first run, so the result doesn't depend on which night was a little faster.`,
         `<b>Noise.</b> A step whose per-round range crosses 0% is not a result. The heatmap shows those pale and italic. A lone change of a percent or two on one benchmark usually isn't real either; the geometric means are steadier.`,
         `<b>Left out.</b> Runs with fewer rounds or several jobs in parallel (the quick run of Nov 29, 01:47) and the one-round A/B checks aren't comparable, so they aren't shown. Timeouts and the uSignal Lifecycle cell are left out of every mean.`,

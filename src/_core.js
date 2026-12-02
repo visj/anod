@@ -41,6 +41,7 @@ import {
 	FLAG_SUSPEND,
 	FLAG_TRACKING,
 	FLAG_VISIT,
+	FLAG_WATCH,
 	LAZY,
 	LOADING,
 	PANIC,
@@ -1290,46 +1291,50 @@ function leaveCursor(node) {
 }
 
 /**
- * The tasks the node has read in its current run: c.loading() with no
- * argument takes them as its array. The reads already subscribed, so
- * this only scans. In the sync part of a first run, the deps read so
- * far are _dep1 and the run's DSTACK slice; in a dynamic re-run, the
- * deps stamped with its version, since the others may be dropped after
- * it. A stable node reads the same deps every run, and in a step the
- * deps are linked as they are read, so then every dep counts. Only a
- * task ever loads.
+ * Whether any dep the node has read in its current run is loading:
+ * c.loading() with no argument. The reads already subscribed, so this
+ * only scans. In the sync part of a first run, the deps read so far
+ * are _dep1 and the run's DSTACK slice; in a dynamic re-run, the deps
+ * stamped with its version, since the others may be dropped after it.
+ * A stable node reads the same deps every run, and in a step the deps
+ * are linked as they are read, so then every dep counts.
  * @param {Receiver} node
- * @returns {Array<Sender>}
+ * @returns {boolean}
  */
-function readTasks(node) {
+function depsLoading(node) {
 	let flag = node._flag;
 	let dep = node._dep1;
 	let deps = node._deps;
-	let tasks = [];
 	let version = -1;
 	if (!(flag & FLAG_LOADING) && flag & (FLAG_TRACKING | FLAG_SETUP)) {
 		if (flag & FLAG_SETUP) {
-			/** DSTACK holds pairs from DBASE, as _deps does from 0. */
-			deps = DSTACK.slice(DBASE, DCOUNT);
-		} else {
-			if (flag & FLAG_CURSOR) {
-				leaveCursor(node);
+			if (dep !== null && dep._flag & FLAG_LOADING) {
+				return true;
 			}
-			version = STAMP;
+			for (let i = DBASE; i < DCOUNT; i += 2) {
+				if (DSTACK[i]._flag & FLAG_LOADING) {
+					return true;
+				}
+			}
+			return false;
 		}
+		if (flag & FLAG_CURSOR) {
+			leaveCursor(node);
+		}
+		version = STAMP;
 	}
-	if (dep !== null && (version < 0 || dep._stamp === version) && dep._flag & FLAG_ASYNC) {
-		tasks.push(dep);
+	if (dep !== null && dep._flag & FLAG_LOADING && (version < 0 || dep._stamp === version)) {
+		return true;
 	}
 	if (deps !== null) {
 		for (let i = 0; i < deps.length; i += 2) {
 			let sender = deps[i];
-			if ((version < 0 || sender._stamp === version) && sender._flag & FLAG_ASYNC) {
-				tasks.push(sender);
+			if (sender._flag & FLAG_LOADING && (version < 0 || sender._stamp === version)) {
+				return true;
 			}
 		}
 	}
-	return tasks;
+	return false;
 }
 
 /* Propagation: notify() marks, needsUpdate() and checkRun() pull. */
@@ -1388,6 +1393,41 @@ function notifyAt(node, flag, depth) {
 				!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED))
 			) {
 				sub._receive(depth);
+			}
+		}
+	}
+}
+
+/**
+ * A sender's loading changed, its value maybe not: a load started, or
+ * ended on an equal value. Only the readers whose run asked c.loading()
+ * (FLAG_WATCH) are told, as notify() tells a reader; a change of value
+ * stamps and notifies the sender itself, as any write does.
+ * @param {Sender} node
+ * @returns {void}
+ */
+function loadingChanged(node) {
+	let sub = node._sub1;
+	if (sub !== null) {
+		let flags = sub._flag;
+		if (flags & FLAG_WATCH) {
+			sub._flag = flags | FLAG_STALE;
+			if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED))) {
+				sub._receive(NOTIFY_DEPTH);
+			}
+		}
+	}
+	let subs = node._subs;
+	if (subs !== null) {
+		let count = subs.length;
+		for (let i = 0; i < count; i += 2) {
+			sub = subs[i];
+			let flags = sub._flag;
+			if (flags & FLAG_WATCH) {
+				sub._flag = flags | FLAG_STALE;
+				if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED))) {
+					sub._receive(NOTIFY_DEPTH);
+				}
 			}
 		}
 	}
@@ -1502,7 +1542,10 @@ function needsUpdate(node) {
 			}
 		}
 	}
-	return false;
+	/** No dep's value changed, but a pull may have started a load, and
+	 *  told the node so as it asked c.loading() (loadingChanged): that
+	 *  leaves it stale. The checks below run such a node too. */
+	return (node._flag & FLAG_STALE) !== 0;
 }
 
 /**
@@ -1534,10 +1577,10 @@ function checkSingle(node, depth) {
 		/** A dep that runs is checked by its own run, through others. */
 		throw new Error(CYCLE);
 	}
-	if (dep._ctime > node._time) {
+	if (dep._ctime > node._time || node._flag & FLAG_STALE) {
 		node._update();
 	} else {
-		node._flag &= ~(FLAG_STALE | FLAG_PENDING);
+		node._flag &= ~FLAG_PENDING;
 	}
 }
 
@@ -1574,10 +1617,10 @@ function checkChain(node) {
 		cycleAt(base);
 	}
 	for (; ;) {
-		if (dep._ctime > node._time) {
+		if (dep._ctime > node._time || node._flag & FLAG_STALE) {
 			node._update();
 		} else {
-			node._flag &= ~(FLAG_STALE | FLAG_PENDING);
+			node._flag &= ~FLAG_PENDING;
 		}
 		if (CTOP === base) {
 			return;
@@ -1691,9 +1734,14 @@ function checkRun(node) {
 				}
 			}
 
-			/** No dep changed - clear flags without re-executing. _time
-			 *  stays: it is also the in-flight activation's token. */
-			node._flag &= ~(FLAG_STALE | FLAG_PENDING);
+			/** No dep changed - clear flags without re-executing, unless a
+			 *  pull left it stale (see needsUpdate). _time stays: it is
+			 *  also the in-flight activation's token. */
+			if (node._flag & FLAG_STALE) {
+				node._update();
+			} else {
+				node._flag &= ~FLAG_PENDING;
+			}
 		}
 
 		/**
@@ -1735,8 +1783,13 @@ function checkRun(node) {
 				resumeFrom = idx;
 				continue outer;
 			}
-			/** No more deps — clear parent and keep ascending */
-			parent._flag &= ~(FLAG_STALE | FLAG_PENDING);
+			/** No more deps — clear parent and keep ascending, unless a
+			 *  pull left it stale (see needsUpdate). */
+			if (parent._flag & FLAG_STALE) {
+				parent._update();
+			} else {
+				parent._flag &= ~FLAG_PENDING;
+			}
 			node = parent;
 		}
 		return;
@@ -2570,7 +2623,8 @@ ComputeProto._update = function () {
 				FLAG_SUSPEND |
 				FLAG_CALLBACK |
 				FLAG_REFUSE |
-				FLAG_SOFT
+				FLAG_SOFT |
+				FLAG_WATCH
 			)) |
 		FLAG_RUNNING;
 
@@ -2762,7 +2816,7 @@ ComputeProto._update = function () {
 			}
 			this._value = failed ? new Fault(/** @type {Defect} */(value), prev) : value;
 			if (flag & FLAG_LOADING) {
-				ART._statusChanged(this, time);
+				loadingChanged(this);
 			}
 			/** A waiter that reads it too runs again for a change, and
 			 *  isn't resumed; without one, it is. */
@@ -2940,7 +2994,7 @@ EffectProto._update = function () {
 		failTeardown(this, error, time);
 	}
 	stamp(this, time);
-	this._flag |= FLAG_RUNNING;
+	this._flag = (this._flag & ~FLAG_WATCH) | FLAG_RUNNING;
 
 	/** @type {*} */
 	let value;
@@ -3256,11 +3310,10 @@ EffectProto.defer = ComputeProto.defer = defer;
  * each read as a dep through c.error(), which tracks like c.get() but
  * never throws for an errored task, and stops at the first that loads:
  * the answer depends on that one alone until it ends, and the walk
- * starts over then, as an array wait does. A task's loading state is a
- * sender of its own (statusOf), linked after it: the one that loads, or
- * every one if none does, as any of them that starts loading changes
- * the answer. Only those readers hear a change of loading alone. With
- * no argument, checks what the node has read so far in its run.
+ * starts over then, as an array wait does. The run is marked as asking
+ * (FLAG_WATCH), so a change of a dep's loading alone runs it again;
+ * other readers run only for a change of value. With no argument,
+ * checks what the node has read so far in its run.
  *
  * Usage: `if (c.loading([taskA, taskB])) return;`
  *
@@ -3272,33 +3325,31 @@ function loadingOf(tasks) {
 	if (DEV) {
 		checkCurrent(this);
 	}
-	/** With no argument, the tasks the run has read: linked already. */
-	let read = tasks === void 0;
-	if (read) {
-		/** The global `c` and a root read nothing. */
-		if (!(this._type & TYPE_RECEIVER)) {
+	/** The global `c` and a root read nothing, and never run again. */
+	if (!(this._type & TYPE_RECEIVER)) {
+		if (tasks === void 0) {
 			return false;
 		}
-		tasks = readTasks(this);
-	}
-	let list = Array.isArray(tasks);
-	let count = list ? tasks.length : 1;
-	for (let i = 0; i < count; i++) {
-		let task = list ? /** @type {Array<Sender>} */(tasks)[i] : /** @type {Sender} */(tasks);
-		if (!read) {
-			this.error(task);
+	} else {
+		/** A bound node links its dep alone: it runs for the dep's value,
+		 *  and c.loading() answers when it runs. */
+		if (!(this._flag & FLAG_BOUND)) {
+			this._flag |= FLAG_WATCH;
 		}
+		if (tasks === void 0) {
+			return depsLoading(this);
+		}
+	}
+	if (!Array.isArray(tasks)) {
+		this.error(tasks);
+		return (tasks._flag & FLAG_LOADING) !== 0;
+	}
+	let count = tasks.length;
+	for (let i = 0; i < count; i++) {
+		let task = tasks[i];
+		this.error(task);
 		if (task._flag & FLAG_LOADING) {
-			this.get(ART._status(/** @type {Compute} */(task)));
 			return true;
-		}
-	}
-	/** None loads: any that starts to changes the answer. Only a task
-	 *  ever loads. */
-	for (let i = 0; i < count; i++) {
-		let task = list ? /** @type {Array<Sender>} */(tasks)[i] : /** @type {Sender} */(tasks);
-		if (task._flag & FLAG_ASYNC && !(task._flag & FLAG_DISPOSED)) {
-			this.get(ART._status(/** @type {Compute} */(task)));
 		}
 	}
 	return false;
@@ -4977,6 +5028,7 @@ export const CORE = {
 	isActive,
 	keepPrev,
 	link,
+	loadingChanged,
 	makeCompute,
 	makeEffect,
 	needsUpdate,

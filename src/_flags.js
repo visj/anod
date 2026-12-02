@@ -35,8 +35,7 @@ const FLAG_RUNNING = 1 << 6;
  * The owners (Root, Effect) carry PURGE and RECOVER, and FLAG_VISIT
  * goes on any node. A post's flags are a few of a task's (see Post). A
  * bit that only one kind of node carries is shared with one only
- * another kind carries. Bit 25 is free; 10 is LAZY's, read at
- * creation alone. */
+ * another kind carries. Bit 10 is LAZY's, read at creation alone. */
 /** link() added a sender past the part of _deps it looks through: _deps
  *  may hold a copy, which settleDeps() drops when the activation ends.
  *  Otherwise it holds none, and the settle skips the sweep. A bit left
@@ -98,6 +97,12 @@ const FLAG_REVOKE = 1 << 19;
  *  its own re-run waits, and follows when the run settles or fails. It
  *  holds no owner, and no disposal. */
 const FLAG_SOFT = 1 << 24;
+/** On a receiver: its run asked c.loading(), so it runs again when a
+ *  dep's loading changes alone, as a load starts or ends on an equal
+ *  value (loadingChanged). The run's, not a dep's: it hears the loading
+ *  of every task it reads, not only those it asked about. Each run
+ *  starts without it. */
+const FLAG_WATCH = 1 << 25;
 /** On a node whose _hooks holds a deferred fn: a single fn is one, and
  *  the run's end runs them (clearDefers). See Hooks. */
 const FLAG_DEFER = 1 << 26;
@@ -174,6 +179,7 @@ export {
 	FLAG_CURSOR,
 	FLAG_EAGER,
 	FLAG_SOFT,
+	FLAG_WATCH,
 	FLAG_DEFER,
 	FLAG_REVOKE,
 	FLAG_CALLBACK,

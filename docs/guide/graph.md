@@ -110,9 +110,9 @@ c.root((c) => {
 
 `c.loading(sender)` subscribes to a sender and returns `true` if it is loading. It works with tasks, or any sender, and accepts an array of senders, returning `true` if any of them is loading: it walks them in order and stops at the first that loads.
 
-A task's loading is told apart from its value. Only a run that asks `c.loading()` runs when a load starts, or ends on an equal value; a reader of the value alone runs when the value changes. `is(Status.Loading)` reads the state without subscribing: in a run, ask `c.loading()` to be told.
+A task's loading is told apart from its value. Only a run that asks `c.loading()` runs when a load starts, or ends on an equal value; a reader of the value alone runs when the value changes. Asking is the run's, not the task's: a run that asks `c.loading()` about one task runs for the loading of every task it reads, and the next run asks again or not. `is(Status.Loading)` reads the state without subscribing: in a run, ask `c.loading()` to be told.
 
-`c.loading()` with no argument asks "am I pending?": whether anything the node has read so far in this run is loading, and subscribes to their loading. Read first, then ask:
+`c.loading()` with no argument asks "am I pending?": whether anything the node has read so far in this run is loading. The run then hears their loading, as it does with an argument. Read first, then ask:
 
 ```ts
 c.effect((c) => {

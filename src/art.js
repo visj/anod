@@ -6,7 +6,7 @@
  * classes (_nodes.js) as well as the interfaces (types.js), which
  * types.js can't, as the classes implement those.
  */
-import { Compute, Effect, Signal } from "./_nodes.js";
+import { Compute, Effect } from "./_nodes.js";
 import { AsyncReceiver, Context } from "./types.js";
 
 /**
@@ -54,17 +54,6 @@ class AsyncRuntime {
 	 * @returns {*}
 	 */
 	_runTask(node, value, state, flag, time, base) { }
-	/**
-	 * @param {Compute} task
-	 * @returns {Signal}
-	 */
-	_status(task) { }
-	/**
-	 * @param {Compute} task
-	 * @param {number} time
-	 * @returns {void}
-	 */
-	_statusChanged(task, time) { }
 	/**
 	 * @param {Effect} node
 	 * @param {*} value

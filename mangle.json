@@ -787,7 +787,9 @@
       "$LATE_COUNT": "yw",
       "$readTasks": "dw",
       "$escalate": "Ew",
-      "$stopRunaway": "pw"
+      "$stopRunaway": "pw",
+      "$loadingChanged": "ad",
+      "$relayNow": "dd"
     }
   },
   "props": {
