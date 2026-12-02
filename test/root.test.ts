@@ -1,6 +1,6 @@
 import { describe, describeSrc, test, expect, errorsOf, thrown, deferred } from "#test-runner";
 import { c, Status } from "#anod";
-import { Defect, FLAG_SCOPE, disposeRoot, raise } from "#anod-internal";
+import { Defect, FLAG_SCOPE, disposeRoot, raise, Root as RootNode, startRoot } from "#anod-internal";
 import type { Compute, Creator, Effect, Root, RootContext } from "#anod";
 
 const tick = () => Promise.resolve();
@@ -715,5 +715,27 @@ describe("raise", () => {
         expect(err.error).toBe("boom");
         c.dispose(r);
         c.dispose(target);
+    });
+});
+
+describe("a library root made at any level", () => {
+    test("its effects, and theirs, get a scope queue however deep it starts", () => {
+        const s = c.signal(0);
+        const log: number[] = [];
+        for (const level of [5, 40]) {
+            const root = new RootNode(null, level);
+            startRoot(root, (r) => {
+                r.effect((e) => {
+                    const v = e.get(s);
+                    e.effect((e2) => {
+                        log.push(v);
+                        e2.effect(() => {});
+                    });
+                });
+            });
+            c.set(s, (n) => n + 1);
+            disposeRoot(root);
+        }
+        expect(log).toEqual([0, 1, 1, 2]);
     });
 });

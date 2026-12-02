@@ -637,10 +637,14 @@ function makeEffect(owner, async, depOrFn, fnOrOpts, optsOrArgs, args) {
 	own(owner, node);
 	let level = owner._level + 1;
 	/** LEVELS and SCOPES start with levels 0 to 3, so only an owner
-	 *  at level 3 or deeper needs the length check. */
-	if (owner._level > 2 && level >= LEVELS.length) {
-		LEVELS.push(0);
-		SCOPES.push([]);
+	 *  at level 3 or deeper needs the length check. They may grow by
+	 *  more than one: a root a library makes (Root(owner, level)) can
+	 *  start at any level, with no effect at the levels above it. */
+	if (owner._level > 2) {
+		while (level >= LEVELS.length) {
+			LEVELS.push(0);
+			SCOPES.push([]);
+		}
 	}
 	node._level = level;
 	if (lazy) {
