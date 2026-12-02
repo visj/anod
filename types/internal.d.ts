@@ -493,7 +493,17 @@ export declare var Subscribe: SubscribeConstructor;
 
 /** A node that holds a value; a task is a compute, a channel a signal. */
 export type Sender<T = any> = Signal<T> | Compute<T>;
-/** What `c.set()` writes: a signal, a compute, a task or a channel. */
+/**
+ * What `c.set()` writes: a signal, a compute, a task or a channel. A
+ * written compute or task holds the value until it runs again.
+ * @example
+ * ```ts
+ * function reset<T>(node: Writable<T>, value: T) {
+ *     c.set(node, value);
+ * }
+ * ```
+ * @see {@link Writer.set}
+ */
 export type Writable<T = any> = Signal<T> | Compute<T>;
 
 declare const POSTED: unique symbol;

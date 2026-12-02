@@ -15,6 +15,7 @@ export type {
 	ReadonlySignal,
 	Signal,
 	Compute,
+	Writable,
 	Root,
 	Effect,
 	Subscribe,
