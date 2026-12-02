@@ -1122,12 +1122,13 @@ describe("suspend(setupFn): resolve and reject", () => {
 		expect(runs).toBe(1);
 	});
 
-	test("a sync fn's return value is ignored: the setup's resolve settles the task", () => {
+	test("a sync fn that suspends and returns a value fails the run: the setup's resolve would settle it", () => {
 		const t = c.task((cx) => {
 			cx.suspend((res) => res(1));
 			return 2;
 		});
-		expect(c.peek(t)).toBe(1);
+		expect(t.is(Status.Error)).toBe(true);
+		expect((c.peek(t) as Defect<Error>).error.message).toBe("Cannot both suspend() and return a value");
 	});
 
 	test("the first call wins: a resolve after a reject does nothing, and a second resolve settles nothing more", async () => {
@@ -1197,7 +1198,6 @@ describe("suspend(setupFn): resolve and reject", () => {
 			cx.suspend(() => {
 				throw new Error("setup");
 			});
-			return 1;
 		});
 		expect(t.is(Status.Loading)).toBe(false);
 		expect(t.is(Status.Error)).toBe(true);

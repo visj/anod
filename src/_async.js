@@ -129,6 +129,15 @@ var SUSPEND_TWICE = "Cannot call suspend() on a node that is already suspended";
 var SUSPEND_ASYNC = "Cannot both suspend() and return a thenable";
 
 /**
+ * What a task's fn or step fails with when it suspends and returns a
+ * value too: its step settles the run, so the value has no meaning. At
+ * run time c.suspend() returns undefined, so returning the step, or
+ * nothing, is how a run that suspends ends.
+ * @const {string}
+ */
+var SUSPEND_VALUE = "Cannot both suspend() and return a value";
+
+/**
  * Thrown by suspend() in a compute or an effect: only a task and a spawn
  * wait, the callback form included.
  * @const {string}
@@ -2948,6 +2957,11 @@ function runStep(node, base) {
 		if (isThenable(value)) {
 			throw twoEnds(value);
 		}
+		/** A task's step that suspends again ends with its next step,
+		 *  as the fn does. A spawn's return is ignored either way. */
+		if (value !== void 0 && node._type & TYPE_SENDER) {
+			throw new Error(SUSPEND_VALUE);
+		}
 	}
 	return REGRET;
 }
@@ -3334,8 +3348,10 @@ var WALK = [];
  * @returns {*} The run's value, or REGRET when it is loading from here on.
  */
 function runTask(node, value, state, flag, time, base) {
-	if (state & FLAG_CALLBACK && isThenable(value)) {
-		value = failRun(node, twoEnds(/** @type {!IThenable<*>} */(value)));
+	/** A run that suspended ends with its step: what the fn returns is
+	 *  the step, undefined at run time, or nothing. */
+	if (state & FLAG_CALLBACK && value !== void 0) {
+		value = failRun(node, isThenable(value) ? twoEnds(/** @type {!IThenable<*>} */(value)) : new Error(SUSPEND_VALUE));
 		state = node._flag;
 	}
 	if (state & FLAG_CALLBACK) {

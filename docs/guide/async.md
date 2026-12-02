@@ -174,6 +174,8 @@ An async function is a function that returns a promise, so it works here too, bu
 
 A fn that calls `c.suspend()` and also returns a thenable has two ends: its run fails with `"Cannot both suspend() and return a thenable"`, and its steps never run. A step may return a thenable, as long as it made no `c.suspend()` of its own.
 
+In a task, a fn or step that calls `c.suspend()` ends with its step: return the step, or nothing. Any other value would be dropped for what the step settles with, so the run fails with `"Cannot both suspend() and return a value"`. A spawn's return is ignored anyway, so a spawn can return what it likes.
+
 ### async/await
 
 A run never awaits: the fn, and each step, runs to its end. Async functions still have a place, for the I/O between waits, and anod takes their promises anywhere it takes a thenable:

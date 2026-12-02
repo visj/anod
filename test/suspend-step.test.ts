@@ -1196,7 +1196,6 @@ describe("more step forms", () => {
 		const now = c.task((c) =>
 			c.suspend(Promise.resolve(2), (v) => {
 				c.suspend((resolve) => resolve(v + 1));
-				return "ignored";
 			})
 		);
 		await new Promise((r) => setTimeout(r, 10));
@@ -1643,6 +1642,48 @@ describe("two ends, and setups with steps", () => {
 		expect((c.peek(t) as Defect<Error>).error.message).toBe("Cannot both suspend() and return a thenable");
 		expect(errors).toEqual(["Cannot both suspend() and return a thenable"]);
 		c.dispose(r);
+	});
+
+	test("a task's fn or step that suspends and returns a value fails the run: its step settles it", async () => {
+		const MSG = "Cannot both suspend() and return a value";
+		const p = () => new Promise<number>((r) => setTimeout(() => r(1), 1));
+		const fails: Record<string, (c: any) => any> = {
+			"fn, pending": (c) => { c.suspend(p(), (v: number) => v + 10); return 99; },
+			"fn, no step": (c) => { c.suspend(p()); return 99; },
+			"fn, settled": (c) => { c.suspend(5, (v: number) => v + 10); return 99; },
+			"fn, null": (c) => { c.suspend(p(), (v: number) => v + 10); return null; },
+			"step": (c) => c.suspend(p(), (v: number) => { c.suspend(p(), (w: number) => w); return v; }),
+		};
+		for (const [name, fn] of Object.entries(fails)) {
+			const t = c.task(fn, 0);
+			await new Promise((r) => setTimeout(r, 10));
+			expect([name, t.is(Status.Error)]).toEqual([name, true]);
+			expect([name, ((c.error(t) as Defect<Error>).error).message]).toEqual([name, MSG]);
+			c.dispose(t);
+		}
+		/** Returning the step, or nothing, is how a run that suspends ends. */
+		const ok: Record<string, (c: any) => any> = {
+			"return the step": (c) => c.suspend(p(), (v: number) => v + 10),
+			"return nothing": (c) => { c.suspend(p(), (v: number) => v + 10); },
+			"a step returns the next step": (c) => c.suspend(p(), (v: number) => c.suspend(p(), (w: number) => v + w + 9)),
+		};
+		for (const [name, fn] of Object.entries(ok)) {
+			const t = c.task(fn, 0);
+			await new Promise((r) => setTimeout(r, 10));
+			expect([name, c.peek(t)]).toEqual([name, 11]);
+			c.dispose(t);
+		}
+	});
+
+	test("a spawn's return is ignored, after a suspend too", async () => {
+		let ran = 0;
+		const sp = c.spawn((c) => {
+			c.suspend(Promise.resolve(1), () => { ran++; });
+			return 99 as any;
+		});
+		await settle();
+		expect([ran, sp.is(Status.Error)]).toEqual([1, false]);
+		c.dispose(sp);
 	});
 
 	test("a setup with a step that returns a thenable gives the step what it resolves to", async () => {
