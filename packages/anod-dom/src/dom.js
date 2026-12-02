@@ -19,10 +19,10 @@
  * scopes it made when they go, and all of them when its driver is
  * disposed (drive).
  */
-import { FLAG_DISPOSED, FLAG_SCOPE, TYPE_OWNER } from "./_flags.js";
-import { Signal, Compute } from "./_nodes.js";
-import { DEV, checkCurrent } from "./_dev.js";
-import { CORE } from "./_core.js";
+import { FLAG_DISPOSED, FLAG_SCOPE, TYPE_OWNER } from "../../../src/_flags.js";
+import { Signal, Compute } from "../../../src/_nodes.js";
+import { DEV, checkCurrent } from "../../../src/_dev.js";
+import { CORE } from "../../../src/_core.js";
 import { ON, SUBMIT, scopeOf, resolve, select, attrOf, setAttr, setStyle, Listener, lis } from "./_html.js";
 
 /** What anod/dom takes from the engine (see CORE in _core.js). */

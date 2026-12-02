@@ -1,0 +1,8 @@
+{
+  "name": "anod-vdom",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Reactive islands for anod, written as tagged templates: parsed once per call site, cloned, and patched hole by hole. Parked.",
+  "license": "MIT"
+}

@@ -383,7 +383,6 @@ describeSrc("an array wait dropped by a re-run", () => {
 		c.set(k, 1);
 		await settle();
 		expect(old.is(Status.Disposed)).toBe(true);
-		const fib = sp._fib as unknown as { _arr: { _tasks: unknown[] | null } };
-		expect((fib._arr._tasks || []).includes(old)).toBe(false);
+		expect((sp._fib!._arr!._tasks || []).includes(old)).toBe(false);
 	});
 });

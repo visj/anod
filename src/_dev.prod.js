@@ -15,7 +15,7 @@ export const enterRun = /** @type {?} */ (void 0);
 /** @type {function(number): void} */
 export const leaveRun = /** @type {?} */ (void 0);
 
-/** @type {function(Object, Function, *, *=): ?} */
+/** @type {function(Object, Function, *, ?=): ?} */
 export const devRun = /** @type {?} */ (void 0);
 
 /** @type {function(*): void} */
@@ -24,10 +24,10 @@ export const checkCurrent = /** @type {?} */ (void 0);
 /** @type {function(Object): void} */
 export const devGlobal = /** @type {?} */ (void 0);
 
-/** @type {function(Function, *=, *=): ?} */
+/** @type {function(Function, ?=, ?=): ?} */
 export const devCall = /** @type {?} */ (void 0);
 
-/** @type {function(Function, *, *=): ?} */
+/** @type {function(Function, *, ?=): ?} */
 export const devFree = /** @type {?} */ (void 0);
 
 /** @type {function(Object, Object): void} */

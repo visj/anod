@@ -43,11 +43,11 @@
  * it first needs one, for what it renders. Bindings are owned by that
  * scope, and one that went checks that it went before it writes.
  */
-import { FLAG_SCOPE, FLAG_STALE, TYPE_OWNER } from "./_flags.js";
-import { Signal, Compute } from "./_nodes.js";
-import { DEV, checkCurrent, devRun } from "./_dev.js";
-import { CORE } from "./_core.js";
-import { resolve, attrOf, setStyle, lis } from "./_html.js";
+import { FLAG_SCOPE, FLAG_STALE, TYPE_OWNER } from "../../../src/_flags.js";
+import { Signal, Compute } from "../../../src/_nodes.js";
+import { DEV, checkCurrent, devRun } from "../../../src/_dev.js";
+import { CORE } from "../../../src/_core.js";
+import { resolve, attrOf, setStyle, lis } from "../../anod-dom/src/_html.js";
 
 /** What anod/vdom takes from the engine (see CORE in _core.js). */
 const { ClockProto, disposeScope, makeScope, transact } = CORE;

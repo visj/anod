@@ -53,8 +53,10 @@ const FLAGS = [
 	"--language_in", "ECMASCRIPT_NEXT",
 	"--language_out", "ECMASCRIPT_2020",
 	"--rewrite_polyfills", "false",
-	"--externs", "externs/externs.js",
-	"--externs", "externs/anod.js"
+	"--externs", "externs/anod.js",
+	/** The core build too: Compute and Effect implement the task's and the
+	 *  spawn's contexts, which name what the async runtime installs. */
+	"--externs", "externs/anod-async.js"
 ];
 
 /**
@@ -82,7 +84,6 @@ function compile(args) {
 if (check) {
 	const output = compile([
 		...FLAGS,
-		"--externs", "externs/anod-async.js",
 		"--checks_only",
 		...SOURCES.flatMap((file) => ["--js", file])
 	]);
@@ -155,7 +156,6 @@ function build(file, async) {
 	console.log(`Compiling ${file}${async ? "" : ", without the async runtime"}...`);
 	compile([
 		...FLAGS,
-		...(async ? ["--externs", "externs/anod-async.js"] : []),
 		"--dependency_mode", "PRUNE",
 		/** A production build: the development checks fold away (src/_dev.js). */
 		"--define", "DEV$$module$src$_dev=false",

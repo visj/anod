@@ -11,13 +11,13 @@ import {
 	REFUSE
 } from "./_flags.js";
 import {
-	Factory,
 	Hooks,
 	ICompute,
 	IEffect,
 	IFiber,
 	ISubscribe,
 	Owner,
+	Scope,
 	Receiver,
 	Sender
 } from "./types.js";
@@ -41,7 +41,7 @@ import {
 function Defect(error, type) {
 	this.error = error;
 	this.type = type;
-	/** @type {Array<Defect> | null} */
+	/** @type {Array<!Defect> | null} */
 	this.inner = null;
 }
 
@@ -62,7 +62,7 @@ Defect.Panic = PANIC;
  * @param {T} val
  */
 function Fault(err, val) {
-	/** @type {Defect} */
+	/** @type {!Defect} */
 	this._err = err instanceof Defect ? err : new Defect(err, REFUSE);
 	/** @type {T} */
 	this._val = val;
@@ -73,7 +73,7 @@ function Fault(err, val) {
  * through Clock are unowned — they live until GC or manual dispose.
  * Extensible via Clock.prototype for user-defined context methods.
  * @constructor
- * @implements {Factory}
+ * @implements {Owner}
  * @implements {anod.Factory}
  */
 function Clock() { }
@@ -97,7 +97,7 @@ Clock.prototype._owner = null;
  * call Root.call(this, owner, level) in their constructor.
  * @constructor
  * @extends {Clock}
- * @implements {Owner}
+ * @implements {Scope}
  * @implements {anod.RootContext}
  * @implements {anod.Root}
  * @param {Owner | null} owner - null for a root made on the global `c`,
@@ -109,7 +109,7 @@ function Root(owner, level) {
 	this._flag = 0;
 	/** @type {Hooks} */
 	this._hooks = null;
-	/** @type {Array<Receiver> | null} */
+	/** @type {Array<!Receiver> | null} */
 	this._owned = null;
 	/** @type {Owner | null} Cleared once it is disposed. */
 	this._owner = owner;
@@ -135,19 +135,20 @@ function Signal(value) {
 	this._stamp = -1;
 	/** @type {Receiver | null} */
 	this._sub1 = null;
-	/** @type {Array<Receiver | number> | null} */
+	/** @type {Array<!Receiver | number> | null} */
 	this._subs = null;
 }
 
 /**
  * @constructor
  * @template T, U
- * @param {(function(U, T): T) | (function(T): T)} fn
+ * @param {!Function} fn - fn(c, prev), or fn(value, c, prev) when bound
  * @param {number} flag - FLAG_ASYNC, the setup or bound flags, and the options
  * @param {Sender<U> | null} dep1
  * @param {T=} seed
  * @implements {ICompute<T>}
  * @implements {anod.ComputeReader}
+ * @implements {anod.TaskReader} a task's context is the node, in production
  * @implements {anod.Compute<T>}
  */
 function Compute(fn, flag, dep1, seed) {
@@ -159,22 +160,22 @@ function Compute(fn, flag, dep1, seed) {
 	this._stamp = -1;
 	/** @type {Receiver | null} */
 	this._sub1 = null;
-	/** @type {Array<Receiver | number> | null} */
+	/** @type {Array<!Receiver | number> | null} */
 	this._subs = null;
 	/**
-	 * @type {Array | null} A channel's post log, while posts are in it,
+	 * @type {Array<*> | null} A channel's post log, while posts are in it,
 	 *  and null otherwise: the value it holds for good, then a
 	 *  [post, write] pair for each write not yet part of it, in order.
 	 *  The post is null once it has settled. Other computes leave it null.
 	 */
 	this._log = null;
-	/** @type {(function(U, T): T) | (function(T): T) | null} */
+	/** @type {Function | null} */
 	this._fn = fn;
 	/** @type {Sender<U> | null} */
 	this._dep1 = dep1;
 	/** @type {number} */
 	this._dep1slot = -1;
-	/** @type {Array<Sender | number> | null} */
+	/** @type {Array<!Sender | number> | null} */
 	this._deps = null;
 	/** @type {number} What it has seen its deps up to: when it last ran. Its activation is runOf(). */
 	this._time = 0;
@@ -190,36 +191,37 @@ function Compute(fn, flag, dep1, seed) {
  * @constructor
  * @extends {Clock}
  * @implements {anod.EffectReader}
+ * @implements {anod.SpawnReader} a spawn's context is the node, in production
  * @implements {anod.Effect}
  * @template U, W
  * @param {number} flag - FLAG_ASYNC, the setup or bound flags, and the options
- * @param {(function(U,W): void) | (function(W): void)} fn
+ * @param {!Function} fn - fn(c, args), or fn(value, c, args) when bound
  * @param {Sender<U> | null} dep1
- * @param {Owner | Clock} owner - the global `c` for an effect made on it
+ * @param {!Owner} owner - the global `c` for an effect made on it
  * @param {W=} args
  * @implements {IEffect}
  */
 function Effect(flag, fn, dep1, owner, args) {
 	/** @type {number} */
 	this._flag = flag;
-	/** @type {(function(U,W): void) | (function(W): void) | null} */
+	/** @type {Function | null} */
 	this._fn = fn;
 	/** @type {Sender<U> | null} */
 	this._dep1 = dep1;
 	/** @type {number} */
 	this._dep1slot = -1;
-	/** @type {Array<Sender | number> | null} */
+	/** @type {Array<!Sender | number> | null} */
 	this._deps = null;
 	/** @type {number} What it has seen its deps up to: when it last ran. Its activation is runOf(). */
 	this._time = 0;
 	/** @type {Hooks} */
 	this._hooks = null;
-	/** @type {Array<Receiver> | null} */
+	/** @type {Array<!Receiver> | null} */
 	this._owned = null;
 	/** @type {number} */
 	this._level = 0;
 	/** @type {Owner | null} */
-	this._owner = /** @type {Owner} */(owner);
+	this._owner = owner;
 	/** @type {IFiber | null} */
 	this._fib = null;
 	/** @type {W | undefined} */
@@ -239,8 +241,8 @@ Effect.prototype = Object.create(Clock.prototype);
  * @constructor
  * @template U, W, R
  * @param {function(U, W, R): R} fn
- * @param {Sender<U>} dep1
- * @param {Owner | Clock} owner
+ * @param {!Sender<U>} dep1
+ * @param {!Owner} owner
  * @param {W=} args
  * @implements {ISubscribe}
  * @implements {anod.Subscribe}
@@ -252,19 +254,17 @@ function Subscribe(fn, dep1, owner, args) {
 	this._fn = fn;
 	/** @type {R | undefined} What fn returned last: its next prev. */
 	this._value = void 0;
-	/** @type {Sender<U>} */
+	/** @type {!Sender<U>} */
 	this._dep1 = dep1;
 	/** @type {number} */
 	this._dep1slot = -1;
 	/** @type {number} */
 	this._time = 0;
 	/** @type {Owner | null} */
-	this._owner = /** @type {Owner} */(owner);
+	this._owner = owner;
 	/** @type {W | undefined} */
 	this._args = args;
 }
-
-/** The prototypes, which the methods are assigned to. @const */
 
 export {
 	Defect,

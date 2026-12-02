@@ -2,50 +2,47 @@
  * The type of the async runtime's hooks, the engine's ART: _async.js
  * installs them (install), and the engine calls each only behind a flag
  * or a field that the async runtime alone sets. For the closure
- * compiler's type checks only: nothing here runs. It names the node
- * classes (_nodes.js) as well as the interfaces (types.js), which
- * types.js can't, as the classes implement those.
+ * compiler's type checks only: nothing here runs.
  */
-import { Compute, Effect } from "./_nodes.js";
-import { AsyncReceiver, Context } from "./types.js";
+import { AsyncReceiver, Context, ICompute, IEffect } from "./types.js";
 
 /**
  * @record
  */
 class AsyncRuntime {
 	/**
-	 * @param {Compute} node
+	 * @param {!ICompute} node
 	 * @param {*} value
 	 * @returns {void}
 	 */
 	_writeTask(node, value) { }
 	/**
-	 * @param {Array} senders
-	 * @param {Array<Function>} updates
-	 * @param {Array} payloads
+	 * @param {!Array<*>} senders
+	 * @param {!Array<!Function>} updates
+	 * @param {!Array<*>} payloads
 	 * @param {number} count
-	 * @param {Array} steps
+	 * @param {!Array<?>} steps
 	 * @param {number} stepCount
 	 * @returns {number}
 	 */
 	_cutOff(senders, updates, payloads, count, steps, stepCount) { }
 	/**
-	 * @param {AsyncReceiver} node
+	 * @param {!AsyncReceiver} node
 	 * @returns {void}
 	 */
 	_resetFiber(node) { }
 	/**
-	 * @param {Compute} node
-	 * @returns {Context | Compute} the node itself in production
+	 * @param {!ICompute} node
+	 * @returns {!Context | !ICompute} the node itself in production
 	 */
 	_enterTask(node) { }
 	/**
-	 * @param {Effect} node
-	 * @returns {Context | Effect} the node itself in production
+	 * @param {!IEffect} node
+	 * @returns {!Context | !IEffect} the node itself in production
 	 */
 	_enterSpawn(node) { }
 	/**
-	 * @param {Compute} node
+	 * @param {!ICompute} node
 	 * @param {*} value
 	 * @param {number} state
 	 * @param {number} flag
@@ -55,7 +52,7 @@ class AsyncRuntime {
 	 */
 	_runTask(node, value, state, flag, time, base) { }
 	/**
-	 * @param {Effect} node
+	 * @param {!IEffect} node
 	 * @param {*} value
 	 * @param {number} flag
 	 * @param {number} base
@@ -63,7 +60,7 @@ class AsyncRuntime {
 	 */
 	_runSpawn(node, value, flag, base) { }
 	/**
-	 * @param {Compute} node
+	 * @param {!ICompute} node
 	 * @param {boolean} quiet
 	 * @param {boolean=} rerun
 	 * @param {number=} since
@@ -71,17 +68,17 @@ class AsyncRuntime {
 	 */
 	_settleNotify(node, quiet, rerun, since) { }
 	/**
-	 * @param {Compute} node
+	 * @param {!ICompute} node
 	 * @returns {void}
 	 */
 	_dropFiber(node) { }
 	/**
-	 * @param {Array} log
+	 * @param {!Array<*>} log
 	 * @returns {void}
 	 */
 	_wakeLog(log) { }
 	/**
-	 * @param {AsyncReceiver} node
+	 * @param {!AsyncReceiver} node
 	 * @returns {void}
 	 */
 	_dropStep(node) { }

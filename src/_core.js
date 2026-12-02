@@ -1,10 +1,16 @@
 import {
 	Context,
 	Disposer,
+	Hooked,
 	Owner,
+	Scope,
 	Sender,
 	Receiver,
 	AsyncReceiver,
+	ICompute,
+	IEffect,
+	ISubscribe,
+	Husk,
 	Hooks
 } from "./types.js";
 import { AsyncRuntime } from "./art.js";
@@ -65,11 +71,17 @@ import {
 
 /* The flags, the node types, the options and the states: _flags.js. */
 
-/** The creation options by name, as the public API has them:
- *  `Mode.Lazy | Mode.Stable`. The engine reads the bits. */
+/**
+ * The creation options by name, as the public API has them:
+ * `Mode.Lazy | Mode.Stable`. The engine reads the bits.
+ * @enum {number}
+ */
 var Mode = { Lazy: LAZY, Stable: STABLE, Eager: EAGER };
 
-/** The states is() answers for by name: `is(Status.Loading)`. */
+/**
+ * The states is() answers for by name: `is(Status.Loading)`.
+ * @enum {number}
+ */
 var Status = { Disposed: DISPOSED, Loading: LOADING, Error: ERROR };
 
 /**
@@ -77,26 +89,26 @@ var Status = { Disposed: DISPOSED, Loading: LOADING, Error: ERROR };
  * what a step's run gives back while it waits for its next step
  * (runStep), and what a fiber's _step is while it holds no step:
  * never a value anyone produces.
- * @const {?}
+ * @const {!Object}
  */
 var REGRET = {};
 
 /**
- * @const
+ * @const {function(): void}
  */
 var NOOP = function () { };
 
 /**
  * Thrown when a node reads a disposed node, or itself, and when a node
  * is created under a disposed owner.
- * @const
+ * @const {string}
  */
 var ILLEGAL_READ = "Cannot read a disposed node or yourself";
 
 /**
  * Thrown when a pull walks a dependency cycle (checkCycle), or when an
  * wait would wait on itself through other tasks (waitsOn).
- * @const
+ * @const {string}
  */
 var CYCLE = "Cycle detected";
 
@@ -106,7 +118,7 @@ var CYCLE = "Cycle detected";
  * It may still write and create nodes. Thrown too by a cleanup or a
  * deferred fn registered on a disposed node, as from a listener that
  * kept the context: it stops there.
- * @const
+ * @const {string}
  */
 var INACTIVE = "Cannot use a context outside its run";
 
@@ -115,7 +127,7 @@ var INACTIVE = "Cannot use a context outside its run";
  * ended: its node ran again, a write took the place of its load, or it
  * was disposed. Code that kept the context, such as a listener, stops
  * at its next use of it. See TaskContext.
- * @const
+ * @const {string}
  */
 var ENDED = "Cannot use the context of a run that has ended";
 
@@ -130,7 +142,10 @@ var ENDED = "Cannot use the context of a run that has ended";
  */
 var IDLE = true;
 
-/** Whether flush() is draining the queues. A nested flush() leaves the work to it. */
+/**
+ * Whether flush() is draining the queues. A nested flush() leaves the work to it.
+ * @type {boolean}
+ */
 var FLUSHING = false;
 
 /**
@@ -178,7 +193,7 @@ var STAMP = 0;
 var FENCE = 0;
 
 /**
- * @type {Array<Sender | number>}
+ * @type {!Array<Sender | number | null>}
  */
 var VSTACK = [];
 /** @type {number} Tail pointer into VSTACK */
@@ -200,7 +215,7 @@ var CURSOR = -1;
  * the over-allocation of growing _deps with push(), and then connected,
  * which fills in each pair's subslot.
  * @see {connect}
- * @type {Array<Sender | number | null>}
+ * @type {!Array<Sender | number | null>}
  */
 var DSTACK = [];
 /** @type {number} Tail pointer into DSTACK */
@@ -217,12 +232,12 @@ var DBASE = 0;
 /**
  * Pre-allocated stack for iterative checkRun.
  * CSTACK holds node references, CINDEX holds dep iteration positions.
- * @type {Array<Receiver>}
+ * @type {!Array<Receiver | null>}
  */
 var CSTACK = [];
 /**
  * Position encoding: -1 = was checking dep1, >= 0 = index in _deps array.
- * @type {Array<number>}
+ * @type {!Array<number>}
  */
 var CINDEX = [];
 /**
@@ -246,10 +261,10 @@ var CMARK = 1024;
  * The computes notifyDown() left with subscribers still to mark, each
  * with the place it left off in its _subs (NINDEX). The walk runs no
  * code of anyone's, so it never nests, and each starts at the bottom.
- * @type {Array<Sender | null>}
+ * @type {!Array<Sender | null>}
  */
 var NSTACK = [];
-/** @type {Array<number>} */
+/** @type {!Array<number>} */
 var NINDEX = [];
 
 /* Engine state: the queues, in the order the drain empties them. */
@@ -257,10 +272,11 @@ var NINDEX = [];
 /**
  * The disposal queue. The drain puts each node's owner in its slot once
  * it has disposed it, to compact the owner's _owned (purge).
- * @const @type {Array<Disposer | Owner | Clock | null>}
+ * @const @type {!Array<Disposer | Owner | null>}
  */
 var DISPOSES = [];
 
+/** @type {number} */
 var DISPOSER_COUNT = 0;
 
 /**
@@ -271,36 +287,41 @@ var DISPOSER_COUNT = 0;
  * as payload), refresh() marks, the async runtime's state changes (a
  * task write, a post's place, writes and settle, a queued settle), and
  * whatever a library queues through postSettle(). Sized to the longest queued burst the session has seen.
- * @const @type {Array<Sender>}
+ * @const @type {!Array<Sender | null>}
  */
 var SENDERS = [];
-/** @const @type {Array<Function | null>} */
+/** @const @type {!Array<Function | null>} */
 var UPDATES = [];
-/** @const @type {Array<*>} */
+/** @const @type {!Array<*>} */
 var PAYLOADS = [];
+/** @type {number} */
 var SENDER_COUNT = 0;
 
-/** @const @type {Array<Compute>} */
+/** @const @type {!Array<ICompute | null>} */
 var COMPUTES = [];
 
+/** @type {number} */
 var COMPUTE_COUNT = 0;
 
-/** @const @type {Array<number>} */
+/** @const @type {!Array<number>} */
 var LEVELS = [0, 0, 0, 0];
-/** @const @type {Array<Array<Effect>>} */
+/** @const @type {!Array<!Array<IEffect | null>>} */
 var SCOPES = [[], [], [], []];
 
+/** @type {number} */
 var SCOPE_COUNT = 0;
 
-/** @const @type {Array<Effect>} */
+/** @const @type {!Array<IEffect | null>} */
 var RECEIVERS = [];
 
+/** @type {number} */
 var RECEIVER_COUNT = 0;
 
-/** @const @type {Array<Subscribe>} Subscriptions have a queue of their own, so
+/** @const @type {!Array<ISubscribe | null>} Subscriptions have a queue of their own, so
  *  its drain only ever sees one shape. */
 var SUBSCRIBES = [];
 
+/** @type {number} */
 var SUBSCRIBE_COUNT = 0;
 
 /* Engine state: the async runtime's reactions. */
@@ -313,7 +334,7 @@ var SUBSCRIBE_COUNT = 0;
  * writes queued before them have landed and before any compute or
  * effect runs (runSteps): a reader sees a settle and what its waiters
  * wrote in one run. What they write drains in the same phase.
- * @type {Array}
+ * @type {!Array<?>}
  */
 var STEPS = [];
 
@@ -324,7 +345,7 @@ var STEP_COUNT = 0;
  * A run's next step that waits behind its own writes (queueLate), as
  * fives like STEPS: it runs once the flush has drained, so its writes
  * have landed and their effects have run, and joins STEPS then.
- * @type {Array}
+ * @type {!Array<?>}
  */
 var LATE = [];
 
@@ -334,7 +355,7 @@ var LATE_COUNT = 0;
 /**
  * The array of the last STEPS drained, emptied, for the next to queue
  * in: what a drain queues goes to the other.
- * @type {Array | null}
+ * @type {Array<?> | null}
  */
 var SPARE_STEPS = null;
 
@@ -365,10 +386,13 @@ var ART = null;
  * teardown errors (see suppress). One of those goes after the error
  * collected next, the one it happened while handling, or at the end:
  * the errors from TAIL on wait for it.
- * @type {Array<Defect>}
+ * @type {!Array<!Defect>}
  */
 var ERRORS = [];
-/** Where the next collected error goes in ERRORS. */
+/**
+ * Where the next collected error goes in ERRORS.
+ * @type {number}
+ */
 var TAIL = 0;
 
 /*
@@ -389,7 +413,7 @@ var UNHANDLED_ERR = null;
 /** @type {number} The creator's run it was rethrown into. */
 var UNHANDLED_RUN = 0;
 /**
- * @type {Array<Owner | Receiver | number>} Each owner that declined it,
+ * @type {!Array<!Owner | !Receiver | number>} Each owner that declined it,
  *  from the creator up, and how many recover handlers it had then.
  */
 var UNHANDLED_OWNERS = [];
@@ -455,9 +479,10 @@ ComputeProto._read = EffectProto._read = _read;
  * not `===` the current one. For an object changed in place, c.touch(s,
  * fn) changes it and notifies. A signal has no owner, whichever context
  * makes it: it is collected when nothing reads it.
+ * @this {!Object}
  * @template T
  * @param {T} value
- * @returns {Signal<T>}
+ * @returns {!Signal<T>}
  */
 function signal(value) {
 	if (DEV) {
@@ -470,7 +495,7 @@ function signal(value) {
  * The fn of a channel, which never runs: it marks the compute as a
  * channel, compared by identity.
  * @template T
- * @param {Compute<T>} _
+ * @param {!ICompute<T>} _
  * @param {T} prev
  * @returns {T}
  */
@@ -482,16 +507,16 @@ function keepPrev(_, prev) {
  * c.root(fn): creates a root, a tree of its own that lives until its
  * maker disposes it. Made in an owner's run, its errors go on to that
  * owner's handlers (Root).
- * @this {Clock | Compute}
- * @param {function(Root): void} fn
- * @returns {Root}
+ * @this {!Owner | !ICompute}
+ * @param {function(!Root): void} fn
+ * @returns {!Root}
  */
 function root(fn) {
 	if (DEV) {
 		checkCurrent(this);
 	}
 	/** Made in an owner's run, it has that owner (Root). */
-	let owner = this._type & TYPE_OWNER ? /** @type {Owner} */(this) : null;
+	let owner = this._type & TYPE_OWNER ? /** @type {!Owner} */(this) : null;
 	let node = new Root(owner, owner !== null ? owner._level : -1);
 	startRoot(node, fn);
 	return node;
@@ -508,7 +533,7 @@ ClockProto.root = ComputeProto.root = root;
  * a dropped root's effects don't run on stale state first. What the
  * teardown throws goes to the root's owner's handlers, and up. Not from
  * a run inside the root itself. Disposing it again does nothing.
- * @param {Root} root
+ * @param {!Root} root
  * @returns {void}
  */
 function disposeRoot(root) {
@@ -516,7 +541,7 @@ function disposeRoot(root) {
 }
 
 /**
- * @param {Root} root
+ * @param {!Root} root
  * @returns {void}
  */
 function disposeNow(root) {
@@ -534,18 +559,18 @@ function disposeNow(root) {
  * Unbound: compute(fn, seed?, opts?)
  * Bound:   compute(dep, fn, seed?, opts?)
  * @template T, U
- * @param {Owner | Clock} owner
+ * @param {!Owner} owner
  * @param {number} async
- * @param {Sender<U> | Function} depOrFn
- * @param {(function(U, T): T) | T=} fnOrSeed
+ * @param {!Sender<U> | !Function} depOrFn
+ * @param {!Function | T=} fnOrSeed
  * @param {number | T=} optsOrSeed
  * @param {number=} opts
- * @returns {Compute<T, U>}
+ * @returns {!ICompute<T>}
  */
 function makeCompute(owner, async, depOrFn, fnOrSeed, optsOrSeed, opts) {
 	let node;
 	if (typeof depOrFn === "function") {
-		opts = 0 | optsOrSeed;
+		opts = 0 | /** @type {number} */(optsOrSeed);
 		node = new Compute(depOrFn, (async | FLAG_SETUP | FLAG_TRACKING) ^ (opts & (STABLE | EAGER)), null, fnOrSeed);
 	} else {
 		opts = 0 | opts;
@@ -568,11 +593,11 @@ function makeCompute(owner, async, depOrFn, fnOrSeed, optsOrSeed, opts) {
  * The fn is wrapped at creation, so _update pays nothing for it.
  * @param {!Function} fn
  * @param {number} async
- * @param {Sender} dep
+ * @param {!Sender} dep
  * @returns {!Function}
  */
 function waitBound(fn, async, dep) {
-	if (!(async & dep._flag) || /** @type {Compute} */(dep)._fn === keepPrev) {
+	if (!(async & dep._flag) || /** @type {!ICompute} */(dep)._fn === keepPrev) {
 		return fn;
 	}
 	return function (value, c, arg) {
@@ -590,13 +615,13 @@ function waitBound(fn, async, dep) {
  * Unbound: effect(fn, opts?, args?)
  * Bound:   effect(dep, fn, opts?, args?)
  * @template U, W
- * @param {Owner | Clock} owner
+ * @param {!Owner} owner
  * @param {number} async
- * @param {Sender<U> | (function(W): void)} depOrFn
- * @param {(function(U, W): void) | number=} fnOrOpts
+ * @param {!Sender<U> | !Function} depOrFn
+ * @param {!Function | number=} fnOrOpts
  * @param {number | W=} optsOrArgs
  * @param {W=} args
- * @returns {Effect<U, W>}
+ * @returns {!IEffect}
  */
 function makeEffect(owner, async, depOrFn, fnOrOpts, optsOrArgs, args) {
 	/* An effect is eager, and only a bound one defers: LAZY waits for
@@ -604,9 +629,9 @@ function makeEffect(owner, async, depOrFn, fnOrOpts, optsOrArgs, args) {
 	 * first run. A bound node is stable, so it takes no options. */
 	let lazy = false, node;
 	if (typeof depOrFn === "function") {
-		node = new Effect((async | FLAG_SETUP | FLAG_TRACKING) ^ ((0 | fnOrOpts) & STABLE), depOrFn, null, owner, optsOrArgs);
+		node = new Effect((async | FLAG_SETUP | FLAG_TRACKING) ^ ((0 | /** @type {number} */(fnOrOpts)) & STABLE), depOrFn, null, owner, /** @type {W} */(optsOrArgs));
 	} else {
-		lazy = ((0 | optsOrArgs) & LAZY) !== 0;
+		lazy = ((0 | /** @type {number} */(optsOrArgs)) & LAZY) !== 0;
 		node = new Effect(async | FLAG_BOUND, waitBound(/** @type {!Function} */(fnOrOpts), async, depOrFn), depOrFn, owner, args);
 	}
 	own(owner, node);
@@ -627,12 +652,12 @@ function makeEffect(owner, async, depOrFn, fnOrOpts, optsOrArgs, args) {
 }
 
 /**
- * @this {Owner | Clock}
+ * @this {!Owner}
  * @param {?} depOrFn
  * @param {?=} fnOrSeed
  * @param {?=} optsOrSeed
  * @param {?=} opts
- * @returns {Compute}
+ * @returns {!ICompute}
  */
 function compute(depOrFn, fnOrSeed, optsOrSeed, opts) {
 	if (DEV) {
@@ -642,12 +667,12 @@ function compute(depOrFn, fnOrSeed, optsOrSeed, opts) {
 }
 
 /**
- * @this {Owner | Clock}
+ * @this {!Owner}
  * @param {?} depOrFn
  * @param {?=} fnOrOpts
  * @param {?=} optsOrArgs
  * @param {?=} args
- * @returns {Effect}
+ * @returns {!IEffect}
  */
 function effect(depOrFn, fnOrOpts, optsOrArgs, args) {
 	if (DEV) {
@@ -661,12 +686,12 @@ function effect(depOrFn, fnOrOpts, optsOrArgs, args) {
  * value now, and again each time the dep changes, prev being what fn
  * returned the time before (undefined the first time). Its owner
  * disposes it, and its errors go to its owner's recover handlers.
- * @this {Owner | Clock}
+ * @this {!Owner}
  * @template U, W, R
- * @param {Sender<U>} dep
+ * @param {!Sender<U>} dep
  * @param {function(U, W, R): R} fn
  * @param {W=} args
- * @returns {Subscribe<U, W, R>}
+ * @returns {!ISubscribe}
  */
 function subscribe(dep, fn, args) {
 	if (DEV) {
@@ -691,8 +716,8 @@ ClockProto.subscribe = subscribe;
  * as a dependency, and returns its value.
  * @throws
  * @template T
- * @this {AsyncReceiver}
- * @param {Sender<T>} sender
+ * @this {!AsyncReceiver}
+ * @param {!Sender<T>} sender
  * @returns {T}
  */
 function val(sender) {
@@ -702,7 +727,7 @@ function val(sender) {
 	let flag = this._flag;
 	let state = sender._flag;
 	/** A sender that runs is read by its own run, through others. */
-	if (state & (FLAG_DISPOSED | FLAG_RUNNING) || sender === /** @type {Sender} */(this)) {
+	if (state & (FLAG_DISPOSED | FLAG_RUNNING) || sender === /** @type {!Sender} */(this)) {
 		throw readError(this, sender, state);
 	}
 	if ((flag & (FLAG_RUNNING | FLAG_LOADING | FLAG_TRACKING)) !== (FLAG_RUNNING | FLAG_TRACKING)) {
@@ -755,7 +780,7 @@ function val(sender) {
  * compare that would always miss. Kept out of val(), which compute fns
  * inline: each byte of it counts against V8's inlining budget.
  * @template T
- * @param {Sender<T>} sender
+ * @param {!Sender<T>} sender
  * @param {number} state - sender's flags
  * @returns {T}
  */
@@ -773,10 +798,10 @@ function readStable(sender, state) {
 /**
  * The error c.get() throws for a sender that is disposed, that runs, or
  * that is the reader itself. Kept out of val(), as readStable() is.
- * @param {Receiver} node
- * @param {Sender} sender
+ * @param {!Receiver} node
+ * @param {!Sender} sender
  * @param {number} state - sender's flags
- * @returns {Error}
+ * @returns {!Error}
  */
 function readError(node, sender, state) {
 	/** A compute reading itself: a sender is a receiver too. */
@@ -787,8 +812,8 @@ function readError(node, sender, state) {
  * c.get() after the run: in a step, which links as it reads. Outside the
  * activation, there is none. Kept out of val(), as readStable() is.
  * @template T
- * @param {AsyncReceiver} node
- * @param {Sender<T>} sender
+ * @param {!AsyncReceiver} node
+ * @param {!Sender<T>} sender
  * @returns {T}
  */
 function readOutside(node, sender) {
@@ -803,15 +828,15 @@ function readOutside(node, sender) {
  * gives the value its failed posts left, and c.error() tells of the
  * failure, until it is written again.
  * @throws
- * @param {Sender} sender
+ * @param {!Sender} sender
  * @returns {*}
  */
 function failed(sender) {
 	/** Only a compute fails. c.error() reads it without the throw. */
-	if (/** @type {Compute} */(sender)._fn === keepPrev || sender === SAFE) {
-		return sender._value._val;
+	if (/** @type {!ICompute} */(sender)._fn === keepPrev || sender === SAFE) {
+		return /** @type {!Fault} */(sender._value)._val;
 	}
-	throw sender._value._err;
+	throw /** @type {!Fault} */(sender._value)._err;
 }
 
 /**
@@ -820,8 +845,8 @@ function failed(sender) {
  * (new dep or conflict). The common reuse case (stamp === STAMP - 1)
  * is handled inline by the caller.
  *
- * @this {Receiver}
- * @param {Sender} sender
+ * @this {!Receiver}
+ * @param {!Sender} sender
  * @param {number} stamp - sender's previous _stamp before tagging
  * @returns {void}
  */
@@ -855,8 +880,8 @@ function _read(sender, stamp) {
  * Tracks sender as a dep of node from inside node's sync run, the
  * same way c.get() does: patchDeps or the setup slice links it after
  * the run. Stable nodes past setup track nothing.
- * @param {AsyncReceiver} node
- * @param {Sender} sender
+ * @param {!AsyncReceiver} node
+ * @param {!Sender} sender
  */
 function track(node, sender) {
 	if (!(node._flag & (FLAG_TRACKING | FLAG_SETUP))) {
@@ -884,8 +909,8 @@ function track(node, sender) {
  * LINK_SCAN, is not linked again, as when each step reads the same few
  * signals or waits on the same task. Past that, it may be a copy, which
  * is dropped when the run settles (FLAG_LINKED, settleDeps).
- * @param {Receiver} receiver
- * @param {Sender} sender
+ * @param {!Receiver} receiver
+ * @param {!Sender} sender
  */
 function link(receiver, sender) {
 	let dep1 = receiver._dep1;
@@ -925,8 +950,8 @@ const LINK_SCAN = 16;
  * matching pair on the other side, or -1 for _sub1/_dep1. Either side
  * can then unlink in O(1) by swapping its last pair into the hole.
  * _sub1 needs no slot: it never moves, and unlinking it only clears it.
- * @param {Sender} sender
- * @param {Receiver} receiver
+ * @param {!Sender} sender
+ * @param {!Receiver} receiver
  * @param {number} depslot - index of the pair in receiver's _deps, -1 for _dep1
  * @returns {number} subslot - index of the pair in sender's _subs, -1 for _sub1
  */
@@ -950,7 +975,7 @@ function connect(sender, receiver, depslot) {
  * Swap-with-last O(1), then points the moved receiver's dep pair at
  * its new index.
  * Disposed senders have already dropped their subscribers.
- * @param {Sender} sender
+ * @param {!Sender} sender
  * @param {number} subslot
  * @returns {void}
  */
@@ -963,7 +988,7 @@ function clearReceiver(sender, subslot) {
 	} else {
 		let subs = sender._subs;
 		let lastSlot = /** @type {number} */ (subs.pop());
-		let lastNode = /** @type {Receiver} */ (subs.pop());
+		let lastNode = /** @type {!Receiver} */ (subs.pop());
 		if (subslot !== subs.length) {
 			subs[subslot] = lastNode;
 			subs[subslot + 1] = lastSlot;
@@ -981,7 +1006,7 @@ function clearReceiver(sender, subslot) {
  * receiver's _deps (or to _dep1, for -1). A receiver in _sub1 has no
  * pair to update, and neither has a disposed sender, whose lists
  * clearSubs dropped.
- * @param {Sender} sender
+ * @param {!Sender} sender
  * @param {number} subslot
  * @param {number} depslot
  * @returns {void}
@@ -995,17 +1020,17 @@ function moveDep(sender, subslot, depslot) {
 /**
  * Removes the dep pair at i from a receiver's _deps array.
  * Swap-with-last O(1).
- * @param {Array<Sender | number>} deps
+ * @param {!Array<!Sender | number>} deps
  * @param {number} i
  * @returns {void}
  */
 function removeDep(deps, i) {
 	clearReceiver(
-		/** @type {Sender} */(deps[i]),
+		/** @type {!Sender} */(deps[i]),
 		/** @type {number} */(deps[i + 1])
 	);
 	let lastSlot = /** @type {number} */ (deps.pop());
-	let lastDep = /** @type {Sender} */ (deps.pop());
+	let lastDep = /** @type {!Sender} */ (deps.pop());
 	if (i !== deps.length) {
 		deps[i] = lastDep;
 		deps[i + 1] = lastSlot;
@@ -1019,7 +1044,7 @@ function removeDep(deps, i) {
  * [sender, 0] to be linked when it ends (see _read): they are only
  * dropped. _dep1 is always linked. _deps goes last: an unlink may move
  * another of its pairs, and point it at its new slot.
- * @param {Receiver} receiver
+ * @param {!Receiver} receiver
  * @returns {void}
  */
 function clearDeps(receiver) {
@@ -1030,7 +1055,7 @@ function clearDeps(receiver) {
 	let deps = receiver._deps;
 	if (deps !== null) {
 		for (let i = 0; i < deps.length; i += 2) {
-			let sender = /** @type {Sender} */ (deps[i]);
+			let sender = /** @type {!Sender} */ (deps[i]);
 			let slot = /** @type {number} */ (deps[i + 1]);
 			let subs = sender._subs;
 			if (slot === -1 || (subs !== null && subs[slot] === receiver && subs[slot + 1] === i)) {
@@ -1048,7 +1073,7 @@ function clearDeps(receiver) {
  * patchDeps on next re-run, and a disposed sender never notifies its
  * stable receivers again. clearReceiver skips disposed senders, so
  * their pairs need no unlinking.
- * @param {Sender} sender
+ * @param {!Sender} sender
  * @returns {void}
  */
 function clearSubs(sender) {
@@ -1062,7 +1087,7 @@ function clearSubs(sender) {
  * threw, which keeps it in setup. What
  * the dropped activation tracked is dropped, and it tracks again from
  * scratch, so setup never links a dep twice.
- * @param {Receiver} node
+ * @param {!Receiver} node
  * @returns {void}
  */
 function restartSetup(node) {
@@ -1077,7 +1102,7 @@ function restartSetup(node) {
  * read in this run, and are connected as they move into the slots of
  * the dropped ones, so the kept deps are compacted in place.
  *
- * @param {Receiver} node
+ * @param {!Receiver} node
  * @param {number} version
  * @param {number} depCount
  * @param {number} newLen
@@ -1095,7 +1120,7 @@ function patchDeps(node, version, depCount, newLen) {
 	if (dep1 !== null && dep1._stamp !== version) {
 		clearReceiver(dep1, node._dep1slot);
 		if (newidx < newLen) {
-			let newDep = /** @type {Sender} */ (deps[newidx]);
+			let newDep = /** @type {!Sender} */ (deps[newidx]);
 			node._dep1 = newDep;
 			node._dep1slot = connect(newDep, node, -1);
 			newidx += 2;
@@ -1118,7 +1143,7 @@ function patchDeps(node, version, depCount, newLen) {
 	let i = 0;
 	let tail = existingLen;
 	while (i < tail) {
-		let dep = /** @type {Sender} */ (deps[i]);
+		let dep = /** @type {!Sender} */ (deps[i]);
 		if (dep._stamp === version) {
 			i += 2;
 			continue;
@@ -1126,7 +1151,7 @@ function patchDeps(node, version, depCount, newLen) {
 		/** Dropped — unbind */
 		clearReceiver(dep, /** @type {number} */(deps[i + 1]));
 		if (newidx < newLen) {
-			let newDep = /** @type {Sender} */ (deps[newidx]);
+			let newDep = /** @type {!Sender} */ (deps[newidx]);
 			deps[i] = newDep;
 			deps[i + 1] = connect(newDep, node, i);
 			newidx += 2;
@@ -1140,7 +1165,7 @@ function patchDeps(node, version, depCount, newLen) {
 					break;
 				}
 				tail -= 2;
-				let tDep = /** @type {Sender} */ (deps[tail]);
+				let tDep = /** @type {!Sender} */ (deps[tail]);
 				let tSlot = /** @type {number} */ (deps[tail + 1]);
 				if (tDep._stamp === version) {
 					deps[i] = tDep;
@@ -1155,13 +1180,13 @@ function patchDeps(node, version, depCount, newLen) {
 	}
 	/** No deps before this run: the first new dep becomes dep1. */
 	if (node._dep1 === null && newidx < newLen) {
-		let newDep = /** @type {Sender} */ (deps[newidx]);
+		let newDep = /** @type {!Sender} */ (deps[newidx]);
 		node._dep1 = newDep;
 		node._dep1slot = connect(newDep, node, -1);
 		newidx += 2;
 	}
 	while (newidx < newLen) {
-		let dep = /** @type {Sender} */ (deps[newidx]);
+		let dep = /** @type {!Sender} */ (deps[newidx]);
 		deps[tail] = dep;
 		deps[tail + 1] = connect(dep, node, tail);
 		tail += 2;
@@ -1171,7 +1196,7 @@ function patchDeps(node, version, depCount, newLen) {
 	/** Promote last array entry to dep1 when dep1 is empty. */
 	if (node._dep1 === null && tail > 0) {
 		tail -= 2;
-		let dep = /** @type {Sender} */ (deps[tail]);
+		let dep = /** @type {!Sender} */ (deps[tail]);
 		let slot = /** @type {number} */ (deps[tail + 1]);
 		node._dep1 = dep;
 		node._dep1slot = slot;
@@ -1210,7 +1235,7 @@ function patchDeps(node, version, depCount, newLen) {
  * @param {number} version
  * @param {number} cur
  * @param {Sender | null} dep1
- * @param {Array<Sender> | null} deps
+ * @param {Array<!Sender | number> | null} deps - [sender, slot] pairs
  * @returns {number} the number of deps
  */
 function sweepDeps(version, cur, dep1, deps) {
@@ -1230,7 +1255,7 @@ function sweepDeps(version, cur, dep1, deps) {
 	if (deps !== null) {
 		let count = deps.length;
 		for (let i = 0; i < count; i += 2) {
-			let dep = deps[i];
+			let dep = /** @type {!Sender} */(deps[i]);
 			let depver = dep._stamp;
 			if (depver > transaction) {
 				vstack[vcount++] = dep;
@@ -1249,8 +1274,8 @@ function sweepDeps(version, cur, dep1, deps) {
  * last run read, or the one this run read just before, a repeat. The
  * read then needs no stamp. Any other read is the run's first miss: it
  * leaves the cursor (leaveCursor), and the read goes on by stamp.
- * @param {Receiver} node
- * @param {Sender} sender
+ * @param {!Receiver} node
+ * @param {!Sender} sender
  * @returns {boolean}
  */
 function cursorRead(node, sender) {
@@ -1281,7 +1306,7 @@ function cursorRead(node, sender) {
  * the run goes on by stamp as if it had started that way. The node is
  * marked FLAG_SHUFFLE: its next runs track by stamp, and skip the
  * cursor that would miss again.
- * @param {Receiver} node
+ * @param {!Receiver} node
  */
 function leaveCursor(node) {
 	let cur = CURSOR;
@@ -1298,7 +1323,7 @@ function leaveCursor(node) {
  * stamped with its version, since the others may be dropped after it.
  * A stable node reads the same deps every run, and in a step the deps
  * are linked as they are read, so then every dep counts.
- * @param {Receiver} node
+ * @param {!Receiver} node
  * @returns {boolean}
  */
 function depsLoading(node) {
@@ -1312,7 +1337,7 @@ function depsLoading(node) {
 				return true;
 			}
 			for (let i = DBASE; i < DCOUNT; i += 2) {
-				if (DSTACK[i]._flag & FLAG_LOADING) {
+				if (/** @type {!Sender} */(DSTACK[i])._flag & FLAG_LOADING) {
 					return true;
 				}
 			}
@@ -1328,7 +1353,7 @@ function depsLoading(node) {
 	}
 	if (deps !== null) {
 		for (let i = 0; i < deps.length; i += 2) {
-			let sender = deps[i];
+			let sender = /** @type {!Sender} */(deps[i]);
 			if (sender._flag & FLAG_LOADING && (version < 0 || sender._stamp === version)) {
 				return true;
 			}
@@ -1354,7 +1379,7 @@ var NOTIFY_DEPTH = 256;
  * subscribers are marked but not woken; _receive tests this too. A compute that wakes marks its own subscribers
  * pending, recursing until NOTIFY_DEPTH (notifyAt), and on a stack of
  * its own past it (notifyDown).
- * @param {Sender} node
+ * @param {!Sender} node
  * @param {number} flag
  */
 function notify(node, flag) {
@@ -1365,7 +1390,7 @@ function notify(node, flag) {
  * notify(), with what is left of its depth: none left, the walk goes on
  * on a stack of its own (notifyDown). Only a compute's _receive passes
  * less than NOTIFY_DEPTH, and marks pending.
- * @param {Sender} node
+ * @param {!Sender} node
  * @param {number} flag
  * @param {number} depth - how much deeper a compute it wakes may recurse
  */
@@ -1386,7 +1411,7 @@ function notifyAt(node, flag, depth) {
 	if (subs !== null) {
 		let count = subs.length;
 		for (let i = 0; i < count; i += 2) {
-			sub = subs[i];
+			sub = /** @type {!Receiver} */(subs[i]);
 			let flags = sub._flag;
 			sub._flag |= flag;
 			if (
@@ -1403,7 +1428,7 @@ function notifyAt(node, flag, depth) {
  * ended on an equal value. Only the readers whose run asked c.loading()
  * (FLAG_WATCH) are told, as notify() tells a reader; a change of value
  * stamps and notifies the sender itself, as any write does.
- * @param {Sender} node
+ * @param {!Sender} node
  * @returns {void}
  */
 function loadingChanged(node) {
@@ -1421,7 +1446,7 @@ function loadingChanged(node) {
 	if (subs !== null) {
 		let count = subs.length;
 		for (let i = 0; i < count; i += 2) {
-			sub = subs[i];
+			sub = /** @type {!Receiver} */(subs[i]);
 			let flags = sub._flag;
 			if (flags & FLAG_WATCH) {
 				sub._flag = flags | FLAG_STALE;
@@ -1442,7 +1467,7 @@ function loadingChanged(node) {
  * has subscribers left to mark: a chain takes no stack at all. An
  * effect or a subscription only queues itself (_receive), so the walk
  * runs no code of anyone's, and never nests.
- * @param {Sender} node
+ * @param {!Sender} node
  * @returns {void}
  */
 function notifyDown(node) {
@@ -1454,13 +1479,13 @@ function notifyDown(node) {
 	for (; ;) {
 		if (sub === null) {
 			if (i < count) {
-				sub = subs[i];
+				sub = /** @type {!Receiver} */(subs[i]);
 				i += 2;
 			} else if (top === 0) {
 				return;
 			} else {
 				/** Back to the last compute with subscribers left. */
-				node = /** @type {Sender} */(NSTACK[--top]);
+				node = /** @type {!Sender} */(NSTACK[--top]);
 				NSTACK[top] = null;
 				i = NINDEX[top];
 				subs = node._subs;
@@ -1475,8 +1500,8 @@ function notifyDown(node) {
 				/** ComputeProto._receive, inline. */
 				if (flags & (FLAG_EAGER | FLAG_ASYNC | FLAG_LOADING)) {
 					flags |= FLAG_PENDING;
-					if (flags & FLAG_EAGER || (flags & (FLAG_LOADING | FLAG_STALE)) === (FLAG_LOADING | FLAG_STALE) || hasWaiters(sub)) {
-						COMPUTES[COMPUTE_COUNT++] = sub;
+					if (flags & FLAG_EAGER || (flags & (FLAG_LOADING | FLAG_STALE)) === (FLAG_LOADING | FLAG_STALE) || hasWaiters(/** @type {!ICompute} */(sub))) {
+						COMPUTES[COMPUTE_COUNT++] = /** @type {!ICompute} */(sub);
 					}
 				}
 				if (sub._sub1 !== null || sub._subs !== null) {
@@ -1484,7 +1509,7 @@ function notifyDown(node) {
 						NSTACK[top] = node;
 						NINDEX[top++] = i;
 					}
-					node = sub;
+					node = /** @type {!ICompute} */(sub);
 					sub = node._sub1;
 					subs = node._subs;
 					count = subs === null ? 0 : subs.length;
@@ -1506,7 +1531,7 @@ function notifyDown(node) {
  * runs it through transact(): pulling the deps
  * can run compute fns, and a fn must run inside a transaction. Each
  * run reads TIME when it starts, so it runs at the transaction's time.
- * @param {Receiver} node
+ * @param {!Receiver} node
  * @returns {boolean}
  */
 function needsUpdate(node) {
@@ -1529,7 +1554,7 @@ function needsUpdate(node) {
 	if (deps !== null) {
 		let len = deps.length;
 		for (let i = 0; i < len; i += 2) {
-			dep = deps[i];
+			dep = /** @type {!Sender} */(deps[i]);
 			let flag = dep._flag;
 			if (flag & (FLAG_STALE | FLAG_PENDING)) {
 				FENCE = SEED;
@@ -1555,7 +1580,7 @@ function needsUpdate(node) {
  * rest of a chain on checkRun's stack (checkChain), so a chain of any
  * length takes bounded call stack. A pending dep with deps of its own
  * goes to checkRun.
- * @param {Receiver} node
+ * @param {!Receiver} node
  * @param {number} depth - how much deeper it may recurse
  * @returns {void}
  */
@@ -1566,12 +1591,12 @@ function checkSingle(node, depth) {
 		dep._update();
 	} else if (flag & FLAG_PENDING) {
 		/** A pending dep has a dep, so with no _deps it has one. */
-		if (/** @type {Receiver} */(dep)._deps !== null) {
-			checkRun(/** @type {Receiver} */(dep));
+		if (/** @type {!Receiver} */(dep)._deps !== null) {
+			checkRun(/** @type {!Receiver} */(dep));
 		} else if (depth > 0) {
-			checkSingle(/** @type {Receiver} */(dep), depth - 1);
+			checkSingle(/** @type {!Receiver} */(dep), depth - 1);
 		} else {
-			checkChain(/** @type {Receiver} */(dep));
+			checkChain(/** @type {!Receiver} */(dep));
 		}
 	} else if (flag & FLAG_RUNNING) {
 		/** A dep that runs is checked by its own run, through others. */
@@ -1592,7 +1617,7 @@ function checkSingle(node, depth) {
  * others. A cycle that a change can reach has a node with two deps,
  * which goes to checkRun, but the walk still checks for one past CMARK,
  * as checkRun does.
- * @param {Receiver} node
+ * @param {!Receiver} node
  * @returns {void}
  */
 function checkChain(node) {
@@ -1600,19 +1625,19 @@ function checkChain(node) {
 	let mark = CMARK;
 	let dep = node._dep1;
 	let flag = dep._flag;
-	while ((flag & (FLAG_STALE | FLAG_PENDING)) === FLAG_PENDING && /** @type {Receiver} */(dep)._deps === null) {
+	while ((flag & (FLAG_STALE | FLAG_PENDING)) === FLAG_PENDING && /** @type {!Receiver} */(dep)._deps === null) {
 		CSTACK[CTOP] = node;
 		if (++CTOP === mark) {
 			mark = checkCycle(base);
 		}
-		node = /** @type {Receiver} */(dep);
+		node = /** @type {!Receiver} */(dep);
 		dep = node._dep1;
 		flag = dep._flag;
 	}
 	if (flag & FLAG_STALE) {
 		dep._update();
 	} else if (flag & FLAG_PENDING) {
-		checkRun(/** @type {Receiver} */(dep));
+		checkRun(/** @type {!Receiver} */(dep));
 	} else if (flag & FLAG_RUNNING) {
 		cycleAt(base);
 	}
@@ -1626,7 +1651,7 @@ function checkChain(node) {
 			return;
 		}
 		dep = node;
-		node = CSTACK[--CTOP];
+		node = /** @type {!Receiver} */(CSTACK[--CTOP]);
 		CSTACK[CTOP] = null;
 	}
 }
@@ -1635,7 +1660,7 @@ function checkChain(node) {
  * Brings a pending receiver up to date. Walks its deps depth-first on
  * an explicit stack (CSTACK, CINDEX), re-running each node whose deps
  * changed, and clearing the flags of each node whose deps did not.
- * @param {Receiver} node
+ * @param {!Receiver} node
  * @returns {void}
  */
 function checkRun(node) {
@@ -1655,7 +1680,7 @@ function checkRun(node) {
 			if (++CTOP === mark) {
 				mark = checkCycle(base);
 			}
-			node = dep;
+			node = /** @type {!ICompute} */(dep);
 			dep = node._dep1;
 		} while (
 			dep !== null &&
@@ -1689,7 +1714,7 @@ function checkRun(node) {
 						if (++CTOP === mark) {
 							mark = checkCycle(base);
 						}
-						node = dep;
+						node = /** @type {!ICompute} */(dep);
 						continue outer;
 					} else if (flag & FLAG_RUNNING) {
 						cycleAt(base);
@@ -1710,7 +1735,7 @@ function checkRun(node) {
 			if (deps !== null) {
 				let count = deps.length;
 				for (; i < count; i += 2) {
-					dep = deps[i];
+					dep = /** @type {!Sender} */(deps[i]);
 					let flag = dep._flag;
 					if (flag & FLAG_STALE) {
 						dep._update();
@@ -1721,7 +1746,7 @@ function checkRun(node) {
 						if (++CTOP === mark) {
 							mark = checkCycle(base);
 						}
-						node = dep;
+						node = /** @type {!ICompute} */(dep);
 						resumeFrom = -2;
 						continue outer;
 					} else if (flag & FLAG_RUNNING) {
@@ -1762,7 +1787,7 @@ function checkRun(node) {
 			 * node is the child the parent was scanning when it pushed.
 			 * CINDEX is only read when that child did not change.
 			 */
-			if (node._ctime > parent._time) {
+			if (/** @type {!ICompute} */(node)._ctime > parent._time) {
 				/** Child changed — update parent and keep cascading */
 				parent._update();
 				node = parent;
@@ -1852,7 +1877,7 @@ function checkCycle(base) {
  * Marks a node stale, as notify() marks a subscriber, and wakes it if
  * nothing had yet. Disposed nodes are marked but not woken, as
  * there. The drain handler for a queued refresh().
- * @param {Compute | Effect} node
+ * @param {!Receiver} node
  * @returns {void}
  */
 function markStale(node) {
@@ -1874,8 +1899,8 @@ function markStale(node) {
  * as a write is; in a step, until the step ends. Without a node, a
  * node's context refreshes its own. Anything else, a signal or a root,
  * has nothing to run again.
- * @this {Receiver}
- * @param {(Compute | Effect | Subscribe)=} node
+ * @this {!Receiver}
+ * @param {(!ICompute | !IEffect | !ISubscribe)=} node
  * @returns {void}
  */
 function contextRefresh(node) {
@@ -1890,7 +1915,7 @@ function contextRefresh(node) {
 
 /**
  * contextRefresh()'s body.
- * @param {?} node
+ * @param {!Sender | !Receiver} node
  * @returns {void}
  */
 function refreshNode(node) {
@@ -1901,9 +1926,9 @@ function refreshNode(node) {
 	if (node._type & TYPE_RECEIVER && node._fn !== keepPrev) {
 		/** At idle a transaction; in a drain, queued for it. */
 		if (IDLE) {
-			transact(markStale, node, void 0);
+			transact(markStale, /** @type {!Receiver} */(node), void 0);
 		} else {
-			postSettle(node, markStale, void 0);
+			postSettle(/** @type {!Receiver} */(node), markStale, void 0);
 		}
 	}
 }
@@ -1921,7 +1946,7 @@ ClockProto.refresh = ComputeProto.refresh = contextRefresh;
  * the value the writes before it left: the run that wrote it never sees
  * it run. Each tick drains its queue before the engine is idle again.
  * @template T
- * @param {Signal<T>} node
+ * @param {!Signal<T>} node
  * @param {T | (function(T): T)} value
  * @returns {void}
  */
@@ -1961,7 +1986,7 @@ function resolveValue(current, value) {
  * drain collects its error. What an updater pulled ran at this time:
  * the clock moves on, so the writes after it count as changes to it.
  * @template T
- * @param {Signal<T>} node
+ * @param {!Signal<T>} node
  * @param {T | (function(T): T)} value
  * @returns {void}
  */
@@ -1991,7 +2016,7 @@ function commit(node, value) {
  * marked fresh over them could miss a dep it reads now, or be left
  * waiting on one that waits on it.
  * @template T
- * @param {Compute<T>} node
+ * @param {!ICompute<T>} node
  * @param {T | (function(T): T)} value
  * @returns {void}
  */
@@ -2036,7 +2061,7 @@ function writeCompute(node, value) {
  * (writeCompute), or changed in place (c.touch()). The caller tests
  * that it is out of date and has no write queued: one queued already
  * brought it up to date, and later writes in the run keep that.
- * @param {Compute} node
+ * @param {!ICompute} node
  * @returns {void}
  */
 function refreshWrite(node) {
@@ -2057,13 +2082,13 @@ function refreshWrite(node) {
  * runs after it failed, holds a Fault: the updater gets the value it
  * had before.
  * @template T
- * @param {Compute<T>} node
+ * @param {!ICompute<T>} node
  * @param {function(T): T} fn
  * @returns {T}
  */
 function updateValue(node, fn) {
 	let current = node._value;
-	return fn(current instanceof Fault ? current._val : current);
+	return fn(current instanceof Fault ? /** @type {!Fault} */(current)._val : current);
 }
 
 /**
@@ -2071,7 +2096,7 @@ function updateValue(node, fn) {
  * value the writes before it left, and its value is committed. One
  * that throws loses its own write alone.
  * @template T
- * @param {Compute<T>} node
+ * @param {!ICompute<T>} node
  * @param {function(T): T} fn
  * @returns {void}
  */
@@ -2090,7 +2115,7 @@ function updateCompute(node, fn) {
  * same tick left the node stale, and its run then takes the written
  * value as prev. The write replaces an error.
  * @template T
- * @param {Compute<T>} node
+ * @param {!ICompute<T>} node
  * @param {T} value
  * @returns {void}
  */
@@ -2116,7 +2141,7 @@ function commitCompute(node, value) {
  * object. A fn that throws changes nothing, and the error stays. A task
  * keeps the plain touch (clockTouch): its value is its fn's to settle.
  * @template T
- * @param {Compute<T>} node
+ * @param {!ICompute<T>} node
  * @param {function(T): void} fn
  * @returns {void}
  */
@@ -2146,14 +2171,14 @@ function touchCompute(node, fn) {
  * Runs a touch's fn on a compute's value, and returns the value: a
  * failed compute's is the one it had before it failed (updateValue).
  * @template T
- * @param {Compute<T>} node
+ * @param {!ICompute<T>} node
  * @param {function(T): void} fn
  * @returns {T}
  */
 function touchValue(node, fn) {
 	let value = node._value;
 	if (value instanceof Fault) {
-		value = value._val;
+		value = /** @type {!Fault} */(value)._val;
 	}
 	fn(value);
 	return value;
@@ -2163,7 +2188,7 @@ function touchValue(node, fn) {
  * Drain handler for a touch queued for a compute, as updateCompute is
  * for an updater: fn runs on the value the writes before it left.
  * @template T
- * @param {Compute<T>} node
+ * @param {!ICompute<T>} node
  * @param {function(T): void} fn
  * @returns {void}
  */
@@ -2180,7 +2205,7 @@ function pokeCompute(node, fn) {
  * Commits a touch to a compute, as commitCompute commits a write, but
  * always notifies: the value changed in place.
  * @template T
- * @param {Compute<T>} node
+ * @param {!ICompute<T>} node
  * @param {T} value
  * @returns {void}
  */
@@ -2197,7 +2222,7 @@ function commitTouch(node, value) {
 /**
  * Whether others wait on a task or a channel through c.suspend(). The
  * list is nulled once its last waiter goes.
- * @param {Compute | Effect | AsyncReceiver} node
+ * @param {!ICompute | !IEffect | !AsyncReceiver} node
  * @returns {boolean}
  */
 function hasWaiters(node) {
@@ -2212,13 +2237,13 @@ function hasWaiters(node) {
  * changes the value first, as the writes queued before it left it. A fn
  * that throws, or disposes the node, notifies no one.
  * @template T
- * @param {Sender<T>} node
+ * @param {!Sender<T>} node
  * @param {(function(T): void)=} fn
  */
 function poke(node, fn) {
 	if (typeof fn === "function") {
 		let value = node._value;
-		fn(value instanceof Fault ? value._val : value);
+		fn(value instanceof Fault ? /** @type {!Fault} */(value)._val : value);
 		/** What it pulled ran at this time (commit). */
 		TIME++;
 		if (node._flag & FLAG_DISPOSED) {
@@ -2242,14 +2267,15 @@ function poke(node, fn) {
  * (FLAG_CALLBACK) is held by the node instead. What a state change sets
  * off that runs user code, a waiter's step or a post's request, waits
  * for the drain (queueStep).
- * @param {?} node - a sender, a disposer, or a post
- * @param {Function} fn
- * @param {*=} payload
+ * @template N, P
+ * @param {N} node - a sender, a disposer, or a post
+ * @param {function(N, P): void} fn - it may take fewer
+ * @param {P=} payload
  * @returns {void}
  */
 function postSettle(node, fn, payload) {
 	let index = SENDER_COUNT++;
-	SENDERS[index] = /** @type {Sender} */(node);
+	SENDERS[index] = /** @type {!Sender} */(node);
 	UPDATES[index] = fn;
 	PAYLOADS[index] = payload;
 }
@@ -2258,7 +2284,7 @@ function postSettle(node, fn, payload) {
  * Returns the signal's current value, for c.peek(). No dependency
  * tracking: that happens through `c.get(sender)` on the context.
  * @template T
- * @this {Signal<T>}
+ * @this {!Signal<T>}
  * @returns {T}
  */
 SignalProto._peek = function () {
@@ -2276,7 +2302,7 @@ SignalProto._peek = function () {
  * queued before it left, so no run in this tick sees the change. On a
  * compute, fn is a write, as c.set()'s updater is (touchCompute).
  * @template T
- * @param {Sender<T>} sender
+ * @param {!Sender<T>} sender
  * @param {(function(T): void)=} fn
  * @returns {void}
  */
@@ -2286,7 +2312,7 @@ function clockTouch(sender, fn) {
 		throw new Error(ILLEGAL_READ);
 	}
 	if (sender._type & TYPE_RECEIVER && !(flag & FLAG_ASYNC) && typeof fn === "function") {
-		touchCompute(/** @type {Compute<T>} */(sender), fn);
+		touchCompute(/** @type {!ICompute<T>} */(sender), fn);
 		return;
 	}
 	if (IDLE) {
@@ -2295,7 +2321,7 @@ function clockTouch(sender, fn) {
 			 *  the value from before the failure, as poke() gives it. */
 			let value = sender._peek();
 			if (sender._flag & FLAG_ERROR) {
-				value = /** @type {Fault} */(sender._value)._val;
+				value = /** @type {!Fault} */(sender._value)._val;
 			}
 			fn(value);
 			/** fn may have disposed it. */
@@ -2315,8 +2341,8 @@ function clockTouch(sender, fn) {
  * is checked (contextSet).
  * @throws
  * @template T
- * @this {Receiver}
- * @param {Sender<T>} sender
+ * @this {!Receiver}
+ * @param {!Sender<T>} sender
  * @param {(function(T): void)=} fn
  * @returns {void}
  */
@@ -2335,7 +2361,7 @@ function contextTouch(sender, fn) {
  * Only code from outside a run is checked, at idle: a teardown's own
  * cleanups still write through it.
  * @throws
- * @param {Receiver} node
+ * @param {!Receiver} node
  * @returns {void}
  */
 function ended(node) {
@@ -2352,15 +2378,15 @@ function ended(node) {
  * by its type, which costs a signal's write nothing that can be
  * measured, and no flag bit.
  * @template T
- * @param {Sender<T>} sender
+ * @param {!Sender<T>} sender
  * @param {(function(T): T) | T} value
  * @returns {void}
  */
 function clockSet(sender, value) {
 	if (sender._type & TYPE_RECEIVER) {
-		writeCompute(/** @type {Compute<T>} */(sender), value);
+		writeCompute(/** @type {!ICompute<T>} */(sender), value);
 	} else {
-		write(/** @type {Signal<T>} */(sender), value);
+		write(/** @type {!Signal<T>} */(sender), value);
 	}
 }
 
@@ -2371,8 +2397,8 @@ function clockSet(sender, value) {
  * suspend; once the node is disposed, it throws (ended).
  * @throws
  * @template T
- * @this {Receiver}
- * @param {Sender<T>} sender
+ * @this {!Receiver}
+ * @param {!Sender<T>} sender
  * @param {(function(T): T) | T} value
  * @returns {void}
  */
@@ -2390,9 +2416,9 @@ function contextSet(sender, value) {
  * The development build's c.set() on the global c, a root and a scope:
  * the global c checks that no callback anod runs uses it (checkCurrent).
  * clockSet() itself is the writes' body, called from other methods.
- * @this {Clock}
+ * @this {!Clock}
  * @template T
- * @param {Sender<T>} sender
+ * @param {!Sender<T>} sender
  * @param {(function(T): T) | T} value
  * @returns {void}
  */
@@ -2419,7 +2445,7 @@ ClockProto.touch = ComputeProto.touch = contextTouch;
  * listener, it is a transaction of its own. Returns what fn returns.
  * @throws
  * @template R
- * @this {Receiver | Context}
+ * @this {!Receiver | !Context}
  * @param {function(?): R} fn
  * @returns {R}
  */
@@ -2428,7 +2454,7 @@ ClockProto.batch = ComputeProto.batch = function (fn) {
 		checkCurrent(this);
 	}
 	/** An ended context throws, busy or idle, as its c.set() does. */
-	let node = DEV ? nodeOf(this) : this;
+	let node = /** @type {!Receiver} */ (DEV ? nodeOf(this) : this);
 	if (IDLE) {
 		ended(node);
 	}
@@ -2437,7 +2463,7 @@ ClockProto.batch = ComputeProto.batch = function (fn) {
 
 /**
  * The spare step queue, or a new one while a drain holds it.
- * @returns {Array}
+ * @returns {!Array<?>}
  */
 function takeSpare() {
 	let spare = SPARE_STEPS;
@@ -2451,7 +2477,7 @@ EffectProto.get = val;
  * c.peek(): reads a sender without subscribing to it. Every context has
  * it, and an ended one too: the read never touches the run.
  * @template T
- * @param {Sender<T>} sender
+ * @param {!Sender<T>} sender
  * @returns {T}
  */
 function peek(sender) {
@@ -2473,9 +2499,9 @@ if (DEV) {
  * The development build's c.get() on the global c, a root and a scope:
  * c.peek(), but the global c checks that no callback anod runs uses it,
  * where c.get() reads untracked, as a run's c would track.
- * @this {Clock}
+ * @this {!Clock}
  * @template T
- * @param {Sender<T>} sender
+ * @param {!Sender<T>} sender
  * @returns {T}
  */
 function devClockGet(sender) {
@@ -2491,7 +2517,7 @@ function devClockGet(sender) {
  * has no value, so reading it throws ILLEGAL_READ, as c.get() does. A
  * failed one gives its Defect.
  * @template T
- * @this {Compute<T>}
+ * @this {!ICompute<T>}
  * @returns {T}
  */
 ComputeProto._peek = function () {
@@ -2519,7 +2545,7 @@ ComputeProto._peek = function () {
  * reads it before the flush that follows. A pending compute checks its
  * deps with needsUpdate(), lighter than checkRun() for the common case
  * of a read from outside the graph.
- * @param {Compute} node
+ * @param {!ICompute} node
  * @returns {*}
  */
 function readCompute(node) {
@@ -2533,11 +2559,11 @@ function readCompute(node) {
 /**
  * c.peek() of a compute that failed: its Defect, or for a channel, the
  * value its failed posts left.
- * @param {Compute} node
+ * @param {!ICompute} node
  * @returns {*}
  */
 function peekFailed(node) {
-	return node._fn === keepPrev ? node._value._val : node._value._err;
+	return node._fn === keepPrev ? /** @type {!Fault} */(node._value)._val : /** @type {!Fault} */(node._value)._err;
 }
 
 ComputeProto.get = val;
@@ -2545,7 +2571,7 @@ ComputeProto.get = val;
 /**
  * Brings the compute up to date before a read: re-runs it if stale,
  * or checks its deps if pending.
- * @this {Compute}
+ * @this {!ICompute}
  * @returns {void}
  */
 ComputeProto._refresh = function () {
@@ -2566,7 +2592,7 @@ ComputeProto._refresh = function () {
  * run's. A node can run twice at one time, pulled again in the same pass:
  * its activation still moves past the last one, so that a step or a
  * resolve of the run before is stale.
- * @param {Receiver} node
+ * @param {!Receiver} node
  * @param {number} time
  * @returns {void}
  */
@@ -2583,13 +2609,13 @@ function stamp(node, time) {
  * creation error its owners declined in the teardown, which ran under
  * the previous run's stamp, is marked as declined in the new run, which
  * the error now fails (endRun).
- * @param {Effect} node
- * @param {Defect | Object} error
+ * @param {!IEffect} node
+ * @param {!Defect | !Object} error
  * @param {number} time
  * @returns {void}
  */
 function failTeardown(node, error, time) {
-	if (declined(node, /** @type {Defect} */(error))) {
+	if (declined(node, /** @type {!Defect} */(error))) {
 		UNHANDLED_RUN = time;
 	}
 	stamp(node, time);
@@ -2598,7 +2624,7 @@ function failTeardown(node, error, time) {
 
 /**
  * @template T
- * @this {Compute<T>}
+ * @this {!ICompute<T>}
  */
 ComputeProto._update = function () {
 	let flag = this._flag;
@@ -2638,7 +2664,7 @@ ComputeProto._update = function () {
 	 *  had before it failed. */
 	let prev = this._value;
 	if (flag & FLAG_ERROR) {
-		prev = prev._val;
+		prev = /** @type {!Fault} */(prev)._val;
 	}
 
 	/** A new node has no cleanups, so its first run skips them too. A
@@ -2724,7 +2750,7 @@ ComputeProto._update = function () {
 					stack[i] = null;
 				}
 				for (let i = 0; i < deps.length; i += 2) {
-					deps[i + 1] = connect(/** @type {Sender} */(deps[i]), this, i);
+					deps[i + 1] = connect(/** @type {!Sender} */(deps[i]), this, i);
 				}
 				DCOUNT = DBASE;
 			}
@@ -2810,11 +2836,11 @@ ComputeProto._update = function () {
 		if (flag & FLAG_LOADING || waiters) {
 			let cur = this._flag;
 			let failed = (cur & FLAG_ERROR) !== 0;
-			let changed = failed || (flag & FLAG_ERROR) !== 0 || (value !== (prev instanceof Fault ? prev._val : prev) ? !(cur & FLAG_EQUAL) : (cur & FLAG_MUTABLE) !== 0);
+			let changed = failed || (flag & FLAG_ERROR) !== 0 || (value !== (prev instanceof Fault ? /** @type {!Fault} */(prev)._val : prev) ? !(cur & FLAG_EQUAL) : (cur & FLAG_MUTABLE) !== 0);
 			if (changed) {
 				this._ctime = time;
 			}
-			this._value = failed ? new Fault(/** @type {Defect} */(value), prev) : value;
+			this._value = failed ? new Fault(/** @type {!Defect} */(value), prev) : value;
 			if (flag & FLAG_LOADING) {
 				loadingChanged(this);
 			}
@@ -2831,7 +2857,7 @@ ComputeProto._update = function () {
 	 *  a change, whatever c.equal() says, as entering it is. */
 	state = this._flag;
 	if (state & FLAG_ERROR) {
-		this._value = new Fault(/** @type {Defect} */(value), prev);
+		this._value = new Fault(/** @type {!Defect} */(value), prev);
 		this._ctime = time;
 	} else if (value !== this._value) {
 		this._value = value;
@@ -2851,7 +2877,7 @@ ComputeProto._update = function () {
  * async work is left alone: the notice may resolve to no change, so
  * it is only torn down when the node actually re-runs (_update) or is
  * disposed. A disposed compute is never woken.
- * @this {Compute}
+ * @this {!ICompute}
  * @param {number=} depth - how much deeper notify() may recurse: a call
  *     from outside notify() passes NOTIFY_DEPTH. Every call that can
  *     reach a compute passes it: only an effect's ignores it.
@@ -2884,7 +2910,7 @@ ComputeProto._receive = function (depth) {
 };
 
 /**
- * @this {Compute}
+ * @this {!ICompute}
  * @returns {Defect | Object | null} a cleanup's error
  */
 ComputeProto._dispose = function () {
@@ -2915,7 +2941,7 @@ ComputeProto._dispose = function () {
 /**
  * Marks the node's output semantically equal (or not) to its previous
  * value. Only a compute has it.
- * @this {Compute}
+ * @this {!ICompute}
  * @param {boolean=} eq
  * @returns {void}
  */
@@ -2942,9 +2968,9 @@ ComputeProto.equal = equal;
  * activation settles: until then the task still holds its previous
  * value. Given a Defect, it keeps it rather than wrapping it again.
  * @template T
- * @this {Compute<T>}
- * @param {T} val
- * @returns {Defect}
+ * @this {!ICompute<T>}
+ * @param {*} val
+ * @returns {!Defect}
  */
 ComputeProto.refuse = function (val) {
 	if (DEV) {
@@ -2960,7 +2986,7 @@ ComputeProto.refuse = function (val) {
 /* Effects, spawns and subscriptions. */
 
 /**
- * @this {Effect}
+ * @this {!IEffect}
  */
 EffectProto._update = function () {
 	let time = TIME;
@@ -3066,7 +3092,7 @@ EffectProto._update = function () {
 						stack[i] = null;
 					}
 					for (let i = 0; i < deps.length; i += 2) {
-						deps[i + 1] = connect(/** @type {Sender} */(deps[i]), this, i);
+						deps[i + 1] = connect(/** @type {!Sender} */(deps[i]), this, i);
 					}
 					DCOUNT = DBASE;
 				}
@@ -3123,7 +3149,7 @@ EffectProto._update = function () {
  * Queues the effect: by level when it owns children, or carries
  * FLAG_SCOPE for the roots it made and disposes, so that it runs before
  * their effects; otherwise flat, after every level.
- * @this {Effect}
+ * @this {!IEffect}
  * @returns {void}
  */
 EffectProto._receive = function () {
@@ -3139,7 +3165,7 @@ EffectProto._receive = function () {
 };
 
 /**
- * @this {Effect}
+ * @this {!IEffect}
  * @returns {Defect | Object | null} the teardown's error, if no handler took it
  */
 EffectProto._dispose = function () {
@@ -3167,7 +3193,7 @@ EffectProto._dispose = function () {
  * A subscription's run: its dep, brought up to date, gives fn its value,
  * and fn's return is kept as the next prev. There is nothing to tear
  * down before it, and it tracks nothing.
- * @this {Subscribe}
+ * @this {!ISubscribe}
  */
 SubscribeProto._update = function () {
 	let dep = this._dep1;
@@ -3180,7 +3206,7 @@ SubscribeProto._update = function () {
 };
 
 /**
- * @this {Subscribe}
+ * @this {!ISubscribe}
  * @returns {void}
  */
 SubscribeProto._receive = function () {
@@ -3190,7 +3216,7 @@ SubscribeProto._receive = function () {
 };
 
 /**
- * @this {Subscribe}
+ * @this {!ISubscribe}
  * @returns {null} no error: a subscription has no teardown of its own
  */
 SubscribeProto._dispose = function () {
@@ -3206,7 +3232,7 @@ SubscribeProto._dispose = function () {
  * Whether the node has any of the bits in `flag` set: the creation
  * option EAGER, or a state (DISPOSED, LOADING, ERROR, TRACKING). Any
  * other bit reads as unset, LAZY too: it only applies at creation.
- * @this {Disposer}
+ * @this {!Disposer}
  * @param {number} flag
  * @returns {boolean}
  */
@@ -3222,7 +3248,7 @@ SignalProto.is = RootProto.is = ComputeProto.is = EffectProto.is = SubscribeProt
  * only then. Parked at a suspend, or waiting on a thenable its fn
  * returned, the run has no code running: a listener that uses its
  * context is code from outside.
- * @param {Receiver} node
+ * @param {!Receiver} node
  * @returns {boolean}
  */
 function isActive(node) {
@@ -3231,8 +3257,8 @@ function isActive(node) {
 }
 
 /**
- * Registers a cleanup fn on this owner, in its hooks (see Hooks).
- * @this {Owner}
+ * Registers a cleanup fn on this node, in its hooks (see Hooks).
+ * @this {!Hooked}
  * @param {function(): void} fn
  * @returns {void}
  */
@@ -3249,7 +3275,7 @@ function cleanup(fn) {
  * run or run now: one added then, in a hook of the teardown or from a
  * listener that kept the context, runs at once, and what it throws goes to
  * the caller. It never joins the next run.
- * @param {Owner | Receiver | null} node
+ * @param {Hooked | null} node
  * @param {function(): void} fn
  * @param {number} kind - 0 for a cleanup, FLAG_DEFER or FLAG_REVOKE
  * @returns {void}
@@ -3269,8 +3295,8 @@ function addHook(node, fn, kind) {
 /**
  * Registers a recover handler on this owner. A handler that returns
  * has handled the error; one that throws passes what it throws on.
- * @this {Owner}
- * @param {function(Defect): void} fn
+ * @this {!Scope}
+ * @param {function(!Defect): void} fn
  * @returns {void}
  */
 function recover(fn) {
@@ -3291,7 +3317,7 @@ RootProto.recover = EffectProto.recover = recover;
  * Defers fn to the end of this activation, whether it succeeds or
  * fails, as Go's defer does to the end of a function: the last
  * deferred runs first.
- * @this {Effect}
+ * @this {!IEffect}
  * @param {function(): void} fn
  */
 function defer(fn) {
@@ -3317,8 +3343,8 @@ EffectProto.defer = ComputeProto.defer = defer;
  *
  * Usage: `if (c.loading([taskA, taskB])) return;`
  *
- * @this {AsyncReceiver}
- * @param {(Sender | Array<Sender>)=} tasks
+ * @this {!AsyncReceiver}
+ * @param {(!Sender | !Array<!Sender>)=} tasks
  * @returns {boolean} true if any task has FLAG_LOADING set
  */
 function loadingOf(tasks) {
@@ -3363,9 +3389,9 @@ function loadingOf(tasks) {
  * subscribing, as their c.get() does.
  *
  * Usage: `let err = c.error(task); if (err) handleError(err);`
- * @this {AsyncReceiver | Clock | Root}
- * @param {Sender} sender
- * @returns {{ error: *, type: number } | null}
+ * @this {!AsyncReceiver | !Clock | !Root}
+ * @param {!Sender} sender
+ * @returns {Defect | null}
  */
 function errorOf(sender) {
 	if (DEV) {
@@ -3380,7 +3406,7 @@ function errorOf(sender) {
 	} finally {
 		SAFE = prev;
 	}
-	return sender._flag & FLAG_ERROR ? sender._value._err : null;
+	return sender._flag & FLAG_ERROR ? /** @type {!Fault} */(sender._value)._err : null;
 }
 
 ClockProto.loading = ComputeProto.loading = loadingOf;
@@ -3394,7 +3420,7 @@ ClockProto.error = ComputeProto.error = errorOf;
  * -1, which matches no activation: a listener that checks its version
  * bails out, as it does after a re-run. Its cleanups, which run while
  * the disposal tears its run down, still get that run's number.
- * @this {Receiver}
+ * @this {!Receiver}
  * @returns {number}
  */
 ComputeProto.version = EffectProto.version = function () {
@@ -3407,7 +3433,7 @@ ComputeProto.version = EffectProto.version = function () {
  * a run fails before its fn gets a new one. Development build only, as
  * the contexts are, and so are nodeOf() and liveOf(): production calls
  * none of them.
- * @param {Receiver | Owner} node
+ * @param {!Receiver | !Owner} node
  * @returns {void}
  */
 function endContext(node) {
@@ -3420,8 +3446,10 @@ function endContext(node) {
 
 /**
  * The node of a context whose activation lasts. Throws ENDED otherwise.
- * @param {*} ctx
- * @returns {?}
+ * Typed as production sees it, where the context is the node.
+ * @template T
+ * @param {T} ctx
+ * @returns {T}
  */
 function nodeOf(ctx) {
 	let node = liveOf(ctx);
@@ -3433,9 +3461,11 @@ function nodeOf(ctx) {
 
 /**
  * The node of a context, or null once its activation has ended. A
- * node, a root or the global `c` is its own.
- * @param {*} ctx
- * @returns {?}
+ * node, a root or the global `c` is its own. Typed as production sees
+ * it, where the context is the node.
+ * @template T
+ * @param {T} ctx
+ * @returns {T}
  */
 function liveOf(ctx) {
 	let node = ctx._node;
@@ -3449,7 +3479,7 @@ function liveOf(ctx) {
  * a task's or a channel's can): it is what the node has seen its deps up to. Only a task and a spawn
  * wait, and each has a fiber from its first run (enterTask): a node
  * without one has no step, and _time serves.
- * @param {Owner | Receiver} node
+ * @param {!Owner | !Receiver} node
  * @returns {number}
  */
 function runOf(node) {
@@ -3493,7 +3523,7 @@ function runSteps() {
  * disposed, so nothing being torn down re-runs. An effect's live owner
  * then drops it from `_owned`. A cleanup on the node runs once it is
  * torn down: at once, or once the running drain has disposed it.
- * @param {Disposer} node
+ * @param {!Disposer} node
  * @returns {void}
  */
 function disposeNode(node) {
@@ -3510,8 +3540,8 @@ function disposeNode(node) {
  * takes effect when the step ends, with the step's writes, as c.set()
  * does; through an ended context, it throws. Without a node, a node's
  * context disposes its own.
- * @this {Receiver}
- * @param {Disposer=} node
+ * @this {!Receiver}
+ * @param {!Disposer=} node
  * @returns {void}
  */
 function contextDispose(node) {
@@ -3526,8 +3556,8 @@ function contextDispose(node) {
 
 /**
  * The global `c` has no node of its own, and no step.
- * @this {Receiver}
- * @param {Disposer=} node
+ * @this {!Receiver}
+ * @param {!Disposer=} node
  * @returns {void}
  */
 ClockProto.dispose = function (node) {
@@ -3542,7 +3572,7 @@ RootProto.dispose = ComputeProto.dispose = EffectProto.dispose = contextDispose;
 
 /**
  * Disposes the root: its children first, then its cleanups.
- * @this {Root}
+ * @this {!Root}
  * @returns {Defect | Object | null} the teardown's error, if no handler took it
  */
 RootProto._dispose = function () {
@@ -3559,8 +3589,8 @@ RootProto._dispose = function () {
  * Appends `child` to `owner._owned`, lazily allocating the array. An
  * effect or a subscription knows its owner from its constructor; a compute
  * has none: it only stores its errors, and its owner disposes it.
- * @param {Owner} owner
- * @param {Receiver} child
+ * @param {!Scope} owner
+ * @param {!Receiver} child
  * @returns {void}
  */
 function addOwned(owner, child) {
@@ -3576,8 +3606,8 @@ function addOwned(owner, child) {
  * run: an owner adopts it, so a child that throws on its first run is
  * owned already, and a bound node links its dep. A disposed owner
  * creates nothing.
- * @param {Owner | Clock} owner
- * @param {Receiver} node
+ * @param {!Owner} owner
+ * @param {!Receiver} node
  * @returns {void}
  */
 function own(owner, node) {
@@ -3589,10 +3619,10 @@ function own(owner, node) {
 		throw new Error(ILLEGAL_READ);
 	}
 	if (node._flag & FLAG_BOUND) {
-		node._dep1slot = connect(/** @type {Sender} */(node._dep1), node, -1);
+		node._dep1slot = connect(/** @type {!Sender} */(node._dep1), node, -1);
 	}
 	if (owner._type & TYPE_OWNER) {
-		addOwned(/** @type {Owner} */(owner), node);
+		addOwned(/** @type {!Scope} */(owner), node);
 	}
 }
 
@@ -3601,7 +3631,7 @@ function own(owner, node) {
  * re-running an owner effect and on disposal. Only call when
  * `_owned !== null` — owned is lazy and only allocated when an effect
  * or root actually adopts children.
- * @param {Owner} owner
+ * @param {!Scope} owner
  * @returns {Defect | Object | null} the first error a child's teardown ended with
  */
 function clearOwned(owner) {
@@ -3626,7 +3656,7 @@ function clearOwned(owner) {
  * flight, its children, then its cleanups. The first error, a
  * child's teardown's included, goes to the run's own recover handlers,
  * which are dropped after; the others are suppressed.
- * @param {Owner} owner
+ * @param {!Scope} owner
  * @returns {Defect | Object | null} the error, if no handler took it
  */
 function clearRun(owner) {
@@ -3636,7 +3666,7 @@ function clearRun(owner) {
 		 *  at once, and never joins the next run. */
 		let flag = owner._flag;
 		owner._flag = flag | FLAG_CLEANING;
-		error = checkRecover(owner, /** @type {Defect} */(error), declined(owner, /** @type {Defect} */(error)));
+		error = checkRecover(owner, /** @type {!Defect} */(error), declined(owner, /** @type {!Defect} */(error)));
 		owner._flag &= flag | ~FLAG_CLEANING;
 	}
 	if (owner._flag & FLAG_RECOVER) {
@@ -3656,7 +3686,7 @@ function clearRun(owner) {
  * any of them runs, so each runs exactly once; the recover handlers
  * stay, for the teardown's error (clearRun). It runs with FLAG_CLEANING
  * set: a hook added meanwhile runs at once (addHook).
- * @param {Owner | Receiver} node
+ * @param {!Scope | !Receiver | !Husk} node
  * @returns {Defect | Object | null} the first error, see callHooks()
  */
 function clearHooks(node) {
@@ -3669,7 +3699,7 @@ function clearHooks(node) {
 		mark = ERRORS.length;
 	}
 	if (node._owned !== null) {
-		error = firstAt(error, clearOwned(/** @type {Owner} */(node)), mark);
+		error = firstAt(error, clearOwned(/** @type {!Scope} */(node)), mark);
 		mark = ERRORS.length;
 	}
 	if (node._hooks !== null) {
@@ -3681,7 +3711,7 @@ function clearHooks(node) {
 
 /**
  * Takes the node's hooks of one kind off it, and calls them.
- * @param {Owner | Receiver} node
+ * @param {!Hooked} node
  * @param {number} kind - 0 for the cleanups, FLAG_DEFER or FLAG_REVOKE
  * @returns {Defect | null} the first error, see callHooks()
  */
@@ -3702,7 +3732,7 @@ function runHooks(node, kind) {
  * its revoke hooks run, as a teardown's first stage would. Its answer is
  * dropped, and its deferred fns and cleanups wait for the re-run or the
  * disposal.
- * @param {Compute} node
+ * @param {!ICompute} node
  * @returns {Defect | null} the first error, see callHooks()
  */
 function revokeRun(node) {
@@ -3716,7 +3746,7 @@ function revokeRun(node) {
 /**
  * Runs a compute's teardown before its run, which it marks running
  * already: the teardown is outside the run, as an effect's is.
- * @param {Compute} node
+ * @param {!ICompute} node
  * @returns {Defect | Object | null} the first error, see callHooks()
  */
 function cleanupRun(node) {
@@ -3734,7 +3764,7 @@ function cleanupRun(node) {
  * Ends a run that finished, failed or not: its revoke hooks are dropped
  * unrun, as nothing can revoke it any more, and its deferred fns run,
  * last registered first. Its cleanups stay.
- * @param {Owner | Receiver} node
+ * @param {!Hooked} node
  * @returns {Defect | null} the first error, see callHooks()
  */
 function clearDefers(node) {
@@ -3759,7 +3789,7 @@ function clearDefers(node) {
  * Runs the deferred fns of a task's or a spawn's run at its end. One that
  * throws fails a run that ended without an error; a failed run keeps
  * its own, read first, in case a deferred fn disposes the node.
- * @param {AsyncReceiver} node
+ * @param {!AsyncReceiver} node
  * @param {*} value - what the run ends with
  * @returns {*} that value, or the deferred fn's Defect
  */
@@ -3779,8 +3809,8 @@ function endDefers(node, value) {
 
 /**
  * Adds a hook to the node's hooks (see Hooks).
- * @param {Owner | Receiver} node
- * @param {Function} fn
+ * @param {!Hooked} node
+ * @param {!Function} fn
  * @param {number} kind - 0 for a cleanup, FLAG_DEFER, FLAG_REVOKE or
  *     FLAG_RECOVER
  * @returns {void}
@@ -3804,7 +3834,7 @@ function hook(node, fn, kind) {
  * each runs exactly once. The others stay, in order. A deferred fn, a
  * revoke hook or a recover handler is only taken from a node that has
  * one.
- * @param {Owner | Receiver} node
+ * @param {!Hooked} node
  * @param {number} kind - 0 for the cleanups, FLAG_DEFER, FLAG_REVOKE
  *     or FLAG_RECOVER
  * @returns {Hooks} the single fn if it is of that kind, or the list the
@@ -3844,7 +3874,7 @@ function takeHooks(node, kind) {
  * kind, or the pairs of that kind. One that throws does not stop the
  * rest: the first error is returned, for the caller to escalate once the
  * teardown has finished, and the others are suppressed.
- * @param {Function | Array<Function | number>} list
+ * @param {!Function | !Array<!Function | number>} list
  * @param {number} kind - 0 for the cleanups, FLAG_DEFER or FLAG_REVOKE
  * @returns {Defect | null}
  */
@@ -3857,7 +3887,7 @@ function callHooks(list, kind) {
 	for (let j = list.length - 2; j >= 0; j -= 2) {
 		if (list[j + 1] === kind) {
 			/** What a call suppressed came first: its own error goes after. */
-			let err = callOne(/** @type {Function} */(list[j]));
+			let err = callOne(/** @type {!Function} */(list[j]));
 			if (error === null) {
 				error = err;
 			} else {
@@ -3870,7 +3900,7 @@ function callHooks(list, kind) {
 
 /**
  * Calls one cleanup or deferred fn, see callHooks().
- * @param {Function} fn
+ * @param {!Function} fn
  * @returns {Defect | null} what it threw
  */
 function callOne(fn) {
@@ -3899,7 +3929,7 @@ function unwrap(error) {
  * The dispose drain calls it once per owner (FLAG_PURGE) after it has
  * taken children down on their own. Keeps creation order, so clearOwned
  * still disposes them in reverse.
- * @param {Owner} owner
+ * @param {!Scope} owner
  * @returns {void}
  */
 function purge(owner) {
@@ -3922,7 +3952,7 @@ function purge(owner) {
  * Removes `item` from an unordered list without allocating: the last
  * item takes its place.
  * @template T
- * @param {Array<T>} list
+ * @param {!Array<T>} list
  * @param {T} item
  * @returns {boolean} Whether it was in the list.
  */
@@ -3951,16 +3981,16 @@ function unlist(list, item) {
  * they are dropped. The run fails before its fn: the last one's context
  * ends. Kept out of _update, where it would only add bytecode.
  * @throws
- * @param {Receiver} node
- * @param {Sender} dep
+ * @param {!Receiver} node
+ * @param {!Sender} dep
  * @returns {*}
  */
 function boundValue(node, dep) {
 	let flag = dep._flag;
 	/** Only a compute fails: a signal here is disposed. */
 	if ((flag & (FLAG_DISPOSED | FLAG_RUNNING)) === 0) {
-		if (/** @type {Compute} */(dep)._fn === keepPrev) {
-			return dep._value._val;
+		if (/** @type {!ICompute} */(dep)._fn === keepPrev) {
+			return /** @type {!Fault} */(dep._value)._val;
 		}
 		/** A failed task that loads again: a task or a spawn bound to it
 		 *  waits for the load (waitBound). */
@@ -3979,16 +4009,16 @@ function boundValue(node, dep) {
 		clearSubs(dep);
 		throw defect(new Error(ILLEGAL_READ));
 	}
-	throw dep._value._err;
+	throw /** @type {!Fault} */(dep._value)._err;
 }
 
 /**
  * Fails a compute's run with what it threw. A throw wins over a
  * callback, settled or not: the step is dropped. Kept out of _update,
  * where it would only add bytecode.
- * @param {Compute} node
+ * @param {!ICompute} node
  * @param {*} error
- * @returns {Defect}
+ * @returns {!Defect}
  */
 function failRun(node, error) {
 	if (node._flag & FLAG_CALLBACK) {
@@ -4005,7 +4035,7 @@ function failRun(node, error) {
  * by user code, is a PANIC. The types are bits, so `keep` is a mask.
  * @param {*} error
  * @param {number} keep
- * @returns {Defect}
+ * @returns {!Defect}
  */
 function classify(error, keep) {
 	let inner = null;
@@ -4025,7 +4055,7 @@ function classify(error, keep) {
  * A value that becomes a node's value: a compute's or a task's. A
  * REFUSE stays.
  * @param {*} error
- * @returns {Defect}
+ * @returns {!Defect}
  */
 function defect(error) {
 	return classify(error, REFUSE | PANIC);
@@ -4036,7 +4066,7 @@ function defect(error) {
  * PANIC. An effect has no value to refuse, so an expected failure it did
  * not check is a bug in it, and recover handlers only ever see PANIC.
  * @param {*} error
- * @returns {Defect}
+ * @returns {!Defect}
  */
 function failure(error) {
 	return classify(error, PANIC);
@@ -4045,8 +4075,8 @@ function failure(error) {
 /**
  * Adds an error to a list of single Defects: a joined one as its main
  * error, then its inner ones, so a list never holds a list.
- * @param {Array<Defect>} list
- * @param {Defect} error
+ * @param {!Array<!Defect>} list
+ * @param {!Defect} error
  * @returns {void}
  */
 function addError(list, error) {
@@ -4081,7 +4111,7 @@ function collect(error) {
 
 /**
  * Adds an error to ERRORS at `at`, before the ones from there on.
- * @param {Defect} error
+ * @param {!Defect} error
  * @param {number} at
  * @returns {number} how many entries it added
  */
@@ -4103,7 +4133,7 @@ function addAt(error, at) {
  */
 function suppress(error) {
 	if (error !== null) {
-		addError(ERRORS, /** @type {Defect} */(error));
+		addError(ERRORS, /** @type {!Defect} */(error));
 	}
 }
 
@@ -4122,7 +4152,7 @@ function firstAt(error, err, mark) {
 		return err;
 	}
 	if (err !== null) {
-		let added = addAt(/** @type {Defect} */(err), mark);
+		let added = addAt(/** @type {!Defect} */(err), mark);
 		if (TAIL > mark) {
 			TAIL += added;
 		}
@@ -4134,8 +4164,8 @@ function firstAt(error, err, mark) {
  * One Defect for a list of single Defects: a new one for the main error,
  * the first, with the others in its `inner`, in order. Every error that
  * leaves anod is a panic (collect). A lone error is itself.
- * @param {Array<Defect>} list - taken over
- * @returns {Defect}
+ * @param {!Array<!Defect>} list - taken over
+ * @returns {!Defect}
  */
 function joinAll(list) {
 	if (list.length === 1) {
@@ -4151,8 +4181,8 @@ function joinAll(list) {
  * One Defect for two errors in the order they came: `error`, if any,
  * then `thrown`, which a flush threw.
  * @param {Defect | null} error
- * @param {Defect} thrown
- * @returns {Defect}
+ * @param {!Defect} thrown
+ * @returns {!Defect}
  */
 function joinTwo(error, thrown) {
 	if (error === null) {
@@ -4170,15 +4200,16 @@ function joinTwo(error, thrown) {
  * throws passes its own error on, to the next handler and then up the
  * owner chain, as a panic in a Go deferred call replaces the one being
  * recovered.
- * @param {Owner | Receiver} owner
- * @param {Defect} error
+ * @param {!Owner | !Receiver} owner
+ * @param {!Defect} error
  * @param {boolean=} rethrown - error is a creation error the owners
  *  declined (UNHANDLED_OWNERS): only handlers registered since are asked
  * @returns {Defect | null} null if a handler took it, or the error to pass on
  */
 function checkRecover(owner, error, rethrown) {
 	if (owner._flag & FLAG_RECOVER) {
-		let list = owner._hooks;
+		/** The global `c` never recovers: an owner that does is a scope. */
+		let list = /** @type {!Hooked} */(owner)._hooks;
 		/** One handler, the common case, is not a list. A handler
 		 *  registered during the walk is not asked in it, whether the
 		 *  list grew in place or not: it is new since (see runStart). */
@@ -4215,13 +4246,14 @@ function checkRecover(owner, error, rethrown) {
 
 /**
  * How many recover handlers the owner has.
- * @param {Owner | Clock} owner
+ * @param {!Owner} owner
  * @returns {number}
  */
 function countRecover(owner) {
 	let count = 0;
 	if (owner._flag & FLAG_RECOVER) {
-		let list = owner._hooks;
+		/** Only a scope recovers: the global `c` has no handlers. */
+		let list = /** @type {!Scope} */(owner)._hooks;
 		if (typeof list === "function") {
 			return 1;
 		}
@@ -4237,7 +4269,7 @@ function countRecover(owner) {
 /**
  * Asks the handlers of `owner` and of each owner above it in turn.
  * @param {Owner | null} owner
- * @param {Defect} error
+ * @param {Defect | null} error - null once a handler took it
  * @param {boolean=} rethrown - see checkRecover(), until a handler
  *  replaces the error
  * @returns {Defect | null} null if a handler took it, or the error to pass on
@@ -4256,11 +4288,11 @@ function bubble(owner, error, rethrown) {
  * node's owner, up. The flush throws one that no handler takes once it
  * ends.
  * @param {Owner | null} owner
- * @param {Defect | Object} error
+ * @param {Defect | Object | null} error - null once a handler took it
  * @returns {void}
  */
 function escalate(owner, error) {
-	error = bubble(owner, /** @type {Defect} */(error));
+	error = bubble(owner, /** @type {!Defect} */(error));
 	if (error !== null) {
 		collect(error);
 	}
@@ -4274,7 +4306,7 @@ function escalate(owner, error) {
  * raw value is a PANIC. One that no handler takes is thrown: from the
  * flush it was raised in, or at idle to the caller, once the writes
  * the handlers made have landed.
- * @param {Owner} owner
+ * @param {!Owner} owner
  * @param {*} error
  * @returns {void}
  */
@@ -4285,8 +4317,8 @@ function raise(owner, error) {
 /**
  * Whether `error` is the creation error runStart rethrew into this run
  * of `node`, the creator: its owners declined it already.
- * @param {Owner | Receiver} node
- * @param {Defect} error
+ * @param {!Owner | !Receiver} node
+ * @param {!Defect} error
  * @returns {boolean}
  */
 function declined(node, error) {
@@ -4296,14 +4328,14 @@ function declined(node, error) {
 /**
  * Aborts an effect's run that threw: drops a held delivery, clears the
  * run's flags and `mask`, runs its deferred fns, and ends the run.
- * @param {Effect | Subscribe} node
+ * @param {!IEffect | !ISubscribe} node
  * @param {*} error
  * @param {number} mask
  * @returns {Defect | null} what endRun() returns
  */
 function abortRun(node, error, mask) {
 	if (node._flag & FLAG_CALLBACK) {
-		ART._dropStep(/** @type {Effect} */(node));
+		ART._dropStep(/** @type {!IEffect} */(node));
 	}
 	node._flag &= ~(mask | FLAG_SUSPEND | FLAG_CALLBACK | FLAG_SOFT);
 	if (node._flag & (FLAG_DEFER | FLAG_REVOKE)) {
@@ -4321,12 +4353,12 @@ function abortRun(node, error, mask) {
  * An error that runStart rethrew from one of node's own children has
  * been declined by node and its owners already, so they are not asked
  * again: only a handler node registered since then is.
- * @param {Effect | Subscribe} node
- * @param {Defect} error
+ * @param {!IEffect | !ISubscribe} node
+ * @param {Defect | null} error - null once a handler took it
  * @returns {Defect | null} the error, if no handler took it
  */
 function endRun(node, error) {
-	let rethrown = declined(node, error);
+	let rethrown = declined(node, /** @type {!Defect} */(error));
 	/** The record of who declined it, emptied once the walk below is
 	 *  done with it, so that it keeps no Defect, creator or owner chain
 	 *  alive. A handler may have made a new one meanwhile (runStart). */
@@ -4335,7 +4367,7 @@ function endRun(node, error) {
 	if (rethrown) {
 		UNHANDLED_ERR = null;
 	}
-	let err = checkRecover(node, error, rethrown);
+	let err = checkRecover(node, /** @type {!Defect} */(error), rethrown);
 	/** One its own handler threw instead is new to its owners. */
 	if (err !== null) {
 		error = bubble(node._owner, err, rethrown && err === error);
@@ -4365,8 +4397,8 @@ function endRun(node, error) {
  * running node stays in its transaction, and the dependency fence is
  * kept. If `fn` or its tick throws, the caller never gets the root
  * back, so it is disposed, and the error is thrown first.
- * @param {Root} root
- * @param {function(Root): void} fn
+ * @param {!Root} root
+ * @param {function(!Root): void} fn
  * @returns {void}
  */
 function startRoot(root, fn) {
@@ -4429,7 +4461,7 @@ function startRoot(root, fn) {
  * the flush throws the run's error first. The flush sits outside the
  * run's try: an error from an effect it triggers belongs to that
  * effect's owners, and passes straight to the caller.
- * @param {Subscribe | Effect} node
+ * @param {!ISubscribe | !IEffect} node
  * @returns {void}
  */
 function startEffect(node) {
@@ -4443,7 +4475,7 @@ function startEffect(node) {
  * creator, recorded (UNHANDLED_ERR) with the creator's run, so the
  * creator's endRun for that run does not ask them again, even when a
  * callback fails it later.
- * @param {Effect | Subscribe} node
+ * @param {!IEffect | !ISubscribe} node
  * @returns {void}
  */
 function runStart(node) {
@@ -4453,14 +4485,14 @@ function runStart(node) {
 		/** Read first: the teardown clears node._owner. */
 		let creator = node._owner;
 		/** The creator's run: a later run of it has a new one. */
-		let run = runOf(/** @type {Receiver} */(creator));
+		let run = runOf(/** @type {!Receiver} */(creator));
 		let owners = [];
 		for (let owner = creator; owner !== null; owner = owner._owner) {
 			owners.push(owner, countRecover(owner));
 		}
 		let err = abortRun(node, error, 0);
 		if (err !== null) {
-			UNHANDLED_ERR = /** @type {Defect} */(err);
+			UNHANDLED_ERR = /** @type {!Defect} */(err);
 			UNHANDLED_RUN = run;
 			UNHANDLED_OWNERS = owners;
 			throw err;
@@ -4474,7 +4506,7 @@ function runStart(node) {
  * dep is brought up to date first: its next change then reaches the
  * effect. The effect counts as having run now, so a dep that does not
  * change after this does not run it either.
- * @param {Effect} node
+ * @param {!IEffect} node
  * @returns {void}
  */
 function deferEffect(node) {
@@ -4486,7 +4518,7 @@ function deferEffect(node) {
 	}
 	node._time = TIME;
 	if (dep._flag & (FLAG_STALE | FLAG_PENDING)) {
-		pull(/** @type {Compute} */(dep));
+		pull(/** @type {!ICompute} */(dep));
 	}
 }
 
@@ -4494,7 +4526,7 @@ function deferEffect(node) {
  * Enqueues a scoped effect into the level-indexed SCOPES queue.
  * Only used for effects with owned children, flat effects go
  * directly to RECEIVERS in the hot path.
- * @param {Effect} node
+ * @param {!IEffect} node
  */
 function enqueueScope(node) {
 	let level = node._level;
@@ -4509,7 +4541,7 @@ function enqueueScope(node) {
  * next cycle runs them. Only reached when a node settles or resumes
  * synchronously mid-drain; returns how many are left.
  * @template T
- * @param {Array<T>} queue
+ * @param {!Array<T>} queue
  * @param {number} count - the entries already drained
  * @param {number} total - the entries queued now
  * @returns {number}
@@ -4529,13 +4561,13 @@ function requeue(queue, count, total) {
  * updates, handles errors with defer/recover/dispose, and collects the
  * errors no handler took. A subscription that throws goes to its
  * owners' handlers, and is disposed.
- * @param {Array<Effect | Subscribe>} queue
+ * @param {!Array<IEffect | ISubscribe | null>} queue
  * @param {number} count
  * @returns {void}
  */
 function flushEffects(queue, count) {
 	for (let i = 0; i < count; i++) {
-		let node = queue[i];
+		let node = /** @type {!IEffect | !ISubscribe} */(queue[i]);
 		queue[i] = null;
 		/** The pre-run check is inside the try: a throw from it, such as
 		 *  a cycle, is the node's error too, and the queue drains on. */
@@ -4613,7 +4645,7 @@ function flush() {
 					let owner = DISPOSES[j];
 					DISPOSES[j] = null;
 					if (owner !== null && owner._flag & FLAG_PURGE) {
-						purge(/** @type {Owner} */(owner));
+						purge(/** @type {!Scope} */(owner));
 					}
 				}
 				DISPOSER_COUNT = 0;
@@ -4765,7 +4797,7 @@ function flush() {
 			 *  record (UNHANDLED_ERR) keeps no Defect or owner chain alive.
 			 *  Only that error ends it: a spawn may still keep another
 			 *  one, to fail its run with it later (declined). */
-			if (idle && list.indexOf(UNHANDLED_ERR) !== -1) {
+			if (idle && list.indexOf(/** @type {!Defect} */(UNHANDLED_ERR)) !== -1) {
 				UNHANDLED_ERR = null;
 				UNHANDLED_OWNERS = [];
 			}
@@ -4821,14 +4853,15 @@ function stopRunaway(stopped) {
  * with its deferred fns, recover handlers and callbacks, or a scope's
  * disposal: a callback continues its run. What the flush has to throw then, a
  * teardown's error, it throws now: nothing else would. It is batch() too.
- * @param {Function} fn
- * @param {*=} a
- * @param {*=} b
- * @param {*=} c
- * @param {*=} d
- * @param {*=} e
- * @param {*=} f
- * @returns {*} what fn returned
+ * @template R, A, B, C, D, E, F
+ * @param {function(A, B, C, D, E, F): R} fn - it may take fewer
+ * @param {A} a
+ * @param {B=} b
+ * @param {C=} c
+ * @param {D=} d
+ * @param {E=} e
+ * @param {F=} f
+ * @returns {R} what fn returned
  */
 function transact(fn, a, b, c, d, e, f) {
 	if (!IDLE) {
@@ -4857,7 +4890,7 @@ function transact(fn, a, b, c, d, e, f) {
  * Brings a stale or pending sender up to date. At idle, as from a
  * callback, its fn runs in a transaction, as c.peek() runs it: what it
  * writes is queued until it returns.
- * @param {Sender} sender
+ * @param {!Sender} sender
  * @returns {void}
  */
 function pull(sender) {
@@ -4867,7 +4900,7 @@ function pull(sender) {
 /**
  * pull()'s transaction body. Not named refresh: that is the method
  * shared by the receiver prototypes.
- * @param {Sender} sender
+ * @param {!Sender} sender
  * @returns {void}
  */
 function refreshSender(sender) {
@@ -4898,7 +4931,7 @@ function queued() {
 
 /**
  * Installs the async runtime: anod/async calls it once, when it loads.
- * @param {AsyncRuntime} art
+ * @param {!AsyncRuntime} art
  * @returns {void}
  */
 function install(art) {
@@ -4931,7 +4964,7 @@ function pendingWork() {
 }
 
 /**
- * @param {Compute} node
+ * @param {!ICompute} node
  * @returns {void}
  */
 function queueCompute(node) {
@@ -4941,11 +4974,12 @@ function queueCompute(node) {
 /**
  * Queues a reaction, fn(node, a, b, c), to run once the flush has
  * drained (runSteps).
- * @param {function(?, ?, ?, ?): void} fn
- * @param {*} node
- * @param {*=} a
- * @param {*=} b
- * @param {*=} c
+ * @template N, A, B, C
+ * @param {function(N, A, B, C): void} fn - it may take fewer
+ * @param {N} node
+ * @param {A=} a
+ * @param {B=} b
+ * @param {C=} c
  * @returns {void}
  */
 function queueStep(fn, node, a, b, c) {
@@ -4961,9 +4995,10 @@ function queueStep(fn, node, a, b, c) {
 /**
  * Queues fn(node, a) on LATE: a run's next step, once its writes have
  * landed and their effects have run.
- * @param {Function} fn
- * @param {?} node
- * @param {*=} a
+ * @template N, A
+ * @param {function(N, A): void} fn - it may take fewer
+ * @param {N} node - a task or a spawn
+ * @param {A=} a
  * @returns {void}
  */
 function queueLate(fn, node, a) {
@@ -4989,14 +5024,14 @@ export {
 	flush
 };
 /**
- * Everything the async runtime (_async.js) and the DOM modules (dom.js,
- * vdom.js, _html.js) take from the engine, as one object they
- * destructure into their own bindings when they load. A named import from another chunk is read through the
- * exporting module's binding cell on every call, which V8 doesn't fold
- * or inline as well as a local constant: importing the engine's
- * functions by name cost the async paths 5%. Add new names here, not to
- * the export list. The node classes are the exception: they import them
- * from _nodes.js, as the closure compiler needs them as types.
+ * Everything the async runtime (_async.js) takes from the engine, as
+ * one object it destructures into its own bindings when it loads. A
+ * named import from another chunk is read through the exporting
+ * module's binding cell on every call, which V8 doesn't fold or inline
+ * as well as a local constant: importing the engine's functions by name
+ * cost the async paths 5%. Add new names here, not to the export list.
+ * The node classes are the exception: it imports them from _nodes.js,
+ * as the closure compiler needs them as types.
  */
 export const CORE = {
 	CYCLE,

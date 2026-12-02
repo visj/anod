@@ -1,4 +1,8 @@
-/** anod/core: the sync engine alone. */
+/**
+ * anod/core: the sync engine alone, without tasks, spawns, channels or
+ * posts, for a smaller bundle. Import "anod" for both.
+ * @packageDocumentation
+ */
 export {
 	Mode,
 	Status,

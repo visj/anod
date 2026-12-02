@@ -1,0 +1,15 @@
+{
+  /* The anod-vdom tests, in a program of their own, since importing
+   * anod-vdom adds its methods to every context's type. Parked: they
+   * don't run, and aren't part of test:all. */
+  "extends": "../../../test/tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "#anod": ["../../../types/index.d.ts"],
+      "#anod-vdom": ["../types/vdom.d.ts"],
+      "#test-runner": ["../../../test/env/runner.d.ts"]
+    }
+  },
+  "include": ["*.ts", "../../../test/env/runner.d.ts", "../../../types/_core.d.ts", "../../../types/_async.d.ts"],
+  "exclude": []
+}
