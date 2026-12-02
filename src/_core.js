@@ -1497,10 +1497,11 @@ function notifyDown(node) {
 		sub._flag = flags | FLAG_PENDING;
 		if (!(flags & (FLAG_PENDING | FLAG_STALE | FLAG_DISPOSED))) {
 			if (sub._type & TYPE_SENDER) {
-				/** ComputeProto._receive, inline. */
+				/** ComputeProto._receive, inline. The walk only marks
+				 *  pending, so its stale case (a loading task a change
+				 *  ends) can't happen here. */
 				if (flags & (FLAG_EAGER | FLAG_ASYNC | FLAG_LOADING)) {
-					flags |= FLAG_PENDING;
-					if (flags & FLAG_EAGER || (flags & (FLAG_LOADING | FLAG_STALE)) === (FLAG_LOADING | FLAG_STALE) || hasWaiters(/** @type {!ICompute} */(sub))) {
+					if (flags & FLAG_EAGER || hasWaiters(/** @type {!ICompute} */(sub))) {
 						COMPUTES[COMPUTE_COUNT++] = /** @type {!ICompute} */(sub);
 					}
 				}
@@ -2329,8 +2330,13 @@ function clockTouch(sender, fn) {
 				return;
 			}
 		}
-		notify(sender, FLAG_STALE);
-		flush();
+		/** With no subscribers there is nothing to notify or flush, as
+		 *  for a write. */
+		let subs = sender._subs;
+		if (sender._sub1 !== null || (subs !== null && subs.length > 0)) {
+			notify(sender, FLAG_STALE);
+			flush();
+		}
 	} else {
 		postSettle(sender, poke, fn);
 	}
@@ -4918,7 +4924,11 @@ function refreshSender(sender) {
  * @returns {boolean}
  */
 function queued() {
-	/** Counts, never negative: one test for all of them. */
+	/** Counts, never negative: one test for all of them. LATE_COUNT is
+	 *  left out: queueLate() runs only inside a drain, which runs LATE
+	 *  before it ends, or behind a write or a disposal the same
+	 *  transaction queued (runStep checks pendingWork()), which
+	 *  SENDER_COUNT or DISPOSER_COUNT already counts. */
 	return (
 		(ERRORS.length |
 			STEP_COUNT |
