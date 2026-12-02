@@ -4619,182 +4619,182 @@ function flush() {
 	FLUSHING = true;
 	IDLE = false;
 	try {
-		for (;;) {
-		do {
-			++TIME;
-			if (DISPOSER_COUNT > 0) {
-				let count = 0;
-				let i = 0;
-				/** Disposes queued by a cleanup during the drain run in the same pass. */
-				do {
-					count = DISPOSER_COUNT;
-					for (; i < count; i++) {
-						let node = DISPOSES[i];
-						/** Disposed already: queued twice, or with an owner
-						 *  that went first. */
-						if (node._flag & FLAG_DISPOSED) {
-							DISPOSES[i] = null;
+		for (; ;) {
+			do {
+				++TIME;
+				if (DISPOSER_COUNT > 0) {
+					let count = 0;
+					let i = 0;
+					/** Disposes queued by a cleanup during the drain run in the same pass. */
+					do {
+						count = DISPOSER_COUNT;
+						for (; i < count; i++) {
+							let node = DISPOSES[i];
+							/** Disposed already: queued twice, or with an owner
+							 *  that went first. */
+							if (node._flag & FLAG_DISPOSED) {
+								DISPOSES[i] = null;
+								continue;
+							}
+							/** A compute has no owner: it stays in its owner's
+							 *  _owned until that runs again or is disposed. */
+							let owner = node._owner;
+							let err = node._dispose();
+							/** Its owner takes the slot, to be purged below. The
+							 *  global `c` owns nothing. */
+							DISPOSES[i] = owner;
+							if (owner !== null && owner._type & TYPE_OWNER) {
+								owner._flag |= FLAG_PURGE;
+							}
+							if (err !== null) {
+								escalate(owner, err);
+							}
+						}
+					} while (DISPOSER_COUNT > count && ++cycle < 1e5);
+					/** Once per owner, however many of its children went. */
+					for (let j = 0; j < i; j++) {
+						let owner = DISPOSES[j];
+						DISPOSES[j] = null;
+						if (owner !== null && owner._flag & FLAG_PURGE) {
+							purge(/** @type {!Scope} */(owner));
+						}
+					}
+					DISPOSER_COUNT = 0;
+					/** What a cleanup pulled ran at this time: the writes
+					 *  come after it. */
+					TIME++;
+				}
+				/** The write phase: the writes, then the steps they settled,
+				 *  whose writes drain in the same phase, until neither is
+				 *  left. A step runs before any compute or effect, so a
+				 *  reader sees a settle and its waiters' writes in one run,
+				 *  however the settle came. One round per step, never
+				 *  nested: a chain of waiters takes no stack. */
+				while ((SENDER_COUNT | STEP_COUNT) !== 0) {
+					if (SENDER_COUNT > 0) {
+						let count = 0;
+						let i = 0;
+						/** Writes queued while the queue drains, by an updater,
+						 *  drain in the same pass, in order. */
+						do {
+							count = SENDER_COUNT;
+							for (; i < count; i++) {
+								let node = SENDERS[i];
+								/** A sender disposed after its write was queued takes no writes. */
+								if (!(node._flag & FLAG_DISPOSED)) {
+									try {
+										UPDATES[i](node, PAYLOADS[i]);
+									} catch (err) {
+										/** A failing updater only loses its own write. */
+										collect(err);
+									}
+								}
+							}
+						} while (SENDER_COUNT > count && ++cycle < 1e5);
+						/** Cleared once every write has run, so an unchanged write can't hide a later change.
+						 *  A runaway stop leaves writes behind; they are dropped here with their marker. */
+						count = SENDER_COUNT;
+						for (let i = 0; i < count; i++) {
+							SENDERS[i]._flag &= ~FLAG_SCHEDULED;
+							SENDERS[i] = UPDATES[i] = PAYLOADS[i] = null;
+						}
+						SENDER_COUNT = 0;
+					}
+					if (STEP_COUNT === 0 || ++cycle >= 1e5) {
+						break;
+					}
+					runSteps();
+				}
+				if (COMPUTE_COUNT > 0) {
+					let count = COMPUTE_COUNT;
+					for (let i = 0; i < count; i++) {
+						let node = COMPUTES[i];
+						COMPUTES[i] = null;
+						let flag = node._flag;
+						/** A lazy task whose run went stale while loading: only
+						 *  its run is revoked, and it waits for a read. A soft
+						 *  shield's run goes on. */
+						if ((flag & (FLAG_EAGER | FLAG_LOADING | FLAG_STALE | FLAG_SOFT)) === (FLAG_LOADING | FLAG_STALE) && !hasWaiters(node)) {
+							if (flag & FLAG_REVOKE) {
+								let err = revokeRun(node);
+								if (err !== null) {
+									collect(err);
+								}
+							}
 							continue;
 						}
-						/** A compute has no owner: it stays in its owner's
-						 *  _owned until that runs again or is disposed. */
-						let owner = node._owner;
-						let err = node._dispose();
-						/** Its owner takes the slot, to be purged below. The
-						 *  global `c` owns nothing. */
-						DISPOSES[i] = owner;
-						if (owner !== null && owner._type & TYPE_OWNER) {
-							owner._flag |= FLAG_PURGE;
-						}
-						if (err !== null) {
-							escalate(owner, err);
-						}
-					}
-				} while (DISPOSER_COUNT > count && ++cycle < 1e5);
-				/** Once per owner, however many of its children went. */
-				for (let j = 0; j < i; j++) {
-					let owner = DISPOSES[j];
-					DISPOSES[j] = null;
-					if (owner !== null && owner._flag & FLAG_PURGE) {
-						purge(/** @type {!Scope} */(owner));
-					}
-				}
-				DISPOSER_COUNT = 0;
-				/** What a cleanup pulled ran at this time: the writes
-				 *  come after it. */
-				TIME++;
-			}
-			/** The write phase: the writes, then the steps they settled,
-			 *  whose writes drain in the same phase, until neither is
-			 *  left. A step runs before any compute or effect, so a
-			 *  reader sees a settle and its waiters' writes in one run,
-			 *  however the settle came. One round per step, never
-			 *  nested: a chain of waiters takes no stack. */
-			while ((SENDER_COUNT | STEP_COUNT) !== 0) {
-			if (SENDER_COUNT > 0) {
-				let count = 0;
-				let i = 0;
-				/** Writes queued while the queue drains, by an updater,
-				 *  drain in the same pass, in order. */
-				do {
-					count = SENDER_COUNT;
-					for (; i < count; i++) {
-						let node = SENDERS[i];
-						/** A sender disposed after its write was queued takes no writes. */
-						if (!(node._flag & FLAG_DISPOSED)) {
-							try {
-								UPDATES[i](node, PAYLOADS[i]);
-							} catch (err) {
-								/** A failing updater only loses its own write. */
-								collect(err);
+						try {
+							if (
+								flag & FLAG_STALE ||
+								(flag & FLAG_PENDING && needsUpdate(node))
+							) {
+								FENCE = SEED;
+								node._update();
+							} else {
+								node._flag &= ~(FLAG_STALE | FLAG_PENDING);
 							}
+						} catch (err) {
+							/** A compute catches its fn's errors, so this is a throw
+							 *  from the pre-run check, such as a cycle. It is
+							 *  rethrown when the drain ends, as a pull rethrows it,
+							 *  and the node stays queueable. */
+							node._flag &= ~(FLAG_STALE | FLAG_PENDING);
+							collect(err);
 						}
 					}
-				} while (SENDER_COUNT > count && ++cycle < 1e5);
-				/** Cleared once every write has run, so an unchanged write can't hide a later change.
-				 *  A runaway stop leaves writes behind; they are dropped here with their marker. */
-				count = SENDER_COUNT;
-				for (let i = 0; i < count; i++) {
-					SENDERS[i]._flag &= ~FLAG_SCHEDULED;
-					SENDERS[i] = UPDATES[i] = PAYLOADS[i] = null;
+					COMPUTE_COUNT = COMPUTE_COUNT > count ? requeue(COMPUTES, count, COMPUTE_COUNT) : 0;
 				}
-				SENDER_COUNT = 0;
-			}
-			if (STEP_COUNT === 0 || ++cycle >= 1e5) {
+				if (SCOPE_COUNT > 0) {
+					/** Each level takes its count off as it drains: an effect
+					 *  scoped meanwhile at a deeper level drains in this pass,
+					 *  at its own level or above in the next. */
+					let levels = LEVELS.length;
+					for (let i = 0; i < levels; i++) {
+						let count = LEVELS[i];
+						if (count === 0) {
+							continue;
+						}
+						SCOPE_COUNT -= count;
+						flushEffects(SCOPES[i], count);
+						LEVELS[i] = LEVELS[i] > count ? requeue(SCOPES[i], count, LEVELS[i]) : 0;
+					}
+				}
+				if (RECEIVER_COUNT > 0) {
+					let count = RECEIVER_COUNT;
+					flushEffects(RECEIVERS, count);
+					RECEIVER_COUNT = RECEIVER_COUNT > count ? requeue(RECEIVERS, count, RECEIVER_COUNT) : 0;
+				}
+				if (SUBSCRIBE_COUNT > 0) {
+					let count = SUBSCRIBE_COUNT;
+					flushEffects(SUBSCRIBES, count);
+					SUBSCRIBE_COUNT = SUBSCRIBE_COUNT > count ? requeue(SUBSCRIBES, count, SUBSCRIBE_COUNT) : 0;
+				}
+				if (cycle++ >= 1e5) {
+					if (stopRunaway(stopped)) {
+						break;
+					}
+					stopped = true;
+					cycle = 0;
+				}
+			} while (
+				(SENDER_COUNT |
+					STEP_COUNT |
+					DISPOSER_COUNT |
+					COMPUTE_COUNT |
+					SCOPE_COUNT |
+					RECEIVER_COUNT |
+					SUBSCRIBE_COUNT) !== 0
+			);
+			/** Drained: the steps that waited behind their runs' writes run,
+			 *  now that those have landed and their effects have run. */
+			if (LATE_COUNT === 0) {
 				break;
 			}
-			runSteps();
-			}
-			if (COMPUTE_COUNT > 0) {
-				let count = COMPUTE_COUNT;
-				for (let i = 0; i < count; i++) {
-					let node = COMPUTES[i];
-					COMPUTES[i] = null;
-					let flag = node._flag;
-					/** A lazy task whose run went stale while loading: only
-					 *  its run is revoked, and it waits for a read. A soft
-					 *  shield's run goes on. */
-					if ((flag & (FLAG_EAGER | FLAG_LOADING | FLAG_STALE | FLAG_SOFT)) === (FLAG_LOADING | FLAG_STALE) && !hasWaiters(node)) {
-						if (flag & FLAG_REVOKE) {
-							let err = revokeRun(node);
-							if (err !== null) {
-								collect(err);
-							}
-						}
-						continue;
-					}
-					try {
-						if (
-							flag & FLAG_STALE ||
-							(flag & FLAG_PENDING && needsUpdate(node))
-						) {
-							FENCE = SEED;
-							node._update();
-						} else {
-							node._flag &= ~(FLAG_STALE | FLAG_PENDING);
-						}
-					} catch (err) {
-						/** A compute catches its fn's errors, so this is a throw
-						 *  from the pre-run check, such as a cycle. It is
-						 *  rethrown when the drain ends, as a pull rethrows it,
-						 *  and the node stays queueable. */
-						node._flag &= ~(FLAG_STALE | FLAG_PENDING);
-						collect(err);
-					}
-				}
-				COMPUTE_COUNT = COMPUTE_COUNT > count ? requeue(COMPUTES, count, COMPUTE_COUNT) : 0;
-			}
-			if (SCOPE_COUNT > 0) {
-				/** Each level takes its count off as it drains: an effect
-				 *  scoped meanwhile at a deeper level drains in this pass,
-				 *  at its own level or above in the next. */
-				let levels = LEVELS.length;
-				for (let i = 0; i < levels; i++) {
-					let count = LEVELS[i];
-					if (count === 0) {
-						continue;
-					}
-					SCOPE_COUNT -= count;
-					flushEffects(SCOPES[i], count);
-					LEVELS[i] = LEVELS[i] > count ? requeue(SCOPES[i], count, LEVELS[i]) : 0;
-				}
-			}
-			if (RECEIVER_COUNT > 0) {
-				let count = RECEIVER_COUNT;
-				flushEffects(RECEIVERS, count);
-				RECEIVER_COUNT = RECEIVER_COUNT > count ? requeue(RECEIVERS, count, RECEIVER_COUNT) : 0;
-			}
-			if (SUBSCRIBE_COUNT > 0) {
-				let count = SUBSCRIBE_COUNT;
-				flushEffects(SUBSCRIBES, count);
-				SUBSCRIBE_COUNT = SUBSCRIBE_COUNT > count ? requeue(SUBSCRIBES, count, SUBSCRIBE_COUNT) : 0;
-			}
-			if (cycle++ >= 1e5) {
-				if (stopRunaway(stopped)) {
-					break;
-				}
-				stopped = true;
-				cycle = 0;
-			}
-		} while (
-			(SENDER_COUNT |
-				STEP_COUNT |
-				DISPOSER_COUNT |
-				COMPUTE_COUNT |
-				SCOPE_COUNT |
-				RECEIVER_COUNT |
-				SUBSCRIBE_COUNT) !== 0
-		);
-		/** Drained: the steps that waited behind their runs' writes run,
-		 *  now that those have landed and their effects have run. */
-		if (LATE_COUNT === 0) {
-			break;
-		}
-		let late = LATE;
-		LATE = STEPS;
-		STEPS = late;
-		STEP_COUNT = LATE_COUNT;
-		LATE_COUNT = 0;
+			let late = LATE;
+			LATE = STEPS;
+			STEPS = late;
+			STEP_COUNT = LATE_COUNT;
+			LATE_COUNT = 0;
 		}
 	} finally {
 		/** Only the outermost transaction goes back to idle. */
