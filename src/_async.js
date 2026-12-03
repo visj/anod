@@ -1810,7 +1810,8 @@ function scanArray(node, tasks, results) {
 /**
  * The state of a node's array wait, kept on its fiber for the next
  * (_arr). It is a waiter of each task, settled ones too, while the wait
- * is live (a signal or a sync compute never loads, so it is only read):
+ * is live, and of a sync compute while c.pending() leaves it loading (a
+ * signal never loads, and a settled sync compute is only read):
  * a task with a waiter runs again as soon as its dep changes, so the
  * tasks reload side by side, and the disposal of any one rejects the
  * wait with the disposal's PANIC, as it rejects every waiter. A settle
@@ -1887,6 +1888,7 @@ function endWait(wait, value, isError, failed, seq) {
 
 /**
  * Makes the node a waiter of each async task it is not one of yet, and
+ * of each sync compute that c.pending() leaves loading, and
  * brings the tasks after the one it is blocked on up to date. A pull may
  * settle a task that ends the wait, and its callback may start the next
  * on the same object: the bind stops there.
@@ -1909,7 +1911,7 @@ function bindWait(wait, seq) {
 				return false;
 			}
 		}
-		if (!tasks[i + 1] && task._flag & FLAG_ASYNC) {
+		if (!tasks[i + 1] && task._flag & (FLAG_ASYNC | FLAG_LOADING)) {
 			/** A member after the blocked one that waits on the node
 			 *  closes a cycle now, as a single suspend's would. */
 			if (i > blocked && task._flag & FLAG_LOADING && waitsOn(task, node)) {
@@ -1975,8 +1977,12 @@ function settleSlot(wait, task, value, isError) {
 	if (isError && task._flag & FLAG_DISPOSED) {
 		endWait(wait, value, true, true, seq);
 	} else if (wait._blocked !== -1 && tasks[(wait._blocked << 1) + 1]) {
-		tasks[slot + 1] = true;
-		send(wait._node, task);
+		/** A sync compute is bound only while it loads: settled, it is
+		 *  read, and the scan picks it up. */
+		if (task._flag & FLAG_ASYNC) {
+			tasks[slot + 1] = true;
+			send(wait._node, task);
+		}
 	} else {
 		/** The scan, which takes the snapshot, waits for the tick's other
 		 *  writes, which may change or reload a task. */

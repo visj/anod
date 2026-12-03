@@ -20,6 +20,10 @@ Every probe ran on src, dist, dist/dev and closure under Bun, and on src under N
 - **F3:** the development build refuses `c.touch(channel)`, with fn or without (`checkTouch`), as the types do.
 - **F4:** creating under a disposed owner throws ENDED (`own()`), in both builds.
 
+## After the merge with c.pending() (374af7e)
+
+A sync compute can load now, and hold waiters. A single `c.suspend(x)` on one that `c.pending()` left loading resumes when it settles, but an array wait never did: `bindWait` made the node a waiter of async members alone, so nothing woke the wait (`pending.test.ts`, P2–P4, P6; on origin/master as it came in). `bindWait` binds a sync member too while it loads, and `settleSlot` doesn't bind it again once it has settled: settled, it is only read, and the final scan picks it up, so a wait doesn't make it run on each change of its deps.
+
 ## Cleanup
 
 - **Removed: writable tasks.** Only a draft (sync) and a channel take writes. `writeTask`/`commitTask`/`settleTask` became `writeChannel`/`commitChannel`/`settleChannel`; `supersede`, `clearHusk`, the `Husk` type and `CORE.clearHooks`/`CORE.endContext` are gone, and the docs no longer say a write can take the place of a load.
