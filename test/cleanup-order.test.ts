@@ -645,7 +645,7 @@ describe("what a cleanup sees", () => {
         expect(r.is(Status.Disposed)).toBe(true);
     });
 
-    test("reads through c in a cleanup throw, for effects and computes; c.loading() with no argument does not", () => {
+    test("reads through c in a cleanup throw, for effects and computes, c.loading() with no argument too", () => {
         const s = c.signal(0);
         const t = c.signal(0);
         const out: string[] = [];
@@ -675,7 +675,7 @@ describe("what a cleanup sees", () => {
             r.effect((cx) => cx.get(kk));
         });
         c.set(t, 1);
-        expect(out.slice().sort()).toEqual(["e.pending0:ok", "e.rejected:throws", "e.val:throws", "k.val:throws"]);
+        expect(out.slice().sort()).toEqual(["e.pending0:throws", "e.rejected:throws", "e.val:throws", "k.val:throws"]);
     });
 });
 
@@ -1082,7 +1082,7 @@ describe("nodes and registrations a teardown makes", () => {
     /** The development build reports stale code at its use of an ended
      *  context; in production `c` is the node, which runs a hook
      *  registered once it is disposed at once. */
-    test("a late registration on a disposed node: c.cleanup() and c.defer() throw ENDED in the development build and run at once in production, creating a child throws", async () => {
+    test("a late registration on a disposed node: c.cleanup() and c.defer() throw ENDED in the development build and run at once in production, creating a child throws ENDED", async () => {
         const d = deferred();
         const log: string[] = [];
         const attempt = (name: string, fn: () => unknown) => {
@@ -1107,7 +1107,7 @@ describe("nodes and registrations a teardown makes", () => {
         await settle();
         expect(log).toEqual(DEV
             ? ["cleanup ENDED", "defer ENDED", "effect ENDED"]
-            : ["late-cleanup", "late-defer", "effect threw"]);
+            : ["late-cleanup", "late-defer", "effect ENDED"]);
     });
 });
 
@@ -1293,7 +1293,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
         const err = thrown(() => c.dispose(r));
         expect(log).toEqual(["subscribe", "spawn", "effect", "task", "compute"]);
         expect(err.type).toBe(Defect.Panic);
-        expect(errorsOf(err).map((e) => (e as Error).message)).toEqual(Array(5).fill("Cannot read a disposed node or yourself"));
+        expect(errorsOf(err).map((e) => (e as Error).message)).toEqual(Array(5).fill("Cannot use the context of a run that has ended"));
     });
 
     test("a root's handler that creates a child while the root is being disposed: the creation error reaches the caller", () => {
@@ -1309,7 +1309,7 @@ describe("teardown errors reach the caller in the order they happened", () => {
         });
         const err = thrown(() => c.dispose(r));
         expect(log).toEqual(["h:rc"]);
-        expect(err.error.message).toBe("Cannot read a disposed node or yourself");
+        expect(err.error.message).toBe("Cannot use the context of a run that has ended");
         expect(r.is(Status.Disposed)).toBe(true);
     });
 

@@ -7,7 +7,7 @@
 import type { AsyncReceiver, Context, ICompute, IEffect } from "./types.js";
 
 export interface AsyncRuntime {
-	_writeTask(node: ICompute, value: any): void;
+	_writeChannel(node: ICompute, value: any): void;
 	_cutOff(senders: any[], updates: Function[], payloads: any[], count: number, steps: any[], stepCount: number): number;
 	_resetFiber(node: AsyncReceiver): void;
 	/** The node itself in production. */

@@ -80,7 +80,7 @@ c.set(url, "/api/other");
 
 ## Steps: `c.suspend()`
 
-`c.suspend(source, onResolve, onReject)` waits on `source`, and runs `onResolve` with what it gives as the run's next step. It works like `.then(onResolve, onReject)`, for the run that made it alone: if the node has run again, a write took the place of its load, or it was disposed, the step never runs. A stale result can't write to state that has moved on.
+`c.suspend(source, onResolve, onReject)` waits on `source`, and runs `onResolve` with what it gives as the run's next step. It works like `.then(onResolve, onReject)`, for the run that made it alone: if the node has run again or was disposed, the step never runs. A stale result can't write to state that has moved on.
 
 It is the easiest way to handle staleness, not the only one. When you need the stale code to run, you can check `c.version()` yourself (see [Manual versioning](#manual-versioning-with-cversion)).
 
@@ -282,7 +282,7 @@ c.root((c) => {
 
 A task that waits on a task which, directly or through other tasks, waits on it back would never settle. The `c.suspend()` that closes such a cycle throws `"Cycle detected"` instead, so the tasks fail rather than stay loading. The same goes for an array, and with callbacks, `onReject` receives the error.
 
-**Array**: waits on several tasks and thenables at once. The step runs when all of them have settled, with the values in the same order. A plain value in the array is passed as it is, and a signal is read when the last of the others has settled, and a write to it runs the waiting node again. A thenable is waited on like a task, so a rejection reaches you as a `Defect`. The tasks' values are a consistent snapshot: a task that loads again meanwhile is waited for again.
+**Array**: waits on several tasks and thenables at once. The step runs when all of them have settled, with the values in the same order. A plain value in the array is passed as it is. A signal or a compute is read when the last of the others has settled, and from the end of the wait, whether it resolved or failed, a change to it runs the node again. To run again on a change while it waits, read it with `c.get()` before the wait. A thenable is waited on like a task, so a rejection reaches you as a `Defect`. The tasks' values are a consistent snapshot: a task that loads again meanwhile is waited for again.
 
 A node waits on one thing at a time: the fn and each step may suspend once, and a second `c.suspend()` in the same place throws. Wait on several things with an array instead: `c.suspend([a, b], ([x, y]) => ...)`.
 
@@ -567,7 +567,7 @@ function save(c, body) {
 
 ## Stale activation safety
 
-Every call to `c.suspend()` records the run that made it. When what it waits on settles, anod checks whether the node has been re-run or disposed since, or a write has taken the place of its load. If so, the step is silently dropped. This guarantees that stale async results never pollute the current activation, however long the chain of steps.
+Every call to `c.suspend()` records the run that made it. When what it waits on settles, anod checks whether the node has been re-run or disposed since. If so, the step is silently dropped. This guarantees that stale async results never pollute the current activation, however long the chain of steps.
 
 This applies to both resolve and reject: if a thenable rejects after the node was invalidated, the error is also discarded. You are never notified about errors from stale activations.
 
@@ -579,7 +579,7 @@ The point is that thenables don't write state at unpredictable times. In the syn
 
 ## Code that outlives its run
 
-A run's code is its fn and its steps, but a run can leave code behind that runs later: a `.then()` reaction chained by hand, or a listener nobody removed. That code may run after the node has run again, a write has taken the place of its load, or the node was disposed. It is stale, and it should stop: check `c.version()`, which changes in each of those cases (see [below](#manual-versioning-with-cversion)):
+A run's code is its fn and its steps, but a run can leave code behind that runs later: a `.then()` reaction chained by hand, or a listener nobody removed. That code may run after the node has run again or was disposed. It is stale, and it should stop: check `c.version()`, which changes in both cases (see [below](#manual-versioning-with-cversion)):
 
 ```ts
 c.spawn((c) => {

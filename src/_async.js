@@ -58,8 +58,7 @@ import {
 	ISubscribe,
 	AsyncSender,
 	AsyncReceiver,
-	IArrayWait,
-	Husk
+	IArrayWait
 } from "./types.js";
 
 /** The engine's functions and constants (see CORE in _core.js). */
@@ -75,7 +74,6 @@ const {
 	NOTIFY_DEPTH,
 	REGRET,
 	addHook,
-	clearHooks,
 	clockSet,
 	clockTouch,
 	collect,
@@ -198,7 +196,7 @@ function Fiber() {
 	this._wseq = 0;
 	/** @type {IArrayWait | null} The state of its array waits, kept for the next. */
 	this._arr = null;
-	/** @type {number} The node's activation, as runOf() reads it: the time its run started, or a write took its place. */
+	/** @type {number} The node's activation, as runOf() reads it: the time its run started. */
 	this._run = 0;
 	if (DEV) {
 		/** @type {Context | null} The current activation's context, in
@@ -228,10 +226,9 @@ function Fiber() {
 /**
  * The `c` of one activation of a task, in the development build only.
  * Its methods are the node's, and call them on the node while the
- * activation lasts. Once it has ended, when the node runs again, a write
- * takes the place of its load, or the node is disposed, `_node` is null,
- * and the context throws ENDED: a listener that kept it is told, at its
- * next use of it. Its teardown still has it: a cleanup may write through
+ * activation lasts. Once it has ended, when the node runs again or is
+ * disposed, `_node` is null, and the context throws ENDED: a listener
+ * that kept it is told, at its next use of it. Its teardown still has it: a cleanup may write through
  * it. In production, and for a sync compute or effect in both, `c` is
  * the node itself.
  * @constructor
@@ -377,27 +374,27 @@ function _readAsync(sender) {
 }
 
 /**
- * A write to a task: its value from now on, as a server's push is. It
- * never runs the task: one that is stale loads on its next read, with
- * the write as prev.
+ * A write to a channel: its value from now on, as a server's push is.
+ * Tasks and computes but a draft are read-only, and only the development
+ * build checks it (checkWritable): a channel is the one async compute
+ * c.set() takes.
  *
  * Each write lands in the order it was made among the tick's writes,
  * plain and async: a signal's, a touch, a post's place and its writes,
- * a settle (postSettle). What it sets off that runs user code, a
- * superseded load's cleanups and the waiters it resumes, runs once
- * every write has landed (queueStep). An updater is kept, and
- * runs when its write lands, on the value the task holds then: not at
- * the call, as a signal's does. While posts hold writes in a channel's
- * log, a write to it goes into the log as it is, and is replayed with
- * them, so it is applied over the server's answer to a post, not over
- * the post's guess.
+ * a settle (postSettle). The waiters it resumes run once every write
+ * has landed (queueStep). An updater is kept, and runs when its write
+ * lands, on the value the channel holds then: not at the call, as a
+ * signal's does. While posts hold writes in the channel's log, a write
+ * goes into the log as it is, and is replayed with them, so it is
+ * applied over the server's answer to a post, not over the post's
+ * guess.
  * @template T
  * @param {!ICompute<T>} node
  * @param {T | (function(T): T)} value
  * @returns {void}
  */
-function writeTask(node, value) {
-	postSettle(node, commitTask, value);
+function writeChannel(node, value) {
+	postSettle(node, commitChannel, value);
 	if (idle()) {
 		flush();
 	}
@@ -413,24 +410,23 @@ function settleArgs(node, args) {
 }
 
 /**
- * Lands one write to a task, in its place among the tick's writes. It
- * replaces an error. A load in flight started before the write, so the
- * write takes its place (supersede), and the task's waiters resume with
- * the value (settleTask). On a channel that holds the writes of posts,
- * the write joins their order, settled already: it shows at once, and is
- * the channel's value for good once the posts before it have settled.
+ * Lands one write to a channel, in its place among the tick's writes.
+ * It replaces an error. While posts hold writes in its log, the write
+ * joins their order, settled already: it shows at once, and is the
+ * channel's value for good once the posts before it have settled.
+ * Without posts, the channel never loads, and the write is its value.
  * @template T
  * @param {!ICompute<T>} node
  * @param {T | (function(T): T)} value
  * @returns {void}
  */
-function commitTask(node, value) {
+function commitChannel(node, value) {
 	let flag = node._flag;
 	if (flag & FLAG_DISPOSED) {
 		return;
 	}
 	let log = node._log;
-	if (node._fn === keepPrev && log !== null) {
+	if (log !== null) {
 		log.push(null, value);
 		let i = log.length - 2;
 		refold(node, log, false);
@@ -441,8 +437,8 @@ function commitTask(node, value) {
 		}
 		return;
 	}
-	/** An updater, on the value the task holds: one that throws writes
-	 *  nothing. It may have disposed the task. */
+	/** An updater, on the value the channel holds: one that throws
+	 *  writes nothing. It may have disposed the channel. */
 	if (typeof value === "function") {
 		let current = node._value;
 		value = value(current instanceof Fault ? /** @type {!Fault} */(current)._val : current);
@@ -451,126 +447,29 @@ function commitTask(node, value) {
 			return;
 		}
 	}
-	let loading = (flag & FLAG_LOADING) !== 0;
-	/** Its readers' value dates from before the load it ends. */
-	let since = loading ? runOf(node) : Infinity;
-	if (loading) {
-		supersede(node);
-		flag = node._flag;
-	}
 	node._flag = flag & ~FLAG_ERROR;
-	/** A load the write ends is a change of loading, told to the readers
-	 *  of c.loading(); the value is a change only if it is another. */
 	let changed = (flag & FLAG_ERROR) !== 0 || node._value !== value;
 	if (changed) {
 		node._value = value;
 		node._ctime = now();
 	}
-	if (loading) {
-		loadingChanged(node);
-	}
-	settleTask(node, changed, since);
+	settleChannel(node, changed, Infinity);
 }
 
 /**
- * Tells the readers and the waiters of a task that it holds a value
- * now, after a write or once its log has ended. A task that is stale or
- * pending settles nothing, as nowhere else: it runs again, and its
- * waiters wait for that run. A pending one is run too, without the
- * check: a check that finds no change would leave its waiters waiting.
- * @param {!ICompute} task
+ * Tells the readers and the waiters of a channel that it holds a value
+ * now, after a write or once its log has ended. A channel never runs,
+ * so it is never stale.
+ * @param {!ICompute} node
  * @param {boolean} changed - whether its readers are told
  * @param {number} since - see settleNotify
  * @returns {void}
  */
-function settleTask(task, changed, since) {
-	let flag = task._flag;
-	if (flag & (FLAG_STALE | FLAG_PENDING)) {
-		task._flag = flag | FLAG_STALE;
-		if (changed) {
-			notify(task, FLAG_STALE);
-		}
-		task._receive(NOTIFY_DEPTH);
-	} else if (hasWaiters(task)) {
-		settleNotify(task, !changed, false, since);
+function settleChannel(node, changed, since) {
+	if (hasWaiters(node)) {
+		settleNotify(node, !changed, false, since);
 	} else if (changed) {
-		notify(task, FLAG_STALE);
-	}
-}
-
-/**
- * Ends the activation of a task that is in flight, for a write that
- * takes its place: its waits are dropped, its revoke hooks, deferred fns
- * and cleanups run, and a new activation number makes
- * what it delivers later stale. The task's own waiters stay.
- * @param {!ICompute} node
- * @returns {void}
- */
-function supersede(node) {
-	let fiber = node._fib;
-	if (fiber !== null) {
-		resetFiber(node);
-	}
-	/** It waits no more before its cleanups run, as for a re-run (_update):
-	 *  a callback one of them answers never resumes it. */
-	node._flag &= ~(FLAG_SUSPEND | FLAG_CALLBACK);
-	/** The activation ends now, in the write's place among the tick's
-	 *  writes; its hooks are user code, and run once every write has
-	 *  landed, as a reaction (clearHusk), so they see the whole tick.
-	 *  Its context ends after them, as a re-run's does, and the node's
-	 *  next activation gets a new one meanwhile. A task has no recover
-	 *  handlers: the husk takes all its hooks. */
-	if (node._hooks !== null) {
-		/** A task owns no children: _owned is the prototype's null, and
-		 *  stays so, as writing it would give the node a new shape. */
-		let husk = /** @type {!Husk} */ ({ _flag: node._flag & (FLAG_DEFER | FLAG_REVOKE), _hooks: node._hooks, _owned: null, _node: node, _run: runOf(node) });
-		node._hooks = null;
-		node._flag &= ~(FLAG_DEFER | FLAG_REVOKE);
-		if (DEV) {
-			/** The husk ends the context after the hooks it takes. */
-			let fiber = node._fib;
-			husk._ctx = fiber !== null ? fiber._ctx : null;
-			if (fiber !== null) {
-				fiber._ctx = null;
-			}
-		}
-		queueStep(clearHusk, husk);
-	} else if (DEV) {
-		CORE.endContext(node);
-	}
-	node._flag &= ~(FLAG_LOADING | FLAG_SOFT | FLAG_REJECT);
-	/** The cleanups ran at this time, and the activation it replaces may
-	 *  have started at it. */
-	let time = (node._time = tick());
-	if (node._fib !== null) {
-		node._fib._run = time;
-	}
-}
-
-/**
- * Runs the hooks of an activation a write took the place of, and tears
- * down what it owned (supersede).
- * @param {!Husk} husk - their hooks, kinds and children, off the node
- * @returns {void}
- */
-function clearHusk(husk) {
-	/** Its hooks get its own run's number from c.version(), as a re-run's
-	 *  cleanups do, though the node has a new one by now. */
-	let fiber = husk._node._fib;
-	let run = 0;
-	if (fiber !== null) {
-		run = fiber._run;
-		fiber._run = husk._run;
-	}
-	let error = clearHooks(husk);
-	if (fiber !== null && husk._node._fib === fiber) {
-		fiber._run = run;
-	}
-	if (DEV && husk._ctx !== null) {
-		husk._ctx._node = null;
-	}
-	if (error !== null) {
-		collect(error);
+		notify(node, FLAG_STALE);
 	}
 }
 
@@ -1409,7 +1308,7 @@ function settlePost(node, value) {
 			target._ctime = now();
 		}
 		loadingChanged(target);
-		settleTask(target, changed, Infinity);
+		settleChannel(target, changed, Infinity);
 		/** What its waiters pulled ran at this time. */
 		tick();
 	} else {
@@ -2175,6 +2074,15 @@ function linkArray(node, tasks, sync, failed) {
 			continue;
 		}
 		let flag = task._flag;
+		/** A sync compute is only read, and nothing reads it while the
+		 *  wait lasts, so a dep's change leaves it stale: brought up to
+		 *  date now, it carries the next change to the node. Only a
+		 *  rescan pulls it otherwise, which a wait that ends on a
+		 *  thenable's rejection or a disposal skips. */
+		if (flag & (FLAG_STALE | FLAG_PENDING) && !(flag & (FLAG_ASYNC | FLAG_DISPOSED))) {
+			pull(task);
+			flag = task._flag;
+		}
 		if (
 			task._type & TYPE_SENDER &&
 			!(flag & (FLAG_DISPOSED | FLAG_STALE | FLAG_PENDING) || (failed && flag & FLAG_LOADING)) &&
@@ -3747,7 +3655,7 @@ if (DEV) {
 }
 
 install({
-	_writeTask: writeTask,
+	_writeChannel: writeChannel,
 	_cutOff: cutOff,
 	_resetFiber: resetFiber,
 	_enterTask: enterTask,

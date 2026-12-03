@@ -15,7 +15,7 @@ class AsyncRuntime {
 	 * @param {*} value
 	 * @returns {void}
 	 */
-	_writeTask(node, value) { }
+	_writeChannel(node, value) { }
 	/**
 	 * @param {!Array<*>} senders
 	 * @param {!Array<!Function>} updates

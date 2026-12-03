@@ -793,7 +793,9 @@
       "$SUSPEND_VALUE": "pd",
       "$compute": "kw",
       "$rejectRun": "wd",
-      "$endPending": "vw"
+      "$endPending": "vw",
+      "$commitChannel": "yd",
+      "$settleChannel": "vd"
     }
   },
   "props": {
@@ -940,7 +942,8 @@
       "$_blk": "de",
       "$_status": "En",
       "$_cutOff": "Cn",
-      "$_statusChanged": "Tn"
+      "$_statusChanged": "Tn",
+      "$_writeChannel": "Ln"
     }
   }
 }

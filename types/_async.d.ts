@@ -28,7 +28,7 @@ declare module "./internal.js" {
 		_wseq: number;
 		/** The state of its array waits, kept for the next. */
 		_arr: ArrayWait | null;
-		/** The node's activation: when its run started, or a write took its place. */
+		/** The node's activation: when its run started. */
 		_run: number;
 		/**
 		 * The current activation's context. Development build only:

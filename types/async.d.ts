@@ -271,8 +271,8 @@ export interface Suspender {
 	 * Waits on a task, a channel, a thenable, an array of them, a setup
 	 * or a plain value, and runs the run's next step with what it gives.
 	 * It works as `.then(onResolve, onReject)` for the run that made it
-	 * alone: if the node has run again, a write took the place of its
-	 * load, or it was disposed, the step never runs.
+	 * alone: if the node has run again or was disposed, the step never
+	 * runs.
 	 *
 	 * A step is the run, as the fn is: its reads subscribe, its writes
 	 * land when it returns, a `c.suspend()` it makes is the next step,
@@ -347,8 +347,7 @@ export interface Suspender {
  * The context of a task bound to one dep.
  *
  * In the development build, `c` belongs to one run: once the node has
- * run again, a write took the place of its load, or it was disposed,
- * every method but `peek()` and `version()` throws, so code that kept it
+ * run again or was disposed, every method but `peek()` and `version()` throws, so code that kept it
  * is told. In production, `c` is the node, as a compute's is: code that
  * outlives the run keeps `c.version()` and compares it to know it is
  * stale.

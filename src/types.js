@@ -328,25 +328,6 @@ class IArrayWait {
 }
 
 /**
- * The hooks of an activation a write took the place of, taken off its
- * task: a plain object, which clearHusk() tears down (supersede).
- * @interface
- * @extends {Hooked}
- */
-class Husk {
-	constructor() {
-		/** @type {Array<!Receiver> | null} Always null: a task owns no children. */
-		this._owned;
-		/** @type {!AsyncReceiver} */
-		this._node;
-		/** @type {number} The run the hooks belong to. */
-		this._run;
-		/** @type {Context | null | undefined} Set in the development build only. */
-		this._ctx;
-	}
-}
-
-/**
  * A node's cleanups, deferred fns, revoke hooks and recover handlers, in
  * its _hooks field: null, a single fn, or [fn, kind] pairs from the
  * second on, in the order they were registered. The kind is 0 for a
@@ -364,6 +345,6 @@ export {
 	Receiver, AsyncReceiver,
 	Context, Resolver, IFiber,
 	ICompute, IEffect, ISubscribe,
-	IArrayWait, Husk,
+	IArrayWait,
 	Hooks
 };

@@ -403,7 +403,7 @@ describe("deferred fns of an interrupted run", () => {
             err = e;
         }
         expect(log).toEqual(["clean"]);
-        expect(err.error.message).toBe("Cannot read a disposed node or yourself");
+        expect(err.error.message).toBe("Cannot use the context of a run that has ended");
         expect(r.is(Status.Disposed)).toBe(true);
     });
 });

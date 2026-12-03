@@ -173,17 +173,6 @@ export interface IArrayWait {
 }
 export declare var IArrayWait: unknown;
 
-/** The hooks of an activation a write took the place of, off its task. */
-export interface Husk extends Hooked {
-	/** Always null: a task owns no children. */
-	_owned: Array<Receiver> | null;
-	_node: AsyncReceiver;
-	_run: number;
-	/** Set in the development build only. */
-	_ctx?: Context | null;
-}
-export declare var Husk: unknown;
-
 /**
  * A node's cleanups, deferred fns, revoke hooks and recover handlers:
  * null, a single fn, or [fn, kind] pairs from the second on.

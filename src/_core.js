@@ -11,11 +11,10 @@ import {
 	IEffect,
 	IFiber,
 	ISubscribe,
-	Husk,
 	Hooks
 } from "./types.js";
 import { AsyncRuntime } from "./art.js";
-import { DEV, checkCurrent, checkWritable, devCall, devFree, devGlobal, devOwn, devRun, devWritable, enterRun, leaveRun } from "./_dev.js";
+import { DEV, checkCurrent, checkTouch, checkWritable, devCall, devFree, devGlobal, devOwn, devRun, devWritable, enterRun, leaveRun } from "./_dev.js";
 import {
 	DISPOSED,
 	EAGER,
@@ -100,8 +99,7 @@ var REGRET = {};
 var NOOP = function () { };
 
 /**
- * Thrown when a node reads a disposed node, or itself, and when a node
- * is created under a disposed owner.
+ * Thrown when a node reads a disposed node, or itself.
  * @const {string}
  */
 var ILLEGAL_READ = "Cannot read a disposed node or yourself";
@@ -125,8 +123,7 @@ var INACTIVE = "Cannot use a context outside its run";
 
 /**
  * Thrown by the context of a task's or a spawn's activation that has
- * ended: its node ran again, a write took the place of its load, or it
- * was disposed. Code that kept the context, such as a listener, stops
+ * ended: its node ran again, or was disposed. Code that kept the context, such as a listener, stops
  * at its next use of it. See TaskContext.
  * @const {string}
  */
@@ -330,8 +327,7 @@ var SUBSCRIBE_COUNT = 0;
 /**
  * The reactions the async runtime queues, as fives [fn, node, a, b, c]
  * run as fn(node, a, b, c): a waiter a settle resumed, an array wait's
- * scan, a post's request, a waiter's rejection, a superseded load's
- * cleanups. They run user code, in the flush's write phase, once the
+ * scan, a post's request, a waiter's rejection. They run user code, in the flush's write phase, once the
  * writes queued before them have landed and before any compute or
  * effect runs (runSteps): a reader sees a settle and what its waiters
  * wrote in one run. What they write drains in the same phase.
@@ -2034,8 +2030,9 @@ function commit(node, value) {
  * dep changes: the fn then runs again, with the written value as prev.
  * In a run it is queued for the tick to commit, as a signal's write is,
  * updater and all, and outside any run it is a tick of its own, whose
- * updater runs at once. A disposed node takes no writes. A task, and a
- * compute that waits on a callback, have rules of their own (writeTask).
+ * updater runs at once. A disposed node takes no writes. A channel has
+ * rules of its own (writeChannel). Only a draft takes writes, and a
+ * channel among the async computes: the development build checks it.
  *
  * A compute is brought up to date before it is written, as a read
  * would: the write overrides what the fn derives now, so a change of a
@@ -2054,7 +2051,7 @@ function writeCompute(node, value) {
 		return;
 	}
 	if (flag & FLAG_ASYNC) {
-		ART._writeTask(node, value);
+		ART._writeChannel(node, value);
 		return;
 	}
 	if (flag & (FLAG_STALE | FLAG_PENDING) && !(flag & (FLAG_SCHEDULED | FLAG_RUNNING))) {
@@ -2311,7 +2308,7 @@ function poke(node, fn) {
  * Queues `fn(node, payload)` on the write queue, which the drain
  * runs in the order the writes were made: a write (write, writeCompute:
  * a compute's is marked FLAG_SCHEDULED), a c.touch(), a refresh(), and
- * the async runtime's state changes: a write to a task or a channel, a
+ * the async runtime's state changes: a write to a channel, a
  * post entering its channel's log, its writes and its settle, and a
  * settle made while the engine is busy, such as a callback resolved
  * from inside another node's fn. Each brings its own handler, so the
@@ -2365,10 +2362,11 @@ function clockTouch(sender, fn) {
 	if (flag & FLAG_DISPOSED) {
 		throw new Error(ILLEGAL_READ);
 	}
-	/** Given fn, a touch writes: a compute takes it only as a draft,
-	 *  a touch without fn tells its readers alone. */
-	if (DEV && sender._type & TYPE_RECEIVER && typeof fn === "function") {
-		checkWritable(sender);
+	/** Given fn, a touch writes: a compute takes it only as a draft, a
+	 *  touch without fn tells its readers alone. A channel takes
+	 *  neither. */
+	if (DEV && sender._type & TYPE_RECEIVER) {
+		checkTouch(sender, typeof fn === "function", /** @type {!ICompute} */(sender)._fn === keepPrev);
 	}
 	if (sender._type & TYPE_RECEIVER && !(flag & FLAG_ASYNC) && typeof fn === "function") {
 		touchCompute(/** @type {!ICompute<T>} */(sender), fn);
@@ -3490,6 +3488,11 @@ function loadingOf(tasks) {
 			return false;
 		}
 	} else {
+		/** From outside its run, it would mark the run in flight or the
+		 *  next as asking. */
+		if (!isActive(this)) {
+			throw new Error(INACTIVE);
+		}
 		/** A bound node links its dep alone: it runs for the dep's value,
 		 *  and c.loading() answers when it runs. */
 		if (!(this._flag & FLAG_BOUND)) {
@@ -3606,12 +3609,12 @@ function liveOf(ctx) {
 }
 
 /**
- * The node's activation: the time its run started, or a write took its
- * run's place. A step records it, and runs only while it is the
- * same. _time is that too until a write takes the run's place (only
- * a task's or a channel's can): it is what the node has seen its deps up to. Only a task and a spawn
- * wait, and each has a fiber from its first run (enterTask): a node
- * without one has no step, and _time serves.
+ * The node's activation: the time its run started. A step records it,
+ * and runs only while it is the same. _time is that too, but for a node
+ * that runs twice at one time (stamp): it is what the node has seen its
+ * deps up to. Only a task and a spawn wait, and each has a fiber from
+ * its first run (enterTask): a node without one has no step, and _time
+ * serves.
  * @param {!Owner | !Receiver} node
  * @returns {number}
  */
@@ -3748,8 +3751,9 @@ function own(owner, node) {
 		devOwn(owner, node);
 	}
 	let flag = owner._flag;
+	/** Its context ended with it: code that kept it is told so. */
 	if (flag & FLAG_DISPOSED) {
-		throw new Error(ILLEGAL_READ);
+		throw new Error(ENDED);
 	}
 	if (node._flag & FLAG_BOUND) {
 		node._dep1slot = connect(/** @type {!Sender} */(node._dep1), node, -1);
@@ -3819,7 +3823,7 @@ function clearRun(owner) {
  * any of them runs, so each runs exactly once; the recover handlers
  * stay, for the teardown's error (clearRun). It runs with FLAG_CLEANING
  * set: a hook added meanwhile runs at once (addHook).
- * @param {!Scope | !Receiver | !Husk} node
+ * @param {!Scope | !Receiver} node
  * @returns {Defect | Object | null} the first error, see callHooks()
  */
 function clearHooks(node) {
@@ -5184,7 +5188,6 @@ export const CORE = {
 	NOTIFY_DEPTH,
 	REGRET,
 	addHook,
-	clearHooks,
 	clockSet,
 	clockTouch,
 	collect,
@@ -5226,7 +5229,6 @@ export const CORE = {
 /** The context helpers: the development build's async runtime reads
  *  them off CORE, and production has no contexts. */
 if (DEV) {
-	CORE.endContext = endContext;
 	CORE.liveOf = liveOf;
 	CORE.nodeOf = nodeOf;
 }

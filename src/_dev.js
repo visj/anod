@@ -47,6 +47,9 @@ const INSIDE = "Cannot use the global c inside a callback anod runs: use the con
 /** @const {string} */
 const READONLY = "Cannot write a compute or a task: make a writable one with c.draft()";
 
+/** @const {string} */
+const TOUCH_CHANNEL = "Cannot touch a channel: write it with an updater, c.set(channel, fn)";
+
 /**
  * The computes c.set() may write: drafts, and channels. The production
  * build doesn't tell them apart, and leaves the check to the types.
@@ -72,6 +75,25 @@ export function devWritable(node) {
 export function checkWritable(node) {
 	if (!WRITABLE.has(node)) {
 		throw new Error(READONLY);
+	}
+}
+
+/**
+ * Throws for a touch that a compute or a task can't take: given fn, it
+ * writes, which only a draft takes. A channel takes neither form: its
+ * value is its writes applied in order, and a change made in place
+ * can't be applied again.
+ * @param {!Object} node
+ * @param {boolean} write - given fn
+ * @param {boolean} channel
+ * @returns {void}
+ */
+export function checkTouch(node, write, channel) {
+	if (channel) {
+		throw new Error(TOUCH_CHANNEL);
+	}
+	if (write) {
+		checkWritable(node);
 	}
 }
 

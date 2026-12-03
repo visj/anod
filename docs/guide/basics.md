@@ -130,7 +130,7 @@ console.log("after the write:", c.peek(fahrenheit));
 A few rules follow from this:
 
 * **Nothing reads half of a change.** Computes and effects run only once a tick's writes have all landed.
-* **An updater runs when its write lands**, on the value the writes queued before it left, so two updaters in one tick both count. The run that wrote it goes on, and never sees it run. One that throws loses its own write alone, and the flush throws its error. From outside any run, the write lands at once, so the updater runs at the call. A task's or a channel's updater runs when its write lands even then (see [Channels and posts](posts.md#channels-and-posts-channel-cpost)).
+* **An updater runs when its write lands**, on the value the writes queued before it left, so two updaters in one tick both count. The run that wrote it goes on, and never sees it run. One that throws loses its own write alone, and the flush throws its error. From outside any run, the write lands at once, so the updater runs at the call. A channel's updater runs when its write lands even then (see [Channels and posts](posts.md#channels-and-posts-channel-cpost)).
 * **Each write lands on its own**, in the order they were made. A write that changes the value and one that puts it back both count as changes.
 * **A node that writes what it reads runs again** in the next tick. One that never stops is stopped with a `"Cycle detected"` error.
 * **A step of a task or a spawn is one run too**: the callback that `c.suspend()` runs once what it waited on is ready ([Async](async.md#steps-csuspend)). Its writes land together when it returns. If its next step is ready at once, that step waits until they have landed and their effects have run.

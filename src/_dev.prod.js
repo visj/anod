@@ -38,3 +38,6 @@ export const devWritable = /** @type {?} */ (void 0);
 
 /** @type {function(Object): void} */
 export const checkWritable = /** @type {?} */ (void 0);
+
+/** @type {function(Object, boolean, boolean): void} */
+export const checkTouch = /** @type {?} */ (void 0);
