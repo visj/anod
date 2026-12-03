@@ -35,38 +35,38 @@ function manual(seed: number) {
 }
 
 /*
- * c.refuse() decides how the run ends: the run fails with what it was
+ * c.reject() decides how the run ends: the run fails with what it was
  * given, and what the fn returns after it is dropped.
  */
 
-describe("c.refuse() in a compute", () => {
-	test("the run fails with the refused value, though the fn returns another", () => {
+describe("c.reject() in a compute", () => {
+	test("the run fails with the rejected value, though the fn returns another", () => {
 		const s = c.signal(1);
 		const a = c.compute((c) => {
 			c.get(s);
-			c.refuse("why");
+			c.reject("why");
 			return "else";
 		});
 		expect(a.is(Status.Error)).toBe(true);
 		expect(defectOf(a).error).toBe("why");
-		expect(defectOf(a).type).toBe(Defect.Refuse);
+		expect(defectOf(a).type).toBe(Defect.Reject);
 	});
 
-	test("a refuse on one branch fails the run, whichever branch returns", () => {
+	test("a reject on one branch fails the run, whichever branch returns", () => {
 		const s = c.signal(1);
 		const b = c.compute((c) => {
 			const v = c.get(s);
-			c.refuse("why");
+			c.reject("why");
 			return v > 0 ? 5 : 6;
 		});
 		expect(defectOf(b).error).toBe("why");
 	});
 
-	test("a bound compute, and a refuse that returns nothing", () => {
+	test("a bound compute, and a reject that returns nothing", () => {
 		const s = c.signal(-1);
 		const a = c.compute(s, (v, c) => {
 			if (v < 0) {
-				c.refuse("negative");
+				c.reject("negative");
 				return;
 			}
 			return v;
@@ -77,32 +77,32 @@ describe("c.refuse() in a compute", () => {
 		expect(a.is(Status.Error)).toBe(false);
 	});
 
-	test("a second refuse in the run replaces the first", () => {
+	test("a second reject in the run replaces the first", () => {
 		const a = c.compute((c) => {
-			c.refuse("first");
-			c.refuse("second");
+			c.reject("first");
+			c.reject("second");
 			return 1;
 		});
 		expect(defectOf(a).error).toBe("second");
 	});
 
-	test("a throw after a refuse fails the run with the throw", () => {
+	test("a throw after a reject fails the run with the throw", () => {
 		const a = c.compute((c) => {
-			c.refuse("refused");
+			c.reject("rejected");
 			throw "thrown";
 		});
 		expect(defectOf(a).error).toBe("thrown");
 		expect(defectOf(a).type).toBe(Defect.Panic);
 	});
 
-	test("a peek of itself after a refuse in its run gives the Defect", () => {
+	test("a peek of itself after a reject in its run gives the Defect", () => {
 		const s = c.signal(1);
 		const peeks: unknown[] = [];
 		let me!: Compute<number>;
 		me = c.compute((c) => {
 			const v = c.get(s);
 			if (v > 1) {
-				c.refuse("why");
+				c.reject("why");
 				peeks.push(c.peek(me));
 			}
 			return v;
@@ -114,14 +114,14 @@ describe("c.refuse() in a compute", () => {
 		expect((peeks[0] as Defect).error).toBe("why");
 	});
 
-	test("prev after a refuse is the value from before it, though it failed twice in a row", () => {
+	test("prev after a reject is the value from before it, though it failed twice in a row", () => {
 		const s = c.signal(1);
 		const prevs: unknown[] = [];
 		const a = c.compute<number>((c, prev) => {
 			const v = c.get(s);
 			prevs.push(prev);
 			if (v < 0) {
-				return c.refuse("neg" + v);
+				return c.reject("neg" + v);
 			}
 			return v;
 		}, 0);
@@ -134,11 +134,11 @@ describe("c.refuse() in a compute", () => {
 		expect(prevs).toEqual([0, 1, 1, 1]);
 	});
 
-	test("its deferred fns run, and it fails with the refused value", () => {
+	test("its deferred fns run, and it fails with the rejected value", () => {
 		const log: string[] = [];
 		const a = c.compute((c) => {
 			c.defer(() => log.push("defer"));
-			c.refuse("why");
+			c.reject("why");
 			return 1;
 		});
 		expect(log).toEqual(["defer"]);
@@ -150,7 +150,7 @@ describe("c.refuse() in a compute", () => {
 		const a = c.compute((c) => {
 			const v = c.get(s);
 			if (v < 0) {
-				c.refuse("neg");
+				c.reject("neg");
 			}
 			return v;
 		});
@@ -168,10 +168,10 @@ describe("c.refuse() in a compute", () => {
 	});
 });
 
-describe("c.refuse() in a task", () => {
-	test("in the fn: the run fails with the refused value, not the value returned", () => {
+describe("c.reject() in a task", () => {
+	test("in the fn: the run fails with the rejected value, not the value returned", () => {
 		const t = c.task((c) => {
-			c.refuse("why");
+			c.reject("why");
 			return 7;
 		});
 		expect(t.is(Status.Error)).toBe(true);
@@ -187,7 +187,7 @@ describe("c.refuse() in a task", () => {
 			throw e;
 		});
 		const t = c.task((c) => {
-			c.refuse("why");
+			c.reject("why");
 			return failing;
 		});
 		expect(t.is(Status.Loading)).toBe(false);
@@ -206,7 +206,7 @@ describe("c.refuse() in a task", () => {
 				steps.push(v);
 				return v;
 			});
-			c.refuse("why");
+			c.reject("why");
 			return step;
 		});
 		expect(t.is(Status.Loading)).toBe(false);
@@ -219,11 +219,11 @@ describe("c.refuse() in a task", () => {
 		c.dispose(src);
 	});
 
-	test("in a step: the run fails with the refused value, though the step returns another", async () => {
+	test("in a step: the run fails with the rejected value, though the step returns another", async () => {
 		const d = deferred<number>();
 		const t = c.task((c) =>
 			c.suspend(d.promise, (v) => {
-				c.refuse("step " + v);
+				c.reject("step " + v);
 				return v * 2;
 			}),
 		);
@@ -246,7 +246,7 @@ describe("c.refuse() in a task", () => {
 					ran.push("second");
 					return v;
 				});
-				c.refuse("stop");
+				c.reject("stop");
 				return next;
 			}),
 		);
@@ -267,7 +267,7 @@ describe("c.refuse() in a task", () => {
 		const src = c.task((c) => c.get(s));
 		const t = c.task((c) =>
 			c.suspend(src, (v) => {
-				c.refuse("got " + v);
+				c.reject("got " + v);
 				return v;
 			}),
 		);
@@ -277,9 +277,9 @@ describe("c.refuse() in a task", () => {
 		c.dispose(src);
 	});
 
-	test("a throw after a refuse fails the run with the throw", () => {
+	test("a throw after a reject fails the run with the throw", () => {
 		const t = c.task((c) => {
-			c.refuse("refused");
+			c.reject("rejected");
 			throw "thrown";
 		});
 		expect(defectOf(t).error).toBe("thrown");
@@ -287,11 +287,11 @@ describe("c.refuse() in a task", () => {
 		c.dispose(t);
 	});
 
-	test("a task waiting on a task that refuses gets the refused Defect", async () => {
+	test("a task waiting on a task that rejects gets the rejected Defect", async () => {
 		const d = deferred<number>();
 		const src = c.task((c) =>
 			c.suspend(d.promise, (v) => {
-				c.refuse("no " + v);
+				c.reject("no " + v);
 				return v;
 			}),
 		);
@@ -315,12 +315,12 @@ describe("c.refuse() in a task", () => {
 		c.dispose(src);
 	});
 
-	test("the next run that doesn't refuse leaves the failure", async () => {
+	test("the next run that doesn't reject leaves the failure", async () => {
 		const s = c.signal(-1);
 		const t = c.task((c) => {
 			const v = c.get(s);
 			if (v < 0) {
-				return c.refuse("neg");
+				return c.reject("neg");
 			}
 			return Promise.resolve(v);
 		});
@@ -500,7 +500,7 @@ describe("c.pending()", () => {
 		const a = c.compute((c) => {
 			const v = c.get(s);
 			if (v < 0) {
-				return c.refuse("neg");
+				return c.reject("neg");
 			}
 			c.get(t);
 			return c.pending();
@@ -513,14 +513,14 @@ describe("c.pending()", () => {
 		c.dispose(t);
 	});
 
-	test("a refuse in the same run wins, before it or after it", () => {
+	test("a reject in the same run wins, before it or after it", () => {
 		const a = c.compute((c) => {
 			c.pending();
-			c.refuse("after");
+			c.reject("after");
 			return 1;
 		});
 		const b = c.compute((c) => {
-			c.refuse("before");
+			c.reject("before");
 			c.pending();
 			return 1;
 		});
@@ -555,7 +555,7 @@ describe("c.pending()", () => {
 			if (v === 0) {
 				return c.pending();
 			}
-			return c.refuse("bad");
+			return c.reject("bad");
 		}, 1);
 		const log: string[] = [];
 		const r = c.root((r) => {
@@ -733,7 +733,7 @@ describe("c.pending()", () => {
 		const { t, loads } = manual(0);
 		const a = c.compute((c) => {
 			if (c.get(s) < 0) {
-				return c.refuse("neg");
+				return c.reject("neg");
 			}
 			const v = c.get(t);
 			if (c.loading()) {

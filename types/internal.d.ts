@@ -150,7 +150,7 @@ export declare enum Status {
 	Error = 16
 }
 
-/** The type of a {@link Defect}: `Defect.Refuse` or `Defect.Panic`. */
+/** The type of a {@link Defect}: `Defect.Reject` or `Defect.Panic`. */
 export type DefectType = 1 | 2;
 
 /**
@@ -158,8 +158,8 @@ export type DefectType = 1 | 2;
  * a handler's, and what a write, `c.root()`, `c.batch()` or
  * `c.dispose()` throws.
  *
- * - `Defect.Refuse`: a compute can't produce a value, from
- *   `c.refuse(x)`.
+ * - `Defect.Reject`: a compute can't produce a value, from
+ *   `c.reject(x)`.
  * - `Defect.Panic`: a run failed, from a `throw`, a rejected thenable
  *   or an engine error such as "Cycle detected".
  *
@@ -179,19 +179,19 @@ export type DefectType = 1 | 2;
  *     }
  * }
  * ```
- * @see {@link ComputeContext.refuse}
+ * @see {@link ComputeContext.reject}
  * @see {@link OwnerHandle.recover}
  * @see {@link Context.error}
  */
 export declare class Defect<T = unknown> {
-	/** An expected failure: what `c.refuse()` makes. */
-	static readonly Refuse: 1;
+	/** An expected failure: what `c.reject()` makes. */
+	static readonly Reject: 1;
 	/** Anything thrown that was not a Defect: a bug, or a rejection. */
 	static readonly Panic: 2;
 	constructor(error: T, type: DefectType);
-	/** `Defect.Refuse` or `Defect.Panic`. */
+	/** `Defect.Reject` or `Defect.Panic`. */
 	type: DefectType;
-	/** The value: what was thrown, refused or rejected. */
+	/** The value: what was thrown, given to `c.reject()`, or a promise rejected with. */
 	error: T;
 	/**
 	 * The other errors, in order, where several leave anod at once;
@@ -284,7 +284,7 @@ export interface Compute<T = any> extends ReadonlySignal<T> {
  * A compute you may also write. `c.set()` writes it, and the write
  * stands until a dependency changes: the fn then runs again, with the
  * written value as its `prev`. A write replaces an error, so a draft
- * that starts failed (`c.refuse()`) can be set later.
+ * that starts failed (`c.reject()`) can be set later.
  * @example
  * ```ts
  * const items = c.signal(["a", "b", "c"]);
@@ -779,9 +779,9 @@ export interface DerivedContext extends Context, Creator {
 	 */
 	equal(equal?: boolean): void;
 	/**
-	 * Fails the run with a `Defect.Refuse`, without throwing. The call
+	 * Fails the run with a `Defect.Reject`, without throwing. The call
 	 * decides: what the fn returns after it is dropped, so end the run
-	 * there, as with `return c.refuse(x)`. A later `c.refuse()` in the
+	 * there, as with `return c.reject(x)`. A later `c.reject()` in the
 	 * same run replaces the Defect, and a throw fails the run instead.
 	 * Given a Defect, it keeps it, so a compute can pass on a failure it
 	 * checked. On a task, the run ends when its fn or step returns, and
@@ -789,13 +789,13 @@ export interface DerivedContext extends Context, Creator {
 	 * @example
 	 * ```ts
 	 * const discount = c.compute(price, (val, c) =>
-	 *     val <= 0 ? c.refuse("Price must be positive") : val * 0.9
+	 *     val <= 0 ? c.reject("Price must be positive") : val * 0.9
 	 * );
 	 * ```
 	 * @see {@link Defect}
 	 * @see {@link Context.error}
 	 */
-	refuse(val: unknown): void;
+	reject(val: unknown): void;
 	/**
 	 * Runs fn when this run ends, whether it succeeds or fails: the last
 	 * deferred runs first, as Go's `defer`. On a task, that is when its
@@ -812,10 +812,10 @@ export interface ComputeContext extends DerivedContext {
 	 * loads does: `c.loading()` of it is true, and `c.suspend()` of it
 	 * waits. It keeps its last value, and its error, if it failed: the
 	 * readers of its value are told nothing, as nothing changed. The
-	 * call decides, as `c.refuse()` does: what the fn returns is
+	 * call decides, as `c.reject()` does: what the fn returns is
 	 * dropped, so end the run there. It runs again when a dep changes,
 	 * or ends a load on the same value, and a write to a draft ends it.
-	 * A `c.refuse()` or a throw in the same run fails it instead.
+	 * A `c.reject()` or a throw in the same run fails it instead.
 	 * @example
 	 * ```ts
 	 * const total = c.compute((c) => {
@@ -915,7 +915,7 @@ export interface Factory extends Toucher, Creator {
 	/**
 	 * Creates a compute: a derived value, from what fn reads through
 	 * `c.get()`. It runs now, and then only when read after a dependency
-	 * changed. fn returns the value, or `c.refuse(x)` to fail.
+	 * changed. fn returns the value, or `c.reject(x)` to fail.
 	 * @param fn - `fn(c, prev)`: prev is the last value, or the seed
 	 * @param seed - prev on the first run
 	 * @param opts - a {@link Mode}
@@ -925,7 +925,7 @@ export interface Factory extends Toucher, Creator {
 	/**
 	 * Creates a compute: a derived value, from what fn reads through
 	 * `c.get()`. It runs now, and then only when read after a dependency
-	 * changed. fn returns the value, or `c.refuse(x)` to fail.
+	 * changed. fn returns the value, or `c.reject(x)` to fail.
 	 * @param fn - `fn(c, prev)`: prev is the last value, or the seed
 	 * @param seed - prev on the first run, if any
 	 * @param opts - a {@link Mode}

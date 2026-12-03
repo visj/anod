@@ -169,7 +169,7 @@ A method that kind of context doesn't have:
 - `defer()`: only on an effect, a compute, a task or a spawn.
 - `revoke()`: only on a task or a spawn.
 - `shield()`: only on an effect, a task or a spawn.
-- `refuse()` and `equal()`: only on a compute or a task.
+- `reject()` and `equal()`: only on a compute or a task.
 - `pending()`: only on a compute, a draft among them.
 - `get()`: not on a bound compute's or task's context, nor on a post's.
 
@@ -179,7 +179,7 @@ A task's `c.suspend()` left as a statement, in the task's fn or in a step that c
 
 ### no-code-after-terminal
 
-Code after a `c.refuse()`, a `c.pending()` or a `c.suspend()` in the same function. The call decides how the run goes on: `c.refuse()` fails it and `c.pending()` keeps the value, whatever the fn returns after; the code after a `c.suspend()` runs before its step, not after it. So `c.refuse("x"); return 5;` fails with `"x"`, and the 5 is dropped. End the run at the call: `return c.refuse(x)`, or a bare `return;` after it. Code after the block the call ends counts, and so does the next turn of a loop. A call in a callback, such as one given to `forEach()`, ends that callback only, and isn't followed further.
+Code after a `c.reject()`, a `c.pending()` or a `c.suspend()` in the same function. The call decides how the run goes on: `c.reject()` fails it and `c.pending()` keeps the value, whatever the fn returns after; the code after a `c.suspend()` runs before its step, not after it. So `c.reject("x"); return 5;` fails with `"x"`, and the 5 is dropped. End the run at the call: `return c.reject(x)`, or a bare `return;` after it. Code after the block the call ends counts, and so does the next turn of a loop. A call in a callback, such as one given to `forEach()`, ends that callback only, and isn't followed further.
 
 ### no-component-default-params
 

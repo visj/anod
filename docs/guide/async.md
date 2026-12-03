@@ -166,7 +166,7 @@ c.effect((c) => {
 });
 ```
 
-* The call decides, as `c.refuse()` does: what the fn returns after it is dropped. A `c.refuse()` or a throw in the same run fails the compute instead.
+* The call decides, as `c.reject()` does: what the fn returns after it is dropped. A `c.reject()` or a throw in the same run fails the compute instead.
 * It runs again when a dep changes, and when a dep's load ends, though on the same value: it can't stay loading for good because the value didn't change.
 * On its first run it holds the seed, or `undefined` without one.
 * A compute is lazy: it leaves the loading when it is read, or at once if it is eager or something reads its loading. `is(Status.Loading)` tells the state as of its last run.

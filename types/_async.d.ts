@@ -39,7 +39,7 @@ declare module "./internal.js" {
 		 *  delivery is held, or the engine's REGRET object when there is none. */
 		_step: Function | object | null | undefined;
 		_arg: unknown;
-		/** What c.refuse() gave in the fn or step that runs. */
+		/** What c.reject() gave in the fn or step that runs. */
 		_err: Defect | null;
 	}
 

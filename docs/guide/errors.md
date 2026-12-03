@@ -4,21 +4,21 @@ Every failure in anod is a `Defect`, and every one reaches someone: a handler, o
 
 ## c.recover() and Defect types
 
-A node that can't produce a value, or can't finish its run, fails with a `Defect`: an object with an `error` field (the value, anything you like) and a `type` field: `Defect.Refuse` for a compute that can't produce a value, and `Defect.Panic` for a run that failed. What a node can do depends on its context, as everything else it does goes through `c`:
+A node that can't produce a value, or can't finish its run, fails with a `Defect`: an object with an `error` field (the value, anything you like) and a `type` field: `Defect.Reject` for a compute that can't produce a value, and `Defect.Panic` for a run that failed. What a node can do depends on its context, as everything else it does goes through `c`:
 
 | Context | Can do |
 | --- | --- |
-| compute, task | `return c.refuse(x)`, or `throw` |
+| compute, task | `return c.reject(x)`, or `throw` |
 | root, effect, spawn | `throw` |
 | subscription | `throw` |
 | the global `c` | nothing: wrap your app in a `c.root()` for error handling |
 
-* **`c.refuse(x)`**: a compute can't produce a value. It doesn't throw, so `return c.refuse(x)` costs no `try`/`catch`. The call decides: what the fn returns after it is dropped.
+* **`c.reject(x)`**: a compute can't produce a value. It doesn't throw, so `return c.reject(x)` costs no `try`/`catch`. The call decides: what the fn returns after it is dropped.
 * **`throw`**: the run fails with a panic. An engine error and a rejected thenable are panics too.
 
 Expected errors that are part of your data are better as plain values, such as `{ ok: true, value } | { ok: false, error }`: anod never looks inside a returned value.
 
-Roots, effects and spawns take `c.recover()` handlers. A handler that returns has handled the error. One that throws passes what it throws on: `throw err` passes the same error to the next handler and up the owners, and `throw x` a new one. An effect has no value to refuse, so a refuse that reaches it, by reading a refused compute, becomes a panic with the same error: a handler only ever sees panic.
+Roots, effects and spawns take `c.recover()` handlers. A handler that returns has handled the error. One that throws passes what it throws on: `throw err` passes the same error to the next handler and up the owners, and `throw x` a new one. An effect has no value to reject, so a reject that reaches it, by reading a rejected compute, becomes a panic with the same error: a handler only ever sees panic.
 
 ```ts
 import { c } from "anod";
@@ -100,16 +100,16 @@ anod's error model is Go's, adapted to a graph. Errors that are data are plain v
 
 | `type` | Meaning | How it's created |
 | ------ | ------- | ---------------- |
-| `Defect.Refuse` | A compute can't produce a value | `return c.refuse(x)` |
+| `Defect.Reject` | A compute can't produce a value | `return c.reject(x)` |
 | `Defect.Panic` | The run failed, a handler can stop it | `throw` |
 
-The types are static members of `Defect`, so a check needs no other import: `err.type === Defect.Refuse`. `err instanceof Defect` tells a Defect from anything else. A `c.recover()` handler only ever gets panics.
+The types are static members of `Defect`, so a check needs no other import: `err.type === Defect.Reject`. `err instanceof Defect` tells a Defect from anything else. A `c.recover()` handler only ever gets panics.
 
-**`c.refuse(x)`** is available on computes and tasks. It fails the run without throwing, and returns nothing: the call decides, and what the fn returns after it is dropped, so end the run there, as with `return c.refuse(x)`. A later `c.refuse()` in the same run replaces the `Defect`, and a throw fails the run instead. On a task, the run ends when its fn or the step that refused returns: what it waited on, or the promise it returned, is let go. Readers see its previous value until then. Given a `Defect`, it keeps it rather than wrapping it again, so a compute can pass a failure it checked on: `return c.refuse(c.error(input))`. It belongs to the run, as `c.equal()` does: called from a cleanup or a listener, it throws `"Cannot use a context outside its run"`.
+**`c.reject(x)`** is available on computes and tasks. It fails the run without throwing, and returns nothing: the call decides, and what the fn returns after it is dropped, so end the run there, as with `return c.reject(x)`. A later `c.reject()` in the same run replaces the `Defect`, and a throw fails the run instead. On a task, the run ends when its fn or the step that rejected returns: what it waited on, or the promise it returned, is let go. Readers see its previous value until then. Given a `Defect`, it keeps it rather than wrapping it again, so a compute can pass a failure it checked on: `return c.reject(c.error(input))`. It belongs to the run, as `c.equal()` does: called from a cleanup or a listener, it throws `"Cannot use a context outside its run"`.
 
-**`throw`** fails the current run with a panic, holding what was thrown. A thrown `Defect` passes on as it is, so `throw c.error(x)` passes a refuse on as a refuse; `throw c.error(x).error` makes a panic of it. An engine error such as `"Cycle detected"` and a rejected thenable are panics too. anod uses them as well: when a task is disposed while a node waits on it, the waiter is rejected with a panic (see [Stale activation safety](async.md#stale-activation-safety)).
+**`throw`** fails the current run with a panic, holding what was thrown. A thrown `Defect` passes on as it is, so `throw c.error(x)` passes a reject on as a reject; `throw c.error(x).error` makes a panic of it. An engine error such as `"Cycle detected"` and a rejected thenable are panics too. anod uses them as well: when a task is disposed while a node waits on it, the waiter is rejected with a panic (see [Stale activation safety](async.md#stale-activation-safety)).
 
-A `Defect` holds any value: a string when a message is enough, `c.refuse(new Error("…"))` when you want a stack, or an object with fields. It keeps its identity wherever it travels: through reads, waits, owner chains, and your own `try`/`catch` that rethrows it. A reader of a failed compute either checks it, with `c.error(x)`, which returns the `Defect` or `null` without throwing, or passes it on, with `c.get(x)`, which throws the same `Defect`. A helper without a context fails by throwing, which is a panic, or by returning a value its compute passes to `c.refuse()`:
+A `Defect` holds any value: a string when a message is enough, `c.reject(new Error("…"))` when you want a stack, or an object with fields. It keeps its identity wherever it travels: through reads, waits, owner chains, and your own `try`/`catch` that rethrows it. A reader of a failed compute either checks it, with `c.error(x)`, which returns the `Defect` or `null` without throwing, or passes it on, with `c.get(x)`, which throws the same `Defect`. A helper without a context fails by throwing, which is a panic, or by returning a value its compute passes to `c.reject()`:
 
 ```ts
 import { c } from "anod";
@@ -124,12 +124,12 @@ function parseAge(text: string): number | string {
 const input = c.signal("42");
 const age = c.compute((c) => {
 	const result = parseAge(c.get(input));
-	return typeof result === "string" ? c.refuse(result) : result;
+	return typeof result === "string" ? c.reject(result) : result;
 });
-// c.peek(age) is 42, or a Defect: a refuse, or a panic
+// c.peek(age) is 42, or a Defect: a reject, or a panic
 ```
 
-`c.error()` returns a `Defect` or `null`, so a check narrows it. There is no need to create a `Defect` yourself: `c.refuse()` and `throw` make them.
+`c.error()` returns a `Defect` or `null`, so a check narrows it. There is no need to create a `Defect` yourself: `c.reject()` and `throw` make them.
 
 ### Recovery
 
@@ -145,11 +145,11 @@ c.root((c) => {
 		reportToSentry(err.error);
 	});
 
-	// Compute uses refuse() for validation, just return error
+	// Compute uses reject() for validation, just return error
 	const price = c.signal(100);
 	const discount = c.compute(price, (val, c) => {
 		if (val <= 0) {
-			return c.refuse("Price must be positive");
+			return c.reject("Price must be positive");
 		}
 		return val * 0.9;
 	});
@@ -183,7 +183,7 @@ The code outside anod that started the flush, with a write, `c.root()`, `c.batch
 * **The main error is the first one.** Every error that leaves anod is a panic, so the first that happened is the main one.
 * **`inner` holds every other error, in order**, each a `Defect` of its own with `inner` set to `null`. It is `null` when there was only one error, and then the thrown `Defect` is that error itself, the same object a node failed with.
 * **Nothing is dropped.** Errors that happened while another was being handled reach the caller too, without asking a handler: a teardown's errors after its first, and a cleanup or deferred fn that throws in a node that has failed already.
-* **Everything is a `Defect`.** A `c.batch()` or `c.root()` fn that throws, a `c.set()` updater that throws inside one, and `"Cycle detected"` reach the caller as a panic holding the value thrown, and a refuse thrown there becomes a panic with the same error, as in an effect. An updater that throws in a write from outside any run throws its own value, before anything is written. A task's updater runs when its write lands even from outside any run: one that throws reaches the caller as a panic, and the task keeps its value. A `c.batch()` inside another batch or a run, or a `c.root()` inside a run, is not where errors leave anod: what its fn throws passes to the code around it as it is.
+* **Everything is a `Defect`.** A `c.batch()` or `c.root()` fn that throws, a `c.set()` updater that throws inside one, and `"Cycle detected"` reach the caller as a panic holding the value thrown, and a reject thrown there becomes a panic with the same error, as in an effect. An updater that throws in a write from outside any run throws its own value, before anything is written. A task's updater runs when its write lands even from outside any run: one that throws reaches the caller as a panic, and the task keeps its value. A `c.batch()` inside another batch or a run, or a `c.root()` inside a run, is not where errors leave anod: what its fn throws passes to the code around it as it is.
 
 A `Defect` anod gives a node or a handler has `inner` set to `null`: the errors are joined only where they leave anod. A joined `Defect` you caught and throw back in, from a node or a handler, keeps its `inner`, and when it leaves anod again its errors are flattened into the one the caller gets. One `Defect` that failed several nodes, such as a compute's error read by two effects, is still one error there.
 

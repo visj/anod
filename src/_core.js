@@ -37,7 +37,7 @@ import {
 	FLAG_PENDING,
 	FLAG_PURGE,
 	FLAG_RECOVER,
-	FLAG_REFUSE,
+	FLAG_REJECT,
 	FLAG_RUNNING,
 	FLAG_SCHEDULED,
 	FLAG_SCOPE,
@@ -53,7 +53,7 @@ import {
 	LOADING,
 	PANIC,
 	PUBLIC,
-	REFUSE,
+	REJECT,
 	STABLE,
 	TYPE_OWNER,
 	TYPE_RECEIVER,
@@ -2720,7 +2720,7 @@ ComputeProto._update = function () {
 				FLAG_MUTABLE |
 				FLAG_SUSPEND |
 				FLAG_CALLBACK |
-				FLAG_REFUSE |
+				FLAG_REJECT |
 				FLAG_SOFT |
 				FLAG_WATCH
 			)) |
@@ -2873,10 +2873,10 @@ ComputeProto._update = function () {
 	 *  ended in the setup branch, unless the run threw. */
 	let state = (this._flag &= ~(FLAG_STALE | FLAG_PENDING | FLAG_RUNNING));
 
-	/** Async, with deferred fns to run, refused, or loading before or
+	/** Async, with deferred fns to run, rejected, or loading before or
 	 *  after the run (c.pending()). The masks fold to one constant: a
 	 *  sync compute pays a single test. */
-	if ((state | flag) & (FLAG_ASYNC | FLAG_DEFER | FLAG_REFUSE | FLAG_LOADING)) {
+	if ((state | flag) & (FLAG_ASYNC | FLAG_DEFER | FLAG_REJECT | FLAG_LOADING)) {
 		if (state & (FLAG_ASYNC | FLAG_DEFER)) {
 			/** A stable task tracks the reads of its whole first activation,
 			 *  its steps' too: it stays in setup until that settles. */
@@ -2885,7 +2885,7 @@ ComputeProto._update = function () {
 			}
 			/** A task's run hands its result to the async runtime: a
 			 *  callback's step or a promise starts loading (REGRET). A
-			 *  run that refused ends with its Defect (refuseRun). */
+			 *  run that rejected ends with its Defect (rejectRun). */
 			if (state & FLAG_ASYNC) {
 				value = ART._runTask(this, value, state, flag, time, base);
 				if (value === REGRET) {
@@ -2897,21 +2897,21 @@ ComputeProto._update = function () {
 				this._flag &= ~FLAG_SETUP;
 			}
 		}
-		/** The run refused: it fails with what c.refuse() was given, and
+		/** The run rejected: it fails with what c.reject() was given, and
 		 *  what the fn returned is dropped. A sync compute's Defect is
 		 *  in _value already. */
-		if (this._flag & FLAG_REFUSE) {
+		if (this._flag & FLAG_REJECT) {
 			if (!(state & FLAG_ASYNC)) {
 				value = /** @type {!Fault} */(this._value)._err;
 			}
-			this._flag = (this._flag | FLAG_ERROR) & ~FLAG_REFUSE;
+			this._flag = (this._flag | FLAG_ERROR) & ~FLAG_REJECT;
 		}
 		if (this._flag & (FLAG_DEFER | FLAG_REVOKE)) {
 			value = endDefers(this, value);
 		}
 		/** c.pending(): the compute keeps its value, and its last error
 		 *  with it, and only the readers of c.loading() are told, once,
-		 *  when it starts. A refuse or a throw, or a deferred fn's, fails
+		 *  when it starts. A reject or a throw, or a deferred fn's, fails
 		 *  it instead. A task that settles here has cleared FLAG_LOADING. */
 		if (this._flag & FLAG_LOADING) {
 			if (!(this._flag & FLAG_ERROR)) {
@@ -3057,16 +3057,16 @@ function equal(eq) {
 ComputeProto.equal = equal;
 
 /**
- * Fails the run with a REFUSE Defect, whatever its fn then returns: the
+ * Fails the run with a REJECT Defect, whatever its fn then returns: the
  * call decides the outcome, and _update ignores the return value of a
- * run that refused. Both kinds keep the Defect on the node, and set
- * FLAG_REFUSE for _update to take it from there. A sync compute runs
+ * run that rejected. Both kinds keep the Defect on the node, and set
+ * FLAG_REJECT for _update to take it from there. A sync compute runs
  * with FLAG_RUNNING set, so no one else reads it: its Fault goes into
  * _value at once, flagged FLAG_ERROR, and c.peek() of it in its own run
  * gives the Defect. Readers of a task still see its last value until
- * the run ends, so the Defect waits on its fiber (refuseRun), and the
+ * the run ends, so the Defect waits on its fiber (rejectRun), and the
  * run ends when its fn or step returns, whatever it suspended on. A
- * later refuse in the same run replaces it, and a throw fails the run
+ * later reject in the same run replaces it, and a throw fails the run
  * instead (failRun). Given a Defect, it keeps it rather than wrapping
  * it again.
  * @template T
@@ -3074,22 +3074,22 @@ ComputeProto.equal = equal;
  * @param {*} val
  * @returns {void}
  */
-ComputeProto.refuse = function (val) {
+ComputeProto.reject = function (val) {
 	if (DEV) {
 		checkCurrent(this);
 	}
 	if (!isActive(this)) {
 		throw new Error(INACTIVE);
 	}
-	let err = val instanceof Defect ? val : new Defect(val, REFUSE);
+	let err = val instanceof Defect ? val : new Defect(val, REJECT);
 	if (this._flag & FLAG_ASYNC) {
 		/** @type {!IFiber} */(this._fib)._err = err;
-		this._flag |= FLAG_REFUSE;
+		this._flag |= FLAG_REJECT;
 	} else {
 		/** Only the Defect is read before the run ends: _update then
 		 *  stores the Fault again, with the value the run started from. */
 		this._value = /** @type {?} */(new Fault(err, void 0));
-		this._flag |= FLAG_ERROR | FLAG_REFUSE;
+		this._flag |= FLAG_ERROR | FLAG_REJECT;
 	}
 };
 
@@ -3099,7 +3099,7 @@ ComputeProto.refuse = function (val) {
  * told (loadingChanged): to the readers of its value nothing changed.
  * FLAG_WATCH runs it again when a dep's loading changes, though the dep
  * settles to the same value: else it could stay loading for good. A
- * refuse or a throw in the same run wins (_update). A task loads by
+ * reject or a throw in the same run wins (_update). A task loads by
  * its own runs, so on one it does nothing.
  * @this {!ICompute}
  * @returns {void}
@@ -4158,8 +4158,8 @@ function failRun(node, error) {
 	if (node._flag & FLAG_CALLBACK) {
 		ART._dropStep(node);
 	}
-	/** A throw fails the run, though it refused first. */
-	node._flag = (node._flag | FLAG_ERROR) & ~(FLAG_CALLBACK | FLAG_REFUSE);
+	/** A throw fails the run, though it rejected first. */
+	node._flag = (node._flag | FLAG_ERROR) & ~(FLAG_CALLBACK | FLAG_REJECT);
 	return defect(error);
 }
 
@@ -4188,17 +4188,17 @@ function classify(error, keep) {
 
 /**
  * A value that becomes a node's value: a compute's or a task's. A
- * REFUSE stays.
+ * REJECT stays.
  * @param {*} error
  * @returns {!Defect}
  */
 function defect(error) {
-	return classify(error, REFUSE | PANIC);
+	return classify(error, REJECT | PANIC);
 }
 
 /**
  * A value that failed a run, a teardown or a recover handler: always a
- * PANIC. An effect has no value to refuse, so an expected failure it did
+ * PANIC. An effect has no value to reject, so an expected failure it did
  * not check is a bug in it, and recover handlers only ever see PANIC.
  * @param {*} error
  * @returns {!Defect}
@@ -4233,7 +4233,7 @@ function addError(list, error) {
  * Records an error no handler took, for the running flush, or the
  * transaction it runs in, to throw once it ends: a Defect, or a value
  * anything threw. It leaves anod as the Defect the caller gets: a
- * REFUSE no node checked is a PANIC, as in failure().
+ * REJECT no node checked is a PANIC, as in failure().
  * @param {*} error
  * @returns {void}
  */

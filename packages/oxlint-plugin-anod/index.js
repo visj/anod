@@ -139,7 +139,7 @@ const rules = {
 	),
 	"no-code-after-terminal": rule(
 		"no-code-after-terminal",
-		"Disallow code after c.refuse(), c.pending() or c.suspend() in the same function.",
+		"Disallow code after c.reject(), c.pending() or c.suspend() in the same function.",
 		{
 			after: "Code runs after `c.{{method}}()`. The call decides how the run goes on, and what follows can't change it: a value returned after it is dropped. End the run there: `return c.{{method}}(...)`, or a bare `return;` after it.",
 		},

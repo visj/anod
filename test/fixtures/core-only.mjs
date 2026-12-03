@@ -38,14 +38,14 @@ try {
 	check(c.peek(d) === 8, "batch");
 	check(c.loading(d) === false && c.error(d) === null, "loading, error");
 
-	/* A failing compute, a refused one, and an effect that recovers. */
+	/* A failing compute, a rejected one, and an effect that recovers. */
 	let bad = c.compute((cx) => {
 		if (cx.get(s) > 4) {
 			throw new Error("boom");
 		}
 		return cx.get(s);
 	});
-	let refused = c.compute((cx) => cx.refuse("no"));
+	let rejected = c.compute((cx) => cx.reject("no"));
 	let caught = [];
 	c.root((cx) => {
 		cx.recover((err) => caught.push(err.type));
@@ -55,7 +55,7 @@ try {
 	});
 	c.set(s, 5);
 	check(c.error(bad) instanceof Defect, "error");
-	check(c.error(refused).type === Defect.Refuse, "refuse");
+	check(c.error(rejected).type === Defect.Reject, "reject");
 	check(caught.length === 1, "recover");
 
 	/* A deferred fn, and an effect that ends its tree. */

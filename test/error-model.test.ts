@@ -129,30 +129,30 @@ describe("recover: handled unless the handler throws", () => {
 });
 
 describe("failing goes through c", () => {
-    test("c.refuse keeps a Defect instead of wrapping it again", () => {
+    test("c.reject keeps a Defect instead of wrapping it again", () => {
         const s = c.signal(-1);
         const a = c.compute((cx) => {
             const v = cx.get(s);
-            return v < 0 ? cx.refuse("neg") : v;
+            return v < 0 ? cx.reject("neg") : v;
         });
         const b = c.compute((cx) => {
             const err = cx.error(a);
-            return err !== null ? cx.refuse(err) : 1;
+            return err !== null ? cx.reject(err) : 1;
         });
         expect(c.peek(b)).toBe(c.peek(a));
-        expect((c.peek(b) as Defect).type).toBe(Defect.Refuse);
+        expect((c.peek(b) as Defect).type).toBe(Defect.Reject);
         expect((c.peek(b) as Defect).error).toBe("neg");
     });
 
-    test("c.refuse holds any value, an Error with its stack included", () => {
+    test("c.reject holds any value, an Error with its stack included", () => {
         const e = new Error("oh no");
-        const a = c.compute((cx) => cx.refuse(e));
+        const a = c.compute((cx) => cx.reject(e));
         expect((c.peek(a) as Defect).error).toBe(e);
         expect(typeof ((c.peek(a) as Defect).error as Error).stack).toBe("string");
     });
 
-    test("a thrown REFUSE passes on as it is, throwing its error makes a PANIC of it, and a PANIC passes on", () => {
-        const a = c.compute((cx) => cx.refuse("neg"));
+    test("a thrown REJECT passes on as it is, throwing its error makes a PANIC of it, and a PANIC passes on", () => {
+        const a = c.compute((cx) => cx.reject("neg"));
         const r = c.compute((cx) => {
             throw cx.error(a);
         });
@@ -186,14 +186,14 @@ describe("failing goes through c", () => {
 
 });
 
-describe("a REFUSE that reaches an effect is a PANIC", () => {
-    test("recover sees a PANIC with the refused error", () => {
+describe("a REJECT that reaches an effect is a PANIC", () => {
+    test("recover sees a PANIC with the rejected error", () => {
         const s = c.signal(1);
         let seen = null;
         c.root((r) => {
             const a = r.compute((cx) => {
                 const v = cx.get(s);
-                return v < 0 ? cx.refuse("neg") : v;
+                return v < 0 ? cx.reject("neg") : v;
             });
             r.recover((err) => {
                 seen = err;
@@ -207,23 +207,23 @@ describe("a REFUSE that reaches an effect is a PANIC", () => {
         expect(seen!.error).toBe("neg");
     });
 
-    test("an effect's thrown REFUSE reaches its creator as a PANIC", () => {
+    test("an effect's thrown REJECT reaches its creator as a PANIC", () => {
         const err = thrown(() => {
             c.effect(() => {
-                throw new Defect("expected", Defect.Refuse);
+                throw new Defect("expected", Defect.Reject);
             });
         });
         expect(err.type).toBe(Defect.Panic);
         expect(err.error).toBe("expected");
     });
 
-    test("a bound child effect over a refused compute hands its owner's handler a PANIC with the refused error", () => {
+    test("a bound child effect over a rejected compute hands its owner's handler a PANIC with the rejected error", () => {
         const s = c.signal(-1);
         let seen = null;
         c.root((r) => {
             const a = r.compute((cx) => {
                 const v = cx.get(s);
-                return v < 0 ? cx.refuse("neg") : v;
+                return v < 0 ? cx.reject("neg") : v;
             });
             r.effect((cx) => {
                 cx.recover((e) => {
@@ -238,10 +238,10 @@ describe("a REFUSE that reaches an effect is a PANIC", () => {
 });
 
 describe("the error methods each context has", () => {
-    test("the global c has no refuse, panic or recover", () => {
+    test("the global c has no reject, panic or recover", () => {
         // @ts-expect-error: not a method of this context; this pins that it's absent
         // oxlint-disable-next-line anod/no-detached-context-method -- pins that the global c has no such method
-        expect(c.refuse).toBe(void 0);
+        expect(c.reject).toBe(void 0);
         // @ts-expect-error: not a method of this context; this pins that it's absent
         expect(c.panic).toBe(void 0);
         // @ts-expect-error: not a method of this context; this pins that it's absent
@@ -249,7 +249,7 @@ describe("the error methods each context has", () => {
         expect(c.recover).toBe(void 0);
     });
 
-    test("a compute refuses, a root and an effect do not, none has panic, a subscription has no context", () => {
+    test("a compute rejects, a root and an effect do not, none has panic, a subscription has no context", () => {
         let root!: Record<string, unknown>, effect!: Record<string, unknown>, compute!: Record<string, unknown>, args;
         c.root((r) => {
             root = {
@@ -257,7 +257,7 @@ describe("the error methods each context has", () => {
                 panic: r.panic,
                 // @ts-expect-error: not a method of this context; this pins that it's absent
                 // oxlint-disable-next-line anod/no-detached-context-method -- pins that this context has no such method
-                refuse: r.refuse,
+                reject: r.reject,
             };
             r.effect((cx) => {
                 effect = {
@@ -265,12 +265,12 @@ describe("the error methods each context has", () => {
                     panic: cx.panic,
                     // @ts-expect-error: not a method of this context; this pins that it's absent
                     // oxlint-disable-next-line anod/no-detached-context-method -- pins that this context has no such method
-                    refuse: cx.refuse,
+                    reject: cx.reject,
                 };
             });
             c.peek(r.compute((cx) => {
                 compute = {
-                    refuse: typeof cx.refuse,
+                    reject: typeof cx.reject,
                     // @ts-expect-error: not a method of this context; this pins that it's absent
                     panic: cx.panic,
                     // @ts-expect-error: not a method of this context; this pins that it's absent
@@ -282,9 +282,9 @@ describe("the error methods each context has", () => {
                 args = a;
             }, "args");
         });
-        expect([root.panic, root.refuse]).toEqual([void 0, void 0]);
-        expect([effect.panic, effect.refuse]).toEqual([void 0, void 0]);
-        expect([compute.refuse, compute.panic, compute.recover]).toEqual(["function", void 0, void 0]);
+        expect([root.panic, root.reject]).toEqual([void 0, void 0]);
+        expect([effect.panic, effect.reject]).toEqual([void 0, void 0]);
+        expect([compute.reject, compute.panic, compute.recover]).toEqual(["function", void 0, void 0]);
         expect(args).toBe("args");
     });
 });
@@ -643,8 +643,8 @@ describe("what the caller gets", () => {
         expect(err.inner![0].error).toBe(void 0);
     });
 
-    test("a root fn that throws a REFUSE it read: c.root() throws a PANIC with the same error", () => {
-        const comp = c.compute((cx) => cx.refuse("r"));
+    test("a root fn that throws a REJECT it read: c.root() throws a PANIC with the same error", () => {
+        const comp = c.compute((cx) => cx.reject("r"));
         const err = thrown(() =>
             c.root(() => {
                 throw c.peek(comp);
@@ -795,15 +795,15 @@ describe("what the caller gets", () => {
     });
 });
 
-describe("c.refuse() followed by a return of something else", () => {
-    test("a compute and a task fail with what c.refuse() was given: what the fn returned is dropped", async () => {
+describe("c.reject() followed by a return of something else", () => {
+    test("a compute and a task fail with what c.reject() was given: what the fn returned is dropped", async () => {
         const cm = c.compute((cx) => {
-            cx.refuse("x");
+            cx.reject("x");
             return 5;
         });
         const t = c.task((cx) => {
             cx.suspend(tick(), () => {
-                cx.refuse("y");
+                cx.reject("y");
                 return 6;
             });
         });
@@ -812,7 +812,7 @@ describe("c.refuse() followed by a return of something else", () => {
         for (const [node, value] of [[cm, "x"], [t, "y"]] as [Compute<number> | Task<number>, string][]) {
             const err = c.peek(node);
             expect(err).toBeInstanceOf(Defect);
-            expect((err as Defect).type).toBe(Defect.Refuse);
+            expect((err as Defect).type).toBe(Defect.Reject);
             expect((err as Defect).error).toBe(value);
             expect(node.is(Status.Error)).toBe(true);
         }

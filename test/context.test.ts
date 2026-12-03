@@ -197,7 +197,7 @@ describeDev("an ended context", () => {
 		}
 		expect(c.peek(s)).toBe(1);
 		expect(() => taskCtx!.equal()).toThrow(ENDED);
-		expect(() => taskCtx!.refuse("x")).toThrow(ENDED);
+		expect(() => taskCtx!.reject("x")).toThrow(ENDED);
 		c.dispose(sp);
 		c.dispose(t);
 	});

@@ -155,7 +155,7 @@ describeDev("each method of an ended context", () => {
 			}
 			for (const [name, call] of [
 				["equal", (x: TaskReader) => x.equal()],
-				["refuse", (x: TaskReader) => x.refuse("r")]
+				["reject", (x: TaskReader) => x.reject("r")]
 			] as const) {
 				got.push(name + "=" + outcome(() => call(make())));
 				want.push(name + "=ENDED");
@@ -388,12 +388,12 @@ describe("hooks registered by a handler asked about a re-run's teardown error", 
 });
 
 /*
- * c.refuse() and c.equal() belong to the run, as a read does: from
+ * c.reject() and c.equal() belong to the run, as a read does: from
  * anywhere else, a listener or a cleanup, they throw INACTIVE, and the
  * run in flight and the next one stay as they were.
  */
-describe("c.refuse() and c.equal() from outside the run", () => {
-	test("a listener's c.refuse() while a task waits throws INACTIVE, and the load settles with its value", async () => {
+describe("c.reject() and c.equal() from outside the run", () => {
+	test("a listener's c.reject() while a task waits throws INACTIVE, and the load settles with its value", async () => {
 		const d = deferred<number>();
 		let kept!: TaskReader;
 		const t = c.task<number>((c) => {
@@ -401,7 +401,7 @@ describe("c.refuse() and c.equal() from outside the run", () => {
 			kept = c;
 			return d.promise;
 		});
-		expect(outcome(() => kept.refuse("from a listener"))).toBe("INACTIVE");
+		expect(outcome(() => kept.reject("from a listener"))).toBe("INACTIVE");
 		d.resolve(5);
 		await settle();
 		expect(c.error(t)).toBeNull();
@@ -409,7 +409,7 @@ describe("c.refuse() and c.equal() from outside the run", () => {
 		c.dispose(t);
 	});
 
-	test("a listener's c.refuse() on an idle compute throws INACTIVE, and leaves it as it was", () => {
+	test("a listener's c.reject() on an idle compute throws INACTIVE, and leaves it as it was", () => {
 		const s = c.signal(1);
 		let kept!: ComputeReader;
 		const k = c.compute((c) => {
@@ -418,7 +418,7 @@ describe("c.refuse() and c.equal() from outside the run", () => {
 			return c.get(s) * 2;
 		});
 		c.peek(k);
-		expect(outcome(() => kept.refuse("late"))).toBe("INACTIVE");
+		expect(outcome(() => kept.reject("late"))).toBe("INACTIVE");
 		expect([k.is(Status.Error), c.error(k), c.peek(k)]).toEqual([false, null, 2]);
 	});
 
@@ -512,7 +512,7 @@ describeProd("a kept c in production is the node", () => {
 		expect(log).toEqual([-1]);
 	});
 
-	test("a kept c's get() throws INACTIVE outside the run, as loading(), equal() and refuse() do", () => {
+	test("a kept c's get() throws INACTIVE outside the run, as loading(), equal() and reject() do", () => {
 		const s = c.signal(0);
 		let kt!: TaskReader;
 		let ks!: SpawnReader;
@@ -528,7 +528,7 @@ describeProd("a kept c in production is the node", () => {
 		});
 		expect([outcome(() => kt.get(s)), outcome(() => ks.get(s))]).toEqual(["INACTIVE", "INACTIVE"]);
 		expect([outcome(() => kt.loading(s)), outcome(() => ks.loading(s))]).toEqual(["INACTIVE", "INACTIVE"]);
-		expect([outcome(() => kt.equal()), outcome(() => kt.refuse("x"))]).toEqual(["INACTIVE", "INACTIVE"]);
+		expect([outcome(() => kt.equal()), outcome(() => kt.reject("x"))]).toEqual(["INACTIVE", "INACTIVE"]);
 		c.set(s, 1);
 		expect(outcome(() => kt.get(s))).toBe("INACTIVE");
 		expect(c.peek(t)).toBe(1);

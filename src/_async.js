@@ -18,7 +18,7 @@ import {
 	FLAG_LOADING,
 	FLAG_MUTABLE,
 	FLAG_PENDING,
-	FLAG_REFUSE,
+	FLAG_REJECT,
 	FLAG_RUNNING,
 	FLAG_SCHEDULED,
 	FLAG_SETUP,
@@ -220,8 +220,8 @@ function Fiber() {
 	 *  step for a reject, its onReject; once a delivery is held, the value
 	 *  _step takes. */
 	this._arg = null;
-	/** @type {Defect | null} What c.refuse() gave in the fn or the step
-	 *  that runs, until it returns and the run fails with it (refuseRun). */
+	/** @type {Defect | null} What c.reject() gave in the fn or the step
+	 *  that runs, until it returns and the run fails with it (rejectRun). */
 	this._err = null;
 }
 
@@ -538,7 +538,7 @@ function supersede(node) {
 	} else if (DEV) {
 		CORE.endContext(node);
 	}
-	node._flag &= ~(FLAG_LOADING | FLAG_SOFT | FLAG_REFUSE);
+	node._flag &= ~(FLAG_LOADING | FLAG_SOFT | FLAG_REJECT);
 	/** The cleanups ran at this time, and the activation it replaces may
 	 *  have started at it. */
 	let time = (node._time = tick());
@@ -580,7 +580,7 @@ function clearHusk(husk) {
  * the run. It only settles a loading run: its end is a change of
  * loading, which the readers of c.loading() always hear. The value is
  * a change as a sync result's is, so c.equal() has its say there.
- * Handles both value and error: when FLAG_REFUSE is set, by c.refuse()
+ * Handles both value and error: when FLAG_REJECT is set, by c.reject()
  * or by _error(), the value is treated as an error. FLAG_ERROR before
  * the call is the last run's error, which the settle replaces.
  * @template T
@@ -601,8 +601,8 @@ ComputeProto._settle = function (value) {
 		last = last._val;
 		flag &= ~FLAG_ERROR;
 	}
-	if (flag & FLAG_REFUSE) {
-		flag = (flag | FLAG_ERROR) & ~FLAG_REFUSE;
+	if (flag & FLAG_REJECT) {
+		flag = (flag | FLAG_ERROR) & ~FLAG_REJECT;
 	}
 	/** The activation ends: a stable task's first one ends its setup,
 	 *  unless it failed, and a soft shield ends with it. */
@@ -1499,7 +1499,7 @@ function wakeLog(log) {
 
 /**
  * Settles an async compute with an error, wrapped as PANIC unless anod
- * created it. The error goes to _settle as a refused value does: while
+ * created it. The error goes to _settle as a rejected value does: while
  * loading, FLAG_ERROR is the last run's error (startedLoading). A
  * callback that rejects while the fn still runs is held (settleIf), and
  * _update throws it once the fn has returned, as a throw in the body
@@ -1514,7 +1514,7 @@ ComputeProto._error = function (err) {
 	if (flag & FLAG_ERROR) {
 		this._value = /** @type {!Fault} */(this._value)._val;
 	}
-	this._flag = (flag & ~FLAG_ERROR) | FLAG_REFUSE;
+	this._flag = (flag & ~FLAG_ERROR) | FLAG_REJECT;
 	this._settle(defect(err));
 };
 
@@ -2951,8 +2951,8 @@ function runStep(node, base) {
 		} else {
 			value = fn(value);
 		}
-		if (node._flag & FLAG_REFUSE) {
-			return refuseRun(node, value);
+		if (node._flag & FLAG_REJECT) {
+			return rejectRun(node, value);
 		}
 		/** No next step: the callback made no suspend. */
 		if (!isHolding(node)) {
@@ -2973,17 +2973,17 @@ function runStep(node, base) {
 }
 
 /**
- * Ends a task's run that c.refuse() was called in, once its fn or the
- * step that refused has returned: the run fails with the Defect, and
+ * Ends a task's run that c.reject() was called in, once its fn or the
+ * step that rejected has returned: the run fails with the Defect, and
  * what it returned is dropped, as are the wait it made and a delivery
- * held for it. A thenable it returned is let go, quietly. FLAG_REFUSE
+ * held for it. A thenable it returned is let go, quietly. FLAG_REJECT
  * stays for the caller, which settles the run with the Defect as an
  * error: _update or _settle.
  * @param {!AsyncReceiver} node
  * @param {*} value - what the fn or the step returned
  * @returns {!Defect}
  */
-function refuseRun(node, value) {
+function rejectRun(node, value) {
 	let fiber = /** @type {!IFiber} */(node._fib);
 	let err = /** @type {!Defect} */(fiber._err);
 	fiber._err = null;
@@ -3378,10 +3378,10 @@ var WALK = [];
  * @returns {*} The run's value, or REGRET when it is loading from here on.
  */
 function runTask(node, value, state, flag, time, base) {
-	/** A run that refused ends now, as one that settled at once: its
+	/** A run that rejected ends now, as one that settled at once: its
 	 *  wait and a promise it returned are let go. */
-	if (state & FLAG_REFUSE) {
-		return refuseRun(node, value);
+	if (state & FLAG_REJECT) {
+		return rejectRun(node, value);
 	}
 	/** A run that suspended ends with its step: what the fn returns is
 	 *  the step, undefined at run time, or nothing. */
@@ -3575,9 +3575,9 @@ if (DEV) {
 	 * @param {*} val
 	 * @returns {void}
 	 */
-	TaskContextProto.refuse = function (val) {
+	TaskContextProto.reject = function (val) {
 		checkCurrent(this);
-		ctxNode(this).refuse(val);
+		ctxNode(this).reject(val);
 	};
 
 	/**

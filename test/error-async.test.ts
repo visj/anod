@@ -321,7 +321,7 @@ describe("a child created in a step that fails at creation", () => {
 
 describe("Defect identity through suspends", () => {
     test("a Defect a promise rejects with passes on unchanged", async () => {
-        const a = c.compute((cx) => cx.refuse("r"));
+        const a = c.compute((cx) => cx.reject("r"));
         const d = c.peek(a);
         const t = c.task((cx) => {
             return cx.suspend(Promise.reject(d), (v) => v);
@@ -330,13 +330,13 @@ describe("Defect identity through suspends", () => {
         expect(c.peek(t)).toBe(d);
     });
 
-    test("a task waiting on a task that refuses holds the very same REFUSE", async () => {
-        const src = c.task((cx) => cx.suspend(Promise.resolve(), () => cx.refuse("late")));
+    test("a task waiting on a task that rejects holds the very same REJECT", async () => {
+        const src = c.task((cx) => cx.suspend(Promise.resolve(), () => cx.reject("late")));
         const t = c.task((cx) => {
             return cx.suspend(src, (v) => v);
         });
         await settle();
-        expect(c.peek(src)!.type).toBe(Defect.Refuse);
+        expect(c.peek(src)!.type).toBe(Defect.Reject);
         expect(c.peek(t)).toBe(c.peek(src));
     });
 
@@ -365,12 +365,12 @@ describe("Defect identity through suspends", () => {
         expect(s2.is(Status.Disposed)).toBe(true);
     });
 
-    test("a spawn whose onReject takes a waited task's refusal gets that very REFUSE and carries on", async () => {
+    test("a spawn whose onReject takes a waited task's rejection gets that very REJECT and carries on", async () => {
         const log: unknown[] = [];
         let t!: Task<Defect<string>>;
         let sp!: Spawn;
         c.root((r) => {
-            t = r.task((cx) => cx.suspend(tick(), () => cx.refuse("nope")));
+            t = r.task((cx) => cx.suspend(tick(), () => cx.reject("nope")));
             sp = r.spawn((cx) => {
                 cx.suspend(t, () => {
                     log.push("no throw");
@@ -380,7 +380,7 @@ describe("Defect identity through suspends", () => {
             });
         });
         await settle();
-        expect(log).toEqual(["same", Defect.Refuse, "nope"]);
+        expect(log).toEqual(["same", Defect.Reject, "nope"]);
         expect(sp.is(Status.Disposed)).toBe(false);
     });
 
@@ -421,7 +421,7 @@ describe("Defect identity through suspends", () => {
 
     /**
      * A disposed task never answers, so its waiters get a PANIC: an
-     * expected abort, not a task's answer (REFUSE).
+     * expected abort, not a task's answer (REJECT).
      * It is made once, so every waiter, through recover or onReject,
      * gets the very same Defect.
      */
@@ -534,15 +534,15 @@ describe("a task that fails", () => {
         expect((c.peek(t) as Defect).error).toBe("now");
     });
 
-    /** The fn refuses, then returns a thenable, so its value settles a
+    /** The fn rejects, then returns a thenable, so its value settles a
      *  microtask later: until then, every error a reader sees is a Defect,
      *  never the previous value. */
-    test("c.refuse() in a fn that returns a promise: a reader in the same flush never sees the previous value as the error", async () => {
+    test("c.reject() in a fn that returns a promise: a reader in the same flush never sees the previous value as the error", async () => {
         const s = c.signal(5);
         const t = c.task((cx) => {
             const v = cx.get(s);
             if (v < 0) {
-                return Promise.resolve(cx.refuse("negative"));
+                return Promise.resolve(cx.reject("negative"));
             }
             return Promise.resolve(v * 2);
         });
@@ -570,7 +570,7 @@ describe("a task that fails", () => {
         }
         await settle();
         expect(t.is(Status.Error)).toBe(true);
-        expect((c.peek(t) as Defect).type).toBe(Defect.Refuse);
+        expect((c.peek(t) as Defect).type).toBe(Defect.Reject);
     });
 });
 
@@ -611,24 +611,24 @@ describe("callback suspends that fail", () => {
         expect(err.error).toBe("early");
     });
 
-    test("a task whose onResolve returns c.refuse(): the task is refused, and recovers on the next value", () => {
+    test("a task whose onResolve returns c.reject(): the task is rejected, and recovers on the next value", () => {
         const s = c.signal(1);
         const src = c.compute((cx) => cx.get(s));
-        const t = c.task((cx) => cx.suspend(src, (v) => (v < 0 ? cx.refuse("negative") : v)));
+        const t = c.task((cx) => cx.suspend(src, (v) => (v < 0 ? cx.reject("negative") : v)));
         expect(c.peek(t)).toBe(1);
         c.set(s, -1);
         const v = c.peek(t);
         expect(t.is(Status.Error)).toBe(true);
-        expect((v as Defect).type).toBe(Defect.Refuse);
+        expect((v as Defect).type).toBe(Defect.Reject);
         expect((v as Defect).error).toBe("negative");
         c.set(s, 2);
         expect(c.peek(t)).toBe(2);
     });
 
-    test("a task whose onReject returns c.refuse(err): it holds the source's very Defect", () => {
+    test("a task whose onReject returns c.reject(err): it holds the source's very Defect", () => {
         const s = c.signal(0);
-        const src = c.compute((cx) => (cx.get(s) === 1 ? cx.refuse("bad") : "good"));
-        const t = c.task((cx) => cx.suspend(src, (v) => v, (e) => cx.refuse(e)));
+        const src = c.compute((cx) => (cx.get(s) === 1 ? cx.reject("bad") : "good"));
+        const t = c.task((cx) => cx.suspend(src, (v) => v, (e) => cx.reject(e)));
         expect(c.peek(t)).toBe("good");
         c.set(s, 1);
         expect(c.peek(t)).toBe(c.peek(src));

@@ -37,7 +37,7 @@ const OWNED = new Set([
 const METHODS = new Set([
 	"peek", "set", "touch", "batch", "loading", "error", "cleanup", "is",
 	"refresh", "dispose", "version", "get", "signal", "root",
-	"equal", "refuse", "pending", "defer", "recover", "compute", "draft", "effect",
+	"equal", "reject", "pending", "defer", "recover", "compute", "draft", "effect",
 	"subscribe", "task", "spawn", "post", "channel", "suspend",
 	"shield", "revoke", "mount", "el", "text", "html", "show", "prop",
 	"attr", "style", "class", "on", "submit", "model", "each", "match", "when",
@@ -49,7 +49,7 @@ const AVAILABLE = {
 	recover: new Set(["root", "scope", "effect", "spawn"]),
 	cleanup: new Set(["root", "scope", "effect", "compute", "task", "spawn"]),
 	defer: new Set(["effect", "compute", "task", "spawn"]),
-	refuse: new Set(["compute", "task"]),
+	reject: new Set(["compute", "task"]),
 	pending: new Set(["compute"]),
 	equal: new Set(["compute", "task"]),
 	shield: new Set(["effect", "task", "spawn"]),
@@ -61,7 +61,7 @@ const AVAILABLE = {
  * in: what follows them in the same fn still runs, and does no good.
  */
 const TERMINAL = {
-	refuse: new Set(["compute", "task"]),
+	reject: new Set(["compute", "task"]),
 	pending: new Set(["compute"]),
 	suspend: new Set(["task", "spawn", "post"]),
 };
@@ -1318,10 +1318,10 @@ export class Analysis {
 	}
 
 	/**
-	 * A `c.refuse()`, `c.pending()` or `c.suspend()` left as a statement
+	 * A `c.reject()`, `c.pending()` or `c.suspend()` left as a statement
 	 * that more code runs after, in the same function: a statement after
 	 * it, after the block it ends, or the next turn of a loop. Only a
-	 * bare `return;` may follow. Returning the call, `return c.refuse(x)`,
+	 * bare `return;` may follow. Returning the call, `return c.reject(x)`,
 	 * is fine as it is.
 	 */
 	checkTerminal(call, method, ctxs) {

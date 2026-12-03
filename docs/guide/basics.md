@@ -201,7 +201,7 @@ c.set(items, ["x", "y"]); // "c" is gone: "x"
 
 * A draft is brought up to date before it is written, as for a read: one that is out of date runs once, and the write then overrides it. A draft with a reader is always up to date, so nothing runs.
 * A dependency that changes after the write runs the fn again. So does one that changes in the same tick, whichever was written first.
-* The write replaces an error, so a draft that starts failed, through `c.refuse()`, can be set later. An updater, `c.set(node, (value) => next)`, runs when its write lands, as a signal's does. On a failed draft, it gets the value the draft had before it failed.
+* The write replaces an error, so a draft that starts failed, through `c.reject()`, can be set later. An updater, `c.set(node, (value) => next)`, runs when its write lands, as a signal's does. On a failed draft, it gets the value the draft had before it failed.
 * `c.touch(node, fn)` is a write too, whose `fn` changes the value in place: it brings the draft up to date first, gets the value it had before it failed, and replaces the error. `c.touch(node)` without `fn` writes nothing, so it takes any compute, and leaves an error in place.
 * A draft loads only while its fn says so, with `c.pending()`, as any compute may ([Async](async.md#a-compute-that-waits-cpending)). The write ends that too: the readers of `c.loading()` are told, and a task waiting on it resumes with the value. Otherwise `c.loading()` on it is false, and `c.suspend()` on it is settled at once, or fails at once with its error.
 

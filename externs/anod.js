@@ -205,7 +205,7 @@ anod.DerivedContext.prototype.equal = function (equal) {};
  * @param {*} val
  * @return {void}
  */
-anod.DerivedContext.prototype.refuse = function (val) {};
+anod.DerivedContext.prototype.reject = function (val) {};
 /**
  * @param {function(): void} fn
  * @return {void}

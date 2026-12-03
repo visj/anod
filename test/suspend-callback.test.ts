@@ -134,7 +134,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		const r = c.root((r) => {
 			let d = deferred();
 			src = r.task((cx) => cx.suspend(d.promise, () => {
-				throw new Defect("bad", Defect.Refuse);
+				throw new Defect("bad", Defect.Reject);
 			}));
 			dst = r.task((cx) => {
 				cx.suspend(src, (v) => v);
@@ -144,7 +144,7 @@ describe("c.suspend(task, onResolve, onReject)", () => {
 		await settle();
 		expect(dst.is(Status.Error)).toBe(true);
 		expect(c.peek(dst)).toBe(c.peek(src));
-		expect((c.peek(dst) as Defect).type).toBe(Defect.Refuse);
+		expect((c.peek(dst) as Defect).type).toBe(Defect.Reject);
 		c.dispose(r);
 	});
 
@@ -751,9 +751,9 @@ describe("a run that ends before its callbacks run", () => {
 		c.dispose(r);
 	});
 
-	test("a refused task hands onReject its REFUSE Defect; without one, a spawn's recover gets a PANIC and a task fails with the same Defect", async () => {
+	test("a rejected task hands onReject its REJECT Defect; without one, a spawn's recover gets a PANIC and a task fails with the same Defect", async () => {
 		const d = deferred();
-		const t = c.task((c) => c.suspend(d.promise, () => c.refuse("nope")));
+		const t = c.task((c) => c.suspend(d.promise, () => c.reject("nope")));
 		const seen: (unknown[] | string)[] = [];
 		c.spawn((c) => {
 			c.suspend(t, () => {}, (e) => {
@@ -769,7 +769,7 @@ describe("a run that ends before its callbacks run", () => {
 		const w = c.task((c) => c.suspend(t, (v) => v));
 		d.resolve();
 		await settle();
-		expect(seen).toEqual([["onReject", Defect.Refuse, "nope"], ["recover", Defect.Panic, "nope"]]);
+		expect(seen).toEqual([["onReject", Defect.Reject, "nope"], ["recover", Defect.Panic, "nope"]]);
 		expect(c.peek(w)).toBe(c.peek(t));
 	});
 });

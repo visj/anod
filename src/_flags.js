@@ -109,10 +109,10 @@ const FLAG_DEFER = 1 << 26;
 /** A callback suspend was made while the fn, or a step's callback, still
  *  runs: a delivery is held in its fiber's _step until it returns. */
 const FLAG_CALLBACK = 1 << 27;
-/** c.refuse() was called in an async activation, or a task's run
+/** c.reject() was called in an async activation, or a task's run
  *  failed (_error). It becomes FLAG_ERROR when the activation settles, so
  *  readers never see the error flag next to the previous value. */
-const FLAG_REFUSE = 1 << 28;
+const FLAG_REJECT = 1 << 28;
 /* What a node is, fixed by its class: `_type` on the prototype. */
 /** Keeps an _owned list: a Root or an Effect, not the global `c` or an
  *  Subscribe. See isOwner(). */
@@ -131,7 +131,7 @@ const TYPE_RECEIVER = 4;
 const FLAG_VISIT = 1 << 29;
 
 /** A Defect's type, in order of severity. */
-const REFUSE = 1;
+const REJECT = 1;
 const PANIC = 2;
 
 /* Creation options, passed in a factory's opts. A node's options are
@@ -183,12 +183,12 @@ export {
 	FLAG_DEFER,
 	FLAG_REVOKE,
 	FLAG_CALLBACK,
-	FLAG_REFUSE,
+	FLAG_REJECT,
 	TYPE_OWNER,
 	TYPE_SENDER,
 	TYPE_RECEIVER,
 	FLAG_VISIT,
-	REFUSE,
+	REJECT,
 	PANIC,
 	LAZY,
 	STABLE,

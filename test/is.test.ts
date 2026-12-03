@@ -158,9 +158,9 @@ describe("is()", () => {
         c.set(s, 2);
         /** n is stale now, but FLAG_STALE is internal. */
         expect(n.is(FLAG_STALE)).toBe(false);
-        /** REFUSE and PANIC are Defect types (1 and 2), not flags. */
+        /** REJECT and PANIC are Defect types (1 and 2), not flags. */
         // @ts-expect-error: is() takes a Status; this pins what other values read
-        expect(n.is(Defect.Refuse)).toBe(false);
+        expect(n.is(Defect.Reject)).toBe(false);
         // @ts-expect-error: is() takes a Status; this pins what other values read
         expect(n.is(Defect.Panic)).toBe(false);
         const r = c.root(() => {});

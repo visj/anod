@@ -350,7 +350,7 @@ n.is(Defect.Panic);
 declare const err: unknown;
 if (err instanceof Defect) {
 	expectType<1 | 2>()(err.type);
-	if (err.type === Defect.Refuse) {
+	if (err.type === Defect.Reject) {
 		expectType<1>()(err.type);
 	}
 	// @ts-expect-error: no overlap
@@ -606,22 +606,22 @@ c.root((r) => {
 	expectType<number>()(c.peek(plain));
 });
 
-/* return c.refuse(x): the compute's value is what it returns otherwise. */
+/* return c.reject(x): the compute's value is what it returns otherwise. */
 c.root((r) => {
-	const age = r.compute((c) => (c.get(plain) < 0 ? c.refuse("negative") : c.get(plain)));
+	const age = r.compute((c) => (c.get(plain) < 0 ? c.reject("negative") : c.get(plain)));
 	expectType<Compute<number>>()(age);
-	expectType<Compute<number>>()(r.compute(plain, (n, c) => (n < 0 ? c.refuse(n) : n)));
-	expectType<Task<number>>()(r.task((c) => (c.get(plain) < 0 ? c.refuse("no") : c.get(plain))));
+	expectType<Compute<number>>()(r.compute(plain, (n, c) => (n < 0 ? c.reject(n) : n)));
+	expectType<Task<number>>()(r.task((c) => (c.get(plain) < 0 ? c.reject("no") : c.get(plain))));
 	r.compute((c) => c.get(age) + 1);
-	// c.refuse() returns nothing: the call fails the run, not a value
+	// c.reject() returns nothing: the call fails the run, not a value
 	r.compute((c) => {
-		expectType<void>()(c.refuse("x"));
+		expectType<void>()(c.reject("x"));
 		return 1;
 	});
 	// In a task that loads, or a step
-	expectType<Task<User, undefined>>()(r.task((c) => (c.get(plain) < 0 ? c.refuse("no") : fetchUser(c.get(plain)))));
-	expectType<Task<number, undefined>>()(r.task((c) => c.suspend(userId, (id) => (id < 0 ? c.refuse("no") : id))));
-	// A returned undefined is a value, not a refusal
+	expectType<Task<User, undefined>>()(r.task((c) => (c.get(plain) < 0 ? c.reject("no") : fetchUser(c.get(plain)))));
+	expectType<Task<number, undefined>>()(r.task((c) => c.suspend(userId, (id) => (id < 0 ? c.reject("no") : id))));
+	// A returned undefined is a value, not a rejection
 	expectType<Task<number | undefined>>()(r.task((c) => (c.get(plain) < 0 ? undefined : c.get(plain))));
 });
 

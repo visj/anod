@@ -145,7 +145,7 @@ export interface Step<T> {
 /**
  * What a run settles with when a fn or a callback returns R: a step's
  * value, what a thenable gives, or R as it is. `void`, what
- * `return c.refuse(x)` returns, gives no value: the run fails. A
+ * `return c.reject(x)` returns, gives no value: the run fails. A
  * returned `undefined` is a value.
  */
 export type Outcome<R> = R extends Step<infer U> ? U : R extends void ? (void extends R ? never : R) : Resolve<R>;

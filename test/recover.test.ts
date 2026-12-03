@@ -524,11 +524,11 @@ describe("the handler walk", () => {
         expect(seen[0]).toBe(first);
     });
 
-    test("a handler that throws a REFUSE Defect: the next handler sees a PANIC with its error", () => {
+    test("a handler that throws a REJECT Defect: the next handler sees a PANIC with its error", () => {
         const s = c.signal(0);
         const seen: string[] = [];
         c.root((r) => {
-            const bad = r.compute((cx) => cx.refuse("ref"));
+            const bad = r.compute((cx) => cx.reject("ref"));
             r.recover((err) => seen.push(err.type + ":" + err.error));
             r.effect((cx) => {
                 cx.recover(() => {
@@ -747,7 +747,7 @@ describe("surviving a failure", () => {
         const b = c.signal("b0");
         const log: string[] = [];
         c.root((r) => {
-            const a = r.compute((cx) => (cx.get(s) === 0 ? cx.refuse("not yet") : cx.get(s)));
+            const a = r.compute((cx) => (cx.get(s) === 0 ? cx.reject("not yet") : cx.get(s)));
             r.effect((cx) => {
                 cx.recover((err) => log.push("err " + err.error));
                 log.push(cx.get(a) + " " + cx.get(b));

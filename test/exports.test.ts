@@ -186,10 +186,10 @@ describe("declarations", () => {
             s.is(Status.Error);
             c.root((cx) => cx.is(Status.Disposed));
             const d = c.peek(c.compute((cx) => cx.error(n)));
-            if (d !== null && d.type === Defect.Refuse) {}
-            c.compute((cx) => cx.refuse(new Error("x")));
+            if (d !== null && d.type === Defect.Reject) {}
+            c.compute((cx) => cx.reject(new Error("x")));
             c.compute((cx) => { throw "x"; });
-            c.compute((cx) => { throw new Defect("x", Defect.Refuse); });
+            c.compute((cx) => { throw new Defect("x", Defect.Reject); });
             c.task((cx) => { throw "x"; });
             c.root((cx) => {
                 cx.recover((e: Defect) => {
@@ -218,7 +218,7 @@ describe("declarations", () => {
             "c.spawn(() => {}, Mode.Eager);",
             "c.compute(() => 1, void 0, 5);",
             "c.compute(() => 1, void 0, Defect.Panic);",
-            "n.is(Defect.Refuse);",
+            "n.is(Defect.Reject);",
             "n.is(Mode.Stable);",
             "n.is(Mode.Eager);",
             "n.is(5);",
@@ -239,7 +239,7 @@ describe("declarations", () => {
             "c.recover(() => {});",
             "c.effect((cx) => { cx.fatal('x'); });",
             "c.compute((cx) => { cx.recover(() => {}); });",
-            "c.effect((cx) => { cx.refuse('x'); });",
+            "c.effect((cx) => { cx.reject('x'); });",
             "n.stable();",
             "n.weak();",
             "n.eager();",
@@ -272,7 +272,7 @@ describe("declarations", () => {
         const s1 = c.signal(1);
         const c1 = c.compute((cx) => {
             const v = cx.get(s1);
-            return v > 10 ? cx.refuse("too large") : v;
+            return v > 10 ? cx.reject("too large") : v;
         });
         let err;
         const c2 = c.compute((cx) => {
@@ -283,6 +283,6 @@ describe("declarations", () => {
         expect(err).toBe(null);
         c.set(s1, 20);
         c.peek(c2);
-        expect(err).toEqual(new Defect("too large", Defect.Refuse));
+        expect(err).toEqual(new Defect("too large", Defect.Reject));
     });
 });

@@ -8,7 +8,7 @@ import {
 	FLAG_BOUND,
 	FLAG_STALE,
 	PANIC,
-	REFUSE
+	REJECT
 } from "./_flags.js";
 import {
 	Hooks,
@@ -24,7 +24,7 @@ import {
 
 /**
  * An error in the signal graph: a value that failed a compute, effect
- * or task, tagged REFUSE or PANIC. A Defect keeps its identity
+ * or task, tagged REJECT or PANIC. A Defect keeps its identity
  * as it travels through reads, waits and owner chains, so a caught
  * Defect passes on unchanged. Anything else was thrown by user code and
  * is wrapped as PANIC, exactly once. It holds any value: a stack is only
@@ -46,16 +46,15 @@ function Defect(error, type) {
 }
 
 /** A Defect's types by name, on the class: `err.type === Defect.Panic`. */
-Defect.Refuse = REFUSE;
+Defect.Reject = REJECT;
 Defect.Panic = PANIC;
 
 /**
  * What a failed node holds as its value while FLAG_ERROR is set: the
  * Defect it failed with, and the value it had before, which its next
  * run starts from as prev. Only a failure allocates one, and every
- * read that sees FLAG_ERROR takes the Defect out. A run that called
- * c.refuse() but returned something else is refused with what it
- * returned, so that the error is a Defect still.
+ * read that sees FLAG_ERROR takes the Defect out. An err that isn't a
+ * Defect is wrapped as a REJECT one, so the error is a Defect still.
  * @constructor
  * @template T
  * @param {*} err
@@ -63,7 +62,7 @@ Defect.Panic = PANIC;
  */
 function Fault(err, val) {
 	/** @type {!Defect} */
-	this._err = err instanceof Defect ? err : new Defect(err, REFUSE);
+	this._err = err instanceof Defect ? err : new Defect(err, REJECT);
 	/** @type {T} */
 	this._val = val;
 }

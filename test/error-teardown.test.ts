@@ -314,9 +314,9 @@ describe("a cleanup error on a re-run", () => {
         expect(log).toEqual(["child1"]);
     });
 
-    test("a cleanup that throws a REFUSE fails a compute's re-run with a PANIC, before its fn", () => {
+    test("a cleanup that throws a REJECT fails a compute's re-run with a PANIC, before its fn", () => {
         const s = c.signal(0);
-        const bad = c.compute((cx) => cx.refuse("refused"));
+        const bad = c.compute((cx) => cx.reject("rejected"));
         let calls = 0;
         const a = c.compute((cx) => {
             calls++;
@@ -332,7 +332,7 @@ describe("a cleanup error on a re-run", () => {
         c.set(s, 1);
         const v = c.peek(a);
         expect((v as Defect).type).toBe(Defect.Panic);
-        expect((v as Defect).error).toBe("refused");
+        expect((v as Defect).error).toBe("rejected");
         expect(calls).toBe(1);
         c.set(s, 2);
         expect(c.peek(a)).toBe(2);
