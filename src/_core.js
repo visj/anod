@@ -9,6 +9,7 @@ import {
 	AsyncReceiver,
 	ICompute,
 	IEffect,
+	IFiber,
 	ISubscribe,
 	Husk,
 	Hooks
@@ -587,17 +588,18 @@ function makeCompute(owner, async, depOrFn, fnOrSeed, optsOrSeed, opts) {
  * The fn of a bound node. A task or a spawn bound to a task waits for
  * its load, every load, as c.suspend(dep) would, and its fn runs on the
  * value the load settles with: a chain of tasks needs no check for a
- * value that isn't there yet. A failed load fails the run. Bound to
- * anything else, the fn runs on the value as it is: a channel's holds
- * what its posts wrote, which is meant to be seen while they settle.
- * The fn is wrapped at creation, so _update pays nothing for it.
+ * value that isn't there yet. A failed load fails the run. So it does
+ * bound to a compute that c.pending() left loading. Bound to a signal,
+ * the fn runs on the value as it is, and to a channel too: what its
+ * posts wrote is meant to be seen while they settle. The fn is wrapped
+ * at creation, so _update pays nothing for it.
  * @param {!Function} fn
  * @param {number} async
  * @param {!Sender} dep
  * @returns {!Function}
  */
 function waitBound(fn, async, dep) {
-	if (!(async & dep._flag) || /** @type {!ICompute} */(dep)._fn === keepPrev) {
+	if (!async || !(dep._type & TYPE_RECEIVER) || /** @type {!ICompute} */(dep)._fn === keepPrev) {
 		return fn;
 	}
 	return function (value, c, arg) {
@@ -708,7 +710,7 @@ function subscribe(dep, fn, args) {
 }
 
 /**
- * Creates a link: a compute that c.set() and c.touch(node, fn) may
+ * Creates a draft: a compute that c.set() and c.touch(node, fn) may
  * write, the write standing until a dependency changes. It is a compute
  * in every other way: the production build makes it with compute(), and
  * leaves telling the two apart to the types; the development build
@@ -720,7 +722,7 @@ function subscribe(dep, fn, args) {
  * @param {?=} opts
  * @returns {!ICompute}
  */
-function devLink(depOrFn, fnOrSeed, optsOrSeed, opts) {
+function devDraft(depOrFn, fnOrSeed, optsOrSeed, opts) {
 	checkCurrent(this);
 	let node = makeCompute(this, 0, depOrFn, fnOrSeed, optsOrSeed, opts);
 	devWritable(node);
@@ -729,7 +731,7 @@ function devLink(depOrFn, fnOrSeed, optsOrSeed, opts) {
 
 /** Install factory methods on Clock, which Root and Effect inherit. */
 ClockProto.compute = compute;
-ClockProto.link = DEV ? devLink : compute;
+ClockProto.draft = DEV ? devDraft : compute;
 ClockProto.effect = effect;
 ClockProto.subscribe = subscribe;
 
@@ -2150,10 +2152,32 @@ function commitCompute(node, value) {
 	if (flag & FLAG_DISPOSED) {
 		return;
 	}
-	node._flag = flag & ~FLAG_ERROR;
-	if (flag & FLAG_ERROR || node._value !== value) {
+	node._flag = flag & ~(FLAG_ERROR | FLAG_LOADING);
+	let changed = (flag & FLAG_ERROR) !== 0 || node._value !== value;
+	if (changed) {
 		node._value = value;
 		node._ctime = TIME;
+	}
+	if (flag & FLAG_LOADING) {
+		endPending(node, changed);
+	} else if (changed) {
+		notify(node, FLAG_STALE);
+	}
+}
+
+/**
+ * A write to a compute that c.pending() left loading ends the loading,
+ * as it replaces an error: the readers of c.loading() are told, and the
+ * nodes that wait on it resume with the value, as from a settle.
+ * @param {!ICompute} node
+ * @param {boolean} changed - whether the value changed
+ * @returns {void}
+ */
+function endPending(node, changed) {
+	loadingChanged(node);
+	if (hasWaiters(node)) {
+		ART._settleNotify(node, !changed, false, Infinity);
+	} else if (changed) {
 		notify(node, FLAG_STALE);
 	}
 }
@@ -2238,10 +2262,14 @@ function pokeCompute(node, fn) {
 function commitTouch(node, value) {
 	let flag = (node._flag &= ~FLAG_SCHEDULED);
 	if (!(flag & FLAG_DISPOSED)) {
-		node._flag = flag & ~FLAG_ERROR;
+		node._flag = flag & ~(FLAG_ERROR | FLAG_LOADING);
 		node._value = value;
 		node._ctime = TIME;
-		notify(node, FLAG_STALE);
+		if (flag & FLAG_LOADING) {
+			endPending(node, true);
+		} else {
+			notify(node, FLAG_STALE);
+		}
 	}
 }
 
@@ -2337,8 +2365,8 @@ function clockTouch(sender, fn) {
 	if (flag & FLAG_DISPOSED) {
 		throw new Error(ILLEGAL_READ);
 	}
-	/** Given fn, a touch writes: a compute or a task takes it only as a
-	 *  link, a touch without fn tells its readers alone. */
+	/** Given fn, a touch writes: a compute takes it only as a draft,
+	 *  a touch without fn tells its readers alone. */
 	if (DEV && sender._type & TYPE_RECEIVER && typeof fn === "function") {
 		checkWritable(sender);
 	}
@@ -2845,31 +2873,55 @@ ComputeProto._update = function () {
 	 *  ended in the setup branch, unless the run threw. */
 	let state = (this._flag &= ~(FLAG_STALE | FLAG_PENDING | FLAG_RUNNING));
 
-	/** Async, or with deferred fns to run. The masks fold to one
-	 *  constant: a sync compute pays a single test. */
-	if (state & (FLAG_ASYNC | FLAG_DEFER)) {
-		/** A stable task tracks the reads of its whole first activation,
-		 *  its steps' too: it stays in setup until that settles. */
-		if ((flag & (FLAG_TRACKING | FLAG_SETUP)) === FLAG_SETUP) {
-			state = this._flag |= FLAG_SETUP;
-		}
-		/** A task's run hands its result to the async runtime: a
-		 *  callback's step or a promise starts loading (REGRET). */
-		if (state & FLAG_ASYNC) {
-			value = ART._runTask(this, value, state, flag, time, base);
-			if (value === REGRET) {
-				return;
+	/** Async, with deferred fns to run, refused, or loading before or
+	 *  after the run (c.pending()). The masks fold to one constant: a
+	 *  sync compute pays a single test. */
+	if ((state | flag) & (FLAG_ASYNC | FLAG_DEFER | FLAG_REFUSE | FLAG_LOADING)) {
+		if (state & (FLAG_ASYNC | FLAG_DEFER)) {
+			/** A stable task tracks the reads of its whole first activation,
+			 *  its steps' too: it stays in setup until that settles. */
+			if ((flag & (FLAG_TRACKING | FLAG_SETUP)) === FLAG_SETUP) {
+				state = this._flag |= FLAG_SETUP;
+			}
+			/** A task's run hands its result to the async runtime: a
+			 *  callback's step or a promise starts loading (REGRET). A
+			 *  run that refused ends with its Defect (refuseRun). */
+			if (state & FLAG_ASYNC) {
+				value = ART._runTask(this, value, state, flag, time, base);
+				if (value === REGRET) {
+					return;
+				}
+			}
+			/** A stable task stays in setup after a run that failed. */
+			if (!(this._flag & FLAG_ERROR) || flag & FLAG_TRACKING) {
+				this._flag &= ~FLAG_SETUP;
 			}
 		}
-		/** A stable task stays in setup after a run that failed. */
-		if (!(this._flag & FLAG_ERROR) || flag & FLAG_TRACKING) {
-			this._flag &= ~FLAG_SETUP;
-		}
+		/** The run refused: it fails with what c.refuse() was given, and
+		 *  what the fn returned is dropped. A sync compute's Defect is
+		 *  in _value already. */
 		if (this._flag & FLAG_REFUSE) {
+			if (!(state & FLAG_ASYNC)) {
+				value = /** @type {!Fault} */(this._value)._err;
+			}
 			this._flag = (this._flag | FLAG_ERROR) & ~FLAG_REFUSE;
 		}
 		if (this._flag & (FLAG_DEFER | FLAG_REVOKE)) {
 			value = endDefers(this, value);
+		}
+		/** c.pending(): the compute keeps its value, and its last error
+		 *  with it, and only the readers of c.loading() are told, once,
+		 *  when it starts. A refuse or a throw, or a deferred fn's, fails
+		 *  it instead. A task that settles here has cleared FLAG_LOADING. */
+		if (this._flag & FLAG_LOADING) {
+			if (!(this._flag & FLAG_ERROR)) {
+				this._flag |= flag & FLAG_ERROR;
+				if (!(flag & FLAG_LOADING)) {
+					loadingChanged(this);
+				}
+				return;
+			}
+			this._flag &= ~FLAG_LOADING;
 		}
 		/** A sync result that ends loading is a change of loading, as in
 		 *  _settle, for the readers of c.loading(), and resumes the
@@ -3005,16 +3057,22 @@ function equal(eq) {
 ComputeProto.equal = equal;
 
 /**
- * Signals an expected error from a compute. Returns a REFUSE Defect
- * for the fn to return, and flags the node, so that _update stores
- * it as the compute's error without hitting the catch path. A task
- * is flagged FLAG_REFUSE instead, which becomes FLAG_ERROR when the
- * activation settles: until then the task still holds its previous
- * value. Given a Defect, it keeps it rather than wrapping it again.
+ * Fails the run with a REFUSE Defect, whatever its fn then returns: the
+ * call decides the outcome, and _update ignores the return value of a
+ * run that refused. Both kinds keep the Defect on the node, and set
+ * FLAG_REFUSE for _update to take it from there. A sync compute runs
+ * with FLAG_RUNNING set, so no one else reads it: its Fault goes into
+ * _value at once, flagged FLAG_ERROR, and c.peek() of it in its own run
+ * gives the Defect. Readers of a task still see its last value until
+ * the run ends, so the Defect waits on its fiber (refuseRun), and the
+ * run ends when its fn or step returns, whatever it suspended on. A
+ * later refuse in the same run replaces it, and a throw fails the run
+ * instead (failRun). Given a Defect, it keeps it rather than wrapping
+ * it again.
  * @template T
  * @this {!ICompute<T>}
  * @param {*} val
- * @returns {!Defect}
+ * @returns {void}
  */
 ComputeProto.refuse = function (val) {
 	if (DEV) {
@@ -3023,8 +3081,39 @@ ComputeProto.refuse = function (val) {
 	if (!isActive(this)) {
 		throw new Error(INACTIVE);
 	}
-	this._flag |= this._flag & FLAG_ASYNC ? FLAG_REFUSE : FLAG_ERROR;
-	return val instanceof Defect ? val : new Defect(val, REFUSE);
+	let err = val instanceof Defect ? val : new Defect(val, REFUSE);
+	if (this._flag & FLAG_ASYNC) {
+		/** @type {!IFiber} */(this._fib)._err = err;
+		this._flag |= FLAG_REFUSE;
+	} else {
+		/** Only the Defect is read before the run ends: _update then
+		 *  stores the Fault again, with the value the run started from. */
+		this._value = /** @type {?} */(new Fault(err, void 0));
+		this._flag |= FLAG_ERROR | FLAG_REFUSE;
+	}
+};
+
+/**
+ * Marks a compute as waiting for its deps: c.pending(). Its value stays
+ * the last one, failed or not, and only the readers of c.loading() are
+ * told (loadingChanged): to the readers of its value nothing changed.
+ * FLAG_WATCH runs it again when a dep's loading changes, though the dep
+ * settles to the same value: else it could stay loading for good. A
+ * refuse or a throw in the same run wins (_update). A task loads by
+ * its own runs, so on one it does nothing.
+ * @this {!ICompute}
+ * @returns {void}
+ */
+ComputeProto.pending = function () {
+	if (DEV) {
+		checkCurrent(this);
+	}
+	if (!isActive(this)) {
+		throw new Error(INACTIVE);
+	}
+	if (!(this._flag & FLAG_ASYNC)) {
+		this._flag |= FLAG_LOADING | FLAG_WATCH;
+	}
 };
 
 /* Effects, spawns and subscriptions. */
@@ -4036,9 +4125,10 @@ function boundValue(node, dep) {
 		if (/** @type {!ICompute} */(dep)._fn === keepPrev) {
 			return /** @type {!Fault} */(dep._value)._val;
 		}
-		/** A failed task that loads again: a task or a spawn bound to it
-		 *  waits for the load (waitBound). */
-		if (flag & node._flag & FLAG_ASYNC && flag & FLAG_LOADING) {
+		/** A failed task that loads again, or a failed compute that
+		 *  c.pending() left loading: a task or a spawn bound to it waits
+		 *  for the load (waitBound). */
+		if (node._flag & FLAG_ASYNC && flag & FLAG_LOADING) {
 			return void 0;
 		}
 	}
@@ -4068,7 +4158,8 @@ function failRun(node, error) {
 	if (node._flag & FLAG_CALLBACK) {
 		ART._dropStep(node);
 	}
-	node._flag = (node._flag | FLAG_ERROR) & ~FLAG_CALLBACK;
+	/** A throw fails the run, though it refused first. */
+	node._flag = (node._flag | FLAG_ERROR) & ~(FLAG_CALLBACK | FLAG_REFUSE);
 	return defect(error);
 }
 

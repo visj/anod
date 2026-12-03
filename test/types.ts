@@ -10,7 +10,7 @@ import type {
 	Post,
 	Spawn,
 	Compute,
-	Link,
+	Draft,
 	ReadonlySignal,
 	Context,
 	ComputeReader,
@@ -192,13 +192,13 @@ c.root((r) => {
 	// A subscription's fn gets no context
 	// @ts-expect-error
 	r.subscribe(count, (n, c) => c.get(count));
-	// A link takes a write of its own value type, or an updater of it
+	// A draft takes a write of its own value type, or an updater of it
 	r.effect((c) => {
-		expectType<Link<number>>()(r.link(count, (n) => n));
-		c.set(r.link(count, (n) => n), 1);
-		c.set(r.link(count, (n) => n), (n) => n + 1);
+		expectType<Draft<number>>()(r.draft(count, (n) => n));
+		c.set(r.draft(count, (n) => n), 1);
+		c.set(r.draft(count, (n) => n), (n) => n + 1);
 		// @ts-expect-error
-		c.set(r.link(count, (n) => n), "one");
+		c.set(r.draft(count, (n) => n), "one");
 		// @ts-expect-error: a compute is its fn's alone
 		c.set(r.compute(count, (n) => n), 1);
 		// @ts-expect-error: a task is never written
@@ -207,8 +207,8 @@ c.root((r) => {
 		c.touch(userId, () => {});
 		// A touch without fn writes nothing: any compute takes it
 		c.touch(userId);
-		// A link is a compute: it reads, and waits, as one
-		c.get(r.link(() => 1));
+		// A draft is a compute: it reads, and waits, as one
+		c.get(r.draft(() => 1));
 	});
 	// A concrete node still gives its own value type
 	expectType<Compute<boolean>>()(r.compute(flag, (b) => !b));
@@ -379,10 +379,10 @@ plain.set(1);
 // An updater of a signal that isn't mutable returns the value
 // @ts-expect-error
 c.set(plain, (n) => {});
-// A link can be written, with its own value type; a compute can't
-c.set(c.link(() => 1), 2);
+// A draft can be written, with its own value type; a compute can't
+c.set(c.draft(() => 1), 2);
 // @ts-expect-error
-c.set(c.link(() => 1), "two");
+c.set(c.draft(() => 1), "two");
 // @ts-expect-error
 c.set(c.compute(() => 1), 2);
 // A compute's fn gets no args
@@ -613,6 +613,38 @@ c.root((r) => {
 	expectType<Compute<number>>()(r.compute(plain, (n, c) => (n < 0 ? c.refuse(n) : n)));
 	expectType<Task<number>>()(r.task((c) => (c.get(plain) < 0 ? c.refuse("no") : c.get(plain))));
 	r.compute((c) => c.get(age) + 1);
+	// c.refuse() returns nothing: the call fails the run, not a value
+	r.compute((c) => {
+		expectType<void>()(c.refuse("x"));
+		return 1;
+	});
+	// In a task that loads, or a step
+	expectType<Task<User, undefined>>()(r.task((c) => (c.get(plain) < 0 ? c.refuse("no") : fetchUser(c.get(plain)))));
+	expectType<Task<number, undefined>>()(r.task((c) => c.suspend(userId, (id) => (id < 0 ? c.refuse("no") : id))));
+	// A returned undefined is a value, not a refusal
+	expectType<Task<number | undefined>>()(r.task((c) => (c.get(plain) < 0 ? undefined : c.get(plain))));
+});
+
+/* return c.pending(): a compute keeps its value while what it reads loads. */
+c.root((r) => {
+	expectType<Compute<number>>()(r.compute((c) => {
+		const id = c.get(userId);
+		if (c.loading()) {
+			return c.pending();
+		}
+		return id * 2;
+	}));
+	expectType<Compute<number>>()(r.compute(userId, (id, c) => (c.loading() ? c.pending() : id)));
+	expectType<Draft<number>>()(r.draft((c) => (c.loading([userId]) ? c.pending() : c.get(userId))));
+	r.task((c) => {
+		// @ts-expect-error: a task loads by its own runs
+		c.pending();
+		return 1;
+	});
+	r.effect((c) => {
+		// @ts-expect-error: an effect has no value to keep
+		c.pending();
+	});
 });
 
 /* What c.root() returns is a handle: its context is the one its fn is given. */

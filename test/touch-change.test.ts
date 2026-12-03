@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Mode, Status } from "#anod";
-import type { Compute, Link } from "#anod";
+import type { Compute, Draft } from "#anod";
 
 /* c.touch(s, fn): changes a value in place, and notifies. fn runs     */
 /* when the touch lands, as a write's updater does: at once outside any */
@@ -167,7 +167,7 @@ describe("c.touch(s, fn)", () => {
 
   test("on a compute that is out of date, fn gets its new value", () => {
     const s = c.signal(1);
-    const list = c.link((c) => [c.get(s)]);
+    const list = c.draft((c) => [c.get(s)]);
     c.set(s, 2);
     let got;
     c.touch(list, (l) => {
@@ -203,7 +203,7 @@ describe("c.touch(compute, fn)", () => {
   function failing() {
     const s = c.signal(0);
     const prevs: (number[] | undefined)[] = [];
-    const d = c.link<number[]>((c, prev) => {
+    const d = c.draft<number[]>((c, prev) => {
       prevs.push(prev && prev.slice());
       const v = c.get(s);
       if (v === 1) {
@@ -266,7 +266,7 @@ describe("c.touch(compute, fn)", () => {
 
   test("queued from a run, a compute out of date runs first: fn changes what it derives now", () => {
     const s = c.signal(1);
-    const list = c.link((c) => [c.get(s)]);
+    const list = c.draft((c) => [c.get(s)]);
     c.peek(list);
     c.set(s, 2);
     const go = c.signal(false);
@@ -302,8 +302,8 @@ describe("c.touch(compute, fn)", () => {
   });
 
   test("fn may dispose the compute's owner", () => {
-    let comp!: Link<{ n: number; }>;
-    const r = c.root((r) => { comp = r.link(() => ({ n: 1 })); });
+    let comp!: Draft<{ n: number; }>;
+    const r = c.root((r) => { comp = r.draft(() => ({ n: 1 })); });
     expect(() => c.touch(comp, () => c.dispose(r))).not.toThrow();
     expect(comp.is(Status.Disposed)).toBe(true);
     expect(() => c.touch(comp)).toThrow();
@@ -313,7 +313,7 @@ describe("c.touch(compute, fn)", () => {
     const s = c.signal(1);
     for (const batched of [false, true]) {
       let runs = 0;
-      const m = c.link((c) => {
+      const m = c.draft((c) => {
         runs++;
         return { v: c.get(s) };
       }, void 0, Mode.Lazy);
@@ -334,7 +334,7 @@ describe("c.touch(compute, fn)", () => {
   test("a run that brings it up to date and disposes it: fn is not called, and nothing throws", () => {
     const s = c.signal(0);
     let ran = false;
-    const m: Link<{ v: number }> = c.link((c) => {
+    const m: Draft<{ v: number }> = c.draft((c) => {
       if (c.get(s) > 0) {
         c.dispose(m);
       }

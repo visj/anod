@@ -147,8 +147,8 @@ describe("failing goes through c", () => {
     test("c.refuse holds any value, an Error with its stack included", () => {
         const e = new Error("oh no");
         const a = c.compute((cx) => cx.refuse(e));
-        expect(c.peek(a).error).toBe(e);
-        expect(typeof (c.peek(a).error as Error).stack).toBe("string");
+        expect((c.peek(a) as Defect).error).toBe(e);
+        expect(typeof ((c.peek(a) as Defect).error as Error).stack).toBe("string");
     });
 
     test("a thrown REFUSE passes on as it is, throwing its error makes a PANIC of it, and a PANIC passes on", () => {
@@ -795,8 +795,8 @@ describe("what the caller gets", () => {
     });
 });
 
-describe("c.refuse() without returning its Defect", () => {
-    test("a compute and a task still fail with a REFUSE Defect: of what the fn returned", async () => {
+describe("c.refuse() followed by a return of something else", () => {
+    test("a compute and a task fail with what c.refuse() was given: what the fn returned is dropped", async () => {
         const cm = c.compute((cx) => {
             cx.refuse("x");
             return 5;
@@ -809,7 +809,7 @@ describe("c.refuse() without returning its Defect", () => {
         });
         c.peek(t);
         await settle();
-        for (const [node, value] of [[cm, 5], [t, 6]] as [Compute<number> | Task<number>, number][]) {
+        for (const [node, value] of [[cm, "x"], [t, "y"]] as [Compute<number> | Task<number>, string][]) {
             const err = c.peek(node);
             expect(err).toBeInstanceOf(Defect);
             expect((err as Defect).type).toBe(Defect.Refuse);

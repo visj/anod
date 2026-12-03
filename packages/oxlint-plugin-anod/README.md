@@ -28,7 +28,8 @@ With oxlint (tested with 1.95), in `.oxlintrc.json`:
     "anod/no-detached-context-method": "error",
     "anod/no-async-sync-run": "error",
     "anod/no-unavailable-context-method": "error",
-    "anod/return-suspend": "error"
+    "anod/return-suspend": "error",
+    "anod/no-code-after-terminal": "error"
   }
 }
 ```
@@ -169,11 +170,16 @@ A method that kind of context doesn't have:
 - `revoke()`: only on a task or a spawn.
 - `shield()`: only on an effect, a task or a spawn.
 - `refuse()` and `equal()`: only on a compute or a task.
+- `pending()`: only on a compute, a draft among them.
 - `get()`: not on a bound compute's or task's context, nor on a post's.
 
 ### return-suspend
 
 A task's `c.suspend()` left as a statement, in the task's fn or in a step that continues the run. The run settles with what the step gives, and the task's TypeScript type follows only a returned step: `c.task((c) => { c.suspend(load, (r) => r.items); })` types as nothing the run gives. Write `return c.suspend(...)`, in the fn and in each step. A branch, a `??` or `||` fallback, or a cast still counts as returned. A spawn's and a post's return is ignored, so their suspends aren't checked, nor are a suspend in a helper and a step stored in a variable.
+
+### no-code-after-terminal
+
+Code after a `c.refuse()`, a `c.pending()` or a `c.suspend()` in the same function. The call decides how the run goes on: `c.refuse()` fails it and `c.pending()` keeps the value, whatever the fn returns after; the code after a `c.suspend()` runs before its step, not after it. So `c.refuse("x"); return 5;` fails with `"x"`, and the 5 is dropped. End the run at the call: `return c.refuse(x)`, or a bare `return;` after it. Code after the block the call ends counts, and so does the next turn of a loop. A call in a callback, such as one given to `forEach()`, ends that callback only, and isn't followed further.
 
 ### no-component-default-params
 

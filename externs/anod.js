@@ -190,26 +190,37 @@ anod.Context.prototype.dispose = function (node) {};
 anod.Context.prototype.version = function () {};
 
 /**
+ * A compute's or a task's context.
  * @interface
  * @extends {anod.Context}
  * @extends {anod.Creator}
  */
-anod.ComputeContext = function () {};
+anod.DerivedContext = function () {};
 /**
  * @param {boolean=} equal
  * @return {void}
  */
-anod.ComputeContext.prototype.equal = function (equal) {};
+anod.DerivedContext.prototype.equal = function (equal) {};
 /**
  * @param {*} val
- * @return {!anod.Defect}
+ * @return {void}
  */
-anod.ComputeContext.prototype.refuse = function (val) {};
+anod.DerivedContext.prototype.refuse = function (val) {};
 /**
  * @param {function(): void} fn
  * @return {void}
  */
-anod.ComputeContext.prototype.defer = function (fn) {};
+anod.DerivedContext.prototype.defer = function (fn) {};
+
+/**
+ * @interface
+ * @extends {anod.DerivedContext}
+ */
+anod.ComputeContext = function () {};
+/**
+ * @return {void}
+ */
+anod.ComputeContext.prototype.pending = function () {};
 
 /**
  * @interface
@@ -266,7 +277,7 @@ anod.Factory.prototype.compute = function (depOrFn, fnOrSeed, seedOrOpts, opts) 
  * @param {number=} opts
  * @return {!anod.Compute<?>}
  */
-anod.Factory.prototype.link = function (depOrFn, fnOrSeed, seedOrOpts, opts) {};
+anod.Factory.prototype.draft = function (depOrFn, fnOrSeed, seedOrOpts, opts) {};
 /**
  * @param {?} depOrFn
  * @param {?=} fnOrOpts

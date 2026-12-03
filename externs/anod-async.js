@@ -73,7 +73,7 @@ anod.Post.prototype.version = function () {};
 
 /**
  * @interface
- * @extends {anod.ComputeContext}
+ * @extends {anod.DerivedContext}
  * @extends {anod.Suspender}
  */
 anod.TaskContext = function () {};

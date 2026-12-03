@@ -789,7 +789,11 @@
       "$escalate": "Ew",
       "$stopRunaway": "pw",
       "$loadingChanged": "ad",
-      "$relayNow": "dd"
+      "$relayNow": "dd",
+      "$SUSPEND_VALUE": "pd",
+      "$compute": "kw",
+      "$refuseRun": "wd",
+      "$endPending": "vw"
     }
   },
   "props": {

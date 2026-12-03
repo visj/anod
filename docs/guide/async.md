@@ -49,7 +49,7 @@ c.set(userId, 2);
 
 A task's loading and its value are told apart. A run that asks `c.loading(task)` runs again when the task starts loading and when it settles, and so it does for every other task it reads. Every other reader runs only when its value changes: a reload that keeps the old value meanwhile, and ends on an equal one, runs nothing that only reads the value. A task that reads another task's value doesn't send a request with the old value when that one reloads; it waits for the new value. A task that re-runs while it is still loading doesn't tell anyone twice.
 
-A task is its fn's alone: `c.set()` on one is a type error, and the development build throws. A value the server pushes, or one the user edits, is a signal or a [link](basics.md#link); state that posts write, with guesses shown until the server answers, is a [channel](posts.md#channels-and-posts-channel-cpost).
+A task is its fn's alone: `c.set()` on one is a type error, and the development build throws. A value the server pushes, or one the user edits, is a signal or a [draft](basics.md#draft); state that posts write, with guesses shown until the server answers, is a [channel](posts.md#channels-and-posts-channel-cpost).
 
 ## Spawn
 
@@ -151,6 +151,27 @@ c.root((c) => {
 // Prints "Loading..." then after 50ms "Ready: { name: 'anod' }"
 ```
 
+#### A compute that waits: `c.pending()`
+
+A compute that reads a task doesn't load with it: it runs on the task's value as it is. When its value would be wrong until the task settles, `return c.pending()` says so. The compute keeps its last value, and its error if it failed; it is loading, as a task is, until a run that returns a value. Readers of its value are told nothing, as nothing changed. Readers of `c.loading()` hear it start and end, and a task's `c.suspend()` of it waits, so loading reaches the end of a chain of computes:
+
+```ts
+const total = c.compute((c) => {
+	const items = c.get(cart), rates = c.get(taxRates);
+	if (c.loading()) return c.pending();
+	return sum(items, rates);
+});
+c.effect((c) => {
+	console.log(c.loading(total) ? "updating..." : c.get(total));
+});
+```
+
+* The call decides, as `c.refuse()` does: what the fn returns after it is dropped. A `c.refuse()` or a throw in the same run fails the compute instead.
+* It runs again when a dep changes, and when a dep's load ends, though on the same value: it can't stay loading for good because the value didn't change.
+* On its first run it holds the seed, or `undefined` without one.
+* A compute is lazy: it leaves the loading when it is read, or at once if it is eager or something reads its loading. `is(Status.Loading)` tells the state as of its last run.
+* A write to a pending [draft](basics.md#draft) ends it, as it ends an error.
+
 ### 2. Return a thenable
 
 A task's or a spawn's fn may return a thenable: it is adopted. The node is loading until it settles, and a task settles with what it gives, or fails with its rejection, as a panic. This is the shortest form for a single request:
@@ -211,7 +232,7 @@ c.root((c) => {
 
 While `user` loads, `projects` is loading too. When `user` settles, `projects` runs on its value; when `user` fails, `projects` fails with the same `Defect`. A change to `userId` reloads `user`, and `projects` waits for that load, then runs once, on the new user. Each link has its own loading state, error and revoke hooks, and a change re-runs only the links after it.
 
-Only a task or a spawn waits, and only for a task. A compute or an effect bound to a task runs on its value as it is. A bound node subscribes to its dep alone, so it runs for the value, not for the loading: `c.loading()` in it answers when it runs, but doesn't make it run. Bound to a channel, a task runs on the channel's value too: what posts wrote is meant to be seen while they settle. A post that confirms what it wrote changes no value, and runs it no more. Wait for them with `c.suspend(channel, fn)`.
+Only a task or a spawn waits, and only for a task, or a compute that `c.pending()` left loading. A compute or an effect bound to one runs on its value as it is. A bound node subscribes to its dep alone, so it runs for the value, not for the loading: `c.loading()` in it answers when it runs, but doesn't make it run. Bound to a channel, a task runs on the channel's value too: what posts wrote is meant to be seen while they settle. A post that confirms what it wrote changes no value, and runs it no more. Wait for them with `c.suspend(channel, fn)`.
 
 ### 3. Steps with `c.suspend(source, onResolve, onReject)`
 

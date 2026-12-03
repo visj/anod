@@ -25,6 +25,7 @@ declare global {
 		type Reader = core.Reader;
 		type Creator = core.Creator;
 		type Context = core.Context;
+		type DerivedContext = core.DerivedContext;
 		type ComputeContext = core.ComputeContext;
 		type ComputeReader = core.ComputeReader;
 		type Factory = core.Factory;

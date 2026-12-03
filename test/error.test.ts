@@ -46,8 +46,8 @@ describe("error types", () => {
         return cx.refuse("nope");
       });
       expect(c1.is(Status.Error)).toBe(true);
-      expect(c.peek(c1).type).toBe(Defect.Refuse);
-      expect(c.peek(c1).error).toBe("nope");
+      expect((c.peek(c1) as Defect).type).toBe(Defect.Refuse);
+      expect((c.peek(c1) as Defect).error).toBe("nope");
     });
 
     test("refuse propagates through bound compute", () => {
@@ -204,7 +204,7 @@ describe("Defect identity", () => {
     const a = c.compute((cx) => { throw "p"; });
     const b = c.compute((cx) => cx.refuse(cx.error(a)));
     expect(c.peek(b)).toBe(c.peek(a));
-    expect(c.peek(b).type).toBe(Defect.Panic);
+    expect((c.peek(b) as Defect).type).toBe(Defect.Panic);
   });
 
   test("a PANIC keeps its identity through a compute chain to an effect's handler", () => {

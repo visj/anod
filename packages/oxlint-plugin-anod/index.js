@@ -137,6 +137,13 @@ const rules = {
 			statement: "`c.suspend()` in {{what}} isn't returned. The run settles with what its step gives, and the task's type follows only a returned step: write `return c.suspend(...)`.",
 		},
 	),
+	"no-code-after-terminal": rule(
+		"no-code-after-terminal",
+		"Disallow code after c.refuse(), c.pending() or c.suspend() in the same function.",
+		{
+			after: "Code runs after `c.{{method}}()`. The call decides how the run goes on, and what follows can't change it: a value returned after it is dropped. End the run there: `return c.{{method}}(...)`, or a bare `return;` after it.",
+		},
+	),
 	"no-component-default-params": componentArity,
 };
 

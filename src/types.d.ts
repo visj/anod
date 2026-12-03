@@ -40,6 +40,7 @@ export interface IFiber extends Resolver {
 	_ctx?: Context | null;
 	_step: any;
 	_arg: any;
+	_err: object | null;
 	_wseq: number;
 	_arr: IArrayWait | null;
 }

@@ -1,18 +1,18 @@
 import { describe, test, expect, describeSrc } from "#test-runner";
 import { c, Mode, Status } from "#anod";
-import type { Compute, Link } from "#anod";
+import type { Compute, Draft } from "#anod";
 import type { ReceiverFields, SenderFields } from "#anod-internal";
 
-/* Links: c.set(link, value) overrides what the fn                      */
+/* Drafts: c.set(draft, value) overrides what the fn                    */
 /* derived, until a dep changes and the fn runs again.                  */
 /* -------------------------------------------------------------------- */
 
-describe("link", () => {
+describe("draft", () => {
     describe("a plain write", () => {
         test("replaces the derived value without running the fn", () => {
             const s = c.signal(1);
             let runs = 0;
-            const d = c.link((c) => { runs++; return c.get(s) * 10; });
+            const d = c.draft((c) => { runs++; return c.get(s) * 10; });
             c.set(d, 5);
             expect(c.peek(d)).toBe(5);
             expect(runs).toBe(1);
@@ -20,7 +20,7 @@ describe("link", () => {
 
         test("runs the readers once, with the written value", () => {
             const s = c.signal(1);
-            const d = c.link((c) => c.get(s) * 10);
+            const d = c.draft((c) => c.get(s) * 10);
             const seen: number[] = [];
             c.effect((c) => { seen.push(c.get(d)); });
             c.set(d, 5);
@@ -29,7 +29,7 @@ describe("link", () => {
 
         test("of the value it already has runs no reader", () => {
             const s = c.signal(1);
-            const d = c.link((c) => c.get(s) * 10);
+            const d = c.draft((c) => c.get(s) * 10);
             let runs = 0;
             c.effect((c) => { c.get(d); runs++; });
             c.set(d, 10);
@@ -38,7 +38,7 @@ describe("link", () => {
 
         test("reaches the computes and effects below it, each once", () => {
             const s = c.signal(1);
-            const d = c.link((c) => c.get(s) * 10);
+            const d = c.draft((c) => c.get(s) * 10);
             let leftRuns = 0, rightRuns = 0;
             const left = c.compute((c) => { leftRuns++; return c.get(d) + 1; });
             const right = c.compute((c) => { rightRuns++; return c.get(d) + 2; });
@@ -52,7 +52,7 @@ describe("link", () => {
         test("is undone by the next change of a dep, whose run gets it as prev", () => {
             const s = c.signal(1);
             const prevs: (number | undefined)[] = [];
-            const d = c.link<number>((c, prev) => { prevs.push(prev); return c.get(s) * 10; });
+            const d = c.draft<number>((c, prev) => { prevs.push(prev); return c.get(s) * 10; });
             c.set(d, 5);
             c.set(s, 2);
             expect(c.peek(d)).toBe(20);
@@ -61,7 +61,7 @@ describe("link", () => {
 
         test("can be kept by the fn, which sees it as prev", () => {
             const items = c.signal(["a", "b", "c"]);
-            const selected = c.link<string>((c, prev) => {
+            const selected = c.draft<string>((c, prev) => {
                 const list = c.get(items);
                 return prev !== void 0 && list.includes(prev) ? prev : list[0];
             });
@@ -76,7 +76,7 @@ describe("link", () => {
         test("works on a bound compute, whose next run gets the dep, then prev", () => {
             const s = c.signal(1);
             const calls: unknown[][] = [];
-            const d = c.link(s, (v, c, prev) => { calls.push([v, prev]); return v * 10; });
+            const d = c.draft(s, (v, c, prev) => { calls.push([v, prev]); return v * 10; });
             c.set(d, 5);
             expect(c.peek(d)).toBe(5);
             c.set(s, 2);
@@ -87,8 +87,8 @@ describe("link", () => {
         test("works on a STABLE and on an EAGER compute", () => {
             const s = c.signal(1);
             let eagerRuns = 0;
-            const stable = c.link((c) => c.get(s) + 1, void 0, Mode.Stable);
-            const eager = c.link((c) => { eagerRuns++; return c.get(s) + 2; }, void 0, Mode.Eager);
+            const stable = c.draft((c) => c.get(s) + 1, void 0, Mode.Stable);
+            const eager = c.draft((c) => { eagerRuns++; return c.get(s) + 2; }, void 0, Mode.Eager);
             c.set(stable, 50);
             c.set(eager, 60);
             expect([c.peek(stable), c.peek(eager), eagerRuns]).toEqual([50, 60, 1]);
@@ -99,7 +99,7 @@ describe("link", () => {
 
         test("to a disposed compute is ignored", () => {
             const s = c.signal(1);
-            const d = c.link((c) => c.get(s));
+            const d = c.draft((c) => c.get(s));
             c.dispose(d);
             c.set(d, 5);
             c.batch(() => { c.set(d, 6); });
@@ -107,7 +107,7 @@ describe("link", () => {
         });
 
         test("accepts undefined and null as values", () => {
-            const d = c.link(() => 1);
+            const d = c.draft(() => 1);
             c.set(d, void 0);
             expect(c.peek(d)).toBe(void 0);
             c.set(d, null);
@@ -118,7 +118,7 @@ describe("link", () => {
     describe("an updater", () => {
         test("gets the current value", () => {
             const s = c.signal(1);
-            const d = c.link((c) => c.get(s) * 10);
+            const d = c.draft((c) => c.get(s) * 10);
             c.set(d, (v) => v + 1);
             expect(c.peek(d)).toBe(11);
         });
@@ -126,7 +126,7 @@ describe("link", () => {
         test("brings a stale compute up to date first: it gets the value a read would", () => {
             const s = c.signal(1);
             let runs = 0;
-            const d = c.link((c) => { runs++; return c.get(s) * 10; });
+            const d = c.draft((c) => { runs++; return c.get(s) * 10; });
             c.set(s, 2);
             expect(runs).toBe(1);
             c.set(d, (v) => v + 1);
@@ -137,20 +137,20 @@ describe("link", () => {
         test("does not run the fn of a compute that is up to date", () => {
             const s = c.signal(1);
             let runs = 0;
-            const d = c.link((c) => { runs++; return c.get(s) * 10; });
+            const d = c.draft((c) => { runs++; return c.get(s) * 10; });
             c.set(d, (v) => v + 1);
             c.set(d, (v) => v + 1);
             expect([c.peek(d), runs]).toEqual([12, 1]);
         });
 
         test("that throws outside a run throws to the caller, and writes nothing", () => {
-            const d = c.link(() => 1);
+            const d = c.draft(() => 1);
             expect(() => c.set(d, () => { throw "upd"; })).toThrow("upd");
             expect(c.peek(d)).toBe(1);
         });
 
         test("that throws in a batch throws from the batch once it lands, and the other writes land", () => {
-            const d = c.link(() => 1);
+            const d = c.draft(() => 1);
             const s = c.signal(0);
             let after = false;
             /** Changed 2026-11-30: a queued updater runs as the tick commits, not at the call. */
@@ -166,7 +166,7 @@ describe("link", () => {
 
     describe("an updater in a tick that already writes the compute", () => {
         test("an updater that writes the compute it updates: that write is queued after it, and lands last", () => {
-            const d = c.link(() => 1);
+            const d = c.draft(() => 1);
             const seen: number[] = [];
             c.effect((c) => { seen.push(c.get(d)); });
             c.batch(() => {
@@ -182,7 +182,7 @@ describe("link", () => {
 
         test("a compute written by the run that an updater's pull starts is not queued twice", () => {
             const s = c.signal(1);
-            let target: Link<number> | undefined;
+            let target: Draft<number> | undefined;
             const writer = c.compute((c) => {
                 const v = c.get(s);
                 if (target) {
@@ -190,7 +190,7 @@ describe("link", () => {
                 }
                 return v;
             });
-            target = c.link((c) => c.get(writer) + 1);
+            target = c.draft((c) => c.get(writer) + 1);
             c.set(s, 2);
             const got: number[] = [];
             c.batch(() => {
@@ -202,8 +202,8 @@ describe("link", () => {
 
         test("an updater on a compute that runs after it failed gets the value it had before", () => {
             const s = c.signal(0);
-            let d: Link<number>, got: number | undefined;
-            d = c.link((c) => {
+            let d: Draft<number>, got: number | undefined;
+            d = c.draft((c) => {
                 const v = c.get(s);
                 if (v === 1) {
                     c.set(d, (cur) => { got = cur; return cur + 100; });
@@ -228,10 +228,10 @@ describe("link", () => {
                 }
                 return v;
             });
-            let d!: Link<number>;
+            let d!: Draft<number>;
             c.effect((c) => {
                 c.get(t);
-                d = c.link((c) => c.get(up) * 10);
+                d = c.draft((c) => c.get(up) * 10);
             });
             const old = d;
             c.set(s, 2);
@@ -243,7 +243,7 @@ describe("link", () => {
 
         test("a compute written by a dep's fn while it is being checked takes the write as prev", () => {
             const s = c.signal(1);
-            let b: Link<string> | undefined;
+            let b: Draft<string> | undefined;
             const prevs: (string | undefined)[] = [];
             const a = c.compute((c) => {
                 const v = c.get(s);
@@ -252,7 +252,7 @@ describe("link", () => {
                 }
                 return v;
             });
-            b = c.link<string>((c, prev) => { prevs.push(prev); return "b" + c.get(a); });
+            b = c.draft<string>((c, prev) => { prevs.push(prev); return "b" + c.get(a); });
             c.set(s, 2);
             expect(c.peek(b)).toBe("from a2");
             expect(a.is(Status.Error)).toBe(false);
@@ -261,7 +261,7 @@ describe("link", () => {
 
     describe("in a batch", () => {
         test("the write lands when the batch ends: a read inside it sees the old value", () => {
-            const d = c.link(() => 1);
+            const d = c.draft(() => 1);
             let inside;
             c.batch(() => {
                 c.set(d, 2);
@@ -272,7 +272,7 @@ describe("link", () => {
         });
 
         test("two updaters both count, and a value then an updater builds on the value", () => {
-            const d = c.link(() => 1);
+            const d = c.draft(() => 1);
             c.batch(() => {
                 c.set(d, (v) => v + 1);
                 c.set(d, (v) => v + 1);
@@ -286,7 +286,7 @@ describe("link", () => {
         });
 
         test("several writes run the readers once, with the last value", () => {
-            const d = c.link(() => 1);
+            const d = c.draft(() => 1);
             const seen: number[] = [];
             c.effect((c) => { seen.push(c.get(d)); });
             c.batch(() => {
@@ -298,7 +298,7 @@ describe("link", () => {
         });
 
         test("a write that puts the value back runs its readers: each write lands on its own", () => {
-            const d = c.link(() => 1);
+            const d = c.draft(() => 1);
             let runs = 0;
             c.effect((c) => { c.get(d); runs++; });
             c.batch(() => {
@@ -314,7 +314,7 @@ describe("link", () => {
         test("a write to a stale compute brings it up to date first, then overrides it", () => {
             const s = c.signal(1);
             let runs = 0;
-            const d = c.link((c) => { runs++; return c.get(s) * 10; });
+            const d = c.draft((c) => { runs++; return c.get(s) * 10; });
             c.set(s, 2);
             expect(runs).toBe(1);
             c.set(d, 5);
@@ -326,7 +326,7 @@ describe("link", () => {
         test("a later change of the dep still runs the fn again", () => {
             const s = c.signal(1);
             let runs = 0;
-            const d = c.link((c) => { runs++; return c.get(s) * 10; });
+            const d = c.draft((c) => { runs++; return c.get(s) * 10; });
             c.set(s, 2);
             c.set(d, 5);
             c.set(s, 3);
@@ -338,7 +338,7 @@ describe("link", () => {
             const s = c.signal(1);
             let innerRuns = 0, outerRuns = 0;
             const inner = c.compute((c) => { innerRuns++; return c.get(s) + 1; });
-            const outer = c.link((c) => { outerRuns++; return c.get(inner) * 2; });
+            const outer = c.draft((c) => { outerRuns++; return c.get(inner) * 2; });
             c.set(s, 2);
             c.set(outer, 7);
             expect(c.peek(outer)).toBe(7);
@@ -352,7 +352,7 @@ describe("link", () => {
             const s = c.signal(1);
             let runs = 0;
             const parity = c.compute((c) => c.get(s) % 2);
-            const d = c.link((c) => { runs++; return "p" + c.get(parity); });
+            const d = c.draft((c) => { runs++; return "p" + c.get(parity); });
             c.set(s, 3);
             c.set(d, "w");
             expect([c.peek(d), runs]).toEqual(["w", 1]);
@@ -362,7 +362,7 @@ describe("link", () => {
 
         test("a compute that reads other deps now than in its last run follows the ones it reads now", () => {
             const sel = c.signal(true), a = c.signal("a0"), b = c.signal("b0");
-            const d = c.link((c) => (c.get(sel) ? c.get(a) : c.get(b)));
+            const d = c.draft((c) => (c.get(sel) ? c.get(a) : c.get(b)));
             c.set(sel, false);
             c.set(d, "W");
             c.set(a, "a1");
@@ -373,9 +373,9 @@ describe("link", () => {
 
         test("two computes that swap which reads the other: a write to the stale one neither throws nor loops", () => {
             const flag = c.signal(true), x = c.signal("x");
-            let later: Link<string>;
+            let later: Draft<string>;
             const first = c.compute((c) => (c.get(flag) ? "f" : "F(" + c.get(later) + ")"));
-            later = c.link((c) => (c.get(flag) ? "L(" + c.get(first) + c.get(x) + ")" : "L(" + c.get(x) + ")"));
+            later = c.draft((c) => (c.get(flag) ? "L(" + c.get(first) + c.get(x) + ")" : "L(" + c.get(x) + ")"));
             c.set(flag, false);
             c.set(later, "W");
             expect(c.peek(later)).toBe("W");
@@ -388,7 +388,7 @@ describe("link", () => {
         test("in one batch, a dep's change runs the fn again, whichever came first, with the write as prev", () => {
             const s = c.signal(1);
             const prevs: (number | undefined)[] = [];
-            const d = c.link<number>((c, prev) => { prevs.push(prev); return c.get(s) * 10; });
+            const d = c.draft<number>((c, prev) => { prevs.push(prev); return c.get(s) * 10; });
             c.batch(() => {
                 c.set(s, 2);
                 c.set(d, 99);
@@ -405,7 +405,7 @@ describe("link", () => {
         test("in one batch, through a compute dep, in either order", () => {
             const s = c.signal(1);
             const inner = c.compute((c) => c.get(s) + 1);
-            const outer = c.link((c) => c.get(inner) * 2);
+            const outer = c.draft((c) => c.get(inner) * 2);
             c.batch(() => {
                 c.set(s, 2);
                 c.set(outer, 99);
@@ -422,7 +422,7 @@ describe("link", () => {
             const s = c.signal(1);
             for (const order of [0, 1]) {
                 const prevs: (number | undefined)[] = [];
-                const m = c.link<number>((c, prev) => {
+                const m = c.draft<number>((c, prev) => {
                     prevs.push(prev);
                     return c.get(s) * 10;
                 });
@@ -453,7 +453,7 @@ describe("link", () => {
             const s = c.signal(1), x = c.signal(10);
             const views: string[] = [];
             const a = c.compute((c) => { const v = c.get(s) + "," + c.get(x); views.push(v); return v; });
-            const b = c.link((c) => "b(" + c.get(a) + ")");
+            const b = c.draft((c) => "b(" + c.get(a) + ")");
             views.length = 0;
             c.batch(() => {
                 c.set(s, 2);
@@ -467,11 +467,11 @@ describe("link", () => {
         test("a compute that keeps its prev is not run on half a batch by a write below it", () => {
             const items = c.signal(["a", "b", "c"]), extra = c.signal<string[]>([]);
             const list = c.compute((c) => c.get(items).concat(c.get(extra)));
-            const selected = c.link<string>((c, prev) => {
+            const selected = c.draft<string>((c, prev) => {
                 const l = c.get(list);
                 return prev !== void 0 && l.includes(prev) ? prev : l[0];
             });
-            const label = c.link((c) => "selected: " + c.get(selected));
+            const label = c.draft((c) => "selected: " + c.get(selected));
             c.set(selected, "c");
             c.batch(() => {
                 c.set(items, ["a", "b"]);
@@ -483,7 +483,7 @@ describe("link", () => {
 
         test("a reader sees the write and the dep's change of one batch in one run", () => {
             const s = c.signal(1);
-            const d = c.link((c) => c.get(s) * 10);
+            const d = c.draft((c) => c.get(s) * 10);
             const seen: number[] = [];
             c.effect((c) => { seen.push(c.get(d)); });
             c.batch(() => {
@@ -498,7 +498,7 @@ describe("link", () => {
         test("unbound and deferred: the write runs it once, which links its deps", () => {
             const s = c.signal(1);
             let runs = 0;
-            const d = c.link((c) => { runs++; return c.get(s) * 10; }, void 0, Mode.Lazy);
+            const d = c.draft((c) => { runs++; return c.get(s) * 10; }, void 0, Mode.Lazy);
             expect(runs).toBe(0);
             c.set(d, 5);
             expect([c.peek(d), runs]).toEqual([5, 1]);
@@ -509,7 +509,7 @@ describe("link", () => {
         test("bound and deferred: the write runs it once too, and the dep's change runs it again", () => {
             const s = c.signal(1);
             let runs = 0;
-            const d = c.link(s, (v) => { runs++; return v * 10; }, void 0, Mode.Lazy);
+            const d = c.draft(s, (v) => { runs++; return v * 10; }, void 0, Mode.Lazy);
             c.set(d, 5);
             expect([c.peek(d), runs]).toEqual([5, 1]);
             c.set(s, 2);
@@ -519,7 +519,7 @@ describe("link", () => {
         test("deferred, written in a batch", () => {
             const s = c.signal(1);
             let runs = 0;
-            const d = c.link((c) => { runs++; return c.get(s) * 10; }, void 0, Mode.Lazy);
+            const d = c.draft((c) => { runs++; return c.get(s) * 10; }, void 0, Mode.Lazy);
             c.batch(() => { c.set(d, 5); });
             expect([c.peek(d), runs]).toEqual([5, 1]);
             c.set(s, 2);
@@ -530,7 +530,7 @@ describe("link", () => {
     describe("a failed compute", () => {
         test("a write replaces the error", () => {
             const s = c.signal(0);
-            const d = c.link((c) => {
+            const d = c.draft((c) => {
                 if (c.get(s) === 1) {
                     throw new Error("boom");
                 }
@@ -546,7 +546,7 @@ describe("link", () => {
 
         test("its readers run again, and no longer fail", () => {
             const s = c.signal(0);
-            const d = c.link((c) => {
+            const d = c.draft((c) => {
                 if (c.get(s) === 1) {
                     throw new Error("boom");
                 }
@@ -565,7 +565,7 @@ describe("link", () => {
         test("the next run gets the written value as prev", () => {
             const s = c.signal(0);
             const prevs: (string | undefined)[] = [];
-            const d = c.link<string>((c, prev) => {
+            const d = c.draft<string>((c, prev) => {
                 prevs.push(prev);
                 if (c.get(s) === 1) {
                     throw new Error("boom");
@@ -582,7 +582,7 @@ describe("link", () => {
 
         test("an updater gets the last good value", () => {
             const s = c.signal(0);
-            const d = c.link((c) => {
+            const d = c.draft((c) => {
                 if (c.get(s) === 1) {
                     throw new Error("boom");
                 }
@@ -598,7 +598,7 @@ describe("link", () => {
     describe("written from inside a run", () => {
         test("an effect's write lands after its run, and its readers run then", () => {
             const trigger = c.signal(0);
-            const d = c.link(() => 1);
+            const d = c.draft(() => 1);
             const seen: number[] = [];
             let during;
             c.root((c) => {
@@ -618,7 +618,7 @@ describe("link", () => {
         test("a compute that writes to itself gets the value on the next tick, and does not run again", () => {
             const s = c.signal(1);
             let runs = 0;
-            const d = c.link((c) => {
+            const d = c.draft((c) => {
                 runs++;
                 const v = c.get(s) * 10;
                 if (v === 20) {
@@ -637,7 +637,7 @@ describe("link", () => {
 
         test("a compute's updater on itself gets the value its run returned", () => {
             const s = c.signal(1);
-            const d = c.link((c) => {
+            const d = c.draft((c) => {
                 const v = c.get(s);
                 if (v === 2) {
                     c.set(d, (cur) => cur + 100);
@@ -653,7 +653,7 @@ describe("link", () => {
 
         test("an effect that reads a compute and corrects it runs again once", () => {
             const s = c.signal(5);
-            const d = c.link((c) => c.get(s));
+            const d = c.draft((c) => c.get(s));
             let runs = 0;
             c.effect((c) => {
                 runs++;
@@ -670,7 +670,7 @@ describe("link", () => {
 
         test("a compute written by another compute's run", () => {
             const s = c.signal(1);
-            const target = c.link(() => 0);
+            const target = c.draft(() => 0);
             const writer = c.compute((c) => {
                 const v = c.get(s);
                 c.set(target, v * 100);
@@ -683,7 +683,7 @@ describe("link", () => {
         });
 
         test("a write in a step lands when the step ends", async () => {
-            const d = c.link(() => 1);
+            const d = c.draft(() => 1);
             const seen: number[] = [];
             let gate!: () => void;
             const wait = new Promise<void>((resolve) => { gate = resolve; });
@@ -705,7 +705,7 @@ describe("link", () => {
 
     describe("ownership", () => {
         test("a compute written and then disposed in one batch takes no write", () => {
-            const d = c.link(() => 1);
+            const d = c.draft(() => 1);
             const seen: (number | string)[] = [];
             c.effect((c) => {
                 try {
@@ -723,9 +723,9 @@ describe("link", () => {
         });
 
         test("an owned compute is writable, and goes with its owner", () => {
-            let d!: Link<number>;
+            let d!: Draft<number>;
             const r = c.root((c) => {
-                d = c.link(() => 1);
+                d = c.draft(() => 1);
             });
             c.set(d, 2);
             expect(c.peek(d)).toBe(2);
@@ -737,7 +737,7 @@ describe("link", () => {
 
     describeSrc("engine state", () => {
         test("a queued write holds nothing on the node, and lands as the tick commits", () => {
-            const d = c.link(() => ({ big: false }));
+            const d = c.draft(() => ({ big: false }));
             const big = { big: true };
             let during: unknown;
             c.batch(() => {
@@ -752,7 +752,7 @@ describe("link", () => {
         test("a write keeps the two-way links of the compute and of its deps", () => {
             const a = c.signal(1), b = c.signal(2);
             const inner = c.compute((c) => c.get(a) + c.get(b));
-            const outer = c.link((c) => c.get(inner) + c.get(a));
+            const outer = c.draft((c) => c.get(inner) + c.get(a));
             c.set(a, 5);
             c.set(outer, 0);
             c.set(b, 7);
@@ -784,8 +784,8 @@ describe("link", () => {
     });
 });
 
-describeSrc("in the development build, only a link or a channel takes a write", () => {
-    const READONLY = "Cannot write a compute or a task: make a writable one with c.link()";
+describeSrc("in the development build, only a draft or a channel takes a write", () => {
+    const READONLY = "Cannot write a compute or a task: make a writable one with c.draft()";
     test("c.set() and c.touch(node, fn) on a compute or a task throw; a touch without fn doesn't", () => {
         const s = c.signal(1);
         const k = c.compute((c) => c.get(s));
@@ -800,12 +800,12 @@ describeSrc("in the development build, only a link or a channel takes a write", 
         expect([c.peek(k), c.peek(t)]).toEqual([1, 1]);
     });
 
-    test("a link, made anywhere, and a channel take one", () => {
-        const l = c.link(() => 1);
+    test("a draft, made anywhere, and a channel take one", () => {
+        const l = c.draft(() => 1);
         const ch = c.channel(0);
-        let inner!: Link<number>;
+        let inner!: Draft<number>;
         const r = c.root((r) => {
-            r.spawn((sp) => { inner = sp.link(() => 1); });
+            r.spawn((sp) => { inner = sp.draft(() => 1); });
         });
         c.set(l, 2);
         c.set(ch, 3);

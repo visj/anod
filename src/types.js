@@ -69,6 +69,8 @@ class IFiber {
 		this._step;
 		/** @type {*} */
 		this._arg;
+		/** @type {Object | null} */
+		this._err;
 		/** @type {number} */
 		this._wseq;
 		/** @type {IArrayWait | null} */

@@ -45,10 +45,10 @@ const OUTSIDE = "Cannot use a root's or a scope's context from a run outside its
 const INSIDE = "Cannot use the global c inside a callback anod runs: use the context it gives";
 
 /** @const {string} */
-const READONLY = "Cannot write a compute or a task: make a writable one with c.link()";
+const READONLY = "Cannot write a compute or a task: make a writable one with c.draft()";
 
 /**
- * The computes c.set() may write: links, and channels. The production
+ * The computes c.set() may write: drafts, and channels. The production
  * build doesn't tell them apart, and leaves the check to the types.
  * @type {!WeakSet<!Object>}
  */
@@ -64,7 +64,7 @@ export function devWritable(node) {
 }
 
 /**
- * Throws for a write to a compute or a task that isn't a link or a
+ * Throws for a write to a compute or a task that isn't a draft or a
  * channel: a derived value is the fn's alone.
  * @param {!Object} node
  * @returns {void}

@@ -28,7 +28,7 @@ const UNCHECKED = new Set(["peek", "is", "version"]);
 
 /** Methods that make a node owned by the context's node. */
 const OWNED = new Set([
-	"compute", "link", "effect", "task", "spawn", "subscribe",
+	"compute", "draft", "effect", "task", "spawn", "subscribe",
 	"html", "text", "show", "prop", "attr", "style", "class",
 	"each", "match", "when", "on", "submit", "model",
 ]);
@@ -37,7 +37,7 @@ const OWNED = new Set([
 const METHODS = new Set([
 	"peek", "set", "touch", "batch", "loading", "error", "cleanup", "is",
 	"refresh", "dispose", "version", "get", "signal", "root",
-	"equal", "refuse", "defer", "recover", "compute", "link", "effect",
+	"equal", "refuse", "pending", "defer", "recover", "compute", "draft", "effect",
 	"subscribe", "task", "spawn", "post", "channel", "suspend",
 	"shield", "revoke", "mount", "el", "text", "html", "show", "prop",
 	"attr", "style", "class", "on", "submit", "model", "each", "match", "when",
@@ -50,10 +50,24 @@ const AVAILABLE = {
 	cleanup: new Set(["root", "scope", "effect", "compute", "task", "spawn"]),
 	defer: new Set(["effect", "compute", "task", "spawn"]),
 	refuse: new Set(["compute", "task"]),
+	pending: new Set(["compute"]),
 	equal: new Set(["compute", "task"]),
 	shield: new Set(["effect", "task", "spawn"]),
 	revoke: new Set(["task", "spawn"]),
 };
+
+/**
+ * The calls that decide how a run goes on, and the contexts they do it
+ * in: what follows them in the same fn still runs, and does no good.
+ */
+const TERMINAL = {
+	refuse: new Set(["compute", "task"]),
+	pending: new Set(["compute"]),
+	suspend: new Set(["task", "spawn", "post"]),
+};
+
+/** Loops: the end of a loop's body runs it again. */
+const LOOPS = new Set(["ForStatement", "ForInStatement", "ForOfStatement", "WhileStatement", "DoWhileStatement"]);
 
 /** What each kind of context is called in messages. */
 const KIND_NAMES = {
@@ -650,12 +664,12 @@ export class Analysis {
 				return changed;
 			case "effect":
 			case "compute":
-			case "link":
+			case "draft":
 			case "task":
 			case "spawn": {
 				const bound = !fnLike(args[0]) && fnLike(args[1]);
-				/* A link's fn runs as a compute's does. */
-				const kind = method === "link" ? "compute" : method;
+				/* A draft's fn runs as a compute's does. */
+				const kind = method === "draft" ? "compute" : method;
 				changed = this.setRole(bound ? args[1] : args[0], "run", kind, recv, bound ? 1 : 0);
 				if ((method === "effect" || method === "spawn") && !this.handles.has(call)) {
 					this.handles.set(call, { t: "handle", kind: method, fn: null, node: call });
@@ -879,6 +893,7 @@ export class Analysis {
 			if (ctxs.length > 0) {
 				this.checkAvailable(callee, method, ctxs);
 				if (method === "suspend") this.checkReturned(call, fn, ctxs);
+				if (method !== null && TERMINAL[method]) this.checkTerminal(call, method, ctxs);
 				if (method !== null && UNCHECKED.has(method)) continue;
 				this.use(callee.object, ctxs, method, fn, callee);
 				continue;
@@ -1299,6 +1314,44 @@ export class Analysis {
 		}
 		if (p && p.type === "ExpressionStatement") {
 			this.report("return-suspend", call, "statement", { what: step ? "a step" : "a task's fn" });
+		}
+	}
+
+	/**
+	 * A `c.refuse()`, `c.pending()` or `c.suspend()` left as a statement
+	 * that more code runs after, in the same function: a statement after
+	 * it, after the block it ends, or the next turn of a loop. Only a
+	 * bare `return;` may follow. Returning the call, `return c.refuse(x)`,
+	 * is fine as it is.
+	 */
+	checkTerminal(call, method, ctxs) {
+		const kinds = TERMINAL[method];
+		if (!ctxs.every((k) => k.t === "ctx" && kinds.has(k.kind))) return;
+		let node = call;
+		let p = call.parent;
+		while (p && WRAPPERS.has(p.type)) {
+			node = p;
+			p = p.parent;
+		}
+		if (!p || p.type !== "ExpressionStatement") return;
+		let stmt = p;
+		for (;;) {
+			const up = stmt.parent;
+			if (!up || isFunction(up)) return;
+			if (up.type === "BlockStatement" || up.type === "SwitchCase" || up.type === "Program" || up.type === "StaticBlock") {
+				const list = up.type === "SwitchCase" ? up.consequent : up.body;
+				const next = list[list.indexOf(stmt) + 1];
+				if (next !== undefined) {
+					if (next.type === "ReturnStatement" && next.argument == null) return;
+					this.report("no-code-after-terminal", call, "after", { method });
+					return;
+				}
+				if (up.type === "Program") return;
+			} else if (LOOPS.has(up.type)) {
+				this.report("no-code-after-terminal", call, "after", { method });
+				return;
+			}
+			stmt = up;
 		}
 	}
 

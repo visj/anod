@@ -1,6 +1,6 @@
 import { describe, test, expect } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Channel, Defect, Post, RootContext, Task, Link } from "#anod";
+import type { Channel, Defect, Post, RootContext, Task, Draft } from "#anod";
 
 /** A write: a value, or an updater. Every value is a string. */
 type Write = string | ((v: string) => string);
@@ -110,12 +110,12 @@ async function runPosts(seed: number, steps: number) {
     const fail = (step: number, msg: string) => failures.push(`seed ${seed} step ${step}: ${msg}`);
 
     const NT = 1 + ri(3);
-    /** The channels, and last a link, which posts never target: a
+    /** The channels, and last a draft, which posts never target: a
      *  post's write to it is a plain one, kept if the post fails. */
     const NN = NT + 1;
     /** The truth, per node: its first value, the writes since, and the error it holds. */
     const truth: Truth[] = [];
-    const chans: (Channel<string> | Link<string>)[] = [];
+    const chans: (Channel<string> | Draft<string>)[] = [];
     const seen: (string | Mark | null)[] = [];
     const seenErr: unknown[] = [];
     const seenLoading: (boolean | null)[] = [];
@@ -134,7 +134,7 @@ async function runPosts(seed: number, steps: number) {
         rootPost = (target, fn) => cx.post(target, fn);
         rootSet = (target, w) => cx.set(target, w);
         cx.recover((err) => { errors.push(err); });
-        chans.push(cx.link(() => "k"));
+        chans.push(cx.draft(() => "k"));
         for (let i = 0; i < NN; i++) {
             seen.push(null);
             seenErr.push(null);

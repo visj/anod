@@ -1,6 +1,6 @@
 import { describe, test, expect, deferred } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Compute, Link } from "#anod";
+import type { Compute, Draft } from "#anod";
 
 /** Branches only reached by unusual graphs. */
 
@@ -60,11 +60,11 @@ describe("a walk that loops around a linked cycle", () => {
 });
 
 describe("a queued write to a node that is torn down before it lands", () => {
-  test("a link written and disposed in one batch takes no write", async () => {
-    let w!: Link<number>;
+  test("a draft written and disposed in one batch takes no write", async () => {
+    let w!: Draft<number>;
     const seen: unknown[] = [];
     const r = c.root((r) => {
-      w = r.link(() => 0);
+      w = r.draft(() => 0);
       r.effect((cx) => { seen.push(cx.get(w)); });
     });
     await settle();

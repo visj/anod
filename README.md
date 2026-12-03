@@ -187,7 +187,7 @@ const data = c.task((c) => {
 ### And the rest
 
 * **One snapshot per run.** A run's writes land together when it ends, and so do a step's. Nothing reads half a change, and a run never needs `c.batch()`. A write from outside any run has landed, effects included, when `c.set()` returns.
-* **Derived state you can write, when you say so.** A compute is its fn's alone; a link, `c.link()`, is a compute you may write: a selection that survives while its item is still in the list, a form field that starts from a server value.
+* **Derived state you can write, when you say so.** A compute is its fn's alone; a draft, `c.draft()`, is a compute you may write: a selection that survives while its item is still in the list, a form field that starts from a server value.
 * **Failure is part of the model.** One error shape, `Defect`. `c.recover()` and `c.defer()` are `catch` and `finally` for a run, async ones included. An error nothing handles walks up the owners, and none is dropped.
 * **Teardown in a fixed order.** When a node runs again or is disposed, a run still in flight is revoked (`c.revoke()`), its children are disposed, and its cleanups run, in that order every time. anod needs no `AbortController`: `c.revoke()` hands the cancel to whatever API you call.
 * **Callbacks and thenables, nothing else.** anod never returns a promise and never awaits. `c.suspend((resolve, reject) => ...)` wraps a callback API, and a result that comes at once settles in the same tick.

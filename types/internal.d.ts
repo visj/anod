@@ -144,7 +144,7 @@ export declare enum Mode {
 export declare enum Status {
 	/** The node has been disposed. */
 	Disposed = 8,
-	/** The node waits on async work: a task's load, or a channel's posts. */
+	/** The node waits on async work: a task's load, a channel's posts, or a compute's deps (`c.pending()`). */
 	Loading = 512,
 	/** The node failed: its value is a {@link Defect}. */
 	Error = 16
@@ -265,7 +265,7 @@ declare const RECEIVER: unique symbol;
 /**
  * A derived value. It runs when created, then only when it is read
  * after a dependency changed. Only its fn sets its value: for a derived
- * value you may also write, make a {@link Link} instead.
+ * value you may also write, make a {@link Draft} instead.
  * @example
  * ```ts
  * const first = c.signal("Ada"), last = c.signal("Lovelace");
@@ -283,21 +283,21 @@ export interface Compute<T = any> extends ReadonlySignal<T> {
 /**
  * A compute you may also write. `c.set()` writes it, and the write
  * stands until a dependency changes: the fn then runs again, with the
- * written value as its `prev`. A write replaces an error, so a link
+ * written value as its `prev`. A write replaces an error, so a draft
  * that starts failed (`c.refuse()`) can be set later.
  * @example
  * ```ts
  * const items = c.signal(["a", "b", "c"]);
- * const selected = c.link((c, prev) => {
+ * const selected = c.draft((c, prev) => {
  *     const list = c.get(items);
  *     return list.includes(prev) ? prev : list[0];
  * });
  * c.set(selected, "c"); // the user picks one; it survives while it is listed
  * ```
- * @see {@link Factory.link}
+ * @see {@link Factory.draft}
  * @see {@link Compute}, which only its fn sets.
  */
-export interface Link<T = any> extends Compute<T> {
+export interface Draft<T = any> extends Compute<T> {
 	/** For the type checker only: what c.set() takes. */
 	readonly [WRITABLE]: T;
 }
@@ -509,9 +509,9 @@ export declare var Subscribe: SubscribeConstructor;
 /** A node that holds a value; a task is a compute, a channel a signal. */
 export type Sender<T = any> = Signal<T> | Compute<T>;
 /**
- * What `c.set()` writes: a signal, a channel or a link. A computed
- * value is writable only as a link: a compute or a task is its fn's
- * alone. A written link holds the value until it runs again.
+ * What `c.set()` writes: a signal, a channel or a draft. A computed
+ * value is writable only as a draft: a compute or a task is its fn's
+ * alone. A written draft holds the value until it runs again.
  * @example
  * ```ts
  * function reset<T>(node: Writable<T>, value: T) {
@@ -520,7 +520,7 @@ export type Sender<T = any> = Signal<T> | Compute<T>;
  * ```
  * @see {@link Writer.set}
  */
-export type Writable<T = any> = Signal<T> | Link<T>;
+export type Writable<T = any> = Signal<T> | Draft<T>;
 
 declare const POSTED: unique symbol;
 /**
@@ -563,7 +563,7 @@ export interface Writer {
 	peek<T>(sender: Compute<T>): T | Defect;
 	peek<T>(sender: ReadonlySignal<T>): T;
 	/**
-	 * Writes a signal, a channel or a link. An updater,
+	 * Writes a signal, a channel or a draft. An updater,
 	 * `(prev) => next`, runs when its write lands, on the value the
 	 * writes queued before it left, so two in one run both count.
 	 * @param value - the new value, or an updater
@@ -607,7 +607,7 @@ export interface Toucher extends Writer {
 	 * does: at once from outside any run, and in a run once its writes
 	 * land, so no run sees the object change under it. Make several
 	 * changes in one fn, and readers are told once. It is a write: it
-	 * takes a signal or a link. On a failed link fn gets the value it
+	 * takes a signal or a draft. On a failed draft fn gets the value it
 	 * had before it failed, and the change replaces the error.
 	 * @example
 	 * ```ts
@@ -759,8 +759,11 @@ export interface Creator {
 	root(fn: (c: RootContext) => void): Root;
 }
 
-/** The context of a compute bound to one dep: it tracks nothing else. */
-export interface ComputeContext extends Context, Creator {
+/**
+ * What the context of a derived value's run has, a compute's and a
+ * task's: its run decides the value.
+ */
+export interface DerivedContext extends Context, Creator {
 	/**
 	 * Tells the engine whether this run's value is equal to the last,
 	 * where `===` can't: `c.equal()` or `c.equal(true)` keeps the readers
@@ -776,9 +779,13 @@ export interface ComputeContext extends Context, Creator {
 	 */
 	equal(equal?: boolean): void;
 	/**
-	 * Fails the compute with a `Defect.Refuse` without throwing: return
-	 * what it returns. Given a Defect, it keeps it, so a compute can
-	 * pass on a failure it checked.
+	 * Fails the run with a `Defect.Refuse`, without throwing. The call
+	 * decides: what the fn returns after it is dropped, so end the run
+	 * there, as with `return c.refuse(x)`. A later `c.refuse()` in the
+	 * same run replaces the Defect, and a throw fails the run instead.
+	 * Given a Defect, it keeps it, so a compute can pass on a failure it
+	 * checked. On a task, the run ends when its fn or step returns, and
+	 * what it waited on is let go.
 	 * @example
 	 * ```ts
 	 * const discount = c.compute(price, (val, c) =>
@@ -788,7 +795,7 @@ export interface ComputeContext extends Context, Creator {
 	 * @see {@link Defect}
 	 * @see {@link Context.error}
 	 */
-	refuse<E>(val: E): Defect<E>;
+	refuse(val: unknown): void;
 	/**
 	 * Runs fn when this run ends, whether it succeeds or fails: the last
 	 * deferred runs first, as Go's `defer`. On a task, that is when its
@@ -796,6 +803,30 @@ export interface ComputeContext extends Context, Creator {
 	 * @see {@link Context.cleanup}, which runs before the next run instead.
 	 */
 	defer(fn: () => void): void;
+}
+
+/** The context of a compute bound to one dep: it tracks nothing else. */
+export interface ComputeContext extends DerivedContext {
+	/**
+	 * Tells readers the compute is waiting for its deps, as a task that
+	 * loads does: `c.loading()` of it is true, and `c.suspend()` of it
+	 * waits. It keeps its last value, and its error, if it failed: the
+	 * readers of its value are told nothing, as nothing changed. The
+	 * call decides, as `c.refuse()` does: what the fn returns is
+	 * dropped, so end the run there. It runs again when a dep changes,
+	 * or ends a load on the same value, and a write to a draft ends it.
+	 * A `c.refuse()` or a throw in the same run fails it instead.
+	 * @example
+	 * ```ts
+	 * const total = c.compute((c) => {
+	 *     const items = c.get(cart), rates = c.get(taxRates);
+	 *     if (c.loading()) return c.pending();
+	 *     return sum(items, rates);
+	 * });
+	 * ```
+	 * @see {@link Context.loading}
+	 */
+	pending(): void;
 }
 
 /** The context of an unbound compute: it tracks what it reads. */
@@ -890,7 +921,7 @@ export interface Factory extends Toucher, Creator {
 	 * @param opts - a {@link Mode}
 	 * @see {@link Compute}
 	 */
-	compute<U>(fn: (c: ComputeReader, prev: U) => U | Defect<any>, seed: U & ({} | null), opts?: Mode): Compute<U>;
+	compute<U>(fn: (c: ComputeReader, prev: U) => U | void, seed: U & ({} | null), opts?: Mode): Compute<U>;
 	/**
 	 * Creates a compute: a derived value, from what fn reads through
 	 * `c.get()`. It runs now, and then only when read after a dependency
@@ -905,7 +936,7 @@ export interface Factory extends Toucher, Creator {
 	 * @see {@link Compute}
 	 */
 	compute<U>(
-		fn: (c: ComputeReader, prev: U | undefined) => U | Defect<any>,
+		fn: (c: ComputeReader, prev: U | undefined) => U | void,
 		seed?: NoInfer<U>,
 		opts?: Mode
 	): Compute<U>;
@@ -921,7 +952,7 @@ export interface Factory extends Toucher, Creator {
 	 */
 	compute<T, U>(
 		dep: ReadonlySignal<T>,
-		fn: (val: T, c: ComputeContext, prev: U) => U | Defect<any>,
+		fn: (val: T, c: ComputeContext, prev: U) => U | void,
 		seed: U & ({} | null),
 		opts?: Mode
 	): Compute<U>;
@@ -941,23 +972,23 @@ export interface Factory extends Toucher, Creator {
 	 */
 	compute<T, U>(
 		dep: ReadonlySignal<T>,
-		fn: (val: T, c: ComputeContext, prev: U | undefined) => U | Defect<any>,
+		fn: (val: T, c: ComputeContext, prev: U | undefined) => U | void,
 		seed?: NoInfer<U>,
 		opts?: Mode
 	): Compute<U>;
 
 	/**
-	 * Creates a link: a compute you may also write. A write stands until
+	 * Creates a draft: a compute you may also write. A write stands until
 	 * a dependency changes, and the fn then runs again, with the written
 	 * value as its `prev`. It takes what {@link Factory.compute} takes.
 	 * @param fn - `fn(c, prev)`: prev is the last value, written or not, or the seed
 	 * @param seed - prev on the first run
 	 * @param opts - a {@link Mode}
-	 * @see {@link Link}
+	 * @see {@link Draft}
 	 */
-	link<U>(fn: (c: ComputeReader, prev: U) => U | Defect<any>, seed: U & ({} | null), opts?: Mode): Link<U>;
+	draft<U>(fn: (c: ComputeReader, prev: U) => U | void, seed: U & ({} | null), opts?: Mode): Draft<U>;
 	/**
-	 * Creates a link: a compute you may also write. A write stands until
+	 * Creates a draft: a compute you may also write. A write stands until
 	 * a dependency changes, and the fn then runs again, with the written
 	 * value as its `prev`. It takes what {@link Factory.compute} takes.
 	 * @param fn - `fn(c, prev)`: prev is the last value, written or not, or the seed
@@ -966,37 +997,37 @@ export interface Factory extends Toucher, Creator {
 	 * @example
 	 * ```ts
 	 * const items = c.signal(["a", "b", "c"]);
-	 * const selected = c.link((c, prev) => {
+	 * const selected = c.draft((c, prev) => {
 	 *     const list = c.get(items);
 	 *     return list.includes(prev) ? prev : list[0];
 	 * });
 	 * c.set(selected, "c"); // stands while "c" is listed
 	 * ```
-	 * @see {@link Link}
+	 * @see {@link Draft}
 	 */
-	link<U>(
-		fn: (c: ComputeReader, prev: U | undefined) => U | Defect<any>,
+	draft<U>(
+		fn: (c: ComputeReader, prev: U | undefined) => U | void,
 		seed?: NoInfer<U>,
 		opts?: Mode
-	): Link<U>;
+	): Draft<U>;
 	/**
-	 * Creates a link bound to one dep: a compute you may also write,
+	 * Creates a draft bound to one dep: a compute you may also write,
 	 * which runs again when the dep changes, with the written value as
 	 * its `prev`.
 	 * @param dep - the sender it derives from
 	 * @param fn - `fn(value, c, prev)`
 	 * @param seed - prev on the first run
 	 * @param opts - a {@link Mode}
-	 * @see {@link Link}
+	 * @see {@link Draft}
 	 */
-	link<T, U>(
+	draft<T, U>(
 		dep: ReadonlySignal<T>,
-		fn: (val: T, c: ComputeContext, prev: U) => U | Defect<any>,
+		fn: (val: T, c: ComputeContext, prev: U) => U | void,
 		seed: U & ({} | null),
 		opts?: Mode
-	): Link<U>;
+	): Draft<U>;
 	/**
-	 * Creates a link bound to one dep: a compute you may also write,
+	 * Creates a draft bound to one dep: a compute you may also write,
 	 * which runs again when the dep changes, with the written value as
 	 * its `prev`.
 	 * @param dep - the sender it derives from
@@ -1005,17 +1036,17 @@ export interface Factory extends Toucher, Creator {
 	 * @param opts - a {@link Mode}
 	 * @example
 	 * ```ts
-	 * const draft = c.link(saved, (text) => text); // edits stand until saved changes
-	 * c.set(draft, "edited");
+	 * const text = c.draft(saved, (s) => s); // edits stand until saved changes
+	 * c.set(text, "edited");
 	 * ```
-	 * @see {@link Link}
+	 * @see {@link Draft}
 	 */
-	link<T, U>(
+	draft<T, U>(
 		dep: ReadonlySignal<T>,
-		fn: (val: T, c: ComputeContext, prev: U | undefined) => U | Defect<any>,
+		fn: (val: T, c: ComputeContext, prev: U | undefined) => U | void,
 		seed?: NoInfer<U>,
 		opts?: Mode
-	): Link<U>;
+	): Draft<U>;
 
 	/**
 	 * Creates an effect: a side effect that runs now, and again when

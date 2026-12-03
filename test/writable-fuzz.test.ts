@@ -128,9 +128,9 @@ function runGraph(seed: number, steps: number) {
                 return value;
             };
             if (sp.kind === "bound") {
-                nodes.push(cx.link(deps[0], (v) => derived("c" + j + "(" + v + ")"), void 0, sp.opt));
+                nodes.push(cx.draft(deps[0], (v) => derived("c" + j + "(" + v + ")"), void 0, sp.opt));
             } else {
-                nodes.push(cx.link((c) => {
+                nodes.push(cx.draft((c) => {
                     const parts: string[] = [];
                     for (let k = 0; k < deps.length; k++) {
                         parts.push(c.get(deps[k]));

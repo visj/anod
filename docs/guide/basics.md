@@ -1,6 +1,6 @@
 # Basics
 
-The sync half of anod: the context `c`, signals, computes, links, effects and subscriptions, and when a write lands. Async nodes build on all of it ([Async](async.md)).
+The sync half of anod: the context `c`, signals, computes, drafts, effects and subscriptions, and when a write lands. Async nodes build on all of it ([Async](async.md)).
 
 anod has these primitives:
 
@@ -8,7 +8,7 @@ anod has these primitives:
 | --- | --- | --- |
 | Signal | Channel | A value you write. A channel is written by posts too, and holds their error if one fails. |
 | Compute | Task | A derived value. It runs when created, then only when read after a dependency changed. Only its fn sets it. |
-| Link | | A compute you may also write: the write stands until a dependency changes. |
+| Draft | | A compute you may also write: the write stands until a dependency changes. |
 | Effect | Spawn | A side effect. It runs again whenever what it reads changes, and owns the nodes it creates. |
 | Subscribe | | The slimmest node: it passes one dependency's value to a function, for small writes like setting a DOM property. |
 | `c.set()` | `c.post()` | A write. A post is a write to a channel that takes time: what it writes there is shown at once, and confirmed or dropped later. |
@@ -98,7 +98,7 @@ A change made in place is still the same object: anything that kept it from an e
 
 ## Writing: `c.set()` and ticks
 
-`c.set(x, value)` is the only way to write, and it writes a signal, a channel or a link. A compute and a task are their fn's alone. `value` can be an updater, `(prev) => next`.
+`c.set(x, value)` is the only way to write, and it writes a signal, a channel or a draft. A compute and a task are their fn's alone. `value` can be an updater, `(prev) => next`.
 
 When the write lands depends on where it is made:
 
@@ -181,15 +181,15 @@ const isSelf = c.compute(name, (val) => val === "Vilhelm");
 c.effect(isSelf, (self) => console.log(`Is it me? ${self}`));
 ```
 
-## Link
+## Draft
 
-A compute is its fn's alone: `c.set()` on one is a type error, and the development build throws. A **link** is a compute you may also write. `c.link()` takes what `c.compute()` takes, bound or not, and its write overrides what the fn derived, until a dependency changes: the fn then runs again, and gets the written value as `prev`, so it can keep it. This is derived state that the user can also edit, such as an input that starts from a server value, or a selection that survives while its item is still in the list:
+A compute is its fn's alone: `c.set()` on one is a type error, and the development build throws. A **draft** is a compute you may also write. `c.draft()` takes what `c.compute()` takes, bound or not, and its write overrides what the fn derived, until a dependency changes: the fn then runs again, and gets the written value as `prev`, so it can keep it. This is derived state that the user can also edit, such as an input that starts from a server value, or a selection that survives while its item is still in the list:
 
 ```ts
 import { c } from "anod";
 
 const items = c.signal(["a", "b", "c"]);
-const selected = c.link((c, prev) => {
+const selected = c.draft((c, prev) => {
 	const list = c.get(items);
 	return list.includes(prev) ? prev : list[0];
 });
@@ -199,11 +199,11 @@ c.set(items, ["b", "c", "d"]); // still "c"
 c.set(items, ["x", "y"]); // "c" is gone: "x"
 ```
 
-* A link is brought up to date before it is written, as for a read: one that is out of date runs once, and the write then overrides it. A link with a reader is always up to date, so nothing runs.
+* A draft is brought up to date before it is written, as for a read: one that is out of date runs once, and the write then overrides it. A draft with a reader is always up to date, so nothing runs.
 * A dependency that changes after the write runs the fn again. So does one that changes in the same tick, whichever was written first.
-* The write replaces an error, so a link that starts failed, through `c.refuse()`, can be set later. An updater, `c.set(node, (value) => next)`, runs when its write lands, as a signal's does. On a failed link, it gets the value the link had before it failed.
-* `c.touch(node, fn)` is a write too, whose `fn` changes the value in place: it brings the link up to date first, gets the value it had before it failed, and replaces the error. `c.touch(node)` without `fn` writes nothing, so it takes any compute, and leaves an error in place.
-* A link never loads. `c.loading()` on it is false, and `c.suspend()` on it is settled at once, or fails at once with its error.
+* The write replaces an error, so a draft that starts failed, through `c.refuse()`, can be set later. An updater, `c.set(node, (value) => next)`, runs when its write lands, as a signal's does. On a failed draft, it gets the value the draft had before it failed.
+* `c.touch(node, fn)` is a write too, whose `fn` changes the value in place: it brings the draft up to date first, gets the value it had before it failed, and replaces the error. `c.touch(node)` without `fn` writes nothing, so it takes any compute, and leaves an error in place.
+* A draft loads only while its fn says so, with `c.pending()`, as any compute may ([Async](async.md#a-compute-that-waits-cpending)). The write ends that too: the readers of `c.loading()` are told, and a task waiting on it resumes with the value. Otherwise `c.loading()` on it is false, and `c.suspend()` on it is settled at once, or fails at once with its error.
 
 ## Effect
 

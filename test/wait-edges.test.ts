@@ -1,6 +1,6 @@
 import { describe, test, expect, deferred, msg } from "#test-runner";
 import { c, Status } from "#anod";
-import type { Defect, Spawn, Task, Link } from "#anod";
+import type { Defect, Spawn, Task, Draft } from "#anod";
 
 /**
  * Waits at their edges: a soft-shielded waiter that reads what it waits
@@ -170,12 +170,12 @@ describe("a reader of a settled task that is also in the array it waits on", () 
 	 * changes after the write runs the fn again." Without `t` in the array,
 	 * the same spawn runs again on the write.
 	 */
-	test("runs again when a write changes a link it read while the array waits on a task", async () => {
+	test("runs again when a write changes a draft it read while the array waits on a task", async () => {
 		const runs: unknown[] = [];
-		let t!: Link<number>;
+		let t!: Draft<number>;
 		c.root((r) => {
 			const x = r.task<number>(() => never);
-			t = r.link(() => 1);
+			t = r.draft(() => 1);
 			r.spawn((c) => {
 				runs.push(c.get(t));
 				c.suspend([x, t], () => { });

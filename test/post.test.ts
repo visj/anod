@@ -135,7 +135,7 @@ describe("c.post()", () => {
         test("writes a signal and a compute as any run does", () => {
             const ch = c.channel(0);
             const s = c.signal(1);
-            const d = c.link(() => 1);
+            const d = c.draft(() => 1);
             c.post(ch, (c) => {
                 c.set(s, 2);
                 c.set(d, 3);
@@ -1024,9 +1024,9 @@ describe("c.post()", () => {
             expect([c.peek(s), s.is(Status.Error)]).toEqual([2, false]);
         });
 
-        test("on a link: its writes are plain, and it neither loads nor fails the link", () => {
+        test("on a draft: its writes are plain, and it neither loads nor fails the draft", () => {
             const { request, take } = requests();
-            const t = c.link(() => 1);
+            const t = c.draft(() => 1);
             // @ts-expect-error: c.post() takes a channel; this pins a post to another sender
             c.post(t, (c) => {
                 c.set(t, 2);

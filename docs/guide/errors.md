@@ -13,7 +13,7 @@ A node that can't produce a value, or can't finish its run, fails with a `Defect
 | subscription | `throw` |
 | the global `c` | nothing: wrap your app in a `c.root()` for error handling |
 
-* **`c.refuse(x)`**: a compute can't produce a value. It doesn't throw, so `return c.refuse(x)` costs no `try`/`catch`.
+* **`c.refuse(x)`**: a compute can't produce a value. It doesn't throw, so `return c.refuse(x)` costs no `try`/`catch`. The call decides: what the fn returns after it is dropped.
 * **`throw`**: the run fails with a panic. An engine error and a rejected thenable are panics too.
 
 Expected errors that are part of your data are better as plain values, such as `{ ok: true, value } | { ok: false, error }`: anod never looks inside a returned value.
@@ -105,7 +105,7 @@ anod's error model is Go's, adapted to a graph. Errors that are data are plain v
 
 The types are static members of `Defect`, so a check needs no other import: `err.type === Defect.Refuse`. `err instanceof Defect` tells a Defect from anything else. A `c.recover()` handler only ever gets panics.
 
-**`c.refuse(x)`** is available on computes and tasks. It sets the compute into an error state without throwing, and returns the `Defect` for the fn to return. A task keeps its previous value until the activation settles. Given a `Defect`, it keeps it rather than wrapping it again, so a compute can pass a failure it checked on: `return c.refuse(c.error(input))`. It belongs to the run, as `c.equal()` does: called from a cleanup or a listener, it throws `"Cannot use a context outside its run"`.
+**`c.refuse(x)`** is available on computes and tasks. It fails the run without throwing, and returns nothing: the call decides, and what the fn returns after it is dropped, so end the run there, as with `return c.refuse(x)`. A later `c.refuse()` in the same run replaces the `Defect`, and a throw fails the run instead. On a task, the run ends when its fn or the step that refused returns: what it waited on, or the promise it returned, is let go. Readers see its previous value until then. Given a `Defect`, it keeps it rather than wrapping it again, so a compute can pass a failure it checked on: `return c.refuse(c.error(input))`. It belongs to the run, as `c.equal()` does: called from a cleanup or a listener, it throws `"Cannot use a context outside its run"`.
 
 **`throw`** fails the current run with a panic, holding what was thrown. A thrown `Defect` passes on as it is, so `throw c.error(x)` passes a refuse on as a refuse; `throw c.error(x).error` makes a panic of it. An engine error such as `"Cycle detected"` and a rejected thenable are panics too. anod uses them as well: when a task is disposed while a node waits on it, the waiter is rejected with a panic (see [Stale activation safety](async.md#stale-activation-safety)).
 

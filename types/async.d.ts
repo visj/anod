@@ -14,7 +14,7 @@
  */
 import type {
 	Compute,
-	ComputeContext,
+	DerivedContext,
 	Context,
 	Creator,
 	Defect,
@@ -115,7 +115,8 @@ export interface Spawn extends Effect {}
 
 /**
  * A node that can be waited on: a task or a channel, or a compute or a
- * link, which never loads, so a wait on it is settled at once.
+ * draft, which loads only while `c.pending()` says so: a wait on one
+ * that doesn't is settled at once.
  */
 export type AsyncSender<T = any> = Task<T, any> | Channel<T> | Compute<T>;
 /**
@@ -143,10 +144,11 @@ export interface Step<T> {
 }
 /**
  * What a run settles with when a fn or a callback returns R: a step's
- * value, what a thenable gives, or R as it is. A Defect (`c.refuse()`)
- * fails the run, and gives no value.
+ * value, what a thenable gives, or R as it is. `void`, what
+ * `return c.refuse(x)` returns, gives no value: the run fails. A
+ * returned `undefined` is a value.
  */
-export type Outcome<R> = R extends Step<infer U> ? U : R extends Defect<any> ? never : Resolve<R>;
+export type Outcome<R> = R extends Step<infer U> ? U : R extends void ? (void extends R ? never : R) : Resolve<R>;
 
 /** What posts to a channel: the global `c`, roots, effects, spawns and posts. */
 export interface Poster {
@@ -351,7 +353,7 @@ export interface Suspender {
  * outlives the run keeps `c.version()` and compares it to know it is
  * stale.
  */
-export interface TaskContext extends ComputeContext, Suspender {
+export interface TaskContext extends DerivedContext, Suspender {
 	/**
 	 * Registers fn to run if the run is revoked: a re-run or a disposal
 	 * ends it before it settles, or, on a lazy task, a change ends it
@@ -484,7 +486,7 @@ declare module "./internal.js" {
 		 * @see {@link TaskContext.revoke}
 		 */
 		task<T>(
-			fn: (c: TaskReader, prev: T) => T | Step<T> | PromiseLike<T> | Defect<any> | void,
+			fn: (c: TaskReader, prev: T) => T | Step<T> | PromiseLike<T> | void,
 			seed: T & ({} | null),
 			opts?: Mode
 		): Task<T>;
@@ -510,7 +512,7 @@ declare module "./internal.js" {
 		 * @see {@link Task}
 		 */
 		task<T>(
-			fn: (c: TaskReader, prev: T | undefined) => T | Step<T> | PromiseLike<T> | Defect<any> | void,
+			fn: (c: TaskReader, prev: T | undefined) => T | Step<T> | PromiseLike<T> | void,
 			seed?: undefined,
 			opts?: Mode
 		): Task<T, undefined>;
@@ -532,7 +534,7 @@ declare module "./internal.js" {
 		 */
 		task<X extends ReadonlySignal<any>, T>(
 			dep: X,
-			fn: (val: Settled<X>, c: TaskContext, prev: T) => T | Step<T> | PromiseLike<T> | Defect<any> | void,
+			fn: (val: Settled<X>, c: TaskContext, prev: T) => T | Step<T> | PromiseLike<T> | void,
 			seed: T & ({} | null),
 			opts?: Mode
 		): Task<T>;
@@ -560,7 +562,7 @@ declare module "./internal.js" {
 		 */
 		task<D, T>(
 			dep: ReadonlySignal<D>,
-			fn: (val: D, c: TaskContext, prev: T) => T | Step<T> | PromiseLike<T> | Defect<any> | void,
+			fn: (val: D, c: TaskContext, prev: T) => T | Step<T> | PromiseLike<T> | void,
 			seed: T,
 			opts?: Mode
 		): Task<T>;
@@ -572,7 +574,7 @@ declare module "./internal.js" {
 		 */
 		task<D, T>(
 			dep: ReadonlySignal<D>,
-			fn: (val: D, c: TaskContext, prev: T | undefined) => T | Step<T> | PromiseLike<T> | Defect<any> | void,
+			fn: (val: D, c: TaskContext, prev: T | undefined) => T | Step<T> | PromiseLike<T> | void,
 			seed?: undefined,
 			opts?: Mode
 		): Task<T, undefined>;

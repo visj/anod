@@ -220,6 +220,9 @@ function Fiber() {
 	 *  step for a reject, its onReject; once a delivery is held, the value
 	 *  _step takes. */
 	this._arg = null;
+	/** @type {Defect | null} What c.refuse() gave in the fn or the step
+	 *  that runs, until it returns and the run fails with it (refuseRun). */
+	this._err = null;
 }
 
 /**
@@ -2948,6 +2951,9 @@ function runStep(node, base) {
 		} else {
 			value = fn(value);
 		}
+		if (node._flag & FLAG_REFUSE) {
+			return refuseRun(node, value);
+		}
 		/** No next step: the callback made no suspend. */
 		if (!isHolding(node)) {
 			return startAsync(node, value) ? REGRET : value;
@@ -2964,6 +2970,29 @@ function runStep(node, base) {
 		}
 	}
 	return REGRET;
+}
+
+/**
+ * Ends a task's run that c.refuse() was called in, once its fn or the
+ * step that refused has returned: the run fails with the Defect, and
+ * what it returned is dropped, as are the wait it made and a delivery
+ * held for it. A thenable it returned is let go, quietly. FLAG_REFUSE
+ * stays for the caller, which settles the run with the Defect as an
+ * error: _update or _settle.
+ * @param {!AsyncReceiver} node
+ * @param {*} value - what the fn or the step returned
+ * @returns {!Defect}
+ */
+function refuseRun(node, value) {
+	let fiber = /** @type {!IFiber} */(node._fib);
+	let err = /** @type {!Defect} */(fiber._err);
+	fiber._err = null;
+	if (node._flag & (FLAG_CALLBACK | FLAG_SUSPEND)) {
+		dropStep(node);
+		node._flag &= ~FLAG_CALLBACK;
+	}
+	quietAll(value);
+	return err;
 }
 
 /**
@@ -3233,6 +3262,7 @@ function clearFiber(fiber, waiter) {
 	fiber._wseq = 0;
 	fiber._step = REGRET;
 	fiber._arg = null;
+	fiber._err = null;
 	/** An ended array wait lets go of its tasks and results. */
 	let arr = fiber._arr;
 	if (arr !== null && arr._results !== null) {
@@ -3348,6 +3378,11 @@ var WALK = [];
  * @returns {*} The run's value, or REGRET when it is loading from here on.
  */
 function runTask(node, value, state, flag, time, base) {
+	/** A run that refused ends now, as one that settled at once: its
+	 *  wait and a promise it returned are let go. */
+	if (state & FLAG_REFUSE) {
+		return refuseRun(node, value);
+	}
 	/** A run that suspended ends with its step: what the fn returns is
 	 *  the step, undefined at run time, or nothing. */
 	if (state & FLAG_CALLBACK && value !== void 0) {
@@ -3538,11 +3573,11 @@ if (DEV) {
 	/**
 	 * @this {!TaskContext}
 	 * @param {*} val
-	 * @returns {!anod.Defect}
+	 * @returns {void}
 	 */
 	TaskContextProto.refuse = function (val) {
 		checkCurrent(this);
-		return ctxNode(this).refuse(val);
+		ctxNode(this).refuse(val);
 	};
 
 	/**
@@ -3613,9 +3648,9 @@ if (DEV) {
 	 * @param {number=} opts
 	 * @returns {!anod.Compute<?>}
 	 */
-	SpawnContextProto.link = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
+	SpawnContextProto.draft = function (depOrFn, fnOrSeed, optsOrSeed, opts) {
 		checkCurrent(this);
-		return ctxNode(this).link(depOrFn, fnOrSeed, optsOrSeed, opts);
+		return ctxNode(this).draft(depOrFn, fnOrSeed, optsOrSeed, opts);
 	};
 
 	/**
